@@ -113,4 +113,4 @@
 4. 本机 `cryptography` oracle 交叉验证不进 CI，Verifier 互通性证据仅一次性。
 | stage-0.2-v50 | 40afebdae640200d2438afd62b2016eb11ecfd62 | 497 | I1 | NOT_RUN/BLOCK | 六要素复核预演、44 项隔离覆盖及四路 Docker，本地验收 |
 | stage-0.2-v51 | 8e3514068c14ae9be8e90fd93863991723daef91 | 497 | I1 | NOT_RUN/BLOCK | 五条主线证据交接，本地四路验收 |
-| stage-0.2-v52 | c406b629b28230288d6e322cffbe15e7a67033d0 | 499 | I1 | NOT_RUN/BLOCK | 公开 main 精确提交的规格门禁四矩阵 CI 通过 |
+| stage-0.2-v52 | 0089632268654975d46784324c05dd65ecac30c5 | 512 | I1 | NOT_RUN/BLOCK | PR #10 精确 head 的兼容矩阵与规格门禁，CI 四矩阵全通过 |
