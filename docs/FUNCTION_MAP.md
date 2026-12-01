@@ -6,12 +6,12 @@
 
 | 仓库 | 固定基线 | 定位 |
 |---|---|---|
-| [dsh-memory](https://github.com/FuRongJun-1999/dsh-memory/tree/71efd6785b373a99504b74c61b2c03136d7fd809) | main@71efd6785b373a99504b74c61b2c03136d7fd809，npm @furongjun1999/dsh-memory@0.11.1 | 当前可运行的多组件记忆系统原型；本任务只读对照，不把生产记忆复制到目标仓。 |
-| 本仓 dsh-lingshu-memory | main@275828ba1d3aa18ec0264d09f589ddd8b62f54f6 | Memory 1.0 规格、参考谓词、合成验证环和隔离影子存储；README 明示 runtime_released=false，不是生产 MCP/API 服务。 |
+| [dsh-memory](https://github.com/FuRongJun-1999/dsh-memory/tree/87927e6792cce94b985d02bed1eb7a3b43376151) | v0.11.2@87927e6792cce94b985d02bed1eb7a3b43376151，npm @furongjun1999/dsh-memory@0.11.2 | 当前可运行的多组件记忆系统原型；本任务只读对照，不把生产记忆复制到目标仓。 |
+| 本仓 dsh-lingshu-memory | main@c406b629b28230288d6e322cffbe15e7a67033d0 | Memory 1.0 规格、参考谓词、合成验证环和隔离影子存储；README 明示 runtime_released=false，不是生产 MCP/API 服务。 |
 
-原型的 [WORKSPACE_INDEX](https://github.com/FuRongJun-1999/dsh-memory/blob/71efd6785b373a99504b74c61b2c03136d7fd809/WORKSPACE_INDEX.md) 内 HEAD 088c1738 是索引生成时快照，不是本文克隆时的仓库提交。目标兼容候选 [COMPATIBILITY.md](COMPATIBILITY.md) 固定于较早原型 b450d2f4，且 runtime_ready=false；必须按本文原型基线重新核对，不能将该表当成已实施映射。
+历史注记：该 WORKSPACE_INDEX 和兼容候选来自早期快照，只作为历史说明；目标仓 1.0 的固定基线为本页第 10 行所列 main SHA。v0.11.2 功能按 [0.11.2 核心能力映射](CORE_COMPATIBILITY_0.11.2.md) 逐项核对；旧候选仍 runtime_ready=false，不代表新版本完整兼容。
 
-## 原型：dsh-memory
+## 原型：dsh-memory（0.11.2 固定发布基线）
 
 | 子系统 | 职责 | 实际入口/阶段 | 不应混为 |
 |---|---|---|---|
@@ -23,6 +23,8 @@
 | compiler/ | 受限语言解析、语义与验证管线 | 独立中文编译器能力。 | 不是 Memory API。 |
 | dsh/、codebuddy/、zcode/、codex/、claude/ | 各宿主规则、插件或 MCP 配置 | 按端独立配置、构建与发布。 | 不能由目录名推断新仓已兼容。 |
 | docs/、scripts/、test/ | 设计、工程门禁和跨包测试 | 原型自己的版本、构建与依赖链。 | 原型 CI 绿不代表本仓实现完成。 |
+
+[0.11.2 核心能力映射与验收缺口](CORE_COMPATIBILITY_0.11.2.md) 按发布 tag 和目标仓源码逐项记录；[本轮隔离复验回执](V0112_VALIDATION_EVIDENCE.md)列出门禁结果、Docker 输入摘要及本地作业记录标识；具体读数已写入 [隔离复验回执](V0112_VALIDATION_EVIDENCE.md) 与 [JSON回执](validation_receipt_current.json)；提交后仍需在目标提交重跑适用门禁。旧候选表不构成运行时兼容证明；未提交工作区实测也不是发布提交验收。
 
 ## 待实现工程：本仓
 
@@ -43,7 +45,7 @@
 | P0 已处理（仅 synthetic） | meta sidecar 完整性与 SelfCheck 不得伪造 PASS | 当前 metadata 严格键集/无密钥摘要、活动manifest交叉核对；未实现检查保持 NOT_RUN/unknown。隔离测试和C-only专用变异通过；这不授予生产 PASS。 |
 | P1 影子事务语义 | Write与Govern的manifest/index崩溃窗口及token/audit最终化 | 已实现schema-v2 token-scoped intent；manifest匹配before则回滚未提交sidecar并保留token unknown，匹配after则校验truth、重建index、幂等补审计和回执。Write 5阶段+Govern四动作提交前/后重启矩阵通过；另有[三窗口 Linux 进程强停实测](<DOCKER_PROCESS_LAB.md>)覆盖 Write.create；Govern 的实证仍为故障注入。VM 强停、断电与跨文件原子性不由此证明。 |
 | P2 schema/运维硬化 | meta value dtype、旧meta格式、回执错误分类/重建路径 | 当前meta读取校验键集+摘要，尚未逐字段校验bool/int/list[str]/edge元素类型；缺少meta_sha的旧shadow目录会拒绝，无自动迁移。先设计明确的失败/迁移行为，再实现。 |
-| P3 兼容候选复核 | 逐操作比较目标契约与固定原型基线，确定非目标能力的保留/删除 | 当前44项兼容候选来自较早原型b450d2f4，runtime_ready=0；先对照本文固定的71efd678再决定，不做名字级搬运。 |
+| P3 兼容候选复核 | 逐操作比较目标契约与固定原型基线，确定非目标能力的保留/删除 | 当前44项兼容候选来自较早源且 runtime_ready=0；以 [0.11.2 逐项映射](CORE_COMPATIBILITY_0.11.2.md)继续复核，不做名字级搬运。 |
 
 生产发布不属于“低优先级”差距：真实身份认证、服务进程和MCP/HTTP/宿主连接器、真实持久化/断电验证、授权记忆迁移与回滚仍是M6和production release gates的前置项；当前R01-R09生产登记保持NOT_RUN，release_gate保持BLOCK。
 
