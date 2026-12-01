@@ -386,7 +386,7 @@
     "tests/test_source_boundary.py": "bbba9557378adacf1ed6cff9a56c1735d2713634766357d4babdd62491d6581f",
     "tests/test_source_boundary_mutations.py": "20f6b24da7d0bced4d072c4a3827eb2c252dfc318ee644a7befbc86085e866a1",
     "tests/test_source_ref.py": "feac19a029d20940211d756eaf78fa5d26873bfff66989b288465220093cd70a",
-    "tests/test_spec_tree.py": "96eb81c4c7c519afbbd162663fd4ec5b8acf4ce98c99c2fafd69d32f9f7081c6",
+    "tests/test_spec_tree.py": "0134a0e575acbae163fb9c535984072a3f5e0fa6e4d7cf1245cbb3533c4e8921",
     "tests/test_stage_gate.py": "e3452cd7e6aa6ed5234c726397fd76acb91f9f334c6e6c68b77146d980cb9cda",
     "tests/test_stage_gate_mutations.py": "aceabdfc5dcdc03207d09fe7f39674f25358fea075a12b5232a12bb3bdfb35e4",
     "tests/test_stage_ledger.py": "06327fe525a5d62d8fa46f4f996ff0251a5a4b25f789e1a575cf99c9ef9e7b0c",
