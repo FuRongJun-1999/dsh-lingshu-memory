@@ -184,6 +184,55 @@ class ContractsV2Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ct.validate_full_response(handcrafted)
 
+    def test_read_response_rejects_legacy_diagnostic_fields_without_trimming_body(self):
+        # The 1.0 response is intentionally closed: legacy path/BM25/score
+        # diagnostics must not leak through top-level or record-item extras.
+        good = ok_read_resp()
+        self.assertEqual(ct.validate_full_response(good), good)
+        self.assertEqual(good["records"][0]["body"], "hello world")
+
+        for field, value in (("bm25", {"posting_visits": 2}),
+                             ("path_fingerprint", {"paths": ["private/path"]}),
+                             ("paths", ["private/path"])):
+            with self.subTest(location="response", field=field):
+                candidate = copy.deepcopy(good)
+                candidate[field] = value
+                with self.assertRaises(ValueError):
+                    ct.validate_full_response(candidate)
+
+        for field, value in (("score_raw", 0.9),
+                             ("path", "knowledge/item.md"),
+                             ("condition_space", {"attributes": {"region": "west"}})):
+            with self.subTest(location="record", field=field):
+                candidate = copy.deepcopy(good)
+                candidate["records"][0][field] = value
+                with self.assertRaises(ValueError):
+                    ct.validate_full_response(candidate)
+
+        # Projection validation must not truncate permitted body text.
+        full_body = "x" * 4096
+        full_sha = hashlib.sha256(full_body.encode("utf-8")).hexdigest()
+        full = copy.deepcopy(good)
+        full["records"] = [ct.build_untrusted_record(
+            {"id": "n1", "revision": 1, "content_sha": full_sha}, full_body, None)]
+        checked = ct.validate_full_response(full)
+        self.assertEqual(checked["records"][0]["body"], full_body)
+        self.assertEqual(len(checked["records"][0]["body"]), 4096)
+
+    def test_read_schemas_reject_caller_supplied_session_binding(self):
+        common = dict(condition_query=cspace(), time_axis="effective", time_point=A, include_provenance=False)
+        requests = (
+            dict(common, kind="Read.get", node_id="n1"),
+            dict(common, kind="Read.search", query="hello", limit=1),
+            dict(common, kind="Read.expand", node_id="n1", depth=1, limit=1),
+        )
+        for request in requests:
+            with self.subTest(kind=request["kind"]):
+                self.assertEqual(ct.validate_v2_request(request), request)
+                spoofed = dict(request, session="caller-selected-session")
+                with self.assertRaises(ValueError):
+                    ct.validate_v2_request(spoofed)
+
     def test_cancel_and_selfcheck_response_semantics(self):
         cancel_ok = {
             "version": "0.2-full",

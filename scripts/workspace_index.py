@@ -10,7 +10,7 @@ IGNORE = {".git", "__pycache__", ".pytest_cache", ".venv", "artifacts", ".privat
 
 def rendered():
     dirs = {p.name for p in ROOT.iterdir() if p.is_dir() and p.name not in IGNORE}
-    files = {p.name for p in ROOT.iterdir() if p.is_file()} | {"WORKSPACE_INDEX.md"}
+    files = {p.name for p in ROOT.iterdir() if p.is_file() and p.name != ".git"} | {"WORKSPACE_INDEX.md"}
     if dirs != set(DIR_ROLES) or files != set(ROOT_FILES):
         raise ValueError("unregistered or missing roots: " + repr((dirs ^ set(DIR_ROLES), files ^ set(ROOT_FILES))))
     lines = ["# 工作区索引（生成）", "", "先按职责定位文件；新增根目录/文件须改本脚本登记后重生成。", "", "## 目录", ""]

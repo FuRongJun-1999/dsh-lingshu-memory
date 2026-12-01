@@ -85,6 +85,8 @@ def main():
             check(call(send,search)["records"]==[],"foreign search disclosed record")
             injected=send("tools/call",dict(name="shadow_request",arguments=dict(request=read,context=dict(principal="alice"))))
             check(injected["error"]["code"]==-32602,"request can override launch identity")
+            session_override=send("tools/call",dict(name="shadow_request",arguments=dict(request=dict(read,session="caller-selected-session"))))
+            check(session_override["result"]["isError"] is True,"caller-controlled session binding accepted")
             blocked=send("tools/call",dict(name="shadow_request",arguments=dict(request=request)))
             check(blocked["result"]["isError"] is True,"read-only session can write")
         with connect(tmp,"alice") as (c,send):
@@ -99,7 +101,7 @@ def main():
         check(len({a,b,c})==3,"servers are not distinct")
         check(len(rows)==1 and rows[0]["writer_id"]==original["writer_id"] and rows[0]["payload_sha"]==original["content_sha"],"audit disagreement")
         print(json.dumps(dict(schema=1,protocol="2024-11-05",server_pids=[a,b,c],audit_rows=len(rows),
-                              receipt_replay="PASS",authorized_read="PASS",foreign_read="DENIED",identity_override="REJECTED",
+                              receipt_replay="PASS",authorized_read="PASS",foreign_read="DENIED",identity_override="REJECTED",session_override="REJECTED",
                               search_contrast="PASS",dsh_bridge="NOT_RUN",production="NOT_RUN"),sort_keys=True))
 
 
