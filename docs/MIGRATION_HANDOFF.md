@@ -1,6 +1,6 @@
 # 隔离记忆迁移交接
 
-固定上游：[71efd67](https://github.com/FuRongJun-1999/dsh-memory/commit/71efd6785b373a99504b74c61b2c03136d7fd809)。[覆盖清单](<MEMORY_MIGRATION_STATUS.md>)中 44 个顶层入口均有隔离验证子集，0 个可按旧协议调用；这不表示所有动作均已迁移。[中文条件图](<CAPABILITY_GRAPH.md>)的 500 行机检覆盖已登记专属实现，共享实现另列，机检不证明没有漏列依赖。
+历史交接基线：[71efd67](https://github.com/FuRongJun-1999/dsh-memory/commit/71efd6785b373a99504b74c61b2c03136d7fd809)；此页记录该时点的隔离验收。当前 v0.11.2 核心差距见 [版本绑定映射](CORE_COMPATIBILITY_0.11.2.md)。[覆盖清单](<MEMORY_MIGRATION_STATUS.md>)中 44 个顶层入口均有隔离验证子集，0 个可按旧协议调用；这不表示所有动作均已迁移。[中文条件图](<CAPABILITY_GRAPH.md>)的 500 行机检覆盖已登记专属实现，共享实现另列，机检不证明没有漏列依赖。
 
 ## 五条主线验收矩阵
 

@@ -66,14 +66,16 @@ python -m sandbox_runtime.cli --synthetic < request.json
 
 ## dsh-memory 原型
 
-固定源：[71efd678 md_cg/mcp_server.py](https://github.com/FuRongJun-1999/dsh-memory/blob/71efd6785b373a99504b74c61b2c03136d7fd809/md_cg/mcp_server.py)。原型为 DSH/MCP 主链，不等于目标仓接口：
+当前 0.11.2 源码：[mcp_server.py](https://github.com/FuRongJun-1999/dsh-memory/blob/87927e6792cce94b985d02bed1eb7a3b43376151/md_cg/mcp_server.py)。原型为 DSH/MCP 主链，不等于目标仓接口；旧版 0.11.1 文档仅作为历史对照：
 
 - stdio JSON-RPC 2.0，源码声明 MCP 2024-11-05；启动 python -m md_cg.mcp_server，从 MDCG_ROOT / MDCG_ACTOR 读取运行配置。
 - 默认导出 cg、stg 两个基元；可选 full granular surface。操作与参数权威来自 md_cg/op_table.py，调用时应以运行时 tools/list 和固定提交核对，不复制历史散文计数。
 - DSH 插件入口 src/index.ts:apply(ctx, config)；桥接类 src/bridge.ts:LingshuBridge；工具选择 src/tools.ts:selectTools。实际构建入口/依赖以同提交 package.json 为准。
-- npm package @furongjun1999/dsh-memory@0.11.1 提供 bin lingshu、lingshu-init、dsh-memory。工具名别名/安全筛选是原型行为，不是本仓兼容承诺。
+- npm package 当前发布基线为 [@furongjun1999/dsh-memory@0.11.2](https://github.com/FuRongJun-1999/dsh-memory/tree/87927e6792cce94b985d02bed1eb7a3b43376151)（Node >=22.19）；npm 0.11.2 registry package 声明 bin lingshu、lingshu-init、dsh-memory。工具名别名/安全筛选是原型行为，不是本仓兼容承诺。
 - 原型内嵌前端不等于外部稳定 HTTP API；本轮不确认 HTTP 兼容性。
 
 ## 兼容边界
 
-目标仓 spec/compatibility.json 只是一份旧 cg 39 + stg 5 顶层操作候选；其固定上游为 b450d2f4，runtime_ready=false。尤其 cg(read/route/write/forget)、时间轴默认、严格条件默认、验证/审核权限均需逐操作定义/验证。不得把 44 项候选写成已接入接口。
+本页旧 44 项操作候选并非当前 0.11.2 action/参数映射；本轮版本绑定的核心行为差距见 [0.11.2 核心能力映射](CORE_COMPATIBILITY_0.11.2.md)。
+
+目标仓 spec/compatibility.json 是旧 cg/stg 顶层操作候选快照，runtime_ready=false；不覆盖本页当前基准 0.11.2 的所有 action、参数和别名。按 [0.11.2 核心能力映射](CORE_COMPATIBILITY_0.11.2.md)逐项增补版本绑定的行为证据。时间轴、条件、验证、审核和权限均需逐操作定义/验证，不能把候选数目写成已接入接口。

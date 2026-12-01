@@ -1,0 +1,1493 @@
+{
+  "branch": "feat/lingshu-1.0-v0.11.2-compat",
+  "branch_head": "c406b629b28230288d6e322cffbe15e7a67033d0",
+  "branch_status": "## feat/lingshu-1.0-v0.11.2-compat...origin/main\n M README.md\n M docs/FUNCTION_MAP.md\n M docs/INTERFACE_REFERENCE.md\n M docs/MIGRATION_HANDOFF.md\n M scripts/spec-tree.lock.json\n M scripts/workspace_index.py\n M spec/context_acceptance.json\n?? docs/CORE_COMPATIBILITY_0.11.2.md\n?? docs/V0112_VALIDATION_EVIDENCE.md\n?? docs/validation_receipt_current.json\n?? framework/degrade_guard.py\n?? tests/test_degrade_guard.py\n?? tests/test_workspace_index.py\n",
+  "c5_refresh_job": "h_dsh端_灵枢迭代_验证单元_0601",
+  "c5_report_sha256": "ce66df51322cf77d60b7e6959ff82d8781a4d779a2c22ee6d728d84f2b87acd8",
+  "commands": [
+    {
+      "argv": [
+        "python",
+        "-X",
+        "utf8",
+        "-B",
+        "scripts/context_acceptance.py"
+      ],
+      "exit_code": 0,
+      "label": "C5 snapshot verification",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_tail": "",
+      "stdout_bytes": 22796,
+      "stdout_sha256": "a19fccd4d92759ef9f62a3d011cd2c9985b10841adccc598a55938279992fbf4",
+      "stdout_tail": "aa6ed5234c726397fd76acb91f9f334c6e6c68b77146d980cb9cda\", \"tests/test_stage_gate_mutations.py\": \"aceabdfc5dcdc03207d09fe7f39674f25358fea075a12b5232a12bb3bdfb35e4\", \"tests/test_stage_ledger.py\": \"06327fe525a5d62d8fa46f4f996ff0251a5a4b25f789e1a575cf99c9ef9e7b0c\", \"tests/test_state_chain.py\": \"57f45e12b2e2dcdbb472444baad365c5f3dd51a6de9c20e4e716ec3f53e8fe74\", \"tests/test_state_event_port.py\": \"99cc61488ae2435e78e9bf5fb5c6686bad257412b45791dc36f9b176d37bfa75\", \"tests/test_state_lease.py\": \"b47684515dcbe9ee4c630b933094990e7dac8e6cb94f70901a1b039487f48953\", \"tests/test_task_progress.py\": \"6a6025a4849eed826dd61abc711bb8a13c6112669172ccdae029bd32e6c852da\", \"tests/test_theory_declaration.py\": \"15f0f1b5a86aa422047c2ae3a6ecb785c81c4b9b5d07a39cb2d4dc9f9a1221fe\", \"tests/test_time_anchors.py\": \"ec53f80503b822bdc31e5d2c25d8c74222c338acb3400a9688bda0ca0348156f\", \"tests/test_time_consistency.py\": \"f383803472c4b2a1834c781fd3fbcd1faf8a0238a4e043e4ed97f80528ed43c7\", \"tests/test_time_relation.py\": \"0e2d87959aff3cd289019903b165939fa8e4fc789fe60e78e0e351e141d609cd\", \"tests/test_verification_age.py\": \"f5a6c40fd37f8940658931d526e6901e1c75234fc502089263d3f5f8412877e6\", \"tests/test_verification_capability.py\": \"acf3812a3e73e457cbc5751134809bc186134a4c701e997357bb962bdcee0cde\", \"tests/test_whitebox_probe.py\": \"0d7fac5b3bf400cdc40044d4f5d9d9ebb2362268e9e24c61bdc24a82f1a030ed\", \"tests/test_workspace_index.py\": \"ce683bc558d9baf08e1e8d08786aa55cb491d85b16f5ef0d6ec9bff1063f851a\", \"tests/test_write_token.py\": \"cbb82cde7e1933c11fbfdb647dcaa58f695555767d0938c42450735218c10a8a\", \"tests/test_writer_receipt.py\": \"24cff9f460f7a4d4b70995517f155257f4fe3d3f0131e667214c3a4218751cc6\", \"tests/test_writer_status.py\": \"f9062a9a9d2d7009816ed6bdcb0d98d1838531a5281638168abbdadb1d9da553\"}, \"verdict\": \"ISOLATED_ACCEPTED\"}\n"
+    },
+    {
+      "argv": [
+        "python",
+        "-X",
+        "utf8",
+        "-B",
+        "scripts/spec_tree.py"
+      ],
+      "exit_code": 0,
+      "label": "spec-tree locked inventory",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_tail": "",
+      "stdout_bytes": 44,
+      "stdout_sha256": "4cd733d0fee944bf45fb46351f98a0ecb7b481961f1f70a096285c60f8f3e5be",
+      "stdout_tail": "{\"added\": [], \"changed\": [], \"missing\": []}\n"
+    },
+    {
+      "argv": [
+        "python",
+        "-X",
+        "utf8",
+        "-B",
+        "scripts/check_all.py"
+      ],
+      "exit_code": 0,
+      "label": "all mandatory repository gates and all unit tests",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_tail": "",
+      "stdout_bytes": 73415,
+      "stdout_sha256": "c2ff7ea7ccce8994f9b8ea286591d708d1a299a53a241fd51bb68f5fc1e58d08",
+      "stdout_tail": "est_whitebox_probe.WhiteboxProbeTests.test_verified_receipt_has_no_text) ... ok\ntest_git_metadata_directory_is_not_a_business_root_directory (test_workspace_index.WorkspaceIndexTests.test_git_metadata_directory_is_not_a_business_root_directory) ... ok\ntest_git_metadata_file_is_not_a_business_root_file (test_workspace_index.WorkspaceIndexTests.test_git_metadata_file_is_not_a_business_root_file) ... ok\ntest_unregistered_root_file_is_still_rejected (test_workspace_index.WorkspaceIndexTests.test_unregistered_root_file_is_still_rejected) ... ok\ntest_complete_commit_and_cancellation_do_not_reapply (test_write_token.WriteTokenTests.test_complete_commit_and_cancellation_do_not_reapply) ... ok\ntest_first_apply_requires_both_evidence_sources_clear (test_write_token.WriteTokenTests.test_first_apply_requires_both_evidence_sources_clear) ... ok\ntest_mutants_change_the_intent_and_replay_decisions (test_write_token.WriteTokenTests.test_mutants_change_the_intent_and_replay_decisions) ... ok\ntest_replay_preserves_original_writer_across_two_instances (test_writer_receipt.WriterReceiptTests.test_replay_preserves_original_writer_across_two_instances) ... ok\ntest_freshness_ownership_and_receipts (test_writer_status.WriterStatusTests.test_freshness_ownership_and_receipts) ... ok\ntest_requires_synthetic_and_nonempty_identity (test_writer_status.WriterStatusTests.test_requires_synthetic_and_nonempty_identity) ... ok\ntest_spawned_writers_on_shared_root_remain_distinguishable (test_writer_status.WriterStatusTests.test_spawned_writers_on_shared_root_remain_distinguishable) ... ok\n\n----------------------------------------------------------------------\nRan 509 tests in 135.364s\n\nOK\nSPECIFICATION TOOLS: PASS\nPRODUCTION RUNTIME GATES: NOT_RUN (isolated synthetic stores are not production acceptance)\n",
+      "test_summary": "Ran 509 tests in 135.364s\n\nOK"
+    },
+    {
+      "argv": [
+        "python",
+        "-X",
+        "utf8",
+        "-B",
+        "scripts/public_guard.py"
+      ],
+      "exit_code": 0,
+      "label": "public privacy and local link guard",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_tail": "",
+      "stdout_bytes": 66,
+      "stdout_sha256": "d2bffb07caa2a708284a56e8d9a5010a93490eff81927ab698edd3a05688113d",
+      "stdout_tail": "PASS: content + privacy scans; local links; 283 public candidates\n"
+    },
+    {
+      "argv": [
+        "python",
+        "-X",
+        "utf8",
+        "-B",
+        "scripts/workspace_index.py"
+      ],
+      "exit_code": 0,
+      "label": "workspace index guard",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_tail": "",
+      "stdout_bytes": 22,
+      "stdout_sha256": "3972c689157fe6f5d5bcb1a102e82a370c4fee484b59f12288b7ce2804a8404c",
+      "stdout_tail": "PASS: workspace index\n"
+    },
+    {
+      "argv": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "label": "patch whitespace guard",
+      "stderr_bytes": 241,
+      "stderr_sha256": "235736f33a2cfbda74a63ba34f248167f7464c82f7494c8e6e796c17c7ba2b6f",
+      "stderr_tail": "warning: in the working copy of 'scripts/spec-tree.lock.json', CRLF will be replaced by LF the next time Git touches it\nwarning: in the working copy of 'spec/context_acceptance.json', CRLF will be replaced by LF the next time Git touches it\n",
+      "stdout_bytes": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_tail": ""
+    },
+    {
+      "argv": [
+        "python",
+        "-X",
+        "utf8",
+        "-B",
+        "scripts/docker_context_lab.py"
+      ],
+      "exit_code": 0,
+      "label": "Docker Linux context/action lab",
+      "production_snippet": "\"production\": \"NOT_RUN\", \"promotion_preview_tests\": 3, \"propagation_preview_tests\": 3, \"protection_check_tests\": 3, \"python_declaration_tests\": 3, \"recent_window_tests\": 3, \"relati",
+      "source_sha_snippet": "\"source_sha\": \"88693b22d8c2c2d8f6350aa2e352509be767b56eb78ea40f75c14d3a5ce10074\"}\n",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_tail": "",
+      "stdout_bytes": 1774,
+      "stdout_sha256": "9024db62a21171d3634c02beb1e726a68544bdce35703d394ef47ead42a26584",
+      "stdout_tail": "{\"base\": \"c406b629b28230288d6e322cffbe15e7a67033d0\", \"collected_sha\": \"2697ea3a6fddbb00c5fb415f76c71785cfe0705dadbb0cca3ba337d5e945a2c5\", \"image\": \"sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937\", \"run\": {\"anchor_tests\": 3, \"calibration_report_tests\": 3, \"cases\": {\"ready\": {\"exit\": 0, \"operations\": [\"search\", \"get\", \"search\", \"get\", \"get\"], \"reason\": null, \"status\": \"ready\"}, \"wrong_version\": {\"exit\": 3, \"operations\": [\"search\", \"get\", \"search\", \"get\"], \"reason\": \"EVIDENCE_GAP\", \"status\": \"blocked\"}, \"zero_calls\": {\"exit\": 3, \"operations\": [], \"reason\": \"BUDGET\", \"status\": \"blocked\"}}, \"causal_path_tests\": 3, \"ccg_review_preview_tests\": 3, \"condition_conflict_tests\": 3, \"condition_history_tests\": 3, \"document_section_tests\": 3, \"dsh_model_loop\": \"NOT_RUN\", \"edge_tests\": 3, \"evidence_audit_tests\": 3, \"export_locator_tests\": 3, \"file_tests\": 4, \"goal_list_tests\": 3, \"heartbeat_status_tests\": 3, \"help_tests\": 3, \"identity_profile_tests\": 3, \"index_info_tests\": 3, \"ingest_preview_tests\": 3, \"insight_rate_tests\": 3, \"lineage_tests\": 3, \"prediction_stats_tests\": 3, \"production\": \"NOT_RUN\", \"promotion_preview_tests\": 3, \"propagation_preview_tests\": 3, \"protection_check_tests\": 3, \"python_declaration_tests\": 3, \"recent_window_tests\": 3, \"relation_tests\": 3, \"review_records_tests\": 3, \"route_tests\": 3, \"self_state_card_tests\": 3, \"session_resume_tests\": 3, \"source_ref_tests\": 3, \"state_chain_tests\": 4, \"state_event_tests\": 4, \"state_lease_tests\": 3, \"status_tests\": 3, \"task_progress_tests\": 3, \"theory_declaration_tests\": 3, \"time_check_tests\": 3, \"timeline_tests\": 3, \"verification_age_tests\": 3, \"verification_tests\": 3, \"whitebox_probe_tests\": 3}, \"source_sha\": \"88693b22d8c2c2d8f6350aa2e352509be767b56eb78ea40f75c14d3a5ce10074\"}\n"
+    },
+    {
+      "argv": [
+        "python",
+        "-X",
+        "utf8",
+        "-B",
+        "scripts/docker_process_lab.py"
+      ],
+      "exit_code": 0,
+      "label": "Docker Linux process-kill lab",
+      "production_snippet": "\"production\": \"NOT_RUN\", \"python\": \"3.11.18\", \"schema\": 2}, \"source_sha\": \"2697ea3a6fddbb00c5fb415f76c71785cfe0705dadbb0cca3ba337d5e945a2c5\", \"working_tree_changes\": true}\n",
+      "source_sha_snippet": "\"source_sha\": \"2697ea3a6fddbb00c5fb415f76c71785cfe0705dadbb0cca3ba337d5e945a2c5\", \"working_tree_changes\": true}\n",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_tail": "",
+      "stdout_bytes": 1568,
+      "stdout_sha256": "9e8eecabe3f5ea8896be43d0a7586c77cc503ab5a03b331d80f587f0ec4f1873",
+      "stdout_tail": "{\"base\": \"c406b629b28230288d6e322cffbe15e7a67033d0\", \"image\": \"sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937\", \"isolation\": \"read-only source copy; task-local tmpfs; no network; non-root\", \"run\": {\"cases\": [{\"audit_rows\": 0, \"commit_status\": \"unknown\", \"exit\": -9, \"foreign_denied\": true, \"killed_pid\": 7, \"original_writer_preserved\": false, \"point\": \"manifest:before_replace\", \"reader_pid\": 8}, {\"audit_rows\": 1, \"commit_status\": \"committed\", \"exit\": -9, \"foreign_denied\": true, \"killed_pid\": 9, \"original_writer_preserved\": true, \"point\": \"manifest:after_replace\", \"reader_pid\": 10}, {\"audit_rows\": 1, \"commit_status\": \"committed\", \"exit\": -9, \"foreign_denied\": true, \"killed_pid\": 11, \"original_writer_preserved\": true, \"point\": \"audit:after_append\", \"reader_pid\": 12}], \"dsh_host\": \"NOT_RUN\", \"governance_cases\": [{\"audit_rows\": 1, \"commit_status\": \"unknown\", \"exit\": -9, \"killed_pid\": 13, \"point\": \"manifest:before_replace\", \"read_after\": \"visible\", \"reader_pid\": 14}, {\"audit_rows\": 2, \"commit_status\": \"committed\", \"exit\": -9, \"killed_pid\": 15, \"point\": \"manifest:after_replace\", \"read_after\": \"denied\", \"reader_pid\": 16}, {\"audit_rows\": 2, \"commit_status\": \"committed\", \"exit\": -9, \"killed_pid\": 17, \"point\": \"audit:after_append\", \"read_after\": \"denied\", \"reader_pid\": 18}], \"kernel\": \"6.18.40.1-microsoft-standard-WSL2\", \"os\": \"linux\", \"power_loss\": \"NOT_RUN\", \"production\": \"NOT_RUN\", \"python\": \"3.11.18\", \"schema\": 2}, \"source_sha\": \"2697ea3a6fddbb00c5fb415f76c71785cfe0705dadbb0cca3ba337d5e945a2c5\", \"working_tree_changes\": true}\n",
+      "working_tree_changes_snippet": "\"working_tree_changes\": true}\n"
+    },
+    {
+      "argv": [
+        "python",
+        "-X",
+        "utf8",
+        "-B",
+        "scripts/docker_mcp_lab.py"
+      ],
+      "exit_code": 0,
+      "label": "Docker Linux MCP wire lab",
+      "production_snippet": "\"production\": \"NOT_RUN\", \"protocol\": \"2024-11-05\", \"receipt_replay\": \"PASS\", \"schema\": 1, \"search_contrast\": \"PASS\", \"server_pids\": [7, 8, 9]}, \"source_sha\": \"675e0a02d84a61cd33452",
+      "source_sha_snippet": "\"source_sha\": \"675e0a02d84a61cd3345227dbed208f169de5371a80ac75b8cc057716b5f44d1\", \"working_tree_changes\": true}\n",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_tail": "",
+      "stdout_bytes": 555,
+      "stdout_sha256": "e08c0f3e6b751b6bec3a80e0c6e6b0e7a6dea086f5c7268b6091dbd943596bca",
+      "stdout_tail": "{\"base\": \"c406b629b28230288d6e322cffbe15e7a67033d0\", \"dependencies_sha\": null, \"image\": \"sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937\", \"run\": {\"audit_rows\": 1, \"authorized_read\": \"PASS\", \"dsh_bridge\": \"NOT_RUN\", \"foreign_read\": \"DENIED\", \"identity_override\": \"REJECTED\", \"production\": \"NOT_RUN\", \"protocol\": \"2024-11-05\", \"receipt_replay\": \"PASS\", \"schema\": 1, \"search_contrast\": \"PASS\", \"server_pids\": [7, 8, 9]}, \"source_sha\": \"675e0a02d84a61cd3345227dbed208f169de5371a80ac75b8cc057716b5f44d1\", \"working_tree_changes\": true}\n",
+      "working_tree_changes_snippet": "\"working_tree_changes\": true}\n"
+    },
+    {
+      "argv": [
+        "python",
+        "-X",
+        "utf8",
+        "-B",
+        "scripts/docker_mcp_lab.py",
+        "--with-dsh"
+      ],
+      "exit_code": 0,
+      "label": "Docker Linux official DSH tool pipeline",
+      "production_snippet": "\"production\": \"NOT_RUN\", \"reader_tool\": \"mcp__fixture_reader__shadow_request\", \"receipt_replay\": \"PASS\", \"reconnected_server_pid\": 21, \"search_contrast\": \"PASS\", \"transitions\": [\"r",
+      "source_sha_snippet": "\"source_sha\": \"7028186c409265a97c10177a6f8d6b8d8cb41f531d20b6a66ac2664bb94f5f5b\", \"working_tree_changes\": true}\n",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_tail": "",
+      "stdout_bytes": 789,
+      "stdout_sha256": "f4f695c115ab8f95f080d97f78007c7d309fa4b6813581e9b39196866308598d",
+      "stdout_tail": "{\"base\": \"c406b629b28230288d6e322cffbe15e7a67033d0\", \"dependencies_sha\": \"967aa75c6254f28a32472276a274d9668d215ce038f50047f1c0abcf29f75ed1\", \"image\": \"sha256:64af3819f9275802414d7cdc38c27e9d82bd564dec4d4da87d008255d36c63b4\", \"run\": {\"audit_rows\": 1, \"authorized_read\": \"PASS\", \"client_pid\": 1, \"dsh_model_loop\": \"NOT_RUN\", \"dsh_tool_pipeline\": \"PASS\", \"first_server_pid\": 19, \"foreign_read\": \"DENIED\", \"owner_tool\": \"mcp__fixture_owner__shadow_request\", \"production\": \"NOT_RUN\", \"reader_tool\": \"mcp__fixture_reader__shadow_request\", \"receipt_replay\": \"PASS\", \"reconnected_server_pid\": 21, \"search_contrast\": \"PASS\", \"transitions\": [\"reconnecting\", \"connecting\", \"connected\"]}, \"source_sha\": \"7028186c409265a97c10177a6f8d6b8d8cb41f531d20b6a66ac2664bb94f5f5b\", \"working_tree_changes\": true}\n",
+      "working_tree_changes_snippet": "\"working_tree_changes\": true}\n"
+    }
+  ],
+  "docker_linux_replay_0622": {
+    "commands": [
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/docker_context_lab.py"
+        ],
+        "exit_code": 0,
+        "label": "context",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "9024db62a21171d3634c02beb1e726a68544bdce35703d394ef47ead42a26584",
+        "stdout_tail": "{\"base\": \"c406b629b28230288d6e322cffbe15e7a67033d0\", \"collected_sha\": \"2697ea3a6fddbb00c5fb415f76c71785cfe0705dadbb0cca3ba337d5e945a2c5\", \"image\": \"sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937\", \"run\": {\"anchor_tests\": 3, \"calibration_report_tests\": 3, \"cases\": {\"ready\": {\"exit\": 0, \"operations\": [\"search\", \"get\", \"search\", \"get\", \"get\"], \"reason\": null, \"status\": \"ready\"}, \"wrong_version\": {\"exit\": 3, \"operations\": [\"search\", \"get\", \"search\", \"get\"], \"reason\": \"EVIDENCE_GAP\", \"status\": \"blocked\"}, \"zero_calls\": {\"exit\": 3, \"operations\": [], \"reason\": \"BUDGET\", \"status\": \"blocked\"}}, \"causal_path_tests\": 3, \"ccg_review_preview_tests\": 3, \"condition_conflict_tests\": 3, \"condition_history_tests\": 3, \"document_section_tests\": 3, \"dsh_model_loop\": \"NOT_RUN\", \"edge_tests\": 3, \"evidence_audit_tests\": 3, \"export_locator_tests\": 3, \"file_tests\": 4, \"goal_list_tests\": 3, \"heartbeat_status_tests\": 3, \"help_tests\": 3, \"identity_profile_tests\": 3, \"index_info_tests\": 3, \"ingest_preview_tests\": 3, \"insight_rate_tests\": 3, \"lineage_tests\": 3, \"prediction_stats_tests\": 3, \"production\": \"NOT_RUN\", \"promotion_preview_tests\": 3, \"propagation_preview_tests\": 3, \"protection_check_tests\": 3, \"python_declaration_tests\": 3, \"recent_window_tests\": 3, \"relation_tests\": 3, \"review_records_tests\": 3, \"route_tests\": 3, \"self_state_card_tests\": 3, \"session_resume_tests\": 3, \"source_ref_tests\": 3, \"state_chain_tests\": 4, \"state_event_tests\": 4, \"state_lease_tests\": 3, \"status_tests\": 3, \"task_progress_tests\": 3, \"theory_declaration_tests\": 3, \"time_check_tests\": 3, \"timeline_tests\": 3, \"verification_age_tests\": 3, \"verification_tests\": 3, \"whitebox_probe_tests\": 3}, \"source_sha\": \"88693b22d8c2c2d8f6350aa2e352509be767b56eb78ea40f75c14d3a5ce10074\"}\n"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/docker_process_lab.py"
+        ],
+        "exit_code": 0,
+        "label": "process",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "9e8eecabe3f5ea8896be43d0a7586c77cc503ab5a03b331d80f587f0ec4f1873",
+        "stdout_tail": "{\"base\": \"c406b629b28230288d6e322cffbe15e7a67033d0\", \"image\": \"sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937\", \"isolation\": \"read-only source copy; task-local tmpfs; no network; non-root\", \"run\": {\"cases\": [{\"audit_rows\": 0, \"commit_status\": \"unknown\", \"exit\": -9, \"foreign_denied\": true, \"killed_pid\": 7, \"original_writer_preserved\": false, \"point\": \"manifest:before_replace\", \"reader_pid\": 8}, {\"audit_rows\": 1, \"commit_status\": \"committed\", \"exit\": -9, \"foreign_denied\": true, \"killed_pid\": 9, \"original_writer_preserved\": true, \"point\": \"manifest:after_replace\", \"reader_pid\": 10}, {\"audit_rows\": 1, \"commit_status\": \"committed\", \"exit\": -9, \"foreign_denied\": true, \"killed_pid\": 11, \"original_writer_preserved\": true, \"point\": \"audit:after_append\", \"reader_pid\": 12}], \"dsh_host\": \"NOT_RUN\", \"governance_cases\": [{\"audit_rows\": 1, \"commit_status\": \"unknown\", \"exit\": -9, \"killed_pid\": 13, \"point\": \"manifest:before_replace\", \"read_after\": \"visible\", \"reader_pid\": 14}, {\"audit_rows\": 2, \"commit_status\": \"committed\", \"exit\": -9, \"killed_pid\": 15, \"point\": \"manifest:after_replace\", \"read_after\": \"denied\", \"reader_pid\": 16}, {\"audit_rows\": 2, \"commit_status\": \"committed\", \"exit\": -9, \"killed_pid\": 17, \"point\": \"audit:after_append\", \"read_after\": \"denied\", \"reader_pid\": 18}], \"kernel\": \"6.18.40.1-microsoft-standard-WSL2\", \"os\": \"linux\", \"power_loss\": \"NOT_RUN\", \"production\": \"NOT_RUN\", \"python\": \"3.11.18\", \"schema\": 2}, \"source_sha\": \"2697ea3a6fddbb00c5fb415f76c71785cfe0705dadbb0cca3ba337d5e945a2c5\", \"working_tree_changes\": true}\n"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/docker_mcp_lab.py"
+        ],
+        "exit_code": 0,
+        "label": "mcp",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "e08c0f3e6b751b6bec3a80e0c6e6b0e7a6dea086f5c7268b6091dbd943596bca",
+        "stdout_tail": "{\"base\": \"c406b629b28230288d6e322cffbe15e7a67033d0\", \"dependencies_sha\": null, \"image\": \"sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937\", \"run\": {\"audit_rows\": 1, \"authorized_read\": \"PASS\", \"dsh_bridge\": \"NOT_RUN\", \"foreign_read\": \"DENIED\", \"identity_override\": \"REJECTED\", \"production\": \"NOT_RUN\", \"protocol\": \"2024-11-05\", \"receipt_replay\": \"PASS\", \"schema\": 1, \"search_contrast\": \"PASS\", \"server_pids\": [7, 8, 9]}, \"source_sha\": \"675e0a02d84a61cd3345227dbed208f169de5371a80ac75b8cc057716b5f44d1\", \"working_tree_changes\": true}\n"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/docker_mcp_lab.py",
+          "--with-dsh"
+        ],
+        "exit_code": 0,
+        "label": "dsh_pipeline",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "f4f695c115ab8f95f080d97f78007c7d309fa4b6813581e9b39196866308598d",
+        "stdout_tail": "{\"base\": \"c406b629b28230288d6e322cffbe15e7a67033d0\", \"dependencies_sha\": \"967aa75c6254f28a32472276a274d9668d215ce038f50047f1c0abcf29f75ed1\", \"image\": \"sha256:64af3819f9275802414d7cdc38c27e9d82bd564dec4d4da87d008255d36c63b4\", \"run\": {\"audit_rows\": 1, \"authorized_read\": \"PASS\", \"client_pid\": 1, \"dsh_model_loop\": \"NOT_RUN\", \"dsh_tool_pipeline\": \"PASS\", \"first_server_pid\": 19, \"foreign_read\": \"DENIED\", \"owner_tool\": \"mcp__fixture_owner__shadow_request\", \"production\": \"NOT_RUN\", \"reader_tool\": \"mcp__fixture_reader__shadow_request\", \"receipt_replay\": \"PASS\", \"reconnected_server_pid\": 21, \"search_contrast\": \"PASS\", \"transitions\": [\"reconnecting\", \"connecting\", \"connected\"]}, \"source_sha\": \"7028186c409265a97c10177a6f8d6b8d8cb41f531d20b6a66ac2664bb94f5f5b\", \"working_tree_changes\": true}\n"
+      }
+    ],
+    "failed_checks": [],
+    "job_id": "h_dsh端_灵枢迭代_验证单元_0622",
+    "scope": "synthetic fixtures only; source bind read-only; workload containers run offline, non-root, with task-local tmpfs; --with-dsh prepares locked dependencies in a separate temporary container via public npm with lifecycle scripts disabled; no production store, credentials, host repository, or Docker socket is mounted",
+    "status": "PASS"
+  },
+  "docker_linux_replay_current": {
+    "commands": [
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/docker_context_lab.py"
+        ],
+        "docker_summary": {
+          "base": "c406b629b28230288d6e322cffbe15e7a67033d0",
+          "collected_sha": "854ed6cd4643c3242ce6f96daa25dffca6f4f3dd58f8d49bb5dce3671840ec4d",
+          "image": "sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937",
+          "run": {
+            "anchor_tests": 3,
+            "calibration_report_tests": 3,
+            "cases": {
+              "ready": {
+                "exit": 0,
+                "operations": [
+                  "search",
+                  "get",
+                  "search",
+                  "get",
+                  "get"
+                ],
+                "reason": null,
+                "status": "ready"
+              },
+              "wrong_version": {
+                "exit": 3,
+                "operations": [
+                  "search",
+                  "get",
+                  "search",
+                  "get"
+                ],
+                "reason": "EVIDENCE_GAP",
+                "status": "blocked"
+              },
+              "zero_calls": {
+                "exit": 3,
+                "operations": [],
+                "reason": "BUDGET",
+                "status": "blocked"
+              }
+            },
+            "causal_path_tests": 3,
+            "ccg_review_preview_tests": 3,
+            "condition_conflict_tests": 3,
+            "condition_history_tests": 3,
+            "document_section_tests": 3,
+            "dsh_model_loop": "NOT_RUN",
+            "edge_tests": 3,
+            "evidence_audit_tests": 3,
+            "export_locator_tests": 3,
+            "file_tests": 4,
+            "goal_list_tests": 3,
+            "heartbeat_status_tests": 3,
+            "help_tests": 3,
+            "identity_profile_tests": 3,
+            "index_info_tests": 3,
+            "ingest_preview_tests": 3,
+            "insight_rate_tests": 3,
+            "lineage_tests": 3,
+            "prediction_stats_tests": 3,
+            "production": "NOT_RUN",
+            "promotion_preview_tests": 3,
+            "propagation_preview_tests": 3,
+            "protection_check_tests": 3,
+            "python_declaration_tests": 3,
+            "recent_window_tests": 3,
+            "relation_tests": 3,
+            "review_records_tests": 3,
+            "route_tests": 3,
+            "self_state_card_tests": 3,
+            "session_resume_tests": 3,
+            "source_ref_tests": 3,
+            "state_chain_tests": 4,
+            "state_event_tests": 4,
+            "state_lease_tests": 3,
+            "status_tests": 3,
+            "task_progress_tests": 3,
+            "theory_declaration_tests": 3,
+            "time_check_tests": 3,
+            "timeline_tests": 3,
+            "verification_age_tests": 3,
+            "verification_tests": 3,
+            "whitebox_probe_tests": 3
+          },
+          "source_sha": "b1b99a22df5eca33c975bedf4063690d608c5632aa2838efd0107cf653db8be7"
+        },
+        "exit_code": 0,
+        "label": "docker_context",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "dc8bb06bd68d846a8f2b9b9251a83de340bfc7b94ec36b909edaab2cca725c15",
+        "stdout_tail": "{\"base\": \"c406b629b28230288d6e322cffbe15e7a67033d0\", \"collected_sha\": \"854ed6cd4643c3242ce6f96daa25dffca6f4f3dd58f8d49bb5dce3671840ec4d\", \"image\": \"sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937\", \"run\": {\"anchor_tests\": 3, \"calibration_report_tests\": 3, \"cases\": {\"ready\": {\"exit\": 0, \"operations\": [\"search\", \"get\", \"search\", \"get\", \"get\"], \"reason\": null, \"status\": \"ready\"}, \"wrong_version\": {\"exit\": 3, \"operations\": [\"search\", \"get\", \"search\", \"get\"], \"reason\": \"EVIDENCE_GAP\", \"status\": \"blocked\"}, \"zero_calls\": {\"exit\": 3, \"operations\": [], \"reason\": \"BUDGET\", \"status\": \"blocked\"}}, \"causal_path_tests\": 3, \"ccg_review_preview_tests\": 3, \"condition_conflict_tests\": 3, \"condition_history_tests\": 3, \"document_section_tests\": 3, \"dsh_model_loop\": \"NOT_RUN\", \"edge_tests\": 3, \"evidence_audit_tests\": 3, \"export_locator_tests\": 3, \"file_tests\": 4, \"goal_list_tests\": 3, \"heartbeat_status_tests\": 3, \"help_tests\": 3, \"identity_profile_tests\": 3, \"index_info_tests\": 3, \"ingest_preview_tests\": 3, \"insight_rate_tests\": 3, \"lineage_tests\": 3, \"prediction_stats_tests\": 3, \"production\": \"NOT_RUN\", \"promotion_preview_tests\": 3, \"propagation_preview_tests\": 3, \"protection_check_tests\": 3, \"python_declaration_tests\": 3, \"recent_window_tests\": 3, \"relation_tests\": 3, \"review_records_tests\": 3, \"route_tests\": 3, \"self_state_card_tests\": 3, \"session_resume_tests\": 3, \"source_ref_tests\": 3, \"state_chain_tests\": 4, \"state_event_tests\": 4, \"state_lease_tests\": 3, \"status_tests\": 3, \"task_progress_tests\": 3, \"theory_declaration_tests\": 3, \"time_check_tests\": 3, \"timeline_tests\": 3, \"verification_age_tests\": 3, \"verification_tests\": 3, \"whitebox_probe_tests\": 3}, \"source_sha\": \"b1b99a22df5eca33c975bedf4063690d608c5632aa2838efd0107cf653db8be7\"}\n"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/docker_process_lab.py"
+        ],
+        "docker_summary": {
+          "base": "c406b629b28230288d6e322cffbe15e7a67033d0",
+          "image": "sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937",
+          "isolation": "read-only source copy; task-local tmpfs; no network; non-root",
+          "run": {
+            "cases": [
+              {
+                "audit_rows": 0,
+                "commit_status": "unknown",
+                "exit": -9,
+                "foreign_denied": true,
+                "killed_pid": 7,
+                "original_writer_preserved": false,
+                "point": "manifest:before_replace",
+                "reader_pid": 8
+              },
+              {
+                "audit_rows": 1,
+                "commit_status": "committed",
+                "exit": -9,
+                "foreign_denied": true,
+                "killed_pid": 9,
+                "original_writer_preserved": true,
+                "point": "manifest:after_replace",
+                "reader_pid": 10
+              },
+              {
+                "audit_rows": 1,
+                "commit_status": "committed",
+                "exit": -9,
+                "foreign_denied": true,
+                "killed_pid": 11,
+                "original_writer_preserved": true,
+                "point": "audit:after_append",
+                "reader_pid": 12
+              }
+            ],
+            "dsh_host": "NOT_RUN",
+            "governance_cases": [
+              {
+                "audit_rows": 1,
+                "commit_status": "unknown",
+                "exit": -9,
+                "killed_pid": 13,
+                "point": "manifest:before_replace",
+                "read_after": "visible",
+                "reader_pid": 14
+              },
+              {
+                "audit_rows": 2,
+                "commit_status": "committed",
+                "exit": -9,
+                "killed_pid": 15,
+                "point": "manifest:after_replace",
+                "read_after": "denied",
+                "reader_pid": 16
+              },
+              {
+                "audit_rows": 2,
+                "commit_status": "committed",
+                "exit": -9,
+                "killed_pid": 17,
+                "point": "audit:after_append",
+                "read_after": "denied",
+                "reader_pid": 18
+              }
+            ],
+            "kernel": "6.18.40.1-microsoft-standard-WSL2",
+            "os": "linux",
+            "power_loss": "NOT_RUN",
+            "production": "NOT_RUN",
+            "python": "3.11.18",
+            "schema": 2
+          },
+          "source_sha": "854ed6cd4643c3242ce6f96daa25dffca6f4f3dd58f8d49bb5dce3671840ec4d",
+          "working_tree_changes": true
+        },
+        "exit_code": 0,
+        "label": "docker_process",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "db9cf8879be0dac73b61bc21f5b6319fbf5563b34a80462a461e556fa7a7a1ce",
+        "stdout_tail": "{\"base\": \"c406b629b28230288d6e322cffbe15e7a67033d0\", \"image\": \"sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937\", \"isolation\": \"read-only source copy; task-local tmpfs; no network; non-root\", \"run\": {\"cases\": [{\"audit_rows\": 0, \"commit_status\": \"unknown\", \"exit\": -9, \"foreign_denied\": true, \"killed_pid\": 7, \"original_writer_preserved\": false, \"point\": \"manifest:before_replace\", \"reader_pid\": 8}, {\"audit_rows\": 1, \"commit_status\": \"committed\", \"exit\": -9, \"foreign_denied\": true, \"killed_pid\": 9, \"original_writer_preserved\": true, \"point\": \"manifest:after_replace\", \"reader_pid\": 10}, {\"audit_rows\": 1, \"commit_status\": \"committed\", \"exit\": -9, \"foreign_denied\": true, \"killed_pid\": 11, \"original_writer_preserved\": true, \"point\": \"audit:after_append\", \"reader_pid\": 12}], \"dsh_host\": \"NOT_RUN\", \"governance_cases\": [{\"audit_rows\": 1, \"commit_status\": \"unknown\", \"exit\": -9, \"killed_pid\": 13, \"point\": \"manifest:before_replace\", \"read_after\": \"visible\", \"reader_pid\": 14}, {\"audit_rows\": 2, \"commit_status\": \"committed\", \"exit\": -9, \"killed_pid\": 15, \"point\": \"manifest:after_replace\", \"read_after\": \"denied\", \"reader_pid\": 16}, {\"audit_rows\": 2, \"commit_status\": \"committed\", \"exit\": -9, \"killed_pid\": 17, \"point\": \"audit:after_append\", \"read_after\": \"denied\", \"reader_pid\": 18}], \"kernel\": \"6.18.40.1-microsoft-standard-WSL2\", \"os\": \"linux\", \"power_loss\": \"NOT_RUN\", \"production\": \"NOT_RUN\", \"python\": \"3.11.18\", \"schema\": 2}, \"source_sha\": \"854ed6cd4643c3242ce6f96daa25dffca6f4f3dd58f8d49bb5dce3671840ec4d\", \"working_tree_changes\": true}\n"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/docker_mcp_lab.py"
+        ],
+        "docker_summary": {
+          "base": "c406b629b28230288d6e322cffbe15e7a67033d0",
+          "dependencies_sha": null,
+          "image": "sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937",
+          "run": {
+            "audit_rows": 1,
+            "authorized_read": "PASS",
+            "dsh_bridge": "NOT_RUN",
+            "foreign_read": "DENIED",
+            "identity_override": "REJECTED",
+            "production": "NOT_RUN",
+            "protocol": "2024-11-05",
+            "receipt_replay": "PASS",
+            "schema": 1,
+            "search_contrast": "PASS",
+            "server_pids": [
+              7,
+              8,
+              9
+            ],
+            "session_override": "REJECTED"
+          },
+          "source_sha": "2392567f0d0cd5f885e3fea8d8cc8259017e38fa8869f3bda8a7b16651e25974",
+          "working_tree_changes": true
+        },
+        "exit_code": 0,
+        "label": "docker_mcp_wire",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "23222792721a46ccae56c488013f1a41cfc5a97a5d882a7a5d1cf1da5b6c489b",
+        "stdout_tail": "{\"base\": \"c406b629b28230288d6e322cffbe15e7a67033d0\", \"dependencies_sha\": null, \"image\": \"sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937\", \"run\": {\"audit_rows\": 1, \"authorized_read\": \"PASS\", \"dsh_bridge\": \"NOT_RUN\", \"foreign_read\": \"DENIED\", \"identity_override\": \"REJECTED\", \"production\": \"NOT_RUN\", \"protocol\": \"2024-11-05\", \"receipt_replay\": \"PASS\", \"schema\": 1, \"search_contrast\": \"PASS\", \"server_pids\": [7, 8, 9], \"session_override\": \"REJECTED\"}, \"source_sha\": \"2392567f0d0cd5f885e3fea8d8cc8259017e38fa8869f3bda8a7b16651e25974\", \"working_tree_changes\": true}\n"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/docker_mcp_lab.py",
+          "--with-dsh"
+        ],
+        "docker_summary": {
+          "base": "c406b629b28230288d6e322cffbe15e7a67033d0",
+          "dependencies_sha": "967aa75c6254f28a32472276a274d9668d215ce038f50047f1c0abcf29f75ed1",
+          "image": "sha256:64af3819f9275802414d7cdc38c27e9d82bd564dec4d4da87d008255d36c63b4",
+          "run": {
+            "audit_rows": 1,
+            "authorized_read": "PASS",
+            "client_pid": 1,
+            "dsh_model_loop": "NOT_RUN",
+            "dsh_tool_pipeline": "PASS",
+            "first_server_pid": 19,
+            "foreign_read": "DENIED",
+            "owner_tool": "mcp__fixture_owner__shadow_request",
+            "production": "NOT_RUN",
+            "reader_tool": "mcp__fixture_reader__shadow_request",
+            "receipt_replay": "PASS",
+            "reconnected_server_pid": 21,
+            "search_contrast": "PASS",
+            "transitions": [
+              "reconnecting",
+              "connecting",
+              "connected"
+            ]
+          },
+          "source_sha": "50c05cdb3ef317574499fde82c71530abff2e1952f82d70eb0adf18ad9c23acf",
+          "working_tree_changes": true
+        },
+        "exit_code": 0,
+        "label": "docker_official_bridge",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "08746a402efe3d6206df8e0584ca6d719e7bab75517f76cd37f03972e934d009",
+        "stdout_tail": "{\"base\": \"c406b629b28230288d6e322cffbe15e7a67033d0\", \"dependencies_sha\": \"967aa75c6254f28a32472276a274d9668d215ce038f50047f1c0abcf29f75ed1\", \"image\": \"sha256:64af3819f9275802414d7cdc38c27e9d82bd564dec4d4da87d008255d36c63b4\", \"run\": {\"audit_rows\": 1, \"authorized_read\": \"PASS\", \"client_pid\": 1, \"dsh_model_loop\": \"NOT_RUN\", \"dsh_tool_pipeline\": \"PASS\", \"first_server_pid\": 19, \"foreign_read\": \"DENIED\", \"owner_tool\": \"mcp__fixture_owner__shadow_request\", \"production\": \"NOT_RUN\", \"reader_tool\": \"mcp__fixture_reader__shadow_request\", \"receipt_replay\": \"PASS\", \"reconnected_server_pid\": 21, \"search_contrast\": \"PASS\", \"transitions\": [\"reconnecting\", \"connecting\", \"connected\"]}, \"source_sha\": \"50c05cdb3ef317574499fde82c71530abff2e1952f82d70eb0adf18ad9c23acf\", \"working_tree_changes\": true}\n"
+      }
+    ],
+    "dsh_model_loop": "NOT_RUN",
+    "production": "NOT_RUN",
+    "scope": "synthetic fixtures only; offline non-root workload containers; read-only source copy; task-local tmpfs; no production store, credentials, host repository, or Docker socket",
+    "session_spoof_probe": "REJECTED",
+    "status": "PASS"
+  },
+  "expected_branch": "feat/lingshu-1.0-v0.11.2-compat",
+  "expected_target_base": "c406b629b28230288d6e322cffbe15e7a67033d0",
+  "failed_verification_history": [
+    {
+      "job_id": "h_dsh端_灵枢迭代_验证单元_0635",
+      "reason": "New test changed a source digest covered by context acceptance; behavioral checks/demos/contract digest unchanged. The 510-test run exposed ACCEPTANCE_DRIFT; acceptance snapshot was subsequently refreshed from the reviewed isolated run().",
+      "status": "FAIL",
+      "test_summary": "Ran 510 tests in 125.864s; FAILED (failures=1); SPECIFICATION TOOLS: FAIL"
+    },
+    {
+      "job_id": "h_dsh端_灵枢迭代_验证单元_0639",
+      "reason": "510 unittest tests passed after acceptance rebaseline, but the immutable spec-tree check still reported context_acceptance.json changed; spec-tree lock was then updated for that reviewed digest only.",
+      "status": "FAIL",
+      "test_summary": "Ran 510 tests in 142.933s; OK; SPECIFICATION TOOLS: FAIL because spec-tree failed."
+    },
+    {
+      "job_id": "h_dsh端_灵枢迭代_验证单元_0644",
+      "reason": "The editing script successfully added the Read-session schema regression, then stopped because its expected MCP result-output anchor was stale. The MCP wire probe was added after inspecting the actual anchor and passed in later isolated Docker runs.",
+      "status": "FAIL",
+      "test_summary": "Partial edit only: one intended schema test was written; MCP wire case was not yet added; no validation result claimed for this step."
+    }
+  ],
+  "final_full_validation": {
+    "acceptance_snapshot_rebased": "PASS",
+    "branch": "feat/lingshu-1.0-v0.11.2-compat",
+    "branch_head": "c406b629b28230288d6e322cffbe15e7a67033d0",
+    "branch_status": "## feat/lingshu-1.0-v0.11.2-compat...origin/main\n M README.md\n M docs/FUNCTION_MAP.md\n M docs/INTERFACE_REFERENCE.md\n M docs/MIGRATION_HANDOFF.md\n M scripts/linux_mcp_wire_lab.py\n M scripts/spec-tree.lock.json\n M scripts/workspace_index.py\n M spec/context_acceptance.json\n M tests/test_contracts_v2.py\n?? docs/CORE_COMPATIBILITY_0.11.2.md\n?? docs/V0112_VALIDATION_EVIDENCE.md\n?? docs/validation_receipt_current.json\n?? framework/degrade_guard.py\n?? tests/test_degrade_guard.py\n?? tests/test_workspace_index.py\n",
+    "commands": [
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/check_all.py"
+        ],
+        "exit_code": 0,
+        "label": "check_all",
+        "specification_gate": "PASS",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "0801a5b2398f16ada5a4e11b327c46436553e962df5c0fc4a942e63c0d74c78b",
+        "stdout_tail": "clusive_threshold_without_claim_of_corruption) ... ok\ntest_invalid_metadata_distinct_and_stale_mutation_detected (test_verification_age.VerificationAgeTests.test_invalid_metadata_distinct_and_stale_mutation_detected) ... ok\ntest_not_authorized_never_reads_metadata_or_proof (test_verification_age.VerificationAgeTests.test_not_authorized_never_reads_metadata_or_proof) ... ok\ntest_digest_mutant_cannot_pass_the_original_observation (test_verification_capability.VerificationCapabilityTests.test_digest_mutant_cannot_pass_the_original_observation) ... ok\ntest_independent_proof_keeps_all_binding_constraints (test_verification_capability.VerificationCapabilityTests.test_independent_proof_keeps_all_binding_constraints) ... ok\ntest_tampered_proof_cannot_restore_after_reopen (test_verification_capability.VerificationCapabilityTests.test_tampered_proof_cannot_restore_after_reopen) ... ok\ntest_denial_and_revocation_cannot_pass (test_whitebox_probe.WhiteboxProbeTests.test_denial_and_revocation_cannot_pass) ... ok\ntest_nonempty_reply_is_not_enough_and_guard_mutant (test_whitebox_probe.WhiteboxProbeTests.test_nonempty_reply_is_not_enough_and_guard_mutant) ... ok\ntest_verified_receipt_has_no_text (test_whitebox_probe.WhiteboxProbeTests.test_verified_receipt_has_no_text) ... ok\ntest_git_metadata_directory_is_not_a_business_root_directory (test_workspace_index.WorkspaceIndexTests.test_git_metadata_directory_is_not_a_business_root_directory) ... ok\ntest_git_metadata_file_is_not_a_business_root_file (test_workspace_index.WorkspaceIndexTests.test_git_metadata_file_is_not_a_business_root_file) ... ok\ntest_unregistered_root_file_is_still_rejected (test_workspace_index.WorkspaceIndexTests.test_unregistered_root_file_is_still_rejected) ... ok\ntest_complete_commit_and_cancellation_do_not_reapply (test_write_token.WriteTokenTests.test_complete_commit_and_cancellation_do_not_reapply) ... ok\ntest_first_apply_requires_both_evidence_sources_clear (test_write_token.WriteTokenTests.test_first_apply_requires_both_evidence_sources_clear) ... ok\ntest_mutants_change_the_intent_and_replay_decisions (test_write_token.WriteTokenTests.test_mutants_change_the_intent_and_replay_decisions) ... ok\ntest_replay_preserves_original_writer_across_two_instances (test_writer_receipt.WriterReceiptTests.test_replay_preserves_original_writer_across_two_instances) ... ok\ntest_freshness_ownership_and_receipts (test_writer_status.WriterStatusTests.test_freshness_ownership_and_receipts) ... ok\ntest_requires_synthetic_and_nonempty_identity (test_writer_status.WriterStatusTests.test_requires_synthetic_and_nonempty_identity) ... ok\ntest_spawned_writers_on_shared_root_remain_distinguishable (test_writer_status.WriterStatusTests.test_spawned_writers_on_shared_root_remain_distinguishable) ... ok\n\n----------------------------------------------------------------------\nRan 511 tests in 133.389s\n\nOK\nSPECIFICATION TOOLS: PASS\nPRODUCTION RUNTIME GATES: NOT_RUN (isolated synthetic stores are not production acceptance)\n",
+        "test_count": 511,
+        "test_summary": "Ran 511 tests in 133.389s\n\nOK"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/docker_context_lab.py"
+        ],
+        "docker_summary": {
+          "base": "c406b629b28230288d6e322cffbe15e7a67033d0",
+          "collected_sha": "854ed6cd4643c3242ce6f96daa25dffca6f4f3dd58f8d49bb5dce3671840ec4d",
+          "image": "sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937",
+          "run": {
+            "anchor_tests": 3,
+            "calibration_report_tests": 3,
+            "cases": {
+              "ready": {
+                "exit": 0,
+                "operations": [
+                  "search",
+                  "get",
+                  "search",
+                  "get",
+                  "get"
+                ],
+                "reason": null,
+                "status": "ready"
+              },
+              "wrong_version": {
+                "exit": 3,
+                "operations": [
+                  "search",
+                  "get",
+                  "search",
+                  "get"
+                ],
+                "reason": "EVIDENCE_GAP",
+                "status": "blocked"
+              },
+              "zero_calls": {
+                "exit": 3,
+                "operations": [],
+                "reason": "BUDGET",
+                "status": "blocked"
+              }
+            },
+            "causal_path_tests": 3,
+            "ccg_review_preview_tests": 3,
+            "condition_conflict_tests": 3,
+            "condition_history_tests": 3,
+            "document_section_tests": 3,
+            "dsh_model_loop": "NOT_RUN",
+            "edge_tests": 3,
+            "evidence_audit_tests": 3,
+            "export_locator_tests": 3,
+            "file_tests": 4,
+            "goal_list_tests": 3,
+            "heartbeat_status_tests": 3,
+            "help_tests": 3,
+            "identity_profile_tests": 3,
+            "index_info_tests": 3,
+            "ingest_preview_tests": 3,
+            "insight_rate_tests": 3,
+            "lineage_tests": 3,
+            "prediction_stats_tests": 3,
+            "production": "NOT_RUN",
+            "promotion_preview_tests": 3,
+            "propagation_preview_tests": 3,
+            "protection_check_tests": 3,
+            "python_declaration_tests": 3,
+            "recent_window_tests": 3,
+            "relation_tests": 3,
+            "review_records_tests": 3,
+            "route_tests": 3,
+            "self_state_card_tests": 3,
+            "session_resume_tests": 3,
+            "source_ref_tests": 3,
+            "state_chain_tests": 4,
+            "state_event_tests": 4,
+            "state_lease_tests": 3,
+            "status_tests": 3,
+            "task_progress_tests": 3,
+            "theory_declaration_tests": 3,
+            "time_check_tests": 3,
+            "timeline_tests": 3,
+            "verification_age_tests": 3,
+            "verification_tests": 3,
+            "whitebox_probe_tests": 3
+          },
+          "source_sha": "b1b99a22df5eca33c975bedf4063690d608c5632aa2838efd0107cf653db8be7"
+        },
+        "exit_code": 0,
+        "label": "docker_context",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "dc8bb06bd68d846a8f2b9b9251a83de340bfc7b94ec36b909edaab2cca725c15",
+        "stdout_tail": "{\"base\": \"c406b629b28230288d6e322cffbe15e7a67033d0\", \"collected_sha\": \"854ed6cd4643c3242ce6f96daa25dffca6f4f3dd58f8d49bb5dce3671840ec4d\", \"image\": \"sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937\", \"run\": {\"anchor_tests\": 3, \"calibration_report_tests\": 3, \"cases\": {\"ready\": {\"exit\": 0, \"operations\": [\"search\", \"get\", \"search\", \"get\", \"get\"], \"reason\": null, \"status\": \"ready\"}, \"wrong_version\": {\"exit\": 3, \"operations\": [\"search\", \"get\", \"search\", \"get\"], \"reason\": \"EVIDENCE_GAP\", \"status\": \"blocked\"}, \"zero_calls\": {\"exit\": 3, \"operations\": [], \"reason\": \"BUDGET\", \"status\": \"blocked\"}}, \"causal_path_tests\": 3, \"ccg_review_preview_tests\": 3, \"condition_conflict_tests\": 3, \"condition_history_tests\": 3, \"document_section_tests\": 3, \"dsh_model_loop\": \"NOT_RUN\", \"edge_tests\": 3, \"evidence_audit_tests\": 3, \"export_locator_tests\": 3, \"file_tests\": 4, \"goal_list_tests\": 3, \"heartbeat_status_tests\": 3, \"help_tests\": 3, \"identity_profile_tests\": 3, \"index_info_tests\": 3, \"ingest_preview_tests\": 3, \"insight_rate_tests\": 3, \"lineage_tests\": 3, \"prediction_stats_tests\": 3, \"production\": \"NOT_RUN\", \"promotion_preview_tests\": 3, \"propagation_preview_tests\": 3, \"protection_check_tests\": 3, \"python_declaration_tests\": 3, \"recent_window_tests\": 3, \"relation_tests\": 3, \"review_records_tests\": 3, \"route_tests\": 3, \"self_state_card_tests\": 3, \"session_resume_tests\": 3, \"source_ref_tests\": 3, \"state_chain_tests\": 4, \"state_event_tests\": 4, \"state_lease_tests\": 3, \"status_tests\": 3, \"task_progress_tests\": 3, \"theory_declaration_tests\": 3, \"time_check_tests\": 3, \"timeline_tests\": 3, \"verification_age_tests\": 3, \"verification_tests\": 3, \"whitebox_probe_tests\": 3}, \"source_sha\": \"b1b99a22df5eca33c975bedf4063690d608c5632aa2838efd0107cf653db8be7\"}\n"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/docker_process_lab.py"
+        ],
+        "docker_summary": {
+          "base": "c406b629b28230288d6e322cffbe15e7a67033d0",
+          "image": "sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937",
+          "isolation": "read-only source copy; task-local tmpfs; no network; non-root",
+          "run": {
+            "cases": [
+              {
+                "audit_rows": 0,
+                "commit_status": "unknown",
+                "exit": -9,
+                "foreign_denied": true,
+                "killed_pid": 7,
+                "original_writer_preserved": false,
+                "point": "manifest:before_replace",
+                "reader_pid": 8
+              },
+              {
+                "audit_rows": 1,
+                "commit_status": "committed",
+                "exit": -9,
+                "foreign_denied": true,
+                "killed_pid": 9,
+                "original_writer_preserved": true,
+                "point": "manifest:after_replace",
+                "reader_pid": 10
+              },
+              {
+                "audit_rows": 1,
+                "commit_status": "committed",
+                "exit": -9,
+                "foreign_denied": true,
+                "killed_pid": 11,
+                "original_writer_preserved": true,
+                "point": "audit:after_append",
+                "reader_pid": 12
+              }
+            ],
+            "dsh_host": "NOT_RUN",
+            "governance_cases": [
+              {
+                "audit_rows": 1,
+                "commit_status": "unknown",
+                "exit": -9,
+                "killed_pid": 13,
+                "point": "manifest:before_replace",
+                "read_after": "visible",
+                "reader_pid": 14
+              },
+              {
+                "audit_rows": 2,
+                "commit_status": "committed",
+                "exit": -9,
+                "killed_pid": 15,
+                "point": "manifest:after_replace",
+                "read_after": "denied",
+                "reader_pid": 16
+              },
+              {
+                "audit_rows": 2,
+                "commit_status": "committed",
+                "exit": -9,
+                "killed_pid": 17,
+                "point": "audit:after_append",
+                "read_after": "denied",
+                "reader_pid": 18
+              }
+            ],
+            "kernel": "6.18.40.1-microsoft-standard-WSL2",
+            "os": "linux",
+            "power_loss": "NOT_RUN",
+            "production": "NOT_RUN",
+            "python": "3.11.18",
+            "schema": 2
+          },
+          "source_sha": "854ed6cd4643c3242ce6f96daa25dffca6f4f3dd58f8d49bb5dce3671840ec4d",
+          "working_tree_changes": true
+        },
+        "exit_code": 0,
+        "label": "docker_process",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "db9cf8879be0dac73b61bc21f5b6319fbf5563b34a80462a461e556fa7a7a1ce",
+        "stdout_tail": "{\"base\": \"c406b629b28230288d6e322cffbe15e7a67033d0\", \"image\": \"sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937\", \"isolation\": \"read-only source copy; task-local tmpfs; no network; non-root\", \"run\": {\"cases\": [{\"audit_rows\": 0, \"commit_status\": \"unknown\", \"exit\": -9, \"foreign_denied\": true, \"killed_pid\": 7, \"original_writer_preserved\": false, \"point\": \"manifest:before_replace\", \"reader_pid\": 8}, {\"audit_rows\": 1, \"commit_status\": \"committed\", \"exit\": -9, \"foreign_denied\": true, \"killed_pid\": 9, \"original_writer_preserved\": true, \"point\": \"manifest:after_replace\", \"reader_pid\": 10}, {\"audit_rows\": 1, \"commit_status\": \"committed\", \"exit\": -9, \"foreign_denied\": true, \"killed_pid\": 11, \"original_writer_preserved\": true, \"point\": \"audit:after_append\", \"reader_pid\": 12}], \"dsh_host\": \"NOT_RUN\", \"governance_cases\": [{\"audit_rows\": 1, \"commit_status\": \"unknown\", \"exit\": -9, \"killed_pid\": 13, \"point\": \"manifest:before_replace\", \"read_after\": \"visible\", \"reader_pid\": 14}, {\"audit_rows\": 2, \"commit_status\": \"committed\", \"exit\": -9, \"killed_pid\": 15, \"point\": \"manifest:after_replace\", \"read_after\": \"denied\", \"reader_pid\": 16}, {\"audit_rows\": 2, \"commit_status\": \"committed\", \"exit\": -9, \"killed_pid\": 17, \"point\": \"audit:after_append\", \"read_after\": \"denied\", \"reader_pid\": 18}], \"kernel\": \"6.18.40.1-microsoft-standard-WSL2\", \"os\": \"linux\", \"power_loss\": \"NOT_RUN\", \"production\": \"NOT_RUN\", \"python\": \"3.11.18\", \"schema\": 2}, \"source_sha\": \"854ed6cd4643c3242ce6f96daa25dffca6f4f3dd58f8d49bb5dce3671840ec4d\", \"working_tree_changes\": true}\n"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/docker_mcp_lab.py"
+        ],
+        "docker_summary": {
+          "base": "c406b629b28230288d6e322cffbe15e7a67033d0",
+          "dependencies_sha": null,
+          "image": "sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937",
+          "run": {
+            "audit_rows": 1,
+            "authorized_read": "PASS",
+            "dsh_bridge": "NOT_RUN",
+            "foreign_read": "DENIED",
+            "identity_override": "REJECTED",
+            "production": "NOT_RUN",
+            "protocol": "2024-11-05",
+            "receipt_replay": "PASS",
+            "schema": 1,
+            "search_contrast": "PASS",
+            "server_pids": [
+              7,
+              8,
+              9
+            ],
+            "session_override": "REJECTED"
+          },
+          "source_sha": "2392567f0d0cd5f885e3fea8d8cc8259017e38fa8869f3bda8a7b16651e25974",
+          "working_tree_changes": true
+        },
+        "exit_code": 0,
+        "label": "docker_mcp_wire",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "23222792721a46ccae56c488013f1a41cfc5a97a5d882a7a5d1cf1da5b6c489b",
+        "stdout_tail": "{\"base\": \"c406b629b28230288d6e322cffbe15e7a67033d0\", \"dependencies_sha\": null, \"image\": \"sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937\", \"run\": {\"audit_rows\": 1, \"authorized_read\": \"PASS\", \"dsh_bridge\": \"NOT_RUN\", \"foreign_read\": \"DENIED\", \"identity_override\": \"REJECTED\", \"production\": \"NOT_RUN\", \"protocol\": \"2024-11-05\", \"receipt_replay\": \"PASS\", \"schema\": 1, \"search_contrast\": \"PASS\", \"server_pids\": [7, 8, 9], \"session_override\": \"REJECTED\"}, \"source_sha\": \"2392567f0d0cd5f885e3fea8d8cc8259017e38fa8869f3bda8a7b16651e25974\", \"working_tree_changes\": true}\n"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/docker_mcp_lab.py",
+          "--with-dsh"
+        ],
+        "docker_summary": {
+          "base": "c406b629b28230288d6e322cffbe15e7a67033d0",
+          "dependencies_sha": "967aa75c6254f28a32472276a274d9668d215ce038f50047f1c0abcf29f75ed1",
+          "image": "sha256:64af3819f9275802414d7cdc38c27e9d82bd564dec4d4da87d008255d36c63b4",
+          "run": {
+            "audit_rows": 1,
+            "authorized_read": "PASS",
+            "client_pid": 1,
+            "dsh_model_loop": "NOT_RUN",
+            "dsh_tool_pipeline": "PASS",
+            "first_server_pid": 19,
+            "foreign_read": "DENIED",
+            "owner_tool": "mcp__fixture_owner__shadow_request",
+            "production": "NOT_RUN",
+            "reader_tool": "mcp__fixture_reader__shadow_request",
+            "receipt_replay": "PASS",
+            "reconnected_server_pid": 21,
+            "search_contrast": "PASS",
+            "transitions": [
+              "reconnecting",
+              "connecting",
+              "connected"
+            ]
+          },
+          "source_sha": "50c05cdb3ef317574499fde82c71530abff2e1952f82d70eb0adf18ad9c23acf",
+          "working_tree_changes": true
+        },
+        "exit_code": 0,
+        "label": "docker_official_bridge",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "08746a402efe3d6206df8e0584ca6d719e7bab75517f76cd37f03972e934d009",
+        "stdout_tail": "{\"base\": \"c406b629b28230288d6e322cffbe15e7a67033d0\", \"dependencies_sha\": \"967aa75c6254f28a32472276a274d9668d215ce038f50047f1c0abcf29f75ed1\", \"image\": \"sha256:64af3819f9275802414d7cdc38c27e9d82bd564dec4d4da87d008255d36c63b4\", \"run\": {\"audit_rows\": 1, \"authorized_read\": \"PASS\", \"client_pid\": 1, \"dsh_model_loop\": \"NOT_RUN\", \"dsh_tool_pipeline\": \"PASS\", \"first_server_pid\": 19, \"foreign_read\": \"DENIED\", \"owner_tool\": \"mcp__fixture_owner__shadow_request\", \"production\": \"NOT_RUN\", \"reader_tool\": \"mcp__fixture_reader__shadow_request\", \"receipt_replay\": \"PASS\", \"reconnected_server_pid\": 21, \"search_contrast\": \"PASS\", \"transitions\": [\"reconnecting\", \"connecting\", \"connected\"]}, \"source_sha\": \"50c05cdb3ef317574499fde82c71530abff2e1952f82d70eb0adf18ad9c23acf\", \"working_tree_changes\": true}\n"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/spec_tree.py"
+        ],
+        "exit_code": 0,
+        "label": "spec_tree",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "4cd733d0fee944bf45fb46351f98a0ecb7b481961f1f70a096285c60f8f3e5be",
+        "stdout_tail": "{\"added\": [], \"changed\": [], \"missing\": []}\n"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/public_guard.py"
+        ],
+        "exit_code": 0,
+        "label": "public_guard",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "c8164921b034b3b4163c42eeb182eb803a83de6d8be9ffb92a27737fd632252f",
+        "stdout_tail": "PASS: content + privacy scans; local links; 284 public candidates\n"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/workspace_index.py"
+        ],
+        "exit_code": 0,
+        "label": "workspace_index",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "3972c689157fe6f5d5bcb1a102e82a370c4fee484b59f12288b7ce2804a8404c",
+        "stdout_tail": "PASS: workspace index\n"
+      },
+      {
+        "argv": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "label": "diff_check",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_tail": ""
+      }
+    ],
+    "docker_replay_count": 4,
+    "docker_replay_status": "PASS",
+    "failed_checks": [],
+    "isolation_check": "PASS",
+    "job_id": "h_dsh端_灵枢迭代_验证单元_0647",
+    "main_clean": true,
+    "main_head": "c406b629b28230288d6e322cffbe15e7a67033d0",
+    "post_write_public_guard": {
+      "exit_code": 0,
+      "stdout": "PASS: content + privacy scans; local links; 284 public candidates\n",
+      "stdout_sha256": "c8164921b034b3b4163c42eeb182eb803a83de6d8be9ffb92a27737fd632252f"
+    },
+    "status": "PASS",
+    "test_count": 511,
+    "test_summary": "Ran 511 tests in 133.389s; OK"
+  },
+  "final_post_review_checks": {
+    "branch": "feat/lingshu-1.0-v0.11.2-compat",
+    "branch_head": "c406b629b28230288d6e322cffbe15e7a67033d0",
+    "branch_status": "## feat/lingshu-1.0-v0.11.2-compat...origin/main\n M README.md\n M docs/FUNCTION_MAP.md\n M docs/INTERFACE_REFERENCE.md\n M docs/MIGRATION_HANDOFF.md\n M scripts/spec-tree.lock.json\n M scripts/workspace_index.py\n M spec/context_acceptance.json\n?? docs/CORE_COMPATIBILITY_0.11.2.md\n?? docs/V0112_VALIDATION_EVIDENCE.md\n?? docs/validation_receipt_current.json\n?? framework/degrade_guard.py\n?? tests/test_degrade_guard.py\n?? tests/test_workspace_index.py\n",
+    "commands": [
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/check_all.py"
+        ],
+        "exit_code": 0,
+        "label": "Final check_all after evidence prose",
+        "run_summary_verified": true,
+        "stderr": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "clusive_threshold_without_claim_of_corruption) ... ok\ntest_invalid_metadata_distinct_and_stale_mutation_detected (test_verification_age.VerificationAgeTests.test_invalid_metadata_distinct_and_stale_mutation_detected) ... ok\ntest_not_authorized_never_reads_metadata_or_proof (test_verification_age.VerificationAgeTests.test_not_authorized_never_reads_metadata_or_proof) ... ok\ntest_digest_mutant_cannot_pass_the_original_observation (test_verification_capability.VerificationCapabilityTests.test_digest_mutant_cannot_pass_the_original_observation) ... ok\ntest_independent_proof_keeps_all_binding_constraints (test_verification_capability.VerificationCapabilityTests.test_independent_proof_keeps_all_binding_constraints) ... ok\ntest_tampered_proof_cannot_restore_after_reopen (test_verification_capability.VerificationCapabilityTests.test_tampered_proof_cannot_restore_after_reopen) ... ok\ntest_denial_and_revocation_cannot_pass (test_whitebox_probe.WhiteboxProbeTests.test_denial_and_revocation_cannot_pass) ... ok\ntest_nonempty_reply_is_not_enough_and_guard_mutant (test_whitebox_probe.WhiteboxProbeTests.test_nonempty_reply_is_not_enough_and_guard_mutant) ... ok\ntest_verified_receipt_has_no_text (test_whitebox_probe.WhiteboxProbeTests.test_verified_receipt_has_no_text) ... ok\ntest_git_metadata_directory_is_not_a_business_root_directory (test_workspace_index.WorkspaceIndexTests.test_git_metadata_directory_is_not_a_business_root_directory) ... ok\ntest_git_metadata_file_is_not_a_business_root_file (test_workspace_index.WorkspaceIndexTests.test_git_metadata_file_is_not_a_business_root_file) ... ok\ntest_unregistered_root_file_is_still_rejected (test_workspace_index.WorkspaceIndexTests.test_unregistered_root_file_is_still_rejected) ... ok\ntest_complete_commit_and_cancellation_do_not_reapply (test_write_token.WriteTokenTests.test_complete_commit_and_cancellation_do_not_reapply) ... ok\ntest_first_apply_requires_both_evidence_sources_clear (test_write_token.WriteTokenTests.test_first_apply_requires_both_evidence_sources_clear) ... ok\ntest_mutants_change_the_intent_and_replay_decisions (test_write_token.WriteTokenTests.test_mutants_change_the_intent_and_replay_decisions) ... ok\ntest_replay_preserves_original_writer_across_two_instances (test_writer_receipt.WriterReceiptTests.test_replay_preserves_original_writer_across_two_instances) ... ok\ntest_freshness_ownership_and_receipts (test_writer_status.WriterStatusTests.test_freshness_ownership_and_receipts) ... ok\ntest_requires_synthetic_and_nonempty_identity (test_writer_status.WriterStatusTests.test_requires_synthetic_and_nonempty_identity) ... ok\ntest_spawned_writers_on_shared_root_remain_distinguishable (test_writer_status.WriterStatusTests.test_spawned_writers_on_shared_root_remain_distinguishable) ... ok\n\n----------------------------------------------------------------------\nRan 509 tests in 128.905s\n\nOK\nSPECIFICATION TOOLS: PASS\nPRODUCTION RUNTIME GATES: NOT_RUN (isolated synthetic stores are not production acceptance)\n",
+        "stdout_sha256": "8cef89a8ec58e13b86fd155af6649ae3f22de2b628cce0bb52cc88525375198a",
+        "test_summary": "Ran 509 tests in 128.905s\n\nOK",
+        "test_summary_source_job": "h_dsh端_灵枢迭代_验证单元_0605"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/spec_tree.py"
+        ],
+        "exit_code": 0,
+        "label": "Final spec-tree",
+        "stderr": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "{\"added\": [], \"changed\": [], \"missing\": []}\n",
+        "stdout_sha256": "4cd733d0fee944bf45fb46351f98a0ecb7b481961f1f70a096285c60f8f3e5be"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/public_guard.py"
+        ],
+        "exit_code": 0,
+        "label": "Final public guard",
+        "stderr": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "PASS: content + privacy scans; local links; 284 public candidates\n",
+        "stdout_sha256": "c8164921b034b3b4163c42eeb182eb803a83de6d8be9ffb92a27737fd632252f"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/workspace_index.py"
+        ],
+        "exit_code": 0,
+        "label": "Final workspace index",
+        "stderr": "",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "PASS: workspace index\n",
+        "stdout_sha256": "3972c689157fe6f5d5bcb1a102e82a370c4fee484b59f12288b7ce2804a8404c"
+      },
+      {
+        "argv": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "label": "Final diff check",
+        "stderr": "warning: in the working copy of 'scripts/spec-tree.lock.json', CRLF will be replaced by LF the next time Git touches it\nwarning: in the working copy of 'spec/context_acceptance.json', CRLF will be replaced by LF the next time Git touches it\n",
+        "stderr_sha256": "235736f33a2cfbda74a63ba34f248167f7464c82f7494c8e6e796c17c7ba2b6f",
+        "stdout": "",
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ],
+    "job_id": "h_dsh端_灵枢迭代_验证单元_0605",
+    "main_clean": true,
+    "main_head": "c406b629b28230288d6e322cffbe15e7a67033d0"
+  },
+  "final_prose_checks": {
+    "branch_status": "## feat/lingshu-1.0-v0.11.2-compat...origin/main\n M README.md\n M docs/FUNCTION_MAP.md\n M docs/INTERFACE_REFERENCE.md\n M docs/MIGRATION_HANDOFF.md\n M scripts/spec-tree.lock.json\n M scripts/workspace_index.py\n M spec/context_acceptance.json\n?? docs/CORE_COMPATIBILITY_0.11.2.md\n?? docs/V0112_VALIDATION_EVIDENCE.md\n?? docs/validation_receipt_current.json\n?? framework/degrade_guard.py\n?? tests/test_degrade_guard.py\n?? tests/test_workspace_index.py\n",
+    "job_id": "h_dsh端_灵枢迭代_验证单元_0604",
+    "steps": [
+      {
+        "exit_code": 0,
+        "label": "Final exact public candidate scan",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "PASS: content + privacy scans; local links; 284 public candidates\n",
+        "stdout_sha256": "c8164921b034b3b4163c42eeb182eb803a83de6d8be9ffb92a27737fd632252f"
+      },
+      {
+        "exit_code": 0,
+        "label": "Final workspace-index validation",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "PASS: workspace index\n",
+        "stdout_sha256": "3972c689157fe6f5d5bcb1a102e82a370c4fee484b59f12288b7ce2804a8404c"
+      },
+      {
+        "exit_code": 0,
+        "label": "Final spec-tree lock validation",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "{\"added\": [], \"changed\": [], \"missing\": []}\n",
+        "stdout_sha256": "4cd733d0fee944bf45fb46351f98a0ecb7b481961f1f70a096285c60f8f3e5be"
+      },
+      {
+        "exit_code": 0,
+        "label": "Final whitespace validation",
+        "stderr_sha256": "235736f33a2cfbda74a63ba34f248167f7464c82f7494c8e6e796c17c7ba2b6f",
+        "stdout": "",
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  "historical_attempt_0606": {
+    "aggregate_exit_code": 1,
+    "job_id": "h_dsh端_灵枢迭代_验证单元_0606",
+    "reason": "public content guard rejected a local log-path value in the receipt; that value was removed before subsequent passing runs",
+    "status": "FAILED_THEN_CORRECTED",
+    "unit_tests": "Ran 509 tests in 133.120s\n\nOK"
+  },
+  "historical_attempt_0611": {
+    "check_all_specification_gate": "PASS",
+    "collector_status": "failed after checks while extracting a summary field",
+    "job_id": "h_dsh端_灵枢迭代_验证单元_0611",
+    "other_check_commands_exit_code": 0,
+    "status": "CHECKS_PASS_COLLECTOR_ERROR",
+    "unit_tests": "Ran 509 tests in 127.054s\n\nOK"
+  },
+  "main_clean": true,
+  "main_head": "c406b629b28230288d6e322cffbe15e7a67033d0",
+  "main_status": "",
+  "previous_full_validation_0641": {
+    "acceptance_snapshot_rebased": "PASS",
+    "branch": "feat/lingshu-1.0-v0.11.2-compat",
+    "branch_head": "c406b629b28230288d6e322cffbe15e7a67033d0",
+    "branch_status": "## feat/lingshu-1.0-v0.11.2-compat...origin/main\n M README.md\n M docs/FUNCTION_MAP.md\n M docs/INTERFACE_REFERENCE.md\n M docs/MIGRATION_HANDOFF.md\n M scripts/spec-tree.lock.json\n M scripts/workspace_index.py\n M spec/context_acceptance.json\n M tests/test_contracts_v2.py\n?? docs/CORE_COMPATIBILITY_0.11.2.md\n?? docs/V0112_VALIDATION_EVIDENCE.md\n?? docs/validation_receipt_current.json\n?? framework/degrade_guard.py\n?? tests/test_degrade_guard.py\n?? tests/test_workspace_index.py\n",
+    "commands": [
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/check_all.py"
+        ],
+        "exit_code": 0,
+        "label": "check_all",
+        "specification_gate": "PASS",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "4c0364d3d475a756a082a4b496c74b9621be8608d91bbe32b05a07dc89a61e3d",
+        "stdout_tail": "t_mutant_cannot_pass_the_original_observation) ... ok\ntest_independent_proof_keeps_all_binding_constraints (test_verification_capability.VerificationCapabilityTests.test_independent_proof_keeps_all_binding_constraints) ... ok\ntest_tampered_proof_cannot_restore_after_reopen (test_verification_capability.VerificationCapabilityTests.test_tampered_proof_cannot_restore_after_reopen) ... ok\ntest_denial_and_revocation_cannot_pass (test_whitebox_probe.WhiteboxProbeTests.test_denial_and_revocation_cannot_pass) ... ok\ntest_nonempty_reply_is_not_enough_and_guard_mutant (test_whitebox_probe.WhiteboxProbeTests.test_nonempty_reply_is_not_enough_and_guard_mutant) ... ok\ntest_verified_receipt_has_no_text (test_whitebox_probe.WhiteboxProbeTests.test_verified_receipt_has_no_text) ... ok\ntest_git_metadata_directory_is_not_a_business_root_directory (test_workspace_index.WorkspaceIndexTests.test_git_metadata_directory_is_not_a_business_root_directory) ... ok\ntest_git_metadata_file_is_not_a_business_root_file (test_workspace_index.WorkspaceIndexTests.test_git_metadata_file_is_not_a_business_root_file) ... ok\ntest_unregistered_root_file_is_still_rejected (test_workspace_index.WorkspaceIndexTests.test_unregistered_root_file_is_still_rejected) ... ok\ntest_complete_commit_and_cancellation_do_not_reapply (test_write_token.WriteTokenTests.test_complete_commit_and_cancellation_do_not_reapply) ... ok\ntest_first_apply_requires_both_evidence_sources_clear (test_write_token.WriteTokenTests.test_first_apply_requires_both_evidence_sources_clear) ... ok\ntest_mutants_change_the_intent_and_replay_decisions (test_write_token.WriteTokenTests.test_mutants_change_the_intent_and_replay_decisions) ... ok\ntest_replay_preserves_original_writer_across_two_instances (test_writer_receipt.WriterReceiptTests.test_replay_preserves_original_writer_across_two_instances) ... ok\ntest_freshness_ownership_and_receipts (test_writer_status.WriterStatusTests.test_freshness_ownership_and_receipts) ... ok\ntest_requires_synthetic_and_nonempty_identity (test_writer_status.WriterStatusTests.test_requires_synthetic_and_nonempty_identity) ... ok\ntest_spawned_writers_on_shared_root_remain_distinguishable (test_writer_status.WriterStatusTests.test_spawned_writers_on_shared_root_remain_distinguishable) ... ok\n\n----------------------------------------------------------------------\nRan 510 tests in 120.525s\n\nOK\nSPECIFICATION TOOLS: PASS\nPRODUCTION RUNTIME GATES: NOT_RUN (isolated synthetic stores are not production acceptance)\n",
+        "test_count": 510,
+        "test_summary": "Ran 510 tests in 120.525s\n\nOK"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/spec_tree.py"
+        ],
+        "exit_code": 0,
+        "label": "spec_tree",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "4cd733d0fee944bf45fb46351f98a0ecb7b481961f1f70a096285c60f8f3e5be",
+        "stdout_tail": "{\"added\": [], \"changed\": [], \"missing\": []}\n"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/public_guard.py"
+        ],
+        "exit_code": 0,
+        "label": "public_guard",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "c8164921b034b3b4163c42eeb182eb803a83de6d8be9ffb92a27737fd632252f",
+        "stdout_tail": "PASS: content + privacy scans; local links; 284 public candidates\n"
+      },
+      {
+        "argv": [
+          "python",
+          "-X",
+          "utf8",
+          "-B",
+          "scripts/workspace_index.py"
+        ],
+        "exit_code": 0,
+        "label": "workspace_index",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "3972c689157fe6f5d5bcb1a102e82a370c4fee484b59f12288b7ce2804a8404c",
+        "stdout_tail": "PASS: workspace index\n"
+      },
+      {
+        "argv": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "label": "diff_check",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_tail": "",
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_tail": ""
+      }
+    ],
+    "docker_replay_count": 4,
+    "docker_replay_status": "PASS",
+    "failed_checks": [],
+    "isolation_check": "PASS",
+    "job_id": "h_dsh端_灵枢迭代_验证单元_0641",
+    "main_clean": true,
+    "main_head": "c406b629b28230288d6e322cffbe15e7a67033d0",
+    "status": "PASS"
+  },
+  "user_boundary_decisions": {
+    "consent": "BLOCK until host-verifiable credential and revocation contract exists",
+    "person_assist": "off by default; unique subject binding and currently visible original records only; ambiguous match denies without broadening search",
+    "private_domain": "independent marker, separate from tenant/sensitivity/reader ceiling; deny by default; trusted grant and legacy mapping still BLOCK"
+  },
+  "validation_job": "h_dsh端_灵枢迭代_验证单元_0602",
+  "round_7_validation": {
+    "date": "2026-12-01",
+    "target_branch": "feat/lingshu-1.0-v0.11.2-compat",
+    "target_head": "c406b629b28230288d6e322cffbe15e7a67033d0",
+    "main_head": "c406b629b28230288d6e322cffbe15e7a67033d0",
+    "main_clean": true,
+    "check_all": {
+      "job_id": "h_dsh端_灵枢迭代_验证单元_0676",
+      "command": "python -X utf8 scripts/check_all.py",
+      "exit_code": 0,
+      "tests": 511,
+      "duration_seconds": 134.875,
+      "specification_tools": "PASS",
+      "spec_tree": "PASS",
+      "capability_graph": "PASS",
+      "migration_coverage": {
+        "partial": 44,
+        "not_migrated": 0,
+        "runtime_ready": 0
+      },
+      "stage_ledger": "PASS",
+      "migration_gate": {
+        "S0": {
+          "result": "PASS",
+          "scope": "pinned_top_level_and_synthetic_fields"
+        },
+        "S1": {
+          "result": "PASS",
+          "scope": "isolated_behavior_and_mutation_driver"
+        },
+        "S2": {
+          "result": "PASS",
+          "scope": "temporary_reference_bundle_only"
+        },
+        "S3": {
+          "result": "PASS",
+          "scope": "top_level_candidate_mapping"
+        },
+        "S4": {
+          "result": "PASS",
+          "scope": "synthetic_reference_vs_real_shadow"
+        },
+        "S5": {
+          "result": "PASS",
+          "scope": "isolated_process_durability"
+        },
+        "S6": {
+          "result": "BLOCK",
+          "scope": "production_rollout"
+        }
+      },
+      "release_gate": {
+        "power": "BLOCK",
+        "production": "BLOCK"
+      },
+      "stdout_sha256": "ca1d98c8a701fb3b00f79b458536e94b4957724f492029a4e14d8fa7b1512012",
+      "stdout_bytes": 74303
+    },
+    "docker_linux": {
+      "context": {
+        "job_id": "h_dsh端_灵枢迭代_验证单元_0677",
+        "exit_code": 0,
+        "collected_sha": "854ed6cd4643c3242ce6f96daa25dffca6f4f3dd58f8d49bb5dce3671840ec4d",
+        "source_sha": "b1b99a22df5eca33c975bedf4063690d608c5632aa2838efd0107cf653db8be7",
+        "image": "sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937",
+        "cases": {
+          "ready": {
+            "exit": 0,
+            "operations": [
+              "search",
+              "get",
+              "search",
+              "get",
+              "get"
+            ],
+            "reason": null,
+            "status": "ready"
+          },
+          "wrong_version": {
+            "exit": 3,
+            "operations": [
+              "search",
+              "get",
+              "search",
+              "get"
+            ],
+            "reason": "EVIDENCE_GAP",
+            "status": "blocked"
+          },
+          "zero_calls": {
+            "exit": 3,
+            "operations": [],
+            "reason": "BUDGET",
+            "status": "blocked"
+          }
+        },
+        "production": "NOT_RUN",
+        "dsh_model_loop": "NOT_RUN",
+        "stdout_sha256": "47e3ef45727fa69258a5a573edf5b20499eeb93dd6ccaeb4ecaa01c906324f15"
+      },
+      "process_recovery": {
+        "job_id": "h_dsh端_灵枢迭代_验证单元_0678",
+        "exit_code": 0,
+        "os": "linux",
+        "kernel": "6.18.40.1-microsoft-standard-WSL2",
+        "python": "3.11.18",
+        "source_sha": "854ed6cd4643c3242ce6f96daa25dffca6f4f3dd58f8d49bb5dce3671840ec4d",
+        "image": "sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937",
+        "write_kill_cases": [
+          {
+            "audit_rows": 0,
+            "commit_status": "unknown",
+            "exit": -9,
+            "foreign_denied": true,
+            "killed_pid": 7,
+            "original_writer_preserved": false,
+            "point": "manifest:before_replace",
+            "reader_pid": 8
+          },
+          {
+            "audit_rows": 1,
+            "commit_status": "committed",
+            "exit": -9,
+            "foreign_denied": true,
+            "killed_pid": 9,
+            "original_writer_preserved": true,
+            "point": "manifest:after_replace",
+            "reader_pid": 10
+          },
+          {
+            "audit_rows": 1,
+            "commit_status": "committed",
+            "exit": -9,
+            "foreign_denied": true,
+            "killed_pid": 11,
+            "original_writer_preserved": true,
+            "point": "audit:after_append",
+            "reader_pid": 12
+          }
+        ],
+        "govern_kill_cases": [
+          {
+            "audit_rows": 1,
+            "commit_status": "unknown",
+            "exit": -9,
+            "killed_pid": 13,
+            "point": "manifest:before_replace",
+            "read_after": "visible",
+            "reader_pid": 14
+          },
+          {
+            "audit_rows": 2,
+            "commit_status": "committed",
+            "exit": -9,
+            "killed_pid": 15,
+            "point": "manifest:after_replace",
+            "read_after": "denied",
+            "reader_pid": 16
+          },
+          {
+            "audit_rows": 2,
+            "commit_status": "committed",
+            "exit": -9,
+            "killed_pid": 17,
+            "point": "audit:after_append",
+            "read_after": "denied",
+            "reader_pid": 18
+          }
+        ],
+        "dsh_host": "NOT_RUN",
+        "power_loss": "NOT_RUN",
+        "production": "NOT_RUN",
+        "stdout_sha256": "ebd56a976462c0e4e3f74778bb8c1f78c66f96a66a01f904fa5db335a289c590"
+      },
+      "mcp_wire": {
+        "job_id": "h_dsh端_灵枢迭代_验证单元_0679",
+        "exit_code": 0,
+        "source_sha": "2392567f0d0cd5f885e3fea8d8cc8259017e38fa8869f3bda8a7b16651e25974",
+        "image": "sha256:ae952e0a57138a4317b9b61caaa19a8217c2f356803f8d7e63aad08769950937",
+        "run": {
+          "audit_rows": 1,
+          "authorized_read": "PASS",
+          "dsh_bridge": "NOT_RUN",
+          "foreign_read": "DENIED",
+          "identity_override": "REJECTED",
+          "production": "NOT_RUN",
+          "protocol": "2024-11-05",
+          "receipt_replay": "PASS",
+          "schema": 1,
+          "search_contrast": "PASS",
+          "server_pids": [
+            7,
+            8,
+            9
+          ],
+          "session_override": "REJECTED"
+        },
+        "stdout_sha256": "ef46a19d2717e86a9b0e4b1e224e6528e6fe2ddfabc436bb9ad49ba8c4e41ec2"
+      },
+      "official_dsh_tool_pipeline": {
+        "job_id": "h_dsh端_灵枢迭代_验证单元_0680",
+        "exit_code": 0,
+        "source_sha": "50c05cdb3ef317574499fde82c71530abff2e1952f82d70eb0adf18ad9c23acf",
+        "dependencies_sha": "967aa75c6254f28a32472276a274d9668d215ce038f50047f1c0abcf29f75ed1",
+        "image": "sha256:64af3819f9275802414d7cdc38c27e9d82bd564dec4d4da87d008255d36c63b4",
+        "run": {
+          "audit_rows": 1,
+          "authorized_read": "PASS",
+          "client_pid": 1,
+          "dsh_model_loop": "NOT_RUN",
+          "dsh_tool_pipeline": "PASS",
+          "first_server_pid": 19,
+          "foreign_read": "DENIED",
+          "owner_tool": "mcp__fixture_owner__shadow_request",
+          "production": "NOT_RUN",
+          "reader_tool": "mcp__fixture_reader__shadow_request",
+          "receipt_replay": "PASS",
+          "reconnected_server_pid": 21,
+          "search_contrast": "PASS",
+          "transitions": [
+            "reconnecting",
+            "connecting",
+            "connected"
+          ]
+        },
+        "stdout_sha256": "884615e41bf4c63259d32c1116a7eb9e380f2f1f249e1b2f42a40cd998643848"
+      }
+    },
+    "scope": "synthetic isolated Docker/Linux only; no production stores, credentials, host repo mounts or Docker socket; no source edits by validation jobs",
+    "not_run": [
+      "production",
+      "GUI integration",
+      "real model loop",
+      "power-loss durability",
+      "full upstream 0.11.2 npm test"
+    ]
+  },
+  "round_7_post_document_check": {
+    "job_id": "h_dsh端_灵枢迭代_验证单元_0681",
+    "command": "python -X utf8 scripts/check_all.py",
+    "exit_code": 0,
+    "tests": 511,
+    "duration_seconds": 126.323,
+    "specification_tools": "PASS",
+    "production_runtime_gates": "NOT_RUN",
+    "stdout_sha256": "510165360a6d065ff9d9c0f2a9128c2f643c81c559a733b08145270de169272d",
+    "stdout_bytes": 74303,
+    "main_head": "c406b629b28230288d6e322cffbe15e7a67033d0",
+    "main_clean": true
+  },
+  "round_8_matrix_review_check": {
+    "job_id": "h_dsh端_灵枢迭代_验证单元_0684",
+    "command": "python -X utf8 scripts/check_all.py",
+    "exit_code": 0,
+    "tests": 511,
+    "duration_seconds": 136.855,
+    "specification_tools": "PASS",
+    "production_runtime_gates": "NOT_RUN",
+    "stdout_sha256": "52f2f3522877c9b170f18af4ea3151c0e6904ef7e0275d89b6911d29b0d99c4f",
+    "stdout_bytes": 73765,
+    "docs_sha256": {
+      "docs/CORE_COMPATIBILITY_0.11.2.md": "834e5a514687c7ed33624f45d898a2c15e40bd0859b6331a207e474b464cbed4",
+      "docs/V0112_VALIDATION_EVIDENCE.md": "756cedf1223408e306bd88e18e11bccfa2a04861398be46939f4b35b3be0d7c9",
+      "docs/FUNCTION_MAP.md": "119d6b43069d8feb1270b9be0cb92dbb51c4d90cecf4c0ef3fa204340a6f7708"
+    },
+    "main_head": "c406b629b28230288d6e322cffbe15e7a67033d0",
+    "main_clean": true
+  },
+  "round_8_post_review_check": {
+    "job_id": "h_dsh端_灵枢迭代_验证单元_0685",
+    "command": "python -X utf8 scripts/check_all.py",
+    "exit_code": 0,
+    "tests": 511,
+    "duration_seconds": 129.177,
+    "specification_tools": "PASS",
+    "production_runtime_gates": "NOT_RUN",
+    "stdout_sha256": "e9c3c8380d5e00177ae90571cd94a92dc95b2b43a371350f46b95e608e147a57",
+    "stdout_bytes": 73765,
+    "docs_sha256": {
+      "docs/CORE_COMPATIBILITY_0.11.2.md": "e7ca15f6346d86d49402b31707cb6c88d3f27e5d84cdfb6933968090ff9269f0",
+      "docs/V0112_VALIDATION_EVIDENCE.md": "32b055ab110c0c3aef9ab97964bb8462dcce48c713a2c8ed7e7c749143f0843f",
+      "docs/FUNCTION_MAP.md": "119d6b43069d8feb1270b9be0cb92dbb51c4d90cecf4c0ef3fa204340a6f7708"
+    },
+    "main_head": "c406b629b28230288d6e322cffbe15e7a67033d0",
+    "main_clean": true
+  },
+  "round_8_doc_final_check": {
+    "job_id": "h_dsh端_灵枢迭代_验证单元_0686",
+    "command": "python -X utf8 scripts/check_all.py",
+    "exit_code": 0,
+    "tests": 511,
+    "duration_seconds": 131.634,
+    "specification_tools": "PASS",
+    "production_runtime_gates": "NOT_RUN",
+    "stdout_sha256": "dd80d23a408905ea17ca138cb7faf8f245bebee4fac5d4da45520781760caebd",
+    "stdout_bytes": 73765,
+    "docs_sha256": {
+      "docs/CORE_COMPATIBILITY_0.11.2.md": "1a208adf66d6e3e6fbb8306591ffaaaf877f45e1c7cb85ac5aad99ff514d5b0f",
+      "docs/FUNCTION_MAP.md": "119d6b43069d8feb1270b9be0cb92dbb51c4d90cecf4c0ef3fa204340a6f7708",
+      "docs/V0112_VALIDATION_EVIDENCE.md": "698fa84a6a0330159ed65fac088c08e3baabd5a4a516f5a08c49d25075fcf201"
+    },
+    "main_head": "c406b629b28230288d6e322cffbe15e7a67033d0",
+    "main_clean": true
+  },
+  "round_8_receipt_postcheck": {
+    "job_id": "h_dsh端_灵枢迭代_验证单元_0687",
+    "command": "python -X utf8 scripts/check_all.py",
+    "exit_code": 0,
+    "tests": 511,
+    "duration_seconds": 124.729,
+    "specification_tools": "PASS",
+    "production_runtime_gates": "NOT_RUN",
+    "stdout_sha256": "4b946963b57f099192a5f7c3fa770eb10a2fbc03ebcf3dc8677b65563c8c6014",
+    "stdout_bytes": 74303,
+    "docs_sha256": {
+      "docs/CORE_COMPATIBILITY_0.11.2.md": "1a208adf66d6e3e6fbb8306591ffaaaf877f45e1c7cb85ac5aad99ff514d5b0f",
+      "docs/V0112_VALIDATION_EVIDENCE.md": "698fa84a6a0330159ed65fac088c08e3baabd5a4a516f5a08c49d25075fcf201",
+      "docs/FUNCTION_MAP.md": "119d6b43069d8feb1270b9be0cb92dbb51c4d90cecf4c0ef3fa204340a6f7708"
+    },
+    "main_head": "c406b629b28230288d6e322cffbe15e7a67033d0",
+    "main_clean": true
+  }
+}
