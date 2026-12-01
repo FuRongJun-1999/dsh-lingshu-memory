@@ -7,6 +7,49 @@ from scripts import workspace_index
 
 
 class WorkspaceIndexTests(unittest.TestCase):
+    def setUp(self):
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.temp_root = Path(temp_dir.name)
+
+    def make_checkout(self, name):
+        root = self.temp_root / name
+        root.mkdir()
+        for dirname in workspace_index.DIR_ROLES:
+            (root / dirname).mkdir()
+        for filename in workspace_index.ROOT_FILES:
+            if filename != 'WORKSPACE_INDEX.md':
+                (root / filename).touch()
+        return root
+
+    def test_linked_worktree_matches_regular_checkout(self):
+        checkout = self.make_checkout('checkout')
+        worktree = self.make_checkout('worktree')
+        gitdir = checkout / '.git' / 'worktrees' / worktree.name
+        gitdir.mkdir(parents=True)
+        (worktree / '.git').write_text(f'gitdir: {gitdir.as_posix()}\n', encoding='utf-8')
+
+        with patch.object(workspace_index, 'ROOT', checkout):
+            expected = workspace_index.rendered()
+        with patch.object(workspace_index, 'ROOT', worktree):
+            self.assertEqual(workspace_index.rendered(), expected)
+
+    def test_git_extra_is_rejected(self):
+        root = self.make_checkout('checkout')
+        (root / '.git-extra').touch()
+
+        with patch.object(workspace_index, 'ROOT', root):
+            with self.assertRaisesRegex(ValueError, r'unregistered or missing roots: .*\.git-extra'):
+                workspace_index.rendered()
+
+    def test_missing_readme_is_rejected(self):
+        root = self.make_checkout('checkout')
+        (root / 'README.md').unlink()
+
+        with patch.object(workspace_index, 'ROOT', root):
+            with self.assertRaisesRegex(ValueError, r'unregistered or missing roots: .*README\.md'):
+                workspace_index.rendered()
+
     def fixture_root(self):
         temp = tempfile.TemporaryDirectory()
         root = Path(temp.name)
@@ -38,7 +81,6 @@ class WorkspaceIndexTests(unittest.TestCase):
         with patch.object(workspace_index, "ROOT", root):
             with self.assertRaisesRegex(ValueError, "unregistered or missing roots"):
                 workspace_index.rendered()
-
 
 if __name__ == "__main__":
     unittest.main()

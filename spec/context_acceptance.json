@@ -345,6 +345,7 @@
     "tests/test_index_info.py": "3366dd84500ee8b78eb8fa97acebecfca08cde4b3affca3590ba0d33a5483a95",
     "tests/test_ingest_preview.py": "9baf590deaeaeeeb3b0c26031b4588dc621990d74674b6403c39014f5773b928",
     "tests/test_insight_rate.py": "c48bf03607ac0d8597e70d51eb8db1e24446e700d4aa0ba60743a034a33e4a36",
+    "tests/test_isolated_memory_flow.py": "8b90ece93280efb048e2e830dfcad2c13fec797135d02be2715a7f00255f3ee6",
     "tests/test_lifecycle.py": "22d7dbbd42cfeac54f4373c03a14a8433abce46e29f4f2188e544ab85c766373",
     "tests/test_lifecycle_mutations.py": "850c2f995c4e95b80366c47d46aac1943a60ec86848cfb01d7b38c5603b3a9ea",
     "tests/test_mcp_lab_boundary.py": "f28a66849d313de1ec05586a34ce64644c0adb09cd94f36fe294132585ae536d",
@@ -401,7 +402,7 @@
     "tests/test_verification_age.py": "f5a6c40fd37f8940658931d526e6901e1c75234fc502089263d3f5f8412877e6",
     "tests/test_verification_capability.py": "acf3812a3e73e457cbc5751134809bc186134a4c701e997357bb962bdcee0cde",
     "tests/test_whitebox_probe.py": "0d7fac5b3bf400cdc40044d4f5d9d9ebb2362268e9e24c61bdc24a82f1a030ed",
-    "tests/test_workspace_index.py": "ce683bc558d9baf08e1e8d08786aa55cb491d85b16f5ef0d6ec9bff1063f851a",
+    "tests/test_workspace_index.py": "9c62ff707926e2f9897f96eb88b9fe490012b84b182cacf56c31ccf8ba4ffb0e",
     "tests/test_write_token.py": "cbb82cde7e1933c11fbfdb647dcaa58f695555767d0938c42450735218c10a8a",
     "tests/test_writer_receipt.py": "24cff9f460f7a4d4b70995517f155257f4fe3d3f0131e667214c3a4218751cc6",
     "tests/test_writer_status.py": "f9062a9a9d2d7009816ed6bdcb0d98d1838531a5281638168abbdadb1d9da553"
