@@ -5,9 +5,12 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import time
 import uuid
+from datetime import datetime
 from shadow_runtime.writer_status import WriterStatus, _name
+from shadow_runtime.bucket_index import build_bucket_maps, candidate_ids, explicit_query_dates, local_day, _tenant_bucket_key
 from dataclasses import replace
 from framework.api import cursor_valid, receipt_scope_allowed
 from framework.govern import decide_govern
@@ -24,8 +27,61 @@ from framework.verification import issue_proof, proof_applies
 from framework.read_search import read_search
 from framework.write_token import decide_write
 from sandbox_runtime.store import wordset
+from framework.ranking import early_intent, bucket_query_terms
 from shadow_runtime.audit import PayloadFreeAuditLog, inspect_audit
 from shadow_runtime.durability import ExclusiveFileLock, atomic_write_text, ensure_dir_durable, probe_platform_durability
+
+
+_EVIDENCE_WORDS = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]+|[^\W_\u3400-\u9fff\uf900-\ufaff]+")
+
+
+def _evidence_tokens(text):
+    """Frozen md_cg.bm25.tokenize: Han unigrams plus adjacent bigrams."""
+    for word in _EVIDENCE_WORDS.findall(text.lower()):
+        if "\u3400" <= word[0] <= "\u9fff" or "\uf900" <= word[0] <= "\ufaff":
+            yield from word
+            yield from (word[index:index + 2] for index in range(len(word) - 1))
+        else:
+            yield word
+
+
+def _bucket_member_ids(bucket_maps):
+    """Return node IDs indexed in at least one active day or attributed-session bucket."""
+    return ({node_id for rows in bucket_maps.get("days", {}).values()
+             for members in rows.values() for node_id in members}
+            | {node_id for members in bucket_maps.get("sessions", {}).values()
+               for node_id in members})
+
+
+def _visible_day_evidence(bucket_maps, metadata, nodes, model, context, request, postings):
+    """Score query terms only from readable nodes in the current condition/time scope."""
+    if type(postings) is not dict:
+        return {}
+    condition = extract_condition_space(request["condition_query"])
+    points = {request["time_axis"]: request["time_point"]}
+    query_terms = set(bucket_query_terms(request["query"]))
+    day_map = bucket_maps.get("days", {}).get(_tenant_bucket_key(context["tenant"]), {})
+    evidence = {}
+    for day, members in day_map.items():
+        visible = set()
+        for node_id in members:
+            node = nodes.get(node_id)
+            if node is None or not model.can_read(
+                    node_id, nodes, tenant=context["tenant"],
+                    principal=context["principal"], clearance=context["clearance"]):
+                continue
+            meta = metadata.get(node_id)
+            if type(meta) is not dict:
+                continue
+            if condition_match(meta["condition_space"], condition) != "MATCH":
+                continue
+            if bitemporal_match(meta["bitemporal"], points) != "MATCH":
+                continue
+            visible.add(node_id)
+        evidence[day] = sum(
+            1 for term in query_terms
+            if any(node_id in visible for node_id in postings.get(term, ())))
+    return evidence
 
 
 class InjectedCrash(BaseException):
@@ -43,12 +99,15 @@ def _sha_bytes(raw: bytes) -> str:
 _META_FIELDS = frozenset({
     "node_id", "revision", "tenant", "content_sha", "declared_sensitivity",
     "creation_readers", "current_readers", "source_edges", "condition_space",
-    "bitemporal", "source_attribution", "state",
+    "bitemporal", "source_attribution", "created_at", "session_id", "state",
 })
 
 
 def _seal_meta(value: dict) -> dict:
     body = {k: copy.deepcopy(v) for k, v in value.items() if k != "meta_sha"}
+    # Explicit v1-to-v2 synthetic projection upgrade: old nodes remain unbucketed.
+    body.setdefault("created_at", None)
+    body.setdefault("session_id", None)
     if set(body) != _META_FIELDS:
         raise ValueError("INTEGRITY_FAILURE: invalid meta fields")
     body["meta_sha"] = _sha_obj(body)
@@ -73,11 +132,15 @@ class ShadowMarkdownStore:
     """
 
     def __init__(self, root_dir: str | pathlib.Path, *, synthetic: bool,
-                 durability_probe_fn=probe_platform_durability, lock_timeout_s: float = 5.0, writer_handle=None):
+                 durability_probe_fn=probe_platform_durability, lock_timeout_s: float = 5.0,
+                 writer_handle=None, evidence_with_content: bool = False):
         if synthetic is not True:
             raise ValueError("EXPLICIT_SYNTHETIC_REQUIRED")
+        if type(evidence_with_content) is not bool:
+            raise ValueError("INVALID_EVIDENCE_CONTENT_MODE")
         self.root = pathlib.Path(root_dir).resolve()
         self.synthetic = True
+        self.evidence_with_content = evidence_with_content
         self._writer_id = ("shadow-" + uuid.uuid4().hex if writer_handle is None else
                            WriterStatus(self.root, synthetic=True).identify(writer_handle))
         self._durability_probe_fn = durability_probe_fn
@@ -116,16 +179,25 @@ class ShadowMarkdownStore:
     def _index_path(self) -> pathlib.Path:
         return self.root / "index/inverted.json"
 
+    def _bucket_index_path(self) -> pathlib.Path:
+        return self.root / "index/buckets.json"
+
     def _read_json_strict(self, path: pathlib.Path) -> dict:
         return parse(path.read_text(encoding="utf-8"))
 
     def _read_meta_verified(self, path: pathlib.Path) -> dict:
         meta = self._read_json_strict(path)
-        if type(meta) is not dict or set(meta) != _META_FIELDS | {"meta_sha"}:
+        if type(meta) is not dict or set(meta) not in (_META_FIELDS | {"meta_sha"}, (_META_FIELDS - {"created_at", "session_id"}) | {"meta_sha"}):
             raise ValueError("INTEGRITY_FAILURE: meta schema")
         body = {k: v for k, v in meta.items() if k != "meta_sha"}
         if type(meta["meta_sha"]) is not str or _sha_obj(body) != meta["meta_sha"]:
             raise ValueError("INTEGRITY_FAILURE: meta sha")
+        meta.setdefault("created_at", None)
+        meta.setdefault("session_id", None)
+        if meta["created_at"] is not None and (type(meta["created_at"]) is not int or meta["created_at"] < 0):
+            raise ValueError("INTEGRITY_FAILURE: meta created_at")
+        if meta["session_id"] is not None and (type(meta["session_id"]) is not str or not 1 <= len(meta["session_id"]) <= 128):
+            raise ValueError("INTEGRITY_FAILURE: meta session_id")
         return meta
 
     def _write_json_atomic(self, path: pathlib.Path, obj: dict, *, durable: bool, fault_hook=None, stage: str = "json") -> None:
@@ -441,22 +513,43 @@ class ShadowMarkdownStore:
 
     def _rebuild_index_locked(self, manifest_body: dict, *, durable: bool, fault_hook=None) -> dict:
         _, metas = self._build_graph_nodes(manifest_body)
+        bucket_maps = build_bucket_maps(metas)
+        bucket_members = _bucket_member_ids(bucket_maps)
         inverted: dict[str, list[str]] = {}
+        evidence_inverted: dict[str, list[str]] = {}
         for nid in sorted(metas):
             body_text = self._md_path(nid, metas[nid]["revision"]).read_text(encoding="utf-8")
             for tok in wordset(body_text + " " + nid):
                 inverted.setdefault(tok, []).append(nid)
-        for tok in inverted:
-            inverted[tok].sort()
+            if self.evidence_with_content and nid in bucket_members:
+                # Frozen bucketindex.build(with_content=True, content_limit=400):
+                # body prefix is 400*8 characters, then token stream is capped at 400.
+                terms = set(list(_evidence_tokens(body_text[:3200]))[:400])
+                for tok in terms:
+                    evidence_inverted.setdefault(tok, []).append(nid)
+        for table in (inverted, evidence_inverted):
+            for tok in table:
+                table[tok].sort()
         idx_body = {
-            "schema_version": 1,
+            "schema_version": 3,
+            "evidence_with_content": self.evidence_with_content,
             "content_generation": manifest_body["content_generation"],
             "policy_generation": manifest_body["policy_generation"],
             "manifest_sha": _sha_obj(manifest_body),
             "inverted": inverted,
+            "evidence_inverted": evidence_inverted,
         }
         idx_body["index_sha"] = _sha_obj(idx_body)
         self._write_json_atomic(self._index_path(), idx_body, durable=durable, fault_hook=fault_hook, stage="index")
+        bucket_body = {
+            "schema_version": 1,
+            "content_generation": manifest_body["content_generation"],
+            "policy_generation": manifest_body["policy_generation"],
+            "manifest_sha": _sha_obj(manifest_body),
+            "buckets": build_bucket_maps(metas),
+        }
+        bucket_body["bucket_sha"] = _sha_obj(bucket_body)
+        self._write_json_atomic(self._bucket_index_path(), bucket_body, durable=durable, fault_hook=fault_hook, stage="bucket_index")
         return idx_body
 
     def rebuild_index(self, *, durable: bool = False) -> dict:
@@ -472,8 +565,9 @@ class ShadowMarkdownStore:
             return None
         try:
             idx = self._read_json_strict(ip)
-            expected = {"schema_version", "content_generation", "policy_generation", "manifest_sha", "inverted", "index_sha"}
-            if type(idx) is not dict or set(idx) != expected:
+            expected = {"schema_version", "evidence_with_content", "content_generation", "policy_generation", "manifest_sha", "inverted", "evidence_inverted", "index_sha"}
+            if (type(idx) is not dict or set(idx) != expected or idx.get("schema_version") != 3
+                    or idx.get("evidence_with_content") is not self.evidence_with_content):
                 return None
             body = {k: v for k, v in idx.items() if k != "index_sha"}
             if _sha_obj(body) != idx["index_sha"]:
@@ -486,6 +580,47 @@ class ShadowMarkdownStore:
         except Exception:
             return None
 
+    def _load_valid_bucket_maps(self, manifest_body):
+        path = self._bucket_index_path()
+        expected_manifest = _sha_obj(manifest_body)
+        try:
+            value = self._read_json_strict(path)
+            expected = {"schema_version", "content_generation", "policy_generation", "manifest_sha", "buckets", "bucket_sha"}
+            if type(value) is not dict or set(value) != expected:
+                return None
+            sealed = {k: v for k, v in value.items() if k != "bucket_sha"}
+            if _sha_obj(sealed) != value["bucket_sha"]:
+                return None
+            if value["schema_version"] != 1 or value["manifest_sha"] != expected_manifest:
+                return None
+            if value["content_generation"] != manifest_body["content_generation"] or value["policy_generation"] != manifest_body["policy_generation"]:
+                return None
+            buckets = value["buckets"]
+            if type(buckets) is not dict or set(buckets) != {"format_version", "days", "sessions"}:
+                return None
+            if type(buckets["format_version"]) is not int or buckets["format_version"] != 1:
+                return None
+            days, sessions = buckets["days"], buckets["sessions"]
+            if type(days) is not dict or type(sessions) is not dict:
+                return None
+            if any(type(key) is not str or len(key) != 64 or any(ch not in "0123456789abcdef" for ch in key)
+                   for key in list(days) + list(sessions)):
+                return None
+            for day_map in days.values():
+                if type(day_map) is not dict:
+                    return None
+                for day, ids in day_map.items():
+                    if type(day) is not str or type(ids) is not list or any(type(nid) is not str for nid in ids):
+                        return None
+                    if datetime.fromisoformat(day).date().isoformat() != day:
+                        return None
+            if any(type(ids) is not list or any(type(nid) is not str for nid in ids)
+                   for ids in sessions.values()):
+                return None
+            return buckets
+        except (OSError, ValueError, TypeError):
+            return None
+
     def recover_token_state(self, *, tenant: str, principal: str, operation: str, caller_token: str) -> dict:
         """Strictly recover historical state for a token scope without ever fabricating absent on empty disk."""
         with self._lock():
@@ -495,7 +630,7 @@ class ShadowMarkdownStore:
             )
 
     def execute(self, request: dict, context: dict, now: int, *, request_id: str = "req-1",
-                fault_hook=None, current_context_provider=None, current_now_provider=None) -> dict:
+                trusted_session_id: str | None = None, fault_hook=None, current_context_provider=None, current_now_provider=None) -> dict:
         if type(request) is dict and request.get("kind") == "Read.get":
             return self._read_get(request, context, now, request_id, current_context_provider, current_now_provider)
         req = validate_v2_request(request)
@@ -512,11 +647,18 @@ class ShadowMarkdownStore:
                 "target": None, "historical_receipt": None, "selfcheck_aggregate": None,
             })
 
+        if trusted_session_id is not None and (type(trusted_session_id) is not str or not 1 <= len(trusted_session_id) <= 128):
+            return validate_full_response({
+                "version": "0.2-full", "request_id": request_id, "scope": "mutation" if not req["kind"].startswith("Read.") else "read",
+                "outcome": "error", "error_code": "INVALID_ARGUMENT", "next_action": "fix_input",
+                "snapshot_ref": None, "policy_generation": None, "records": None, "next_cursor": None,
+                "target": None, "historical_receipt": None, "selfcheck_aggregate": None,
+            })
         kind = req["kind"]
         with self._lock():
             self._recover_pending_transactions()
             if kind in ("Write.create", "Write.modify"):
-                return self._write_locked(req, ctx, now, request_id, fault_hook=fault_hook)
+                return self._write_locked(req, ctx, now, request_id, trusted_session_id=trusted_session_id, fault_hook=fault_hook)
             if kind == "Operation.cancel":
                 return self._cancel_locked(req, ctx, now, request_id, fault_hook=fault_hook)
             if kind == "Read.receipt":
@@ -526,7 +668,7 @@ class ShadowMarkdownStore:
             if kind == "SelfCheck":
                 return self._selfcheck_locked(req, request_id)
             return self._read_locked(
-                req, ctx, now, request_id,
+                req, ctx, now, request_id, trusted_session_id=trusted_session_id,
                 current_context_provider=current_context_provider,
                 current_now_provider=current_now_provider,
             )
@@ -558,7 +700,7 @@ class ShadowMarkdownStore:
                         next_action="query_same_token", target=dict(commit_status="unknown", audit="unknown", projection="unknown", negative_basis="unassessed"))
         return validate_full_response(base)
 
-    def _write_locked(self, req: dict, ctx: dict, now: int, rid: str, *, fault_hook=None) -> dict:
+    def _write_locked(self, req: dict, ctx: dict, now: int, rid: str, *, trusted_session_id=None, fault_hook=None) -> dict:
         kind = req["kind"]
         scope = (ctx["tenant"], ctx["principal"], kind, req["caller_token"])
         tok_rec, tok_corrupt = self._load_token_record(*scope)
@@ -597,6 +739,8 @@ class ShadowMarkdownStore:
             node_id = f"node-{new_seq}"
             rev = 1
             creation_readers = readers
+            created_at = now
+            session_id = trusted_session_id
         else:
             node_id = req["node_id"]
             if node_id not in metas or metas[node_id]["tenant"] != ctx["tenant"]:
@@ -638,6 +782,8 @@ class ShadowMarkdownStore:
             new_seq = manifest_body["node_seq"]
             rev = cur_meta["revision"] + 1
             creation_readers = frozenset(cur_meta["creation_readers"])
+            created_at = cur_meta["created_at"]
+            session_id = cur_meta["session_id"]
 
         body_bytes = req["content"].encode("utf-8")
         content_sha = _sha_bytes(body_bytes)
@@ -672,7 +818,8 @@ class ShadowMarkdownStore:
             "declared_sensitivity": req["declared_sensitivity"], "creation_readers": sorted(creation_readers),
             "current_readers": sorted(readers), "source_edges": copy.deepcopy(req["source_edges"]),
             "condition_space": cond, "bitemporal": bitemp,
-            "source_attribution": copy.deepcopy(req["source_attribution"]), "state": "active",
+            "source_attribution": copy.deepcopy(req["source_attribution"]),
+            "created_at": created_at, "session_id": session_id, "state": "active",
         })
         before_manifest = copy.deepcopy(manifest_body)
         after_manifest = copy.deepcopy(manifest_body)
@@ -1067,7 +1214,7 @@ class ShadowMarkdownStore:
                 "declared_sensitivity": rep["declared_sensitivity"], "creation_readers": list(cur_meta["creation_readers"]),
                 "current_readers": sorted(set(rep["reader_ceiling"])), "source_edges": copy.deepcopy(rep["source_edges"]),
                 "condition_space": cond, "bitemporal": bitemp, "source_attribution": copy.deepcopy(rep["source_attribution"]),
-                "state": "active",
+                "created_at": cur_meta["created_at"], "session_id": cur_meta["session_id"], "state": "active",
             })
             old_meta = copy.deepcopy(cur_meta)
             old_meta["state"] = "superseded"
@@ -1137,8 +1284,28 @@ class ShadowMarkdownStore:
                             current_context=current_context if current_context is not None else lambda: context,
                             current_now=current_now if current_now is not None else lambda: now)
 
-    def _search_candidates(self, req, ctx, now, manifest, nodes, metas, offset):
+    def _search_candidates(self, req, ctx, now, manifest, nodes, metas, offset, trusted_session_id=None):
         idx = self._load_valid_index(manifest)
+        indexed_bucket_maps = self._load_valid_bucket_maps(manifest)
+        authoritative_bucket_maps = build_bucket_maps(metas)
+        # Self-hash is not authentication: require the full projection to equal verified metadata.
+        bucket_maps = (indexed_bucket_maps if indexed_bucket_maps == authoritative_bucket_maps
+                       else authoritative_bucket_maps)
+        day_evidence = (_visible_day_evidence(
+            bucket_maps, metas, nodes, self.model, ctx, req,
+            idx.get("evidence_inverted") if idx is not None else None)
+            if early_intent(req["query"]) else {})
+        bucket_rows = candidate_ids(
+            bucket_maps, trusted_session_id, now, tenant=ctx["tenant"], metadata=metas,
+            query=req["query"], day_evidence=day_evidence)
+        # Self-hashed sidecars are not authenticated. Verify every membership against meta truth.
+        bucket_rows = [(key, label) for key, label in bucket_rows
+                       if key in metas and metas[key].get("tenant") == ctx["tenant"]
+                       and metas[key].get("state") == "active"
+                       and ((label == "session" and trusted_session_id is not None
+                             and metas[key].get("session_id") == trusted_session_id)
+                            or (label.startswith("day:")
+                                and local_day(metas[key].get("created_at")) == label[4:]))]
         bodies = {}
 
         def ranking_body(key, revision):
@@ -1147,11 +1314,18 @@ class ShadowMarkdownStore:
             return text
 
         view = ReadSnapshot(manifest["content_generation"], manifest["policy_generation"], nodes, metas)
+        selected_fill_days = set()
+        if early_intent(req["query"]):
+            selected_fill_days = {label[4:] for _key, label in bucket_rows if label.startswith("day:")}
+        else:
+            selected_fill_days = {label[4:] for _key, label in bucket_rows
+                                  if label.startswith("day:") and label[4:] in explicit_query_dates(req["query"], now)}
         page = read_search(req, context=ctx, now=now, view=view, postings=None if idx is None else idx["inverted"],
-                           body=ranking_body, model=self.model, offset=offset)
+                           body=ranking_body, model=self.model, offset=offset,
+                           bucket_candidates=bucket_rows, selected_fill_days=selected_fill_days)
         return page, bodies
 
-    def _read_locked(self, req: dict, ctx: dict, now: int, rid: str, *,
+    def _read_locked(self, req: dict, ctx: dict, now: int, rid: str, *, trusted_session_id=None,
                      current_context_provider=None, current_now_provider=None) -> dict:
         manifest_body = self._load_manifest_or_init()
         if ctx["policy_generation"] != manifest_body["policy_generation"]:
@@ -1168,6 +1342,8 @@ class ShadowMarkdownStore:
         time_q = {req["time_axis"]: req["time_point"]}
         snap_id = f"snap-{manifest_body['content_generation']}-{manifest_body['policy_generation']}"
         query_params = {k: v for k, v in req.items() if k != "cursor"}
+        if trusted_session_id is not None:
+            query_params["trusted_session_id_sha"] = hashlib.sha256(trusted_session_id.encode("utf-8")).hexdigest()
         q_sha = _sha_obj(query_params)
         cursor_sha = None
 
@@ -1197,7 +1373,8 @@ class ShadowMarkdownStore:
             )
 
         if kind == "Read.search":
-            page, bodies = self._search_candidates(req, ctx, now, manifest_body, nodes, metas, offset)
+            page, bodies = self._search_candidates(req, ctx, now, manifest_body, nodes, metas, offset,
+                                                   trusted_session_id=trusted_session_id)
             if page.error is not None:
                 action = "fix_input" if page.error == "CONDITION_DEFERRED" else "refresh_snapshot"
                 return validate_full_response(dict(version="0.2-full", request_id=rid, scope="read", outcome="error",

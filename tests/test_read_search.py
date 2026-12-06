@@ -44,6 +44,71 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(self.execute(now=1000).error,'AUTH_REQUIRED')
         self.assertEqual(self.reads,[])
 
+    def test_bucket_matching_uses_chinese_bigrams_and_terms(self):
+        self.text["bucket-hit"] = "江北岸边回声"
+        self.text["bucket-filler"] = "无关内容"
+        self.nodes["bucket-hit"] = Node("t1",1,hashlib.sha256(self.text["bucket-hit"].encode()).hexdigest(),1,frozenset({"alice"}),frozenset({"alice"}))
+        self.nodes["bucket-filler"] = Node("t1",1,hashlib.sha256(self.text["bucket-filler"].encode()).hexdigest(),1,frozenset({"alice"}),frozenset({"alice"}))
+        self.meta["bucket-hit"] = dict(condition_space=extract_condition_space(cspace()),bitemporal=time_bundle(bitemp()),created_at=5)
+        self.meta["bucket-filler"] = dict(condition_space=extract_condition_space(cspace()),bitemporal=time_bundle(bitemp()),created_at=9)
+        req = dict(self.req, query="江北回声那回到了哪里", limit=4)
+        page = self.execute(req, bucket_candidates=[("bucket-filler","session"),("bucket-hit","session")])
+        self.assertEqual([row["id"] for row in page.locators], ["bucket-hit"])
+        self.assertEqual(set(self.reads), {"bucket-filler", "bucket-hit"})
+
+    def test_fill_rest_only_for_reason_selected_day_buckets(self):
+        self.text = {"hit":"江北回声锚点", "fill-new":"无词面但较新", "fill-old":"无词面较旧", "recent":"普通近期无词面"}
+        self.nodes = {k:Node("t1",1,hashlib.sha256(v.encode()).hexdigest(),1,
+                             frozenset({"alice"}),frozenset({"alice"})) for k,v in self.text.items()}
+        stamps = {"hit":30,"fill-new":40,"fill-old":20,"recent":50}
+        self.meta = {k:dict(condition_space=extract_condition_space(cspace()),
+                            bitemporal=time_bundle(bitemp()),created_at=stamps[k])
+                     for k in self.text}
+        req = dict(self.req,query="最早江北回声",limit=8)
+        rows = [("hit","day:2024-01-01"),("fill-old","day:2024-01-01"),
+                ("fill-new","day:2024-01-01"),("recent","day:2024-01-02")]
+        page = self.execute(req,bucket_candidates=rows,selected_fill_days={"2024-01-01"})
+        self.assertEqual([row["id"] for row in page.locators], ["hit","fill-new","fill-old"])
+
+    def test_fill_rest_respects_visibility_condition_and_time(self):
+        self.text = {"visible":"填充候选", "hidden":"隐藏候选", "wrong-condition":"条件不符", "wrong-time":"时间不符"}
+        self.nodes = {"visible":Node("t1",1,hashlib.sha256(self.text["visible"].encode()).hexdigest(),1,
+                                      frozenset({"alice"}),frozenset({"alice"})),
+                      "hidden":Node("t1",1,hashlib.sha256(self.text["hidden"].encode()).hexdigest(),1,
+                                    frozenset({"bob"}),frozenset({"bob"})),
+                      "wrong-condition":Node("t1",1,hashlib.sha256(self.text["wrong-condition"].encode()).hexdigest(),1,
+                                              frozenset({"alice"}),frozenset({"alice"})),
+                      "wrong-time":Node("t1",1,hashlib.sha256(self.text["wrong-time"].encode()).hexdigest(),1,
+                                        frozenset({"alice"}),frozenset({"alice"}))}
+        self.meta = {k:dict(condition_space=extract_condition_space(cspace()),
+                            bitemporal=time_bundle(bitemp()),created_at=i)
+                     for i,k in enumerate(self.text)}
+        self.meta["wrong-condition"]["condition_space"] = extract_condition_space(dict(cspace(),method={"state":"declared","text":"different"}))
+        self.meta["wrong-time"]["bitemporal"] = time_bundle({"observed":{"start":{"state":"instant","value":"2024-01-01T00:00:00Z"},"end":{"state":"instant","value":"2024-01-10T00:00:00Z"}},
+                                                               "effective":{"start":{"state":"instant","value":"2024-02-01T00:00:00Z"},"end":{"state":"instant","value":"2024-02-02T00:00:00Z"}}})
+        rows = [(key,"day:2024-01-01") for key in self.text]
+        page = self.execute(dict(self.req,query="最早无匹配词",limit=8),bucket_candidates=rows,
+                            selected_fill_days={"2024-01-01"})
+        self.assertEqual([row["id"] for row in page.locators],["visible"])
+        self.assertNotIn("hidden",self.reads)
+        self.assertNotIn("wrong-condition",self.reads)
+        self.assertNotIn("wrong-time",self.reads)
+
+    def test_early_intent_limits_session_supplement_to_two(self):
+        self.text = {f"s{i}": "最早锚点 session note" for i in range(5)}
+        self.nodes = {k: Node("t1",1,hashlib.sha256(v.encode()).hexdigest(),1,
+                              frozenset({"alice"}),frozenset({"alice"}))
+                      for k,v in self.text.items()}
+        self.meta = {k: dict(condition_space=extract_condition_space(cspace()),
+                             bitemporal=time_bundle(bitemp()),created_at=i)
+                     for i,k in enumerate(self.text)}
+        req = dict(self.req,query="最早",limit=8)
+        candidates = [(k,"session") for k in self.text]
+        page = self.execute(req,bucket_candidates=candidates)
+        self.assertEqual(len(page.locators),2)
+        regular = self.execute(dict(req,query="session"),bucket_candidates=candidates)
+        self.assertEqual(len(regular.locators),4)
+
     def test_digest_mismatch_is_not_ranked(self):
         self.text['a-noise']='different bytes'
         self.assertEqual(self.execute().error,'INTEGRITY_FAILURE')
@@ -91,11 +156,11 @@ class SearchTests(unittest.TestCase):
         good = self.execute(); self.assertEqual(good.locators[0]['id'],'z-focus')
         self.assertEqual(self.reads,['a-noise','z-focus'])
         original_guard = "        if not model.can_read(key, view.nodes, tenant=actor['tenant'], principal=actor['principal'], clearance=actor['clearance']):"
-        original_rank = "    ranked = bm25_rank_visible(list(pool), req['query'], pool, len(pool))"
+        original_rank = "    ranked = bm25_rank_visible(lexical_pool, req['query'], pool, len(lexical_pool))"
         for old, new, expected in [(original_guard, '        if False:', 'private_body_read'),
                                     (original_rank,'    ranked = sorted(pool)', 'wrong_rank')]:
             with self.subTest(observation=expected):
-                self.reads.clear(); self.assertEqual(src.count(old),1)
+                self.reads.clear(); self.assertEqual(src.count(old), 2 if expected == 'private_body_read' else 1)
                 mod = ModuleType('_search_single_fault')
                 with patch.dict(sys.modules, {mod.__name__:mod}):
                     exec(compile(src.replace(old,new,1),filename,'exec'),mod.__dict__)

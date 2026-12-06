@@ -1,0 +1,24 @@
+{
+  "archive_bytes": 86589440,
+  "archive_format": "git-archive-tar",
+  "archive_sha256": "d22afa6125ac9d8975046066bedb7cd82b64ac01e46e2b593763b48d3a4a7c9a",
+  "commit": "bc324df921cba3ebb72cc0852e3742dc633c81f2",
+  "format": 1,
+  "package": "@furongjun1999/dsh-memory",
+  "package_json_sha256": "6a4c84d80a93a587cb9e48b5cefe63c5d044db825d0bf9e5a11a92241b0143b4",
+  "package_lock_sha256": "487a6c0c16ec2dba9007dfd355bdcb3d69f504d4f89fe153a8254a00e571dd0d",
+  "release_notes": {
+    "CHANGELOG.en.md": "74680d457b8a1518cf202ccaf5e3f10564eb64907e4ba0976e726928c1dfbb72",
+    "CHANGELOG.md": "2a0d589b313974abde54f72506b1869fc0760e363d32a47e99af84212d50a52c"
+  },
+  "source": "FuRongJun-1999/dsh-memory",
+  "source_file_count": 1086,
+  "source_files_sha256": "cd566ab955a7e1289df3061da5c6fee89c810dafd72c1875090fddafe17af25a",
+  "tag": "v0.11.4",
+  "test_file_count": 892,
+  "test_files_sha256": "a5b31a085009b30804f433242bcc229a112ba9833da79d9e0f2ace1464925786",
+  "tracked_file_count": 4352,
+  "tree_manifest": "Each regular archived file contributes sorted UTF-8 path + space + SHA-256 + LF. No file content embedded.",
+  "tree_manifest_sha256": "904a0eddec400a0d96aa2322dbe46539038cb850e95ac4374594918f2c8a8b2b",
+  "version": "0.11.4"
+}
