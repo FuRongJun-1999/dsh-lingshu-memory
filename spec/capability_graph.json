@@ -196,11 +196,15 @@
       "implementation": [
         {
           "path": "framework/read_search.py",
-          "symbol": null
+          "symbol": "read_search"
         },
         {
           "path": "framework/ranking.py",
-          "symbol": null
+          "symbol": "bm25_rank_visible"
+        },
+        {
+          "path": "framework/ranking.py",
+          "symbol": "append_day_fill"
         },
         {
           "path": "shadow_runtime/store.py",

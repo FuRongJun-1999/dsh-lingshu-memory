@@ -55,6 +55,49 @@ def write_req(token, body, *, sensitivity=1, readers=("alice", "bob"), durabilit
 
 
 class ShadowRuntimeR01ToR09Tests(unittest.TestCase):
+    def test_evidence_postings_match_frozen_bucket_member_and_default_limits(self):
+        from shadow_runtime.store import _bucket_member_ids, _evidence_tokens
+        bucketed = {"node-1"}
+        self.assertEqual(_bucket_member_ids({"days":{"tenant":{"2024-01-01":["node-1"]}},
+                                             "sessions":{}}), bucketed)
+        self.assertEqual(_bucket_member_ids({"days":{},"sessions":{}}), set())
+        body = "江" * 5000
+        source_token_prefix = list(_evidence_tokens(body[:3200]))[:400]
+        self.assertEqual(len(source_token_prefix), 400)
+        self.assertEqual(source_token_prefix[-1], "江")
+
+    def test_evidence_postings_are_separate_and_old_schema_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s = ShadowMarkdownStore(tmp, synthetic=True)
+            result = s.execute(write_req("tok-cn", "江北回声那回到了哪里 Blue_42"), ctx("alice"), 10)
+            self.assertEqual(result["outcome"], "ok")
+            idx_path = pathlib.Path(tmp) / "index/inverted.json"
+            index = json.loads(idx_path.read_text(encoding="utf-8"))
+            self.assertEqual(index["schema_version"], 3)
+            self.assertFalse(index["evidence_with_content"])
+            self.assertEqual(index["evidence_inverted"], {})
+            bm25_before = dict(index["inverted"])
+            self.assertIn("blue_42", index["inverted"])
+            legacy = dict(index)
+            legacy["schema_version"] = 2
+            legacy.pop("evidence_with_content")
+            idx_path.write_text(json.dumps(legacy, ensure_ascii=False), encoding="utf-8")
+            manifest = s._load_manifest_or_init()
+            self.assertIsNone(s._load_valid_index(manifest))
+            rebuilt = s.rebuild_index()
+            self.assertEqual(rebuilt["schema_version"], 3)
+            self.assertEqual(rebuilt["evidence_inverted"], {})
+            self.assertEqual(rebuilt["inverted"], bm25_before)
+            enabled = ShadowMarkdownStore(tmp, synthetic=True, evidence_with_content=True)
+            rebuilt_enabled = enabled.rebuild_index()
+            self.assertTrue(rebuilt_enabled["evidence_with_content"])
+            self.assertIn("江北", rebuilt_enabled["evidence_inverted"])
+            self.assertEqual(rebuilt_enabled["inverted"], bm25_before)
+            self.assertIsNone(s._load_valid_index(manifest))
+            rebuilt_default = s.rebuild_index()
+            self.assertFalse(rebuilt_default["evidence_with_content"])
+            self.assertEqual(rebuilt_default["evidence_inverted"], {})
+
     def test_r01_filter_before_limit_and_post_auth_tightening(self):
         with tempfile.TemporaryDirectory() as tmp:
             s = ShadowMarkdownStore(tmp, synthetic=True)

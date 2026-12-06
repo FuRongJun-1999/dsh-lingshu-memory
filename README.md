@@ -19,7 +19,10 @@
 - [工作区索引](<WORKSPACE_INDEX.md>)、[贡献约定](<CONTRIBUTING.md>)
 - [响应与取消](<docs/RESPONSES.md>)、[事务协议提案](<docs/TRANSACTIONS.md>)
 - [四应用字段草案](<docs/API_DRAFT.md>)、[输入schema提案](<spec/api.schema.json>)、[开发运维](<docs/OPERATIONS.md>)
-- [双仓功能地图](<docs/FUNCTION_MAP.md>)、[接口参考](<docs/INTERFACE_REFERENCE.md>)、[多智能体派发实测](<docs/MULTIAGENT_DISPATCH_TRIAL.md>)、[0.11.2核心能力映射与验收缺口](<docs/CORE_COMPATIBILITY_0.11.2.md>)、[隔离复验回执](<docs/V0112_VALIDATION_EVIDENCE.md>)、[Issue #1–#4验收映射](<docs/ISSUE_ACCEPTANCE_1_4.md>)
+- [v0.11.4 操作盘点种子（M1 未完成）](<docs/OPERATION_INVENTORY_0_11_4_ZH.md>)
+- [双仓功能地图](<docs/FUNCTION_MAP.md>)、[接口参考](<docs/INTERFACE_REFERENCE.md>)、[0.11.2核心能力映射与验收缺口](<docs/CORE_COMPATIBILITY_0.11.2.md>)、[隔离复验回执](<docs/V0112_VALIDATION_EVIDENCE.md>)、[Issue #1–#4验收映射](<docs/ISSUE_ACCEPTANCE_1_4.md>)
+- [模块化架构设计（中文）](<docs/RUNTIME_MODULE_ARCHITECTURE_ZH.md>)、[核心接口契约（中文）](<docs/RUNTIME_API_CONTRACT_ZH.md>)、[0.11.4→1.0迁移设计（中文）](<docs/MIGRATION_0_11_4_TO_1_0_ZH.md>)、[1.0运行时验收方案（中文）](<docs/RUNTIME_ACCEPTANCE_1_0_ZH.md>)
+- [代码功能接口说明（给 AI 与开发者）](<docs/CODE_INTERFACE_SPEC_ZH.md>)、[使用教程 v0.1（中文）](<docs/使用教程_v0.1.md>)、[多智能体派发实测](<docs/MULTIAGENT_DISPATCH_TRIAL.md>)
 
 - Docker Linux 隔离实测：[进程强停](<docs/DOCKER_PROCESS_LAB.md>)、[MCP 与官方 DSH 工具链](<docs/DOCKER_MCP_LAB.md>)。
 
@@ -34,6 +37,8 @@
 承接 [dsh-memory](https://github.com/FuRongJun-1999/dsh-memory) 的设计与实践，不是它的原地升级或生产替代。
 历史分析基线：2d67f0bf44980e211445e710237af2d1597bfd56。
 启动观察上游：b450d2f451ed33891e3f6587d238d1d4f5c9ecb9，不代表永久最新。
+
+当前解耦设计基线为 dsh-memory v0.11.4（bc324df921cba3ebb72cc0852e3742dc633c81f2）；对应架构、接口契约与迁移验收文档及教程见上述四份中文草案。已确认的政策选择仅包括嵌入核心 + 独立 MCP adapter、CCG 正式写入须有效独立签章、普通非 CCG 写入无需额外 CCG 签章、按模块迁移。教程示例按用户指示改为空调遥控器说明书（厂家官方帮助页）；四份文档整包仍待用户验收。首个 CCG 兼容边界模块仅为隔离参考实现，不代表完整运行时或发布就绪。
 
 不搬迁生产记忆，不复制原始会话、私有路径或执行日志。旧rev12五项问题在[ADR-0001](<docs/adr/0001-baseline.md>)逐项处置。
 规范与工具可以通过验证；真实存储、并发、认证、平台持久化和迁移仍须单独验收。**CI绿不等于运行时已完成。**
