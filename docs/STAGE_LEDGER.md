@@ -114,3 +114,4 @@
 | stage-0.2-v50 | 40afebdae640200d2438afd62b2016eb11ecfd62 | 497 | I1 | NOT_RUN/BLOCK | 六要素复核预演、44 项隔离覆盖及四路 Docker，本地验收 |
 | stage-0.2-v51 | 8e3514068c14ae9be8e90fd93863991723daef91 | 497 | I1 | NOT_RUN/BLOCK | 五条主线证据交接，本地四路验收 |
 | stage-0.2-v52 | 0089632268654975d46784324c05dd65ecac30c5 | 512 | I1 | NOT_RUN/BLOCK | PR #10 精确 head 的兼容矩阵与规格门禁，CI 四矩阵全通过 |
+| stage-0.2-v53 | 13d53298cc28ab4b467a3594539aef01a587b21d | 562 | I1 | NOT_RUN/BLOCK | 日/会话桶召回迁移合并主线：README 索引冲突消解、0.11.4 设计包与 CCG 兼容边界入库、隔离验收快照重基线、规格树锁链接前序 |
