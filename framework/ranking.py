@@ -7,6 +7,59 @@ def wordset(text):
     return frozenset(re.findall(r"[a-z0-9_]+|[㐀-鿿]", text.lower()))
 
 
+EARLY_QUERY_TERMS = ("最早", "最初", "第一次", "头一次", "头回", "初次", "当初", "以前", "从前", "很久以前", "上次", "上一回", "上回", "那回", "那次", "当年", "那时候")
+
+def early_intent(query):
+    text = str(query or "")
+    return any(term in text for term in EARLY_QUERY_TERMS)
+
+
+def bucket_query_terms(query):
+    """Frozen bucket-scope matching: split spans and add Chinese bigrams."""
+    out, seen = [], set()
+    for segment in re.split(r"[\s,，、;；。！？:：()（）\[\]【】]+", query or ""):
+        segment = segment.lower()
+        if len(segment) < 2:
+            continue
+        if segment not in seen:
+            seen.add(segment)
+            out.append(segment)
+        if len(segment) >= 4 and re.search(r"[\u4e00-\u9fff]", segment):
+            for index in range(len(segment) - 1):
+                bigram = segment[index:index + 2]
+                if bigram not in seen:
+                    seen.add(bigram)
+                    out.append(bigram)
+    return out
+
+
+def append_day_fill(selected, fill_candidates, limit=8):
+    """Append time-ordered no-hit rows by day round-robin after lexical matches."""
+    if len(selected) >= limit:
+        return selected
+    labels = list(dict.fromkeys(row[0] for row in fill_candidates))
+    groups = {label: [] for label in labels}
+    for row in fill_candidates:
+        groups[row[0]].append(row)
+    for label in groups:
+        groups[label].sort(key=lambda row: (row[2], row[3]))
+    positions = {label: 0 for label in labels}
+    while len(selected) < limit and labels:
+        progressed = False
+        for label in labels:
+            pos = positions[label]
+            if pos >= len(groups[label]):
+                continue
+            selected.append(groups[label][pos])
+            positions[label] = pos + 1
+            progressed = True
+            if len(selected) >= limit:
+                break
+        if not progressed:
+            break
+    return selected
+
+
 def doc_terms(record: dict) -> list[str]:
     text_val = record["body"] + " " + record.get("key", "")
     return re.findall(r"[a-z0-9_]+|[\u3400-\u9fff]", text_val.lower())
