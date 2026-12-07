@@ -35,7 +35,7 @@
 | sandbox_runtime/ | 合成内存库、控制器、回放、基准和 C0-C5 | 隔离合成闭环；CLI 强制 --synthetic。 | 宿主会话、真实模型或生产记忆。 |
 | shadow_runtime/ | MD 原文 + JSON meta/index/WAL/intent、锁、恢复和审计 | synthetic-only 文件后端；本轮补上 meta 摘要/manifest 对账，仍需隔离测试。 | 产品服务、可信本机身份、抵抗本地管理员重写。 |
 | scripts/ + tests/ | schema/spec/public/migration/release/workspace 门禁与固定预期、变异测试 | 本地与 CI 的工程质量门。 | 生产接入证据。 |
-| 通用 MCP 适配器 | `scripts/lingshu_mcp.py` + `shadow_runtime/surface.py`：memory_write / memory_read / memory_status，stdio JSON-RPC 2.0 | [协议与边界](<MCP.md>)，`tests/test_mcp.py` | 无认证、无宿主整链接线实测；预览截断上限 MCP 400 / CLI 120 码点 |
+| 通用 MCP 适配器 | `scripts/lingshu_mcp.py` + `shadow_runtime/surface.py`：memory_write / memory_read / memory_get / memory_status，stdio JSON-RPC 2.0 | [协议与边界](<MCP.md>)，`tests/test_mcp.py` | 无认证；DSH 宿主接线已实测，外部宿主未实测；预览上限 MCP 400 / CLI 120 码点（memory_get 取全文） |
 | 外部适配层 | 受限 MCP stdio 与官方 DSH 工具链 | [Docker 隔离实测](<DOCKER_MCP_LAB.md>) | 非现用宿主接线；没有生产 HTTP、真实认证或宿主生命周期集成。 |
 | 真实迁移与发布 | M6 | PENDING；需授权数据、备份/回滚和真实验收。 | 不在本次隔离调度实验中。 |
 

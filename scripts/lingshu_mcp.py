@@ -37,7 +37,7 @@ TOOLS = [
                 "at": {"type": "string", "description": "instant, e.g. 2026-12-07T10:00:00Z"},
                 "readers": {"type": "array", "items": {"type": "string"},
                             "description": "reader ceiling; defaults to the server principal"},
-                "sensitivity": {"type": "integer", "minimum": 0, "description": "defaults to 1"},
+                "sensitivity": {"type": "integer", "minimum": 0, "maximum": 3, "description": "defaults to 1"},
             },
             "required": ["content", "token"],
         },
@@ -51,7 +51,7 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "query": {"type": "string"},
-                "limit": {"type": "integer", "minimum": 1, "description": "defaults to 5"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "defaults to 5"},
                 "at": {"type": "string", "description": "instant the query is resolved at"},
             },
             "required": ["query"],
@@ -97,8 +97,14 @@ def failure(rid, exc):
         return error(rid, -32603, "internal error: " + type(exc).__name__)
     payload = surface.failure(exc)
     code = payload.pop("error_code")
-    rpc_code = -32602 if code in ("INVALID_INSTANT", "CONTENT_TOO_LONG") else -32603
+    rpc_code = -32602 if code in ("INVALID_INSTANT", "CONTENT_TOO_LONG", "INVALID_ARGUMENT") else -32603
     return error(rid, rpc_code, code, payload or None)
+
+
+def require_store(root):
+    """Refuse to invent a store: --root must carry the marker that init writes."""
+    if not surface.store_ready(root):
+        raise ValueError("STORE_NOT_INITIALISED: run scripts/lingshu_cli.py init on this root first")
 
 
 class Server:
@@ -111,6 +117,7 @@ class Server:
 
     def call(self, name, arguments):
         if name == "memory_write":
+            require_store(self.root)
             at, now_int = surface.parse_instant(arguments.get("at", ""))
             readers = arguments.get("readers") or [self.principal]
             request = surface.write_request(arguments["token"], arguments["content"], at, readers,
@@ -126,6 +133,7 @@ class Server:
                        "writer_id": receipt.get("writer_id"), "durability": receipt.get("durability_actual")}
             return False, payload
         if name == "memory_read":
+            require_store(self.root)
             at, now_int = surface.parse_instant(arguments.get("at", ""))
             request = surface.read_request(arguments["query"], at, arguments.get("limit", 5))
             store = surface.open_store(self.root)
@@ -134,11 +142,12 @@ class Server:
             if result.get("outcome") != "ok":
                 return True, dict(surface.refusal(result))
             records = result.get("records") or []
-            return False, {"records": len(records), "absence_claimed": False,
+            return False, {"records": len(records),
                            "hits": [{"locator": record.get("locator"),
                                      **surface.body_preview(record.get("body"), BODY_PREVIEW_LIMIT)}
                                     for record in records]}
         if name == "memory_get":
+            require_store(self.root)
             at, now_int = surface.parse_instant(arguments.get("at", ""))
             request = surface.get_request(arguments["node_id"], at)
             store = surface.open_store(self.root)
@@ -259,10 +268,17 @@ def main(argv=None):
     parser.add_argument("--session", default="mcp")
     args = parser.parse_args(argv)
     server = Server(args.root, args.tenant, args.principal, args.clearance, args.session)
-    for raw in sys.stdin.buffer:
+    stream = sys.stdin.buffer
+    while True:
+        raw = stream.readline(MAX_FRAME_BYTES + 1)
+        if not raw:
+            break
         if len(raw) > MAX_FRAME_BYTES:
-            # Refuse the frame instead of buffering an unbounded line; the stream stays usable.
+            # Refuse the frame and drain the rest of that line, so the tail cannot be
+            # mistaken for the next request.
             emit(error(None, -32600, "request too large: limit " + str(MAX_FRAME_BYTES) + " bytes"))
+            while raw and not raw.endswith(b"\n"):
+                raw = stream.readline(MAX_FRAME_BYTES + 1)
             continue
         try:
             line = raw.decode("utf-8")
