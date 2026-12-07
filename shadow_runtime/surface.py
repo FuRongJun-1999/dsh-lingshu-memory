@@ -109,16 +109,29 @@ def write_marker(root, tenant):
 
 
 def refresh_marker(root, tenant):
-    """init may adopt an older or empty store: write the marker when one is missing."""
+    """init may adopt an older store; a different tenant is reported, never silently adopted."""
     if not marker_present(root):
         write_marker(root, tenant)
-        return True
-    return True
+        return {"written": True, "tenant": tenant, "tenant_conflict": False}
+    record = json.loads((pathlib.Path(root) / STORE_MARKER).read_text(encoding="utf-8"))
+    stored = record.get("tenant")
+    conflict = stored != tenant
+    if conflict:
+        write_marker(root, tenant)   # explicit: the caller asked for this tenant
+    return {"written": True, "tenant": tenant, "tenant_conflict": conflict,
+            "previous_tenant": stored if conflict else tenant}
 
 
 def legacy_store(root):
-    """An older store has no marker but does carry a manifest, with or without revisions."""
-    return (pathlib.Path(root) / "manifest.json").is_file()
+    """An older store has no marker but carries a parseable manifest with node entries."""
+    manifest = pathlib.Path(root) / "manifest.json"
+    if not manifest.is_file():
+        return False
+    try:
+        record = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(record, dict) and isinstance(record.get("nodes"), dict)
 
 
 def store_ready(root):

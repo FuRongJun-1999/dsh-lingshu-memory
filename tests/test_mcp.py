@@ -391,5 +391,17 @@ class McpProtocolRegressionTests(unittest.TestCase):
         self.assertNotIn("absence_claimed", payload)
 
 
+    def test_broken_or_unrelated_manifest_is_not_a_legacy_store(self):
+        for content in ("not json", '{"nodes": "nope"}', '[]'):
+            with self.subTest(content=content):
+                case = tempfile.TemporaryDirectory()
+                Path(case.name, "manifest.json").write_text(content, encoding="utf-8")
+                server = self.mcp.Server(case.name, "local", "alice", 2, "mcp")
+                reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                 "params": {"name": "memory_read", "arguments": {"query": "x"}}})
+                self.assertEqual(reply["error"]["message"], "STORE_NOT_INITIALISED")
+                case.cleanup()
+
+
 if __name__ == "__main__":
     unittest.main()
