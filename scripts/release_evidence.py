@@ -85,6 +85,12 @@ ITEMS = {
         "line_edits": [("sandbox_runtime/lifecycle.py", '        if req["durability_request"] == "power":', '        if False:')],
         "note": "strict persistence: the sandbox no longer rejects a power request on an unsupported platform",
     },
+    "R09": {
+        "argv": ["python", "-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_read_search.py"],
+        "docker": True,
+        "line_edits": [("framework/read_search.py", "    end = offset + req['limit']", "    end = offset + 999")],
+        "note": "fixed query budget: the page end ignores the requested limit",
+    },
     "R05": {
         "argv": ["python", "-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_govern_recovery_plan.py"],
         "docker": True,
