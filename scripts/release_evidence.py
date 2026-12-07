@@ -30,6 +30,37 @@ ITEMS = {
         "inject": [("spec/context_acceptance.json", '"verdict": "ISOLATED_ACCEPTED"', '"verdict": "ISOLATED_ACCEPTED "', 1)],
         "note": "complete specification digest: one byte added to the isolated acceptance snapshot",
     },
+    "C04": {
+        "argv": ["python", "-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_propagation_preview.py"],
+        "line_edits": [("framework/propagation_preview.py", "if current!=ref:", "            if False:")],
+        "note": "derived downstream inheritance: stale or dangling intermediates are no longer dropped",
+    },
+    "C05": {
+        "argv": ["python", "-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_causal_path.py"],
+        "line_edits": [("framework/causal_path.py", "if current is None or current!=candidate:", "            if current is None:")],
+        "note": "invalid-record isolation: a stale revision along the route is no longer dropped",
+    },
+    "C06": {
+        "argv": ["python", "-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_conditions.py"],
+        "line_edits": [("framework/conditions.py", "            saw_defer = True", "            pass")],
+        "note": "policy tightening: unknown-vs-unknown stops deferring and can collapse to MATCH",
+    },
+    "C07": {
+        "argv": ["python", "-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_read_status.py"],
+        "line_edits": [("framework/read_status.py", "if not integer(now) or now >= actor['expires_at']:", "if not integer(now):")],
+        "note": "status evidence: the expired-actor guard is removed",
+    },
+    "C08": {
+        "argv": ["python", "-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_write_token.py"],
+        "line_edits": [("framework/write_token.py", "return WriteDecision('query_only' if intent['fingerprint'] == fp else 'conflict', fp)",
+                        "return WriteDecision('query_only', fp)")],
+        "note": "idempotency: a different fingerprint is no longer a conflict",
+    },
+    "C09": {
+        "argv": ["python", "-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_read_edges.py"],
+        "line_edits": [("framework/read_edges.py", "if not allowed(edge.target) or edge.relation == 'unknown':", "if not allowed(edge.target):")],
+        "note": "edge revocation: unknown relations are no longer omitted",
+    },
     "C10": {
         "argv": ["python", "-X", "utf8", "-B", "scripts/public_guard.py"],
         "inject": [("README.md", "许可证：[MIT](<LICENSE>)。", "许可证：[MIT](<LICENSE>)。\n\n本机路径：" + "D:" + chr(92) + "代码评审" + chr(92) + "secret.txt\n", 1)],
@@ -59,6 +90,25 @@ def materialize(destination):
     data_sha = hashlib.sha256(json.dumps(digests, sort_keys=True).encode()).hexdigest()
     policy = b"".join((ROOT / name).read_bytes() for name in ("docs/ACCEPTANCE.md", "scripts/spec-tree.lock.json"))
     return data_sha, hashlib.sha256(policy).hexdigest()
+
+
+def apply_line_edit(directory, path, old_line, new_line):
+    target = directory / path
+    raw = target.read_text(encoding="utf-8")
+    lines = raw.splitlines(keepends=True)
+    exact = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == old_line]
+    if exact:
+        indexes = exact
+    else:
+        stripped = old_line.strip()
+        loose = [i for i, line in enumerate(lines) if line.strip() == stripped]
+        if len(loose) != 1:
+            raise ValueError("line anchor ambiguous or missing: %s :: %s (%d hits)" % (path, old_line[:60], len(loose)))
+        indexes = loose
+    for index in indexes:
+        ending = lines[index][len(lines[index].rstrip("\r\n")):]
+        lines[index] = new_line + ending
+    target.write_text("".join(lines), encoding="utf-8", newline="")
 
 
 def apply_injection(directory, path, old, new, expected):
@@ -99,9 +149,12 @@ def main(argv):
                 continue
             originals = {}
             try:
-                for path, old, new, count in recipe["inject"]:
+                for path, old, new, count in recipe.get("inject", []):
                     originals[path] = (directory / path).read_bytes()
                     apply_injection(directory, path, old, new, count)
+                for path, old_line, new_line in recipe.get("line_edits", []):
+                    originals.setdefault(path, (directory / path).read_bytes())
+                    apply_line_edit(directory, path, old_line, new_line)
                 injected = run(recipe["argv"], directory)
             finally:
                 for path, data in originals.items():
