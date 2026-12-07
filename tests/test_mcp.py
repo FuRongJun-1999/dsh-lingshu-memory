@@ -177,7 +177,8 @@ class McpProtocolRegressionTests(unittest.TestCase):
         self.assertEqual(bad_at["error"], {"code": -32602, "message": "INVALID_INSTANT"})
         self.assertEqual(too_long["error"]["code"], -32602)
         self.assertEqual(too_long["error"]["message"], "CONTENT_TOO_LONG")
-        self.assertEqual(too_long["error"]["data"], {"limit_chars": 65536, "limit_bytes": 131072})
+        self.assertEqual(too_long["error"]["data"],
+                         {"limit_chars": 65536, "limit_bytes": 131072, "limit_scope": "content"})
 
     def test_body_preview_declares_length_and_truncation(self):
         import importlib.util
@@ -247,7 +248,8 @@ class McpProtocolRegressionTests(unittest.TestCase):
             "name": "memory_write", "arguments": {"token": "tok-cn2", "content": "文" * 44000}}})
         self.assertEqual(over["error"]["code"], -32602)
         self.assertEqual(over["error"]["message"], "CONTENT_TOO_LONG")
-        self.assertEqual(over["error"]["data"], {"limit_chars": 65536, "limit_bytes": 131072})
+        self.assertEqual(over["error"]["data"],
+                         {"limit_chars": 65536, "limit_bytes": 131072, "limit_scope": "content"})
 
     def test_framework_argument_errors_keep_their_code(self):
         server = self.mcp.Server(self.root, "local", "alice", 2, "mcp")
@@ -293,8 +295,41 @@ class McpProtocolRegressionTests(unittest.TestCase):
                                          "params": {"name": "memory_status", "arguments": {}}})
         payload = json.loads(reply["result"]["content"][0]["text"])
         self.assertEqual(payload["node_revisions"], 0)
-        self.assertEqual(payload["other_tenant_revisions"], 1)
+        self.assertEqual(payload["counts_scope"], "this-tenant")
+        self.assertNotIn("other_tenant_revisions", payload)
+        self.assertNotIn("audit_rows", payload)
         other.cleanup()
+
+
+    def test_accepts_the_declared_boundaries(self):
+        server = self.mcp.Server(self.root, "local", "alice", 3, "mcp")
+        write = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "memory_write",
+                            "arguments": {"token": "t-max", "content": "body", "sensitivity": 3}}}
+        self.assertFalse(self.mcp.handle(server, write)["result"]["isError"])
+        for lim in (100,):
+            read = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                    "params": {"name": "memory_read", "arguments": {"query": "body", "limit": lim}}}
+            self.assertFalse(self.mcp.handle(server, read)["result"]["isError"])
+
+    def test_directory_with_unrelated_files_is_not_a_store(self):
+        unrelated = tempfile.TemporaryDirectory()
+        Path(unrelated.name, "notes.txt").write_text("not a store", encoding="utf-8")
+        server = self.mcp.Server(unrelated.name, "local", "alice", 2, "mcp")
+        reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                         "params": {"name": "memory_read", "arguments": {"query": "x"}}})
+        self.assertEqual(reply["error"]["message"], "STORE_NOT_INITIALISED")
+        self.assertEqual(sorted(p.name for p in Path(unrelated.name).iterdir()), ["notes.txt"])
+        unrelated.cleanup()
+
+    def test_search_results_do_not_claim_absence(self):
+        server = self.mcp.Server(self.root, "local", "alice", 2, "mcp")
+        reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                         "params": {"name": "memory_read", "arguments": {"query": "nothing"}}})
+        payload = json.loads(reply["result"]["content"][0]["text"])
+        self.assertEqual(payload["records"], 0)
+        self.assertNotIn("absence_claimed", payload)
+        self.assertNotIn("absence_basis", payload)
 
 
 if __name__ == "__main__":

@@ -102,10 +102,9 @@ def failure(rid, exc):
 
 
 def require_store(root):
-    """Refuse to invent a store: --root must point at an initialised directory."""
-    root_path = Path(root)
-    if not root_path.is_dir() or not any(root_path.iterdir()):
-        raise ValueError("STORE_NOT_INITIALISED: run scripts/lingshu_cli.py init first")
+    """Refuse to invent a store: --root must carry the marker that init writes."""
+    if not surface.marker_present(root):
+        raise ValueError("STORE_NOT_INITIALISED: run scripts/lingshu_cli.py init on this root first")
 
 
 class Server:
@@ -143,7 +142,7 @@ class Server:
             if result.get("outcome") != "ok":
                 return True, dict(surface.refusal(result))
             records = result.get("records") or []
-            return False, {"records": len(records), "absence_claimed": False,
+            return False, {"records": len(records),
                            "hits": [{"locator": record.get("locator"),
                                      **surface.body_preview(record.get("body"), BODY_PREVIEW_LIMIT)}
                                     for record in records]}

@@ -16,6 +16,7 @@ from shadow_runtime import surface  # noqa: E402
 
 def command_init(args):
     store = surface.open_store(args.root)
+    surface.write_marker(args.root, args.tenant)
     return 0, {"root": str(args.root), "tenant": args.tenant, "state": "initialised",
                "storage": "markdown source + json index", "store": type(store).__name__}
 
@@ -45,7 +46,7 @@ def command_read(args):
     if result.get("outcome") != "ok":
         return 1, dict(surface.refusal(result), root=str(args.root))
     records = result.get("records") or []
-    return 0, {"root": str(args.root), "records": len(records), "absence_claimed": False,
+    return 0, {"root": str(args.root), "records": len(records),
                "hits": [{"locator": record.get("locator"),
                          **surface.body_preview(record.get("body"), 120)}
                         for record in records]}

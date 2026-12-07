@@ -48,7 +48,8 @@ class CliTests(unittest.TestCase):
         payload = json.loads(status.stdout)
         self.assertEqual(payload["node_revisions"], 1)
         self.assertTrue(payload["manifest"])
-        self.assertGreaterEqual(payload["audit_rows"], 1)
+        self.assertEqual(payload["counts_scope"], "this-tenant")
+        self.assertTrue(payload["initialised"])
 
     def test_query_without_match_returns_no_records(self):
         invoke("init", "--root", self.root)
