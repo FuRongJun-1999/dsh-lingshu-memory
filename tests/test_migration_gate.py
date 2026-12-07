@@ -50,6 +50,7 @@ class MigrationGateTests(unittest.TestCase):
 
     def test_isolated_rollout_never_synthesizes_authorization(self):
         from unittest.mock import patch
-        self.assertIn('PRODUCTION_EVIDENCE_INCOMPLETE',gate.rollout()['reasons'])
+        out0=gate.rollout(); self.assertEqual((out0['result'],out0['effects']),('BLOCK',0))
+        self.assertIn('NO_TRUSTED_ROLLOUT_AUTHORIZATION',out0['reasons'])
         with patch('scripts.release_gate.evaluate',return_value={'production':{'state':'ELIGIBLE','missing_pass':[]}}):
             out=gate.rollout(); self.assertEqual((out['result'],out['effects']),('BLOCK',0)); self.assertIn('NO_TRUSTED_ROLLOUT_AUTHORIZATION',out['reasons']);self.assertNotIn('PRODUCTION_EVIDENCE_INCOMPLETE',out['reasons'])

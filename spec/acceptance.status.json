@@ -1,157 +1,157 @@
 {
+  "candidate": "8158e2bffe31a0e0244da87cfa38d81a5c5561e0",
   "format": 1,
-  "candidate": null,
   "items": {
     "C01": {
-      "state": "NOT_RUN",
+      "evidence_sha": "d4480907efc557ef0dfa8c57272a007d594ace440bf378133c2d5fbe85401042",
       "required_for": [
         "production",
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     },
     "C02": {
-      "state": "NOT_RUN",
+      "evidence_sha": "35222cb0fc87966349a705c228623e56103c90f52681b7b359de3fac74173e74",
       "required_for": [
         "production",
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     },
     "C03": {
-      "state": "NOT_RUN",
+      "evidence_sha": "32f3fd66f68699a8e2e7531372b14d684e1671a2ada03e03fe57f2fb69dc0526",
       "required_for": [
         "production",
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     },
     "C04": {
-      "state": "NOT_RUN",
+      "evidence_sha": "5afd46423d3d5f7927f514627cb314fd271d24d1cd7e4adc9c3e9da75c553440",
       "required_for": [
         "production",
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     },
     "C05": {
-      "state": "NOT_RUN",
+      "evidence_sha": "8a9ff7ba5c10af60e10681c0dbf6e8dc98efa2df6bee70aea1b33b0a22fba27a",
       "required_for": [
         "production",
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     },
     "C06": {
-      "state": "NOT_RUN",
+      "evidence_sha": "760bf80349812f96c029fad8400cedbc26e72c10099e0a1fa1ffeb6c8ba4af76",
       "required_for": [
         "production",
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     },
     "C07": {
-      "state": "NOT_RUN",
+      "evidence_sha": "5b59c51d274412dce7f34a7dba21f1e177dfedc2d20e51ba653490052ee76b79",
       "required_for": [
         "production",
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     },
     "C08": {
-      "state": "NOT_RUN",
+      "evidence_sha": "1c17fe421be67b9bbd8f6831522c400aee28328e18b0d9a7334286614ea2c4e4",
       "required_for": [
         "production",
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     },
     "C09": {
-      "state": "NOT_RUN",
+      "evidence_sha": "1bf338ccb5f6faa357cbe11cd6e283b63c7bde9b5f7f3a75e45210573b70bcb4",
       "required_for": [
         "production",
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     },
     "C10": {
-      "state": "NOT_RUN",
+      "evidence_sha": "a0bbb36eb4313d81b0979defe0ba0b708a89a757b77d4593eaf880f208ad410e",
       "required_for": [
         "production",
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     },
     "R01": {
-      "state": "NOT_RUN",
+      "evidence_sha": "55f23fd6aab8619b0968c7fea9c772dd12a3d9e81c2157530a97c9530afc805f",
       "required_for": [
         "production",
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     },
     "R02": {
-      "state": "NOT_RUN",
+      "evidence_sha": "002da8214f6f8620a0cda3bb8c10ea75c562a6fd0e6b4e3940c9130980d96a35",
       "required_for": [
         "production",
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     },
     "R03": {
-      "state": "NOT_RUN",
+      "evidence_sha": "e429fdd9c9e8a53a3a073dc72be6d4fbd18b8e878768b152dacb11996810c184",
       "required_for": [
         "production",
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     },
     "R04": {
-      "state": "NOT_RUN",
+      "evidence_sha": "be5bacfee7e29c1ca00f0bf01d90284d7931a593ca21fb425db1301156c82fc9",
       "required_for": [
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     },
     "R05": {
-      "state": "NOT_RUN",
+      "evidence_sha": "396fad7389278a6e045719c4ea38902d8be32f3a927a1771721bb25f2caca4bc",
       "required_for": [
         "production",
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     },
     "R06": {
-      "state": "NOT_RUN",
+      "evidence_sha": "331f117dd51c85a9c4d90cd29b806d234f0cbcc2f74e0e76e14403a346db704c",
       "required_for": [
         "production",
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     },
     "R07": {
-      "state": "NOT_RUN",
+      "evidence_sha": "bc22661468fe0c9c5ce0299bf59dbf92c4c78e705f50b95b3af135df5fe9a4d6",
       "required_for": [
         "production",
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     },
     "R08": {
-      "state": "NOT_RUN",
+      "evidence_sha": "cc2321613628dc6dfd1a955d29702de25ebb0ab54158a740fbb63dd13d9f8900",
       "required_for": [
         "production",
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     },
     "R09": {
-      "state": "NOT_RUN",
+      "evidence_sha": "d7f38acb4241b270fbd4f4324e7bf9f547d0da746fa411c41a9c7b783e0778c3",
       "required_for": [
         "production",
         "power"
       ],
-      "evidence_sha": null
+      "state": "PASS"
     }
   },
   "release_markers": []
