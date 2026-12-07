@@ -19,7 +19,7 @@ python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal alice --tena
 | 拒绝走 `isError: true` + `error_code` | **已实测**（`NOT_FOUND_OR_DENIED`） |
 | 未知工具/方法/坏行 | **已实测**（`-32602` / `-32601` / `-32700`，坏行后流不断） |
 | 官方 SDK 握手（Python mcp 1.30.0 / Node @modelcontextprotocol/sdk 1.32.2） | **由外部复测实测**（2026-12-07），不是本仓自测 |
-| 任何具体宿主的注册与整链接线 | **本仓未实测**；`docs/DOCKER_MCP_LAB.md` 跑通的是 lab 适配器（单工具 `shadow_request`）经 DSH 官方桥接，不等于本通用适配器的宿主接线 |
+| DSH 宿主整链接线 | **已实测（2026-12-07）**：用 dsh headless --patch <overlay> 真实加载 @deepseek-ai/dsh-mcp-client，工具以 mcp__lingshu-memory__memory_{write,read,get,status} 暴露，写入回 node-1/rev 1，读回同 content_sha；web profile 已登记，需重启 DSH 生效 |
 
 ## 读回的截断是显式声明的
 
@@ -50,6 +50,20 @@ typed call raised: MCPError limit must be an integer
 ~~~
 
 边界：这是客户端 SDK 层的握手实测；把本服务注册进某个具体宿主（DSH / Claude 等）的整链流程仍未在本仓实测。
+
+## DSH 宿主接线实测（2026-12-07）
+
+用 DSH 自身插件栈加载本适配器（先用 overlay 验证，不改 web 配置）：
+
+~~~text
+node bin.js headless --patch lingshu_mcp_overlay.yml "<任务>"
+→ 工具名: mcp__lingshu-memory__memory_get / memory_read / memory_status / memory_write
+→ memory_status: root=<store 根>, node_revisions=0, manifest=false
+→ memory_write: commit_status=committed, node_id=node-1, revision=1, durability=process, audit=ok
+→ memory_read: records=1, body=dsh-wiring-probe, body_length=16, truncated=false, locator id=node-1
+~~~
+
+web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的 mcp-lingshu-memory 块，改前备份为 .bak-mcp-lingshu-<时间戳>）；patchReload=startup，重启 DSH 后才生效。
 
 ## 协议要点
 
