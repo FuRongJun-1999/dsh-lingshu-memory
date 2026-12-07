@@ -17,7 +17,7 @@ def rendered():
     lines += ["- " + name + ": " + role for name, role in sorted(DIR_ROLES.items())]
     lines += ["", "## 根文件", ""]
     lines += ["- [" + name + "](<" + name + ">): " + role for name, role in sorted(ROOT_FILES.items())]
-    lines += ["", "## 关键入口", "", "- [规格](<spec/core.json>) / [生成规范](<docs/CONTRACTS.generated.md>)", "- [模型](<framework/model.py>) / [测试](<tests/test_model.py>)", "- [架构](<docs/ARCHITECTURE.md>) / [路线](<docs/ROADMAP.md>)", "- [总门禁](<scripts/check_all.py>)", ""]
+    lines += ["", "## 关键入口", "", "- [规格](<spec/core.json>) / [生成规范](<docs/CONTRACTS.generated.md>)", "- [模型](<framework/model.py>) / [测试](<tests/test_model.py>)", "- [架构](<docs/ARCHITECTURE.md>) / [路线](<docs/ROADMAP.md>)", "- [总门禁](<scripts/check_all.py>)", "- [MCP 适配器](<scripts/lingshu_mcp.py>) / [协议与边界](<docs/MCP.md>)", ""]
     return "\n".join(lines)
 
 def main():

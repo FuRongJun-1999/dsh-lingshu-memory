@@ -18,7 +18,15 @@ python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal alice --tena
 | 写入→检索→状态往返 | **已实测**（写回 `node_id`/`revision`，读回 1 条并给出 locator） |
 | 拒绝走 `isError: true` + `error_code` | **已实测**（`NOT_FOUND_OR_DENIED`） |
 | 未知工具/方法/坏行 | **已实测**（`-32602` / `-32601` / `-32700`，坏行后流不断） |
-| 任何具体宿主（DSH、Claude、其它）的注册与握手 | **未实测**：本仓只验证了协议层，没有验证过宿主接线 |
+| 官方 SDK 握手（Python mcp 1.30.0 / Node @modelcontextprotocol/sdk 1.32.2） | **由外部复测实测**（2026-12-07），不是本仓自测 |
+| 任何具体宿主的注册与整链接线 | **本仓未实测**；`docs/DOCKER_MCP_LAB.md` 跑通的是 lab 适配器（单工具 `shadow_request`）经 DSH 官方桥接，不等于本通用适配器的宿主接线 |
+
+## 读回的截断是显式声明的
+
+- 写入上限 65,536 个 Unicode 码点；超过回 CONTENT_TOO_LONG，error.data.limit 给出上限值。
+- memory_read 每个命中带 body（预览）、body_length（截断前长度）、truncated、limit（预览上限，不是命中条数上限）。
+- 当前预览上限：MCP 400 码点、CLI 120 码点；超出时 truncated=true 且 body_length 可核对。
+- 需要全文时按 locator 走库 API（Read.get）；MCP 目前不提供该工具。
 
 ## 协议要点
 
