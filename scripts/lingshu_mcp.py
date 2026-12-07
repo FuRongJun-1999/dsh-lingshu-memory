@@ -58,6 +58,19 @@ TOOLS = [
         },
     },
     {
+        "name": "memory_get",
+        "description": "Fetch one record by the node id reported by memory_read. Returns the "
+                       "full body, so this is the way to read past the preview limit.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "node_id": {"type": "string", "description": "node id from a memory_read locator"},
+                "at": {"type": "string", "description": "instant the read is resolved at"},
+            },
+            "required": ["node_id"],
+        },
+    },
+    {
         "name": "memory_status",
         "description": "Report store size and audit length for the configured root.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -65,6 +78,7 @@ TOOLS = [
 ]
 TOOL_SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in TOOLS}
 BODY_PREVIEW_LIMIT = 400
+MAX_FRAME_BYTES = 262144
 
 
 def response(rid, result):
@@ -124,6 +138,22 @@ class Server:
                            "hits": [{"locator": record.get("locator"),
                                      **surface.body_preview(record.get("body"), BODY_PREVIEW_LIMIT)}
                                     for record in records]}
+        if name == "memory_get":
+            at, now_int = surface.parse_instant(arguments.get("at", ""))
+            request = surface.get_request(arguments["node_id"], at)
+            store = surface.open_store(self.root)
+            result = store.execute(request, surface.context(self.principal, self.tenant, self.clearance),
+                                   now_int, trusted_session_id=self.session)
+            if result.get("outcome") != "ok":
+                return True, dict(surface.refusal(result))
+            records = result.get("records") or []
+            if not records:
+                return False, {"found": False, "node_id": arguments["node_id"], "absence_claimed": False}
+            record = records[0]
+            body = record.get("body") or ""
+            return False, {"found": True, "node_id": arguments["node_id"],
+                           "locator": record.get("locator"), "body": body,
+                           "body_length": len(body), "truncated": False}
         if name == "memory_status":
             return False, surface.store_status(self.root, self.tenant)
         raise KeyError(name)
@@ -136,6 +166,9 @@ def argument_problem(schema, arguments):
     for name in schema.get("required", ()):
         if name not in arguments:
             return "missing argument: " + repr(name)
+    for name in arguments:
+        if name not in schema["properties"]:
+            return "unexpected argument: " + repr(name)
     for name, prop in schema["properties"].items():
         if name not in arguments:
             continue
@@ -226,7 +259,16 @@ def main(argv=None):
     parser.add_argument("--session", default="mcp")
     args = parser.parse_args(argv)
     server = Server(args.root, args.tenant, args.principal, args.clearance, args.session)
-    for line in sys.stdin:
+    for raw in sys.stdin.buffer:
+        if len(raw) > MAX_FRAME_BYTES:
+            # Refuse the frame instead of buffering an unbounded line; the stream stays usable.
+            emit(error(None, -32600, "request too large: limit " + str(MAX_FRAME_BYTES) + " bytes"))
+            continue
+        try:
+            line = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            emit(error(None, -32700, "parse error: not UTF-8: " + str(exc)))
+            continue
         if not line.strip():
             continue
         try:

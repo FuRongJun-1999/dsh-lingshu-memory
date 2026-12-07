@@ -55,7 +55,7 @@ class McpTests(unittest.TestCase):
         self.assertEqual(replies[0]["result"]["protocolVersion"], "2024-11-05")
         self.assertEqual(replies[0]["result"]["capabilities"]["tools"]["listChanged"], False)
         names = [tool["name"] for tool in replies[1]["result"]["tools"]]
-        self.assertEqual(names, ["memory_write", "memory_read", "memory_status"])
+        self.assertEqual(names, ["memory_write", "memory_read", "memory_get", "memory_status"])
 
     def test_write_then_read_round_trip_through_tools(self):
         replies = self.converse([
@@ -157,6 +157,7 @@ class McpProtocolRegressionTests(unittest.TestCase):
             ("memory_read", {"query": "body", "limit": 1.5}),
             ("memory_read", {"query": "body", "at": 1}),
             ("memory_read", {}),
+            ("memory_read", {"query": "body", "bogus": 1}),
             ("memory_status", []),
         ]
         for name, arguments in cases:
@@ -200,6 +201,41 @@ class McpProtocolRegressionTests(unittest.TestCase):
                                              "params": {"name": "memory_read",
                                                         "arguments": {"query": "x"}}})
         self.assertEqual(reply["error"], {"code": -32603, "message": "INTEGRITY_FAILURE"})
+
+
+    def test_memory_get_returns_the_full_body_past_the_preview_limit(self):
+        body = "长" * 900
+        write = self.converse([{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "memory_write", "arguments": {"content": body, "token": "tok-get",
+                                                  "at": "2026-12-07T10:00:00Z"}}}])[0]
+        self.assertFalse(write["result"]["isError"])
+        search = self.converse([{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "memory_read", "arguments": {"query": "长", "at": "2026-12-07T12:00:00Z"}}}])[0]
+        hit = json.loads(search["result"]["content"][0]["text"])["hits"][0]
+        self.assertEqual(hit["body_length"], 900)
+        self.assertTrue(hit["truncated"])
+        self.assertEqual(len(hit["body"]), 400)
+        fetched = self.converse([{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
+            "name": "memory_get", "arguments": {"node_id": hit["locator"]["id"],
+                                                "at": "2026-12-07T12:00:00Z"}}}])[0]
+        payload = json.loads(fetched["result"]["content"][0]["text"])
+        self.assertTrue(payload["found"])
+        self.assertEqual(payload["body_length"], 900)
+        self.assertEqual(payload["body"], body)
+
+    def test_oversized_frame_is_refused_without_losing_the_stream(self):
+        payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping",
+                              "params": {"blob": "x" * 262144}}) + "\n"
+        payload += json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}) + "\n"
+        proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_mcp.py",
+                               "--root", self.root], cwd=ROOT, input=payload, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace",
+                              env=dict(os.environ, PYTHONUTF8="1"), shell=False, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+        self.assertEqual(replies[0]["error"]["code"], -32600)
+        self.assertIn("limit", replies[0]["error"]["message"])
+        self.assertEqual(replies[1], {"jsonrpc": "2.0", "id": 2, "result": {}})
 
 
 if __name__ == "__main__":

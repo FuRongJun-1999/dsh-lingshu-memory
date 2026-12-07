@@ -28,6 +28,29 @@ python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal alice --tena
 - 当前预览上限：MCP 400 码点、CLI 120 码点；超出时 truncated=true 且 body_length 可核对。
 - 需要全文时按 locator 走库 API（Read.get）；MCP 目前不提供该工具。
 
+## 帧与入参的硬限制
+
+- 单帧上限 262,144 字节；超限回 -32600（message 为 request too large: limit 262144 bytes），流继续可用（旧 lab 的 256KB 上限已搬过来）。
+- 入参只接受 schema 里声明过的键，多余键回 -32602（unexpected argument: ...），不做静默忽略。
+- 参数类型错（如 limit 传字符串）回 -32602，客户端 SDK 侧表现为 MCPError。
+
+## 官方 SDK 握手（本仓 2026-12-07 实测记录）
+
+用 Python 官方 SDK mcp 2.3.0 的真实 stdio_client + ClientSession 跑通：
+
+~~~text
+protocolVersion: 2024-11-05
+serverInfo: lingshu-shadow-runtime 0.1.0
+tools: ['memory_write', 'memory_read', 'memory_get', 'memory_status']
+write is_error: False   {"audit": "ok", "commit_status": "committed", "durability": "process", "node_id": "node-1", "revision": 1}
+read  is_error: False   {"absence_claimed": false, "hits": [{"body": "night shift banana", "body_length": 18}]}
+get   is_error: False   {"found": true, "body": "night shift banana", "body_length": 18}
+refused is_error: True  {"error_code": "NOT_FOUND_OR_DENIED", "next_action": "authenticate", "outcome": "error"}
+typed call raised: MCPError limit must be an integer
+~~~
+
+边界：这是客户端 SDK 层的握手实测；把本服务注册进某个具体宿主（DSH / Claude 等）的整链流程仍未在本仓实测。
+
 ## 协议要点
 
 - 版本：`2024-11-05`；每条消息一行 JSON，没有 `Content-Length` 头
@@ -41,6 +64,7 @@ python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal alice --tena
 |---|---|---|
 | `memory_write` | `content`、`token`（幂等）、`at`、`readers`、`sensitivity` | `commit_status`、`node_id`、`revision`、`audit` |
 | `memory_read` | `query`、`limit`、`at` | `records`、`hits[]`（locator + 正文前 400 字） |
+| `memory_get` | `node_id`、`at` | `found`、`locator`、完整 `body`、`body_length` |
 | `memory_status` | — | `node_revisions`、`audit_rows`、`manifest` |
 
 写入者本人**必须**在 `readers` 里，否则运行时拒绝（`NOT_FOUND_OR_DENIED`）——这是设计规则，不是 adapter 的额外限制。

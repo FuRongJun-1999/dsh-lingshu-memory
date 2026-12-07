@@ -63,6 +63,11 @@ def read_request(query, at, limit, include_provenance=False):
             "time_axis": "effective", "time_point": at}
 
 
+def get_request(node_id, at):
+    return {"kind": "Read.get", "node_id": node_id, "include_provenance": False,
+            "condition_query": condition_space(), "time_axis": "effective", "time_point": at}
+
+
 def open_store(root):
     return ShadowMarkdownStore(root, synthetic=True)
 
