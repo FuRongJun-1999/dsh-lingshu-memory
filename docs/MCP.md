@@ -23,7 +23,7 @@ python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal alice --tena
 
 ## 读回的截断是显式声明的
 
-- 写入上限 65,536 个 Unicode 码点；超过回 CONTENT_TOO_LONG，error.data.limit 给出上限值。
+- 写入有两个上限，先到者生效：65,536 个 Unicode 码点，或规范化请求 131,072 字节（中文约 4.3 万字）。超限回 CONTENT_TOO_LONG，error.data 给 limit_chars 与 limit_bytes。
 - memory_read 每个命中带 body（预览）、body_length（截断前长度）、truncated、limit（预览上限，不是命中条数上限）。
 - 当前预览上限：MCP 400 码点、CLI 120 码点；超出时 truncated=true 且 body_length 可核对。
 - 需要全文时按 locator 走库 API（Read.get）；MCP 目前不提供该工具。

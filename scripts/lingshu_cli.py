@@ -51,6 +51,22 @@ def command_read(args):
                         for record in records]}
 
 
+def command_get(args):
+    at, now_int = surface.parse_instant(args.at)
+    store = surface.open_store(args.root)
+    result = store.execute(surface.get_request(args.node_id, at),
+                           surface.context(args.as_principal, args.tenant, args.clearance), now_int,
+                           trusted_session_id=args.session)
+    if result.get("outcome") != "ok":
+        return 1, dict(surface.refusal(result), root=str(args.root))
+    records = result.get("records") or []
+    if not records:
+        return 0, {"root": str(args.root), "found": False, "node_id": args.node_id}
+    body = records[0].get("body") or ""
+    return 0, {"root": str(args.root), "found": True, "node_id": args.node_id,
+               "locator": records[0].get("locator"), "body": body, "body_length": len(body)}
+
+
 def command_status(args):
     return 0, surface.store_status(args.root, args.tenant)
 
@@ -86,6 +102,13 @@ def build_parser():
     read.add_argument("--at", default="")
     read.add_argument("--session", default="lingshu-cli")
     read.set_defaults(handler=command_read)
+
+    get = subparsers.add_parser("get", help="fetch one record by node id")
+    common(get)
+    get.add_argument("--node-id", required=True)
+    get.add_argument("--at", default="")
+    get.add_argument("--session", default="lingshu-cli")
+    get.set_defaults(handler=command_get)
 
     status = subparsers.add_parser("status", help="report store state")
     common(status)

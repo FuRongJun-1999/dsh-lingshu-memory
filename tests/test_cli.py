@@ -91,5 +91,22 @@ class CliTests(unittest.TestCase):
         self.assertEqual(payload["error_code"], "INTEGRITY_FAILURE")
         self.assertNotIn("Traceback", read.stderr)
 
+    def test_get_returns_the_full_body_and_preview_cut_is_declared(self):
+        invoke("init", "--root", self.root)
+        body = "长" * 900
+        invoke("write", "--root", self.root, "--content", body, "--token", "tok-get",
+               "--at", "2026-12-07T10:00:00Z")
+        read = invoke("read", "--root", self.root, "--query", "长", "--at", "2026-12-07T12:00:00Z")
+        hit = json.loads(read.stdout)["hits"][0]
+        self.assertEqual(hit["limit"], 120)
+        self.assertTrue(hit["truncated"])
+        self.assertEqual(hit["body_length"], 900)
+        got = invoke("get", "--root", self.root, "--node-id", hit["locator"]["id"],
+                     "--at", "2026-12-07T12:00:00Z")
+        self.assertEqual(got.returncode, 0, got.stderr)
+        payload = json.loads(got.stdout)
+        self.assertTrue(payload["found"])
+        self.assertEqual(payload["body"], body)
+
 if __name__ == "__main__":
     unittest.main()

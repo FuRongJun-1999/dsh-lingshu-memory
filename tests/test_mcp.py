@@ -177,7 +177,7 @@ class McpProtocolRegressionTests(unittest.TestCase):
         self.assertEqual(bad_at["error"], {"code": -32602, "message": "INVALID_INSTANT"})
         self.assertEqual(too_long["error"]["code"], -32602)
         self.assertEqual(too_long["error"]["message"], "CONTENT_TOO_LONG")
-        self.assertEqual(too_long["error"]["data"], {"limit": 65536})
+        self.assertEqual(too_long["error"]["data"], {"limit_chars": 65536, "limit_bytes": 131072})
 
     def test_body_preview_declares_length_and_truncation(self):
         import importlib.util
@@ -236,6 +236,65 @@ class McpProtocolRegressionTests(unittest.TestCase):
         self.assertEqual(replies[0]["error"]["code"], -32600)
         self.assertIn("limit", replies[0]["error"]["message"])
         self.assertEqual(replies[1], {"jsonrpc": "2.0", "id": 2, "result": {}})
+
+
+    def test_chinese_body_is_cut_by_bytes_with_a_clear_code(self):
+        server = self.mcp.Server(self.root, "local", "alice", 2, "mcp")
+        ok = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "memory_write", "arguments": {"token": "tok-cn", "content": "文" * 40000}}})
+        self.assertFalse(ok["result"]["isError"], ok)
+        over = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "memory_write", "arguments": {"token": "tok-cn2", "content": "文" * 44000}}})
+        self.assertEqual(over["error"]["code"], -32602)
+        self.assertEqual(over["error"]["message"], "CONTENT_TOO_LONG")
+        self.assertEqual(over["error"]["data"], {"limit_chars": 65536, "limit_bytes": 131072})
+
+    def test_framework_argument_errors_keep_their_code(self):
+        server = self.mcp.Server(self.root, "local", "alice", 2, "mcp")
+        cases = [
+            {"token": "t-sens", "content": "body", "sensitivity": 4},
+            {"token": "t-empty", "content": ""},
+        ]
+        for arguments in cases:
+            with self.subTest(arguments=arguments):
+                reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                 "params": {"name": "memory_write", "arguments": arguments}})
+                self.assertEqual(reply["error"]["message"], "INVALID_ARGUMENT", reply)
+        over_limit = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                              "params": {"name": "memory_read",
+                                                         "arguments": {"query": "body", "limit": 101}}})
+        self.assertEqual(over_limit["error"]["code"], -32602)
+        self.assertEqual(over_limit["error"]["message"], "INVALID_ARGUMENT")
+
+    def test_store_must_be_initialised_before_use(self):
+        missing = tempfile.TemporaryDirectory()
+        root = Path(missing.name) / "absent"
+        server = self.mcp.Server(str(root), "local", "alice", 2, "mcp")
+        reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                         "params": {"name": "memory_write",
+                                                    "arguments": {"token": "t", "content": "body"}}})
+        self.assertEqual(reply["error"]["code"], -32603)
+        self.assertEqual(reply["error"]["message"], "STORE_NOT_INITIALISED")
+        self.assertFalse(root.exists())
+        missing.cleanup()
+
+    def test_status_counts_only_this_tenant(self):
+        other = tempfile.TemporaryDirectory()
+        env = dict(os.environ, PYTHONUTF8="1")
+        subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "init",
+                        "--root", other.name, "--tenant", "other"], cwd=ROOT, check=True,
+                       capture_output=True, text=True, encoding="utf-8", env=env)
+        subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "write",
+                        "--root", other.name, "--tenant", "other", "--as-principal", "bob",
+                        "--content", "other tenant body", "--token", "t-other"],
+                       cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8", env=env)
+        server = self.mcp.Server(other.name, "local", "alice", 2, "mcp")
+        reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                         "params": {"name": "memory_status", "arguments": {}}})
+        payload = json.loads(reply["result"]["content"][0]["text"])
+        self.assertEqual(payload["node_revisions"], 0)
+        self.assertEqual(payload["other_tenant_revisions"], 1)
+        other.cleanup()
 
 
 if __name__ == "__main__":

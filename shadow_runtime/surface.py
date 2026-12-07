@@ -47,7 +47,8 @@ def parse_instant(text):
 
 
 def write_request(token, content, at, readers, sensitivity, source_id="adapter"):
-    if len(content) > MAX_CONTENT_LENGTH:
+    if len(content) > MAX_CONTENT_LENGTH or len(content.encode("utf-8")) > REQUEST_BYTE_LIMIT:
+        # Two independent ceilings; whichever is hit first is the one reported.
         raise ValueError("CONTENT_TOO_LONG")
     return {"kind": "Write.create", "caller_token": token, "content": content,
             "declared_sensitivity": sensitivity, "reader_ceiling": sorted(set(readers)),
@@ -73,25 +74,59 @@ def open_store(root):
 
 
 def store_status(root, tenant):
+    """Count only this tenant's revisions; the audit log is store-wide and says so."""
+    import json
     import pathlib
     root = pathlib.Path(root)
-    nodes = sorted((root / "nodes").glob("*/rev_*.md")) if (root / "nodes").exists() else []
+    revisions = 0
+    foreign = 0
+    for meta in sorted((root / "nodes").glob("*/rev_*.meta.json")) if (root / "nodes").exists() else []:
+        try:
+            meta_tenant = json.loads(meta.read_text(encoding="utf-8")).get("tenant")
+        except (OSError, ValueError):
+            meta_tenant = None
+        if meta_tenant == tenant:
+            revisions += 1
+        else:
+            foreign += 1
     audit = root / "audit" / "audit.jsonl"
     rows = 0
     if audit.exists():
         rows = sum(1 for line in audit.read_text(encoding="utf-8").splitlines() if line.strip())
-    return {"root": str(root), "exists": root.exists(), "node_revisions": len(nodes),
-            "audit_rows": rows, "manifest": (root / "manifest.json").exists(), "tenant": tenant}
+    return {"root": str(root), "exists": root.exists(), "node_revisions": revisions,
+            "other_tenant_revisions": foreign, "audit_rows": rows,
+            "audit_scope": "store-wide", "manifest": (root / "manifest.json").exists(), "tenant": tenant}
+
+
+KNOWN_CODES = frozenset({
+    "INVALID_ARGUMENT", "INVALID_INSTANT", "CONTENT_TOO_LONG", "NOT_FOUND_OR_DENIED",
+    "TOKEN_PAYLOAD_CONFLICT", "POLICY_UNSUPPORTED", "POWER_UNSUPPORTED",
+    "RECOVERY_UNCERTAIN", "POLICY_CHANGED", "AUTH_REQUIRED", "INTEGRITY_FAILURE",
+    "READ_SEARCH_REQUIRED", "VALIDATED_CURSOR_OFFSET_REQUIRED", "LOCK_BUSY",
+    "LOCK_UNAVAILABLE", "STORE_NOT_INITIALISED",
+})
+# The framework raises "CODE: detail"; only the code travels back to the caller.
+REQUEST_BYTE_LIMIT = 131072  # framework/api.py refuses canonical requests above this
+SAFE_DETAIL = re.compile(r"[a-z0-9/ ._-]{1,40}")
 
 
 def failure(exc):
-    """Keep a bare error code; never echo arbitrary exception text to a caller."""
-    code = str(exc)
-    if CODE_PATTERN.fullmatch(code) is None:
-        code = "INTEGRITY_FAILURE"
+    """Take the code before the colon, keep it only when it is a known code."""
+    message = str(exc)
+    code, separator, detail = message.partition(":")
+    code = code.strip()
+    if code not in KNOWN_CODES:
+        return {"error_code": "INTEGRITY_FAILURE"}
     payload = {"error_code": code}
     if code == "CONTENT_TOO_LONG":
-        payload["limit"] = MAX_CONTENT_LENGTH
+        payload.update({"limit_chars": MAX_CONTENT_LENGTH, "limit_bytes": REQUEST_BYTE_LIMIT})
+        return payload
+    if code == "INVALID_ARGUMENT" and separator and detail.strip() == "request bytes":
+        # The framework limit is bytes on the canonical request, not characters.
+        return {"error_code": "CONTENT_TOO_LONG",
+                "limit_chars": MAX_CONTENT_LENGTH, "limit_bytes": REQUEST_BYTE_LIMIT}
+    if separator and SAFE_DETAIL.fullmatch(detail.strip()):
+        payload["detail"] = detail.strip()   # e.g. variant / integer range / string length
     return payload
 
 
