@@ -48,8 +48,12 @@
 Python 3.11+，标准库，无需安装依赖。在仓库根运行：
 
 ~~~text
+git clone https://github.com/FuRongJun-1999/dsh-lingshu-memory.git
+cd dsh-lingshu-memory
 python scripts/check_all.py
 ~~~
+
+**必须完整克隆**（不要 shallow 克隆）：台账门禁要核对提交行与提交历史，浅克隆会让 25 项检查直接报 `shallow_clone: ledger checks need full git history`。CI 已配 fetch-depth: 0，本地首次跑容易撞上这一条。
 
 核心版本锁针对规范化核心契约；更新须升版本并说明理由。另有[全目录清单](<scripts/spec-tree.lock.json>)与[只读检查器](<scripts/spec_tree.py>)：逐文件核对规格目录的名称和字节摘要，含样例与已生成报告。增删改均需审阅，CI 不会自动重写清单；一致不等于获准发布。不得修改测试来掩盖语义漂移。
 

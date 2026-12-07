@@ -71,9 +71,14 @@ def command_write(args):
     result = store.execute(write_request(args.token, args.content, at, readers, args.sensitivity),
                            context(args.as_principal, args.tenant, args.clearance), now_int,
                            trusted_session_id=args.session)
-    return 0, {"root": str(root), "commit_status": (result.get("target") or {}).get("commit_status"),
-               "audit": (result.get("target") or {}).get("audit"),
-               "node_id": (result.get("target") or {}).get("node_id")}
+    if result.get("outcome") != "ok":
+        return 1, {"root": str(root), "outcome": result.get("outcome"),
+                   "error_code": result.get("error_code"), "next_action": result.get("next_action")}
+    receipt = result.get("historical_receipt") or {}
+    target = result.get("target") or {}
+    return 0, {"root": str(root), "commit_status": receipt.get("commit_status", target.get("commit_status")),
+               "node_id": receipt.get("node_id"), "audit": receipt.get("audit_state", target.get("audit")),
+               "revision": receipt.get("revision")}
 
 
 def command_read(args):
@@ -85,6 +90,9 @@ def command_read(args):
                "time_axis": "effective", "time_point": at}
     result = store.execute(request, context(args.as_principal, args.tenant, args.clearance), now_int,
                            trusted_session_id=args.session)
+    if result.get("outcome") != "ok":
+        return 1, {"root": str(root), "outcome": result.get("outcome"),
+                   "error_code": result.get("error_code"), "next_action": result.get("next_action")}
     records = result.get("records") or []
     return 0, {"root": str(root), "records": len(records),
                "hits": [{ "locator": record.get("locator"), "body": (record.get("body") or "")[:120]} for record in records]}
@@ -143,7 +151,14 @@ def build_parser():
 
 def main(argv):
     args = build_parser().parse_args(argv)
-    code, payload = args.handler(args)
+    try:
+        code, payload = args.handler(args)
+    except ValueError as error:
+        # 完整性失败在运行时是异常；CLI 统一成结构化错误，避免上层只拿到 traceback。
+        message = str(error)
+        error_code = message.split(":", 1)[0] if message else "INTEGRITY_FAILURE"
+        code, payload = 1, {"root": args.root, "outcome": "error", "error_code": error_code,
+                            "detail": message, "next_action": "inspect_store"}
     print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
     return code
 
