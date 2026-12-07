@@ -64,6 +64,21 @@ def main():
             raise
     if any([x["exit"] for x in result[name]] != [-9, -9, -9] for name in ("cases", "governance_cases")):
         raise RuntimeError("incomplete process exit evidence")
+    expected = {"manifest:before_replace": "unknown", "manifest:after_replace": "committed", "audit:after_append": "committed"}
+    for case in result["cases"]:
+        state = expected[case["point"]]
+        if case["commit_status"] != state:
+            raise RuntimeError("commit status mismatch after kill: %s != %s at %s" % (case["commit_status"], state, case["point"]))
+        if case["original_writer_preserved"] is not (state == "committed"):
+            raise RuntimeError("writer preservation mismatch at %s" % case["point"])
+    for case in result["governance_cases"]:
+        state = expected[case["point"]]
+        if case["commit_status"] != state:
+            raise RuntimeError("governance commit status mismatch after kill: %s != %s at %s" % (case["commit_status"], state, case["point"]))
+        expected_read = "denied" if state == "committed" else "visible"
+        if case["read_after"] != expected_read:
+            raise RuntimeError("governance read-after mismatch at %s: %s != %s" % (case["point"], case["read_after"], expected_read))
+    result["asserted"] = "kill-point commit status, writer preservation and governance read-after"
     print(json.dumps(dict(base=head, working_tree_changes=dirty, image=image["Id"], source_sha=source_sha,
                           isolation="read-only source copy; task-local tmpfs; no network; non-root", run=result), sort_keys=True))
 

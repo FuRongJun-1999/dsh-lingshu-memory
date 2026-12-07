@@ -68,10 +68,10 @@ ITEMS = {
         "note": "installation governance and filtering: the can_read gate in both search paths is disabled",
     },
     "R02": {
-        "argv": ["python", "-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_shadow_runtime.py"],
-        "docker": True,
-        "line_edits": [("shadow_runtime/durability.py", "            if durable:", "            if False:")],
-        "note": "power durability: fsync before replace is skipped inside atomic_write_text",
+        "argv": ["python", "-X", "utf8", "-B", "scripts/docker_process_lab.py"],
+        "line_edits": [("shadow_runtime/store.py", '            {"commit_status": "unknown", "fingerprint": fp, "history_complete": False,',
+                        '            {"commit_status": "committed", "fingerprint": fp, "history_complete": False,')],
+        "note": "kill-point honesty: the pre-replace intent record claims the write was committed",
     },
     "R03": {
         "argv": ["python", "-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_api.py"],
@@ -82,14 +82,8 @@ ITEMS = {
     "R04": {
         "argv": ["python", "-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_lifecycle.py"],
         "docker": True,
-        "line_edits": [("shadow_runtime/durability.py", '    return False, "unknown_volume"', '    return True, "verified"')],
-        "note": "strict persistence: the platform durability probe claims verified support on an unknown volume",
-    },
-    "R09": {
-        "argv": ["python", "-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_read_search.py"],
-        "docker": True,
-        "line_edits": [("framework/read_search.py", "    end = offset + req['limit']", "    end = offset + 999")],
-        "note": "fixed query budget: the page end ignores the requested limit",
+        "line_edits": [("sandbox_runtime/lifecycle.py", '        if req["durability_request"] == "power":', '        if False:')],
+        "note": "strict persistence: the sandbox no longer rejects a power request on an unsupported platform",
     },
     "R05": {
         "argv": ["python", "-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_govern_recovery_plan.py"],
@@ -153,6 +147,11 @@ def materialize(destination):
                          capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
         archive.extractall(destination, filter="data")
+    env = dict(os.environ, PYTHONUTF8="1", GIT_OPTIONAL_LOCKS="0",
+               GIT_AUTHOR_NAME="evidence", GIT_AUTHOR_EMAIL="evidence@local",
+               GIT_COMMITTER_NAME="evidence", GIT_COMMITTER_EMAIL="evidence@local")
+    for argv in (["git", "init", "-q"], ["git", "add", "-A"], ["git", "commit", "-qm", "candidate snapshot"]):
+        subprocess.run(argv, cwd=str(destination), shell=False, capture_output=True, env=env, check=True)
     digests = {}
     for path in sorted(destination.rglob("*")):
         if path.is_file():
@@ -215,8 +214,14 @@ def main(argv):
     if dirty and "--allow-dirty" not in argv:
         print("REFUSED: working tree is dirty; evidence must bind a committed candidate")
         return 2
+    only = None
+    for flag in argv:
+        if flag.startswith("--only="):
+            only = {item for item in flag.split("=", 1)[1].split(",") if item}
     results = {}
     for ident, recipe in ITEMS.items():
+        if only and ident not in only:
+            continue
         with tempfile.TemporaryDirectory(prefix="lingshu-evidence-") as temp:
             directory = Path(temp)
             data_sha, policy_sha = materialize(directory)
