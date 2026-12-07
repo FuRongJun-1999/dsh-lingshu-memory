@@ -29,3 +29,4 @@
 - [模型](<framework/model.py>) / [测试](<tests/test_model.py>)
 - [架构](<docs/ARCHITECTURE.md>) / [路线](<docs/ROADMAP.md>)
 - [总门禁](<scripts/check_all.py>)
+- [MCP 适配器](<scripts/lingshu_mcp.py>) / [协议与边界](<docs/MCP.md>)

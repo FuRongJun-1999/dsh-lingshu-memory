@@ -38,6 +38,15 @@ python -X utf8 -B scripts/lingshu_cli.py status --root ./store
 3. **`read` 只回正文与定位符**，不回历史修订；历史另用 `Read.timeline`（尚未提供 CLI 子命令）。
 4. **不是生产部署**：持久化是文件 + fsync，不是 WAL/CAS；断电与强停只在容器里实测过。
 
+## 通过 MCP 调用
+
+需要从 MCP 宿主调用时，见 [MCP 适配器](<MCP.md>)（stdio、换行分隔 JSON-RPC 2.0）：
+
+~~~text
+python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal local-user
+~~~
+
+
 ## 自检
 
 ```text

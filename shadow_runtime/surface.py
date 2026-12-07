@@ -1,14 +1,18 @@
 """Request builders shared by the command line and the MCP adapter.
 
 Keeping these in one place means the two entry points cannot drift apart in the
-shape of the requests they send into the runtime.
+shape of the requests they send into the runtime, nor in how they report a
+preview that had to be cut short.
 """
 import datetime
 import json
+import re
 
 from shadow_runtime.store import ShadowMarkdownStore
 
 FAR = "2030-01-01T00:00:00Z"
+MAX_CONTENT_LENGTH = 65536
+CODE_PATTERN = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*")
 
 
 def condition_space():
@@ -28,14 +32,23 @@ def interval(start, end):
 
 
 def parse_instant(text):
-    value = (text or "").strip()
+    if text is None:
+        text = ""
+    if type(text) is not str:
+        raise ValueError("INVALID_INSTANT")
+    value = text.strip()
     if not value:
         value = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    moment = datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
-    return value, int(moment.timestamp())
+    try:
+        moment = datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+        return value, int(moment.timestamp())
+    except (ValueError, OverflowError) as exc:
+        raise ValueError("INVALID_INSTANT") from exc
 
 
 def write_request(token, content, at, readers, sensitivity, source_id="adapter"):
+    if len(content) > MAX_CONTENT_LENGTH:
+        raise ValueError("CONTENT_TOO_LONG")
     return {"kind": "Write.create", "caller_token": token, "content": content,
             "declared_sensitivity": sensitivity, "reader_ceiling": sorted(set(readers)),
             "source_edges": [], "condition_space": condition_space(),
@@ -66,10 +79,32 @@ def store_status(root, tenant):
             "audit_rows": rows, "manifest": (root / "manifest.json").exists(), "tenant": tenant}
 
 
+def failure(exc):
+    """Keep a bare error code; never echo arbitrary exception text to a caller."""
+    code = str(exc)
+    if CODE_PATTERN.fullmatch(code) is None:
+        code = "INTEGRITY_FAILURE"
+    payload = {"error_code": code}
+    if code == "CONTENT_TOO_LONG":
+        payload["limit"] = MAX_CONTENT_LENGTH
+    return payload
+
+
 def refusal(result):
-    return {"outcome": result.get("outcome"), "error_code": result.get("error_code"),
-            "next_action": result.get("next_action")}
+    payload = {"outcome": result.get("outcome"), "error_code": result.get("error_code"),
+               "next_action": result.get("next_action")}
+    if payload["error_code"] == "CONTENT_TOO_LONG":
+        payload["limit"] = MAX_CONTENT_LENGTH
+    return payload
+
+
+def body_preview(body, limit):
+    """Return a preview together with the numbers needed to notice it was cut."""
+    text = body or ""
+    length = len(text)
+    return {"body": text[:limit], "body_length": length,
+            "truncated": length > limit, "limit": limit}
 
 
 def json_line(payload):
-    return json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True).replace("\u2028", " ").replace("\u2029", " ")

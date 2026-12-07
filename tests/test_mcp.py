@@ -5,9 +5,21 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+import importlib.util
+
+
+def load_adapter():
+    path = ROOT / "scripts" / "lingshu_mcp.py"
+    spec = importlib.util.spec_from_file_location("lingshu_mcp_adapter", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def request(rid, method, params=None):
@@ -82,6 +94,112 @@ class McpTests(unittest.TestCase):
         replies = self.converse(["{not json", request(2, "ping")])
         self.assertEqual(replies[0]["error"]["code"], -32700)
         self.assertEqual(replies[1]["result"], {})
+
+
+class McpProtocolRegressionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = self.temp.name
+        subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py",
+                        "init", "--root", self.root], cwd=ROOT, check=True,
+                       capture_output=True, text=True, encoding="utf-8", env=dict(os.environ, PYTHONUTF8="1"))
+        self.mcp = load_adapter()
+        self.surface = self.mcp.surface
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def converse(self, frames):
+        payload = "".join(json.dumps(frame, ensure_ascii=False) + "\n" for frame in frames)
+        proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_mcp.py",
+                               "--root", self.root], cwd=ROOT, input=payload, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace",
+                              env=dict(os.environ, PYTHONUTF8="1"), shell=False, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+
+    def test_batch_scalars_and_notifications_do_not_kill_the_stream(self):
+        frames = [
+            [{"jsonrpc": "2.0", "method": "ping", "id": "a"}, 7, ["nested"], {},
+             {"jsonrpc": "2.0", "method": "ping", "id": None}],
+            [],
+            123,
+            "text",
+            None,
+            [{"jsonrpc": "2.0", "method": "ping", "id": "b"},
+             {"jsonrpc": "2.0", "method": "notifications/initialized"}],
+            {"jsonrpc": "2.0", "id": "last", "method": "ping"},
+        ]
+        replies = self.converse(frames)
+        self.assertEqual(len(replies), 7, replies)
+        batch = replies[0]
+        self.assertEqual(len(batch), 5)
+        self.assertEqual(batch[0], {"jsonrpc": "2.0", "id": "a", "result": {}})
+        for reply in batch[1:4]:
+            self.assertIsNone(reply["id"])
+            self.assertEqual(reply["error"]["code"], -32600)
+        self.assertEqual(batch[4], {"jsonrpc": "2.0", "id": None, "result": {}})
+        for reply in replies[1:5]:
+            self.assertIsNone(reply["id"])
+            self.assertEqual(reply["error"]["code"], -32600)
+        self.assertEqual(replies[5], [{"jsonrpc": "2.0", "id": "b", "result": {}}])
+        self.assertEqual(replies[6], {"jsonrpc": "2.0", "id": "last", "result": {}})
+
+    def test_wrong_argument_types_are_invalid_params(self):
+        server = self.mcp.Server(self.root, "local", "alice", 2, "mcp")
+        base = {"content": "body", "token": "token"}
+        cases = [
+            ("memory_write", dict(base, readers="alice")),
+            ("memory_write", dict(base, readers=[1])),
+            ("memory_write", dict(base, sensitivity="1")),
+            ("memory_write", dict(base, sensitivity=True)),
+            ("memory_write", dict(base, sensitivity=-1)),
+            ("memory_read", {"query": "body", "limit": 1.5}),
+            ("memory_read", {"query": "body", "at": 1}),
+            ("memory_read", {}),
+            ("memory_status", []),
+        ]
+        for name, arguments in cases:
+            with self.subTest(tool=name, arguments=arguments):
+                reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                 "params": {"name": name, "arguments": arguments}})
+                self.assertEqual(reply["error"]["code"], -32602)
+
+    def test_instant_and_length_errors_are_distinguishable(self):
+        server = self.mcp.Server(self.root, "local", "alice", 2, "mcp")
+        bad_at = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                          "params": {"name": "memory_read",
+                                                     "arguments": {"query": "x", "at": "2026-02-30T10:00:00Z"}}})
+        too_long = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                            "params": {"name": "memory_write",
+                                                       "arguments": {"token": "t", "content": "x" * 65537}}})
+        self.assertEqual(bad_at["error"], {"code": -32602, "message": "INVALID_INSTANT"})
+        self.assertEqual(too_long["error"]["code"], -32602)
+        self.assertEqual(too_long["error"]["message"], "CONTENT_TOO_LONG")
+        self.assertEqual(too_long["error"]["data"], {"limit": 65536})
+
+    def test_body_preview_declares_length_and_truncation(self):
+        import importlib.util
+        preview = self.surface.body_preview("文" * 401, 400)
+        self.assertEqual(preview["body"], "文" * 400)
+        self.assertEqual(preview["body_length"], 401)
+        self.assertTrue(preview["truncated"])
+        self.assertEqual(preview["limit"], 400)
+        exact = self.surface.body_preview("文" * 400, 400)
+        self.assertFalse(exact["truncated"])
+        self.assertEqual(self.surface.body_preview("", 400),
+                         {"body": "", "body_length": 0, "truncated": False, "limit": 400})
+
+    def test_free_text_from_backend_is_not_echoed(self):
+        server = self.mcp.Server(self.root, "local", "alice", 2, "mcp")
+        class Boom:
+            def execute(self, *args, **kwargs):
+                raise ValueError("unexpected value: internal detail")
+        with mock.patch.object(self.surface, "open_store", return_value=Boom()):
+            reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                             "params": {"name": "memory_read",
+                                                        "arguments": {"query": "x"}}})
+        self.assertEqual(reply["error"], {"code": -32603, "message": "INTEGRITY_FAILURE"})
 
 
 if __name__ == "__main__":

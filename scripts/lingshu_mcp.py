@@ -10,6 +10,7 @@ process serves exactly one caller identity.
 """
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -26,7 +27,8 @@ TOOLS = [
     {
         "name": "memory_write",
         "description": "Write one record. The caller principal must be inside reader_ceiling, "
-                       "otherwise the runtime refuses with NOT_FOUND_OR_DENIED.",
+                       "otherwise the runtime refuses with NOT_FOUND_OR_DENIED. Content is "
+                       "limited to 65536 Unicode code points.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -42,8 +44,9 @@ TOOLS = [
     },
     {
         "name": "memory_read",
-        "description": "Lexical search over visible records. Never reports absence: an empty "
-                       "result means nothing matched, not that the record does not exist.",
+        "description": "Lexical search over visible records. An empty result means nothing "
+                       "matched, not that the record does not exist. Every hit carries its body "
+                       "preview plus body_length, truncated and limit.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -60,6 +63,28 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
+TOOL_SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in TOOLS}
+BODY_PREVIEW_LIMIT = 400
+
+
+def response(rid, result):
+    return {"jsonrpc": "2.0", "id": rid, "result": result}
+
+
+def error(rid, code, message, data=None):
+    detail = {"code": code, "message": message}
+    if data is not None:
+        detail["data"] = data
+    return {"jsonrpc": "2.0", "id": rid, "error": detail}
+
+
+def failure(rid, exc):
+    if not isinstance(exc, ValueError):
+        return error(rid, -32603, "internal error: " + type(exc).__name__)
+    payload = surface.failure(exc)
+    code = payload.pop("error_code")
+    rpc_code = -32602 if code in ("INVALID_INSTANT", "CONTENT_TOO_LONG") else -32603
+    return error(rid, rpc_code, code, payload or None)
 
 
 class Server:
@@ -74,74 +99,122 @@ class Server:
         if name == "memory_write":
             at, now_int = surface.parse_instant(arguments.get("at", ""))
             readers = arguments.get("readers") or [self.principal]
+            request = surface.write_request(arguments["token"], arguments["content"], at, readers,
+                                            arguments.get("sensitivity", 1), source_id="mcp")
             store = surface.open_store(self.root)
-            result = store.execute(
-                surface.write_request(arguments["token"], arguments["content"], at, readers,
-                                      int(arguments.get("sensitivity", 1)), source_id="mcp"),
-                surface.context(self.principal, self.tenant, self.clearance), now_int,
-                trusted_session_id=self.session)
+            result = store.execute(request, surface.context(self.principal, self.tenant, self.clearance),
+                                   now_int, trusted_session_id=self.session)
             if result.get("outcome") != "ok":
                 return True, dict(surface.refusal(result))
             receipt = result.get("historical_receipt") or {}
-            return False, {"commit_status": receipt.get("commit_status"),
-                           "node_id": receipt.get("node_id"), "revision": receipt.get("revision"),
-                           "audit": receipt.get("audit_state")}
+            payload = {"commit_status": receipt.get("commit_status"), "node_id": receipt.get("node_id"),
+                       "revision": receipt.get("revision"), "audit": receipt.get("audit_state"),
+                       "writer_id": receipt.get("writer_id"), "durability": receipt.get("durability_actual")}
+            return False, payload
         if name == "memory_read":
             at, now_int = surface.parse_instant(arguments.get("at", ""))
+            request = surface.read_request(arguments["query"], at, arguments.get("limit", 5))
             store = surface.open_store(self.root)
-            result = store.execute(
-                surface.read_request(arguments["query"], at, int(arguments.get("limit", 5))),
-                surface.context(self.principal, self.tenant, self.clearance), now_int,
-                trusted_session_id=self.session)
+            result = store.execute(request, surface.context(self.principal, self.tenant, self.clearance),
+                                   now_int, trusted_session_id=self.session)
             if result.get("outcome") != "ok":
                 return True, dict(surface.refusal(result))
             records = result.get("records") or []
-            return False, {"records": len(records), "absence_basis": result.get("target"),
+            return False, {"records": len(records), "absence_claimed": False,
                            "hits": [{"locator": record.get("locator"),
-                                     "body": (record.get("body") or "")[:400]} for record in records]}
+                                     **surface.body_preview(record.get("body"), BODY_PREVIEW_LIMIT)}
+                                    for record in records]}
         if name == "memory_status":
             return False, surface.store_status(self.root, self.tenant)
         raise KeyError(name)
 
 
-def response(rid, result):
-    return {"jsonrpc": "2.0", "id": rid, "result": result}
+def argument_problem(schema, arguments):
+    """Validate the subset of JSON Schema that the advertised tools use."""
+    if type(arguments) is not dict:
+        return "arguments must be an object"
+    for name in schema.get("required", ()):
+        if name not in arguments:
+            return "missing argument: " + repr(name)
+    for name, prop in schema["properties"].items():
+        if name not in arguments:
+            continue
+        value = arguments[name]
+        kind = prop["type"]
+        if kind == "string" and type(value) is not str:
+            return name + " must be a string"
+        if kind == "array" and (type(value) is not list or any(type(item) is not str for item in value)):
+            return name + " must be an array of strings"
+        if kind == "integer":
+            if type(value) is not int:
+                return name + " must be an integer"
+            if "minimum" in prop and value < prop["minimum"]:
+                return name + " must be >= " + str(prop["minimum"])
+    return None
 
 
-def error(rid, code, message):
-    return {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}}
-
-
-def handle(server, message):
-    method = message.get("method")
-    rid = message.get("id")
-    params = message.get("params") or {}
+def dispatch(server, message, rid, params):
+    method = message["method"]
+    if type(params) is not dict:
+        return error(rid, -32602, "params must be an object")
     if method == "initialize":
         return response(rid, {"protocolVersion": PROTOCOL_VERSION,
                               "capabilities": {"tools": {"listChanged": False}},
                               "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION}})
-    if method == "notifications/initialized":
-        return None
     if method == "ping":
+        return response(rid, {})
+    if method == "notifications/initialized":
         return response(rid, {})
     if method == "tools/list":
         return response(rid, {"tools": TOOLS})
     if method == "tools/call":
         name = params.get("name")
-        if name not in {tool["name"] for tool in TOOLS}:
+        if type(name) is not str or name not in TOOL_SCHEMAS:
             return error(rid, -32602, "unknown tool: " + str(name))
-        strict = name
-        try:
-            refused, payload = server.call(strict, params.get("arguments") or {})
-        except KeyError as missing:
-            return error(rid, -32602, "missing argument: " + str(missing))
-        except ValueError as exc:
-            text = str(exc)
-            code = text.split(":", 1)[0] if text else "INTEGRITY_FAILURE"
-            return error(rid, -32603, code)
-        body = surface.json_line(payload)
-        return response(rid, {"content": [{"type": "text", "text": body}], "isError": refused})
-    return error(rid, -32601, "method not found: " + str(method))
+        arguments = params.get("arguments", {})
+        problem = argument_problem(TOOL_SCHEMAS[name], arguments)
+        if problem is not None:
+            return error(rid, -32602, problem)
+        refused, payload = server.call(name, arguments)
+        return response(rid, {"content": [{"type": "text", "text": surface.json_line(payload)}],
+                              "isError": refused})
+    return error(rid, -32601, "method not found: " + method)
+
+
+def handle_one(server, message):
+    """One message in, one reply or None. Every failure stays inside this message."""
+    if type(message) is not dict or message.get("jsonrpc") != "2.0" or type(message.get("method")) is not str:
+        return error(None, -32600, "Invalid Request")
+    rid = message.get("id")
+    notification = "id" not in message
+    if not notification and rid is not None and type(rid) not in (str, int) and not (
+            type(rid) is float and math.isfinite(rid)):
+        return error(None, -32600, "Invalid Request")
+    try:
+        reply = dispatch(server, message, rid, message.get("params", {}))
+    except Exception as exc:
+        reply = failure(rid, exc)
+    return None if notification else reply
+
+
+def handle(server, message):
+    """Batch arrays are answered with an array; notifications are dropped."""
+    if type(message) is not list:
+        return handle_one(server, message)
+    if not message:
+        return error(None, -32600, "Invalid Request")
+    replies = [reply for reply in (handle_one(server, item) for item in message) if reply is not None]
+    return replies or None
+
+
+def invalid_json_constant(value):
+    raise ValueError("invalid JSON constant: " + value)
+
+
+def emit(reply):
+    # ASCII escaping also keeps a lone surrogate inside a request id from
+    # raising UnicodeEncodeError while the response is written to stdout.
+    print(json.dumps(reply, ensure_ascii=True, allow_nan=False, sort_keys=True), flush=True)
 
 
 def main(argv=None):
@@ -154,20 +227,16 @@ def main(argv=None):
     args = parser.parse_args(argv)
     server = Server(args.root, args.tenant, args.principal, args.clearance, args.session)
     for line in sys.stdin:
-        line = line.strip()
-        if not line:
+        if not line.strip():
             continue
         try:
-            message = json.loads(line)
-        except json.JSONDecodeError as exc:
-            print(surface.json_line(error(None, -32700, "parse error: " + str(exc))), flush=True)
+            message = json.loads(line, parse_constant=invalid_json_constant)
+        except (ValueError, RecursionError) as exc:
+            emit(error(None, -32700, "parse error: " + str(exc)))
             continue
-        try:
-            reply = handle(server, message)
-        except Exception as exc:  # keep the stream alive; report, do not die
-            reply = error(message.get("id"), -32603, "internal error: " + type(exc).__name__)
+        reply = handle(server, message)
         if reply is not None:
-            print(surface.json_line(reply), flush=True)
+            emit(reply)
     return 0
 
 

@@ -121,3 +121,4 @@
 | stage-0.2-v57 | 3697196670ff0cba430c349795a0e8734985bc9b | 579 | I1 | NOT_RUN/BLOCK | 按外部测评修正 CLI 拒绝路径（退出码+error_code）、补 durability 错误分支 9 例、README 完整克隆说明、RECOVERY 差异记录 |
 | stage-0.2-v58 | 1293689cfaaa39b9824bd10572f42685b6a3f990 | 584 | I1 | NOT_RUN/BLOCK | 新增 stdio MCP adapter（memory_write/memory_read/memory_status）、共享请求构造 surface；CLI 与 MCP 共用同一构造 |
 | stage-0.2-v59 | f8e9720cbb9a5d02569a50fc7874beeeb8dd2c8c | 584 | I1 | NOT_RUN/BLOCK | 台账锚定 main 提交（v58 锚在未合并分支尖端，合并裁判下 stale）；MCP adapter 在本分支 |
+| stage-0.2-v60 | c8a0d31d81379b4bc75721523679aa719138b34d | 589 | I1 | NOT_RUN/BLOCK | 按 MCP 复测修 P0（批量/标量打死进程）、P1（截断显式声明）、P2（错误码归一）、P3（文档登记）；台账行锚定 main |

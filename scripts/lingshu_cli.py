@@ -45,8 +45,9 @@ def command_read(args):
     if result.get("outcome") != "ok":
         return 1, dict(surface.refusal(result), root=str(args.root))
     records = result.get("records") or []
-    return 0, {"root": str(args.root), "records": len(records),
-               "hits": [{"locator": record.get("locator"), "body": (record.get("body") or "")[:120]}
+    return 0, {"root": str(args.root), "records": len(records), "absence_claimed": False,
+               "hits": [{"locator": record.get("locator"),
+                         **surface.body_preview(record.get("body"), 120)}
                         for record in records]}
 
 
@@ -97,10 +98,9 @@ def main(argv):
     try:
         code, payload = args.handler(args)
     except ValueError as error:
-        message = str(error)
-        error_code = message.split(":", 1)[0] if message else "INTEGRITY_FAILURE"
-        code, payload = 1, {"root": args.root, "outcome": "error", "error_code": error_code,
-                            "detail": message, "next_action": "inspect_store"}
+        failure = surface.failure(error)
+        code, payload = 1, {"root": args.root, "outcome": "error", **failure,
+                            "next_action": "inspect_store"}
     print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
     return code
 
