@@ -332,5 +332,34 @@ class McpProtocolRegressionTests(unittest.TestCase):
         self.assertNotIn("absence_basis", payload)
 
 
+    def test_corrupt_marker_and_empty_directory_are_refused(self):
+        broken = tempfile.TemporaryDirectory()
+        Path(broken.name, "store.json").write_text("not json", encoding="utf-8")
+        server = self.mcp.Server(broken.name, "local", "alice", 2, "mcp")
+        reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                         "params": {"name": "memory_read", "arguments": {"query": "x"}}})
+        self.assertEqual(reply["error"]["message"], "STORE_NOT_INITIALISED")
+        broken.cleanup()
+
+    def test_legacy_store_without_marker_still_works(self):
+        legacy = tempfile.TemporaryDirectory()
+        env = dict(os.environ, PYTHONUTF8="1")
+        subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "init",
+                        "--root", legacy.name], cwd=ROOT, check=True, capture_output=True,
+                       text=True, encoding="utf-8", env=env)
+        subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "write",
+                        "--root", legacy.name, "--content", "legacy body", "--token", "t-legacy",
+                        "--as-principal", "alice"],
+                       cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8", env=env)
+        Path(legacy.name, "store.json").unlink()
+        server = self.mcp.Server(legacy.name, "local", "alice", 2, "mcp")
+        reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                         "params": {"name": "memory_read", "arguments": {"query": "legacy"}}})
+        self.assertFalse(reply["result"]["isError"], reply)
+        payload = json.loads(reply["result"]["content"][0]["text"])
+        self.assertEqual(payload["records"], 1)
+        legacy.cleanup()
+
+
 if __name__ == "__main__":
     unittest.main()

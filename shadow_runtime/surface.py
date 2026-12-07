@@ -91,7 +91,15 @@ def open_store(root):
 
 
 def marker_present(root):
-    return (pathlib.Path(root) / STORE_MARKER).is_file()
+    """Valid only when the marker is a regular file carrying a well-formed record."""
+    path = pathlib.Path(root) / STORE_MARKER
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(record, dict) and record.get("format") == 1 and isinstance(record.get("tenant"), str)
 
 
 def write_marker(root, tenant):
@@ -100,26 +108,39 @@ def write_marker(root, tenant):
                     encoding="utf-8", newline="\n")
 
 
+def legacy_store(root):
+    """An older store has no marker but does carry a manifest and revisions."""
+    root_path = pathlib.Path(root)
+    return ((root_path / "manifest.json").is_file()
+            and any((root_path / "nodes").glob("*/rev_*.md")) if (root_path / "nodes").exists() else False)
+
+
+def store_ready(root):
+    return marker_present(root) or legacy_store(root)
+
+
 def store_status(root, tenant):
     """Report only what this tenant can see: nothing about other tenants or store-wide activity."""
     root_path = pathlib.Path(root)
     revisions = 0
-    unreadable = 0
+    shared_unreadable = 0
     if (root_path / "nodes").exists():
         for meta in sorted((root_path / "nodes").glob("*/rev_*.meta.json")):
             try:
                 record = json.loads(meta.read_text(encoding="utf-8"))
             except (OSError, ValueError):
-                unreadable += 1
+                shared_unreadable += 1
                 continue
             if not isinstance(record, dict):
-                unreadable += 1
+                shared_unreadable += 1
                 continue
             if record.get("tenant") == tenant:
                 revisions += 1
-    return {"root": str(root_path), "initialised": marker_present(root_path), "exists": root_path.exists(),
-            "tenant": tenant, "node_revisions": revisions, "counts_scope": "this-tenant",
-            "unreadable_revisions": unreadable, "manifest": (root_path / "manifest.json").exists()}
+    return {"root": str(root_path), "initialised": marker_present(root_path),
+            "legacy_layout": legacy_store(root_path), "tenant": tenant,
+            "node_revisions": revisions, "counts_scope": "this-tenant",
+            "shared": {"unreadable_revisions": shared_unreadable,
+                       "manifest": (root_path / "manifest.json").exists()}}
 
 
 def failure(exc):
@@ -131,8 +152,8 @@ def failure(exc):
         return {"error_code": "INTEGRITY_FAILURE"}
     if code == "INVALID_ARGUMENT" and separator and detail.strip() == "request bytes":
         # The framework limit is bytes on the canonical request, not characters.
-        return {"error_code": "CONTENT_TOO_LONG", "limit_chars": MAX_CONTENT_LENGTH,
-                "limit_bytes": REQUEST_BYTE_LIMIT, "limit_scope": "canonical-request"}
+        return {"error_code": "CONTENT_TOO_LONG", "limit_bytes": REQUEST_BYTE_LIMIT,
+                "limit_scope": "canonical-request"}
     payload = {"error_code": code}
     if code == "CONTENT_TOO_LONG":
         payload.update({"limit_chars": MAX_CONTENT_LENGTH, "limit_bytes": REQUEST_BYTE_LIMIT,
@@ -147,7 +168,8 @@ def refusal(result):
     payload = {"outcome": result.get("outcome"), "error_code": result.get("error_code"),
                "next_action": result.get("next_action")}
     if payload["error_code"] == "CONTENT_TOO_LONG":
-        payload.update({"limit_chars": MAX_CONTENT_LENGTH, "limit_bytes": REQUEST_BYTE_LIMIT})
+        payload.update({"limit": MAX_CONTENT_LENGTH, "limit_chars": MAX_CONTENT_LENGTH,
+                        "limit_bytes": REQUEST_BYTE_LIMIT, "limit_scope": "content"})
     return payload
 
 

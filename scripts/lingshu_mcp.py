@@ -103,7 +103,7 @@ def failure(rid, exc):
 
 def require_store(root):
     """Refuse to invent a store: --root must carry the marker that init writes."""
-    if not surface.marker_present(root):
+    if not surface.store_ready(root):
         raise ValueError("STORE_NOT_INITIALISED: run scripts/lingshu_cli.py init on this root first")
 
 
