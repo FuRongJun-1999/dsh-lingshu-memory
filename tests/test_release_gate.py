@@ -50,7 +50,9 @@ class ReleaseGateTests(unittest.TestCase):
     def test_cli_distinguishes_blocked_invalid_and_eligible(self):
         def invoke(*args):
             return subprocess.run([sys.executable,'-X','utf8','-B','scripts/release_gate.py',*args],cwd=ROOT,capture_output=True,text=True,encoding='utf-8',errors='replace',env=dict(os.environ,PYTHONUTF8='1'),shell=False,timeout=15)
-        q=invoke('--profile','production','--candidate',self.candidate)
+        blocked=self.dir/'blocked.json'
+        blocked.write_text(json.dumps(dict(self.doc,candidate=None,items={k:dict(v,state='NOT_RUN',evidence_sha=None) for k,v in self.doc['items'].items()})),encoding='utf-8')
+        q=invoke('--status',str(blocked),'--evidence-dir',str(self.dir),'--profile','production','--candidate',self.candidate)
         self.assertEqual(q.returncode,3,q.stderr); self.assertEqual(len(json.loads(q.stdout)['production']['missing_pass']),18)
         doc=self.dir/'register.json'; doc.write_text(json.dumps(self.doc),encoding='utf-8')
         args=['--status',str(doc),'--evidence-dir',str(self.dir),'--profile','power','--candidate',self.candidate]
