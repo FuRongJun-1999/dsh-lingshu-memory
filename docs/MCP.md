@@ -26,7 +26,7 @@ python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal alice --tena
 - 写入有两个上限，先到者生效：65,536 个 Unicode 码点，或规范化请求 131,072 字节（中文约 4.3 万字）。超限回 CONTENT_TOO_LONG，error.data 给 limit_chars 与 limit_bytes。
 - memory_read 每个命中带 body（预览）、body_length（截断前长度）、truncated、limit（预览上限，不是命中条数上限）。
 - 当前预览上限：MCP 400 码点、CLI 120 码点；超出时 truncated=true 且 body_length 可核对。
-- 需要全文时按 locator 走库 API（Read.get）；MCP 目前不提供该工具。
+- 需要全文时调用 memory_get（按 memory_read 返回的 locator.node_id）。
 
 ## 帧与入参的硬限制
 
@@ -43,7 +43,7 @@ protocolVersion: 2024-11-05
 serverInfo: lingshu-shadow-runtime 0.1.0
 tools: ['memory_write', 'memory_read', 'memory_get', 'memory_status']
 write is_error: False   {"audit": "ok", "commit_status": "committed", "durability": "process", "node_id": "node-1", "revision": 1}
-read  is_error: False   {"absence_claimed": false, "hits": [{"body": "night shift banana", "body_length": 18}]}
+read  is_error: False   {"hits": [{"body": "night shift banana", "body_length": 18, "truncated": false, "limit": 400}]}
 get   is_error: False   {"found": true, "body": "night shift banana", "body_length": 18}
 refused is_error: True  {"error_code": "NOT_FOUND_OR_DENIED", "next_action": "authenticate", "outcome": "error"}
 typed call raised: MCPError limit must be an integer

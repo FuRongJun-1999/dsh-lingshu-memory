@@ -123,4 +123,4 @@
 | stage-0.2-v59 | f8e9720cbb9a5d02569a50fc7874beeeb8dd2c8c | 584 | I1 | NOT_RUN/BLOCK | 台账锚定 main 提交（v58 锚在未合并分支尖端，合并裁判下 stale）；MCP adapter 在本分支 |
 | stage-0.2-v60 | c8a0d31d81379b4bc75721523679aa719138b34d | 589 | I1 | NOT_RUN/BLOCK | 按 MCP 复测修 P0（批量/标量打死进程）、P1（截断显式声明）、P2（错误码归一）、P3（文档登记）；台账行锚定 main |
 | stage-0.2-v61 | c5b56211b10853a2626b0946711057787acbef61 | 591 | I1 | NOT_RUN/BLOCK | MCP: memory_get（全文读回）、单帧 262144 字节上限、未知入参键拒绝；官方 Python SDK 握手实测记录写入 MCP.md；行锚定 main |
-| stage-0.2-v62 | 19f7a440df29fc77bb370b99473e4394eca11685 | 601 | I1 | NOT_RUN/BLOCK | 按 v0.2 复测修根因（错误码认前缀、双上限、schema maximum、未初始化目录拒绝、status 只报本租户、帧读有界），并按两轮 GPT 复核收紧（详情白名单、limit_scope、store.json 标记校验与旧库路径、共享字段显式命名、上界用例） |
+| stage-0.2-v62 | 19f7a440df29fc77bb370b99473e4394eca11685 | 603 | I1 | NOT_RUN/BLOCK | 按三轮外部复测修根因（错误码认前缀、双上限、未初始化目录拒绝、status 只报本租户、帧读有界），并按两轮 GPT 复核收紧（详情白名单、limit_scope、store.json 标记与旧库路径、共享字段显式命名），v0.2.3 再补 maximum 强制执行与可读文案、init 自愈标记 |

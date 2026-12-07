@@ -108,11 +108,17 @@ def write_marker(root, tenant):
                     encoding="utf-8", newline="\n")
 
 
+def refresh_marker(root, tenant):
+    """init may adopt an older or empty store: write the marker when one is missing."""
+    if not marker_present(root):
+        write_marker(root, tenant)
+        return True
+    return True
+
+
 def legacy_store(root):
-    """An older store has no marker but does carry a manifest and revisions."""
-    root_path = pathlib.Path(root)
-    return ((root_path / "manifest.json").is_file()
-            and any((root_path / "nodes").glob("*/rev_*.md")) if (root_path / "nodes").exists() else False)
+    """An older store has no marker but does carry a manifest, with or without revisions."""
+    return (pathlib.Path(root) / "manifest.json").is_file()
 
 
 def store_ready(root):
