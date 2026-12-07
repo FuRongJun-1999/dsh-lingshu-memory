@@ -16,9 +16,14 @@ from shadow_runtime import surface  # noqa: E402
 
 def command_init(args):
     store = surface.open_store(args.root)
-    surface.write_marker(args.root, args.tenant)
-    return 0, {"root": str(args.root), "tenant": args.tenant, "state": "initialised",
-               "storage": "markdown source + json index", "store": type(store).__name__}
+    marker = surface.refresh_marker(args.root, args.tenant)
+    payload = {"root": str(args.root), "tenant": args.tenant, "state": "initialised",
+               "storage": "markdown source + json index", "store": type(store).__name__,
+               "marker": marker}
+    if marker["tenant_conflict"]:
+        payload["state"] = "tenant-changed"
+        payload["previous_tenant"] = marker["previous_tenant"]
+    return 0, payload
 
 
 def command_write(args):

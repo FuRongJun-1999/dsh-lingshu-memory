@@ -254,19 +254,20 @@ class McpProtocolRegressionTests(unittest.TestCase):
     def test_framework_argument_errors_keep_their_code(self):
         server = self.mcp.Server(self.root, "local", "alice", 2, "mcp")
         cases = [
-            {"token": "t-sens", "content": "body", "sensitivity": 4},
-            {"token": "t-empty", "content": ""},
+            ({"token": "t-sens", "content": "body", "sensitivity": 4}, "sensitivity must be <= 3, got 4"),
+            ({"token": "t-empty", "content": ""}, "content must be at least 1 character(s)"),
         ]
-        for arguments in cases:
+        for arguments, expected in cases:
             with self.subTest(arguments=arguments):
                 reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                                  "params": {"name": "memory_write", "arguments": arguments}})
-                self.assertEqual(reply["error"]["message"], "INVALID_ARGUMENT", reply)
+                self.assertEqual(reply["error"]["code"], -32602)
+                self.assertEqual(reply["error"]["message"], expected)
         over_limit = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                                               "params": {"name": "memory_read",
                                                          "arguments": {"query": "body", "limit": 101}}})
         self.assertEqual(over_limit["error"]["code"], -32602)
-        self.assertEqual(over_limit["error"]["message"], "INVALID_ARGUMENT")
+        self.assertEqual(over_limit["error"]["message"], "limit must be <= 100, got 101")
 
     def test_store_must_be_initialised_before_use(self):
         missing = tempfile.TemporaryDirectory()
@@ -359,6 +360,47 @@ class McpProtocolRegressionTests(unittest.TestCase):
         payload = json.loads(reply["result"]["content"][0]["text"])
         self.assertEqual(payload["records"], 1)
         legacy.cleanup()
+
+
+    def test_rerunning_init_heals_a_store_without_a_marker(self):
+        stale = tempfile.TemporaryDirectory()
+        env = dict(os.environ, PYTHONUTF8="1")
+        subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "init",
+                        "--root", stale.name], cwd=ROOT, check=True, capture_output=True,
+                       text=True, encoding="utf-8", env=env)
+        Path(stale.name, "store.json").unlink()
+        server = self.mcp.Server(stale.name, "local", "alice", 2, "mcp")
+        refused = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                            "params": {"name": "memory_read", "arguments": {"query": "x"}}})
+        self.assertEqual(refused["error"]["message"], "STORE_NOT_INITIALISED")
+        subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "init",
+                        "--root", stale.name], cwd=ROOT, check=True, capture_output=True,
+                       text=True, encoding="utf-8", env=env)
+        healed = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                           "params": {"name": "memory_read", "arguments": {"query": "x"}}})
+        self.assertFalse(healed["result"]["isError"], healed)
+        stale.cleanup()
+
+    def test_memory_get_missing_node_is_a_plain_not_found(self):
+        server = self.mcp.Server(self.root, "local", "alice", 2, "mcp")
+        reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                         "params": {"name": "memory_get", "arguments": {"node_id": "node-missing"}}})
+        self.assertTrue(reply["result"]["isError"])
+        payload = json.loads(reply["result"]["content"][0]["text"])
+        self.assertEqual(payload["error_code"], "NOT_FOUND_OR_DENIED")
+        self.assertNotIn("absence_claimed", payload)
+
+
+    def test_broken_or_unrelated_manifest_is_not_a_legacy_store(self):
+        for content in ("not json", '{"nodes": "nope"}', '[]'):
+            with self.subTest(content=content):
+                case = tempfile.TemporaryDirectory()
+                Path(case.name, "manifest.json").write_text(content, encoding="utf-8")
+                server = self.mcp.Server(case.name, "local", "alice", 2, "mcp")
+                reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                 "params": {"name": "memory_read", "arguments": {"query": "x"}}})
+                self.assertEqual(reply["error"]["message"], "STORE_NOT_INITIALISED")
+                case.cleanup()
 
 
 if __name__ == "__main__":

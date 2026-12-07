@@ -32,7 +32,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "content": {"type": "string", "description": "record body"},
+                "content": {"type": "string", "minLength": 1, "description": "record body"},
                 "token": {"type": "string", "description": "idempotency token; reuse returns the original receipt"},
                 "at": {"type": "string", "description": "instant, e.g. 2026-12-07T10:00:00Z"},
                 "readers": {"type": "array", "items": {"type": "string"},
@@ -157,7 +157,7 @@ class Server:
                 return True, dict(surface.refusal(result))
             records = result.get("records") or []
             if not records:
-                return False, {"found": False, "node_id": arguments["node_id"], "absence_claimed": False}
+                return False, {"found": False, "node_id": arguments["node_id"]}
             record = records[0]
             body = record.get("body") or ""
             return False, {"found": True, "node_id": arguments["node_id"],
@@ -192,6 +192,10 @@ def argument_problem(schema, arguments):
                 return name + " must be an integer"
             if "minimum" in prop and value < prop["minimum"]:
                 return name + " must be >= " + str(prop["minimum"])
+            if "maximum" in prop and value > prop["maximum"]:
+                return name + " must be <= " + str(prop["maximum"]) + ", got " + str(value)
+        if "minLength" in prop and len(value) < prop["minLength"]:
+            return name + " must be at least " + str(prop["minLength"]) + " character(s)"
     return None
 
 

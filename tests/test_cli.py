@@ -109,5 +109,16 @@ class CliTests(unittest.TestCase):
         self.assertTrue(payload["found"])
         self.assertEqual(payload["body"], body)
 
+    def test_init_reports_a_tenant_change(self):
+        invoke("init", "--root", self.root, "--tenant", "alpha")
+        again = invoke("init", "--root", self.root, "--tenant", "beta")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        payload = json.loads(again.stdout)
+        self.assertEqual(payload["state"], "tenant-changed")
+        self.assertEqual(payload["previous_tenant"], "alpha")
+        marker = json.loads(Path(self.root, "store.json").read_text(encoding="utf-8"))
+        self.assertEqual(marker["tenant"], "beta")
+
+
 if __name__ == "__main__":
     unittest.main()
