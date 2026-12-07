@@ -117,3 +117,4 @@
 | stage-0.2-v53 | 13d53298cc28ab4b467a3594539aef01a587b21d | 562 | I1 | NOT_RUN/BLOCK | 日/会话桶召回迁移合并主线：README 索引冲突消解、0.11.4 设计包与 CCG 兼容边界入库、隔离验收快照重基线、规格树锁链接前序 |
 | stage-0.2-v54 | 57f734a2cab0718bdf52b88a22095d8570ef62a9 | 565 | I1 | NOT_RUN/BLOCK | 能力三态表入仓（生成式文档 + 守漂移测试）；隔离验收快照重基线、规格树追链 |
 | stage-0.2-v55 | 8158e2bffe31a0e0244da87cfa38d81a5c5561e0 | 565 | I1 | NOT_RUN/BLOCK | 19 项发布证据登记（C01–C10 + R01–R09 全 PASS，候选 8158e2b）；release_gate 两档 ELIGIBLE |
+| stage-0.2-v56 | c558fce93a4938119557ee3806097818f88070f0 | 568 | I1 | NOT_RUN/BLOCK | 新增 CLI 入口（init/write/read/status）与端到端测试、QUICKSTART；runtime_ready 仍未置 1 |

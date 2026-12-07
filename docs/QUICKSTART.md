@@ -1,0 +1,46 @@
+# 快速上手（隔离影子运行时）
+
+本页只说已经实测跑通的事；发布资格另见[验收矩阵](<ACCEPTANCE.md>)，不在本页承诺。
+
+## 依赖
+
+- Python 3.11+（本仓不含第三方依赖）
+- 工作目录：仓根
+
+## 四步
+
+```text
+python -X utf8 -B scripts/lingshu_cli.py init  --root ./store
+python -X utf8 -B scripts/lingshu_cli.py write --root ./store --content "夜班前记得吃香蕉" --token tok-1 --at 2026-12-07T10:00:00Z
+python -X utf8 -B scripts/lingshu_cli.py read  --root ./store --query 香蕉 --at 2026-12-07T12:00:00Z
+python -X utf8 -B scripts/lingshu_cli.py status --root ./store
+```
+
+每条命令都输出一行 JSON，非零退出码表示失败。
+
+## 数据落点
+
+`--root` 目录下：
+
+| 路径 | 内容 |
+|---|---|
+| `nodes/<key>/rev_000001.md` | 正文真源（纯 Markdown） |
+| `nodes/<key>/rev_000001.meta.json` | 该修订的元数据（租户、读者、条件、时间区间） |
+| `manifest.json` | 原子替换的清单 |
+| `index/inverted.json`、`index/buckets.json` | 可重建索引 |
+| `audit/audit.jsonl` | 不含载荷的哈希链审计 |
+| `locks/write.lock` | 跨进程写锁 |
+
+## 已知限制（实测所得，不是推测）
+
+1. **检索是词法匹配**：查询按分词后的词项命中倒排表。中文句子不加空格时，整句只算一个词项——中文查询目前不稳定，**建议先用空格分开的关键词**，或等分词器接入。
+2. **时间区间是半开区间**：写入用 `--at` 作为起点、默认开放到远期；查询用 `--at` 落点，落点必须在区间内才命中。
+3. **`read` 只回正文与定位符**，不回历史修订；历史另用 `Read.timeline`（尚未提供 CLI 子命令）。
+4. **不是生产部署**：持久化是文件 + fsync，不是 WAL/CAS；断电与强停只在容器里实测过。
+
+## 自检
+
+```text
+python -X utf8 -B scripts/check_all.py
+python -X utf8 -B -m unittest discover -s tests -p "test_cli.py" -v
+```
