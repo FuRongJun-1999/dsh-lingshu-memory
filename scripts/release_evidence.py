@@ -61,6 +61,25 @@ ITEMS = {
         "line_edits": [("framework/read_edges.py", "if not allowed(edge.target) or edge.relation == 'unknown':", "if not allowed(edge.target):")],
         "note": "edge revocation: unknown relations are no longer omitted",
     },
+    "R05": {
+        "argv": ["python", "-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_govern_recovery_plan.py"],
+        "docker": True,
+        "line_edits": [("framework/govern.py", "if action in ('change_policy', 'correct_revision'):", "            if False:")],
+        "note": "governance history: policy and revision-correct checks skipped for change_policy/correct_revision",
+    },
+    "R07": {
+        "argv": ["python", "-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_audit_failure_receipt.py"],
+        "docker": True,
+        "line_edits": [("shadow_runtime/audit.py", 'if info["state"] not in ("ok", "missing"):', 'if info["state"] not in ("ok", "missing", "partial"):')],
+        "note": "audit integrity: a partially written audit row stops raising AUDIT_CORRUPTED",
+    },
+    "R08": {
+        "argv": ["python", "-X", "utf8", "-B", "-m", "unittest", "discover", "-s", "tests", "-p", "test_migration.py"],
+        "docker": True,
+        "line_edits": [("framework/migration.py", 'if value["default"] != "reject" or len(rows) != len(expected): raise ValueError("INVENTORY_DRIFT")',
+                        'if False: raise ValueError("INVENTORY_DRIFT")')],
+        "note": "legacy inventory: default-decision drift is no longer rejected",
+    },
     "C10": {
         "argv": ["python", "-X", "utf8", "-B", "scripts/public_guard.py"],
         "inject": [("README.md", "许可证：[MIT](<LICENSE>)。", "许可证：[MIT](<LICENSE>)。\n\n本机路径：" + "D:" + chr(92) + "代码评审" + chr(92) + "secret.txt\n", 1)],
@@ -69,12 +88,25 @@ ITEMS = {
 }
 
 
-def run(argv, cwd):
-    proc = subprocess.run(argv, cwd=str(cwd), shell=False, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace",
+IMAGE = "python:3.11-slim"
+
+
+def docker_argv(argv, cwd, name):
+    return ["docker", "run", "--rm", "--name", name, "--pull", "never", "--network", "none",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65534:65534",
+            "--pids-limit", "64", "--memory", "512m", "--env", "PYTHONUTF8=1",
+            "--mount", "type=bind,source=%s,target=/exercise" % cwd, "--workdir", "/exercise",
+            IMAGE] + list(argv)
+
+
+def run(argv, cwd, docker=False, name="lingshu-evidence"):
+    real = docker_argv(argv, cwd, name) if docker else argv
+    proc = subprocess.run(real, cwd=None if docker else str(cwd), shell=False, capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", timeout=900,
                           env=dict(os.environ, PYTHONUTF8="1", GIT_OPTIONAL_LOCKS="0"))
     out = ((proc.stdout or "") + (proc.stderr or "")).strip()
-    return {"argv": argv, "exit_code": proc.returncode, "output": out[-1200:] or "(empty)"}
+    label = (["docker", argv[0]] + list(argv[-3:])) if docker else argv
+    return {"argv": label, "exit_code": proc.returncode, "output": out[-1200:] or "(empty)"}
 
 
 def materialize(destination):
@@ -120,8 +152,14 @@ def apply_injection(directory, path, old, new, expected):
     target.write_text(text.replace(old, new, expected), encoding="utf-8", newline="\n")
 
 
+def scope_of(ident):
+    if ident.startswith("C"):
+        return "specification"
+    return "production-power" if ident == "R04" else "production"
+
+
 def write_artifact(ident, candidate, data_sha, policy_sha, runs):
-    body = {"id": ident, "candidate": candidate, "scope": "specification", "data_sha": data_sha,
+    body = {"id": ident, "candidate": candidate, "scope": scope_of(ident), "data_sha": data_sha,
             "policy_sha": policy_sha, "producer": PRODUCER, "reviewer": REVIEWER, "runs": runs}
     payload = json.dumps(body, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode()
     digest = hashlib.sha256(payload).hexdigest()
@@ -143,7 +181,8 @@ def main(argv):
         with tempfile.TemporaryDirectory(prefix="lingshu-evidence-") as temp:
             directory = Path(temp)
             data_sha, policy_sha = materialize(directory)
-            baseline = run(recipe["argv"], directory)
+            docker = bool(recipe.get("docker"))
+            baseline = run(recipe["argv"], directory, docker=docker)
             if baseline["exit_code"] != 0:
                 results[ident] = {"verdict": "DEFER", "why": "baseline did not pass", "run": baseline}
                 continue
@@ -155,11 +194,11 @@ def main(argv):
                 for path, old_line, new_line in recipe.get("line_edits", []):
                     originals.setdefault(path, (directory / path).read_bytes())
                     apply_line_edit(directory, path, old_line, new_line)
-                injected = run(recipe["argv"], directory)
+                injected = run(recipe["argv"], directory, docker=docker)
             finally:
                 for path, data in originals.items():
                     (directory / path).write_bytes(data)
-            restored = run(recipe["argv"], directory)
+            restored = run(recipe["argv"], directory, docker=docker)
             ok = injected["exit_code"] != 0 and restored["exit_code"] == 0
             results[ident] = {"verdict": "PASS" if ok else "DEFER",
                               "why": "" if ok else "injection did not fail or restore did not pass"}
