@@ -41,6 +41,8 @@ class CliTests(unittest.TestCase):
         self.assertIn("banana", payload["hits"][0]["body"])
         self.assertEqual(payload["hits"][0]["locator"]["id"], "node-1")
 
+        self.assertEqual(payload["hits"][0]["locator"]["revision"], 1)
+
         status = invoke("status", "--root", self.root)
         self.assertEqual(status.returncode, 0, status.stderr)
         payload = json.loads(status.stdout)
@@ -62,6 +64,32 @@ class CliTests(unittest.TestCase):
         missing = invoke("write", "--root", self.root, "--content", "no token")
         self.assertNotEqual(missing.returncode, 0)
 
+
+    def test_business_rejection_is_not_reported_as_success(self):
+        init = invoke("init", "--root", self.root)
+        self.assertEqual(init.returncode, 0, init.stderr)
+        rejected = invoke("write", "--root", self.root, "--content", "alice only",
+                          "--token", "tok-1", "--readers", "alice", "--at", "2026-12-07T10:00:00Z")
+        self.assertEqual(rejected.returncode, 1)
+        payload = json.loads(rejected.stdout)
+        self.assertEqual(payload["outcome"], "error")
+        self.assertEqual(payload["error_code"], "NOT_FOUND_OR_DENIED")
+        status = invoke("status", "--root", self.root)
+        self.assertEqual(json.loads(status.stdout)["node_revisions"], 0)
+
+    def test_integrity_failure_is_reported_as_structured_error(self):
+        invoke("init", "--root", self.root)
+        invoke("write", "--root", self.root, "--content", "night shift banana",
+               "--token", "tok-1", "--at", "2026-12-07T10:00:00Z")
+        bodies = sorted(Path(self.root, "nodes").glob("*/rev_*.md"))
+        self.assertEqual(len(bodies), 1)
+        bodies[0].write_bytes(bodies[0].read_bytes() + b"tampered")
+        read = invoke("read", "--root", self.root, "--query", "banana", "--at", "2026-12-07T12:00:00Z")
+        self.assertEqual(read.returncode, 1, read.stdout)
+        payload = json.loads(read.stdout)
+        self.assertEqual(payload["outcome"], "error")
+        self.assertEqual(payload["error_code"], "INTEGRITY_FAILURE")
+        self.assertNotIn("Traceback", read.stderr)
 
 if __name__ == "__main__":
     unittest.main()

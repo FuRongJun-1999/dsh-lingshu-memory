@@ -20,8 +20,18 @@ forget不抹掉历史receipt，不释放token；modify追加版本而非把旧co
 | 恢复后两者全无 | unknown | 扫描无记录不证明从未提交 |
 | 明确受理前拒绝或同指纹持久取消且无矛盾证据 | absent | 证据限于本token/请求/受理边界 |
 | token、摘要、正文、审计互相冲突 | unknown + integrity failure | 隔离，不补造成功 |
+| 单条正文被改坏（摘要不符） | 整库读取抛 INTEGRITY_FAILURE（fail-closed） | 实现比规格更保守：规格要求隔离该条，实现是整库停摆；见下 |
 
 若模型用布尔量表达否定证据，只是在假定其权威性；不是已实现的不可伪造证明。封存拒绝/持久取消返回原终结，不释放同token；在线首次受理资格不等于恢复absent。详见[事务协议](<TRANSACTIONS.md>)和[响应元数据](<RESPONSES.md>)。
+
+
+### 与规格的两处差异（已核实，不是推测）
+
+1. **隔离未落地**：spec/core.json 写的是无效记录「隔离」（invalid_to_quarantine），实现里一条正文摘要不符就**整库读取失败**。对记忆系统这是有代价的取舍——全库停摆运维成本高。
+   改为逐条隔离会让现有「完整性失败必须显式报错」的断言松动，属于规格变更，不在 0.1.0 内做，已记录为待办。
+2. **校验时机在首次读取，不在构造**：缺 manifest.json 或被改动时构造函数成功，第一次读才抛错。表现是「服务起了但所有请求 500」，接入方应把构造成功视为「尚未自证」。
+
+另：完整性失败以 Python ValueError 抛出，而授权拒绝是结构化响应（error_code + next_action）。两套错误风格并存，adapter 两层都要接；scripts/lingshu_cli.py 已把异常统一折成 {outcome, error_code} 并返回非零退出码。
 
 ## 持久化档位
 
