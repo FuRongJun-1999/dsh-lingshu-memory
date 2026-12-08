@@ -112,3 +112,24 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 - `token` 是 1–128 字符，`content` 至少 1 字符且必须能编码成 UTF-8；越界回 `-32602` 并说明字段与边界。
 - `memory_status` 的 `status_schema` 目前是 1；字段集换过两次，客户端应按它判断版本，`serverInfo.version` 现在是 0.2.0。
 - 损坏规模看 `broken_count`（本租户坏条总数），`broken_node_ids` 只给 10 个样本；`store_wide` 明确标 `scope: all-tenants`，里面的计数不按租户过滤。
+
+## memory_status 字段口径（status_schema: 2）
+
+| 字段 | 作用域 | 含义 |
+|---|---|---|
+| `status_schema` | 契约 | 2；字段集换过两次（1 → 2 起用 `expected_nodes` 并把 `shared` 改名 `store_wide`） |
+| `root` / `marker` / `manifest_valid` | 库级 | 根路径、标记是否有效、清单是否被加载器认 |
+| `node_revisions` | 本租户 | 正文与记录摘要对得上的修订数（不是盘上文件数） |
+| `expected_nodes` | 本租户 | 来自已验证清单的应有节点数；清单不可用时为 `null` |
+| `broken_count` / `broken_node_ids` | 本租户 | 摘要不匹配的修订总数 / 最多 10 个样本 id |
+| `store_wide` | 全库 | `scope: all-tenants`；无法按租户归属的计数（`unreadable_revisions`、清单是否存在） |
+
+计数口径的边界：`expected_nodes` 来自清单（权威），`node_revisions` 与 `broken_count` 来自扫描；
+两者不能相加当成「应有修订数」——同一节点的历史修订、清单外残留文件都不在这两个口径里。
+
+## 帧分隔符
+
+- 一帧以 `\n` 结束；文件尾（EOF）也结束一帧，最后一行不需要换行。
+- 上限量的是**去掉行尾 `\n` 之后**的字节数：262,144 通过、262,145 拒。
+- CRLF 不在约定内：末尾的 `\r` 会被当成载荷字节，于是 262,144 字节正文 + CRLF 会被判超限。
+- 超限帧回 -32600 并把该行剩余字节丢弃，下一帧照常解析。

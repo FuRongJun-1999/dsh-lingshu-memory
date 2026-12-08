@@ -51,7 +51,7 @@ class CliTests(unittest.TestCase):
         self.assertTrue(payload["marker"])
         self.assertTrue(payload["manifest_valid"])
         self.assertTrue(payload["store_wide"]["manifest"])
-        self.assertEqual(payload["status_schema"], 1)
+        self.assertEqual(payload["status_schema"], 2)
 
     def test_query_without_match_returns_no_records(self):
         invoke("init", "--root", self.root)
