@@ -21,7 +21,7 @@
 | A01 | P1 | MCP/store | 写 at 晚于 2030-01-01T00:00:00Z 回 -32603 INTEGRITY_FAILURE；写 1900、读 1900/2400 回 AUTH_REQUIRED。根因：surface.FAR 固定 2030，REVERSED_INTERVAL 不在 KNOWN_CODES，时间越界没有前置校验 | Linux 探针 at_2030-01-01T00:00:01Z、at_1900、cli_read_1900/2400 | OPEN |
 | A02 | P2 | MCP | query 空串或 5 万字符都回 INVALID_ARGUMENT + detail variant，schema 没有 minLength/maxLength，客户端无法自查 | 探针 read_empty_query、read_long_query | OPEN |
 | A03 | P3（待验证后决定 WONTFIX） | MCP | arguments: null 被当参数错误（-32602）；MCP 客户端常显式传 null，兼容性风险 | 探针 arguments_null | OPEN |
-| A04 | P1 | store/status | 删掉 manifest.json、盘上仍有修订时，status 报 node_revisions 0、expected_* null，没有 unusable 之类明示；同一时刻 read 直接 INTEGRITY_FAILURE | 探针 no_manifest_status / no_manifest_read | OPEN |
+| A04 | P1 | store/status | 删掉 manifest.json、盘上仍有修订时，status 报 node_revisions 0、expected_* null，没有 unusable 之类明示；同一时刻 read 直接 INTEGRITY_FAILURE | 探针 no_manifest_status / no_manifest_read | FIXED |
 | A05 | P3 | MCP | 2000 层嵌套 JSON 回 -32700（服务存活，但错误只说 recursion） | 探针 deep_2000 | OPEN |
 | A06 | P3 | store/marker | store.json 换成符号链接时被静默忽略（marker false），写入走 manifest 旧库路径成功；行为安全但输出矛盾 | 探针 marker_symlink_status / marker_symlink_write | OPEN |
 | A07 | P2 | CLI | argparse 失败（缺必填参数、未知子命令）rc=2 且不输出 JSON，与 QUICKSTART「每条命令都输出一行 JSON」矛盾 | 探针 cli_write_missing_content、cli_unknown | OPEN |
@@ -39,10 +39,10 @@
 
 | A17 | 已验证（权限不泄漏；发现 A18/A19） | 审计面 | 损坏矩阵的权限冒烟：截断 manifest、元数据 owner/ACL 缺失或类型错、存储不可读三种情形下，私有记录不得被当公开、不可读存储不得被当空库；恢复后复跑 A09 | 待第 3 轮探针（与 A11 共用公开/私有夹具） | VERIFIED |
 
-| A18 | P3（状态查不到；若 status 成为自动恢复唯一信号则升 P2） | store/status | 某节点目录不可读（chmod 000，非 root 下真实生效）→ memory_status 抛 PermissionError，回 -32603 internal error；状态接口本该降级报告「有记录读不出来」，而不是崩 | Linux 探针 unreadable_dir：rpc_error -32603 / msg internal error: PermissionError | OPEN |
-| A19 | P2 | store/status | 私有记录的 ACU 元数据（creation_readers/current_readers）被删或置空后，status 仍报 node_revisions=expected=3、broken 0（判定为健康），而 read 已 fail-closed；状态没有把「元数据不全、策略无法落实」算作损坏 | 探针 acl_keys_removed / acl_empty | OPEN |
+| A18 | P3（状态查不到；若 status 成为自动恢复唯一信号则升 P2） | store/status | 某节点目录不可读（chmod 000，非 root 下真实生效）→ memory_status 抛 PermissionError，回 -32603 internal error；状态接口本该降级报告「有记录读不出来」，而不是崩 | Linux 探针 unreadable_dir：rpc_error -32603 / msg internal error: PermissionError | FIXED |
+| A19 | P2 | store/status | 私有记录的 ACU 元数据（creation_readers/current_readers）被删或置空后，status 仍报 node_revisions=expected=3、broken 0（判定为健康），而 read 已 fail-closed；状态没有把「元数据不全、策略无法落实」算作损坏 | 探针 acl_keys_removed / acl_empty | FIXED |
 
-| A20 | P1（已确认：空库与损坏同签名） | 审计面 | status 损坏判定矩阵：正常库 / 可确认空库 / manifest 缺失或截断 / 必需 ACL 缺失或 null / 节点目录 chmod 000，逐个断言「健康/空库/损坏/不可判定」四态不串（把 A04、A19、A18 收进同一张矩阵） | 待第 4 轮探针 | OPEN |
+| A20 | P1（已确认：空库与损坏同签名） | 审计面 | status 损坏判定矩阵：正常库 / 可确认空库 / manifest 缺失或截断 / 必需 ACL 缺失或 null / 节点目录 chmod 000，逐个断言「健康/空库/损坏/不可判定」四态不串（把 A04、A19、A18 收进同一张矩阵） | 待第 4 轮探针 | FIXED |
 | A21 | 已验证通过 | 审计面 | ACL 读路径一致性：所有者与 bob 在正常、ACL 损坏、恢复后的点查/搜索行为；断言无效 ACL 不退化成公开、bob 不从响应或诊断里拿到私有内容或未授权元数据 | 待第 4 轮探针 | VERIFIED |
 | A22 | 已验证通过（确定性卡点 + retry 前视图断言） | 审计面 | 并发/恢复窗口的状态一致性：提交与重启恢复期间并发采样 status 与 read；断言单次响应不混用不同版本的 manifest/修订/ACL | 待第 5 轮探针 | VERIFIED |
 
@@ -186,3 +186,10 @@
 - 读侧采样只取到 2 次（落点太快），因此「不得见混合状态」这条只有弱样本；下次修复阶段补长时窗采样。
 - 新问题 A30（P2）：并发写冲突 LockBusyError 以异常冒出，无结构化错误码。
 - **审计 10 轮到此结束**（第 1-10 轮记录见上），进入修复阶段；修复优先级：先修的应当是 A20（状态四态，P1）、A18/A19（status 判损坏的同一族）、A14（BrokenPipe）、A28/A30（错误模型结构化）、A01（at 越界错码）、A07（CLI JSON 承诺）。
+### 修复 1（A20 + A04 + A18 + A19）
+
+- 改动：store_status 增 integrity_state / integrity_detail，status_schema 2 → 3；旧字段全部保留。四态判据：empty（初始化过、扫描确认无修订）/ healthy（清单有效且非空、计数一致）/ corrupt（清单截断或缺失但盘上有修订、有坏修订、读者元数据缺失或非法）/ indeterminate（扫描拿不到一致视图或没有 store marker）。
+- 顺带修两个权限泄漏：validated_manifest 抛 PermissionError 时改为记 scan_error；异常分支里的 meta.exists() 本身也会抛 PermissionError（用 _exists_quietly 兜住）——这是本轮真正让 status 变 -32603 的第二个源头。
+- 读者元数据（creation_readers/current_readers/declared_sensitivity）缺失或非法计为坏修订：策略无法落实就不许报健康。
+- Linux 容器复验（非 root）：empty / indeterminate(no_store_marker) / healthy / corrupt(manifest_missing_with_data) / corrupt(truncated) / **indeterminate(scan_error:PermissionError)** 六格全对；chmod 000 不再让接口报 -32603。
+- 新增 6 个单元测试（空库、无 marker、健康、缺清单、截断清单、ACL 被删），test_mcp 由 35 → 41 例；status_schema 断言 2 → 3。
