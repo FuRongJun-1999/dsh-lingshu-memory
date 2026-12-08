@@ -11,6 +11,7 @@ import json
 import pathlib
 import re
 
+from shadow_runtime.durability import ExclusiveFileLock, LockBusyError
 from shadow_runtime.store import (ShadowMarkdownStore, manifest_from_bytes, node_directory,
                                    validated_manifest)
 
@@ -248,12 +249,38 @@ def _integrity_state(root_path, manifest, manifest_state, scan_error, on_disk, v
 def store_status(root, tenant):
     """Report the store state as a machine-readable four-state verdict.
 
-    integrity_state is one of empty, healthy, corrupt, indeterminate. Every legacy
-    field keeps its old meaning and counting style, so older readers still work:
-    node_revisions counts verified revisions, expected_revisions sums the claimed
-    active revisions, broken_count counts revisions that fail verification.
+    The scan runs under the store's write lock: a status built from several reads
+    taken at different moments could otherwise report "empty" while a revision was
+    published in between. When the lock is busy we say so instead of guessing.
     """
     root_path = pathlib.Path(root)
+    lock_path = root_path / "locks" / "write.lock"
+    try:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        holder = ExclusiveFileLock(lock_path, timeout_s=2.0)
+        holder.__enter__()
+    except LockBusyError:
+        return _status_without_view(root_path, "lock_busy_view")
+    except OSError as exc:
+        return _status_without_view(root_path, "scan_error:" + type(exc).__name__)
+    try:
+        return _status_scan(root_path, tenant)
+    finally:
+        holder.__exit__(None, None, None)
+
+
+def _status_without_view(root_path, detail):
+    """No consistent view was obtained; every count stays unknown rather than zero."""
+    return {"marker": marker_present(root_path), "manifest_valid": False,
+            "node_revisions": None, "expected_nodes": None, "expected_revisions": None,
+            "broken_count": None, "broken_node_ids": [], "orphan_revisions": None,
+            "store_wide": {"scope": "all", "unreadable_revisions": 0, "manifest": False},
+            "integrity_state": "indeterminate", "integrity_detail": detail, "status_schema": 3}
+
+
+def _status_scan(root_path, tenant):
+    """Build the four-state verdict from one consistent view of the store."""
+    root_path = pathlib.Path(root_path)
     verified = 0
     expected_revisions = 0
     expected_nodes = 0

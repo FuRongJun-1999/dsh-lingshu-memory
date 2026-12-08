@@ -176,3 +176,21 @@ class StatusMatrixTests(unittest.TestCase):
             self.skipTest("directory permissions are not enforced here")
         self.assertNotEqual(payload["integrity_state"], "empty")
         self.assertEqual(payload["integrity_state"], "indeterminate")
+
+    def test_lock_busy_status_says_so(self):
+        import sys
+        sys.path.insert(0, str(ROOT))
+        from shadow_runtime.durability import ExclusiveFileLock
+        self.init()
+        self.write()
+        lock = self.root / "locks" / "write.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        holder = ExclusiveFileLock(lock, timeout_s=5)
+        holder.__enter__()
+        try:
+            payload = self.status()
+        finally:
+            holder.__exit__(None, None, None)
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+        self.assertEqual(payload["integrity_detail"], "lock_busy_view")
+        self.assertIsNone(payload["node_revisions"])
