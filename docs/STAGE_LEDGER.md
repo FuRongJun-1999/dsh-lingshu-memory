@@ -123,4 +123,4 @@
 | stage-0.2-v59 | f8e9720cbb9a5d02569a50fc7874beeeb8dd2c8c | 584 | I1 | NOT_RUN/BLOCK | 台账锚定 main 提交（v58 锚在未合并分支尖端，合并裁判下 stale）；MCP adapter 在本分支 |
 | stage-0.2-v60 | c8a0d31d81379b4bc75721523679aa719138b34d | 589 | I1 | NOT_RUN/BLOCK | 按 MCP 复测修 P0（批量/标量打死进程）、P1（截断显式声明）、P2（错误码归一）、P3（文档登记）；台账行锚定 main |
 | stage-0.2-v61 | c5b56211b10853a2626b0946711057787acbef61 | 591 | I1 | NOT_RUN/BLOCK | MCP: memory_get（全文读回）、单帧 262144 字节上限、未知入参键拒绝；官方 Python SDK 握手实测记录写入 MCP.md；行锚定 main |
-| stage-0.2-v62 | 5d2282bf3dd38fc5039ad1e49e64f491156efa89 | 605 | I1 | NOT_RUN/BLOCK | 三轮外部复测 + 三轮 GPT 复核收口：错误码前缀、双上限、maximum 强制执行与可读文案、store.json 标记校验与旧库路径、init 换租户如实报告、status 只报本租户、帧读有界 |
+| stage-0.2-v62 | e6738475a8cb5a60d7a27457ead750428ce0abf0 | 610 | I1 | NOT_RUN/BLOCK | 四轮外部复测 + 四轮 GPT 复核收口：错误码前缀与详情白名单、双上限、maximum/minLength/maxLength 强制执行、manifest 判据与加载器共用、未初始化 -32602 带补救、status 能定位坏条且按租户、帧读有界、readers 空数组回退语义 |

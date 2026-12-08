@@ -14,12 +14,12 @@ python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal alice --tena
 
 | 项 | 状态 |
 |---|---|
-| 行协议直接驱动（initialize / tools/list / tools/call / ping） | **已实测**（`tests/test_mcp.py` 5 例） |
+| 行协议直接驱动（initialize / tools/list / tools/call / ping） | **已实测**（`tests/test_mcp.py`，28 例，跑法与门禁同） |
 | 写入→检索→状态往返 | **已实测**（写回 `node_id`/`revision`，读回 1 条并给出 locator） |
 | 拒绝走 `isError: true` + `error_code` | **已实测**（`NOT_FOUND_OR_DENIED`） |
 | 未知工具/方法/坏行 | **已实测**（`-32602` / `-32601` / `-32700`，坏行后流不断） |
 | 官方 SDK 握手（Python mcp 1.30.0 / Node @modelcontextprotocol/sdk 1.32.2） | **由外部复测实测**（2026-12-07），不是本仓自测 |
-| DSH 宿主整链接线 | **已实测（2026-12-07）**：用 dsh headless --patch <overlay> 真实加载 @deepseek-ai/dsh-mcp-client，工具以 mcp__lingshu-memory__memory_{write,read,get,status} 暴露，写入回 node-1/rev 1，读回同 content_sha；web profile 已登记，需重启 DSH 生效 |
+| DSH 宿主整链接线 | **已实测（2026-12-07）**：用 `dsh <profile> --patch <overlay> headless <任务>` 真实加载 @deepseek-ai/dsh-mcp-client，工具以 mcp__lingshu-memory__memory_{write,read,get,status} 暴露，写入回 node-1/rev 1，读回同 content_sha；web profile 已登记，需重启 DSH 生效 |
 
 ## 读回的截断是显式声明的
 
@@ -36,7 +36,7 @@ python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal alice --tena
 
 ## 官方 SDK 握手（本仓 2026-12-07 实测记录）
 
-用 Python 官方 SDK mcp 2.3.0 的真实 stdio_client + ClientSession 跑通：
+用 Python 官方 SDK 的真实 stdio_client + ClientSession 跑通。本机装的是 mcp 2.3.0，外部复测环境装的是 1.30.0，两个版本都在同一组四工具上握手成功：
 
 ~~~text
 protocolVersion: 2024-11-05
@@ -49,14 +49,14 @@ refused is_error: True  {"error_code": "NOT_FOUND_OR_DENIED", "next_action": "au
 typed call raised: MCPError limit must be an integer
 ~~~
 
-边界：这是客户端 SDK 层的握手实测；把本服务注册进某个具体宿主（DSH / Claude 等）的整链流程仍未在本仓实测。
+边界：这一节只覆盖客户端 SDK 层；宿主整链见下一节（DSH 已实测，其它宿主未实测）。
 
 ## DSH 宿主接线实测（2026-12-07）
 
 用 DSH 自身插件栈加载本适配器（先用 overlay 验证，不改 web 配置）：
 
 ~~~text
-node bin.js headless --patch lingshu_mcp_overlay.yml "<任务>"
+node bin.js <profile> --patch lingshu_mcp_overlay.yml headless "<任务>"   # headless 本身就是 profile，别再传 --profile
 → 工具名: mcp__lingshu-memory__memory_get / memory_read / memory_status / memory_write
 → memory_status: root=<store 根>, node_revisions=0, manifest=false
 → memory_write: commit_status=committed, node_id=node-1, revision=1, durability=process, audit=ok
@@ -79,7 +79,7 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 | `memory_write` | `content`、`token`（幂等）、`at`、`readers`、`sensitivity` | `commit_status`、`node_id`、`revision`、`audit` |
 | `memory_read` | `query`、`limit`、`at` | `records`、`hits[]`（locator + 正文前 400 字） |
 | `memory_get` | `node_id`、`at` | `found`、`locator`、完整 `body`、`body_length` |
-| `memory_status` | — | `node_revisions`、`audit_rows`、`manifest` |
+| `memory_status` | — | `node_revisions`、`counts_scope`、`marker`、`manifest_valid`、`broken_node_ids`、`shared{manifest,unreadable_revisions}` |
 
 写入者本人**必须**在 `readers` 里，否则运行时拒绝（`NOT_FOUND_OR_DENIED`）——这是设计规则，不是 adapter 的额外限制。
 
@@ -90,3 +90,23 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 3. **只读词法检索**：中文不加空格时整句算一个词项，检索不稳（同 [QUICKSTART](<QUICKSTART.md>))。
 4. **不是生产部署**：文件 + fsync，不是 WAL/CAS；掉电未验证。
 5. **没有 resources / prompts / 流式**：只实现 tools 这一层。
+
+
+## 库的「已初始化」怎么判定
+
+- `scripts/lingshu_cli.py init --root <dir>` 会在根下写 `store.json`（`{"format": 1, "tenant": ...}`）。
+- 没有 `store.json` 时，只有**加载器自己也认的清单**才算旧库：`manifest.json` 必须是对象、
+  键集完整（schema_version / node_seq / content_generation / policy_generation / graph_epoch /
+  nodes / manifest_sha）、`nodes` 是对象、`manifest_sha` 与内容一致。这条判据由
+  `shadow_runtime.store.validated_manifest` 提供，加载器与门禁共用。
+- 两者都不满足 → `STORE_NOT_INITIALISED`（`-32602`，`data.next_action` 给补救命令），**且不创建目录**。
+- 老库两条出路：库里有合法清单就直接可用；一条都没写过则重跑一次 `init` 补标记。
+- 换租户重跑 `init` 会改写 `store.json`，输出报 `state: tenant-changed` 与 `previous_tenant`；
+  旧记录不丢，新租户看不到它们。
+
+## 三个行为约定
+
+- `readers` 传空数组等同「没给」：实际读者上限是服务端 principal，本服务不提供「谁都不可读」的写入。
+- 正文被改过一条时**整库读失败**（fail-closed，`INTEGRITY_FAILURE` + `next_action: inspect_store`）；
+  `memory_status` 把该条记进 `broken_node_ids` 并从 `node_revisions` 里扣掉，按原始字节写回即可恢复。
+- `token` 是 1–128 字符，`content` 至少 1 字符且必须能编码成 UTF-8；越界回 `-32602` 并说明字段与边界。

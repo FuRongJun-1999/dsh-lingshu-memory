@@ -90,6 +90,38 @@ class InjectedCrash(BaseException):
 
 def _sha_obj(obj: object) -> str:
     return hashlib.sha256(canonical(obj)).hexdigest()
+EXPECTED_MANIFEST_KEYS = {"schema_version", "node_seq", "content_generation", "policy_generation", "graph_epoch", "nodes", "manifest_sha"}
+
+
+def validated_manifest(root):
+    """Return the manifest body when the file is a well-formed committed manifest.
+
+    Shared by the loader and by the store guard so that the two cannot disagree
+    about what counts as an initialised store.
+    """
+    import json
+    import pathlib
+    path = pathlib.Path(root) / "manifest.json"
+    if not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if type(raw) is not dict or set(raw) != EXPECTED_MANIFEST_KEYS:
+        return None
+    body = {k: v for k, v in raw.items() if k != "manifest_sha"}
+    try:
+        digest = _sha_obj(body)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    if digest != raw["manifest_sha"]:
+        return None
+    if not isinstance(body.get("nodes"), dict):
+        return None
+    return body
+
+
 
 
 def _sha_bytes(raw: bytes) -> str:
@@ -436,8 +468,7 @@ class ShadowMarkdownStore:
                 "nodes": {},
             }
         m = self._read_json_strict(mp)
-        expected = {"schema_version", "node_seq", "content_generation", "policy_generation", "graph_epoch", "nodes", "manifest_sha"}
-        if type(m) is not dict or set(m) != expected:
+        if type(m) is not dict or set(m) != EXPECTED_MANIFEST_KEYS:
             raise ValueError("INTEGRITY_FAILURE: manifest schema")
         body = {k: v for k, v in m.items() if k != "manifest_sha"}
         if _sha_obj(body) != m["manifest_sha"]:

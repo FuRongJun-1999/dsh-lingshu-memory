@@ -276,8 +276,9 @@ class McpProtocolRegressionTests(unittest.TestCase):
         reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                          "params": {"name": "memory_write",
                                                     "arguments": {"token": "t", "content": "body"}}})
-        self.assertEqual(reply["error"]["code"], -32603)
+        self.assertEqual(reply["error"]["code"], -32602)
         self.assertEqual(reply["error"]["message"], "STORE_NOT_INITIALISED")
+        self.assertIn("next_action", reply["error"]["data"])
         self.assertFalse(root.exists())
         missing.cleanup()
 
@@ -401,6 +402,79 @@ class McpProtocolRegressionTests(unittest.TestCase):
                                                  "params": {"name": "memory_read", "arguments": {"query": "x"}}})
                 self.assertEqual(reply["error"]["message"], "STORE_NOT_INITIALISED")
                 case.cleanup()
+
+
+    def test_planted_manifest_is_not_a_store(self):
+        planted = tempfile.TemporaryDirectory()
+        Path(planted.name, "manifest.json").write_text('{"nodes": {}}', encoding="utf-8")
+        before = sorted(p.name for p in Path(planted.name).iterdir())
+        server = self.mcp.Server(planted.name, "local", "alice", 2, "mcp")
+        for name, arguments in (("memory_read", {"query": "x"}),
+                                ("memory_write", {"token": "t", "content": "body"})):
+            reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                             "params": {"name": name, "arguments": arguments}})
+            self.assertEqual(reply["error"]["code"], -32602)
+            self.assertEqual(reply["error"]["message"], "STORE_NOT_INITIALISED")
+        self.assertEqual(sorted(p.name for p in Path(planted.name).iterdir()), before)
+        planted.cleanup()
+
+    def test_token_bounds_are_advertised(self):
+        server = self.mcp.Server(self.root, "local", "alice", 2, "mcp")
+        schema = [t for t in self.mcp.TOOLS if t["name"] == "memory_write"][0]["inputSchema"]
+        self.assertEqual(schema["properties"]["token"]["maxLength"], 128)
+        self.assertEqual(schema["properties"]["token"]["minLength"], 1)
+        reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                         "params": {"name": "memory_write",
+                                                    "arguments": {"token": "t" * 129, "content": "body"}}})
+        self.assertEqual(reply["error"]["code"], -32602)
+        self.assertEqual(reply["error"]["message"],
+                         "token must be at most 128 character(s), got 129")
+
+    def test_unencodable_content_is_an_argument_error(self):
+        server = self.mcp.Server(self.root, "local", "alice", 2, "mcp")
+        reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                         "params": {"name": "memory_write",
+                                                    "arguments": {"token": "t-sur", "content": "\ud800"}}})
+        self.assertEqual(reply["error"]["code"], -32602)
+        self.assertEqual(reply["error"]["message"], "CONTENT_NOT_ENCODABLE")
+
+    def test_status_names_the_broken_record(self):
+        env = dict(os.environ, PYTHONUTF8="1")
+        broken = tempfile.TemporaryDirectory()
+        subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "init",
+                        "--root", broken.name], cwd=ROOT, check=True, capture_output=True,
+                       text=True, encoding="utf-8", env=env)
+        subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "write",
+                        "--root", broken.name, "--content", "first body", "--token", "t-one",
+                        "--as-principal", "alice"], cwd=ROOT, check=True, capture_output=True,
+                       text=True, encoding="utf-8", env=env)
+        subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "write",
+                        "--root", broken.name, "--content", "second body", "--token", "t-two",
+                        "--as-principal", "alice"], cwd=ROOT, check=True, capture_output=True,
+                       text=True, encoding="utf-8", env=env)
+        bodies = sorted(Path(broken.name, "nodes").rglob("rev_*.md"))
+        bodies[0].write_text("tampered body", encoding="utf-8")
+        server = self.mcp.Server(broken.name, "local", "alice", 2, "mcp")
+        status = json.loads(self.mcp.handle(
+            server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                     "params": {"name": "memory_status", "arguments": {}}})["result"]["content"][0]["text"])
+        self.assertEqual(status["node_revisions"], 1)
+        self.assertEqual(len(status["broken_node_ids"]), 1)
+        broken.cleanup()
+
+
+    def test_empty_readers_falls_back_to_the_principal(self):
+        server = self.mcp.Server(self.root, "local", "alice", 2, "mcp")
+        reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                         "params": {"name": "memory_write",
+                                                    "arguments": {"token": "t-empty-readers",
+                                                                  "content": "body", "readers": []}}})
+        self.assertFalse(reply["result"]["isError"], reply)
+        read = json.loads(self.mcp.handle(server, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                                  "params": {"name": "memory_read",
+                                                             "arguments": {"query": "body"}}}
+                                )["result"]["content"][0]["text"])
+        self.assertEqual(read["records"], 1)
 
 
 if __name__ == "__main__":

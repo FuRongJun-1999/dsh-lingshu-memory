@@ -1,6 +1,6 @@
 """Command-line entry point for the isolated shadow runtime.
 
-Four commands only: init, write, read, status. Request shapes come from
+Five commands: init, write, read, get, status. Request shapes come from
 shadow_runtime.surface so the command line and the MCP adapter cannot drift.
 """
 import argparse
