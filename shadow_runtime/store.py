@@ -93,6 +93,11 @@ def _sha_obj(obj: object) -> str:
 EXPECTED_MANIFEST_KEYS = {"schema_version", "node_seq", "content_generation", "policy_generation", "graph_epoch", "nodes", "manifest_sha"}
 
 
+def node_directory(root, node_id):
+    """The one directory that holds this node's revisions (same key the store writes)."""
+    return pathlib.Path(root) / "nodes" / _node_dir_key(node_id)
+
+
 def validated_manifest(root):
     """Return the manifest body when the file is a well-formed committed manifest.
 

@@ -10,7 +10,7 @@ import json
 import pathlib
 import re
 
-from shadow_runtime.store import ShadowMarkdownStore, validated_manifest
+from shadow_runtime.store import ShadowMarkdownStore, validated_manifest, node_directory
 
 FAR = "2030-01-01T00:00:00Z"
 MAX_CONTENT_LENGTH = 65536
@@ -133,47 +133,86 @@ def store_ready(root):
 
 
 def store_status(root, tenant):
-    """Report only what this tenant can see, plus the two shared facts named as shared."""
+    """Judge health from the manifest first, so a missing revision cannot look healthy.
+
+    Both counts are revision counts: expected_revisions is the sum of the claimed
+    active revisions, node_revisions is how many of those revision files verify, and
+    broken_count is how many do not. A node with three revisions reports 3 / 3.
+    """
     root_path = pathlib.Path(root)
-    revisions = 0
+    verified = 0
+    expected_revisions = 0
+    expected_nodes = 0
+    broken_revisions = 0
+    broken_nodes = []
     shared_unreadable = 0
-    broken = []
-    if (root_path / "nodes").exists():
+    known = set()
+    manifest = validated_manifest(root_path)
+    if manifest is not None:
+        for node_id, entry in sorted(manifest["nodes"].items()):
+            if not isinstance(entry, dict) or entry.get("tenant") != tenant:
+                continue
+            expected_nodes += 1
+            known.add(node_id)
+            active = entry.get("active_revision")
+            if not isinstance(active, int) or active < 1:
+                broken_revisions += 1
+                broken_nodes.append(node_id)
+                continue
+            expected_revisions += active
+            directory = node_directory(root_path, node_id)
+            for revision in range(1, active + 1):
+                meta = directory / ("rev_%06d.meta.json" % revision)
+                body = directory / ("rev_%06d.md" % revision)
+                try:
+                    record = json.loads(meta.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    if meta.exists():
+                        shared_unreadable += 1
+                    broken_revisions += 1
+                    broken_nodes.append(node_id)
+                    continue
+                if (not isinstance(record, dict) or record.get("node_id") != node_id
+                        or record.get("revision") != revision or record.get("tenant") != tenant):
+                    broken_revisions += 1
+                    broken_nodes.append(node_id)
+                    continue
+                try:
+                    digest = hashlib.sha256(body.read_bytes()).hexdigest()
+                except OSError:
+                    broken_revisions += 1
+                    broken_nodes.append(node_id)
+                    continue
+                recorded = record.get("content_sha")
+                if not isinstance(recorded, str) or digest != recorded:
+                    broken_revisions += 1
+                    broken_nodes.append(node_id)
+                    continue
+                verified += 1
+    orphans = None
+    if manifest is not None and (root_path / "nodes").exists():
+        orphans = 0
         for meta in sorted((root_path / "nodes").glob("*/rev_*.meta.json")):
             try:
                 record = json.loads(meta.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 shared_unreadable += 1
                 continue
-            if not isinstance(record, dict):
-                shared_unreadable += 1
-                continue
-            if record.get("tenant") != tenant:
-                continue
-            body = meta.with_name(meta.name.replace(".meta.json", ".md"))
-            try:
-                digest = hashlib.sha256(body.read_bytes()).hexdigest()
-            except OSError:
-                digest = None
-            recorded = record.get("content_sha")
-            if not isinstance(recorded, str) or digest != recorded:
-                broken.append(record.get("node_id"))
-                continue
-            revisions += 1
-    manifest = validated_manifest(root_path)
-    expected = None
-    if manifest is not None:
-        expected = sum(1 for entry in manifest["nodes"].values()
-                       if isinstance(entry, dict) and entry.get("tenant") == tenant)
+            if (isinstance(record, dict) and record.get("tenant") == tenant
+                    and record.get("node_id") not in known):
+                orphans += 1
     return {"root": str(root_path), "status_schema": 2,
             "marker": marker_present(root_path), "manifest_valid": manifest is not None,
-            "tenant": tenant, "node_revisions": revisions,
-            "counts_scope": "this-tenant", "expected_nodes": expected,
-            "broken_count": len(broken), "broken_node_ids": broken[:10],
+            "tenant": tenant, "node_revisions": verified,
+            "counts_scope": "this-tenant",
+            "expected_nodes": expected_nodes if manifest is not None else None,
+            "expected_revisions": expected_revisions if manifest is not None else None,
+            "broken_count": broken_revisions,
+            "broken_node_ids": sorted(set(broken_nodes))[:10],
+            "orphan_revisions": orphans,
             "store_wide": {"scope": "all-tenants",
                            "unreadable_revisions": shared_unreadable,
                            "manifest": (root_path / "manifest.json").is_file()}}
-
 
 def failure(exc):
     """Take the code before the colon; keep it only when it is a known code."""

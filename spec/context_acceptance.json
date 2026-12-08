@@ -354,7 +354,7 @@
     "tests/test_isolated_memory_flow.py": "8b90ece93280efb048e2e830dfcad2c13fec797135d02be2715a7f00255f3ee6",
     "tests/test_lifecycle.py": "22d7dbbd42cfeac54f4373c03a14a8433abce46e29f4f2188e544ab85c766373",
     "tests/test_lifecycle_mutations.py": "850c2f995c4e95b80366c47d46aac1943a60ec86848cfb01d7b38c5603b3a9ea",
-    "tests/test_mcp.py": "7988a48f5256a6caf39a962b232f8a1efd60a6ef766e6b3a634d89e0cf6b921c",
+    "tests/test_mcp.py": "d053c2fb5cf0bf7bffedd1c167ef9a1f046f4cdcaafd4e410c93f97141fe46eb",
     "tests/test_mcp_lab_boundary.py": "f28a66849d313de1ec05586a34ce64644c0adb09cd94f36fe294132585ae536d",
     "tests/test_memory_migration_status.py": "2cfeefd528e37eb319dd7bda0edef10d5c6b2aee8229a978feb4083ed2215b06",
     "tests/test_migration.py": "023a85fd2c605ed3d06b011b89bdd4e570c18220a1365eb9157728088e62369c",

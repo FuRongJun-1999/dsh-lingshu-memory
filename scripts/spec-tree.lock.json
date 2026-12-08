@@ -9,7 +9,7 @@
     "benchmark_result.json": "79dceb51b81696da17a54c83bb4d31962ca89a281242c85ef3e1614eb6522ae4",
     "capability_graph.json": "de166a0fc2cfe24e8651de6cdef53b7b310807077a8708cafd4a15f72e2766ad",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "34dcac2a1117d0b210c07d706a048284814ce198dd57df64f0bef3280e93b1e0",
+    "context_acceptance.json": "6c72d4e9d8670c3e3a3fc210ffa7650632efb7a4138af95a692280cf695be687",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -22,6 +22,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "500960010417e472ca030521bc8f77b8f7abfb09d1426aa8c795c59db93fe0b8",
+  "previous_sha256": "1522f7479181a968539e4bccc75357f3b1692e5967728184b82d39073f17911b",
   "reason": "Rebind after the review follow-ups: expected_nodes, status_schema 2 and delimiter tests."
 }
