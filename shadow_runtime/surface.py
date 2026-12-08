@@ -273,10 +273,10 @@ def store_status(root, tenant):
 
 def _status_without_view(root_path, detail):
     """No consistent view was obtained; every count stays unknown rather than zero."""
-    return {"marker": marker_present(root_path), "manifest_valid": False,
+    return {"marker": marker_present(root_path), "manifest_valid": None,
             "node_revisions": None, "expected_nodes": None, "expected_revisions": None,
             "broken_count": None, "broken_node_ids": [], "orphan_revisions": None,
-            "store_wide": {"scope": "all", "unreadable_revisions": 0, "manifest": False},
+            "store_wide": {"scope": "all", "unreadable_revisions": None, "manifest": None},
             "integrity_state": "indeterminate", "integrity_detail": detail, "status_schema": 3}
 
 
