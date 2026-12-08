@@ -132,6 +132,14 @@ def store_ready(root):
     return marker_present(root) or legacy_store(root)
 
 
+def _exists_quietly(path):
+    """A stat that may itself fail: an unreadable directory must not raise here."""
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
 def _policy_metadata_intact(record):
     """A record without usable reader metadata cannot enforce its own policy.
     """
@@ -208,7 +216,7 @@ def store_status(root, tenant):
                 try:
                     record = json.loads(meta.read_text(encoding="utf-8"))
                 except (OSError, ValueError) as exc:
-                    if meta.exists():
+                    if _exists_quietly(meta):
                         shared_unreadable += 1
                     if isinstance(exc, OSError):
                         scan_error = scan_error or type(exc).__name__
