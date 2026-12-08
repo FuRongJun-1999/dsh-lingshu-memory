@@ -152,25 +152,27 @@ def store_ready(root):
     return marker_present(root) or legacy_store(root)
 
 
-def _count_bodies(root_path):
-    """Enumerate nodes/*/rev_*.md explicitly; None means the enumeration did not finish."""
+def _scan_nodes(root_path):
+    """One explicit enumeration of nodes/*; None means the walk did not finish."""
     nodes = pathlib.Path(root_path) / "nodes"
     try:
-        entries = list(os.scandir(str(nodes)))
+        dirs = list(os.scandir(str(nodes)))
     except FileNotFoundError:
-        return 0
-    except OSError:
-        return None
-    total = 0
-    for entry in entries:
+        return [], None
+    except OSError as exc:
+        return None, type(exc).__name__
+    found = []
+    for entry in dirs:
         try:
             if not entry.is_dir(follow_symlinks=False):
                 continue
-            total += len([name for name in os.listdir(entry.path)
-                          if name.startswith("rev_") and name.endswith(".md")])
-        except OSError:
-            return None
-    return total
+            names = os.listdir(entry.path)
+        except OSError as exc:
+            return None, type(exc).__name__
+        found.append({"name": entry.name, "path": entry.path,
+                      "metas": [n for n in names if n.startswith("rev_") and n.endswith(".meta.json")],
+                      "bodies": [n for n in names if n.startswith("rev_") and n.endswith(".md")]})
+    return found, None
 
 
 def _read_manifest(root_path):
@@ -347,43 +349,36 @@ def _status_scan(root_path, tenant):
                     broken_nodes.append(node_id)
                     continue
                 verified += 1
+    entries = None
+    if scan_error is None:
+        entries, enum_error = _scan_nodes(root_path)
+        if enum_error is not None:
+            scan_error = scan_error or enum_error
+    on_disk = None if entries is None else sum(len(item["bodies"]) for item in entries)
     orphans = None
-    if manifest is not None:
-        try:
-            node_dirs = sorted((root_path / "nodes").glob("*/rev_*.meta.json"))
-        except OSError as exc:
-            node_dirs = []
-            scan_error = scan_error or type(exc).__name__
-        orphans = 0
+    if manifest is not None and entries is not None:
         known_dirs = set()
         for node_id in known:
-            try:
-                known_dirs.add(node_directory(root_path, node_id).name)
-            except OSError:
-                pass
-        try:
-            for directory in sorted((root_path / "nodes").glob("*")):
-                if directory.name in known_dirs:
+            known_dirs.add(node_directory(root_path, node_id).name)
+        orphans = 0
+        for item in entries:
+            if item["name"] not in known_dirs:
+                orphans += len(item["bodies"])
+            for meta_name in item["metas"]:
+                try:
+                    record = json.loads((pathlib.Path(item["path"]) / meta_name).read_text(encoding="utf-8"))
+                except (OSError, ValueError) as exc:
+                    shared_unreadable += 1
+                    if isinstance(exc, OSError):
+                        scan_error = scan_error or type(exc).__name__
                     continue
-                orphans += len(list(directory.glob("rev_*.md")))
-        except OSError as exc:
-            scan_error = scan_error or type(exc).__name__
-        for meta in node_dirs:
-            try:
-                record = json.loads(meta.read_text(encoding="utf-8"))
-            except (OSError, ValueError) as exc:
-                shared_unreadable += 1
-                if isinstance(exc, OSError):
-                    scan_error = scan_error or type(exc).__name__
-                continue
-            if (isinstance(record, dict) and record.get("tenant") == tenant
-                    and record.get("node_id") not in known):
-                orphans += 1
-    on_disk = None
-    if scan_error is None:
-        on_disk = _count_bodies(root_path)
-        if on_disk is None:
-            scan_error = scan_error or "EnumerationError"
+                if (isinstance(record, dict) and record.get("tenant") == tenant
+                        and record.get("node_id") not in known):
+                    orphans += 1
+    if scan_error is not None:
+        # A partly enumerated store cannot claim a count; say unknown, not zero.
+        orphans = None
+        on_disk = None
     state, detail = _integrity_state(root_path, manifest, manifest_state, scan_error, on_disk,
                                      verified, expected_revisions, expected_nodes, broken_revisions)
     return {"root": str(root_path), "status_schema": 3,

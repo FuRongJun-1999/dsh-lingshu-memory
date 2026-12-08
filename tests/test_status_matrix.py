@@ -194,3 +194,37 @@ class StatusMatrixTests(unittest.TestCase):
         self.assertEqual(payload["integrity_state"], "indeterminate")
         self.assertEqual(payload["integrity_detail"], "lock_busy_view")
         self.assertIsNone(payload["node_revisions"])
+
+    def test_lock_busy_counts_are_null(self):
+        payload = self.status()
+        self.assertIsNone(payload["store_wide"]["unreadable_revisions"])
+        self.assertIsNone(payload["node_revisions"])
+
+    def test_unenumerable_untracked_dir_is_not_zero(self):
+        self.init()
+        hidden = self.root / "nodes" / "untracked"
+        hidden.mkdir(parents=True)
+        (hidden / "rev_000001.md").write_text("orphan", encoding="utf-8")
+        os.chmod(hidden, 0o000)
+        try:
+            payload = self.status()
+        finally:
+            os.chmod(hidden, 0o755)
+        if os.name == "nt":
+            self.skipTest("directory permissions are not enforced here")
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+        self.assertIsNone(payload["orphan_revisions"])
+
+    def test_unreadable_body_is_indeterminate_not_corrupt(self):
+        self.init()
+        self.write()
+        body = self.body_paths()[0]
+        os.chmod(body, 0o000)
+        try:
+            payload = self.status()
+        finally:
+            os.chmod(body, 0o644)
+        if os.name == "nt":
+            self.skipTest("file permissions are not enforced here")
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+        self.assertIn("scan_error", payload["integrity_detail"])
