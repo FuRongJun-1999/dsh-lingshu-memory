@@ -192,6 +192,7 @@ class StatusMatrixTests(unittest.TestCase):
             self.assertIsNone(payload[key])
         self.assertIsNone(payload["store_wide"]["unreadable_revisions"])
         self.assertIsNone(payload["manifest_valid"])
+        self.assertEqual(payload["root"], str(self.root))
 
     def test_unenumerable_untracked_dir_is_not_zero(self):
         self.init()
