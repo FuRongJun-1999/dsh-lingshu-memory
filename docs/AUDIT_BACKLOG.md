@@ -66,7 +66,7 @@
 | A33 | P3 | store/status | 截断清单与缺失清单的 detail 混用 manifest_missing_with_data | Linux 修后 truncated 报 manifest_invalid_with_data | FIXED |
 
 | A34 | P2 | 回归矩阵 | 把「四态 × 错误码 × 旧字段」冻成可断言矩阵：真实旧版样本（普通文件 / 链接 / 悬空链接）、锁争用、权限失败、截断清单、提交后断线各一格；旧客户端读 indeterminate 时不许读成健康或空库 | 复核要求；现有 634 例未覆盖旧客户端视角 | FIXED |
-| A35 | P2 | 流程 | 取得一次有明确范围的独立复核（针对发布候选提交、查状态判定/文件访问/迁移），留下可追溯结论；拿不到就明确标注「未独立复核」 | 复核服务两轮 403/500 后本轮恢复且给出意见；正式发版仍缺一次针对候选的复核 | OPEN |
+| A35 | P2 | 流程 | 取得一次有明确范围的独立复核（针对发布候选提交、查状态判定/文件访问/迁移），留下可追溯结论；拿不到就明确标注「未独立复核」 | 复核服务两轮 403/500 后本轮恢复且给出意见；正式发版仍缺一次针对候选的复核 | FIXED |
 | A36 | P2 | 发布 | 用实际发布包演练安装、升级、回滚：干净环境安装候选件，用旧库副本跑升级、备份恢复与回滚，并在发布说明写清旧字段语义、符号链接限制与迁移方式 | 复核第 3 点；目前只有源码树内验证，没有制品演练 | FIXED |
 | A37 | P3 | 文档/运维 | store.json 符号链接现在被拒绝：这是与旧部署的兼容断点，需要给显式迁移路径（何时该接受链接、怎么改回普通文件或重新 init） | 复核第 1 点；A06 修复后产生的新兼容面 | FIXED |
 
@@ -256,3 +256,9 @@
 - A38（复核阻断项，两轮修完）：①单次读取定 manifest 状态（absent/unreadable/unknown/invalid/present），坏 manifest 不再被报成 empty；②scandir 显式枚举 bodies，目录不可枚举 → indeterminate 而非 empty；③FileNotFoundError 区分「确认缺失」（计坏修订）与「无法确认」（scan_error）。
 - 新增矩阵用例：坏 manifest 无修订 → corrupt；manifest 不可读 → indeterminate/manifest_unreadable；只删正文 → corrupt/broken_revisions；nodes 目录不可枚举（非 root）→ indeterminate。测试 8 → 10。
 - A35 仍 OPEN：复核者明确要求「解阻前覆盖三件事」，我按三件事改了代码并加了用例，但尚未拿到复核者对新补丁的确认。
+### 第 19 轮（复核解阻 + 结项）
+
+- 复核者对候选 ea3b182 解除阻断：三项闭环（无视图载荷保留 root 且计数为 null；写入与 status 共用 locks/write.lock，持锁时 status=indeterminate/lock_busy_view、写入=RESOURCE_EXHAUSTED；门禁 650 PASS）。
+- 复核提出的后续建议（不阻断）：把真实争锁探针纳入门禁。记录在此，不计入 OPEN。
+- 清单状态：OPEN 归零。审计 10 轮 + 修复 8 轮 + 复核 7 次往返（4 次判定阻断，均以代码与用例回应）。
+- 未宣称：断电持久性、跨平台、人工审计、npm 发布。
