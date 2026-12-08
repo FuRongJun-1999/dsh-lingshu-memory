@@ -20,7 +20,7 @@
 |---|---|---|---|---|---|
 | A01 | P1 | MCP/store | 写 at 晚于 2030-01-01T00:00:00Z 回 -32603 INTEGRITY_FAILURE；写 1900、读 1900/2400 回 AUTH_REQUIRED。根因：surface.FAR 固定 2030，REVERSED_INTERVAL 不在 KNOWN_CODES，时间越界没有前置校验 | Linux 探针 at_2030-01-01T00:00:01Z、at_1900、cli_read_1900/2400 | FIXED |
 | A02 | P2 | MCP | query 空串或 5 万字符都回 INVALID_ARGUMENT + detail variant，schema 没有 minLength/maxLength，客户端无法自查 | 探针 read_empty_query、read_long_query | FIXED |
-| A03 | P3（待验证后决定 WONTFIX） | MCP | arguments: null 被当参数错误（-32602）；MCP 客户端常显式传 null，兼容性风险 | 探针 arguments_null | OPEN |
+| A03 | P3（待验证后决定 WONTFIX） | MCP | arguments: null 被当参数错误（-32602）；MCP 客户端常显式传 null，兼容性风险 | 探针 arguments_null | WONTFIX |
 | A04 | P1 | store/status | 删掉 manifest.json、盘上仍有修订时，status 报 node_revisions 0、expected_* null，没有 unusable 之类明示；同一时刻 read 直接 INTEGRITY_FAILURE | 探针 no_manifest_status / no_manifest_read | FIXED |
 | A05 | P3 | MCP | 2000 层嵌套 JSON 回 -32700（服务存活，但错误只说 recursion） | 探针 deep_2000 | FIXED |
 | A06 | P3 | store/marker | store.json 换成符号链接时被静默忽略（marker false），写入走 manifest 旧库路径成功；行为安全但输出矛盾 | 探针 marker_symlink_status / marker_symlink_write | FIXED |
@@ -31,7 +31,7 @@
 | A10 | 基本通过（版本协商无提示，见 A15） | 审计面 | MCP 生命周期与版本契约：每个声明版本跑 initialize → notifications/initialized → tools/list → tools/call；再测初始化前调用、版本不匹配、批量输入 | 待第 2 轮探针 | VERIFIED |
 | A11 | 已验证通过 | 审计面 | 跨进程提交与崩溃恢复：两进程同库同键/不同键写入 + 提交边界故障注入重启；断言已确认提交不丢、未确认最多呈现完整旧态或完整新态 | 待第 2 轮探针 | VERIFIED |
 | A12 | 已验证通过（有 A14） | 审计面 | stdio 帧预算与恢复：超限帧、未到换行的半帧、客户端短暂停读；断言超限后同进程下一帧可解析或有明确关闭约定 | 待第 2 轮探针 | VERIFIED |
-| A13 | P2（候选） | 审计面 | 已初始化库的损坏矩阵：manifest 截断、引用修订缺失、摘要不符、孤立修订，逐个验 status/read/write 的机器可判定性与不被静默重建 | 待第 3 轮探针 | OPEN |
+| A13 | P2（候选） | 审计面 | 已初始化库的损坏矩阵：manifest 截断、引用修订缺失、摘要不符、孤立修订，逐个验 status/read/write 的机器可判定性与不被静默重建 | 待第 3 轮探针 | FIXED |
 
 | A14 | P3（复核下调，若宿主因 rc=1 重跑则升 P2） | MCP | 客户端提前关闭 stdout（读取 4KB 后关闭）→ 服务端写 stdout 抛 BrokenPipeError，python 回溯打到 stderr、退出码 1；没有优雅收尾 | Linux 探针 big_response_early_close：rc=1、stderr 有 Traceback（lingshu_mcp.py:315 emit） | FIXED |
 | A15 | 不改行为（补契约测试：已支持版本原样返回、未知版本回受支持版本、缺失/类型错误才 -32602） | MCP | initialize 对任意 protocolVersion（含 2025-06-18、1999-01-01）都回 2024-11-05，没有协商失败信号；规范允许，但客户端无法区分「不支持」与「默认」 | 探针 init_2025-06-18 / init_1999-01-01 | VERIFIED |
@@ -46,7 +46,7 @@
 | A21 | 已验证通过 | 审计面 | ACL 读路径一致性：所有者与 bob 在正常、ACL 损坏、恢复后的点查/搜索行为；断言无效 ACL 不退化成公开、bob 不从响应或诊断里拿到私有内容或未授权元数据 | 待第 4 轮探针 | VERIFIED |
 | A22 | 已验证通过（确定性卡点 + retry 前视图断言） | 审计面 | 并发/恢复窗口的状态一致性：提交与重启恢复期间并发采样 status 与 read；断言单次响应不混用不同版本的 manifest/修订/ACL | 待第 5 轮探针 | VERIFIED |
 
-| A23 | P2 | 宿主接线 | DSH 宿主里的常驻适配器会话停止应答（同一时刻直起新进程 status 85ms、write 89ms），而两次 write 都在超时前已落盘 → 客户端超时重试会**重复归档**（同内容两条记录） | 2026-12-08 实测：cg 连续两次 60s 超时；随后记忆里出现两条同内容 round-3 条目；新进程 CLI 写入 89ms 成功 | OPEN |
+| A23 | P2 | 宿主接线 | DSH 宿主里的常驻适配器会话停止应答（同一时刻直起新进程 status 85ms、write 89ms），而两次 write 都在超时前已落盘 → 客户端超时重试会**重复归档**（同内容两条记录） | 2026-12-08 实测：cg 连续两次 60s 超时；随后记忆里出现两条同内容 round-3 条目；新进程 CLI 写入 89ms 成功 | ENV |
 
 | A24 | 已验证通过（12/12 确认命中） | 审计面 | 确定性卡点：用仓内 fault_hook（manifest:before_replace / manifest:after_replace）真实 SIGKILL，替代调延时碰窗口；已建库与仅 init 两种起点各 ≥3 次确认命中，断言切换前读到完整旧提交、切换后读到完整新提交、下一次写入 2/2 且不误删 | 待第 6 轮（scripts/linux_process_kill.py） | VERIFIED |
 
@@ -54,13 +54,16 @@
 
 | A26 | 已验证通过（durable cancel 正对照） | 审计面 | 恢复第三态 absent 的正对照缺口：shadow store 的崩溃路径只产出 committed/unknown；absent 来自 sandbox_runtime 的 durable cancel（lifecycle.py 的 return_original_cancel），目前只有单元测试覆盖，没有本审计口径的独立正对照 | 现有证据：tests/test_contracts_v2.py:243、sandbox_runtime/lifecycle.py:192 | VERIFIED |
 
-| A27 | P3 | 流程 | 外部复核服务本轮不可用：连续两次 HTTP 403 Forbidden（同一端点、同一 key），第 7 轮未取得复核意见；按纪律记录为「未取得」，不冒充已复核 | 2026-12-08 实测：gpt_audit7.log / gpt_audit7b.log 均 HTTPError 403 | OPEN |
+| A27 | P3 | 流程 | 外部复核服务本轮不可用：连续两次 HTTP 403 Forbidden（同一端点、同一 key），第 7 轮未取得复核意见；按纪律记录为「未取得」，不冒充已复核 | 2026-12-08 实测：gpt_audit7.log / gpt_audit7b.log 均 HTTPError 403 | ENV |
 
 | A28 | P2 | store/错误模型 | 存储层 I/O 失败（manifest rename、修订 rename 注入 EIO）以未捕获 OSError 冒出 store.execute，适配器只能归成 -32603 internal error；没有结构化错误码，也没有显式 commit_status=unknown，调用方分不清「I/O 故障」与「程序 bug」 | 探针 replace_manifest / replace_md：OSError 冒出，旧提交保全（1/1、old body） | FIXED |
 
 | A30 | P2 | store/并发 | 跨进程写冲突时 LockBusyError 以异常冒出 store.execute（探针里两个并发写者直接拿到 LOCK_BUSY 回溯），没有结构化错误码；调用方只能看到 internal error，无法按契约重试 | 探针 round10 首版：两写者 child_error = LockBusyError: LOCK_BUSY | FIXED |
 
-| A31 | P3 | spec | spec/response_full.schema.json 的 error_code 枚举没有 LOCK_BUSY / LOCK_UNAVAILABLE / IO_FAILURE，本修复改走 RESOURCE_EXHAUSTED 与 INTEGRITY_FAILURE 映射；要不要把这些码正式加进 spec 待定（加就要动 spec 链与再基线） | 本轮修复新增的映射决定 | OPEN |
+| A31 | P3 | spec | spec/response_full.schema.json 的 error_code 枚举没有 LOCK_BUSY / LOCK_UNAVAILABLE / IO_FAILURE，本修复改走 RESOURCE_EXHAUSTED 与 INTEGRITY_FAILURE 映射；要不要把这些码正式加进 spec 待定（加就要动 spec 链与再基线） | 本轮修复新增的映射决定 | WONTFIX |
+
+| A32 | P3 | store/status | 孤立正文（有 rev_*.md 但目录不在清单）此前不计入 orphan_revisions | Linux 修前 orphans 0；修后 1 | FIXED |
+| A33 | P3 | store/status | 截断清单与缺失清单的 detail 混用 manifest_missing_with_data | Linux 修后 truncated 报 manifest_invalid_with_data | FIXED |
 
 ## 轮次记录
 
@@ -216,3 +219,17 @@
 - A16：--readers 收到逗号写法时拒绝并说明用空格分隔，避免「一个名叫 alice,bob 的读者」这种静默收窄。
 - A15：补三例版本协商契约测试（已支持版本原样返回、未知版本回服务端版本、缺 protocolVersion 也回服务端版本），行为不改。
 - 新增测试：test_mcp 46 → 49（深嵌套 / 符号链接 / 版本协商，符号链接在无 symlink 权限的平台上 skip），test_cli 9 → 11（next_action none + hint、逗号 readers）。
+### 收口轮（A03 / A13 / A23 / A27 / A31 / A32 / A33）
+
+- A03 WONTFIX：省略 arguments 可用（Linux 探针 healthy），显式 null 被拒符合对象语义。
+- A13 收口：损坏矩阵余项都有读数（摘要不符 corrupt、孤立修订计入 orphan、截断/缺失清单分开报、ACL 缺失 corrupt）。
+- A23 / A27 记 ENV：环境侧（宿主常驻会话卡死、外部复核服务 403/500），不是仓内代码缺陷，已写复现与规避。
+- A31 WONTFIX：不向 spec 增码，沿用 RESOURCE_EXHAUSTED / INTEGRITY_FAILURE 映射。
+- A32 / A33 顺手修掉，Linux 复验通过。
+- 至此清单 OPEN 归零：修复 16 项、已验证 11 项、结论项 5 项。
+
+### 结项读数（第 15 轮）
+
+- check_all：634 tests PASS、SPECIFICATION TOOLS PASS、STAGE LEDGER PASS。
+- Linux 容器 python:3.11（非 root）：test_mcp 49 OK、test_cli 11 OK。
+- 审计 10 轮 + 修复 5 组 + 收口 1 轮；缺口只剩 A27（外部复核不可用）与断电持久性未测。
