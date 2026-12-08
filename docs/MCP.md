@@ -115,6 +115,18 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 
 - 单帧 JSON 嵌套上限 64 层；更深一律 -32700 并在消息里点名上限（先做括号扫描，不进 json.loads）。
 - store.json 若是符号链接，视为不可信：memory_status 报 indeterminate / marker_is_symlink，写入回 STORE_NOT_INITIALISED（-32602）。
+## 迁移：store.json 是符号链接时
+
+旧部署可能把 `store.json` 指向仓外文件。0.2.x 起这种布局被**明确拒绝**（写入回 `STORE_NOT_INITIALISED`，status 报 `indeterminate / marker_is_symlink`），因为无法确认它指的是这个库。这是与旧部署的兼容断点，不是 bug。
+
+迁移方式（任选其一，都不改数据）：
+
+1. 把标记换成普通文件：删掉链接，写入 `{"format": 1, "tenant": "<原 tenant>"}`，内容与原目标一致。
+2. 只做只读迁移：复制整个库到新目录（跟随链接内容），在新目录上跑 `lingshu init` 重建普通标记。
+3. 若原目标在仓外且必须共享，改为每次同步复制，而不是继续用链接。
+
+不接受的做法：让适配器跟随链接读写（会绕过「这是哪个库」的判断）。
+
 ## 时间域与查询边界
 
 - `at` 只接受 1970-01-01T00:00:00Z 到 2030-01-01T00:00:00Z 之间的整数秒时刻；越界一律回 `INVALID_INSTANT`（-32602），不再表现为完整性故障或鉴权失败。

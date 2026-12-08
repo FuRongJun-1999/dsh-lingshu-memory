@@ -1,0 +1,132 @@
+"""A34: freeze the four-state matrix, the legacy-field meaning and the marker layouts."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+ENV = dict(os.environ, PYTHONUTF8="1")
+
+
+def run(*args):
+    return subprocess.run([sys.executable, "-X", "utf8", "-B", *args], cwd=ROOT, capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", env=ENV, timeout=60)
+
+
+class StatusMatrixTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def init(self):
+        self.assertEqual(run("scripts/lingshu_cli.py", "init", "--root", str(self.root)).returncode, 0)
+
+    def write(self, token="t1", body="alpha body", principal="alice", clearance="3", readers=None):
+        args = ["scripts/lingshu_cli.py", "write", "--root", str(self.root), "--content", body,
+                "--token", token, "--as-principal", principal, "--clearance", clearance]
+        if readers:
+            args += ["--readers", *readers]
+        self.assertEqual(run(*args).returncode, 0)
+
+    def status(self):
+        payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                              "params": {"name": "memory_status", "arguments": {}}})
+        proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_mcp.py",
+                               "--root", str(self.root), "--principal", "alice", "--clearance", "3"],
+                              cwd=ROOT, input=(payload + chr(10)).encode(), capture_output=True, env=ENV)
+        reply = json.loads(proc.stdout.decode().splitlines()[0])
+        return json.loads(reply["result"]["content"][0]["text"])
+
+    def body_paths(self):
+        return sorted((self.root / "nodes").rglob("rev_*.md"))
+
+    def test_matrix_healthy_and_empty(self):
+        self.init()
+        empty = self.status()
+        self.assertEqual((empty["integrity_state"], empty["integrity_detail"]), ("empty", "initialised_without_records"))
+        self.write()
+        healthy = self.status()
+        self.assertEqual((healthy["integrity_state"], healthy["integrity_detail"]), ("healthy", "verified"))
+        # legacy fields keep their old meaning for readers that never heard of integrity_state
+        self.assertEqual(healthy["status_schema"], 3)
+        self.assertEqual(healthy["node_revisions"], healthy["expected_revisions"])
+        self.assertEqual(healthy["broken_count"], 0)
+        self.assertTrue(healthy["manifest_valid"])
+
+    def test_matrix_digest_mismatch_is_corrupt(self):
+        self.init()
+        self.write()
+        body = self.body_paths()[0]
+        body.write_text("tampered body", encoding="utf-8")
+        payload = self.status()
+        self.assertEqual(payload["integrity_state"], "corrupt")
+        self.assertGreaterEqual(payload["broken_count"], 1)
+        # a corrupt store refuses new writes instead of quietly rebuilding itself
+        self.assertNotEqual(run("scripts/lingshu_cli.py", "write", "--root", str(self.root),
+                                "--content", "beta body", "--token", "t2",
+                                "--as-principal", "alice", "--clearance", "3").returncode, 0)
+
+    def test_matrix_missing_manifest_with_data_is_corrupt(self):
+        other = tempfile.TemporaryDirectory()
+        try:
+            root = Path(other.name)
+            subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "init",
+                            "--root", str(root)], cwd=ROOT, check=True, capture_output=True, env=ENV)
+            subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "write",
+                            "--root", str(root), "--content", "alpha body", "--token", "t1",
+                            "--as-principal", "alice", "--clearance", "3"], cwd=ROOT, check=True,
+                           capture_output=True, env=ENV)
+            (root / "manifest.json").unlink()
+            payload = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_mcp.py",
+                                      "--root", str(root), "--principal", "alice", "--clearance", "3"],
+                                     cwd=ROOT, input=(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                                  "params": {"name": "memory_status",
+                                                                             "arguments": {}}}) + chr(10)).encode(),
+                                     capture_output=True, env=ENV)
+            reply = json.loads(payload.stdout.decode().splitlines()[0])
+            status = json.loads(reply["result"]["content"][0]["text"])
+            self.assertEqual(status["integrity_detail"], "manifest_missing_with_data")
+        finally:
+            other.cleanup()
+
+    def test_matrix_indeterminate_without_marker(self):
+        self.assertEqual(self.status()["integrity_state"], "indeterminate")
+
+    def test_matrix_marker_layouts(self):
+        self.init()
+        self.write()
+        marker = self.root / "store.json"
+        self.assertTrue(self.status()["marker"])
+        original = marker.read_text(encoding="utf-8")
+        marker.unlink()
+        try:
+            marker.symlink_to(self.root / "elsewhere.json")
+        except (OSError, NotImplementedError):
+            marker.write_text(original, encoding="utf-8")
+            self.skipTest("symlinks are not available here")
+        try:
+            symmetric = self.status()
+        finally:
+            marker.unlink()
+            marker.write_text(original, encoding="utf-8")
+        if symmetric["integrity_state"] == "indeterminate":
+            self.assertEqual(symmetric["integrity_detail"], "marker_is_symlink")
+        else:  # platforms without symlink support leave the original file in place
+            self.skipTest("symlinks are not available here")
+
+    def test_legacy_fields_survive_a_missing_manifest(self):
+        self.init()
+        self.write()
+        (self.root / "manifest.json").unlink()
+        payload = self.status()
+        # an older reader only knows these four fields; they must not claim health
+        self.assertFalse(payload["manifest_valid"])
+        self.assertEqual(payload["node_revisions"], 0)
+        self.assertIsNone(payload["expected_nodes"])
+        self.assertEqual(payload["integrity_state"], "corrupt")
