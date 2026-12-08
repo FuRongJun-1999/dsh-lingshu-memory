@@ -182,6 +182,8 @@ def _integrity_state(root_path, manifest, scan_error, on_disk, verified, expecte
     marker = marker_present(root_path)
     if manifest is None:
         if on_disk is not None and on_disk > 0:
+            if (pathlib.Path(root_path) / "manifest.json").exists():
+                return "corrupt", "manifest_invalid_with_data"
             return "corrupt", "manifest_missing_with_data"
         if not marker:
             return "indeterminate", "no_store_marker"
@@ -272,6 +274,19 @@ def store_status(root, tenant):
             node_dirs = []
             scan_error = scan_error or type(exc).__name__
         orphans = 0
+        known_dirs = set()
+        for node_id in known:
+            try:
+                known_dirs.add(node_directory(root_path, node_id).name)
+            except OSError:
+                pass
+        try:
+            for directory in sorted((root_path / "nodes").glob("*")):
+                if directory.name in known_dirs:
+                    continue
+                orphans += len(list(directory.glob("rev_*.md")))
+        except OSError as exc:
+            scan_error = scan_error or type(exc).__name__
         for meta in node_dirs:
             try:
                 record = json.loads(meta.read_text(encoding="utf-8"))
