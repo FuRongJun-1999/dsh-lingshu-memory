@@ -135,7 +135,17 @@ def legacy_store(root):
     return validated_manifest(root) is not None
 
 
+def marker_symlinked(root):
+    """A marker that is a symlink is neither trusted nor silently ignored."""
+    try:
+        return (pathlib.Path(root) / STORE_MARKER).is_symlink()
+    except OSError:
+        return False
+
+
 def store_ready(root):
+    if marker_symlinked(root):
+        return False
     return marker_present(root) or legacy_store(root)
 
 
@@ -167,6 +177,8 @@ def _integrity_state(root_path, manifest, scan_error, on_disk, verified, expecte
     """Pick one of empty, healthy, corrupt, indeterminate, plus a short reason."""
     if scan_error is not None:
         return "indeterminate", "scan_error:" + scan_error
+    if marker_symlinked(root_path):
+        return "indeterminate", "marker_is_symlink"
     marker = marker_present(root_path)
     if manifest is None:
         if on_disk is not None and on_disk > 0:

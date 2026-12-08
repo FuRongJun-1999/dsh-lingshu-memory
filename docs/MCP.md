@@ -113,6 +113,8 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 - `memory_status` 的 `status_schema` 目前是 3；字段集换过两次，客户端应按它判断版本，`serverInfo.version` 现在是 0.2.0。
 - 损坏规模看 `broken_count`（本租户坏条总数），`broken_node_ids` 只给 10 个样本；`store_wide` 明确标 `scope: all-tenants`，里面的计数不按租户过滤。
 
+- 单帧 JSON 嵌套上限 64 层；更深一律 -32700 并在消息里点名上限（先做括号扫描，不进 json.loads）。
+- store.json 若是符号链接，视为不可信：memory_status 报 indeterminate / marker_is_symlink，写入回 STORE_NOT_INITIALISED（-32602）。
 ## 时间域与查询边界
 
 - `at` 只接受 1970-01-01T00:00:00Z 到 2030-01-01T00:00:00Z 之间的整数秒时刻；越界一律回 `INVALID_INSTANT`（-32602），不再表现为完整性故障或鉴权失败。

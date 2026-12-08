@@ -22,10 +22,10 @@
 | A02 | P2 | MCP | query 空串或 5 万字符都回 INVALID_ARGUMENT + detail variant，schema 没有 minLength/maxLength，客户端无法自查 | 探针 read_empty_query、read_long_query | FIXED |
 | A03 | P3（待验证后决定 WONTFIX） | MCP | arguments: null 被当参数错误（-32602）；MCP 客户端常显式传 null，兼容性风险 | 探针 arguments_null | OPEN |
 | A04 | P1 | store/status | 删掉 manifest.json、盘上仍有修订时，status 报 node_revisions 0、expected_* null，没有 unusable 之类明示；同一时刻 read 直接 INTEGRITY_FAILURE | 探针 no_manifest_status / no_manifest_read | FIXED |
-| A05 | P3 | MCP | 2000 层嵌套 JSON 回 -32700（服务存活，但错误只说 recursion） | 探针 deep_2000 | OPEN |
-| A06 | P3 | store/marker | store.json 换成符号链接时被静默忽略（marker false），写入走 manifest 旧库路径成功；行为安全但输出矛盾 | 探针 marker_symlink_status / marker_symlink_write | OPEN |
+| A05 | P3 | MCP | 2000 层嵌套 JSON 回 -32700（服务存活，但错误只说 recursion） | 探针 deep_2000 | FIXED |
+| A06 | P3 | store/marker | store.json 换成符号链接时被静默忽略（marker false），写入走 manifest 旧库路径成功；行为安全但输出矛盾 | 探针 marker_symlink_status / marker_symlink_write | FIXED |
 | A07 | P2 | CLI | argparse 失败（缺必填参数、未知子命令）rc=2 且不输出 JSON，与 QUICKSTART「每条命令都输出一行 JSON」矛盾 | 探针 cli_write_missing_content、cli_unknown | FIXED |
-| A08 | P3 | CLI | get 查不到节点回 NOT_FOUND_OR_DENIED + next_action authenticate，而 CLI 身份固定，提示词误导 | 探针 cli_get_missing | OPEN |
+| A08 | P3 | CLI | get 查不到节点回 NOT_FOUND_OR_DENIED + next_action authenticate，而 CLI 身份固定，提示词误导 | 探针 cli_get_missing | FIXED |
 
 | A09 | 已验证通过 | 审计面 | 权限与可见性一致性：公开/私有/不存在三类样本，用所有者与低权限身份跑点查与搜索；断言私有不出现在低权限结果里、不可见与不存在等价、limit=1 不被不可见高排名记录挤掉 | 待第 2 轮探针 | VERIFIED |
 | A10 | 基本通过（版本协商无提示，见 A15） | 审计面 | MCP 生命周期与版本契约：每个声明版本跑 initialize → notifications/initialized → tools/list → tools/call；再测初始化前调用、版本不匹配、批量输入 | 待第 2 轮探针 | VERIFIED |
@@ -34,8 +34,8 @@
 | A13 | P2（候选） | 审计面 | 已初始化库的损坏矩阵：manifest 截断、引用修订缺失、摘要不符、孤立修订，逐个验 status/read/write 的机器可判定性与不被静默重建 | 待第 3 轮探针 | OPEN |
 
 | A14 | P3（复核下调，若宿主因 rc=1 重跑则升 P2） | MCP | 客户端提前关闭 stdout（读取 4KB 后关闭）→ 服务端写 stdout 抛 BrokenPipeError，python 回溯打到 stderr、退出码 1；没有优雅收尾 | Linux 探针 big_response_early_close：rc=1、stderr 有 Traceback（lingshu_mcp.py:315 emit） | FIXED |
-| A15 | 不改行为（补契约测试：已支持版本原样返回、未知版本回受支持版本、缺失/类型错误才 -32602） | MCP | initialize 对任意 protocolVersion（含 2025-06-18、1999-01-01）都回 2024-11-05，没有协商失败信号；规范允许，但客户端无法区分「不支持」与「默认」 | 探针 init_2025-06-18 / init_1999-01-01 | OPEN |
-| A16 | P3（先核对 help 是否承诺逗号分隔；若只少授权则不升级） | CLI | --readers 是 nargs=星号，传 alice,bob 会被当成单个读者名（写者不在其中即被拒），文档没写「空格分隔、不要逗号」 | 探针首次写 pub 失败：readers ['alice,bob'] | OPEN |
+| A15 | 不改行为（补契约测试：已支持版本原样返回、未知版本回受支持版本、缺失/类型错误才 -32602） | MCP | initialize 对任意 protocolVersion（含 2025-06-18、1999-01-01）都回 2024-11-05，没有协商失败信号；规范允许，但客户端无法区分「不支持」与「默认」 | 探针 init_2025-06-18 / init_1999-01-01 | VERIFIED |
+| A16 | P3（先核对 help 是否承诺逗号分隔；若只少授权则不升级） | CLI | --readers 是 nargs=星号，传 alice,bob 会被当成单个读者名（写者不在其中即被拒），文档没写「空格分隔、不要逗号」 | 探针首次写 pub 失败：readers ['alice,bob'] | FIXED |
 
 | A17 | 已验证（权限不泄漏；发现 A18/A19） | 审计面 | 损坏矩阵的权限冒烟：截断 manifest、元数据 owner/ACL 缺失或类型错、存储不可读三种情形下，私有记录不得被当公开、不可读存储不得被当空库；恢复后复跑 A09 | 待第 3 轮探针（与 A11 共用公开/私有夹具） | VERIFIED |
 
@@ -208,3 +208,11 @@
 - A02：memory_read 的 query 声明 minLength 1 / maxLength 4096，越界由 schema 检查先挡（-32602 + 具体上下界）。
 - A07：CLI 用 JsonArgumentParser，参数错误也打印一行 JSON（error_code INVALID_ARGUMENT、rc 2），脚本可以始终按 JSON 解析 stdout。
 - 新增测试：test_mcp 41 → 46（时间域 3 例 + query 边界 2 例），test_cli 7 → 9（未知子命令 / 缺必填参数）。
+### 修复 4（A05 + A06 + A08 + A16，A15 补测试）
+
+- A05：单帧 JSON 嵌套上限 64，先做括号扫描（跳过字符串内的括号），超限回 -32700 并点名上限；不再只是把 RecursionError 文案透出去。
+- A06：store.json 为符号链接时不再静默忽略——store_ready 拒绝、写入回 STORE_NOT_INITIALISED，status 报 indeterminate / marker_is_symlink，两边说法一致。
+- A08：CLI 输出的 next_action 不再出现 authenticate（固定身份没法执行），改成 none 并给 hint（用 --as-principal/--clearance）。
+- A16：--readers 收到逗号写法时拒绝并说明用空格分隔，避免「一个名叫 alice,bob 的读者」这种静默收窄。
+- A15：补三例版本协商契约测试（已支持版本原样返回、未知版本回服务端版本、缺 protocolVersion 也回服务端版本），行为不改。
+- 新增测试：test_mcp 46 → 49（深嵌套 / 符号链接 / 版本协商，符号链接在无 symlink 权限的平台上 skip），test_cli 9 → 11（next_action none + hint、逗号 readers）。

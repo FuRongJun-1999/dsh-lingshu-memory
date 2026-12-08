@@ -56,3 +56,6 @@ python -X utf8 -B -m unittest discover -s tests -p "test_cli.py" -v
 ```
 
 参数错误也会打印一行 JSON（`error_code: INVALID_ARGUMENT`、退出码 2），所以脚本可以始终按 JSON 解析 stdout。
+
+- `--readers` 用空格分隔多个名字（不要逗号）；逗号写法会被当作参数错误拒绝。
+- CLI 的 next_action 不会出现 authenticate（身份固定）；要换身份就传 `--as-principal` / `--clearance`。

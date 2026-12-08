@@ -277,6 +277,34 @@ def emit(reply):
     print(json.dumps(reply, ensure_ascii=True, allow_nan=False, sort_keys=True), flush=True)
 
 
+MAX_JSON_DEPTH = 64
+
+
+def too_deep(text):
+    """Cheap bracket scan before json.loads, so depth is refused with a clear reason."""
+    depth = 0
+    in_string = False
+    escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == chr(92):
+                escaped = True
+            elif ch == chr(34):
+                in_string = False
+            continue
+        if ch == chr(34):
+            in_string = True
+        elif ch in "[{":
+            depth += 1
+            if depth > MAX_JSON_DEPTH:
+                return True
+        elif ch in "]}":
+            depth -= 1
+    return False
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="lingshu_mcp", description="Stdio MCP server for the shadow runtime")
     parser.add_argument("--root", required=True, help="store directory")
@@ -318,6 +346,9 @@ def _serve(server, stream):
             emit(error(None, -32700, "parse error: not UTF-8: " + str(exc)))
             continue
         if not line.strip():
+            continue
+        if too_deep(line):
+            emit(error(None, -32700, "parse error: nesting deeper than " + str(MAX_JSON_DEPTH)))
             continue
         try:
             message = json.loads(line, parse_constant=invalid_json_constant)

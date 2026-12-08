@@ -736,3 +736,62 @@ class InstantAndQueryBoundTests(unittest.TestCase):
         reply = self.call("memory_read", {"query": "a" * 5000})
         self.assertEqual(reply["error"]["code"], -32602)
         self.assertIn("at most 4096", reply["error"]["message"])
+
+class ProtocolPolishTests(unittest.TestCase):
+    """A05/A06/A15: deep nesting, symlinked marker and version negotiation."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = self.temp.name
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def converse(self, messages):
+        payload = "\n".join(messages) + "\n"
+        proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_mcp.py", "--root", self.root],
+                              cwd=ROOT, input=payload, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", env=dict(os.environ, PYTHONUTF8="1"), timeout=60)
+        return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+
+    def test_deep_nesting_names_the_limit(self):
+        depth = 2000
+        frame = '{"jsonrpc":"2.0","id":1,"method":"ping","params":' + '{"n":' * depth + '"x"' + '}' * depth + '}'
+        reply = self.converse([frame])[0]
+        self.assertEqual(reply["error"]["code"], -32700)
+        self.assertIn("nesting deeper than 64", reply["error"]["message"])
+
+    def test_symlinked_marker_is_refused_and_indeterminate(self):
+        subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "init", "--root", self.root],
+                       cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8",
+                       env=dict(os.environ, PYTHONUTF8="1"))
+        marker = Path(self.root) / "store.json"
+        target = Path(self.root) / "elsewhere.json"
+        target.write_text('{"format": 1, "tenant": "local"}\n', encoding="utf-8")
+        marker.unlink()
+        try:
+            marker.symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks are not available here")
+        write = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                            "params": {"name": "memory_write", "arguments": {"token": "t", "content": "x"}}})
+        status = json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                             "params": {"name": "memory_status", "arguments": {}}})
+        replies = self.converse([write, status])
+        self.assertEqual(replies[0]["error"]["code"], -32602)
+        self.assertEqual(replies[0]["error"]["message"], "STORE_NOT_INITIALISED")
+        payload = json.loads(replies[1]["result"]["content"][0]["text"])
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+        self.assertEqual(payload["integrity_detail"], "marker_is_symlink")
+
+    def test_initialize_answers_supported_version(self):
+        supported = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                                           "clientInfo": {"name": "p", "version": "0"}}})
+        unknown = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "initialize",
+                              "params": {"protocolVersion": "2099-01-01", "capabilities": {},
+                                         "clientInfo": {"name": "p", "version": "0"}}})
+        bare = json.dumps({"jsonrpc": "2.0", "id": 3, "method": "initialize", "params": {}})
+        replies = self.converse([supported, unknown, bare])
+        for reply in replies:
+            self.assertEqual(reply["result"]["protocolVersion"], "2024-11-05")
