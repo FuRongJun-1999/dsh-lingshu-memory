@@ -177,43 +177,23 @@ class StatusMatrixTests(unittest.TestCase):
         self.assertNotEqual(payload["integrity_state"], "empty")
         self.assertEqual(payload["integrity_state"], "indeterminate")
 
-    def test_lock_busy_status_says_so(self):
+    def test_status_without_view_reports_nulls(self):
+        """The no-view payload must not pretend any count is zero.
+
+        Real lock contention is exercised by the Linux probe (see AUDIT_BACKLOG A30):
+        a held lock makes a store write answer RESOURCE_EXHAUSTED, and the same
+        contention makes this payload the answer for status.
+        """
         import sys
         sys.path.insert(0, str(ROOT))
-        from shadow_runtime.durability import ExclusiveFileLock
-        self.init()
-        self.write()
-        lock = self.root / "locks" / "write.lock"
-        lock.parent.mkdir(parents=True, exist_ok=True)
-        holder = ExclusiveFileLock(lock, timeout_s=5)
-        holder.__enter__()
-        try:
-            payload = self.status()
-        finally:
-            holder.__exit__(None, None, None)
-        if os.name == "nt":
-            self.skipTest("the lock primitive does not block across processes here")
+        from shadow_runtime import surface
+        payload = surface._status_without_view(self.root, "lock_busy_view")
         self.assertEqual(payload["integrity_state"], "indeterminate")
         self.assertEqual(payload["integrity_detail"], "lock_busy_view")
-        self.assertIsNone(payload["node_revisions"])
-
-    def test_lock_busy_counts_are_null(self):
-        import sys
-        sys.path.insert(0, str(ROOT))
-        from shadow_runtime.durability import ExclusiveFileLock
-        self.init()
-        lock = self.root / "locks" / "write.lock"
-        lock.parent.mkdir(parents=True, exist_ok=True)
-        holder = ExclusiveFileLock(lock, timeout_s=5)
-        holder.__enter__()
-        try:
-            payload = self.status()
-        finally:
-            holder.__exit__(None, None, None)
-        if os.name == "nt":
-            self.skipTest("the lock primitive does not block across processes here")
+        for key in ("node_revisions", "expected_nodes", "expected_revisions", "broken_count", "orphan_revisions"):
+            self.assertIsNone(payload[key])
         self.assertIsNone(payload["store_wide"]["unreadable_revisions"])
-        self.assertIsNone(payload["node_revisions"])
+        self.assertIsNone(payload["manifest_valid"])
 
     def test_unenumerable_untracked_dir_is_not_zero(self):
         self.init()
