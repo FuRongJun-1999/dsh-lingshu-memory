@@ -497,7 +497,7 @@ class McpProtocolRegressionTests(unittest.TestCase):
         self.assertEqual(status["node_revisions"], 0)
         self.assertEqual(status["broken_count"], 12)
         self.assertEqual(len(status["broken_node_ids"]), 10)
-        self.assertEqual(status["status_schema"], 2)
+        self.assertEqual(status["status_schema"], 3)
         self.assertIn("store_wide", status)
         self.assertNotIn("shared", status)
         damaged.cleanup()
@@ -605,3 +605,88 @@ class McpProtocolRegressionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class StoreIntegrityStateTests(unittest.TestCase):
+    """A20: the four states must be distinguishable, not just counted."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = self.temp.name
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def cli(self, *args):
+        proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", *args,
+                               "--root", self.root], cwd=ROOT, capture_output=True, text=True,
+                              encoding="utf-8", env=dict(os.environ, PYTHONUTF8="1"), timeout=60)
+        return proc
+
+    def status(self):
+        payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                              "params": {"name": "memory_status", "arguments": {}}})
+        proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_mcp.py",
+                               "--root", self.root], cwd=ROOT, input=payload + "\n", capture_output=True,
+                              text=True, encoding="utf-8", errors="replace",
+                              env=dict(os.environ, PYTHONUTF8="1"), timeout=60)
+        lines = [line for line in proc.stdout.splitlines() if line.strip()]
+        reply = json.loads(lines[0])
+        return json.loads(reply["result"]["content"][0]["text"])
+
+    def write(self, token, body):
+        self.assertEqual(self.cli("write", "--content", body, "--token", token).returncode, 0)
+
+    def private_meta(self):
+        for meta in sorted((Path(self.root) / "nodes").rglob("rev_*.meta.json")):
+            record = json.loads(meta.read_text(encoding="utf-8"))
+            if record.get("creation_readers") == ["alice"] or record.get("creating_readers") == ["alice"]:
+                return meta, record
+        return None, None
+
+    def test_initialised_store_without_records_is_empty(self):
+        self.assertEqual(self.cli("init").returncode, 0)
+        status = self.status()
+        self.assertEqual(status["integrity_state"], "empty")
+        self.assertEqual(status["integrity_detail"], "initialised_without_records")
+
+    def test_unknown_directory_without_marker_is_indeterminate(self):
+        status = self.status()
+        self.assertEqual(status["integrity_state"], "indeterminate")
+        self.assertEqual(status["integrity_detail"], "no_store_marker")
+
+    def test_healthy_store_reports_healthy(self):
+        self.assertEqual(self.cli("init").returncode, 0)
+        self.write("t1", "alpha body")
+        status = self.status()
+        self.assertEqual(status["integrity_state"], "healthy")
+        self.assertEqual(status["status_schema"], 3)
+        self.assertEqual(status["node_revisions"], status["expected_revisions"])
+
+    def test_manifest_removed_with_data_is_corrupt(self):
+        self.assertEqual(self.cli("init").returncode, 0)
+        self.write("t1", "alpha body")
+        (Path(self.root) / "manifest.json").unlink()
+        status = self.status()
+        self.assertEqual(status["integrity_state"], "corrupt")
+        self.assertEqual(status["integrity_detail"], "manifest_missing_with_data")
+
+    def test_truncated_manifest_is_corrupt(self):
+        self.assertEqual(self.cli("init").returncode, 0)
+        self.write("t1", "alpha body")
+        manifest = Path(self.root) / "manifest.json"
+        manifest.write_text(manifest.read_text(encoding="utf-8")[:20], encoding="utf-8")
+        status = self.status()
+        self.assertEqual(status["integrity_state"], "corrupt")
+
+    def test_stripped_acl_metadata_is_corrupt(self):
+        self.assertEqual(self.cli("init").returncode, 0)
+        self.cli("write", "--content", "secret body", "--token", "priv", "--readers", "alice",
+                 "--as-principal", "alice", "--clearance", "3")
+        meta, record = self.private_meta()
+        self.assertIsNotNone(meta, "expected a private record with alice as reader")
+        stripped = {k: v for k, v in record.items() if k not in ("creation_readers", "creating_readers", "current_readers")}
+        meta.write_text(json.dumps(stripped), encoding="utf-8")
+        status = self.status()
+        self.assertEqual(status["integrity_state"], "corrupt")
+        self.assertEqual(status["integrity_detail"], "broken_revisions")
+        self.assertGreaterEqual(status["broken_count"], 1)

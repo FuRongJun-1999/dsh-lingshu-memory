@@ -110,20 +110,22 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 - 正文被改过一条时**整库读失败**（fail-closed，`INTEGRITY_FAILURE`；MCP 侧只给 `code/message`，`next_action: inspect_store` 只出现在 CLI 的输出里）；
   `memory_status` 把该条记进 `broken_node_ids` 并从 `node_revisions` 里扣掉，按原始字节写回即可恢复。
 - `token` 是 1–128 字符，`content` 至少 1 字符且必须能编码成 UTF-8；越界回 `-32602` 并说明字段与边界。
-- `memory_status` 的 `status_schema` 目前是 2；字段集换过两次，客户端应按它判断版本，`serverInfo.version` 现在是 0.2.0。
+- `memory_status` 的 `status_schema` 目前是 3；字段集换过两次，客户端应按它判断版本，`serverInfo.version` 现在是 0.2.0。
 - 损坏规模看 `broken_count`（本租户坏条总数），`broken_node_ids` 只给 10 个样本；`store_wide` 明确标 `scope: all-tenants`，里面的计数不按租户过滤。
 
-## memory_status 字段口径（status_schema: 2）
+## memory_status 字段口径（status_schema: 3）
 
 | 字段 | 作用域 | 含义 |
 |---|---|---|
-| `status_schema` | 契约 | 2；字段集换过两次（1 → 2 起用 `expected_nodes` 并把 `shared` 改名 `store_wide`） |
+| `status_schema` | 契约 | 3；1 → 2 起用 `expected_nodes` 并把 `shared` 改名 `store_wide`，2 → 3 加 `integrity_state` 与 `integrity_detail` |
 | `root` / `marker` / `manifest_valid` | 库级 | 根路径、标记是否有效、清单是否被加载器认 |
 | `node_revisions` | 本租户 | 验证通过的本租户修订数（与 `expected_revisions` 同口径，按修订计） |
 | `broken_count` | 本租户 | 验证失败的修订数（缺文件、元数据不符、摘要不符都计入） |
 | `expected_nodes` / `expected_revisions` | 本租户 | 清单声明的节点数 / 修订数（后者是 `active_revision` 之和）；清单不可用时为 `null` |
 | `broken_count` / `broken_node_ids` | 本租户 | 摘要不匹配的修订总数 / 最多 10 个样本 id |
 | `orphan_revisions` | 本租户 | 盘上存在但清单没有认领的修订数；清单无效时为 null |
+| `integrity_state` | 本库 | 四态：empty / healthy / corrupt / indeterminate |
+| `integrity_detail` | 本库 | 短因由：initialised_without_records / valid_empty_manifest / manifest_missing_with_data / broken_revisions / revision_count_mismatch / no_store_marker / scan_error:<异常名> |
 | `store_wide` | 全库 | `scope: all-tenants`；无法按租户归属的计数（`unreadable_revisions`、清单是否存在） |
 
 计数口径的边界：`expected_nodes` 来自清单（权威），`node_revisions` 与 `broken_count` 来自扫描；
@@ -135,3 +137,10 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 - 上限量的是**去掉行尾 `\n` 之后**的字节数：262,144 通过、262,145 拒。
 - CRLF 不在约定内：末尾的 `\r` 会被当成载荷字节，于是 262,144 字节正文 + CRLF 会被判超限。
 - 超限帧回 -32600 并把该行剩余字节丢弃，下一帧照常解析。
+
+四态口径：
+
+- empty：初始化过但没有任何已发布修订（清单可省略或声明零节点），且完整扫描确认没有修订文件。
+- healthy：清单有效且非空，预期修订数与已验证修订数一致，无坏修订。
+- corrupt：清单截断或缺失但盘上仍有修订文件；有坏修订（含读者元数据缺失或非法——此时策略无法落实）。
+- indeterminate：拿不到一致视图（权限或 I/O 错误）、或无法确认这是库（没有 store marker）；零匹配不等于空库。

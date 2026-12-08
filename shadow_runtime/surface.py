@@ -132,12 +132,48 @@ def store_ready(root):
     return marker_present(root) or legacy_store(root)
 
 
-def store_status(root, tenant):
-    """Judge health from the manifest first, so a missing revision cannot look healthy.
+def _policy_metadata_intact(record):
+    """A record without usable reader metadata cannot enforce its own policy.
+    """
+    readers = record.get("creating_readers", record.get("creation_readers"))
+    current = record.get("current_readers")
+    sensitivity = record.get("declared_sensitivity")
+    for value in (readers, current):
+        if not isinstance(value, list) or not value:
+            return False
+        if any(not isinstance(item, str) or not item for item in value):
+            return False
+    if not isinstance(sensitivity, int) or isinstance(sensitivity, bool) or not 0 <= sensitivity <= 3:
+        return False
+    return True
 
-    Both counts are revision counts: expected_revisions is the sum of the claimed
-    active revisions, node_revisions is how many of those revision files verify, and
-    broken_count is how many do not. A node with three revisions reports 3 / 3.
+
+def _integrity_state(root_path, manifest, scan_error, on_disk, verified, expected_revisions, expected_nodes, broken_revisions):
+    """Pick one of empty, healthy, corrupt, indeterminate, plus a short reason."""
+    if scan_error is not None:
+        return "indeterminate", "scan_error:" + scan_error
+    marker = marker_present(root_path)
+    if manifest is None:
+        if on_disk is not None and on_disk > 0:
+            return "corrupt", "manifest_missing_with_data"
+        if not marker:
+            return "indeterminate", "no_store_marker"
+        return "empty", "initialised_without_records"
+    if broken_revisions:
+        return "corrupt", "broken_revisions"
+    if expected_nodes == 0:
+        return "empty", "valid_empty_manifest"
+    if verified != expected_revisions:
+        return "corrupt", "revision_count_mismatch"
+    return "healthy", "verified"
+
+def store_status(root, tenant):
+    """Report the store state as a machine-readable four-state verdict.
+
+    integrity_state is one of empty, healthy, corrupt, indeterminate. Every legacy
+    field keeps its old meaning and counting style, so older readers still work:
+    node_revisions counts verified revisions, expected_revisions sums the claimed
+    active revisions, broken_count counts revisions that fail verification.
     """
     root_path = pathlib.Path(root)
     verified = 0
@@ -147,6 +183,7 @@ def store_status(root, tenant):
     broken_nodes = []
     shared_unreadable = 0
     known = set()
+    scan_error = None
     manifest = validated_manifest(root_path)
     if manifest is not None:
         for node_id, entry in sorted(manifest["nodes"].items()):
@@ -166,9 +203,11 @@ def store_status(root, tenant):
                 body = directory / ("rev_%06d.md" % revision)
                 try:
                     record = json.loads(meta.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
+                except (OSError, ValueError) as exc:
                     if meta.exists():
                         shared_unreadable += 1
+                    if isinstance(exc, OSError):
+                        scan_error = scan_error or type(exc).__name__
                     broken_revisions += 1
                     broken_nodes.append(node_id)
                     continue
@@ -177,9 +216,14 @@ def store_status(root, tenant):
                     broken_revisions += 1
                     broken_nodes.append(node_id)
                     continue
+                if not _policy_metadata_intact(record):
+                    broken_revisions += 1
+                    broken_nodes.append(node_id)
+                    continue
                 try:
                     digest = hashlib.sha256(body.read_bytes()).hexdigest()
-                except OSError:
+                except OSError as exc:
+                    scan_error = scan_error or type(exc).__name__
                     broken_revisions += 1
                     broken_nodes.append(node_id)
                     continue
@@ -190,18 +234,35 @@ def store_status(root, tenant):
                     continue
                 verified += 1
     orphans = None
-    if manifest is not None and (root_path / "nodes").exists():
+    if manifest is not None:
+        try:
+            node_dirs = sorted((root_path / "nodes").glob("*/rev_*.meta.json"))
+        except OSError as exc:
+            node_dirs = []
+            scan_error = scan_error or type(exc).__name__
         orphans = 0
-        for meta in sorted((root_path / "nodes").glob("*/rev_*.meta.json")):
+        for meta in node_dirs:
             try:
                 record = json.loads(meta.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
                 shared_unreadable += 1
+                if isinstance(exc, OSError):
+                    scan_error = scan_error or type(exc).__name__
                 continue
             if (isinstance(record, dict) and record.get("tenant") == tenant
                     and record.get("node_id") not in known):
                 orphans += 1
-    return {"root": str(root_path), "status_schema": 2,
+    on_disk = None
+    if scan_error is None:
+        try:
+            on_disk = len(list((root_path / "nodes").glob("*/rev_*.md"))) if (root_path / "nodes").exists() else 0
+        except OSError as exc:
+            on_disk = None
+            scan_error = scan_error or type(exc).__name__
+    state, detail = _integrity_state(root_path, manifest, scan_error, on_disk,
+                                     verified, expected_revisions, expected_nodes, broken_revisions)
+    return {"root": str(root_path), "status_schema": 3,
+            "integrity_state": state, "integrity_detail": detail,
             "marker": marker_present(root_path), "manifest_valid": manifest is not None,
             "tenant": tenant, "node_revisions": verified,
             "counts_scope": "this-tenant",
