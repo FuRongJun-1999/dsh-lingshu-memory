@@ -50,9 +50,9 @@
 
 | A24 | 已验证通过（12/12 确认命中） | 审计面 | 确定性卡点：用仓内 fault_hook（manifest:before_replace / manifest:after_replace）真实 SIGKILL，替代调延时碰窗口；已建库与仅 init 两种起点各 ≥3 次确认命中，断言切换前读到完整旧提交、切换后读到完整新提交、下一次写入 2/2 且不误删 | 待第 6 轮（scripts/linux_process_kill.py） | VERIFIED |
 
-| A25 | P2（候选） | 审计面 | 同一对象 r0→r1 更新跨提交边界：before_replace 后当前版本仍是 r0、r1 不进已提交视图；after_replace 后当前版本是 r1 且（若承诺留历史）r0 仍可按修订 id 读 | 待第 8 轮（复核的 P1 建议） | OPEN |
+| A25 | 已验证通过（r0→r1 跨边界 6/6；历史修订按 id 读不在契约内） | 审计面 | 同一对象 r0→r1 更新跨提交边界：before_replace 后当前版本仍是 r0、r1 不进已提交视图；after_replace 后当前版本是 r1 且（若承诺留历史）r0 仍可按修订 id 读 | 待第 8 轮（复核的 P1 建议） | VERIFIED |
 
-| A26 | P2（候选） | 审计面 | 恢复第三态 absent 的正对照缺口：shadow store 的崩溃路径只产出 committed/unknown；absent 来自 sandbox_runtime 的 durable cancel（lifecycle.py 的 return_original_cancel），目前只有单元测试覆盖，没有本审计口径的独立正对照 | 现有证据：tests/test_contracts_v2.py:243、sandbox_runtime/lifecycle.py:192 | OPEN |
+| A26 | 已验证通过（durable cancel 正对照） | 审计面 | 恢复第三态 absent 的正对照缺口：shadow store 的崩溃路径只产出 committed/unknown；absent 来自 sandbox_runtime 的 durable cancel（lifecycle.py 的 return_original_cancel），目前只有单元测试覆盖，没有本审计口径的独立正对照 | 现有证据：tests/test_contracts_v2.py:243、sandbox_runtime/lifecycle.py:192 | VERIFIED |
 
 | A27 | P3 | 流程 | 外部复核服务本轮不可用：连续两次 HTTP 403 Forbidden（同一端点、同一 key），第 7 轮未取得复核意见；按纪律记录为「未取得」，不冒充已复核 | 2026-12-08 实测：gpt_audit7.log / gpt_audit7b.log 均 HTTPError 403 | OPEN |
 
@@ -150,3 +150,9 @@
 
 - **未取得**：GPT 端点连续两次 403 Forbidden（同一 key、同一端点），不是超时也不是格式错误。按纪律第 1.2 条记录为未验证/未取得，不写成「复核通过」。
 - 已记 A27；服务恢复后补复核，重点问 absent 正对照的造法。
+### 第 8 轮（A25 / A26）
+
+- **A25 同一对象 r0→r1 6/6 通过**：已建库 node-1 为 rev1（old body）。卡点 before_replace 被杀 3/3 → 仍是 rev1、old body、1/1、broken 0（新版本未进已提交视图）；卡点 after_replace 被杀 3/3 → 变成 rev2、new body、2/2、broken 0（新版本可见）。
+- 说明：契约里没有「按修订 id 读历史版本」的能力（Read.get 只返回当前修订），文档也未承诺，因此 A25 只按「当前版本切换」判，不再要求 r0 可按 id 读。
+- **A26 absent 正对照通过**：Operation.cancel（target_operation=Write.create、fencing_epoch=1）→ 回包 outcome error / error_code CANCELLED / next_action return_original_cancel / target commit_status absent + negative_basis durable_cancel；随后 recover 返回 absent + durable_cancel，同 token 重试仍回 CANCELLED。
+- 附带：该取消库的 status 仍是 marker false / manifest invalid / 0 修订（A20 未修，正常）。
