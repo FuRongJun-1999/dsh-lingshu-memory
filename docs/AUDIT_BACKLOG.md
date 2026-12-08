@@ -42,8 +42,8 @@
 | A18 | P3（状态查不到；若 status 成为自动恢复唯一信号则升 P2） | store/status | 某节点目录不可读（chmod 000，非 root 下真实生效）→ memory_status 抛 PermissionError，回 -32603 internal error；状态接口本该降级报告「有记录读不出来」，而不是崩 | Linux 探针 unreadable_dir：rpc_error -32603 / msg internal error: PermissionError | OPEN |
 | A19 | P2 | store/status | 私有记录的 ACU 元数据（creation_readers/current_readers）被删或置空后，status 仍报 node_revisions=expected=3、broken 0（判定为健康），而 read 已 fail-closed；状态没有把「元数据不全、策略无法落实」算作损坏 | 探针 acl_keys_removed / acl_empty | OPEN |
 
-| A20 | P1（候选） | 审计面 | status 损坏判定矩阵：正常库 / 可确认空库 / manifest 缺失或截断 / 必需 ACL 缺失或 null / 节点目录 chmod 000，逐个断言「健康/空库/损坏/不可判定」四态不串（把 A04、A19、A18 收进同一张矩阵） | 待第 4 轮探针 | OPEN |
-| A21 | P2（候选） | 审计面 | ACL 读路径一致性：所有者与 bob 在正常、ACL 损坏、恢复后的点查/搜索行为；断言无效 ACL 不退化成公开、bob 不从响应或诊断里拿到私有内容或未授权元数据 | 待第 4 轮探针 | OPEN |
+| A20 | P1（已确认：空库与损坏同签名） | 审计面 | status 损坏判定矩阵：正常库 / 可确认空库 / manifest 缺失或截断 / 必需 ACL 缺失或 null / 节点目录 chmod 000，逐个断言「健康/空库/损坏/不可判定」四态不串（把 A04、A19、A18 收进同一张矩阵） | 待第 4 轮探针 | OPEN |
+| A21 | 已验证通过 | 审计面 | ACL 读路径一致性：所有者与 bob 在正常、ACL 损坏、恢复后的点查/搜索行为；断言无效 ACL 不退化成公开、bob 不从响应或诊断里拿到私有内容或未授权元数据 | 待第 4 轮探针 | VERIFIED |
 | A22 | P2（候选） | 审计面 | 并发/恢复窗口的状态一致性：提交与重启恢复期间并发采样 status 与 read；断言单次响应不混用不同版本的 manifest/修订/ACL | 待第 5 轮探针 | OPEN |
 
 | A23 | P2 | 宿主接线 | DSH 宿主里的常驻适配器会话停止应答（同一时刻直起新进程 status 85ms、write 89ms），而两次 write 都在超时前已落盘 → 客户端超时重试会**重复归档**（同内容两条记录） | 2026-12-08 实测：cg 连续两次 60s 超时；随后记忆里出现两条同内容 round-3 条目；新进程 CLI 写入 89ms 成功 | OPEN |
@@ -90,3 +90,18 @@
 
 - 归档时 cg 连续两次 60s 超时，但两次写入都已落盘（记忆里出现两条同内容条目）；另起进程直连同一库 status 85ms、write 89ms 正常。
 - 含义：超时 ≠ 未提交。重试必须复用 token（适配器的 token 幂等能挡住重复），否则会写两条。
+### 第 4 轮（A20 / A21）
+
+- Linux 容器：A20 判定矩阵与 A21 ACL 读路径两组探针。
+- **A20 确认（P1）**：正常库报健康；但「init 后一条没写的空库」「有数据但 manifest 缺失」「manifest 被截断」三种情形，status 的输出**完全相同**（marker true / manifest_valid false / node_revisions 0 / expected_* null / broken 0），机器无法区分空库与损坏。
+- **A21 通过**：bob 正常只见公开 1 条、locator 只有 node-1；ACL 键被删、ACL 置 null、节点目录 chmod 000 三种情形一律 -32603，**没有一次泄漏私有正文或 locator**；恢复后基线正常。
+- 附带确认：目录不可读时 status 仍是 internal error（A18 未修）。
+### 第 4 轮复核（GPT）
+
+- A20 修法：新增顶层枚举 integrity_state（empty / healthy / corrupt / indeterminate），旧字段全部保留原义与口径；四态只由新字段表达，必要时通过新版本返回。
+  - empty：marker 在、manifest 可确认缺失（允许空库省略）或有效且声明 0 节点，且完整扫描确认没有任何 revision。
+  - healthy：marker 在、manifest 有效且非空，预期与磁盘核对一致。
+  - corrupt：截断 manifest，或 manifest 缺失但磁盘上存在已发布的 revision（存在任一 nodes 下的 rev_*.md 即可，无需读正文）。
+  - indeterminate：权限或 IO 错误阻断必要检查、拿不到一致视图、或缺少足以确认这是库的证据（EACCES 下零匹配不等于空库）。
+- 已知残余盲区（写进验收条件）：若 manifest 与所有 revision 都被删、只剩 marker，现有信号无法与「从未写入」区分，只能报 empty 或 indeterminate，不得报 healthy。
+- 第 5 轮顺序：先把 A20 的四个样例（健康 / 空库 / 缺 manifest 有数据 / 截断 manifest）固化成回归，再做 A22；判据是「首次写入与并发 status」「中断与恢复窗口」「提交后可见性」三条。
