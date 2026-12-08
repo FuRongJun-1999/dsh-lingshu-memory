@@ -151,11 +151,15 @@ def store_ready(root):
 
 
 def _manifest_state(root_path):
-    """Three answers about manifest.json: present, absent, or we could not tell."""
+    """present, absent, unreadable (it is there but we cannot open it), or unknown."""
+    path = pathlib.Path(root_path) / "manifest.json"
     try:
-        os.stat(str(pathlib.Path(root_path) / "manifest.json"))
+        with open(path, "rb") as handle:
+            handle.read(1)
     except FileNotFoundError:
         return "absent"
+    except PermissionError:
+        return "unreadable"
     except OSError:
         return "unknown"
     return "present"
@@ -196,6 +200,9 @@ def _integrity_state(root_path, manifest, manifest_state, scan_error, on_disk, v
         if manifest_state == "unknown":
             # We could not even ask whether the manifest is there.
             return "indeterminate", "manifest_state_unknown"
+        if manifest_state == "unreadable":
+            # It exists but our view of it is blocked: that is not corruption evidence.
+            return "indeterminate", "manifest_unreadable"
         if manifest_state == "present":
             # The manifest exists and does not validate: never call that empty.
             if on_disk is not None and on_disk > 0:
