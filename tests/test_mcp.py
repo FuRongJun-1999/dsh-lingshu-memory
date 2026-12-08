@@ -477,5 +477,100 @@ class McpProtocolRegressionTests(unittest.TestCase):
         self.assertEqual(read["records"], 1)
 
 
+    def test_status_reports_the_size_of_the_damage(self):
+        env = dict(os.environ, PYTHONUTF8="1")
+        damaged = tempfile.TemporaryDirectory()
+        subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "init",
+                        "--root", damaged.name], cwd=ROOT, check=True, capture_output=True,
+                       text=True, encoding="utf-8", env=env)
+        for index in range(12):
+            subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "write",
+                            "--root", damaged.name, "--content", "body %d" % index,
+                            "--token", "t-%d" % index, "--as-principal", "alice"], cwd=ROOT,
+                           check=True, capture_output=True, text=True, encoding="utf-8", env=env)
+        for body in sorted(Path(damaged.name, "nodes").rglob("rev_*.md")):
+            body.write_text("tampered", encoding="utf-8")
+        server = self.mcp.Server(damaged.name, "local", "alice", 2, "mcp")
+        status = json.loads(self.mcp.handle(
+            server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                     "params": {"name": "memory_status", "arguments": {}}})["result"]["content"][0]["text"])
+        self.assertEqual(status["node_revisions"], 0)
+        self.assertEqual(status["broken_count"], 12)
+        self.assertEqual(len(status["broken_node_ids"]), 10)
+        self.assertEqual(status["status_schema"], 2)
+        self.assertIn("store_wide", status)
+        self.assertNotIn("shared", status)
+        damaged.cleanup()
+
+    def test_server_version_tracks_the_contract(self):
+        server = self.mcp.Server(self.root, "local", "alice", 2, "mcp")
+        hello = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                          "params": {}})
+        self.assertEqual(hello["result"]["serverInfo"]["version"], "0.2.0")
+
+    def test_frame_limit_accepts_exactly_the_limit_and_rejects_one_more(self):
+        base = {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {"pad": ""}}
+        overhead = len(json.dumps(base, ensure_ascii=True, sort_keys=True))
+        env = dict(os.environ, PYTHONUTF8="1")
+        lines = []
+        for size, rid in ((262144, 1), (262145, 2), (262144, 3)):
+            pad = size - overhead
+            message = dict(base, id=rid, params={"pad": "x" * pad})
+            line = json.dumps(message, ensure_ascii=True, sort_keys=True)
+            self.assertEqual(len(line), size)
+            lines.append(line)
+        payload = ("\n".join(lines) + "\n").encode("utf-8")   # bytes: no newline translation
+        proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_mcp.py",
+                               "--root", self.root], input=payload,
+                              cwd=ROOT, capture_output=True, env=env)
+        replies = [json.loads(l) for l in proc.stdout.splitlines() if l.strip()]
+        self.assertEqual([r.get("id") for r in replies], [1, None, 3])
+        self.assertIn("result", replies[0])
+        self.assertEqual(replies[1]["error"]["code"], -32600)
+        self.assertIn("result", replies[2])
+
+
+    def test_status_reports_expected_nodes_from_the_manifest(self):
+        env = dict(os.environ, PYTHONUTF8="1")
+        counted = tempfile.TemporaryDirectory()
+        subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "init",
+                        "--root", counted.name], cwd=ROOT, check=True, capture_output=True,
+                       text=True, encoding="utf-8", env=env)
+        for index in range(3):
+            subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "write",
+                            "--root", counted.name, "--content", "body %d" % index,
+                            "--token", "t-%d" % index, "--as-principal", "alice"], cwd=ROOT,
+                           check=True, capture_output=True, text=True, encoding="utf-8", env=env)
+        server = self.mcp.Server(counted.name, "local", "alice", 2, "mcp")
+        status = json.loads(self.mcp.handle(
+            server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                     "params": {"name": "memory_status", "arguments": {}}})["result"]["content"][0]["text"])
+        self.assertEqual(status["expected_nodes"], 3)
+        self.assertEqual(status["node_revisions"], 3)
+        self.assertEqual(status["broken_count"], 0)
+        counted.cleanup()
+
+    def test_delimiter_rules_are_explicit(self):
+        base = {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {"pad": ""}}
+        overhead = len(json.dumps(base, ensure_ascii=True, sort_keys=True))
+        env = dict(os.environ, PYTHONUTF8="1")
+
+        def reply(payload):
+            proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_mcp.py",
+                                   "--root", self.root], input=payload,
+                                  cwd=ROOT, capture_output=True, env=env)
+            return json.loads(proc.stdout.decode("utf-8").splitlines()[0])
+
+        line_max = json.dumps(dict(base, id=1, params={"pad": "x" * (262144 - overhead)}),
+                              ensure_ascii=True, sort_keys=True)
+        self.assertEqual(len(line_max), 262144)
+        self.assertIn("result", reply(line_max.encode("utf-8") + b"\n"))
+        self.assertIn("result", reply(line_max.encode("utf-8")))          # EOF 也结束一帧
+        crlf_max = reply(line_max.encode("utf-8") + b"\r\n")              # CR 计入载荷
+        self.assertEqual(crlf_max["error"]["code"], -32600)
+        line_fit = json.dumps(dict(base, id=2, params={"pad": "x" * (262143 - overhead)}),
+                              ensure_ascii=True, sort_keys=True)
+        self.assertIn("result", reply(line_fit.encode("utf-8") + b"\r\n"))
+
 if __name__ == "__main__":
     unittest.main()
