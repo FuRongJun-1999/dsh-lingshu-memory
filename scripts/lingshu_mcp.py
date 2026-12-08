@@ -33,10 +33,11 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "content": {"type": "string", "minLength": 1, "description": "record body"},
-                "token": {"type": "string", "description": "idempotency token; reuse returns the original receipt"},
+                "token": {"type": "string", "minLength": 1, "maxLength": 128,
+                          "description": "idempotency token; reuse returns the original receipt"},
                 "at": {"type": "string", "description": "instant, e.g. 2026-12-07T10:00:00Z"},
-                "readers": {"type": "array", "items": {"type": "string"},
-                            "description": "reader ceiling; defaults to the server principal"},
+                "readers": {"type": "array", "items": {"type": "string"}, "minItems": 1,
+                            "description": "reader ceiling; omitted or empty is the server principal"},
                 "sensitivity": {"type": "integer", "minimum": 0, "maximum": 3, "description": "defaults to 1"},
             },
             "required": ["content", "token"],
@@ -72,7 +73,9 @@ TOOLS = [
     },
     {
         "name": "memory_status",
-        "description": "Report store size and audit length for the configured root.",
+        "description": "Report this tenant's revision count, whether the root carries a "
+                       "store marker or a valid manifest, and which of this tenant's "
+                       "bodies no longer match their recorded digest.",
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
@@ -97,7 +100,9 @@ def failure(rid, exc):
         return error(rid, -32603, "internal error: " + type(exc).__name__)
     payload = surface.failure(exc)
     code = payload.pop("error_code")
-    rpc_code = -32602 if code in ("INVALID_INSTANT", "CONTENT_TOO_LONG", "INVALID_ARGUMENT") else -32603
+    argument_codes = ("INVALID_INSTANT", "INVALID_ARGUMENT", "CONTENT_TOO_LONG",
+                      "CONTENT_NOT_ENCODABLE", "STORE_NOT_INITIALISED")
+    rpc_code = -32602 if code in argument_codes else -32603
     return error(rid, rpc_code, code, payload or None)
 
 
@@ -118,6 +123,10 @@ class Server:
     def call(self, name, arguments):
         if name == "memory_write":
             require_store(self.root)
+            try:
+                arguments["content"].encode("utf-8")
+            except UnicodeEncodeError as exc:
+                raise ValueError("CONTENT_NOT_ENCODABLE: content is not valid UTF-8 text") from exc
             at, now_int = surface.parse_instant(arguments.get("at", ""))
             readers = arguments.get("readers") or [self.principal]
             request = surface.write_request(arguments["token"], arguments["content"], at, readers,
@@ -196,6 +205,10 @@ def argument_problem(schema, arguments):
                 return name + " must be <= " + str(prop["maximum"]) + ", got " + str(value)
         if "minLength" in prop and len(value) < prop["minLength"]:
             return name + " must be at least " + str(prop["minLength"]) + " character(s)"
+        if "maxLength" in prop and len(value) > prop["maxLength"]:
+            return name + " must be at most " + str(prop["maxLength"]) + " character(s), got " + str(len(value))
+        if "minItems" in prop and len(value) < prop["minItems"]:
+            return name + " must have at least " + str(prop["minItems"]) + " item(s)"
     return None
 
 

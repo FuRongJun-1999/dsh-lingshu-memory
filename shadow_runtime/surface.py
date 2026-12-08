@@ -5,11 +5,12 @@ shape of the requests they send, nor in how they report a preview that had to be
 cut short, nor in which error codes a caller is allowed to see.
 """
 import datetime
+import hashlib
 import json
 import pathlib
 import re
 
-from shadow_runtime.store import ShadowMarkdownStore
+from shadow_runtime.store import ShadowMarkdownStore, validated_manifest
 
 FAR = "2030-01-01T00:00:00Z"
 MAX_CONTENT_LENGTH = 65536
@@ -28,7 +29,7 @@ KNOWN_CODES = frozenset({
     "TOKEN_PAYLOAD_CONFLICT", "POLICY_UNSUPPORTED", "POWER_UNSUPPORTED",
     "RECOVERY_UNCERTAIN", "POLICY_CHANGED", "AUTH_REQUIRED", "INTEGRITY_FAILURE",
     "READ_SEARCH_REQUIRED", "VALIDATED_CURSOR_OFFSET_REQUIRED", "LOCK_BUSY",
-    "LOCK_UNAVAILABLE", "STORE_NOT_INITIALISED",
+    "LOCK_UNAVAILABLE", "STORE_NOT_INITIALISED", "CONTENT_NOT_ENCODABLE",
 })
 
 
@@ -123,15 +124,8 @@ def refresh_marker(root, tenant):
 
 
 def legacy_store(root):
-    """An older store has no marker but carries a parseable manifest with node entries."""
-    manifest = pathlib.Path(root) / "manifest.json"
-    if not manifest.is_file():
-        return False
-    try:
-        record = json.loads(manifest.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    return isinstance(record, dict) and isinstance(record.get("nodes"), dict)
+    """An older store has no marker but carries a manifest the loader itself would accept."""
+    return validated_manifest(root) is not None
 
 
 def store_ready(root):
@@ -139,10 +133,11 @@ def store_ready(root):
 
 
 def store_status(root, tenant):
-    """Report only what this tenant can see: nothing about other tenants or store-wide activity."""
+    """Report only what this tenant can see, plus the two shared facts named as shared."""
     root_path = pathlib.Path(root)
     revisions = 0
     shared_unreadable = 0
+    broken = []
     if (root_path / "nodes").exists():
         for meta in sorted((root_path / "nodes").glob("*/rev_*.meta.json")):
             try:
@@ -153,13 +148,24 @@ def store_status(root, tenant):
             if not isinstance(record, dict):
                 shared_unreadable += 1
                 continue
-            if record.get("tenant") == tenant:
-                revisions += 1
-    return {"root": str(root_path), "initialised": marker_present(root_path),
-            "legacy_layout": legacy_store(root_path), "tenant": tenant,
+            if record.get("tenant") != tenant:
+                continue
+            body = meta.with_name(meta.name.replace(".meta.json", ".md"))
+            try:
+                digest = hashlib.sha256(body.read_bytes()).hexdigest()
+            except OSError:
+                digest = None
+            if digest != record.get("content_sha"):
+                broken.append(record.get("node_id"))
+                continue
+            revisions += 1
+    manifest = validated_manifest(root_path)
+    return {"root": str(root_path), "marker": marker_present(root_path),
+            "manifest_valid": manifest is not None, "tenant": tenant,
             "node_revisions": revisions, "counts_scope": "this-tenant",
+            "broken_node_ids": broken[:10],
             "shared": {"unreadable_revisions": shared_unreadable,
-                       "manifest": (root_path / "manifest.json").exists()}}
+                       "manifest": (root_path / "manifest.json").is_file()}}
 
 
 def failure(exc):
@@ -174,6 +180,9 @@ def failure(exc):
         return {"error_code": "CONTENT_TOO_LONG", "limit_bytes": REQUEST_BYTE_LIMIT,
                 "limit_scope": "canonical-request"}
     payload = {"error_code": code}
+    if code == "STORE_NOT_INITIALISED":
+        payload["next_action"] = "run scripts/lingshu_cli.py init --root <root> on this store"
+        return payload
     if code == "CONTENT_TOO_LONG":
         payload.update({"limit_chars": MAX_CONTENT_LENGTH, "limit_bytes": REQUEST_BYTE_LIMIT,
                         "limit_scope": "content"})

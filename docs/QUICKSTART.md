@@ -7,16 +7,17 @@
 - Python 3.11+（本仓不含第三方依赖）
 - 工作目录：仓根
 
-## 四步
+## 五步
 
 ```text
 python -X utf8 -B scripts/lingshu_cli.py init  --root ./store
 python -X utf8 -B scripts/lingshu_cli.py write --root ./store --content "夜班前记得吃香蕉" --token tok-1 --at 2026-12-07T10:00:00Z
 python -X utf8 -B scripts/lingshu_cli.py read  --root ./store --query 香蕉 --at 2026-12-07T12:00:00Z
+python -X utf8 -B scripts/lingshu_cli.py get   --root ./store --node-id node-1 --at 2026-12-07T12:00:00Z
 python -X utf8 -B scripts/lingshu_cli.py status --root ./store
 ```
 
-每条命令都输出一行 JSON，非零退出码表示失败。
+每条命令都输出一行 JSON，非零退出码表示失败。read 只给正文前 120 字并声明 body_length / truncated；要全文用 get（按 read 返回的 locator.node_id）。
 
 ## 数据落点
 
