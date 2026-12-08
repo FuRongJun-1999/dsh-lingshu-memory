@@ -44,11 +44,13 @@
 
 | A20 | P1（已确认：空库与损坏同签名） | 审计面 | status 损坏判定矩阵：正常库 / 可确认空库 / manifest 缺失或截断 / 必需 ACL 缺失或 null / 节点目录 chmod 000，逐个断言「健康/空库/损坏/不可判定」四态不串（把 A04、A19、A18 收进同一张矩阵） | 待第 4 轮探针 | OPEN |
 | A21 | 已验证通过 | 审计面 | ACL 读路径一致性：所有者与 bob 在正常、ACL 损坏、恢复后的点查/搜索行为；断言无效 ACL 不退化成公开、bob 不从响应或诊断里拿到私有内容或未授权元数据 | 待第 4 轮探针 | VERIFIED |
-| A22 | 部分通过（已建库 6/6；精确窗口待证，见 A24） | 审计面 | 并发/恢复窗口的状态一致性：提交与重启恢复期间并发采样 status 与 read；断言单次响应不混用不同版本的 manifest/修订/ACL | 待第 5 轮探针 | VERIFIED |
+| A22 | 已验证通过（确定性卡点 + retry 前视图断言） | 审计面 | 并发/恢复窗口的状态一致性：提交与重启恢复期间并发采样 status 与 read；断言单次响应不混用不同版本的 manifest/修订/ACL | 待第 5 轮探针 | VERIFIED |
 
 | A23 | P2 | 宿主接线 | DSH 宿主里的常驻适配器会话停止应答（同一时刻直起新进程 status 85ms、write 89ms），而两次 write 都在超时前已落盘 → 客户端超时重试会**重复归档**（同内容两条记录） | 2026-12-08 实测：cg 连续两次 60s 超时；随后记忆里出现两条同内容 round-3 条目；新进程 CLI 写入 89ms 成功 | OPEN |
 
-| A24 | P1（候选） | 审计面 | 确定性卡点：用仓内 fault_hook（manifest:before_replace / manifest:after_replace）真实 SIGKILL，替代调延时碰窗口；已建库与仅 init 两种起点各 ≥3 次确认命中，断言切换前读到完整旧提交、切换后读到完整新提交、下一次写入 2/2 且不误删 | 待第 6 轮（scripts/linux_process_kill.py） | OPEN |
+| A24 | 已验证通过（12/12 确认命中） | 审计面 | 确定性卡点：用仓内 fault_hook（manifest:before_replace / manifest:after_replace）真实 SIGKILL，替代调延时碰窗口；已建库与仅 init 两种起点各 ≥3 次确认命中，断言切换前读到完整旧提交、切换后读到完整新提交、下一次写入 2/2 且不误删 | 待第 6 轮（scripts/linux_process_kill.py） | VERIFIED |
+
+| A25 | P2（候选） | 审计面 | 同一对象 r0→r1 更新跨提交边界：before_replace 后当前版本仍是 r0、r1 不进已提交视图；after_replace 后当前版本是 r1 且（若承诺留历史）r0 仍可按修订 id 读 | 待第 8 轮（复核的 P1 建议） | OPEN |
 
 ## 轮次记录
 
@@ -119,3 +121,17 @@
 - 精确窗口改用确定性卡点（A24）：新修订已落最终路径、尚未执行 manifest rename 时暂停，父进程确认新修订可校验、正式 manifest 哈希未变，再 SIGKILL 写进程；测试钩子不得额外 fsync，否则会掩盖生产路径缺陷。判据：切换前完整旧提交可读、未提交修订不出现在已提交视图、下一写入 2/2 且 broken 0。
 - 第 6-10 轮：6 确定性卡点补 A22；7 A20 状态对照（仅 init / 首次写入中断 / 已提交库丢 manifest）；8 提交边界两侧（修订落位前、切换后回执前）；9 定点注入 IO 失败（修订写入、rename、目录 fsync）；10 并发读写叠加一次定点崩溃。
 - 修复优先级（第 11 轮起）：先修已证实的提交完整性缺陷；否则先修 A20 状态建模（用合法空 manifest 或持久化初始化标记区分「尚无提交」与「提交元数据损坏」，证据不足时报不可判定，不静默初始化）；最后加固恢复与孤儿清理，无缺陷则把卡点固化成回归。
+### 第 6 轮（A24 确定性卡点）
+
+- 12 次真实 SIGKILL 全部确认命中目标点（killed_stage 与目标一致、退出码 -9）：已建库与仅 init 两种起点 x manifest:before_replace / after_replace 各 3 次。
+- 杀后 retry 之前直接按 node 读已提交视图（不跑 retry）：
+
+| 起点 | 卡点 | status | node-1（anchor） | node-2（victim） |
+|---|---|---|---|---|
+| 已建库 | before_replace | 1/1、broken 0 | anchor body 可读 | NOT_FOUND_OR_DENIED（未提交不可见） |
+| 已建库 | after_replace | 2/2、broken 0 | anchor body 可读 | victim body 可读（提交可见） |
+| 仅 init | before_replace | 0/0、broken 0 | 不可见 | 不可见 |
+| 仅 init | after_replace | 1/1、broken 0 | victim body 可读 | 不可见 |
+
+- 两条 P0 不变量都对上了：未提交修订不进已提交视图；已提交修订不被恢复误删（anchor 与 victim 正文料号均在）。
+- 未做复核建议的 P1 样本（同一对象 r0→r1 更新跨提交边界），已记为 A25 留到第 8 轮。
