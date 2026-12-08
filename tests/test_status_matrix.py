@@ -152,4 +152,4 @@ class StatusMatrixTests(unittest.TestCase):
         if os.name == "nt":
             self.skipTest("file permissions are not enforced here")
         self.assertEqual(payload["integrity_state"], "indeterminate")
-        self.assertEqual(payload["integrity_detail"], "scan_error:PermissionError")
+        self.assertEqual(payload["integrity_detail"], "manifest_unreadable")
