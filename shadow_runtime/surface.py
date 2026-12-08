@@ -161,12 +161,14 @@ def store_status(root, tenant):
                 continue
             revisions += 1
     manifest = validated_manifest(root_path)
-    return {"root": str(root_path), "marker": marker_present(root_path),
-            "manifest_valid": manifest is not None, "tenant": tenant,
-            "node_revisions": revisions, "counts_scope": "this-tenant",
-            "broken_node_ids": broken[:10],
-            "shared": {"unreadable_revisions": shared_unreadable,
-                       "manifest": (root_path / "manifest.json").is_file()}}
+    return {"root": str(root_path), "status_schema": 1,
+            "marker": marker_present(root_path), "manifest_valid": manifest is not None,
+            "tenant": tenant, "node_revisions": revisions,
+            "counts_scope": "this-tenant",
+            "broken_count": len(broken), "broken_node_ids": broken[:10],
+            "store_wide": {"scope": "all-tenants",
+                           "unreadable_revisions": shared_unreadable,
+                           "manifest": (root_path / "manifest.json").is_file()}}
 
 
 def failure(exc):

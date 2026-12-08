@@ -21,7 +21,7 @@ from shadow_runtime import surface  # noqa: E402
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "lingshu-shadow-runtime"
-SERVER_VERSION = "0.1.0"
+SERVER_VERSION = "0.2.0"
 
 TOOLS = [
     {
@@ -290,7 +290,8 @@ def main(argv=None):
         raw = stream.readline(MAX_FRAME_BYTES + 1)
         if not raw:
             break
-        if len(raw) > MAX_FRAME_BYTES:
+        frame = raw.rstrip(b"\n")
+        if len(frame) > MAX_FRAME_BYTES:
             # Refuse the frame and drain the rest of that line, so the tail cannot be
             # mistaken for the next request.
             emit(error(None, -32600, "request too large: limit " + str(MAX_FRAME_BYTES) + " bytes"))

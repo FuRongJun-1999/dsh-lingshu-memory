@@ -14,12 +14,12 @@ python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal alice --tena
 
 | 项 | 状态 |
 |---|---|
-| 行协议直接驱动（initialize / tools/list / tools/call / ping） | **已实测**（`tests/test_mcp.py`，28 例，跑法与门禁同） |
+| 行协议直接驱动（initialize / tools/list / tools/call / ping） | **已实测**（`tests/test_mcp.py`，33 例，跑法与门禁同） |
 | 写入→检索→状态往返 | **已实测**（写回 `node_id`/`revision`，读回 1 条并给出 locator） |
 | 拒绝走 `isError: true` + `error_code` | **已实测**（`NOT_FOUND_OR_DENIED`） |
 | 未知工具/方法/坏行 | **已实测**（`-32602` / `-32601` / `-32700`，坏行后流不断） |
 | 官方 SDK 握手（Python mcp 1.30.0 / Node @modelcontextprotocol/sdk 1.32.2） | **由外部复测实测**（2026-12-07），不是本仓自测 |
-| DSH 宿主整链接线 | **已实测（2026-12-07）**：用 `dsh <profile> --patch <overlay> headless <任务>` 真实加载 @deepseek-ai/dsh-mcp-client，工具以 mcp__lingshu-memory__memory_{write,read,get,status} 暴露，写入回 node-1/rev 1，读回同 content_sha；web profile 已登记，需重启 DSH 生效 |
+| DSH 宿主整链接线 | **已实测（2026-12-07）**：用 `dsh <profile> --patch <overlay> <任务>`（headless 是 profile 名，不要写进任务文本） 真实加载 @deepseek-ai/dsh-mcp-client，工具以 mcp__lingshu-memory__memory_{write,read,get,status} 暴露，写入回 node-1/rev 1，读回同 content_sha；web profile 已登记，需重启 DSH 生效 |
 
 ## 读回的截断是显式声明的
 
@@ -30,7 +30,7 @@ python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal alice --tena
 
 ## 帧与入参的硬限制
 
-- 单帧上限 262,144 字节；超限回 -32600（message 为 request too large: limit 262144 bytes），流继续可用（旧 lab 的 256KB 上限已搬过来）。
+- 单帧上限 262,144 字节（**不含行尾换行**）：正好 262,144 字节的帧通过，262,145 被拒并回 -32600（message 为 request too large: limit 262144 bytes），流继续可用（旧 lab 的 256KB 上限已搬过来）。
 - 入参只接受 schema 里声明过的键，多余键回 -32602（unexpected argument: ...），不做静默忽略。
 - 参数类型错（如 limit 传字符串）回 -32602，客户端 SDK 侧表现为 MCPError。
 
@@ -58,7 +58,7 @@ typed call raised: MCPError limit must be an integer
 ~~~text
 node bin.js <profile> --patch lingshu_mcp_overlay.yml headless "<任务>"   # headless 本身就是 profile，别再传 --profile
 → 工具名: mcp__lingshu-memory__memory_get / memory_read / memory_status / memory_write
-→ memory_status: root=<store 根>, node_revisions=0, manifest=false
+→ memory_status: root=<store 根>, node_revisions=0, marker=true, manifest_valid=false, store_wide{manifest=true}
 → memory_write: commit_status=committed, node_id=node-1, revision=1, durability=process, audit=ok
 → memory_read: records=1, body=dsh-wiring-probe, body_length=16, truncated=false, locator id=node-1
 ~~~
@@ -110,3 +110,5 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 - 正文被改过一条时**整库读失败**（fail-closed，`INTEGRITY_FAILURE` + `next_action: inspect_store`）；
   `memory_status` 把该条记进 `broken_node_ids` 并从 `node_revisions` 里扣掉，按原始字节写回即可恢复。
 - `token` 是 1–128 字符，`content` 至少 1 字符且必须能编码成 UTF-8；越界回 `-32602` 并说明字段与边界。
+- `memory_status` 的 `status_schema` 目前是 1；字段集换过两次，客户端应按它判断版本，`serverInfo.version` 现在是 0.2.0。
+- 损坏规模看 `broken_count`（本租户坏条总数），`broken_node_ids` 只给 10 个样本；`store_wide` 明确标 `scope: all-tenants`，里面的计数不按租户过滤。
