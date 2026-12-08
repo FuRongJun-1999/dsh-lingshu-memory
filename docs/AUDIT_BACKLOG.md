@@ -52,6 +52,8 @@
 
 | A25 | P2（候选） | 审计面 | 同一对象 r0→r1 更新跨提交边界：before_replace 后当前版本仍是 r0、r1 不进已提交视图；after_replace 后当前版本是 r1 且（若承诺留历史）r0 仍可按修订 id 读 | 待第 8 轮（复核的 P1 建议） | OPEN |
 
+| A26 | P2（候选） | 审计面 | 恢复第三态 absent 的正对照缺口：shadow store 的崩溃路径只产出 committed/unknown；absent 来自 sandbox_runtime 的 durable cancel（lifecycle.py 的 return_original_cancel），目前只有单元测试覆盖，没有本审计口径的独立正对照 | 现有证据：tests/test_contracts_v2.py:243、sandbox_runtime/lifecycle.py:192 | OPEN |
+
 ## 轮次记录
 
 ### 第 1 轮（2026-12-08）
@@ -135,3 +137,10 @@
 
 - 两条 P0 不变量都对上了：未提交修订不进已提交视图；已提交修订不被恢复误删（anchor 与 victim 正文料号均在）。
 - 未做复核建议的 P1 样本（同一对象 r0→r1 更新跨提交边界），已记为 A25 留到第 8 轮。
+### 第 7 轮（A20 三态对照）
+
+- 起点只 init（探针未种子 anchor，故本组样本为「空库起点」；已建库基线见第 6 轮）。
+- **committed 正对照 3/3**：卡点 after_replace 被杀 → recovery 精确返回 committed；retry 前目标正文即可读（node-1），retry 返回 ok / return_original，视图与 reopened 一致（1/1、broken 0），没有多出修订。
+- **unknown 对照 3/3**：卡点 before_replace 被杀 → recovery 与 retry 都精确返回 unknown，retry 带 next_action query_same_token；目标正文在 retry 前后与 reopened 均不可见（0/0、broken 0），已提交集合与基线一致。
+- **absent 未取得独立正对照**：崩溃路径不产出 absent；absent 由 sandbox_runtime 的 durable cancel 产生，目前只有单元测试覆盖。记为 A26，留第 8 轮。
+- 附带观察：空库起点的 status 在杀前是 counts [0, null]（manifest 未建，A20 同签名），恢复后变 [0, 0]（清单已建）——同一库在窗口前后状态语义不同。
