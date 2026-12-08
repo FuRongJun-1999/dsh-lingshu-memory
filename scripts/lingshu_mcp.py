@@ -11,6 +11,7 @@ process serves exactly one caller identity.
 import argparse
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -286,6 +287,19 @@ def main(argv=None):
     args = parser.parse_args(argv)
     server = Server(args.root, args.tenant, args.principal, args.clearance, args.session)
     stream = sys.stdin.buffer
+    try:
+        return _serve(server, stream)
+    except BrokenPipeError:
+        # The client closed the pipe, so the session is over rather than broken. Point
+        # stdout at the void first: the interpreter flushes it again at exit.
+        try:
+            sys.stdout = open(os.devnull, "w", encoding="utf-8")
+        except OSError:
+            pass
+        return 0
+
+
+def _serve(server, stream):
     while True:
         raw = stream.readline(MAX_FRAME_BYTES + 1)
         if not raw:

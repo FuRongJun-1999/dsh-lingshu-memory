@@ -29,7 +29,8 @@ from framework.write_token import decide_write
 from sandbox_runtime.store import wordset
 from framework.ranking import early_intent, bucket_query_terms
 from shadow_runtime.audit import PayloadFreeAuditLog, inspect_audit
-from shadow_runtime.durability import ExclusiveFileLock, atomic_write_text, ensure_dir_durable, probe_platform_durability
+from shadow_runtime.durability import (ExclusiveFileLock, LockBusyError, atomic_write_text,
+                                        ensure_dir_durable, probe_platform_durability)
 
 
 _EVIDENCE_WORDS = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]+|[^\W_\u3400-\u9fff\uf900-\ufaff]+")
@@ -666,6 +667,34 @@ class ShadowMarkdownStore:
             )
 
     def execute(self, request: dict, context: dict, now: int, *, request_id: str = "req-1",
+                trusted_session_id: str | None = None, fault_hook=None, current_context_provider=None, current_now_provider=None) -> dict:
+        """Translate recoverable infrastructure failures into the response shape.
+
+        A lock contention and an I/O failure are both facts the caller can act on, so
+        they must arrive as an error_code, not as an exception the adapter can only
+        flatten into an internal error.
+        """
+        try:
+            return self._execute_core(request, context, now, request_id=request_id,
+                                      trusted_session_id=trusted_session_id, fault_hook=fault_hook,
+                                      current_context_provider=current_context_provider,
+                                      current_now_provider=current_now_provider)
+        except LockBusyError:
+            return self._infrastructure_failure(request, request_id, "LOCK_BUSY", "retry")
+        except OSError:
+            return self._infrastructure_failure(request, request_id, "IO_FAILURE", "retry_after_check")
+
+    def _infrastructure_failure(self, request, request_id, code, next_action):
+        kind = request.get("kind") if isinstance(request, dict) else None
+        scope = "read" if isinstance(kind, str) and kind.startswith("Read.") else "mutation"
+        return validate_full_response({
+            "version": "0.2-full", "request_id": request_id, "scope": scope, "outcome": "error",
+            "error_code": code, "next_action": next_action,
+            "snapshot_ref": None, "policy_generation": None, "records": None, "next_cursor": None,
+            "target": None, "historical_receipt": None, "selfcheck_aggregate": None,
+        })
+
+    def _execute_core(self, request: dict, context: dict, now: int, *, request_id: str = "req-1",
                 trusted_session_id: str | None = None, fault_hook=None, current_context_provider=None, current_now_provider=None) -> dict:
         if type(request) is dict and request.get("kind") == "Read.get":
             return self._read_get(request, context, now, request_id, current_context_provider, current_now_provider)
