@@ -223,3 +223,51 @@ class StatusMatrixTests(unittest.TestCase):
             self.skipTest("file permissions are not enforced here")
         self.assertEqual(payload["integrity_state"], "indeterminate")
         self.assertIn("scan_error", payload["integrity_detail"])
+
+    def test_mid_iteration_enoent_is_a_failed_scan(self):
+        from unittest.mock import patch
+        import sys
+        sys.path.insert(0, str(ROOT))
+        from shadow_runtime import surface
+
+        class FakeEntry(object):
+            name = "one"
+            path = "/unused/one"
+
+            def is_dir(self, follow_symlinks=False):
+                return False
+
+        def interrupted(_path):
+            def generator():
+                yield FakeEntry()
+                raise FileNotFoundError("vanished during enumeration")
+            return generator()
+
+        with patch("os.scandir", interrupted):
+            entries, error = surface._scan_nodes("/unused")
+        self.assertIsNone(entries)
+        self.assertEqual(error, "FileNotFoundError")
+
+    def test_dangling_nodes_link_is_indeterminate(self):
+        self.init()
+        nodes = self.root / "nodes"
+        if nodes.exists():
+            nodes.rmdir()
+        try:
+            nodes.symlink_to(self.root / "nowhere")
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks are not available here")
+        payload = self.status()
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+        self.assertIsNone(payload["orphan_revisions"])
+
+    def test_dangling_manifest_link_is_indeterminate(self):
+        self.init()
+        manifest = self.root / "manifest.json"
+        try:
+            manifest.symlink_to(self.root / "nowhere.json")
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks are not available here")
+        payload = self.status()
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+        self.assertEqual(payload["integrity_detail"], "manifest_broken_link")

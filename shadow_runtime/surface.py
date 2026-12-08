@@ -153,25 +153,38 @@ def store_ready(root):
 
 
 def _scan_nodes(root_path):
-    """One explicit enumeration of nodes/*; None means the walk did not finish."""
+    """One explicit enumeration of nodes/*; None means the walk did not finish.
+
+    Opening the directory and consuming it are separate steps: an ENOENT that
+    arrives after entries were already seen is a failed walk, not an empty one.
+    A link whose target is gone is "cannot tell", never "nothing there".
+    """
     nodes = pathlib.Path(root_path) / "nodes"
     try:
-        dirs = list(os.scandir(str(nodes)))
+        handle = os.scandir(str(nodes))
     except FileNotFoundError:
+        if nodes.is_symlink():
+            return None, "BrokenLinkError"
         return [], None
     except OSError as exc:
         return None, type(exc).__name__
     found = []
-    for entry in dirs:
-        try:
-            if not entry.is_dir(follow_symlinks=False):
-                continue
-            names = os.listdir(entry.path)
-        except OSError as exc:
-            return None, type(exc).__name__
-        found.append({"name": entry.name, "path": entry.path,
-                      "metas": [n for n in names if n.startswith("rev_") and n.endswith(".meta.json")],
-                      "bodies": [n for n in names if n.startswith("rev_") and n.endswith(".md")]})
+    try:
+        for entry in handle:
+            try:
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                names = os.listdir(entry.path)
+            except OSError as exc:
+                return None, type(exc).__name__
+            found.append({"name": entry.name, "path": entry.path,
+                          "metas": [n for n in names if n.startswith("rev_") and n.endswith(".meta.json")],
+                          "bodies": [n for n in names if n.startswith("rev_") and n.endswith(".md")]})
+    except OSError as exc:
+        # Entries already yielded are discarded: a partial walk cannot be a count.
+        return None, type(exc).__name__
+    finally:
+        handle.close()
     return found, None
 
 
@@ -181,6 +194,8 @@ def _read_manifest(root_path):
     try:
         raw_bytes = path.read_bytes()
     except FileNotFoundError:
+        if path.is_symlink():
+            return "broken_link", None
         return "absent", None
     except PermissionError:
         return "unreadable", None
@@ -227,6 +242,8 @@ def _integrity_state(root_path, manifest, manifest_state, scan_error, on_disk, v
         if manifest_state == "unknown":
             # We could not even ask whether the manifest is there.
             return "indeterminate", "manifest_state_unknown"
+        if manifest_state == "broken_link":
+            return "indeterminate", "manifest_broken_link"
         if manifest_state == "unreadable":
             # It exists but our view of it is blocked: that is not corruption evidence.
             return "indeterminate", "manifest_unreadable"
