@@ -156,3 +156,7 @@
 - 说明：契约里没有「按修订 id 读历史版本」的能力（Read.get 只返回当前修订），文档也未承诺，因此 A25 只按「当前版本切换」判，不再要求 r0 可按 id 读。
 - **A26 absent 正对照通过**：Operation.cancel（target_operation=Write.create、fencing_epoch=1）→ 回包 outcome error / error_code CANCELLED / next_action return_original_cancel / target commit_status absent + negative_basis durable_cancel；随后 recover 返回 absent + durable_cancel，同 token 重试仍回 CANCELLED。
 - 附带：该取消库的 status 仍是 marker false / manifest invalid / 0 修订（A20 未修，正常）。
+### 第 8 轮复核状态
+
+- 仍未取得：同一端点第 8 轮请求返回 HTTP 500 Internal Server Error（第 7 轮是 403）。两种都是服务端故障，不是我的输入问题。
+- A27 继续 OPEN；本轮结论仅由探针读数支撑，等复核恢复后补交叉检查。
