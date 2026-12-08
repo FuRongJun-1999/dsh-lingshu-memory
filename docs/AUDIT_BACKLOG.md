@@ -33,7 +33,7 @@
 | A12 | 已验证通过（有 A14） | 审计面 | stdio 帧预算与恢复：超限帧、未到换行的半帧、客户端短暂停读；断言超限后同进程下一帧可解析或有明确关闭约定 | 待第 2 轮探针 | VERIFIED |
 | A13 | P2（候选） | 审计面 | 已初始化库的损坏矩阵：manifest 截断、引用修订缺失、摘要不符、孤立修订，逐个验 status/read/write 的机器可判定性与不被静默重建 | 待第 3 轮探针 | OPEN |
 
-| A14 | P3（复核下调，若宿主因 rc=1 重跑则升 P2） | MCP | 客户端提前关闭 stdout（读取 4KB 后关闭）→ 服务端写 stdout 抛 BrokenPipeError，python 回溯打到 stderr、退出码 1；没有优雅收尾 | Linux 探针 big_response_early_close：rc=1、stderr 有 Traceback（lingshu_mcp.py:315 emit） | OPEN |
+| A14 | P3（复核下调，若宿主因 rc=1 重跑则升 P2） | MCP | 客户端提前关闭 stdout（读取 4KB 后关闭）→ 服务端写 stdout 抛 BrokenPipeError，python 回溯打到 stderr、退出码 1；没有优雅收尾 | Linux 探针 big_response_early_close：rc=1、stderr 有 Traceback（lingshu_mcp.py:315 emit） | FIXED |
 | A15 | 不改行为（补契约测试：已支持版本原样返回、未知版本回受支持版本、缺失/类型错误才 -32602） | MCP | initialize 对任意 protocolVersion（含 2025-06-18、1999-01-01）都回 2024-11-05，没有协商失败信号；规范允许，但客户端无法区分「不支持」与「默认」 | 探针 init_2025-06-18 / init_1999-01-01 | OPEN |
 | A16 | P3（先核对 help 是否承诺逗号分隔；若只少授权则不升级） | CLI | --readers 是 nargs=星号，传 alice,bob 会被当成单个读者名（写者不在其中即被拒），文档没写「空格分隔、不要逗号」 | 探针首次写 pub 失败：readers ['alice,bob'] | OPEN |
 
@@ -56,9 +56,11 @@
 
 | A27 | P3 | 流程 | 外部复核服务本轮不可用：连续两次 HTTP 403 Forbidden（同一端点、同一 key），第 7 轮未取得复核意见；按纪律记录为「未取得」，不冒充已复核 | 2026-12-08 实测：gpt_audit7.log / gpt_audit7b.log 均 HTTPError 403 | OPEN |
 
-| A28 | P2 | store/错误模型 | 存储层 I/O 失败（manifest rename、修订 rename 注入 EIO）以未捕获 OSError 冒出 store.execute，适配器只能归成 -32603 internal error；没有结构化错误码，也没有显式 commit_status=unknown，调用方分不清「I/O 故障」与「程序 bug」 | 探针 replace_manifest / replace_md：OSError 冒出，旧提交保全（1/1、old body） | OPEN |
+| A28 | P2 | store/错误模型 | 存储层 I/O 失败（manifest rename、修订 rename 注入 EIO）以未捕获 OSError 冒出 store.execute，适配器只能归成 -32603 internal error；没有结构化错误码，也没有显式 commit_status=unknown，调用方分不清「I/O 故障」与「程序 bug」 | 探针 replace_manifest / replace_md：OSError 冒出，旧提交保全（1/1、old body） | FIXED |
 
-| A30 | P2 | store/并发 | 跨进程写冲突时 LockBusyError 以异常冒出 store.execute（探针里两个并发写者直接拿到 LOCK_BUSY 回溯），没有结构化错误码；调用方只能看到 internal error，无法按契约重试 | 探针 round10 首版：两写者 child_error = LockBusyError: LOCK_BUSY | OPEN |
+| A30 | P2 | store/并发 | 跨进程写冲突时 LockBusyError 以异常冒出 store.execute（探针里两个并发写者直接拿到 LOCK_BUSY 回溯），没有结构化错误码；调用方只能看到 internal error，无法按契约重试 | 探针 round10 首版：两写者 child_error = LockBusyError: LOCK_BUSY | FIXED |
+
+| A31 | P3 | spec | spec/response_full.schema.json 的 error_code 枚举没有 LOCK_BUSY / LOCK_UNAVAILABLE / IO_FAILURE，本修复改走 RESOURCE_EXHAUSTED 与 INTEGRITY_FAILURE 映射；要不要把这些码正式加进 spec 待定（加就要动 spec 链与再基线） | 本轮修复新增的映射决定 | OPEN |
 
 ## 轮次记录
 
@@ -193,3 +195,10 @@
 - 读者元数据（creation_readers/current_readers/declared_sensitivity）缺失或非法计为坏修订：策略无法落实就不许报健康。
 - Linux 容器复验（非 root）：empty / indeterminate(no_store_marker) / healthy / corrupt(manifest_missing_with_data) / corrupt(truncated) / **indeterminate(scan_error:PermissionError)** 六格全对；chmod 000 不再让接口报 -32603。
 - 新增 6 个单元测试（空库、无 marker、健康、缺清单、截断清单、ACL 被删），test_mcp 由 35 → 41 例；status_schema 断言 2 → 3。
+### 修复 2（A14 + A28 + A30）
+
+- A14：adapter 主循环捕获 BrokenPipeError，清流后 exit 0。Linux 复验：批量 40 个 tools/list、读 4KB 后关 stdout → rc 0、stderr 空（修前 rc 1 + BrokenPipe 回溯）。
+- A30：store.execute 加包装层，LockBusyError → 结构化回包 outcome error / RESOURCE_EXHAUSTED / query_same_token。Linux 复验用真实文件锁占用（父进程持锁、子进程 0.2s 超时）→ 拿到结构化回包，不再抛异常。
+- A28：OSError → 结构化 INTEGRITY_FAILURE / query_same_token（I/O 可能落在清单替换之后，提交状态确实未知）。Linux 复验：manifest rename EIO → 结构化回包，调用轨迹显示失败点正是 manifest.json。
+- 口径选择（记 A31）：spec 的 error_code 枚举里没有 LOCK_BUSY / IO_FAILURE，所以没有新增码，改用现成的 RESOURCE_EXHAUSTED / INTEGRITY_FAILURE；是否正式加码留待定。
+- 门禁：test_shadow_runtime 21 例、test_mcp 41 例通过；全量门禁见本轮读数。
