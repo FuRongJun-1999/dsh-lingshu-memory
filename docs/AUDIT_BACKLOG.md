@@ -54,6 +54,8 @@
 
 | A26 | P2（候选） | 审计面 | 恢复第三态 absent 的正对照缺口：shadow store 的崩溃路径只产出 committed/unknown；absent 来自 sandbox_runtime 的 durable cancel（lifecycle.py 的 return_original_cancel），目前只有单元测试覆盖，没有本审计口径的独立正对照 | 现有证据：tests/test_contracts_v2.py:243、sandbox_runtime/lifecycle.py:192 | OPEN |
 
+| A27 | P3 | 流程 | 外部复核服务本轮不可用：连续两次 HTTP 403 Forbidden（同一端点、同一 key），第 7 轮未取得复核意见；按纪律记录为「未取得」，不冒充已复核 | 2026-12-08 实测：gpt_audit7.log / gpt_audit7b.log 均 HTTPError 403 | OPEN |
+
 ## 轮次记录
 
 ### 第 1 轮（2026-12-08）
@@ -144,3 +146,7 @@
 - **unknown 对照 3/3**：卡点 before_replace 被杀 → recovery 与 retry 都精确返回 unknown，retry 带 next_action query_same_token；目标正文在 retry 前后与 reopened 均不可见（0/0、broken 0），已提交集合与基线一致。
 - **absent 未取得独立正对照**：崩溃路径不产出 absent；absent 由 sandbox_runtime 的 durable cancel 产生，目前只有单元测试覆盖。记为 A26，留第 8 轮。
 - 附带观察：空库起点的 status 在杀前是 counts [0, null]（manifest 未建，A20 同签名），恢复后变 [0, 0]（清单已建）——同一库在窗口前后状态语义不同。
+### 第 7 轮复核状态
+
+- **未取得**：GPT 端点连续两次 403 Forbidden（同一 key、同一端点），不是超时也不是格式错误。按纪律第 1.2 条记录为未验证/未取得，不写成「复核通过」。
+- 已记 A27；服务恢复后补复核，重点问 absent 正对照的造法。
