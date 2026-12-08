@@ -115,10 +115,8 @@ class StatusMatrixTests(unittest.TestCase):
         finally:
             marker.unlink()
             marker.write_text(original, encoding="utf-8")
-        if symmetric["integrity_state"] == "indeterminate":
-            self.assertEqual(symmetric["integrity_detail"], "marker_is_symlink")
-        else:  # platforms without symlink support leave the original file in place
-            self.skipTest("symlinks are not available here")
+        self.assertEqual((symmetric["integrity_state"], symmetric["integrity_detail"]),
+                         ("indeterminate", "marker_is_symlink"))
 
     def test_legacy_fields_survive_a_missing_manifest(self):
         self.init()
