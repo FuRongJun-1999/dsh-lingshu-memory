@@ -196,7 +196,18 @@ class StatusMatrixTests(unittest.TestCase):
         self.assertIsNone(payload["node_revisions"])
 
     def test_lock_busy_counts_are_null(self):
-        payload = self.status()
+        import sys
+        sys.path.insert(0, str(ROOT))
+        from shadow_runtime.durability import ExclusiveFileLock
+        self.init()
+        lock = self.root / "locks" / "write.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        holder = ExclusiveFileLock(lock, timeout_s=5)
+        holder.__enter__()
+        try:
+            payload = self.status()
+        finally:
+            holder.__exit__(None, None, None)
         self.assertIsNone(payload["store_wide"]["unreadable_revisions"])
         self.assertIsNone(payload["node_revisions"])
 
