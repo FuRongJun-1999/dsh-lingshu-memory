@@ -58,6 +58,8 @@
 
 | A28 | P2 | store/错误模型 | 存储层 I/O 失败（manifest rename、修订 rename 注入 EIO）以未捕获 OSError 冒出 store.execute，适配器只能归成 -32603 internal error；没有结构化错误码，也没有显式 commit_status=unknown，调用方分不清「I/O 故障」与「程序 bug」 | 探针 replace_manifest / replace_md：OSError 冒出，旧提交保全（1/1、old body） | OPEN |
 
+| A30 | P2 | store/并发 | 跨进程写冲突时 LockBusyError 以异常冒出 store.execute（探针里两个并发写者直接拿到 LOCK_BUSY 回溯），没有结构化错误码；调用方只能看到 internal error，无法按契约重试 | 探针 round10 首版：两写者 child_error = LockBusyError: LOCK_BUSY | OPEN |
+
 ## 轮次记录
 
 ### 第 1 轮（2026-12-08）
@@ -174,3 +176,13 @@
 - 结论：**失败不被报成成功、旧提交不被破坏、无半截文件**——这三条都成立。
 - 新问题 A28（P2）：失败以裸 OSError 冒出，没有结构化错误码与 commit_status=unknown，适配器只能报 -32603。
 - 未覆盖：替换成功之后、目录 fsync 失败这一档（本轮注入落在写前的 ensure_dir fsync）；留第 10 轮或修复阶段补。
+### 第 10 轮（并发 + 一次定点崩溃）
+
+| 场景 | 种子 3 条是否保全 | victim 是否可见 | counts | broken | 采样里见过混合状态 |
+|---|---|---|---|---|---|
+| 卡点 before_replace | 是 | 否 | 3/3 | 0 | 否 |
+| 卡点 after_replace | 是 | 是（提交完成） | 4/4 | 0 | 否 |
+
+- 读侧采样只取到 2 次（落点太快），因此「不得见混合状态」这条只有弱样本；下次修复阶段补长时窗采样。
+- 新问题 A30（P2）：并发写冲突 LockBusyError 以异常冒出，无结构化错误码。
+- **审计 10 轮到此结束**（第 1-10 轮记录见上），进入修复阶段；修复优先级：先修的应当是 A20（状态四态，P1）、A18/A19（status 判损坏的同一族）、A14（BrokenPipe）、A28/A30（错误模型结构化）、A01（at 越界错码）、A07（CLI JSON 承诺）。
