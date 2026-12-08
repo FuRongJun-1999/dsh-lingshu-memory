@@ -119,13 +119,15 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 |---|---|---|
 | `status_schema` | 契约 | 2；字段集换过两次（1 → 2 起用 `expected_nodes` 并把 `shared` 改名 `store_wide`） |
 | `root` / `marker` / `manifest_valid` | 库级 | 根路径、标记是否有效、清单是否被加载器认 |
-| `node_revisions` | 本租户 | 正文与记录摘要对得上的修订数（不是盘上文件数） |
+| `node_revisions` | 本租户 | 验证通过的本租户修订数（与 `expected_revisions` 同口径，按修订计） |
+| `broken_count` | 本租户 | 验证失败的修订数（缺文件、元数据不符、摘要不符都计入） |
 | `expected_nodes` / `expected_revisions` | 本租户 | 清单声明的节点数 / 修订数（后者是 `active_revision` 之和）；清单不可用时为 `null` |
 | `broken_count` / `broken_node_ids` | 本租户 | 摘要不匹配的修订总数 / 最多 10 个样本 id |
+| `orphan_revisions` | 本租户 | 盘上存在但清单没有认领的修订数；清单无效时为 null |
 | `store_wide` | 全库 | `scope: all-tenants`；无法按租户归属的计数（`unreadable_revisions`、清单是否存在） |
 
 计数口径的边界：`expected_nodes` 来自清单（权威），`node_revisions` 与 `broken_count` 来自扫描；
-两者不能相加当成「应有修订数」——同一节点的历史修订、清单外残留文件都不在这两个口径里。
+两者的差就是坏修订数（`expected_revisions - node_revisions`）——同一节点的历史修订、清单外残留文件都不在这两个口径里。
 
 ## 帧分隔符
 

@@ -599,6 +599,8 @@ class McpProtocolRegressionTests(unittest.TestCase):
         read = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                                          "params": {"name": "memory_read", "arguments": {"query": "body"}}})
         self.assertEqual(read["error"]["code"], -32603)
+        self.assertEqual(read["error"]["message"], "INTEGRITY_FAILURE")
+        self.assertTrue(status["manifest_valid"])
         damaged.cleanup()
 
 if __name__ == "__main__":
