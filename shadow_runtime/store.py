@@ -680,9 +680,12 @@ class ShadowMarkdownStore:
                                       current_context_provider=current_context_provider,
                                       current_now_provider=current_now_provider)
         except LockBusyError:
-            return self._infrastructure_failure(request, request_id, "LOCK_BUSY", "retry")
+            # The store is busy, not broken: the caller can query the same token later.
+            return self._infrastructure_failure(request, request_id, "RESOURCE_EXHAUSTED", "query_same_token")
         except OSError:
-            return self._infrastructure_failure(request, request_id, "IO_FAILURE", "retry_after_check")
+            # An I/O failure may have landed after the manifest replace, so the commit
+            # state is genuinely unknown; querying the same token is the safe next step.
+            return self._infrastructure_failure(request, request_id, "INTEGRITY_FAILURE", "query_same_token")
 
     def _infrastructure_failure(self, request, request_id, code, next_action):
         kind = request.get("kind") if isinstance(request, dict) else None
