@@ -130,3 +130,26 @@ class StatusMatrixTests(unittest.TestCase):
         self.assertEqual(payload["node_revisions"], 0)
         self.assertIsNone(payload["expected_nodes"])
         self.assertEqual(payload["integrity_state"], "corrupt")
+
+    def test_invalid_manifest_without_revisions_is_not_empty(self):
+        self.init()
+        (self.root / "manifest.json").write_text("{", encoding="utf-8")
+        payload = self.status()
+        self.assertEqual(payload["integrity_state"], "corrupt")
+        self.assertEqual(payload["integrity_detail"], "manifest_invalid")
+
+    def test_unreadable_manifest_is_indeterminate(self):
+        self.init()
+        self.write()
+        manifest = self.root / "manifest.json"
+        original = manifest.read_text(encoding="utf-8")
+        os.chmod(manifest, 0o000)
+        try:
+            payload = self.status()
+        finally:
+            os.chmod(manifest, 0o644)
+            manifest.write_text(original, encoding="utf-8")
+        if os.name == "nt":
+            self.skipTest("file permissions are not enforced here")
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+        self.assertEqual(payload["integrity_detail"], "scan_error:PermissionError")

@@ -5,6 +5,7 @@ shape of the requests they send, nor in how they report a preview that had to be
 cut short, nor in which error codes a caller is allowed to see.
 """
 import datetime
+import os
 import hashlib
 import json
 import pathlib
@@ -149,6 +150,17 @@ def store_ready(root):
     return marker_present(root) or legacy_store(root)
 
 
+def _manifest_state(root_path):
+    """Three answers about manifest.json: present, absent, or we could not tell."""
+    try:
+        os.stat(str(pathlib.Path(root_path) / "manifest.json"))
+    except FileNotFoundError:
+        return "absent"
+    except OSError:
+        return "unknown"
+    return "present"
+
+
 def _exists_quietly(path):
     """A stat that may itself fail: an unreadable directory must not raise here."""
     try:
@@ -173,7 +185,7 @@ def _policy_metadata_intact(record):
     return True
 
 
-def _integrity_state(root_path, manifest, scan_error, on_disk, verified, expected_revisions, expected_nodes, broken_revisions):
+def _integrity_state(root_path, manifest, manifest_state, scan_error, on_disk, verified, expected_revisions, expected_nodes, broken_revisions):
     """Pick one of empty, healthy, corrupt, indeterminate, plus a short reason."""
     if scan_error is not None:
         return "indeterminate", "scan_error:" + scan_error
@@ -181,9 +193,15 @@ def _integrity_state(root_path, manifest, scan_error, on_disk, verified, expecte
         return "indeterminate", "marker_is_symlink"
     marker = marker_present(root_path)
     if manifest is None:
-        if on_disk is not None and on_disk > 0:
-            if (pathlib.Path(root_path) / "manifest.json").exists():
+        if manifest_state == "unknown":
+            # We could not even ask whether the manifest is there.
+            return "indeterminate", "manifest_state_unknown"
+        if manifest_state == "present":
+            # The manifest exists and does not validate: never call that empty.
+            if on_disk is not None and on_disk > 0:
                 return "corrupt", "manifest_invalid_with_data"
+            return "corrupt", "manifest_invalid"
+        if on_disk is not None and on_disk > 0:
             return "corrupt", "manifest_missing_with_data"
         if not marker:
             return "indeterminate", "no_store_marker"
@@ -236,6 +254,11 @@ def store_status(root, tenant):
                 body = directory / ("rev_%06d.md" % revision)
                 try:
                     record = json.loads(meta.read_text(encoding="utf-8"))
+                except FileNotFoundError:
+                    # Confirmed missing is corruption, not an unreadable view.
+                    broken_revisions += 1
+                    broken_nodes.append(node_id)
+                    continue
                 except (OSError, ValueError) as exc:
                     if _exists_quietly(meta):
                         shared_unreadable += 1
@@ -305,7 +328,8 @@ def store_status(root, tenant):
         except OSError as exc:
             on_disk = None
             scan_error = scan_error or type(exc).__name__
-    state, detail = _integrity_state(root_path, manifest, scan_error, on_disk,
+    manifest_state = _manifest_state(root_path)
+    state, detail = _integrity_state(root_path, manifest, manifest_state, scan_error, on_disk,
                                      verified, expected_revisions, expected_nodes, broken_revisions)
     return {"root": str(root_path), "status_schema": 3,
             "integrity_state": state, "integrity_detail": detail,
