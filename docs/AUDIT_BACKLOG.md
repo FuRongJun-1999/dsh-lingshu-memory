@@ -56,6 +56,8 @@
 
 | A27 | P3 | 流程 | 外部复核服务本轮不可用：连续两次 HTTP 403 Forbidden（同一端点、同一 key），第 7 轮未取得复核意见；按纪律记录为「未取得」，不冒充已复核 | 2026-12-08 实测：gpt_audit7.log / gpt_audit7b.log 均 HTTPError 403 | OPEN |
 
+| A28 | P2 | store/错误模型 | 存储层 I/O 失败（manifest rename、修订 rename 注入 EIO）以未捕获 OSError 冒出 store.execute，适配器只能归成 -32603 internal error；没有结构化错误码，也没有显式 commit_status=unknown，调用方分不清「I/O 故障」与「程序 bug」 | 探针 replace_manifest / replace_md：OSError 冒出，旧提交保全（1/1、old body） | OPEN |
+
 ## 轮次记录
 
 ### 第 1 轮（2026-12-08）
@@ -160,3 +162,15 @@
 
 - 仍未取得：同一端点第 8 轮请求返回 HTTP 500 Internal Server Error（第 7 轮是 403）。两种都是服务端故障，不是我的输入问题。
 - A27 继续 OPEN；本轮结论仅由探针读数支撑，等复核恢复后补交叉检查。
+### 第 9 轮（定点 IO 失败注入）
+
+| 注入点 | 结果 | 落盘状态 |
+|---|---|---|
+| manifest rename 失败（EIO） | OSError 冒出 store.execute | 旧提交保全：1/1、rev1、old body、broken 0 |
+| 修订文件 rename 失败（EIO） | OSError 冒出 | 新节点不可见（NOT_FOUND_OR_DENIED），旧提交完好 1/1 |
+| helper：replace 失败 | 抛异常 | 目标文件不存在、临时文件已清理（无半截文件） |
+| helper：目录 fsync 失败 | 抛异常 | 目标未创建（注入落在写前 ensure_dir，未覆盖「替换后 fsync 失败」这一档） |
+
+- 结论：**失败不被报成成功、旧提交不被破坏、无半截文件**——这三条都成立。
+- 新问题 A28（P2）：失败以裸 OSError 冒出，没有结构化错误码与 commit_status=unknown，适配器只能报 -32603。
+- 未覆盖：替换成功之后、目录 fsync 失败这一档（本轮注入落在写前的 ensure_dir fsync）；留第 10 轮或修复阶段补。
