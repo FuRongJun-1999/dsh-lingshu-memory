@@ -14,7 +14,7 @@ python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal alice --tena
 
 | 项 | 状态 |
 |---|---|
-| 行协议直接驱动（initialize / tools/list / tools/call / ping） | **已实测**（`tests/test_mcp.py`，33 例，跑法与门禁同） |
+| 行协议直接驱动（initialize / tools/list / tools/call / ping） | **已实测**（`tests/test_mcp.py`，35 例，跑法与门禁同） |
 | 写入→检索→状态往返 | **已实测**（写回 `node_id`/`revision`，读回 1 条并给出 locator） |
 | 拒绝走 `isError: true` + `error_code` | **已实测**（`NOT_FOUND_OR_DENIED`） |
 | 未知工具/方法/坏行 | **已实测**（`-32602` / `-32601` / `-32700`，坏行后流不断） |
@@ -107,10 +107,10 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 ## 三个行为约定
 
 - `readers` 传空数组等同「没给」：实际读者上限是服务端 principal，本服务不提供「谁都不可读」的写入。
-- 正文被改过一条时**整库读失败**（fail-closed，`INTEGRITY_FAILURE` + `next_action: inspect_store`）；
+- 正文被改过一条时**整库读失败**（fail-closed，`INTEGRITY_FAILURE`；MCP 侧只给 `code/message`，`next_action: inspect_store` 只出现在 CLI 的输出里）；
   `memory_status` 把该条记进 `broken_node_ids` 并从 `node_revisions` 里扣掉，按原始字节写回即可恢复。
 - `token` 是 1–128 字符，`content` 至少 1 字符且必须能编码成 UTF-8；越界回 `-32602` 并说明字段与边界。
-- `memory_status` 的 `status_schema` 目前是 1；字段集换过两次，客户端应按它判断版本，`serverInfo.version` 现在是 0.2.0。
+- `memory_status` 的 `status_schema` 目前是 2；字段集换过两次，客户端应按它判断版本，`serverInfo.version` 现在是 0.2.0。
 - 损坏规模看 `broken_count`（本租户坏条总数），`broken_node_ids` 只给 10 个样本；`store_wide` 明确标 `scope: all-tenants`，里面的计数不按租户过滤。
 
 ## memory_status 字段口径（status_schema: 2）
@@ -120,7 +120,7 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 | `status_schema` | 契约 | 2；字段集换过两次（1 → 2 起用 `expected_nodes` 并把 `shared` 改名 `store_wide`） |
 | `root` / `marker` / `manifest_valid` | 库级 | 根路径、标记是否有效、清单是否被加载器认 |
 | `node_revisions` | 本租户 | 正文与记录摘要对得上的修订数（不是盘上文件数） |
-| `expected_nodes` | 本租户 | 来自已验证清单的应有节点数；清单不可用时为 `null` |
+| `expected_nodes` / `expected_revisions` | 本租户 | 清单声明的节点数 / 修订数（后者是 `active_revision` 之和）；清单不可用时为 `null` |
 | `broken_count` / `broken_node_ids` | 本租户 | 摘要不匹配的修订总数 / 最多 10 个样本 id |
 | `store_wide` | 全库 | `scope: all-tenants`；无法按租户归属的计数（`unreadable_revisions`、清单是否存在） |
 

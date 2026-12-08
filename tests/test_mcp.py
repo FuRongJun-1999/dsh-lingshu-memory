@@ -572,5 +572,34 @@ class McpProtocolRegressionTests(unittest.TestCase):
                               ensure_ascii=True, sort_keys=True)
         self.assertIn("result", reply(line_fit.encode("utf-8") + b"\r\n"))
 
+    def test_status_flags_a_missing_revision_as_broken(self):
+        env = dict(os.environ, PYTHONUTF8="1")
+        damaged = tempfile.TemporaryDirectory()
+        subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "init",
+                        "--root", damaged.name], cwd=ROOT, check=True, capture_output=True,
+                       text=True, encoding="utf-8", env=env)
+        for index in range(3):
+            subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "write",
+                            "--root", damaged.name, "--content", "body %d" % index,
+                            "--token", "t-%d" % index, "--as-principal", "alice"], cwd=ROOT,
+                           check=True, capture_output=True, text=True, encoding="utf-8", env=env)
+        victim = sorted(Path(damaged.name, "nodes").glob("*"))[0]
+        node_id = json.loads(sorted(victim.glob("rev_*.meta.json"))[0].read_text(encoding="utf-8"))["node_id"]
+        for path in sorted(victim.glob("rev_*")):
+            path.unlink()
+        server = self.mcp.Server(damaged.name, "local", "alice", 2, "mcp")
+        status = json.loads(self.mcp.handle(
+            server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                     "params": {"name": "memory_status", "arguments": {}}})["result"]["content"][0]["text"])
+        self.assertEqual(status["expected_nodes"], 3)
+        self.assertEqual(status["expected_revisions"], 3)
+        self.assertEqual(status["node_revisions"], 2)
+        self.assertEqual(status["broken_count"], 1)
+        self.assertIn(node_id, status["broken_node_ids"])
+        read = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                         "params": {"name": "memory_read", "arguments": {"query": "body"}}})
+        self.assertEqual(read["error"]["code"], -32603)
+        damaged.cleanup()
+
 if __name__ == "__main__":
     unittest.main()
