@@ -153,3 +153,26 @@ class StatusMatrixTests(unittest.TestCase):
             self.skipTest("file permissions are not enforced here")
         self.assertEqual(payload["integrity_state"], "indeterminate")
         self.assertEqual(payload["integrity_detail"], "manifest_unreadable")
+
+    def test_missing_body_alone_is_corrupt(self):
+        self.init()
+        self.write()
+        self.body_paths()[0].unlink()
+        payload = self.status()
+        self.assertEqual(payload["integrity_state"], "corrupt")
+        self.assertEqual(payload["integrity_detail"], "broken_revisions")
+        self.assertEqual(payload["broken_count"], 1)
+
+    def test_unenumerable_nodes_dir_is_not_empty(self):
+        self.init()
+        self.write()
+        nodes = self.root / "nodes"
+        os.chmod(nodes, 0o000)
+        try:
+            payload = self.status()
+        finally:
+            os.chmod(nodes, 0o755)
+        if os.name == "nt":
+            self.skipTest("directory permissions are not enforced here")
+        self.assertNotEqual(payload["integrity_state"], "empty")
+        self.assertEqual(payload["integrity_state"], "indeterminate")

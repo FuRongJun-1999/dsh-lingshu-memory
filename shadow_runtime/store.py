@@ -99,6 +99,27 @@ def node_directory(root, node_id):
     return pathlib.Path(root) / "nodes" / _node_dir_key(node_id)
 
 
+def manifest_from_bytes(raw_bytes):
+    """Validate one read of manifest.json. None means invalid, never "cannot tell"."""
+    import json as _json
+    try:
+        raw = _json.loads(raw_bytes.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if type(raw) is not dict or set(raw) != EXPECTED_MANIFEST_KEYS:
+        return None
+    body = {k: v for k, v in raw.items() if k != "manifest_sha"}
+    try:
+        digest = _sha_obj(body)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    if digest != raw["manifest_sha"]:
+        return None
+    if not isinstance(body.get("nodes"), dict):
+        return None
+    return body
+
+
 def validated_manifest(root):
     """Return the manifest body when the file is a well-formed committed manifest.
 
@@ -111,9 +132,10 @@ def validated_manifest(root):
     if not path.is_file():
         return None
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw_bytes = path.read_bytes()
     except (OSError, ValueError):
         return None
+    return manifest_from_bytes(raw_bytes)
     if type(raw) is not dict or set(raw) != EXPECTED_MANIFEST_KEYS:
         return None
     body = {k: v for k, v in raw.items() if k != "manifest_sha"}

@@ -11,7 +11,8 @@ import json
 import pathlib
 import re
 
-from shadow_runtime.store import ShadowMarkdownStore, validated_manifest, node_directory
+from shadow_runtime.store import (ShadowMarkdownStore, manifest_from_bytes, node_directory,
+                                   validated_manifest)
 
 FAR = "2030-01-01T00:00:00Z"
 EARLIEST = "1970-01-01T00:00:00Z"
@@ -150,19 +151,42 @@ def store_ready(root):
     return marker_present(root) or legacy_store(root)
 
 
-def _manifest_state(root_path):
-    """present, absent, unreadable (it is there but we cannot open it), or unknown."""
+def _count_bodies(root_path):
+    """Enumerate nodes/*/rev_*.md explicitly; None means the enumeration did not finish."""
+    nodes = pathlib.Path(root_path) / "nodes"
+    try:
+        entries = list(os.scandir(str(nodes)))
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        return None
+    total = 0
+    for entry in entries:
+        try:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            total += len([name for name in os.listdir(entry.path)
+                          if name.startswith("rev_") and name.endswith(".md")])
+        except OSError:
+            return None
+    return total
+
+
+def _read_manifest(root_path):
+    """One read decides both presence and validity: (state, body)."""
     path = pathlib.Path(root_path) / "manifest.json"
     try:
-        with open(path, "rb") as handle:
-            handle.read(1)
+        raw_bytes = path.read_bytes()
     except FileNotFoundError:
-        return "absent"
+        return "absent", None
     except PermissionError:
-        return "unreadable"
+        return "unreadable", None
     except OSError:
-        return "unknown"
-    return "present"
+        return "unknown", None
+    body = manifest_from_bytes(raw_bytes)
+    if body is None:
+        return "invalid", None
+    return "present", body
 
 
 def _exists_quietly(path):
@@ -203,7 +227,7 @@ def _integrity_state(root_path, manifest, manifest_state, scan_error, on_disk, v
         if manifest_state == "unreadable":
             # It exists but our view of it is blocked: that is not corruption evidence.
             return "indeterminate", "manifest_unreadable"
-        if manifest_state == "present":
+        if manifest_state == "invalid":
             # The manifest exists and does not validate: never call that empty.
             if on_disk is not None and on_disk > 0:
                 return "corrupt", "manifest_invalid_with_data"
@@ -238,11 +262,7 @@ def store_status(root, tenant):
     shared_unreadable = 0
     known = set()
     scan_error = None
-    try:
-        manifest = validated_manifest(root_path)
-    except OSError as exc:
-        manifest = None
-        scan_error = scan_error or type(exc).__name__
+    manifest_state, manifest = _read_manifest(root_path)
     if manifest is not None:
         for node_id, entry in sorted(manifest["nodes"].items()):
             if not isinstance(entry, dict) or entry.get("tenant") != tenant:
@@ -285,6 +305,10 @@ def store_status(root, tenant):
                     continue
                 try:
                     digest = hashlib.sha256(body.read_bytes()).hexdigest()
+                except FileNotFoundError:
+                    broken_revisions += 1
+                    broken_nodes.append(node_id)
+                    continue
                 except OSError as exc:
                     scan_error = scan_error or type(exc).__name__
                     broken_revisions += 1
@@ -330,12 +354,9 @@ def store_status(root, tenant):
                 orphans += 1
     on_disk = None
     if scan_error is None:
-        try:
-            on_disk = len(list((root_path / "nodes").glob("*/rev_*.md"))) if (root_path / "nodes").exists() else 0
-        except OSError as exc:
-            on_disk = None
-            scan_error = scan_error or type(exc).__name__
-    manifest_state = _manifest_state(root_path)
+        on_disk = _count_bodies(root_path)
+        if on_disk is None:
+            scan_error = scan_error or "EnumerationError"
     state, detail = _integrity_state(root_path, manifest, manifest_state, scan_error, on_disk,
                                      verified, expected_revisions, expected_nodes, broken_revisions)
     return {"root": str(root_path), "status_schema": 3,
