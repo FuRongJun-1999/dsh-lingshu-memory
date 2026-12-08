@@ -463,5 +463,19 @@ class McpProtocolRegressionTests(unittest.TestCase):
         broken.cleanup()
 
 
+    def test_empty_readers_falls_back_to_the_principal(self):
+        server = self.mcp.Server(self.root, "local", "alice", 2, "mcp")
+        reply = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                         "params": {"name": "memory_write",
+                                                    "arguments": {"token": "t-empty-readers",
+                                                                  "content": "body", "readers": []}}})
+        self.assertFalse(reply["result"]["isError"], reply)
+        read = json.loads(self.mcp.handle(server, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                                  "params": {"name": "memory_read",
+                                                             "arguments": {"query": "body"}}}
+                                )["result"]["content"][0]["text"])
+        self.assertEqual(read["records"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

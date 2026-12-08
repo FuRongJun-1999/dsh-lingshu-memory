@@ -36,7 +36,7 @@ TOOLS = [
                 "token": {"type": "string", "minLength": 1, "maxLength": 128,
                           "description": "idempotency token; reuse returns the original receipt"},
                 "at": {"type": "string", "description": "instant, e.g. 2026-12-07T10:00:00Z"},
-                "readers": {"type": "array", "items": {"type": "string"}, "minItems": 1,
+                "readers": {"type": "array", "items": {"type": "string"}, 
                             "description": "reader ceiling; omitted or empty is the server principal"},
                 "sensitivity": {"type": "integer", "minimum": 0, "maximum": 3, "description": "defaults to 1"},
             },

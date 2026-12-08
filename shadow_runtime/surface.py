@@ -155,7 +155,8 @@ def store_status(root, tenant):
                 digest = hashlib.sha256(body.read_bytes()).hexdigest()
             except OSError:
                 digest = None
-            if digest != record.get("content_sha"):
+            recorded = record.get("content_sha")
+            if not isinstance(recorded, str) or digest != recorded:
                 broken.append(record.get("node_id"))
                 continue
             revisions += 1
