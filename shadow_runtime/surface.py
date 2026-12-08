@@ -184,7 +184,11 @@ def store_status(root, tenant):
     shared_unreadable = 0
     known = set()
     scan_error = None
-    manifest = validated_manifest(root_path)
+    try:
+        manifest = validated_manifest(root_path)
+    except OSError as exc:
+        manifest = None
+        scan_error = scan_error or type(exc).__name__
     if manifest is not None:
         for node_id, entry in sorted(manifest["nodes"].items()):
             if not isinstance(entry, dict) or entry.get("tenant") != tenant:
