@@ -124,3 +124,23 @@ class CliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class CliArgumentErrorTests(unittest.TestCase):
+    """A07: an argument error still prints the one-line JSON the CLI promises."""
+
+    def test_unknown_command_prints_json(self):
+        proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "frobnicate"],
+                              cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                              env=dict(os.environ, PYTHONUTF8="1"), timeout=60)
+        self.assertEqual(proc.returncode, 2)
+        payload = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual(payload["error_code"], "INVALID_ARGUMENT")
+        self.assertEqual(payload["outcome"], "error")
+
+    def test_missing_required_option_prints_json(self):
+        proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "write", "--token", "t"],
+                              cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                              env=dict(os.environ, PYTHONUTF8="1"), timeout=60)
+        self.assertEqual(proc.returncode, 2)
+        payload = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual(payload["error_code"], "INVALID_ARGUMENT")

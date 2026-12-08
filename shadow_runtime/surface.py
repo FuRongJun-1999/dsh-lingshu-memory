@@ -13,6 +13,8 @@ import re
 from shadow_runtime.store import ShadowMarkdownStore, validated_manifest, node_directory
 
 FAR = "2030-01-01T00:00:00Z"
+EARLIEST = "1970-01-01T00:00:00Z"
+FAR_SECONDS = 1893456000   # 2030-01-01T00:00:00Z; the store's far edge
 MAX_CONTENT_LENGTH = 65536
 REQUEST_BYTE_LIMIT = 131072   # framework/api.py refuses canonical requests above this
 STORE_MARKER = "store.json"
@@ -59,9 +61,14 @@ def parse_instant(text):
         value = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         moment = datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
-        return value, int(moment.timestamp())
+        stamp = int(moment.timestamp())
     except (ValueError, OverflowError) as exc:
         raise ValueError("INVALID_INSTANT") from exc
+    if not 0 <= stamp <= FAR_SECONDS:
+        # Outside the store's time domain. Say so here: letting the interval check
+        # see a reversed range used to surface as an integrity failure.
+        raise ValueError("INVALID_INSTANT")
+    return value, stamp
 
 
 def write_request(token, content, at, readers, sensitivity, source_id="adapter"):

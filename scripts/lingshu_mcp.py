@@ -52,7 +52,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {"type": "string"},
+                "query": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "lexical query; 1-4096 characters"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "defaults to 5"},
                 "at": {"type": "string", "description": "instant the query is resolved at"},
             },

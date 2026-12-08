@@ -690,3 +690,49 @@ class StoreIntegrityStateTests(unittest.TestCase):
         self.assertEqual(status["integrity_state"], "corrupt")
         self.assertEqual(status["integrity_detail"], "broken_revisions")
         self.assertGreaterEqual(status["broken_count"], 1)
+
+class InstantAndQueryBoundTests(unittest.TestCase):
+    """A01/A02: out-of-domain instants and unbounded queries are argument errors."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = self.temp.name
+        subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "init", "--root", self.root],
+                       cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8",
+                       env=dict(os.environ, PYTHONUTF8="1"))
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def call(self, name, arguments):
+        payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                              "params": {"name": name, "arguments": arguments}})
+        proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_mcp.py", "--root", self.root],
+                              cwd=ROOT, input=payload + "\n", capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", env=dict(os.environ, PYTHONUTF8="1"), timeout=60)
+        return json.loads([line for line in proc.stdout.splitlines() if line.strip()][0])
+
+    def test_write_before_epoch_is_invalid_instant(self):
+        reply = self.call("memory_write", {"token": "t1900", "content": "x", "at": "1900-01-01T00:00:00Z"})
+        self.assertEqual(reply["error"]["code"], -32602)
+        self.assertEqual(reply["error"]["message"], "INVALID_INSTANT")
+
+    def test_write_after_far_edge_is_invalid_instant(self):
+        reply = self.call("memory_write", {"token": "t2031", "content": "x", "at": "2031-01-01T00:00:00Z"})
+        self.assertEqual(reply["error"]["code"], -32602)
+        self.assertEqual(reply["error"]["message"], "INVALID_INSTANT")
+
+    def test_read_at_outside_domain_is_invalid_instant(self):
+        reply = self.call("memory_read", {"query": "x", "at": "1900-01-01T00:00:00Z"})
+        self.assertEqual(reply["error"]["code"], -32602)
+        self.assertEqual(reply["error"]["message"], "INVALID_INSTANT")
+
+    def test_empty_query_is_rejected_by_schema(self):
+        reply = self.call("memory_read", {"query": ""})
+        self.assertEqual(reply["error"]["code"], -32602)
+        self.assertIn("at least 1", reply["error"]["message"])
+
+    def test_long_query_is_rejected_by_schema(self):
+        reply = self.call("memory_read", {"query": "a" * 5000})
+        self.assertEqual(reply["error"]["code"], -32602)
+        self.assertIn("at most 4096", reply["error"]["message"])

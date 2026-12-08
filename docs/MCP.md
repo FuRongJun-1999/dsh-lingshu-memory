@@ -113,6 +113,11 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 - `memory_status` 的 `status_schema` 目前是 3；字段集换过两次，客户端应按它判断版本，`serverInfo.version` 现在是 0.2.0。
 - 损坏规模看 `broken_count`（本租户坏条总数），`broken_node_ids` 只给 10 个样本；`store_wide` 明确标 `scope: all-tenants`，里面的计数不按租户过滤。
 
+## 时间域与查询边界
+
+- `at` 只接受 1970-01-01T00:00:00Z 到 2030-01-01T00:00:00Z 之间的整数秒时刻；越界一律回 `INVALID_INSTANT`（-32602），不再表现为完整性故障或鉴权失败。
+- `memory_read` 的 `query` 限 1 到 4096 个字符，越界回 -32602 并在消息里写明上下界。
+
 ## memory_status 字段口径（status_schema: 3）
 
 | 字段 | 作用域 | 含义 |

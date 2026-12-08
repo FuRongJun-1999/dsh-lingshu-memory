@@ -78,8 +78,8 @@ def command_status(args):
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(prog="lingshu_cli", description="Isolated shadow runtime CLI")
-    subparsers = parser.add_subparsers(dest="command", required=True)
+    parser = JsonArgumentParser(prog="lingshu_cli", description="Isolated shadow runtime CLI")
+    subparsers = parser.add_subparsers(dest="command", required=True, parser_class=JsonArgumentParser)
 
     def common(target):
         target.add_argument("--root", required=True, help="store directory")
@@ -120,6 +120,16 @@ def build_parser():
     common(status)
     status.set_defaults(handler=command_status)
     return parser
+
+
+class JsonArgumentParser(argparse.ArgumentParser):
+    """Argument errors print the same one-line JSON the successful paths print."""
+
+    def error(self, message):
+        payload = {"outcome": "error", "error_code": "INVALID_ARGUMENT",
+                   "next_action": "fix_input", "detail": "argument error: " + message}
+        print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+        raise SystemExit(2)
 
 
 def main(argv):

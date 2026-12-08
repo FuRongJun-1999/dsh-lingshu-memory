@@ -18,13 +18,13 @@
 
 | 编号 | 严重度 | 领域 | 问题 | 证据 | 状态 |
 |---|---|---|---|---|---|
-| A01 | P1 | MCP/store | 写 at 晚于 2030-01-01T00:00:00Z 回 -32603 INTEGRITY_FAILURE；写 1900、读 1900/2400 回 AUTH_REQUIRED。根因：surface.FAR 固定 2030，REVERSED_INTERVAL 不在 KNOWN_CODES，时间越界没有前置校验 | Linux 探针 at_2030-01-01T00:00:01Z、at_1900、cli_read_1900/2400 | OPEN |
-| A02 | P2 | MCP | query 空串或 5 万字符都回 INVALID_ARGUMENT + detail variant，schema 没有 minLength/maxLength，客户端无法自查 | 探针 read_empty_query、read_long_query | OPEN |
+| A01 | P1 | MCP/store | 写 at 晚于 2030-01-01T00:00:00Z 回 -32603 INTEGRITY_FAILURE；写 1900、读 1900/2400 回 AUTH_REQUIRED。根因：surface.FAR 固定 2030，REVERSED_INTERVAL 不在 KNOWN_CODES，时间越界没有前置校验 | Linux 探针 at_2030-01-01T00:00:01Z、at_1900、cli_read_1900/2400 | FIXED |
+| A02 | P2 | MCP | query 空串或 5 万字符都回 INVALID_ARGUMENT + detail variant，schema 没有 minLength/maxLength，客户端无法自查 | 探针 read_empty_query、read_long_query | FIXED |
 | A03 | P3（待验证后决定 WONTFIX） | MCP | arguments: null 被当参数错误（-32602）；MCP 客户端常显式传 null，兼容性风险 | 探针 arguments_null | OPEN |
 | A04 | P1 | store/status | 删掉 manifest.json、盘上仍有修订时，status 报 node_revisions 0、expected_* null，没有 unusable 之类明示；同一时刻 read 直接 INTEGRITY_FAILURE | 探针 no_manifest_status / no_manifest_read | FIXED |
 | A05 | P3 | MCP | 2000 层嵌套 JSON 回 -32700（服务存活，但错误只说 recursion） | 探针 deep_2000 | OPEN |
 | A06 | P3 | store/marker | store.json 换成符号链接时被静默忽略（marker false），写入走 manifest 旧库路径成功；行为安全但输出矛盾 | 探针 marker_symlink_status / marker_symlink_write | OPEN |
-| A07 | P2 | CLI | argparse 失败（缺必填参数、未知子命令）rc=2 且不输出 JSON，与 QUICKSTART「每条命令都输出一行 JSON」矛盾 | 探针 cli_write_missing_content、cli_unknown | OPEN |
+| A07 | P2 | CLI | argparse 失败（缺必填参数、未知子命令）rc=2 且不输出 JSON，与 QUICKSTART「每条命令都输出一行 JSON」矛盾 | 探针 cli_write_missing_content、cli_unknown | FIXED |
 | A08 | P3 | CLI | get 查不到节点回 NOT_FOUND_OR_DENIED + next_action authenticate，而 CLI 身份固定，提示词误导 | 探针 cli_get_missing | OPEN |
 
 | A09 | 已验证通过 | 审计面 | 权限与可见性一致性：公开/私有/不存在三类样本，用所有者与低权限身份跑点查与搜索；断言私有不出现在低权限结果里、不可见与不存在等价、limit=1 不被不可见高排名记录挤掉 | 待第 2 轮探针 | VERIFIED |
@@ -202,3 +202,9 @@
 - A28：OSError → 结构化 INTEGRITY_FAILURE / query_same_token（I/O 可能落在清单替换之后，提交状态确实未知）。Linux 复验：manifest rename EIO → 结构化回包，调用轨迹显示失败点正是 manifest.json。
 - 口径选择（记 A31）：spec 的 error_code 枚举里没有 LOCK_BUSY / IO_FAILURE，所以没有新增码，改用现成的 RESOURCE_EXHAUSTED / INTEGRITY_FAILURE；是否正式加码留待定。
 - 门禁：test_shadow_runtime 21 例、test_mcp 41 例通过；全量门禁见本轮读数。
+### 修复 3（A01 + A02 + A07）
+
+- A01：surface.parse_instant 加时间域（1970-01-01 到 2030-01-01，含端点），域外一律 INVALID_INSTANT；不再因 REVERSED_INTERVAL 报 INTEGRITY_FAILURE，也不再因 AUTH_REQUIRED 假装是鉴权问题。
+- A02：memory_read 的 query 声明 minLength 1 / maxLength 4096，越界由 schema 检查先挡（-32602 + 具体上下界）。
+- A07：CLI 用 JsonArgumentParser，参数错误也打印一行 JSON（error_code INVALID_ARGUMENT、rc 2），脚本可以始终按 JSON 解析 stdout。
+- 新增测试：test_mcp 41 → 46（时间域 3 例 + query 边界 2 例），test_cli 7 → 9（未知子命令 / 缺必填参数）。

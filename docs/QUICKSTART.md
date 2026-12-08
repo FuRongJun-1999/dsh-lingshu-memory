@@ -54,3 +54,5 @@ python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal local-user
 python -X utf8 -B scripts/check_all.py
 python -X utf8 -B -m unittest discover -s tests -p "test_cli.py" -v
 ```
+
+参数错误也会打印一行 JSON（`error_code: INVALID_ARGUMENT`、退出码 2），所以脚本可以始终按 JSON 解析 stdout。
