@@ -171,7 +171,10 @@ def encode_cursor(binding, offset):
     The token has to survive a process boundary: every CLI call is a new process,
     so a process-local cursor table made page two unreachable.
     """
-    body = dict(binding)
+    # Only the fields the read path re-derives belong in the token; expires_at is
+    # part of the cursor object but not part of the binding, and including it made
+    # every recomputation differ.
+    body = {field: binding[field] for field in CURSOR_FIELDS if field in binding}
     body["offset"] = offset
     return "cur-" + _sha_obj(body)[:32] + "." + str(offset)
 
