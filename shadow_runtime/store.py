@@ -136,18 +136,6 @@ def validated_manifest(root):
     except (OSError, ValueError):
         return None
     return manifest_from_bytes(raw_bytes)
-    if type(raw) is not dict or set(raw) != EXPECTED_MANIFEST_KEYS:
-        return None
-    body = {k: v for k, v in raw.items() if k != "manifest_sha"}
-    try:
-        digest = _sha_obj(body)
-    except (ValueError, TypeError, RecursionError):
-        return None
-    if digest != raw["manifest_sha"]:
-        return None
-    if not isinstance(body.get("nodes"), dict):
-        return None
-    return body
 
 
 

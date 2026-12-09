@@ -110,7 +110,7 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 - 正文被改过一条时**整库读失败**（fail-closed，`INTEGRITY_FAILURE`；MCP 侧只给 `code/message`，`next_action: inspect_store` 只出现在 CLI 的输出里）；
   `memory_status` 把该条记进 `broken_node_ids` 并从 `node_revisions` 里扣掉，按原始字节写回即可恢复。
 - `token` 是 1–128 字符，`content` 至少 1 字符且必须能编码成 UTF-8；越界回 `-32602` 并说明字段与边界。
-- `memory_status` 的 `status_schema` 目前是 3；字段集换过两次，客户端应按它判断版本，`serverInfo.version` 现在是 1.0.0（产品版本；契约版本见 spec/core.json 的 0.2.0）。0。
+- `memory_status` 的 `status_schema` 目前是 3；字段集换过两次，客户端应按它判断版本，`serverInfo.version` 现在是 1.0.0（产品版本；契约版本见 spec/core.json 的 0.2.0）。
 - 损坏规模看 `broken_count`（本租户坏条总数），`broken_node_ids` 只给 10 个样本；`store_wide` 明确标 `scope: all-tenants`，里面的计数不按租户过滤。
 
 - 单帧 JSON 嵌套上限 64 层；更深一律 -32700 并在消息里点名上限（先做括号扫描，不进 json.loads）。
@@ -126,6 +126,9 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 3. 若原目标在仓外且必须共享，改为每次同步复制，而不是继续用链接。
 
 不接受的做法：让适配器跟随链接读写（会绕过「这是哪个库」的判断）。
+
+
+- `next_action: refresh_snapshot` 在 CLI 侧对应 `lingshu_cli.py refresh-index`（重建 `index/inverted.json`）。status 的 `index_state` 为 present / missing / invalid；缺失或损坏时 integrity_state 报 indeterminate（`index_unavailable`），刷新后回到 healthy。
 
 ## 时间域与查询边界
 
