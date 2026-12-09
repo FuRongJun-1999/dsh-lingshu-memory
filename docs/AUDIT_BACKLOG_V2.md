@@ -13,6 +13,9 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-08 | P2 | 诊断 | CLI 的 `--limit` 越界（1000/0/-5）回 `error_code: INVALID_ARGUMENT` + `detail: variant` + `next_action: inspect_store`——既没说真实原因（上限 100），又把调用方指向「查库」；MCP 同一场景明确回 `limit must be <= 100, got 1000` | OPEN |
+| V2-09 | P3 | 检索质量 | 中文检索按二元组切分，跨词边界也能命中：正文「今天天气很好我们出去走走」用 `好我` 查询命中 1 条（「很好」+「我们」的边界） | OPEN |
+| V2-10 | P3 | 检索质量 | 英文子串匹配无词边界：`lph` 命中 `alpha`；文档未写清是子串还是词匹配 | OPEN |
 | V2-07 | P2 | 并发 | 同一 token 的 6 路并发写全部返回 rc=0 且同一个 node_id（node-13/revision 1），但无法从回包判断是否只写了一条——需要读一次核对。属「重放安全」的正向证据，但回包没有标出哪些是重放（缺 `replayed: true` 之类），调用方分不清「我这次真的写了」与「这是别人的回执」 | OPEN |
 | V2-05 | P2 | 权限 | 写记录时若读者上限不含写者，操作被拒（rc=1 NOT_FOUND_OR_DENIED），回包 hint 却是「pass --as-principal and --clearance to act as another principal」——与真实原因（读者上限必须包含写者）无关。复现：`write --as-principal alice --readers bob` → 拒；`--readers alice bob` → 通过 | OPEN |
 | V2-06 | P3 | 文档 | 「写者必须留在读者上限内」这条规则在 docs/ 里没有任何说明，只体现在 `--readers bob` 的拒绝上；使用者只能靠试错发现 | OPEN |
@@ -46,3 +49,12 @@
 - 6 次随机时点 SIGKILL：库仍 healthy、13/13、broken 0；随后同 token 重放正常提交、读回 5 条正文。
 
 未通过：V2-07（重放与首次提交在回包里不可区分）。
+### 第 4 轮（索引与检索）
+
+通过项：
+- 大小写不敏感：`ALPHA` 命中 2 条，与 `alpha` 一致。
+- limit 上界：MCP `limit=1000/5000/100000` 一律 -32602 且文案带边界（`limit must be <= 100, got N`）。
+- `refresh-index` 输出为摘要四键（content_generation / index_sha / manifest_sha / policy_generation），不含倒排表。
+- 刷新前后检索结果一致（needle 各 1 条）。
+
+未通过：V2-08（CLI 诊断误导）、V2-09/V2-10（检索切分口径未写清）。
