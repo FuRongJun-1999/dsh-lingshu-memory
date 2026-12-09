@@ -114,6 +114,7 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 - 损坏规模看 `broken_count`（本租户坏条总数），`broken_node_ids` 只给 10 个样本；`store_wide` 明确标 `scope: all-tenants`，里面的计数不按租户过滤。
 
 - 单帧 JSON 嵌套上限 64 层；更深一律 -32700 并在消息里点名上限（先做括号扫描，不进 json.loads）。
+- 支持 JSON-RPC 批量（数组帧）。批量**属 2024-11-05**：MCP 在 2025-03-26 加入批量、2025-06-18 又移除，本服务协商的协议版本是 2024-11-05，所以保留。批量里每个元素单独处理，通知不回包；空数组 `[]` 回一条 `Invalid Request`；嵌套数组 `[[...]]` 同样回一条 `Invalid Request`（不把数组包进数组回，否则调用方对不上请求序号）；全是通知时整帧不回。
 - store.json 若是符号链接，视为不可信：memory_status 报 indeterminate / marker_is_symlink，写入回 STORE_NOT_INITIALISED（-32602）。
 ## 迁移：store.json 是符号链接时
 

@@ -268,7 +268,17 @@ def handle(server, message):
         return handle_one(server, message)
     if not message:
         return error(None, -32600, "Invalid Request")
-    replies = [reply for reply in (handle_one(server, item) for item in message) if reply is not None]
+    replies = []
+    for item in message:
+        if type(item) is list:
+            # A nested array is not a Request object. Answering it with a nested
+            # array put a batch inside a batch, so the caller could not line the
+            # replies up with the requests it sent.
+            replies.append(error(None, -32600, "Invalid Request"))
+            continue
+        reply = handle_one(server, item)
+        if reply is not None:
+            replies.append(reply)
     return replies or None
 
 
