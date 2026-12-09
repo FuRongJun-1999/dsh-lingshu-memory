@@ -13,6 +13,10 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-22 | P2 | 文档 | MCP.md 三处 status_schema 口径打架：第 113 行说 4、第 138 行标题写「status_schema: 3」、第 142 行表格写 3；实测 4 | OPEN |
+| V2-23 | P2 | 文档 | MCP.md:113 仍写 `serverInfo.version` 是 1.0.0，实测 1.0.2（1.0.1/1.0.2 两次改版本都没同步这行） | OPEN |
+| V2-24 | P2 | 定位 | README.md:5 写「不是已发布的1.0运行时」，但 GitHub 上已发 v1.0.0/v1.0.1/v1.0.2 三个 Release；仓库自述与发布事实矛盾 | OPEN |
+| V2-25 | P3 | 文档 | QUICKSTART.md 没有提到 `refresh-index` 子命令（实测存在且可用），索引坏掉时用户查不到修复手段 | OPEN |
 | V2-19 | P2 | 分发 | 没有安装入口：制品里没有 pyproject.toml / setup.py / package.json，`pip install --dry-run` rc=1。使用者只能「解包 + 调 scripts/lingshu_cli.py 绝对路径」，而发布说明把它当可安装包描述 | OPEN |
 | V2-20 | P3 | 分发 | 制品把 `tests/`、`.github/` 一起打进去（393 个文件 / 656,964 字节），没有 sdist/wheel 的裁剪口径；文档没写「制品就是 git archive」 | OPEN |
 | V2-21 | P3 | 文档 | 没有 CHANGELOG.md，只有三份 RELEASE_NOTES_*.md；升级时「1.0 → 1.0.1 → 1.0.2 改了什么」要靠翻文件 | OPEN |
@@ -109,3 +113,12 @@
 - 升级与回滚：旧库被新代码续写 2/2 healthy；快照覆盖后 1/1 healthy；库目录整体搬走仍 healthy。
 
 未通过：V2-19（无安装入口）、V2-20（制品未裁剪）、V2-21（无 CHANGELOG）。
+### 第 9 轮（文档与声明一致性）
+
+通过项：
+- 工具集一致：实际 4 个（write/read/get/status），MCP.md 提到的也是这 4 个，无多余无缺失。
+- 内容上限一致：65536 字符 committed、65537 报 CONTENT_TOO_LONG，与文档「65536 Unicode code points」吻合。
+- CLI 子命令一致：QUICKSTART 提到的 init/write/read/get/status 全部存在（refresh-index 是文档漏写，不是命令缺失）。
+- 文档里的错误码全部落在 KNOWN_CODES 内（只有 DSH_HOME/QUICKSTART/RECOVERY 三个非错误码词被正则误捕）。
+
+未通过：V2-22/V2-23（MCP.md 内部与实物不一致）、V2-24（README 定位与发布事实矛盾）、V2-25（refresh-index 未写）。
