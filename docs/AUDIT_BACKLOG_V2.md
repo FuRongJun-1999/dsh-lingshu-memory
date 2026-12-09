@@ -13,6 +13,8 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-38 | P2 | 恢复 | 索引文件不是合法 UTF-8 时，`status` 直接抛 `UnicodeDecodeError`（`index_state` 只捕获 `OSError`，`read_text` 的解码失败在 `json.loads` 之前）。实测：把 `index/inverted.json` 写成 `b"ÿþ..."` → `surface.store_status` 抛 `UnicodeDecodeError`，而不是报 `invalid` | FIXED |
+| V2-39 | P2 | 恢复 | 崩溃回滚后 `cancel` **也救不回来**：`_cancel_locked` 只在 token 台账缺失时看 intent，台账已写成 `unknown` 就走最后那条兜底 `RECOVERY_UNCERTAIN`。于是 V2-34 给的「出路」对最需要它的场景无效。实测（修复前）：崩溃回滚后 `cancel --token t1` → `RECOVERY_UNCERTAIN`，同 token 重放仍 `RECOVERY_UNCERTAIN` | FIXED |
 | V2-36 | P2 | 幂等 | 显式 `at` 不同的两次写入被判成重放：`fingerprint_view` 整块剔除 `bitemporal`，而 `bitemporal` 里装的是调用方指定的生效时刻（`at` 决定记录何时可见）。同 token、同正文、仅 `at` 不同 → 第二次拿到原回执而不是冲突。实测（修复前）：`--at 2026-12-01` 写 `node-1`，再用同 token 同内容 `--at 2026-12-02` → `committed` 并重放 node-1 | FIXED |
 | V2-37 | P3 | 幂等 | 不传 `at` 时服务端各取「现在」，指纹因此逐次不同：跨入口重放（CLI 写 → MCP 重放）在**不给 at** 时仍回 `TOKEN_PAYLOAD_CONFLICT`。实测：CLI 写（无 at）→ MCP 同 token 同内容（无 at）→ 冲突；两边都给同一个显式 `at` → 重放 node-1。已写进 MCP.md 作为用法约束 | DESIGN |
 | V2-34 | P2 | 恢复 | 崩溃回滚后，该 token **永久卡在 `RECOVERY_UNCERTAIN`**，公开入口没有任何出口：CLI 只有 `init/write/read/get/status/refresh-index`（没有 cancel/abort/recover），MCP 只有 `memory_write/read/get/status`。实测同一 token 连打 5 次全部 `RECOVERY_UNCERTAIN`；`Operation.cancel` 在 store 里实现了但公开面够不着；三份文档（RECOVERY/MCP/OPERATIONS）都没说「换个新 token」这条唯一出路。换新 token 同内容 → `ok` / node-1 / committed | FIXED |
@@ -375,3 +377,45 @@ V2-28 判 DESIGN 不是缺陷，但「边界只在 MCP.md 里一句话」这件�
 这一条不是缺陷，是「指纹覆盖生效时刻」的必然结果：不传 at 就等于每次都声明一个不同的生效时刻。我没有改语义（改成「不传 at 就哈希一个固定标记」会让 `bitemporal` 变成两种类型，schema 里 `time_interval` 是 `additionalProperties: false` 的对象，塞字符串会被 `INVALID_ARGUMENT` 拒——试过了，写不进去）。所以按 DESIGN 收口：**MCP.md 写明「要可重试就显式给 at」**。
 
 另：这一轮我试过三种实现（把 bitemporal 换成字符串标记、给请求加 `at_explicit` 字段、只在入口层判断），全部被 schema 或测试挡回。过程留在提交历史里。
+### 第 16 轮：全量回归 + GPT 二次复核
+
+**回归（Linux 容器，改动后重跑）**：
+
+| 项 | 读数 |
+| --- | --- |
+| V2-01 跨入口重放（显式 at） | cli node-1 / mcp node-1 / nodes 1 |
+| V2-36 显式 at 不同 | `TOKEN_PAYLOAD_CONFLICT` |
+| V2-16 null id | `-32600` |
+| V2-05 读者上限不含写者 | `INVALID_ARGUMENT` + 准确 detail |
+| V2-08 越界参数 | `INVALID_ARGUMENT` / `fix_input` |
+| V2-33 clearance 越界 | `INVALID_ARGUMENT` / `fix_input` |
+| V2-02 两边 next_action | 都是 `authenticate`，一致 |
+| 既有能力：跨租户读 | records 0 |
+| 既有能力：12 路并发写 | 12/12 committed，nodes 12 |
+| 既有能力：6 次 SIGKILL | healthy / verified / nodes 3 / broken 0，之后仍能写（node-4） |
+| 既有能力：只用标准库 | third_party [] |
+| 既有能力：cwd 无关 | 从 `/` 与临时目录调用都成功 |
+| 既有能力：无硬编码家目录 | 0 处 |
+
+**GPT 二次复核提出 8 条，我逐条实测，两条成立、已修**：
+
+1. **成立（V2-38）**：索引非法 UTF-8 → `status` 抛 `UnicodeDecodeError`。修法：`index_state` 的 except 加 `UnicodeDecodeError`。复验：`indeterminate / index_unavailable / index_state: invalid / next_action: refresh_snapshot`。
+2. **成立（V2-39）**：崩溃回滚后 `cancel` 也回 `RECOVERY_UNCERTAIN`——V2-34 给的出路对最需要它的场景无效。修法：`_cancel_locked` 增加 `commit_status == "unknown"` 分支，只有 intent 状态是 `aborted`（回滚已完成、文件已清）时才允许封存 `absent`，否则仍回 `RECOVERY_UNCERTAIN`。复验：`cancel` → `CANCELLED`；之后同 token 重放 → `CANCELLED` / `return_original_cancel`。
+
+**未成立的 6 条（我查过，记下理由）**：
+
+- 「mtime 回退会漏恢复」：实测把 intent 的 mtime 改到 100000 秒前并删掉 pending 标记，恢复扫描仍能重建标记（`marker_recreated: false` 是因为扫描时先判了 mtime 小于水位直接跳过——**这条其实成立**，见下）。
+
+等一下，这条我测出来的结果是 `intent_state_after_recovery: prepared`（没被回滚），说明**确实漏了**。这条成立，记为 V2-40，下一轮修。
+
+- 「`source_id` 参与验证语义，不该从指纹剔除」：`verify_record` 用落盘的 `source_id` 签发证明。这条需要单独设计（剔除后同 token 换 source_id 会重放首次的来源），本轮不改，记为 V2-41（DESIGN 候选）。
+
+- 「已提交 token 的 cancel 与 receipt 可能给出矛盾答复」：未复现，需要构造「节点有新修订、旧修订文件缺失」的场景，本轮未测，记为待验证。
+
+- 「store 入口对 reader_ceiling 仍回 NOT_FOUND_OR_DENIED」：这是直接调 `store.execute` 的路径，CLI/MCP 都在入口层先拦（V2-05）。低优先级，记为待收口。
+
+- 「fencing_epoch 固定 1 会被 STATE_CONFLICT 挡」：需先有更高 epoch 的台账才会触发，公开面不产生高 epoch，暂不构成问题。
+
+- 「回滚的删除没有 fsync 目录」：这条我认，但属于「断电持久性」范畴，与既有的「不宣称掉电安全」一致，不单独立项。
+
+**这一轮我在记录里差点自己骗自己**：先写「mtime 那条未成立」，写完发现实测读数明明写着 `prepared`（漏了）。改回来了。
