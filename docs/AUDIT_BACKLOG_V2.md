@@ -13,9 +13,10 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-33 | P2 | 诊断 | 非法身份（`clearance` 超出 0–3、字段缺失）被报成 `AUTH_REQUIRED` + `next_action: authenticate`，而它其实是调用方传错了参数：照着提示去「重新认证」只会拿同一个坏参数再来一次。实测 `--clearance 4 / 99 / -1` 三种都是 rc=1 `AUTH_REQUIRED`；底层 `store.execute` 直接调用同样返回 `AUTH_REQUIRED`，不是 CLI 包装问题 | FIXED |
 | V2-32 | P3 | 隐私 | `memory_status` 的计数是**租户口径**而不是可见性口径：bob 读 `memory_read` 回 records=0，但 status 回 `node_revisions: 5` / `expected_nodes: 5`（alice 写的 5 条 bob 完全不可读的私有记录）。同租户的低权限主体能看见自己读不到的记录条数及其增长 | OPEN |
 | V2-31 | P2 | 权限 | token 可作跨主体的「内容确认预言机」：bob 用 alice 的 token + 猜到的内容重放，会以 bob 身份新建一条节点（node-2）并回 `node_id`；若内容猜错则回 TOKEN_PAYLOAD_CONFLICT。bob 由此可确认自己猜的 alice 私有正文是否命中。实测：alice 写 `TOP SECRET alpha`（readers=alice、sensitivity=3）→ bob 用同 token 同内容重放 → committed node-2，bob 读回 records=1；alice 的 node-1 对 bob 仍不可见 | WITHDRAWN |
-| V2-28 | P2 | 身份来源 | 审计只验证了「给定身份后的隔离」，没有验证身份从哪来：DSH 宿主如何绑定 tenant/principal/clearance，普通调用方能否改写；CLI 与适配器的身份都是命令行参数，谁能启动适配器、谁能访问库目录未界定 | OPEN |
+| V2-28 | P2 | 身份来源 | 审计只验证了「给定身份后的隔离」，没有验证身份从哪来：DSH 宿主如何绑定 tenant/principal/clearance，普通调用方能否改写；CLI 与适配器的身份都是命令行参数，谁能启动适配器、谁能访问库目录未界定 | DESIGN |
 | V2-29 | P2 | 授权顺序 | 未验证可见性过滤是否先于 limit 与排序生效（先取 100 条再过滤 → 可见记录被挤出）；也未验证同租户低权限身份能从 status、错误与 token 回执里看到什么 | FIXED |
 | V2-30 | P3 | 崩溃窗口 | 只用随机 SIGKILL 做了冒烟；未用确定性故障注入覆盖「记录 / token 台账 / 索引」三条持久化边界，也未逐个对账提交成功但回执丢失的情形 | OPEN |
 | V2-26 | P3 | 验证边界 | 门禁里的 `PRODUCTION RUNTIME GATES: NOT_RUN (isolated synthetic stores are not production acceptance)` 是一行说明而非一项检查，发布说明与 README 都引用了它，但没有测试保证这句话仍然成立 | OPEN |
@@ -233,3 +234,24 @@ agree = {same_code: true, same_next_action: true}
 ```
 
 契约字段两边一致；CLI 多一个 hint，MCP 不加（MCP 的调用方是宿主，不需要这句提示）。
+### 第 13 轮：V2-28 判为设计选择 + V2-33 新增并修好
+
+**V2-28（身份来源）判 DESIGN，不是缺陷。** 实测：`--as-principal alice --clearance 3` 能读到 alice 的私有记录（CLI 与 MCP 都是），`--tenant` 换成别的租户读不到。也就是说**身份完全是自我声明**。但这条 `docs/MCP.md` 已经写明：
+
+```text
+边界 1. 无认证：谁能启动进程谁就是这个身份。不要把它直接暴露到网络。
+```
+
+所以它不是「实现了却漏了认证」，而是「明确声明不做认证」。审计要做的不是把它当缺陷，而是把这条边界补到 SECURITY.md（现在 SECURITY.md 只写「本仓当前是设计与规格工具」，没说身份是自我声明）。
+
+**V2-19（无安装入口）我判断不该由我定。** 实测仓里没有 pyproject.toml / package.json；README 写的是「标准库，无需安装依赖，在仓库根运行」，没有承诺可 pip 安装；`RELEASE_NOTES_1.0.md:5` 那句「写给要安装或升级库的人看」措辞含糊但不是安装承诺。加不加打包入口是分发形态的决定，用户已明确「npm 包不发」，我不自己替他决定要不要加 pyproject.toml——保持 OPEN，等他一句话。
+
+**V2-33（新，P2，已修）**：非法身份被报成 `AUTH_REQUIRED`。
+
+修法：把 `context_shape` 的失败与「now 过期」的失败分开——前者回 `INVALID_ARGUMENT` + `fix_input`，后者仍回 `AUTH_REQUIRED` + `authenticate`。Linux 复验（改后）：
+
+```text
+clearance 4 / 5 / 99 / -1 → INVALID_ARGUMENT, next_action: fix_input
+```
+
+门禁：661 tests PASS。

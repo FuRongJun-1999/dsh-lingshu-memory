@@ -833,6 +833,18 @@ class ShadowMarkdownStore:
         req = validate_v2_request(request)
         try:
             ctx = context_shape(context)
+        except ValueError:
+            # A malformed identity claim (clearance out of range, missing field) is a
+            # caller mistake, not a failed authentication: telling the caller to
+            # authenticate sends them back with the same bad argument.
+            scope = "read" if req["kind"].startswith("Read.") and req["kind"] != "Read.receipt" else ("receipt" if req["kind"] == "Read.receipt" else ("cancel" if req["kind"] == "Operation.cancel" else ("selfcheck" if req["kind"] == "SelfCheck" else "mutation")))
+            return validate_full_response({
+                "version": "0.2-full", "request_id": request_id, "scope": scope, "outcome": "error",
+                "error_code": "INVALID_ARGUMENT", "next_action": "fix_input",
+                "snapshot_ref": None, "policy_generation": None, "records": None, "next_cursor": None,
+                "target": None, "historical_receipt": None, "selfcheck_aggregate": None,
+            })
+        try:
             if type(now) is not int or not 0 <= now < ctx["expires_at"]:
                 raise ValueError("AUTH_REQUIRED")
         except ValueError:
