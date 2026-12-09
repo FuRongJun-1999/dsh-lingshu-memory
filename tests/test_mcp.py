@@ -497,16 +497,16 @@ class McpProtocolRegressionTests(unittest.TestCase):
         self.assertEqual(status["node_revisions"], 0)
         self.assertEqual(status["broken_count"], 12)
         self.assertEqual(len(status["broken_node_ids"]), 10)
-        self.assertEqual(status["status_schema"], 2)
+        self.assertEqual(status["status_schema"], 3)
         self.assertIn("store_wide", status)
         self.assertNotIn("shared", status)
         damaged.cleanup()
 
-    def test_server_version_tracks_the_contract(self):
+    def test_server_version_tracks_the_product(self):
         server = self.mcp.Server(self.root, "local", "alice", 2, "mcp")
         hello = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
                                           "params": {}})
-        self.assertEqual(hello["result"]["serverInfo"]["version"], "0.2.0")
+        self.assertEqual(hello["result"]["serverInfo"]["version"], "1.0.0")
 
     def test_frame_limit_accepts_exactly_the_limit_and_rejects_one_more(self):
         base = {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {"pad": ""}}
@@ -605,3 +605,193 @@ class McpProtocolRegressionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class StoreIntegrityStateTests(unittest.TestCase):
+    """A20: the four states must be distinguishable, not just counted."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = self.temp.name
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def cli(self, *args):
+        proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", *args,
+                               "--root", self.root], cwd=ROOT, capture_output=True, text=True,
+                              encoding="utf-8", env=dict(os.environ, PYTHONUTF8="1"), timeout=60)
+        return proc
+
+    def status(self):
+        payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                              "params": {"name": "memory_status", "arguments": {}}})
+        proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_mcp.py",
+                               "--root", self.root], cwd=ROOT, input=payload + "\n", capture_output=True,
+                              text=True, encoding="utf-8", errors="replace",
+                              env=dict(os.environ, PYTHONUTF8="1"), timeout=60)
+        lines = [line for line in proc.stdout.splitlines() if line.strip()]
+        reply = json.loads(lines[0])
+        return json.loads(reply["result"]["content"][0]["text"])
+
+    def write(self, token, body):
+        self.assertEqual(self.cli("write", "--content", body, "--token", token).returncode, 0)
+
+    def private_meta(self):
+        for meta in sorted((Path(self.root) / "nodes").rglob("rev_*.meta.json")):
+            record = json.loads(meta.read_text(encoding="utf-8"))
+            if record.get("creation_readers") == ["alice"] or record.get("creating_readers") == ["alice"]:
+                return meta, record
+        return None, None
+
+    def test_initialised_store_without_records_is_empty(self):
+        self.assertEqual(self.cli("init").returncode, 0)
+        status = self.status()
+        self.assertEqual(status["integrity_state"], "empty")
+        self.assertEqual(status["integrity_detail"], "initialised_without_records")
+
+    def test_unknown_directory_without_marker_is_indeterminate(self):
+        status = self.status()
+        self.assertEqual(status["integrity_state"], "indeterminate")
+        self.assertEqual(status["integrity_detail"], "no_store_marker")
+
+    def test_healthy_store_reports_healthy(self):
+        self.assertEqual(self.cli("init").returncode, 0)
+        self.write("t1", "alpha body")
+        status = self.status()
+        self.assertEqual(status["integrity_state"], "healthy")
+        self.assertEqual(status["status_schema"], 3)
+        self.assertEqual(status["node_revisions"], status["expected_revisions"])
+
+    def test_manifest_removed_with_data_is_corrupt(self):
+        self.assertEqual(self.cli("init").returncode, 0)
+        self.write("t1", "alpha body")
+        (Path(self.root) / "manifest.json").unlink()
+        status = self.status()
+        self.assertEqual(status["integrity_state"], "corrupt")
+        self.assertEqual(status["integrity_detail"], "manifest_missing_with_data")
+
+    def test_truncated_manifest_is_corrupt(self):
+        self.assertEqual(self.cli("init").returncode, 0)
+        self.write("t1", "alpha body")
+        manifest = Path(self.root) / "manifest.json"
+        manifest.write_text(manifest.read_text(encoding="utf-8")[:20], encoding="utf-8")
+        status = self.status()
+        self.assertEqual(status["integrity_state"], "corrupt")
+
+    def test_stripped_acl_metadata_is_corrupt(self):
+        self.assertEqual(self.cli("init").returncode, 0)
+        self.cli("write", "--content", "secret body", "--token", "priv", "--readers", "alice",
+                 "--as-principal", "alice", "--clearance", "3")
+        meta, record = self.private_meta()
+        self.assertIsNotNone(meta, "expected a private record with alice as reader")
+        stripped = {k: v for k, v in record.items() if k not in ("creation_readers", "creating_readers", "current_readers")}
+        meta.write_text(json.dumps(stripped), encoding="utf-8")
+        status = self.status()
+        self.assertEqual(status["integrity_state"], "corrupt")
+        self.assertEqual(status["integrity_detail"], "broken_revisions")
+        self.assertGreaterEqual(status["broken_count"], 1)
+
+class InstantAndQueryBoundTests(unittest.TestCase):
+    """A01/A02: out-of-domain instants and unbounded queries are argument errors."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = self.temp.name
+        subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "init", "--root", self.root],
+                       cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8",
+                       env=dict(os.environ, PYTHONUTF8="1"))
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def call(self, name, arguments):
+        payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                              "params": {"name": name, "arguments": arguments}})
+        proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_mcp.py", "--root", self.root],
+                              cwd=ROOT, input=payload + "\n", capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", env=dict(os.environ, PYTHONUTF8="1"), timeout=60)
+        return json.loads([line for line in proc.stdout.splitlines() if line.strip()][0])
+
+    def test_write_before_epoch_is_invalid_instant(self):
+        reply = self.call("memory_write", {"token": "t1900", "content": "x", "at": "1900-01-01T00:00:00Z"})
+        self.assertEqual(reply["error"]["code"], -32602)
+        self.assertEqual(reply["error"]["message"], "INVALID_INSTANT")
+
+    def test_write_after_far_edge_is_invalid_instant(self):
+        reply = self.call("memory_write", {"token": "t2031", "content": "x", "at": "2031-01-01T00:00:00Z"})
+        self.assertEqual(reply["error"]["code"], -32602)
+        self.assertEqual(reply["error"]["message"], "INVALID_INSTANT")
+
+    def test_read_at_outside_domain_is_invalid_instant(self):
+        reply = self.call("memory_read", {"query": "x", "at": "1900-01-01T00:00:00Z"})
+        self.assertEqual(reply["error"]["code"], -32602)
+        self.assertEqual(reply["error"]["message"], "INVALID_INSTANT")
+
+    def test_empty_query_is_rejected_by_schema(self):
+        reply = self.call("memory_read", {"query": ""})
+        self.assertEqual(reply["error"]["code"], -32602)
+        self.assertIn("at least 1", reply["error"]["message"])
+
+    def test_long_query_is_rejected_by_schema(self):
+        reply = self.call("memory_read", {"query": "a" * 5000})
+        self.assertEqual(reply["error"]["code"], -32602)
+        self.assertIn("at most 4096", reply["error"]["message"])
+
+class ProtocolPolishTests(unittest.TestCase):
+    """A05/A06/A15: deep nesting, symlinked marker and version negotiation."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = self.temp.name
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def converse(self, messages):
+        payload = "\n".join(messages) + "\n"
+        proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_mcp.py", "--root", self.root],
+                              cwd=ROOT, input=payload, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", env=dict(os.environ, PYTHONUTF8="1"), timeout=60)
+        return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+
+    def test_deep_nesting_names_the_limit(self):
+        depth = 2000
+        frame = '{"jsonrpc":"2.0","id":1,"method":"ping","params":' + '{"n":' * depth + '"x"' + '}' * depth + '}'
+        reply = self.converse([frame])[0]
+        self.assertEqual(reply["error"]["code"], -32700)
+        self.assertIn("nesting deeper than 64", reply["error"]["message"])
+
+    def test_symlinked_marker_is_refused_and_indeterminate(self):
+        subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "init", "--root", self.root],
+                       cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8",
+                       env=dict(os.environ, PYTHONUTF8="1"))
+        marker = Path(self.root) / "store.json"
+        target = Path(self.root) / "elsewhere.json"
+        target.write_text('{"format": 1, "tenant": "local"}\n', encoding="utf-8")
+        marker.unlink()
+        try:
+            marker.symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks are not available here")
+        write = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                            "params": {"name": "memory_write", "arguments": {"token": "t", "content": "x"}}})
+        status = json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                             "params": {"name": "memory_status", "arguments": {}}})
+        replies = self.converse([write, status])
+        self.assertEqual(replies[0]["error"]["code"], -32602)
+        self.assertEqual(replies[0]["error"]["message"], "STORE_NOT_INITIALISED")
+        payload = json.loads(replies[1]["result"]["content"][0]["text"])
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+        self.assertEqual(payload["integrity_detail"], "marker_is_symlink")
+
+    def test_initialize_answers_supported_version(self):
+        supported = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                                           "clientInfo": {"name": "p", "version": "0"}}})
+        unknown = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "initialize",
+                              "params": {"protocolVersion": "2099-01-01", "capabilities": {},
+                                         "clientInfo": {"name": "p", "version": "0"}}})
+        bare = json.dumps({"jsonrpc": "2.0", "id": 3, "method": "initialize", "params": {}})
+        replies = self.converse([supported, unknown, bare])
+        for reply in replies:
+            self.assertEqual(reply["result"]["protocolVersion"], "2024-11-05")

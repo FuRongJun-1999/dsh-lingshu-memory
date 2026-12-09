@@ -1,0 +1,272 @@
+"""A34: freeze the four-state matrix, the legacy-field meaning and the marker layouts."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+ENV = dict(os.environ, PYTHONUTF8="1")
+
+
+def run(*args):
+    return subprocess.run([sys.executable, "-X", "utf8", "-B", *args], cwd=ROOT, capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", env=ENV, timeout=60)
+
+
+class StatusMatrixTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def init(self):
+        self.assertEqual(run("scripts/lingshu_cli.py", "init", "--root", str(self.root)).returncode, 0)
+
+    def write(self, token="t1", body="alpha body", principal="alice", clearance="3", readers=None):
+        args = ["scripts/lingshu_cli.py", "write", "--root", str(self.root), "--content", body,
+                "--token", token, "--as-principal", principal, "--clearance", clearance]
+        if readers:
+            args += ["--readers", *readers]
+        self.assertEqual(run(*args).returncode, 0)
+
+    def status(self):
+        payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                              "params": {"name": "memory_status", "arguments": {}}})
+        proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_mcp.py",
+                               "--root", str(self.root), "--principal", "alice", "--clearance", "3"],
+                              cwd=ROOT, input=(payload + chr(10)).encode(), capture_output=True, env=ENV)
+        reply = json.loads(proc.stdout.decode().splitlines()[0])
+        return json.loads(reply["result"]["content"][0]["text"])
+
+    def body_paths(self):
+        return sorted((self.root / "nodes").rglob("rev_*.md"))
+
+    def test_matrix_healthy_and_empty(self):
+        self.init()
+        empty = self.status()
+        self.assertEqual((empty["integrity_state"], empty["integrity_detail"]), ("empty", "initialised_without_records"))
+        self.write()
+        healthy = self.status()
+        self.assertEqual((healthy["integrity_state"], healthy["integrity_detail"]), ("healthy", "verified"))
+        # legacy fields keep their old meaning for readers that never heard of integrity_state
+        self.assertEqual(healthy["status_schema"], 3)
+        self.assertEqual(healthy["node_revisions"], healthy["expected_revisions"])
+        self.assertEqual(healthy["broken_count"], 0)
+        self.assertTrue(healthy["manifest_valid"])
+
+    def test_matrix_digest_mismatch_is_corrupt(self):
+        self.init()
+        self.write()
+        body = self.body_paths()[0]
+        body.write_text("tampered body", encoding="utf-8")
+        payload = self.status()
+        self.assertEqual(payload["integrity_state"], "corrupt")
+        self.assertGreaterEqual(payload["broken_count"], 1)
+        # a corrupt store refuses new writes instead of quietly rebuilding itself
+        self.assertNotEqual(run("scripts/lingshu_cli.py", "write", "--root", str(self.root),
+                                "--content", "beta body", "--token", "t2",
+                                "--as-principal", "alice", "--clearance", "3").returncode, 0)
+
+    def test_matrix_missing_manifest_with_data_is_corrupt(self):
+        other = tempfile.TemporaryDirectory()
+        try:
+            root = Path(other.name)
+            subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "init",
+                            "--root", str(root)], cwd=ROOT, check=True, capture_output=True, env=ENV)
+            subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", "write",
+                            "--root", str(root), "--content", "alpha body", "--token", "t1",
+                            "--as-principal", "alice", "--clearance", "3"], cwd=ROOT, check=True,
+                           capture_output=True, env=ENV)
+            (root / "manifest.json").unlink()
+            payload = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_mcp.py",
+                                      "--root", str(root), "--principal", "alice", "--clearance", "3"],
+                                     cwd=ROOT, input=(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                                  "params": {"name": "memory_status",
+                                                                             "arguments": {}}}) + chr(10)).encode(),
+                                     capture_output=True, env=ENV)
+            reply = json.loads(payload.stdout.decode().splitlines()[0])
+            status = json.loads(reply["result"]["content"][0]["text"])
+            self.assertEqual(status["integrity_detail"], "manifest_missing_with_data")
+        finally:
+            other.cleanup()
+
+    def test_matrix_indeterminate_without_marker(self):
+        self.assertEqual(self.status()["integrity_state"], "indeterminate")
+
+    def test_matrix_marker_layouts(self):
+        self.init()
+        self.write()
+        marker = self.root / "store.json"
+        self.assertTrue(self.status()["marker"])
+        original = marker.read_text(encoding="utf-8")
+        marker.unlink()
+        try:
+            marker.symlink_to(self.root / "elsewhere.json")
+        except (OSError, NotImplementedError):
+            marker.write_text(original, encoding="utf-8")
+            self.skipTest("symlinks are not available here")
+        try:
+            symmetric = self.status()
+        finally:
+            marker.unlink()
+            marker.write_text(original, encoding="utf-8")
+        self.assertEqual((symmetric["integrity_state"], symmetric["integrity_detail"]),
+                         ("indeterminate", "marker_is_symlink"))
+
+    def test_legacy_fields_survive_a_missing_manifest(self):
+        self.init()
+        self.write()
+        (self.root / "manifest.json").unlink()
+        payload = self.status()
+        # an older reader only knows these four fields; they must not claim health
+        self.assertFalse(payload["manifest_valid"])
+        self.assertEqual(payload["node_revisions"], 0)
+        self.assertIsNone(payload["expected_nodes"])
+        self.assertEqual(payload["integrity_state"], "corrupt")
+
+    def test_invalid_manifest_without_revisions_is_not_empty(self):
+        self.init()
+        (self.root / "manifest.json").write_text("{", encoding="utf-8")
+        payload = self.status()
+        self.assertEqual(payload["integrity_state"], "corrupt")
+        self.assertEqual(payload["integrity_detail"], "manifest_invalid")
+
+    def test_unreadable_manifest_is_indeterminate(self):
+        self.init()
+        self.write()
+        manifest = self.root / "manifest.json"
+        original = manifest.read_text(encoding="utf-8")
+        os.chmod(manifest, 0o000)
+        try:
+            payload = self.status()
+        finally:
+            os.chmod(manifest, 0o644)
+            manifest.write_text(original, encoding="utf-8")
+        if os.name == "nt":
+            self.skipTest("file permissions are not enforced here")
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+        self.assertEqual(payload["integrity_detail"], "manifest_unreadable")
+
+    def test_missing_body_alone_is_corrupt(self):
+        self.init()
+        self.write()
+        self.body_paths()[0].unlink()
+        payload = self.status()
+        self.assertEqual(payload["integrity_state"], "corrupt")
+        self.assertEqual(payload["integrity_detail"], "broken_revisions")
+        self.assertEqual(payload["broken_count"], 1)
+
+    def test_unenumerable_nodes_dir_is_not_empty(self):
+        self.init()
+        self.write()
+        nodes = self.root / "nodes"
+        os.chmod(nodes, 0o000)
+        try:
+            payload = self.status()
+        finally:
+            os.chmod(nodes, 0o755)
+        if os.name == "nt":
+            self.skipTest("directory permissions are not enforced here")
+        self.assertNotEqual(payload["integrity_state"], "empty")
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+
+    def test_status_without_view_reports_nulls(self):
+        """The no-view payload must not pretend any count is zero.
+
+        Real lock contention is exercised by the Linux probe (see AUDIT_BACKLOG A30):
+        a held lock makes a store write answer RESOURCE_EXHAUSTED, and the same
+        contention makes this payload the answer for status.
+        """
+        import sys
+        sys.path.insert(0, str(ROOT))
+        from shadow_runtime import surface
+        payload = surface._status_without_view(self.root, "lock_busy_view")
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+        self.assertEqual(payload["integrity_detail"], "lock_busy_view")
+        for key in ("node_revisions", "expected_nodes", "expected_revisions", "broken_count", "orphan_revisions"):
+            self.assertIsNone(payload[key])
+        self.assertIsNone(payload["store_wide"]["unreadable_revisions"])
+        self.assertIsNone(payload["manifest_valid"])
+        self.assertEqual(payload["root"], str(self.root))
+
+    def test_unenumerable_untracked_dir_is_not_zero(self):
+        self.init()
+        hidden = self.root / "nodes" / "untracked"
+        hidden.mkdir(parents=True)
+        (hidden / "rev_000001.md").write_text("orphan", encoding="utf-8")
+        os.chmod(hidden, 0o000)
+        try:
+            payload = self.status()
+        finally:
+            os.chmod(hidden, 0o755)
+        if os.name == "nt":
+            self.skipTest("directory permissions are not enforced here")
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+        self.assertIsNone(payload["orphan_revisions"])
+
+    def test_unreadable_body_is_indeterminate_not_corrupt(self):
+        self.init()
+        self.write()
+        body = self.body_paths()[0]
+        os.chmod(body, 0o000)
+        try:
+            payload = self.status()
+        finally:
+            os.chmod(body, 0o644)
+        if os.name == "nt":
+            self.skipTest("file permissions are not enforced here")
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+        self.assertIn("scan_error", payload["integrity_detail"])
+
+    def test_mid_iteration_enoent_is_a_failed_scan(self):
+        from unittest.mock import patch
+        import sys
+        sys.path.insert(0, str(ROOT))
+        from shadow_runtime import surface
+
+        class FakeEntry(object):
+            name = "one"
+            path = "/unused/one"
+
+            def is_dir(self, follow_symlinks=False):
+                return False
+
+        def interrupted(_path):
+            def generator():
+                yield FakeEntry()
+                raise FileNotFoundError("vanished during enumeration")
+            return generator()
+
+        with patch("os.scandir", interrupted):
+            entries, error = surface._scan_nodes("/unused")
+        self.assertIsNone(entries)
+        self.assertEqual(error, "FileNotFoundError")
+
+    def test_dangling_nodes_link_is_indeterminate(self):
+        self.init()
+        nodes = self.root / "nodes"
+        if nodes.exists():
+            nodes.rmdir()
+        try:
+            nodes.symlink_to(self.root / "nowhere")
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks are not available here")
+        payload = self.status()
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+        self.assertIsNone(payload["orphan_revisions"])
+
+    def test_dangling_manifest_link_is_indeterminate(self):
+        self.init()
+        manifest = self.root / "manifest.json"
+        try:
+            manifest.symlink_to(self.root / "nowhere.json")
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks are not available here")
+        payload = self.status()
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+        self.assertEqual(payload["integrity_detail"], "manifest_broken_link")

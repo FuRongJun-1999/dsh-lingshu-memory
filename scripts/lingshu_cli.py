@@ -28,7 +28,12 @@ def command_init(args):
 
 def command_write(args):
     at, now_int = surface.parse_instant(args.at)
-    readers = sorted(set(args.readers or [args.as_principal]))
+    readers = list(args.readers or [])
+    if any("," in reader for reader in readers):
+        print(json.dumps({"outcome": "error", "error_code": "INVALID_ARGUMENT", "next_action": "fix_input",
+                          "detail": "--readers takes space-separated names, not commas"}, sort_keys=True))
+        raise SystemExit(2)
+    readers = sorted(set(readers or [args.as_principal]))
     store = surface.open_store(args.root)
     result = store.execute(surface.write_request(args.token, args.content, at, readers, args.sensitivity),
                            surface.context(args.as_principal, args.tenant, args.clearance), now_int,
@@ -78,8 +83,8 @@ def command_status(args):
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(prog="lingshu_cli", description="Isolated shadow runtime CLI")
-    subparsers = parser.add_subparsers(dest="command", required=True)
+    parser = JsonArgumentParser(prog="lingshu_cli", description="Isolated shadow runtime CLI")
+    subparsers = parser.add_subparsers(dest="command", required=True, parser_class=JsonArgumentParser)
 
     def common(target):
         target.add_argument("--root", required=True, help="store directory")
@@ -122,6 +127,25 @@ def build_parser():
     return parser
 
 
+class JsonArgumentParser(argparse.ArgumentParser):
+    """Argument errors print the same one-line JSON the successful paths print."""
+
+    def error(self, message):
+        payload = {"outcome": "error", "error_code": "INVALID_ARGUMENT",
+                   "next_action": "fix_input", "detail": "argument error: " + message}
+        print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+        raise SystemExit(2)
+
+
+def _cli_hint(payload):
+    """The CLI has a fixed caller, so "authenticate" is not an action a user can take."""
+    if isinstance(payload, dict) and payload.get("next_action") == "authenticate":
+        payload = dict(payload)
+        payload["next_action"] = "none"
+        payload["hint"] = "pass --as-principal and --clearance to act as another principal"
+    return payload
+
+
 def main(argv):
     args = build_parser().parse_args(argv)
     try:
@@ -130,7 +154,7 @@ def main(argv):
         failure = surface.failure(error)
         code, payload = 1, {"root": args.root, "outcome": "error", **failure,
                             "next_action": "inspect_store"}
-    print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+    print(json.dumps(_cli_hint(payload), ensure_ascii=False, sort_keys=True))
     return code
 
 

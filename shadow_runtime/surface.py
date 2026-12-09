@@ -5,14 +5,19 @@ shape of the requests they send, nor in how they report a preview that had to be
 cut short, nor in which error codes a caller is allowed to see.
 """
 import datetime
+import os
 import hashlib
 import json
 import pathlib
 import re
 
-from shadow_runtime.store import ShadowMarkdownStore, validated_manifest, node_directory
+from shadow_runtime.durability import ExclusiveFileLock, LockBusyError
+from shadow_runtime.store import (ShadowMarkdownStore, manifest_from_bytes, node_directory,
+                                   validated_manifest)
 
 FAR = "2030-01-01T00:00:00Z"
+EARLIEST = "1970-01-01T00:00:00Z"
+FAR_SECONDS = 1893456000   # 2030-01-01T00:00:00Z; the store's far edge
 MAX_CONTENT_LENGTH = 65536
 REQUEST_BYTE_LIMIT = 131072   # framework/api.py refuses canonical requests above this
 STORE_MARKER = "store.json"
@@ -59,9 +64,14 @@ def parse_instant(text):
         value = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         moment = datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
-        return value, int(moment.timestamp())
+        stamp = int(moment.timestamp())
     except (ValueError, OverflowError) as exc:
         raise ValueError("INVALID_INSTANT") from exc
+    if not 0 <= stamp <= FAR_SECONDS:
+        # Outside the store's time domain. Say so here: letting the interval check
+        # see a reversed range used to surface as an integrity failure.
+        raise ValueError("INVALID_INSTANT")
+    return value, stamp
 
 
 def write_request(token, content, at, readers, sensitivity, source_id="adapter"):
@@ -128,18 +138,168 @@ def legacy_store(root):
     return validated_manifest(root) is not None
 
 
+def marker_symlinked(root):
+    """A marker that is a symlink is neither trusted nor silently ignored."""
+    try:
+        return (pathlib.Path(root) / STORE_MARKER).is_symlink()
+    except OSError:
+        return False
+
+
 def store_ready(root):
+    if marker_symlinked(root):
+        return False
     return marker_present(root) or legacy_store(root)
 
 
-def store_status(root, tenant):
-    """Judge health from the manifest first, so a missing revision cannot look healthy.
+def _scan_nodes(root_path):
+    """One explicit enumeration of nodes/*; None means the walk did not finish.
 
-    Both counts are revision counts: expected_revisions is the sum of the claimed
-    active revisions, node_revisions is how many of those revision files verify, and
-    broken_count is how many do not. A node with three revisions reports 3 / 3.
+    Opening the directory and consuming it are separate steps: an ENOENT that
+    arrives after entries were already seen is a failed walk, not an empty one.
+    A link whose target is gone is "cannot tell", never "nothing there".
+    """
+    nodes = pathlib.Path(root_path) / "nodes"
+    try:
+        handle = os.scandir(str(nodes))
+    except FileNotFoundError:
+        if nodes.is_symlink():
+            return None, "BrokenLinkError"
+        return [], None
+    except OSError as exc:
+        return None, type(exc).__name__
+    found = []
+    try:
+        for entry in handle:
+            try:
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                names = os.listdir(entry.path)
+            except OSError as exc:
+                return None, type(exc).__name__
+            found.append({"name": entry.name, "path": entry.path,
+                          "metas": [n for n in names if n.startswith("rev_") and n.endswith(".meta.json")],
+                          "bodies": [n for n in names if n.startswith("rev_") and n.endswith(".md")]})
+    except OSError as exc:
+        # Entries already yielded are discarded: a partial walk cannot be a count.
+        return None, type(exc).__name__
+    finally:
+        handle.close()
+    return found, None
+
+
+def _read_manifest(root_path):
+    """One read decides both presence and validity: (state, body)."""
+    path = pathlib.Path(root_path) / "manifest.json"
+    try:
+        raw_bytes = path.read_bytes()
+    except FileNotFoundError:
+        if path.is_symlink():
+            return "broken_link", None
+        return "absent", None
+    except PermissionError:
+        return "unreadable", None
+    except OSError:
+        return "unknown", None
+    body = manifest_from_bytes(raw_bytes)
+    if body is None:
+        return "invalid", None
+    return "present", body
+
+
+def _exists_quietly(path):
+    """A stat that may itself fail: an unreadable directory must not raise here."""
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
+def _policy_metadata_intact(record):
+    """A record without usable reader metadata cannot enforce its own policy.
+    """
+    readers = record.get("creating_readers", record.get("creation_readers"))
+    current = record.get("current_readers")
+    sensitivity = record.get("declared_sensitivity")
+    for value in (readers, current):
+        if not isinstance(value, list) or not value:
+            return False
+        if any(not isinstance(item, str) or not item for item in value):
+            return False
+    if not isinstance(sensitivity, int) or isinstance(sensitivity, bool) or not 0 <= sensitivity <= 3:
+        return False
+    return True
+
+
+def _integrity_state(root_path, manifest, manifest_state, scan_error, on_disk, verified, expected_revisions, expected_nodes, broken_revisions):
+    """Pick one of empty, healthy, corrupt, indeterminate, plus a short reason."""
+    if scan_error is not None:
+        return "indeterminate", "scan_error:" + scan_error
+    if marker_symlinked(root_path):
+        return "indeterminate", "marker_is_symlink"
+    marker = marker_present(root_path)
+    if manifest is None:
+        if manifest_state == "unknown":
+            # We could not even ask whether the manifest is there.
+            return "indeterminate", "manifest_state_unknown"
+        if manifest_state == "broken_link":
+            return "indeterminate", "manifest_broken_link"
+        if manifest_state == "unreadable":
+            # It exists but our view of it is blocked: that is not corruption evidence.
+            return "indeterminate", "manifest_unreadable"
+        if manifest_state == "invalid":
+            # The manifest exists and does not validate: never call that empty.
+            if on_disk is not None and on_disk > 0:
+                return "corrupt", "manifest_invalid_with_data"
+            return "corrupt", "manifest_invalid"
+        if on_disk is not None and on_disk > 0:
+            return "corrupt", "manifest_missing_with_data"
+        if not marker:
+            return "indeterminate", "no_store_marker"
+        return "empty", "initialised_without_records"
+    if broken_revisions:
+        return "corrupt", "broken_revisions"
+    if expected_nodes == 0:
+        return "empty", "valid_empty_manifest"
+    if verified != expected_revisions:
+        return "corrupt", "revision_count_mismatch"
+    return "healthy", "verified"
+
+def store_status(root, tenant):
+    """Report the store state as a machine-readable four-state verdict.
+
+    The scan runs under the store's write lock: a status built from several reads
+    taken at different moments could otherwise report "empty" while a revision was
+    published in between. When the lock is busy we say so instead of guessing.
     """
     root_path = pathlib.Path(root)
+    lock_path = root_path / "locks" / "write.lock"
+    try:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        holder = ExclusiveFileLock(lock_path, timeout_s=2.0)
+        holder.__enter__()
+    except LockBusyError:
+        return _status_without_view(root_path, "lock_busy_view")
+    except OSError as exc:
+        return _status_without_view(root_path, "scan_error:" + type(exc).__name__)
+    try:
+        return _status_scan(root_path, tenant)
+    finally:
+        holder.__exit__(None, None, None)
+
+
+def _status_without_view(root_path, detail):
+    """No consistent view was obtained; every count stays unknown rather than zero."""
+    return {"root": str(root_path), "marker": marker_present(root_path), "manifest_valid": None,
+            "node_revisions": None, "expected_nodes": None, "expected_revisions": None,
+            "broken_count": None, "broken_node_ids": [], "orphan_revisions": None,
+            "store_wide": {"scope": "all", "unreadable_revisions": None, "manifest": None},
+            "integrity_state": "indeterminate", "integrity_detail": detail, "status_schema": 3}
+
+
+def _status_scan(root_path, tenant):
+    """Build the four-state verdict from one consistent view of the store."""
+    root_path = pathlib.Path(root_path)
     verified = 0
     expected_revisions = 0
     expected_nodes = 0
@@ -147,7 +307,8 @@ def store_status(root, tenant):
     broken_nodes = []
     shared_unreadable = 0
     known = set()
-    manifest = validated_manifest(root_path)
+    scan_error = None
+    manifest_state, manifest = _read_manifest(root_path)
     if manifest is not None:
         for node_id, entry in sorted(manifest["nodes"].items()):
             if not isinstance(entry, dict) or entry.get("tenant") != tenant:
@@ -166,9 +327,16 @@ def store_status(root, tenant):
                 body = directory / ("rev_%06d.md" % revision)
                 try:
                     record = json.loads(meta.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    if meta.exists():
+                except FileNotFoundError:
+                    # Confirmed missing is corruption, not an unreadable view.
+                    broken_revisions += 1
+                    broken_nodes.append(node_id)
+                    continue
+                except (OSError, ValueError) as exc:
+                    if _exists_quietly(meta):
                         shared_unreadable += 1
+                    if isinstance(exc, OSError):
+                        scan_error = scan_error or type(exc).__name__
                     broken_revisions += 1
                     broken_nodes.append(node_id)
                     continue
@@ -177,9 +345,18 @@ def store_status(root, tenant):
                     broken_revisions += 1
                     broken_nodes.append(node_id)
                     continue
+                if not _policy_metadata_intact(record):
+                    broken_revisions += 1
+                    broken_nodes.append(node_id)
+                    continue
                 try:
                     digest = hashlib.sha256(body.read_bytes()).hexdigest()
-                except OSError:
+                except FileNotFoundError:
+                    broken_revisions += 1
+                    broken_nodes.append(node_id)
+                    continue
+                except OSError as exc:
+                    scan_error = scan_error or type(exc).__name__
                     broken_revisions += 1
                     broken_nodes.append(node_id)
                     continue
@@ -189,19 +366,40 @@ def store_status(root, tenant):
                     broken_nodes.append(node_id)
                     continue
                 verified += 1
+    entries = None
+    if scan_error is None:
+        entries, enum_error = _scan_nodes(root_path)
+        if enum_error is not None:
+            scan_error = scan_error or enum_error
+    on_disk = None if entries is None else sum(len(item["bodies"]) for item in entries)
     orphans = None
-    if manifest is not None and (root_path / "nodes").exists():
+    if manifest is not None and entries is not None:
+        known_dirs = set()
+        for node_id in known:
+            known_dirs.add(node_directory(root_path, node_id).name)
         orphans = 0
-        for meta in sorted((root_path / "nodes").glob("*/rev_*.meta.json")):
-            try:
-                record = json.loads(meta.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                shared_unreadable += 1
-                continue
-            if (isinstance(record, dict) and record.get("tenant") == tenant
-                    and record.get("node_id") not in known):
-                orphans += 1
-    return {"root": str(root_path), "status_schema": 2,
+        for item in entries:
+            if item["name"] not in known_dirs:
+                orphans += len(item["bodies"])
+            for meta_name in item["metas"]:
+                try:
+                    record = json.loads((pathlib.Path(item["path"]) / meta_name).read_text(encoding="utf-8"))
+                except (OSError, ValueError) as exc:
+                    shared_unreadable += 1
+                    if isinstance(exc, OSError):
+                        scan_error = scan_error or type(exc).__name__
+                    continue
+                if (isinstance(record, dict) and record.get("tenant") == tenant
+                        and record.get("node_id") not in known):
+                    orphans += 1
+    if scan_error is not None:
+        # A partly enumerated store cannot claim a count; say unknown, not zero.
+        orphans = None
+        on_disk = None
+    state, detail = _integrity_state(root_path, manifest, manifest_state, scan_error, on_disk,
+                                     verified, expected_revisions, expected_nodes, broken_revisions)
+    return {"root": str(root_path), "status_schema": 3,
+            "integrity_state": state, "integrity_detail": detail,
             "marker": marker_present(root_path), "manifest_valid": manifest is not None,
             "tenant": tenant, "node_revisions": verified,
             "counts_scope": "this-tenant",
