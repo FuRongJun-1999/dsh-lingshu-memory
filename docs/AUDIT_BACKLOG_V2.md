@@ -13,7 +13,7 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
-| V2-49 | P2 | 完整性 | 正文含双向控制字符（U+202A–202E、U+2066–2069、U+200B–200F、U+061C、U+FEFF）时：**写入成功、status 报 healthy，但该记录被检索命中就让整次查询回 `INTEGRITY_FAILURE`**。实测：写 `"shared needle \u202eevil"` → committed node-3；`status` 报 `healthy / verified / broken_count 0`；用 `needle` 检索（同时命中正常记录）→ `outcome: error` / `INTEGRITY_FAILURE` / records 0。只命中正常记录时检索正常。零宽字符（U+200B）同样触发。**一条记录可以让整个查询失败，而状态面完全看不出来** | OPEN |
+| V2-49 | P2 | 完整性 | 正文含双向控制字符（U+202A–202E、U+2066–2069、U+200B–200F、U+061C、U+FEFF）时：**写入成功、status 报 healthy，但该记录被检索命中就让整次查询回 `INTEGRITY_FAILURE`**。实测：写 `"shared needle \u202eevil"` → committed node-3；`status` 报 `healthy / verified / broken_count 0`；用 `needle` 检索（同时命中正常记录）→ `outcome: error` / `INTEGRITY_FAILURE` / records 0。只命中正常记录时检索正常。零宽字符（U+200B）同样触发。**一条记录可以让整个查询失败，而状态面完全看不出来** | FIXED |
 | V2-42 | P2 | 可用性 | `memory_read` 结果被 `limit` 截断时**没有翻页手段**：store 层其实生成了 `next_cursor`（实测 `cur-137c5e28...`），但 CLI 与 MCP 的回包都把它丢了，请求侧也没有 `cursor` 参数（MCP 直接回 `-32602 unexpected argument: 'cursor'`）。30 条匹配 + `limit=5` 时，调用方只能看到前 5 条，且无从得知还有 25 条 | FIXED |
 | V2-40 | P2 | 恢复 | `_index_unfinished_intents` 的水位按 **mtime** 判断：`intent` 的 mtime 小于水位时直接跳过，不解析。时钟回拨、`cp -p`、`tar` 解包都会让未完成 intent 的 mtime 变旧，于是它既没有 pending 标记、也不会被补建，恢复扫描永远看不见它。实测：崩溃留下 `prepared` intent → 推进水位 → 删掉它的 pending 标记并把 mtime 改到 100000 秒前 → 再跑恢复 → `intent_state` 仍是 `prepared`，正文仍留在盘上 | FIXED |
 | V2-41 | P3 | 幂等 | 指纹剔除整个 `source_attribution`，连 `source_id` 也剔了；而 `verify_record` 用落盘的 `source_id` 签发证明。于是「同 token 同内容、只换来源身份」的请求会重放首次写入的回执，验证继续用第一次的 `source_id`。传输归因可以忽略，来源身份是否也该忽略需要单独定 | DESIGN |
@@ -514,3 +514,21 @@ status                          → healthy / verified / broken_count 0
 根因：`contains_spoofing_controls` 只在**读路径**（`build_untrusted_record`）检查，**写路径不查**。于是可以写入一条「永远读不出来、而且会把同一页的其它记录一起拖垮」的记录，而 `status` 仍报 `healthy`——状态面与读路径对「这条记录是否可交付」的判断不一致。
 
 这条我判 P2：它是「写入成功但不可读」的静默失败，且**影响同一页的其它记录**（不是只影响自己）。与 RECOVERY.md 记录的「隔离未落地」是同一类取舍的另一面。
+### 修复 11（V2-49 双向控制字符）
+
+修法：在 `validate_v2_request` 的写分支（`Write.create` / `Write.modify`）加 `contains_spoofing_controls(content)` 检查，抛 `INVALID_ARGUMENT: control_spoof`。**与读路径同一个判据**，不再出现「能写进去但读不出来」。
+
+Linux 复验：
+
+```text
+RTL override (U+202E)  → INVALID_ARGUMENT: control_spoof
+零宽 (U+200B)          → INVALID_ARGUMENT: control_spoof
+bidi isolate (U+2066)  → INVALID_ARGUMENT: control_spoof
+普通正文 / emoji        → committed（不误伤）
+CLI 侧                 → INVALID_ARGUMENT / fix_input（可执行）
+之后检索                → ok / records 1（不再整页失败）
+```
+
+**注意这条改了写入契约**：以前能存进去的含 bidi 正文，现在会被拒。这是兼容断点，属于「拒绝一条本来就读不出来的记录」，我判断是净收益；已在清单里写明。
+
+门禁：665 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
