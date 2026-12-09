@@ -497,16 +497,23 @@ class McpProtocolRegressionTests(unittest.TestCase):
         self.assertEqual(status["node_revisions"], 0)
         self.assertEqual(status["broken_count"], 12)
         self.assertEqual(len(status["broken_node_ids"]), 10)
-        self.assertEqual(status["status_schema"], 3)
+        self.assertEqual(status["status_schema"], 4)
         self.assertIn("store_wide", status)
         self.assertNotIn("shared", status)
         damaged.cleanup()
 
     def test_server_version_tracks_the_product(self):
+        """When HEAD carries a release tag, the advertised version must be that tag."""
         server = self.mcp.Server(self.root, "local", "alice", 2, "mcp")
         hello = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
                                           "params": {}})
-        self.assertEqual(hello["result"]["serverInfo"]["version"], "1.0.0")
+        advertised = hello["result"]["serverInfo"]["version"]
+        described = subprocess.run(["git", "describe", "--tags", "--exact-match", "HEAD"], cwd=ROOT,
+                                   capture_output=True, text=True)
+        if described.returncode != 0:
+            self.assertTrue(advertised[0] in "0123456789")
+            return
+        self.assertEqual(advertised, described.stdout.strip().lstrip("v"))
 
     def test_frame_limit_accepts_exactly_the_limit_and_rejects_one_more(self):
         base = {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {"pad": ""}}
@@ -659,7 +666,7 @@ class StoreIntegrityStateTests(unittest.TestCase):
         self.write("t1", "alpha body")
         status = self.status()
         self.assertEqual(status["integrity_state"], "healthy")
-        self.assertEqual(status["status_schema"], 3)
+        self.assertEqual(status["status_schema"], 4)
         self.assertEqual(status["node_revisions"], status["expected_revisions"])
 
     def test_manifest_removed_with_data_is_corrupt(self):

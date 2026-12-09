@@ -155,10 +155,16 @@ class JsonArgumentParser(argparse.ArgumentParser):
 
 def _cli_hint(payload):
     """The CLI has a fixed caller, so "authenticate" is not an action a user can take."""
-    if isinstance(payload, dict) and payload.get("next_action") == "authenticate":
+    if not isinstance(payload, dict):
+        return payload
+    action = payload.get("next_action")
+    if action == "authenticate":
         payload = dict(payload)
         payload["next_action"] = "none"
         payload["hint"] = "pass --as-principal and --clearance to act as another principal"
+    elif action == "refresh_snapshot":
+        payload = dict(payload)
+        payload["hint"] = "run lingshu_cli.py refresh-index --root <root> to rebuild the index"
     return payload
 
 
@@ -166,7 +172,9 @@ def command_refresh_index(args):
     require_store(args)
     store = surface.open_store(args.root)
     result = store.rebuild_index(durable=False)
-    return 0, {"root": str(args.root), "index": "rebuilt", "detail": result}
+    # The full inverted table is megabytes on a real store; report the seal, not the table.
+    summary = {key: result.get(key) for key in ("index_sha", "content_generation", "policy_generation", "manifest_sha")}
+    return 0, {"root": str(args.root), "index": "rebuilt", "detail": summary}
 
 
 def main(argv):

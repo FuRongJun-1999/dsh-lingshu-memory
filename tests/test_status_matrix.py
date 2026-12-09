@@ -54,7 +54,7 @@ class StatusMatrixTests(unittest.TestCase):
         healthy = self.status()
         self.assertEqual((healthy["integrity_state"], healthy["integrity_detail"]), ("healthy", "verified"))
         # legacy fields keep their old meaning for readers that never heard of integrity_state
-        self.assertEqual(healthy["status_schema"], 3)
+        self.assertEqual(healthy["status_schema"], 4)
         self.assertEqual(healthy["node_revisions"], healthy["expected_revisions"])
         self.assertEqual(healthy["broken_count"], 0)
         self.assertTrue(healthy["manifest_valid"])
@@ -341,3 +341,65 @@ class StatusMatrixTests(unittest.TestCase):
         self.assertEqual((payload["integrity_state"], payload["integrity_detail"]),
                          ("indeterminate", "marker_is_symlink"))
         self.assertIsNone(payload["node_revisions"])
+
+    def test_index_content_tamper_is_detected(self):
+        self.init()
+        self.write()
+        index = self.root / "index" / "inverted.json"
+        original = json.loads(index.read_text(encoding="utf-8"))
+        original["inverted"] = {}          # content changed, seal left as-is
+        index.write_text(json.dumps(original, sort_keys=True), encoding="utf-8")
+        payload = self.status()
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+        self.assertEqual(payload["index_state"], "invalid")
+
+    def test_meta_field_set_tamper_is_corrupt(self):
+        import sys
+        sys.path.insert(0, str(ROOT))
+        from shadow_runtime.store import _sha_obj
+        self.init()
+        self.write()
+        meta = sorted((self.root / "nodes").rglob("rev_*.meta.json"))[0]
+        record = json.loads(meta.read_text(encoding="utf-8"))
+        record.pop("source_edges", None)
+        body = {k: v for k, v in record.items() if k != "meta_sha"}
+        record["meta_sha"] = _sha_obj(body)
+        meta.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+        payload = self.status()
+        self.assertEqual(payload["integrity_state"], "corrupt")
+        self.assertEqual(payload["broken_count"], 1)
+
+    def test_empty_existing_dir_is_not_touched(self):
+        empty = self.root / "empty"
+        empty.mkdir()
+        payload = self.status_for(empty)
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+        self.assertEqual(payload["integrity_detail"], "no_store_marker")
+        self.assertIsNone(payload["node_revisions"])
+        self.assertFalse((empty / "locks").exists())
+
+    def status_for(self, root):
+        payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                              "params": {"name": "memory_status", "arguments": {}}})
+        proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_mcp.py",
+                               "--root", str(root), "--principal", "alice", "--clearance", "3"],
+                              cwd=ROOT, input=(payload + chr(10)).encode(), capture_output=True, env=ENV)
+        reply = json.loads(proc.stdout.decode().splitlines()[0])
+        return json.loads(reply["result"]["content"][0]["text"])
+
+    def test_orphan_counts_once_and_unattributed_separately(self):
+        self.init()
+        self.write()
+        nodes = self.root / "nodes"
+        donor = sorted(nodes.iterdir())[0]
+        import shutil
+        clone = nodes / "cloned-node"
+        shutil.copytree(donor, clone)
+        payload = self.status()
+        self.assertEqual(payload["orphan_revisions"], 1)
+        orphan_body = nodes / "bodiless"
+        orphan_body.mkdir()
+        (orphan_body / "rev_000001.md").write_text("unowned", encoding="utf-8")
+        payload = self.status()
+        self.assertEqual(payload["orphan_revisions"], 1)
+        self.assertEqual(payload["store_wide"]["orphan_unattributed"], 1)

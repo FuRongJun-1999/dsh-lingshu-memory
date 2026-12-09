@@ -120,6 +120,66 @@ def manifest_from_bytes(raw_bytes):
     return body
 
 
+def validate_meta_record(meta):
+    """One record-level check shared by the loader and by status.
+
+    Schema shape, digest, created_at/session_id types and the state vocabulary all
+    come from here, so a status that says healthy cannot disagree with a read that
+    refuses the same record.
+    """
+    if type(meta) is not dict or set(meta) not in (_META_FIELDS | {"meta_sha"},
+                                                  (_META_FIELDS - {"created_at", "session_id"}) | {"meta_sha"}):
+        return None
+    body = {k: v for k, v in meta.items() if k != "meta_sha"}
+    if type(meta["meta_sha"]) is not str or _sha_obj(body) != meta["meta_sha"]:
+        return None
+    meta.setdefault("created_at", None)
+    meta.setdefault("session_id", None)
+    if meta["created_at"] is not None and (type(meta["created_at"]) is not int or meta["created_at"] < 0):
+        return None
+    if meta["session_id"] is not None and (type(meta["session_id"]) is not str or not 1 <= len(meta["session_id"]) <= 128):
+        return None
+    if "state" in meta and type(meta["state"]) is not str:
+        return None
+    return meta
+
+
+def validate_index(idx, manifest_body, evidence_with_content):
+    """The index check the read path uses; status reuses it instead of its own half."""
+    expected = {"schema_version", "evidence_with_content", "content_generation", "policy_generation",
+                "manifest_sha", "inverted", "evidence_inverted", "index_sha"}
+    if type(idx) is not dict or set(idx) != expected:
+        return False
+    if idx.get("schema_version") != 3 or idx.get("evidence_with_content") is not evidence_with_content:
+        return False
+    body = {k: v for k, v in idx.items() if k != "index_sha"}
+    if _sha_obj(body) != idx["index_sha"]:
+        return False
+    if idx["manifest_sha"] != _sha_obj(manifest_body):
+        return False
+    if idx["content_generation"] != manifest_body["content_generation"] or idx["policy_generation"] != manifest_body["policy_generation"]:
+        return False
+    return True
+
+
+def index_state(root, manifest_body, evidence_with_content):
+    """missing / invalid / present for status, derived from the same validation."""
+    import json as _json
+    import pathlib as _pathlib
+    path = _pathlib.Path(root) / "index/inverted.json"
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return "missing"
+    except OSError:
+        return "invalid"
+    try:
+        idx = _json.loads(raw)
+    except ValueError:
+        return "invalid"
+    return "present" if validate_index(idx, manifest_body, evidence_with_content) else "invalid"
+
+
 def validated_manifest(root):
     """Return the manifest body when the file is a well-formed committed manifest.
 
@@ -235,18 +295,10 @@ class ShadowMarkdownStore:
 
     def _read_meta_verified(self, path: pathlib.Path) -> dict:
         meta = self._read_json_strict(path)
-        if type(meta) is not dict or set(meta) not in (_META_FIELDS | {"meta_sha"}, (_META_FIELDS - {"created_at", "session_id"}) | {"meta_sha"}):
-            raise ValueError("INTEGRITY_FAILURE: meta schema")
-        body = {k: v for k, v in meta.items() if k != "meta_sha"}
-        if type(meta["meta_sha"]) is not str or _sha_obj(body) != meta["meta_sha"]:
-            raise ValueError("INTEGRITY_FAILURE: meta sha")
-        meta.setdefault("created_at", None)
-        meta.setdefault("session_id", None)
-        if meta["created_at"] is not None and (type(meta["created_at"]) is not int or meta["created_at"] < 0):
-            raise ValueError("INTEGRITY_FAILURE: meta created_at")
-        if meta["session_id"] is not None and (type(meta["session_id"]) is not str or not 1 <= len(meta["session_id"]) <= 128):
-            raise ValueError("INTEGRITY_FAILURE: meta session_id")
-        return meta
+        checked = validate_meta_record(meta)
+        if checked is None:
+            raise ValueError("INTEGRITY_FAILURE: meta")
+        return checked
 
     def _write_json_atomic(self, path: pathlib.Path, obj: dict, *, durable: bool, fault_hook=None, stage: str = "json") -> None:
         text = json.dumps(obj, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
@@ -607,25 +659,13 @@ class ShadowMarkdownStore:
             return self._rebuild_index_locked(manifest_body, durable=durable)
 
     def _load_valid_index(self, manifest_body: dict) -> dict | None:
-        ip = self._index_path()
-        if not ip.exists():
+        if not self._index_path().exists():
             return None
         try:
-            idx = self._read_json_strict(ip)
-            expected = {"schema_version", "evidence_with_content", "content_generation", "policy_generation", "manifest_sha", "inverted", "evidence_inverted", "index_sha"}
-            if (type(idx) is not dict or set(idx) != expected or idx.get("schema_version") != 3
-                    or idx.get("evidence_with_content") is not self.evidence_with_content):
-                return None
-            body = {k: v for k, v in idx.items() if k != "index_sha"}
-            if _sha_obj(body) != idx["index_sha"]:
-                return None
-            if idx["manifest_sha"] != _sha_obj(manifest_body):
-                return None
-            if idx["content_generation"] != manifest_body["content_generation"] or idx["policy_generation"] != manifest_body["policy_generation"]:
-                return None
-            return idx
+            idx = self._read_json_strict(self._index_path())
         except Exception:
             return None
+        return idx if validate_index(idx, manifest_body, self.evidence_with_content) else None
 
     def _load_valid_bucket_maps(self, manifest_body):
         path = self._bucket_index_path()

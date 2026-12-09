@@ -12,7 +12,8 @@ import pathlib
 import re
 
 from shadow_runtime.durability import ExclusiveFileLock, LockBusyError
-from shadow_runtime.store import (ShadowMarkdownStore, _sha_obj, manifest_from_bytes, node_directory,
+from shadow_runtime.store import (ShadowMarkdownStore, _sha_obj, index_state as store_index_state,
+                                   manifest_from_bytes, node_directory, validate_meta_record,
                                    validated_manifest)
 
 FAR = "2030-01-01T00:00:00Z"
@@ -213,16 +214,9 @@ def _declares_tenant(item, tenant):
     return declared
 
 
-def _index_state(root_path):
-    """missing / invalid / present: reads depend on index/inverted.json."""
-    path = pathlib.Path(root_path) / "index" / "inverted.json"
-    if not path.exists():
-        return "missing"
-    try:
-        body = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return "invalid"
-    return "present" if isinstance(body, dict) else "invalid"
+def _index_state(root_path, manifest_body):
+    """missing / invalid / present, using the same validation the read path uses."""
+    return store_index_state(root_path, manifest_body, False)
 
 
 def _read_manifest(root_path):
@@ -313,11 +307,11 @@ def store_status(root, tenant):
     published in between. When the lock is busy we say so instead of guessing.
     """
     root_path = pathlib.Path(root)
-    if not root_path.exists():
-        # Reporting on a directory that is not there must not create one.
-        return _status_without_view(root_path, "no_store_marker")
     if marker_symlinked(root_path):
-        return _status_without_view(root_path, "marker_is_symlink")
+        return _status_without_view(root_path, "marker_is_symlink", tenant)
+    if not store_ready(root_path):
+        # Neither a marker nor a manifest: report without touching the disk at all.
+        return _status_without_view(root_path, "no_store_marker", tenant)
     lock_path = root_path / "locks" / "write.lock"
     try:
         lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -333,14 +327,15 @@ def store_status(root, tenant):
         holder.__exit__(None, None, None)
 
 
-def _status_without_view(root_path, detail):
+def _status_without_view(root_path, detail, tenant=None):
     """No consistent view was obtained; every count stays unknown rather than zero."""
-    return {"root": str(root_path), "marker": marker_present(root_path), "manifest_valid": None,
+    return {"root": str(root_path), "tenant": tenant, "counts_scope": "this-tenant",
+            "marker": marker_present(root_path), "manifest_valid": None,
             "node_revisions": None, "expected_nodes": None, "expected_revisions": None,
             "broken_count": None, "broken_node_ids": [], "orphan_revisions": None,
-            "store_wide": {"scope": "all", "unreadable_revisions": None, "manifest": None},
+            "store_wide": {"scope": "all-tenants", "unreadable_revisions": None, "manifest": None},
             "index_state": None,
-            "integrity_state": "indeterminate", "integrity_detail": detail, "status_schema": 3}
+            "integrity_state": "indeterminate", "integrity_detail": detail, "status_schema": 4}
 
 
 def _status_scan(root_path, tenant):
@@ -353,8 +348,11 @@ def _status_scan(root_path, tenant):
     broken_nodes = []
     shared_unreadable = 0
     known = set()
+    unattributed = 0
     scan_error = None
     manifest_state, manifest = _read_manifest(root_path)
+    if manifest is None and not marker_present(root_path):
+        return _status_without_view(root_path, "no_store_marker", tenant)
     if manifest is not None:
         for node_id, entry in sorted(manifest["nodes"].items()):
             if not isinstance(entry, dict) or entry.get("tenant") != tenant:
@@ -395,7 +393,7 @@ def _status_scan(root_path, tenant):
                     broken_revisions += 1
                     broken_nodes.append(node_id)
                     continue
-                if not _meta_digest_ok(record):
+                if validate_meta_record(dict(record)) is None:
                     # The record's own digest is what the loader checks first; a status
                     # that skipped it would call a store healthy that cannot be read.
                     broken_revisions += 1
@@ -430,10 +428,17 @@ def _status_scan(root_path, tenant):
         for node_id in known:
             known_dirs.add(node_directory(root_path, node_id).name)
         orphans = 0
+        unattributed = 0
         for item in entries:
-            if item["name"] not in known_dirs and _declares_tenant(item, tenant):
-                # Only bodies this tenant owns may be counted on a this-tenant field.
-                orphans += len(item["bodies"])
+            unclaimed = item["name"] not in known_dirs
+            if unclaimed:
+                if _declares_tenant(item, tenant):
+                    # Only bodies this tenant owns may be counted on a this-tenant field,
+                    # and each orphan directory contributes exactly once.
+                    orphans += len(item["bodies"])
+                else:
+                    unattributed += len(item["bodies"])
+                continue
             for meta_name in item["metas"]:
                 try:
                     record = json.loads((pathlib.Path(item["path"]) / meta_name).read_text(encoding="utf-8"))
@@ -449,11 +454,11 @@ def _status_scan(root_path, tenant):
         # A partly enumerated store cannot claim a count; say unknown, not zero.
         orphans = None
         on_disk = None
-    index_state = _index_state(root_path) if manifest is not None else None
+    index_state = _index_state(root_path, manifest) if manifest is not None else None
     state, detail = _integrity_state(root_path, manifest, manifest_state, scan_error, on_disk,
                                      verified, expected_revisions, expected_nodes, broken_revisions,
                                      index_state)
-    return {"root": str(root_path), "status_schema": 3,
+    return {"root": str(root_path), "status_schema": 4,
             "integrity_state": state, "integrity_detail": detail,
             "marker": marker_present(root_path), "manifest_valid": manifest is not None,
             "tenant": tenant, "node_revisions": verified,
@@ -466,6 +471,7 @@ def _status_scan(root_path, tenant):
             "index_state": index_state,
             "store_wide": {"scope": "all-tenants",
                            "unreadable_revisions": shared_unreadable,
+                           "orphan_unattributed": unattributed,
                            "manifest": (root_path / "manifest.json").is_file()}}
 
 def failure(exc):
