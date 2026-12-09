@@ -200,23 +200,6 @@ def validated_manifest(root):
 
 
 
-def _fingerprint_view(request):
-    """Drop the adapter identity before hashing.
-
-    The same write replayed through the CLI and through the MCP adapter is one
-    operation; only the transport differs. Leaving source_id in the fingerprint
-    turned every cross-entry retry into TOKEN_PAYLOAD_CONFLICT.
-    """
-    if type(request) is not dict:
-        return request
-    view = dict(request)
-    # The transport and the wall clock are not part of what the caller asked for.
-    # Keeping them in the hash made every retry look like a different payload.
-    view.pop("source_attribution", None)
-    view.pop("bitemporal", None)
-    return view
-
-
 def _sha_bytes(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
@@ -1217,7 +1200,7 @@ class ShadowMarkdownStore:
         kind = req["kind"]
         action = kind.split(".", 1)[1]
         node_id = req["node_id"]
-        fp = request_fingerprint(_fingerprint_view(req))
+        fp = request_fingerprint(req)
         tok_rec, tok_corrupt = self._load_token_record(ctx["tenant"], ctx["principal"], kind, req["caller_token"])
         if tok_corrupt:
             return validate_full_response({

@@ -157,6 +157,21 @@ def recover(evidence):
     return RecoveryResult("unknown", "missing", False)
 
 
+def fingerprint_view(request):
+    """The part of a request that identifies what the caller asked for.
+
+    Transport (which adapter sent it) and the wall clock (when it arrived) are not
+    part of the ask: the same write retried through another entry point, or a second
+    later, is still the same write and must replay instead of conflicting.
+    """
+    if type(request) is not dict:
+        return request
+    view = dict(request)
+    view.pop("source_attribution", None)
+    view.pop("bitemporal", None)
+    return view
+
+
 def request_fingerprint(request):
     def check(value):
         if value is None or type(value) in (str, bool, int):
@@ -171,7 +186,7 @@ def request_fingerprint(request):
     if type(request) is not dict:
         raise ValueError("request must be a JSON object")
     check(request)
-    return hashlib.sha256(canonical(request)).hexdigest()
+    return hashlib.sha256(canonical(fingerprint_view(request))).hexdigest()
 
 class TokenHistory:
     """Sequential toy history. Never use it as a production transaction store."""
