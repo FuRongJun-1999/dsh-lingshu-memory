@@ -26,7 +26,17 @@ def command_init(args):
     return 0, payload
 
 
+def require_store(args):
+    """The CLI must answer "is this a store" the same way the MCP adapter does."""
+    if not surface.store_ready(args.root):
+        print(json.dumps({"root": str(args.root), "outcome": "error",
+                          "error_code": "STORE_NOT_INITIALISED", "next_action": "fix_input",
+                          "detail": "no usable store marker at this root"}, ensure_ascii=False, sort_keys=True))
+        raise SystemExit(1)
+
+
 def command_write(args):
+    require_store(args)
     at, now_int = surface.parse_instant(args.at)
     readers = list(args.readers or [])
     if any("," in reader for reader in readers):
@@ -48,6 +58,7 @@ def command_write(args):
 
 
 def command_read(args):
+    require_store(args)
     at, now_int = surface.parse_instant(args.at)
     store = surface.open_store(args.root)
     result = store.execute(surface.read_request(args.query, at, args.limit),
@@ -63,6 +74,7 @@ def command_read(args):
 
 
 def command_get(args):
+    require_store(args)
     at, now_int = surface.parse_instant(args.at)
     store = surface.open_store(args.root)
     result = store.execute(surface.get_request(args.node_id, at),
@@ -124,6 +136,10 @@ def build_parser():
     status = subparsers.add_parser("status", help="report store state")
     common(status)
     status.set_defaults(handler=command_status)
+
+    refresh = subparsers.add_parser("refresh-index", help="rebuild the search index")
+    common(refresh)
+    refresh.set_defaults(handler=command_refresh_index)
     return parser
 
 
@@ -144,6 +160,13 @@ def _cli_hint(payload):
         payload["next_action"] = "none"
         payload["hint"] = "pass --as-principal and --clearance to act as another principal"
     return payload
+
+
+def command_refresh_index(args):
+    require_store(args)
+    store = surface.open_store(args.root)
+    result = store.rebuild_index(durable=False)
+    return 0, {"root": str(args.root), "index": "rebuilt", "detail": result}
 
 
 def main(argv):

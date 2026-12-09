@@ -270,3 +270,74 @@ class StatusMatrixTests(unittest.TestCase):
         payload = self.status()
         self.assertEqual(payload["integrity_state"], "indeterminate")
         self.assertEqual(payload["integrity_detail"], "manifest_broken_link")
+
+    def test_meta_digest_tamper_is_corrupt(self):
+        self.init()
+        self.write()
+        meta = sorted((self.root / "nodes").rglob("rev_*.meta.json"))[0]
+        record = json.loads(meta.read_text(encoding="utf-8"))
+        record["created_at"] = (record.get("created_at") or 1) + 1
+        meta.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+        payload = self.status()
+        self.assertEqual(payload["integrity_state"], "corrupt")
+        self.assertEqual(payload["broken_count"], 1)
+
+    def test_missing_index_is_indeterminate_until_refreshed(self):
+        self.init()
+        self.write()
+        index = self.root / "index" / "inverted.json"
+        saved = index.read_text(encoding="utf-8")
+        index.unlink()
+        payload = self.status()
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+        self.assertEqual(payload["integrity_detail"], "index_unavailable")
+        index.write_text(saved, encoding="utf-8")
+        refreshed = run("scripts/lingshu_cli.py", "refresh-index", "--root", str(self.root))
+        self.assertEqual(refreshed.returncode, 0)
+        self.assertEqual(self.status()["integrity_state"], "healthy")
+
+    def test_other_tenant_nodes_are_not_my_orphans(self):
+        self.init()
+        self.write()
+        self.assertEqual(self.status()["orphan_revisions"], 0)
+        beta = run("scripts/lingshu_cli.py", "write", "--root", str(self.root), "--content", "beta body",
+                   "--token", "b1", "--as-principal", "bob", "--clearance", "3", "--tenant", "beta")
+        self.assertEqual(beta.returncode, 0)
+        payload = self.status()
+        self.assertEqual(payload["node_revisions"], 1)
+        self.assertEqual(payload["orphan_revisions"], 0)
+
+    def test_status_on_missing_root_creates_nothing(self):
+        ghost = self.root / "ghost"
+        proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_mcp.py",
+                               "--root", str(ghost), "--principal", "alice", "--clearance", "3"],
+                              cwd=ROOT, input=(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                           "params": {"name": "memory_status",
+                                                                      "arguments": {}}}) + chr(10)).encode(),
+                              capture_output=True, env=ENV)
+        reply = json.loads(proc.stdout.decode().splitlines()[0])
+        payload = json.loads(reply["result"]["content"][0]["text"])
+        self.assertEqual(payload["integrity_state"], "indeterminate")
+        self.assertEqual(payload["integrity_detail"], "no_store_marker")
+        self.assertFalse(ghost.exists())
+        self.assertIsNone(payload["node_revisions"])
+
+    def test_symlinked_marker_reports_no_counts(self):
+        self.init()
+        self.write()
+        marker = self.root / "store.json"
+        original = marker.read_text(encoding="utf-8")
+        marker.unlink()
+        try:
+            marker.symlink_to(self.root / "elsewhere.json")
+        except (OSError, NotImplementedError):
+            marker.write_text(original, encoding="utf-8")
+            self.skipTest("symlinks are not available here")
+        try:
+            payload = self.status()
+        finally:
+            marker.unlink()
+            marker.write_text(original, encoding="utf-8")
+        self.assertEqual((payload["integrity_state"], payload["integrity_detail"]),
+                         ("indeterminate", "marker_is_symlink"))
+        self.assertIsNone(payload["node_revisions"])

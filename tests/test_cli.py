@@ -179,3 +179,41 @@ class CliHintAndReadersTests(unittest.TestCase):
             self.assertIn("space-separated", payload["detail"])
         finally:
             temp.cleanup()
+
+class StoreGuardTests(unittest.TestCase):
+    """R3: the CLI must refuse a root that is not a store, and leave nothing behind."""
+
+    def run_cli(self, *args):
+        return subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_cli.py", *args],
+                              cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                              env=dict(os.environ, PYTHONUTF8="1"), timeout=60)
+
+    def test_write_into_missing_root_is_refused(self):
+        temp = tempfile.TemporaryDirectory()
+        try:
+            ghost = Path(temp.name) / "ghost"
+            proc = self.run_cli("write", "--root", str(ghost), "--content", "x", "--token", "t")
+            self.assertEqual(proc.returncode, 1)
+            payload = json.loads(proc.stdout.strip().splitlines()[-1])
+            self.assertEqual(payload["error_code"], "STORE_NOT_INITIALISED")
+            self.assertFalse(ghost.exists())
+        finally:
+            temp.cleanup()
+
+    def test_write_through_symlinked_marker_is_refused(self):
+        temp = tempfile.TemporaryDirectory()
+        try:
+            root = Path(temp.name)
+            self.assertEqual(self.run_cli("init", "--root", str(root)).returncode, 0)
+            marker = root / "store.json"
+            marker.unlink()
+            try:
+                marker.symlink_to(root / "nowhere.json")
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks are not available here")
+            proc = self.run_cli("write", "--root", str(root), "--content", "x", "--token", "t")
+            self.assertEqual(proc.returncode, 1)
+            payload = json.loads(proc.stdout.strip().splitlines()[-1])
+            self.assertEqual(payload["error_code"], "STORE_NOT_INITIALISED")
+        finally:
+            temp.cleanup()

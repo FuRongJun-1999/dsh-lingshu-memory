@@ -12,7 +12,7 @@ import pathlib
 import re
 
 from shadow_runtime.durability import ExclusiveFileLock, LockBusyError
-from shadow_runtime.store import (ShadowMarkdownStore, manifest_from_bytes, node_directory,
+from shadow_runtime.store import (ShadowMarkdownStore, _sha_obj, manifest_from_bytes, node_directory,
                                    validated_manifest)
 
 FAR = "2030-01-01T00:00:00Z"
@@ -188,6 +188,43 @@ def _scan_nodes(root_path):
     return found, None
 
 
+def _meta_digest_ok(record):
+    """The loader refuses a record whose meta_sha does not match; status must agree."""
+    if not isinstance(record.get("meta_sha"), str):
+        return False
+    body = {k: v for k, v in record.items() if k != "meta_sha"}
+    try:
+        return _sha_obj(body) == record["meta_sha"]
+    except (TypeError, ValueError, RecursionError):
+        return False
+
+
+def _declares_tenant(item, tenant):
+    """Only a directory whose metadata names this tenant can contribute to this-tenant counts."""
+    declared = False
+    for meta_name in item["metas"]:
+        try:
+            record = json.loads((pathlib.Path(item["path"]) / meta_name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(record, dict) and record.get("tenant") == tenant:
+            declared = True
+            break
+    return declared
+
+
+def _index_state(root_path):
+    """missing / invalid / present: reads depend on index/inverted.json."""
+    path = pathlib.Path(root_path) / "index" / "inverted.json"
+    if not path.exists():
+        return "missing"
+    try:
+        body = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "invalid"
+    return "present" if isinstance(body, dict) else "invalid"
+
+
 def _read_manifest(root_path):
     """One read decides both presence and validity: (state, body)."""
     path = pathlib.Path(root_path) / "manifest.json"
@@ -231,13 +268,16 @@ def _policy_metadata_intact(record):
     return True
 
 
-def _integrity_state(root_path, manifest, manifest_state, scan_error, on_disk, verified, expected_revisions, expected_nodes, broken_revisions):
+def _integrity_state(root_path, manifest, manifest_state, scan_error, on_disk, verified, expected_revisions, expected_nodes, broken_revisions, index_state=None):
     """Pick one of empty, healthy, corrupt, indeterminate, plus a short reason."""
     if scan_error is not None:
         return "indeterminate", "scan_error:" + scan_error
     if marker_symlinked(root_path):
         return "indeterminate", "marker_is_symlink"
     marker = marker_present(root_path)
+    if index_state in ("missing", "invalid"):
+        # Reads go through the index; without it the store cannot answer a query.
+        return "indeterminate", "index_unavailable"
     if manifest is None:
         if manifest_state == "unknown":
             # We could not even ask whether the manifest is there.
@@ -273,6 +313,11 @@ def store_status(root, tenant):
     published in between. When the lock is busy we say so instead of guessing.
     """
     root_path = pathlib.Path(root)
+    if not root_path.exists():
+        # Reporting on a directory that is not there must not create one.
+        return _status_without_view(root_path, "no_store_marker")
+    if marker_symlinked(root_path):
+        return _status_without_view(root_path, "marker_is_symlink")
     lock_path = root_path / "locks" / "write.lock"
     try:
         lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -294,6 +339,7 @@ def _status_without_view(root_path, detail):
             "node_revisions": None, "expected_nodes": None, "expected_revisions": None,
             "broken_count": None, "broken_node_ids": [], "orphan_revisions": None,
             "store_wide": {"scope": "all", "unreadable_revisions": None, "manifest": None},
+            "index_state": None,
             "integrity_state": "indeterminate", "integrity_detail": detail, "status_schema": 3}
 
 
@@ -349,6 +395,12 @@ def _status_scan(root_path, tenant):
                     broken_revisions += 1
                     broken_nodes.append(node_id)
                     continue
+                if not _meta_digest_ok(record):
+                    # The record's own digest is what the loader checks first; a status
+                    # that skipped it would call a store healthy that cannot be read.
+                    broken_revisions += 1
+                    broken_nodes.append(node_id)
+                    continue
                 try:
                     digest = hashlib.sha256(body.read_bytes()).hexdigest()
                 except FileNotFoundError:
@@ -379,7 +431,8 @@ def _status_scan(root_path, tenant):
             known_dirs.add(node_directory(root_path, node_id).name)
         orphans = 0
         for item in entries:
-            if item["name"] not in known_dirs:
+            if item["name"] not in known_dirs and _declares_tenant(item, tenant):
+                # Only bodies this tenant owns may be counted on a this-tenant field.
                 orphans += len(item["bodies"])
             for meta_name in item["metas"]:
                 try:
@@ -396,8 +449,10 @@ def _status_scan(root_path, tenant):
         # A partly enumerated store cannot claim a count; say unknown, not zero.
         orphans = None
         on_disk = None
+    index_state = _index_state(root_path) if manifest is not None else None
     state, detail = _integrity_state(root_path, manifest, manifest_state, scan_error, on_disk,
-                                     verified, expected_revisions, expected_nodes, broken_revisions)
+                                     verified, expected_revisions, expected_nodes, broken_revisions,
+                                     index_state)
     return {"root": str(root_path), "status_schema": 3,
             "integrity_state": state, "integrity_detail": detail,
             "marker": marker_present(root_path), "manifest_valid": manifest is not None,
@@ -408,6 +463,7 @@ def _status_scan(root_path, tenant):
             "broken_count": broken_revisions,
             "broken_node_ids": sorted(set(broken_nodes))[:10],
             "orphan_revisions": orphans,
+            "index_state": index_state,
             "store_wide": {"scope": "all-tenants",
                            "unreadable_revisions": shared_unreadable,
                            "manifest": (root_path / "manifest.json").is_file()}}
