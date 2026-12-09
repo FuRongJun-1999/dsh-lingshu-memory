@@ -31,7 +31,11 @@ def main():
         print(result.stderr, end='')
         failures += result.returncode != 0
     print('SPECIFICATION TOOLS:', 'PASS' if not failures else 'FAIL')
-    print('PRODUCTION RUNTIME GATES: NOT_RUN (isolated synthetic stores are not production acceptance)')
+    # Static statement, not a runtime reading: this script only runs unit/spec gates
+    # against synthetic stores. Say what it does not do so nobody reads the line as a
+    # gate that ran and passed.
+    print('PRODUCTION RUNTIME GATES: NOT_RUN (static statement, not a runtime reading: '
+          'no production store, no power-loss test, no multi-host run)')
     return bool(failures)
 
 

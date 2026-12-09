@@ -16,13 +16,13 @@
 | V2-34 | P2 | 恢复 | 崩溃回滚后，该 token **永久卡在 `RECOVERY_UNCERTAIN`**，公开入口没有任何出口：CLI 只有 `init/write/read/get/status/refresh-index`（没有 cancel/abort/recover），MCP 只有 `memory_write/read/get/status`。实测同一 token 连打 5 次全部 `RECOVERY_UNCERTAIN`；`Operation.cancel` 在 store 里实现了但公开面够不着；三份文档（RECOVERY/MCP/OPERATIONS）都没说「换个新 token」这条唯一出路。换新 token 同内容 → `ok` / node-1 / committed | FIXED |
 | V2-35 | P3 | 状态 | 回滚后到下一次成功写入之间，库一直报 `indeterminate / index_unavailable`（`index_state: missing`）：崩溃前 manifest 已落盘但索引从未生成。`refresh-index` 能修（→ `empty / valid_empty_manifest`），文档也写了这条补救，但 status 本身不给 `next_action`，运维只能靠记忆 | FIXED |
 | V2-33 | P2 | 诊断 | 非法身份（`clearance` 超出 0–3、字段缺失）被报成 `AUTH_REQUIRED` + `next_action: authenticate`，而它其实是调用方传错了参数：照着提示去「重新认证」只会拿同一个坏参数再来一次。实测 `--clearance 4 / 99 / -1` 三种都是 rc=1 `AUTH_REQUIRED`；底层 `store.execute` 直接调用同样返回 `AUTH_REQUIRED`，不是 CLI 包装问题 | FIXED |
-| V2-32 | P3 | 隐私 | `memory_status` 的计数是**租户口径**而不是可见性口径：bob 读 `memory_read` 回 records=0，但 status 回 `node_revisions: 5` / `expected_nodes: 5`（alice 写的 5 条 bob 完全不可读的私有记录）。同租户的低权限主体能看见自己读不到的记录条数及其增长 | OPEN |
+| V2-32 | P3 | 隐私 | `memory_status` 的计数是**租户口径**而不是可见性口径：bob 读 `memory_read` 回 records=0，但 status 回 `node_revisions: 5` / `expected_nodes: 5`（alice 写的 5 条 bob 完全不可读的私有记录）。同租户的低权限主体能看见自己读不到的记录条数及其增长 | WONTFIX |
 | V2-31 | P2 | 权限 | token 可作跨主体的「内容确认预言机」：bob 用 alice 的 token + 猜到的内容重放，会以 bob 身份新建一条节点（node-2）并回 `node_id`；若内容猜错则回 TOKEN_PAYLOAD_CONFLICT。bob 由此可确认自己猜的 alice 私有正文是否命中。实测：alice 写 `TOP SECRET alpha`（readers=alice、sensitivity=3）→ bob 用同 token 同内容重放 → committed node-2，bob 读回 records=1；alice 的 node-1 对 bob 仍不可见 | WITHDRAWN |
 | V2-28 | P2 | 身份来源 | 审计只验证了「给定身份后的隔离」，没有验证身份从哪来：DSH 宿主如何绑定 tenant/principal/clearance，普通调用方能否改写；CLI 与适配器的身份都是命令行参数，谁能启动适配器、谁能访问库目录未界定 | DESIGN |
 | V2-29 | P2 | 授权顺序 | 未验证可见性过滤是否先于 limit 与排序生效（先取 100 条再过滤 → 可见记录被挤出）；也未验证同租户低权限身份能从 status、错误与 token 回执里看到什么 | FIXED |
 | V2-30 | P3 | 崩溃窗口 | 只用随机 SIGKILL 做了冒烟；未用确定性故障注入覆盖「记录 / token 台账 / 索引」三条持久化边界，也未逐个对账提交成功但回执丢失的情形 | FIXED |
-| V2-26 | P3 | 验证边界 | 门禁里的 `PRODUCTION RUNTIME GATES: NOT_RUN (isolated synthetic stores are not production acceptance)` 是一行说明而非一项检查，发布说明与 README 都引用了它，但没有测试保证这句话仍然成立 | OPEN |
-| V2-27 | P3 | 宿主 | 容器内无 `dsh` 可执行（command -v 返回 NONE），DSH 宿主集成只能以「MCP stdio 五帧握手」等价替代；发布说明没有写明这条证据的替代关系 | OPEN |
+| V2-26 | P3 | 验证边界 | 门禁里的 `PRODUCTION RUNTIME GATES: NOT_RUN (isolated synthetic stores are not production acceptance)` 是一行说明而非一项检查，发布说明与 README 都引用了它，但没有测试保证这句话仍然成立 | FIXED |
+| V2-27 | P3 | 宿主 | 容器内无 `dsh` 可执行（command -v 返回 NONE），DSH 宿主集成只能以「MCP stdio 五帧握手」等价替代；发布说明没有写明这条证据的替代关系 | FIXED |
 | V2-22 | P2 | 文档 | MCP.md 三处 status_schema 口径打架：第 113 行说 4、第 138 行标题写「status_schema: 3」、第 142 行表格写 3；实测 4 | FIXED |
 | V2-23 | P2 | 文档 | MCP.md:113 仍写 `serverInfo.version` 是 1.0.0，实测 1.0.2（1.0.1/1.0.2 两次改版本都没同步这行） | FIXED |
 | V2-24 | P2 | 定位 | README.md:5 写「不是已发布的1.0运行时」，但 GitHub 上已发 v1.0.0/v1.0.1/v1.0.2 三个 Release；仓库自述与发布事实矛盾 | FIXED |
@@ -335,3 +335,19 @@ V2-28 判 DESIGN 不是缺陷，但「边界只在 MCP.md 里一句话」这件�
 - 三个身份参数的作用与越界行为（`--clearance` 超出 0–3 回 `INVALID_ARGUMENT` 而不是 `AUTH_REQUIRED`）。
 - 已知的弱信息泄露（`memory_status` 是租户口径，不按可见性过滤）。
 - 崩溃回滚后 token 停在 `unknown`，出路是 `cancel` 或换 token。
+### 修复 8（V2-26 / V2-27）+ V2-32 判 WONTFIX
+
+**V2-26**：那行 `PRODUCTION RUNTIME GATES: NOT_RUN` 改成自陈式：`(static statement, not a runtime reading: no production store, no power-loss test, no multi-host run)`。并新增 `tests/test_production_gate_line.py` 四条断言把它钉住：
+
+- 行里必须同时出现 `NOT_RUN` 与 `static`；
+- 必须点名三件没做的事（production store / power-loss / multi-host）；
+- 任何 `PRODUCTION RUNTIME GATES` 行里不得出现 `PASS`；
+- 退出码只看真正跑过的门禁（`return bool(failures)`）。
+
+**判据先能红**（M-14）：把新行改回旧措辞，`test_line_states_it_is_static` 立刻 FAIL；恢复后 OK。
+
+**V2-27**：1.0.2 发布说明的「仍不宣称」补一条——MCP.md 第 54 节的 DSH 整链实测是在 **Windows 宿主**上做的；本轮审计在 Linux 容器里跑，容器内没有 `dsh` 可执行，所以只能用「MCP stdio 五帧握手」等价替代，它验证协议层与工具层，**不等于**插件栈加载的整链验证，两者不可互相替代。
+
+**V2-32 判 WONTFIX**：`memory_status` 的租户口径计数是有意保留的（运维要真实规模），且已在 SECURITY.md 的「已知的弱信息泄露」一节写明。改成按可见性过滤会让「库到底有多大」这个运维问题无法回答；要两者兼得需要新增字段，属于契约变更，不在本轮做。
+
+门禁：661 + 4 = 665 tests PASS（新增四条）。
