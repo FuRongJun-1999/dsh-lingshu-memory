@@ -42,7 +42,7 @@
 | V2-05 | P2 | 权限 | 写记录时若读者上限不含写者，操作被拒（rc=1 NOT_FOUND_OR_DENIED），回包 hint 却是「pass --as-principal and --clearance to act as another principal」——与真实原因（读者上限必须包含写者）无关。复现：`write --as-principal alice --readers bob` → 拒；`--readers alice bob` → 通过 | FIXED |
 | V2-06 | P3 | 文档 | 「写者必须留在读者上限内」这条规则在 docs/ 里没有任何说明，只体现在 `--readers bob` 的拒绝上；使用者只能靠试错发现 | DESIGN |
 | V2-01 | P1 | 语义 | 同一 token + 同一内容，换个入口重放会被判成 TOKEN_PAYLOAD_CONFLICT：CLI 写 t1/alpha body → MCP 用同 token 同内容重放 → `{"error_code": "TOKEN_PAYLOAD_CONFLICT", "next_action": "fix_input"}`；反向（MCP 写、CLI 重放）同样。根因：`framework/model.py:160 request_fingerprint` 把整个请求体算进指纹，而 `surface.write_request` 的 `source_attribution.source_id` 一处 `adapter`（CLI）一处 `mcp`，同一次写操作换入口即指纹不同 | FIXED |
-| V2-02 | P2 | 一致性 | 同一个错误两边给不同的 next_action：MCP 对 NOT_FOUND_OR_DENIED 回 `next_action: authenticate`，CLI 同一场景回 `none` + hint（`_cli_hint` 改写）。调用方按 MCP 的提示去「认证」是走不通的——身份是命令行参数，不是可交互动作 | OPEN |
+| V2-02 | P2 | 一致性 | 同一个错误两边给不同的 next_action：MCP 对 NOT_FOUND_OR_DENIED 回 `next_action: authenticate`，CLI 同一场景回 `none` + hint（`_cli_hint` 改写）。调用方按 MCP 的提示去「认证」是走不通的——身份是命令行参数，不是可交互动作 | FIXED |
 | V2-03 | P3 | 一致性 | 正文预览上限两边不同：CLI `body_preview(body, 120)`，MCP 回 `limit: 400`。同一份数据两个入口给出不同截断长度，读回比对时会误判成内容不同 | DESIGN |
 | V2-04 | P3 | 传输 | 同一语义两种外壳：NOT_FOUND_OR_DENIED 在 CLI 是 rc=1 + JSON 一行，在 MCP 是 -32602/结构化 payload；CONTENT_TOO_LONG 在 MCP 是 -32602 + message，在 CLI 是 rc=1 + error_code。属设计差异，但文档没有一张对照表 | DESIGN |
 
@@ -222,3 +222,14 @@ V2-31 的正确表述只剩一句：token 作用域是 `(tenant, principal, oper
 **V2-32（新，P3）**：status 计数按租户而不是按可见性。实测 bob `memory_read` 回 records=0，`memory_status` 回 node_revisions=5 / expected_nodes=5。低权限主体能看见同租户里自己读不到的记录条数与增长趋势。属信息泄露的弱形式：拿不到内容，拿得到规模。
 
 处置方向：要么在文档里写明「status 是租户口径，不按可见性过滤」（DESIGN 收口），要么给 status 加一个按调用者可见性计算的计数字段。我倾向后者更诚实，但会改契约字段，需要与 V2-19（status 字段口径）一起定。
+### 修复 4 复验（V2-02）
+
+Linux 容器实测：
+
+```text
+cli = {error_code: NOT_FOUND_OR_DENIED, next_action: authenticate, has_hint: true}
+mcp = {error_code: NOT_FOUND_OR_DENIED, next_action: authenticate, has_hint: false}
+agree = {same_code: true, same_next_action: true}
+```
+
+契约字段两边一致；CLI 多一个 hint，MCP 不加（MCP 的调用方是宿主，不需要这句提示）。
