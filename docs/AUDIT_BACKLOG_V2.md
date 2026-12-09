@@ -255,3 +255,12 @@ clearance 4 / 5 / 99 / -1 → INVALID_ARGUMENT, next_action: fix_input
 ```
 
 门禁：661 tests PASS。
+V2-33 Linux 复验（改后）：
+
+```text
+clearance 0 → records 0（合法但不够，不报错）
+clearance 3 → records 1
+clearance 4 / 99 / -1 → INVALID_ARGUMENT, next_action: fix_input
+```
+
+`clearance 0` 这条对照很重要：合法身份读不到东西时不报错、只回空，与「身份非法」区分开了。
