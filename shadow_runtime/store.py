@@ -249,6 +249,7 @@ class ShadowMarkdownStore:
         self.root = pathlib.Path(root_dir).resolve()
         self.synthetic = True
         self.evidence_with_content = evidence_with_content
+        self._pending_index_built = False
         self._writer_id = ("shadow-" + uuid.uuid4().hex if writer_handle is None else
                            WriterStatus(self.root, synthetic=True).identify(writer_handle))
         self._durability_probe_fn = durability_probe_fn
@@ -277,6 +278,10 @@ class ShadowMarkdownStore:
 
     def _token_path(self, tenant: str, principal: str, operation: str, token: str) -> pathlib.Path:
         return self.root / "tokens" / (_token_key_sha(tenant, principal, operation, token) + ".json")
+
+    def _pending_marker_path(self, tx_id: str) -> pathlib.Path:
+        """A marker that exists only while a transaction may still need recovery."""
+        return self.root / "intents" / "pending" / (tx_id + ".json")
 
     def _intent_path(self, tx_id: str) -> pathlib.Path:
         return self.root / "intents" / f"{tx_id}.json"
@@ -368,10 +373,29 @@ class ShadowMarkdownStore:
         sealed = copy.deepcopy(intent)
         sealed.pop("intent_sha", None)
         sealed["intent_sha"] = _sha_obj(sealed)
-        self._write_json_atomic(self._intent_path(sealed["tx_id"]), sealed, durable=sealed["durable"], fault_hook=fault_hook, stage=stage)
+        tx_id = sealed["tx_id"]
+        # The marker is written before the intent and removed after it is finished.
+        # A marker without an intent is harmless (the transaction never started);
+        # an intent without a marker cannot happen, so recovery never misses one.
+        if sealed["state"] == "prepared":
+            self._write_json_atomic(self._pending_marker_path(tx_id), {"tx_id": tx_id},
+                                    durable=sealed["durable"], stage="pending_marker")
+        self._write_json_atomic(self._intent_path(tx_id), sealed, durable=sealed["durable"], fault_hook=fault_hook, stage=stage)
+        if sealed["state"] in ("complete", "aborted"):
+            self._clear_pending_marker(tx_id)
         intent.clear()
         intent.update(sealed)
         return sealed
+
+    def _clear_pending_marker(self, tx_id: str) -> None:
+        marker = self._pending_marker_path(tx_id)
+        try:
+            marker.unlink()
+        except FileNotFoundError:
+            return
+        except OSError:
+            # A stale marker only costs one extra recovery check next time.
+            return
 
     def _prepare_transaction(self, *, req: dict, ctx: dict, now: int, fp: str,
                              before_manifest: dict, after_manifest: dict, meta_changes: list,
@@ -484,21 +508,54 @@ class ShadowMarkdownStore:
         self._save_manifest(intent["after_manifest"], durable=intent["durable"], fault_hook=fault_hook)
         return self._finish_transaction(intent, fault_hook=fault_hook)
 
+    def _index_unfinished_intents(self) -> None:
+        """Rebuild the pending markers once per process.
+
+        The markers are the per-write fast path, but they must not be the only
+        truth: a store written by an older version, or restored from a backup, can
+        hold an unfinished intent with no marker. One full scan per process (not
+        per write) closes that gap and keeps recovery correct.
+        """
+        if self._pending_index_built:
+            return
+        pending_dir = self.root / "intents" / "pending"
+        try:
+            existing = {path.stem for path in pending_dir.glob("*.json")}
+        except OSError:
+            existing = set()
+        for path in sorted((self.root / "intents").glob("*.json")):
+            intent, corrupt = self._intent_matches(path)
+            if intent is None or corrupt:
+                continue
+            if intent["state"] == "prepared" and intent["tx_id"] not in existing:
+                self._write_json_atomic(self._pending_marker_path(intent["tx_id"]),
+                                        {"tx_id": intent["tx_id"]}, durable=False, stage="pending_marker")
+        self._pending_index_built = True
+
     def _recover_pending_transactions(self) -> None:
         self._load_manifest_or_init()
-        for path in sorted((self.root / "intents").glob("*.json")):
+        self._index_unfinished_intents()
+        for marker in sorted((self.root / "intents" / "pending").glob("*.json")):
+            tx_id = marker.stem
+            path = self._intent_path(tx_id)
+            if not path.exists():
+                self._clear_pending_marker(tx_id)
+                continue
             intent, corrupt = self._intent_matches(path)
             if intent is None:
                 if corrupt:
                     raise ValueError("INTEGRITY_FAILURE: corrupt transaction intent")
+                self._clear_pending_marker(tx_id)
                 continue
             if intent["state"] in ("complete", "aborted"):
+                self._clear_pending_marker(tx_id)
                 continue
             direction = decide_recovery(intent, self._load_manifest_or_init())
             if direction == "rollback":
                 self._rollback_transaction(intent)
             elif direction == "rollforward":
                 self._finish_transaction(intent)
+            self._clear_pending_marker(tx_id)
 
     def _load_intent_for_scope(self, tenant: str, principal: str, operation: str, token: str) -> tuple[dict | None, bool]:
         tx_id = _token_key_sha(tenant, principal, operation, token)[:16]
