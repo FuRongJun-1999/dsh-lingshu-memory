@@ -71,12 +71,15 @@ class CliTests(unittest.TestCase):
     def test_business_rejection_is_not_reported_as_success(self):
         init = invoke("init", "--root", self.root)
         self.assertEqual(init.returncode, 0, init.stderr)
+        # A writer outside its own reader ceiling is a malformed call, not a denial:
+        # it must say so instead of pointing the caller at authentication.
         rejected = invoke("write", "--root", self.root, "--content", "alice only",
-                          "--token", "tok-1", "--readers", "alice", "--at", "2026-12-07T10:00:00Z")
+                          "--token", "tok-1", "--readers", "bob", "--at", "2026-12-07T10:00:00Z")
         self.assertEqual(rejected.returncode, 1)
         payload = json.loads(rejected.stdout)
         self.assertEqual(payload["outcome"], "error")
-        self.assertEqual(payload["error_code"], "NOT_FOUND_OR_DENIED")
+        self.assertEqual(payload["error_code"], "INVALID_ARGUMENT")
+        self.assertIn("reader_ceiling", payload.get("detail", ""))
         status = invoke("status", "--root", self.root)
         self.assertEqual(json.loads(status.stdout)["node_revisions"], 0)
 

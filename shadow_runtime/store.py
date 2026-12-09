@@ -200,6 +200,22 @@ def validated_manifest(root):
 
 
 
+def _fingerprint_view(request):
+    """Drop the adapter identity before hashing.
+
+    The same write replayed through the CLI and through the MCP adapter is one
+    operation; only the transport differs. Leaving source_id in the fingerprint
+    turned every cross-entry retry into TOKEN_PAYLOAD_CONFLICT.
+    """
+    if type(request) is not dict:
+        return request
+    view = dict(request)
+    attribution = view.get("source_attribution")
+    if type(attribution) is dict:
+        view["source_attribution"] = {k: v for k, v in attribution.items() if k != "source_id"}
+    return view
+
+
 def _sha_bytes(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
@@ -1037,6 +1053,8 @@ class ShadowMarkdownStore:
                 "next_action": "return_original" if audit_norm == "ok" else "reconcile_audit",
                 "snapshot_ref": None, "policy_generation": manifest_body["policy_generation"], "records": None, "next_cursor": None,
                 "target": {"commit_status": "committed", "audit": audit_norm, "projection": proj, "negative_basis": "unassessed"},
+                # This is a replay of an earlier commit, not a fresh one; say so.
+                "replayed": True,
                 "historical_receipt": copy.deepcopy(tok_rec["receipt"]), "selfcheck_aggregate": None,
             })
         if tok_rec.get("negative_basis") == "durable_cancel":
@@ -1198,7 +1216,7 @@ class ShadowMarkdownStore:
         kind = req["kind"]
         action = kind.split(".", 1)[1]
         node_id = req["node_id"]
-        fp = request_fingerprint(req)
+        fp = request_fingerprint(_fingerprint_view(req))
         tok_rec, tok_corrupt = self._load_token_record(ctx["tenant"], ctx["principal"], kind, req["caller_token"])
         if tok_corrupt:
             return validate_full_response({

@@ -28,6 +28,7 @@ SAFE_DETAILS = frozenset({
     "JSON complexity", "JSON domain", "variant", "type", "constant", "enumeration",
     "unknown/missing field", "array length", "duplicate item", "string length",
     "string format", "integer range", "encoding/depth",
+    "reader_ceiling must include the writing principal",
 })
 
 KNOWN_CODES = frozenset({
@@ -75,10 +76,14 @@ def parse_instant(text):
     return value, stamp
 
 
-def write_request(token, content, at, readers, sensitivity, source_id="adapter"):
+def write_request(token, content, at, readers, sensitivity, source_id="adapter", principal=None):
     if len(content) > MAX_CONTENT_LENGTH or len(content.encode("utf-8")) > REQUEST_BYTE_LIMIT:
         # Two ceilings; whichever is hit first is the one reported.
         raise ValueError("CONTENT_TOO_LONG")
+    if principal is not None and principal not in set(readers):
+        # A writer outside its own reader ceiling is a policy mistake in the call,
+        # not an authentication problem; say which one it is.
+        raise ValueError("INVALID_ARGUMENT: reader_ceiling must include the writing principal")
     return {"kind": "Write.create", "caller_token": token, "content": content,
             "declared_sensitivity": sensitivity, "reader_ceiling": sorted(set(readers)),
             "source_edges": [], "condition_space": condition_space(),
@@ -495,6 +500,10 @@ def failure(exc):
         return payload
     if separator and detail.strip() in SAFE_DETAILS:
         payload["detail"] = detail.strip()
+    elif code == "INVALID_ARGUMENT" and separator and detail.strip():
+        # Framework wording such as "variant" tells the caller nothing; keep the
+        # shape hint but say plainly that the request shape was wrong.
+        payload["detail"] = "request shape rejected"
     return payload
 
 

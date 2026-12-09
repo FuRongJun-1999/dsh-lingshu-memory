@@ -45,7 +45,8 @@ def command_write(args):
         raise SystemExit(2)
     readers = sorted(set(readers or [args.as_principal]))
     store = surface.open_store(args.root)
-    result = store.execute(surface.write_request(args.token, args.content, at, readers, args.sensitivity),
+    result = store.execute(surface.write_request(args.token, args.content, at, readers, args.sensitivity,
+                                               principal=args.as_principal),
                            surface.context(args.as_principal, args.tenant, args.clearance), now_int,
                            trusted_session_id=args.session)
     if result.get("outcome") != "ok":
@@ -183,8 +184,9 @@ def main(argv):
         code, payload = args.handler(args)
     except ValueError as error:
         failure = surface.failure(error)
+        next_action = "fix_input" if failure.get("error_code") == "INVALID_ARGUMENT" else "inspect_store"
         code, payload = 1, {"root": args.root, "outcome": "error", **failure,
-                            "next_action": "inspect_store"}
+                            "next_action": next_action}
     print(json.dumps(_cli_hint(payload), ensure_ascii=False, sort_keys=True))
     return code
 

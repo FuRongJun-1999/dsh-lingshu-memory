@@ -131,7 +131,8 @@ class Server:
             at, now_int = surface.parse_instant(arguments.get("at", ""))
             readers = arguments.get("readers") or [self.principal]
             request = surface.write_request(arguments["token"], arguments["content"], at, readers,
-                                            arguments.get("sensitivity", 1), source_id="mcp")
+                                            arguments.get("sensitivity", 1), source_id="mcp",
+                                            principal=self.principal)
             store = surface.open_store(self.root)
             result = store.execute(request, surface.context(self.principal, self.tenant, self.clearance),
                                    now_int, trusted_session_id=self.session)
@@ -247,9 +248,13 @@ def handle_one(server, message):
         return error(None, -32600, "Invalid Request")
     rid = message.get("id")
     notification = "id" not in message
-    if not notification and rid is not None and type(rid) not in (str, int) and not (
-            type(rid) is float and math.isfinite(rid)):
-        return error(None, -32600, "Invalid Request")
+    if not notification:
+        # MCP 2024-11-05 forbids a null request id: it cannot be told apart from
+        # the id we use when we could not parse the request at all.
+        if rid is None:
+            return error(None, -32600, "Invalid Request: id must not be null")
+        if type(rid) not in (str, int) and not (type(rid) is float and math.isfinite(rid)):
+            return error(None, -32600, "Invalid Request")
     try:
         reply = dispatch(server, message, rid, message.get("params", {}))
     except Exception as exc:
