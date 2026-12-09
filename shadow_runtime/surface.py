@@ -498,7 +498,11 @@ def failure(exc):
         payload.update({"limit_chars": MAX_CONTENT_LENGTH, "limit_bytes": REQUEST_BYTE_LIMIT,
                         "limit_scope": "content"})
         return payload
-    if separator and detail.strip() in SAFE_DETAILS:
+    if code == "INVALID_ARGUMENT" and detail.strip() == "variant":
+        # "variant" is the framework's word for a shape mismatch; it tells the
+        # caller nothing actionable, so name the contract instead.
+        payload["detail"] = "argument rejected by the request contract"
+    elif separator and detail.strip() in SAFE_DETAILS:
         payload["detail"] = detail.strip()
     elif code == "INVALID_ARGUMENT" and separator and detail.strip():
         # Framework wording such as "variant" tells the caller nothing; say what

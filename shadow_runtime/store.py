@@ -1037,8 +1037,6 @@ class ShadowMarkdownStore:
                 "next_action": "return_original" if audit_norm == "ok" else "reconcile_audit",
                 "snapshot_ref": None, "policy_generation": manifest_body["policy_generation"], "records": None, "next_cursor": None,
                 "target": {"commit_status": "committed", "audit": audit_norm, "projection": proj, "negative_basis": "unassessed"},
-                # This is a replay of an earlier commit, not a fresh one; say so.
-                "replayed": True,
                 "historical_receipt": copy.deepcopy(tok_rec["receipt"]), "selfcheck_aggregate": None,
             })
         if tok_rec.get("negative_basis") == "durable_cancel":

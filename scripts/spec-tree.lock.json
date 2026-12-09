@@ -22,6 +22,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "93e71c5ee94ac1abb6300e56c0d728b2c600039b45e225d127411d5e66e269a7",
+  "previous_sha256": "7b8fb13ba8365519e60b424f8393a803a219aa4ed846100cf564dc1235a0b666",
   "reason": "Rebind after the review follow-ups: expected_nodes, status_schema 2 and delimiter tests."
 }
