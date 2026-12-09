@@ -25,7 +25,7 @@
 | V2-19 | P2 | 分发 | 没有安装入口：制品里没有 pyproject.toml / setup.py / package.json，`pip install --dry-run` rc=1。使用者只能「解包 + 调 scripts/lingshu_cli.py 绝对路径」，而发布说明把它当可安装包描述 | OPEN |
 | V2-20 | P3 | 分发 | 制品把 `tests/`、`.github/` 一起打进去（393 个文件 / 656,964 字节），没有 sdist/wheel 的裁剪口径；文档没写「制品就是 git archive」 | DESIGN |
 | V2-21 | P3 | 文档 | 没有 CHANGELOG.md，只有三份 RELEASE_NOTES_*.md；升级时「1.0 → 1.0.1 → 1.0.2 改了什么」要靠翻文件 | DESIGN |
-| V2-17 | P2 | 规模 | 单次写入耗时随库内记录数线性增长：800 条时 1.317 s（第 0 条 0.256 s、第 399 条 0.590 s、第 599 条 0.903 s），每次写都重建整份倒排索引；写满 800 条累计约 8 分钟。status 不随规模变（0.336 s 恒定），read 涨到 1.404 s | OPEN |
+| V2-17 | P2 | 规模 | 单次写入耗时随库内记录数线性增长：800 条时 1.317 s（第 0 条 0.256 s、第 399 条 0.590 s、第 599 条 0.903 s），每次写都重建整份倒排索引；写满 800 条累计约 8 分钟。status 不随规模变（0.336 s 恒定），read 涨到 1.404 s | FIXED |
 | V2-18 | P3 | 规模 | 800 条时三份索引文件合计 217 KB（inverted 101 KB / manifest 82 KB / buckets 34 KB），而正文总量约 24 KB——索引是数据的 9 倍；文档没有容量上限或增长预期 | DESIGN |
 | V2-14 | P3 | 协议 | 支持 JSON-RPC 批量，但 MCP 2025-03-26 加入批量、2025-06-18 移除；`initialize` 协商的 protocolVersion 是 2024-11-05，文档没写「批量属该版本、升级后移除」 | OPEN |
 | V2-15 | P3 | 协议 | 批量里空数组 `[]` 与嵌套数组 `[[...]]` 都回单条 `Invalid Request`（非数组形式），嵌套那条还把错误包在数组里回——形状不一致 | OPEN |
@@ -171,3 +171,21 @@
 - **V2-07 改判 WONTFIX**：schema 顶层 `additionalProperties: false`，加 `replayed` 会被 `INVALID_ARGUMENT: unknown/missing field` 拒；回包已能用 `next_action: return_original` + `historical_receipt` 区分重放，不为此扩契约。
 - 门禁：657 tests PASS / SPEC PASS / LEDGER PASS；Linux 容器复验四条全部翻转。
 - 修的过程中我自己错了两次：第一版只把 `source_id` 从指纹里去掉，没意识到 `bitemporal` 也含时刻；第二版才发现真正被比的是 `write_token.decide_write` 里那份请求，最终把视图下沉到 `framework.model` 供三处共用。
+### 修复 2（V2-17 写入随库增长变慢）
+
+根因不是索引重建，是**恢复扫描**：每次写入都把 `intents/` 下全部历史 intent 解析一遍（`_recover_pending_transactions` → `_intent_matches`），profile 显示 300 条库上单次写 0.30 s 里 0.18 s 花在这里。
+
+修法：给「可能还需恢复」的事务加 pending 标记（`intents/pending/<tx_id>.json`），写入时随 intent 一起建、完成时删；恢复只走标记，另外用一个 mtime 水位（`intents/pending/watermark.json`）保证旧库/备份里没有标记的未完成 intent 也能被发现。
+
+Linux 实测（800 条，同一脚本前后对比）：
+
+| 指标 | 修前 | 修后 |
+| --- | --- | --- |
+| 第 799 条写入 | 1.368 s | **0.391 s** |
+| 写入曲线 | 0.26 → 1.37（单调上升） | 0.26 → 0.39（基本平坦） |
+| read(limit=100) | 1.405 s | 0.479 s |
+| 300 条累计 | 24.2 s | **9.05 s** |
+
+修的过程中我错了四次，都记在这里：①只加进程内标志——每个 CLI 调用是新进程，挡不住；②改用磁盘哨兵——哨兵文件本身也被扫描逻辑当成标记删掉；③按文件名差集找「没有标记的 intent」——每个写完的事务都没有标记，等于全量；④水位文件被恢复循环当成标记删除。**前三次都是没先看谁在删目录里的文件。**
+
+门禁：661 tests PASS / SPEC PASS / LEDGER PASS。
