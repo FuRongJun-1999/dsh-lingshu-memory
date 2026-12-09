@@ -132,7 +132,8 @@ class Server:
             readers = arguments.get("readers") or [self.principal]
             request = surface.write_request(arguments["token"], arguments["content"], at, readers,
                                             arguments.get("sensitivity", 1), source_id="mcp",
-                                            principal=self.principal)
+                                            principal=self.principal,
+                                            at_explicit=surface.at_was_explicit(arguments.get("at", "")))
             store = surface.open_store(self.root)
             result = store.execute(request, surface.context(self.principal, self.tenant, self.clearance),
                                    now_int, trusted_session_id=self.session)

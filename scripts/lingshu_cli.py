@@ -46,7 +46,8 @@ def command_write(args):
     readers = sorted(set(readers or [args.as_principal]))
     store = surface.open_store(args.root)
     result = store.execute(surface.write_request(args.token, args.content, at, readers, args.sensitivity,
-                                               principal=args.as_principal),
+                                               principal=args.as_principal,
+                                               at_explicit=surface.at_was_explicit(args.at)),
                            surface.context(args.as_principal, args.tenant, args.clearance), now_int,
                            trusted_session_id=args.session)
     if result.get("outcome") != "ok":

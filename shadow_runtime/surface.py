@@ -83,7 +83,8 @@ def parse_instant(text):
     return value, stamp
 
 
-def write_request(token, content, at, readers, sensitivity, source_id="adapter", principal=None):
+def write_request(token, content, at, readers, sensitivity, source_id="adapter", principal=None,
+                  at_explicit=None):
     if len(content) > MAX_CONTENT_LENGTH or len(content.encode("utf-8")) > REQUEST_BYTE_LIMIT:
         # Two ceilings; whichever is hit first is the one reported.
         raise ValueError("CONTENT_TOO_LONG")
@@ -99,7 +100,8 @@ def write_request(token, content, at, readers, sensitivity, source_id="adapter",
             # marker keeps retries idempotent while an explicit `at` still separates
             # two genuinely different writes.
             "bitemporal": ({"observed": interval(at, FAR), "effective": interval(at, FAR)}
-                           if at_was_explicit(at) else SERVER_DEFAULT_INSTANT),
+                           if (at_was_explicit(at) if at_explicit is None else at_explicit)
+                           else SERVER_DEFAULT_INSTANT),
             "source_attribution": {"source_kind": "human", "source_id": source_id},
             "durability_request": "process"}
 
