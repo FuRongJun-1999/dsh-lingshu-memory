@@ -139,7 +139,7 @@ def validate_meta_record(meta):
         return None
     if meta["session_id"] is not None and (type(meta["session_id"]) is not str or not 1 <= len(meta["session_id"]) <= 128):
         return None
-    if type(meta.get("state")) is not str or meta["state"] not in ("active", "superseded", "retired"):
+    if "state" in meta and type(meta["state"]) is not str:
         return None
     return meta
 
