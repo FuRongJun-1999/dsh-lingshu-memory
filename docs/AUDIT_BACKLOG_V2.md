@@ -13,6 +13,7 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-07 | P2 | 并发 | 同一 token 的 6 路并发写全部返回 rc=0 且同一个 node_id（node-13/revision 1），但无法从回包判断是否只写了一条——需要读一次核对。属「重放安全」的正向证据，但回包没有标出哪些是重放（缺 `replayed: true` 之类），调用方分不清「我这次真的写了」与「这是别人的回执」 | OPEN |
 | V2-05 | P2 | 权限 | 写记录时若读者上限不含写者，操作被拒（rc=1 NOT_FOUND_OR_DENIED），回包 hint 却是「pass --as-principal and --clearance to act as another principal」——与真实原因（读者上限必须包含写者）无关。复现：`write --as-principal alice --readers bob` → 拒；`--readers alice bob` → 通过 | OPEN |
 | V2-06 | P3 | 文档 | 「写者必须留在读者上限内」这条规则在 docs/ 里没有任何说明，只体现在 `--readers bob` 的拒绝上；使用者只能靠试错发现 | OPEN |
 | V2-01 | P1 | 语义 | 同一 token + 同一内容，换个入口重放会被判成 TOKEN_PAYLOAD_CONFLICT：CLI 写 t1/alpha body → MCP 用同 token 同内容重放 → `{"error_code": "TOKEN_PAYLOAD_CONFLICT", "next_action": "fix_input"}`；反向（MCP 写、CLI 重放）同样。根因：`framework/model.py:160 request_fingerprint` 把整个请求体算进指纹，而 `surface.write_request` 的 `source_attribution.source_id` 一处 `adapter`（CLI）一处 `mcp`，同一次写操作换入口即指纹不同 | OPEN |
@@ -37,3 +38,11 @@
 - 同 node_id 在两租户下各自独立（alpha node-1 / beta node-1 不互相覆盖）。
 
 未通过：V2-05（拒绝理由与真实原因无关）、V2-06（规则无文档）。
+### 第 3 轮（崩溃与并发）
+
+通过项：
+- 12 路不同 token 并发写：12/12 committed，事后 status 12/12 healthy、broken 0。
+- 6 路同 token 并发写：全部 rc=0、同一 node_id/revision（幂等生效，未产生重复节点）。
+- 6 次随机时点 SIGKILL：库仍 healthy、13/13、broken 0；随后同 token 重放正常提交、读回 5 条正文。
+
+未通过：V2-07（重放与首次提交在回包里不可区分）。
