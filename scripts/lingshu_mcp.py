@@ -22,7 +22,7 @@ from shadow_runtime import surface  # noqa: E402
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "lingshu-shadow-runtime"
-SERVER_VERSION = "1.0.0"   # product version; spec/core.json keeps its own 0.2.0 contract
+SERVER_VERSION = "1.0.2"   # product version; spec/core.json keeps its own 0.2.0 contract
 
 TOOLS = [
     {
