@@ -13,6 +13,7 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-49 | P2 | 完整性 | 正文含双向控制字符（U+202A–202E、U+2066–2069、U+200B–200F、U+061C、U+FEFF）时：**写入成功、status 报 healthy，但该记录被检索命中就让整次查询回 `INTEGRITY_FAILURE`**。实测：写 `"shared needle \u202eevil"` → committed node-3；`status` 报 `healthy / verified / broken_count 0`；用 `needle` 检索（同时命中正常记录）→ `outcome: error` / `INTEGRITY_FAILURE` / records 0。只命中正常记录时检索正常。零宽字符（U+200B）同样触发。**一条记录可以让整个查询失败，而状态面完全看不出来** | FIXED |
 | V2-42 | P2 | 可用性 | `memory_read` 结果被 `limit` 截断时**没有翻页手段**：store 层其实生成了 `next_cursor`（实测 `cur-137c5e28...`），但 CLI 与 MCP 的回包都把它丢了，请求侧也没有 `cursor` 参数（MCP 直接回 `-32602 unexpected argument: 'cursor'`）。30 条匹配 + `limit=5` 时，调用方只能看到前 5 条，且无从得知还有 25 条 | FIXED |
 | V2-40 | P2 | 恢复 | `_index_unfinished_intents` 的水位按 **mtime** 判断：`intent` 的 mtime 小于水位时直接跳过，不解析。时钟回拨、`cp -p`、`tar` 解包都会让未完成 intent 的 mtime 变旧，于是它既没有 pending 标记、也不会被补建，恢复扫描永远看不见它。实测：崩溃留下 `prepared` intent → 推进水位 → 删掉它的 pending 标记并把 mtime 改到 100000 秒前 → 再跑恢复 → `intent_state` 仍是 `prepared`，正文仍留在盘上 | FIXED |
 | V2-41 | P3 | 幂等 | 指纹剔除整个 `source_attribution`，连 `source_id` 也剔了；而 `verify_record` 用落盘的 `source_id` 签发证明。于是「同 token 同内容、只换来源身份」的请求会重放首次写入的回执，验证继续用第一次的 `source_id`。传输归因可以忽略，来源身份是否也该忽略需要单独定 | DESIGN |
@@ -474,3 +475,60 @@ MCP memory_read 带 cursor → 正常返回下一页
 **又一条我自己的坑**：不传 `at` 时每次的「现在」不同，快照 id 会变，第二页必然失效。这与 V2-37 同源——**要可重试/可翻页就显式给 `at`**，已写进 MCP.md。
 
 门禁：665 tests PASS。
+### 第 19 轮：翻页/状态转换/可见性三条新面（全部通过，无新缺陷）
+
+**V2-43 翻页中途有写入**（通过）：第 1 页取 5 条 → 中途写一条 → 第 2 页回 `POLICY_CHANGED` + `refresh_snapshot`，**不跳过、不重复**。从头重翻：5 页 21 条、`distinct 21`，新记录 `node-21` 出现在结果里。这是正确的保守行为：快照变了就拒绝，而不是给一份混合视图。
+
+**V2-44 不可见记录会不会占掉配额**（通过）：20 条 bob 不可见 + 5 条可见，`limit=2` 时 bob 翻 3 页拿到 5 条（2+2+1），`distinct 5`，没有空页。过滤先于分页。
+
+**V2-45 状态转换组合**（通过）：
+
+- `cancel` 一个从未用过的 token → `CANCELLED`；之后用它 `write` → 仍 `CANCELLED` + `return_original_cancel`（封存后不释放，符合 RECOVERY.md「封存拒绝/持久取消返回原终结，不释放同 token」）。
+- 正常写完的 intent 是 `complete`，连续 3 次重开库都稳定 `nodes 1 / records 1`，没有被误恢复。
+- 多租户同名 token 互不干扰。
+
+**V2-46 跨主体 token 抢占**（通过）：bob 用 alice 的 token 名做 `cancel` → 只封存 bob 自己作用域的记录；alice 用同 token 写仍然 `committed`（node-1）。反向亦然（alice cancel 后 bob 仍能写 node-2）。token 作用域含 principal，这是既定语义。
+
+**V2-47 limit 边界与 has_more**（通过）：
+
+| 场景 | 读数 |
+| --- | --- |
+| bob 视角 100 条可见 + 1 条隐藏，`limit=100` | records 100，`next_cursor` 为 null（隐藏那条没被算进 has_more） |
+| alice 视角 101 条，`limit=100` | records 100，`next_cursor` 非空 |
+| alice 第 2 页 | records 1，`next_cursor` 为 null |
+
+`has_more` 按**过滤后**的总数算，不会让调用方白翻一页。
+### 第 20 轮：正文编码边界 → 发现 V2-49
+
+**通过的部分**：控制字符（U+0001/U+0002）、emoji（代理对）、组合字符（e + U+0301）都能写入并**逐字节读回**；超长（20001 字符）在 store 层不拦（入口层拦），空正文在 store 层抛 `INVALID_ARGUMENT: variant`。
+
+**发现的问题（V2-49，P2）**：
+
+```text
+写入 "shared needle \u202eevil"  → committed node-3
+status                          → healthy / verified / broken_count 0
+检索 "needle"（命中它和正常记录）→ outcome: error / INTEGRITY_FAILURE / records 0
+检索 "normal"（只命中正常记录）  → ok / records 1
+```
+
+根因：`contains_spoofing_controls` 只在**读路径**（`build_untrusted_record`）检查，**写路径不查**。于是可以写入一条「永远读不出来、而且会把同一页的其它记录一起拖垮」的记录，而 `status` 仍报 `healthy`——状态面与读路径对「这条记录是否可交付」的判断不一致。
+
+这条我判 P2：它是「写入成功但不可读」的静默失败，且**影响同一页的其它记录**（不是只影响自己）。与 RECOVERY.md 记录的「隔离未落地」是同一类取舍的另一面。
+### 修复 11（V2-49 双向控制字符）
+
+修法：在 `validate_v2_request` 的写分支（`Write.create` / `Write.modify`）加 `contains_spoofing_controls(content)` 检查，抛 `INVALID_ARGUMENT: control_spoof`。**与读路径同一个判据**，不再出现「能写进去但读不出来」。
+
+Linux 复验：
+
+```text
+RTL override (U+202E)  → INVALID_ARGUMENT: control_spoof
+零宽 (U+200B)          → INVALID_ARGUMENT: control_spoof
+bidi isolate (U+2066)  → INVALID_ARGUMENT: control_spoof
+普通正文 / emoji        → committed（不误伤）
+CLI 侧                 → INVALID_ARGUMENT / fix_input（可执行）
+之后检索                → ok / records 1（不再整页失败）
+```
+
+**注意这条改了写入契约**：以前能存进去的含 bidi 正文，现在会被拒。这是兼容断点，属于「拒绝一条本来就读不出来的记录」，我判断是净收益；已在清单里写明。
+
+门禁：665 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。

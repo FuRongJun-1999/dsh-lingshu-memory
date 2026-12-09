@@ -244,7 +244,7 @@
     "framework/condition_history.py": "f12d1676f7ed365a4a68c03a9969d42be0284b9de3bb6de4e66c830c51bef1b0",
     "framework/conditions.py": "08a313928f53eb32be8760d0f3e814199a17a9876342b414e32fcfc883c0c3e7",
     "framework/context_recall.py": "e6f7203b1631360de0678fc8a42d98bc228109cd7d330bb8aab69d87546c41bb",
-    "framework/contracts.py": "0f9cb03d912ac541193814c7e98df953a80c38b2fc105be27a952813c46878cc",
+    "framework/contracts.py": "ef9caf9d5ec07cf297446ea32968da8a138ee77217dfae075471b23db76f8d7d",
     "framework/degrade_guard.py": "2f0dade52ea3b5474d51229cec361794eaeebdc239123898fb1aad7aba839b7c",
     "framework/document_sections.py": "3cbfcc3cf88ad9962857afc5d559182e40a1a4afe9a60f3829886782e4d96e8f",
     "framework/evidence_audit.py": "80c4dcef3c1b78d6cc67af39e4d43e2f423d6110d4b94f8f6cf44b4727373d86",
