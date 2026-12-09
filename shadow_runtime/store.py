@@ -463,6 +463,19 @@ class ShadowMarkdownStore:
                 self._write_json_atomic(path, before, durable=False, stage="rollback_meta")
         intent["state"] = "aborted"
         self._save_intent(intent, stage="intent_abort")
+        # Every file this transaction wrote is gone and the manifest is back to the
+        # before image, so "this write did not happen" is now evidenced, not guessed.
+        # Leaving the token at unknown wedged the caller: unknown never advances, and
+        # the public surface had no way to close the token out.
+        self._save_token_record(
+            scope["tenant"], scope["principal"], scope["operation"], scope["token"],
+            {"commit_status": "absent", "fingerprint": intent["fingerprint"],
+             "history_complete": True, "negative_basis": "preaccept_rejected",
+             "fencing_epoch": 0, "node_id": intent["node_id"],
+             "revision": intent["revision"], "content_sha": intent["content_sha"],
+             "receipt": None},
+            durable=intent["durable"],
+        )
 
     def _verify_transaction_files(self, intent: dict) -> None:
         for change in intent["meta_changes"]:

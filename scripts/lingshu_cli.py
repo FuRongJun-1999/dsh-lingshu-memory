@@ -91,6 +91,21 @@ def command_get(args):
                "locator": records[0].get("locator"), "body": body, "body_length": len(body)}
 
 
+def command_cancel(args):
+    """Close out a token that a crash left in an unknown state."""
+    require_store(args)
+    at, now_int = surface.parse_instant(args.at)
+    store = surface.open_store(args.root)
+    request = {"version": "0.2", "kind": "Operation.cancel", "caller_token": args.token,
+               "bitemporal": {"at": {"state": "instant", "value": at}}}
+    result = store.execute(request, surface.context(args.as_principal, args.tenant, args.clearance), now_int)
+    if result.get("outcome") != "ok":
+        return 1, dict(surface.refusal(result), root=str(args.root))
+    target = result.get("target") or {}
+    return 0, {"root": str(args.root), "commit_status": target.get("commit_status"),
+               "negative_basis": target.get("negative_basis")}
+
+
 def command_status(args):
     return 0, surface.store_status(args.root, args.tenant)
 
@@ -137,6 +152,12 @@ def build_parser():
     status = subparsers.add_parser("status", help="report store state")
     common(status)
     status.set_defaults(handler=command_status)
+
+    cancel = subparsers.add_parser("cancel", help="close out a token left unknown by a crash")
+    common(cancel)
+    cancel.add_argument("--token", required=True)
+    cancel.add_argument("--at", default="")
+    cancel.set_defaults(handler=command_cancel)
 
     refresh = subparsers.add_parser("refresh-index", help="rebuild the search index")
     common(refresh)
