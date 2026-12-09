@@ -13,6 +13,9 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-19 | P2 | 分发 | 没有安装入口：制品里没有 pyproject.toml / setup.py / package.json，`pip install --dry-run` rc=1。使用者只能「解包 + 调 scripts/lingshu_cli.py 绝对路径」，而发布说明把它当可安装包描述 | OPEN |
+| V2-20 | P3 | 分发 | 制品把 `tests/`、`.github/` 一起打进去（393 个文件 / 656,964 字节），没有 sdist/wheel 的裁剪口径；文档没写「制品就是 git archive」 | OPEN |
+| V2-21 | P3 | 文档 | 没有 CHANGELOG.md，只有三份 RELEASE_NOTES_*.md；升级时「1.0 → 1.0.1 → 1.0.2 改了什么」要靠翻文件 | OPEN |
 | V2-17 | P2 | 规模 | 单次写入耗时随库内记录数线性增长：800 条时 1.317 s（第 0 条 0.256 s、第 399 条 0.590 s、第 599 条 0.903 s），每次写都重建整份倒排索引；写满 800 条累计约 8 分钟。status 不随规模变（0.336 s 恒定），read 涨到 1.404 s | OPEN |
 | V2-18 | P3 | 规模 | 800 条时三份索引文件合计 217 KB（inverted 101 KB / manifest 82 KB / buckets 34 KB），而正文总量约 24 KB——索引是数据的 9 倍；文档没有容量上限或增长预期 | OPEN |
 | V2-14 | P3 | 协议 | 支持 JSON-RPC 批量，但 MCP 2025-03-26 起已移除批量；`initialize` 协商的 protocolVersion 是 2024-11-05，文档没写「批量属该版本、升级后移除」 | OPEN |
@@ -96,3 +99,13 @@
 结论：status 的实现是「一次扫描 + 共享校验」，规模无关，符合预期；**写入是 O(库大小)**，每次重建索引，这是本轮唯一的实质规模问题（V2-17）。
 
 未通过：V2-17、V2-18。
+### 第 8 轮（制品与安装）
+
+通过项：
+- 制品可解包即用：init / write / read 三步全通，无需安装步骤。
+- 只依赖标准库：从解包目录 import shadow_runtime.store / framework.api / scripts.lingshu_cli 无第三方依赖错误。
+- 与工作目录无关：从 /tmp 起 CLI 与 MCP 适配器都正常（rc=0、stderr 空）。
+- 无硬编码家目录：grep /home/ 在 scripts、shadow_runtime、framework 下 0 命中。
+- 升级与回滚：旧库被新代码续写 2/2 healthy；快照覆盖后 1/1 healthy；库目录整体搬走仍 healthy。
+
+未通过：V2-19（无安装入口）、V2-20（制品未裁剪）、V2-21（无 CHANGELOG）。
