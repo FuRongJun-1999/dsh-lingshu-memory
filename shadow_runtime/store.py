@@ -249,7 +249,6 @@ class ShadowMarkdownStore:
         self.root = pathlib.Path(root_dir).resolve()
         self.synthetic = True
         self.evidence_with_content = evidence_with_content
-        self._pending_index_built = False
         self._writer_id = ("shadow-" + uuid.uuid4().hex if writer_handle is None else
                            WriterStatus(self.root, synthetic=True).identify(writer_handle))
         self._durability_probe_fn = durability_probe_fn
@@ -509,50 +508,29 @@ class ShadowMarkdownStore:
         return self._finish_transaction(intent, fault_hook=fault_hook)
 
     def _index_unfinished_intents(self) -> None:
-        """Rebuild the pending markers once per process.
+        """Give every unfinished intent a marker, parsing only the ones that lack one.
 
-        The markers are the per-write fast path, but they must not be the only
-        truth: a store written by an older version, or restored from a backup, can
-        hold an unfinished intent with no marker. One full scan per process (not
-        per write) closes that gap and keeps recovery correct.
+        Comparing file names is cheap; parsing and hashing each intent is not. The
+        markers are written on the write path, so in steady state this loop finds
+        nothing to parse at all.
         """
-        if self._pending_index_built:
-            return
         pending_dir = self.root / "intents" / "pending"
         try:
-            existing = {path.stem for path in pending_dir.glob("*.json")}
+            marked = {path.stem for path in pending_dir.glob("*.json")}
         except OSError:
-            existing = set()
-        # Every CLI call is a new process, so an in-memory flag cannot carry this.
-        # The sentinel records how many intents were already indexed; while that
-        # number still matches, the full parse is skipped. A cheap directory listing
-        # is all a write pays in the common case.
-        sentinel = pending_dir / "indexed.json"
+            marked = set()
         try:
-            intent_files = list((self.root / "intents").glob("*.json"))
+            candidates = [path for path in (self.root / "intents").glob("*.json")
+                          if path.stem not in marked]
         except OSError:
-            intent_files = []
-        try:
-            recorded = json.loads(sentinel.read_text(encoding="utf-8")).get("intent_count")
-        except (OSError, ValueError):
-            recorded = None
-        if recorded == len(intent_files):
-            self._pending_index_built = True
             return
-        for path in sorted((self.root / "intents").glob("*.json")):
+        for path in sorted(candidates):
             intent, corrupt = self._intent_matches(path)
             if intent is None or corrupt:
                 continue
-            if intent["state"] == "prepared" and intent["tx_id"] not in existing:
+            if intent["state"] == "prepared":
                 self._write_json_atomic(self._pending_marker_path(intent["tx_id"]),
                                         {"tx_id": intent["tx_id"]}, durable=False, stage="pending_marker")
-        try:
-            self._write_json_atomic(pending_dir / "indexed.json",
-                                    {"intent_count": len(intent_files)}, durable=False,
-                                    stage="pending_sentinel")
-        except OSError:
-            pass
-        self._pending_index_built = True
 
     def _recover_pending_transactions(self) -> None:
         self._load_manifest_or_init()
