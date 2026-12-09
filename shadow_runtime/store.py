@@ -28,7 +28,7 @@ from framework.read_search import read_search
 from framework.write_token import decide_write
 from sandbox_runtime.store import wordset
 from framework.ranking import early_intent, bucket_query_terms
-from shadow_runtime.audit import PayloadFreeAuditLog, chain_verdict, inspect_audit
+from shadow_runtime.audit import PayloadFreeAuditLog, inspect_audit
 from shadow_runtime.durability import (ExclusiveFileLock, LockBusyError, atomic_write_text,
                                         ensure_dir_durable, probe_platform_durability)
 
