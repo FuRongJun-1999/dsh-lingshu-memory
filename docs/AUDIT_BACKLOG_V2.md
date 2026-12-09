@@ -474,3 +474,26 @@ MCP memory_read 带 cursor → 正常返回下一页
 **又一条我自己的坑**：不传 `at` 时每次的「现在」不同，快照 id 会变，第二页必然失效。这与 V2-37 同源——**要可重试/可翻页就显式给 `at`**，已写进 MCP.md。
 
 门禁：665 tests PASS。
+### 第 19 轮：翻页/状态转换/可见性三条新面（全部通过，无新缺陷）
+
+**V2-43 翻页中途有写入**（通过）：第 1 页取 5 条 → 中途写一条 → 第 2 页回 `POLICY_CHANGED` + `refresh_snapshot`，**不跳过、不重复**。从头重翻：5 页 21 条、`distinct 21`，新记录 `node-21` 出现在结果里。这是正确的保守行为：快照变了就拒绝，而不是给一份混合视图。
+
+**V2-44 不可见记录会不会占掉配额**（通过）：20 条 bob 不可见 + 5 条可见，`limit=2` 时 bob 翻 3 页拿到 5 条（2+2+1），`distinct 5`，没有空页。过滤先于分页。
+
+**V2-45 状态转换组合**（通过）：
+
+- `cancel` 一个从未用过的 token → `CANCELLED`；之后用它 `write` → 仍 `CANCELLED` + `return_original_cancel`（封存后不释放，符合 RECOVERY.md「封存拒绝/持久取消返回原终结，不释放同 token」）。
+- 正常写完的 intent 是 `complete`，连续 3 次重开库都稳定 `nodes 1 / records 1`，没有被误恢复。
+- 多租户同名 token 互不干扰。
+
+**V2-46 跨主体 token 抢占**（通过）：bob 用 alice 的 token 名做 `cancel` → 只封存 bob 自己作用域的记录；alice 用同 token 写仍然 `committed`（node-1）。反向亦然（alice cancel 后 bob 仍能写 node-2）。token 作用域含 principal，这是既定语义。
+
+**V2-47 limit 边界与 has_more**（通过）：
+
+| 场景 | 读数 |
+| --- | --- |
+| bob 视角 100 条可见 + 1 条隐藏，`limit=100` | records 100，`next_cursor` 为 null（隐藏那条没被算进 has_more） |
+| alice 视角 101 条，`limit=100` | records 100，`next_cursor` 非空 |
+| alice 第 2 页 | records 1，`next_cursor` 为 null |
+
+`has_more` 按**过滤后**的总数算，不会让调用方白翻一页。
