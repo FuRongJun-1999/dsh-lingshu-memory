@@ -156,7 +156,7 @@ class CliHintAndReadersTests(unittest.TestCase):
                               cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
                               env=dict(os.environ, PYTHONUTF8="1"), timeout=60)
 
-    def test_get_missing_node_has_no_authenticate_hint(self):
+    def test_get_missing_node_keeps_the_contract_next_action_and_adds_a_hint(self):
         temp = tempfile.TemporaryDirectory()
         try:
             init = self.run_cli("init", "--root", temp.name)
@@ -164,7 +164,10 @@ class CliHintAndReadersTests(unittest.TestCase):
             proc = self.run_cli("get", "--root", temp.name, "--node-id", "node-404")
             payload = json.loads(proc.stdout.strip().splitlines()[-1])
             self.assertEqual(payload["error_code"], "NOT_FOUND_OR_DENIED")
-            self.assertEqual(payload["next_action"], "none")
+            # next_action is a contract field shared with the MCP adapter, so it stays
+            # "authenticate"; the CLI only adds the hint that says how to act as another
+            # principal. Rewriting the value made the two entry points disagree.
+            self.assertEqual(payload["next_action"], "authenticate")
             self.assertIn("--as-principal", payload["hint"])
         finally:
             temp.cleanup()

@@ -160,8 +160,9 @@ def _cli_hint(payload):
         return payload
     action = payload.get("next_action")
     if action == "authenticate":
+        # next_action is a contract field: the MCP adapter and the CLI must agree on
+        # it, so the CLI adds the actionable hint instead of rewriting the value.
         payload = dict(payload)
-        payload["next_action"] = "none"
         payload["hint"] = "pass --as-principal and --clearance to act as another principal"
     elif action == "refresh_snapshot":
         payload = dict(payload)
