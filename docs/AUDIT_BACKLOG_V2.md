@@ -13,6 +13,7 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-42 | P2 | 可用性 | `memory_read` 结果被 `limit` 截断时**没有翻页手段**：store 层其实生成了 `next_cursor`（实测 `cur-137c5e28...`），但 CLI 与 MCP 的回包都把它丢了，请求侧也没有 `cursor` 参数（MCP 直接回 `-32602 unexpected argument: 'cursor'`）。30 条匹配 + `limit=5` 时，调用方只能看到前 5 条，且无从得知还有 25 条 | FIXED |
 | V2-40 | P2 | 恢复 | `_index_unfinished_intents` 的水位按 **mtime** 判断：`intent` 的 mtime 小于水位时直接跳过，不解析。时钟回拨、`cp -p`、`tar` 解包都会让未完成 intent 的 mtime 变旧，于是它既没有 pending 标记、也不会被补建，恢复扫描永远看不见它。实测：崩溃留下 `prepared` intent → 推进水位 → 删掉它的 pending 标记并把 mtime 改到 100000 秒前 → 再跑恢复 → `intent_state` 仍是 `prepared`，正文仍留在盘上 | FIXED |
 | V2-41 | P3 | 幂等 | 指纹剔除整个 `source_attribution`，连 `source_id` 也剔了；而 `verify_record` 用落盘的 `source_id` 签发证明。于是「同 token 同内容、只换来源身份」的请求会重放首次写入的回执，验证继续用第一次的 `source_id`。传输归因可以忽略，来源身份是否也该忽略需要单独定 | DESIGN |
 | V2-38 | P2 | 恢复 | 索引文件不是合法 UTF-8 时，`status` 直接抛 `UnicodeDecodeError`（`index_state` 只捕获 `OSError`，`read_text` 的解码失败在 `json.loads` 之前）。实测：把 `index/inverted.json` 写成 `b"ÿþ..."` → `surface.store_status` 抛 `UnicodeDecodeError`，而不是报 `invalid` | FIXED |
@@ -453,3 +454,23 @@ D 稳态连续 4 次写入          → nodes 4 / healthy，书签 intent_count 
 仍在修前基线之内（未修的原始版本是 1.368 s）。**用 +0.04 s 换来「时钟回拨也不会漏恢复」，值。**
 
 门禁：665 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
+### 修复 10（V2-42 检索结果无法翻页）
+
+根因三层，逐层剥出来的：
+
+1. **入口层丢字段**：store 的 `_read_locked` 已经算好 `next_cursor`，CLI 与 MCP 组装回包时都只取 `records` 与 `hits`，把游标扔了；请求侧也没有 `cursor` 参数。
+2. **游标存在进程内存里**：`self._cursors` / `self._cursor_offsets` 是实例字典，而 CLI 每次调用都是新进程、适配器重启也会清空，于是就算把游标传出去，第二页必然 `POLICY_CHANGED`。改成把 offset 编进 token 本身（`cur-<binding 摘要前32>.<offset>`），校验时重算摘要比对。
+3. **binding 里混进了非绑定字段**：`encode_cursor` 一开始把整个 `c_obj`（含 `expires_at`）哈希进去，而校验时的 binding 不含 `expires_at`，两边永远对不上。改成只哈希 `CURSOR_FIELDS`。
+
+Linux 复验：
+
+```text
+CLI 跨进程翻页（显式 at）：5 页，覆盖 30 条，第 5 页 next_cursor 为 null
+同一游标换 at        → POLICY_CHANGED（绑定生效时刻，正确）
+别人的游标 / 伪造游标 → POLICY_CHANGED
+MCP memory_read 带 cursor → 正常返回下一页
+```
+
+**又一条我自己的坑**：不传 `at` 时每次的「现在」不同，快照 id 会变，第二页必然失效。这与 V2-37 同源——**要可重试/可翻页就显式给 `at`**，已写进 MCP.md。
+
+门禁：665 tests PASS。
