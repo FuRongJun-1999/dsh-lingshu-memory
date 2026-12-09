@@ -327,3 +327,11 @@ refresh 后 status  → empty / valid_empty_manifest / index_state present / nex
 ```
 
 **我上一轮把探针写错了**：我用 `send([[...]])` 把「一个批量帧」又包了一层，于是收到的是 `[[...]]`——那是我的构造错误，不是服务端形状错误。JSON-RPC 2.0 规定「空数组回单条错误对象」、批量回数组，实现两条都符合。撤回，不记缺陷。
+### 修复 7（V2-28 落地：把身份边界写进 SECURITY.md）
+
+V2-28 判 DESIGN 不是缺陷，但「边界只在 MCP.md 里一句话」这件事本身就是缺口：读 SECURITY.md 的人看不到它。补写内容：
+
+- 身份是自我声明，没有认证层；隔离只在「给定身份之后」成立；不要暴露到网络、不要让不可信方拿到启动参数。
+- 三个身份参数的作用与越界行为（`--clearance` 超出 0–3 回 `INVALID_ARGUMENT` 而不是 `AUTH_REQUIRED`）。
+- 已知的弱信息泄露（`memory_status` 是租户口径，不按可见性过滤）。
+- 崩溃回滚后 token 停在 `unknown`，出路是 `cancel` 或换 token。
