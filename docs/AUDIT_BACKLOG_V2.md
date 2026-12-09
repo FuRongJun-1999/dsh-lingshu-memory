@@ -13,7 +13,8 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
-| V2-31 | P2 | 权限 | token 可作跨主体的「内容确认预言机」：bob 用 alice 的 token + 猜到的内容重放，会以 bob 身份新建一条节点（node-2）并回 `node_id`；若内容猜错则回 TOKEN_PAYLOAD_CONFLICT。bob 由此可确认自己猜的 alice 私有正文是否命中。实测：alice 写 `TOP SECRET alpha`（readers=alice、sensitivity=3）→ bob 用同 token 同内容重放 → committed node-2，bob 读回 records=1；alice 的 node-1 对 bob 仍不可见 | OPEN |
+| V2-32 | P3 | 隐私 | `memory_status` 的计数是**租户口径**而不是可见性口径：bob 读 `memory_read` 回 records=0，但 status 回 `node_revisions: 5` / `expected_nodes: 5`（alice 写的 5 条 bob 完全不可读的私有记录）。同租户的低权限主体能看见自己读不到的记录条数及其增长 | OPEN |
+| V2-31 | P2 | 权限 | token 可作跨主体的「内容确认预言机」：bob 用 alice 的 token + 猜到的内容重放，会以 bob 身份新建一条节点（node-2）并回 `node_id`；若内容猜错则回 TOKEN_PAYLOAD_CONFLICT。bob 由此可确认自己猜的 alice 私有正文是否命中。实测：alice 写 `TOP SECRET alpha`（readers=alice、sensitivity=3）→ bob 用同 token 同内容重放 → committed node-2，bob 读回 records=1；alice 的 node-1 对 bob 仍不可见 | WITHDRAWN |
 | V2-28 | P2 | 身份来源 | 审计只验证了「给定身份后的隔离」，没有验证身份从哪来：DSH 宿主如何绑定 tenant/principal/clearance，普通调用方能否改写；CLI 与适配器的身份都是命令行参数，谁能启动适配器、谁能访问库目录未界定 | OPEN |
 | V2-29 | P2 | 授权顺序 | 未验证可见性过滤是否先于 limit 与排序生效（先取 100 条再过滤 → 可见记录被挤出）；也未验证同租户低权限身份能从 status、错误与 token 回执里看到什么 | FIXED |
 | V2-30 | P3 | 崩溃窗口 | 只用随机 SIGKILL 做了冒烟；未用确定性故障注入覆盖「记录 / token 台账 / 索引」三条持久化边界，也未逐个对账提交成功但回执丢失的情形 | OPEN |
@@ -204,3 +205,20 @@ V2-29 授权顺序（Linux 复验，通过）：
 - bob 猜 alice 私有 node_id → get 不回 found/body；bob 直接 CLI 读私有正文 → records=1（只含共享那条）。
 
 新发现 V2-31（本轮最重要）：token 重放是跨主体的内容确认预言机，见条目。
+### 第 12 轮：V2-31 撤回 + V2-32 新增
+
+**V2-31 是我自己判错的，撤回。** 上一轮我写「token 可作跨主体的内容确认预言机：猜对 committed、猜错 TOKEN_PAYLOAD_CONFLICT」。本轮做了对照实验，**猜错也是 committed**：
+
+```text
+bob 首次用 alice 的 token p0 猜错内容 → committed node-2
+bob 再猜对（同 token 第二次）→ TOKEN_PAYLOAD_CONFLICT
+bob 换全新 token p1 猜对 → committed node-3
+```
+
+结论：冲突只发生在**同一个 principal 自己重复使用同一个 token** 时，与「内容是否与 alice 的一致」无关。bob 写什么都能成功，所以他拿不到任何关于 alice 正文的信息——**没有预言机**。我上一轮把「bob 用同一 token 第二次必须冲突」误读成了「猜对才成功」。这是对照实验缺失导致的错误归因，不是代码缺陷。
+
+V2-31 的正确表述只剩一句：token 作用域是 `(tenant, principal, operation, token)`，所以不同主体用同一个 token 字符串互不干扰——这是幂等键的既定语义（README/MCP.md 已写），不是漏洞。
+
+**V2-32（新，P3）**：status 计数按租户而不是按可见性。实测 bob `memory_read` 回 records=0，`memory_status` 回 node_revisions=5 / expected_nodes=5。低权限主体能看见同租户里自己读不到的记录条数与增长趋势。属信息泄露的弱形式：拿不到内容，拿得到规模。
+
+处置方向：要么在文档里写明「status 是租户口径，不按可见性过滤」（DESIGN 收口），要么给 status 加一个按调用者可见性计算的计数字段。我倾向后者更诚实，但会改契约字段，需要与 V2-19（status 字段口径）一起定。
