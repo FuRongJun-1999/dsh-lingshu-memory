@@ -100,42 +100,6 @@ def inspect_audit(audit_path: pathlib.Path, *, expected_tenant: str | None = Non
     return {"state": "ok", "count": seq, "last_seq": seq, "last_sha": prev_sha, "foreign_rows": 0}
 
 
-def count_committed_intents(intents_dir) -> int:
-    """Count intents that reached a committed state.
-
-    Cheap on purpose: the substring prefilter skips every file that cannot be a
-    completed transaction, so this stays usable on a store with many intents.
-    """
-    count = 0
-    for path in pathlib.Path(intents_dir).glob("*.json"):
-        try:
-            raw = path.read_bytes()
-        except OSError:
-            continue
-        if b'"state": "complete"' in raw or b'"state":"complete"' in raw:
-            count += 1
-    return count
-
-
-def chain_verdict(root, tenant, intents_dir=None) -> tuple:
-    """Return (verdict, inspection) for the audit chain under root.
-
-    The chain is anchored only by its own first row, so deleting the log lets the
-    next append restart at seq 1 and nothing in the log remembers what is gone.
-    Every committed transaction leaves an intent behind, and that is the one count
-    the log cannot rewrite, so a chain shorter than the committed intents is
-    reported as failed rather than ok/missing.
-    """
-    root = pathlib.Path(root)
-    info = inspect_audit(root / "audit" / "audit.jsonl", expected_tenant=tenant)
-    state = info["state"]
-    if state in ("ok", "missing"):
-        intents = root / "intents" if intents_dir is None else pathlib.Path(intents_dir)
-        if count_committed_intents(intents) > info["count"]:
-            return "failed", info
-    return state, info
-
-
 class PayloadFreeAuditLog:
     """Append-only payload-free hash-chained JSONL audit log."""
 

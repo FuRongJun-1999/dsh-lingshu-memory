@@ -11,9 +11,8 @@ import json
 import pathlib
 import re
 
-from shadow_runtime.audit import chain_verdict
 from shadow_runtime.durability import ExclusiveFileLock, LockBusyError
-from shadow_runtime.store import (ShadowMarkdownStore, _sha_obj, index_state as store_index_state,
+from shadow_runtime.store import (ShadowMarkdownStore, _sha_obj, chain_verdict, index_state as store_index_state,
                                    manifest_from_bytes, node_directory, validate_meta_record,
                                    validated_manifest)
 
