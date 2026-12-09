@@ -28,7 +28,7 @@ from framework.read_search import read_search
 from framework.write_token import decide_write
 from sandbox_runtime.store import wordset
 from framework.ranking import early_intent, bucket_query_terms
-from shadow_runtime.audit import PayloadFreeAuditLog, inspect_audit
+from shadow_runtime.audit import PayloadFreeAuditLog, chain_verdict, inspect_audit
 from shadow_runtime.durability import (ExclusiveFileLock, LockBusyError, atomic_write_text,
                                         ensure_dir_durable, probe_platform_durability)
 
@@ -374,36 +374,9 @@ class ShadowMarkdownStore:
         )
         return receipt["audit_state"] == "ok"
 
-    def _committed_intent_count(self) -> int:
-        """Count intents that reached a committed state.
-
-        Cheap on purpose: the substring prefilter skips every file that cannot be a
-        completed transaction, so this stays usable on a store with many intents.
-        """
-        count = 0
-        for path in (self.root / "intents").glob("*.json"):
-            try:
-                raw = path.read_bytes()
-            except OSError:
-                continue
-            if b'"state": "complete"' in raw or b'"state":"complete"' in raw:
-                count += 1
-        return count
-
     def _audit_chain_state(self, tenant: str) -> tuple[str, dict]:
-        """Return the chain verdict and its raw inspection.
-
-        The chain is anchored only by its own first row, so deleting the log lets the
-        next append restart at seq 1 and nothing in the log remembers what is gone.
-        Every committed transaction leaves an intent behind, and that is the one count
-        the log cannot rewrite, so a chain shorter than the committed intents is
-        reported as failed rather than ok/missing.
-        """
-        info = inspect_audit(self.root / "audit/audit.jsonl", expected_tenant=tenant)
-        st = info["state"]
-        if st in ("ok", "missing") and self._committed_intent_count() > info["count"]:
-            return "failed", info
-        return st, info
+        """Return the chain verdict and its raw inspection (see audit.chain_verdict)."""
+        return chain_verdict(self.root, tenant)
 
     def _audit_status_norm(self, tenant: str, receipt: dict) -> str:
         st, _info = self._audit_chain_state(tenant)
