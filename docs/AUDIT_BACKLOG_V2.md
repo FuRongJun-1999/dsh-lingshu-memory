@@ -13,6 +13,8 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-40 | P2 | 恢复 | `_index_unfinished_intents` 的水位按 **mtime** 判断：`intent` 的 mtime 小于水位时直接跳过，不解析。时钟回拨、`cp -p`、`tar` 解包都会让未完成 intent 的 mtime 变旧，于是它既没有 pending 标记、也不会被补建，恢复扫描永远看不见它。实测：崩溃留下 `prepared` intent → 推进水位 → 删掉它的 pending 标记并把 mtime 改到 100000 秒前 → 再跑恢复 → `intent_state` 仍是 `prepared`，正文仍留在盘上 | OPEN |
+| V2-41 | P3 | 幂等 | 指纹剔除整个 `source_attribution`，连 `source_id` 也剔了；而 `verify_record` 用落盘的 `source_id` 签发证明。于是「同 token 同内容、只换来源身份」的请求会重放首次写入的回执，验证继续用第一次的 `source_id`。传输归因可以忽略，来源身份是否也该忽略需要单独定 | DESIGN |
 | V2-38 | P2 | 恢复 | 索引文件不是合法 UTF-8 时，`status` 直接抛 `UnicodeDecodeError`（`index_state` 只捕获 `OSError`，`read_text` 的解码失败在 `json.loads` 之前）。实测：把 `index/inverted.json` 写成 `b"ÿþ..."` → `surface.store_status` 抛 `UnicodeDecodeError`，而不是报 `invalid` | FIXED |
 | V2-39 | P2 | 恢复 | 崩溃回滚后 `cancel` **也救不回来**：`_cancel_locked` 只在 token 台账缺失时看 intent，台账已写成 `unknown` 就走最后那条兜底 `RECOVERY_UNCERTAIN`。于是 V2-34 给的「出路」对最需要它的场景无效。实测（修复前）：崩溃回滚后 `cancel --token t1` → `RECOVERY_UNCERTAIN`，同 token 重放仍 `RECOVERY_UNCERTAIN` | FIXED |
 | V2-36 | P2 | 幂等 | 显式 `at` 不同的两次写入被判成重放：`fingerprint_view` 整块剔除 `bitemporal`，而 `bitemporal` 里装的是调用方指定的生效时刻（`at` 决定记录何时可见）。同 token、同正文、仅 `at` 不同 → 第二次拿到原回执而不是冲突。实测（修复前）：`--at 2026-12-01` 写 `node-1`，再用同 token 同内容 `--at 2026-12-02` → `committed` 并重放 node-1 | FIXED |
