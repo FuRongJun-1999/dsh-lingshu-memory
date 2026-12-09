@@ -110,6 +110,7 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 - 正文被改过一条时**整库读失败**（fail-closed，`INTEGRITY_FAILURE`；MCP 侧只给 `code/message`，`next_action: inspect_store` 只出现在 CLI 的输出里）；
   `memory_status` 把该条记进 `broken_node_ids` 并从 `node_revisions` 里扣掉，按原始字节写回即可恢复。
 - `token` 是 1–128 字符，`content` 至少 1 字符且必须能编码成 UTF-8；越界回 `-32602` 并说明字段与边界。
+- **要可重试，就显式给 `at`**。指纹覆盖生效时刻：不传 `at` 时服务端各取「现在」，两次请求的时刻不同，于是同 token 的重试会被判成 `TOKEN_PAYLOAD_CONFLICT`（不是重放）。跨入口重放（CLI 写、MCP 重放，或反之）在 `at` 相同且显式时成立。
 - `memory_status` 的 `status_schema` 目前是 4；字段集换过两次，客户端应按它判断版本，`serverInfo.version` 与发布 tag 同名（门禁断言：HEAD 落在 tag 上时两者必须相等）；契约版本见 spec/core.json 的 0.2.0。
 - 损坏规模看 `broken_count`（本租户坏条总数），`broken_node_ids` 只给 10 个样本；`store_wide` 明确标 `scope: all-tenants`，里面的计数不按租户过滤。
 

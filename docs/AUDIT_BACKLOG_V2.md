@@ -13,6 +13,8 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-36 | P2 | 幂等 | 显式 `at` 不同的两次写入被判成重放：`fingerprint_view` 整块剔除 `bitemporal`，而 `bitemporal` 里装的是调用方指定的生效时刻（`at` 决定记录何时可见）。同 token、同正文、仅 `at` 不同 → 第二次拿到原回执而不是冲突。实测（修复前）：`--at 2026-12-01` 写 `node-1`，再用同 token 同内容 `--at 2026-12-02` → `committed` 并重放 node-1 | FIXED |
+| V2-37 | P3 | 幂等 | 不传 `at` 时服务端各取「现在」，指纹因此逐次不同：跨入口重放（CLI 写 → MCP 重放）在**不给 at** 时仍回 `TOKEN_PAYLOAD_CONFLICT`。实测：CLI 写（无 at）→ MCP 同 token 同内容（无 at）→ 冲突；两边都给同一个显式 `at` → 重放 node-1。已写进 MCP.md 作为用法约束 | DESIGN |
 | V2-34 | P2 | 恢复 | 崩溃回滚后，该 token **永久卡在 `RECOVERY_UNCERTAIN`**，公开入口没有任何出口：CLI 只有 `init/write/read/get/status/refresh-index`（没有 cancel/abort/recover），MCP 只有 `memory_write/read/get/status`。实测同一 token 连打 5 次全部 `RECOVERY_UNCERTAIN`；`Operation.cancel` 在 store 里实现了但公开面够不着；三份文档（RECOVERY/MCP/OPERATIONS）都没说「换个新 token」这条唯一出路。换新 token 同内容 → `ok` / node-1 / committed | FIXED |
 | V2-35 | P3 | 状态 | 回滚后到下一次成功写入之间，库一直报 `indeterminate / index_unavailable`（`index_state: missing`）：崩溃前 manifest 已落盘但索引从未生成。`refresh-index` 能修（→ `empty / valid_empty_manifest`），文档也写了这条补救，但 status 本身不给 `next_action`，运维只能靠记忆 | FIXED |
 | V2-33 | P2 | 诊断 | 非法身份（`clearance` 超出 0–3、字段缺失）被报成 `AUTH_REQUIRED` + `next_action: authenticate`，而它其实是调用方传错了参数：照着提示去「重新认证」只会拿同一个坏参数再来一次。实测 `--clearance 4 / 99 / -1` 三种都是 rc=1 `AUTH_REQUIRED`；底层 `store.execute` 直接调用同样返回 `AUTH_REQUIRED`，不是 CLI 包装问题 | FIXED |
@@ -351,3 +353,25 @@ V2-28 判 DESIGN 不是缺陷，但「边界只在 MCP.md 里一句话」这件�
 **V2-32 判 WONTFIX**：`memory_status` 的租户口径计数是有意保留的（运维要真实规模），且已在 SECURITY.md 的「已知的弱信息泄露」一节写明。改成按可见性过滤会让「库到底有多大」这个运维问题无法回答；要两者兼得需要新增字段，属于契约变更，不在本轮做。
 
 门禁：661 + 4 = 665 tests PASS（新增四条）。
+### 第 15 轮：修复批次的 GPT 复核 + V2-36/V2-37
+
+把 8 个修复批次的 diff 交给 GPT 单元复核，它指出一条我确实错了的：**我把整个 `bitemporal` 从指纹里剔除了**。`bitemporal` 装的不是「到达时刻」，而是调用方指定的生效时刻（`at` 决定记录何时可见，V2-12 已确认）。剔除它等于把「同 token 同内容但生效时间不同」的两次写入判成同一件事。
+
+修法：`fingerprint_view` 只剔除 `source_attribution`（传输层身份），`bitemporal` 保留但按键排序（规范化，不改语义）。Linux 复验：
+
+```text
+同 token 同内容 --at 2026-12-01 → node-1 committed
+同 token 同内容 --at 2026-12-02 → TOKEN_PAYLOAD_CONFLICT（修前是重放）
+同 token 同内容 --at 2026-12-01（第三次）→ 重放 node-1
+```
+
+**V2-37（新，判 DESIGN）**：修完 V2-36 之后暴露的另一半——不传 `at` 时两边各取「现在」，指纹必然不同，所以「不给 at 的跨入口重放」仍然冲突。实测：
+
+```text
+两边都给 --at 2026-12-01 → 重放 node-1（正确）
+两边都不给 at            → TOKEN_PAYLOAD_CONFLICT（间隔 0 秒和 3 秒都一样）
+```
+
+这一条不是缺陷，是「指纹覆盖生效时刻」的必然结果：不传 at 就等于每次都声明一个不同的生效时刻。我没有改语义（改成「不传 at 就哈希一个固定标记」会让 `bitemporal` 变成两种类型，schema 里 `time_interval` 是 `additionalProperties: false` 的对象，塞字符串会被 `INVALID_ARGUMENT` 拒——试过了，写不进去）。所以按 DESIGN 收口：**MCP.md 写明「要可重试就显式给 at」**。
+
+另：这一轮我试过三种实现（把 bitemporal 换成字符串标记、给请求加 `at_explicit` 字段、只在入口层判断），全部被 schema 或测试挡回。过程留在提交历史里。
