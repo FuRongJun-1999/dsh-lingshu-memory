@@ -1,4 +1,6 @@
-# Release notes 0.2 (audit branch preview)
+# 灵枢 1.0 发布说明（审计分支候选）
+
+产品版本是 1.0.0（`serverInfo.version`）；`spec/core.json` 里的契约版本仍是 0.2.0，两个数字各管各的事。
 
 This file records what the audited branch changes, what was rehearsed, and what is
 **not** covered. It is written for whoever installs or upgrades a store, not as

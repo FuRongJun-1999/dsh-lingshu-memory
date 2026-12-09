@@ -502,11 +502,11 @@ class McpProtocolRegressionTests(unittest.TestCase):
         self.assertNotIn("shared", status)
         damaged.cleanup()
 
-    def test_server_version_tracks_the_contract(self):
+    def test_server_version_tracks_the_product(self):
         server = self.mcp.Server(self.root, "local", "alice", 2, "mcp")
         hello = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
                                           "params": {}})
-        self.assertEqual(hello["result"]["serverInfo"]["version"], "0.2.0")
+        self.assertEqual(hello["result"]["serverInfo"]["version"], "1.0.0")
 
     def test_frame_limit_accepts_exactly_the_limit_and_rejects_one_more(self):
         base = {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {"pad": ""}}
