@@ -171,7 +171,9 @@ def index_state(root, manifest_body, evidence_with_content):
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return "missing"
-    except OSError:
+    except (OSError, UnicodeDecodeError):
+        # A file that is not valid UTF-8 is not a JSON index either; without this
+        # the status scan raised instead of reporting `invalid`.
         return "invalid"
     try:
         idx = _json.loads(raw)
