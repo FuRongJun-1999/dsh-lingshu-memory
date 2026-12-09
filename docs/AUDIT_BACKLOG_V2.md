@@ -13,15 +13,16 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-31 | P2 | 权限 | token 可作跨主体的「内容确认预言机」：bob 用 alice 的 token + 猜到的内容重放，会以 bob 身份新建一条节点（node-2）并回 `node_id`；若内容猜错则回 TOKEN_PAYLOAD_CONFLICT。bob 由此可确认自己猜的 alice 私有正文是否命中。实测：alice 写 `TOP SECRET alpha`（readers=alice、sensitivity=3）→ bob 用同 token 同内容重放 → committed node-2，bob 读回 records=1；alice 的 node-1 对 bob 仍不可见 | OPEN |
 | V2-28 | P2 | 身份来源 | 审计只验证了「给定身份后的隔离」，没有验证身份从哪来：DSH 宿主如何绑定 tenant/principal/clearance，普通调用方能否改写；CLI 与适配器的身份都是命令行参数，谁能启动适配器、谁能访问库目录未界定 | OPEN |
-| V2-29 | P2 | 授权顺序 | 未验证可见性过滤是否先于 limit 与排序生效（先取 100 条再过滤 → 可见记录被挤出）；也未验证同租户低权限身份能从 status、错误与 token 回执里看到什么 | OPEN |
+| V2-29 | P2 | 授权顺序 | 未验证可见性过滤是否先于 limit 与排序生效（先取 100 条再过滤 → 可见记录被挤出）；也未验证同租户低权限身份能从 status、错误与 token 回执里看到什么 | FIXED |
 | V2-30 | P3 | 崩溃窗口 | 只用随机 SIGKILL 做了冒烟；未用确定性故障注入覆盖「记录 / token 台账 / 索引」三条持久化边界，也未逐个对账提交成功但回执丢失的情形 | OPEN |
 | V2-26 | P3 | 验证边界 | 门禁里的 `PRODUCTION RUNTIME GATES: NOT_RUN (isolated synthetic stores are not production acceptance)` 是一行说明而非一项检查，发布说明与 README 都引用了它，但没有测试保证这句话仍然成立 | OPEN |
 | V2-27 | P3 | 宿主 | 容器内无 `dsh` 可执行（command -v 返回 NONE），DSH 宿主集成只能以「MCP stdio 五帧握手」等价替代；发布说明没有写明这条证据的替代关系 | OPEN |
-| V2-22 | P2 | 文档 | MCP.md 三处 status_schema 口径打架：第 113 行说 4、第 138 行标题写「status_schema: 3」、第 142 行表格写 3；实测 4 | OPEN |
-| V2-23 | P2 | 文档 | MCP.md:113 仍写 `serverInfo.version` 是 1.0.0，实测 1.0.2（1.0.1/1.0.2 两次改版本都没同步这行） | OPEN |
-| V2-24 | P2 | 定位 | README.md:5 写「不是已发布的1.0运行时」，但 GitHub 上已发 v1.0.0/v1.0.1/v1.0.2 三个 Release；仓库自述与发布事实矛盾 | OPEN |
-| V2-25 | P3 | 文档 | QUICKSTART.md 没有提到 `refresh-index` 子命令（实测存在且可用），索引坏掉时用户查不到修复手段 | OPEN |
+| V2-22 | P2 | 文档 | MCP.md 三处 status_schema 口径打架：第 113 行说 4、第 138 行标题写「status_schema: 3」、第 142 行表格写 3；实测 4 | FIXED |
+| V2-23 | P2 | 文档 | MCP.md:113 仍写 `serverInfo.version` 是 1.0.0，实测 1.0.2（1.0.1/1.0.2 两次改版本都没同步这行） | FIXED |
+| V2-24 | P2 | 定位 | README.md:5 写「不是已发布的1.0运行时」，但 GitHub 上已发 v1.0.0/v1.0.1/v1.0.2 三个 Release；仓库自述与发布事实矛盾 | FIXED |
+| V2-25 | P3 | 文档 | QUICKSTART.md 没有提到 `refresh-index` 子命令（实测存在且可用），索引坏掉时用户查不到修复手段 | FIXED |
 | V2-19 | P2 | 分发 | 没有安装入口：制品里没有 pyproject.toml / setup.py / package.json，`pip install --dry-run` rc=1。使用者只能「解包 + 调 scripts/lingshu_cli.py 绝对路径」，而发布说明把它当可安装包描述 | OPEN |
 | V2-20 | P3 | 分发 | 制品把 `tests/`、`.github/` 一起打进去（393 个文件 / 656,964 字节），没有 sdist/wheel 的裁剪口径；文档没写「制品就是 git archive」 | DESIGN |
 | V2-21 | P3 | 文档 | 没有 CHANGELOG.md，只有三份 RELEASE_NOTES_*.md；升级时「1.0 → 1.0.1 → 1.0.2 改了什么」要靠翻文件 | DESIGN |
@@ -189,3 +190,17 @@ Linux 实测（800 条，同一脚本前后对比）：
 修的过程中我错了四次，都记在这里：①只加进程内标志——每个 CLI 调用是新进程，挡不住；②改用磁盘哨兵——哨兵文件本身也被扫描逻辑当成标记删掉；③按文件名差集找「没有标记的 intent」——每个写完的事务都没有标记，等于全量；④水位文件被恢复循环当成标记删除。**前三次都是没先看谁在删目录里的文件。**
 
 门禁：661 tests PASS / SPEC PASS / LEDGER PASS。
+### 修复 3（V2-22 / V2-23 / V2-24 / V2-25 文档对齐）+ 第 11 轮（授权顺序）
+
+文档修复（Linux 复验）：
+- MCP.md 三处 `status_schema` 口径统一为 4（正则抓取三处全为 4，与实测一致），并补 `index_state` 行与 3 → 4 的字段变更说明。
+- MCP.md 不再写死 `serverInfo.version` 是 1.0.0，改成「与发布 tag 同名，门禁里有断言」。
+- README 定位改成「1.0.x 已作为源码发布（GitHub Release + tag），但仍不是生产运行时；发布件是源码归档，不是 pip 包，npm 未发布」。
+- QUICKSTART 补 `refresh-index` 及其与 `next_action: refresh_snapshot` 的对应。
+
+V2-29 授权顺序（Linux 复验，通过）：
+- 过滤先于 limit：20 条 bob 不可见 + 1 条可见，bob `limit=5` 与 `limit=1` 都拿到那 1 条（不是空）。
+- alice `limit=5` 拿到 5 条；bob `limit=100` 只拿到 1 条。
+- bob 猜 alice 私有 node_id → get 不回 found/body；bob 直接 CLI 读私有正文 → records=1（只含共享那条）。
+
+新发现 V2-31（本轮最重要）：token 重放是跨主体的内容确认预言机，见条目。
