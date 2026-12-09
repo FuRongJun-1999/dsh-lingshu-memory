@@ -554,6 +554,10 @@ class ShadowMarkdownStore:
         self._load_manifest_or_init()
         self._index_unfinished_intents()
         for marker in sorted((self.root / "intents" / "pending").glob("*.json")):
+            if marker.name == "watermark.json":
+                # The watermark is bookkeeping for this scan, not a transaction marker;
+                # treating it as one deleted it on the next recovery pass.
+                continue
             tx_id = marker.stem
             path = self._intent_path(tx_id)
             if not path.exists():
