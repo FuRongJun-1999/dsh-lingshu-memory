@@ -13,12 +13,14 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-34 | P2 | 恢复 | 崩溃回滚后，该 token **永久卡在 `RECOVERY_UNCERTAIN`**，公开入口没有任何出口：CLI 只有 `init/write/read/get/status/refresh-index`（没有 cancel/abort/recover），MCP 只有 `memory_write/read/get/status`。实测同一 token 连打 5 次全部 `RECOVERY_UNCERTAIN`；`Operation.cancel` 在 store 里实现了但公开面够不着；三份文档（RECOVERY/MCP/OPERATIONS）都没说「换个新 token」这条唯一出路。换新 token 同内容 → `ok` / node-1 / committed | OPEN |
+| V2-35 | P3 | 状态 | 回滚后到下一次成功写入之间，库一直报 `indeterminate / index_unavailable`（`index_state: missing`）：崩溃前 manifest 已落盘但索引从未生成。`refresh-index` 能修（→ `empty / valid_empty_manifest`），文档也写了这条补救，但 status 本身不给 `next_action`，运维只能靠记忆 | OPEN |
 | V2-33 | P2 | 诊断 | 非法身份（`clearance` 超出 0–3、字段缺失）被报成 `AUTH_REQUIRED` + `next_action: authenticate`，而它其实是调用方传错了参数：照着提示去「重新认证」只会拿同一个坏参数再来一次。实测 `--clearance 4 / 99 / -1` 三种都是 rc=1 `AUTH_REQUIRED`；底层 `store.execute` 直接调用同样返回 `AUTH_REQUIRED`，不是 CLI 包装问题 | FIXED |
 | V2-32 | P3 | 隐私 | `memory_status` 的计数是**租户口径**而不是可见性口径：bob 读 `memory_read` 回 records=0，但 status 回 `node_revisions: 5` / `expected_nodes: 5`（alice 写的 5 条 bob 完全不可读的私有记录）。同租户的低权限主体能看见自己读不到的记录条数及其增长 | OPEN |
 | V2-31 | P2 | 权限 | token 可作跨主体的「内容确认预言机」：bob 用 alice 的 token + 猜到的内容重放，会以 bob 身份新建一条节点（node-2）并回 `node_id`；若内容猜错则回 TOKEN_PAYLOAD_CONFLICT。bob 由此可确认自己猜的 alice 私有正文是否命中。实测：alice 写 `TOP SECRET alpha`（readers=alice、sensitivity=3）→ bob 用同 token 同内容重放 → committed node-2，bob 读回 records=1；alice 的 node-1 对 bob 仍不可见 | WITHDRAWN |
 | V2-28 | P2 | 身份来源 | 审计只验证了「给定身份后的隔离」，没有验证身份从哪来：DSH 宿主如何绑定 tenant/principal/clearance，普通调用方能否改写；CLI 与适配器的身份都是命令行参数，谁能启动适配器、谁能访问库目录未界定 | DESIGN |
 | V2-29 | P2 | 授权顺序 | 未验证可见性过滤是否先于 limit 与排序生效（先取 100 条再过滤 → 可见记录被挤出）；也未验证同租户低权限身份能从 status、错误与 token 回执里看到什么 | FIXED |
-| V2-30 | P3 | 崩溃窗口 | 只用随机 SIGKILL 做了冒烟；未用确定性故障注入覆盖「记录 / token 台账 / 索引」三条持久化边界，也未逐个对账提交成功但回执丢失的情形 | OPEN |
+| V2-30 | P3 | 崩溃窗口 | 只用随机 SIGKILL 做了冒烟；未用确定性故障注入覆盖「记录 / token 台账 / 索引」三条持久化边界，也未逐个对账提交成功但回执丢失的情形 | FIXED |
 | V2-26 | P3 | 验证边界 | 门禁里的 `PRODUCTION RUNTIME GATES: NOT_RUN (isolated synthetic stores are not production acceptance)` 是一行说明而非一项检查，发布说明与 README 都引用了它，但没有测试保证这句话仍然成立 | OPEN |
 | V2-27 | P3 | 宿主 | 容器内无 `dsh` 可执行（command -v 返回 NONE），DSH 宿主集成只能以「MCP stdio 五帧握手」等价替代；发布说明没有写明这条证据的替代关系 | OPEN |
 | V2-22 | P2 | 文档 | MCP.md 三处 status_schema 口径打架：第 113 行说 4、第 138 行标题写「status_schema: 3」、第 142 行表格写 3；实测 4 | FIXED |
@@ -264,3 +266,23 @@ clearance 4 / 99 / -1 → INVALID_ARGUMENT, next_action: fix_input
 ```
 
 `clearance 0` 这条对照很重要：合法身份读不到东西时不报错、只回空，与「身份非法」区分开了。
+### 第 14 轮：V2-30 确定性故障注入（9 阶段 × 3 时机 = 27 组）
+
+注入点来自 `atomic_write_text` 的三个真实时机（`after_write_before_fsync` / `before_replace` / `after_replace`），覆盖 9 条持久化边界：`meta` / `manifest` / `token` / `index` / `bucket_index` / `intent` / `intent_complete` / `pending_marker` / `pending_watermark`。
+
+**结论 1（通过）：不会重复写。** 27 组里没有任何一组在重放后出现两条记录；`manifest:after_replace` 与 `index:*` 组重放都返回原回执（`ok` / node-1），节点数稳定为 1。
+
+**结论 2（通过）：回滚是对的。** `meta:after_replace` 崩溃后，恢复扫描判定 `rollback`，把已写的 meta 与正文删干净（`md_on_disk: []`），intent 标 `aborted`。
+
+**结论 3（问题，见 V2-34）：回滚之后 token 是死的。**
+
+```text
+同 token 连打 5 次 → RECOVERY_UNCERTAIN ×5
+换新 token 同内容 → ok / node-1 / committed
+CLI 子命令 → init, write, read, get, status, refresh-index（无 cancel）
+MCP 工具   → memory_write, memory_read, memory_get, memory_status
+```
+
+根因：`retry_action` 在 `commit_status == "unknown"` 时一律返回 `query_only`，而回滚只把 intent 标 `aborted`、**不回写 token 台账**，台账停在 `commit_status: unknown`。设计上「unknown 不许自动前进」是对的（RECOVERY.md 第 11 行写明「历史残缺无法确认时 unknown 并阻止同 token 新写，不能宣称 exactly-once」），但**没有配套的出口**：要么提供 `Operation.cancel` 的公开入口，要么在文档里把「换 token」写成正式补救。
+
+这条我判 P2：一次崩溃就永久废掉一个 token，而调用方通常会用固定 token 重试，等于该业务键从此不可写。
