@@ -915,6 +915,12 @@ class ShadowMarkdownStore:
         elif action == "return_original_cancel":
             base.update(outcome="error", error_code="CANCELLED", next_action="return_original_cancel",
                         target=dict(commit_status="absent", audit="unknown", projection="unknown", negative_basis="durable_cancel"))
+        elif action == "return_original_rejection":
+            # The transaction was rolled back: the write provably did not happen, so
+            # replaying it is a definite rejection, not an unknown outcome.
+            base.update(outcome="error", error_code="PREACCEPT_REJECTED", next_action="return_original_rejection",
+                        target=dict(commit_status="absent", audit="unknown", projection="unknown",
+                                    negative_basis="preaccept_rejected"))
         elif action == "conflict":
             base.update(outcome="error", error_code="TOKEN_PAYLOAD_CONFLICT", next_action="fix_input")
         else:
