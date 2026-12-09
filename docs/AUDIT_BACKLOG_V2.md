@@ -13,6 +13,8 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-26 | P3 | 验证边界 | 门禁里的 `PRODUCTION RUNTIME GATES: NOT_RUN (isolated synthetic stores are not production acceptance)` 是一行说明而非一项检查，发布说明与 README 都引用了它，但没有测试保证这句话仍然成立 | OPEN |
+| V2-27 | P3 | 宿主 | 容器内无 `dsh` 可执行（command -v 返回 NONE），DSH 宿主集成只能以「MCP stdio 五帧握手」等价替代；发布说明没有写明这条证据的替代关系 | OPEN |
 | V2-22 | P2 | 文档 | MCP.md 三处 status_schema 口径打架：第 113 行说 4、第 138 行标题写「status_schema: 3」、第 142 行表格写 3；实测 4 | OPEN |
 | V2-23 | P2 | 文档 | MCP.md:113 仍写 `serverInfo.version` 是 1.0.0，实测 1.0.2（1.0.1/1.0.2 两次改版本都没同步这行） | OPEN |
 | V2-24 | P2 | 定位 | README.md:5 写「不是已发布的1.0运行时」，但 GitHub 上已发 v1.0.0/v1.0.1/v1.0.2 三个 Release；仓库自述与发布事实矛盾 | OPEN |
@@ -122,3 +124,29 @@
 - 文档里的错误码全部落在 KNOWN_CODES 内（只有 DSH_HOME/QUICKSTART/RECOVERY 三个非错误码词被正则误捕）。
 
 未通过：V2-22/V2-23（MCP.md 内部与实物不一致）、V2-24（README 定位与发布事实矛盾）、V2-25（refresh-index 未写）。
+### 第 10 轮（宿主集成 + 门禁完整性）
+
+读数：
+- 门禁（Linux 非 root）：rc=0、`Ran 661 tests`、OK、SPECIFICATION TOOLS PASS、STAGE LEDGER PASS。
+- 宿主等价链路：initialize → notifications/initialized → tools/list → write → get 五帧，回 4 条（通知不回包），write/get 均成功。
+- 进程重启后同库 status healthy 1/1（宿主崩溃重连的最小证据）。
+- 容器内无 dsh 可执行（NONE），DSH 真宿主本轮无法验证。
+
+未通过：V2-26、V2-27（验证边界的表述问题）。
+
+### 审计阶段小结（10 轮完成）
+
+| 面 | 轮次 | 通过 | 新发现 |
+| --- | --- | --- | --- |
+| 入口一致性 | 1 | 4 | 4 |
+| 租户与权限 | 2 | 5 | 2 |
+| 崩溃与并发 | 3 | 3 | 1 |
+| 索引与检索 | 4 | 4 | 3 |
+| 时间与条件 | 5 | 4 | 3 |
+| MCP 协议 | 6 | 6 | 3 |
+| 规模与性能 | 7 | 1 | 2 |
+| 制品与安装 | 8 | 5 | 3 |
+| 文档一致性 | 9 | 4 | 4 |
+| 宿主与门禁 | 10 | 3 | 2 |
+
+合计：27 项发现，其中 P1 一项（V2-01）、P2 九项。修复阶段按 P1 → P2 → P3 推进。
