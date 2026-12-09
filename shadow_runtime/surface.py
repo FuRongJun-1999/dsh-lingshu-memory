@@ -28,6 +28,7 @@ SAFE_DETAILS = frozenset({
     "JSON complexity", "JSON domain", "variant", "type", "constant", "enumeration",
     "unknown/missing field", "array length", "duplicate item", "string length",
     "string format", "integer range", "encoding/depth",
+    "reader_ceiling must include the writing principal",
 })
 
 KNOWN_CODES = frozenset({
@@ -55,6 +56,11 @@ def interval(start, end):
     return {"start": {"state": "instant", "value": start}, "end": {"state": "instant", "value": end}}
 
 
+def at_was_explicit(text):
+    """Whether the caller named an instant, as opposed to letting the server pick now."""
+    return type(text) is str and bool(text.strip())
+
+
 def parse_instant(text):
     if text is None:
         text = ""
@@ -75,10 +81,14 @@ def parse_instant(text):
     return value, stamp
 
 
-def write_request(token, content, at, readers, sensitivity, source_id="adapter"):
+def write_request(token, content, at, readers, sensitivity, source_id="adapter", principal=None):
     if len(content) > MAX_CONTENT_LENGTH or len(content.encode("utf-8")) > REQUEST_BYTE_LIMIT:
         # Two ceilings; whichever is hit first is the one reported.
         raise ValueError("CONTENT_TOO_LONG")
+    if principal is not None and principal not in set(readers):
+        # A writer outside its own reader ceiling is a policy mistake in the call,
+        # not an authentication problem; say which one it is.
+        raise ValueError("INVALID_ARGUMENT: reader_ceiling must include the writing principal")
     return {"kind": "Write.create", "caller_token": token, "content": content,
             "declared_sensitivity": sensitivity, "reader_ceiling": sorted(set(readers)),
             "source_edges": [], "condition_space": condition_space(),
@@ -458,7 +468,7 @@ def _status_scan(root_path, tenant):
     state, detail = _integrity_state(root_path, manifest, manifest_state, scan_error, on_disk,
                                      verified, expected_revisions, expected_nodes, broken_revisions,
                                      index_state)
-    return {"root": str(root_path), "status_schema": 4,
+    payload = {"root": str(root_path), "status_schema": 4,
             "integrity_state": state, "integrity_detail": detail,
             "marker": marker_present(root_path), "manifest_valid": manifest is not None,
             "tenant": tenant, "node_revisions": verified,
@@ -473,6 +483,12 @@ def _status_scan(root_path, tenant):
                            "unreadable_revisions": shared_unreadable,
                            "orphan_unattributed": unattributed,
                            "manifest": (root_path / "manifest.json").is_file()}}
+    if index_state in ("missing", "invalid"):
+        # The index is derived, not truth: say how to rebuild it instead of leaving
+        # the operator to remember that refresh-index is the way out.
+        payload["next_action"] = "refresh_snapshot"
+    return payload
+
 
 def failure(exc):
     """Take the code before the colon; keep it only when it is a known code."""
@@ -493,8 +509,16 @@ def failure(exc):
         payload.update({"limit_chars": MAX_CONTENT_LENGTH, "limit_bytes": REQUEST_BYTE_LIMIT,
                         "limit_scope": "content"})
         return payload
-    if separator and detail.strip() in SAFE_DETAILS:
+    if code == "INVALID_ARGUMENT" and detail.strip() == "variant":
+        # "variant" is the framework's word for a shape mismatch; it tells the
+        # caller nothing actionable, so name the contract instead.
+        payload["detail"] = "argument rejected by the request contract"
+    elif separator and detail.strip() in SAFE_DETAILS:
         payload["detail"] = detail.strip()
+    elif code == "INVALID_ARGUMENT" and separator and detail.strip():
+        # Framework wording such as "variant" tells the caller nothing; say what
+        # the caller can act on instead.
+        payload["detail"] = "argument rejected by the request contract"
     return payload
 
 

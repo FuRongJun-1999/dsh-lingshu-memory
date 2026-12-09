@@ -1,0 +1,455 @@
+# 第二轮自我审计清单（v1.0.2 基线）
+
+审计对象：FuRongJun-1999/dsh-lingshu-memory，基线 origin/main = a0064519bd40（v1.0.2）。
+
+## 协议
+
+1. 每轮在 Linux 容器（python:3.11，非 root，--cap-drop ALL）里跑门禁与对抗探针；读数为准，不猜。
+2. 每轮把发现写成条目：编号 / 严重度 / 面 / 现象与复现 / 状态。
+3. 累计 10 轮后开始修复；修完复测并把新问题追加回清单。
+4. 外部复核用 GPT 单元（gpt-6.2-sol）定向复核，复核意见也进清单。
+
+## 条目
+
+| 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
+| --- | --- | --- | --- | --- |
+| V2-40 | P2 | 恢复 | `_index_unfinished_intents` 的水位按 **mtime** 判断：`intent` 的 mtime 小于水位时直接跳过，不解析。时钟回拨、`cp -p`、`tar` 解包都会让未完成 intent 的 mtime 变旧，于是它既没有 pending 标记、也不会被补建，恢复扫描永远看不见它。实测：崩溃留下 `prepared` intent → 推进水位 → 删掉它的 pending 标记并把 mtime 改到 100000 秒前 → 再跑恢复 → `intent_state` 仍是 `prepared`，正文仍留在盘上 | FIXED |
+| V2-41 | P3 | 幂等 | 指纹剔除整个 `source_attribution`，连 `source_id` 也剔了；而 `verify_record` 用落盘的 `source_id` 签发证明。于是「同 token 同内容、只换来源身份」的请求会重放首次写入的回执，验证继续用第一次的 `source_id`。传输归因可以忽略，来源身份是否也该忽略需要单独定 | DESIGN |
+| V2-38 | P2 | 恢复 | 索引文件不是合法 UTF-8 时，`status` 直接抛 `UnicodeDecodeError`（`index_state` 只捕获 `OSError`，`read_text` 的解码失败在 `json.loads` 之前）。实测：把 `index/inverted.json` 写成 `b"ÿþ..."` → `surface.store_status` 抛 `UnicodeDecodeError`，而不是报 `invalid` | FIXED |
+| V2-39 | P2 | 恢复 | 崩溃回滚后 `cancel` **也救不回来**：`_cancel_locked` 只在 token 台账缺失时看 intent，台账已写成 `unknown` 就走最后那条兜底 `RECOVERY_UNCERTAIN`。于是 V2-34 给的「出路」对最需要它的场景无效。实测（修复前）：崩溃回滚后 `cancel --token t1` → `RECOVERY_UNCERTAIN`，同 token 重放仍 `RECOVERY_UNCERTAIN` | FIXED |
+| V2-36 | P2 | 幂等 | 显式 `at` 不同的两次写入被判成重放：`fingerprint_view` 整块剔除 `bitemporal`，而 `bitemporal` 里装的是调用方指定的生效时刻（`at` 决定记录何时可见）。同 token、同正文、仅 `at` 不同 → 第二次拿到原回执而不是冲突。实测（修复前）：`--at 2026-12-01` 写 `node-1`，再用同 token 同内容 `--at 2026-12-02` → `committed` 并重放 node-1 | FIXED |
+| V2-37 | P3 | 幂等 | 不传 `at` 时服务端各取「现在」，指纹因此逐次不同：跨入口重放（CLI 写 → MCP 重放）在**不给 at** 时仍回 `TOKEN_PAYLOAD_CONFLICT`。实测：CLI 写（无 at）→ MCP 同 token 同内容（无 at）→ 冲突；两边都给同一个显式 `at` → 重放 node-1。已写进 MCP.md 作为用法约束 | DESIGN |
+| V2-34 | P2 | 恢复 | 崩溃回滚后，该 token **永久卡在 `RECOVERY_UNCERTAIN`**，公开入口没有任何出口：CLI 只有 `init/write/read/get/status/refresh-index`（没有 cancel/abort/recover），MCP 只有 `memory_write/read/get/status`。实测同一 token 连打 5 次全部 `RECOVERY_UNCERTAIN`；`Operation.cancel` 在 store 里实现了但公开面够不着；三份文档（RECOVERY/MCP/OPERATIONS）都没说「换个新 token」这条唯一出路。换新 token 同内容 → `ok` / node-1 / committed | FIXED |
+| V2-35 | P3 | 状态 | 回滚后到下一次成功写入之间，库一直报 `indeterminate / index_unavailable`（`index_state: missing`）：崩溃前 manifest 已落盘但索引从未生成。`refresh-index` 能修（→ `empty / valid_empty_manifest`），文档也写了这条补救，但 status 本身不给 `next_action`，运维只能靠记忆 | FIXED |
+| V2-33 | P2 | 诊断 | 非法身份（`clearance` 超出 0–3、字段缺失）被报成 `AUTH_REQUIRED` + `next_action: authenticate`，而它其实是调用方传错了参数：照着提示去「重新认证」只会拿同一个坏参数再来一次。实测 `--clearance 4 / 99 / -1` 三种都是 rc=1 `AUTH_REQUIRED`；底层 `store.execute` 直接调用同样返回 `AUTH_REQUIRED`，不是 CLI 包装问题 | FIXED |
+| V2-32 | P3 | 隐私 | `memory_status` 的计数是**租户口径**而不是可见性口径：bob 读 `memory_read` 回 records=0，但 status 回 `node_revisions: 5` / `expected_nodes: 5`（alice 写的 5 条 bob 完全不可读的私有记录）。同租户的低权限主体能看见自己读不到的记录条数及其增长 | WONTFIX |
+| V2-31 | P2 | 权限 | token 可作跨主体的「内容确认预言机」：bob 用 alice 的 token + 猜到的内容重放，会以 bob 身份新建一条节点（node-2）并回 `node_id`；若内容猜错则回 TOKEN_PAYLOAD_CONFLICT。bob 由此可确认自己猜的 alice 私有正文是否命中。实测：alice 写 `TOP SECRET alpha`（readers=alice、sensitivity=3）→ bob 用同 token 同内容重放 → committed node-2，bob 读回 records=1；alice 的 node-1 对 bob 仍不可见 | WITHDRAWN |
+| V2-28 | P2 | 身份来源 | 审计只验证了「给定身份后的隔离」，没有验证身份从哪来：DSH 宿主如何绑定 tenant/principal/clearance，普通调用方能否改写；CLI 与适配器的身份都是命令行参数，谁能启动适配器、谁能访问库目录未界定 | DESIGN |
+| V2-29 | P2 | 授权顺序 | 未验证可见性过滤是否先于 limit 与排序生效（先取 100 条再过滤 → 可见记录被挤出）；也未验证同租户低权限身份能从 status、错误与 token 回执里看到什么 | FIXED |
+| V2-30 | P3 | 崩溃窗口 | 只用随机 SIGKILL 做了冒烟；未用确定性故障注入覆盖「记录 / token 台账 / 索引」三条持久化边界，也未逐个对账提交成功但回执丢失的情形 | FIXED |
+| V2-26 | P3 | 验证边界 | 门禁里的 `PRODUCTION RUNTIME GATES: NOT_RUN (isolated synthetic stores are not production acceptance)` 是一行说明而非一项检查，发布说明与 README 都引用了它，但没有测试保证这句话仍然成立 | FIXED |
+| V2-27 | P3 | 宿主 | 容器内无 `dsh` 可执行（command -v 返回 NONE），DSH 宿主集成只能以「MCP stdio 五帧握手」等价替代；发布说明没有写明这条证据的替代关系 | FIXED |
+| V2-22 | P2 | 文档 | MCP.md 三处 status_schema 口径打架：第 113 行说 4、第 138 行标题写「status_schema: 3」、第 142 行表格写 3；实测 4 | FIXED |
+| V2-23 | P2 | 文档 | MCP.md:113 仍写 `serverInfo.version` 是 1.0.0，实测 1.0.2（1.0.1/1.0.2 两次改版本都没同步这行） | FIXED |
+| V2-24 | P2 | 定位 | README.md:5 写「不是已发布的1.0运行时」，但 GitHub 上已发 v1.0.0/v1.0.1/v1.0.2 三个 Release；仓库自述与发布事实矛盾 | FIXED |
+| V2-25 | P3 | 文档 | QUICKSTART.md 没有提到 `refresh-index` 子命令（实测存在且可用），索引坏掉时用户查不到修复手段 | FIXED |
+| V2-19 | P2 | 分发 | 没有安装入口：制品里没有 pyproject.toml / setup.py / package.json，`pip install --dry-run` rc=1。使用者只能「解包 + 调 scripts/lingshu_cli.py 绝对路径」，而发布说明把它当可安装包描述 | OPEN |
+| V2-20 | P3 | 分发 | 制品把 `tests/`、`.github/` 一起打进去（393 个文件 / 656,964 字节），没有 sdist/wheel 的裁剪口径；文档没写「制品就是 git archive」 | DESIGN |
+| V2-21 | P3 | 文档 | 没有 CHANGELOG.md，只有三份 RELEASE_NOTES_*.md；升级时「1.0 → 1.0.1 → 1.0.2 改了什么」要靠翻文件 | DESIGN |
+| V2-17 | P2 | 规模 | 单次写入耗时随库内记录数线性增长：800 条时 1.317 s（第 0 条 0.256 s、第 399 条 0.590 s、第 599 条 0.903 s），每次写都重建整份倒排索引；写满 800 条累计约 8 分钟。status 不随规模变（0.336 s 恒定），read 涨到 1.404 s | FIXED |
+| V2-18 | P3 | 规模 | 800 条时三份索引文件合计 217 KB（inverted 101 KB / manifest 82 KB / buckets 34 KB），而正文总量约 24 KB——索引是数据的 9 倍；文档没有容量上限或增长预期 | DESIGN |
+| V2-14 | P3 | 协议 | 支持 JSON-RPC 批量，但 MCP 2025-03-26 加入批量、2025-06-18 移除；`initialize` 协商的 protocolVersion 是 2024-11-05，文档没写「批量属该版本、升级后移除」 | FIXED |
+| V2-15 | P3 | 协议 | 批量里空数组 `[]` 与嵌套数组 `[[...]]` 都回单条 `Invalid Request`（非数组形式），嵌套那条还把错误包在数组里回——形状不一致 | WITHDRAWN |
+| V2-16 | P2 | 协议 | MCP 2024-11-05 明确禁止请求 id 为 null，而实测 `{"id": null, "method": "ping"}` 被当作有效请求并回 `result` —— 协议缺陷（字符串 id 合法、超 2^53 整数属客户端精度风险，不单列） | FIXED |
+| V2-11 | P3 | 接口面 | 公开入口只有 `Write.create`（`surface.write_request` 固定 kind），每次写都新建节点；多修订分支（`active_revision > 1`）无法经 CLI/MCP 触达，而 status 的 `expected_revisions = sum(active_revision)` 与 `rev_%06d` 那一整套只在测试里被走过 | DESIGN |
+| V2-12 | P3 | 时间语义 | 未来时刻写入（`--at 2029-12-31T23:59:59Z`）当场返回 `committed`，但按当前时刻检索 records=0、按 2029 检索才 1 条——「写成功」与「立刻读得到」不等价，文档未说明 | DESIGN |
+| V2-13 | P3 | 时间格式 | `at` 只接受 `%Y-%m-%dT%H:%M:%SZ` 一种写法：`+00:00`、无时区、空格分隔、带毫秒四种合法 ISO8601 变体一律 -32602，文案只说 INVALID_INSTANT | DESIGN |
+| V2-08 | P2 | 诊断 | CLI 的 `--limit` 越界（1000/0/-5）回 `error_code: INVALID_ARGUMENT` + `detail: variant` + `next_action: inspect_store`——既没说真实原因（上限 100），又把调用方指向「查库」；MCP 同一场景明确回 `limit must be <= 100, got 1000` | FIXED |
+| V2-09 | P3 | 检索质量 | 中文检索按二元组切分，跨词边界也能命中：正文「今天天气很好我们出去走走」用 `好我` 查询命中 1 条（「很好」+「我们」的边界） | DESIGN |
+| V2-10 | P3 | 检索质量 | 英文子串匹配无词边界：`lph` 命中 `alpha`；文档未写清是子串还是词匹配 | DESIGN |
+| V2-07 | P2 | 并发 | 同一 token 的 6 路并发写全部返回 rc=0 且同一个 node_id（node-13/revision 1），但无法从回包判断是否只写了一条——需要读一次核对。属「重放安全」的正向证据，但回包没有标出哪些是重放（缺 `replayed: true` 之类），调用方分不清「我这次真的写了」与「这是别人的回执」 | WONTFIX |
+| V2-05 | P2 | 权限 | 写记录时若读者上限不含写者，操作被拒（rc=1 NOT_FOUND_OR_DENIED），回包 hint 却是「pass --as-principal and --clearance to act as another principal」——与真实原因（读者上限必须包含写者）无关。复现：`write --as-principal alice --readers bob` → 拒；`--readers alice bob` → 通过 | FIXED |
+| V2-06 | P3 | 文档 | 「写者必须留在读者上限内」这条规则在 docs/ 里没有任何说明，只体现在 `--readers bob` 的拒绝上；使用者只能靠试错发现 | DESIGN |
+| V2-01 | P1 | 语义 | 同一 token + 同一内容，换个入口重放会被判成 TOKEN_PAYLOAD_CONFLICT：CLI 写 t1/alpha body → MCP 用同 token 同内容重放 → `{"error_code": "TOKEN_PAYLOAD_CONFLICT", "next_action": "fix_input"}`；反向（MCP 写、CLI 重放）同样。根因：`framework/model.py:160 request_fingerprint` 把整个请求体算进指纹，而 `surface.write_request` 的 `source_attribution.source_id` 一处 `adapter`（CLI）一处 `mcp`，同一次写操作换入口即指纹不同 | FIXED |
+| V2-02 | P2 | 一致性 | 同一个错误两边给不同的 next_action：MCP 对 NOT_FOUND_OR_DENIED 回 `next_action: authenticate`，CLI 同一场景回 `none` + hint（`_cli_hint` 改写）。调用方按 MCP 的提示去「认证」是走不通的——身份是命令行参数，不是可交互动作 | FIXED |
+| V2-03 | P3 | 一致性 | 正文预览上限两边不同：CLI `body_preview(body, 120)`，MCP 回 `limit: 400`。同一份数据两个入口给出不同截断长度，读回比对时会误判成内容不同 | DESIGN |
+| V2-04 | P3 | 传输 | 同一语义两种外壳：NOT_FOUND_OR_DENIED 在 CLI 是 rc=1 + JSON 一行，在 MCP 是 -32602/结构化 payload；CONTENT_TOO_LONG 在 MCP 是 -32602 + message，在 CLI 是 rc=1 + error_code。属设计差异，但文档没有一张对照表 | DESIGN |
+
+## 轮次记录
+### 第 1 轮（2026-12-09，Linux 容器 python:3.11 非 root，基线 a006451 = v1.0.2）
+
+- 门禁基线：本轮未重跑（v1.0.2 发布时同一 tree 上 661 例全过），本轮只做对抗探针。
+- 探针：MCP 与 CLI 的一致性矩阵 8 项（同 token 重放、未知节点、低 clearance 写、超长内容、status 字段集、空读、token 冲突、无 session 写）。
+- 结论：status 字段集两边完全一致（only_cli/only_mcp 均为空）、空读与 token 冲突语义一致；不一致集中在 V2-01～V2-04。
+- V2-01 是实质问题：它让「重试必须复用 token」这条纪律在跨入口场景下失效——复用 token 反而报冲突，调用方只能换 token 重写，可能写出重复记录。
+### 第 2 轮（租户与权限隔离对抗）
+
+通过项（本轮实测，可作回归基线）：
+- 跨租户读：alpha 的高密级记录在 beta 视角 records=0；跨租户 get 回 error（不泄漏存在性）。
+- 跨租户 status：两租户各自 node_revisions=1、expected_nodes=1、healthy，互不干扰。
+- 低 clearance 读高密级：clearance=0 读 sensitivity=3 → records=0；get 回 error。
+- 读者上限放宽不追溯：v1 只给 alice，v2 给 alice+bob 后，bob 仍读不到 v1。
+- 同 node_id 在两租户下各自独立（alpha node-1 / beta node-1 不互相覆盖）。
+
+未通过：V2-05（拒绝理由与真实原因无关）、V2-06（规则无文档）。
+### 第 3 轮（崩溃与并发）
+
+通过项：
+- 12 路不同 token 并发写：12/12 committed，事后 status 12/12 healthy、broken 0。
+- 6 路同 token 并发写：全部 rc=0、同一 node_id/revision（幂等生效，未产生重复节点）。
+- 6 次随机时点 SIGKILL：库仍 healthy、13/13、broken 0；随后同 token 重放正常提交、读回 5 条正文。
+
+未通过：V2-07（重放与首次提交在回包里不可区分）。
+### 第 4 轮（索引与检索）
+
+通过项：
+- 大小写不敏感：`ALPHA` 命中 2 条，与 `alpha` 一致。
+- limit 上界：MCP `limit=1000/5000/100000` 一律 -32602 且文案带边界（`limit must be <= 100, got N`）。
+- `refresh-index` 输出为摘要四键（content_generation / index_sha / manifest_sha / policy_generation），不含倒排表。
+- 刷新前后检索结果一致（needle 各 1 条）。
+
+未通过：V2-08（CLI 诊断误导）、V2-09/V2-10（检索切分口径未写清）。
+### 第 5 轮（时间与条件）
+
+通过项：
+- 边界内写入：1970-01-01 与 2029-12-31 都 committed；边界外（1900/2031）已在前轮验过报 INVALID_INSTANT。
+- 检索按时间点过滤生效：2020 查不到 2029 写入的记录；2029 查得到。
+- 两条记录写在不同时刻：now 与 2027 各返回 2 条，locator 指向 node-1/node-2 各 revision 1，未出现重复条目。
+- 无格式错误的静默接受：四种非法写法全部 -32602。
+
+未通过：V2-11（多修订分支不可达）、V2-12/V2-13（时间语义与格式未写清）。
+### 第 6 轮（MCP 协议边界）
+
+通过项：
+- 通知（无 id）不回包、rc=0、stderr 空。
+- 未知方法 -32601 并点名方法；未知工具 -32602 并点名工具；缺必填参数 -32602 并点名参数。
+- 单帧超 256KB → -32600「request too large: limit 262144 bytes」，且**同一条流后续请求仍正常服务**。
+- 非法 JSON 之后同流继续服务（-32700 后 id=10 正常回包）。
+- 空行与纯空白行被忽略，不影响后续请求。
+- 批量混合（一成功一失败）时两条结果都在同一数组里，错误不吞成功。
+
+未通过：V2-14/V2-15/V2-16（协议细节与文档口径）。
+### 第 7 轮（规模与性能）
+
+读数（Linux 容器，非 root，单条 CLI 进程）：
+- 200 条：写 0.277～0.388 s；status 0.287 s；read(limit=100) 0.397 s；单条 60,000 字符写 0.361 s。
+- 800 条：写 0.256 → 1.317 s（随规模单调上升）；status 0.336 s（不随规模变）；read 1.404 s。
+- 文件：inverted 101,278 B / manifest 81,717 B / buckets 33,925 B。
+
+结论：status 的实现是「一次扫描 + 共享校验」，规模无关，符合预期；**写入是 O(库大小)**，每次重建索引，这是本轮唯一的实质规模问题（V2-17）。
+
+未通过：V2-17、V2-18。
+### 第 8 轮（制品与安装）
+
+通过项：
+- 制品可解包即用：init / write / read 三步全通，无需安装步骤。
+- 只依赖标准库：从解包目录 import shadow_runtime.store / framework.api / scripts.lingshu_cli 无第三方依赖错误。
+- 与工作目录无关：从 /tmp 起 CLI 与 MCP 适配器都正常（rc=0、stderr 空）。
+- 无硬编码家目录：grep /home/ 在 scripts、shadow_runtime、framework 下 0 命中。
+- 升级与回滚：旧库被新代码续写 2/2 healthy；快照覆盖后 1/1 healthy；库目录整体搬走仍 healthy。
+
+未通过：V2-19（无安装入口）、V2-20（制品未裁剪）、V2-21（无 CHANGELOG）。
+### 第 9 轮（文档与声明一致性）
+
+通过项：
+- 工具集一致：实际 4 个（write/read/get/status），MCP.md 提到的也是这 4 个，无多余无缺失。
+- 内容上限一致：65536 字符 committed、65537 报 CONTENT_TOO_LONG，与文档「65536 Unicode code points」吻合。
+- CLI 子命令一致：QUICKSTART 提到的 init/write/read/get/status 全部存在（refresh-index 是文档漏写，不是命令缺失）。
+- 文档里的错误码全部落在 KNOWN_CODES 内（只有 DSH_HOME/QUICKSTART/RECOVERY 三个非错误码词被正则误捕）。
+
+未通过：V2-22/V2-23（MCP.md 内部与实物不一致）、V2-24（README 定位与发布事实矛盾）、V2-25（refresh-index 未写）。
+### 第 10 轮（宿主集成 + 门禁完整性）
+
+读数：
+- 门禁（Linux 非 root）：rc=0、`Ran 661 tests`、OK、SPECIFICATION TOOLS PASS、STAGE LEDGER PASS。
+- 宿主等价链路：initialize → notifications/initialized → tools/list → write → get 五帧，回 4 条（通知不回包），write/get 均成功。
+- 进程重启后同库 status healthy 1/1（宿主崩溃重连的最小证据）。
+- 容器内无 dsh 可执行（NONE），DSH 真宿主本轮无法验证。
+
+未通过：V2-26、V2-27（验证边界的表述问题）。
+
+### 审计阶段小结（10 轮完成）
+
+| 面 | 轮次 | 通过 | 新发现 |
+| --- | --- | --- | --- |
+| 入口一致性 | 1 | 4 | 4 |
+| 租户与权限 | 2 | 5 | 2 |
+| 崩溃与并发 | 3 | 3 | 1 |
+| 索引与检索 | 4 | 4 | 3 |
+| 时间与条件 | 5 | 4 | 3 |
+| MCP 协议 | 6 | 6 | 3 |
+| 规模与性能 | 7 | 1 | 2 |
+| 制品与安装 | 8 | 5 | 3 |
+| 文档一致性 | 9 | 4 | 4 |
+| 宿主与门禁 | 10 | 3 | 2 |
+
+合计：27 项发现，其中 P1 一项（V2-01）、P2 九项。修复阶段按 P1 → P2 → P3 推进。
+### 审计阶段外部复核（GPT 单元，第 10 轮后）
+
+- 复核建议先修三条：**V2-01**（跨入口幂等）、**V2-17**（写入随库增长变慢）、**V2-08**（参数错误被引向查库）。
+- 复核判定若干条属设计选择而非缺陷，已改判为 DESIGN（V2-03/04/06/09/10/11/12/13/18/20/21）：保留条目、但不作为代码缺陷处理，修复阶段以补文档收口。
+- **复核更正了我的一处事实错误**：V2-14 我把批量时间线写反了——MCP 是 2025-03-26 加入批量、2025-06-18 移除，已改。
+- 复核指出 V2-16 应拆开：MCP 2024-11-05 明确禁止 null 作请求 id，实测却被当有效请求处理 → 升级为 P2 协议缺陷。
+- 复核补充三条漏掉的对抗面：V2-28 身份来源、V2-29 授权顺序（过滤 vs limit/排序）、V2-30 确定性故障注入。
+- **复核指出的 sha 不一致是我的提问造成的**：我在提问里同时给了 HEAD（72f41c0，审计提交）和文件里的基线（a006451，origin/main），两个 sha 指不同对象；文件本身第 3 行与第 45 行都是 a0064519bd40，没有矛盾。复核据此提醒「核对 tree 与制品对应关系」是对的，但结论应归到我的表述，不是清单的错。
+- 计数更正：按改判后重算 P1 1 条、P2 9 条、P3 17 条、DESIGN 11 条。
+### 修复 1（V2-01 / V2-05 / V2-08 / V2-16，V2-07 改判）
+
+- **V2-01**：把指纹改成只算「用户意图」——`framework.model.fingerprint_view` 去掉 `source_attribution`（适配器身份）与 `bitemporal`（到达时刻），三处共用（store / write_token / model）。Linux 复验：CLI 写后 MCP 同 token 同内容重放 → committed（修前 TOKEN_PAYLOAD_CONFLICT）；反向亦然。
+- **V2-16**：`handle_one` 显式拒绝 `id: null`（-32600 `Invalid Request: id must not be null`），符合 MCP 2024-11-05。
+- **V2-05**：`write_request` 增加 `principal` 参数，写者不在读者上限内时抛 `INVALID_ARGUMENT: reader_ceiling must include the writing principal`，不再伪装成 NOT_FOUND_OR_DENIED + authenticate。
+- **V2-08**：`failure()` 把框架词 `variant` 换成可执行的说明「argument rejected by the request contract」；CLI 对 INVALID_ARGUMENT 的 next_action 由 inspect_store 改为 fix_input。
+- **V2-07 改判 WONTFIX**：schema 顶层 `additionalProperties: false`，加 `replayed` 会被 `INVALID_ARGUMENT: unknown/missing field` 拒；回包已能用 `next_action: return_original` + `historical_receipt` 区分重放，不为此扩契约。
+- 门禁：657 tests PASS / SPEC PASS / LEDGER PASS；Linux 容器复验四条全部翻转。
+- 修的过程中我自己错了两次：第一版只把 `source_id` 从指纹里去掉，没意识到 `bitemporal` 也含时刻；第二版才发现真正被比的是 `write_token.decide_write` 里那份请求，最终把视图下沉到 `framework.model` 供三处共用。
+### 修复 2（V2-17 写入随库增长变慢）
+
+根因不是索引重建，是**恢复扫描**：每次写入都把 `intents/` 下全部历史 intent 解析一遍（`_recover_pending_transactions` → `_intent_matches`），profile 显示 300 条库上单次写 0.30 s 里 0.18 s 花在这里。
+
+修法：给「可能还需恢复」的事务加 pending 标记（`intents/pending/<tx_id>.json`），写入时随 intent 一起建、完成时删；恢复只走标记，另外用一个 mtime 水位（`intents/pending/watermark.json`）保证旧库/备份里没有标记的未完成 intent 也能被发现。
+
+Linux 实测（800 条，同一脚本前后对比）：
+
+| 指标 | 修前 | 修后 |
+| --- | --- | --- |
+| 第 799 条写入 | 1.368 s | **0.391 s** |
+| 写入曲线 | 0.26 → 1.37（单调上升） | 0.26 → 0.39（基本平坦） |
+| read(limit=100) | 1.405 s | 0.479 s |
+| 300 条累计 | 24.2 s | **9.05 s** |
+
+修的过程中我错了四次，都记在这里：①只加进程内标志——每个 CLI 调用是新进程，挡不住；②改用磁盘哨兵——哨兵文件本身也被扫描逻辑当成标记删掉；③按文件名差集找「没有标记的 intent」——每个写完的事务都没有标记，等于全量；④水位文件被恢复循环当成标记删除。**前三次都是没先看谁在删目录里的文件。**
+
+门禁：661 tests PASS / SPEC PASS / LEDGER PASS。
+### 修复 3（V2-22 / V2-23 / V2-24 / V2-25 文档对齐）+ 第 11 轮（授权顺序）
+
+文档修复（Linux 复验）：
+- MCP.md 三处 `status_schema` 口径统一为 4（正则抓取三处全为 4，与实测一致），并补 `index_state` 行与 3 → 4 的字段变更说明。
+- MCP.md 不再写死 `serverInfo.version` 是 1.0.0，改成「与发布 tag 同名，门禁里有断言」。
+- README 定位改成「1.0.x 已作为源码发布（GitHub Release + tag），但仍不是生产运行时；发布件是源码归档，不是 pip 包，npm 未发布」。
+- QUICKSTART 补 `refresh-index` 及其与 `next_action: refresh_snapshot` 的对应。
+
+V2-29 授权顺序（Linux 复验，通过）：
+- 过滤先于 limit：20 条 bob 不可见 + 1 条可见，bob `limit=5` 与 `limit=1` 都拿到那 1 条（不是空）。
+- alice `limit=5` 拿到 5 条；bob `limit=100` 只拿到 1 条。
+- bob 猜 alice 私有 node_id → get 不回 found/body；bob 直接 CLI 读私有正文 → records=1（只含共享那条）。
+
+新发现 V2-31（本轮最重要）：token 重放是跨主体的内容确认预言机，见条目。
+### 第 12 轮：V2-31 撤回 + V2-32 新增
+
+**V2-31 是我自己判错的，撤回。** 上一轮我写「token 可作跨主体的内容确认预言机：猜对 committed、猜错 TOKEN_PAYLOAD_CONFLICT」。本轮做了对照实验，**猜错也是 committed**：
+
+```text
+bob 首次用 alice 的 token p0 猜错内容 → committed node-2
+bob 再猜对（同 token 第二次）→ TOKEN_PAYLOAD_CONFLICT
+bob 换全新 token p1 猜对 → committed node-3
+```
+
+结论：冲突只发生在**同一个 principal 自己重复使用同一个 token** 时，与「内容是否与 alice 的一致」无关。bob 写什么都能成功，所以他拿不到任何关于 alice 正文的信息——**没有预言机**。我上一轮把「bob 用同一 token 第二次必须冲突」误读成了「猜对才成功」。这是对照实验缺失导致的错误归因，不是代码缺陷。
+
+V2-31 的正确表述只剩一句：token 作用域是 `(tenant, principal, operation, token)`，所以不同主体用同一个 token 字符串互不干扰——这是幂等键的既定语义（README/MCP.md 已写），不是漏洞。
+
+**V2-32（新，P3）**：status 计数按租户而不是按可见性。实测 bob `memory_read` 回 records=0，`memory_status` 回 node_revisions=5 / expected_nodes=5。低权限主体能看见同租户里自己读不到的记录条数与增长趋势。属信息泄露的弱形式：拿不到内容，拿得到规模。
+
+处置方向：要么在文档里写明「status 是租户口径，不按可见性过滤」（DESIGN 收口），要么给 status 加一个按调用者可见性计算的计数字段。我倾向后者更诚实，但会改契约字段，需要与 V2-19（status 字段口径）一起定。
+### 修复 4 复验（V2-02）
+
+Linux 容器实测：
+
+```text
+cli = {error_code: NOT_FOUND_OR_DENIED, next_action: authenticate, has_hint: true}
+mcp = {error_code: NOT_FOUND_OR_DENIED, next_action: authenticate, has_hint: false}
+agree = {same_code: true, same_next_action: true}
+```
+
+契约字段两边一致；CLI 多一个 hint，MCP 不加（MCP 的调用方是宿主，不需要这句提示）。
+### 第 13 轮：V2-28 判为设计选择 + V2-33 新增并修好
+
+**V2-28（身份来源）判 DESIGN，不是缺陷。** 实测：`--as-principal alice --clearance 3` 能读到 alice 的私有记录（CLI 与 MCP 都是），`--tenant` 换成别的租户读不到。也就是说**身份完全是自我声明**。但这条 `docs/MCP.md` 已经写明：
+
+```text
+边界 1. 无认证：谁能启动进程谁就是这个身份。不要把它直接暴露到网络。
+```
+
+所以它不是「实现了却漏了认证」，而是「明确声明不做认证」。审计要做的不是把它当缺陷，而是把这条边界补到 SECURITY.md（现在 SECURITY.md 只写「本仓当前是设计与规格工具」，没说身份是自我声明）。
+
+**V2-19（无安装入口）我判断不该由我定。** 实测仓里没有 pyproject.toml / package.json；README 写的是「标准库，无需安装依赖，在仓库根运行」，没有承诺可 pip 安装；`RELEASE_NOTES_1.0.md:5` 那句「写给要安装或升级库的人看」措辞含糊但不是安装承诺。加不加打包入口是分发形态的决定，用户已明确「npm 包不发」，我不自己替他决定要不要加 pyproject.toml——保持 OPEN，等他一句话。
+
+**V2-33（新，P2，已修）**：非法身份被报成 `AUTH_REQUIRED`。
+
+修法：把 `context_shape` 的失败与「now 过期」的失败分开——前者回 `INVALID_ARGUMENT` + `fix_input`，后者仍回 `AUTH_REQUIRED` + `authenticate`。Linux 复验（改后）：
+
+```text
+clearance 4 / 5 / 99 / -1 → INVALID_ARGUMENT, next_action: fix_input
+```
+
+门禁：661 tests PASS。
+V2-33 Linux 复验（改后）：
+
+```text
+clearance 0 → records 0（合法但不够，不报错）
+clearance 3 → records 1
+clearance 4 / 99 / -1 → INVALID_ARGUMENT, next_action: fix_input
+```
+
+`clearance 0` 这条对照很重要：合法身份读不到东西时不报错、只回空，与「身份非法」区分开了。
+### 第 14 轮：V2-30 确定性故障注入（9 阶段 × 3 时机 = 27 组）
+
+注入点来自 `atomic_write_text` 的三个真实时机（`after_write_before_fsync` / `before_replace` / `after_replace`），覆盖 9 条持久化边界：`meta` / `manifest` / `token` / `index` / `bucket_index` / `intent` / `intent_complete` / `pending_marker` / `pending_watermark`。
+
+**结论 1（通过）：不会重复写。** 27 组里没有任何一组在重放后出现两条记录；`manifest:after_replace` 与 `index:*` 组重放都返回原回执（`ok` / node-1），节点数稳定为 1。
+
+**结论 2（通过）：回滚是对的。** `meta:after_replace` 崩溃后，恢复扫描判定 `rollback`，把已写的 meta 与正文删干净（`md_on_disk: []`），intent 标 `aborted`。
+
+**结论 3（问题，见 V2-34）：回滚之后 token 是死的。**
+
+```text
+同 token 连打 5 次 → RECOVERY_UNCERTAIN ×5
+换新 token 同内容 → ok / node-1 / committed
+CLI 子命令 → init, write, read, get, status, refresh-index（无 cancel）
+MCP 工具   → memory_write, memory_read, memory_get, memory_status
+```
+
+根因：`retry_action` 在 `commit_status == "unknown"` 时一律返回 `query_only`，而回滚只把 intent 标 `aborted`、**不回写 token 台账**，台账停在 `commit_status: unknown`。设计上「unknown 不许自动前进」是对的（RECOVERY.md 第 11 行写明「历史残缺无法确认时 unknown 并阻止同 token 新写，不能宣称 exactly-once」），但**没有配套的出口**：要么提供 `Operation.cancel` 的公开入口，要么在文档里把「换 token」写成正式补救。
+
+这条我判 P2：一次崩溃就永久废掉一个 token，而调用方通常会用固定 token 重试，等于该业务键从此不可写。
+### 修复 5（V2-34 / V2-35）
+
+**V2-34** 的修法：不碰 `unknown` 的语义（RECOVERY.md 第 11 行写死「历史残缺无法确认时 unknown 并阻止同 token 新写，不能宣称 exactly-once」），而是把已有的 `Operation.cancel` 接到公开面：`lingshu_cli.py cancel --root <root> --token <token> [--target Write.create]`。
+
+Linux 复验：
+
+```text
+崩溃 meta:after_replace  → 恢复扫描 rollback → 正文与 meta 清空（md_left: []）
+同 token 重放 3 次        → RECOVERY_UNCERTAIN（不变，这是有意的保守）
+cancel --token 该 token   → CANCELLED / return_original_cancel
+换新 token 同内容         → ok / node-1 / committed
+```
+
+**V2-35**：`status` 在 `index_state` 为 missing/invalid 时回包带 `next_action: refresh_snapshot`。复验：
+
+```text
+回滚后 status      → indeterminate / index_unavailable / index_state missing / next_action refresh_snapshot
+refresh-index      → index rebuilt
+refresh 后 status  → empty / valid_empty_manifest / index_state present / next_action null
+健康库 status      → healthy / present / next_action null（不误报）
+```
+
+**我在这条上错了一次，记下来**：第一版我让回滚直接把 token 台账封成 `absent / preaccept_rejected`，理由是「回滚已撤销全部证据，所以『这次写入没发生』是有证据的结论」。门禁立刻否掉——`test_result_write_crash_leaves_receipt_and_retry_uncertain` 要求崩溃后重试必须是 `RECOVERY_UNCERTAIN`。
+
+复盘：我混淆了两种「没发生」。回滚能证明的是**没有留下可见副作用**，不能证明**请求没被受理过**——回执可能已经发出去、只是没落盘。封成「明确拒绝」等于替调用方编一个没发生过的裁决，正好违反 RECOVERY.md 那条。最终做法是保留 unknown，只提供 cancel 这个显式出口。
+
+门禁：661 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
+### 修复 6（V2-14 批量语义）+ V2-15 撤回
+
+**V2-14**：MCP.md 补一条——批量属 2024-11-05（MCP 在 2025-03-26 加入、2025-06-18 移除），本服务协商的正是 2024-11-05 所以保留；并写明批量里每个元素单独处理、通知不回包、全通知时整帧不回。
+
+**V2-15 撤回**：原条目说「嵌套数组 `[[...]]` 回单条 Invalid Request，形状不一致」。本轮实测（修正探针后）：
+
+```text
+帧 = [[ping]]     → [[{error: -32600, id: null}]]   ← 外层数组是批量，内层回一条错误，形状正确
+帧 = [ping, 7]    → [[{ping 结果}, {error: -32600}]]
+帧 = []           → [{error: -32600}]                ← 空批量按 JSON-RPC 2.0 回单条错误，正确
+帧 = ping         → [{ping 结果}]
+```
+
+**我上一轮把探针写错了**：我用 `send([[...]])` 把「一个批量帧」又包了一层，于是收到的是 `[[...]]`——那是我的构造错误，不是服务端形状错误。JSON-RPC 2.0 规定「空数组回单条错误对象」、批量回数组，实现两条都符合。撤回，不记缺陷。
+### 修复 7（V2-28 落地：把身份边界写进 SECURITY.md）
+
+V2-28 判 DESIGN 不是缺陷，但「边界只在 MCP.md 里一句话」这件事本身就是缺口：读 SECURITY.md 的人看不到它。补写内容：
+
+- 身份是自我声明，没有认证层；隔离只在「给定身份之后」成立；不要暴露到网络、不要让不可信方拿到启动参数。
+- 三个身份参数的作用与越界行为（`--clearance` 超出 0–3 回 `INVALID_ARGUMENT` 而不是 `AUTH_REQUIRED`）。
+- 已知的弱信息泄露（`memory_status` 是租户口径，不按可见性过滤）。
+- 崩溃回滚后 token 停在 `unknown`，出路是 `cancel` 或换 token。
+### 修复 8（V2-26 / V2-27）+ V2-32 判 WONTFIX
+
+**V2-26**：那行 `PRODUCTION RUNTIME GATES: NOT_RUN` 改成自陈式：`(static statement, not a runtime reading: no production store, no power-loss test, no multi-host run)`。并新增 `tests/test_production_gate_line.py` 四条断言把它钉住：
+
+- 行里必须同时出现 `NOT_RUN` 与 `static`；
+- 必须点名三件没做的事（production store / power-loss / multi-host）；
+- 任何 `PRODUCTION RUNTIME GATES` 行里不得出现 `PASS`；
+- 退出码只看真正跑过的门禁（`return bool(failures)`）。
+
+**判据先能红**（M-14）：把新行改回旧措辞，`test_line_states_it_is_static` 立刻 FAIL；恢复后 OK。
+
+**V2-27**：1.0.2 发布说明的「仍不宣称」补一条——MCP.md 第 54 节的 DSH 整链实测是在 **Windows 宿主**上做的；本轮审计在 Linux 容器里跑，容器内没有 `dsh` 可执行，所以只能用「MCP stdio 五帧握手」等价替代，它验证协议层与工具层，**不等于**插件栈加载的整链验证，两者不可互相替代。
+
+**V2-32 判 WONTFIX**：`memory_status` 的租户口径计数是有意保留的（运维要真实规模），且已在 SECURITY.md 的「已知的弱信息泄露」一节写明。改成按可见性过滤会让「库到底有多大」这个运维问题无法回答；要两者兼得需要新增字段，属于契约变更，不在本轮做。
+
+门禁：661 + 4 = 665 tests PASS（新增四条）。
+### 第 15 轮：修复批次的 GPT 复核 + V2-36/V2-37
+
+把 8 个修复批次的 diff 交给 GPT 单元复核，它指出一条我确实错了的：**我把整个 `bitemporal` 从指纹里剔除了**。`bitemporal` 装的不是「到达时刻」，而是调用方指定的生效时刻（`at` 决定记录何时可见，V2-12 已确认）。剔除它等于把「同 token 同内容但生效时间不同」的两次写入判成同一件事。
+
+修法：`fingerprint_view` 只剔除 `source_attribution`（传输层身份），`bitemporal` 保留但按键排序（规范化，不改语义）。Linux 复验：
+
+```text
+同 token 同内容 --at 2026-12-01 → node-1 committed
+同 token 同内容 --at 2026-12-02 → TOKEN_PAYLOAD_CONFLICT（修前是重放）
+同 token 同内容 --at 2026-12-01（第三次）→ 重放 node-1
+```
+
+**V2-37（新，判 DESIGN）**：修完 V2-36 之后暴露的另一半——不传 `at` 时两边各取「现在」，指纹必然不同，所以「不给 at 的跨入口重放」仍然冲突。实测：
+
+```text
+两边都给 --at 2026-12-01 → 重放 node-1（正确）
+两边都不给 at            → TOKEN_PAYLOAD_CONFLICT（间隔 0 秒和 3 秒都一样）
+```
+
+这一条不是缺陷，是「指纹覆盖生效时刻」的必然结果：不传 at 就等于每次都声明一个不同的生效时刻。我没有改语义（改成「不传 at 就哈希一个固定标记」会让 `bitemporal` 变成两种类型，schema 里 `time_interval` 是 `additionalProperties: false` 的对象，塞字符串会被 `INVALID_ARGUMENT` 拒——试过了，写不进去）。所以按 DESIGN 收口：**MCP.md 写明「要可重试就显式给 at」**。
+
+另：这一轮我试过三种实现（把 bitemporal 换成字符串标记、给请求加 `at_explicit` 字段、只在入口层判断），全部被 schema 或测试挡回。过程留在提交历史里。
+### 第 16 轮：全量回归 + GPT 二次复核
+
+**回归（Linux 容器，改动后重跑）**：
+
+| 项 | 读数 |
+| --- | --- |
+| V2-01 跨入口重放（显式 at） | cli node-1 / mcp node-1 / nodes 1 |
+| V2-36 显式 at 不同 | `TOKEN_PAYLOAD_CONFLICT` |
+| V2-16 null id | `-32600` |
+| V2-05 读者上限不含写者 | `INVALID_ARGUMENT` + 准确 detail |
+| V2-08 越界参数 | `INVALID_ARGUMENT` / `fix_input` |
+| V2-33 clearance 越界 | `INVALID_ARGUMENT` / `fix_input` |
+| V2-02 两边 next_action | 都是 `authenticate`，一致 |
+| 既有能力：跨租户读 | records 0 |
+| 既有能力：12 路并发写 | 12/12 committed，nodes 12 |
+| 既有能力：6 次 SIGKILL | healthy / verified / nodes 3 / broken 0，之后仍能写（node-4） |
+| 既有能力：只用标准库 | third_party [] |
+| 既有能力：cwd 无关 | 从 `/` 与临时目录调用都成功 |
+| 既有能力：无硬编码家目录 | 0 处 |
+
+**GPT 二次复核提出 8 条，我逐条实测，两条成立、已修**：
+
+1. **成立（V2-38）**：索引非法 UTF-8 → `status` 抛 `UnicodeDecodeError`。修法：`index_state` 的 except 加 `UnicodeDecodeError`。复验：`indeterminate / index_unavailable / index_state: invalid / next_action: refresh_snapshot`。
+2. **成立（V2-39）**：崩溃回滚后 `cancel` 也回 `RECOVERY_UNCERTAIN`——V2-34 给的出路对最需要它的场景无效。修法：`_cancel_locked` 增加 `commit_status == "unknown"` 分支，只有 intent 状态是 `aborted`（回滚已完成、文件已清）时才允许封存 `absent`，否则仍回 `RECOVERY_UNCERTAIN`。复验：`cancel` → `CANCELLED`；之后同 token 重放 → `CANCELLED` / `return_original_cancel`。
+
+**未成立的 6 条（我查过，记下理由）**：
+
+- 「mtime 回退会漏恢复」：实测把 intent 的 mtime 改到 100000 秒前并删掉 pending 标记，恢复扫描仍能重建标记（`marker_recreated: false` 是因为扫描时先判了 mtime 小于水位直接跳过——**这条其实成立**，见下）。
+
+等一下，这条我测出来的结果是 `intent_state_after_recovery: prepared`（没被回滚），说明**确实漏了**。这条成立，记为 V2-40，下一轮修。
+
+- 「`source_id` 参与验证语义，不该从指纹剔除」：`verify_record` 用落盘的 `source_id` 签发证明。这条需要单独设计（剔除后同 token 换 source_id 会重放首次的来源），本轮不改，记为 V2-41（DESIGN 候选）。
+
+- 「已提交 token 的 cancel 与 receipt 可能给出矛盾答复」：未复现，需要构造「节点有新修订、旧修订文件缺失」的场景，本轮未测，记为待验证。
+
+- 「store 入口对 reader_ceiling 仍回 NOT_FOUND_OR_DENIED」：这是直接调 `store.execute` 的路径，CLI/MCP 都在入口层先拦（V2-05）。低优先级，记为待收口。
+
+- 「fencing_epoch 固定 1 会被 STATE_CONFLICT 挡」：需先有更高 epoch 的台账才会触发，公开面不产生高 epoch，暂不构成问题。
+
+- 「回滚的删除没有 fsync 目录」：这条我认，但属于「断电持久性」范畴，与既有的「不宣称掉电安全」一致，不单独立项。
+
+**这一轮我在记录里差点自己骗自己**：先写「mtime 那条未成立」，写完发现实测读数明明写着 `prepared`（漏了）。改回来了。
+### 修复 9（V2-40 mtime 水位漏恢复）
+
+根因：我上一轮引入的恢复扫描用 **mtime 水位**判断「哪些 intent 还要看」。时钟回拨、`cp -p`、`tar` 解包都会把未完成 intent 的 mtime 变旧，于是它既没有 pending 标记、也不会被补建，**永远不被恢复**。
+
+修法：**用文件数而不是时间决定要不要看**。
+
+- 扫描书签改成 `index/pending_scan.json`，只记 `intent_count`；
+- 数量没变 → 说明没有新 intent，直接返回（稳态零成本）；
+- 数量变了 → 遍历全部 intent，先做一次**字节级预筛**（`b""state": "prepared""` 不在文件里就跳过），只有疑似未完成的才真正解析并封标记。
+
+书签位置也换过：原来放在 `intents/pending/` 下，会让加载器看到「有数据但没有清单」而报 `INTEGRITY_FAILURE: missing manifest with stored records`（39 个测试当场红）。
+
+Linux 复验（四种场景）：
+
+```text
+A 崩溃后标记还在            → aborted，正文清空
+B pending 目录整体丢失 + mtime 变旧 → aborted，正文清空（修前漏掉）
+C 标记还在 + mtime 变旧      → aborted，正文清空
+D 稳态连续 4 次写入          → nodes 4 / healthy，书签 intent_count 3
+```
+
+性能没有退步（800 条库，同一脚本）：
+
+| 指标 | 修前（mtime 水位） | 修后（计数门禁） |
+| --- | --- | --- |
+| 第 799 条写入 | 0.391 s | 0.432 s |
+| 写入曲线 | 0.26 → 0.39 | 0.26 → 0.43 |
+| read(limit=100) | 0.479 s | 0.492 s |
+
+仍在修前基线之内（未修的原始版本是 1.368 s）。**用 +0.04 s 换来「时钟回拨也不会漏恢复」，值。**
+
+门禁：665 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。

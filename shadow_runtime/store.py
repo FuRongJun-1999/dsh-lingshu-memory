@@ -171,7 +171,9 @@ def index_state(root, manifest_body, evidence_with_content):
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return "missing"
-    except OSError:
+    except (OSError, UnicodeDecodeError):
+        # A file that is not valid UTF-8 is not a JSON index either; without this
+        # the status scan raised instead of reporting `invalid`.
         return "invalid"
     try:
         idx = _json.loads(raw)
@@ -278,6 +280,10 @@ class ShadowMarkdownStore:
     def _token_path(self, tenant: str, principal: str, operation: str, token: str) -> pathlib.Path:
         return self.root / "tokens" / (_token_key_sha(tenant, principal, operation, token) + ".json")
 
+    def _pending_marker_path(self, tx_id: str) -> pathlib.Path:
+        """A marker that exists only while a transaction may still need recovery."""
+        return self.root / "intents" / "pending" / (tx_id + ".json")
+
     def _intent_path(self, tx_id: str) -> pathlib.Path:
         return self.root / "intents" / f"{tx_id}.json"
 
@@ -368,10 +374,29 @@ class ShadowMarkdownStore:
         sealed = copy.deepcopy(intent)
         sealed.pop("intent_sha", None)
         sealed["intent_sha"] = _sha_obj(sealed)
-        self._write_json_atomic(self._intent_path(sealed["tx_id"]), sealed, durable=sealed["durable"], fault_hook=fault_hook, stage=stage)
+        tx_id = sealed["tx_id"]
+        # The marker is written before the intent and removed after it is finished.
+        # A marker without an intent is harmless (the transaction never started);
+        # an intent without a marker cannot happen, so recovery never misses one.
+        if sealed["state"] == "prepared":
+            self._write_json_atomic(self._pending_marker_path(tx_id), {"tx_id": tx_id},
+                                    durable=sealed["durable"], stage="pending_marker")
+        self._write_json_atomic(self._intent_path(tx_id), sealed, durable=sealed["durable"], fault_hook=fault_hook, stage=stage)
+        if sealed["state"] in ("complete", "aborted"):
+            self._clear_pending_marker(tx_id)
         intent.clear()
         intent.update(sealed)
         return sealed
+
+    def _clear_pending_marker(self, tx_id: str) -> None:
+        marker = self._pending_marker_path(tx_id)
+        try:
+            marker.unlink()
+        except FileNotFoundError:
+            return
+        except OSError:
+            # A stale marker only costs one extra recovery check next time.
+            return
 
     def _prepare_transaction(self, *, req: dict, ctx: dict, now: int, fp: str,
                              before_manifest: dict, after_manifest: dict, meta_changes: list,
@@ -484,21 +509,94 @@ class ShadowMarkdownStore:
         self._save_manifest(intent["after_manifest"], durable=intent["durable"], fault_hook=fault_hook)
         return self._finish_transaction(intent, fault_hook=fault_hook)
 
+    def _index_unfinished_intents(self) -> None:
+        """Give every unfinished intent a marker.
+
+        A marker is written before its intent and removed when the transaction
+        finishes, so in steady state no prepared intent lacks one. The scan exists
+        for the cases that break that pairing: a store restored from a backup, a
+        crash between the two writes, or an older version's layout.
+
+        The scan must not use mtime as the only filter. Clock rollback, `cp -p` and
+        archive extraction all hand a prepared intent an old mtime, and a watermark
+        would then skip it forever. Instead the file count decides whether to look:
+        unchanged count means no new intent exists, so nothing new can be prepared.
+        When the count does move, every intent is cheap-read and only the ones whose
+        text still says prepared are parsed and sealed.
+        """
+        pending_dir = self.root / "intents" / "pending"
+        # The scan bookmark lives outside `intents/`: a stray file there makes the
+        # loader think the store has records but no manifest.
+        watermark_path = self.root / "index" / "pending_scan.json"
+        try:
+            intent_paths = list((self.root / "intents").glob("*.json"))
+        except OSError:
+            return
+        try:
+            recorded = json.loads(watermark_path.read_text(encoding="utf-8"))
+            known_count = recorded.get("intent_count")
+        except (OSError, ValueError, AttributeError):
+            known_count = None
+        if type(known_count) is int and known_count == len(intent_paths):
+            return
+        marked = set()
+        try:
+            marked = {path.stem for path in pending_dir.glob("*.json")}
+        except OSError:
+            pass
+        for path in sorted(intent_paths):
+            if path.stem in marked:
+                continue
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                continue
+            # Cheap filter before the real parse: a finished intent says so in its
+            # own bytes, and parsing plus hashing every one of them is what made
+            # the write path scale with the store.
+            if b'"state": "prepared"' not in raw:
+                continue
+            intent, corrupt = self._intent_matches(path)
+            if intent is None or corrupt:
+                continue
+            if intent["state"] == "prepared":
+                self._write_json_atomic(self._pending_marker_path(intent["tx_id"]),
+                                        {"tx_id": intent["tx_id"]}, durable=False, stage="pending_marker")
+        try:
+            watermark_path.parent.mkdir(parents=True, exist_ok=True)
+            self._write_json_atomic(watermark_path, {"intent_count": len(intent_paths)},
+                                    durable=False, stage="pending_watermark")
+        except OSError:
+            pass
+
     def _recover_pending_transactions(self) -> None:
         self._load_manifest_or_init()
-        for path in sorted((self.root / "intents").glob("*.json")):
+        self._index_unfinished_intents()
+        for marker in sorted((self.root / "intents" / "pending").glob("*.json")):
+            if marker.name == "watermark.json":
+                # The watermark is bookkeeping for this scan, not a transaction marker;
+                # treating it as one deleted it on the next recovery pass.
+                continue
+            tx_id = marker.stem
+            path = self._intent_path(tx_id)
+            if not path.exists():
+                self._clear_pending_marker(tx_id)
+                continue
             intent, corrupt = self._intent_matches(path)
             if intent is None:
                 if corrupt:
                     raise ValueError("INTEGRITY_FAILURE: corrupt transaction intent")
+                self._clear_pending_marker(tx_id)
                 continue
             if intent["state"] in ("complete", "aborted"):
+                self._clear_pending_marker(tx_id)
                 continue
             direction = decide_recovery(intent, self._load_manifest_or_init())
             if direction == "rollback":
                 self._rollback_transaction(intent)
             elif direction == "rollforward":
                 self._finish_transaction(intent)
+            self._clear_pending_marker(tx_id)
 
     def _load_intent_for_scope(self, tenant: str, principal: str, operation: str, token: str) -> tuple[dict | None, bool]:
         tx_id = _token_key_sha(tenant, principal, operation, token)[:16]
@@ -754,6 +852,18 @@ class ShadowMarkdownStore:
         req = validate_v2_request(request)
         try:
             ctx = context_shape(context)
+        except ValueError:
+            # A malformed identity claim (clearance out of range, missing field) is a
+            # caller mistake, not a failed authentication: telling the caller to
+            # authenticate sends them back with the same bad argument.
+            scope = "read" if req["kind"].startswith("Read.") and req["kind"] != "Read.receipt" else ("receipt" if req["kind"] == "Read.receipt" else ("cancel" if req["kind"] == "Operation.cancel" else ("selfcheck" if req["kind"] == "SelfCheck" else "mutation")))
+            return validate_full_response({
+                "version": "0.2-full", "request_id": request_id, "scope": scope, "outcome": "error",
+                "error_code": "INVALID_ARGUMENT", "next_action": "fix_input",
+                "snapshot_ref": None, "policy_generation": None, "records": None, "next_cursor": None,
+                "target": None, "historical_receipt": None, "selfcheck_aggregate": None,
+            })
+        try:
             if type(now) is not int or not 0 <= now < ctx["expires_at"]:
                 raise ValueError("AUTH_REQUIRED")
         except ValueError:
@@ -1053,6 +1163,51 @@ class ShadowMarkdownStore:
                 "error_code": "CANCELLED", "next_action": "return_original_cancel",
                 "snapshot_ref": None, "policy_generation": None, "records": None, "next_cursor": None,
                 "target": {"commit_status": "absent", "audit": "unknown", "projection": "unknown", "negative_basis": "durable_cancel"},
+                "historical_receipt": None, "selfcheck_aggregate": None,
+            })
+        if tok_rec["commit_status"] == "unknown":
+            # A crash leaves the token at unknown, which never advances on its own.
+            # An explicit cancel is the operator saying "close this out"; it may
+            # seal absent once the rollback has provably removed every file, and
+            # must refuse while the transaction is still unresolved.
+            intent_rec, intent_corrupt = self._load_intent_for_scope(
+                ctx["tenant"], ctx["principal"], req["target_operation"], req["caller_token"])
+            if intent_corrupt or intent_rec is None or intent_rec.get("state") != "aborted":
+                return validate_full_response({
+                    "version": "0.2-full", "request_id": rid, "scope": "cancel", "outcome": "unknown",
+                    "error_code": "RECOVERY_UNCERTAIN", "next_action": "query_same_token",
+                    "snapshot_ref": None, "policy_generation": None, "records": None, "next_cursor": None,
+                    "target": {"commit_status": "unknown", "audit": "unknown", "projection": "unknown", "negative_basis": "unassessed"},
+                    "historical_receipt": None, "selfcheck_aggregate": None,
+                })
+            if req["fencing_epoch"] < tok_rec.get("fencing_epoch", 0):
+                return validate_full_response({
+                    "version": "0.2-full", "request_id": rid, "scope": "cancel", "outcome": "error",
+                    "error_code": "STATE_CONFLICT", "next_action": "return_original_cancel",
+                    "snapshot_ref": None, "policy_generation": None, "records": None, "next_cursor": None,
+                    "target": None, "historical_receipt": None, "selfcheck_aggregate": None,
+                })
+            probe = self._probe_power()
+            if not probe.get("supported"):
+                return validate_full_response({
+                    "version": "0.2-full", "request_id": rid, "scope": "cancel", "outcome": "error",
+                    "error_code": "POWER_UNSUPPORTED", "next_action": "query_same_token",
+                    "snapshot_ref": None, "policy_generation": None, "records": None, "next_cursor": None,
+                    "target": None, "historical_receipt": None, "selfcheck_aggregate": None,
+                })
+            basis = absence_basis(True, True, False, True, False)
+            self._save_token_record(
+                ctx["tenant"], ctx["principal"], req["target_operation"], req["caller_token"],
+                {"commit_status": "absent", "fingerprint": None, "history_complete": True,
+                 "negative_basis": basis, "fencing_epoch": req["fencing_epoch"],
+                 "node_id": None, "revision": None, "content_sha": None, "receipt": None},
+                durable=True, fault_hook=fault_hook,
+            )
+            return validate_full_response({
+                "version": "0.2-full", "request_id": rid, "scope": "cancel", "outcome": "error",
+                "error_code": "CANCELLED", "next_action": "return_original_cancel",
+                "snapshot_ref": None, "policy_generation": None, "records": None, "next_cursor": None,
+                "target": {"commit_status": "absent", "audit": "unknown", "projection": "unknown", "negative_basis": basis},
                 "historical_receipt": None, "selfcheck_aggregate": None,
             })
         return validate_full_response({

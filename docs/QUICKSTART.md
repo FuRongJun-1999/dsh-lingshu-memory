@@ -59,3 +59,6 @@ python -X utf8 -B -m unittest discover -s tests -p "test_cli.py" -v
 
 - `--readers` 用空格分隔多个名字（不要逗号）；逗号写法会被当作参数错误拒绝。
 - CLI 的 next_action 不会出现 authenticate（身份固定）；要换身份就传 `--as-principal` / `--clearance`。
+
+- 检索索引坏了（status 报 `index_unavailable`）时跑 `lingshu_cli.py refresh-index --root <root>` 重建；只回 `index_sha` 与两个 generation，不打印倒排表。
+- 该命令对应 MCP 回包里的 `next_action: refresh_snapshot`。

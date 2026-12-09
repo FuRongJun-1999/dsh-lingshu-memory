@@ -45,7 +45,8 @@ def command_write(args):
         raise SystemExit(2)
     readers = sorted(set(readers or [args.as_principal]))
     store = surface.open_store(args.root)
-    result = store.execute(surface.write_request(args.token, args.content, at, readers, args.sensitivity),
+    result = store.execute(surface.write_request(args.token, args.content, at, readers, args.sensitivity,
+                                               principal=args.as_principal),
                            surface.context(args.as_principal, args.tenant, args.clearance), now_int,
                            trusted_session_id=args.session)
     if result.get("outcome") != "ok":
@@ -88,6 +89,21 @@ def command_get(args):
     body = records[0].get("body") or ""
     return 0, {"root": str(args.root), "found": True, "node_id": args.node_id,
                "locator": records[0].get("locator"), "body": body, "body_length": len(body)}
+
+
+def command_cancel(args):
+    """Close out a token that a crash left in an unknown state."""
+    require_store(args)
+    at, now_int = surface.parse_instant(args.at)
+    store = surface.open_store(args.root)
+    request = {"kind": "Operation.cancel", "target_operation": args.target,
+               "caller_token": args.token, "fencing_epoch": 1, "reason": "recover"}
+    result = store.execute(request, surface.context(args.as_principal, args.tenant, args.clearance), now_int)
+    if result.get("outcome") != "ok":
+        return 1, dict(surface.refusal(result), root=str(args.root))
+    target = result.get("target") or {}
+    return 0, {"root": str(args.root), "commit_status": target.get("commit_status"),
+               "negative_basis": target.get("negative_basis")}
 
 
 def command_status(args):
@@ -137,6 +153,13 @@ def build_parser():
     common(status)
     status.set_defaults(handler=command_status)
 
+    cancel = subparsers.add_parser("cancel", help="close out a token left unknown by a crash")
+    common(cancel)
+    cancel.add_argument("--token", required=True)
+    cancel.add_argument("--target", default="Write.create")
+    cancel.add_argument("--at", default="")
+    cancel.set_defaults(handler=command_cancel)
+
     refresh = subparsers.add_parser("refresh-index", help="rebuild the search index")
     common(refresh)
     refresh.set_defaults(handler=command_refresh_index)
@@ -159,8 +182,9 @@ def _cli_hint(payload):
         return payload
     action = payload.get("next_action")
     if action == "authenticate":
+        # next_action is a contract field: the MCP adapter and the CLI must agree on
+        # it, so the CLI adds the actionable hint instead of rewriting the value.
         payload = dict(payload)
-        payload["next_action"] = "none"
         payload["hint"] = "pass --as-principal and --clearance to act as another principal"
     elif action == "refresh_snapshot":
         payload = dict(payload)
@@ -183,8 +207,9 @@ def main(argv):
         code, payload = args.handler(args)
     except ValueError as error:
         failure = surface.failure(error)
+        next_action = "fix_input" if failure.get("error_code") == "INVALID_ARGUMENT" else "inspect_store"
         code, payload = 1, {"root": args.root, "outcome": "error", **failure,
-                            "next_action": "inspect_store"}
+                            "next_action": next_action}
     print(json.dumps(_cli_hint(payload), ensure_ascii=False, sort_keys=True))
     return code
 

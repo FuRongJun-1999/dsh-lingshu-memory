@@ -77,12 +77,13 @@ class McpTests(unittest.TestCase):
         self.assertEqual(status["node_revisions"], 1)
 
     def test_rejected_write_is_flagged_as_error(self):
+        # The adapter principal is local-user here, so naming only alice leaves the
+        # writer outside its own ceiling: a malformed call, reported as such.
         replies = self.converse([request(1, "tools/call", {"name": "memory_write", "arguments": {
             "content": "alice only", "token": "tok-1", "readers": ["alice"],
             "at": "2026-12-07T10:00:00Z"}})])
-        self.assertTrue(replies[0]["result"]["isError"])
-        payload = json.loads(replies[0]["result"]["content"][0]["text"])
-        self.assertEqual(payload["error_code"], "NOT_FOUND_OR_DENIED")
+        self.assertEqual(replies[0]["error"]["code"], -32602)
+        self.assertEqual(replies[0]["error"]["message"], "INVALID_ARGUMENT")
 
     def test_unknown_tool_and_method_are_rejected(self):
         replies = self.converse([request(1, "tools/call", {"name": "nope", "arguments": {}}),
@@ -138,7 +139,9 @@ class McpProtocolRegressionTests(unittest.TestCase):
         for reply in batch[1:4]:
             self.assertIsNone(reply["id"])
             self.assertEqual(reply["error"]["code"], -32600)
-        self.assertEqual(batch[4], {"jsonrpc": "2.0", "id": None, "result": {}})
+        # MCP 2024-11-05 forbids a null id, so it is an invalid request, not a ping.
+        self.assertEqual(batch[4], {"jsonrpc": "2.0", "id": None,
+                                    "error": {"code": -32600, "message": "Invalid Request: id must not be null"}})
         for reply in replies[1:5]:
             self.assertIsNone(reply["id"])
             self.assertEqual(reply["error"]["code"], -32600)
