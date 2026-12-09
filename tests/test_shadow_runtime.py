@@ -277,11 +277,13 @@ class ShadowRuntimeR01ToR09Tests(unittest.TestCase):
             audit_p = pathlib.Path(tmp) / "audit/audit.jsonl"
             orig_audit = audit_p.read_bytes()
 
-            # 1. Missing audit -> commit_status STILL committed, audit_state=missing, and Govern replay also reports AUDIT_INCOMPLETE
+            # 1. Missing audit on a store that DID write -> the loss is detectable, so this
+            #    is "failed", not "missing". "missing" would mean the store never had a log,
+            #    and a committed intent proves otherwise (V2-50).
             audit_p.unlink()
             rec_missing = s.recover_token_state(tenant="t1", principal="alice", operation="Write.create", caller_token="t1")
             self.assertEqual(rec_missing["commit_status"], "committed")
-            self.assertEqual(rec_missing["audit_state"], "missing")
+            self.assertEqual(rec_missing["audit_state"], "failed")
 
             # 2. Truncated tail without newline & malformed tail with newline -> degraded
             audit_p.write_bytes(orig_audit[:-1])
@@ -311,6 +313,55 @@ class ShadowRuntimeR01ToR09Tests(unittest.TestCase):
             # 6. Foreign tenant row -> integrity_failure
             audit_p.write_bytes(orig_audit)
             self.assertEqual(inspect_audit(audit_p, expected_tenant="t2")["state"], "integrity_failure")
+
+    def test_r07b_audit_chain_reset_is_detected(self):
+        """Deleting the log must not look like a store that never had one."""
+        with tempfile.TemporaryDirectory() as tmp:
+            s = ShadowMarkdownStore(tmp, synthetic=True)
+            for i in range(3):
+                self.assertEqual(s.execute(write_req("t%d" % i, "body %d" % i), ctx("alice"), 10)["outcome"], "ok")
+            audit_p = pathlib.Path(tmp) / "audit/audit.jsonl"
+            self.assertEqual(inspect_audit(audit_p)["count"], 3)
+
+            # A store that never wrote has nothing to compare against: missing stays missing.
+            with tempfile.TemporaryDirectory() as empty:
+                self.assertEqual(
+                    ShadowMarkdownStore(empty, synthetic=True).recover_token_state(
+                        tenant="t1", principal="alice", operation="Write.create", caller_token="never")["audit_state"],
+                    "missing")
+
+            audit_p.unlink()
+            reopened = ShadowMarkdownStore(tmp, synthetic=True)
+            reset = reopened.recover_token_state(tenant="t1", principal="alice",
+                                                 operation="Write.create", caller_token="t0")
+            self.assertEqual(reset["commit_status"], "committed")
+            self.assertEqual(reset["audit_state"], "failed")
+
+            # The next append restarts the chain at seq 1; the mismatch must survive that.
+            self.assertEqual(reopened.execute(write_req("t9", "after the loss"), ctx("alice"), 10)["outcome"], "ok")
+            self.assertEqual(inspect_audit(audit_p)["count"], 1)
+            still = reopened.recover_token_state(tenant="t1", principal="alice",
+                                                 operation="Write.create", caller_token="t9")
+            self.assertEqual(still["audit_state"], "failed")
+
+            # Writing more does not launder the gap: the log can never catch up with the
+            # intents that predate the loss, so the verdict stays failed.
+            for i in range(5):
+                reopened.execute(write_req("r%d" % i, "refill %d" % i), ctx("alice"), 10)
+            self.assertEqual(inspect_audit(audit_p)["count"], 6)
+            self.assertEqual(reopened.recover_token_state(tenant="t1", principal="alice",
+                                                           operation="Write.create", caller_token="r0")["audit_state"],
+                             "failed")
+
+            # A store whose log still covers every committed intent reports ok.
+            with tempfile.TemporaryDirectory() as fresh:
+                intact = ShadowMarkdownStore(fresh, synthetic=True)
+                for i in range(2):
+                    intact.execute(write_req("k%d" % i, "intact %d" % i), ctx("alice"), 10)
+                self.assertEqual(inspect_audit(pathlib.Path(fresh) / "audit/audit.jsonl")["count"], 2)
+                self.assertEqual(intact.recover_token_state(tenant="t1", principal="alice",
+                                                            operation="Write.create", caller_token="k0")["audit_state"],
+                                 "ok")
 
     def test_r08_immutable_revision_refuses_overwrite_on_write_and_correct_revision(self):
         with tempfile.TemporaryDirectory() as tmp:

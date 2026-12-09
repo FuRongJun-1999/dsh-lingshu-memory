@@ -95,6 +95,25 @@ class StatusMatrixTests(unittest.TestCase):
         finally:
             other.cleanup()
 
+    def test_status_reports_a_reset_audit_chain(self):
+        """A store whose log is shorter than its transactions is not healthy."""
+        from shadow_runtime import surface
+        root = self.root
+        store = surface.open_store(root)
+        at, now = surface.parse_instant("")
+        for i in range(3):
+            store.execute(surface.write_request("a%d" % i, "body %d" % i, at, ["alice"], 1,
+                                                principal="alice"),
+                          surface.context("alice", "local", 3), now)
+        healthy = surface.store_status(root, "local")
+        self.assertEqual((healthy["integrity_state"], healthy["audit_state"], healthy["audit_entries"]),
+                         ("healthy", "ok", 3))
+
+        (Path(root) / "audit" / "audit.jsonl").unlink()
+        after = surface.store_status(root, "local")
+        self.assertEqual((after["integrity_state"], after["integrity_detail"]), ("corrupt", "audit_chain_reset"))
+        self.assertEqual((after["audit_state"], after["audit_entries"]), ("failed", 0))
+
     def test_matrix_indeterminate_without_marker(self):
         self.assertEqual(self.status()["integrity_state"], "indeterminate")
 

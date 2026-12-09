@@ -12,7 +12,7 @@ import pathlib
 import re
 
 from shadow_runtime.durability import ExclusiveFileLock, LockBusyError
-from shadow_runtime.store import (ShadowMarkdownStore, _sha_obj, index_state as store_index_state,
+from shadow_runtime.store import (ShadowMarkdownStore, _sha_obj, chain_verdict, index_state as store_index_state,
                                    manifest_from_bytes, node_directory, validate_meta_record,
                                    validated_manifest)
 
@@ -471,6 +471,11 @@ def _status_scan(root_path, tenant):
     state, detail = _integrity_state(root_path, manifest, manifest_state, scan_error, on_disk,
                                      verified, expected_revisions, expected_nodes, broken_revisions,
                                      index_state)
+    # The audit chain is the record of what happened, so status must not stay silent when
+    # it is shorter than the transactions it is supposed to describe.
+    audit_state, audit_info = chain_verdict(root_path, tenant)
+    if audit_state == "failed" and state in ("healthy", "empty"):
+        state, detail = "corrupt", "audit_chain_reset"
     payload = {"root": str(root_path), "status_schema": 4,
             "integrity_state": state, "integrity_detail": detail,
             "marker": marker_present(root_path), "manifest_valid": manifest is not None,
@@ -482,6 +487,8 @@ def _status_scan(root_path, tenant):
             "broken_node_ids": sorted(set(broken_nodes))[:10],
             "orphan_revisions": orphans,
             "index_state": index_state,
+            "audit_state": audit_state,
+            "audit_entries": audit_info["count"],
             "store_wide": {"scope": "all-tenants",
                            "unreadable_revisions": shared_unreadable,
                            "orphan_unattributed": unattributed,
