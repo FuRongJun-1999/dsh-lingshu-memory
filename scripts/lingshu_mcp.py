@@ -1,4 +1,4 @@
-"""Stdio MCP server for the isolated shadow runtime.
+﻿"""Stdio MCP server for the isolated shadow runtime.
 
 Protocol: newline-delimited JSON-RPC 2.0 on stdin/stdout, stdlib only.
 Methods: initialize, notifications/initialized, ping, tools/list, tools/call.
@@ -22,7 +22,7 @@ from shadow_runtime import surface  # noqa: E402
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "lingshu-shadow-runtime"
-SERVER_VERSION = "1.0.2"   # product version; spec/core.json keeps its own 0.2.0 contract
+SERVER_VERSION = "1.0.3"   # product version; spec/core.json keeps its own 0.2.0 contract
 
 TOOLS = [
     {
