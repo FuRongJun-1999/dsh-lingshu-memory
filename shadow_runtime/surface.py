@@ -18,6 +18,8 @@ from shadow_runtime.store import (ShadowMarkdownStore, _sha_obj, index_state as 
 
 FAR = "2030-01-01T00:00:00Z"
 EARLIEST = "1970-01-01T00:00:00Z"
+SERVER_DEFAULT_INSTANT = "server-default"
+
 FAR_SECONDS = 1893456000   # 2030-01-01T00:00:00Z; the store's far edge
 MAX_CONTENT_LENGTH = 65536
 REQUEST_BYTE_LIMIT = 131072   # framework/api.py refuses canonical requests above this
@@ -56,6 +58,11 @@ def interval(start, end):
     return {"start": {"state": "instant", "value": start}, "end": {"state": "instant", "value": end}}
 
 
+def at_was_explicit(text):
+    """Whether the caller named an instant, as opposed to letting the server pick now."""
+    return type(text) is str and bool(text.strip())
+
+
 def parse_instant(text):
     if text is None:
         text = ""
@@ -87,7 +94,12 @@ def write_request(token, content, at, readers, sensitivity, source_id="adapter",
     return {"kind": "Write.create", "caller_token": token, "content": content,
             "declared_sensitivity": sensitivity, "reader_ceiling": sorted(set(readers)),
             "source_edges": [], "condition_space": condition_space(),
-            "bitemporal": {"observed": interval(at, FAR), "effective": interval(at, FAR)},
+            # When the caller did not name an instant the value here is just "now";
+            # hashing it would make every retry look like a different request. A fixed
+            # marker keeps retries idempotent while an explicit `at` still separates
+            # two genuinely different writes.
+            "bitemporal": ({"observed": interval(at, FAR), "effective": interval(at, FAR)}
+                           if at_was_explicit(at) else SERVER_DEFAULT_INSTANT),
             "source_attribution": {"source_kind": "human", "source_id": source_id},
             "durability_request": "process"}
 
