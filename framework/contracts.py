@@ -66,6 +66,12 @@ def validate_v2_request(value: object) -> dict:
     if kind in ("Write.create", "Write.modify"):
         _schema_to_condition_space(out["condition_space"])
         time_bundle(out["bitemporal"])
+        # The read path refuses to hand out a body that carries bidi or zero-width
+        # spoofing controls. Accepting such a body on write produced a record that
+        # could never be delivered, and whose presence failed every query that
+        # matched it, while status still said healthy.
+        if contains_spoofing_controls(out["content"]):
+            raise ValueError("INVALID_ARGUMENT: control_spoof")
     elif kind == "Govern.correct_revision":
         _schema_to_condition_space(out["replacement"]["condition_space"])
         time_bundle(out["replacement"]["bitemporal"])

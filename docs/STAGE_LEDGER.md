@@ -123,4 +123,4 @@
 | stage-0.2-v59 | f8e9720cbb9a5d02569a50fc7874beeeb8dd2c8c | 584 | I1 | NOT_RUN/BLOCK | 台账锚定 main 提交（v58 锚在未合并分支尖端，合并裁判下 stale）；MCP adapter 在本分支 |
 | stage-0.2-v60 | c8a0d31d81379b4bc75721523679aa719138b34d | 589 | I1 | NOT_RUN/BLOCK | 按 MCP 复测修 P0（批量/标量打死进程）、P1（截断显式声明）、P2（错误码归一）、P3（文档登记）；台账行锚定 main |
 | stage-0.2-v61 | c5b56211b10853a2626b0946711057787acbef61 | 591 | I1 | NOT_RUN/BLOCK | MCP: memory_get（全文读回）、单帧 262144 字节上限、未知入参键拒绝；官方 Python SDK 握手实测记录写入 MCP.md；行锚定 main |
-| stage-0.2-v62 | 7fc299241b41781b03c2d581cc78d4020f894c4d | 657 | I1 | NOT_RUN/BLOCK | 关闭 1.0 复核六项：meta 摘要入判据、index 入判据并给 refresh-index、CLI 也守 store_ready、孤儿按租户、链接标记不给计数、status 不凭空建目录 |
+| stage-0.2-v62 | b97181813d6def0b67eb773c76785046ab2e71ef | 657 | I1 | NOT_RUN/BLOCK | 关闭 1.0 复核六项：meta 摘要入判据、index 入判据并给 refresh-index、CLI 也守 store_ready、孤儿按租户、链接标记不给计数、status 不凭空建目录 |
