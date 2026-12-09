@@ -13,6 +13,7 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-50 | P2 | 审计 | 删掉 `audit/audit.jsonl` 后，**没有任何东西记得曾经有过审计**：下一次写入从 `seq 1`、`prev_sha 000…` 重新开链，旧记录的回执被重新判成 `audit_state: ok`。实测：3 条记录 → 删日志 → 写第 4 条 → 链只有 1 行（seq 1）→ `recover_token_state(t0)` 回 `audit_state: ok` / `integrity_failure: false`；`status` 全程 `healthy / verified` | OPEN |
 | V2-49 | P2 | 完整性 | 正文含双向控制字符（U+202A–202E、U+2066–2069、U+200B–200F、U+061C、U+FEFF）时：**写入成功、status 报 healthy，但该记录被检索命中就让整次查询回 `INTEGRITY_FAILURE`**。实测：写 `"shared needle \u202eevil"` → committed node-3；`status` 报 `healthy / verified / broken_count 0`；用 `needle` 检索（同时命中正常记录）→ `outcome: error` / `INTEGRITY_FAILURE` / records 0。只命中正常记录时检索正常。零宽字符（U+200B）同样触发。**一条记录可以让整个查询失败，而状态面完全看不出来** | FIXED |
 | V2-42 | P2 | 可用性 | `memory_read` 结果被 `limit` 截断时**没有翻页手段**：store 层其实生成了 `next_cursor`（实测 `cur-137c5e28...`），但 CLI 与 MCP 的回包都把它丢了，请求侧也没有 `cursor` 参数（MCP 直接回 `-32602 unexpected argument: 'cursor'`）。30 条匹配 + `limit=5` 时，调用方只能看到前 5 条，且无从得知还有 25 条 | FIXED |
 | V2-40 | P2 | 恢复 | `_index_unfinished_intents` 的水位按 **mtime** 判断：`intent` 的 mtime 小于水位时直接跳过，不解析。时钟回拨、`cp -p`、`tar` 解包都会让未完成 intent 的 mtime 变旧，于是它既没有 pending 标记、也不会被补建，恢复扫描永远看不见它。实测：崩溃留下 `prepared` intent → 推进水位 → 删掉它的 pending 标记并把 mtime 改到 100000 秒前 → 再跑恢复 → `intent_state` 仍是 `prepared`，正文仍留在盘上 | FIXED |
@@ -532,3 +533,20 @@ CLI 侧                 → INVALID_ARGUMENT / fix_input（可执行）
 **注意这条改了写入契约**：以前能存进去的含 bidi 正文，现在会被拒。这是兼容断点，属于「拒绝一条本来就读不出来的记录」，我判断是净收益；已在清单里写明。
 
 门禁：665 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
+
+### 第 21 轮：审计日志的损坏与重建
+
+**通过的**：日志中间行乱序 → `recover` 回 `audit_state: failed` / `integrity_failure: true`（链断裂被抓住）；截断末行 → 仍判 `ok`（末行不完整属于允许的尾部截断）。
+
+**发现的问题（V2-50，P2）**：审计日志**整份删除**后无法被察觉，而且新写入会把链从 `seq 1` 重开，把「曾经有审计、现在没了」这件事彻底抹掉。
+
+```text
+3 条记录 → 删 audit.jsonl → 写第 4 条
+新链：1 行，seq 1，prev_sha 0000…
+recover_token_state(t0) → audit_state: ok（旧记录本来有审计，现在「没有审计也算 ok」）
+status → healthy / verified（全程没变）
+```
+
+根因：审计链的锚是**日志自身的第一行**（`prev_sha = 0…0`、`seq = 1`），没有任何外部锚点记住「这个库应该有 N 条审计」。`inspect_audit` 把「文件不存在」判成 `missing`，而 `_audit_status_norm` 只在**该 token 的回执里带 audit_state** 时才有依据——回执随 token 台账落盘，日志没了它照样说 ok。
+
+这条我判 P2：审计是「事后追责」的唯一凭据，整份删除等于把追责基底抽掉，而且**看不出来**。修法方向：在 `manifest.json` 里维护 `audit_entries` 计数（或最后一个 `entry_sha`），写入时比对；不一致就报 `corrupt / audit_chain_reset`。这条要改 manifest 结构，属于契约变更，先记 OPEN。
