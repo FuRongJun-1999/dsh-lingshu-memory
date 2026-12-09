@@ -29,17 +29,17 @@
 | V2-18 | P3 | 规模 | 800 条时三份索引文件合计 217 KB（inverted 101 KB / manifest 82 KB / buckets 34 KB），而正文总量约 24 KB——索引是数据的 9 倍；文档没有容量上限或增长预期 | DESIGN |
 | V2-14 | P3 | 协议 | 支持 JSON-RPC 批量，但 MCP 2025-03-26 加入批量、2025-06-18 移除；`initialize` 协商的 protocolVersion 是 2024-11-05，文档没写「批量属该版本、升级后移除」 | OPEN |
 | V2-15 | P3 | 协议 | 批量里空数组 `[]` 与嵌套数组 `[[...]]` 都回单条 `Invalid Request`（非数组形式），嵌套那条还把错误包在数组里回——形状不一致 | OPEN |
-| V2-16 | P2 | 协议 | MCP 2024-11-05 明确禁止请求 id 为 null，而实测 `{"id": null, "method": "ping"}` 被当作有效请求并回 `result` —— 协议缺陷（字符串 id 合法、超 2^53 整数属客户端精度风险，不单列） | OPEN |
+| V2-16 | P2 | 协议 | MCP 2024-11-05 明确禁止请求 id 为 null，而实测 `{"id": null, "method": "ping"}` 被当作有效请求并回 `result` —— 协议缺陷（字符串 id 合法、超 2^53 整数属客户端精度风险，不单列） | FIXED |
 | V2-11 | P3 | 接口面 | 公开入口只有 `Write.create`（`surface.write_request` 固定 kind），每次写都新建节点；多修订分支（`active_revision > 1`）无法经 CLI/MCP 触达，而 status 的 `expected_revisions = sum(active_revision)` 与 `rev_%06d` 那一整套只在测试里被走过 | DESIGN |
 | V2-12 | P3 | 时间语义 | 未来时刻写入（`--at 2029-12-31T23:59:59Z`）当场返回 `committed`，但按当前时刻检索 records=0、按 2029 检索才 1 条——「写成功」与「立刻读得到」不等价，文档未说明 | DESIGN |
 | V2-13 | P3 | 时间格式 | `at` 只接受 `%Y-%m-%dT%H:%M:%SZ` 一种写法：`+00:00`、无时区、空格分隔、带毫秒四种合法 ISO8601 变体一律 -32602，文案只说 INVALID_INSTANT | DESIGN |
-| V2-08 | P2 | 诊断 | CLI 的 `--limit` 越界（1000/0/-5）回 `error_code: INVALID_ARGUMENT` + `detail: variant` + `next_action: inspect_store`——既没说真实原因（上限 100），又把调用方指向「查库」；MCP 同一场景明确回 `limit must be <= 100, got 1000` | OPEN |
+| V2-08 | P2 | 诊断 | CLI 的 `--limit` 越界（1000/0/-5）回 `error_code: INVALID_ARGUMENT` + `detail: variant` + `next_action: inspect_store`——既没说真实原因（上限 100），又把调用方指向「查库」；MCP 同一场景明确回 `limit must be <= 100, got 1000` | FIXED |
 | V2-09 | P3 | 检索质量 | 中文检索按二元组切分，跨词边界也能命中：正文「今天天气很好我们出去走走」用 `好我` 查询命中 1 条（「很好」+「我们」的边界） | DESIGN |
 | V2-10 | P3 | 检索质量 | 英文子串匹配无词边界：`lph` 命中 `alpha`；文档未写清是子串还是词匹配 | DESIGN |
-| V2-07 | P2 | 并发 | 同一 token 的 6 路并发写全部返回 rc=0 且同一个 node_id（node-13/revision 1），但无法从回包判断是否只写了一条——需要读一次核对。属「重放安全」的正向证据，但回包没有标出哪些是重放（缺 `replayed: true` 之类），调用方分不清「我这次真的写了」与「这是别人的回执」 | OPEN |
-| V2-05 | P2 | 权限 | 写记录时若读者上限不含写者，操作被拒（rc=1 NOT_FOUND_OR_DENIED），回包 hint 却是「pass --as-principal and --clearance to act as another principal」——与真实原因（读者上限必须包含写者）无关。复现：`write --as-principal alice --readers bob` → 拒；`--readers alice bob` → 通过 | OPEN |
+| V2-07 | P2 | 并发 | 同一 token 的 6 路并发写全部返回 rc=0 且同一个 node_id（node-13/revision 1），但无法从回包判断是否只写了一条——需要读一次核对。属「重放安全」的正向证据，但回包没有标出哪些是重放（缺 `replayed: true` 之类），调用方分不清「我这次真的写了」与「这是别人的回执」 | WONTFIX |
+| V2-05 | P2 | 权限 | 写记录时若读者上限不含写者，操作被拒（rc=1 NOT_FOUND_OR_DENIED），回包 hint 却是「pass --as-principal and --clearance to act as another principal」——与真实原因（读者上限必须包含写者）无关。复现：`write --as-principal alice --readers bob` → 拒；`--readers alice bob` → 通过 | FIXED |
 | V2-06 | P3 | 文档 | 「写者必须留在读者上限内」这条规则在 docs/ 里没有任何说明，只体现在 `--readers bob` 的拒绝上；使用者只能靠试错发现 | DESIGN |
-| V2-01 | P1 | 语义 | 同一 token + 同一内容，换个入口重放会被判成 TOKEN_PAYLOAD_CONFLICT：CLI 写 t1/alpha body → MCP 用同 token 同内容重放 → `{"error_code": "TOKEN_PAYLOAD_CONFLICT", "next_action": "fix_input"}`；反向（MCP 写、CLI 重放）同样。根因：`framework/model.py:160 request_fingerprint` 把整个请求体算进指纹，而 `surface.write_request` 的 `source_attribution.source_id` 一处 `adapter`（CLI）一处 `mcp`，同一次写操作换入口即指纹不同 | OPEN |
+| V2-01 | P1 | 语义 | 同一 token + 同一内容，换个入口重放会被判成 TOKEN_PAYLOAD_CONFLICT：CLI 写 t1/alpha body → MCP 用同 token 同内容重放 → `{"error_code": "TOKEN_PAYLOAD_CONFLICT", "next_action": "fix_input"}`；反向（MCP 写、CLI 重放）同样。根因：`framework/model.py:160 request_fingerprint` 把整个请求体算进指纹，而 `surface.write_request` 的 `source_attribution.source_id` 一处 `adapter`（CLI）一处 `mcp`，同一次写操作换入口即指纹不同 | FIXED |
 | V2-02 | P2 | 一致性 | 同一个错误两边给不同的 next_action：MCP 对 NOT_FOUND_OR_DENIED 回 `next_action: authenticate`，CLI 同一场景回 `none` + hint（`_cli_hint` 改写）。调用方按 MCP 的提示去「认证」是走不通的——身份是命令行参数，不是可交互动作 | OPEN |
 | V2-03 | P3 | 一致性 | 正文预览上限两边不同：CLI `body_preview(body, 120)`，MCP 回 `limit: 400`。同一份数据两个入口给出不同截断长度，读回比对时会误判成内容不同 | DESIGN |
 | V2-04 | P3 | 传输 | 同一语义两种外壳：NOT_FOUND_OR_DENIED 在 CLI 是 rc=1 + JSON 一行，在 MCP 是 -32602/结构化 payload；CONTENT_TOO_LONG 在 MCP 是 -32602 + message，在 CLI 是 rc=1 + error_code。属设计差异，但文档没有一张对照表 | DESIGN |
@@ -162,3 +162,12 @@
 - 复核补充三条漏掉的对抗面：V2-28 身份来源、V2-29 授权顺序（过滤 vs limit/排序）、V2-30 确定性故障注入。
 - **复核指出的 sha 不一致是我的提问造成的**：我在提问里同时给了 HEAD（72f41c0，审计提交）和文件里的基线（a006451，origin/main），两个 sha 指不同对象；文件本身第 3 行与第 45 行都是 a0064519bd40，没有矛盾。复核据此提醒「核对 tree 与制品对应关系」是对的，但结论应归到我的表述，不是清单的错。
 - 计数更正：按改判后重算 P1 1 条、P2 9 条、P3 17 条、DESIGN 11 条。
+### 修复 1（V2-01 / V2-05 / V2-08 / V2-16，V2-07 改判）
+
+- **V2-01**：把指纹改成只算「用户意图」——`framework.model.fingerprint_view` 去掉 `source_attribution`（适配器身份）与 `bitemporal`（到达时刻），三处共用（store / write_token / model）。Linux 复验：CLI 写后 MCP 同 token 同内容重放 → committed（修前 TOKEN_PAYLOAD_CONFLICT）；反向亦然。
+- **V2-16**：`handle_one` 显式拒绝 `id: null`（-32600 `Invalid Request: id must not be null`），符合 MCP 2024-11-05。
+- **V2-05**：`write_request` 增加 `principal` 参数，写者不在读者上限内时抛 `INVALID_ARGUMENT: reader_ceiling must include the writing principal`，不再伪装成 NOT_FOUND_OR_DENIED + authenticate。
+- **V2-08**：`failure()` 把框架词 `variant` 换成可执行的说明「argument rejected by the request contract」；CLI 对 INVALID_ARGUMENT 的 next_action 由 inspect_store 改为 fix_input。
+- **V2-07 改判 WONTFIX**：schema 顶层 `additionalProperties: false`，加 `replayed` 会被 `INVALID_ARGUMENT: unknown/missing field` 拒；回包已能用 `next_action: return_original` + `historical_receipt` 区分重放，不为此扩契约。
+- 门禁：657 tests PASS / SPEC PASS / LEDGER PASS；Linux 容器复验四条全部翻转。
+- 修的过程中我自己错了两次：第一版只把 `source_id` 从指纹里去掉，没意识到 `bitemporal` 也含时刻；第二版才发现真正被比的是 `write_token.decide_write` 里那份请求，最终把视图下沉到 `framework.model` 供三处共用。
