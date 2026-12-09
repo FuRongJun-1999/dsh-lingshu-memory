@@ -110,7 +110,7 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 - 正文被改过一条时**整库读失败**（fail-closed，`INTEGRITY_FAILURE`；MCP 侧只给 `code/message`，`next_action: inspect_store` 只出现在 CLI 的输出里）；
   `memory_status` 把该条记进 `broken_node_ids` 并从 `node_revisions` 里扣掉，按原始字节写回即可恢复。
 - `token` 是 1–128 字符，`content` 至少 1 字符且必须能编码成 UTF-8；越界回 `-32602` 并说明字段与边界。
-- `memory_status` 的 `status_schema` 目前是 4；字段集换过两次，客户端应按它判断版本，`serverInfo.version` 现在是 1.0.0（产品版本；契约版本见 spec/core.json 的 0.2.0）。
+- `memory_status` 的 `status_schema` 目前是 4；字段集换过两次，客户端应按它判断版本，`serverInfo.version` 与发布 tag 同名（门禁断言：HEAD 落在 tag 上时两者必须相等）；契约版本见 spec/core.json 的 0.2.0。
 - 损坏规模看 `broken_count`（本租户坏条总数），`broken_node_ids` 只给 10 个样本；`store_wide` 明确标 `scope: all-tenants`，里面的计数不按租户过滤。
 
 - 单帧 JSON 嵌套上限 64 层；更深一律 -32700 并在消息里点名上限（先做括号扫描，不进 json.loads）。
@@ -135,11 +135,11 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 - `at` 只接受 1970-01-01T00:00:00Z 到 2030-01-01T00:00:00Z 之间的整数秒时刻；越界一律回 `INVALID_INSTANT`（-32602），不再表现为完整性故障或鉴权失败。
 - `memory_read` 的 `query` 限 1 到 4096 个字符，越界回 -32602 并在消息里写明上下界。
 
-## memory_status 字段口径（status_schema: 3）
+## memory_status 字段口径（status_schema: 4）
 
 | 字段 | 作用域 | 含义 |
 |---|---|---|
-| `status_schema` | 契约 | 3；1 → 2 起用 `expected_nodes` 并把 `shared` 改名 `store_wide`，2 → 3 加 `integrity_state` 与 `integrity_detail` |
+| `status_schema` | 契约 | 4；1 → 2 起用 `expected_nodes` 并把 `shared` 改名 `store_wide`，2 → 3 加 `integrity_state` 与 `integrity_detail`，3 → 4 加 `index_state` |
 | `root` / `marker` / `manifest_valid` | 库级 | 根路径、标记是否有效、清单是否被加载器认 |
 | `node_revisions` | 本租户 | 验证通过的本租户修订数（与 `expected_revisions` 同口径，按修订计） |
 | `broken_count` | 本租户 | 验证失败的修订数（缺文件、元数据不符、摘要不符都计入） |
@@ -148,7 +148,8 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 | `orphan_revisions` | 本租户 | 盘上存在但清单没有认领的修订数；清单无效时为 null |
 | `integrity_state` | 本库 | 四态：empty / healthy / corrupt / indeterminate |
 | `integrity_detail` | 本库 | 短因由：initialised_without_records / valid_empty_manifest / manifest_missing_with_data / broken_revisions / revision_count_mismatch / no_store_marker / scan_error:<异常名> |
-| `store_wide` | 全库 | `scope: all-tenants`；无法按租户归属的计数（`unreadable_revisions`、清单是否存在） |
+| `index_state` | 本库 | 检索索引 present / missing / invalid；缺失或损坏时 integrity_state 为 indeterminate（`index_unavailable`），用 `lingshu_cli.py refresh-index` 重建 |
+| `store_wide` | 全库 | `scope: all-tenants`；无法按租户归属的计数（`unreadable_revisions`、`orphan_unattributed`、清单是否存在） |
 
 计数口径的边界：`expected_nodes` 来自清单（权威），`node_revisions` 与 `broken_count` 来自扫描；
 两者的差就是坏修订数（`expected_revisions - node_revisions`）——同一节点的历史修订、清单外残留文件都不在这两个口径里。
