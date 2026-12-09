@@ -508,20 +508,31 @@ class ShadowMarkdownStore:
         return self._finish_transaction(intent, fault_hook=fault_hook)
 
     def _index_unfinished_intents(self) -> None:
-        """Give every unfinished intent a marker, parsing only the ones that lack one.
+        """Give every unfinished intent a marker, parsing only intents newer than the watermark.
 
-        Comparing file names is cheap; parsing and hashing each intent is not. The
-        markers are written on the write path, so in steady state this loop finds
-        nothing to parse at all.
+        Markers live only while a transaction is in flight, so "intents without a
+        marker" would be every finished write. The watermark records the newest
+        intent mtime already examined: a steady-state write parses at most the one
+        intent it just finished, and recovery still sees every prepared intent
+        because a prepared intent is always newer than the watermark.
         """
         pending_dir = self.root / "intents" / "pending"
+        watermark_path = pending_dir / "watermark.json"
         try:
-            marked = {path.stem for path in pending_dir.glob("*.json")}
-        except OSError:
-            marked = set()
+            watermark = float(json.loads(watermark_path.read_text(encoding="utf-8"))["scanned_through"])
+        except (OSError, ValueError, KeyError, TypeError):
+            watermark = 0.0
         try:
-            candidates = [path for path in (self.root / "intents").glob("*.json")
-                          if path.stem not in marked]
+            candidates = []
+            newest = watermark
+            for path in (self.root / "intents").glob("*.json"):
+                try:
+                    stamp = path.stat().st_mtime
+                except OSError:
+                    continue
+                newest = max(newest, stamp)
+                if stamp > watermark:
+                    candidates.append(path)
         except OSError:
             return
         for path in sorted(candidates):
@@ -531,6 +542,12 @@ class ShadowMarkdownStore:
             if intent["state"] == "prepared":
                 self._write_json_atomic(self._pending_marker_path(intent["tx_id"]),
                                         {"tx_id": intent["tx_id"]}, durable=False, stage="pending_marker")
+        if newest > watermark:
+            try:
+                self._write_json_atomic(watermark_path, {"scanned_through": newest},
+                                        durable=False, stage="pending_watermark")
+            except OSError:
+                pass
 
     def _recover_pending_transactions(self) -> None:
         self._load_manifest_or_init()
