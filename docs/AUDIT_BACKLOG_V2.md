@@ -13,6 +13,8 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-05 | P2 | 权限 | 写记录时若读者上限不含写者，操作被拒（rc=1 NOT_FOUND_OR_DENIED），回包 hint 却是「pass --as-principal and --clearance to act as another principal」——与真实原因（读者上限必须包含写者）无关。复现：`write --as-principal alice --readers bob` → 拒；`--readers alice bob` → 通过 | OPEN |
+| V2-06 | P3 | 文档 | 「写者必须留在读者上限内」这条规则在 docs/ 里没有任何说明，只体现在 `--readers bob` 的拒绝上；使用者只能靠试错发现 | OPEN |
 | V2-01 | P1 | 语义 | 同一 token + 同一内容，换个入口重放会被判成 TOKEN_PAYLOAD_CONFLICT：CLI 写 t1/alpha body → MCP 用同 token 同内容重放 → `{"error_code": "TOKEN_PAYLOAD_CONFLICT", "next_action": "fix_input"}`；反向（MCP 写、CLI 重放）同样。根因：`framework/model.py:160 request_fingerprint` 把整个请求体算进指纹，而 `surface.write_request` 的 `source_attribution.source_id` 一处 `adapter`（CLI）一处 `mcp`，同一次写操作换入口即指纹不同 | OPEN |
 | V2-02 | P2 | 一致性 | 同一个错误两边给不同的 next_action：MCP 对 NOT_FOUND_OR_DENIED 回 `next_action: authenticate`，CLI 同一场景回 `none` + hint（`_cli_hint` 改写）。调用方按 MCP 的提示去「认证」是走不通的——身份是命令行参数，不是可交互动作 | OPEN |
 | V2-03 | P3 | 一致性 | 正文预览上限两边不同：CLI `body_preview(body, 120)`，MCP 回 `limit: 400`。同一份数据两个入口给出不同截断长度，读回比对时会误判成内容不同 | OPEN |
@@ -25,3 +27,13 @@
 - 探针：MCP 与 CLI 的一致性矩阵 8 项（同 token 重放、未知节点、低 clearance 写、超长内容、status 字段集、空读、token 冲突、无 session 写）。
 - 结论：status 字段集两边完全一致（only_cli/only_mcp 均为空）、空读与 token 冲突语义一致；不一致集中在 V2-01～V2-04。
 - V2-01 是实质问题：它让「重试必须复用 token」这条纪律在跨入口场景下失效——复用 token 反而报冲突，调用方只能换 token 重写，可能写出重复记录。
+### 第 2 轮（租户与权限隔离对抗）
+
+通过项（本轮实测，可作回归基线）：
+- 跨租户读：alpha 的高密级记录在 beta 视角 records=0；跨租户 get 回 error（不泄漏存在性）。
+- 跨租户 status：两租户各自 node_revisions=1、expected_nodes=1、healthy，互不干扰。
+- 低 clearance 读高密级：clearance=0 读 sensitivity=3 → records=0；get 回 error。
+- 读者上限放宽不追溯：v1 只给 alice，v2 给 alice+bob 后，bob 仍读不到 v1。
+- 同 node_id 在两租户下各自独立（alpha node-1 / beta node-1 不互相覆盖）。
+
+未通过：V2-05（拒绝理由与真实原因无关）、V2-06（规则无文档）。
