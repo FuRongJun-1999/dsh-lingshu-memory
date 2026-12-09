@@ -510,47 +510,64 @@ class ShadowMarkdownStore:
         return self._finish_transaction(intent, fault_hook=fault_hook)
 
     def _index_unfinished_intents(self) -> None:
-        """Give every unfinished intent a marker, parsing only intents newer than the watermark.
+        """Give every unfinished intent a marker.
 
-        Markers live only while a transaction is in flight, so "intents without a
-        marker" would be every finished write. The watermark records the newest
-        intent mtime already examined: a steady-state write parses at most the one
-        intent it just finished, and recovery still sees every prepared intent
-        because a prepared intent is always newer than the watermark.
+        A marker is written before its intent and removed when the transaction
+        finishes, so in steady state no prepared intent lacks one. The scan exists
+        for the cases that break that pairing: a store restored from a backup, a
+        crash between the two writes, or an older version's layout.
+
+        The scan must not use mtime as the only filter. Clock rollback, `cp -p` and
+        archive extraction all hand a prepared intent an old mtime, and a watermark
+        would then skip it forever. Instead the file count decides whether to look:
+        unchanged count means no new intent exists, so nothing new can be prepared.
+        When the count does move, every intent is cheap-read and only the ones whose
+        text still says prepared are parsed and sealed.
         """
         pending_dir = self.root / "intents" / "pending"
-        watermark_path = pending_dir / "watermark.json"
+        # The scan bookmark lives outside `intents/`: a stray file there makes the
+        # loader think the store has records but no manifest.
+        watermark_path = self.root / "index" / "pending_scan.json"
         try:
-            watermark = float(json.loads(watermark_path.read_text(encoding="utf-8"))["scanned_through"])
-        except (OSError, ValueError, KeyError, TypeError):
-            watermark = 0.0
-        try:
-            candidates = []
-            newest = watermark
-            for path in (self.root / "intents").glob("*.json"):
-                try:
-                    stamp = path.stat().st_mtime
-                except OSError:
-                    continue
-                newest = max(newest, stamp)
-                if stamp > watermark:
-                    candidates.append(path)
+            intent_paths = list((self.root / "intents").glob("*.json"))
         except OSError:
             return
-        for path in sorted(candidates):
+        try:
+            recorded = json.loads(watermark_path.read_text(encoding="utf-8"))
+            known_count = recorded.get("intent_count")
+        except (OSError, ValueError, AttributeError):
+            known_count = None
+        if type(known_count) is int and known_count == len(intent_paths):
+            return
+        marked = set()
+        try:
+            marked = {path.stem for path in pending_dir.glob("*.json")}
+        except OSError:
+            pass
+        for path in sorted(intent_paths):
+            if path.stem in marked:
+                continue
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                continue
+            # Cheap filter before the real parse: a finished intent says so in its
+            # own bytes, and parsing plus hashing every one of them is what made
+            # the write path scale with the store.
+            if b'"state": "prepared"' not in raw:
+                continue
             intent, corrupt = self._intent_matches(path)
             if intent is None or corrupt:
                 continue
             if intent["state"] == "prepared":
                 self._write_json_atomic(self._pending_marker_path(intent["tx_id"]),
                                         {"tx_id": intent["tx_id"]}, durable=False, stage="pending_marker")
-        if newest > watermark:
-            try:
-                pending_dir.mkdir(parents=True, exist_ok=True)
-                self._write_json_atomic(watermark_path, {"scanned_through": newest},
-                                        durable=False, stage="pending_watermark")
-            except OSError:
-                pass
+        try:
+            watermark_path.parent.mkdir(parents=True, exist_ok=True)
+            self._write_json_atomic(watermark_path, {"intent_count": len(intent_paths)},
+                                    durable=False, stage="pending_watermark")
+        except OSError:
+            pass
 
     def _recover_pending_transactions(self) -> None:
         self._load_manifest_or_init()

@@ -404,11 +404,12 @@ class ShadowRuntimeR01ToR09Tests(unittest.TestCase):
                     body.write_bytes(body.read_bytes() + b"!")
                     reason = "body cannot be rolled back"
                 def snapshot():
-                    # The pending marker is bookkeeping for recovery, not user data;
-                    # it may appear or disappear without changing the store's content.
+                    # Recovery bookkeeping (pending markers, the scan bookmark) is not
+                    # user data; it may appear or disappear without changing the store.
                     return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*")
                             if p.is_file() and p.suffix != ".lock"
-                            and p.relative_to(root).parts[:2] != ("intents", "pending")}
+                            and p.relative_to(root).parts[:2] != ("intents", "pending")
+                            and p.relative_to(root).as_posix() != "index/pending_scan.json"}
                 observed = snapshot()
                 self.assertEqual(len([p for p in observed if p.startswith("nodes")]), 2)
                 with self.assertRaisesRegex(ValueError, reason):
