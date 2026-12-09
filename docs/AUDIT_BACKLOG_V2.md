@@ -13,7 +13,7 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
-| V2-40 | P2 | 恢复 | `_index_unfinished_intents` 的水位按 **mtime** 判断：`intent` 的 mtime 小于水位时直接跳过，不解析。时钟回拨、`cp -p`、`tar` 解包都会让未完成 intent 的 mtime 变旧，于是它既没有 pending 标记、也不会被补建，恢复扫描永远看不见它。实测：崩溃留下 `prepared` intent → 推进水位 → 删掉它的 pending 标记并把 mtime 改到 100000 秒前 → 再跑恢复 → `intent_state` 仍是 `prepared`，正文仍留在盘上 | OPEN |
+| V2-40 | P2 | 恢复 | `_index_unfinished_intents` 的水位按 **mtime** 判断：`intent` 的 mtime 小于水位时直接跳过，不解析。时钟回拨、`cp -p`、`tar` 解包都会让未完成 intent 的 mtime 变旧，于是它既没有 pending 标记、也不会被补建，恢复扫描永远看不见它。实测：崩溃留下 `prepared` intent → 推进水位 → 删掉它的 pending 标记并把 mtime 改到 100000 秒前 → 再跑恢复 → `intent_state` 仍是 `prepared`，正文仍留在盘上 | FIXED |
 | V2-41 | P3 | 幂等 | 指纹剔除整个 `source_attribution`，连 `source_id` 也剔了；而 `verify_record` 用落盘的 `source_id` 签发证明。于是「同 token 同内容、只换来源身份」的请求会重放首次写入的回执，验证继续用第一次的 `source_id`。传输归因可以忽略，来源身份是否也该忽略需要单独定 | DESIGN |
 | V2-38 | P2 | 恢复 | 索引文件不是合法 UTF-8 时，`status` 直接抛 `UnicodeDecodeError`（`index_state` 只捕获 `OSError`，`read_text` 的解码失败在 `json.loads` 之前）。实测：把 `index/inverted.json` 写成 `b"ÿþ..."` → `surface.store_status` 抛 `UnicodeDecodeError`，而不是报 `invalid` | FIXED |
 | V2-39 | P2 | 恢复 | 崩溃回滚后 `cancel` **也救不回来**：`_cancel_locked` 只在 token 台账缺失时看 intent，台账已写成 `unknown` 就走最后那条兜底 `RECOVERY_UNCERTAIN`。于是 V2-34 给的「出路」对最需要它的场景无效。实测（修复前）：崩溃回滚后 `cancel --token t1` → `RECOVERY_UNCERTAIN`，同 token 重放仍 `RECOVERY_UNCERTAIN` | FIXED |
@@ -421,3 +421,35 @@ V2-28 判 DESIGN 不是缺陷，但「边界只在 MCP.md 里一句话」这件�
 - 「回滚的删除没有 fsync 目录」：这条我认，但属于「断电持久性」范畴，与既有的「不宣称掉电安全」一致，不单独立项。
 
 **这一轮我在记录里差点自己骗自己**：先写「mtime 那条未成立」，写完发现实测读数明明写着 `prepared`（漏了）。改回来了。
+### 修复 9（V2-40 mtime 水位漏恢复）
+
+根因：我上一轮引入的恢复扫描用 **mtime 水位**判断「哪些 intent 还要看」。时钟回拨、`cp -p`、`tar` 解包都会把未完成 intent 的 mtime 变旧，于是它既没有 pending 标记、也不会被补建，**永远不被恢复**。
+
+修法：**用文件数而不是时间决定要不要看**。
+
+- 扫描书签改成 `index/pending_scan.json`，只记 `intent_count`；
+- 数量没变 → 说明没有新 intent，直接返回（稳态零成本）；
+- 数量变了 → 遍历全部 intent，先做一次**字节级预筛**（`b""state": "prepared""` 不在文件里就跳过），只有疑似未完成的才真正解析并封标记。
+
+书签位置也换过：原来放在 `intents/pending/` 下，会让加载器看到「有数据但没有清单」而报 `INTEGRITY_FAILURE: missing manifest with stored records`（39 个测试当场红）。
+
+Linux 复验（四种场景）：
+
+```text
+A 崩溃后标记还在            → aborted，正文清空
+B pending 目录整体丢失 + mtime 变旧 → aborted，正文清空（修前漏掉）
+C 标记还在 + mtime 变旧      → aborted，正文清空
+D 稳态连续 4 次写入          → nodes 4 / healthy，书签 intent_count 3
+```
+
+性能没有退步（800 条库，同一脚本）：
+
+| 指标 | 修前（mtime 水位） | 修后（计数门禁） |
+| --- | --- | --- |
+| 第 799 条写入 | 0.391 s | 0.432 s |
+| 写入曲线 | 0.26 → 0.39 | 0.26 → 0.43 |
+| read(limit=100) | 0.479 s | 0.492 s |
+
+仍在修前基线之内（未修的原始版本是 1.368 s）。**用 +0.04 s 换来「时钟回拨也不会漏恢复」，值。**
+
+门禁：665 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
