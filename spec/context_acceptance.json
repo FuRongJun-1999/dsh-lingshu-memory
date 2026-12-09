@@ -363,6 +363,7 @@
     "tests/test_model.py": "21ffeb666d6448d31df30d72483dc8cf38690aefe57020babd7c18ed5262d266",
     "tests/test_mutations.py": "288179e35e7fd55aca96e9d2f920ffca45c9320df1b56aad7339e6c8691f66c0",
     "tests/test_prediction_stats.py": "0ea4fa7ff8e0587cb1e4f8537a0619455a9ec4d6220c90e40ba32eb2490306b7",
+    "tests/test_production_gate_line.py": "7bee9a327726c440ce9703c53a09c13d086254f48af8474f2e0bed2a64595d0b",
     "tests/test_promotion_preview.py": "b4f7ef34af518e81b2d8c0e0f1cb57cd8aeb5169cbd2ef705b082e3020da1837",
     "tests/test_propagation_preview.py": "aeac41cea48f46ebe7ca6ca14139e736608a5dc1c3a263b8123592a8c54b0265",
     "tests/test_protection_check.py": "2307b31c03920bdf00263f0cd6edfef1de22478bdc4833dfd3cee712ddb7d01e",
