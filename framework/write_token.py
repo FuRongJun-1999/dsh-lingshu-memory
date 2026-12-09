@@ -26,7 +26,7 @@ def decide_write(request, *, token, token_corrupt, intent, intent_corrupt):
         return WriteDecision('query_only' if intent['fingerprint'] == fp else 'conflict', fp)
     same = token['fingerprint'] == fp or (token['fingerprint'] is None and token['negative_basis'] == 'durable_cancel')
     action = retry_action(token['commit_status'], same, token['history_complete'], token['negative_basis'])
-    if action not in ('return_original', 'return_original_cancel', 'conflict'):
+    if action not in ('return_original', 'return_original_cancel', 'return_original_rejection', 'conflict'):
         # 未评定、历史缺口或外部负证据都不能授予这个接口首次写入资格。
         action = 'query_only'
     return WriteDecision(action, fp)

@@ -96,8 +96,8 @@ def command_cancel(args):
     require_store(args)
     at, now_int = surface.parse_instant(args.at)
     store = surface.open_store(args.root)
-    request = {"version": "0.2", "kind": "Operation.cancel", "caller_token": args.token,
-               "bitemporal": {"at": {"state": "instant", "value": at}}}
+    request = {"kind": "Operation.cancel", "target_operation": args.target,
+               "caller_token": args.token, "fencing_epoch": 1, "reason": "recover"}
     result = store.execute(request, surface.context(args.as_principal, args.tenant, args.clearance), now_int)
     if result.get("outcome") != "ok":
         return 1, dict(surface.refusal(result), root=str(args.root))
@@ -156,6 +156,7 @@ def build_parser():
     cancel = subparsers.add_parser("cancel", help="close out a token left unknown by a crash")
     common(cancel)
     cancel.add_argument("--token", required=True)
+    cancel.add_argument("--target", default="Write.create")
     cancel.add_argument("--at", default="")
     cancel.set_defaults(handler=command_cancel)
 

@@ -140,7 +140,10 @@ class ShadowRuntimeR01ToR09Tests(unittest.TestCase):
             with self.assertRaises(InjectedCrash):
                 s_int.execute(write_req("tok-ic", "first payload"), ctx("alice"), 10, fault_hook=lambda st, _p: (_ for _ in ()).throw(InjectedCrash(st)) if st == "token:before_replace" else None)
             self.assertEqual(s_int.execute(write_req("tok-ic", "different payload"), ctx("alice"), 11)["error_code"], "TOKEN_PAYLOAD_CONFLICT")
-            self.assertEqual(s_int.execute(write_req("tok-ic", "first payload"), ctx("alice"), 12)["error_code"], "RECOVERY_UNCERTAIN")
+            # The rollback removed every trace of the attempt and restored the manifest,
+            # so "this write did not happen" is now evidenced: the replay is a definite
+            # rejection, not an unknown. Leaving it unknown wedged the token forever.
+            self.assertEqual(s_int.execute(write_req("tok-ic", "first payload"), ctx("alice"), 12)["error_code"], "PREACCEPT_REJECTED")
 
             # Cancel cannot seal durable_cancel if platform durability probe fails, and cannot claim absent if intent+MD already exist
             sub_bad_cancel = pathlib.Path(tmp) / "bad_cancel_dur"
