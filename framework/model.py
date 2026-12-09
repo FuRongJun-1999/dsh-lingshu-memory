@@ -160,15 +160,21 @@ def recover(evidence):
 def fingerprint_view(request):
     """The part of a request that identifies what the caller asked for.
 
-    Transport (which adapter sent it) and the wall clock (when it arrived) are not
-    part of the ask: the same write retried through another entry point, or a second
-    later, is still the same write and must replay instead of conflicting.
+    The transport is not part of the ask: the same write retried through another
+    entry point is still the same write, and must replay instead of conflicting.
+    The clock is a different matter — an explicit `at` decides when the record
+    becomes visible, so two writes that differ only in `at` are NOT the same
+    request and must keep different fingerprints. Only the arrival time is
+    dropped; `bitemporal` keeps its caller-supplied instants.
     """
     if type(request) is not dict:
         return request
     view = dict(request)
     view.pop("source_attribution", None)
-    view.pop("bitemporal", None)
+    bitemporal = view.get("bitemporal")
+    if type(bitemporal) is dict:
+        # observed/effective each hold {start,end}; the instants themselves stay.
+        view["bitemporal"] = {key: bitemporal[key] for key in sorted(bitemporal)}
     return view
 
 
