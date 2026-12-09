@@ -501,9 +501,9 @@ def failure(exc):
     if separator and detail.strip() in SAFE_DETAILS:
         payload["detail"] = detail.strip()
     elif code == "INVALID_ARGUMENT" and separator and detail.strip():
-        # Framework wording such as "variant" tells the caller nothing; keep the
-        # shape hint but say plainly that the request shape was wrong.
-        payload["detail"] = "request shape rejected"
+        # Framework wording such as "variant" tells the caller nothing; say what
+        # the caller can act on instead.
+        payload["detail"] = "argument rejected by the request contract"
     return payload
 
 

@@ -210,9 +210,10 @@ def _fingerprint_view(request):
     if type(request) is not dict:
         return request
     view = dict(request)
-    attribution = view.get("source_attribution")
-    if type(attribution) is dict:
-        view["source_attribution"] = {k: v for k, v in attribution.items() if k != "source_id"}
+    # The transport and the wall clock are not part of what the caller asked for.
+    # Keeping them in the hash made every retry look like a different payload.
+    view.pop("source_attribution", None)
+    view.pop("bitemporal", None)
     return view
 
 
