@@ -97,10 +97,13 @@ def write_request(token, content, at, readers, sensitivity, source_id="adapter",
             "durability_request": "process"}
 
 
-def read_request(query, at, limit, include_provenance=False):
-    return {"kind": "Read.search", "query": query, "limit": limit,
-            "include_provenance": include_provenance, "condition_query": condition_space(),
-            "time_axis": "effective", "time_point": at}
+def read_request(query, at, limit, include_provenance=False, cursor=None):
+    request = {"kind": "Read.search", "query": query, "limit": limit,
+               "include_provenance": include_provenance, "condition_query": condition_space(),
+               "time_axis": "effective", "time_point": at}
+    if cursor:
+        request["cursor"] = cursor
+    return request
 
 
 def get_request(node_id, at):

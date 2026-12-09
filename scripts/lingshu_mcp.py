@@ -1,4 +1,4 @@
-﻿"""Stdio MCP server for the isolated shadow runtime.
+"""Stdio MCP server for the isolated shadow runtime.
 
 Protocol: newline-delimited JSON-RPC 2.0 on stdin/stdout, stdlib only.
 Methods: initialize, notifications/initialized, ping, tools/list, tools/call.
@@ -55,6 +55,8 @@ TOOLS = [
                 "query": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "lexical query; 1-4096 characters"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "defaults to 5"},
                 "at": {"type": "string", "description": "instant the query is resolved at"},
+                "cursor": {"type": "string", "minLength": 1, "maxLength": 4096,
+                           "description": "next_cursor from a truncated result; omit for the first page"},
             },
             "required": ["query"],
         },
@@ -146,14 +148,17 @@ class Server:
         if name == "memory_read":
             require_store(self.root)
             at, now_int = surface.parse_instant(arguments.get("at", ""))
-            request = surface.read_request(arguments["query"], at, arguments.get("limit", 5))
+            request = surface.read_request(arguments["query"], at, arguments.get("limit", 5),
+                                           cursor=arguments.get("cursor"))
             store = surface.open_store(self.root)
             result = store.execute(request, surface.context(self.principal, self.tenant, self.clearance),
                                    now_int, trusted_session_id=self.session)
             if result.get("outcome") != "ok":
                 return True, dict(surface.refusal(result))
             records = result.get("records") or []
+            # A truncated result is only usable if the caller can ask for the next page.
             return False, {"records": len(records),
+                           "next_cursor": result.get("next_cursor"),
                            "hits": [{"locator": record.get("locator"),
                                      **surface.body_preview(record.get("body"), BODY_PREVIEW_LIMIT)}
                                     for record in records]}

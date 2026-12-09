@@ -162,6 +162,38 @@ def validate_index(idx, manifest_body, evidence_with_content):
     return True
 
 
+CURSOR_FIELDS = ("tenant", "principal", "read_kind", "query_sha", "snapshot", "policy_generation")
+
+
+def encode_cursor(binding, offset):
+    """Pack the page offset with the binding it belongs to.
+
+    The token has to survive a process boundary: every CLI call is a new process,
+    so a process-local cursor table made page two unreachable.
+    """
+    # Only the fields the read path re-derives belong in the token; expires_at is
+    # part of the cursor object but not part of the binding, and including it made
+    # every recomputation differ.
+    body = {field: binding[field] for field in CURSOR_FIELDS if field in binding}
+    body["offset"] = offset
+    return "cur-" + _sha_obj(body)[:32] + "." + str(offset)
+
+
+def decode_cursor(token, binding, now):
+    """Return the page offset, or None when the token does not belong to this binding."""
+    if type(token) is not str or not token.startswith("cur-") or "." not in token:
+        return None
+    prefix, _, raw = token.rpartition(".")
+    try:
+        offset = int(raw)
+    except ValueError:
+        return None
+    if offset < 1 or offset > 9007199254740991:
+        return None
+    expected = encode_cursor(binding, offset)
+    return offset if expected == token else None
+
+
 def index_state(root, manifest_body, evidence_with_content):
     """missing / invalid / present for status, derived from the same validation."""
     import json as _json
@@ -1622,20 +1654,23 @@ class ShadowMarkdownStore:
 
         if "cursor" in req:
             c_tok = req["cursor"]
-            c_obj = self._cursors.get(c_tok)
             cursor_sha = hashlib.sha256(c_tok.encode("utf-8")).hexdigest()
             binding = {
                 "tenant": ctx["tenant"], "principal": ctx["principal"], "read_kind": kind,
                 "query_sha": q_sha, "snapshot": snap_id, "policy_generation": manifest_body["policy_generation"],
             }
-            if not cursor_valid(c_obj, binding, now):
+            # Cursors are carried between processes (CLI runs one per call, and a
+            # restarted adapter starts empty), so the page offset travels inside the
+            # token instead of a process-local dict. The binding fields stay hashed
+            # with it, so a token cannot be replayed against another query.
+            offset = decode_cursor(c_tok, binding, now)
+            if offset is None:
                 return validate_full_response({
                     "version": "0.2-full", "request_id": rid, "scope": "read", "outcome": "error",
                     "error_code": "POLICY_CHANGED", "next_action": "refresh_snapshot",
                     "snapshot_ref": None, "policy_generation": None, "records": None, "next_cursor": None,
                     "target": None, "historical_receipt": None, "selfcheck_aggregate": None,
                 })
-            offset = self._cursor_offsets.get(c_tok, 0)
         else:
             offset = 0
 
@@ -1724,9 +1759,7 @@ class ShadowMarkdownStore:
                 "query_sha": q_sha, "snapshot": snap_id, "policy_generation": manifest_body["policy_generation"],
                 "expires_at": ctx["expires_at"],
             }
-            next_cursor_tok = "cur-" + _sha_obj(dict(c_obj, offset=offset + limit))[:24]
-            self._cursors[next_cursor_tok] = dict(c_obj)
-            self._cursor_offsets[next_cursor_tok] = offset + limit
+            next_cursor_tok = encode_cursor(c_obj, offset + limit)
 
         prelim = {
             "version": "0.2-full", "request_id": rid, "scope": "read", "outcome": "ok",

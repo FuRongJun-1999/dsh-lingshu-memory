@@ -62,13 +62,15 @@ def command_read(args):
     require_store(args)
     at, now_int = surface.parse_instant(args.at)
     store = surface.open_store(args.root)
-    result = store.execute(surface.read_request(args.query, at, args.limit),
+    result = store.execute(surface.read_request(args.query, at, args.limit, cursor=args.cursor),
                            surface.context(args.as_principal, args.tenant, args.clearance), now_int,
                            trusted_session_id=args.session)
     if result.get("outcome") != "ok":
         return 1, dict(surface.refusal(result), root=str(args.root))
     records = result.get("records") or []
+    # A truncated result is only usable if the caller can ask for the next page.
     return 0, {"root": str(args.root), "records": len(records),
+               "next_cursor": result.get("next_cursor"),
                "hits": [{"locator": record.get("locator"),
                          **surface.body_preview(record.get("body"), 120)}
                         for record in records]}
@@ -139,6 +141,7 @@ def build_parser():
     read.add_argument("--query", required=True)
     read.add_argument("--limit", type=int, default=5)
     read.add_argument("--at", default="")
+    read.add_argument("--cursor", default=None)
     read.add_argument("--session", default="lingshu-cli")
     read.set_defaults(handler=command_read)
 
