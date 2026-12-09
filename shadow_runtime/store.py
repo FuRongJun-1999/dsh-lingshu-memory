@@ -374,8 +374,39 @@ class ShadowMarkdownStore:
         )
         return receipt["audit_state"] == "ok"
 
+    def _committed_intent_count(self) -> int:
+        """Count intents that reached a committed state.
+
+        Cheap on purpose: the substring prefilter skips every file that cannot be a
+        completed transaction, so this stays usable on a store with many intents.
+        """
+        count = 0
+        for path in (self.root / "intents").glob("*.json"):
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                continue
+            if b'"state": "complete"' in raw or b'"state":"complete"' in raw:
+                count += 1
+        return count
+
+    def _audit_chain_state(self, tenant: str) -> tuple[str, dict]:
+        """Return the chain verdict and its raw inspection.
+
+        The chain is anchored only by its own first row, so deleting the log lets the
+        next append restart at seq 1 and nothing in the log remembers what is gone.
+        Every committed transaction leaves an intent behind, and that is the one count
+        the log cannot rewrite, so a chain shorter than the committed intents is
+        reported as failed rather than ok/missing.
+        """
+        info = inspect_audit(self.root / "audit/audit.jsonl", expected_tenant=tenant)
+        st = info["state"]
+        if st in ("ok", "missing") and self._committed_intent_count() > info["count"]:
+            return "failed", info
+        return st, info
+
     def _audit_status_norm(self, tenant: str, receipt: dict) -> str:
-        st = inspect_audit(self.root / "audit/audit.jsonl", expected_tenant=tenant)["state"]
+        st, _info = self._audit_chain_state(tenant)
         return self._transaction_audit(st, receipt["audit_state"])
 
     def _intent_matches(self, path: pathlib.Path) -> tuple[dict | None, bool]:
@@ -1305,9 +1336,9 @@ class ShadowMarkdownStore:
         tok_rec, tok_corrupt = self._load_token_record(tenant, principal, operation, caller_token)
         if tok_corrupt:
             return {"commit_status": "unknown", "audit_state": "failed", "integrity_failure": True}
-        audit_info = inspect_audit(self.root / "audit/audit.jsonl", expected_tenant=tenant)
-        audit_ok = audit_info["state"] == "ok"
-        audit_missing = audit_info["state"] == "missing"
+        chain_state, audit_info = self._audit_chain_state(tenant)
+        audit_ok = chain_state == "ok"
+        audit_missing = chain_state == "missing"
         audit_state = "ok" if audit_ok else ("missing" if audit_missing else "failed")
         if tok_rec is None:
             return {"commit_status": "unknown", "audit_state": audit_state, "integrity_failure": audit_info["state"] in ("degraded", "integrity_failure")}
