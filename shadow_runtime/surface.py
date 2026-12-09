@@ -463,7 +463,7 @@ def _status_scan(root_path, tenant):
     state, detail = _integrity_state(root_path, manifest, manifest_state, scan_error, on_disk,
                                      verified, expected_revisions, expected_nodes, broken_revisions,
                                      index_state)
-    return {"root": str(root_path), "status_schema": 4,
+    payload = {"root": str(root_path), "status_schema": 4,
             "integrity_state": state, "integrity_detail": detail,
             "marker": marker_present(root_path), "manifest_valid": manifest is not None,
             "tenant": tenant, "node_revisions": verified,
@@ -478,6 +478,12 @@ def _status_scan(root_path, tenant):
                            "unreadable_revisions": shared_unreadable,
                            "orphan_unattributed": unattributed,
                            "manifest": (root_path / "manifest.json").is_file()}}
+    if index_state in ("missing", "invalid"):
+        # The index is derived, not truth: say how to rebuild it instead of leaving
+        # the operator to remember that refresh-index is the way out.
+        payload["next_action"] = "refresh_snapshot"
+    return payload
+
 
 def failure(exc):
     """Take the code before the colon; keep it only when it is a known code."""
