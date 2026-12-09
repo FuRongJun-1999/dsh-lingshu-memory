@@ -1148,6 +1148,51 @@ class ShadowMarkdownStore:
                 "target": {"commit_status": "absent", "audit": "unknown", "projection": "unknown", "negative_basis": "durable_cancel"},
                 "historical_receipt": None, "selfcheck_aggregate": None,
             })
+        if tok_rec["commit_status"] == "unknown":
+            # A crash leaves the token at unknown, which never advances on its own.
+            # An explicit cancel is the operator saying "close this out"; it may
+            # seal absent once the rollback has provably removed every file, and
+            # must refuse while the transaction is still unresolved.
+            intent_rec, intent_corrupt = self._load_intent_for_scope(
+                ctx["tenant"], ctx["principal"], req["target_operation"], req["caller_token"])
+            if intent_corrupt or intent_rec is None or intent_rec.get("state") != "aborted":
+                return validate_full_response({
+                    "version": "0.2-full", "request_id": rid, "scope": "cancel", "outcome": "unknown",
+                    "error_code": "RECOVERY_UNCERTAIN", "next_action": "query_same_token",
+                    "snapshot_ref": None, "policy_generation": None, "records": None, "next_cursor": None,
+                    "target": {"commit_status": "unknown", "audit": "unknown", "projection": "unknown", "negative_basis": "unassessed"},
+                    "historical_receipt": None, "selfcheck_aggregate": None,
+                })
+            if req["fencing_epoch"] < tok_rec.get("fencing_epoch", 0):
+                return validate_full_response({
+                    "version": "0.2-full", "request_id": rid, "scope": "cancel", "outcome": "error",
+                    "error_code": "STATE_CONFLICT", "next_action": "return_original_cancel",
+                    "snapshot_ref": None, "policy_generation": None, "records": None, "next_cursor": None,
+                    "target": None, "historical_receipt": None, "selfcheck_aggregate": None,
+                })
+            probe = self._probe_power()
+            if not probe.get("supported"):
+                return validate_full_response({
+                    "version": "0.2-full", "request_id": rid, "scope": "cancel", "outcome": "error",
+                    "error_code": "POWER_UNSUPPORTED", "next_action": "query_same_token",
+                    "snapshot_ref": None, "policy_generation": None, "records": None, "next_cursor": None,
+                    "target": None, "historical_receipt": None, "selfcheck_aggregate": None,
+                })
+            basis = absence_basis(True, True, False, True, False)
+            self._save_token_record(
+                ctx["tenant"], ctx["principal"], req["target_operation"], req["caller_token"],
+                {"commit_status": "absent", "fingerprint": None, "history_complete": True,
+                 "negative_basis": basis, "fencing_epoch": req["fencing_epoch"],
+                 "node_id": None, "revision": None, "content_sha": None, "receipt": None},
+                durable=True, fault_hook=fault_hook,
+            )
+            return validate_full_response({
+                "version": "0.2-full", "request_id": rid, "scope": "cancel", "outcome": "error",
+                "error_code": "CANCELLED", "next_action": "return_original_cancel",
+                "snapshot_ref": None, "policy_generation": None, "records": None, "next_cursor": None,
+                "target": {"commit_status": "absent", "audit": "unknown", "projection": "unknown", "negative_basis": basis},
+                "historical_receipt": None, "selfcheck_aggregate": None,
+            })
         return validate_full_response({
             "version": "0.2-full", "request_id": rid, "scope": "cancel", "outcome": "unknown",
             "error_code": "RECOVERY_UNCERTAIN", "next_action": "query_same_token",
