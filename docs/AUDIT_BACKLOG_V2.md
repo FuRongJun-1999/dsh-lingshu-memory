@@ -13,8 +13,8 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
-| V2-34 | P2 | 恢复 | 崩溃回滚后，该 token **永久卡在 `RECOVERY_UNCERTAIN`**，公开入口没有任何出口：CLI 只有 `init/write/read/get/status/refresh-index`（没有 cancel/abort/recover），MCP 只有 `memory_write/read/get/status`。实测同一 token 连打 5 次全部 `RECOVERY_UNCERTAIN`；`Operation.cancel` 在 store 里实现了但公开面够不着；三份文档（RECOVERY/MCP/OPERATIONS）都没说「换个新 token」这条唯一出路。换新 token 同内容 → `ok` / node-1 / committed | OPEN |
-| V2-35 | P3 | 状态 | 回滚后到下一次成功写入之间，库一直报 `indeterminate / index_unavailable`（`index_state: missing`）：崩溃前 manifest 已落盘但索引从未生成。`refresh-index` 能修（→ `empty / valid_empty_manifest`），文档也写了这条补救，但 status 本身不给 `next_action`，运维只能靠记忆 | OPEN |
+| V2-34 | P2 | 恢复 | 崩溃回滚后，该 token **永久卡在 `RECOVERY_UNCERTAIN`**，公开入口没有任何出口：CLI 只有 `init/write/read/get/status/refresh-index`（没有 cancel/abort/recover），MCP 只有 `memory_write/read/get/status`。实测同一 token 连打 5 次全部 `RECOVERY_UNCERTAIN`；`Operation.cancel` 在 store 里实现了但公开面够不着；三份文档（RECOVERY/MCP/OPERATIONS）都没说「换个新 token」这条唯一出路。换新 token 同内容 → `ok` / node-1 / committed | FIXED |
+| V2-35 | P3 | 状态 | 回滚后到下一次成功写入之间，库一直报 `indeterminate / index_unavailable`（`index_state: missing`）：崩溃前 manifest 已落盘但索引从未生成。`refresh-index` 能修（→ `empty / valid_empty_manifest`），文档也写了这条补救，但 status 本身不给 `next_action`，运维只能靠记忆 | FIXED |
 | V2-33 | P2 | 诊断 | 非法身份（`clearance` 超出 0–3、字段缺失）被报成 `AUTH_REQUIRED` + `next_action: authenticate`，而它其实是调用方传错了参数：照着提示去「重新认证」只会拿同一个坏参数再来一次。实测 `--clearance 4 / 99 / -1` 三种都是 rc=1 `AUTH_REQUIRED`；底层 `store.execute` 直接调用同样返回 `AUTH_REQUIRED`，不是 CLI 包装问题 | FIXED |
 | V2-32 | P3 | 隐私 | `memory_status` 的计数是**租户口径**而不是可见性口径：bob 读 `memory_read` 回 records=0，但 status 回 `node_revisions: 5` / `expected_nodes: 5`（alice 写的 5 条 bob 完全不可读的私有记录）。同租户的低权限主体能看见自己读不到的记录条数及其增长 | OPEN |
 | V2-31 | P2 | 权限 | token 可作跨主体的「内容确认预言机」：bob 用 alice 的 token + 猜到的内容重放，会以 bob 身份新建一条节点（node-2）并回 `node_id`；若内容猜错则回 TOKEN_PAYLOAD_CONFLICT。bob 由此可确认自己猜的 alice 私有正文是否命中。实测：alice 写 `TOP SECRET alpha`（readers=alice、sensitivity=3）→ bob 用同 token 同内容重放 → committed node-2，bob 读回 records=1；alice 的 node-1 对 bob 仍不可见 | WITHDRAWN |
@@ -286,3 +286,30 @@ MCP 工具   → memory_write, memory_read, memory_get, memory_status
 根因：`retry_action` 在 `commit_status == "unknown"` 时一律返回 `query_only`，而回滚只把 intent 标 `aborted`、**不回写 token 台账**，台账停在 `commit_status: unknown`。设计上「unknown 不许自动前进」是对的（RECOVERY.md 第 11 行写明「历史残缺无法确认时 unknown 并阻止同 token 新写，不能宣称 exactly-once」），但**没有配套的出口**：要么提供 `Operation.cancel` 的公开入口，要么在文档里把「换 token」写成正式补救。
 
 这条我判 P2：一次崩溃就永久废掉一个 token，而调用方通常会用固定 token 重试，等于该业务键从此不可写。
+### 修复 5（V2-34 / V2-35）
+
+**V2-34** 的修法：不碰 `unknown` 的语义（RECOVERY.md 第 11 行写死「历史残缺无法确认时 unknown 并阻止同 token 新写，不能宣称 exactly-once」），而是把已有的 `Operation.cancel` 接到公开面：`lingshu_cli.py cancel --root <root> --token <token> [--target Write.create]`。
+
+Linux 复验：
+
+```text
+崩溃 meta:after_replace  → 恢复扫描 rollback → 正文与 meta 清空（md_left: []）
+同 token 重放 3 次        → RECOVERY_UNCERTAIN（不变，这是有意的保守）
+cancel --token 该 token   → CANCELLED / return_original_cancel
+换新 token 同内容         → ok / node-1 / committed
+```
+
+**V2-35**：`status` 在 `index_state` 为 missing/invalid 时回包带 `next_action: refresh_snapshot`。复验：
+
+```text
+回滚后 status      → indeterminate / index_unavailable / index_state missing / next_action refresh_snapshot
+refresh-index      → index rebuilt
+refresh 后 status  → empty / valid_empty_manifest / index_state present / next_action null
+健康库 status      → healthy / present / next_action null（不误报）
+```
+
+**我在这条上错了一次，记下来**：第一版我让回滚直接把 token 台账封成 `absent / preaccept_rejected`，理由是「回滚已撤销全部证据，所以『这次写入没发生』是有证据的结论」。门禁立刻否掉——`test_result_write_crash_leaves_receipt_and_retry_uncertain` 要求崩溃后重试必须是 `RECOVERY_UNCERTAIN`。
+
+复盘：我混淆了两种「没发生」。回滚能证明的是**没有留下可见副作用**，不能证明**请求没被受理过**——回执可能已经发出去、只是没落盘。封成「明确拒绝」等于替调用方编一个没发生过的裁决，正好违反 RECOVERY.md 那条。最终做法是保留 unknown，只提供 cancel 这个显式出口。
+
+门禁：661 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
