@@ -544,6 +544,7 @@ class ShadowMarkdownStore:
                                         {"tx_id": intent["tx_id"]}, durable=False, stage="pending_marker")
         if newest > watermark:
             try:
+                pending_dir.mkdir(parents=True, exist_ok=True)
                 self._write_json_atomic(watermark_path, {"scanned_through": newest},
                                         durable=False, stage="pending_watermark")
             except OSError:
