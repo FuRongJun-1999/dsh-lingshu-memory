@@ -64,7 +64,7 @@
 | V2-23 | P2 | 文档 | MCP.md:113 仍写 `serverInfo.version` 是 1.0.0，实测 1.0.2（1.0.1/1.0.2 两次改版本都没同步这行） | FIXED |
 | V2-24 | P2 | 定位 | README.md:5 写「不是已发布的1.0运行时」，但 GitHub 上已发 v1.0.0/v1.0.1/v1.0.2 三个 Release；仓库自述与发布事实矛盾 | FIXED |
 | V2-25 | P3 | 文档 | QUICKSTART.md 没有提到 `refresh-index` 子命令（实测存在且可用），索引坏掉时用户查不到修复手段 | FIXED |
-| V2-19 | P2 | 分发 | 没有安装入口：制品里没有 pyproject.toml / setup.py / package.json，`pip install --dry-run` rc=1。使用者只能「解包 + 调 scripts/lingshu_cli.py 绝对路径」，而发布说明把它当可安装包描述 | OPEN |
+| V2-19 | P2 | 分发 | 没有安装入口：制品里没有 pyproject.toml / setup.py / package.json，`pip install --dry-run` rc=1。使用者只能「解包 + 调 scripts/lingshu_cli.py 绝对路径」，而发布说明把它当可安装包描述 | FIXED | 修法：加 pyproject.toml（name=lingshu-memory / version=1.0.3 / packages=shadow_runtime+framework，无 console_scripts），把 .toml 纳入 public_guard 扫描，README 与 workspace_index 同步；Linux 容器 PIP_NO_INDEX=1 下 pip install -e . rc 0、import ok、pip show 1.0.3、/usr/local/bin 无 lingshu*、CLI 原跑法 rc 0。合并 PR #64（main b6727e0）|
 | V2-20 | P3 | 分发 | 制品把 `tests/`、`.github/` 一起打进去（393 个文件 / 656,964 字节），没有 sdist/wheel 的裁剪口径；文档没写「制品就是 git archive」 | DESIGN |
 | V2-21 | P3 | 文档 | 没有 CHANGELOG.md，只有三份 RELEASE_NOTES_*.md；升级时「1.0 → 1.0.1 → 1.0.2 改了什么」要靠翻文件 | DESIGN |
 | V2-17 | P2 | 规模 | 单次写入耗时随库内记录数线性增长：800 条时 1.317 s（第 0 条 0.256 s、第 399 条 0.590 s、第 599 条 0.903 s），每次写都重建整份倒排索引；写满 800 条累计约 8 分钟。status 不随规模变（0.336 s 恒定），read 涨到 1.404 s | FIXED |
@@ -1488,3 +1488,31 @@ V2-79/80 用文件名当身份                          → 内容被换掉也�
 2. 探针清单 `probe_manifest.json` 是活的：探针改了要同步改状态，否则你会重新掉进「35 个非零分不清来源」的坑。
 3. 我最没把握的是**性能随规模的行为**：800 条时 status 67 ms，但 index/pending_scan 的复用判据、审计锚的全量解析、manifest 与 meta 的读写都是 O(记录数)。1 万条没人量过。
 4. `docs/RECOVERY.md` 里那条判据（「读不出不能当成没有」）不是装饰——V2-63/65/67/74/79/80 全是它的反例。
+
+### V2-19 定案（使用者选选项 3）：只加 pyproject.toml
+
+使用者回复「只加 pyproject.toml」，即选项 3：**可 `pip install -e .`，不出 console_scripts，不发布**。
+
+**改了什么**
+
+```text
+pyproject.toml                 name=lingshu-memory / version=1.0.3 / requires-python>=3.11
+                               packages = ["shadow_runtime", "framework"]；无 [project.scripts]
+scripts/workspace_index.py     ROOT_FILES 登记 pyproject.toml（根级新文件要登记）
+scripts/public_guard.py        TEXT_SUFFIXES 加 .toml —— 是「纳入扫描」，不是「豁免」
+README.md                      第 5 行改成「仓内含最小 pyproject.toml，只支持 pip install -e .，不出命令、未发布」
+```
+
+**复验（Linux 容器 python:3.11，非 root，PIP_NO_INDEX=1）**
+
+```text
+pip install --no-build-isolation -e .  → rc 0 / Successfully installed lingshu-memory-1.0.3
+import shadow_runtime, framework        → ok
+pip show lingshu-memory                → 1.0.3
+/usr/local/bin/lingshu*                → 空（选项 3 不出命令）
+python scripts/lingshu_cli.py init     → rc 0（原有跑法不变）
+```
+
+**中间红过一次**：`pyproject.toml unapproved_file_type`。修法是把 `.toml` 加进 `TEXT_SUFFIXES` 让它与其它文本文件一样过 POLICY_DENY / PRIVACY_DENY，**不是把这项检查关掉**。
+
+**清单状态**：V2-19 由 OPEN 改 FIXED。合并 PR #64，main `b6727e0`；`check_all` → 680 tests PASS / SPECIFICATION TOOLS PASS / STAGE LEDGER PASS；合并后在 main 上重跑安装探针，读数同上。
