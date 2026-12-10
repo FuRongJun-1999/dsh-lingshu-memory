@@ -62,7 +62,14 @@ def command_read(args):
     require_store(args)
     at, now_int = surface.parse_instant(args.at)
     store = surface.open_store(args.root)
-    result = store.execute(surface.read_request(args.query, at, args.limit, cursor=args.cursor),
+    # An empty string is a cursor the caller did not mean to omit; treat it as a
+    # malformed one instead of silently returning the first page.
+    cursor = getattr(args, "cursor", None)
+    if cursor is not None and cursor == "":
+        return 1, {"root": str(args.root), "outcome": "error",
+                   "error_code": "INVALID_ARGUMENT", "next_action": "fix_input",
+                   "detail": "argument rejected by the request contract"}
+    result = store.execute(surface.read_request(args.query, at, args.limit, cursor=cursor),
                            surface.context(args.as_principal, args.tenant, args.clearance), now_int,
                            trusted_session_id=args.session)
     if result.get("outcome") != "ok":

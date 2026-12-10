@@ -101,7 +101,7 @@ def read_request(query, at, limit, include_provenance=False, cursor=None):
     request = {"kind": "Read.search", "query": query, "limit": limit,
                "include_provenance": include_provenance, "condition_query": condition_space(),
                "time_axis": "effective", "time_point": at}
-    if cursor:
+    if cursor is not None:
         request["cursor"] = cursor
     return request
 

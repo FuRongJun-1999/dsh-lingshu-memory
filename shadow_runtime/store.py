@@ -89,15 +89,32 @@ class InjectedCrash(BaseException):
     """Simulated SIGKILL / power cut at an explicit transaction boundary."""
 
 
-def count_committed_intents(intents_dir) -> int:
-    """Count intents that reached a committed state (byte prefilter, no JSON parse)."""
+def count_committed_intents(tokens_dir) -> int:
+    """Count transactions that claim an audit row of their own.
+
+    The intent's receipt is written before the audit append, so it cannot say whether
+    that append succeeded. The token ledger is the record that can: a committed token
+    whose receipt says "ok" asserts that a row exists, and an append that failed is
+    recorded as "failed" and is rightly absent from the log. Counting intents instead
+    reported healthy stores as corrupt.
+    """
+    import json as _json
     count = 0
-    for path in pathlib.Path(intents_dir).glob("*.json"):
+    for path in pathlib.Path(tokens_dir).glob("*.json"):
         try:
             raw = path.read_bytes()
         except OSError:
             continue
-        if b'"state": "complete"' in raw or b'"state":"complete"' in raw:
+        if b"committed" not in raw:
+            continue
+        try:
+            obj = _json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            continue
+        if type(obj) is not dict or obj.get("commit_status") != "committed":
+            continue
+        receipt = obj.get("receipt")
+        if type(receipt) is dict and receipt.get("audit_state") == "ok":
             count += 1
     return count
 
@@ -114,7 +131,7 @@ def chain_verdict(root, tenant) -> tuple:
     root = pathlib.Path(root)
     info = inspect_audit(root / "audit" / "audit.jsonl", expected_tenant=tenant)
     state = info["state"]
-    if state in ("ok", "missing") and count_committed_intents(root / "intents") > info["count"]:
+    if state in ("ok", "missing") and count_committed_intents(root / "tokens") > info["count"]:
         return "failed", info
     return state, info
 
@@ -195,33 +212,34 @@ def validate_index(idx, manifest_body, evidence_with_content):
 CURSOR_FIELDS = ("tenant", "principal", "read_kind", "query_sha", "snapshot", "policy_generation")
 
 
-def encode_cursor(binding, offset):
-    """Pack the page offset with the binding it belongs to.
+def encode_cursor(binding, offset, expires_at):
+    """Pack the page offset, its binding, and the expiry it was issued under.
 
     The token has to survive a process boundary: every CLI call is a new process,
-    so a process-local cursor table made page two unreachable.
+    so a process-local cursor table made page two unreachable. The expiry travels
+    inside the token because it belongs to the issuance, not to the page-two request:
+    rebuilding it from the later request would silently extend the cursor forever.
     """
-    # Only the fields the read path re-derives belong in the token; expires_at is
-    # part of the cursor object but not part of the binding, and including it made
-    # every recomputation differ.
     body = {field: binding[field] for field in CURSOR_FIELDS if field in binding}
     body["offset"] = offset
-    return "cur-" + _sha_obj(body)[:32] + "." + str(offset)
+    body["expires_at"] = expires_at
+    return "cur-" + _sha_obj(body)[:32] + "." + str(expires_at) + "." + str(offset)
 
 
 def decode_cursor(token, binding, now):
-    """Return the page offset, or None when the token does not belong to this binding."""
-    if type(token) is not str or not token.startswith("cur-") or "." not in token:
+    """Return the page offset, or None when the token is expired or foreign."""
+    if type(token) is not str or not token.startswith("cur-") or token.count(".") != 2:
         return None
-    prefix, _, raw = token.rpartition(".")
+    prefix, expiry_raw, offset_raw = token.split(".", 2)
     try:
-        offset = int(raw)
+        expires_at, offset = int(expiry_raw), int(offset_raw)
     except ValueError:
         return None
-    if offset < 1 or offset > 9007199254740991:
+    if offset < 1 or offset > 9007199254740991 or expires_at < 0:
         return None
-    expected = encode_cursor(binding, offset)
-    return offset if expected == token else None
+    if not isinstance(now, int) or not now < expires_at:
+        return None
+    return offset if encode_cursor(binding, offset, expires_at) == token else None
 
 
 def index_state(root, manifest_body, evidence_with_content):
@@ -1374,7 +1392,14 @@ class ShadowMarkdownStore:
                 return {"commit_status": "unknown", "audit_state": audit_state, "integrity_failure": True}
             if not body_ok:
                 return {"commit_status": "unknown", "audit_state": audit_state, "integrity_failure": False}
-            return {"commit_status": "committed", "audit_state": audit_state, "integrity_failure": audit_info["state"] in ("degraded", "integrity_failure")}
+            # A receipt that says its own append failed is a recorded fact, not a sign
+            # that the log was damaged. Only a chain that cannot account for an audited
+            # transaction is an integrity failure, so the test uses the chain verdict,
+            # not the transaction-level audit_state that line above just recomputed.
+            chain_reset = chain_state == "failed" and audit_info["state"] in ("ok", "missing")
+            return {"commit_status": "committed", "audit_state": audit_state,
+                    "integrity_failure": chain_reset
+                    or audit_info["state"] in ("degraded", "integrity_failure")}
         return {"commit_status": "unknown", "audit_state": audit_state, "integrity_failure": False}
 
     def verify_record(self, *, node_id: str, expected_revision: int, verifier_id: str,
@@ -1792,7 +1817,7 @@ class ShadowMarkdownStore:
                 "query_sha": q_sha, "snapshot": snap_id, "policy_generation": manifest_body["policy_generation"],
                 "expires_at": ctx["expires_at"],
             }
-            next_cursor_tok = encode_cursor(c_obj, offset + limit)
+            next_cursor_tok = encode_cursor(c_obj, offset + limit, ctx["expires_at"])
 
         prelim = {
             "version": "0.2-full", "request_id": rid, "scope": "read", "outcome": "ok",

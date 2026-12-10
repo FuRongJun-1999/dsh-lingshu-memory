@@ -11,7 +11,7 @@ import unittest
 from framework.spec import ROOT, canonical
 from shadow_runtime.audit import inspect_audit
 from shadow_runtime.durability import probe_platform_durability
-from shadow_runtime.store import InjectedCrash, ShadowMarkdownStore
+from shadow_runtime.store import InjectedCrash, ShadowMarkdownStore, count_committed_intents
 
 A = "2024-01-01T00:00:00Z"
 B = "2024-01-10T00:00:00Z"
@@ -285,6 +285,43 @@ class ShadowRuntimeR01ToR09Tests(unittest.TestCase):
             # The token is untouched: a same-payload retry still replays.
             replay = s.execute(write_req("done", "committed body"), ctx("alice"), 12)
             self.assertEqual(replay["outcome"], "ok")
+
+    def test_r17_audit_count_counts_only_audited_commits(self):
+        """The anchor counts transactions that claim a row, not a byte pattern."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tokens = pathlib.Path(tmp) / "tokens"
+            tokens.mkdir()
+            good = {"commit_status": "committed",
+                    "receipt": {"commit_status": "committed", "audit_state": "ok"}}
+            append_failed = {"commit_status": "committed",
+                             "receipt": {"commit_status": "committed", "audit_state": "failed"}}
+            sealed = {"commit_status": "absent", "receipt": None}
+            nested = {"commit_status": "committed", "receipt": {"meta": {"audit_state": "ok"}}}
+            for i, obj in enumerate([good, append_failed, sealed, nested, dict(good)]):
+                (tokens / ("t%d.json" % i)).write_text(json.dumps(obj), encoding="utf-8")
+            self.assertEqual(count_committed_intents(tokens), 2)
+
+    def test_r18_expired_cursor_is_refused(self):
+        """A cursor carries the expiry it was issued under, not the one asking for page two."""
+        with tempfile.TemporaryDirectory() as tmp:
+            s = ShadowMarkdownStore(tmp, synthetic=True)
+            first_ctx = ctx("alice", expires_at=500)
+            for i in range(12):
+                s.execute(write_req("c%d" % i, "page needle %02d" % i), first_ctx, 10)
+            search = {"kind": "Read.search", "query": "needle", "limit": 5,
+                      "include_provenance": False, "condition_query": cspace(),
+                      "time_axis": "effective", "time_point": Q}
+            first = s.execute(search, first_ctx, 12)
+            self.assertEqual(first["outcome"], "ok")
+            cursor = first["next_cursor"]
+            self.assertIsNotNone(cursor)
+            # A fresh context with a later expiry would let the context check pass, but
+            # the cursor itself was issued under a shorter one and must still be dead.
+            later_ctx = ctx("alice", expires_at=900)
+            expired = s.execute(dict(search, cursor=cursor), later_ctx, 600)
+            self.assertEqual(expired["error_code"], "POLICY_CHANGED")
+            still_good = s.execute(dict(search, cursor=cursor), first_ctx, 400)
+            self.assertEqual(still_good["outcome"], "ok")
 
     def test_r07_audit_missing_truncated_utf8_payload_leak_and_bool_seq(self):
         with tempfile.TemporaryDirectory() as tmp:
