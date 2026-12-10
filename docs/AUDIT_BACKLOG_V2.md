@@ -610,3 +610,44 @@ V2-50 给 `store_status` 加了 `audit_state`/`audit_entries`，但 `status_sche
 **残留**：`audit_state` 只覆盖审计链，不覆盖「intent 也被一起删」的场景（已在 V2-50 的不适用条件里写明）。
 
 门禁：668 tests PASS / SPECIFICATION TOOLS PASS / STAGE LEDGER PASS。
+
+### 第 23 轮：Govern 对侧分支 + 我自己的性能回归
+
+**Govern 分支逐个过（全部通过）**
+
+| 输入 | 结果 | 判读 |
+| --- | --- | --- |
+| `Govern.forget` 活跃节点 | ok / target.projection `tombstoned` | 正确 |
+| 同 token 再 forget | ok / `return_original` | 幂等，不重复墓碑 |
+| 另一 token 再 forget 同一节点 | `STATE_CONFLICT` | `(tombstoned, forget)` 不在允许集合里 |
+| forget 后 `get` | `NOT_FOUND_OR_DENIED` | 不泄露存在性 |
+| forget 后 `read` | ok / records 0 | 检索面同步消失 |
+| `Govern.restore` 活跃节点 | `STATE_CONFLICT` | `(active, restore)` 不合法——不是我担心的 VERIFICATION_REQUIRED |
+| forget 后 restore | `VERIFICATION_REQUIRED` | 要独立第三方证明 |
+| forget 时 expected_revision 过期 | `REVISION_CONFLICT` | 正确 |
+| forget 不存在的节点 | `NOT_FOUND_OR_DENIED` | 与「无权」不可区分，符合设计 |
+
+**`Read.receipt` 对侧分支**
+
+```text
+从未写过的 token   → RECOVERY_UNCERTAIN / query_same_token（不编造 absent）
+已提交             → ok / return_original / projection active
+已 cancel          → CANCELLED / return_original_cancel
+节点被 forget 后   → ok / return_original，但 target.projection = unknown
+```
+
+最后一条我一开始怀疑是矛盾（回执说 ok，get 说 denied）。查下来不矛盾：`return_original` 说的是「拿同一请求重试就回这份回执」，`projection: unknown` 说的是「你现在读不到它」——两件事，且 unknown 是诚实值（不冒充 tombstoned 或 active）。
+
+**发现的成本（V2-53，P3，我自己引入的）**
+
+V2-50 的修法要在每次判定时数一遍已提交 intent。800 条库上的实测：
+
+| 指标 | 修前（无审计计数） | 修后 | 差 |
+| --- | --- | --- | --- |
+| `status` | 0.290 s | 0.338 s | +0.048 s |
+| 第 799 条写入 | 0.432 s | 0.429 s | 未变（写入路径不调 `_audit_status_norm`） |
+| `read(limit=100)` | 0.492 s | 0.492 s | 未变 |
+
+`status` 慢 48 ms，原因是它读每个 intent 文件的字节做预筛（800 个文件）。写入路径不受影响，因为它们不走这个判定。
+
+**我判断这一条先记为已知成本，不急着优化**：能便宜化的做法（在 append 时维护一个持久计数文件）会引入新的「这个文件被删了怎么办」问题，等于把锚又挪回了一个可删的地方。48 ms 换「链被重置能被发现」，值；真嫌慢再说。
