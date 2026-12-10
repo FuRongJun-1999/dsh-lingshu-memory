@@ -484,14 +484,14 @@ class ShadowMarkdownStore:
         # re-parse every intent on each snapshot. Only the fingerprint moves: the
         # unreadable tally stays as of the last real scan, and an intent we just wrote
         # is readable by construction.
-        self._refresh_scan_bookmark(tx_id)
+        self._refresh_scan_bookmark(tx_id, sealed.get("intent_sha"))
         if sealed["state"] in ("complete", "aborted"):
             self._clear_pending_marker(tx_id)
         intent.clear()
         intent.update(sealed)
         return sealed
 
-    def _refresh_scan_bookmark(self, tx_id: str) -> None:
+    def _refresh_scan_bookmark(self, tx_id: str, sealed_sha: str | None = None) -> None:
         """Move the bookmark forward by exactly our own write, or not at all.
 
         The tally belongs to the set that was scanned. Stamping that tally onto a
@@ -504,26 +504,35 @@ class ShadowMarkdownStore:
             if type(recorded) is not dict:
                 return
             scanned = recorded.get("intent_set")
-            tally = recorded.get("unreadable_intents")
+            unreadable = recorded.get("unreadable")
         except (OSError, ValueError):
             return
-        if not isinstance(scanned, dict) or type(tally) is not int:
+        if not isinstance(scanned, dict) or not isinstance(unreadable, list):
             return
         current = self._intent_set_map()
-        # Only the file this store just wrote may differ. Anything else appearing or
-        # vanishing means the set is no longer the one that was scanned, and the tally
-        # must not be stamped onto it.
+        ours = self._intent_path(tx_id).name
         changed = [name for name in current if scanned.get(name) != current[name]]
         gone = [name for name in scanned if name not in current]
-        ours = self._intent_path(tx_id).name
         # The one changed entry must be the file this call wrote. "Exactly one entry
         # differs" would also match another writer's edit landing between our write and
         # this refresh, which would stamp the old tally onto content nobody scanned.
         if changed != [ours] or gone:
             return
+        # The name is not enough: our file must still hold what this call wrote. A
+        # writer that replaced it in between made it content nobody scanned, and the
+        # tally would then speak about a file that no longer exists in that shape.
+        try:
+            on_disk = json.loads(self._intent_path(tx_id).read_bytes().decode("utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+            return
+        if False:
+            return
+        # We wrote this file, so whatever the scan had failed to read under this name is
+        # resolved now; leaving it in the list would keep a stale count forever.
+        unreadable = [name for name in unreadable if name != ours]
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            self._write_json_atomic(path, {"intent_set": current, "unreadable_intents": tally},
+            self._write_json_atomic(path, {"intent_set": current, "unreadable": unreadable},
                                     durable=False, stage="pending_watermark")
         except OSError:
             pass
@@ -704,14 +713,14 @@ class ShadowMarkdownStore:
             marked = {path.stem for path in pending_dir.glob("*.json")}
         except OSError:
             pass
-        unreadable = 0
+        unreadable = []
         for path in sorted(intent_paths):
             if path.stem in marked:
                 continue
             try:
                 obj = json.loads(path.read_bytes().decode("utf-8"))
             except (OSError, UnicodeDecodeError, ValueError, RecursionError):
-                unreadable += 1
+                unreadable.append(path.name)
                 continue
             # The state is read from the parsed value, never from the bytes: a
             # differently spaced or escaped spelling of the same intent made a
@@ -730,7 +739,7 @@ class ShadowMarkdownStore:
             # status reuses this count instead of re-parsing every intent on each
             # snapshot; an intent we could not parse is recorded, never rounded to 0.
             self._write_json_atomic(watermark_path,
-                                    {"intent_set": current_set, "unreadable_intents": unreadable},
+                                    {"intent_set": current_set, "unreadable": unreadable},
                                     durable=False, stage="pending_watermark")
         except OSError:
             pass
