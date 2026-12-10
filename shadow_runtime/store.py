@@ -641,12 +641,14 @@ class ShadowMarkdownStore:
             marked = {path.stem for path in pending_dir.glob("*.json")}
         except OSError:
             pass
+        unreadable = 0
         for path in sorted(intent_paths):
             if path.stem in marked:
                 continue
             try:
                 obj = json.loads(path.read_bytes().decode("utf-8"))
             except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+                unreadable += 1
                 continue
             # The state is read from the parsed value, never from the bytes: a
             # differently spaced or escaped spelling of the same intent made a
@@ -662,7 +664,10 @@ class ShadowMarkdownStore:
                                     {"tx_id": tx_id}, durable=False, stage="pending_marker")
         try:
             watermark_path.parent.mkdir(parents=True, exist_ok=True)
-            self._write_json_atomic(watermark_path, {"intent_count": len(intent_paths)},
+            # status reuses this count instead of re-parsing every intent on each
+            # snapshot; an intent we could not parse is recorded, never rounded to 0.
+            self._write_json_atomic(watermark_path,
+                                    {"intent_count": len(intent_paths), "unreadable_intents": unreadable},
                                     durable=False, stage="pending_watermark")
         except OSError:
             pass
