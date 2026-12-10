@@ -13,6 +13,8 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-61 | P2 | 生命周期 | 两次 `Write.modify` 后旧版 meta 的 `state` 仍是 `active`（盘上 3 份 active 标签，manifest 只认 rev3）。对照 `Govern.correct_revision` 会把旧版标 `superseded`（store.py:1596），`Write.modify`（store.py:1157）没有这一步；`status` 只比 `node_revisions` 与 `expected_revisions`，不校验 active 标签数 | OPEN |
+| V2-62 | P2 | 时间语义 | `Write.modify` 之后，早于新版生效时刻的检索静默变空：T1 写 rev1、T1 检索 1 条；T3 modify 后，T1 检索 0 条、T3 检索 1 条。旧版 `effective.end` 未闭合（仍 2030-01-01，与新版重叠），调用方无法区分「那时确实没有」与「有但不可达」 | OPEN |
 | V2-60 | P3 | 接口面 | 直接调 `store.execute` 时，「写入方不在自己的 `reader_ceiling` 里」被答成 `NOT_FOUND_OR_DENIED / authenticate`（修后 `INVALID_ARGUMENT / fix_input`）。CLI/MCP 入口层因 V2-05 早有检查而不受影响，但绕过适配器直调 store 的路径是缺口 | FIXED |
 | V2-58 | P2 | 审计 | 一个库里出现第二个租户记录后，**第一个租户的已提交事务不再可重放**：`inspect_audit(expected_tenant)` 把别的租户的审计行判成 `foreign_rows > 0 → integrity_failure`。实测：只有 `local` 时写入/重放 ok；加一个 `other` 写一条后，`local` 的重放变 `AUDIT_FAILED`，`status` 的 `audit_state` 变 `integrity_failure`，`recover` 报 `integrity_failure: true`——而 `get` 仍 ok（能读但不能再写） | FIXED |
 | V2-54 | P2 | 幂等 | 我上一轮修 V2-42 时把 `expires_at` 从游标里扔了：`cur-<摘要>.<offset>` 不含签发过期时刻，解码也不查 `now`。签发时 `expires_at=1796084200`，用「后来重新认证、`expires_at` 更晚」的上下文在 `now=1796086200` 取第二页仍成功——**游标成了永久凭证** | FIXED |
@@ -785,3 +787,39 @@ local 拿 other 的 token 查回执 → RECOVERY_UNCERTAIN（不当成自己的�
 `surface.write_request` 在入口层早就有这条检查（V2-05），所以 CLI/MCP 路径本来就没问题；**绕过它直接调 store 的路径才是缺口**。现在两处判据一致。
 
 门禁：670 tests PASS（新增 test_r19 覆盖两支判据 + 确认被拒的两次调用都没落盘）。
+
+### 第 27 轮：补「未测」项，撞出两条真问题（V2-61 / V2-62）
+
+按第 26 轮定的纪律，继续补清单里的「未测」。前两项通过，第三项查出问题。
+
+**通过的两项**
+
+- **orphan / unattributed 口径**（V2-61 之前我一直没独立验过）：本租户的清单外修订 → `orphan_revisions=1`；把 meta 里的 `tenant` 改成别的 → `orphan_revisions=0`、`store_wide.orphan_unattributed=1`。**分租户口径是对的**。
+- **多修订分支可达性**（V2-11 一直标 DESIGN「公开入口不可达」）：`Govern.correct_revision` 与 `Write.modify` 在 store 层都能把 `active_revision` 推过 1，status 的 `node_revisions` 跟着涨（2、3）。**分支是可达的，只是 CLI/MCP 没开**。这一点等于是把 V2-11 的判定从「不可达」修正成「可达但未开放」——**不新增编号，改的是既有条目的描述**。
+
+**V2-61（P2，未修）两次 `Write.modify` 之后，旧版 meta 仍标 `active`**
+
+```text
+Write.create rev1
+Write.modify → rev2  （旧版 rev1 meta: state 仍是 "active"）
+Write.modify → rev3  （rev1、rev2 全是 "active"）
+盘上 active 标签数 = 3，而 manifest 只认 rev3 是 active
+```
+
+对照：`Govern.correct_revision` **会**把旧版标成 `superseded`（store.py:1596），`Write.modify` 那条路径**没有这一步**（store.py:1157 的 `meta_changes` 只含新版）。两条改修订的路径对同一件事给了不同答案。
+
+后果：任何按「state == active」枚举修订的消费方，在 modify 过的节点上会看到多份「当前版本」。`status` 不报——它只数 `node_revisions` 与 `expected_revisions` 是否相等，不校验 active 标签数。
+
+**V2-62（P2，未修）modify 之后，早于新版生效时刻的查询静默变空**
+
+```text
+T1 写 rev1（effective 起点 T1）→ 在 T1 检索 "alpha" 得到 1 条
+T3 做 Write.modify（effective 起点 T3）→ 在 T1 检索 "alpha" 得到 0 条
+                                → 在 T3 检索得到 1 条（rev2）
+```
+
+**修前那条记录在 T1 是存在的、且当时可读**。改了一次之后，历史时刻的检索变成空——但没有报错、没有 `coverage` 提示，调用方只能看到 `records: 0`，无法区分「那时确实没有」与「有但不可达」。
+
+这和 V2-12（未来时刻写入）是同一类问题的另一面：**生效轴的区间没有在旧版上闭合**（旧版 `effective.end` 仍是 `2030-01-01`，与新版重叠），而检索按「当前修订的生效区间」判可见性，于是旧版在它自己曾经有效的时段里反而不返回。
+
+两条都还没修：V2-62 要动的是「读路径怎么选修订」，不是加一个判断，得先定语义（旧版在生效期内该不该返回）；V2-61 相对小，但也得先确认「modify 是否应当把旧版标 superseded」这个契约问题。**这两条我下一轮先做理论判断再动手**，不猜。
