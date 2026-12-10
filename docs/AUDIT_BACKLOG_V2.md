@@ -22,7 +22,7 @@
 | V2-54 | P2 | 幂等 | 我上一轮修 V2-42 时把 `expires_at` 从游标里扔了：`cur-<摘要>.<offset>` 不含签发过期时刻，解码也不查 `now`。签发时 `expires_at=1796084200`，用「后来重新认证、`expires_at` 更晚」的上下文在 `now=1796086200` 取第二页仍成功——**游标成了永久凭证** | FIXED |
 | V2-55 | P2 | 审计 | V2-50 的锚用字节匹配 `b'"state": "complete"'`：`{"state":"pending","meta":{"state":"complete"}}` 被数成已提交（实测 3≠2）；改成解析后，锚又数错了对象（intent 的 `receipt.audit_state` 写在审计之前恒为 missing），把「审计 append 失败」的健康库报成 `corrupt`（`test_audit_failure_receipt` 红）。锚必须数 token 台账里「声称有审计行」的事务 | FIXED |
 | V2-56 | P3 | 接口面 | `--cursor ""` 走 `if cursor:` 分支，静默返回第一页而不是报错；调用方拿到的是「第一页」而非「游标无效」 | FIXED |
-| V2-57 | P3 | 接口面 | 游标可伪造：`_sha_obj` 是无密钥 SHA-256，知道绑定值的调用方能为任意 offset 重算摘要。**我判 DESIGN**：offset 只能移动已授权结果集的起点，每页仍逐条 `can_read`，拿不到未授权记录；防伪造要引入跨进程持久密钥与轮转，量级不同；**第 29 轮取证升级（从「声称」到「实测」）**：调用方用响应里公开的 `snapshot_ref` 加自己发出的请求，可**精确复现服务端签发的游标**（`mine_matches_server: true`），并为任意 offset 造出被接受的游标：offset=3 与 6 正常返页、offset=9 与 15 返空页。结论不变（只移动自身已授权结果集的页位置），但「可伪造」现在是读数不是推断 | DESIGN |
+| V2-57 | P3 | 接口面 | 游标可伪造：`_sha_obj` 是无密钥 SHA-256，知道绑定值的调用方能为任意 offset 重算摘要。**我判 DESIGN**：offset 只能移动已授权结果集的起点，每页仍逐条 `can_read`，拿不到未授权记录；防伪造要引入跨进程持久密钥与轮转，量级不同；**第 29 轮取证升级（从「声称」到「实测」）**：调用方用响应里公开的 `snapshot_ref` 加自己发出的请求，可**精确复现服务端签发的游标**（`mine_matches_server: true`），并为任意 offset 造出被接受的游标：offset=3 与 6 正常返页、offset=9 与 15 返空页。结论不变（只移动自身已授权结果集的页位置），但「可伪造」现在是读数不是推断；定案（第 31 轮）：不加密钥。理由——游标不授予权力（每页逐条 can_read，伪造只移动本身可见结果集的起点）；过期时间是给守规客户端的软边界而非安全边界；加密钥要付出跨进程持久密钥、轮换与「密钥被删」新篡改面，换零增量保密性。已在 RUNTIME_API_CONTRACT_ZH.md 写明「游标不是凭证」 | DESIGN |
 | V2-51 | P1 | 恢复 | `Operation.cancel` 对**已提交**的 token 抛 `ValueError: INVALID_ENVELOPE: receipt scope`：分支把 scope 写成 `cancel` 却带 `historical_receipt`，而信封只允许 `mutation`/`receipt` 带回执。走 CLI 时被折成 `INTEGRITY_FAILURE` / `inspect_store`，**看起来像库坏了** | FIXED |
 | V2-52 | P2 | 文档 | V2-50 给 `store_status` 加了 `audit_state`/`audit_entries`，但 `status_schema` 仍写 4、`docs/MCP.md` 字段表无这两行。客户端按 schema 判断字段集，字段变了不升版本等于骗客户端 | FIXED |
 | V2-50 | P2 | 审计 | 删掉 `audit/audit.jsonl` 后，**没有任何东西记得曾经有过审计**：下一次写入从 `seq 1`、`prev_sha 000…` 重新开链，旧记录的回执被重新判成 `audit_state: ok`。实测：3 条记录 → 删日志 → 写第 4 条 → 链只有 1 行（seq 1）→ `recover_token_state(t0)` 回 `audit_state: ok` / `integrity_failure: false`；`status` 全程 `healthy / verified` | FIXED |
@@ -914,3 +914,25 @@ status:     healthy / verified ← 修前它照样报绿
 ```
 
 门禁：673 tests PASS（新增 test_status_is_not_healthy_while_a_transaction_is_unresolved）。
+
+### 第 31 轮：修 V2-63，并把游标问题定成「文档结论」而不是「加密钥」
+
+**V2-63（P3 → FIXED）锚的字节预筛漏数**
+
+复核者给的反例实测成立。修法：去掉预筛、逐文件解析。**成本实测不是问题**——800 条台账（806 KB）带预筛 6.9 ms、全解析 6.6 ms，因为读文件才是成本、解析不是；整体 status 62 ms。顺带把函数改名 `count_audited_commits`（原名说数 intent，实际数 token 台账）。
+
+复验：只有转义拼写的 token 文件 → 计数 1（修前 0）；把台账改写成转义拼写再删审计日志 → `chain failed / corrupt / audit_chain_reset`（修前 `missing`）。新用例在旧实现上是红的。
+
+**V2-57（DESIGN）定案：不加密钥，改成写清「游标不是凭证」**
+
+复核者两次提这条：`_sha_obj` 无密钥，调用方可重算摘要、改大签发过期时刻。我上一轮只写了「判 DESIGN」，这一轮把理由做实：
+
+- **游标不授予任何权力**。它只固定续页位置与绑定；每一页都按当次上下文逐条 `can_read`。伪造 offset 只能移动调用方**本就可见**结果集的起点——跳过自己的第一页，不产生任何新读取。
+- **过期时间是软边界**。它是给守规客户端的约束（避免无限期续用旧快照），不是安全边界；能重算摘要的调用方本来就能绕开它。
+- **加密钥的代价不对等**。要引入跨进程/跨主机持久密钥、密钥丢失与轮换的处理、以及「密钥被删」这个新的篡改面，换来的是**零增量保密性**。相对地，我要付出的是一条新的失败模式。
+
+所以结论落在文档而不是代码：在 `RUNTIME_API_CONTRACT_ZH.md` 的读契约里补一句——游标不是凭证，绑定摘要不带密钥，过期时间是软边界，越权由逐条授权保证、不由游标保证。
+
+**这条我改的是判断，不是实现。** 之前「判 DESIGN」等于把问题挂在那儿；现在它有了理由和文档落点。
+
+门禁：673 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
