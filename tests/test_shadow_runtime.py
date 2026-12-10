@@ -11,6 +11,7 @@ import unittest
 from framework.spec import ROOT, canonical
 from shadow_runtime.audit import inspect_audit
 from shadow_runtime.durability import probe_platform_durability
+from shadow_runtime import surface
 from shadow_runtime.store import InjectedCrash, ShadowMarkdownStore, count_audited_commits
 
 A = "2024-01-01T00:00:00Z"
@@ -342,6 +343,24 @@ class ShadowRuntimeR01ToR09Tests(unittest.TestCase):
             self.assertEqual((out2["error_code"], out2["next_action"]), ("NOT_FOUND_OR_DENIED", "authenticate"))
             # Nothing was written by either rejected call.
             self.assertEqual(list((pathlib.Path(tmp) / "nodes").rglob("*.md")), [])
+
+    def test_r22_bookmark_only_advances_for_the_file_we_wrote(self):
+        """A concurrent edit must not ride along on our own write."""
+        with tempfile.TemporaryDirectory() as tmp:
+            s = ShadowMarkdownStore(tmp, synthetic=True)
+            s.execute(write_req("t1", "alpha body"), ctx("alice"), 10)
+            s.execute(write_req("t2", "beta body"), ctx("alice"), 11)
+            bookmark = pathlib.Path(tmp) / "index" / "pending_scan.json"
+            recorded = json.loads(bookmark.read_text(encoding="utf-8"))
+            # Someone else damages an intent and then our write refreshes the bookmark:
+            # two entries now differ, so the tally must not be advanced.
+            victim = sorted((pathlib.Path(tmp) / "intents").glob("*.json"))[0]
+            victim.write_bytes(victim.read_bytes()[:-1] + b"\x00")
+            s._refresh_scan_bookmark("t2")
+            after = json.loads(bookmark.read_text(encoding="utf-8"))
+            self.assertEqual(after, recorded)
+            status = surface.store_status(tmp, "local")
+            self.assertEqual(status["unreadable_intents"], 1)
 
     def test_r21_prepared_intent_is_indexed_whatever_its_spacing(self):
         """A prepared transaction must be found by its parsed state, not its bytes."""
