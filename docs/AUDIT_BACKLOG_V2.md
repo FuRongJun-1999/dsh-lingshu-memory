@@ -13,6 +13,8 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-63 | P3 | 审计 | 锚的字节预筛 `b"committed" not in raw: continue` 会漏掉合法 JSON：`{"commit_status":"committ\u0065d"}` 语义上等于 committed 但字节里没有 `committed`。实测该文件与缺失的审计日志并存时计数 0（预期 1），`chain_verdict` 误报 `missing` 而非 `failed`——**漏报截断** | OPEN |
+| V2-64 | P2 | 审计 | 我上一轮修 V2-61 时引入的崩溃窗口：旧 meta 已写 `superseded`、manifest 未换时崩溃，留下 manifest 指 rev1 而 rev1 meta 是 superseded、rev2 meta 是 active、intent 停在 prepared。`_build_graph_nodes` 会抛 `INTEGRITY_FAILURE`，但 **status 修前仍报 healthy/verified**（恢复只在下次真实操作时才跑）。已修：status 加 `pending_transactions`，非 0 时降为 `indeterminate / recovery_pending`，`status_schema` 5→6 | FIXED |
 | V2-61 | P2 | 生命周期 | 两次 `Write.modify` 后旧版 meta 的 `state` 仍是 `active`（盘上 3 份 active 标签，manifest 只认 rev3）。对照 `Govern.correct_revision` 会把旧版标 `superseded`（store.py:1596），`Write.modify`（store.py:1157）没有这一步；`status` 只比 `node_revisions` 与 `expected_revisions`，不校验 active 标签数 | FIXED |
 | V2-62 | P3 | 时间语义 | `Write.modify` 之后，早于新版生效时刻的检索静默变空：T1 写 rev1、T1 检索 1 条；T3 modify 后，T1 检索 0 条、T3 检索 1 条。旧版 `effective.end` 未闭合（仍 2030-01-01，与新版重叠），调用方无法区分「那时确实没有」与「有但不可达」；现象补充（第 28 轮判 DESIGN）：读路径只服务 manifest 的当前修订（QUICKSTART.md:39「read 只回正文与定位符，不回历史修订」、CAPABILITY_GRAPH.md:54「当前输入不支持指定历史修订」），所以「当前修订生效区间不覆盖该时刻」与「那时没有记录」在响应里都是 records: 0。契约没承诺历史读，因此不算契约违约；缺陷是两种含义不可区分。可选修法：(a) records 为空且存在旧修订覆盖该时刻时给出 coverage/gap 标记；(b) 文档明写「早期时刻检索为空是预期」。两者都要先定语义，故记 DESIGN，本轮不改读路径 | DESIGN |
 | V2-60 | P3 | 接口面 | 直接调 `store.execute` 时，「写入方不在自己的 `reader_ceiling` 里」被答成 `NOT_FOUND_OR_DENIED / authenticate`（修后 `INVALID_ARGUMENT / fix_input`）。CLI/MCP 入口层因 V2-05 早有检查而不受影响，但绕过适配器直调 store 的路径是缺口 | FIXED |
@@ -865,3 +867,50 @@ T3 做 Write.modify（effective 起点 T3）→ 在 T1 检索 "alpha" 得到 0 �
 查了 `framework/model.py:85`：derived 边会把读者集合与前提做交集（`readers &= sub.readers`），而 node-2 派生自只有 alice 可读的 node-1，所以 bob 被正确地挡住。再去查文档：`SECURITY_MODEL.md:4`「派生读主体集合不得超出自身与所有 derived 前提的交集」。**规则有文档、行为正确，不是缺陷。** 我没把它记进清单。
 
 本轮没有新增发现，这一点如实写：**补测的目的是排除，不是每次都要挖出东西。**
+
+### 第 30 轮：第 2 批 GPT 复核（6 条：3 条对、1 条真问题、2 条信息不足）
+
+把 V2-54/55/56/58/60/61 这批修复的 diff 交给复核者。它的回答：
+
+| 条目 | 复核意见 | 我的核验 |
+|---|---|---|
+| V2-54 | **信息不足**：`_sha_obj` 若是无密钥哈希、调用方能重建绑定字段，则 500 到期的游标可改成 900 重算摘要，在 600 时通过 | **确认成立**（与 V2-57 同根）。过期时间只约束不改代码的客户端 |
+| V2-55 | **有问题**：字节预筛会漏掉合法 JSON——`{"commit_status":"committ\u0065d",...}` 里没有 `committed` 字节，被跳过 | **实测成立**：计数 0，预期 1（记 V2-63） |
+| V2-56 | 对 | 复验通过 |
+| V2-58 | 对（外租户行计入全链 count，`foreign_rows` 单独计数） | 复验通过 |
+| V2-60 | 对（两条件同时不满足时优先报 `INVALID_ARGUMENT`） | 复验通过 |
+| V2-61 | **信息不足**：缺 `meta_changes` 落盘与恢复代码，无法确认「旧 meta 已写 superseded、manifest 仍指旧修订」时崩溃后是否一致 | **实测确有缺口**（记 V2-64） |
+
+**V2-63（P3，未修）锚的字节预筛漏数**
+
+`count_committed_intents` 先用 `b"committed" not in raw: continue` 跳过文件。JSON 允许 `\u0065` 转义，于是 `{"commit_status":"committ\u0065d"}` 这种**语义上等于 committed** 的文件被跳过。实测：该文件存在、审计日志被删时，计数 0（预期 1），`chain_verdict` 因此仍报 `missing` 而不是 `failed`——**漏报截断**。
+
+这条只在「token 台账不是由本仓写出」时才可能发生（本仓的 `json.dumps` 不转义 ASCII）。判 P3 而非 P2，但它属于「宁可漏过也要快」的取舍，而漏的方向正是最不该漏的。
+
+**V2-64（P2，已修）我上一轮引入的崩溃窗口**
+
+`Write.modify` 现在要改两处 meta（新版 active + 旧版 superseded）。如果在**旧 meta 已写成 superseded、manifest 还没换**时崩溃：
+
+```text
+manifest:   active_revision=1 (state active)
+rev1 meta:  superseded        ← 与 manifest 矛盾
+rev2 meta:  active            ← manifest 未引用
+intent:     prepared          ← 留在盘上
+status:     healthy / verified ← 修前它照样报绿
+```
+
+实测：这种状态下 `_build_graph_nodes` 直接抛 `INTEGRITY_FAILURE: meta/manifest mismatch for node-1`；但 `status` 与 `Read.search` **照常作答**（status 报 healthy、search 还能返回 rev1）。恢复只在**下一次真实操作**时才发生（`_recover_pending_transactions` 不在 `__init__` 里），恢复本身是对的（rollback 把 rev1 还原成 active、删掉 rev2、intent 置 aborted）。
+
+所以缺口不是「恢复坏了」，而是**status 在恢复前对未完成事务报绿**——一个自称机器可读的四态判定，把「读路径会拒绝的状态」报成 healthy。
+
+修法：status 增加 `pending_transactions`（数 `intents/pending/` 里对应 intent 状态非 complete/aborted 的标记），非 0 时把 healthy/empty 降为 `indeterminate / recovery_pending`；`status_schema` 5 → 6。
+
+复验：
+
+```text
+正常库            → healthy / verified / pending 0 / schema 6
+崩溃后（恢复前）  → indeterminate / recovery_pending / pending 1
+一次读触发恢复后  → healthy / verified / pending 0
+```
+
+门禁：673 tests PASS（新增 test_status_is_not_healthy_while_a_transaction_is_unresolved）。
