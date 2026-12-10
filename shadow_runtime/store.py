@@ -484,14 +484,14 @@ class ShadowMarkdownStore:
         # re-parse every intent on each snapshot. Only the fingerprint moves: the
         # unreadable tally stays as of the last real scan, and an intent we just wrote
         # is readable by construction.
-        self._refresh_scan_bookmark()
+        self._refresh_scan_bookmark(tx_id)
         if sealed["state"] in ("complete", "aborted"):
             self._clear_pending_marker(tx_id)
         intent.clear()
         intent.update(sealed)
         return sealed
 
-    def _refresh_scan_bookmark(self) -> None:
+    def _refresh_scan_bookmark(self, tx_id: str) -> None:
         """Move the bookmark forward by exactly our own write, or not at all.
 
         The tally belongs to the set that was scanned. Stamping that tally onto a
@@ -515,7 +515,11 @@ class ShadowMarkdownStore:
         # must not be stamped onto it.
         changed = [name for name in current if scanned.get(name) != current[name]]
         gone = [name for name in scanned if name not in current]
-        if len(changed) != 1 or gone:
+        ours = self._intent_path(tx_id).name
+        # The one changed entry must be the file this call wrote. "Exactly one entry
+        # differs" would also match another writer's edit landing between our write and
+        # this refresh, which would stamp the old tally onto content nobody scanned.
+        if changed != [ours] or gone:
             return
         try:
             path.parent.mkdir(parents=True, exist_ok=True)

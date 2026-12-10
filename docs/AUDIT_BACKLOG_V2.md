@@ -13,6 +13,7 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-79 | P2 | 审计 | 水位刷新守卫的判据是「恰好一个条目不同」，没有核对那一个是不是本次调用写的文件：并发写者在刷新前改同一文件（或改别的文件）都会被盖章成「已扫过」，旧 `unreadable_intents` 覆盖新状态 → status 快路径报健康。修法与验证：守卫改为「不同的条目必须就是 `_intent_path(tx_id)`」，新增 test_r22 并**先验能红**（把守卫改回 `len(diff)!=1` 即红） | FIXED |
 | V2-75 | P2 | 审计 | status 的快路径比对的是「条数」而不是指纹：上一轮只改了 store.py 的索引快路径，`surface.py` 里 status 那处漏改，于是「同一批文件、内容变坏、条数不变」仍漏报（截断一条 complete intent，修前报 healthy / unreadable_intents 0）。修后 status 与索引用同一个逐文件映射 | FIXED |
 | V2-76 | P2 | 审计 | 指纹只含 (名字, 大小, mtime)：覆盖成等长坏 JSON 再还原 mtime 三者都不变，status 报 healthy。修后加入 `st_ctime_ns`（POSIX 上随任何写入或权限变化移动，用户态设不回去），同一反例改为报 indeterminate / intent_ledger_unreadable。**Windows 上 ctime 是创建时间不移动**，该路径按已知边界记，不当作已防护 | FIXED |
 | V2-77 | P2 | 审计 | `_refresh_scan_bookmark` 把当前整批文件的指纹配上旧的未读计数：扫描与本进程写之间若冒出坏的、无标记 JSON 会被盖章成「没问题」。第一版守卫「条数 == 扫描条数 + 1」不成立（同一事务写两次 intent，第二次条数不变 → 守卫挡住 → 水位停旧指纹 → status 回落全量解析，实测仍是 274 ms）。改为逐文件映射，仅当「恰好本进程刚写的那个文件不同且无文件消失」才推进；改后 status 67.6 ms / pending 计数 3.3 ms | FIXED |
@@ -1274,3 +1275,49 @@ current_entry: [3366, 1796890749151999893, 1796890749157695242]   ← ctime 变�
 两次「修了等于没修」都是我没验到位：第一次漏改一处代码（改 store 没改 surface），第二次守卫条件没考虑同一事务写两次。**两次都是复核者的反例把我拉回来的**——我自己那两轮探针都「看起来通过」，因为我测的是我以为被我改到的地方。
 
 门禁：675 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
+
+### 第 39 轮：复核第 7 批——守卫的判据又不够具体（V2-79）
+
+这一批三条，A 命中、B/C 是边界需要写清。
+
+**V2-79（P2，已修）刷新水位的守卫没核对「变的是不是我写的那个文件」**
+
+我上一轮的守卫是「当前映射里恰好一个条目不同、且没有文件消失」。复核者的反例：
+
+```text
+扫描后 → 本进程写完 intent A → 刷新前，另一个有目录写权限的进程把 A 改成同长度的坏 JSON
+当前映射里仍只有 A 与扫描映射不同 → 守卫放行 → 旧的 unreadable_intents(0) 被盖到新映射上
+→ 后续 status 快路径报健康
+```
+
+修法：把 `tx_id` 传进去，要求「不同的那一个条目**就是**本次调用写的那个文件」：
+
+```python
+ours = self._intent_path(tx_id).name
+if changed != [ours] or gone:
+    return
+```
+
+新增 `test_r22`：先正常写两条，再损坏其中一个 intent，然后调刷新——水位必须**不变**。**先验它能红**：把守卫改回 `len(changed) != 1`，该用例立刻红（断言水位相等失败），改回来即绿。
+
+**B（边界，已写进文档）ctime 不是跨文件系统的版本号**
+
+复核者说：容器通常沿用宿主语义，但网络文件系统、缓存与时间戳精度可能让变化延迟或暂时不可见。最坏是内容改坏而 size/mtime/观测到的 ctime 都与水位相同 → 复用旧台账漏报。**这不是能靠代码消灭的边界**，只能写清：水位是漂移检测，不是跨文件系统的篡改证明；权威路径始终是全量解析。
+
+**C（边界，已知）失配回落可被反复触发**
+
+有目录写权限的人反复触碰 intents/ 就能让每次 status 都失配、每次都付 210 ms。status 是只读快照，不刷新水位，所以失配会持续到写路径重扫。**触发前提是对该目录有写权限**；有那个权限的人本来就能改任何东西。记成边界，不改设计。
+
+**顺带一个通过项：token 重放跨策略代际**
+
+```text
+写 t1（committed）→ change_policy（policy_generation 1→2）
+旧上下文重放同一 token → ok（回原回执）
+新上下文重放 → ok / committed / active
+同 token 换正文 → TOKEN_PAYLOAD_CONFLICT
+Read.receipt → ok / committed / active
+```
+
+重放既不走「代际必须刷新」那条路径，也不把正文冲突当成重放通过——**幂等与权限分开判**，这个是对的。
+
+门禁：678 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
