@@ -13,6 +13,7 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-58 | P2 | 审计 | 一个库里出现第二个租户记录后，**第一个租户的已提交事务不再可重放**：`inspect_audit(expected_tenant)` 把别的租户的审计行判成 `foreign_rows > 0 → integrity_failure`。实测：只有 `local` 时写入/重放 ok；加一个 `other` 写一条后，`local` 的重放变 `AUDIT_FAILED`，`status` 的 `audit_state` 变 `integrity_failure`，`recover` 报 `integrity_failure: true`——而 `get` 仍 ok（能读但不能再写） | FIXED |
 | V2-54 | P2 | 幂等 | 我上一轮修 V2-42 时把 `expires_at` 从游标里扔了：`cur-<摘要>.<offset>` 不含签发过期时刻，解码也不查 `now`。签发时 `expires_at=1796084200`，用「后来重新认证、`expires_at` 更晚」的上下文在 `now=1796086200` 取第二页仍成功——**游标成了永久凭证** | FIXED |
 | V2-55 | P2 | 审计 | V2-50 的锚用字节匹配 `b'"state": "complete"'`：`{"state":"pending","meta":{"state":"complete"}}` 被数成已提交（实测 3≠2）；改成解析后，锚又数错了对象（intent 的 `receipt.audit_state` 写在审计之前恒为 missing），把「审计 append 失败」的健康库报成 `corrupt`（`test_audit_failure_receipt` 红）。锚必须数 token 台账里「声称有审计行」的事务 | FIXED |
 | V2-56 | P3 | 接口面 | `--cursor ""` 走 `if cursor:` 分支，静默返回第一页而不是报错；调用方拿到的是「第一页」而非「游标无效」 | FIXED |
@@ -707,5 +708,47 @@ V2-50 的修法要在每次判定时数一遍已提交 intent。800 条库上的
 **它说得对，但我不打算改**——理由：游标里唯一的可变部分是 offset，它只能移动「已授权结果集」的起点。每一页仍然按当次上下文逐条鉴权（`_read_locked` 每次重建节点图并 `can_read`），伪造 offset 拿不到任何没授权的记录，代价只是跳页。要真防伪造就得引入跨进程持久密钥与密钥轮转，那是另一个量级的设计，且与本轮任何已修项无关。已在清单里写为 DESIGN，连同理由。
 
 **我也承认一处它说得含糊我不照改的**：它说「若扫描没共用锁或一致快照，也可能先读到 10 条审计再读到第 11 个 intent」。`store_status` 与 `recover` 都在写锁内（`_status_scan` 在 `ExclusiveFileLock` 里），这条前提不成立；但 `recover_token_state` 走 `with self._lock()` 也持锁，所以两边一致视图成立。
+
+门禁：670 tests PASS / SPECIFICATION TOOLS PASS / STAGE LEDGER PASS。
+
+### 第 25 轮：跨租户把审计判定搞坏了（V2-58）
+
+**V2-58（P2，已查实）：一个库里出现第二个租户的记录后，第一个租户的重放全部变坏**
+
+```text
+只有租户 local：写入 ok → 同 token 重放 ok → status healthy / audit_state ok
+再加一个租户 other 写一条：
+  local 的重放         → AUDIT_FAILED / reconcile_audit（修前 ok）
+  status(local)       → integrity_state healthy 但 audit_state integrity_failure
+  recover_token_state → audit_state failed / integrity_failure true
+  get(node-1)         → 仍 ok（读取不受影响）
+```
+
+根因：`inspect_audit(expected_tenant=...)` 把**任何**别的租户的审计行记成 `foreign_rows`，然后 `if foreign_rows > 0: integrity_failure`。但审计日志是**全库一份**（`audit/audit.jsonl`），而 `store_status` 本身就带 `counts_scope: this-tenant` 与 `store_wide`——这说明**同一个库里存多个租户是被支持的**。于是「合法的第二租户」被当成了「被篡改的行」。
+
+那条断言是 `test_r07` 第 6 项（`inspect_audit(p, expected_tenant="t2")` 必须 integrity_failure）。它编码的假设（一个库只有一个租户）与 `store_status` 的数据模型矛盾。
+
+**我判断这条是真缺陷**，不是设计选择：受影响的是**已提交事务的可重试性**（回执与重放都变成 AUDIT_FAILED），而 `can_read` 的读取路径不受影响——也就是说「能读但不能再写同样的内容」，这种矛盾没有合理设计意图。
+
+### 修复 13（V2-58 多租户共用审计日志）
+
+根因：`inspect_audit(expected_tenant=...)` 把**任何**别的租户的审计行记成 `foreign_rows`，然后 `if foreign_rows > 0: integrity_failure`。但审计日志是**全库一份**（`audit/audit.jsonl`），而 `store_status` 本身就带 `counts_scope: this-tenant` 与 `store_wide`——这说明同一个库里存多个租户是被支持的。于是「合法的第二租户」被当成了「被篡改的行」。
+
+修法：不再把外来租户行判成完整性失败，而是**计数上报**（`foreign_rows` 仍在返回值里）。原来那条「Foreign tenant row -> integrity_failure」的断言同步改成「state ok / foreign_rows 1」。
+
+Linux 复验：
+
+```text
+两租户共存       → chain ok / ok，status audit_state ok，锚 2
+                       （修前：chain integrity_failure，replay 变 AUDIT_FAILED）
+删审计日志       → chain failed / corrupt / audit_chain_reset，两个租户的 recover 都是 failed + integrity_failure true
+重建后截断成 1 行 → chain failed / corrupt
+```
+
+**这条是我在「复核者提过、我上轮标为未测」的地方查出来的**：复核者当时说「跨租户一致性未测」，我补测就撞上了。
+
+**为什么判它真缺陷而不是设计**：受影响的是**已提交事务的可重试性**——同一个租户写入成功，只因为另一个租户也写了，自己的重放就变成 `AUDIT_FAILED`。而读取路径不受影响，于是「能读但不能再写同样的内容」，这种矛盾没有合理设计意图。
+
+**残留边界**：外来租户行现在只计数不上报给 status 调用方（`audit_state` 不再因它变坏）。如果想看「这个库里还有别的租户的审计行」，只能直接读 `audit/audit.jsonl`——不在本条范围。
 
 门禁：670 tests PASS / SPECIFICATION TOOLS PASS / STAGE LEDGER PASS。

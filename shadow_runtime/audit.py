@@ -95,9 +95,11 @@ def inspect_audit(audit_path: pathlib.Path, *, expected_tenant: str | None = Non
             foreign_rows += 1
         seq = obj["seq"]
         prev_sha = obj["entry_sha"]
-    if foreign_rows > 0:
-        return {"state": "integrity_failure", "reason": "foreign_tenant_row", "count": seq, "last_seq": seq, "last_sha": prev_sha, "foreign_rows": foreign_rows}
-    return {"state": "ok", "count": seq, "last_seq": seq, "last_sha": prev_sha, "foreign_rows": 0}
+    # One store may legitimately hold several tenants; store_status itself reports
+    # "this-tenant" counts alongside "store_wide". Treating another tenant's row as
+    # tampering made every committed token in a shared store unreplayable, so the
+    # foreign count is reported rather than turned into a verdict.
+    return {"state": "ok", "count": seq, "last_seq": seq, "last_sha": prev_sha, "foreign_rows": foreign_rows}
 
 
 class PayloadFreeAuditLog:
