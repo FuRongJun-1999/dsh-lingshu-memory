@@ -89,7 +89,7 @@ class InjectedCrash(BaseException):
     """Simulated SIGKILL / power cut at an explicit transaction boundary."""
 
 
-def count_committed_intents(tokens_dir) -> int:
+def count_audited_commits(tokens_dir) -> int:
     """Count transactions that claim an audit row of their own.
 
     The intent's receipt is written before the audit append, so it cannot say whether
@@ -97,19 +97,17 @@ def count_committed_intents(tokens_dir) -> int:
     whose receipt says "ok" asserts that a row exists, and an append that failed is
     recorded as "failed" and is rightly absent from the log. Counting intents instead
     reported healthy stores as corrupt.
+
+    Every file is parsed. A byte prefilter cannot stand in for the parse: JSON allows
+    an escaped spelling of the same value ("committed"), and skipping the file
+    then undercounts, which is the one direction this anchor must not fail in.
     """
     import json as _json
     count = 0
     for path in pathlib.Path(tokens_dir).glob("*.json"):
         try:
-            raw = path.read_bytes()
-        except OSError:
-            continue
-        if b"committed" not in raw:
-            continue
-        try:
-            obj = _json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+            obj = _json.loads(path.read_bytes().decode("utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
             continue
         if type(obj) is not dict or obj.get("commit_status") != "committed":
             continue
@@ -131,7 +129,7 @@ def chain_verdict(root, tenant) -> tuple:
     root = pathlib.Path(root)
     info = inspect_audit(root / "audit" / "audit.jsonl", expected_tenant=tenant)
     state = info["state"]
-    if state in ("ok", "missing") and count_committed_intents(root / "tokens") > info["count"]:
+    if state in ("ok", "missing") and count_audited_commits(root / "tokens") > info["count"]:
         return "failed", info
     return state, info
 
