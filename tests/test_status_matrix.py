@@ -46,6 +46,20 @@ class StatusMatrixTests(unittest.TestCase):
     def body_paths(self):
         return sorted((self.root / "nodes").rglob("rev_*.md"))
 
+    def test_an_unparseable_intent_without_a_marker_is_still_reported(self):
+        """A transaction nobody will roll back must not read as a healthy store."""
+        self.init()
+        self.write()
+        stray = self.root / "intents" / "stray.json"
+        stray.write_text('{"state": "prepared", "tx_id": ', encoding="utf-8")
+        status = self.status()
+        self.assertEqual(status["unreadable_intents"], 1)
+        self.assertEqual(status["pending_transactions"], 0)
+        self.assertEqual(status["integrity_state"], "indeterminate")
+        self.assertEqual(status["integrity_detail"], "intent_ledger_unreadable")
+        stray.unlink()
+        self.assertEqual(self.status()["integrity_state"], "healthy")
+
     def test_status_is_not_healthy_while_a_transaction_is_unresolved(self):
         """A prepared intent leaves manifest and metadata disagreeing until recovery runs."""
         from shadow_runtime import surface
@@ -80,7 +94,7 @@ class StatusMatrixTests(unittest.TestCase):
         healthy = self.status()
         self.assertEqual((healthy["integrity_state"], healthy["integrity_detail"]), ("healthy", "verified"))
         # legacy fields keep their old meaning for readers that never heard of integrity_state
-        self.assertEqual(healthy["status_schema"], 6)
+        self.assertEqual(healthy["status_schema"], 7)
         self.assertEqual(healthy["node_revisions"], healthy["expected_revisions"])
         self.assertEqual(healthy["broken_count"], 0)
         self.assertTrue(healthy["manifest_valid"])

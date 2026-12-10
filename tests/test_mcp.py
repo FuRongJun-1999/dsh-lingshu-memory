@@ -500,7 +500,7 @@ class McpProtocolRegressionTests(unittest.TestCase):
         self.assertEqual(status["node_revisions"], 0)
         self.assertEqual(status["broken_count"], 12)
         self.assertEqual(len(status["broken_node_ids"]), 10)
-        self.assertEqual(status["status_schema"], 6)
+        self.assertEqual(status["status_schema"], 7)
         self.assertIn("store_wide", status)
         self.assertNotIn("shared", status)
         damaged.cleanup()
@@ -669,7 +669,7 @@ class StoreIntegrityStateTests(unittest.TestCase):
         self.write("t1", "alpha body")
         status = self.status()
         self.assertEqual(status["integrity_state"], "healthy")
-        self.assertEqual(status["status_schema"], 6)
+        self.assertEqual(status["status_schema"], 7)
         self.assertEqual(status["node_revisions"], status["expected_revisions"])
 
     def test_manifest_removed_with_data_is_corrupt(self):

@@ -141,11 +141,15 @@ def chain_verdict(root, tenant) -> tuple:
     info = inspect_audit(root / "audit" / "audit.jsonl", expected_tenant=tenant)
     state = info["state"]
     count, unreadable = audited_commit_stats(root / "tokens")
+    info = dict(info, unreadable_tokens=unreadable)
     if state in ("ok", "missing") and count > info["count"]:
+        # The shortfall is proven by rows we could read, so the chain really is shorter.
+        # The unreadable tally travels with the verdict: an operator reconciling the log
+        # needs both facts, and attributing this to the reset alone hides the other.
         return "failed", info
     if unreadable:
         # Cannot certify a chain against a ledger we could not read.
-        return "failed", dict(info, reason="ledger_unreadable", unreadable_tokens=unreadable)
+        return "failed", dict(info, reason="ledger_unreadable")
     return state, info
 
 
