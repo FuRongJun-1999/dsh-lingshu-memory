@@ -13,6 +13,9 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-71 | P2 | 审计 | `chain_verdict` 先判「读得出的审计提交数 > 链行数」，命中即返回 `failed` 并把 `unreadable` 丢掉：链短与台账读不出同时成立时只归因成 `corrupt / audit_chain_reset`，运维看不到「另有读不出的台账文件可能正是缺失记录的来源」。修后 `unreadable_tokens` 随 verdict 走，status 新增 `audit_ledger_unreadable` 字段（结论仍为 corrupt——链短已由读得出的行证明） | FIXED |
+| V2-72 | P3 | 审计 | 无标记且解析失败的 intent：`continue` → 不建标记 → 恢复不碰 → `pending 0` → healthy（即上轮记的 V2-68）。修法不写标记（那会让恢复抛 INTEGRITY_FAILURE 卡住整库，等于替使用者选「宁可停摆」），改为 status 报 `indeterminate / intent_ledger_unreadable` + `unreadable_intents` 计数，把事实交出去而不替人决定 | FIXED |
+| V2-73 | P3 | 文档 | 判据里「字节匹配只能漏在『多算』的方向」方向写反——V2-63 正是字节预筛把合法记录漏成「少算」。改为「无法证明语义时最多多算候选，不能少算掉合法记录；更好的做法是直接解析 JSON」 | FIXED |
 | V2-67 | P2 | 审计 | `_index_unfinished_intents` 用 `if b'"state": "prepared"' not in raw: continue` 判语义：把 prepared intent 用紧凑分隔符重写（密封仍有效，它算的是 canonical JSON）后，标记不再生成 → **崩溃恢复被静默关掉**，status 报 `healthy / pending 0`，而盘上 rev1=superseded、rev2=active、manifest 只认 rev1。与 V2-63 同一模式（用字节判语义），后果更重。修后改为解析取 state；成本实测：800 条 intent（74 MB）冷路径 222 ms、热路径 0.6 ms 未变 | FIXED |
 | V2-68 | P3 | 审计 | 同一函数里 intent 解析失败（损坏/编码坏/深嵌套）仍 `continue`，不写标记 → 恢复不碰、status 报 `pending 0`。**同一模式剩下的一处**。需先定政策：损坏 intent 应失败关闭（写标记→恢复抛 INTEGRITY_FAILURE）还是忽略（现状）。前者与库里「损坏 token 记录即 INTEGRITY_FAILURE」一致，但会让一个脏文件卡住整库 | DESIGN |
 | V2-65 | P3 | 审计 | 孤儿 pending 标记（`intents/pending/x.json` 存在、`intents/x.json` 缺失）被当成「没有未完成事务」：修前 `healthy / pending_transactions 0`，实际是**用读不出的那个文件本身来证明没事**。修后计入 pending → `indeterminate / recovery_pending / 1` | FIXED |
@@ -1122,3 +1125,62 @@ STAGE LEDGER: FAIL / SPECIFICATION TOOLS: FAIL（同一原因）
 **为什么写进文档而不是只写进清单**：这条不是某一处代码的补丁，是审查这类代码时该问的问题。写进 `RECOVERY.md` 它才在下次（不论谁）改这块代码时起作用。
 
 门禁：674 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
+
+### 第 36 轮：GPT 复核第 4 批，两条意见（都已处理）
+
+复核第 4 批（V2-65/66/67 + RECOVERY.md 判据）。它给 V2-65「对」，另外三条都有意见。
+
+**V2-71（P2，已修）链短与台账读不出同时成立时，只归因成「链被重置」**
+
+`chain_verdict` 先判「读得出的审计提交数 > 链行数」，命中就直接返回 `failed`，把 `unreadable` 丢掉。于是下面这种局面：
+
+```text
+audit.jsonl 缺失或 0 行；tokens/a.json 合法 committed+audit ok；tokens/b.json 读不出
+→ 返回 failed（无 reason），status 报 corrupt / audit_chain_reset
+```
+
+运维看到「链被重置」就去查链，**但另有一个读不出的台账文件，它可能正是那条缺失记录的来源**。修法：`unreadable_tokens` 计数跟着 verdict 一起走，status 新增 `audit_ledger_unreadable` 字段。复验：
+
+```text
+链短 + 台账读不出 → corrupt / audit_chain_reset，audit_ledger_unreadable = 1（两个事实同时可见）
+```
+
+为什么保留 `corrupt` 而不是改成 indeterminate：**链短这件事由读得出的行证明了**，说 corrupt 是站得住的；错的只是「不告诉你还有读不出的文件」。所以我补的是可见性，不是改结论。
+
+**V2-72（P3，已修）无标记且解析失败的 intent，让库自报健康**
+
+这正是我上一轮记成 DESIGN（V2-68）的那条：解析失败 → `continue` → 不建标记 → 恢复不碰 → `pending 0` → healthy。复核者说「无论选哪种政策，都不应继续静默当成没有」。
+
+我选了**第三种处置**：不改恢复政策（仍不替它回滚），但让 status 说出来。新增 `unreadable_intents` 字段与 `indeterminate / intent_ledger_unreadable`。理由：写标记会让恢复抛 `INTEGRITY_FAILURE`，把整库卡住——**那是替使用者做了「宁可停摆」的决定**；而只让 status 说「我读不出这份 intent」，是把事实交出去，不替人决定怎么办。V2-68 因此从 DESIGN 改为已修（政策问题留给使用者）。
+
+复验：
+
+```text
+healthy            → healthy / verified / schema 7 / 两个计数 0
+畸形 intent        → indeterminate / intent_ledger_unreadable / unreadable_intents 1
+深嵌套 token       → indeterminate / audit_ledger_unreadable / audit_ledger_unreadable 1
+链短 + 台账读不出  → corrupt / audit_chain_reset + audit_ledger_unreadable 1
+```
+
+**V2-73（P3，已修）判据里那句方向写反了**
+
+我写的「字节匹配若宽松到宁可漏，就只能漏在『多算』的方向」——**方向错了**。V2-63 就是字节预筛把合法记录漏成「少算」的例子。复核者改得对：
+
+> 字节预筛若无法证明语义，最多把非目标记录多算为候选，不能把合法目标记录少算掉；更好的做法是直接解析 JSON。
+
+已按此改写。**这条是我的表述错，不是实现错**，但它会误导下次的人，所以必须改。
+
+**复核者对我「索引只解析不验封」的判断：有条件可接受**，前提是恢复流程对每个标记验封并失败关闭——它同时指出，解析失败`continue` 让这个前提对部分 intent 不成立，这就是 V2-72。
+
+**回归（800 条规模）**
+
+```text
+写 p50 0.129 s / p95 0.324 s / max 0.378 s
+status 0.065 s（热路径 0.067 s）    读 0.196 s
+invented 102945 B / buckets 17945 B / manifest 81717 B / audit 395784 B
+intents 合计 74 MB（每条嵌前后两份 manifest）、tokens 806 KB
+```
+
+与之前基线相比没有回退（写/status/读都更快），status 的两次解析改动没有把它拖慢。
+
+门禁：675 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
