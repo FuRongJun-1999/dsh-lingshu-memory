@@ -1151,10 +1151,19 @@ class ShadowMarkdownStore:
         receipt = {"writer_id": self._writer_id, "commit_status": "committed", "fingerprint": fp,
                    "node_id": node_id, "revision": rev, "content_sha": content_sha,
                    "durability_actual": "power" if durable else "process", "audit_state": "missing"}
+        changes = [{"revision": rev, "before": None, "after": meta_after}]
+        if kind == "Write.modify":
+            # A new revision replaces the old one, exactly as correct_revision does;
+            # leaving the replaced revision labelled "active" made the on-disk
+            # lifecycle disagree with the manifest, which names one active revision.
+            replaced = copy.deepcopy(cur_meta)
+            replaced["state"] = "superseded"
+            changes.append({"revision": cur_meta["revision"], "before": copy.deepcopy(cur_meta),
+                            "after": _seal_meta(replaced)})
         intent = self._prepare_transaction(
             req=req, ctx=ctx, now=now, fp=fp, before_manifest=before_manifest,
             after_manifest=after_manifest,
-            meta_changes=[{"revision": rev, "before": None, "after": meta_after}],
+            meta_changes=changes,
             new_md={"revision": rev, "content_sha": content_sha}, receipt=receipt,
             durable=durable, fault_hook=fault_hook,
         )
