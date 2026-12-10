@@ -3,9 +3,26 @@ from __future__ import annotations
 import hashlib
 import json
 import pathlib
+import sys
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+SHARE_RELATIVE = pathlib.Path("share") / "lingshu-memory" / "spec"
+
+
+def spec_dir() -> pathlib.Path:
+    """Where spec/core.json lives.
+
+    Three layouts have to work: the repository (spec/ next to the packages), an
+    install with --target (data files land next to the packages), and a normal
+    install into an environment (data files land under the environment prefix).
+    Only one of these exists at a time; the first that holds core.json wins.
+    """
+    for candidate in (ROOT / "spec", ROOT / SHARE_RELATIVE,
+                      pathlib.Path(sys.prefix) / SHARE_RELATIVE):
+        if (candidate / "core.json").is_file():
+            return candidate
+    return ROOT / "spec"
 
 def unique_pairs(pairs):
     out = {}
@@ -90,7 +107,7 @@ def validate(spec):
     return spec
 
 def load(path=None):
-    return validate(parse(pathlib.Path(path or ROOT / "spec/core.json").read_text(encoding="utf-8")))
+    return validate(parse(pathlib.Path(path or spec_dir() / "core.json").read_text(encoding="utf-8")))
 
 def canonical(value):
     # No floating-point or unordered application fields are accepted in core.json.

@@ -20,3 +20,6 @@ classifiers = [
 # sandbox_runtime is imported by shadow_runtime.store, so it ships too; the CLI
 # stays out of the package on purpose (it is run from scripts/ in the repo).
 packages = ["shadow_runtime", "framework", "sandbox_runtime"]
+
+[tool.setuptools.data-files]
+"share/lingshu-memory/spec" = ["spec/*.json"]

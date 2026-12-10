@@ -6,6 +6,28 @@ import unittest
 from scripts.spec_tree import compare
 
 
+class SpecLocationTests(unittest.TestCase):
+    """spec/core.json must be findable from an installed copy, not only the repo."""
+
+    def test_repository_layout_is_preferred(self):
+        import framework.spec as spec
+        self.assertEqual(spec.spec_dir().name, "spec")
+        self.assertTrue((spec.spec_dir() / "core.json").is_file())
+
+    def test_share_layout_is_found_when_the_repo_copy_is_absent(self):
+        import framework.spec as spec
+        with tempfile.TemporaryDirectory() as tmp:
+            share = Path(tmp) / "share" / "lingshu-memory" / "spec"
+            share.mkdir(parents=True)
+            (share / "core.json").write_text("{}", encoding="utf-8")
+            saved = spec.ROOT
+            try:
+                spec.ROOT = Path(tmp)
+                self.assertEqual(spec.spec_dir(), share)
+            finally:
+                spec.ROOT = saved
+
+
 class SpecTreeTests(unittest.TestCase):
     def test_change_add_remove_reported_separately_without_refreezing(self):
         # Independent known SHA-256 of the three bytes abc.
