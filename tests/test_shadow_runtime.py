@@ -337,6 +337,25 @@ class ShadowRuntimeR01ToR09Tests(unittest.TestCase):
             # Nothing was written by either rejected call.
             self.assertEqual(list((pathlib.Path(tmp) / "nodes").rglob("*.md")), [])
 
+    def test_r20_modify_marks_the_replaced_revision_superseded(self):
+        """A replacement is the same lifecycle event whether or not Govern did it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            s = ShadowMarkdownStore(tmp, synthetic=True)
+            s.execute(write_req("t1", "v1 body"), ctx("alice"), 10)
+            for i, expected_revision in ((2, 1), (3, 2)):
+                req = dict(write_req("m%d" % i, "v%d body" % i), kind="Write.modify",
+                           node_id="node-1", expected_revision=expected_revision)
+                self.assertEqual(s.execute(req, ctx("alice"), 10 + i)["outcome"], "ok")
+            states = {}
+            for path in sorted(pathlib.Path(tmp).rglob("*.meta.json")):
+                states[s._read_meta_verified(path)["revision"]] = s._read_meta_verified(path)["state"]
+            self.assertEqual(states, {1: "superseded", 2: "superseded", 3: "active"})
+            # The manifest still names exactly one current revision.
+            manifest = json.loads((pathlib.Path(tmp) / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["nodes"]["node-1"]["active_revision"], 3)
+            from shadow_runtime.surface import store_status as status_of
+            self.assertEqual(status_of(pathlib.Path(tmp), "t1")["integrity_state"], "healthy")
+
     def test_r07_audit_missing_truncated_utf8_payload_leak_and_bool_seq(self):
         with tempfile.TemporaryDirectory() as tmp:
             s = ShadowMarkdownStore(tmp, synthetic=True)
