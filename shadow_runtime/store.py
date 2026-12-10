@@ -1221,8 +1221,9 @@ class ShadowMarkdownStore:
             proj = metas[nid]["state"] if can_r else "unknown"
             audit_norm = self._audit_status_norm(ctx["tenant"], tok_rec["receipt"])
             # Nothing to cancel: the write already committed, so the honest answer is the
-            # receipt itself. The envelope only allows a historical_receipt on the
-            # "receipt" scope, and label, not content, is what the caller acts on.
+            # receipt itself. The envelope allows a historical_receipt on "mutation" and
+            # "receipt" only; between those, "receipt" is the one that says what this is,
+            # and outcome=ok describes the receipt lookup, not a successful cancellation.
             return validate_full_response({
                 "version": "0.2-full", "request_id": rid, "scope": "receipt",
                 "outcome": "ok" if audit_norm == "ok" else "error",
