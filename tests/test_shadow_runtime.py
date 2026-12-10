@@ -11,7 +11,7 @@ import unittest
 from framework.spec import ROOT, canonical
 from shadow_runtime.audit import inspect_audit
 from shadow_runtime.durability import probe_platform_durability
-from shadow_runtime.store import InjectedCrash, ShadowMarkdownStore, count_committed_intents
+from shadow_runtime.store import InjectedCrash, ShadowMarkdownStore, count_audited_commits
 
 A = "2024-01-01T00:00:00Z"
 B = "2024-01-10T00:00:00Z"
@@ -299,7 +299,13 @@ class ShadowRuntimeR01ToR09Tests(unittest.TestCase):
             nested = {"commit_status": "committed", "receipt": {"meta": {"audit_state": "ok"}}}
             for i, obj in enumerate([good, append_failed, sealed, nested, dict(good)]):
                 (tokens / ("t%d.json" % i)).write_text(json.dumps(obj), encoding="utf-8")
-            self.assertEqual(count_committed_intents(tokens), 2)
+            self.assertEqual(count_audited_commits(tokens), 2)
+            # The same value spelled with a JSON escape must still be counted: a byte
+            # prefilter would skip it and undercount, which masks a truncated log.
+            escaped = tokens / "escaped.json"
+            escaped.write_text('{"commit_status":"committ\\u0065d",'
+                               '"receipt":{"audit_state":"ok"}}', encoding="utf-8")
+            self.assertEqual(count_audited_commits(tokens), 3)
 
     def test_r18_expired_cursor_is_refused(self):
         """A cursor carries the expiry it was issued under, not the one asking for page two."""
