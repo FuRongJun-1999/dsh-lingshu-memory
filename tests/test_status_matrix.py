@@ -54,6 +54,20 @@ class StatusMatrixTests(unittest.TestCase):
         self.assertEqual(self.status()["unreadable_intents"], 0)
         victim = sorted((self.root / "intents").glob("*.json"))[0]
         raw = victim.read_bytes()
+        victim.write_bytes(raw[:len(raw) - 1] + b"\x00")
+        status = self.status()
+        self.assertEqual(status["unreadable_intents"], 1)
+        self.assertEqual(status["integrity_detail"], "intent_ledger_unreadable")
+
+    @unittest.skipUnless(os.name == "posix", "ctime only moves on posix filesystems")
+    def test_a_restored_mtime_does_not_hide_a_rewrite(self):
+        """Restoring mtime is not enough: ctime moves, so the bookmark cannot match."""
+        self.init()
+        self.write()
+        self.write(token="t2", body="beta body")
+        self.assertEqual(self.status()["unreadable_intents"], 0)
+        victim = sorted((self.root / "intents").glob("*.json"))[0]
+        raw = victim.read_bytes()
         stat = victim.stat()
         victim.write_bytes(raw[:len(raw) - 1] + b"\x00")
         os.utime(victim, ns=(stat.st_atime_ns, stat.st_mtime_ns))
