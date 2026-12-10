@@ -89,8 +89,8 @@ class InjectedCrash(BaseException):
     """Simulated SIGKILL / power cut at an explicit transaction boundary."""
 
 
-def count_audited_commits(tokens_dir) -> int:
-    """Count transactions that claim an audit row of their own.
+def audited_commit_stats(tokens_dir) -> tuple:
+    """Return (count, unreadable) for the token ledger.
 
     The intent's receipt is written before the audit append, so it cannot say whether
     that append succeeded. The token ledger is the record that can: a committed token
@@ -99,22 +99,33 @@ def count_audited_commits(tokens_dir) -> int:
     reported healthy stores as corrupt.
 
     Every file is parsed. A byte prefilter cannot stand in for the parse: JSON allows
-    an escaped spelling of the same value ("committed"), and skipping the file
-    then undercounts, which is the one direction this anchor must not fail in.
+    an escaped spelling of the same value ("committed"), and skipping the file then
+    undercounts, which is the one direction this anchor must not fail in.
+
+    A file we cannot parse is reported rather than skipped: an unreadable ledger entry
+    may be the committed transaction whose row is missing, and RecursionError (deep
+    nesting) is not a ValueError, so it used to escape the whole verdict.
     """
     import json as _json
     count = 0
+    unreadable = 0
     for path in pathlib.Path(tokens_dir).glob("*.json"):
         try:
             obj = _json.loads(path.read_bytes().decode("utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError):
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+            unreadable += 1
             continue
         if type(obj) is not dict or obj.get("commit_status") != "committed":
             continue
         receipt = obj.get("receipt")
         if type(receipt) is dict and receipt.get("audit_state") == "ok":
             count += 1
-    return count
+    return count, unreadable
+
+
+def count_audited_commits(tokens_dir) -> int:
+    """The count alone, for callers that do not need the unreadable tally."""
+    return audited_commit_stats(tokens_dir)[0]
 
 
 def chain_verdict(root, tenant) -> tuple:
@@ -129,8 +140,12 @@ def chain_verdict(root, tenant) -> tuple:
     root = pathlib.Path(root)
     info = inspect_audit(root / "audit" / "audit.jsonl", expected_tenant=tenant)
     state = info["state"]
-    if state in ("ok", "missing") and count_audited_commits(root / "tokens") > info["count"]:
+    count, unreadable = audited_commit_stats(root / "tokens")
+    if state in ("ok", "missing") and count > info["count"]:
         return "failed", info
+    if unreadable:
+        # Cannot certify a chain against a ledger we could not read.
+        return "failed", dict(info, reason="ledger_unreadable", unreadable_tokens=unreadable)
     return state, info
 
 
