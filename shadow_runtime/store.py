@@ -641,20 +641,21 @@ class ShadowMarkdownStore:
             if path.stem in marked:
                 continue
             try:
-                raw = path.read_bytes()
-            except OSError:
+                obj = json.loads(path.read_bytes().decode("utf-8"))
+            except (OSError, UnicodeDecodeError, ValueError, RecursionError):
                 continue
-            # Cheap filter before the real parse: a finished intent says so in its
-            # own bytes, and parsing plus hashing every one of them is what made
-            # the write path scale with the store.
-            if b'"state": "prepared"' not in raw:
+            # The state is read from the parsed value, never from the bytes: a
+            # differently spaced or escaped spelling of the same intent made a
+            # prepared transaction invisible here, so it was never recovered and
+            # status called the store healthy while manifest and metadata disagreed.
+            # The seal is verified by recovery, not here, so this stays a parse.
+            if type(obj) is not dict or obj.get("state") != "prepared":
                 continue
-            intent, corrupt = self._intent_matches(path)
-            if intent is None or corrupt:
+            tx_id = obj.get("tx_id")
+            if type(tx_id) is not str or not tx_id:
                 continue
-            if intent["state"] == "prepared":
-                self._write_json_atomic(self._pending_marker_path(intent["tx_id"]),
-                                        {"tx_id": intent["tx_id"]}, durable=False, stage="pending_marker")
+            self._write_json_atomic(self._pending_marker_path(tx_id),
+                                    {"tx_id": tx_id}, durable=False, stage="pending_marker")
         try:
             watermark_path.parent.mkdir(parents=True, exist_ok=True)
             self._write_json_atomic(watermark_path, {"intent_count": len(intent_paths)},

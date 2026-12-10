@@ -343,6 +343,41 @@ class ShadowRuntimeR01ToR09Tests(unittest.TestCase):
             # Nothing was written by either rejected call.
             self.assertEqual(list((pathlib.Path(tmp) / "nodes").rglob("*.md")), [])
 
+    def test_r21_prepared_intent_is_indexed_whatever_its_spacing(self):
+        """A prepared transaction must be found by its parsed state, not its bytes."""
+        with tempfile.TemporaryDirectory() as tmp:
+            s = ShadowMarkdownStore(tmp, synthetic=True)
+            s.execute(write_req("t1", "v1 body"), ctx("alice"), 10)
+
+            def crash(stage, path=None):
+                if stage == "meta:after_replace" and pathlib.Path(path).name.startswith("rev_000001.meta.json"):
+                    raise InjectedCrash("synthetic")
+            mod = dict(write_req("m1", "v2 body"), kind="Write.modify", node_id="node-1", expected_revision=1)
+            with self.assertRaises(InjectedCrash):
+                s.execute(mod, ctx("alice"), 11, fault_hook=crash)
+
+            prepared = None
+            for path in (pathlib.Path(tmp) / "intents").glob("*.json"):
+                obj = json.loads(path.read_text(encoding="utf-8"))
+                if obj["state"] == "prepared":
+                    prepared = (path, obj)
+            self.assertIsNotNone(prepared)
+            path, obj = prepared
+            # Same intent, compact spelling: the seal is over canonical JSON, so this
+            # is still a valid record and a crash can leave exactly these bytes.
+            path.write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            for marker in (pathlib.Path(tmp) / "intents" / "pending").glob("*.json"):
+                marker.unlink()
+
+            reopened = ShadowMarkdownStore(tmp, synthetic=True)
+            reopened._index_unfinished_intents()
+            markers = [p.name for p in (pathlib.Path(tmp) / "intents" / "pending").glob("*.json")]
+            self.assertEqual(len(markers), 1)
+            # And the next real operation rolls the half-applied transaction back.
+            reopened._recover_pending_transactions()
+            meta = reopened._read_meta_verified(reopened._meta_path("node-1", 1))
+            self.assertEqual(meta["state"], "active")
+
     def test_r20_modify_marks_the_replaced_revision_superseded(self):
         """A replacement is the same lifecycle event whether or not Govern did it."""
         with tempfile.TemporaryDirectory() as tmp:
