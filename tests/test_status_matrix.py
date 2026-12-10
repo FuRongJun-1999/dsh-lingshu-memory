@@ -46,6 +46,32 @@ class StatusMatrixTests(unittest.TestCase):
     def body_paths(self):
         return sorted((self.root / "nodes").rglob("rev_*.md"))
 
+    def test_status_is_not_healthy_while_a_transaction_is_unresolved(self):
+        """A prepared intent leaves manifest and metadata disagreeing until recovery runs."""
+        from shadow_runtime import surface
+        import shadow_runtime.store as store_mod
+        root = self.root
+        store = surface.open_store(root)
+        at, now = surface.parse_instant("2026-12-01T00:00:00Z")
+        c_alice = surface.context("alice", "local", 3)
+        store.execute(surface.write_request("t1", "v1 body", at, ["alice"], 1, principal="alice"), c_alice, now)
+        self.assertEqual(surface.store_status(root, "local")["integrity_state"], "healthy")
+
+        def crash(stage, path=None):
+            if stage == "meta:after_replace" and Path(path).name.startswith("rev_000001.meta.json"):
+                raise store_mod.InjectedCrash("synthetic")
+
+        mod = dict(surface.write_request("m1", "v2 body", at, ["alice"], 1, principal="alice"),
+                   kind="Write.modify", node_id="node-1", expected_revision=1)
+        reopened = surface.open_store(root)
+        with self.assertRaises(store_mod.InjectedCrash):
+            reopened.execute(mod, c_alice, now, fault_hook=crash)
+
+        after = surface.store_status(root, "local")
+        self.assertEqual(after["pending_transactions"], 1)
+        self.assertEqual((after["integrity_state"], after["integrity_detail"]),
+                         ("indeterminate", "recovery_pending"))
+
     def test_matrix_healthy_and_empty(self):
         self.init()
         empty = self.status()
@@ -54,7 +80,7 @@ class StatusMatrixTests(unittest.TestCase):
         healthy = self.status()
         self.assertEqual((healthy["integrity_state"], healthy["integrity_detail"]), ("healthy", "verified"))
         # legacy fields keep their old meaning for readers that never heard of integrity_state
-        self.assertEqual(healthy["status_schema"], 5)
+        self.assertEqual(healthy["status_schema"], 6)
         self.assertEqual(healthy["node_revisions"], healthy["expected_revisions"])
         self.assertEqual(healthy["broken_count"], 0)
         self.assertTrue(healthy["manifest_valid"])

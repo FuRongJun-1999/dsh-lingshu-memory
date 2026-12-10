@@ -340,6 +340,23 @@ def store_status(root, tenant):
         holder.__exit__(None, None, None)
 
 
+def _pending_transaction_count(root_path):
+    """Count unfinished transaction intents the next operation still has to resolve."""
+    marker_dir = pathlib.Path(root_path) / "intents" / "pending"
+    count = 0
+    for marker in sorted(marker_dir.glob("*.json")):
+        if marker.name == "watermark.json":
+            continue
+        intent_path = pathlib.Path(root_path) / "intents" / (marker.stem + ".json")
+        try:
+            obj = json.loads(intent_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(obj, dict) and obj.get("state") not in ("complete", "aborted"):
+            count += 1
+    return count
+
+
 def _status_without_view(root_path, detail, tenant=None):
     """No consistent view was obtained; every count stays unknown rather than zero."""
     return {"root": str(root_path), "tenant": tenant, "counts_scope": "this-tenant",
@@ -348,8 +365,8 @@ def _status_without_view(root_path, detail, tenant=None):
             "broken_count": None, "broken_node_ids": [], "orphan_revisions": None,
             "store_wide": {"scope": "all-tenants", "unreadable_revisions": None, "manifest": None},
             "index_state": None,
-            "audit_state": None, "audit_entries": None,
-            "integrity_state": "indeterminate", "integrity_detail": detail, "status_schema": 5}
+            "audit_state": None, "audit_entries": None, "pending_transactions": None,
+            "integrity_state": "indeterminate", "integrity_detail": detail, "status_schema": 6}
 
 
 def _status_scan(root_path, tenant):
@@ -477,7 +494,14 @@ def _status_scan(root_path, tenant):
     audit_state, audit_info = chain_verdict(root_path, tenant)
     if audit_state == "failed" and state in ("healthy", "empty"):
         state, detail = "corrupt", "audit_chain_reset"
-    payload = {"root": str(root_path), "status_schema": 5,
+    # A transaction that never finished leaves the manifest and the revision metadata
+    # disagreeing until the next real operation rolls it back. Status must not call
+    # that healthy: the graph a reader would build is rejected.
+    pending = _pending_transaction_count(root_path)
+    if pending and state in ("healthy", "empty"):
+        state, detail = "indeterminate", "recovery_pending"
+    payload = {"root": str(root_path), "status_schema": 6,
+            "pending_transactions": pending,
             "integrity_state": state, "integrity_detail": detail,
             "marker": marker_present(root_path), "manifest_valid": manifest is not None,
             "tenant": tenant, "node_revisions": verified,
