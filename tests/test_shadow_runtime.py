@@ -323,6 +323,20 @@ class ShadowRuntimeR01ToR09Tests(unittest.TestCase):
             still_good = s.execute(dict(search, cursor=cursor), first_ctx, 400)
             self.assertEqual(still_good["outcome"], "ok")
 
+    def test_r19_store_level_ceiling_is_a_request_mistake(self):
+        """A writer outside its own ceiling is an inconsistent call, not a denial."""
+        with tempfile.TemporaryDirectory() as tmp:
+            s = ShadowMarkdownStore(tmp, synthetic=True)
+            req = dict(write_req("ceil", "ceiling body"), reader_ceiling=["bob"])
+            out = s.execute(req, ctx("alice"), 10)
+            self.assertEqual((out["error_code"], out["next_action"]), ("INVALID_ARGUMENT", "fix_input"))
+            # A clearance below the declared sensitivity stays an authorization answer.
+            low = dict(write_req("low", "clearance body"), declared_sensitivity=3)
+            out2 = s.execute(low, ctx("alice", clearance=1), 10)
+            self.assertEqual((out2["error_code"], out2["next_action"]), ("NOT_FOUND_OR_DENIED", "authenticate"))
+            # Nothing was written by either rejected call.
+            self.assertEqual(list((pathlib.Path(tmp) / "nodes").rglob("*.md")), [])
+
     def test_r07_audit_missing_truncated_utf8_payload_leak_and_bool_seq(self):
         with tempfile.TemporaryDirectory() as tmp:
             s = ShadowMarkdownStore(tmp, synthetic=True)

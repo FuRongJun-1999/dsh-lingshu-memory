@@ -1033,7 +1033,19 @@ class ShadowMarkdownStore:
                 })
 
         readers = frozenset(req["reader_ceiling"])
-        if ctx["principal"] not in readers or ctx["clearance"] < req["declared_sensitivity"]:
+        if ctx["principal"] not in readers:
+            # A writer outside its own reader ceiling is an inconsistent request, not
+            # an authorization failure: the caller knows its own request, so naming
+            # the mistake leaks nothing, and "authenticate" would be advice that
+            # cannot help. Direct store calls bypass the adapter's own check, so
+            # this has to hold here too.
+            return validate_full_response({
+                "version": "0.2-full", "request_id": rid, "scope": "mutation", "outcome": "error",
+                "error_code": "INVALID_ARGUMENT", "next_action": "fix_input",
+                "snapshot_ref": None, "policy_generation": None, "records": None, "next_cursor": None,
+                "target": None, "historical_receipt": None, "selfcheck_aggregate": None,
+            })
+        if ctx["clearance"] < req["declared_sensitivity"]:
             return validate_full_response({
                 "version": "0.2-full", "request_id": rid, "scope": "mutation", "outcome": "error",
                 "error_code": "NOT_FOUND_OR_DENIED", "next_action": "authenticate",
