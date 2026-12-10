@@ -22,6 +22,7 @@
 - [README.md](<README.md>): 项目入口与状态
 - [SECURITY.md](<SECURITY.md>): 漏洞报告边界
 - [WORKSPACE_INDEX.md](<WORKSPACE_INDEX.md>): 本生成索引
+- [pyproject.toml](<pyproject.toml>): 最小可安装入口（pip install -e .，不出命令）
 
 ## 关键入口
 

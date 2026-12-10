@@ -4,7 +4,8 @@ import pathlib
 import re
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SKIP = {".git", "__pycache__", ".venv", ".pytest_cache", "artifacts", ".private"}
-TEXT_SUFFIXES = {".py", ".md", ".json", ".yml", ".yaml", ".txt"}
+# .toml carries the packaging entry; it is scanned like the other text files.
+TEXT_SUFFIXES = {".py", ".md", ".json", ".yml", ".yaml", ".txt", ".toml"}
 # Patterns live in code; files are never printed when they contain a match.
 POLICY_DENY = [("private_key", r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
                ("github_token", r"(?:gh[pousr]_)[A-Za-z0-9]{30,}"),
