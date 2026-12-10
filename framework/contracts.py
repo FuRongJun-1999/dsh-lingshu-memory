@@ -1,11 +1,12 @@
 """Unified v2 API request, full-response, untrusted-record, and cancel contract validators."""
 from __future__ import annotations
 import copy
+import pathlib
 import hashlib
 from framework.api import _json_domain, _validate, check_reader_order, check_schema
 from framework.conditions import condition_space
 from framework.migration import instant, time_bundle
-from framework.spec import ROOT, canonical, parse
+from framework.spec import ROOT, canonical, parse, spec_dir
 
 _SCHEMA_CACHE: dict[str, tuple[tuple[int, int], dict]] = {}
 
@@ -19,8 +20,14 @@ _FORBIDDEN_BODY_CONTROLS = frozenset(
 )
 
 
+def _schema_path(rel_path: str) -> pathlib.Path:
+    """spec/... resolves through spec_dir(), so an installed copy finds its schemas."""
+    name = rel_path.split("/", 1)[1] if rel_path.startswith("spec/") else rel_path
+    return spec_dir() / name if rel_path.startswith("spec/") else ROOT / rel_path
+
+
 def _load_cached_schema(rel_path: str) -> dict:
-    p = ROOT / rel_path
+    p = _schema_path(rel_path)
     st = p.stat()
     sig = (st.st_mtime_ns, st.st_size)
     cached = _SCHEMA_CACHE.get(rel_path)
