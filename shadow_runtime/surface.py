@@ -365,8 +365,20 @@ def _pending_transaction_count(root_path):
             continue
         if isinstance(obj, dict) and obj.get("state") not in ("complete", "aborted"):
             pending += 1
+    # Scanning every intent costs 210 ms at 800 records (74 MB), and status is a
+    # snapshot people poll. The write path already parses the same set while it
+    # indexes unfinished transactions, so it records the count; status reuses that
+    # when the intent set has not changed behind the store's back, and only pays the
+    # scan when it has.
+    intent_paths = sorted((root / "intents").glob("*.json"))
+    try:
+        recorded = json.loads((root / "index" / "pending_scan.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        recorded = None
+    if isinstance(recorded, dict) and recorded.get("intent_count") == len(intent_paths):
+        return pending, recorded.get("unreadable_intents") or 0
     unreadable = 0
-    for intent_path in sorted((root / "intents").glob("*.json")):
+    for intent_path in intent_paths:
         if intent_path.stem in marked:
             continue
         try:

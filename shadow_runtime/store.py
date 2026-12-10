@@ -479,11 +479,36 @@ class ShadowMarkdownStore:
             self._write_json_atomic(self._pending_marker_path(tx_id), {"tx_id": tx_id},
                                     durable=sealed["durable"], stage="pending_marker")
         self._write_json_atomic(self._intent_path(tx_id), sealed, durable=sealed["durable"], fault_hook=fault_hook, stage=stage)
+        # The indexer runs at the start of an operation, before this intent exists, so
+        # without a refresh here the bookmark always trails by one and status would
+        # re-parse every intent on each snapshot. Only the fingerprint moves: the
+        # unreadable tally stays as of the last real scan, and an intent we just wrote
+        # is readable by construction.
+        self._refresh_scan_bookmark()
         if sealed["state"] in ("complete", "aborted"):
             self._clear_pending_marker(tx_id)
         intent.clear()
         intent.update(sealed)
         return sealed
+
+    def _refresh_scan_bookmark(self) -> None:
+        """Move the intent-set fingerprint forward after our own write."""
+        path = self.root / "index" / "pending_scan.json"
+        try:
+            recorded = json.loads(path.read_text(encoding="utf-8"))
+            if type(recorded) is not dict:
+                recorded = {}
+        except (OSError, ValueError):
+            recorded = {}
+        try:
+            count = len(list((self.root / "intents").glob("*.json")))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._write_json_atomic(path, {"intent_count": count,
+                                           "unreadable_intents": recorded.get("unreadable_intents", 0),
+                                           "intent_set_sha": self._intent_set_fingerprint()},
+                                    durable=False, stage="pending_watermark")
+        except OSError:
+            pass
 
     def _clear_pending_marker(self, tx_id: str) -> None:
         marker = self._pending_marker_path(tx_id)
@@ -606,6 +631,22 @@ class ShadowMarkdownStore:
         self._save_manifest(intent["after_manifest"], durable=intent["durable"], fault_hook=fault_hook)
         return self._finish_transaction(intent, fault_hook=fault_hook)
 
+    def _intent_set_fingerprint(self):
+        """Identify the intent set by content-shape, not by count alone.
+
+        A count cannot tell "same files" from "one rewritten in place", and the scan
+        that answers "is anything unreadable" must not be skipped when a file changed.
+        """
+        items = []
+        for path in sorted((self.root / "intents").glob("*.json")):
+            try:
+                stat = path.stat()
+            except OSError:
+                items.append([path.name, None, None])
+                continue
+            items.append([path.name, stat.st_size, stat.st_mtime_ns])
+        return _sha_obj(items)
+
     def _index_unfinished_intents(self) -> None:
         """Give every unfinished intent a marker.
 
@@ -631,22 +672,24 @@ class ShadowMarkdownStore:
             return
         try:
             recorded = json.loads(watermark_path.read_text(encoding="utf-8"))
-            known_count = recorded.get("intent_count")
+            known_fingerprint = recorded.get("intent_set_sha")
         except (OSError, ValueError, AttributeError):
-            known_count = None
-        if type(known_count) is int and known_count == len(intent_paths):
+            known_fingerprint = None
+        if type(known_fingerprint) is str and known_fingerprint == self._intent_set_fingerprint():
             return
         marked = set()
         try:
             marked = {path.stem for path in pending_dir.glob("*.json")}
         except OSError:
             pass
+        unreadable = 0
         for path in sorted(intent_paths):
             if path.stem in marked:
                 continue
             try:
                 obj = json.loads(path.read_bytes().decode("utf-8"))
             except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+                unreadable += 1
                 continue
             # The state is read from the parsed value, never from the bytes: a
             # differently spaced or escaped spelling of the same intent made a
@@ -662,7 +705,11 @@ class ShadowMarkdownStore:
                                     {"tx_id": tx_id}, durable=False, stage="pending_marker")
         try:
             watermark_path.parent.mkdir(parents=True, exist_ok=True)
-            self._write_json_atomic(watermark_path, {"intent_count": len(intent_paths)},
+            # status reuses this count instead of re-parsing every intent on each
+            # snapshot; an intent we could not parse is recorded, never rounded to 0.
+            self._write_json_atomic(watermark_path,
+                                    {"intent_count": len(intent_paths), "unreadable_intents": unreadable,
+                                     "intent_set_sha": self._intent_set_fingerprint()},
                                     durable=False, stage="pending_watermark")
         except OSError:
             pass

@@ -13,6 +13,7 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-74 | P2 | 性能 | 上一轮修 V2-72 时让 status 每次全量解析 `intents/*.json`：800 条（74 MB）status 从 65 ms 涨到 284 ms（其中 `_pending_transaction_count` 210 ms），status 是被轮询的接口。修法：写路径已解析同一批文件，结果记进水位由 status 复用；身份从「条数」改为 `(名字, 大小, mtime_ns)` 摘要——**条数相同不等于内容相同**（把 intent 字节还原成 prepared 时条数不变，按条数会跳过该建的标记，`test_review_rollback` 因此红过）。改后 status 67 ms / pending 计数 1.4 ms，四个诚实度场景不变 | FIXED |
 | V2-71 | P2 | 审计 | `chain_verdict` 先判「读得出的审计提交数 > 链行数」，命中即返回 `failed` 并把 `unreadable` 丢掉：链短与台账读不出同时成立时只归因成 `corrupt / audit_chain_reset`，运维看不到「另有读不出的台账文件可能正是缺失记录的来源」。修后 `unreadable_tokens` 随 verdict 走，status 新增 `audit_ledger_unreadable` 字段（结论仍为 corrupt——链短已由读得出的行证明） | FIXED |
 | V2-72 | P3 | 审计 | 无标记且解析失败的 intent：`continue` → 不建标记 → 恢复不碰 → `pending 0` → healthy（即上轮记的 V2-68）。修法不写标记（那会让恢复抛 INTEGRITY_FAILURE 卡住整库，等于替使用者选「宁可停摆」），改为 status 报 `indeterminate / intent_ledger_unreadable` + `unreadable_intents` 计数，把事实交出去而不替人决定 | FIXED |
 | V2-73 | P3 | 文档 | 判据里「字节匹配只能漏在『多算』的方向」方向写反——V2-63 正是字节预筛把合法记录漏成「少算」。改为「无法证明语义时最多多算候选，不能少算掉合法记录；更好的做法是直接解析 JSON」 | FIXED |
@@ -1182,5 +1183,47 @@ intents 合计 74 MB（每条嵌前后两份 manifest）、tokens 806 KB
 ```
 
 与之前基线相比没有回退（写/status/读都更快），status 的两次解析改动没有把它拖慢。
+
+门禁：675 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
+
+### 第 37 轮：我自己引入的性能回退（V2-74），以及水位身份的口径修正
+
+**V2-74（P2，已修）status 在 800 条规模上慢了 4.2 倍**
+
+上一轮为了「读不出的 intent 也要报」，让 status 每次全量解析 `intents/*.json`。实测：
+
+```text
+800 条 intent（74 MB）
+  改前（修 V2-72 之前） status 65 ms
+  改后（全量解析）        status 284 ms，其中 _pending_transaction_count 就 210 ms
+```
+
+**这是我自己引进的回退**，而且 status 是会被轮询的。修法：写路径本来就要解析同一批文件（索引未完成事务时），让它把结果记进水位，status 复用；水位与当前集合不一致时再扫。
+
+水位最初记的是**条数**，我试完发现两件事：
+
+1. 索引在「操作开始时」跑，比刚写的 intent 少一条 → 条数永远差 1 → 快速路径永不命中（改了等于没改，第二次实测仍是 284 ms）。
+2. 更要紧的是，**条数不足以标识「同一批文件」**：我把刷新放到 `_save_intent` 后，`test_review_rollback_checks_all_evidence_before_disk_mutation` 立刻红了——测试把 intent 字节还原成 prepared，条数没变，快速路径就跳过了该建的标记 → 恢复看不到、ValueError 不抛。**条数相同不等于内容相同。**
+
+所以身份改成 `(名字, 大小, mtime_ns)` 的摘要：内容一改（含原地重写）就失配，扫描照跑。
+
+```text
+改后（指纹水位）status 67 ms / _pending_transaction_count 1.4 ms
+```
+
+**诚实度没有降低**，四个场景复验：
+
+```text
+healthy            → healthy / verified / 两计数 0
+畸形 intent        → indeterminate / intent_ledger_unreadable / unreadable_intents 1
+深嵌套 token       → indeterminate / audit_ledger_unreadable / audit_ledger_unreadable 1
+链短 + 台账读不出  → corrupt / audit_chain_reset + audit_ledger_unreadable 1
+```
+
+**复核第 5 批没跑成（如实记）**
+
+送 V2-71/72/73 给 GPT，三次尝试都失败：`HTTP 524` 一次、`RemoteDisconnected` 两次。**我不把「没复核」写成「复核通过」**，下一轮再送。
+
+它原本要问的三条我自己先答了：A（会不会误报 indeterminate）——见上面四个场景，healthy 仍报 healthy；B（漏报方向）——指纹失配就全扫，没有跳过的路径；C（该不该全量解析）——不该，已按复用+指纹身份改掉，代价从 210 ms 降到 1.4 ms。
 
 门禁：675 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
