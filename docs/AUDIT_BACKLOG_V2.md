@@ -13,6 +13,8 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-51 | P1 | 恢复 | `Operation.cancel` 对**已提交**的 token 抛 `ValueError: INVALID_ENVELOPE: receipt scope`：分支把 scope 写成 `cancel` 却带 `historical_receipt`，而信封只允许 `mutation`/`receipt` 带回执。走 CLI 时被折成 `INTEGRITY_FAILURE` / `inspect_store`，**看起来像库坏了** | FIXED |
+| V2-52 | P2 | 文档 | V2-50 给 `store_status` 加了 `audit_state`/`audit_entries`，但 `status_schema` 仍写 4、`docs/MCP.md` 字段表无这两行。客户端按 schema 判断字段集，字段变了不升版本等于骗客户端 | FIXED |
 | V2-50 | P2 | 审计 | 删掉 `audit/audit.jsonl` 后，**没有任何东西记得曾经有过审计**：下一次写入从 `seq 1`、`prev_sha 000…` 重新开链，旧记录的回执被重新判成 `audit_state: ok`。实测：3 条记录 → 删日志 → 写第 4 条 → 链只有 1 行（seq 1）→ `recover_token_state(t0)` 回 `audit_state: ok` / `integrity_failure: false`；`status` 全程 `healthy / verified` | FIXED |
 | V2-49 | P2 | 完整性 | 正文含双向控制字符（U+202A–202E、U+2066–2069、U+200B–200F、U+061C、U+FEFF）时：**写入成功、status 报 healthy，但该记录被检索命中就让整次查询回 `INTEGRITY_FAILURE`**。实测：写 `"shared needle \u202eevil"` → committed node-3；`status` 报 `healthy / verified / broken_count 0`；用 `needle` 检索（同时命中正常记录）→ `outcome: error` / `INTEGRITY_FAILURE` / records 0。只命中正常记录时检索正常。零宽字符（U+200B）同样触发。**一条记录可以让整个查询失败，而状态面完全看不出来** | FIXED |
 | V2-42 | P2 | 可用性 | `memory_read` 结果被 `limit` 截断时**没有翻页手段**：store 层其实生成了 `next_cursor`（实测 `cur-137c5e28...`），但 CLI 与 MCP 的回包都把它丢了，请求侧也没有 `cursor` 参数（MCP 直接回 `-32602 unexpected argument: 'cursor'`）。30 条匹配 + `limit=5` 时，调用方只能看到前 5 条，且无从得知还有 25 条 | FIXED |
@@ -575,3 +577,36 @@ status 在链被重置时             → corrupt / audit_chain_reset（修前 h
 **残留边界（写进不适用条件）**：如果连 `intents/` 也一起删（例如整目录回滚到「库还是空的时候」），这个锚同样失效——那是「整库被回滚」的问题，不在本条范围。
 
 门禁：667 tests PASS / SPECIFICATION TOOLS PASS（含 `CAPABILITY GRAPH` 的 500 行预算，`transaction.storage` 467）/ STAGE LEDGER PASS。
+
+### 第 22 轮：cancel 的已提交分支 + status 新字段的口径
+
+**V2-51（P1，已修）cancel 一个已提交的 token，回包被信封校验拒掉**
+
+```text
+Operation.cancel 对已提交 token → ValueError: INVALID_ENVELOPE: receipt scope
+（走 CLI 时被折成 INTEGRITY_FAILURE / inspect_store，看起来像库坏了）
+```
+
+根因：`_cancel_locked` 的已提交分支构造 `scope: "cancel"` 却带上 `historical_receipt`，而 `validate_full_response` 只允许 `mutation`/`receipt` 两种 scope 携带回执。这条分支从 V2-34 引入 `cancel` 以来**一直是坏的**，只是没人测过「cancel 一个已经写完的 token」——现有测试都只 cover「cancel 一个还没写的 token」。
+
+修法：把这支的 scope 改成 `receipt`。语义上它本来就在回答「不用取消了，这是原回执」，`receipt` 才是对的标签。
+
+Linux 复验：
+
+```text
+cancel 已提交 token   → scope receipt / ok / return_original / target committed
+  ↳ 之后再重放同一写入 → ok（token 未被改动）
+cancel 从未用过的 token → scope cancel / CANCELLED / return_original_cancel
+  ↳ 再写该 token      → CANCELLED
+status               → healthy / ok / 1（cancel 不影响审计链）
+```
+
+**V2-52（P2，已修）status_schema 没跟着新字段走**
+
+V2-50 给 `store_status` 加了 `audit_state`/`audit_entries`，但 `status_schema` 仍写 4、`docs/MCP.md` 的字段表也没有这两行。**客户端按 schema 判断字段集，字段变了不升版本等于骗客户端。**
+
+修法：`status_schema` 4 → 5；`MCP.md` 补两行、补 `audit_chain_reset` 到 `integrity_detail` 的枚举、更新 4 → 5 的变更说明；三处测试里的断言同步到 5。
+
+**残留**：`audit_state` 只覆盖审计链，不覆盖「intent 也被一起删」的场景（已在 V2-50 的不适用条件里写明）。
+
+门禁：668 tests PASS / SPECIFICATION TOOLS PASS / STAGE LEDGER PASS。
