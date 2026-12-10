@@ -13,6 +13,7 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-60 | P3 | 接口面 | 直接调 `store.execute` 时，「写入方不在自己的 `reader_ceiling` 里」被答成 `NOT_FOUND_OR_DENIED / authenticate`（修后 `INVALID_ARGUMENT / fix_input`）。CLI/MCP 入口层因 V2-05 早有检查而不受影响，但绕过适配器直调 store 的路径是缺口 | FIXED |
 | V2-58 | P2 | 审计 | 一个库里出现第二个租户记录后，**第一个租户的已提交事务不再可重放**：`inspect_audit(expected_tenant)` 把别的租户的审计行判成 `foreign_rows > 0 → integrity_failure`。实测：只有 `local` 时写入/重放 ok；加一个 `other` 写一条后，`local` 的重放变 `AUDIT_FAILED`，`status` 的 `audit_state` 变 `integrity_failure`，`recover` 报 `integrity_failure: true`——而 `get` 仍 ok（能读但不能再写） | FIXED |
 | V2-54 | P2 | 幂等 | 我上一轮修 V2-42 时把 `expires_at` 从游标里扔了：`cur-<摘要>.<offset>` 不含签发过期时刻，解码也不查 `now`。签发时 `expires_at=1796084200`，用「后来重新认证、`expires_at` 更晚」的上下文在 `now=1796086200` 取第二页仍成功——**游标成了永久凭证** | FIXED |
 | V2-55 | P2 | 审计 | V2-50 的锚用字节匹配 `b'"state": "complete"'`：`{"state":"pending","meta":{"state":"complete"}}` 被数成已提交（实测 3≠2）；改成解析后，锚又数错了对象（intent 的 `receipt.audit_state` 写在审计之前恒为 missing），把「审计 append 失败」的健康库报成 `corrupt`（`test_audit_failure_receipt` 红）。锚必须数 token 台账里「声称有审计行」的事务 | FIXED |
@@ -752,3 +753,35 @@ Linux 复验：
 **残留边界**：外来租户行现在只计数不上报给 status 调用方（`audit_state` 不再因它变坏）。如果想看「这个库里还有别的租户的审计行」，只能直接读 `audit/audit.jsonl`——不在本条范围。
 
 门禁：670 tests PASS / SPECIFICATION TOOLS PASS / STAGE LEDGER PASS。
+
+### 第 26 轮：补「未测」项，两条都查出了东西
+
+按上一轮定的新纪律，先把清单里标着「未测」的补上。
+
+**跨租户读隔离（通过，无需修）**
+
+```text
+manifest 两条节点分属 local / other
+local 读 node-1（自己租户）   → ok
+local 读 node-2（别租户）     → NOT_FOUND_OR_DENIED（不泄露存在性）
+local 检索 "secret"           → ok / 1 条（只有自己的）
+other 检索 "secret"           → ok / 1 条（只有自己的）
+local 拿 other 的 token 查回执 → RECOVERY_UNCERTAIN（不当成自己的）
+同租户换 principal 读         → NOT_FOUND_OR_DENIED（按 reader_ceiling 而非租户）
+```
+
+**V2-60（P3，已修）store 层把「写入方不在自己的 reader_ceiling 里」当成无权**
+
+复核者两轮前提过、我一直标「低优先级待收」的这条，实测确认：
+
+```text
+直接调 store.execute，reader_ceiling=["bob"]、principal=alice
+  → NOT_FOUND_OR_DENIED / next_action: authenticate（修前）
+  → INVALID_ARGUMENT / next_action: fix_input（修后）
+```
+
+**不放宽权限**：`ctx["clearance"] < declared_sensitivity` 那一支仍是 `NOT_FOUND_OR_DENIED / authenticate`——那是真的无权，说来ainer层是放开的。修的是「**调用方自己写错了自己的 ceiling**」这一支：调用方知道自己的请求，点名错在哪不泄露任何东西；而 `authenticate` 是帮不上忙的建议。
+
+`surface.write_request` 在入口层早就有这条检查（V2-05），所以 CLI/MCP 路径本来就没问题；**绕过它直接调 store 的路径才是缺口**。现在两处判据一致。
+
+门禁：670 tests PASS（新增 test_r19 覆盖两支判据 + 确认被拒的两次调用都没落盘）。
