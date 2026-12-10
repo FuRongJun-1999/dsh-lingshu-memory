@@ -54,7 +54,7 @@ class StatusMatrixTests(unittest.TestCase):
         healthy = self.status()
         self.assertEqual((healthy["integrity_state"], healthy["integrity_detail"]), ("healthy", "verified"))
         # legacy fields keep their old meaning for readers that never heard of integrity_state
-        self.assertEqual(healthy["status_schema"], 4)
+        self.assertEqual(healthy["status_schema"], 5)
         self.assertEqual(healthy["node_revisions"], healthy["expected_revisions"])
         self.assertEqual(healthy["broken_count"], 0)
         self.assertTrue(healthy["manifest_valid"])

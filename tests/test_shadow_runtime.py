@@ -269,6 +269,23 @@ class ShadowRuntimeR01ToR09Tests(unittest.TestCase):
             self.assertEqual(good["outcome"], "ok")
             self.assertEqual(good["records"][0]["body"], "rebuildable index body")
 
+    def test_r16_cancel_on_committed_token_returns_the_receipt(self):
+        """Cancelling a token that already committed cannot seal it absent."""
+        with tempfile.TemporaryDirectory() as tmp:
+            s = ShadowMarkdownStore(tmp, synthetic=True)
+            self.assertEqual(s.execute(write_req("done", "committed body"), ctx("alice"), 10)["outcome"], "ok")
+            out = s.execute({"kind": "Operation.cancel", "target_operation": "Write.create",
+                             "caller_token": "done", "fencing_epoch": 1, "reason": "operator cleanup"},
+                            ctx("alice"), 11)
+            self.assertEqual(out["scope"], "receipt")
+            self.assertEqual(out["outcome"], "ok")
+            self.assertEqual(out["next_action"], "return_original")
+            self.assertEqual(out["target"]["commit_status"], "committed")
+            self.assertEqual(out["historical_receipt"]["node_id"], "node-1")
+            # The token is untouched: a same-payload retry still replays.
+            replay = s.execute(write_req("done", "committed body"), ctx("alice"), 12)
+            self.assertEqual(replay["outcome"], "ok")
+
     def test_r07_audit_missing_truncated_utf8_payload_leak_and_bool_seq(self):
         with tempfile.TemporaryDirectory() as tmp:
             s = ShadowMarkdownStore(tmp, synthetic=True)

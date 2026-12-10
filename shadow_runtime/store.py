@@ -1202,8 +1202,11 @@ class ShadowMarkdownStore:
             can_r = can_read_with_epoch_cache(self.model, nid, nodes, tenant=ctx["tenant"], principal=ctx["principal"], clearance=ctx["clearance"], graph_epoch=manifest_body["graph_epoch"], cache=self.cache)
             proj = metas[nid]["state"] if can_r else "unknown"
             audit_norm = self._audit_status_norm(ctx["tenant"], tok_rec["receipt"])
+            # Nothing to cancel: the write already committed, so the honest answer is the
+            # receipt itself. The envelope only allows a historical_receipt on the
+            # "receipt" scope, and label, not content, is what the caller acts on.
             return validate_full_response({
-                "version": "0.2-full", "request_id": rid, "scope": "cancel",
+                "version": "0.2-full", "request_id": rid, "scope": "receipt",
                 "outcome": "ok" if audit_norm == "ok" else "error",
                 "error_code": None if audit_norm == "ok" else ("AUDIT_INCOMPLETE" if audit_norm == "missing" else "AUDIT_FAILED"),
                 "next_action": "return_original" if audit_norm == "ok" else "reconcile_audit",

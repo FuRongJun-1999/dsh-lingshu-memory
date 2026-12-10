@@ -111,7 +111,7 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
   `memory_status` 把该条记进 `broken_node_ids` 并从 `node_revisions` 里扣掉，按原始字节写回即可恢复。
 - `token` 是 1–128 字符，`content` 至少 1 字符且必须能编码成 UTF-8；越界回 `-32602` 并说明字段与边界。
 - **要可重试，就显式给 `at`**。指纹覆盖生效时刻：不传 `at` 时服务端各取「现在」，两次请求的时刻不同，于是同 token 的重试会被判成 `TOKEN_PAYLOAD_CONFLICT`（不是重放）。跨入口重放（CLI 写、MCP 重放，或反之）在 `at` 相同且显式时成立。
-- `memory_status` 的 `status_schema` 目前是 4；字段集换过两次，客户端应按它判断版本，`serverInfo.version` 与发布 tag 同名（门禁断言：HEAD 落在 tag 上时两者必须相等）；契约版本见 spec/core.json 的 0.2.0。
+- `memory_status` 的 `status_schema` 目前是 5；字段集换过两次，客户端应按它判断版本，`serverInfo.version` 与发布 tag 同名（门禁断言：HEAD 落在 tag 上时两者必须相等）；契约版本见 spec/core.json 的 0.2.0。
 - 损坏规模看 `broken_count`（本租户坏条总数），`broken_node_ids` 只给 10 个样本；`store_wide` 明确标 `scope: all-tenants`，里面的计数不按租户过滤。
 
 - 单帧 JSON 嵌套上限 64 层；更深一律 -32700 并在消息里点名上限（先做括号扫描，不进 json.loads）。
@@ -137,11 +137,11 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 - `at` 只接受 1970-01-01T00:00:00Z 到 2030-01-01T00:00:00Z 之间的整数秒时刻；越界一律回 `INVALID_INSTANT`（-32602），不再表现为完整性故障或鉴权失败。
 - `memory_read` 的 `query` 限 1 到 4096 个字符，越界回 -32602 并在消息里写明上下界。
 
-## memory_status 字段口径（status_schema: 4）
+## memory_status 字段口径（status_schema: 5）
 
 | 字段 | 作用域 | 含义 |
 |---|---|---|
-| `status_schema` | 契约 | 4；1 → 2 起用 `expected_nodes` 并把 `shared` 改名 `store_wide`，2 → 3 加 `integrity_state` 与 `integrity_detail`，3 → 4 加 `index_state` |
+| `status_schema` | 契约 | 5；1 → 2 起用 `expected_nodes` 并把 `shared` 改名 `store_wide`，2 → 3 加 `integrity_state` 与 `integrity_detail`，3 → 4 加 `index_state`，4 → 5 加 `audit_state` 与 `audit_entries` |
 | `root` / `marker` / `manifest_valid` | 库级 | 根路径、标记是否有效、清单是否被加载器认 |
 | `node_revisions` | 本租户 | 验证通过的本租户修订数（与 `expected_revisions` 同口径，按修订计） |
 | `broken_count` | 本租户 | 验证失败的修订数（缺文件、元数据不符、摘要不符都计入） |
@@ -149,7 +149,9 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 | `broken_count` / `broken_node_ids` | 本租户 | 摘要不匹配的修订总数 / 最多 10 个样本 id |
 | `orphan_revisions` | 本租户 | 盘上存在但清单没有认领的修订数；清单无效时为 null |
 | `integrity_state` | 本库 | 四态：empty / healthy / corrupt / indeterminate |
-| `integrity_detail` | 本库 | 短因由：initialised_without_records / valid_empty_manifest / manifest_missing_with_data / broken_revisions / revision_count_mismatch / no_store_marker / scan_error:<异常名> |
+| `integrity_detail` | 本库 | 短因由：initialised_without_records / valid_empty_manifest / manifest_missing_with_data / broken_revisions / revision_count_mismatch / audit_chain_reset / no_store_marker / scan_error:<异常名> |
+| `audit_state` | 本库 | 审计链状态：ok / missing / failed。`failed` 包含「链被重置」——链行数少于已提交 intent 数，说明 `audit/audit.jsonl` 被删过或从未追上；此时 `integrity_state` 报 corrupt / `audit_chain_reset` |
+| `audit_entries` | 本库 | 审计链当前行数 |
 | `index_state` | 本库 | 检索索引 present / missing / invalid；缺失或损坏时 integrity_state 为 indeterminate（`index_unavailable`），用 `lingshu_cli.py refresh-index` 重建 |
 | `store_wide` | 全库 | `scope: all-tenants`；无法按租户归属的计数（`unreadable_revisions`、`orphan_unattributed`、清单是否存在） |
 
