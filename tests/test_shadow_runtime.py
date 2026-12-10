@@ -344,23 +344,64 @@ class ShadowRuntimeR01ToR09Tests(unittest.TestCase):
             # Nothing was written by either rejected call.
             self.assertEqual(list((pathlib.Path(tmp) / "nodes").rglob("*.md")), [])
 
-    def test_r22_bookmark_only_advances_for_the_file_we_wrote(self):
-        """A concurrent edit must not ride along on our own write."""
+    def _write_intent_without_refresh(self, store, tx_id):
+        """Land an intent file the way a crash window would: no bookmark refresh."""
+        sealed = {"state": "complete", "durable": False, "tx_id": tx_id,
+                  "scope": {"tenant": "t1", "principal": "alice",
+                            "operation": "Write.create", "token": tx_id}}
+        sealed["intent_sha"] = hashlib.sha256(canonical(sealed)).hexdigest()
+        store._write_json_atomic(store._intent_path(tx_id), sealed, durable=False, stage="intent")
+        return sealed
+
+    def test_r23_a_file_replaced_after_our_write_does_not_advance(self):
+        """The name matching is not enough: our file must still hold what we wrote."""
+        with tempfile.TemporaryDirectory() as tmp:
+            s = ShadowMarkdownStore(tmp, synthetic=True)
+            s.execute(write_req("t1", "alpha body"), ctx("alice"), 10)
+            bookmark = pathlib.Path(tmp) / "index" / "pending_scan.json"
+            sealed = self._write_intent_without_refresh(s, "t2")
+            path = s._intent_path("t2")
+            path.write_bytes(path.read_bytes()[:-1] + b"\x00")
+            before = json.loads(bookmark.read_text(encoding="utf-8"))
+            s._refresh_scan_bookmark("t2", sealed.get("intent_sha"))
+            self.assertEqual(json.loads(bookmark.read_text(encoding="utf-8")), before)
+            self.assertEqual(surface.store_status(tmp, "local")["unreadable_intents"], 1)
+
+    def test_r25_one_changed_entry_that_is_not_ours_does_not_advance(self):
+        """The guard is about which file changed, not how many."""
         with tempfile.TemporaryDirectory() as tmp:
             s = ShadowMarkdownStore(tmp, synthetic=True)
             s.execute(write_req("t1", "alpha body"), ctx("alice"), 10)
             s.execute(write_req("t2", "beta body"), ctx("alice"), 11)
             bookmark = pathlib.Path(tmp) / "index" / "pending_scan.json"
-            recorded = json.loads(bookmark.read_text(encoding="utf-8"))
-            # Someone else damages an intent and then our write refreshes the bookmark:
-            # two entries now differ, so the tally must not be advanced.
-            victim = sorted((pathlib.Path(tmp) / "intents").glob("*.json"))[0]
+            before = json.loads(bookmark.read_text(encoding="utf-8"))
+            by_token = {}
+            for path in (pathlib.Path(tmp) / "intents").glob("*.json"):
+                obj = json.loads(path.read_text(encoding="utf-8"))
+                by_token[obj["scope"]["token"]] = (path, obj["intent_sha"])
+            victim, _ = by_token["t2"]
             victim.write_bytes(victim.read_bytes()[:-1] + b"\x00")
-            s._refresh_scan_bookmark("t2")
+            # Ours (t1) still holds exactly what we wrote, so only the "is it our file"
+            # guard can stop this refresh from covering t2's damage.
+            ours_path, ours_sha = by_token["t1"]
+            s._refresh_scan_bookmark(ours_path.stem, ours_sha)
+            self.assertEqual(json.loads(bookmark.read_text(encoding="utf-8")), before)
+            self.assertEqual(surface.store_status(tmp, "local")["unreadable_intents"], 1)
+
+    def test_r24_our_own_write_counts_as_a_clean_file(self):
+        """A file we just wrote resolves any stale unreadable entry under that name."""
+        with tempfile.TemporaryDirectory() as tmp:
+            s = ShadowMarkdownStore(tmp, synthetic=True)
+            s.execute(write_req("t1", "alpha body"), ctx("alice"), 10)
+            bookmark = pathlib.Path(tmp) / "index" / "pending_scan.json"
+            recorded = json.loads(bookmark.read_text(encoding="utf-8"))
+            recorded["unreadable"] = ["t2.json"]
+            bookmark.write_text(json.dumps(recorded), encoding="utf-8")
+            sealed = self._write_intent_without_refresh(s, "t2")
+            s._refresh_scan_bookmark("t2", sealed.get("intent_sha"))
             after = json.loads(bookmark.read_text(encoding="utf-8"))
-            self.assertEqual(after, recorded)
-            status = surface.store_status(tmp, "local")
-            self.assertEqual(status["unreadable_intents"], 1)
+            self.assertEqual(after["unreadable"], [])
+            self.assertEqual(surface.store_status(tmp, "local")["unreadable_intents"], 0)
 
     def test_r21_prepared_intent_is_indexed_whatever_its_spacing(self):
         """A prepared transaction must be found by its parsed state, not its bytes."""

@@ -389,11 +389,11 @@ def _pending_transaction_count(root_path):
     except (OSError, ValueError):
         recorded = None
     if isinstance(recorded, dict):
-        tally = recorded.get("unreadable_intents")
+        unreadable = recorded.get("unreadable")
         scanned = recorded.get("intent_set")
-        if type(tally) is int and isinstance(scanned, dict):
+        if isinstance(unreadable, list) and isinstance(scanned, dict):
             if scanned == _intent_set_map(intent_paths):
-                return pending, tally
+                return pending, len(unreadable)
     unreadable = 0
     for intent_path in intent_paths:
         if intent_path.stem in marked:
