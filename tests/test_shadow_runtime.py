@@ -364,9 +364,11 @@ class ShadowRuntimeR01ToR09Tests(unittest.TestCase):
             audit_p.write_bytes((json.dumps(bool_seq) + "\n").encode("utf-8"))
             self.assertEqual(inspect_audit(audit_p)["state"], "integrity_failure")
 
-            # 6. Foreign tenant row -> integrity_failure
+            # 6. Foreign tenant rows are counted, not treated as tampering: one store may
+            #    hold several tenants, and failing here made a shared store unreplayable.
             audit_p.write_bytes(orig_audit)
-            self.assertEqual(inspect_audit(audit_p, expected_tenant="t2")["state"], "integrity_failure")
+            self.assertEqual(inspect_audit(audit_p, expected_tenant="t2")["state"], "ok")
+            self.assertEqual(inspect_audit(audit_p, expected_tenant="t2")["foreign_rows"], 1)
 
     def test_r07b_audit_chain_reset_is_detected(self):
         """Deleting the log must not look like a store that never had one."""
