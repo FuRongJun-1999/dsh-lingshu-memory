@@ -13,6 +13,10 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-54 | P2 | 幂等 | 我上一轮修 V2-42 时把 `expires_at` 从游标里扔了：`cur-<摘要>.<offset>` 不含签发过期时刻，解码也不查 `now`。签发时 `expires_at=1796084200`，用「后来重新认证、`expires_at` 更晚」的上下文在 `now=1796086200` 取第二页仍成功——**游标成了永久凭证** | FIXED |
+| V2-55 | P2 | 审计 | V2-50 的锚用字节匹配 `b'"state": "complete"'`：`{"state":"pending","meta":{"state":"complete"}}` 被数成已提交（实测 3≠2）；改成解析后，锚又数错了对象（intent 的 `receipt.audit_state` 写在审计之前恒为 missing），把「审计 append 失败」的健康库报成 `corrupt`（`test_audit_failure_receipt` 红）。锚必须数 token 台账里「声称有审计行」的事务 | FIXED |
+| V2-56 | P3 | 接口面 | `--cursor ""` 走 `if cursor:` 分支，静默返回第一页而不是报错；调用方拿到的是「第一页」而非「游标无效」 | FIXED |
+| V2-57 | P3 | 接口面 | 游标可伪造：`_sha_obj` 是无密钥 SHA-256，知道绑定值的调用方能为任意 offset 重算摘要。**我判 DESIGN**：offset 只能移动已授权结果集的起点，每页仍逐条 `can_read`，拿不到未授权记录；防伪造要引入跨进程持久密钥与轮转，量级不同 | DESIGN |
 | V2-51 | P1 | 恢复 | `Operation.cancel` 对**已提交**的 token 抛 `ValueError: INVALID_ENVELOPE: receipt scope`：分支把 scope 写成 `cancel` 却带 `historical_receipt`，而信封只允许 `mutation`/`receipt` 带回执。走 CLI 时被折成 `INTEGRITY_FAILURE` / `inspect_store`，**看起来像库坏了** | FIXED |
 | V2-52 | P2 | 文档 | V2-50 给 `store_status` 加了 `audit_state`/`audit_entries`，但 `status_schema` 仍写 4、`docs/MCP.md` 字段表无这两行。客户端按 schema 判断字段集，字段变了不升版本等于骗客户端 | FIXED |
 | V2-50 | P2 | 审计 | 删掉 `audit/audit.jsonl` 后，**没有任何东西记得曾经有过审计**：下一次写入从 `seq 1`、`prev_sha 000…` 重新开链，旧记录的回执被重新判成 `audit_state: ok`。实测：3 条记录 → 删日志 → 写第 4 条 → 链只有 1 行（seq 1）→ `recover_token_state(t0)` 回 `audit_state: ok` / `integrity_failure: false`；`status` 全程 `healthy / verified` | FIXED |
@@ -651,3 +655,57 @@ V2-50 的修法要在每次判定时数一遍已提交 intent。800 条库上的
 `status` 慢 48 ms，原因是它读每个 intent 文件的字节做预筛（800 个文件）。写入路径不受影响，因为它们不走这个判定。
 
 **我判断这一条先记为已知成本，不急着优化**：能便宜化的做法（在 append 时维护一个持久计数文件）会引入新的「这个文件被删了怎么办」问题，等于把锚又挪回了一个可删的地方。48 ms 换「链被重置能被发现」，值；真嫌慢再说。
+
+### 第 24 轮：GPT 复核我的修复（它指出了 3 条真问题）
+
+我把最近六轮的修复 diff 交给 GPT 单元复核，让它只评「修得对不对」。它回了 6 条，其中 **3 条是我的真错误**、2 条要改契约表述、1 条是它漏看（我确实改了）。
+
+**V2-54（P2，已修）游标不再检查自己的过期**
+
+我把 offset 编进 token 时，把 `expires_at` 一起扔了——只哈希绑定字段。结果：签发时 `expires_at=1796084200`，用「后来重新认证的新上下文」（`expires_at` 更晚）在 `now=1796086200` 请求第二页，仍然成功。**游标变成了永久有效的凭证。**
+
+复核者原话：「丢掉的是**游标自身**的过期检查」。它说得对，而且它进一步指出：正确做法不是拿新请求的 `expires_at` 冒充签发时的值，而是把签发时的过期时刻放进 token 一并校验。
+
+修法：token 变成 `cur-<摘要>.<expires_at>.<offset>`，解码时校验 `now < expires_at`。复验：
+
+```text
+签发窗口内取第二页   → ok / 5 条
+用更晚的新上下文取第二页 → POLICY_CHANGED（修前 ok）
+```
+
+**V2-55（P3，已修）锚的字节匹配会误数**
+
+我用 `b'"state": "complete"'` 做字节预筛。复核者给的误报反例：一个 `{"state": "pending", "meta": {"state": "complete"}}` 会被数成已提交。**实测确实是 3 ≠ 2**，嵌套命中被算进去了。
+
+这条我第一版修成「解析 JSON 后看顶层 state」，但**修出了第二个 bug**：写入时 intent 的 `receipt.audit_state` 是 `missing`（审计还没 append），而 token 台账里才是 `ok`。于是锚数到了错的对象，把「审计 append 失败」的健康库报成 `corrupt`——`test_audit_failure_receipt` 当场红。
+
+正确做法：**锚要数「声称自己有审计行」的事务，而那只有 token 台账知道**（intent 的 receipt 写在审计之前）。改成数 `tokens/*.json` 里 `commit_status=committed` 且 `receipt.audit_state=ok` 的记录。
+
+第三条连带：`integrity_failure` 与我修的判据不一致。复核者指出「回执说 `audit_state=failed` 却报 `integrity_failure=False`」。我第一版直接把 `audit_state==failed` 接到 `integrity_failure`，**又把「审计 append 失败」误判成「链坏了」**（同上测试红）。最终判据分开：**append 失败是已记录的事实，链被重置才是完整性失败**。
+
+复验：
+
+```text
+审计 append 失败后 recover → audit_state failed / integrity_failure false（正确）
+链被删后 recover             → audit_state failed / integrity_failure true
+锚：2 个 good + 1 个 failed + 1 个 absent → 数出 2（正确）
+```
+
+**V2-56（P3，已修）空游标被当成没传**
+
+`--cursor ""` 走 `if cursor:` 分支，静默返回第一页。复核者给了这条，实测确认。现在是 `INVALID_ARGUMENT`。
+
+**复核者说对的另外两条（我照改表述）**
+
+- 我把 `cancel` 已提交分支的注释写成「信封只允许 receipt」，**错**——`mutation` 也允许。改了两处注释的措辞，行为不变。
+- 它说 `status_schema` 还是 4——**这条它漏看了 diff**（我只给了 V2-50 的 diff，没给 V2-52 的）。实际代码是 5，我核了一遍确认。
+
+**我判 DESIGN、不回改的一条（V2-57）**
+
+复核者说游标可伪造：`_sha_obj` 是无密钥 SHA-256，知道绑定值的调用方可以为任意 offset 重算摘要，「不是服务端签发的凭证」。
+
+**它说得对，但我不打算改**——理由：游标里唯一的可变部分是 offset，它只能移动「已授权结果集」的起点。每一页仍然按当次上下文逐条鉴权（`_read_locked` 每次重建节点图并 `can_read`），伪造 offset 拿不到任何没授权的记录，代价只是跳页。要真防伪造就得引入跨进程持久密钥与密钥轮转，那是另一个量级的设计，且与本轮任何已修项无关。已在清单里写为 DESIGN，连同理由。
+
+**我也承认一处它说得含糊我不照改的**：它说「若扫描没共用锁或一致快照，也可能先读到 10 条审计再读到第 11 个 intent」。`store_status` 与 `recover` 都在写锁内（`_status_scan` 在 `ExclusiveFileLock` 里），这条前提不成立；但 `recover_token_state` 走 `with self._lock()` 也持锁，所以两边一致视图成立。
+
+门禁：670 tests PASS / SPECIFICATION TOOLS PASS / STAGE LEDGER PASS。
