@@ -981,3 +981,18 @@ status → 仍 healthy / verified / index_state present
 **4. `SelfCheck`**：目前恒回 `unknown / CONDITION_DEFERRED`、`next_action: refresh_snapshot`。它不假装跑过检查，这一点与「未验证不说已验证」一致，不算缺陷。
 
 本轮没有新增缺陷。**如实说：这是一轮排除，不是一轮发现。**
+
+#### 第 32 轮补记：我把台账锚点漏掉了
+
+合并第 32 轮记录后 main 的门禁红了两项：
+
+```text
+test_stage_ledger → ledger_stale:7 commits behind
+STAGE LEDGER: FAIL / SPECIFICATION TOOLS: FAIL（同一原因）
+```
+
+原因在我自己：V2-63 那次提交**之后没有再跑 `reanchor_r1.py`**，后面又叠了几次记录提交，差距拉到 7 个提交。台账要求锚点不能落后太多。
+
+修法：把锚点重钉到 HEAD，PR #50 合并（`b1dd48a`）。main 复验：673 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
+
+**这条不是新缺陷，是我的流程漏了一步。** 记在这里是因为：我之前几轮都是「先 reanchor 再提交」，这次变成「先提交、忘了 reanchor」，而门禁把它抓了出来——**说明那道门禁确实在起作用，不是摆设。**
