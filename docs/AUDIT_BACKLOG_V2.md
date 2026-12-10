@@ -13,6 +13,8 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-67 | P2 | 审计 | `_index_unfinished_intents` 用 `if b'"state": "prepared"' not in raw: continue` 判语义：把 prepared intent 用紧凑分隔符重写（密封仍有效，它算的是 canonical JSON）后，标记不再生成 → **崩溃恢复被静默关掉**，status 报 `healthy / pending 0`，而盘上 rev1=superseded、rev2=active、manifest 只认 rev1。与 V2-63 同一模式（用字节判语义），后果更重。修后改为解析取 state；成本实测：800 条 intent（74 MB）冷路径 222 ms、热路径 0.6 ms 未变 | FIXED |
+| V2-68 | P3 | 审计 | 同一函数里 intent 解析失败（损坏/编码坏/深嵌套）仍 `continue`，不写标记 → 恢复不碰、status 报 `pending 0`。**同一模式剩下的一处**。需先定政策：损坏 intent 应失败关闭（写标记→恢复抛 INTEGRITY_FAILURE）还是忽略（现状）。前者与库里「损坏 token 记录即 INTEGRITY_FAILURE」一致，但会让一个脏文件卡住整库 | DESIGN |
 | V2-65 | P3 | 审计 | 孤儿 pending 标记（`intents/pending/x.json` 存在、`intents/x.json` 缺失）被当成「没有未完成事务」：修前 `healthy / pending_transactions 0`，实际是**用读不出的那个文件本身来证明没事**。修后计入 pending → `indeterminate / recovery_pending / 1` | FIXED |
 | V2-66 | P2 | 审计 | 深嵌套 token JSON 让审计判定抛异常：3000 层嵌套的 `tokens/*.json` 触发 `RecursionError`（`RuntimeError` 子类，原 `except` 接不住），`count_audited_commits` / `chain_verdict` / `store_status` 全部崩。修后计数返回 `(count, unreadable)`，读不出时 verdict 带 `reason: ledger_unreadable`，status 渲染 `indeterminate / audit_ledger_unreadable`（不冒充 corrupt 也不冒充 healthy） | FIXED |
 | V2-63 | P3 | 审计 | 锚的字节预筛 `b"committed" not in raw: continue` 会漏掉合法 JSON：`{"commit_status":"committ\u0065d"}` 语义上等于 committed 但字节里没有 `committed`。实测该文件与缺失的审计日志并存时计数 0（预期 1），`chain_verdict` 误报 `missing` 而非 `failed`——**漏报截断**；修法（第 31 轮）：去掉字节预筛，逐文件解析（800 条台账实测 6.6 ms，与带预筛的 6.9 ms 无差别）；函数改名 `count_audited_commits`（原名说 intent 却数 token 台账）；新增用例覆盖转义拼写 | FIXED |
@@ -1042,3 +1044,37 @@ STAGE LEDGER: FAIL / SPECIFICATION TOOLS: FAIL（同一原因）
 它的条件正是我上一轮写下的失效条件：若将来要求「只接受自己签发的续页位置」或强制签发时的到期时间，仅改文档不够。**两边对上了**，说明我那条判断的边界写对了。
 
 门禁：673 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
+
+### 第 34 轮：按「unreadable == absent」这个模式扫全库，找到第三处（V2-67）
+
+上一轮结尾我说要查所有 `except ... continue`。这轮先扫了一遍：`shadow_runtime` / `framework` / `scripts` 里「异常后 continue/pass/return None」共 24 处，逐条看过。多数是良性（临时文件清理失败、devnull 打不开、水位记录写不进）；**但同一模式换了个伪装在另一处又出现，而且比前两次更严重**。
+
+**V2-67（P2，已修）prepared intent 靠字节预筛登记，紧凑 JSON 会让它永不恢复**
+
+```text
+复现：modify 在「旧 meta 已写 superseded、manifest 未换」时崩溃（留下 prepared intent）
+      把同一份 intent 用紧凑分隔符重写（语义不变，密封仍有效——它是对 canonical JSON 算的）
+      删掉标记，重开
+  修前 → markers 0 / status healthy / pending 0
+        盘上 rev1=superseded、rev2=active、manifest 只认 rev1 —— 与 status 说的相反
+  修后 → markers 1 / status indeterminate / recovery_pending / pending 1
+        下一次真实操作把半应用事务回滚，rev1 回到 active
+```
+
+代码里那条预筛：`if b'"state": "prepared"' not in raw: continue`。**和 V2-63 是同一个错**：用字节判断一份记录的语义。后果比 V2-63 重——V2-63 是漏报链被截断，这里是**崩溃恢复被静默关掉**，而且 status 还报健康。
+
+**成本我量了再改**（800 条 intent，共 74 MB——intent 里嵌了 before/after 两份 manifest，所以很大）：
+
+```text
+纯解析全部 intent   222 ms   ← 改成这个，只在扫描水位失效时的冷路径付
+完整密封校验全部    978 ms   ← 不做：密封由恢复流程验，索引这里只需读 state
+热路径（水位命中）  0.6 ms   ← 未变
+```
+
+所以修法：索引时**解析后取 state**，不做字节匹配；密封校验留给恢复流程（它本来就会做）。
+
+**顺带发现但未修的一条（V2-68，DESIGN）**
+
+同一函数里，intent 解析失败（损坏/编码坏/深嵌套）时仍然 `continue`——不写标记，于是恢复也不会碰它，status 报 `pending 0`。**这是同一模式剩下的一处**，但它需要先定政策：损坏的 intent 应该「失败关闭」（写标记 → 恢复抛 `INTEGRITY_FAILURE` 让库拒绝服务直到人工处理），还是「忽略」？前者更符合库里其它地方（损坏 token 记录就是 `INTEGRITY_FAILURE`），但会让一个脏文件把整库卡住。我没有替使用者定这个政策，记 DESIGN。
+
+门禁：674 tests PASS（新增 test_r21 覆盖「紧凑拼写也要被发现 + 恢复后 rev1 回 active」）。
