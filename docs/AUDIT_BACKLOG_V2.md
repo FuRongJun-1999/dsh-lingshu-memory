@@ -13,6 +13,8 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-65 | P3 | 审计 | 孤儿 pending 标记（`intents/pending/x.json` 存在、`intents/x.json` 缺失）被当成「没有未完成事务」：修前 `healthy / pending_transactions 0`，实际是**用读不出的那个文件本身来证明没事**。修后计入 pending → `indeterminate / recovery_pending / 1` | FIXED |
+| V2-66 | P2 | 审计 | 深嵌套 token JSON 让审计判定抛异常：3000 层嵌套的 `tokens/*.json` 触发 `RecursionError`（`RuntimeError` 子类，原 `except` 接不住），`count_audited_commits` / `chain_verdict` / `store_status` 全部崩。修后计数返回 `(count, unreadable)`，读不出时 verdict 带 `reason: ledger_unreadable`，status 渲染 `indeterminate / audit_ledger_unreadable`（不冒充 corrupt 也不冒充 healthy） | FIXED |
 | V2-63 | P3 | 审计 | 锚的字节预筛 `b"committed" not in raw: continue` 会漏掉合法 JSON：`{"commit_status":"committ\u0065d"}` 语义上等于 committed 但字节里没有 `committed`。实测该文件与缺失的审计日志并存时计数 0（预期 1），`chain_verdict` 误报 `missing` 而非 `failed`——**漏报截断**；修法（第 31 轮）：去掉字节预筛，逐文件解析（800 条台账实测 6.6 ms，与带预筛的 6.9 ms 无差别）；函数改名 `count_audited_commits`（原名说 intent 却数 token 台账）；新增用例覆盖转义拼写 | FIXED |
 | V2-64 | P2 | 审计 | 我上一轮修 V2-61 时引入的崩溃窗口：旧 meta 已写 `superseded`、manifest 未换时崩溃，留下 manifest 指 rev1 而 rev1 meta 是 superseded、rev2 meta 是 active、intent 停在 prepared。`_build_graph_nodes` 会抛 `INTEGRITY_FAILURE`，但 **status 修前仍报 healthy/verified**（恢复只在下次真实操作时才跑）。已修：status 加 `pending_transactions`，非 0 时降为 `indeterminate / recovery_pending`，`status_schema` 5→6 | FIXED |
 | V2-61 | P2 | 生命周期 | 两次 `Write.modify` 后旧版 meta 的 `state` 仍是 `active`（盘上 3 份 active 标签，manifest 只认 rev3）。对照 `Govern.correct_revision` 会把旧版标 `superseded`（store.py:1596），`Write.modify`（store.py:1157）没有这一步；`status` 只比 `node_revisions` 与 `expected_revisions`，不校验 active 标签数 | FIXED |
@@ -996,3 +998,47 @@ STAGE LEDGER: FAIL / SPECIFICATION TOOLS: FAIL（同一原因）
 修法：把锚点重钉到 HEAD，PR #50 合并（`b1dd48a`）。main 复验：673 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
 
 **这条不是新缺陷，是我的流程漏了一步。** 记在这里是因为：我之前几轮都是「先 reanchor 再提交」，这次变成「先提交、忘了 reanchor」，而门禁把它抓了出来——**说明那道门禁确实在起作用，不是摆设。**
+
+### 第 33 轮：GPT 复核第 3 批，两条新洞（都已修）
+
+把 V2-63/64 + 游标定案送复核。它回 3 条：V2-64 有问题、V2-63 有问题、游标文档信息不足，并对「不加密钥」给了**有条件同意**。
+
+**V2-65（P3，已修）孤儿 pending 标记被当成「没有未完成事务」**
+
+```text
+正常库 + 手工放一个 intents/pending/deadbeef.json（对应 intent 文件不存在）
+  修前 → healthy / verified / pending_transactions 0
+  修后 → indeterminate / recovery_pending / pending_transactions 1
+```
+
+复核者原话：「预期是报告事务状态未知或台账损坏，不能确认没有待恢复事务」。我原来的实现遇到读不出的 intent 就 `continue`——**等于用「我读不出的那个文件」来证明「没有事」**。改成：标记存在但 intent 读不出来 → 计入 pending。
+
+**V2-66（P2，已修）深嵌套 token JSON 让整个审计判定抛异常**
+
+```text
+往 tokens/ 放一个 3000 层嵌套的 JSON（含 "committed" 字面）
+  修前 → count_audited_commits / chain_verdict / store_status 全部抛 RecursionError
+  修后 → audited_commit_stats 返回 (1, 1)；status = indeterminate / audit_ledger_unreadable
+```
+
+根因：`json.loads` 对深嵌套抛 `RecursionError`，它是 `RuntimeError` 的子类，不是我 `except (OSError, UnicodeDecodeError, ValueError)` 能接的。**这条不算我上一轮引入的新缺陷**（旧实现也会对被预筛命中的文件解析），但去掉预筛让它更容易命中。
+
+修法不只是接住异常：读不出的台账**不能当作「少的」也不能当作「多的」**。计数函数改成返回 `(count, unreadable)`；有读不出的文件时，`chain_verdict` 返回 `failed` 并带 `reason: ledger_unreadable`，status 把它渲染成 **`indeterminate / audit_ledger_unreadable`**——不冒充 `corrupt`（我不知道链是不是短的），也不冒充 `healthy`。
+
+顺带按复核者指出的优先级改文档：链已损坏时 `corrupt / audit_chain_reset` 优先于 `recovery_pending`。代码本来就是这个优先级，**是文档写宽了**。
+
+复验（Linux）：
+
+```text
+正常库        → healthy / verified / pending 0 / audit ok
+孤儿标记      → indeterminate / recovery_pending / pending 1
+深嵌套 token  → indeterminate / audit_ledger_unreadable / audit_state failed
+删掉深嵌套后  → healthy / verified / audit ok（自愈）
+链被删        → corrupt / audit_chain_reset（优先级正确）
+```
+
+**游标定案：复核者给「有条件同意」**
+
+它的条件正是我上一轮写下的失效条件：若将来要求「只接受自己签发的续页位置」或强制签发时的到期时间，仅改文档不够。**两边对上了**，说明我那条判断的边界写对了。
+
+门禁：673 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
