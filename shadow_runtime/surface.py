@@ -348,7 +348,8 @@ def _status_without_view(root_path, detail, tenant=None):
             "broken_count": None, "broken_node_ids": [], "orphan_revisions": None,
             "store_wide": {"scope": "all-tenants", "unreadable_revisions": None, "manifest": None},
             "index_state": None,
-            "integrity_state": "indeterminate", "integrity_detail": detail, "status_schema": 4}
+            "audit_state": None, "audit_entries": None,
+            "integrity_state": "indeterminate", "integrity_detail": detail, "status_schema": 5}
 
 
 def _status_scan(root_path, tenant):
@@ -476,7 +477,7 @@ def _status_scan(root_path, tenant):
     audit_state, audit_info = chain_verdict(root_path, tenant)
     if audit_state == "failed" and state in ("healthy", "empty"):
         state, detail = "corrupt", "audit_chain_reset"
-    payload = {"root": str(root_path), "status_schema": 4,
+    payload = {"root": str(root_path), "status_schema": 5,
             "integrity_state": state, "integrity_detail": detail,
             "marker": marker_present(root_path), "manifest_valid": manifest is not None,
             "tenant": tenant, "node_revisions": verified,
