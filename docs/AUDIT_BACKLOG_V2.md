@@ -1078,3 +1078,47 @@ STAGE LEDGER: FAIL / SPECIFICATION TOOLS: FAIL（同一原因）
 同一函数里，intent 解析失败（损坏/编码坏/深嵌套）时仍然 `continue`——不写标记，于是恢复也不会碰它，status 报 `pending 0`。**这是同一模式剩下的一处**，但它需要先定政策：损坏的 intent 应该「失败关闭」（写标记 → 恢复抛 `INTEGRITY_FAILURE` 让库拒绝服务直到人工处理），还是「忽略」？前者更符合库里其它地方（损坏 token 记录就是 `INTEGRITY_FAILURE`），但会让一个脏文件把整库卡住。我没有替使用者定这个政策，记 DESIGN。
 
 门禁：674 tests PASS（新增 test_r21 覆盖「紧凑拼写也要被发现 + 恢复后 rev1 回 active」）。
+
+### 第 35 轮：扫完剩余 20 处 continue/pass，没有第四处；把判据写进 RECOVERY.md
+
+**扫描结果：24 处「异常后 continue/pass/return None」，逐条看过。**
+
+有问题的三处已在前几轮修掉（V2-63 / V2-65 / V2-67）。剩下的分成三类：
+
+```text
+良性（失败方向不产生错误语义）
+  durability.py:202 临时文件删不掉         — 只影响清理
+  store.py:638/662  标记集合与水位写不进   — 失败方向是多写标记，不是少写
+  scripts/lingshu_mcp.py:345 devnull 打不开 — 只影响退出路径
+  bucket_index.py:24/33 查询里的日期写错    — 用户输入的无效日期，跳过是对的
+  其余 return None 都带「损坏/未知」标记（_intent_matches 返回 (None, True)、
+  _read_manifest 返回 unreadable/unknown/invalid 等），下游能看到「不知道」
+```
+
+**故意跳过但语义仍可见的一处**：`surface.py:222 _declares_tenant` 读不出 meta 时 `continue` → 该目录不算「本租户的孤儿」，而计入 `store_wide.orphan_unattributed`。**数字没有归零，只是换了桶**——这属于可接受的映射，我记为「已验证行为」。
+
+**V2-69 / V2-70（对抗面，通过）**
+
+```text
+节点目录换成符号链接（指向外部副本，内容相同）
+  → status healthy / get ok / search 1（内容一致，无差别）
+符号链接指向被篡改的副本（改正文不动 meta）
+  → status corrupt / broken_revisions / node_revisions 0；get 抛 INTEGRITY_FAILURE
+  → 说明完整性校验不看「文件在哪」，只看摘要
+损坏库下的接口一致性：
+  CLI status → rc 0 + 结构化 JSON（broken_count 1 / broken_node_ids ["node-1"]）
+  CLI get / read / write → rc 1 + {error_code: INTEGRITY_FAILURE, next_action: inspect_store}
+  → 适配器把异常翻成了结构化错误，没有裸 traceback 漏给调用方
+```
+
+**把判据写进文档**
+
+三轮修的都是同一个模式的变体，我在 `docs/RECOVERY.md` 的恢复判定表下补了一条规则与一节说明：
+
+> 任何「读不出 → 跳过」的处理都必须回答一句：**跳过之后，下游会不会把「不知道」读成「没有」？**
+
+并写明四条：审计锚不能把读不出的台账当作少的（漏报截断）或多的（误报篡改）；未完成事务标记指向读不出的 intent 仍算「有」；判断语义看解析后的值不看字节；字节匹配只能漏在「多算」的方向。
+
+**为什么写进文档而不是只写进清单**：这条不是某一处代码的补丁，是审查这类代码时该问的问题。写进 `RECOVERY.md` 它才在下次（不论谁）改这块代码时起作用。
+
+门禁：674 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
