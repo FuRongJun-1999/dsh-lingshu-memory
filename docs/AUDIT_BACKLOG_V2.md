@@ -13,6 +13,8 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-84 | P1 | 打包 | 轮子里缺 sandbox_runtime：shadow_runtime/store.py 依赖它，而 pyproject.toml 只列了 shadow_runtime 与 framework，装到 --target 后 import shadow_runtime 直接 ModuleNotFoundError。修法：按 import 闭包列包（补 sandbox_runtime） | FIXED |
+| V2-85 | P1 | 打包 | 装好的包找不到 spec/：framework.spec 与 framework.contracts 把路径写死成仓库根，装出去后 FileNotFoundError: /tmp/target/spec/response_full.schema.json。修法：新增 spec_dir() 三档解析（仓库 / ROOT/share/lingshu-memory/spec / sys.prefix 同路径）+ data-files 装 spec 的 json + contracts 改走它，并新增两条布局测试 | FIXED |
 | V2-83 | P3 | 审计工具 | 全量回归最后一个「不符」是 `v2r7b.py` 超时——它逐条起 800 个 CLI 子进程（约 20 分钟），而 run_all 的超时是 300 s，必然超时。分类里少了「慢」这一档，若按 `ok` 记就会每次都判「不符」，人会开始忽略这个信号（比误报更坏）。修法：清单加 `slow`（默认跳过，`RUN_SLOW=1` 才跑），单探针超时 300→600 s；`v2r7b` 标 slow 并注明同规模数字已由 v2r128/v2r130 进程内量过 | FIXED |
 | V2-82 | P2 | 审计工具 | 探针库没有期望值：156 个探针跑出 35 个非零，全靠人眼分「探针陈旧」还是「代码回退」，换个人/换上下文就分不出来——**没有期望值的回归集第二次跑等于没跑**。做法：建 `probe_manifest.json`（ok / expect-error / stale+原因），`run_all.py` 三分类，只有与期望不符才报错；机械修好 12 个重命名引用、删除 6 个从未跑起来过的语法坏文件、再修 3 个（v2r50g/v2r138/v2r61）。首跑 150 个探针：ok 133 / expect-error 8 / stale 9 / 不符 3（均探针侧，已修） | FIXED |
 | V2-80 | P2 | 审计 | 水位刷新只绑文件名不绑内容：扫描后写 `t1.json`，刷新前另一进程把同一文件改成不可解析内容 → `changed == [ours]` 仍成立，旧 tally 被写进新状态 → status 复用旧数漏报。修法：刷新时重读该文件并要求 `intent_sha` 等于本次密封值；水位 `unreadable_intents` 由计数改为文件名清单，本次写入的文件从清单中划掉（同时修掉「文件被修好后旧计数不过期」） | FIXED |
@@ -1516,3 +1518,38 @@ python scripts/lingshu_cli.py init     → rc 0（原有跑法不变）
 **中间红过一次**：`pyproject.toml unapproved_file_type`。修法是把 `.toml` 加进 `TEXT_SUFFIXES` 让它与其它文本文件一样过 POLICY_DENY / PRIVACY_DENY，**不是把这项检查关掉**。
 
 **清单状态**：V2-19 由 OPEN 改 FIXED。合并 PR #64，main `b6727e0`；`check_all` → 680 tests PASS / SPECIFICATION TOOLS PASS / STAGE LEDGER PASS；合并后在 main 上重跑安装探针，读数同上。
+
+### 打包与 1.0.4 发布（使用者要求「发一个 release 包」）
+
+**V2-84（P1，已修）轮子里缺 sandbox_runtime**
+
+建包之后装到 --target 再 import 才发现：
+
+ModuleNotFoundError: No module named 'sandbox_runtime'
+  出处：shadow_runtime/store.py 第 29 行 from sandbox_runtime.store import wordset
+
+pyproject.toml 只列了 shadow_runtime 与 framework——**打包清单要按「import 闭包」列，不能按「我以为的那几个包」列**。
+
+**V2-85（P1，已修）装好的包找不到 spec/**
+
+FileNotFoundError: /tmp/target/spec/response_full.schema.json
+
+framework.spec 与 framework.contracts 把 spec 目录写死成仓库根；装出去后没有那个目录。修法：
+
+- framework/spec.py 新增 spec_dir()：依次找 仓库 spec/ → ROOT/share/lingshu-memory/spec（--target 安装）→ sys.prefix/share/lingshu-memory/spec（普通安装）
+- framework/contracts.py 的 schema 加载改走 spec_dir()
+- pyproject.toml 加 [tool.setuptools.data-files]：「share/lingshu-memory/spec」=「spec/*.json」
+- 新增两条测试（仓库布局优先 / share 布局被找到）
+
+**这两条都只在「装出去」之后暴露**——门禁 682 个用例在仓库里全绿，一条也没抓到。**这是「只测仓库形态」的盲区，不是测试写错。**
+
+**发布**
+
+tag        v1.0.4 → e80f9d6（该提交门禁 682 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS）
+assets     lingshu_memory-1.0.4-py3-none-any.whl   224151 bytes   sha256 10241f95…
+           lingshu_memory-1.0.4.tar.gz             314247 bytes   sha256 488d4ca8…
+           GitHub 侧回读的 digest 与本机 sha256 一致
+release    https://github.com/FuRongJun-1999/dsh-lingshu-memory/releases/tag/v1.0.4
+装后复验  pip install --target → spec_dir 指到 share/lingshu-memory/spec；写一条 + status → ok / healthy / status_schema 7
+
+**没有发布到 PyPI**（没有发布凭据，也不在本次范围）；发布件是 GitHub Release + 两个构建产物。
