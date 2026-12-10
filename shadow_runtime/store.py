@@ -492,20 +492,34 @@ class ShadowMarkdownStore:
         return sealed
 
     def _refresh_scan_bookmark(self) -> None:
-        """Move the intent-set fingerprint forward after our own write."""
+        """Move the bookmark forward by exactly our own write, or not at all.
+
+        The tally belongs to the set that was scanned. Stamping that tally onto a
+        fingerprint of some other set would launder files the scan never saw, so this
+        advances only when the directory grew by exactly the one intent we just wrote.
+        """
         path = self.root / "index" / "pending_scan.json"
         try:
             recorded = json.loads(path.read_text(encoding="utf-8"))
             if type(recorded) is not dict:
-                recorded = {}
+                return
+            scanned = recorded.get("intent_set")
+            tally = recorded.get("unreadable_intents")
         except (OSError, ValueError):
-            recorded = {}
+            return
+        if not isinstance(scanned, dict) or type(tally) is not int:
+            return
+        current = self._intent_set_map()
+        # Only the file this store just wrote may differ. Anything else appearing or
+        # vanishing means the set is no longer the one that was scanned, and the tally
+        # must not be stamped onto it.
+        changed = [name for name in current if scanned.get(name) != current[name]]
+        gone = [name for name in scanned if name not in current]
+        if len(changed) != 1 or gone:
+            return
         try:
-            count = len(list((self.root / "intents").glob("*.json")))
             path.parent.mkdir(parents=True, exist_ok=True)
-            self._write_json_atomic(path, {"intent_count": count,
-                                           "unreadable_intents": recorded.get("unreadable_intents", 0),
-                                           "intent_set_sha": self._intent_set_fingerprint()},
+            self._write_json_atomic(path, {"intent_set": current, "unreadable_intents": tally},
                                     durable=False, stage="pending_watermark")
         except OSError:
             pass
@@ -631,21 +645,24 @@ class ShadowMarkdownStore:
         self._save_manifest(intent["after_manifest"], durable=intent["durable"], fault_hook=fault_hook)
         return self._finish_transaction(intent, fault_hook=fault_hook)
 
-    def _intent_set_fingerprint(self):
-        """Identify the intent set by content-shape, not by count alone.
+    def _intent_set_map(self):
+        """Per-file {name: [size, mtime, ctime]} for the intent set.
 
-        A count cannot tell "same files" from "one rewritten in place", and the scan
-        that answers "is anything unreadable" must not be skipped when a file changed.
+        A digest of the whole set hides which file moved; a map does not, so the
+        bookmark can be advanced by exactly the file this store just wrote. ctime is
+        included because mtime is settable from userspace: a rewrite that restores the
+        old mtime still moves ctime. On Windows ctime is creation time and never
+        moves, so drift detection there rests on size and mtime.
         """
-        items = []
+        items = {}
         for path in sorted((self.root / "intents").glob("*.json")):
             try:
                 stat = path.stat()
             except OSError:
-                items.append([path.name, None, None])
+                items[path.name] = None
                 continue
-            items.append([path.name, stat.st_size, stat.st_mtime_ns])
-        return _sha_obj(items)
+            items[path.name] = [stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+        return items
 
     def _index_unfinished_intents(self) -> None:
         """Give every unfinished intent a marker.
@@ -672,10 +689,11 @@ class ShadowMarkdownStore:
             return
         try:
             recorded = json.loads(watermark_path.read_text(encoding="utf-8"))
-            known_fingerprint = recorded.get("intent_set_sha")
+            known_set = recorded.get("intent_set")
         except (OSError, ValueError, AttributeError):
-            known_fingerprint = None
-        if type(known_fingerprint) is str and known_fingerprint == self._intent_set_fingerprint():
+            known_set = None
+        current_set = self._intent_set_map()
+        if isinstance(known_set, dict) and known_set == current_set:
             return
         marked = set()
         try:
@@ -708,8 +726,7 @@ class ShadowMarkdownStore:
             # status reuses this count instead of re-parsing every intent on each
             # snapshot; an intent we could not parse is recorded, never rounded to 0.
             self._write_json_atomic(watermark_path,
-                                    {"intent_count": len(intent_paths), "unreadable_intents": unreadable,
-                                     "intent_set_sha": self._intent_set_fingerprint()},
+                                    {"intent_set": current_set, "unreadable_intents": unreadable},
                                     durable=False, stage="pending_watermark")
         except OSError:
             pass
