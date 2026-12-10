@@ -350,7 +350,11 @@ def _pending_transaction_count(root_path):
         intent_path = pathlib.Path(root_path) / "intents" / (marker.stem + ".json")
         try:
             obj = json.loads(intent_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
+            # A marker whose intent we cannot read still says a transaction was in
+            # flight; skipping it would report "nothing pending" on the word of the
+            # very file we could not read.
+            count += 1
             continue
         if isinstance(obj, dict) and obj.get("state") not in ("complete", "aborted"):
             count += 1
@@ -493,7 +497,12 @@ def _status_scan(root_path, tenant):
     # it is shorter than the transactions it is supposed to describe.
     audit_state, audit_info = chain_verdict(root_path, tenant)
     if audit_state == "failed" and state in ("healthy", "empty"):
-        state, detail = "corrupt", "audit_chain_reset"
+        if audit_info.get("reason") == "ledger_unreadable":
+            # We could not read the ledger, so we cannot claim the store is damaged
+            # either; indeterminate is the honest answer for both directions.
+            state, detail = "indeterminate", "audit_ledger_unreadable"
+        else:
+            state, detail = "corrupt", "audit_chain_reset"
     # A transaction that never finished leaves the manifest and the revision metadata
     # disagreeing until the next real operation rolls it back. Status must not call
     # that healthy: the graph a reader would build is rejected.

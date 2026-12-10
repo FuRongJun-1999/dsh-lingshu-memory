@@ -141,7 +141,7 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 
 | 字段 | 作用域 | 含义 |
 |---|---|---|
-| `status_schema` | 契约 | 6；5 → 6 加 `pending_transactions`（未完成事务数，非 0 时 integrity_state 报 indeterminate / recovery_pending）；4 → 5 加 `audit_state` 与 `audit_entries`；1 → 2 起用 `expected_nodes` 并把 `shared` 改名 `store_wide`，2 → 3 加 `integrity_state` 与 `integrity_detail`，3 → 4 加 `index_state`，4 → 5 加 `audit_state` 与 `audit_entries` |
+| `status_schema` | 契约 | 6；5 → 6 加 `pending_transactions`（未完成事务数，非 0 时 integrity_state 报 indeterminate / recovery_pending，链已损坏时 corrupt/audit_chain_reset 优先）；4 → 5 加 `audit_state` 与 `audit_entries`；1 → 2 起用 `expected_nodes` 并把 `shared` 改名 `store_wide`，2 → 3 加 `integrity_state` 与 `integrity_detail`，3 → 4 加 `index_state`，4 → 5 加 `audit_state` 与 `audit_entries` |
 | `root` / `marker` / `manifest_valid` | 库级 | 根路径、标记是否有效、清单是否被加载器认 |
 | `node_revisions` | 本租户 | 验证通过的本租户修订数（与 `expected_revisions` 同口径，按修订计） |
 | `broken_count` | 本租户 | 验证失败的修订数（缺文件、元数据不符、摘要不符都计入） |
@@ -149,7 +149,7 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 | `broken_count` / `broken_node_ids` | 本租户 | 摘要不匹配的修订总数 / 最多 10 个样本 id |
 | `orphan_revisions` | 本租户 | 盘上存在但清单没有认领的修订数；清单无效时为 null |
 | `integrity_state` | 本库 | 四态：empty / healthy / corrupt / indeterminate |
-| `integrity_detail` | 本库 | 短因由：initialised_without_records / valid_empty_manifest / manifest_missing_with_data / broken_revisions / revision_count_mismatch / audit_chain_reset / no_store_marker / scan_error:<异常名> |
+| `integrity_detail` | 本库 | 短因由：initialised_without_records / valid_empty_manifest / manifest_missing_with_data / broken_revisions / revision_count_mismatch / audit_chain_reset / audit_ledger_unreadable / recovery_pending / no_store_marker / scan_error:<异常名> |
 | `audit_state` | 本库 | 审计链状态：ok / missing / failed。`failed` 包含「链被重置」——链行数少于已提交 intent 数，说明 `audit/audit.jsonl` 被删过或从未追上；此时 `integrity_state` 报 corrupt / `audit_chain_reset` |
 | `audit_entries` | 本库 | 审计链当前行数 |
 | `index_state` | 本库 | 检索索引 present / missing / invalid；缺失或损坏时 integrity_state 为 indeterminate（`index_unavailable`），用 `lingshu_cli.py refresh-index` 重建 |
