@@ -340,6 +340,19 @@ def store_status(root, tenant):
         holder.__exit__(None, None, None)
 
 
+def _intent_set_sha(intent_paths):
+    """Same shape the store bookmarks: name, size, mtime, ctime."""
+    items = []
+    for path in sorted(intent_paths):
+        try:
+            stat = path.stat()
+        except OSError:
+            items.append([path.name, None, None, None])
+            continue
+        items.append([path.name, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns])
+    return _sha_obj(items)
+
+
 def _pending_transaction_count(root_path):
     """Return (unresolved marker count, intents that do not parse at all).
 
@@ -375,8 +388,12 @@ def _pending_transaction_count(root_path):
         recorded = json.loads((root / "index" / "pending_scan.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         recorded = None
-    if isinstance(recorded, dict) and recorded.get("intent_count") == len(intent_paths):
-        return pending, recorded.get("unreadable_intents") or 0
+    if isinstance(recorded, dict):
+        tally = recorded.get("unreadable_intents")
+        scanned_sha = recorded.get("scanned_sha")
+        if type(tally) is int and type(scanned_sha) is str:
+            if scanned_sha == _intent_set_sha(intent_paths):
+                return pending, tally
     unreadable = 0
     for intent_path in intent_paths:
         if intent_path.stem in marked:

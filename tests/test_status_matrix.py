@@ -46,6 +46,21 @@ class StatusMatrixTests(unittest.TestCase):
     def body_paths(self):
         return sorted((self.root / "nodes").rglob("rev_*.md"))
 
+    def test_a_rewritten_intent_is_noticed_without_a_count_change(self):
+        """Same file count, broken content: the snapshot must not reuse the old tally."""
+        self.init()
+        self.write()
+        self.write(token="t2", body="beta body")
+        self.assertEqual(self.status()["unreadable_intents"], 0)
+        victim = sorted((self.root / "intents").glob("*.json"))[0]
+        raw = victim.read_bytes()
+        stat = victim.stat()
+        victim.write_bytes(raw[:len(raw) - 1] + b"\x00")
+        os.utime(victim, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        status = self.status()
+        self.assertEqual(status["unreadable_intents"], 1)
+        self.assertEqual(status["integrity_detail"], "intent_ledger_unreadable")
+
     def test_an_unparseable_intent_without_a_marker_is_still_reported(self):
         """A transaction nobody will roll back must not read as a healthy store."""
         self.init()

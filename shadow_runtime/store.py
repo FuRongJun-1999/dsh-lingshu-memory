@@ -492,20 +492,30 @@ class ShadowMarkdownStore:
         return sealed
 
     def _refresh_scan_bookmark(self) -> None:
-        """Move the intent-set fingerprint forward after our own write."""
+        """Move the bookmark forward by exactly our own write, or not at all.
+
+        The tally belongs to the set that was scanned. Stamping that tally onto a
+        fingerprint of some other set would launder files the scan never saw, so this
+        advances only when the directory grew by exactly the one intent we just wrote.
+        """
         path = self.root / "index" / "pending_scan.json"
         try:
             recorded = json.loads(path.read_text(encoding="utf-8"))
             if type(recorded) is not dict:
-                recorded = {}
+                return
+            scanned = recorded.get("scanned_count")
+            tally = recorded.get("unreadable_intents")
         except (OSError, ValueError):
-            recorded = {}
+            return
+        if type(scanned) is not int or type(tally) is not int:
+            return
         try:
             count = len(list((self.root / "intents").glob("*.json")))
+            if count != scanned + 1:
+                return
             path.parent.mkdir(parents=True, exist_ok=True)
-            self._write_json_atomic(path, {"intent_count": count,
-                                           "unreadable_intents": recorded.get("unreadable_intents", 0),
-                                           "intent_set_sha": self._intent_set_fingerprint()},
+            self._write_json_atomic(path, {"scanned_count": count, "unreadable_intents": tally,
+                                           "scanned_sha": self._intent_set_fingerprint()},
                                     durable=False, stage="pending_watermark")
         except OSError:
             pass
@@ -642,9 +652,14 @@ class ShadowMarkdownStore:
             try:
                 stat = path.stat()
             except OSError:
-                items.append([path.name, None, None])
+                items.append([path.name, None, None, None])
                 continue
-            items.append([path.name, stat.st_size, stat.st_mtime_ns])
+            # ctime is in the fingerprint because mtime is settable from userspace: a
+            # rewrite that restores the old mtime still moves ctime, so a file that
+            # became unreadable cannot hide behind a restored timestamp. On Windows
+            # ctime is creation time and never moves, so drift detection there rests
+            # on size and mtime alone.
+            items.append([path.name, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns])
         return _sha_obj(items)
 
     def _index_unfinished_intents(self) -> None:
@@ -672,7 +687,7 @@ class ShadowMarkdownStore:
             return
         try:
             recorded = json.loads(watermark_path.read_text(encoding="utf-8"))
-            known_fingerprint = recorded.get("intent_set_sha")
+            known_fingerprint = recorded.get("scanned_sha")
         except (OSError, ValueError, AttributeError):
             known_fingerprint = None
         if type(known_fingerprint) is str and known_fingerprint == self._intent_set_fingerprint():
@@ -708,8 +723,8 @@ class ShadowMarkdownStore:
             # status reuses this count instead of re-parsing every intent on each
             # snapshot; an intent we could not parse is recorded, never rounded to 0.
             self._write_json_atomic(watermark_path,
-                                    {"intent_count": len(intent_paths), "unreadable_intents": unreadable,
-                                     "intent_set_sha": self._intent_set_fingerprint()},
+                                    {"scanned_count": len(intent_paths), "unreadable_intents": unreadable,
+                                     "scanned_sha": self._intent_set_fingerprint()},
                                     durable=False, stage="pending_watermark")
         except OSError:
             pass
