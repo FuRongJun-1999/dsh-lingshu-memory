@@ -13,6 +13,9 @@
 
 | 编号 | 严重度 | 面 | 现象与复现证据 | 状态 |
 | --- | --- | --- | --- | --- |
+| V2-75 | P2 | 审计 | status 的快路径比对的是「条数」而不是指纹：上一轮只改了 store.py 的索引快路径，`surface.py` 里 status 那处漏改，于是「同一批文件、内容变坏、条数不变」仍漏报（截断一条 complete intent，修前报 healthy / unreadable_intents 0）。修后 status 与索引用同一个逐文件映射 | FIXED |
+| V2-76 | P2 | 审计 | 指纹只含 (名字, 大小, mtime)：覆盖成等长坏 JSON 再还原 mtime 三者都不变，status 报 healthy。修后加入 `st_ctime_ns`（POSIX 上随任何写入或权限变化移动，用户态设不回去），同一反例改为报 indeterminate / intent_ledger_unreadable。**Windows 上 ctime 是创建时间不移动**，该路径按已知边界记，不当作已防护 | FIXED |
+| V2-77 | P2 | 审计 | `_refresh_scan_bookmark` 把当前整批文件的指纹配上旧的未读计数：扫描与本进程写之间若冒出坏的、无标记 JSON 会被盖章成「没问题」。第一版守卫「条数 == 扫描条数 + 1」不成立（同一事务写两次 intent，第二次条数不变 → 守卫挡住 → 水位停旧指纹 → status 回落全量解析，实测仍是 274 ms）。改为逐文件映射，仅当「恰好本进程刚写的那个文件不同且无文件消失」才推进；改后 status 67.6 ms / pending 计数 3.3 ms | FIXED |
 | V2-74 | P2 | 性能 | 上一轮修 V2-72 时让 status 每次全量解析 `intents/*.json`：800 条（74 MB）status 从 65 ms 涨到 284 ms（其中 `_pending_transaction_count` 210 ms），status 是被轮询的接口。修法：写路径已解析同一批文件，结果记进水位由 status 复用；身份从「条数」改为 `(名字, 大小, mtime_ns)` 摘要——**条数相同不等于内容相同**（把 intent 字节还原成 prepared 时条数不变，按条数会跳过该建的标记，`test_review_rollback` 因此红过）。改后 status 67 ms / pending 计数 1.4 ms，四个诚实度场景不变 | FIXED |
 | V2-71 | P2 | 审计 | `chain_verdict` 先判「读得出的审计提交数 > 链行数」，命中即返回 `failed` 并把 `unreadable` 丢掉：链短与台账读不出同时成立时只归因成 `corrupt / audit_chain_reset`，运维看不到「另有读不出的台账文件可能正是缺失记录的来源」。修后 `unreadable_tokens` 随 verdict 走，status 新增 `audit_ledger_unreadable` 字段（结论仍为 corrupt——链短已由读得出的行证明） | FIXED |
 | V2-72 | P3 | 审计 | 无标记且解析失败的 intent：`continue` → 不建标记 → 恢复不碰 → `pending 0` → healthy（即上轮记的 V2-68）。修法不写标记（那会让恢复抛 INTEGRITY_FAILURE 卡住整库，等于替使用者选「宁可停摆」），改为 status 报 `indeterminate / intent_ledger_unreadable` + `unreadable_intents` 计数，把事实交出去而不替人决定 | FIXED |
@@ -1225,5 +1228,49 @@ healthy            → healthy / verified / 两计数 0
 送 V2-71/72/73 给 GPT，三次尝试都失败：`HTTP 524` 一次、`RemoteDisconnected` 两次。**我不把「没复核」写成「复核通过」**，下一轮再送。
 
 它原本要问的三条我自己先答了：A（会不会误报 indeterminate）——见上面四个场景，healthy 仍报 healthy；B（漏报方向）——指纹失配就全扫，没有跳过的路径；C（该不该全量解析）——不该，已按复用+指纹身份改掉，代价从 210 ms 降到 1.4 ms。
+
+门禁：675 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
+
+### 第 38 轮：复核第 6 批（三次才通），它抓到我两个「看着对但没生效」的地方
+
+这次复核回得动，897 字，三条全部对我说「有问题」，其中两条我实测确认成立。
+
+**V2-75（P2，已修）status 的快路径用的还是条数，不是指纹**
+
+复核者看 diff 就说：「DIFF 里的 status 并没有用指纹，`_pending_transaction_count()` 仍只比较 `intent_count == len(intent_paths)`」。我回去看——**它是对的**：我上一轮只把 store.py 的索引快路径改成指纹，surface.py 里 status 那一处漏改了。所以「同一批文件、内容变坏、条数不变」的局面 status 仍是漏报。
+
+复验：把一条 complete intent 截断成坏 JSON（条数不变），修前 status 报 `healthy / unreadable_intents 0`。
+
+**V2-76（P2，已修）指纹不含 ctime，还原 mtime 就能骗过**
+
+复核者的反例：覆盖成等长的坏 JSON，再把 mtime 恢复原值 → 指纹（名字/大小/mtime）三者都不变。实测能构造出来，且 status 报 healthy。
+
+修法：指纹加入 `st_ctime_ns`。POSIX 上 ctime 随任何写入/权限变化移动，用户态无法把它设回去。修后同一反例：
+
+```text
+stored_entry: [3366, 1796890749151999893, 1796890749151999893]
+current_entry: [3366, 1796890749151999893, 1796890749157695242]   ← ctime 变了
+→ indeterminate / intent_ledger_unreadable / unreadable_intents 1
+```
+
+**但 Windows 上 ctime 是创建时间，不移动**——这条我如实写进 RECOVERY.md 当「已知边界」，**不当作已防护**。对应的测试也按平台分开：不还原 mtime 的改写两平台都测；还原 mtime 的只在 POSIX 跑。
+
+**V2-77（P2，已修）刷新水位会把「本进程没扫过的新文件」盖进旧计数**
+
+复核者指出 `_refresh_scan_bookmark` 直接拿当前整批文件的指纹配上旧的未读计数——中间若冒出一个坏的、无标记的 JSON，就会被盖章成「没问题」。
+
+我第一版用「条数 == 扫描时条数 + 1」当守卫，但**同一事务会写两次 intent**（prepared → complete），第二次写时条数不变 → 守卫挡住 → 水位停在旧指纹 → status 又回落全量解析（第二次实测 800 条仍是 274 ms，**说明修了等于没修**）。
+
+改成**逐文件映射**：水位存 `{名字: [size, mtime, ctime]}`，刷新时只有「恰好本进程刚写的那个文件不同、且没有文件消失」才推进。这样既不会把外来文件盖章，又能覆盖一次事务内的两次写。
+
+```text
+800 条 intent（74 MB）：status 67.6 ms / pending 计数 3.3 ms（快路径命中）
+```
+
+**这条又是「判据不充分」的第三种变体**：整批摘要能说明「集合变了」，不能说明「哪个文件变了」——所以它既不能用来只推进一个文件，也不能用来证明别的文件没动。
+
+**这一轮的自我评价**
+
+两次「修了等于没修」都是我没验到位：第一次漏改一处代码（改 store 没改 surface），第二次守卫条件没考虑同一事务写两次。**两次都是复核者的反例把我拉回来的**——我自己那两轮探针都「看起来通过」，因为我测的是我以为被我改到的地方。
 
 门禁：675 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
