@@ -20,7 +20,7 @@
 | V2-54 | P2 | 幂等 | 我上一轮修 V2-42 时把 `expires_at` 从游标里扔了：`cur-<摘要>.<offset>` 不含签发过期时刻，解码也不查 `now`。签发时 `expires_at=1796084200`，用「后来重新认证、`expires_at` 更晚」的上下文在 `now=1796086200` 取第二页仍成功——**游标成了永久凭证** | FIXED |
 | V2-55 | P2 | 审计 | V2-50 的锚用字节匹配 `b'"state": "complete"'`：`{"state":"pending","meta":{"state":"complete"}}` 被数成已提交（实测 3≠2）；改成解析后，锚又数错了对象（intent 的 `receipt.audit_state` 写在审计之前恒为 missing），把「审计 append 失败」的健康库报成 `corrupt`（`test_audit_failure_receipt` 红）。锚必须数 token 台账里「声称有审计行」的事务 | FIXED |
 | V2-56 | P3 | 接口面 | `--cursor ""` 走 `if cursor:` 分支，静默返回第一页而不是报错；调用方拿到的是「第一页」而非「游标无效」 | FIXED |
-| V2-57 | P3 | 接口面 | 游标可伪造：`_sha_obj` 是无密钥 SHA-256，知道绑定值的调用方能为任意 offset 重算摘要。**我判 DESIGN**：offset 只能移动已授权结果集的起点，每页仍逐条 `can_read`，拿不到未授权记录；防伪造要引入跨进程持久密钥与轮转，量级不同 | DESIGN |
+| V2-57 | P3 | 接口面 | 游标可伪造：`_sha_obj` 是无密钥 SHA-256，知道绑定值的调用方能为任意 offset 重算摘要。**我判 DESIGN**：offset 只能移动已授权结果集的起点，每页仍逐条 `can_read`，拿不到未授权记录；防伪造要引入跨进程持久密钥与轮转，量级不同；**第 29 轮取证升级（从「声称」到「实测」）**：调用方用响应里公开的 `snapshot_ref` 加自己发出的请求，可**精确复现服务端签发的游标**（`mine_matches_server: true`），并为任意 offset 造出被接受的游标：offset=3 与 6 正常返页、offset=9 与 15 返空页。结论不变（只移动自身已授权结果集的页位置），但「可伪造」现在是读数不是推断 | DESIGN |
 | V2-51 | P1 | 恢复 | `Operation.cancel` 对**已提交**的 token 抛 `ValueError: INVALID_ENVELOPE: receipt scope`：分支把 scope 写成 `cancel` 却带 `historical_receipt`，而信封只允许 `mutation`/`receipt` 带回执。走 CLI 时被折成 `INTEGRITY_FAILURE` / `inspect_store`，**看起来像库坏了** | FIXED |
 | V2-52 | P2 | 文档 | V2-50 给 `store_status` 加了 `audit_state`/`audit_entries`，但 `status_schema` 仍写 4、`docs/MCP.md` 字段表无这两行。客户端按 schema 判断字段集，字段变了不升版本等于骗客户端 | FIXED |
 | V2-50 | P2 | 审计 | 删掉 `audit/audit.jsonl` 后，**没有任何东西记得曾经有过审计**：下一次写入从 `seq 1`、`prev_sha 000…` 重新开链，旧记录的回执被重新判成 `audit_state: ok`。实测：3 条记录 → 删日志 → 写第 4 条 → 链只有 1 行（seq 1）→ `recover_token_state(t0)` 回 `audit_state: ok` / `integrity_failure: false`；`status` 全程 `healthy / verified` | FIXED |
@@ -823,3 +823,45 @@ T3 做 Write.modify（effective 起点 T3）→ 在 T1 检索 "alpha" 得到 0 �
 这和 V2-12（未来时刻写入）是同一类问题的另一面：**生效轴的区间没有在旧版上闭合**（旧版 `effective.end` 仍是 `2030-01-01`，与新版重叠），而检索按「当前修订的生效区间」判可见性，于是旧版在它自己曾经有效的时段里反而不返回。
 
 两条都还没修：V2-62 要动的是「读路径怎么选修订」，不是加一个判断，得先定语义（旧版在生效期内该不该返回）；V2-61 相对小，但也得先确认「modify 是否应当把旧版标 superseded」这个契约问题。**这两条我下一轮先做理论判断再动手**，不猜。
+
+### 第 29 轮：三个「未测」项补测，全部通过；一条既有条目从声称升级为实测
+
+**1. refresh-index 与审计锚的一致性（通过）**
+
+```text
+写入 3 条 → anchor 3 / chain ok / status healthy
+删掉 index/ 三个文件 → status indeterminate / index_unavailable（不冒充可用）
+跑 refresh-index → index rebuilt → anchor 3 / chain ok / status healthy / detail verified
+重建后检索 → 3 条（内容没被索引重建改坏）
+再删审计日志 → chain failed / status corrupt / audit_chain_reset（锚仍然有效）
+```
+
+**2. 游标翻页的边界（通过）**
+
+```text
+9 条记录、limit 3：第一页 cur.3 → 第二页 cur.6 → 第三页 3 条且 cur=null
+翻页中途写入 → POLICY_CHANGED（快照变了，拒绝续页）
+换 limit 用同一游标 → POLICY_CHANGED
+换 query 用同一游标 → POLICY_CHANGED
+畸形 token（cur-x / cur-.5.3 / cur-abc.5 / 多点 / 负 offset）→ 全部 POLICY_CHANGED
+```
+
+**3. 写锁被占用时的 status 与读（通过）**
+
+```text
+持锁时 status → indeterminate / lock_busy_view，字段 null（不猜）
+持锁时 read  → 阻塞约 5.0 s 后 RESOURCE_EXHAUSTED（有界，不无限等）
+放锁后 status → healthy / verified，read → 1 条
+```
+
+**4. V2-57 取证升级**
+
+之前我写「游标可伪造」是**推断**（因为 `_sha_obj` 无密钥）。这一轮实测：调用方用响应里公开的 `snapshot_ref` 加自己发出的请求，能**精确复现服务端签发的游标**（`mine_matches_server: true`），并为任意 offset 造出被接受的游标——offset=3、6 正常返页，offset=9、15 返空页。结论不变（只移动自身已授权结果集的页位置），但**「可伪造」现在是读数不是推断**。
+
+**5. 一条我差点误报的（Read.expand 与派生可读性）**
+
+实测：`node-2` 的 `creation_readers` 与 `current_readers` 都是 `[alice, bob]`，但 bob 的 `get`、`search`、`expand` 全部被拒（`NOT_FOUND_OR_DENIED` / 0 条）。我一开始以为是缺陷——元数据说 bob 能读，实际不能。
+
+查了 `framework/model.py:85`：derived 边会把读者集合与前提做交集（`readers &= sub.readers`），而 node-2 派生自只有 alice 可读的 node-1，所以 bob 被正确地挡住。再去查文档：`SECURITY_MODEL.md:4`「派生读主体集合不得超出自身与所有 derived 前提的交集」。**规则有文档、行为正确，不是缺陷。** 我没把它记进清单。
+
+本轮没有新增发现，这一点如实写：**补测的目的是排除，不是每次都要挖出东西。**
