@@ -936,3 +936,48 @@ status:     healthy / verified ← 修前它照样报绿
 **这条我改的是判断，不是实现。** 之前「判 DESIGN」等于把问题挂在那儿；现在它有了理由和文档落点。
 
 门禁：673 tests PASS / SPECIFICATION PASS / STAGE LEDGER PASS。
+
+### 第 32 轮：四个对抗面全部通过（含两处我差点误报）
+
+本轮不再补「未测」，改为打对抗面。四个方向都通过，过程里两次差点把正确行为写成缺陷。
+
+**1. `Govern.change_policy` 收紧是否即时生效（通过）**
+
+```text
+alice 建 alice+bob 可读的记录 → bob 检索 1 条
+alice change_policy：sensitivity 1→2、reader_ceiling ["alice","bob"]→["alice"]
+policy_generation 1 → 2
+刷新上下文后：alice 检索 1 条 / get ok；bob 检索 0 条 / get NOT_FOUND_OR_DENIED
+旧代际上下文（policy_generation=1）：alice 与 bob 都 POLICY_CHANGED / refresh_snapshot
+收紧前发出的游标：收紧后续页 POLICY_CHANGED
+```
+
+**我第一版把「alice 也读不到」当成了缺陷**——实测原因是上下文里的 `policy_generation` 还停在 1，读路径按代际拒绝。**权限收紧即时生效、且要求重新授权**，这是设计意图，不是 bug。
+
+**2. 旁挂索引被篡改（通过，两个方向）**
+
+索引文件是自哈希、无签名的（代码注释自己写着「Self-hashed sidecars are not authenticated」），所以我试了两个方向：
+
+```text
+塞假节点（buckets 的 day 列表 + inverted 词表各加 node-999，重算自哈希）
+  → 检索仍 3 条（只有真实节点）；get(node-999) → NOT_FOUND_OR_DENIED
+   原因：bucket 映射会与由 metas 重算的权威映射比对，不等则用权威映射
+删词条 / 清空 day 桶（同样重算自哈希，自哈希仍「合法」）
+  → 检索仍 3 条，没有静默少结果
+status → 仍 healthy / verified / index_state present
+```
+
+**我一度想记「status 对投毒索引报 healthy」。** 但检索结果没被带偏——索引不是权威（metas 才是），回退到权威映射后语义正确。既然正确性没有被影响，**healthy 是对的**，我把它记成「已验证行为 + 理由」，没进缺陷清单。
+
+**3. `Read.receipt` 的 (operation, token) 口径（通过）**
+
+```text
+同一 token "shared"：Write.create 回执 → ok / committed / active
+                    换 Write.modify 查 → unknown / RECOVERY_UNCERTAIN（不串味、不泄露）
+                    换 Govern.forget 查 → 同上
+同一 token 名跨 operation 复用 → 允许（作用域按 (tenant, principal, operation, token) 划分，与 ARCHITECTURE_OVERVIEW.md:79 一致）
+```
+
+**4. `SelfCheck`**：目前恒回 `unknown / CONDITION_DEFERRED`、`next_action: refresh_snapshot`。它不假装跑过检查，这一点与「未验证不说已验证」一致，不算缺陷。
+
+本轮没有新增缺陷。**如实说：这是一轮排除，不是一轮发现。**
