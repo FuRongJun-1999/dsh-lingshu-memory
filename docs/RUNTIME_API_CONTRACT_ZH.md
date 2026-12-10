@@ -16,7 +16,7 @@
 
 ### Read.get / Read.search / Read.expand / Context.recall
 
-输入 kind、node_id 或 query、depth、limit、cursor、snapshot_ref、condition_query、显式 time_axis、include_provenance、budget。先当前 ACL/敏感级/来源过滤，再条件/时间，再排序、分页和预算截断。输出 records[{record_ref, content, source_attribution{source_kind,source_id}, provenance, ccg, applicability}]、snapshot_ref、policy_generation、coverage{certified,gaps,raw_available,truncated}、next_cursor。cursor 绑定 tenant/principal/query/snapshot/policy generation；权限变化需重新授权。coverage 只表示契约定义的来源/覆盖条件，不代表事实绝对真实。
+输入 kind、node_id 或 query、depth、limit、cursor、snapshot_ref、condition_query、显式 time_axis、include_provenance、budget。先当前 ACL/敏感级/来源过滤，再条件/时间，再排序、分页和预算截断。输出 records[{record_ref, content, source_attribution{source_kind,source_id}, provenance, ccg, applicability}]、snapshot_ref、policy_generation、coverage{certified,gaps,raw_available,truncated}、next_cursor。cursor 绑定 tenant/principal/query/snapshot/policy generation；权限变化需重新授权。游标不是凭证：它只固定续页位置与绑定，不授予任何记录——每一页都按当次上下文逐条过滤，伪造续页位置只能移动调用方本就可见结果集的起点。绑定摘要不带密钥，因此能重建绑定值的调用方可自行重算（含签发过期时刻），过期时间是给守规客户端的软边界，不是安全边界；越权由逐条授权保证，不由游标保证。coverage 只表示契约定义的来源/覆盖条件，不代表事实绝对真实。
 
 ### Govern.forget / restore / correct_revision / change_policy
 
