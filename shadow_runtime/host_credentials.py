@@ -16,6 +16,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from framework.security import integer
+from shadow_runtime.host_profile import ProfileState
 from shadow_runtime.host_session import Grant, SessionDenied
 
 
@@ -61,6 +62,7 @@ class Authority:
         self._principal = principal
         self._epoch = 0
         self._issuer = secrets.token_hex(32)
+        self._profile = ProfileState()
         self._pending = {}
         self._live = {}
         self._blocked_until = 0
@@ -86,6 +88,7 @@ class Authority:
         self._recovery_hash = hashlib.sha256(recovery).digest()
         self._salt, self._verifier, self._key = salt, verifier, public_key
         self._epoch += 1
+        self._profile = ProfileState()
         self._pending.clear()
         self._live.clear()
         self._blocked_until = self._failures = 0
@@ -99,6 +102,7 @@ class Authority:
         except Exception:
             self._pending.clear()
             self._live.clear()
+            self._profile.discard_pending()
             raise SessionDenied from None
         self._last = now
         return now
@@ -165,18 +169,66 @@ class Authority:
                                         0, self._epoch, 1, now + 300)
             return session
 
+    def _current(self, session, now):
+        if type(session) is not Session:
+            raise SessionDenied
+        grant = self._live.get(session)
+        if grant is None or now >= grant.expires_at:
+            self._live.pop(session, None)
+            raise SessionDenied
+        return grant
+
     def _lookup(self, session):
         with self._lock:
-            now = self._now()
-            grant = self._live.get(session)
-            if grant is None or now >= grant.expires_at:
-                self._live.pop(session, None)
+            grant = self._current(session, self._now())
+            if self._profile.baseline.review_required:
                 raise SessionDenied
             return grant
 
+    def profile_revision(self, session):
+        with self._lock:
+            self._current(session, self._now())
+            return self._profile.baseline.revision
+
+    def prepare_profile(self, session, *, purpose, revision, action, value=None):
+        """Return a one-use message for the owner's separate confirmation UI."""
+        with self._lock:
+            now = self._now()
+            grant = self._current(session, now)
+            return self._profile.prepare(grant, now, purpose=purpose, revision=revision,
+                                         action=action, value=value)
+
+    def confirm_profile(self, session, message, signature):
+        with self._lock:
+            grant = self._current(session, self._now())
+            view = self._profile.consume(grant, message, signature, self._verify, self._now)
+            if view is None:
+                # Do not let an existing reader resume across an owner edit.
+                self._live.clear()
+                self._pending.clear()
+            return view
+
+    def check_profile(self, session, *, source, value):
+        """Host evidence only. A conflict freezes all reads until signed review."""
+        with self._lock:
+            now = self._now()
+            grant = self._current(session, now)
+            try:
+                matches = self._profile.observe(grant, now, source, value)
+            except SessionDenied:
+                self._live.pop(session, None)
+                self._profile.disconnect(grant)
+                raise
+            if not matches:
+                self._live.clear()
+                self._pending.clear()
+                raise SessionDenied
+
     def _revoke(self, session):
         with self._lock:
-            self._live.pop(session, None)
+            grant = self._live.pop(session, None)
+            if grant is not None:
+                self._profile.disconnect(grant)
 
     def recover(self, recovery, *, password, public_key):
         """Isolated recovery channel only. Rotate both credentials and the recovery code."""

@@ -57,7 +57,7 @@ cd dsh-lingshu-memory
 python scripts/check_all.py
 ~~~
 
-要同时验证宿主密码、公钥和会话恢复，请先在隔离环境运行 `python -m pip install -e ".[host-auth]"`。缺少可选依赖时该测试模块会明确跳过。CI 在四组环境中安装验签库并检查导入。实验只使用临时凭据，详见[宿主测试说明](<docs/MCP.md>)。
+要同时验证宿主密码、公钥、会话恢复与本人授权的画像核验，请先在隔离环境运行 `python -m pip install -e ".[host-auth]"`。缺少可选依赖时相关测试模块会明确跳过。CI 在四组环境中安装验签库并检查导入。实验只使用临时凭据和合成标签，详见[宿主测试说明](<docs/MCP.md>)。
 
 **必须完整克隆**（不要 shallow 克隆）：台账门禁要核对提交行与提交历史，浅克隆会让 25 项检查直接报 `shallow_clone: ledger checks need full git history`。CI 已配 fetch-depth: 0，本地首次跑容易撞上这一条。
 
