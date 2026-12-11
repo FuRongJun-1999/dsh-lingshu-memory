@@ -149,7 +149,7 @@ def build_parser():
     common(read)
     read.add_argument("--query", required=True)
     read.add_argument("--limit", type=int, default=5)
-    read.add_argument("--at", default="")
+    read.add_argument("--at", default="", help=surface.READ_TIME_SCOPE)
     read.add_argument("--cursor", default=None)
     read.add_argument("--session", default="lingshu-cli")
     read.set_defaults(handler=command_read)
@@ -157,7 +157,7 @@ def build_parser():
     get = subparsers.add_parser("get", help="fetch one record by node id")
     common(get)
     get.add_argument("--node-id", required=True)
-    get.add_argument("--at", default="")
+    get.add_argument("--at", default="", help=surface.READ_TIME_SCOPE)
     get.add_argument("--session", default="lingshu-cli")
     get.set_defaults(handler=command_get)
 
