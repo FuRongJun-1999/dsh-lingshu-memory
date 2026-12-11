@@ -129,3 +129,4 @@
 | stage-0.2-v65 | c002520d9ecedd0e9ac7b0c1df53f1e6480188b3 | 703 | I1 | NOT_RUN/BLOCK | #74 宿主绑定的只读入口，主分支四矩阵通过，使用合成会话 |
 | stage-0.2-v66 | 6f7d13995cdf95e516d60abe80e96522888a9d8e | 714 | I1 | NOT_RUN/BLOCK | #75 单进程合成账号凭据与重放验证，主分支四矩阵通过 |
 | stage-0.2-v67 | 074cea2b26c0d32bb74323638f9a1eed790930a3 | 728 | I1 | NOT_RUN/BLOCK | #76 合成画像签名确认、冻结与撤回，主分支四矩阵通过 |
+| stage-0.2-v68 | 99bba522187630bddd188cf341321f71a8a5e1df | 740 | I1 | NOT_RUN/BLOCK | #77 共享宿主账号切换与队列隔离，主分支四矩阵通过 |
