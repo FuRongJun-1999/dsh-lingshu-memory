@@ -45,17 +45,19 @@
 不搬迁生产记忆，不复制原始会话、私有路径或执行日志。旧rev12五项问题在[ADR-0001](<docs/adr/0001-baseline.md>)逐项处置。
 规范与工具可以通过验证；真实存储、并发、认证、平台持久化和迁移仍须单独验收。**CI绿不等于运行时已完成。**
 
-- [MCP stdio 适配器](<docs/MCP.md>)：启动方式、三个工具、协议边界与实测范围。
+- [MCP stdio 适配器](<docs/MCP.md>)介绍操作员的四个工具、宿主只读入口和可选的凭据实验。
 
 ## 本地验证
 
-Python 3.11+，标准库，无需安装依赖。在仓库根运行：
+核心和基础测试使用 Python 3.11+ 标准库。在仓库根运行以下命令。
 
 ~~~text
 git clone https://github.com/FuRongJun-1999/dsh-lingshu-memory.git
 cd dsh-lingshu-memory
 python scripts/check_all.py
 ~~~
+
+要同时验证宿主密码、公钥和会话恢复，请先在隔离环境运行 `python -m pip install -e ".[host-auth]"`。缺少可选依赖时该测试模块会明确跳过。CI 在四组环境中安装验签库并检查导入。实验只使用临时凭据，详见[宿主测试说明](<docs/MCP.md>)。
 
 **必须完整克隆**（不要 shallow 克隆）：台账门禁要核对提交行与提交历史，浅克隆会让 25 项检查直接报 `shallow_clone: ledger checks need full git history`。CI 已配 fetch-depth: 0，本地首次跑容易撞上这一条。
 

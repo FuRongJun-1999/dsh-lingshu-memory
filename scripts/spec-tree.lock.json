@@ -9,7 +9,7 @@
     "benchmark_result.json": "79dceb51b81696da17a54c83bb4d31962ca89a281242c85ef3e1614eb6522ae4",
     "capability_graph.json": "de166a0fc2cfe24e8651de6cdef53b7b310807077a8708cafd4a15f72e2766ad",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "3930f2f52b9756d9b548ed4af2a7c489e5de5b1abad53ddcd8d55d3552dde410",
+    "context_acceptance.json": "010af75a6663d2a045fc940b62e6eeccb8a0257d2719484ead0fb2d66b1f0818",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -22,6 +22,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "919d7a931c69f5ef14192974f181043ec703722ab760ae0f2e080d194d2ab733",
-  "reason": "Bind trusted host session isolation tests for issue 72 B1."
+  "previous_sha256": "5f04c727a2d585dfd48d0fbe3783567d3db646abc773e718b94626ce6460b5fc",
+  "reason": "Bind host credential and replay regressions for issue 72 B2."
 }
