@@ -134,6 +134,14 @@ python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal alice --tena
 
 `--root` 指向一个已 `init` 过的目录（`scripts/lingshu_cli.py init --root ./store`）。本进程只服务**一个**调用者身份：principal / tenant / clearance 全部来自启动参数。
 
+## 写入重试的来源边界（#72 C）
+
+独立 CLI 与 MCP 写入时把操作员指定的写入主体作为 `human` 来源，不再把入口名称写成来源。直接调用存储接口时仍可提供不同的原始来源。调用者须自行核实主体与归因，指纹只检查请求是否一致。
+
+- 同一租户、写入主体、操作和 token 下，`source_kind` 或 `source_id` 改变会返回 `TOKEN_PAYLOAD_CONFLICT`。两个入口使用同一主体、相同显式 `at` 和其余相同参数时可双向重试。省略时间的情况仍由 V2-37 跟踪。
+- 对旧版忽略来源的已提交指纹，先核对旧摘要、回执及对应历史修订，再逐项比对落盘来源。通过后返回原回执，不重写旧摘要或来源。证据残缺时不会当作新写入。
+- 老版本可能把 `adapter` 或 `mcp` 记成来源。无法据此推断当时的真人身份。升级后以不同来源重试会冲突，可用原操作、原 token 和原租户及主体调用存储层 `Read.receipt` 查询，避免另换 token 重复写入。不要把入口名当成通配符。
+
 ## 已实测的范围（不含推测）
 
 | 项 | 状态 |

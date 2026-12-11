@@ -25,7 +25,7 @@ from framework.security import binding_shape, context_shape, emit_allowed
 from framework.spec import canonical, parse
 from framework.verification import issue_proof, proof_applies
 from framework.read_search import read_search
-from framework.write_token import decide_write
+from framework.write_token import WriteDecision, decide_write
 from sandbox_runtime.store import wordset
 from framework.ranking import early_intent, bucket_query_terms
 from shadow_runtime.audit import PayloadFreeAuditLog, inspect_audit
@@ -1127,6 +1127,34 @@ class ShadowMarkdownStore:
                         next_action="query_same_token", target=dict(commit_status="unknown", audit="unknown", projection="unknown", negative_basis="unassessed"))
         return validate_full_response(base)
 
+    def _legacy_write_replay(self, req, ctx, token, conflict):
+        """Match old source-blind hashes only against the original sealed revision."""
+        old = request_fingerprint({k: v for k, v in req.items() if k != "source_attribution"})
+        if old != token["fingerprint"]:
+            return conflict
+        failed = WriteDecision("integrity_failure", old)
+        receipt = token["receipt"]
+        if (type(receipt) is not dict or receipt.get("commit_status") != "committed"
+                or type(token["node_id"]) is not str or type(token["revision"]) is not int
+                or token["revision"] < 1 or token["content_sha"] != _sha_bytes(req["content"].encode("utf-8"))
+                or any(receipt.get(k) != token[k] for k in ("node_id", "revision", "content_sha", "fingerprint"))):
+            return failed
+        state = self.recover_token_state_unlocked(
+            tenant=ctx["tenant"], principal=ctx["principal"], operation=req["kind"],
+            caller_token=req["caller_token"])
+        if state["integrity_failure"] or state["commit_status"] != "committed":
+            return failed
+        try:
+            meta = self._read_meta_verified(self._meta_path(token["node_id"], token["revision"]))
+        except (ValueError, OSError):
+            return failed
+        if (meta["tenant"] != ctx["tenant"] or meta["node_id"] != token["node_id"]
+                or meta["revision"] != token["revision"] or meta["content_sha"] != token["content_sha"]):
+            return failed
+        if meta["source_attribution"] != req["source_attribution"]:
+            return conflict
+        return WriteDecision("return_original", old)
+
     def _write_locked(self, req: dict, ctx: dict, now: int, rid: str, *, trusted_session_id=None, fault_hook=None) -> dict:
         kind = req["kind"]
         scope = (ctx["tenant"], ctx["principal"], kind, req["caller_token"])
@@ -1135,6 +1163,9 @@ class ShadowMarkdownStore:
         if tok_rec is None and not tok_corrupt:
             intent, intent_corrupt = self._load_intent_for_scope(*scope)
         decision = decide_write(req, token=tok_rec, token_corrupt=tok_corrupt, intent=intent, intent_corrupt=intent_corrupt)
+        if (decision.action == "conflict" and tok_rec is not None
+                and tok_rec["commit_status"] == "committed" and tok_rec["history_complete"] is True):
+            decision = self._legacy_write_replay(req, ctx, tok_rec, decision)
         manifest_body = self._load_manifest_or_init() if decision.action in ("return_original", "first_apply_candidate") else None
         if decision.action != "first_apply_candidate":
             return self._write_history_response(decision, tok_rec, manifest_body, ctx, rid)

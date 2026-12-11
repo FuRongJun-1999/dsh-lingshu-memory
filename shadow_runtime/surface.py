@@ -81,7 +81,11 @@ def parse_instant(text):
     return value, stamp
 
 
-def write_request(token, content, at, readers, sensitivity, source_id="adapter", principal=None):
+def write_request(token, content, at, readers, sensitivity, source_id=None, principal=None):
+    # CLI and MCP supply the same writer identity. Direct callers can name a
+    # separate origin. Never treat a literal source called "mcp" as a wildcard.
+    if source_id is None:
+        source_id = principal if principal is not None else "adapter"
     if len(content) > MAX_CONTENT_LENGTH or len(content.encode("utf-8")) > REQUEST_BYTE_LIMIT:
         # Two ceilings; whichever is hit first is the one reported.
         raise ValueError("CONTENT_TOO_LONG")
