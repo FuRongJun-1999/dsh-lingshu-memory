@@ -3,10 +3,9 @@
 Protocol: newline-delimited JSON-RPC 2.0 on stdin/stdout, stdlib only.
 Methods: initialize, notifications/initialized, ping, tools/list, tools/call.
 
-Boundaries stated up front: this adapter adds no authentication and no
-concurrency control beyond the store's own cross-process write lock. The
-principal, tenant and clearance come from the server arguments, so one server
-process serves exactly one caller identity.
+The standalone CLI is a trusted local lab with operator-supplied identity.
+For a private host-owned connection use serve_hosted with a live resolver.
+Neither entry point authenticates credentials.
 """
 import argparse
 import json
@@ -19,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from shadow_runtime import surface  # noqa: E402
+from shadow_runtime.host_session import HostReader, SessionDenied  # noqa: E402
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "lingshu-shadow-runtime"
@@ -82,7 +82,7 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
-TOOL_SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in TOOLS}
+READ_ONLY_TOOLS = frozenset({"memory_read", "memory_get"})
 BODY_PREVIEW_LIMIT = 400
 MAX_FRAME_BYTES = 262144
 
@@ -115,7 +115,50 @@ def require_store(root):
         raise ValueError("STORE_NOT_INITIALISED: run scripts/lingshu_cli.py init on this root first")
 
 
+def read_request(name, arguments, at):
+    if name == "memory_read":
+        return surface.read_request(arguments["query"], at, arguments.get("limit", 5),
+                                    cursor=arguments.get("cursor"))
+    if name == "memory_get":
+        return surface.get_request(arguments["node_id"], at)
+    raise KeyError(name)
+
+
+def read_result(name, arguments, result):
+    if result.get("outcome") != "ok":
+        return True, dict(surface.refusal(result))
+    records = result.get("records") or []
+    if name == "memory_read":
+        return False, {"records": len(records), "next_cursor": result.get("next_cursor"),
+                       "hits": [{"locator": record.get("locator"),
+                                 **surface.body_preview(record.get("body"), BODY_PREVIEW_LIMIT)}
+                                for record in records]}
+    if not records:
+        return False, {"found": False, "node_id": arguments["node_id"]}
+    record = records[0]
+    body = record.get("body") or ""
+    return False, {"found": True, "node_id": arguments["node_id"],
+                   "locator": record.get("locator"), "body": body,
+                   "body_length": len(body), "truncated": False}
+
+
+class HostedServer:
+    """No inherited operator methods. Only the host supplies the reader."""
+    tools = {tool["name"]: tool for tool in TOOLS if tool["name"] in READ_ONLY_TOOLS}
+
+    def __init__(self, reader):
+        self.reader = reader
+
+    def call(self, name, arguments):
+        # The requested instant is a historical filter, never an authentication clock.
+        at, _ = surface.parse_instant(arguments.get("at", ""))
+        result = self.reader.read(read_request(name, arguments, at))
+        return read_result(name, arguments, result)
+
+
 class Server:
+    tools = {tool["name"]: tool for tool in TOOLS}
+
     def __init__(self, root, tenant, principal, clearance, session):
         self.root = root
         self.tenant = tenant
@@ -145,40 +188,14 @@ class Server:
                        "revision": receipt.get("revision"), "audit": receipt.get("audit_state"),
                        "writer_id": receipt.get("writer_id"), "durability": receipt.get("durability_actual")}
             return False, payload
-        if name == "memory_read":
+        if name in READ_ONLY_TOOLS:
             require_store(self.root)
             at, now_int = surface.parse_instant(arguments.get("at", ""))
-            request = surface.read_request(arguments["query"], at, arguments.get("limit", 5),
-                                           cursor=arguments.get("cursor"))
+            request = read_request(name, arguments, at)
             store = surface.open_store(self.root)
             result = store.execute(request, surface.context(self.principal, self.tenant, self.clearance),
                                    now_int, trusted_session_id=self.session)
-            if result.get("outcome") != "ok":
-                return True, dict(surface.refusal(result))
-            records = result.get("records") or []
-            # A truncated result is only usable if the caller can ask for the next page.
-            return False, {"records": len(records),
-                           "next_cursor": result.get("next_cursor"),
-                           "hits": [{"locator": record.get("locator"),
-                                     **surface.body_preview(record.get("body"), BODY_PREVIEW_LIMIT)}
-                                    for record in records]}
-        if name == "memory_get":
-            require_store(self.root)
-            at, now_int = surface.parse_instant(arguments.get("at", ""))
-            request = surface.get_request(arguments["node_id"], at)
-            store = surface.open_store(self.root)
-            result = store.execute(request, surface.context(self.principal, self.tenant, self.clearance),
-                                   now_int, trusted_session_id=self.session)
-            if result.get("outcome") != "ok":
-                return True, dict(surface.refusal(result))
-            records = result.get("records") or []
-            if not records:
-                return False, {"found": False, "node_id": arguments["node_id"]}
-            record = records[0]
-            body = record.get("body") or ""
-            return False, {"found": True, "node_id": arguments["node_id"],
-                           "locator": record.get("locator"), "body": body,
-                           "body_length": len(body), "truncated": False}
+            return read_result(name, arguments, result)
         if name == "memory_status":
             return False, surface.store_status(self.root, self.tenant)
         raise KeyError(name)
@@ -232,13 +249,13 @@ def dispatch(server, message, rid, params):
     if method == "notifications/initialized":
         return response(rid, {})
     if method == "tools/list":
-        return response(rid, {"tools": TOOLS})
+        return response(rid, {"tools": list(server.tools.values())})
     if method == "tools/call":
         name = params.get("name")
-        if type(name) is not str or name not in TOOL_SCHEMAS:
+        if type(name) is not str or name not in server.tools:
             return error(rid, -32602, "unknown tool: " + str(name))
         arguments = params.get("arguments", {})
-        problem = argument_problem(TOOL_SCHEMAS[name], arguments)
+        problem = argument_problem(server.tools[name]["inputSchema"], arguments)
         if problem is not None:
             return error(rid, -32602, problem)
         refused, payload = server.call(name, arguments)
@@ -262,6 +279,8 @@ def handle_one(server, message):
             return error(None, -32600, "Invalid Request")
     try:
         reply = dispatch(server, message, rid, message.get("params", {}))
+    except SessionDenied:
+        return None if notification else error(rid, -32603, "AUTH_REQUIRED")
     except Exception as exc:
         reply = failure(rid, exc)
     return None if notification else reply
@@ -326,7 +345,9 @@ def too_deep(text):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="lingshu_mcp", description="Stdio MCP server for the shadow runtime")
+    parser = argparse.ArgumentParser(prog="lingshu_mcp", description=(
+        "Trusted local shadow lab only. Operator flags are unauthenticated. "
+        "Use serve_hosted on a private host connection for restricted reads."))
     parser.add_argument("--root", required=True, help="store directory")
     parser.add_argument("--tenant", default="local")
     parser.add_argument("--principal", default="local-user")
@@ -345,6 +366,12 @@ def main(argv=None):
         except OSError:
             pass
         return 0
+
+
+def serve_hosted(root, *, resolve, stream):
+    """Trusted bootstrap only. Never parse operator flags or environment identity."""
+    reader = HostReader(root, resolve=resolve)
+    return _serve(HostedServer(reader), stream)
 
 
 def _serve(server, stream):
@@ -377,6 +404,13 @@ def _serve(server, stream):
             continue
         reply = handle(server, message)
         if reply is not None:
+            if isinstance(server, HostedServer):
+                try:
+                    server.reader.check_live()
+                except SessionDenied:
+                    # Discard the entire frame, including earlier replies in a batch.
+                    emit(error(None, -32603, "AUTH_REQUIRED"))
+                    return 1
             emit(reply)
     return 0
 

@@ -2,7 +2,37 @@
 
 `scripts/lingshu_mcp.py` 把隔离影子运行时暴露成 MCP server：**stdio + 换行分隔的 JSON-RPC 2.0**，纯标准库。
 
-## 启动
+## 受信宿主的只读入口（#72 B1）
+
+宿主先通过独立控制通道核验用户，再为每条私有连接启动一个专用进程。宿主固定代码、解释器、库路径、时钟和输入输出管道，清理启动环境。调用者只能发送 MCP 消息。以下为接线示意，`authority` 由宿主实现，`connection_handle` 由宿主保存。
+
+```python
+from scripts.lingshu_mcp import serve_hosted
+from shadow_runtime.host_session import Grant, SessionDenied
+
+def resolve():
+    live = authority.lookup_live(connection_handle)
+    if live is None:
+        return None
+    return Grant(live.session_id, live.tenant, live.principal, live.clearance,
+                 live.auth_epoch, live.policy_generation, live.expires_at)
+
+try:
+    exit_code = serve_hosted(store_root, resolve=resolve, stream=private_input)
+except SessionDenied:
+    exit_code = 1
+```
+
+- 标准输出只接这条连接。解析器每次查询权威会话状态，过期时间使用 Unix 整秒。禁止从请求、启动参数、环境变量或画像中拼出授权。连接失效后关闭进程，重新核验再建立新连接。
+- 入口只提供 `memory_read` 和 `memory_get`，同时受读者名单和敏感度 0 限制。默认敏感度 1 的记录在此不可读。游标不能转移到另一条连接。工具没有写入、来源展开、运维状态或登录能力。
+- 建连时锁定完整会话和库标记的租户。查询参数 `at` 只选择记录的时间点。读取中和整批回复发送前重新核验，发现到期、时钟回退、授权变化或解析异常时丢弃结果。发送前检查与操作系统写出之间仍有时间窗口，无法撤回已交给管道的数据。
+- 运行账户必须独占库目录和控制通道。能直接读文件、替换解释器、注入代码或以运行账户启动旧 CLI 的人可以绕开此入口。应使用独立系统账户和目录权限隔离，禁止给普通用户透传旧命令。库自身仍为合成数据影子运行时。
+
+`tests/test_host_session.py` 用合成解析器和独立进程测试边界。凭据验证、真实账号部署和画像辅助核验仍在 #72 B2–B4 的验收范围内。
+
+## 独立启动（仅限可信操作员的隔离实验）
+
+以下旧入口允许操作员自行指定身份和权限，不能作为多用户认证服务。下文四工具说明均针对这个入口。
 
 ```text
 python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal alice --tenant local --clearance 2
