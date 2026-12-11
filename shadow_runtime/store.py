@@ -30,10 +30,11 @@ from sandbox_runtime.store import wordset
 from framework.ranking import early_intent, bucket_query_terms
 from shadow_runtime.audit import PayloadFreeAuditLog, inspect_audit
 from shadow_runtime.durability import (ExclusiveFileLock, LockBusyError, atomic_write_text,
-                                        ensure_dir_durable, probe_platform_durability)
+                                        check_directory, ensure_dir_durable, probe_platform_durability)
 
 
 _EVIDENCE_WORDS = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]+|[^\W_\u3400-\u9fff\uf900-\ufaff]+")
+_STORE_DIRS = ("nodes", "tokens", "intents", "audit", "index", "locks", "verifications")
 
 
 def _evidence_tokens(text):
@@ -381,26 +382,33 @@ class ShadowMarkdownStore:
         self._cursors: dict[str, dict] = {}
         self._cursor_offsets: dict[str, int] = {}
         self.root.mkdir(parents=True, exist_ok=True)
-        for sub in ("nodes", "tokens", "intents", "audit", "index", "locks", "verifications"):
+        for sub in _STORE_DIRS:
             (self.root / sub).mkdir(parents=True, exist_ok=True)
 
     def _lock(self) -> ExclusiveFileLock:
+        for sub in _STORE_DIRS:
+            check_directory(self.root / sub)
+        check_directory(self.root / "intents" / "pending", missing_ok=True)
         return ExclusiveFileLock(self._lock_path, timeout_s=self._lock_timeout_s)
 
     def _probe_power(self) -> dict:
         return self._durability_probe_fn(self.root)
 
     def _md_path(self, node_id: str, rev: int) -> pathlib.Path:
-        return self.root / "nodes" / _node_dir_key(node_id) / f"rev_{rev:06d}.md"
+        directory = node_directory(self.root, node_id)
+        check_directory(directory, missing_ok=True)
+        return directory / f"rev_{rev:06d}.md"
 
     def _meta_path(self, node_id: str, rev: int) -> pathlib.Path:
-        return self.root / "nodes" / _node_dir_key(node_id) / f"rev_{rev:06d}.meta.json"
+        return self._md_path(node_id, rev).with_suffix(".meta.json")
 
     def _token_path(self, tenant: str, principal: str, operation: str, token: str) -> pathlib.Path:
         return self.root / "tokens" / (_token_key_sha(tenant, principal, operation, token) + ".json")
 
     def _pending_marker_path(self, tx_id: str) -> pathlib.Path:
         """A marker that exists only while a transaction may still need recovery."""
+        if type(tx_id) is not str or not re.fullmatch(r"[0-9a-f]{16}", tx_id):
+            raise OSError("invalid transaction marker")
         return self.root / "intents" / "pending" / (tx_id + ".json")
 
     def _intent_path(self, tx_id: str) -> pathlib.Path:
@@ -477,7 +485,7 @@ class ShadowMarkdownStore:
         try:
             obj = self._read_json_strict(path)
             if type(obj) is not dict or obj.get("schema_version") != 2:
-                return None, False
+                return None, type(obj) is dict and obj.get("state") == "prepared"
             required = {"schema_version", "state", "tx_id", "scope", "fingerprint", "node_id", "revision", "content_sha", "before_manifest", "before_manifest_sha", "after_manifest", "after_manifest_sha", "meta_changes", "new_md", "receipt", "timestamp", "durable", "intent_sha"}
             if set(obj) != required or type(obj["intent_sha"]) is not str:
                 return None, True
@@ -491,7 +499,8 @@ class ShadowMarkdownStore:
             scope = obj["scope"]
             if type(scope) is not dict or set(scope) != {"tenant", "principal", "operation", "token"}:
                 return None, True
-            if _token_key_sha(scope["tenant"], scope["principal"], scope["operation"], scope["token"])[:16] != obj["tx_id"]:
+            expected_id = _token_key_sha(scope["tenant"], scope["principal"], scope["operation"], scope["token"])[:16]
+            if expected_id != obj["tx_id"] or path.name != expected_id + ".json":
                 return None, True
             return obj, False
         except Exception:
@@ -537,7 +546,8 @@ class ShadowMarkdownStore:
             unreadable = recorded.get("unreadable")
         except (OSError, ValueError):
             return
-        if not isinstance(scanned, dict) or not isinstance(unreadable, list):
+        if (recorded.get("checked_paths") is not True
+                or not isinstance(scanned, dict) or not isinstance(unreadable, list)):
             return
         current = self._intent_set_map()
         ours = self._intent_path(tx_id).name
@@ -552,17 +562,18 @@ class ShadowMarkdownStore:
         # writer that replaced it in between made it content nobody scanned, and the
         # tally would then speak about a file that no longer exists in that shape.
         try:
-            on_disk = json.loads(self._intent_path(tx_id).read_bytes().decode("utf-8"))
+            on_disk = self._read_json_strict(self._intent_path(tx_id))
+            if (type(on_disk) is not dict or not sealed_sha or on_disk.pop("intent_sha", None) != sealed_sha
+                    or _sha_obj(on_disk) != sealed_sha):
+                return
         except (OSError, UnicodeDecodeError, ValueError, RecursionError):
-            return
-        if False:
             return
         # We wrote this file, so whatever the scan had failed to read under this name is
         # resolved now; leaving it in the list would keep a stale count forever.
         unreadable = [name for name in unreadable if name != ours]
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            self._write_json_atomic(path, {"intent_set": current, "unreadable": unreadable},
+            self._write_json_atomic(path, {"intent_set": current, "unreadable": unreadable, "checked_paths": True},
                                     durable=False, stage="pending_watermark")
         except OSError:
             pass
@@ -715,12 +726,9 @@ class ShadowMarkdownStore:
         for the cases that break that pairing: a store restored from a backup, a
         crash between the two writes, or an older version's layout.
 
-        The scan must not use mtime as the only filter. Clock rollback, `cp -p` and
-        archive extraction all hand a prepared intent an old mtime, and a watermark
-        would then skip it forever. Instead the file count decides whether to look:
-        unchanged count means no new intent exists, so nothing new can be prepared.
-        When the count does move, every intent is cheap-read and only the ones whose
-        text still says prepared are parsed and sealed.
+        Recheck changed sets, including same-count replacements. A prepared
+        transaction must match its seal, scope and filename before it can
+        cause a marker write. Legacy scan bookmarks predate this validation.
         """
         pending_dir = self.root / "intents" / "pending"
         # The scan bookmark lives outside `intents/`: a stray file there makes the
@@ -732,7 +740,7 @@ class ShadowMarkdownStore:
             return
         try:
             recorded = json.loads(watermark_path.read_text(encoding="utf-8"))
-            known_set = recorded.get("intent_set")
+            known_set = recorded.get("intent_set") if recorded.get("checked_paths") is True else None
         except (OSError, ValueError, AttributeError):
             known_set = None
         current_set = self._intent_set_map()
@@ -748,20 +756,19 @@ class ShadowMarkdownStore:
             if path.stem in marked:
                 continue
             try:
-                obj = json.loads(path.read_bytes().decode("utf-8"))
+                obj = self._read_json_strict(path)
             except (OSError, UnicodeDecodeError, ValueError, RecursionError):
                 unreadable.append(path.name)
                 continue
             # The state is read from the parsed value, never from the bytes: a
             # differently spaced or escaped spelling of the same intent made a
-            # prepared transaction invisible here, so it was never recovered and
-            # status called the store healthy while manifest and metadata disagreed.
-            # The seal is verified by recovery, not here, so this stays a parse.
+            # prepared transaction invisible here. Validate before publishing a marker.
             if type(obj) is not dict or obj.get("state") != "prepared":
                 continue
-            tx_id = obj.get("tx_id")
-            if type(tx_id) is not str or not tx_id:
-                continue
+            intent, _ = self._intent_matches(path)
+            if intent is None or intent["state"] != "prepared":
+                raise OSError("invalid prepared transaction")
+            tx_id = path.stem
             self._write_json_atomic(self._pending_marker_path(tx_id),
                                     {"tx_id": tx_id}, durable=False, stage="pending_marker")
         try:
@@ -769,7 +776,7 @@ class ShadowMarkdownStore:
             # status reuses this count instead of re-parsing every intent on each
             # snapshot; an intent we could not parse is recorded, never rounded to 0.
             self._write_json_atomic(watermark_path,
-                                    {"intent_set": current_set, "unreadable": unreadable},
+                                    {"intent_set": current_set, "unreadable": unreadable, "checked_paths": True},
                                     durable=False, stage="pending_watermark")
         except OSError:
             pass
@@ -783,6 +790,8 @@ class ShadowMarkdownStore:
                 # treating it as one deleted it on the next recovery pass.
                 continue
             tx_id = marker.stem
+            if not re.fullmatch(r"[0-9a-f]{16}", tx_id):
+                raise OSError("invalid transaction marker")
             path = self._intent_path(tx_id)
             if not path.exists():
                 self._clear_pending_marker(tx_id)
@@ -790,7 +799,7 @@ class ShadowMarkdownStore:
             intent, corrupt = self._intent_matches(path)
             if intent is None:
                 if corrupt:
-                    raise ValueError("INTEGRITY_FAILURE: corrupt transaction intent")
+                    raise OSError("corrupt transaction intent")
                 self._clear_pending_marker(tx_id)
                 continue
             if intent["state"] in ("complete", "aborted"):

@@ -11,7 +11,8 @@ import json
 import pathlib
 import re
 
-from shadow_runtime.durability import ExclusiveFileLock, LockBusyError
+from framework.spec import parse
+from shadow_runtime.durability import ExclusiveFileLock, LockBusyError, atomic_write_text, check_local_file
 from shadow_runtime.store import (ShadowMarkdownStore, _sha_obj, chain_verdict, index_state as store_index_state,
                                    manifest_from_bytes, node_directory, validate_meta_record,
                                    validated_manifest)
@@ -149,18 +150,28 @@ def marker_present(root):
     return isinstance(record, dict) and record.get("format") == 1 and isinstance(record.get("tenant"), str)
 
 
-def write_marker(root, tenant):
+def _marker_target(root):
     path = pathlib.Path(root) / STORE_MARKER
-    path.write_text(json.dumps({"format": 1, "tenant": tenant}, sort_keys=True) + "\n",
-                    encoding="utf-8", newline="\n")
+    try:
+        check_local_file(path)
+    except OSError:
+        raise ValueError("INTEGRITY_FAILURE") from None
+    return path
+
+
+def write_marker(root, tenant):
+    path = _marker_target(root)
+    text = json.dumps({"format": 1, "tenant": tenant}, sort_keys=True) + "\n"
+    atomic_write_text(path, text, durable=False)
 
 
 def refresh_marker(root, tenant):
     """init may adopt an older store; a different tenant is reported, never silently adopted."""
+    path = _marker_target(root)
     if not marker_present(root):
         write_marker(root, tenant)
         return {"written": True, "tenant": tenant, "tenant_conflict": False}
-    record = json.loads((pathlib.Path(root) / STORE_MARKER).read_text(encoding="utf-8"))
+    record = json.loads(path.read_text(encoding="utf-8"))
     stored = record.get("tenant")
     conflict = stored != tenant
     if conflict:
@@ -413,7 +424,7 @@ def _pending_transaction_count(root_path):
     if isinstance(recorded, dict):
         unreadable = recorded.get("unreadable")
         scanned = recorded.get("intent_set")
-        if isinstance(unreadable, list) and isinstance(scanned, dict):
+        if recorded.get("checked_paths") is True and isinstance(unreadable, list) and isinstance(scanned, dict):
             if scanned == _intent_set_map(intent_paths):
                 return pending, len(unreadable)
     unreadable = 0
@@ -421,7 +432,9 @@ def _pending_transaction_count(root_path):
         if intent_path.stem in marked:
             continue
         try:
-            json.loads(intent_path.read_text(encoding="utf-8"))
+            obj = parse(intent_path.read_text(encoding="utf-8"))
+            if isinstance(obj, dict) and obj.get("state") == "prepared":
+                pending += 1
         except (OSError, ValueError, RecursionError):
             unreadable += 1
     return pending, unreadable
