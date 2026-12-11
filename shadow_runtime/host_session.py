@@ -80,12 +80,12 @@ class HostReader:
     def check_live(self):
         self._check()
 
-    def read(self, request):
+    def read(self, request, *, match_mode="legacy"):
         if (request.get("kind") not in ("Read.search", "Read.get")
                 or request.get("include_provenance") is not False):
             raise SessionDenied
         context, now = self._check()
-        store = surface.open_store(self._root, hosted_search=True)
+        store = surface.open_store(self._root, hosted_search=True, match_mode=match_mode)
         result = store.execute(request, context, now, trusted_session_id=self._connection,
                                current_context_provider=lambda: self._check()[0],
                                current_now_provider=lambda: self._check()[1])

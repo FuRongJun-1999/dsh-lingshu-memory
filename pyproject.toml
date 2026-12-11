@@ -16,6 +16,7 @@ classifiers = [
 
 [project.optional-dependencies]
 host-auth = ["cryptography>=41"]
+word-search = ["jieba==0.42.1"]
 
 [tool.setuptools]
 # An editable install is for importing these packages from another project.

@@ -176,6 +176,23 @@ python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal alice --tena
 | 官方 SDK 握手（Python mcp 1.30.0 / Node @modelcontextprotocol/sdk 1.32.2） | **由外部复测实测**（2026-12-07），不是本仓自测 |
 | DSH 宿主整链接线 | **已实测（2026-12-07）**：用 `dsh <profile> --patch <overlay> <任务>`（headless 是 profile 名，不要写进任务文本） 真实加载 @deepseek-ai/dsh-mcp-client，工具以 mcp__lingshu-memory__memory_{write,read,get,status} 暴露，写入回 node-1/rev 1，读回同 content_sha；web profile 已登记，需重启 DSH 生效 |
 
+## 整词检索
+
+默认 `legacy` 模式沿用现有索引和召回策略。中文倒排按单字取候选，日期或会话补充还会使用子串。因此搜「好我」甚至可能命中只有「好」的正文。
+
+要启用可选的 `words` 模式，在受信环境安装 `python -m pip install -e ".[word-search]"`。无需重建索引。CLI 例子如下。
+
+```text
+python -X utf8 -B scripts/lingshu_cli.py read --root ./store --query "天气 我们" --match-mode words
+```
+
+独立和宿主 MCP 的 `memory_read` 都接受 `{"query":"天气 我们","match_mode":"words"}`。翻页时保持模式一致。缺少可选依赖或模式不合法时明确报错，客户端需主动选择是否改用默认模式。
+
+- 连续汉字作为一个查询词，连续英文字母、数字和下划线作为一个词，英文忽略大小写。其他字符分隔词项。全部查询词都必须命中正文，词序不限。纯分隔符查询会被拒绝。
+- 正文中独立的连续词段可直接命中。对连续汉字，还接受 jieba 0.42.1 搜索模式输出的词及词典子词，关闭 HMM。对「今天天气很好我们出去走走」，「天气」「我们」「走走」都能命中，「好我」不能。正文若明确写有独立的「好我」则仍能命中。
+- 先校验读者、密级、条件与时间，再对候选正文分词，最后排序和分页。整词模式不使用物理编号、会话子串或日期补齐，也不把正文或查询加入共享词典。
+- 词典边界可能有歧义，长句和专业词可能漏召回。可把长句拆成多个词查询。首次调用需加载本地词典，后续按进程复用。此选项不改变授权或提供语义检索。
+
 ## 读取时间与权限
 
 CLI 的 `read`、`get` 和两种 MCP 入口的 `memory_read`、`memory_get` 均只检查清单中的当前修订。`at` 按 UTC 过滤该修订的生效区间，包含起点、排除终点。查询过去的时刻不会切换到旧版本或恢复旧权限。

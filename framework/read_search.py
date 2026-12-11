@@ -15,7 +15,7 @@ class SearchPage:
 
 
 def read_search(request, *, context, now, view, postings, body, model, offset=0, rank_key=None,
-                bucket_candidates=(), selected_fill_days=(), body_only=False, tie_key=None):
+                bucket_candidates=(), selected_fill_days=(), body_only=False, tie_key=None, matches=None):
     """只消费受信快照及索引；调用者必须在交付前复核当前权限和快照。"""
     req = validate_v2_request(request)
     if req['kind'] != 'Read.search':
@@ -62,10 +62,15 @@ def read_search(request, *, context, now, view, postings, body, model, offset=0,
             # search must not let guesses at that ID reveal a match or score.
             if body_only and tokens.isdisjoint(wordset(text)):
                 continue
+            if matches is not None and not matches(text):
+                continue
             locators[key] = locator
             pool[key] = dict(body=text, key='' if body_only else (key if rank_key is None else rank_key(key)))
         lexical_pool = list(pool)
         ranked = bm25_rank_visible(lexical_pool, req['query'], pool, len(lexical_pool), tie_key=tie_key)
+        if matches is not None:
+            # Substring supplements and date-only fill could reintroduce a rejected hit.
+            bucket_candidates = ()
         # Buckets supplement BM25. Scan limit is applied upstream; output quota applies only to matches.
         bucket_seen = set(lexical_pool if body_only else lexical_ids)
         session_added = 0

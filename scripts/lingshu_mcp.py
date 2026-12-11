@@ -55,6 +55,7 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "query": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "lexical query; 1-4096 characters"},
+                "match_mode": {"type": "string", "enum": ["legacy", "words"], "description": surface.MATCH_HELP},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "defaults to 5"},
                 "at": {"type": "string", "description": surface.READ_TIME_SCOPE},
                 "cursor": {"type": "string", "minLength": 1, "maxLength": 4096,
@@ -204,7 +205,7 @@ class HostedServer:
             instant = instant or previous_at
         at, _ = surface.parse_instant(instant)
         request = surface.read_request(arguments["query"], at, arguments.get("limit", 5), cursor=cursor)
-        result = self.reader.read(request)
+        result = self.reader.read(request, match_mode=arguments.get("match_mode", "legacy"))
         if result["outcome"] != "ok":
             return True, surface.refusal(result)
         hits = [{"locator": {"id": self._remember("ref-", row["locator"])},
@@ -250,7 +251,7 @@ class Server:
             require_store(self.root)
             at, now_int = surface.parse_instant(arguments.get("at", ""))
             request = read_request(name, arguments, at)
-            store = surface.open_store(self.root)
+            store = surface.open_store(self.root, match_mode=arguments.get("match_mode", "legacy"))
             result = store.execute(request, surface.context(self.principal, self.tenant, self.clearance),
                                    now_int, trusted_session_id=self.session)
             return read_result(name, arguments, result)
@@ -276,6 +277,8 @@ def argument_problem(schema, arguments):
         kind = prop["type"]
         if kind == "string" and type(value) is not str:
             return name + " must be a string"
+        if "enum" in prop and value not in prop["enum"]:
+            return name + " must be one of " + ", ".join(prop["enum"])
         if kind == "array" and (type(value) is not list or any(type(item) is not str for item in value)):
             return name + " must be an array of strings"
         if kind == "integer":
