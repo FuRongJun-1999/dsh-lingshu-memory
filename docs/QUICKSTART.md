@@ -19,6 +19,8 @@ python -X utf8 -B scripts/lingshu_cli.py status --root ./store
 
 每条命令都输出一行 JSON，非零退出码表示失败。read 只给正文前 120 字并声明 body_length / truncated。要全文用 get，把 read 返回的 `hits[i].locator.id` 传给 `--node-id`。
 
+同一租户和写入主体重试已提交的 `write` 时，沿用原 token 和其他参数，可省略 `--at` 自动复用首次时间。显式改变时间会返回 `TOKEN_PAYLOAD_CONFLICT`。跨 CLI 与 MCP 重试同样适用。
+
 ## 数据落点
 
 `--root` 目录下：
