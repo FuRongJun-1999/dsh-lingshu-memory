@@ -56,6 +56,10 @@ def interval(start, end):
     return {"start": {"state": "instant", "value": start}, "end": {"state": "instant", "value": end}}
 
 
+READ_TIME_SCOPE = ("Filter the current revision by effective time (UTC). "
+                   "An empty result does not prove historical absence.")
+
+
 def at_was_explicit(text):
     """Whether the caller named an instant, as opposed to letting the server pick now."""
     return type(text) is str and bool(text.strip())

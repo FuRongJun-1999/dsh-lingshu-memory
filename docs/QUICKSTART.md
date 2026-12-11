@@ -17,7 +17,7 @@ python -X utf8 -B scripts/lingshu_cli.py get   --root ./store --node-id node-1 -
 python -X utf8 -B scripts/lingshu_cli.py status --root ./store
 ```
 
-每条命令都输出一行 JSON，非零退出码表示失败。read 只给正文前 120 字并声明 body_length / truncated；要全文用 get（按 read 返回的 locator.node_id）。
+每条命令都输出一行 JSON，非零退出码表示失败。read 只给正文前 120 字并声明 body_length / truncated。要全文用 get，把 read 返回的 `hits[i].locator.id` 传给 `--node-id`。
 
 ## 数据落点
 
@@ -36,7 +36,7 @@ python -X utf8 -B scripts/lingshu_cli.py status --root ./store
 
 1. **检索是词法匹配**：查询按分词后的词项命中倒排表。中文句子不加空格时，整句只算一个词项——中文查询目前不稳定，**建议先用空格分开的关键词**，或等分词器接入。
 2. **时间区间是半开区间**：写入用 `--at` 作为起点、默认开放到远期；查询用 `--at` 落点，落点必须在区间内才命中。
-3. **`read` 只回正文与定位符**，不回历史修订；历史另用 `Read.timeline`（尚未提供 CLI 子命令）。
+3. **`read` 和 `get` 只检查当前修订**。例如 1 日写入、3 日修改并生效，修改后再查 1 日会得到空结果。空结果仅表示当前权限和查询条件下没有匹配，不能证明当时不存在记录。详见[时间与权限示例](<MCP.md#读取时间与权限>)。
 4. **不是生产部署**：持久化是文件 + fsync，不是 WAL/CAS；断电与强停只在容器里实测过。
 
 ## 通过 MCP 调用

@@ -163,12 +163,26 @@ python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal alice --tena
 | 官方 SDK 握手（Python mcp 1.30.0 / Node @modelcontextprotocol/sdk 1.32.2） | **由外部复测实测**（2026-12-07），不是本仓自测 |
 | DSH 宿主整链接线 | **已实测（2026-12-07）**：用 `dsh <profile> --patch <overlay> <任务>`（headless 是 profile 名，不要写进任务文本） 真实加载 @deepseek-ai/dsh-mcp-client，工具以 mcp__lingshu-memory__memory_{write,read,get,status} 暴露，写入回 node-1/rev 1，读回同 content_sha；web profile 已登记，需重启 DSH 生效 |
 
+## 读取时间与权限
+
+CLI 的 `read`、`get` 和两种 MCP 入口的 `memory_read`、`memory_get` 均只检查清单中的当前修订。`at` 按 UTC 过滤该修订的生效区间，包含起点、排除终点。查询过去的时刻不会切换到旧版本或恢复旧权限。
+
+例如 1 日写入「兰花旧址」，3 日修改为「兰花新址」并立即生效。在读者始终有权、其他条件不变时，检索「兰花」和按有效定位符回读的结果如下。
+
+| 发起查询的阶段 | 查询时刻 | 检索 | 回读 |
+|---|---|---|---|
+| 修改前 | 1 日生效后 | 1 条 | 兰花旧址 |
+| 修改后 | 同一个 1 日时刻 | 0 条 | 未找到 |
+| 修改后 | 3 日生效起点 | 1 条 | 兰花新址 |
+
+普通连接在修改后需重新检索获取定位符。`records: 0` 或 `found: false` 不能证明历史上没有记录。无匹配、无权和旧修订不可达时，普通入口不会附加旧版存在性、条数或时间缺口提示。运维入口的拒绝和完整性错误仍须按错误处理。
+
 ## 读回的截断是显式声明的
 
 - 写入有两个上限，先到者生效：65,536 个 Unicode 码点，或规范化请求 131,072 字节（中文约 4.3 万字）。超限回 CONTENT_TOO_LONG，error.data 给 limit_chars 与 limit_bytes。
 - memory_read 每个命中带 body（预览）、body_length（截断前长度）、truncated、limit（预览上限，不是命中条数上限）。
 - 当前预览上限：MCP 400 码点、CLI 120 码点；超出时 truncated=true 且 body_length 可核对。
-- 需要全文时调用 memory_get（按 memory_read 返回的 locator.node_id）。
+- 需要全文时把 memory_read 返回的 `hits[i].locator.id` 传给 memory_get 的 `node_id`。
 
 ## 帧与入参的硬限制
 

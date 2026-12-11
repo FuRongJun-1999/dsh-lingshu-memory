@@ -49,15 +49,14 @@ TOOLS = [
     },
     {
         "name": "memory_read",
-        "description": "Lexical search over visible records. An empty result means nothing "
-                       "matched, not that the record does not exist. Every hit carries its body "
-                       "preview plus body_length, truncated and limit.",
+        "description": "Lexical search over visible records. Every hit carries its body "
+                       "preview plus body_length, truncated and limit. " + surface.READ_TIME_SCOPE,
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "lexical query; 1-4096 characters"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "defaults to 5"},
-                "at": {"type": "string", "description": "instant the query is resolved at"},
+                "at": {"type": "string", "description": surface.READ_TIME_SCOPE},
                 "cursor": {"type": "string", "minLength": 1, "maxLength": 4096,
                            "description": "next_cursor from a truncated result; omit for the first page"},
             },
@@ -67,12 +66,12 @@ TOOLS = [
     {
         "name": "memory_get",
         "description": "Fetch one record by the node id reported by memory_read. Returns the "
-                       "full body, so this is the way to read past the preview limit.",
+                       "full body, so this is the way to read past the preview limit. " + surface.READ_TIME_SCOPE,
         "inputSchema": {
             "type": "object",
             "properties": {
                 "node_id": {"type": "string", "description": "node id from a memory_read locator"},
-                "at": {"type": "string", "description": "instant the read is resolved at"},
+                "at": {"type": "string", "description": surface.READ_TIME_SCOPE},
             },
             "required": ["node_id"],
         },
