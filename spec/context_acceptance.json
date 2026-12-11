@@ -267,7 +267,7 @@
     "framework/read_edges.py": "7e8cee9baefa3100d32fbb36abc14572a4a110c7e0dc825b7fd2bffb2c234c88",
     "framework/read_get.py": "80d42650f80dc3db30b0c0dffb8f0a08102ac3e779e705322effd50fde3b32ec",
     "framework/read_lineage.py": "ebab4595ecbc95e53e42602fb53a4ab293af80433a81ec904c66626553a1e1ee",
-    "framework/read_search.py": "17024953a7d21addd98cfcbce94448baf1cda589681359b710de1b7c3d6762e5",
+    "framework/read_search.py": "3f4adcea378f1d801be5ffefb0045fdff654055cdf5a9d657e557e7e224dad9e",
     "framework/read_status.py": "64b9a9570f12a9c83df9115cd13f7a582be0eb0a14daf5494fd4e4f5f20e606c",
     "framework/read_timeline.py": "06f7b1b0aeb221e898812146eaea97f238ae43358c23411b62006f89b2358239",
     "framework/recent_window.py": "c2929339386ec017bd4225a7d4c840510ebcc879b1a9470ca8c95ac3de20764a",
