@@ -51,10 +51,10 @@ def _session_bucket_key(tenant, session_id):
     payload = json.dumps([tenant, session_id], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
-def build_bucket_maps(metadata):
+def build_bucket_maps(metadata, *, tie_key=None):
     """Build deterministic tenant-scoped maps from verified metadata."""
     days, sessions = {}, {}
-    for node_id in sorted(metadata):
+    for node_id in sorted(metadata, key=tie_key):
         meta = metadata[node_id]
         if type(meta) is not dict or meta.get("state") != "active":
             continue
@@ -71,7 +71,7 @@ def build_bucket_maps(metadata):
 
 def candidate_ids(bucket_maps, session_id, now, *, tenant=None, metadata=None,
                   total_cap=DEFAULT_TOTAL_CAP, session_quota=SESSION_QUOTA,
-                  day_lookback=DAY_LOOKBACK, query=None, day_evidence=None):
+                  day_lookback=DAY_LOOKBACK, query=None, day_evidence=None, tie_key=None):
     """Return bounded scan candidates; caller filters terms and applies cap after matches."""
     if type(bucket_maps) is not dict or bucket_maps.get("format_version") != FORMAT_VERSION:
         return []
@@ -81,7 +81,7 @@ def candidate_ids(bucket_maps, session_id, now, *, tenant=None, metadata=None,
         return []
     metadata = metadata if type(metadata) is dict else {}
     recency = lambda nid: (-(metadata.get(nid, {}).get("created_at", 0)
-                             if type(metadata.get(nid)) is dict else 0), nid)
+                             if type(metadata.get(nid)) is dict else 0), nid if tie_key is None else tie_key(nid))
     out, seen = [], set()
     if type(tenant) is str and tenant and type(session_id) is str and session_id and session_id != UNATTRIBUTED:
         bucket_key = _session_bucket_key(tenant, session_id)

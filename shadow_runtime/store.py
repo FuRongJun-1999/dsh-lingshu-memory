@@ -46,6 +46,11 @@ def _evidence_tokens(text):
             yield word
 
 
+def _allocation_order(key):
+    # node-9 precedes node-10. Lexical ties would expose digit boundaries.
+    return len(key), key
+
+
 def _bucket_member_ids(bucket_maps):
     """Return node IDs indexed in at least one active day or attributed-session bucket."""
     return ({node_id for rows in bucket_maps.get("days", {}).values()
@@ -354,7 +359,7 @@ class ShadowMarkdownStore:
 
     def __init__(self, root_dir: str | pathlib.Path, *, synthetic: bool,
                  durability_probe_fn=probe_platform_durability, lock_timeout_s: float = 5.0,
-                 writer_handle=None, evidence_with_content: bool = False):
+                 writer_handle=None, evidence_with_content: bool = False, hosted_search: bool = False):
         if synthetic is not True:
             raise ValueError("EXPLICIT_SYNTHETIC_REQUIRED")
         if type(evidence_with_content) is not bool:
@@ -362,6 +367,7 @@ class ShadowMarkdownStore:
         self.root = pathlib.Path(root_dir).resolve()
         self.synthetic = True
         self.evidence_with_content = evidence_with_content
+        self._hosted_search = hosted_search
         self._writer_id = ("shadow-" + uuid.uuid4().hex if writer_handle is None else
                            WriterStatus(self.root, synthetic=True).identify(writer_handle))
         self._durability_probe_fn = durability_probe_fn
@@ -1825,20 +1831,27 @@ class ShadowMarkdownStore:
                 self._require_content_audit(context["tenant"])
             return result
 
-    def _search_candidates(self, req, ctx, now, manifest, nodes, metas, offset, trusted_session_id=None):
+    def _search_candidates(self, req, ctx, now, manifest, nodes, metas, offset, trusted_session_id=None,
+                           *, visible=None):
         idx = self._load_valid_index(manifest)
-        indexed_bucket_maps = self._load_valid_bucket_maps(manifest)
-        authoritative_bucket_maps = build_bucket_maps(metas)
-        # Self-hash is not authentication: require the full projection to equal verified metadata.
-        bucket_maps = (indexed_bucket_maps if indexed_bucket_maps == authoritative_bucket_maps
-                       else authoritative_bucket_maps)
+        tie_key = _allocation_order if visible is not None else None
+        if visible is not None:
+            # Scope before picking days or truncating a bucket. Keep the full
+            # graph for all subsequent authorization and delivery checks.
+            bucket_maps = build_bucket_maps(visible, tie_key=tie_key)
+        else:
+            indexed_bucket_maps = self._load_valid_bucket_maps(manifest)
+            authoritative_bucket_maps = build_bucket_maps(metas)
+            # Self-hash is not authentication: require the full projection to equal verified metadata.
+            bucket_maps = (indexed_bucket_maps if indexed_bucket_maps == authoritative_bucket_maps
+                           else authoritative_bucket_maps)
         day_evidence = (_visible_day_evidence(
             bucket_maps, metas, nodes, self.model, ctx, req,
             idx.get("evidence_inverted") if idx is not None else None)
             if early_intent(req["query"]) else {})
         bucket_rows = candidate_ids(
             bucket_maps, trusted_session_id, now, tenant=ctx["tenant"], metadata=metas,
-            query=req["query"], day_evidence=day_evidence)
+            query=req["query"], day_evidence=day_evidence, tie_key=tie_key)
         # Self-hashed sidecars are not authenticated. Verify every membership against meta truth.
         bucket_rows = [(key, label) for key, label in bucket_rows
                        if key in metas and metas[key].get("tenant") == ctx["tenant"]
@@ -1861,9 +1874,16 @@ class ShadowMarkdownStore:
         else:
             selected_fill_days = {label[4:] for _key, label in bucket_rows
                                   if label.startswith("day:") and label[4:] in explicit_query_dates(req["query"], now)}
+        if visible is not None and idx is not None:
+            # An unresolved condition must not make a physical-ID probe
+            # distinguishable from a miss. Never fetch that candidate's body.
+            postings = {term: [key for key in idx["inverted"].get(term, ()) if key in visible]
+                        for term in wordset(req["query"])}
+            idx = dict(idx, inverted=postings)
         page = read_search(req, context=ctx, now=now, view=view, postings=None if idx is None else idx["inverted"],
                            body=ranking_body, model=self.model, offset=offset,
-                           bucket_candidates=bucket_rows, selected_fill_days=selected_fill_days)
+                           bucket_candidates=bucket_rows, selected_fill_days=selected_fill_days,
+                           body_only=visible is not None, tie_key=tie_key)
         return page, bodies
 
     def _read_locked(self, req: dict, ctx: dict, now: int, rid: str, *, trusted_session_id=None,
@@ -1887,6 +1907,20 @@ class ShadowMarkdownStore:
         if trusted_session_id is not None:
             query_params["trusted_session_id_sha"] = hashlib.sha256(trusted_session_id.encode("utf-8")).hexdigest()
         q_sha = _sha_obj(query_params)
+        visible = None
+        cursor_snapshot = snap_id
+        if self._hosted_search and kind == "Read.search":
+            visible = {
+                key: meta for key, meta in metas.items()
+                if self.model.can_read(key, nodes, tenant=ctx["tenant"], principal=ctx["principal"],
+                                       clearance=ctx["clearance"])
+                and condition_match(meta["condition_space"], cond_q) == "MATCH"
+                and bitemporal_match(meta["bitemporal"], time_q) == "MATCH"
+            }
+            # Only the continuation binding changes. In-flight emission still
+            # checks both complete snapshots under the store lock.
+            cursor_snapshot = _sha_obj({key: [meta["revision"], meta["content_sha"]]
+                                        for key, meta in visible.items()})
         cursor_sha = None
 
         if "cursor" in req:
@@ -1894,7 +1928,7 @@ class ShadowMarkdownStore:
             cursor_sha = hashlib.sha256(c_tok.encode("utf-8")).hexdigest()
             binding = {
                 "tenant": ctx["tenant"], "principal": ctx["principal"], "read_kind": kind,
-                "query_sha": q_sha, "snapshot": snap_id, "policy_generation": manifest_body["policy_generation"],
+                "query_sha": q_sha, "snapshot": cursor_snapshot, "policy_generation": manifest_body["policy_generation"],
             }
             # Cursors are carried between processes (CLI runs one per call, and a
             # restarted adapter starts empty), so the page offset travels inside the
@@ -1919,7 +1953,7 @@ class ShadowMarkdownStore:
 
         if kind == "Read.search":
             page, bodies = self._search_candidates(req, ctx, now, manifest_body, nodes, metas, offset,
-                                                   trusted_session_id=trusted_session_id)
+                                                   trusted_session_id=trusted_session_id, visible=visible)
             if page.error is not None:
                 action = "fix_input" if page.error == "CONDITION_DEFERRED" else "refresh_snapshot"
                 return validate_full_response(dict(version="0.2-full", request_id=rid, scope="read", outcome="error",
@@ -1993,7 +2027,7 @@ class ShadowMarkdownStore:
         if has_more and kind in ("Read.search", "Read.expand"):
             c_obj = {
                 "tenant": ctx["tenant"], "principal": ctx["principal"], "read_kind": kind,
-                "query_sha": q_sha, "snapshot": snap_id, "policy_generation": manifest_body["policy_generation"],
+                "query_sha": q_sha, "snapshot": cursor_snapshot, "policy_generation": manifest_body["policy_generation"],
                 "expires_at": ctx["expires_at"],
             }
             next_cursor_tok = encode_cursor(c_obj, offset + limit, ctx["expires_at"])

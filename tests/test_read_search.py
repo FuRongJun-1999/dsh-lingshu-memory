@@ -156,7 +156,7 @@ class SearchTests(unittest.TestCase):
         good = self.execute(); self.assertEqual(good.locators[0]['id'],'z-focus')
         self.assertEqual(self.reads,['a-noise','z-focus'])
         original_guard = "        if not model.can_read(key, view.nodes, tenant=actor['tenant'], principal=actor['principal'], clearance=actor['clearance']):"
-        original_rank = "    ranked = bm25_rank_visible(lexical_pool, req['query'], pool, len(lexical_pool))"
+        original_rank = "    ranked = bm25_rank_visible(lexical_pool, req['query'], pool, len(lexical_pool), tie_key=tie_key)"
         for old, new, expected in [(original_guard, '        if False:', 'private_body_read'),
                                     (original_rank,'    ranked = sorted(pool)', 'wrong_rank')]:
             with self.subTest(observation=expected):

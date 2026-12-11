@@ -102,7 +102,10 @@ raise SystemExit(serve_hosted({str(self.root)!r}, resolve=resolve, stream=sys.st
         visible = self.seed("orchid-open")
         private = self.seed("orchid-restricted", level=1)
         server = mcp.HostedServer(self.connect())
-        self.assertEqual(payload(mcp.handle(server, call("memory_get", node_id=visible)))["body"], "orchid-open")
+        locator = payload(mcp.handle(server, call(query="orchid")))["hits"][0]["locator"]
+        self.assertNotEqual(locator["id"], visible)
+        self.assertEqual(payload(mcp.handle(server, call("memory_get", node_id=locator["id"])))["body"], "orchid-open")
+        self.assertEqual(server.reader.read(surface.get_request(private, AT))["error_code"], "NOT_FOUND_OR_DENIED")
         self.assertFalse(payload(mcp.handle(server, call("memory_get", node_id=private))).get("found"))
         query = call(query="orchid")
         self.assertEqual(payload(mcp.handle(server, query))["records"], 1)
