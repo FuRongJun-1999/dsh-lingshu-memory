@@ -527,18 +527,20 @@ class ShadowRuntimeR01ToR09Tests(unittest.TestCase):
             self.assertEqual(reset["commit_status"], "committed")
             self.assertEqual(reset["audit_state"], "failed")
 
-            # The next append restarts the chain at seq 1; the mismatch must survive that.
-            self.assertEqual(reopened.execute(write_req("t9", "after the loss"), ctx("alice"), 10)["outcome"], "ok")
-            self.assertEqual(inspect_audit(audit_p)["count"], 1)
+            # Refuse to restart the chain at seq 1 after a proven loss.
+            self.assertEqual(reopened.execute(write_req("t9", "after the loss"), ctx("alice"), 10)["error_code"],
+                             "INTEGRITY_FAILURE")
+            self.assertEqual(inspect_audit(audit_p)["count"], 0)
             still = reopened.recover_token_state(tenant="t1", principal="alice",
-                                                 operation="Write.create", caller_token="t9")
+                                                 operation="Write.create", caller_token="t0")
             self.assertEqual(still["audit_state"], "failed")
 
             # Writing more does not launder the gap: the log can never catch up with the
             # intents that predate the loss, so the verdict stays failed.
             for i in range(5):
-                reopened.execute(write_req("r%d" % i, "refill %d" % i), ctx("alice"), 10)
-            self.assertEqual(inspect_audit(audit_p)["count"], 6)
+                blocked = reopened.execute(write_req("r%d" % i, "refill %d" % i), ctx("alice"), 10)
+                self.assertEqual(blocked["error_code"], "INTEGRITY_FAILURE")
+            self.assertEqual(inspect_audit(audit_p)["count"], 0)
             self.assertEqual(reopened.recover_token_state(tenant="t1", principal="alice",
                                                            operation="Write.create", caller_token="r0")["audit_state"],
                              "failed")

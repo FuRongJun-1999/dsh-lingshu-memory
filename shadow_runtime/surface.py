@@ -541,11 +541,15 @@ def _status_scan(root_path, tenant):
     # The audit chain is the record of what happened, so status must not stay silent when
     # it is shorter than the transactions it is supposed to describe.
     audit_state, audit_info = chain_verdict(root_path, tenant)
+    if audit_state == "missing" and manifest and manifest["nodes"] and state == "healthy":
+        state, detail = "indeterminate", "audit_chain_missing"
     if audit_state == "failed" and state in ("healthy", "empty"):
-        if audit_info.get("reason") == "ledger_unreadable":
+        if audit_info.get("reason") in ("ledger_unreadable", "unreadable_audit"):
             # We could not read the ledger, so we cannot claim the store is damaged
             # either; indeterminate is the honest answer for both directions.
             state, detail = "indeterminate", "audit_ledger_unreadable"
+        elif audit_info["state"] in ("degraded", "integrity_failure"):
+            state, detail = "corrupt", "audit_chain_invalid"
         else:
             state, detail = "corrupt", "audit_chain_reset"
     # A transaction that never finished leaves the manifest and the revision metadata

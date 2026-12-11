@@ -36,6 +36,7 @@ class ShadowRuntimeMutationTests(unittest.TestCase):
 
     def test_store_mutants_killed(self):
         mutants = [
+            ("ignore_broken_audit", 'raise _AuditBlocked', 'return'),
             ("allow_power_without_probe", 'if not probe.get("supported"):', "if False:"),
             ("empty_disk_absent", 'if tok_rec is None:\n            return {"commit_status": "unknown", "audit_state": audit_state, "integrity_failure": audit_info["state"] in ("degraded", "integrity_failure")}', 'if tok_rec is None:\n            return {"commit_status": "absent", "audit_state": audit_state, "integrity_failure": False}'),
             ("allow_overwrite_revision_md", "if md_target.exists() or meta_target.exists():", "if False:"),
@@ -68,6 +69,8 @@ class ShadowRuntimeMutationTests(unittest.TestCase):
                              if method_name else unittest.defaultTestLoader.loadTestsFromTestCase(tm2.ShadowRuntimeR01ToR09Tests))
                     res_s = unittest.TextTestRunner(stream=io.StringIO()).run(suite)
                     failed_names = {case._testMethodName for case, _ in res_s.failures + res_s.errors}
+                    if name == "ignore_broken_audit":
+                        self.assertIn("test_r07b_audit_chain_reset_is_detected", failed_names)
                     if name == "skip_cancel_fence_on_write":
                         self.assertIn("test_r02_crash_points_cross_process_race_and_cancel_fence", failed_names)
                     if name == "selfcheck_fake_c_pass":
