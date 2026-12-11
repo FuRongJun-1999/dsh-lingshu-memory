@@ -45,6 +45,7 @@
 
 - [MCP stdio 适配器](<docs/MCP.md>)：启动方式、四个工具、协议边界与实测范围。
 - [ZCode 核心 MCP 实测](<docs/ZCODE_COMPATIBILITY_TRIAL.md>)：瘦身后的四个记忆工具接入、边界与回归结果。
+- [Codex 项目级接入与对照实验](<docs/CODEX.md>)：用只读 MCP 查项目原文，与原生记忆分开管理。
 
 ## 本地验证
 

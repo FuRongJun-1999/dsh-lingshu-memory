@@ -30,7 +30,7 @@ python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal alice --tena
 - 写入有两个上限，先到者生效：65,536 个 Unicode 码点，或规范化请求 131,072 字节（中文约 4.3 万字）。超限回 CONTENT_TOO_LONG，error.data 给 limit_chars 与 limit_bytes。
 - memory_read 每个命中带 body（预览）、body_length（截断前长度）、truncated、limit（预览上限，不是命中条数上限）。
 - 当前预览上限：MCP 400 码点、CLI 120 码点；超出时 truncated=true 且 body_length 可核对。
-- 需要全文时调用 memory_get（按 memory_read 返回的 locator.node_id）。
+- 需要全文时调用 memory_get（把 memory_read 返回的 locator.id 传给 node_id）。
 
 ## 帧与入参的硬限制
 
@@ -53,7 +53,7 @@ refused is_error: True  {"error_code": "NOT_FOUND_OR_DENIED", "next_action": "au
 typed call raised: MCPError limit must be an integer
 ~~~
 
-边界：这一节只覆盖客户端 SDK 层；宿主整链见下一节（DSH 已实测，其它宿主未实测）。
+这一节只覆盖客户端 SDK 层。DSH 整链见下一节，[Codex 接入与实测](<CODEX.md>)单独记录。
 
 ## DSH 宿主接线实测（2026-12-07）
 
@@ -77,6 +77,8 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 - 完整性失败（`INTEGRITY_FAILURE`）走 `error(-32603)`，不是 `isError`——这是运行时异常与结构化拒绝两套风格的现状，见 [RECOVERY](<RECOVERY.md>)
 
 ## 工具
+
+启动时可选 `--read-only`，此时仅列出并接受 `memory_read`、`memory_get`。直接调用写入或查看全库状态返回 -32602。该选项限制 MCP 工具面，底层仍可写审计、锁等运行数据。默认仍提供下表四项。
 
 | 名称 | 入参 | 返回 |
 |---|---|---|
