@@ -359,7 +359,8 @@ class ShadowMarkdownStore:
 
     def __init__(self, root_dir: str | pathlib.Path, *, synthetic: bool,
                  durability_probe_fn=probe_platform_durability, lock_timeout_s: float = 5.0,
-                 writer_handle=None, evidence_with_content: bool = False, hosted_search: bool = False):
+                 writer_handle=None, evidence_with_content: bool = False, hosted_search: bool = False,
+                 word_filter=None):
         if synthetic is not True:
             raise ValueError("EXPLICIT_SYNTHETIC_REQUIRED")
         if type(evidence_with_content) is not bool:
@@ -368,6 +369,7 @@ class ShadowMarkdownStore:
         self.synthetic = True
         self.evidence_with_content = evidence_with_content
         self._hosted_search = hosted_search
+        self._word_filter = word_filter
         self._writer_id = ("shadow-" + uuid.uuid4().hex if writer_handle is None else
                            WriterStatus(self.root, synthetic=True).identify(writer_handle))
         self._durability_probe_fn = durability_probe_fn
@@ -1859,7 +1861,7 @@ class ShadowMarkdownStore:
             return result
 
     def _search_candidates(self, req, ctx, now, manifest, nodes, metas, offset, trusted_session_id=None,
-                           *, visible=None):
+                           *, visible=None, matches=None):
         idx = self._load_valid_index(manifest)
         tie_key = _allocation_order if visible is not None else None
         if visible is not None:
@@ -1910,7 +1912,8 @@ class ShadowMarkdownStore:
         page = read_search(req, context=ctx, now=now, view=view, postings=None if idx is None else idx["inverted"],
                            body=ranking_body, model=self.model, offset=offset,
                            bucket_candidates=bucket_rows, selected_fill_days=selected_fill_days,
-                           body_only=visible is not None, tie_key=tie_key)
+                           body_only=visible is not None or matches is not None, tie_key=tie_key,
+                           matches=matches)
         return page, bodies
 
     def _read_locked(self, req: dict, ctx: dict, now: int, rid: str, *, trusted_session_id=None,
@@ -1931,6 +1934,10 @@ class ShadowMarkdownStore:
         time_q = {req["time_axis"]: req["time_point"]}
         snap_id = f"snap-{manifest_body['content_generation']}-{manifest_body['policy_generation']}"
         query_params = {k: v for k, v in req.items() if k != "cursor"}
+        matches = None
+        if kind == "Read.search" and self._word_filter is not None:
+            matches = self._word_filter(req["query"])
+            query_params["match_mode"] = "words-v1"
         if trusted_session_id is not None:
             query_params["trusted_session_id_sha"] = hashlib.sha256(trusted_session_id.encode("utf-8")).hexdigest()
         q_sha = _sha_obj(query_params)
@@ -1980,7 +1987,8 @@ class ShadowMarkdownStore:
 
         if kind == "Read.search":
             page, bodies = self._search_candidates(req, ctx, now, manifest_body, nodes, metas, offset,
-                                                   trusted_session_id=trusted_session_id, visible=visible)
+                                                   trusted_session_id=trusted_session_id, visible=visible,
+                                                   matches=matches)
             if page.error is not None:
                 action = "fix_input" if page.error == "CONDITION_DEFERRED" else "refresh_snapshot"
                 return validate_full_response(dict(version="0.2-full", request_id=rid, scope="read", outcome="error",

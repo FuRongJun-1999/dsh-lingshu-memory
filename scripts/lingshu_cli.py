@@ -61,7 +61,7 @@ def command_write(args):
 def command_read(args):
     require_store(args)
     at, now_int = surface.parse_instant(args.at)
-    store = surface.open_store(args.root)
+    store = surface.open_store(args.root, match_mode=getattr(args, "match_mode", "legacy"))
     # An empty string is a cursor the caller did not mean to omit; treat it as a
     # malformed one instead of silently returning the first page.
     cursor = getattr(args, "cursor", None)
@@ -148,6 +148,7 @@ def build_parser():
     read = subparsers.add_parser("read", help="search the store")
     common(read)
     read.add_argument("--query", required=True)
+    read.add_argument("--match-mode", choices=("legacy", "words"), default="legacy", help=surface.MATCH_HELP)
     read.add_argument("--limit", type=int, default=5)
     read.add_argument("--at", default="", help=surface.READ_TIME_SCOPE)
     read.add_argument("--cursor", default=None)

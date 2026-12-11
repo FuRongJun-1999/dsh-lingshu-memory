@@ -29,6 +29,8 @@ SAFE_DETAILS = frozenset({
     "unknown/missing field", "array length", "duplicate item", "string length",
     "string format", "integer range", "encoding/depth",
     "reader_ceiling must include the writing principal",
+    "words mode requires the word-search extra",
+    "words mode requires Han or ASCII terms",
 })
 
 KNOWN_CODES = frozenset({
@@ -121,8 +123,18 @@ def get_request(node_id, at):
             "condition_query": condition_space(), "time_axis": "effective", "time_point": at}
 
 
-def open_store(root, *, hosted_search=False):
-    return ShadowMarkdownStore(root, synthetic=True, hosted_search=hosted_search)
+MATCH_HELP = ("legacy (default) uses broad lexical recall. words requires the word-search extra "
+              "and matches all Han and ASCII query terms as whole words in the body.")
+
+
+def open_store(root, *, hosted_search=False, match_mode="legacy"):
+    if match_mode not in ("legacy", "words"):
+        raise ValueError("INVALID_ARGUMENT: enumeration")
+    matcher = None
+    if match_mode == "words":
+        from shadow_runtime.word_boundary import word_filter
+        matcher = word_filter
+    return ShadowMarkdownStore(root, synthetic=True, hosted_search=hosted_search, word_filter=matcher)
 
 
 def marker_present(root):

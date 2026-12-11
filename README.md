@@ -59,6 +59,8 @@ python scripts/check_all.py
 
 要同时验证宿主密码、公钥、会话恢复与本人授权的画像核验，请先在隔离环境运行 `python -m pip install -e ".[host-auth]"`。缺少可选依赖时相关测试模块会明确跳过。CI 在四组环境中安装验签库并检查导入。实验只使用临时凭据和合成标签，详见[宿主测试说明](<docs/MCP.md>)。
 
+需要[中文整词检索](<docs/MCP.md#整词检索>)时，安装 `python -m pip install -e ".[word-search]"`，使用 CLI 的 `--match-mode words` 或 MCP 的 `match_mode: "words"`。默认检索不依赖分词库。
+
 **必须完整克隆**（不要 shallow 克隆）：台账门禁要核对提交行与提交历史，浅克隆会让 25 项检查直接报 `shallow_clone: ledger checks need full git history`。CI 已配 fetch-depth: 0，本地首次跑容易撞上这一条。
 
 核心版本锁针对规范化核心契约；更新须升版本并说明理由。另有[全目录清单](<scripts/spec-tree.lock.json>)与[只读检查器](<scripts/spec_tree.py>)：逐文件核对规格目录的名称和字节摘要，含样例与已生成报告。增删改均需审阅，CI 不会自动重写清单；一致不等于获准发布。不得修改测试来掩盖语义漂移。
