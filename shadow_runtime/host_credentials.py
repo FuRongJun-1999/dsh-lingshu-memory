@@ -45,6 +45,9 @@ class Session:
     def close(self):
         self._authority._revoke(self)
 
+    def _deliver(self, sink, frame):
+        self._authority._deliver(self, sink, frame)
+
 
 def _unix_seconds():
     return int(time.time())
@@ -178,12 +181,25 @@ class Authority:
             raise SessionDenied
         return grant
 
+    def _read_grant(self, session):
+        grant = self._current(session, self._now())
+        if self._profile.baseline.review_required:
+            raise SessionDenied
+        return grant
+
     def _lookup(self, session):
         with self._lock:
-            grant = self._current(session, self._now())
-            if self._profile.baseline.review_required:
-                raise SessionDenied
-            return grant
+            return self._read_grant(session)
+
+    def _deliver(self, session, sink, frame):
+        # Keep logout, recovery and profile changes out of the final handoff.
+        with self._lock:
+            self._read_grant(session)
+            try:
+                if sink(frame) is not True:
+                    raise SessionDenied
+            except Exception:
+                raise SessionDenied from None
 
     def profile_revision(self, session):
         with self._lock:
