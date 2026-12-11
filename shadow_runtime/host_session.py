@@ -85,7 +85,7 @@ class HostReader:
                 or request.get("include_provenance") is not False):
             raise SessionDenied
         context, now = self._check()
-        store = surface.open_store(self._root)
+        store = surface.open_store(self._root, hosted_search=True)
         result = store.execute(request, context, now, trusted_session_id=self._connection,
                                current_context_provider=lambda: self._check()[0],
                                current_now_provider=lambda: self._check()[1])

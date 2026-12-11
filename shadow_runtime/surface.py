@@ -115,8 +115,8 @@ def get_request(node_id, at):
             "condition_query": condition_space(), "time_axis": "effective", "time_point": at}
 
 
-def open_store(root):
-    return ShadowMarkdownStore(root, synthetic=True)
+def open_store(root, *, hosted_search=False):
+    return ShadowMarkdownStore(root, synthetic=True, hosted_search=hosted_search)
 
 
 def marker_present(root):

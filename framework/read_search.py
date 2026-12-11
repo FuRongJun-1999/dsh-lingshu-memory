@@ -14,7 +14,8 @@ class SearchPage:
     error: str | None = None
 
 
-def read_search(request, *, context, now, view, postings, body, model, offset=0, rank_key=None, bucket_candidates=(), selected_fill_days=()):
+def read_search(request, *, context, now, view, postings, body, model, offset=0, rank_key=None,
+                bucket_candidates=(), selected_fill_days=(), body_only=False, tie_key=None):
     """只消费受信快照及索引；调用者必须在交付前复核当前权限和快照。"""
     req = validate_v2_request(request)
     if req['kind'] != 'Read.search':
@@ -32,7 +33,8 @@ def read_search(request, *, context, now, view, postings, body, model, offset=0,
     if postings is None and view.nodes:
         return SearchPage(error='INTEGRITY_FAILURE')
     ids = set()
-    for token in wordset(req['query']):
+    tokens = wordset(req['query'])
+    for token in tokens:
         ids.update((postings or {}).get(token, ()))
     # Score lexical candidates first; bucket rows are streamed afterward, never replacing BM25.
     condition = extract_condition_space(req['condition_query'])
@@ -56,12 +58,16 @@ def read_search(request, *, context, now, view, postings, body, model, offset=0,
             locator = dict(id=key, revision=node.revision, content_sha=node.content_sha)
             text = body(key, locator['revision'])
             build_untrusted_record(locator, text)
+            # The shared index also contains the physical node ID. A hosted
+            # search must not let guesses at that ID reveal a match or score.
+            if body_only and tokens.isdisjoint(wordset(text)):
+                continue
             locators[key] = locator
-            pool[key] = dict(body=text, key=key if rank_key is None else rank_key(key))
+            pool[key] = dict(body=text, key='' if body_only else (key if rank_key is None else rank_key(key)))
         lexical_pool = list(pool)
-        ranked = bm25_rank_visible(lexical_pool, req['query'], pool, len(lexical_pool))
+        ranked = bm25_rank_visible(lexical_pool, req['query'], pool, len(lexical_pool), tie_key=tie_key)
         # Buckets supplement BM25. Scan limit is applied upstream; output quota applies only to matches.
-        bucket_seen = set(lexical_ids)
+        bucket_seen = set(lexical_pool if body_only else lexical_ids)
         session_added = 0
         bucket_added = 0
         query_terms = bucket_query_terms(req['query'])
@@ -104,7 +110,7 @@ def read_search(request, *, context, now, view, postings, body, model, offset=0,
         for row in scoped_matches:
             grouped[row[0]].append(row)
         for label in grouped:
-            grouped[label].sort(key=lambda row: (row[1], row[2], row[3]))
+            grouped[label].sort(key=lambda row: (row[1], row[2], row[3] if tie_key is None else tie_key(row[3])))
         session_quota = 2 if early_intent(req["query"]) else 4
         selected = grouped.get("session", [])[:session_quota]
         day_labels = [label for label in bucket_labels if label != "session"]
@@ -123,7 +129,7 @@ def read_search(request, *, context, now, view, postings, body, model, offset=0,
             if not progressed:
                 break
         # Only explicitly/early selected day buckets get no-hit recency fill, after all lexical hits.
-        selected = append_day_fill(selected, fill_candidates, limit=8)
+        selected = append_day_fill(selected, fill_candidates, limit=8, tie_key=tie_key)
         for label, _hits, _recency, key, locator, text in selected:
             build_untrusted_record(locator, text)
             locators[key] = locator

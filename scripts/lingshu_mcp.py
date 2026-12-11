@@ -8,9 +8,12 @@ For a private host-owned connection use serve_hosted with a live resolver.
 Neither entry point authenticates credentials.
 """
 import argparse
+from collections import OrderedDict
+import hmac
 import json
 import math
 import os
+import secrets
 import sys
 from pathlib import Path
 
@@ -144,16 +147,72 @@ def read_result(name, arguments, result):
 
 class HostedServer:
     """No inherited operator methods. Only the host supplies the reader."""
-    tools = {tool["name"]: tool for tool in TOOLS if tool["name"] in READ_ONLY_TOOLS}
+    tools = {tool["name"]: dict(tool, description=tool["description"] +
+                               " IDs and cursors are opaque and valid only on this connection.")
+             for tool in TOOLS if tool["name"] in READ_ONLY_TOOLS}
+    MAX_HANDLES = 4096
 
     def __init__(self, reader):
         self.reader = reader
+        self._key = secrets.token_bytes(32)
+        self._handles = OrderedDict()
+
+    def _remember(self, kind, value):
+        data = json.dumps(value, sort_keys=True).encode("ascii")
+        token = kind + hmac.digest(self._key, data, "sha256").hex()
+        self._handles[token] = value
+        self._handles.move_to_end(token)
+        if len(self._handles) > self.MAX_HANDLES:
+            self._handles.popitem(last=False)
+        return token
+
+    def _lookup(self, kind, token):
+        if token.startswith(kind) and token in self._handles:
+            self._handles.move_to_end(token)
+            return self._handles[token]
+        self.reader.check_live()
+        return None
 
     def call(self, name, arguments):
         # The requested instant is a historical filter, never an authentication clock.
-        at, _ = surface.parse_instant(arguments.get("at", ""))
-        result = self.reader.read(read_request(name, arguments, at))
-        return read_result(name, arguments, result)
+        instant = arguments.get("at", "").strip()
+        if name == "memory_get":
+            at, _ = surface.parse_instant(instant)
+            token = arguments["node_id"]
+            locator = self._lookup("ref-", token)
+            if locator is None:
+                return False, {"found": False}
+            result = self.reader.read(surface.get_request(locator["id"], at))
+            if result.get("error_code") in ("NOT_FOUND_OR_DENIED", "CONDITION_DEFERRED"):
+                return False, {"found": False}
+            if result["outcome"] != "ok":
+                return True, surface.refusal(result)
+            records = result["records"]
+            if not records or records[0]["locator"] != locator:
+                return False, {"found": False}
+            body = records[0]["body"]
+            return False, {"found": True, "node_id": token, "locator": {"id": token},
+                           "body": body, "body_length": len(body), "truncated": False}
+        if name != "memory_read":
+            raise KeyError(name)
+        cursor = None
+        if "cursor" in arguments:
+            saved = self._lookup("page-", arguments["cursor"])
+            if saved is None:
+                return True, {"outcome": "error", "error_code": "POLICY_CHANGED",
+                              "next_action": "refresh_snapshot"}
+            previous_at, cursor = saved
+            instant = instant or previous_at
+        at, _ = surface.parse_instant(instant)
+        request = surface.read_request(arguments["query"], at, arguments.get("limit", 5), cursor=cursor)
+        result = self.reader.read(request)
+        if result["outcome"] != "ok":
+            return True, surface.refusal(result)
+        hits = [{"locator": {"id": self._remember("ref-", row["locator"])},
+                 **surface.body_preview(row["body"], BODY_PREVIEW_LIMIT)} for row in result["records"]]
+        following = result["next_cursor"]
+        return False, {"records": len(hits), "hits": hits,
+                       "next_cursor": self._remember("page-", (at, following)) if following else None}
 
 
 class Server:

@@ -33,7 +33,7 @@ def bucket_query_terms(query):
     return out
 
 
-def append_day_fill(selected, fill_candidates, limit=8):
+def append_day_fill(selected, fill_candidates, limit=8, *, tie_key=None):
     """Append time-ordered no-hit rows by day round-robin after lexical matches."""
     if len(selected) >= limit:
         return selected
@@ -42,7 +42,7 @@ def append_day_fill(selected, fill_candidates, limit=8):
     for row in fill_candidates:
         groups[row[0]].append(row)
     for label in groups:
-        groups[label].sort(key=lambda row: (row[2], row[3]))
+        groups[label].sort(key=lambda row: (row[2], row[3] if tie_key is None else tie_key(row[3])))
     positions = {label: 0 for label in labels}
     while len(selected) < limit and labels:
         progressed = False
@@ -66,7 +66,7 @@ def doc_terms(record: dict) -> list[str]:
 
 
 def bm25_rank_visible(visible_keys: list[str], query: str, records: dict[str, dict], limit: int,
-                      *, k1: float = 1.5, b: float = 0.75) -> list[str]:
+                      *, k1: float = 1.5, b: float = 0.75, tie_key=None) -> list[str]:
     """Compute Okapi BM25 strictly inside already-authorized visible_keys."""
     n_docs = len(visible_keys)
     if n_docs == 0 or limit <= 0:
@@ -75,7 +75,7 @@ def bm25_rank_visible(visible_keys: list[str], query: str, records: dict[str, di
     docs = {k: doc_terms(records[k]) for k in visible_keys}
     avgdl = sum(len(t) for t in docs.values()) / n_docs
     if avgdl <= 0:
-        return sorted(visible_keys)[:limit]
+        return sorted(visible_keys, key=tie_key)[:limit]
     df = {t: sum(1 for terms in docs.values() if t in terms) for t in q_tokens}
     scores = {}
     for k, terms in docs.items():
@@ -92,4 +92,4 @@ def bm25_rank_visible(visible_keys: list[str], query: str, records: dict[str, di
             denom = tf + k1 * (1.0 - b + b * (dl / avgdl))
             score += idf * ((tf * (k1 + 1.0)) / denom)
         scores[k] = round(score, 12)
-    return sorted(visible_keys, key=lambda key: (-scores[key], key))[:limit]
+    return sorted(visible_keys, key=lambda key: (-scores[key], key if tie_key is None else tie_key(key)))[:limit]
