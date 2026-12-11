@@ -26,7 +26,7 @@ from shadow_runtime.host_session import HostReader, SessionDenied  # noqa: E402
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "lingshu-shadow-runtime"
-SERVER_VERSION = "1.0.4"   # product version; spec/core.json keeps its own 0.2.0 contract
+SERVER_VERSION = "1.0.5"   # product version; spec/core.json keeps its own 0.2.0 contract
 
 TOOLS = [
     {
@@ -67,7 +67,7 @@ TOOLS = [
     },
     {
         "name": "memory_get",
-        "description": "Fetch one record by the node id reported by memory_read. Returns the "
+        "description": "Pass a memory_read hit's locator.id as node_id. Returns the "
                        "full body, so this is the way to read past the preview limit. " + surface.READ_TIME_SCOPE,
         "inputSchema": {
             "type": "object",
@@ -221,12 +221,16 @@ class HostedServer:
 class Server:
     tools = {tool["name"]: tool for tool in TOOLS}
 
-    def __init__(self, root, tenant, principal, clearance, session):
+    def __init__(self, root, tenant, principal, clearance, session, *, read_only=False):
         self.root = root
         self.tenant = tenant
         self.principal = principal
         self.clearance = clearance
         self.session = session
+        # Discovery and dispatch must agree, even for clients calling by name.
+        # memory_status carries store-wide metadata, so a project reader does not get it.
+        if read_only:
+            self.tools = {name: tool for name, tool in self.tools.items() if name in READ_ONLY_TOOLS}
 
     def call(self, name, arguments):
         if name == "memory_write":
@@ -416,8 +420,11 @@ def main(argv=None):
     parser.add_argument("--principal", default="local-user")
     parser.add_argument("--clearance", type=int, default=2)
     parser.add_argument("--session", default="mcp")
+    parser.add_argument("--read-only", action="store_true",
+                        help="expose only memory_read and memory_get over MCP")
     args = parser.parse_args(argv)
-    server = Server(args.root, args.tenant, args.principal, args.clearance, args.session)
+    server = Server(args.root, args.tenant, args.principal, args.clearance, args.session,
+                    read_only=args.read_only)
     stream = sys.stdin.buffer
     try:
         return _serve(server, stream)

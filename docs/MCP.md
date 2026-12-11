@@ -263,6 +263,8 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 
 ## 工具
 
+启动时可选 `--read-only`：此时仅列出并接受 `memory_read`、`memory_get`；按名字直接调用写入或全库状态返回 -32602。该选项只限制这个 MCP 工具面，底层仍会写审计与锁文件，也不限制 shell 或其它拥有文件访问权的进程。默认仍提供下表四项。
+
 | 名称 | 入参 | 返回 |
 |---|---|---|
 | `memory_write` | `content`、`token`（幂等）、`at`、`readers`、`sensitivity` | `commit_status`、`node_id`、`revision`、`audit` |
