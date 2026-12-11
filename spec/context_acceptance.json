@@ -348,6 +348,7 @@
     "tests/test_goal_list.py": "e4d824f99f1a9c502e4ae58efdf31d397f5a90af5cd1f5da53b641dee585c1aa",
     "tests/test_govern_recovery_plan.py": "3e8959b355f558d35ee8f967de5ec3131f8e5a3dfd696f126eaffc82e982e08f",
     "tests/test_heartbeat_status.py": "00753e694d058331f8bb41bdc8f476bc56be1b94306fc718935c6c938b0222c7",
+    "tests/test_host_session.py": "43af8fb62e4bdc74a4832158ab5cc937ee69974d91327bcdcbda958182b8f6fa",
     "tests/test_identity_assurance.py": "38991906ccee108473380baca5f0277b7ae67dfe963c426cd401d778ce5149db",
     "tests/test_identity_profile.py": "0dc212aaffff2437616e7a182dd9827b70b5e4a272302021b857928779ccf8cc",
     "tests/test_index_info.py": "3366dd84500ee8b78eb8fa97acebecfca08cde4b3affca3590ba0d33a5483a95",
