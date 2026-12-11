@@ -58,6 +58,8 @@ def interval(start, end):
 
 READ_TIME_SCOPE = ("Filter the current revision by effective time (UTC). "
                    "An empty result does not prove historical absence.")
+WRITE_TIME_SCOPE = ("UTC instant, e.g. 2026-12-07T10:00:00Z. Omit for now on first write or "
+                    "to reuse the original time on a committed retry. Changing it conflicts.")
 
 
 def at_was_explicit(text):

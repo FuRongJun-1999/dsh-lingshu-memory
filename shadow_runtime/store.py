@@ -1018,7 +1018,8 @@ class ShadowMarkdownStore:
             )
 
     def execute(self, request: dict, context: dict, now: int, *, request_id: str = "req-1",
-                trusted_session_id: str | None = None, fault_hook=None, current_context_provider=None, current_now_provider=None) -> dict:
+                trusted_session_id: str | None = None, fault_hook=None, current_context_provider=None,
+                current_now_provider=None, reuse_create_time=False) -> dict:
         """Translate recoverable infrastructure failures into the response shape.
 
         A lock contention and an I/O failure are both facts the caller can act on, so
@@ -1027,6 +1028,7 @@ class ShadowMarkdownStore:
         """
         try:
             return self._execute_core(request, context, now, request_id=request_id,
+                                      reuse_create_time=reuse_create_time,
                                       trusted_session_id=trusted_session_id, fault_hook=fault_hook,
                                       current_context_provider=current_context_provider,
                                       current_now_provider=current_now_provider)
@@ -1051,7 +1053,8 @@ class ShadowMarkdownStore:
         })
 
     def _execute_core(self, request: dict, context: dict, now: int, *, request_id: str = "req-1",
-                trusted_session_id: str | None = None, fault_hook=None, current_context_provider=None, current_now_provider=None) -> dict:
+                trusted_session_id: str | None = None, fault_hook=None, current_context_provider=None,
+                current_now_provider=None, reuse_create_time=False) -> dict:
         if type(request) is dict and request.get("kind") == "Read.get":
             return self._read_get(request, context, now, request_id, current_context_provider, current_now_provider)
         req = validate_v2_request(request)
@@ -1091,7 +1094,8 @@ class ShadowMarkdownStore:
         with self._lock():
             self._recover_pending_transactions()
             if kind in ("Write.create", "Write.modify"):
-                return self._write_locked(req, ctx, now, request_id, trusted_session_id=trusted_session_id, fault_hook=fault_hook)
+                return self._write_locked(req, ctx, now, request_id, trusted_session_id=trusted_session_id,
+                                          fault_hook=fault_hook, reuse_create_time=reuse_create_time)
             if kind == "Operation.cancel":
                 return self._cancel_locked(req, ctx, now, request_id, fault_hook=fault_hook)
             if kind == "Read.receipt":
@@ -1133,41 +1137,64 @@ class ShadowMarkdownStore:
                         next_action="query_same_token", target=dict(commit_status="unknown", audit="unknown", projection="unknown", negative_basis="unassessed"))
         return validate_full_response(base)
 
+    def _committed_write_meta(self, req, ctx, token):
+        """Resolve a scoped receipt to the original verified revision under the writer lock."""
+        receipt = token["receipt"]
+        if (type(receipt) is not dict or receipt.get("commit_status") != "committed"
+                or type(token["node_id"]) is not str or type(token["revision"]) is not int
+                or token["revision"] < 1
+                or any(receipt.get(k) != token[k] for k in ("node_id", "revision", "content_sha", "fingerprint"))):
+            return None
+        state = self.recover_token_state_unlocked(
+            tenant=ctx["tenant"], principal=ctx["principal"], operation=req["kind"],
+            caller_token=req["caller_token"])
+        if state["integrity_failure"] or state["commit_status"] != "committed":
+            return None
+        try:
+            meta = self._read_meta_verified(self._meta_path(token["node_id"], token["revision"]))
+        except (ValueError, OSError):
+            return None
+        if (meta["tenant"] != ctx["tenant"] or meta["node_id"] != token["node_id"]
+                or meta["revision"] != token["revision"] or meta["content_sha"] != token["content_sha"]):
+            return None
+        return meta
+
     def _legacy_write_replay(self, req, ctx, token, conflict):
         """Match old source-blind hashes only against the original sealed revision."""
         old = request_fingerprint({k: v for k, v in req.items() if k != "source_attribution"})
         if old != token["fingerprint"]:
             return conflict
-        failed = WriteDecision("integrity_failure", old)
-        receipt = token["receipt"]
-        if (type(receipt) is not dict or receipt.get("commit_status") != "committed"
-                or type(token["node_id"]) is not str or type(token["revision"]) is not int
-                or token["revision"] < 1 or token["content_sha"] != _sha_bytes(req["content"].encode("utf-8"))
-                or any(receipt.get(k) != token[k] for k in ("node_id", "revision", "content_sha", "fingerprint"))):
-            return failed
-        state = self.recover_token_state_unlocked(
-            tenant=ctx["tenant"], principal=ctx["principal"], operation=req["kind"],
-            caller_token=req["caller_token"])
-        if state["integrity_failure"] or state["commit_status"] != "committed":
-            return failed
-        try:
-            meta = self._read_meta_verified(self._meta_path(token["node_id"], token["revision"]))
-        except (ValueError, OSError):
-            return failed
-        if (meta["tenant"] != ctx["tenant"] or meta["node_id"] != token["node_id"]
-                or meta["revision"] != token["revision"] or meta["content_sha"] != token["content_sha"]):
-            return failed
+        meta = self._committed_write_meta(req, ctx, token)
+        if meta is None or token["content_sha"] != _sha_bytes(req["content"].encode("utf-8")):
+            return WriteDecision("integrity_failure", old)
         if meta["source_attribution"] != req["source_attribution"]:
             return conflict
         return WriteDecision("return_original", old)
 
-    def _write_locked(self, req: dict, ctx: dict, now: int, rid: str, *, trusted_session_id=None, fault_hook=None) -> dict:
+    def _write_locked(self, req: dict, ctx: dict, now: int, rid: str, *, trusted_session_id=None,
+                      fault_hook=None, reuse_create_time=False) -> dict:
         kind = req["kind"]
         scope = (ctx["tenant"], ctx["principal"], kind, req["caller_token"])
         tok_rec, tok_corrupt = self._load_token_record(*scope)
         intent, intent_corrupt = None, False
         if tok_rec is None and not tok_corrupt:
             intent, intent_corrupt = self._load_intent_for_scope(*scope)
+        # Only the trusted adapters know that the caller omitted the instant.
+        # Never replace explicit times, the authentication clock, or interval ends.
+        if (reuse_create_time is True and kind == "Write.create" and tok_rec is not None
+                and tok_rec["commit_status"] == "committed" and tok_rec["history_complete"] is True):
+            meta = self._committed_write_meta(req, ctx, tok_rec)
+            if meta is None:
+                return self._infrastructure_failure(req, rid, "INTEGRITY_FAILURE", "query_same_token")
+            try:
+                original = time_bundle(meta["bitemporal"])
+            except (TypeError, ValueError):
+                return self._infrastructure_failure(req, rid, "INTEGRITY_FAILURE", "query_same_token")
+            start = original["effective"]["start"]
+            if start["state"] == "instant" and original["observed"]["start"] == start:
+                req = copy.deepcopy(req)
+                for axis in ("observed", "effective"):
+                    req["bitemporal"][axis]["start"] = start
         decision = decide_write(req, token=tok_rec, token_corrupt=tok_corrupt, intent=intent, intent_corrupt=intent_corrupt)
         if (decision.action == "conflict" and tok_rec is not None
                 and tok_rec["commit_status"] == "committed" and tok_rec["history_complete"] is True):

@@ -39,7 +39,7 @@ TOOLS = [
                 "content": {"type": "string", "minLength": 1, "description": "record body"},
                 "token": {"type": "string", "minLength": 1, "maxLength": 128,
                           "description": "idempotency token; reuse returns the original receipt"},
-                "at": {"type": "string", "description": "instant, e.g. 2026-12-07T10:00:00Z"},
+                "at": {"type": "string", "description": surface.WRITE_TIME_SCOPE},
                 "readers": {"type": "array", "items": {"type": "string"}, 
                             "description": "reader ceiling; omitted or empty is the server principal"},
                 "sensitivity": {"type": "integer", "minimum": 0, "maximum": 3, "description": "defaults to 1"},
@@ -237,7 +237,8 @@ class Server:
                                             arguments.get("sensitivity", 1), principal=self.principal)
             store = surface.open_store(self.root)
             result = store.execute(request, surface.context(self.principal, self.tenant, self.clearance),
-                                   now_int, trusted_session_id=self.session)
+                                   now_int, trusted_session_id=self.session,
+                                   reuse_create_time=not surface.at_was_explicit(arguments.get("at")))
             if result.get("outcome") != "ok":
                 return True, dict(surface.refusal(result))
             receipt = result.get("historical_receipt") or {}

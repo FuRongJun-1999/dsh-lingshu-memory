@@ -148,9 +148,22 @@ python -X utf8 -B scripts/lingshu_mcp.py --root ./store --principal alice --tena
 
 独立 CLI 与 MCP 写入时把操作员指定的写入主体作为 `human` 来源，不再把入口名称写成来源。直接调用存储接口时仍可提供不同的原始来源。调用者须自行核实主体与归因，指纹只检查请求是否一致。
 
-- 同一租户、写入主体、操作和 token 下，`source_kind` 或 `source_id` 改变会返回 `TOKEN_PAYLOAD_CONFLICT`。两个入口使用同一主体、相同显式 `at` 和其余相同参数时可双向重试。省略时间的情况仍由 V2-37 跟踪。
+- 同一租户、写入主体、操作和 token 下，`source_kind` 或 `source_id` 改变会返回 `TOKEN_PAYLOAD_CONFLICT`。独立 CLI 和 MCP 可以双向重试。
 - 对旧版忽略来源的已提交指纹，先核对旧摘要、回执及对应历史修订，再逐项比对落盘来源。通过后返回原回执，不重写旧摘要或来源。证据残缺时不会当作新写入。
 - 老版本可能把 `adapter` 或 `mcp` 记成来源。无法据此推断当时的真人身份。升级后以不同来源重试会冲突，可用原操作、原 token 和原租户及主体调用存储层 `Read.receipt` 查询，避免另换 token 重复写入。不要把入口名当成通配符。
+
+### 创建请求的首次时间与重试（#72 F）
+
+首次调用 `write` 或 `memory_write` 时，省略 `at` 使用该入口的当前 UTC 秒。也可指定时间。首次提交成功后，无论当初是否指定时间，同一作用域的重试都可省略 `at`，空字符串和纯空白也按省略处理。重试会在写锁内核验原回执和对应修订，复用首次写入的时间起点，再比较完整指纹。
+
+| 重试输入 | 其他参数与首次一致时的结果 |
+|---|---|
+| 省略时间，跨秒或换入口 | 返回原回执 |
+| 显式指定首次时间 | 返回原回执 |
+| 显式指定不同的有效时间 | `TOKEN_PAYLOAD_CONFLICT` |
+| 时间格式非法 | `INVALID_INSTANT` |
+
+复用时间不会恢复过期身份，也不会覆盖正文、读者、密级、来源或区间终点。直接调用存储接口仍默认严格比较两条时间轴。此规则限已提交的创建请求，不扩展到修改或检索翻页。遇到取消、恢复未决或证据损坏时，先用原作用域查询回执并处理异常，避免换 token 重复写入。
 
 ## 已实测的范围（不含推测）
 
@@ -266,7 +279,7 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 - 正文被改过一条时**整库读失败**（fail-closed，`INTEGRITY_FAILURE`；MCP 侧只给 `code/message`，`next_action: inspect_store` 只出现在 CLI 的输出里）；
   `memory_status` 把该条记进 `broken_node_ids` 并从 `node_revisions` 里扣掉，按原始字节写回即可恢复。
 - `token` 是 1–128 字符，`content` 至少 1 字符且必须能编码成 UTF-8；越界回 `-32602` 并说明字段与边界。
-- **要可重试，就显式给 `at`**。指纹覆盖生效时刻：不传 `at` 时服务端各取「现在」，两次请求的时刻不同，于是同 token 的重试会被判成 `TOKEN_PAYLOAD_CONFLICT`（不是重放）。跨入口重放（CLI 写、MCP 重放，或反之）在 `at` 相同且显式时成立。
+- 重试已提交的创建请求时保留原 token，省略 `at` 或传首次时间。显式改变生效时刻会产生冲突。
 - `memory_status` 的 `status_schema` 目前是 6；字段集换过两次，客户端应按它判断版本，`serverInfo.version` 与发布 tag 同名（门禁断言：HEAD 落在 tag 上时两者必须相等）；契约版本见 spec/core.json 的 0.2.0。
 - 损坏规模看 `broken_count`（本租户坏条总数），`broken_node_ids` 只给 10 个样本；`store_wide` 明确标 `scope: all-tenants`，里面的计数不按租户过滤。
 

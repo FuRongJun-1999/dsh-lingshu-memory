@@ -48,7 +48,7 @@ def command_write(args):
     result = store.execute(surface.write_request(args.token, args.content, at, readers, args.sensitivity,
                                                principal=args.as_principal),
                            surface.context(args.as_principal, args.tenant, args.clearance), now_int,
-                           trusted_session_id=args.session)
+                           trusted_session_id=args.session, reuse_create_time=not surface.at_was_explicit(args.at))
     if result.get("outcome") != "ok":
         return 1, dict(surface.refusal(result), root=str(args.root))
     receipt = result.get("historical_receipt") or {}
@@ -139,7 +139,7 @@ def build_parser():
     common(write)
     write.add_argument("--content", required=True)
     write.add_argument("--token", required=True)
-    write.add_argument("--at", default="")
+    write.add_argument("--at", default="", help=surface.WRITE_TIME_SCOPE)
     write.add_argument("--readers", nargs="*")
     write.add_argument("--sensitivity", type=int, default=1)
     write.add_argument("--session", default="lingshu-cli")
