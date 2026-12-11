@@ -20,6 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from framework.spec import parse  # noqa: E402
 from shadow_runtime import surface  # noqa: E402
 from shadow_runtime.host_session import HostReader, SessionDenied  # noqa: E402
 
@@ -88,6 +89,8 @@ TOOLS = [
 READ_ONLY_TOOLS = frozenset({"memory_read", "memory_get"})
 BODY_PREVIEW_LIMIT = 400
 MAX_FRAME_BYTES = 262144
+# A small request may return an entire body. Bound work before dispatch.
+MAX_BATCH_ITEMS = 16
 
 
 def response(rid, result):
@@ -330,21 +333,19 @@ def handle_one(server, message):
     if type(message) is not dict or message.get("jsonrpc") != "2.0" or type(message.get("method")) is not str:
         return error(None, -32600, "Invalid Request")
     rid = message.get("id")
-    notification = "id" not in message
-    if not notification:
-        # MCP 2024-11-05 forbids a null request id: it cannot be told apart from
-        # the id we use when we could not parse the request at all.
-        if rid is None:
-            return error(None, -32600, "Invalid Request: id must not be null")
-        if type(rid) not in (str, int) and not (type(rid) is float and math.isfinite(rid)):
-            return error(None, -32600, "Invalid Request")
+    if "id" not in message:
+        # This adapter is stateless. Notifications must never invoke a tool.
+        return None
+    if rid is None:
+        return error(None, -32600, "Invalid Request: id must not be null")
+    if type(rid) not in (str, int) and not (type(rid) is float and math.isfinite(rid)):
+        return error(None, -32600, "Invalid Request")
     try:
-        reply = dispatch(server, message, rid, message.get("params", {}))
+        return dispatch(server, message, rid, message.get("params", {}))
     except SessionDenied:
-        return None if notification else error(rid, -32603, "AUTH_REQUIRED")
+        return error(rid, -32603, "AUTH_REQUIRED")
     except Exception as exc:
-        reply = failure(rid, exc)
-    return None if notification else reply
+        return failure(rid, exc)
 
 
 def handle(server, message):
@@ -353,6 +354,11 @@ def handle(server, message):
         return handle_one(server, message)
     if not message:
         return error(None, -32600, "Invalid Request")
+    if len(message) > MAX_BATCH_ITEMS:
+        if all(type(item) is dict and "id" not in item and item.get("jsonrpc") == "2.0"
+               and type(item.get("method")) is str for item in message):
+            return None
+        return error(None, -32600, "batch too large: limit " + str(MAX_BATCH_ITEMS))
     replies = []
     for item in message:
         if type(item) is list:
@@ -365,10 +371,6 @@ def handle(server, message):
         if reply is not None:
             replies.append(reply)
     return replies or None
-
-
-def invalid_json_constant(value):
-    raise ValueError("invalid JSON constant: " + value)
 
 
 def emit(reply):
@@ -482,9 +484,10 @@ def _serve(server, stream, *, send=None):
             send(error(None, -32700, "parse error: nesting deeper than " + str(MAX_JSON_DEPTH)))
             continue
         try:
-            message = json.loads(line, parse_constant=invalid_json_constant)
-        except (ValueError, RecursionError) as exc:
-            send(error(None, -32700, "parse error: " + str(exc)))
+            message = parse(line)
+        except (ValueError, RecursionError):
+            # Parser exceptions may include user-controlled keys.
+            send(error(None, -32700, "parse error: invalid or ambiguous JSON"))
             continue
         reply = handle(server, message)
         if reply is not None:

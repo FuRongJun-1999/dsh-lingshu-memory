@@ -5,6 +5,7 @@ import hashlib
 import os
 import pathlib
 import platform
+import stat
 import tempfile
 import threading
 import time
@@ -36,11 +37,49 @@ def _thread_lock_for(path_str: str) -> threading.RLock:
         return lk
 
 
+def check_directory(path: pathlib.Path, *, missing_ok=False) -> None:
+    """The store root is trusted. Its managed subdirectories must not redirect I/O."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        if missing_ok:
+            return
+        raise
+    if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise OSError("unsafe storage directory")
+
+
+def check_local_file(path: pathlib.Path) -> None:
+    """Allow a missing leaf, never a link, reparse point, device or shared inode."""
+    check_directory(path.parent)
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise OSError("unsafe storage file")
+
+
+def _open_local(path, flags):
+    check_local_file(path)
+    fd = os.open(str(path), flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        opened = os.fstat(fd)
+        if (not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1
+                or not os.path.samestat(opened, path.lstat())):
+            raise OSError("storage file changed")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 class ExclusiveFileLock:
     """Persistent non-deleted lock file guarded by both in-process RLock and OS file lock."""
 
     def __init__(self, lock_path: pathlib.Path, *, timeout_s: float = 5.0):
-        self._path = pathlib.Path(lock_path).resolve()
+        self._path = pathlib.Path(lock_path).absolute()
         self._timeout_s = float(timeout_s)
         self._tlock = _thread_lock_for(str(self._path))
         self._fd: int | None = None
@@ -53,10 +92,10 @@ class ExclusiveFileLock:
         if self._depth > 0:
             self._depth += 1
             return self
-        self._path.parent.mkdir(parents=True, exist_ok=True)
         # Never delete, rename, or truncate the lock file; open O_CREAT|O_RDWR and lock byte 0.
         try:
-            fd = os.open(str(self._path), os.O_CREAT | os.O_RDWR, 0o600)
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            fd = _open_local(self._path, os.O_CREAT | os.O_RDWR)
         except OSError as exc:
             self._tlock.release()
             raise LockBusyError("LOCK_UNAVAILABLE") from exc
@@ -161,6 +200,7 @@ def ensure_dir_durable(dir_path: pathlib.Path, *, durable: bool) -> None:
     d = pathlib.Path(dir_path)
     created = not d.exists()
     d.mkdir(parents=True, exist_ok=True)
+    check_directory(d)
     if durable:
         fsync_dir(d)
         if created and d.parent != d:
@@ -209,7 +249,7 @@ def append_line_durable(path: pathlib.Path, line: str, *, durable: bool, fault_h
     data = line.encode("utf-8")
     if fault_hook is not None:
         fault_hook("audit:before_append", target)
-    fd = os.open(str(target), os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
+    fd = _open_local(target, os.O_CREAT | os.O_WRONLY | os.O_APPEND)
     try:
         os.write(fd, data)
         if durable:
@@ -228,26 +268,24 @@ def probe_platform_durability(root_dir: pathlib.Path, *, dir_sync_fn=fsync_dir, 
         fixed_ok, volume_id = drive_check_fn(root)
         if not fixed_ok:
             return {"supported": False, "reason": volume_id, "root": str(root), "os": platform.platform()}
-        probe_dir = root / "_durability_probe"
         with ExclusiveFileLock(root / "locks/probe.lock", timeout_s=5.0):
-            return _probe_durability_body(root, probe_dir, volume_id, dir_sync_fn)
+            # Never adopt or sweep a pre-existing directory in a caller's store.
+            with tempfile.TemporaryDirectory(prefix="_durability_probe-", dir=root) as private:
+                result = _probe_durability_body(root, pathlib.Path(private), volume_id, dir_sync_fn)
+            dir_sync_fn(root)
+            return result
     except Exception as exc:
         return {"supported": False, "reason": f"probe_error:{type(exc).__name__}", "root": str(root_dir), "os": platform.platform()}
 
 
 def _probe_durability_body(root: pathlib.Path, probe_dir: pathlib.Path, volume_id: str, dir_sync_fn) -> dict:
     try:
-        if probe_dir.exists():
-            for child in probe_dir.iterdir():
-                child.unlink()
-            probe_dir.rmdir()
-        probe_dir.mkdir()
         dir_sync_fn(root)
         dir_sync_fn(probe_dir)
         tmp = probe_dir / "probe.tmp"
         final = probe_dir / "probe.txt"
         payload = "probe-line-1\n"
-        fd = os.open(str(tmp), os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+        fd = _open_local(tmp, os.O_CREAT | os.O_WRONLY | os.O_EXCL)
         try:
             os.write(fd, payload.encode("utf-8"))
             os.fsync(fd)
@@ -255,7 +293,7 @@ def _probe_durability_body(root: pathlib.Path, probe_dir: pathlib.Path, volume_i
             os.close(fd)
         os.replace(str(tmp), str(final))
         dir_sync_fn(probe_dir)
-        fd2 = os.open(str(final), os.O_WRONLY | os.O_APPEND, 0o600)
+        fd2 = _open_local(final, os.O_WRONLY | os.O_APPEND)
         try:
             os.write(fd2, b"probe-line-2\n")
             os.fsync(fd2)
@@ -266,8 +304,6 @@ def _probe_durability_body(root: pathlib.Path, probe_dir: pathlib.Path, volume_i
         if readback != "probe-line-1\nprobe-line-2\n":
             return {"supported": False, "reason": "readback_mismatch", "root": str(root), "os": platform.platform()}
         final.unlink()
-        probe_dir.rmdir()
-        dir_sync_fn(root)
         return {
             "supported": True,
             "volume_id": hashlib.sha256(volume_id.encode("utf-8")).hexdigest()[:16],

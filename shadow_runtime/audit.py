@@ -5,7 +5,7 @@ import json
 import pathlib
 import re
 from framework.spec import canonical, parse
-from shadow_runtime.durability import append_line_durable
+from shadow_runtime.durability import append_line_durable, check_local_file
 from shadow_runtime.writer_status import _name
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -42,10 +42,11 @@ def _valid_audit_types(obj: dict) -> bool:
 def inspect_audit(audit_path: pathlib.Path, *, expected_tenant: str | None = None) -> dict:
     """Strictly distinguish missing, ok, degraded (truncated/malformed tail), and integrity_failure."""
     p = pathlib.Path(audit_path)
-    if not p.exists():
-        return {"state": "missing", "count": 0, "last_seq": 0, "last_sha": "0" * 64, "foreign_rows": 0}
     try:
+        check_local_file(p)
         raw_bytes = p.read_bytes()
+    except FileNotFoundError:
+        return {"state": "missing", "count": 0, "last_seq": 0, "last_sha": "0" * 64, "foreign_rows": 0}
     except OSError:
         return {"state": "integrity_failure", "reason": "unreadable_audit", "count": 0, "last_seq": 0, "last_sha": "0" * 64, "foreign_rows": 0}
     if not raw_bytes:
