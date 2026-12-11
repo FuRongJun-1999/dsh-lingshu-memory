@@ -135,4 +135,4 @@
 | stage-0.2-v71 | c29383b54cbd14395064ad806324be73799fe071 | 763 | I1 | NOT_RUN/BLOCK | #80 当前修订的时间范围和权限回归，主分支四矩阵通过 |
 | stage-0.2-v72 | 87e40b04b8e839dc6954303154cbbd95b7c97c32 | 772 | I1 | NOT_RUN/BLOCK | #81 省略时间的创建重试复用首次时间，主分支四矩阵通过 |
 | stage-0.2-v73 | d735766d1cbdd22ed2c34ef1f28b85e67cde159e | 781 | I1 | NOT_RUN/BLOCK | #82 可选整词检索与授权过滤，主分支四矩阵通过 |
-| stage-0.2-v74 | bf22ef11e27b0de41202bedbaa03bf69ceaa0f44 | 801 | I1 | NOT_RUN/BLOCK | #69/#70 只读 MCP 入口与两次接入实测，主分支四矩阵通过 |
+| stage-0.2-v74 | bf3081f25400ccccf9b78c4b6f986bec96332273 | 801 | I1 | NOT_RUN/BLOCK | #69/#70 只读 MCP 入口与两次接入实测，主分支四矩阵通过 |
