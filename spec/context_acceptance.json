@@ -397,6 +397,7 @@
     "tests/test_session_resume.py": "b57663a4d49a8437f0fe0827a792a945edef9961f69dae3233e77829396a6a84",
     "tests/test_shadow_runtime.py": "63d4533179440609fc559e607cdc474a03f17e3722355a0206a19bbc5ffd1543",
     "tests/test_shadow_runtime_mutations.py": "650324270c416e84673bf0e5d2cf5e5b186beb79f2254fe15c185f90f1ca35a3",
+    "tests/test_shared_host.py": "f7ce12acc859b815edeb528a9ac3de8a3711e57dd3fbb08e570c6f8e44ce1365",
     "tests/test_source_boundary.py": "bbba9557378adacf1ed6cff9a56c1735d2713634766357d4babdd62491d6581f",
     "tests/test_source_boundary_mutations.py": "20f6b24da7d0bced4d072c4a3827eb2c252dfc318ee644a7befbc86085e866a1",
     "tests/test_source_ref.py": "feac19a029d20940211d756eaf78fa5d26873bfff66989b288465220093cd70a",

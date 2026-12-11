@@ -98,6 +98,32 @@ host.confirm_profile(session, message, signature)
 
 运行 `python -X utf8 -B -m unittest discover -s tests -p "test_host_profile.py" -v` 复测。实现只保留进程内当前版本，不保留历史画像或撤回前的副本。宿主需自行丢弃已取得的视图与缓存。测试覆盖发送前撤回，无法收回已发送内容。尚未验证多进程同步、真实界面、备份恢复和真人误判率。
 
+## 共享设备换号（#72 B4.1）
+
+共享同一个展示界面的账号使用同一份 [SharedHost](<../shadow_runtime/shared_host.py>)。在单进程合成实验中，宿主为每次登录提供新的私有输入流、独立输出队列和上节的实时会话。切换由受信界面发起，不能从 MCP 消息触发。两个独立的账号登录不会自动互相登出。
+
+```python
+from scripts.lingshu_mcp import serve_shared
+from shadow_runtime.shared_host import SharedHost
+
+# 每个共享界面只建立一次。以下控制接口和队列由受信宿主提供。
+display = SharedHost(store_root, purge=control.clear_display_and_queues)
+
+def serve_account(private_input, private_output):
+    connection = display.switch(authenticate=control.fresh_login,
+                                deliver=private_output.try_enqueue)
+    return serve_shared(connection, stream=private_input)
+```
+
+1. 首次接入、换号和 `display.sign_out()` 都会清理界面。旧会话先失效，然后 `purge()` 必须清空宿主的预览、授权缓存、游标及待发队列，阻止后台任务重新显示旧结果。只有明确返回 `True` 才能继续登录。失败时须保持界面锁定，不能恢复旧会话。
+2. `authenticate()` 在独立控制通道返回新登录的 `Session`。等待期间再次换号或退出，会取消尚未完成的登录。旧连接晚到的关闭操作不会关闭新连接。宿主须同时停用旧输入管道，唤醒仍在等待读取的线程，禁止把同一条输入流交给下一个账号。
+3. `deliver(frame)` 接收带换行符的 JSON 字节串。包括解析错误在内的所有响应都经私有队列发送。入队前重新检查当前连接、权限、会话和画像冻结状态。仅成功入队时返回 `True`，失败会终止连接。流结束时也会撤销会话并清理界面。
+4. 入队与换号互斥，入队期间还持有账号锁。清理和入队回调必须快速、不可重入，禁止在其中等待网络、调用账号或换号接口。队列消费者须配合清理屏障，避免在换号后显示已经取出的旧帧。已交给外部客户端的副本无法远程撤回。
+
+共享入口只有普通检索和回读权限。它不提供导出、状态、写入或换号工具。独立 CLI 仍接受操作员指定身份，必须通过系统账户和库目录权限隔离。导出清单另由 `framework/export_locators.py` 检查导出授权、快照和逐节点权限，不能用一次普通读取替代。
+
+运行 `python -X utf8 -B -m unittest discover -s tests -p "test_shared_host.py" -v`。测试使用合成账号和宿主回调，覆盖换号时清理失败、旧批量回复、迟到登录、队列拒绝、权限撤销、游标重放和 CLI 隔离边界。实际设备的缓存清理、跨进程协调和真人识别效果仍需独立验证。
+
 ## 独立启动（仅限可信操作员的隔离实验）
 
 以下旧入口允许操作员自行指定身份和权限，不能作为多用户认证服务。下文四工具说明均针对这个入口。

@@ -120,7 +120,9 @@ def command_status(args):
 
 
 def build_parser():
-    parser = JsonArgumentParser(prog="lingshu_cli", description="Isolated shadow runtime CLI")
+    parser = JsonArgumentParser(prog="lingshu_cli", description=(
+        "Isolated shadow runtime CLI for trusted operators only. Identity flags are "
+        "unauthenticated. Do not expose this command to shared-host users."))
     subparsers = parser.add_subparsers(dest="command", required=True, parser_class=JsonArgumentParser)
 
     def common(target):

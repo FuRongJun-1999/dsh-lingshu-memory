@@ -374,7 +374,30 @@ def serve_hosted(root, *, resolve, stream):
     return _serve(HostedServer(reader), stream)
 
 
-def _serve(server, stream):
+def serve_shared(connection, *, stream):
+    """One private input per handover. Never send a stale frame to global stdout."""
+    from shadow_runtime.shared_host import Connection
+
+    if type(connection) is not Connection:
+        raise SessionDenied
+
+    def send(reply):
+        data = json.dumps(reply, ensure_ascii=True, allow_nan=False, sort_keys=True)
+        connection.send((data + "\n").encode("ascii"))
+
+    try:
+        reader = connection.start()
+        try:
+            return _serve(HostedServer(reader), stream, send=send)
+        finally:
+            connection.close()
+    except SessionDenied:
+        return 1
+
+
+def _serve(server, stream, *, send=None):
+    if send is None:
+        send = emit
     while True:
         raw = stream.readline(MAX_FRAME_BYTES + 1)
         if not raw:
@@ -383,24 +406,24 @@ def _serve(server, stream):
         if len(frame) > MAX_FRAME_BYTES:
             # Refuse the frame and drain the rest of that line, so the tail cannot be
             # mistaken for the next request.
-            emit(error(None, -32600, "request too large: limit " + str(MAX_FRAME_BYTES) + " bytes"))
+            send(error(None, -32600, "request too large: limit " + str(MAX_FRAME_BYTES) + " bytes"))
             while raw and not raw.endswith(b"\n"):
                 raw = stream.readline(MAX_FRAME_BYTES + 1)
             continue
         try:
             line = raw.decode("utf-8")
         except UnicodeDecodeError as exc:
-            emit(error(None, -32700, "parse error: not UTF-8: " + str(exc)))
+            send(error(None, -32700, "parse error: not UTF-8: " + str(exc)))
             continue
         if not line.strip():
             continue
         if too_deep(line):
-            emit(error(None, -32700, "parse error: nesting deeper than " + str(MAX_JSON_DEPTH)))
+            send(error(None, -32700, "parse error: nesting deeper than " + str(MAX_JSON_DEPTH)))
             continue
         try:
             message = json.loads(line, parse_constant=invalid_json_constant)
         except (ValueError, RecursionError) as exc:
-            emit(error(None, -32700, "parse error: " + str(exc)))
+            send(error(None, -32700, "parse error: " + str(exc)))
             continue
         reply = handle(server, message)
         if reply is not None:
@@ -409,9 +432,9 @@ def _serve(server, stream):
                     server.reader.check_live()
                 except SessionDenied:
                     # Discard the entire frame, including earlier replies in a batch.
-                    emit(error(None, -32603, "AUTH_REQUIRED"))
+                    send(error(None, -32603, "AUTH_REQUIRED"))
                     return 1
-            emit(reply)
+            send(reply)
     return 0
 
 
