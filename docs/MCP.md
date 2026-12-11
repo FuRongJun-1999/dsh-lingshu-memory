@@ -2,6 +2,10 @@
 
 `scripts/lingshu_mcp.py` 把隔离影子运行时暴露成 MCP server：**stdio + 换行分隔的 JSON-RPC 2.0**，纯标准库。
 
+## ZCode 核心实测
+
+瘦身后的核心 MCP 面已按标准 stdio 客户端形态完成隔离实测：`memory_write`、`memory_read`、`memory_get`、`memory_status` 四工具组成写入→检索→全文回读→状态闭环；幂等重放、token 冲突、主体隔离、reader ceiling 和未知参数拒绝均通过。完整结果见 [ZCode 核心 MCP 实测](<ZCODE_COMPATIBILITY_TRIAL.md>)。本记录不包含旧 `cg/stg` 兼容，生产认证、跨主机持久性与掉电恢复仍未验收。
+
 ## 启动
 
 ```text
