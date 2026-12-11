@@ -28,7 +28,45 @@ except SessionDenied:
 - 建连时锁定完整会话和库标记的租户。查询参数 `at` 只选择记录的时间点。读取中和整批回复发送前重新核验，发现到期、时钟回退、授权变化或解析异常时丢弃结果。发送前检查与操作系统写出之间仍有时间窗口，无法撤回已交给管道的数据。
 - 运行账户必须独占库目录和控制通道。能直接读文件、替换解释器、注入代码或以运行账户启动旧 CLI 的人可以绕开此入口。应使用独立系统账户和目录权限隔离，禁止给普通用户透传旧命令。库自身仍为合成数据影子运行时。
 
-`tests/test_host_session.py` 用合成解析器和独立进程测试边界。凭据验证、真实账号部署和画像辅助核验仍在 #72 B2–B4 的验收范围内。
+`tests/test_host_session.py` 用合成解析器和独立进程测试边界。下节覆盖凭据验证，真实账号部署与画像辅助核验仍待验收。
+
+## 单进程凭据实验（#72 B2）
+
+在隔离环境安装 `python -m pip install -e ".[host-auth]"`，然后运行
+`python -X utf8 -B -m unittest discover -s tests -p "test_host_credentials.py" -v`。
+测试现场生成合成口令、Ed25519 密钥和恢复码。缺少可选依赖时本地会跳过该模块，不能据此认定凭据测试通过。
+
+受信宿主预先选定一个合成账号，独占一个 [Authority](<../shadow_runtime/host_credentials.py>) 实例。下面演示单个进程内的一条私有连接。注册、签名和恢复均走宿主的独立控制通道。示例中的 `control` 由测试宿主提供。
+
+```python
+from scripts.lingshu_mcp import serve_hosted
+from shadow_runtime.host_credentials import Authority
+from shadow_runtime.host_session import SessionDenied
+
+# 仅在建立合成账号时执行一次。公钥由受信宿主预先审核并绑定到该账号。
+host, code = Authority.enroll(tenant, principal, password=control.initial_password(),
+                              public_key=control.registered_key())
+control.deliver_recovery_code(code)
+del code
+
+try:
+    attempt = host.begin()
+    signature = control.sign_login_challenge(attempt.challenge)
+    session = host.login_key(attempt, signature)
+    try:
+        exit_code = serve_hosted(store_root, resolve=session, stream=private_input)
+    finally:
+        session.close()
+except SessionDenied:
+    exit_code = 1
+```
+
+- 密码路径用 `host.login_password(attempt, control.read_password())` 替代上面的签名和验签两行。口令为 15 至 1024 字节，使用随机盐、scrypt（N=131072、r=8、p=1）和恒时摘要比较。每次派生约需 128 MiB。两条路径任选其一，只允许普通只读操作。没有多因素认证、通行密钥或真人在场证明。
+- 签名覆盖用途、实例、租户、主体、认证代际、只读范围、到期时间和随机数。宿主保留原始尝试对象，对签名端仅传递挑战字节。挑战有效 60 秒，验证失败也会消费。连续五次核验失败暂停登录 60 秒，未完成尝试和有效会话合计上限为 64。会话有效 300 秒，登出后不再签发授权。
+- 恢复码为随机的 32 字节，单独交付并保管。通过受保护的恢复入口调用 `host.recover(code, password=new_password, public_key=new_registered_key)`，须提供与当前值不同的密码和已审核公钥。成功后旧码、旧凭据、待验证挑战和已登录会话均失效，返回的新码须重新独立交付。
+- 禁止把任何凭据、恢复码、签名或会话句柄交给模型、工具参数、启动参数、环境变量、记忆或日志。宿主必须控制公钥注册、密钥归属验证和输入输出。不要把任意上传的公钥当成已审核的密钥。
+
+**验收边界**　本实验在单一进程内用同一把锁串行处理核验、签发与恢复。测试覆盖 8 线程并发重放以及恢复和登录竞争。状态只在内存中，进程退出后丢失，复制进程不能接管会话。不要为同一账号启动多个独立签发实例。跨进程共享撤销、持久化、可信恢复通知、登录界面和真实用户效果均未验证。已有独立认证服务的宿主继续使用上节的实时解析器。
 
 ## 独立启动（仅限可信操作员的隔离实验）
 
