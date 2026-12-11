@@ -124,3 +124,4 @@
 | stage-0.2-v60 | c8a0d31d81379b4bc75721523679aa719138b34d | 589 | I1 | NOT_RUN/BLOCK | 按 MCP 复测修 P0（批量/标量打死进程）、P1（截断显式声明）、P2（错误码归一）、P3（文档登记）；台账行锚定 main |
 | stage-0.2-v61 | c5b56211b10853a2626b0946711057787acbef61 | 591 | I1 | NOT_RUN/BLOCK | MCP: memory_get（全文读回）、单帧 262144 字节上限、未知入参键拒绝；官方 Python SDK 握手实测记录写入 MCP.md；行锚定 main |
 | stage-0.2-v62 | e80f9d6605a7de7526b1b473805f5d9a6b5a2c54 | 657 | I1 | NOT_RUN/BLOCK | 关闭 1.0 复核六项：meta 摘要入判据、index 入判据并给 refresh-index、CLI 也守 store_ready、孤儿按租户、链接标记不给计数、status 不凭空建目录 |
+| stage-0.2-v63 | f2420c7e481445d6ac6cf789e3ecd9965b7cceb6 | 689 | I1 | NOT_RUN/BLOCK | #71 身份核验提案与合成反例，主分支四矩阵通过，未接真实认证 |

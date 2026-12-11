@@ -70,7 +70,7 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 - 版本：`2024-11-05`；每条消息一行 JSON，没有 `Content-Length` 头
 - 方法：`initialize`、`notifications/initialized`（无响应）、`ping`、`tools/list`、`tools/call`
 - 响应：成功 → `result`；协议错误 → `error{code,message}`；**业务拒绝**放在 `result.isError = true` 里，正文是 JSON 字符串
-- 完整性失败（`INTEGRITY_FAILURE`）走 `error(-32603)`，不是 `isError`——这是运行时异常与结构化拒绝两套风格的现状，见 [RECOVERY](<RECOVERY.md>)
+- 直接抛出的完整性异常走 `error(-32603)`。运行时检测到审计链异常并拒绝内容操作时走 `isError: true`，正文含 `INTEGRITY_FAILURE` 和 `reconcile_audit`，见 [RECOVERY](<RECOVERY.md>)。
 
 ## 工具
 
@@ -150,7 +150,7 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
 | `orphan_revisions` | 本租户 | 盘上存在但清单没有认领的修订数；清单无效时为 null |
 | `integrity_state` | 本库 | 四态：empty / healthy / corrupt / indeterminate |
 | `integrity_detail` | 本库 | 短因由：initialised_without_records / valid_empty_manifest / manifest_missing_with_data / broken_revisions / revision_count_mismatch / audit_chain_reset / audit_ledger_unreadable / intent_ledger_unreadable / recovery_pending / no_store_marker / scan_error:<异常名> |
-| `audit_state` | 本库 | 审计链状态：ok / missing / failed。`failed` 包含「链被重置」——链行数少于已提交 intent 数，说明 `audit/audit.jsonl` 被删过或从未追上；此时 `integrity_state` 报 corrupt / `audit_chain_reset` |
+| `audit_state` | 本库 | ok / missing / failed。日志行少于成功审计的 token 数时报告 audit_chain_reset，截断或摘要错误为 audit_chain_invalid，已有记录却缺链且无充分台账为 audit_chain_missing。后三种均阻断内容访问。 |
 | `audit_entries` | 本库 | 审计链当前行数 |
 | `index_state` | 本库 | 检索索引 present / missing / invalid；缺失或损坏时 integrity_state 为 indeterminate（`index_unavailable`），用 `lingshu_cli.py refresh-index` 重建 |
 | `store_wide` | 全库 | `scope: all-tenants`；无法按租户归属的计数（`unreadable_revisions`、`orphan_unattributed`、清单是否存在） |

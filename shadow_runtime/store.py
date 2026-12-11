@@ -89,6 +89,10 @@ class InjectedCrash(BaseException):
     """Simulated SIGKILL / power cut at an explicit transaction boundary."""
 
 
+class _AuditBlocked(Exception):
+    """Ordinary content access cannot establish an intact audit chain."""
+
+
 def audited_commit_stats(tokens_dir) -> tuple:
     """Return (count, unreadable) for the token ledger.
 
@@ -109,7 +113,16 @@ def audited_commit_stats(tokens_dir) -> tuple:
     import json as _json
     count = 0
     unreadable = 0
-    for path in pathlib.Path(tokens_dir).glob("*.json"):
+    # glob may silently skip a directory it cannot enumerate.
+    try:
+        paths = list(pathlib.Path(tokens_dir).iterdir())
+    except FileNotFoundError:
+        return 0, 0
+    except OSError:
+        return 0, 1
+    for path in paths:
+        if not path.name.endswith(".json"):
+            continue
         try:
             obj = _json.loads(path.read_bytes().decode("utf-8"))
         except (OSError, UnicodeDecodeError, ValueError, RecursionError):
@@ -133,9 +146,8 @@ def chain_verdict(root, tenant) -> tuple:
 
     The chain is anchored only by its own first row, so deleting the log lets the
     next append restart at seq 1 and nothing in the log remembers what is gone.
-    Every committed transaction leaves an intent behind, and that is the one count
-    the log cannot rewrite, so a chain shorter than the committed intents is
-    reported as failed rather than ok/missing.
+    The token ledger independently records which committed transactions
+    assert a successful audit append.
     """
     root = pathlib.Path(root)
     info = inspect_audit(root / "audit" / "audit.jsonl", expected_tenant=tenant)
@@ -150,6 +162,8 @@ def chain_verdict(root, tenant) -> tuple:
     if unreadable:
         # Cannot certify a chain against a ledger we could not read.
         return "failed", dict(info, reason="ledger_unreadable")
+    if state not in ("ok", "missing"):
+        return "failed", info
     return state, info
 
 
@@ -442,6 +456,14 @@ class ShadowMarkdownStore:
     def _audit_status_norm(self, tenant: str, receipt: dict) -> str:
         st, _info = chain_verdict(self.root, tenant)
         return self._transaction_audit(st, receipt["audit_state"])
+
+    def _require_content_audit(self, tenant):
+        # Missing is normal before the first write, never for a populated store.
+        state, _ = chain_verdict(self.root, tenant)
+        if state == "missing" and not self._load_manifest_or_init()["nodes"]:
+            return
+        if state != "ok":
+            raise _AuditBlocked
 
     def _intent_matches(self, path: pathlib.Path) -> tuple[dict | None, bool]:
         try:
@@ -1002,6 +1024,8 @@ class ShadowMarkdownStore:
                                       trusted_session_id=trusted_session_id, fault_hook=fault_hook,
                                       current_context_provider=current_context_provider,
                                       current_now_provider=current_now_provider)
+        except _AuditBlocked:
+            return self._infrastructure_failure(request, request_id, "INTEGRITY_FAILURE", "reconcile_audit")
         except LockBusyError:
             # The store is busy, not broken: the caller can query the same token later.
             return self._infrastructure_failure(request, request_id, "RESOURCE_EXHAUSTED", "query_same_token")
@@ -1114,6 +1138,7 @@ class ShadowMarkdownStore:
         manifest_body = self._load_manifest_or_init() if decision.action in ("return_original", "first_apply_candidate") else None
         if decision.action != "first_apply_candidate":
             return self._write_history_response(decision, tok_rec, manifest_body, ctx, rid)
+        self._require_content_audit(ctx["tenant"])
         fp = decision.fingerprint
 
         durable = req["durability_request"] == "power"
@@ -1621,6 +1646,7 @@ class ShadowMarkdownStore:
                 "target": None if conflict else {"commit_status": "unknown", "audit": "unknown", "projection": "unknown", "negative_basis": "unassessed"},
                 "historical_receipt": None, "selfcheck_aggregate": None,
             })
+        self._require_content_audit(ctx["tenant"])
         cur_meta = metas.get(node_id)
         def verify_restore():
             return self._is_verified_locked(node_id, cur_meta["revision"], cur_meta["content_sha"],
@@ -1753,16 +1779,20 @@ class ShadowMarkdownStore:
                 nonlocal recovered
                 if not recovered:
                     self._recover_pending_transactions()
+                    self._require_content_audit(context["tenant"])
                     recovered = True
                 manifest = self._load_manifest_or_init()
                 nodes, metadata = self._build_graph_nodes(manifest)
                 return ReadSnapshot(manifest['content_generation'], manifest['policy_generation'], nodes, metadata)
 
-            return read_get(request, context=context, now=now, request_id=request_id,
+            result = read_get(request, context=context, now=now, request_id=request_id,
                             snapshot=snapshot, model=self.model,
                             body=lambda key, rev: self._md_path(key, rev).read_bytes().decode('utf-8'),
                             current_context=current_context if current_context is not None else lambda: context,
                             current_now=current_now if current_now is not None else lambda: now)
+            if result["outcome"] == "ok":
+                self._require_content_audit(context["tenant"])
+            return result
 
     def _search_candidates(self, req, ctx, now, manifest, nodes, metas, offset, trusted_session_id=None):
         idx = self._load_valid_index(manifest)
@@ -1807,6 +1837,7 @@ class ShadowMarkdownStore:
 
     def _read_locked(self, req: dict, ctx: dict, now: int, rid: str, *, trusted_session_id=None,
                      current_context_provider=None, current_now_provider=None) -> dict:
+        self._require_content_audit(ctx["tenant"])
         manifest_body = self._load_manifest_or_init()
         if ctx["policy_generation"] != manifest_body["policy_generation"]:
             return validate_full_response({
@@ -1973,4 +2004,5 @@ class ShadowMarkdownStore:
                 "snapshot_ref": None, "policy_generation": None, "records": None, "next_cursor": None,
                 "target": None, "historical_receipt": None, "selfcheck_aggregate": None,
             })
+        self._require_content_audit(ctx["tenant"])
         return validate_full_response(prelim)
