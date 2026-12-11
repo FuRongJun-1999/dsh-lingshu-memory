@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -40,10 +41,10 @@ class McpTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def converse(self, messages):
+    def converse(self, messages, *options):
         payload = "\n".join(messages) + "\n"
         proc = subprocess.run([sys.executable, "-X", "utf8", "-B", "scripts/lingshu_mcp.py",
-                               "--root", self.root], cwd=ROOT, input=payload, capture_output=True,
+                               "--root", self.root, *options], cwd=ROOT, input=payload, capture_output=True,
                               text=True, encoding="utf-8", errors="replace",
                               env=dict(os.environ, PYTHONUTF8="1"), shell=False, timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -56,6 +57,67 @@ class McpTests(unittest.TestCase):
         self.assertEqual(replies[0]["result"]["capabilities"]["tools"]["listChanged"], False)
         names = [tool["name"] for tool in replies[1]["result"]["tools"]]
         self.assertEqual(names, ["memory_write", "memory_read", "memory_get", "memory_status"])
+
+    def test_codex_config_is_opt_in_and_works_outside_checkout(self):
+        def generate(root, *options):
+            return subprocess.run(
+                [sys.executable, "-X", "utf8", "-B", str(ROOT / "scripts" / "codex_config.py"),
+                 "--root", str(root), *options], cwd=self.root, capture_output=True, text=True,
+                encoding="utf-8", env=dict(os.environ, PYTHONUTF8="1"), shell=False, timeout=30)
+
+        missing = Path(self.root) / "不存在 missing"
+        bad = generate(missing)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("STORE_NOT_INITIALISED", bad.stderr)
+        self.assertEqual(bad.stdout, "")
+        self.assertFalse(missing.exists())
+        for options in ([], ["--approve-reads"]):
+            result = generate(self.root, *options)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            config = tomllib.loads(result.stdout)["mcp_servers"]["lingshu"]
+            self.assertEqual(set(config["enabled_tools"]), {"memory_read", "memory_get"})
+            self.assertTrue(config["required"])
+            self.assertEqual(config.get("tools", {}), {
+                name: {"approval_mode": "approve"} for name in config["enabled_tools"]
+            } if options else {})
+            child = subprocess.run(
+                [config["command"], *config["args"]], cwd=self.root, capture_output=True,
+                input=request(1, "tools/list") + "\n", text=True, encoding="utf-8",
+                env=dict(os.environ, PYTHONUTF8="1"), shell=False, timeout=30, check=True)
+            tools = json.loads(child.stdout)["result"]["tools"]
+            self.assertEqual({tool["name"] for tool in tools}, {"memory_read", "memory_get"})
+
+    def test_read_only_search_and_get_across_processes(self):
+        body = "LOTUS " + "文" * 401 + " iris-593"
+        write, = self.converse([request(1, "tools/call", {"name": "memory_write",
+                                 "arguments": {"content": body, "token": "seed"}})])
+        self.assertFalse(write["result"]["isError"])
+        listing, search = self.converse([
+            request(2, "tools/list"),
+            request(3, "tools/call", {"name": "memory_read", "arguments": {"query": "LOTUS"}}),
+        ], "--read-only")
+        self.assertEqual([t["name"] for t in listing["result"]["tools"]], ["memory_read", "memory_get"])
+        hit, = json.loads(search["result"]["content"][0]["text"])["hits"]
+        self.assertTrue(hit["truncated"])
+        self.assertNotIn("iris-593", hit["body"])
+        get, = self.converse([request(4, "tools/call", {"name": "memory_get",
+                               "arguments": {"node_id": hit["locator"]["id"]}})], "--read-only")
+        full = json.loads(get["result"]["content"][0]["text"])
+        self.assertEqual(full["locator"], hit["locator"])
+        self.assertEqual(full["body"], body)
+
+    def test_read_only_denies_hidden_tools_even_in_batch_and_notification(self):
+        write = {"name": "memory_write", "arguments": {"content": "forbidden", "token": "blocked"}}
+        batch = [{"jsonrpc": "2.0", "method": "tools/call", "params": write},
+                 json.loads(request(1, "tools/call", write)),
+                 json.loads(request(2, "tools/call", {"name": "memory_status"}))]
+        replies, = self.converse([json.dumps(batch)], "--read-only")
+        self.assertEqual([r["id"] for r in replies], [1, 2])
+        for reply in replies:
+            self.assertIn("error", reply)
+            self.assertEqual(reply["error"]["code"], -32602)
+        status, = self.converse([request(3, "tools/call", {"name": "memory_status"})])
+        self.assertEqual(json.loads(status["result"]["content"][0]["text"])["node_revisions"], 0)
 
     def test_write_then_read_round_trip_through_tools(self):
         replies = self.converse([

@@ -63,7 +63,7 @@ TOOLS = [
     },
     {
         "name": "memory_get",
-        "description": "Fetch one record by the node id reported by memory_read. Returns the "
+        "description": "Pass a memory_read hit's locator.id as node_id. Returns the "
                        "full body, so this is the way to read past the preview limit.",
         "inputSchema": {
             "type": "object",
@@ -82,7 +82,7 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
-TOOL_SCHEMAS = {tool["name"]: tool["inputSchema"] for tool in TOOLS}
+READ_ONLY_TOOLS = frozenset({"memory_read", "memory_get"})
 BODY_PREVIEW_LIMIT = 400
 MAX_FRAME_BYTES = 262144
 
@@ -116,12 +116,16 @@ def require_store(root):
 
 
 class Server:
-    def __init__(self, root, tenant, principal, clearance, session):
+    def __init__(self, root, tenant, principal, clearance, session, *, read_only=False):
         self.root = root
         self.tenant = tenant
         self.principal = principal
         self.clearance = clearance
         self.session = session
+        # Discovery and dispatch must agree, even for clients calling by name.
+        # Status includes store-wide metadata. Do not expose it to project readers.
+        self.tools = {tool["name"]: tool for tool in TOOLS
+                      if not read_only or tool["name"] in READ_ONLY_TOOLS}
 
     def call(self, name, arguments):
         if name == "memory_write":
@@ -232,13 +236,13 @@ def dispatch(server, message, rid, params):
     if method == "notifications/initialized":
         return response(rid, {})
     if method == "tools/list":
-        return response(rid, {"tools": TOOLS})
+        return response(rid, {"tools": list(server.tools.values())})
     if method == "tools/call":
         name = params.get("name")
-        if type(name) is not str or name not in TOOL_SCHEMAS:
+        if type(name) is not str or name not in server.tools:
             return error(rid, -32602, "unknown tool: " + str(name))
         arguments = params.get("arguments", {})
-        problem = argument_problem(TOOL_SCHEMAS[name], arguments)
+        problem = argument_problem(server.tools[name]["inputSchema"], arguments)
         if problem is not None:
             return error(rid, -32602, problem)
         refused, payload = server.call(name, arguments)
@@ -332,8 +336,11 @@ def main(argv=None):
     parser.add_argument("--principal", default="local-user")
     parser.add_argument("--clearance", type=int, default=2)
     parser.add_argument("--session", default="mcp")
+    parser.add_argument("--read-only", action="store_true",
+                        help="expose only memory_read and memory_get over MCP")
     args = parser.parse_args(argv)
-    server = Server(args.root, args.tenant, args.principal, args.clearance, args.session)
+    server = Server(args.root, args.tenant, args.principal, args.clearance, args.session,
+                    read_only=args.read_only)
     stream = sys.stdin.buffer
     try:
         return _serve(server, stream)
