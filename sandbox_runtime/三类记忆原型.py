@@ -1,11 +1,11 @@
 """隔离合成原型：三类记忆逻辑视图与预算组合；无持久化、无网络、无真实身份。"""
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from types import MappingProxyType
 from math import isfinite
 import json
 from typing import Any, Mapping, Sequence
-from jsonschema import Draft202012Validator, FormatChecker
 
 STATUSES = {"found", "unknown", "unavailable", "invalid", "budget", "partial", "blocked", "conflict"}
 _ROLE_SPECIFIC_FIELDS = {
@@ -19,8 +19,21 @@ _ROLE_RECORD_KINDS = {
     "contacts": frozenset({"self_report", "interaction", "proposal", "commitment", "fulfillment", "correction"}),
 }
 _SCHEMA_PATH = Path(__file__).with_name("记忆记录_schema_v0.1.json")
-_CANDIDATE_SCHEMA = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
-_DRAFT_202012_VALIDATOR = Draft202012Validator(_CANDIDATE_SCHEMA, format_checker=FormatChecker())
+
+
+@cache
+def _candidate_validator():
+    """Keep ordinary synthetic reads independent of the optional schema adapter."""
+    try:
+        from jsonschema import Draft202012Validator, FormatChecker
+    except ImportError as exc:
+        raise RuntimeError("candidate schema requires the isolated-memory extra") from exc
+    checker = FormatChecker()
+    if "date-time" not in checker.checkers:
+        raise RuntimeError("date-time validation requires the isolated-memory extra")
+    schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema, format_checker=checker)
 
 @dataclass(frozen=True)
 class AdaptedRecord:
@@ -56,7 +69,7 @@ def _normalize_json(value: Any, path: str = "$") -> Any:
 def adapt_candidate_record(record: Mapping[str, Any]) -> AdaptedRecord:
     """Validate one stable snapshot; preserve semantics and return read-only projections."""
     snapshot = _normalize_json(dict(record))
-    errors = sorted(_DRAFT_202012_VALIDATOR.iter_errors(snapshot), key=lambda e: list(e.absolute_path))
+    errors = sorted(_candidate_validator().iter_errors(snapshot), key=lambda e: list(e.absolute_path))
     if errors:
         path = ".".join(str(part) for part in errors[0].absolute_path) or "$"
         raise ValueError(f"candidate record invalid at {path}: {errors[0].message}")
@@ -149,6 +162,17 @@ class Receipt:
             frozen_items.append(_freeze(_normalize_json(dict(item))))
         object.__setattr__(self, "items", tuple(frozen_items))
 
+def _scope_equal(left: Any, right: Any) -> bool:
+    """Compare frozen JSON subtrees, preserving the distinction between booleans and numbers."""
+    if isinstance(left, Mapping) and isinstance(right, Mapping):
+        return left.keys() == right.keys() and all(_scope_equal(left[k], right[k]) for k in left)
+    if isinstance(left, tuple) and isinstance(right, tuple):
+        return len(left) == len(right) and all(_scope_equal(x, y) for x, y in zip(left, right))
+    if isinstance(left, bool) or isinstance(right, bool):
+        return left is right
+    return left == right
+
+
 class MemoryPrototype:
     """The caller supplies already-authorized synthetic records and view availability."""
     def __init__(self, records: Sequence[Mapping[str, Any]], unavailable=(), reader_views=None):
@@ -173,12 +197,7 @@ class MemoryPrototype:
                 continue
             if req.event_id is not None and row.get("event_id") != req.event_id:
                 continue
-            if any(
-                k not in row
-                or ((isinstance(row[k], bool) or isinstance(v, bool)) and (type(row[k]) is not type(v) or row[k] != v))
-                or (not isinstance(row[k], bool) and not isinstance(v, bool) and row[k] != v)
-                for k, v in req.scope.items()
-            ):
+            if any(k not in row or not _scope_equal(row[k], v) for k, v in req.scope.items()):
                 continue
             required = {"id", "version"}
             required |= {"claim", "conditions"} if req.component == "library" else set()
@@ -186,7 +205,9 @@ class MemoryPrototype:
             required |= {"proposal", "source"} if req.component == "contacts" else set()
             foreign_fields = set().union(*(_ROLE_SPECIFIC_FIELDS[role] for role in _ROLE_SPECIFIC_FIELDS if role != req.component))
             role_conflict = "memory_role" in row and row["memory_role"] != req.component
-            kind_conflict = "record_kind" in row and row["record_kind"] not in _ROLE_RECORD_KINDS[req.component]
+            kind_conflict = "record_kind" in row and (
+                type(row["record_kind"]) is not str or row["record_kind"] not in _ROLE_RECORD_KINDS[req.component]
+            )
             malformed = foreign_fields.intersection(row) or role_conflict or kind_conflict or not required.issubset(row) or not isinstance(row.get("id"), str)
             malformed = malformed or type(row.get("version")) is not int or row["version"] <= 0
             if req.component == "diary":
@@ -296,9 +317,14 @@ class AppendOnlyDiary:
         return self._events
 
     def append(self, event: Mapping[str, Any]) -> None:
+        event = _freeze(_normalize_json(dict(event)))
         required = {"id", "occurred_at", "recorded_at", "kind", "payload"}
         if not required.issubset(event):
             raise ValueError("diary event missing required fields")
+        if type(event["id"]) is not str or not event["id"].strip():
+            raise ValueError("diary event requires a non-empty id")
+        if "supersedes" in event and event["kind"] != "correction":
+            raise ValueError("only corrections can supersede an event")
         for field_name in ("occurred_at", "recorded_at"):
             _require_diary_time(event[field_name], field_name)
         if event.get("kind") == "correction":
@@ -313,18 +339,10 @@ class AppendOnlyDiary:
             raise ValueError("duplicate event id")
         if self.events and event["recorded_at"] < self.events[-1]["recorded_at"]:
             raise ValueError("diary recorded_at must be monotonic")
-        snapshot = _freeze(_normalize_json(dict(event)))
-        self._events = self._events + (snapshot,)
+        self._events = self._events + (event,)
 
     def correct(self, correction: Mapping[str, Any]) -> None:
-        _require_diary_time(correction.get("recorded_at"), "recorded_at")
-        target = next((e for e in self.events if e["id"] == correction.get("supersedes")), None)
-        if target is None:
-            raise ValueError("correction must reference an existing event")
-        if correction.get("recorded_at") < target["recorded_at"]:
-            raise ValueError("correction cannot precede the target in recorded time")
-        if any(e.get("supersedes") == target["id"] for e in self.events):
-            raise ValueError("target already has a correction")
+        correction = dict(correction)
         if correction.get("kind") != "correction":
             raise ValueError("correction event must have kind=correction")
         self.append(correction)

@@ -1,4 +1,5 @@
 import unittest
+from importlib.util import find_spec
 from sandbox_runtime.三类记忆原型 import Request, Child, MemoryPrototype, AppendOnlyDiary, compose, synthetic_fixture
 
 class PrototypeTests(unittest.TestCase):
@@ -205,6 +206,31 @@ class PrototypeTests(unittest.TestCase):
         receipt=store.read(request)
         self.assertEqual((receipt.status,receipt.items[0]["id"]),("found","L-nested"))
 
+    def test_nested_scope_distinguishes_boolean_from_number(self):
+        row = {"id": "nested", "component": "library", "version": 1, "claim": "x",
+               "conditions": [], "filters": [{"flag": True, "size": 1}]}
+        store = MemoryPrototype([row], reader_views={"tester": {"library"}})
+        for flag, size, expected in ((1, 1, "unknown"), (True, True, "unknown"), (True, 1.0, "found")):
+            with self.subTest(flag=flag, size=size):
+                scope = {"filters": [{"flag": flag, "size": size}]}
+                self.assertEqual(store.read(Request("g", "library", scope)).status, expected)
+
+    def test_only_corrections_can_supersede_a_diary_entry(self):
+        diary = AppendOnlyDiary()
+        entry = {"id": "old", "occurred_at": 1, "recorded_at": 1, "kind": "observation", "payload": "old"}
+        diary.append(entry)
+        with self.assertRaises(ValueError):
+            diary.append(dict(entry, id="new", recorded_at=2, supersedes="old"))
+        self.assertEqual(diary.events, (entry,))
+        self.assertEqual(diary.current_view(), (entry,))
+
+    def test_invalid_record_kind_returns_invalid_instead_of_raising(self):
+        row = {"id": "bad-kind", "component": "library", "version": 1,
+               "record_kind": {"kind": "x"}, "claim": "x", "conditions": []}
+        store = MemoryPrototype([row], reader_views={"tester": {"library"}})
+        result = store.read(Request("g", "library", {}))
+        self.assertEqual((result.status, result.items), ("invalid", ()))
+
     def test_library_conditions_are_payload_not_applicability_verdict(self):
         rows=[{"id":"L-condition","component":"library","event_id":"E-condition","version":1,"claim":"claim","conditions":{"region":"east"}}]
         store=MemoryPrototype(rows,reader_views={"tester":{"library"}})
@@ -400,6 +426,12 @@ class PrototypeTests(unittest.TestCase):
         rows=[{"source":"source-A","source_attribution":"untrusted"}]
         with self.assertRaises(ValueError): independent_source_ids(rows)
 
+
+@unittest.skipUnless(
+    find_spec("jsonschema") and find_spec("rfc3339_validator"),
+    "candidate schema requires the isolated-memory extra",
+)
+class CandidateAdapterTests(unittest.TestCase):
     def test_candidate_schema_adapter_preserves_role_payload_and_reports_safe_mapping(self):
         from sandbox_runtime.三类记忆原型 import adapt_candidate_record
         record={"record_id":"d-1","memory_role":"diary","record_kind":"observation","recorded_at":"2026-12-13T01:00:00Z","observed_at":{"state":"unknown"},"effective_at":{"state":"unknown"},"scope":{"task":"synthetic"},"version":1,"source_attribution":{"source_kind":"unknown","source_id":"src-1"},"payload":"test","event_id":"evt-1"}
@@ -435,6 +467,17 @@ class PrototypeTests(unittest.TestCase):
         from sandbox_runtime.三类记忆原型 import adapt_candidate_record
         record={"record_id":"c-1","memory_role":"contacts","record_kind":"proposal","recorded_at":"2026-12-13T01:00:00Z","scope":{},"version":True,"source_attribution":{"source_kind":"unknown","source_id":"s"},"subject_ref":"p-1","statement":"proposal"}
         with self.assertRaises(ValueError): adapt_candidate_record(record)
+
+    def test_candidate_schema_checks_actual_dates_and_timezone(self):
+        from sandbox_runtime.三类记忆原型 import adapt_candidate_record
+        valid = {"record_id": "d", "memory_role": "diary", "record_kind": "observation",
+                 "source_attribution": {"source_kind": "human", "source_id": "s"},
+                 "version": 1, "scope": {}, "payload": "test", "recorded_at": "2026-01-01T00:00:00Z",
+                 "observed_at": {"state": "unknown"}, "effective_at": {"state": "unknown"}}
+        for field in ("recorded_at", "observed_at", "effective_at"):
+            for value in ("2026-02-30T00:00:00Z", "2026-01-01T00:00:00"):
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                    adapt_candidate_record({**valid, field: value})
 
     def test_candidate_schema_adapter_rejects_custom_numeric_subclasses(self):
         from sandbox_runtime.三类记忆原型 import adapt_candidate_record
@@ -488,6 +531,8 @@ class PrototypeTests(unittest.TestCase):
         before=deepcopy(record); adapt_candidate_record(record)
         self.assertEqual(record,before)
 
+
+class MalformedReadTests(unittest.TestCase):
     def test_read_rejects_wrong_legacy_field_types(self):
         cases=(
             {"id":"L-version","component":"library","event_id":"E-version","version":"bad","claim":"claim","conditions":[]},
@@ -515,7 +560,7 @@ class PrototypeTests(unittest.TestCase):
 
     def test_invalid_material_does_not_claim_found(self):
         s=MemoryPrototype([{ "component":"library","version":1,"event_id":"E-7"}],reader_views={"tester": {"library"}})
-        r=s.read(self.req("library"))
+        r=s.read(Request("review E-7", "library", {"version": 1}, event_id="E-7"))
         self.assertEqual(r.status,"invalid")
         self.assertEqual(r.used_budget,1)
         self.assertEqual(r.missing,("malformed_record",))
