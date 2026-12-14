@@ -6,6 +6,8 @@
 
 ## 阅读入口
 
+**情境记忆实验** · [从历史回答到有界联想](<docs/CONTEXT_MEMORY_REVIEW.md>)。运行 `python -X utf8 -B scripts/context_memory_demo.py`，对照当时与事后回答，检查感受、约定和主动提及条件。
+
 **只读证据复核实验** · [交接示例与实测](<docs/READ_ONLY_REVIEW.md>)。运行 `python -X utf8 -B scripts/review_demo.py` 查看组合预算、迟到反证和旧草案失效。仅使用临时合成库。
 
 **1.0 重要功能提案** · [使用者身份核验与防冒用](<docs/adr/0006-identity-assurance.md>)。由宿主验证密码或个人密钥，经本人同意后用自述和行为画像识别异常。附隔离反例，真实认证尚未接入。
