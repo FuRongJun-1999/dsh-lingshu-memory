@@ -1,0 +1,308 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/lingshu-memory/abstract-record-proposal-v0.1",
+  "title": "灵枢三类抽象记忆记录候选契约（未冻结）",
+  "description": "研究隔离原型候选，不是当前1.0生产API；身份、授权和可信策略由外部宿主处理。",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/libraryRecord"
+    },
+    {
+      "$ref": "#/$defs/diaryRecord"
+    },
+    {
+      "$ref": "#/$defs/contactRecord"
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "instantOrUnknown": {
+      "oneOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "base": {
+      "type": "object",
+      "properties": {
+        "record_id": {
+          "$ref": "#/$defs/id"
+        },
+        "memory_role": {
+          "enum": [
+            "library",
+            "diary",
+            "contacts"
+          ]
+        },
+        "event_id": {
+          "$ref": "#/$defs/id"
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "uniqueItems": true
+        },
+        "observed_at": {
+          "$ref": "#/$defs/instantOrUnknown"
+        },
+        "effective_at": {
+          "$ref": "#/$defs/instantOrUnknown"
+        },
+        "recorded_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T[^\\s]+$"
+        },
+        "scope": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "visibility_policy_ref": {
+          "$ref": "#/$defs/id"
+        },
+        "record_kind": {
+          "enum": [
+            "observation",
+            "reusable_claim",
+            "proposal",
+            "commitment",
+            "inference",
+            "plan",
+            "action",
+            "result",
+            "correction",
+            "handoff",
+            "self_report",
+            "interaction",
+            "fulfillment"
+          ]
+        },
+        "source_attribution": {
+          "type": "object",
+          "properties": {
+            "source_kind": {
+              "enum": [
+                "human",
+                "agent",
+                "tool",
+                "document",
+                "unknown"
+              ]
+            },
+            "source_id": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "source_kind",
+            "source_id"
+          ],
+          "additionalProperties": false
+        },
+        "review_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "record_id",
+        "memory_role",
+        "recorded_at",
+        "scope",
+        "version",
+        "record_kind",
+        "source_attribution"
+      ]
+    },
+    "libraryRecord": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/base"
+        }
+      ],
+      "properties": {
+        "memory_role": {
+          "const": "library"
+        },
+        "claim": {
+          "type": "string",
+          "minLength": 1
+        },
+        "conditions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "method": {
+          "type": "string"
+        },
+        "counterexample_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "uniqueItems": true
+        },
+        "non_applicable": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "uniqueItems": true
+        },
+        "record_kind": {
+          "const": "reusable_claim"
+        }
+      },
+      "required": [
+        "memory_role",
+        "claim",
+        "conditions",
+        "evidence_refs",
+        "counterexample_refs"
+      ],
+      "unevaluatedProperties": false
+    },
+    "diaryRecord": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/base"
+        }
+      ],
+      "properties": {
+        "memory_role": {
+          "const": "diary"
+        },
+        "payload": {
+          "type": [
+            "object",
+            "string"
+          ]
+        },
+        "supersedes": {
+          "$ref": "#/$defs/id"
+        },
+        "planned_cost": {
+          "type": "object"
+        },
+        "actual_cost": {
+          "type": "object"
+        },
+        "incomplete_items": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "record_kind": {
+          "enum": [
+            "observation",
+            "inference",
+            "plan",
+            "action",
+            "result",
+            "correction",
+            "handoff"
+          ]
+        }
+      },
+      "required": [
+        "memory_role",
+        "payload",
+        "observed_at",
+        "effective_at"
+      ],
+      "unevaluatedProperties": false
+    },
+    "contactRecord": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/base"
+        }
+      ],
+      "properties": {
+        "memory_role": {
+          "const": "contacts"
+        },
+        "subject_ref": {
+          "$ref": "#/$defs/id"
+        },
+        "statement": {
+          "type": "string",
+          "minLength": 1
+        },
+        "responsibility_scope": {
+          "type": "string"
+        },
+        "fulfillment_evidence_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "uniqueItems": true
+        },
+        "correction_of": {
+          "$ref": "#/$defs/id"
+        },
+        "record_kind": {
+          "enum": [
+            "self_report",
+            "interaction",
+            "proposal",
+            "commitment",
+            "fulfillment",
+            "correction"
+          ]
+        }
+      },
+      "required": [
+        "memory_role",
+        "subject_ref",
+        "statement"
+      ],
+      "unevaluatedProperties": false
+    }
+  }
+}
