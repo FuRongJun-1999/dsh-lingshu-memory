@@ -41,8 +41,8 @@ def append_day_fill(selected, fill_candidates, limit=8, *, tie_key=None):
     groups = {label: [] for label in labels}
     for row in fill_candidates:
         groups[row[0]].append(row)
-    for label in groups:
-        groups[label].sort(key=lambda row: (row[2], row[3] if tie_key is None else tie_key(row[3])))
+    for rows in groups.values():
+        rows.sort(key=lambda row: (row[2], row[3] if tie_key is None else tie_key(row[3])))
     positions = {label: 0 for label in labels}
     while len(selected) < limit and labels:
         progressed = False
@@ -71,25 +71,31 @@ def bm25_rank_visible(visible_keys: list[str], query: str, records: dict[str, di
     n_docs = len(visible_keys)
     if n_docs == 0 or limit <= 0:
         return []
-    q_tokens = sorted(set(re.findall(r"[a-z0-9_]+|[\u3400-\u9fff]", query.lower())))
-    docs = {k: doc_terms(records[k]) for k in visible_keys}
-    avgdl = sum(len(t) for t in docs.values()) / n_docs
+    # Count each matching term once per document for IDF. Only retain query
+    # frequencies, but keep the entire document length for normalization.
+    query_terms = wordset(query)
+    docs = {}
+    df = {}
+    for key in dict.fromkeys(visible_keys):
+        terms = doc_terms(records[key])
+        counts = {}
+        for term in terms:
+            if term in query_terms:
+                counts[term] = counts.get(term, 0) + 1
+        for term in counts:
+            df[term] = df.get(term, 0) + 1
+        docs[key] = (len(terms), counts)
+    avgdl = sum(length for length, _ in docs.values()) / n_docs
     if avgdl <= 0:
         return sorted(visible_keys, key=tie_key)[:limit]
-    df = {t: sum(1 for terms in docs.values() if t in terms) for t in q_tokens}
+    idf = {t: math.log((n_docs - freq + 0.5) / (freq + 0.5) + 1.0) for t, freq in df.items()}
     scores = {}
-    for k, terms in docs.items():
-        dl = len(terms)
-        tf_map: dict[str, int] = {}
-        for t in terms:
-            tf_map[t] = tf_map.get(t, 0) + 1
+    for k, (dl, counts) in docs.items():
         score = 0.0
-        for t in q_tokens:
-            tf = tf_map.get(t, 0)
-            if tf == 0:
-                continue
-            idf = math.log((n_docs - df[t] + 0.5) / (df[t] + 0.5) + 1.0)
+        # Preserve the previous floating point summation order.
+        for t in sorted(counts):
+            tf = counts[t]
             denom = tf + k1 * (1.0 - b + b * (dl / avgdl))
-            score += idf * ((tf * (k1 + 1.0)) / denom)
+            score += idf[t] * ((tf * (k1 + 1.0)) / denom)
         scores[k] = round(score, 12)
     return sorted(visible_keys, key=lambda key: (-scores[key], key if tie_key is None else tie_key(key)))[:limit]

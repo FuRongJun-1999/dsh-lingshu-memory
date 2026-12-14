@@ -10,16 +10,8 @@ def matches(row, requirement):
     return row is not None and all(row[k] == requirement[k] for k in ("key","architecture","version","conditions"))
 
 
-def _find(task, requirement, search, get, *, keyed):
-    hits = search(task['query'], evidence_key=requirement['key'] if keyed else None, limit=64 if keyed else 4)
-    # 触及上限时不能宣称排除了同键冲突。
-    if keyed and len(hits) >= 64:
-        raise RecallBlocked('CANDIDATE_LIMIT')
-    found = []
-    for locator in hits:
-        row = get(locator)
-        if matches(row, requirement):
-            found.append(row)
+def _unique(rows, requirement):
+    found = [row for row in rows if matches(row, requirement)]
     if len(found) > 1:
         raise RecallBlocked('AMBIGUOUS')
     return found[0] if found else None
@@ -27,12 +19,19 @@ def _find(task, requirement, search, get, *, keyed):
 
 def select_evidence(task, *, search, get, refetch):
     """任务须已校验；端口按工作单元执行授权、预算和观测。"""
+    # 同一任务只有一条 query。仅复用本轮初检，逐项确认与交付前回读均走实时端口。
+    hits = search(task['query'], evidence_key=None, limit=4)
+    initial = [get(locator) for locator in hits]
     selected = []
     for req in task['requirements']:
-        row = _find(task, req, search, get, keyed=False)
+        row = _unique(initial, req)
         if task['budget']['retries']:
             refetch()
-            row = _find(task, req, search, get, keyed=True)
+            hits = search(task['query'], evidence_key=req['key'], limit=64)
+            # 触及上限时不能宣称排除了同键冲突。
+            if len(hits) >= 64:
+                raise RecallBlocked('CANDIDATE_LIMIT')
+            row = _unique((get(locator) for locator in hits), req)
         elif row is not None:
             raise RecallBlocked('KEY_CONFIRMATION_REQUIRED')
         if row is None:
