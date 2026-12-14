@@ -17,6 +17,7 @@ classifiers = [
 [project.optional-dependencies]
 host-auth = ["cryptography>=41"]
 word-search = ["jieba==0.42.1"]
+isolated-memory = ["jsonschema>=4.18,<5", "rfc3339-validator>=0.1.4,<1"]
 
 [tool.setuptools]
 # An editable install is for importing these packages from another project.
@@ -24,6 +25,9 @@ word-search = ["jieba==0.42.1"]
 # sandbox_runtime is imported by shadow_runtime.store, so it ships too; the CLI
 # stays out of the package on purpose (it is run from scripts/ in the repo).
 packages = ["shadow_runtime", "framework", "sandbox_runtime"]
+
+[tool.setuptools.package-data]
+sandbox_runtime = ["记忆记录_schema_v0.1.json"]
 
 [tool.setuptools.data-files]
 "share/lingshu-memory/spec" = ["spec/*.json"]
