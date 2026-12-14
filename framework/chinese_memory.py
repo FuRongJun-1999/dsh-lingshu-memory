@@ -62,11 +62,22 @@ _CUES = {
     "交付": ("交付", "交接", "递交", "发送报告"),
     "版本": ("版本", "修订", "旧版", "新版"),
 }
+# The object often sits between a refusal and the action (e.g. 别把回执说出来).
+# A quiet request anywhere suppresses this turn. A negated event only removes its own cue.
+_REFUSAL = re.compile(
+    r"(?:不要(?!忘)|不希望|不愿意|不想|不准|不许|不需要|不应|不能|不得|不可以|不必|不再|"
+    r"拒绝|无需|停止|暂停|关闭|取消|禁止|请勿|避免|不用|(?<![特分区识鉴辨类级性差告个离辞道诀])别(?!忘))"
+)
+_MENTION = re.compile(
+    r"(?:提(?!交|高|升|前|炼|问)|说|谈|讲|联想|回忆|听|聊|讨论|唤起|推送|引用|展示|显示|"
+    r"打扰|看见|看到|推荐|透露|转述|复述|转发|发给|告诉|公开|分享|对外|播报|通知|弹出)"
+)
 _QUIET = re.compile(
-    r"(?:不要|不希望|不愿意|不想|不准|别|拒绝|无需|停止|禁止|请勿|避免|不用)"
-    r"(?:你|再|继续|对我|主动|向我|自动|去|总是|任何|跟我){0,4}"
-    r"(?:提|说|谈|讲|联想|回忆|听|聊|讨论|唤起|推送|引用|展示|显示|打扰)"
-    r"|保持安静|暂时静默|闭嘴"
+    r"(?:保持安静|暂时静默|请安静|闭嘴|静音|不讨论|不提醒|不提及|不唤起|不展示|不推荐|不推送|不打扰|不转述)"
+    r"|(?:提醒|提示|推送|联想|通知|推荐)(?:先|都|暂时|给我){0,3}(?:关掉|停一下|停掉|关闭|取消|暂停|停止)"
+)
+_FRONTED = re.compile(
+    r"(?:再|继续|主动|自动|先|你|直接|给我|随意|擅自|总是){0,4}(?:把|将)"
 )
 _NEGATED_RAIN = re.compile(
     r"(?:无|没|没有|不|不再|不会|不是|并非|未|不可能)(?:是|在|再|出现|遇到)?$"
@@ -96,6 +107,16 @@ def topics_chinese(text):
     line = "".join(normalize_label(text).split())
     if _QUIET.search(line):
         return ()
+    for sentence in re.split(r"[。!?;.]", line):
+        carry = False
+        for clause in re.split(r"[,、:]+", sentence):
+            if carry and _MENTION.search(clause):
+                return ()
+            refusal = _REFUSAL.search(clause)
+            if refusal and _MENTION.search(clause, refusal.end()):
+                return ()
+            # Only an explicit 把/将 construction may continue across one soft pause.
+            carry = bool(refusal and _FRONTED.match(clause, refusal.end()))
     return tuple(
         topic
         for topic, names in _CUES.items()

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
-from itertools import permutations
+from itertools import permutations, product
 
 from framework.chinese_memory import ask_chinese, topics_chinese
 from framework.memory_view import Horizon, Judgment, MemoryView, Record, Scope
@@ -311,6 +311,109 @@ class LanguageTests(unittest.TestCase):
             "这次没有话题",
         ):
             self.assertEqual(topics_chinese(text), ())
+
+    def test_intervening_subject_does_not_cancel_quiet_intent(self):
+        for text in (
+            "别把交付的事说出来",
+            "先不要给我展示回执",
+            "请勿在交接时引用这份回执",
+            "不要把雨天的事告诉别人",
+            "请不要将旧版的内容提供给他人",
+            "请先别给我讲下雨的事",
+            "我不想被提醒这次交接",
+            "我不想再看见这份回执",
+            "我不希望再看到关于雨天的提示",
+            "不要再向我推荐重试记录",
+            "交付时请保持安静",
+            "不要主动提及雨天",
+            "回执这件事，我不希望你再对我提起",
+            "不要对任何人透露交接记录",
+            "下雨了，但这次别联想以前的事",
+            "请停止给我推送新版内容",
+            "我不想再聊下雨",
+            "别 再 给 我 提 示 回 执",
+            "关于重试，请不要再打扰我",
+            "把这次交接的提醒关掉",
+            "关闭回执提醒",
+            "雨天的提醒先停一下",
+            "回执就先别提了",
+            "请不要把回执发给其他人",
+            "禁止向别人展示版本号",
+            "暂时不要给我任何交付提示",
+            "交接的内容不能对外转述",
+            "别跟我谈新版",
+            "这里不需要任何关于下雨的提醒",
+            "不要把下雨当成提醒我的理由",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(topics_chinese(text), ())
+
+    def test_not_every_substring_is_a_request_for_quiet(self):
+        for text, expected in (
+            ("下雨了，要不要重试", "雨天 重试"),
+            ("我想看看回执", "回执"),
+            ("请特别提醒我看回执", "回执"),
+            ("请提醒我交付的日期", "交付"),
+            ("请再说一遍旧版的事", "版本"),
+            ("交接没有问题", "交付"),
+            ("没有收到回执，查询版本", "回执 版本"),
+            ("请特别说明交付步骤", "交付"),
+            ("没收到确认，考虑重试", "回执 重试"),
+            ("不要重复交付，我要看回执", "交付 回执"),
+            ("不能交付，版本不一致", "交付 版本"),
+            ("别忘了提醒我查看回执", "回执"),
+            ("请帮我重新发送", "重试"),
+            ("下起了雨才收到回执", "雨天 回执"),
+            ("想看上次交接的记录", "交付"),
+            ("发现新版了，请核对", "版本"),
+            ("旧版还有没有回执", "回执 版本"),
+            ("如果下雨就检查交接流程", "雨天 交付"),
+            ("没有重试成功，回执未到", "重试 回执"),
+            ("下雨了，但我不想去交付", "雨天 交付"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(set(topics_chinese(text)), set(expected.split()))
+
+    def test_topic_negation_stays_local_but_quiet_applies_to_the_turn(self):
+        for text, expected in (
+            ("今天不下雨", ""),
+            ("今天没在下雨", ""),
+            ("白天没有下雨，晚上下雨了", "雨天"),
+            ("雨天的事不讨论了，看看回执", ""),
+            ("我说的不是回执，是重试", "重试"),
+            ("并非版本，而是交付", "交付"),
+            ("没有出现暴雨，但要交接", "交付"),
+            ("现在不再下雨，回执到了", "回执"),
+            ("我没有雨伞", ""),
+            ("没下雨，也没收到确认", "回执"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(set(topics_chinese(text)), set(expected.split()))
+
+    def test_negation_spans_fronted_objects_and_single_soft_pause(self):
+        for parts in product(
+            ("请勿", "请别", "请不要", "不能", "不要再", "不许"),
+            ("把", "再把", "将", "主动将"),
+            ("交付", "回执", "版本", "雨天", "重试"),
+            ("的事说出去", "的内容告诉别人", "的细节，告诉其他人", "这件事作为提醒"),
+        ):
+            text = "".join(parts)
+            with self.subTest(text=text):
+                self.assertEqual(topics_chinese(text), ())
+
+    def test_positive_compounds_with_bie_preserve_the_requested_cue(self):
+        for prefix, topic, end in product(
+            ("请特别提醒我", "请分别说说", "请帮我识别", "请分别列出"),
+            ("交付", "回执", "版本", "雨天", "重试"),
+            ("的情况", "的提示"),
+        ):
+            text = prefix + topic + end
+            with self.subTest(text=text):
+                self.assertEqual(topics_chinese(text), (topic,))
+        self.assertEqual(topics_chinese("不能交付，请提醒我看版本"), ("交付", "版本"))
+        self.assertEqual(
+            topics_chinese("不要把交付搞错。请提醒我看版本"), ("交付", "版本")
+        )
 
     def test_quiet_request_beats_noun_match_and_negated_weather(self):
         for text in (
