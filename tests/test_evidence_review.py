@@ -1,5 +1,5 @@
 import unittest
-from itertools import permutations
+from itertools import combinations, permutations
 
 from framework.evidence_review import Claim, Evidence, Ref, Rule, assess, pack
 
@@ -64,6 +64,35 @@ class AssessmentTests(unittest.TestCase):
                 ids = {ref.id for ref in result.added}
                 self.assertIn(ids, ({"rule", "exception"}, {"retold", "exception"}))
                 self.assertEqual((result.hits, result.excluded, result.usage), (5, 3, "unknown"))
+
+    def test_spare_slots_minimize_new_references_after_coverage(self):
+        positives = [item(key, READ, key) for key in ("a", "b", "c")]
+        negative = item("n", READ, "challenge", False)
+        facts = positives + [negative]
+        refs = [row.ref for row in facts]
+        for limit in (2, 3, 4):
+            # Every admissible subset must cover both sides of the dispute.
+            options = [set(group) for group in combinations(refs, limit) if negative.ref in group]
+            for count in range(len(refs) + 1):
+                for present in combinations(refs, count):
+                    best = min(len(group.difference(present)) for group in options)
+                    for rows in permutations(facts):
+                        result = pack(rows, {READ}, present=present, limit=limit)
+                        selected = set(result.present + result.added)
+                        self.assertIn(selected, options)
+                        self.assertEqual(set(result.present), selected.intersection(present))
+                        self.assertEqual(set(result.added), selected.difference(present))
+                        self.assertEqual(len(result.added), best)
+                        self.assertEqual(result.disputed, (READ,))
+
+    def test_spare_slot_rechecks_identity_and_deduplicates_retellings(self):
+        first, second, third = [item(k, READ, k) for k in ("a", "b", "c")]
+        retold = item("copy", READ, "c")
+        present = (Ref("a", 2, "a" * 64), Ref("b", 1, "b" * 64), third.ref, retold.ref)
+        result = pack([first, second, third, retold], {READ}, present=present, limit=2)
+        self.assertEqual(len(result.present), 1)
+        self.assertIn(result.present[0], (third.ref, retold.ref))
+        self.assertEqual(result.added, (first.ref,))
 
     def test_counter_evidence_survives_even_when_no_pair_fits(self):
         yes = item("yes", READ, "report")

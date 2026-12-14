@@ -154,7 +154,7 @@ class WorkingSet:
 
 
 def pack(items, relevant, *, present, limit):
-    """Keep one witness per applicable claim and polarity before other sources."""
+    """Cover claim, polarity and time window first, then minimize new references."""
     if not integer(limit):
         raise ValueError("INVALID_LIMIT")
     existing = set(present)
@@ -178,10 +178,13 @@ def pack(items, relevant, *, present, limit):
         # Never turn two opposing observations into a one-sided excerpt.
         return WorkingSet("blocked", (), (), disputed, len(items), len(items))
     selected = dict.fromkeys(mandatory.values())
-    for ref in unique.values():
-        if len(selected) == limit:
-            break
-        selected[ref] = None
+    # Only current candidates compete for spare slots, in source order within each tier.
+    for reuse in (True, False):
+        for ref in unique.values():
+            if len(selected) == limit:
+                break
+            if (ref in existing) == reuse:
+                selected[ref] = None
     kept = tuple(ref for ref in selected if ref in existing)
     added = tuple(ref for ref in selected if ref not in existing)
     status = "reused" if kept and not added else "packed"
