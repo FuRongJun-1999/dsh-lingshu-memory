@@ -63,7 +63,13 @@ _CUES = {
     "版本": ("版本", "修订", "旧版", "新版"),
 }
 _QUIET = re.compile(
-    r"别提|不要提|不要主动|不想谈|别提醒|别说|不要提醒|停止联想|保持安静"
+    r"(?:不要|不希望|不愿意|不想|不准|别|拒绝|无需|停止|禁止|请勿|避免|不用)"
+    r"(?:你|再|继续|对我|主动|向我|自动|去|总是|任何|跟我){0,4}"
+    r"(?:提|说|谈|讲|联想|回忆|听|聊|讨论|唤起|推送|引用|展示|显示|打扰)"
+    r"|保持安静|暂时静默|闭嘴"
+)
+_NEGATED_RAIN = re.compile(
+    r"(?:无|没|没有|不|不再|不会|不是|并非|未|不可能)(?:是|在|再|出现|遇到)?$"
 )
 
 
@@ -87,18 +93,16 @@ def topics_chinese(text):
     """Optional cues for an owner preview. Matching a topic never establishes an event."""
     if type(text) is not str or not 0 < len(text) <= 300:
         raise ValueError("INVALID_CUE_TEXT")
-    line = normalize_label(text)
+    line = "".join(normalize_label(text).split())
     if _QUIET.search(line):
         return ()
     return tuple(
         topic
         for topic, names in _CUES.items()
         if any(
-            word in line
-            and (
-                topic != "雨天"
-                or not re.search(r"(?:没|没有|不|不会|不是|并非)" + word, line)
-            )
+            (topic != "雨天" or not _NEGATED_RAIN.search(line[: hit.start()]))
+            and not line[: hit.start()].endswith(("不是", "并非"))
             for word in names
+            for hit in re.finditer(re.escape(word), line)
         )
     )

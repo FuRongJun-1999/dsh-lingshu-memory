@@ -8,6 +8,7 @@ from itertools import permutations
 from framework.context_recall_policy import (
     Confirmation,
     Cue,
+    EpisodeRange,
     Permission,
     Policy,
     inspect,
@@ -222,6 +223,71 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(say(a, b, topics=("拿铁",)), "")
         self.assertEqual(say(b, topics=("拿铁",)), "加糖")
         self.assertEqual(say(replace(A, links=("l",)), b), "甲")
+
+    def test_process_boundary_uses_event_date_not_refresh_or_confirmation(self):
+        mode = Policy(episodes=EpisodeRange("since", TODAY - DAY))
+        old = episode(
+            "old", "旧方法", 90, confirmations=(Confirmation("refresh", TODAY),)
+        )
+        still_open = replace(old, record=replace(old.record, kind="promise"))
+        exact = episode("new", "新方法", 1)
+        self.assertEqual(say(old, exact, policy=mode), "新方法")
+        self.assertEqual(say(still_open, exact, policy=mode), "旧方法\n新方法")
+        late = replace(old, record=replace(old.record, learned=TODAY))
+        self.assertEqual(say(late, policy=mode), "")
+        self.assertEqual(
+            say(
+                A,
+                replace(B, record=replace(B.record, effective=TODAY - 2 * DAY)),
+                C,
+                policy=mode,
+            ),
+            "甲",
+        )
+
+    def test_archive_is_owner_only_and_still_uses_current_judgments(self):
+        history = Policy(
+            episodes=EpisodeRange("archive", TODAY - 60 * DAY, TODAY - 30 * DAY)
+        )
+        a, b, c = (episode(k, k, age) for k, age in (("a", 30), ("b", 60), ("c", 61)))
+        recent = episode("recent", "最近")
+        self.assertEqual(inspect((a, b, c, recent), H, Q, history).selected, ("a", "b"))
+        self.assertEqual(say(a, b, c, recent, policy=history), "")
+        updated = Cue(
+            replace(
+                a.record,
+                key="new",
+                effective=TODAY,
+                learned=TODAY,
+                action="correct",
+                replaces="a",
+                value="新",
+            ),
+            Q,
+        )
+        self.assertEqual(inspect((a, updated), H, Q, history).selected, ())
+        self.assertEqual(
+            inspect(
+                (replace(a, record=replace(a.record, withdrawn=True)),), H, Q, history
+            ).selected,
+            (),
+        )
+        self.assertEqual(
+            inspect((a, b), H, Q, replace(history, slots=1)).selected, ("a",)
+        )
+
+    def test_invalid_periods_are_rejected(self):
+        for mode, start, end in (
+            ("archive", TODAY, None),
+            ("archive", TODAY, TODAY - DAY),
+            ("since", TODAY, TODAY),
+            ("auto", TODAY, None),
+            ("since", None, None),
+        ):
+            with self.assertRaisesRegex(ValueError, "INVALID_PERIOD"):
+                EpisodeRange(mode, start, end)
+        with self.assertRaisesRegex(ValueError, "INVALID_PERIOD"):
+            Policy(episodes={})
 
     def test_utf8_exact_fit_and_duplicates(self):
         two = episode("b", "🌧", tags=())

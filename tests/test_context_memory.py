@@ -73,11 +73,68 @@ class HistoryTests(unittest.TestCase):
         )
         self.assertEqual(fact(OLD, replace(change, withdrawn=True)).status, "withdrawn")
 
+    def test_correction_keeps_the_temporal_role_and_moves_the_boundary(self):
+        changed = replace(
+            OLD,
+            key="b",
+            action="change",
+            effective=T - DAY,
+            learned=T - DAY,
+            value="先前更新",
+        )
+        fix = replace(NEW, key="c", replaces="b", effective=T - 2 * DAY, value="修订")
+        rows = (OLD, changed, fix)
+        self.assertEqual(
+            [fact(*rows, at=T - i * DAY).value for i in (3, 2, 1, 0)],
+            ["加糖", "修订", "修订", "修订"],
+        )
+        self.assertEqual(fact(*rows, at=T - DAY, known=T - DAY).value, "先前更新")
+        self.assertEqual(
+            fact(OLD, changed, replace(fix, withdrawn=True)).status, "withdrawn"
+        )
+
+    def test_corrected_temporary_event_reverts_and_requires_an_end(self):
+        special = replace(
+            OLD,
+            key="b",
+            action="temporary",
+            effective=T - DAY,
+            learned=T - DAY,
+            until=T,
+            value="先前例外",
+        )
+        fix = replace(
+            NEW, key="c", replaces="b", effective=T - DAY, until=T, value="修订"
+        )
+        rows = (OLD, special, fix)
+        self.assertEqual(
+            [fact(*rows, at=T - i * DAY).value for i in (2, 1, 0)],
+            ["加糖", "修订", "加糖"],
+        )
+        with self.assertRaisesRegex(ValueError, "MISSING_END"):
+            view(OLD, special, replace(fix, until=None))
+
+    def test_correction_chain_can_start_before_the_intermediate_revision(self):
+        middle = replace(NEW, effective=T - DAY)
+        final = replace(
+            NEW, key="c", replaces="b", effective=T - 2 * DAY, value="已复查"
+        )
+        for rows in permutations((OLD, middle, final)):
+            self.assertEqual(
+                fact(*rows, at=T - 2 * DAY), Judgment("answer", ("c",), "已复查")
+            )
+
     def test_objections_need_explicit_resolution(self):
         objection = replace(OLD, key="b", learned=T, value="不加糖")
         self.assertEqual(fact(OLD, objection), Judgment("conflict", ("a", "b")))
         self.assertEqual(fact(OLD, replace(objection, origin="guess")).value, "加糖")
         self.assertEqual(fact(OLD, replace(objection, value="加糖")).refs, ("a", "b"))
+
+    def test_values_are_not_aliases_or_folded_identifiers(self):
+        for left, right in (("Report.md", "report.md"), ("A B", "AB"), ("Ａ", "A")):
+            a = replace(OLD, value=left)
+            b = replace(OLD, key="b", value=right)
+            self.assertEqual(fact(a, b), Judgment("conflict", ("a", "b")))
 
     def test_person_and_project_are_independent(self):
         others = [
@@ -254,6 +311,24 @@ class LanguageTests(unittest.TestCase):
             "这次没有话题",
         ):
             self.assertEqual(topics_chinese(text), ())
+
+    def test_quiet_request_beats_noun_match_and_negated_weather(self):
+        for text in (
+            "我不希望再提到雨天",
+            "请勿主动提及交付",
+            "我拒绝谈论下雨",
+            "不想听到雨天",
+            "别 再 说 回执",
+            "今天并非雨天",
+            "没在下雨",
+            "并没有在下雨",
+            "不会下雨",
+            "并非回执",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(topics_chinese(text), ())
+        self.assertEqual(topics_chinese("没下雨，交付时没有收到回执"), ("回执", "交付"))
+        self.assertEqual(topics_chinese("白天没下雨，晚上下雨了"), ("雨天",))
 
     def test_body_only_comes_from_the_authorized_pinned_revision(self):
         with tempfile.TemporaryDirectory() as root:

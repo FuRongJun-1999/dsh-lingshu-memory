@@ -47,7 +47,7 @@ class ContextMutationTests(unittest.TestCase):
             ),
             (
                 "_route",
-                "if not strength.active:",
+                "if not strength.active and not policy.archive:",
                 "if False:",
                 test_context_recall_policy.RouteTests,
             ),

@@ -64,13 +64,46 @@ class Cue:
 
 
 @dataclass(frozen=True)
+class EpisodeRange:
+    """Explicit process boundary or owner-only historical lookup, inclusive dates."""
+
+    purpose: str
+    start: date
+    through: date | None = None
+
+    def __post_init__(self):
+        if self.purpose not in ("since", "archive") or type(self.start) is not date:
+            raise ValueError("INVALID_PERIOD")
+        if self.purpose == "archive":
+            if type(self.through) is not date or self.start > self.through:
+                raise ValueError("INVALID_PERIOD")
+        elif self.through is not None:
+            raise ValueError("INVALID_PERIOD")
+
+    def includes(self, record):
+        if self.purpose == "archive":
+            return (
+                record.kind == "episode"
+                and self.start <= record.effective <= self.through
+            )
+        return record.kind != "episode" or record.effective >= self.start
+
+
+@dataclass(frozen=True)
 class Policy:
     slots: int = 3
     max_bytes: int = 360
     hops: int = 2
     mode: str = "adaptive"
+    episodes: EpisodeRange | None = None
+
+    @property
+    def archive(self):
+        return self.episodes is not None and self.episodes.purpose == "archive"
 
     def __post_init__(self):
+        if self.episodes is not None and type(self.episodes) is not EpisodeRange:
+            raise ValueError("INVALID_PERIOD")
         if not all(
             integer(n) and n <= bound
             for n, bound in ((self.slots, 12), (self.max_bytes, 65536), (self.hops, 2))
@@ -180,6 +213,9 @@ def _route(cues, horizon, topics, policy, permission):
         if row.scope != horizon.scope or row.learned > horizon.known_by:
             continue
         rows.append(row)
+        # Apply the boundary before traversal, but after collecting revisions.
+        if policy.episodes and not policy.episodes.includes(row):
+            continue
         if permission is not None and (
             cue not in permission.allowed or row.kind in ("emotion", "self")
         ):
@@ -212,14 +248,14 @@ def _route(cues, horizon, topics, policy, permission):
         if keys.intersection(cue.muted):
             trace.append(Trace(k, path, "muted"))
             continue
-        if not strength.active:
+        if not strength.active and not policy.archive:
             trace.append(Trace(k, path, "faded"))
             continue
         rank = (
             not strength.protected,
             len(path),
             -len(hit),
-            -strength.score,
+            0 if policy.archive else -strength.score,
             -cue.record.learned.toordinal(),
             k,
         )
@@ -242,7 +278,7 @@ def _route(cues, horizon, topics, policy, permission):
         row = pool[key].record
         identity = (
             row.kind if row.kind == "episode" else row.subject_key,
-            normalize_label(row.value),
+            row.value,
         )
         price = len(row.value.encode("utf-8")) + int(bool(selected))
         if identity in identities:
@@ -286,7 +322,9 @@ def preview(cues, horizon, topics, policy=_DEFAULT_POLICY, *, permission=_SILENT
     """Local text preview only. Recompute from a fresh authorized snapshot on every call."""
     if type(permission) is not Permission:
         raise ValueError("INVALID_PERMISSION")
-    if not permission.enabled:
+    if type(policy) is not Policy:
+        raise ValueError("INVALID_POLICY")
+    if not permission.enabled or policy.archive:
         return ""
     plan, pool = _route(cues, horizon, topics, policy, permission)
     if plan.status != "ready":

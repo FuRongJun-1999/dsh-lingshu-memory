@@ -163,14 +163,25 @@ class MemoryView:
             if (
                 old is None
                 or not old.authoritative
+                or old.action == "close"
                 or old.subject_key != row.subject_key
                 or old.learned > row.learned
                 or (row.action == "close" and row.effective < old.effective)
             ):
                 raise ValueError("UNBOUND_REVISION")
         roots = _lineage_roots(self.records)
+        self._modes = {}
         self._episodes = {}
         for row in self.records.values():
+            root = self.records[roots[row.key]]
+            mode = (
+                root.action
+                if row.action == "correct" or root.action == "change"
+                else row.action
+            )
+            if mode == "temporary" and row.until is None:
+                raise ValueError("MISSING_END")
+            self._modes[row.key] = mode
             key = row.subject_key
             if row.kind == "episode":
                 # Two independent episodes can describe the same thing differently.
@@ -178,7 +189,8 @@ class MemoryView:
                 self._episodes[row.key] = key
             groups.setdefault(key, []).append(row)
         self._decisions = {
-            key: _judge(group, horizon.valid_on) for key, group in groups.items()
+            key: _judge(group, horizon.valid_on, self._modes)
+            for key, group in groups.items()
         }
         self.current = frozenset(
             key
@@ -210,7 +222,7 @@ class MemoryView:
         if direct.status == "answer" and (
             not exceptions
             or any(
-                self.records[k].action == "temporary"
+                self._modes[k] == "temporary"
                 or self.records[k].effective >= max(e.effective for e in exceptions)
                 for k in direct.refs
             )
@@ -237,22 +249,30 @@ def _lineage_roots(records):
     return checked
 
 
-def _judge(rows, at):
+def _judge(rows, at, modes):
     facts = [e for e in rows if e.authoritative and e.effective <= at]
     # Keep the correction barrier even if its content is later withdrawn.
-    superseded = {e.replaces for e in facts if e.replaces is not None}
+    by_key = {e.key: e for e in rows}
+    superseded = set()
+    for e in facts:
+        target = e.replaces
+        while target is not None and target not in superseded:
+            superseded.add(target)
+            target = by_key[target].replaces
+    latest = [e for e in facts if e.key not in superseded]
+    # A correction inherits the original event's temporal role. Its effective
+    # date replaces the old boundary, even when it moves back in time.
     boundary = max(
-        (e.effective for e in facts if e.action == "change"), default=date.min
+        (e.effective for e in latest if modes[e.key] == "change"), default=date.min
     )
     pool = [
         e
-        for e in facts
+        for e in latest
         if not e.withdrawn
-        and e.key not in superseded
         and (e.until is None or at < e.until)
-        and (e.effective >= boundary or e.action == "temporary")
+        and (e.effective >= boundary or modes[e.key] == "temporary")
     ]
-    temporary = [e for e in pool if e.action == "temporary"]
+    temporary = [e for e in pool if modes[e.key] == "temporary"]
     if temporary:
         pool = temporary
     if not pool:
@@ -262,16 +282,8 @@ def _judge(rows, at):
             return Judgment("unknown")
         return Judgment("expired")
     refs = tuple(sorted(e.key for e in pool))
-    if (
-        len(
-            {
-                (normalize_label(e.value), e.action == "close", frozenset(e.excludes))
-                for e in pool
-            }
-        )
-        != 1
-    ):
+    if len({(e.value, e.action == "close", frozenset(e.excludes)) for e in pool}) != 1:
         return Judgment("conflict", refs)
     if pool[0].action == "close":
         return Judgment("closed", refs)
-    return Judgment("answer", refs, min(pool, key=lambda e: e.key).value)
+    return Judgment("answer", refs, pool[0].value)
