@@ -6,6 +6,8 @@
 
 ## 阅读入口
 
+**只读证据复核实验** · [交接示例与实测](<docs/READ_ONLY_REVIEW.md>)。运行 `python -X utf8 -B scripts/review_demo.py` 查看组合预算、迟到反证和旧草案失效。仅使用临时合成库。
+
 **1.0 重要功能提案** · [使用者身份核验与防冒用](<docs/adr/0006-identity-assurance.md>)。由宿主验证密码或个人密钥，经本人同意后用自述和行为画像识别异常。附隔离反例，真实认证尚未接入。
 
 新长期任务：[上下文主动取用](<docs/CONTEXT_LOOP.md>)、[隔离存储C1](<docs/CONTEXT_STORE.md>)、[C2可运行动作环](<docs/CONTEXT_ACTION_LOOP.md>)、[C3隔离事件重放](<docs/CONTEXT_REPLAY.md>)、[C4行为基准](<docs/CONTEXT_BENCHMARK.md>)、[C5隔离验收](<docs/CONTEXT_ACCEPTANCE.md>)（隔离闭环通过，未接现用宿主，不证明生产/LLM效果）。
