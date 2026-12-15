@@ -7,7 +7,7 @@ from dataclasses import asdict
 from .kernel import Horizon, Rejected
 from .kernel.ledger import sequence
 from .kernel.model import check, parse_time
-from .plugins import assets, changes, inquiry, knowledge, levels
+from .plugins import assets, attention, changes, inquiry, knowledge, levels
 
 
 def _fields(data, required=(), optional=()):
@@ -20,6 +20,16 @@ def run(engine, request, *, expected, now):
     check(type(request) is dict and type(request.get("action")) is str, "request")
     args = dict(request)
     action = args.pop("action")
+    if action in ("set_attention", "clear_attention"):
+        if action == "set_attention":
+            _fields(
+                args,
+                ("target", "preference", "deviation", "days", "token"),
+                ("previous",),
+            )
+            return asdict(attention.record(engine, expected=expected, now=now, **args))
+        _fields(args, ("id", "token"))
+        return asdict(attention.clear(engine, expected=expected, now=now, **args))
     if action == "pin_skill":
         _fields(args, ("package", "mode", "fingerprint", "token", "previous"))
         recipe = assets.unpack(args.pop("package"))
@@ -50,6 +60,12 @@ def run(engine, request, *, expected, now):
     if action == "suggest":
         _fields(args, ("event", "message"), ("focus", "limit"))
         result = asdict(changes.suggest(view, **args))
+    elif action == "attention":
+        _fields(args)
+        result = {"signals": [asdict(s) for s in attention.active(view)]}
+    elif action == "compare_attention":
+        _fields(args, ("phrase",), ("limit", "max_bytes"))
+        result = attention.compare(engine, view, **args)
     elif action == "catalog":
         _fields(args)
         result = {"assets": [asdict(row) for row in assets.catalog(view)]}
