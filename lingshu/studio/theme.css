@@ -2,7 +2,7 @@
 :root {
   --ink: #1f3934;
   --soft: #566f68;
-  --muted: #637772;
+  --muted: #546d66;
   --line: #e1e7e3;
   --evergreen: #155d4e;
   --green: #186b58;
@@ -430,7 +430,7 @@ hr {
 }
 .eyebrow {
   margin: 26px 12px 9px;
-  color: #71847e;
+  color: var(--muted);
   letter-spacing: 0.11em;
   font-size: 12px;
   font-weight: 500;
@@ -544,7 +544,7 @@ hr {
 }
 input::placeholder,
 textarea::placeholder {
-  color: #71817b;
+  color: var(--muted);
   opacity: 1;
 }
 kbd {
@@ -1246,8 +1246,8 @@ dialog.editor {
 .fields label {
   display: block;
 }
-#write > .fields,
-#write > label,
+#write .inputs-scroll > .fields,
+#write .inputs-scroll > label,
 #write .block > label,
 #write .block > .fields,
 #write #append-path,
@@ -2324,4 +2324,223 @@ legend {
 }
 .more-candidates .record {
   color: var(--ink);
+}
+
+/* Keep the confirmation within reach even on a narrow screen. */
+dialog.editor {
+  scroll-padding-block: 90px 100px;
+}
+dialog.editor[open]:has(#write),
+#write {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+#write .inputs-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 23px 26px 27px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 20px;
+}
+#write .save-bar,
+#panel.editor .panel-head {
+  flex-shrink: 0;
+}
+#write .save-bar {
+  background: white;
+  padding: 13px 26px max(13px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  margin: 0;
+}
+#write .save-bar .actions {
+  padding: 0;
+  margin: 0;
+  border-top: none;
+}
+#write .save-bar #hint-edit:not(:empty) {
+  margin: 0 0 12px;
+}
+#write .save-bar > button {
+  margin-bottom: 8px;
+}
+#skill-result .btn {
+  margin-top: 12px;
+}
+.trial-table {
+  margin: 10px 0 18px;
+}
+.trial-table > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  justify-content: space-between;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+}
+.trial-table dd {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+@media (max-width: 790px) {
+  #write .save-bar,
+  #write .inputs-scroll {
+    padding-inline: 18px;
+  }
+  .samples {
+    gap: 5px;
+  }
+  .samples button {
+    min-width: 41px;
+  }
+  .samples small {
+    font-size: 11px;
+  }
+}
+
+.plan h3 {
+  margin: 18px 0 9px;
+}
+.plan .fields {
+  margin-top: 16px;
+}
+.plan input {
+  display: block;
+  border: 1px solid #cfdbd3;
+  border-radius: 9px;
+  padding: 10px;
+  width: 100%;
+  margin-top: 6px;
+}
+.plan .actions {
+  border-top: 0;
+  margin: 15px 0 0;
+  padding: 0;
+}
+#review-targets > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #edf6ef;
+  color: var(--green);
+  margin-bottom: 7px;
+}
+.extra-goal {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 14px;
+}
+.extra-goal span {
+  flex-shrink: 0;
+}
+.extra-goal select {
+  min-width: 0;
+}
+#review-plan:not(:empty) {
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+}
+#review-plan .spread h3 {
+  margin: 0;
+}
+#review-plan .spread {
+  margin-top: 20px;
+}
+.plan-order {
+  list-style: none;
+  padding: 0;
+}
+.plan-order li {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+}
+.step-id {
+  font-weight: 700;
+  flex-shrink: 0;
+  color: #286f5c;
+  background: #e7f4ec;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+}
+.plan-order small,
+#originals small {
+  display: block;
+  margin: 3px 0;
+  color: var(--muted);
+}
+#read-originals {
+  margin-top: 17px;
+}
+#originals h3 {
+  scroll-margin-top: 76px;
+}
+#originals article {
+  margin-top: 20px;
+}
+#originals .original {
+  margin-top: 10px;
+}
+.plan [hidden] {
+  display: none;
+}
+#panel [data-action='reading'] {
+  margin-top: 13px;
+}
+
+.search-cost {
+  margin-top: 14px;
+  font-size: 14px;
+}
+.search-cost > summary {
+  font-weight: normal;
+  color: var(--green);
+}
+.search-cost > label {
+  display: block;
+  margin: 12px 0;
+}
+
+.row-pages {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 0;
+  scroll-margin-top: 130px;
+  border-block: 1px solid var(--line);
+}
+.row-pages select {
+  width: auto;
+  min-width: 0;
+  padding: 7px 10px;
+  font-size: 14px;
+}
+.row-pages small {
+  flex-shrink: 0;
+}
+.row-pages button:disabled {
+  opacity: 0.46;
+  cursor: default;
+}
+@media (max-width: 580px) {
+  .row-pages {
+    gap: 4px;
+  }
+  .row-pages select {
+    padding-inline: 5px;
+    font-size: 13px;
+  }
 }

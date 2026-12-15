@@ -16,6 +16,7 @@ from .demo import ZONE
 from .kernel import Engine, Horizon, Query, Rejected, Scope
 from .kernel.ledger import canonical, change_from, compare, loads, sequence
 from .kernel.model import check, parse_time
+from .plugins import reading
 from .plugins.context import Request, prepare
 from .plugins.handover import handover
 from .plugins.importance import Review
@@ -36,6 +37,7 @@ def parser():
         "submit": "从标准输入提交一批修改",
         "find": "检索当前有依据的材料",
         "omit": "模拟拿掉若干条记忆",
+        "reading": "在条数和字节上限内找齐核验依据，只返回编号和费用",
         "handover": "按预算复核交接",
         "skills": "检查方法的支持、复核与迁移",
     }.items():
@@ -70,7 +72,7 @@ def parser():
         if cmd == "submit":
             a.add_argument("--expected", required=True, help="上次读取的 head")
             a.add_argument("--token", required=True, help="唯一重试标记")
-        if cmd in ("find", "omit", "skills", "handover"):
+        if cmd in ("find", "omit", "skills", "handover", "reading"):
             a.add_argument("--valid-at", type=parse_time)
             a.add_argument("--known-by", type=parse_time)
             a.add_argument(
@@ -89,7 +91,11 @@ def parser():
         if cmd == "handover":
             a.add_argument("--reads", type=int, choices=range(4), default=3)
             a.add_argument("--signed", action="store_true")
-        if cmd == "omit":
+        if cmd == "reading":
+            a.add_argument("--items", type=int, default=12)
+            a.add_argument("--bytes", type=int, default=4096)
+            a.add_argument("--states", type=int, default=2048)
+        if cmd in ("omit", "reading"):
             a.add_argument("ids", nargs="+")
     return p
 
@@ -113,6 +119,10 @@ def run(a):
         serve(session, a.port, a.open)
         return None
     scope = Scope(a.project, a.owner)
+    if a.op == "reading":
+        request = reading.Request(tuple(a.ids), a.items, a.bytes, a.states)
+        if early := reading.preflight(request):
+            return asdict(early)
     store = FileStore(
         a.workspace,
         scope,
@@ -149,6 +159,8 @@ def run(a):
         )
         return asdict(prepare(e, req, now=now, present=body.decode("utf8")))
     h = Horizon(a.valid_at or now, a.known_by or now)
+    if a.op == "reading":
+        return asdict(reading.plan(e, request, h))
     if a.op == "find":
         return asdict(e.search(a.part, Query(a.phrase, a.limit, a.bytes, a.inspect), h))
     if a.op == "handover":

@@ -48,6 +48,8 @@ jobs:
           python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/wheels" .
           python -m pip install --no-deps "$RUNNER_TEMP"/wheels/*.whl
           python -I -B -m lingshu --help
+      - name: Check reading plans against an independent synthetic oracle
+        run: python -I -X utf8 -B scripts/verify_reading.py
       - name: Exercise the installed local studio with synthetic data
         run: |
           python -m pip install "playwright>=1.49,<2"

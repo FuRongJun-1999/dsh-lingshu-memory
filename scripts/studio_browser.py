@@ -144,6 +144,52 @@ class BrowserTests(unittest.TestCase):
         self.button("退出试算")
         self.assertEqual(self.session.store.read().head, head)
 
+    def test_reading_budget_compares_routes_and_defers_originals(self):
+        head = self.session.store.read().head
+        self.nav("map")
+        self.button("按预算复核")
+        expect(self.q("#review-plan")).to_contain_text("3 条 · 216 字节")
+        expect(self.q("#review-plan")).to_contain_text("另一份验收回执")
+        expect(self.q("#review-plan")).not_to_contain_text("核对文件内容")
+        expect(self.q("#review-plan .original")).to_have_count(0)
+        self.button("读这 3 条原文")
+        expect(self.q("#originals .original")).to_have_count(3)
+        self.q("#reading-form [name=capacity]").fill("215")
+        expect(self.q("#originals .original")).to_have_count(0)
+        self.button("重算路径")
+        expect(self.q("#review-plan")).to_contain_text("当前预算不足")
+        self.q("#reading-form [name=capacity]").fill("400")
+        self.q(".search-cost summary").click()
+        self.q("#reading-form [name=states]").fill("1")
+        self.button("重算路径")
+        expect(self.q("#review-plan")).to_contain_text("搜索上限已到")
+        self.q("#reading-form [name=states]").fill("2048")
+        self.q("#add-target").select_option("rule")
+        expect(self.q("#review-plan")).to_contain_text("3 条 · 216 字节")
+        self.q("#add-target").select_option("home-check")
+        expect(self.q("#review-plan")).to_contain_text("当前预算不足")
+        self.q("#reading-form [name=items]").fill("6")
+        self.button("重算路径")
+        expect(self.q(".plan-order li")).to_have_count(6)
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_reading_replans_after_archiving_an_alternate(self):
+        self.page.set_viewport_size({"width": 360, "height": 740})
+        self.nav("map")
+        self.q("#map-near .jump").filter(has_text="另一份验收回执").click()
+        self.button("归档")
+        self.button("确认归档")
+        expect(self.q("#panel")).to_be_hidden()
+        self.button("按预算复核")
+        expect(self.q("#review-plan")).to_contain_text("当前预算不足")
+        self.q("#reading-form [name=items]").fill("4")
+        self.button("重算路径")
+        expect(self.q(".plan-order li")).to_have_count(4)
+        expect(self.q("#review-plan")).to_contain_text("核对文件内容")
+        self.button("读这 4 条原文")
+        expect(self.q("#originals .original")).to_have_count(4)
+        self.assertLessEqual(self.q("#panel").evaluate("e=>e.scrollWidth"), 360)
+
     def test_archive_keeps_evidence_and_challenge_keeps_other_route(self):
         self.nav("map")
         self.q('.map-card[data-id="signed"]').click()
@@ -289,6 +335,58 @@ class BrowserTests(unittest.TestCase):
         expect(self.q(".skill")).to_contain_text("还要独立复核")
         expect(self.q("#check-skill")).to_have_count(0)
 
+    def test_trial_details_and_outcome_are_separate_from_the_prediction(self):
+        self.nav("skills")
+        self.q(".samples button").nth(3).click()
+        expect(self.q(".trial-facts")).to_contain_text("能够读回")
+        expect(self.q(".trial-facts")).to_contain_text("未通过")
+        expect(self.q(".trial-facts")).to_contain_text("3 种 → 2 种")
+        self.page.keyboard.press("Escape")
+        self.button("核对条件")
+        expect(self.q("#skill-result button")).to_have_count(0)
+        for box in self.q("#check-skill select").all():
+            box.select_option("yes")
+        before = self.session.store.read().head
+        self.button("核对条件")
+        self.button("登记这次结果")
+        expect(self.q(".trial-field")).to_have_count(3)
+        boxes = self.q(".trial-field select")
+        expect(boxes.nth(0)).to_have_value("")
+        expect(boxes.nth(1)).to_have_value("yes")
+        expect(boxes.nth(2)).to_have_value("yes")
+        expect(self.q("[name=passed]")).to_have_value("")
+        expect(self.q("[name=split]")).to_have_value("")
+        self.assertEqual(self.session.store.read().head, before)
+        self.q("[name=title]").fill("同版本的新反例")
+        self.q("[name=source]").fill("held-failure-001")
+        self.q("[name=body]").fill("读回一致，验收却未通过。")
+        self.q("[name=event]").fill("文件交付")
+        self.q("[name=split]").select_option("check")
+        self.q("[name=passed]").select_option("no")
+        boxes.first.select_option("yes")
+        self.submit()
+        expect(self.q(".skill")).to_contain_text("独立复核未通过")
+        expect(self.q(".skill .recheck")).to_contain_text("同版本的新反例")
+        expect(self.q(".transfer")).not_to_contain_text("同版本的新反例")
+        expect(self.q("#check-skill")).to_have_count(0)
+
+    def test_save_is_reachable_and_defaults_follow_the_session_clock(self):
+        from datetime import timedelta
+
+        self.session.clock = lambda: NOW + timedelta(minutes=21)
+        self.page.set_viewport_size({"width": 360, "height": 740})
+        self.button("记一笔")
+        expect(self.q("#save")).to_be_in_viewport()
+        expect(self.q("[name=time]")).to_have_value("2026-12-15T22:51")
+        self.q("[name=title]").fill("傍晚的练习")
+        self.q("[name=body]").fill("天还亮着。")
+        self.q("[name=event]").fill("记录一天")
+        self.q("[name=expression]").fill("0.7")
+        self.submit()
+        self.q(".entry").filter(has_text="傍晚的练习").click()
+        expect(self.q("#panel")).to_contain_text("对外表达 0.7")
+        expect(self.q("#panel")).to_contain_text("偏差未知")
+
     def test_context_preview_charges_for_provenance(self):
         self.nav("handover")
         self.button("复核并预览")
@@ -391,7 +489,55 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("#panel-title")).to_have_text("试验室 · 小试验")
         self.button("看关系")
         expect(self.q(".map-card")).to_have_count(1)
+        expect(self.q(".map-card")).to_contain_text("试验室")
         expect(self.q("#main h1")).to_have_text("关系画布")
+
+    def test_large_event_stays_navigable_without_loading_every_hidden_row(self):
+        from lingshu.adapters.journal import MemoryStore
+        from lingshu.kernel import Change, Note, Scope
+
+        s = Session(MemoryStore(Scope("sample", "owner")), clock=lambda: NOW)
+        rows = tuple(
+            Change(
+                "add",
+                note=Note(
+                    f"r{i}",
+                    "diary",
+                    "message",
+                    f"观察 {i}",
+                    "今天的小树有变化。",
+                    "叶片",
+                    NOW,
+                    "self",
+                ),
+            )
+            for i in range(121)
+        )
+        s.engine().submit(rows, expected=s.store.read().head, token="one", known=NOW)
+        self.http.session = s
+        self.page.set_viewport_size({"width": 360, "height": 740})
+        self.page.reload()
+        expect(self.q(".hero-stats")).to_contain_text("121 条记忆")
+        self.button("逐条看")
+        expect(self.q(".entry")).to_have_count(50)
+        self.q(".timeline-items .row-pages select").first.select_option("2")
+        expect(self.q(".entry")).to_have_count(21)
+        self.nav("diary")
+        expect(self.q(".list .record")).to_have_count(50)
+        self.q(".list .row-pages select").last.select_option("2")
+        expect(self.q(".record").last).to_contain_text("观察 0")
+        self.q(".record").last.click()
+        expect(self.q("#panel .record")).to_have_count(0)
+        self.q(".related summary").click()
+        expect(self.q("#panel .record")).to_have_count(50)
+        self.q("#panel .row-pages [aria-label=下一页]").first.click()
+        expect(self.q("#panel .record").first).to_contain_text("观察 70")
+        self.assertLessEqual(self.q("#panel").evaluate("e=>e.scrollWidth"), 360)
+        self.page.keyboard.press("Escape")
+        expect(self.q(".list .record")).to_have_count(21)
+        self.assertLessEqual(
+            self.page.evaluate("document.documentElement.scrollWidth"), 360
+        )
 
     def test_local_persistence_after_restart(self):
         from tempfile import TemporaryDirectory

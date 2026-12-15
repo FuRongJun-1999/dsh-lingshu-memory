@@ -1,5 +1,6 @@
 import { icon as i, esc as h, logo, landscape } from './icons.js';
 import { drawMap } from './map.js';
+import { openReading } from './reading.js';
 import { mountForm, confirmAction } from './forms.js';
 
 const $ = (s) => document.querySelector(s),
@@ -21,7 +22,11 @@ const errors = {
   missing_reference: '缺少当前可见的依据',
   not_promise: '只有承诺可以结案',
   unconfirmed_revision: '更正需采用已核实的材料。更改反证的对象或前提，要先显式撤回原反证',
-  trial_lineage: '不能通过更正改变试验的分组或来源',
+  trial_lineage: '同一来源不能跨组、跨版本使用。请核实原试验来源。',
+  time: '请核对时间。截止时刻必须晚于生效时刻。',
+  effective_time: '新版本不能早于原来的生效时间，请核对发生时间。',
+  trial: '请核对试验来源、名称、版本和条件。',
+  journal_limit: '账本已到容量上限，无法继续写入。请保留原始文件，另建资料库。',
   missing_target: '找不到当前版本，请重新选择',
   stale_target: '这条记忆已经更新',
   future_observation: '发生时间不能晚于当前时刻',
@@ -172,6 +177,57 @@ const row = (
   <span class="grow"><strong>${h(r.title)}</strong><small>${h(sub || [partName(r), r.event, pretty(r.time) + ' ' + clock(r.time)].join(' · '))}</small></span>
   ${r.use === 'ready' && marks[r.role] ? tag(marks[r.role], r.role === 'duty' ? 'amber' : 'violet') : stateTag(r)}${i('right', 15)}</button>`;
 
+// Render only a page of rows. The surrounding counts still describe the full set.
+function pageRows(host, entries, draw, size = 50) {
+  if (!host || !entries.length) return;
+  if (entries.length <= size) {
+    host.innerHTML = entries.map((entry) => draw(entry)).join('');
+    return;
+  }
+  const count = Math.ceil(entries.length / size);
+  const controls = `<div class="row-pages">
+    <button type="button" class="ib" aria-label="上一页">${i('left', 15)}</button>
+    <select aria-label="跳到记录范围">${Array.from({ length: count }, (_, index) => `<option value="${index}">第 ${index * size + 1}–${Math.min(entries.length, (index + 1) * size)} 条</option>`).join('')}</select>
+    <small>共 ${entries.length} 条</small>
+    <button type="button" class="ib" aria-label="下一页">${i('right', 15)}</button></div>`;
+  host.innerHTML = controls + '<div class="paged-body"></div>' + controls;
+  const bars = [...host.querySelectorAll('.row-pages')];
+  const body = host.querySelector('.paged-body');
+  let index = 0;
+  function show(idx, move = false) {
+    index = idx;
+    body.innerHTML = entries
+      .slice(index * size, (index + 1) * size)
+      .map((entry) => draw(entry))
+      .join('');
+    for (const bar of bars) {
+      bar.querySelector('select').value = String(index);
+      bar.firstElementChild.disabled = index === 0;
+      bar.lastElementChild.disabled = index === count - 1;
+    }
+    if (move) {
+      bars[0].querySelector('select').focus({ preventScroll: true });
+      bars[0].scrollIntoView({ block: 'start' });
+    }
+  }
+  for (const bar of bars) {
+    bar.firstElementChild.onclick = () => show(index - 1, true);
+    bar.lastElementChild.onclick = () => show(index + 1, true);
+    bar.querySelector('select').onchange = (e) => show(Number(e.target.value), true);
+  }
+  show(0);
+}
+
+function onExpand(section, entries, draw = row) {
+  if (!section) return;
+  section.ontoggle = () => {
+    if (section.open) {
+      pageRows(section.lastElementChild, entries, draw);
+      section.ontoggle = null;
+    }
+  };
+}
+
 function notice(text) {
   const node = panel.open ? $('#panel-message') : $('#notice');
   if (!node) return;
@@ -319,8 +375,9 @@ function impacts(value) {
  <p class="muted tiny">仅含已填的重复使用机会、重建、核验与维护费。责任和感受单列。</p>`;
 }
 function home() {
+  const todayIds = new Set(data.day.keys);
   const items = records
-    .filter((r) => current(r) && data.day.keys.includes(r.id))
+    .filter((r) => current(r) && todayIds.has(r.id))
     .sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
   const events = new Map();
   for (const r of items) {
@@ -340,17 +397,15 @@ function home() {
   const next = records
     .filter((r) => current(r) && r.kind === 'promise' && r.due)
     .sort((a, b) => Date.parse(a.due) - Date.parse(b.due));
-  const line = entries
-    .map((group) => {
-      const r = group.find((t) => t.kind === 'message') || group[0],
-        warn = group.find((m) => m.use !== 'ready');
-      return `<button class="entry" data-action="detail" data-id="${r.id}">
-    <time>${clock(group[0].time)}</time><span class="track">${tile(r.part, r.role === 'personal' ? 'heart' : r.part)}</span>
+  const line = (group) => {
+    const r = group.find((t) => t.kind === 'message') || group[0],
+      warn = group.find((m) => m.use !== 'ready');
+    return `<button class="entry" data-action="detail" data-id="${r.id}">
+    <time>${clock(r.time)}</time><span class="track">${tile(r.part, r.role === 'personal' ? 'heart' : r.part)}</span>
     <span class="grow"><strong>${h(r.title)}</strong>
     <small>${h(grouped ? r.event : partName(r))}${group.length > 1 ? ' · ' + group.length + ' 条关联记忆' : ''}${r.score ? ' · 印象 ' + scoreLabel(r.score) : ''}</small></span>
     ${warn ? tag(statuses[warn.use], 'amber') : group.some((t) => t.role === 'duty') ? tag('责任依据', 'amber') : r.role === 'personal' ? tag('珍藏', 'violet') : tag(kindLabel(r.part, r.kind), r.part)}${i('right', 15)}</button>`;
-    })
-    .join('');
+  };
   const score = peak ? scoreLabel(peak.score) : '—';
   main.innerHTML = `<section class="landscape">${landscape()}
   <div class="hero-copy"><div class="date-caption">${i('calendar', 15)} ${dayLabel(data.at)}</div>
@@ -361,7 +416,7 @@ function home() {
   <div class="home-grid">
     <section class="paper timeline">
       <div class="section-top"><h2>经历与变化</h2><div class="toggle">${[true, false].map((g) => `<button type="button" aria-pressed="${g === grouped}" data-action="group" data-id="${g ? 'event' : 'all'}">${g ? '按事件' : '逐条看'}</button>`).join('')}</div></div>
-      ${line || empty('这一天还没有记录', '可以先写一句话，也可以选其他日期查看。', btn('view', '全部记忆', 'diary', '', 'all'))}
+      <div class="timeline-items">${entries.length ? '' : empty('这一天还没有记录', '可以先写一句话，也可以选其他日期查看。', btn('view', '全部记忆', 'diary', '', 'all'))}</div>
       <div class="section-foot">${btn('view', '查看全部记忆', 'arrow', 'link', 'all')}${items.length ? btn('view', '打开画布', 'map', 'link', 'map') : ''}</div>
     </section>
     <div class="side-stack">
@@ -373,10 +428,7 @@ function home() {
     <div class="legend"><span>文字新颖度 ${fmt(peak.score.novelty)}</span><span>情绪偏差 ${peak.score.deviation === null ? '未知' : fmt(peak.score.deviation)}</span></div>
     ${
       candidates.length > 1
-        ? `<details class="more-candidates"><summary>另有 ${candidates.length - 1} 句可能并列或更高</summary>${candidates
-            .slice(1)
-            .map((r) => row(r, '印象 ' + scoreLabel(r.score)))
-            .join('')}</details>`
+        ? `<details class="more-candidates"><summary>另有 ${candidates.length - 1} 句可能并列或更高</summary><div></div></details>`
         : ''
     }</section>`
         : ''
@@ -398,12 +450,14 @@ function home() {
     }
     </div>
   </div>`;
+  pageRows($('.timeline-items'), entries, line);
+  onExpand($('.more-candidates'), candidates.slice(1), (r) => row(r, '印象 ' + scoreLabel(r.score)));
 }
 
 async function list(serial) {
+  const active = activePart()?.id;
   let shown = records.filter(
-    (r) =>
-      (page === 'all' || page === 'search' || r.part === activePart()?.id) && (history || current(r)),
+    (r) => (page === 'all' || page === 'search' || r.part === active) && (history || current(r)),
   );
   let extra = '';
   if (page === 'search') {
@@ -433,7 +487,28 @@ async function list(serial) {
       dates(),
     ) +
     `<div class="list-filters"><b>${shown.length} 条记录</b>${archive()}${timeChoice()}</div>${extra}
- <section class="paper list">${shown.map((r) => row(r)).join('') || empty('没有找到匹配的记录', '检查日期、归档范围和启用的插件。', btn('view', '查看插件', 'plugin', '', 'plugin'))}</section>`;
+ <section class="paper list">${shown.length ? '' : empty('没有找到匹配的记录', '检查日期、归档范围和启用的插件。', btn('view', '查看插件', 'plugin', '', 'plugin'))}</section>`;
+  pageRows($('.paper.list'), shown, row);
+}
+
+function trialFacts(r, t) {
+  if (!t) return '';
+  const split = { learn: '学习', check: '独立复核', transfer: '换任务' }[t.split];
+  const skill = data.skills.find((s) => s.name === t.method && s.version === t.version);
+  const index = skill?.training.indexOf(r.id) ?? -1;
+  const before = skill?.alternatives[index],
+    after = skill?.alternatives[index + 1];
+  const counts =
+    index >= 0 && after !== undefined
+      ? `<p>按学习顺序，候选规则从 ${before} 种 → ${after} 种。${after && before ? '在既定候选中减少约 ' + fmt(Math.log2(before / after)) + ' 比特。' : '当前解释不能同时满足这些观察。'}</p>`
+      : '';
+  return `<section class="block trial-facts">
+    <div class="spread"><h3>${h(t.method)} · ${h(t.version)}</h3>${tag(split)}</div>
+    <p class="tiny">填写的事前可见条件</p>
+    <dl class="trial-table">${t.inputs.map(([name, yes]) => `<div><dt>${h(name)}</dt><dd>${yes ? '具备' : '缺少'}</dd></div>`).join('')}</dl>
+    <div class="spread"><b>实际结果</b>${tag(t.passed ? '通过' : '未通过', t.passed ? 'good' : 'amber')}</div>
+    ${counts}
+  </section>`;
 }
 
 async function detail(id, back = false) {
@@ -480,15 +555,17 @@ async function detail(id, back = false) {
    s
      ? `<section class="block"><div class="spread"><h3>当时的印象</h3><b class="score">${scoreLabel(s)} 分</b></div>
  <p>新颖度 ${fmt(s.novelty)}，本人情绪偏差${s.deviation === null ? '未知，保留范围' : ' ' + fmt(s.deviation)}。</p>
+ ${d.feeling.expression !== null ? `<p class="tiny">对外表达 ${fmt(d.feeling.expression)}，单列保存，不代替本人感受。</p>` : ''}
  <p class="tiny">${s.cold ? '第一条可比较原话，按全新计算。' : `${s.total} 组双字中，有 ${s.shared} 组在同一句前文中出现过。`}
  文字占 70%，情绪占 30%。</p>${s.previous ? jump(s.previous) : ''}</section>`
      : ''
  }
+ ${trialFacts(r, d.trial)}
  ${r.prior ? `<div class="cluster">上一版 ${jump(r.prior)}</div>` : ''}
  <section class="block">
  <div class="spread"><h3>证据与使用</h3>${live ? btn('focus', '看关系', 'map', 'link', id) : ''}</div>
  <p>${h(statuses[r.belief])} · ${h(statuses[r.use])}。${r.paths.length ? '一组内的条件需同时满足。' : r.use === 'ready' ? '依据为这条直接记录，仍须核实适用范围。' : '保留原话，不能据此直接行动。'}</p>
- ${displayPaths}${r.objections.length ? `<p class="danger-text">有反证</p>${references(r.objections)}` : ''}
+ ${displayPaths}${r.paths.length && available ? btn('reading', '按预算复核', 'paper', '', id) : ''}${r.objections.length ? `<p class="danger-text">有反证</p>${references(r.objections)}` : ''}
  ${r.against.length ? `<p>这条记录反驳了</p>${references(r.against)}` : ''}
  ${supporting.length ? `<p>依赖这条记录的结论</p>${references(supporting.map((x) => x.id))}` : ''}
  </section>
@@ -499,7 +576,7 @@ async function detail(id, back = false) {
  <p>重建成本 · ${d.cost.rebuild === null ? '未测' : fmt(d.cost.rebuild) + ' 分钟'}，复核${d.cost.verify === null ? '未测' : fmt(d.cost.verify) + ' 分钟'}。</p>
  <p>迁移价值 · ${r.kind === 'trial' ? '见方法与技能中的换任务结果。' : '跨任务效果未测。'}</p>
  <p>生存价值 · ${marks[r.role] || '未标记高影响后果'}。未知风险没有计入时间。</p></details>
- ${associated.length ? `<details class="block"><summary>同一事项 · 另有 ${associated.length} 条</summary>${associated.map((x) => row(x)).join('')}</details>` : ''}
+ ${associated.length ? `<details class="block related"><summary>同一事项 · 另有 ${associated.length} 条</summary><div></div></details>` : ''}
  ${
    writable
      ? `<div class="actions">
@@ -513,6 +590,7 @@ async function detail(id, back = false) {
  }
  </div>`,
   );
+  onExpand(panel.querySelector('.related'), associated);
   if (d.impact)
     panel.querySelectorAll('[data-scope]').forEach(
       (el) =>
@@ -538,7 +616,9 @@ const skillStatus = {
   disputed: '依据受挑战',
   schema: '条件定义不一致',
 };
+let checkedFields = null;
 function skills() {
+  checkedFields = null;
   const group = data.skills;
   const entry = heading(
     '方法与技能',
@@ -566,13 +646,13 @@ function skills() {
     )
     .join('');
   const proof = (label, ids) =>
-    `<details class="block"><summary>${label} · ${ids.length} 条</summary>${ids.map((id) => row(byId.get(id))).join('')}</details>`;
+    `<details class="block trial-group"><summary>${label} · ${ids.length} 条</summary><div></div></details>`;
   main.innerHTML =
     entry +
     `<div class="two-col skill-grid"><div class="side-stack"><div class="paper menu-list">${options}</div> <section class="paper transfer"><h3>换任务以后</h3>
  <p>${usable && ready ? '与实际结果相符 ' + s.transfer_hits + ' / ' + usable + ' 次。' : '尚无可用的迁移读数。'}${usable !== s.transfer_hits && ready ? '存在错误类比，保留原适用范围。' : ''}</p>
  ${s.transfer_unverified.length ? `<p>下列换任务样本仍需核实，未计入命中率。</p>${references(s.transfer_unverified)}` : ''}
- ${s.failures.length ? `<p class="danger-text">结果不符的例子</p>${references(s.failures)}` : ''}</section>
+ ${ready && s.failures.length ? `<p class="danger-text">结果不符的例子</p>${references(s.failures)}` : ''}</section>
 </div><article class="paper skill">
  <div class="spread"><h2>${h(s.name)}</h2>${tag(skillStatus[s.status], ready ? 'good' : 'amber')}</div>
  <p class="muted">学习 ${s.training.length} 条 · 独立复核 ${s.held.length} 条 · 版本 ${h(s.version)}</p>
@@ -595,6 +675,7 @@ function skills() {
      : ''
  }
  ${s.split_results.length ? `<section class="block"><h3>同样的条件，不同的结果</h3><p>先查记录是否准确、环境是否改变，或有没有遗漏条件。两条记录还不足以确定原因。</p>${references(s.split_results)}</section>` : ''}
+ ${s.status === 'failed_check' && s.failures.length ? `<section class="block recheck"><h3>原任务的反例</h3><p>下列核验结果与候选规则不符，暂停试用。请检查条件和原始记录。</p>${references(s.failures)}</section>` : ''}
  ${s.gaps.length ? `<p class="caution">待补 · ${s.gaps.map(h).join('、')}</p>` : ''}
  ${
    tryNow
@@ -605,10 +686,16 @@ function skills() {
      : ''
  }
  ${proof('提炼条件用的材料', s.training)}${proof('另留的核验材料', s.held)}${proof('换任务的试验', s.transfer)}</article></div>`;
+  main
+    .querySelectorAll('.trial-group')
+    .forEach((section, index) =>
+      onExpand(section, [s.training, s.held, s.transfer][index], (key) => row(byId.get(key))),
+    );
   if (!tryNow) return;
   let token = 0;
   const clear = () => {
     token++;
+    checkedFields = null;
     $('#skill-result').replaceChildren();
   };
   $('#check-skill').oninput = clear;
@@ -630,8 +717,9 @@ function skills() {
         unknown: '先补查',
         conditions_met: '条件齐全。请另行核对实际交付结果。',
       };
+      checkedFields = ['conditions_met', 'missing'].includes(r.status) ? values : null;
       $('#skill-result').innerHTML =
-        `<p class="callout">${h(words[r.status])} ${r.gaps.map(h).join('、')}</p>`;
+        `<p class="callout">${h(words[r.status])} ${r.gaps.map(h).join('、')}</p>${checkedFields ? btn('outcome', '登记这次结果', 'plus') : ''}`;
     } catch (err) {
       fail(err);
     }
@@ -781,6 +869,7 @@ function render() {
   else if (page === 'map') {
     unmount = drawMap({
       main,
+      partName,
       records: records.filter((r) => r.state === 'live'),
       focus,
       mapAll,
@@ -860,6 +949,20 @@ async function action(a, id) {
     return;
   }
   if (a === 'detail') return detail(id);
+  if (a === 'reading') {
+    detailSerial++;
+    return openReading({
+      panel,
+      showPanel,
+      panelHead,
+      mini,
+      start: id || focus,
+      back: !!id,
+      records,
+      review: (q) => api('reading', { ...context(), ...q }),
+      fail,
+    });
+  }
   if (a === 'match') {
     mode = id;
     render();
@@ -902,16 +1005,35 @@ async function action(a, id) {
     if (await confirmAction(a, byId.get(id))) await save({ op: a, target: id });
     return;
   }
-  if (['correct', 'change', 'new', 'challenge', 'trial', 'probe'].includes(a)) {
+  if (['correct', 'change', 'new', 'challenge', 'trial', 'probe', 'outcome'].includes(a)) {
+    const application = a === 'outcome' ? checkedFields : null;
+    if (a === 'outcome' && !application) return;
+    const currentRevision = revision,
+      seq = ++detailSerial,
+      skill = data.skills[activeSkill];
     const prior = id ? await api('detail', { ...context(), id }) : null;
+    const { now } = await api('clock');
+    if (
+      currentRevision !== revision ||
+      seq !== detailSerial ||
+      (application && application !== checkedFields) ||
+      data.skills[activeSkill] !== skill
+    )
+      return;
+    if (now.slice(0, 10) !== today()) {
+      await load();
+      notice('已跨过午夜，日期已刷新，请核对后重新打开。');
+      return;
+    }
     mountForm({
       panel,
       showPanel,
       panelHead,
-      data,
+      data: { ...data, now },
       prior,
-      op: a === 'probe' ? 'trial' : a,
-      selectedMethod: data.skills[activeSkill],
+      application,
+      op: a === 'probe' || application ? 'trial' : a,
+      selectedMethod: skill,
       probe: a === 'probe',
       records,
       kindLabel,

@@ -14,6 +14,7 @@ from ..demo import ZONE, seed
 from ..kernel import Engine, Horizon, Query, Scope
 from ..kernel.ledger import change_from, sequence
 from ..kernel.model import check, key
+from ..plugins import reading
 from ..plugins.context import Request as ContextRequest
 from ..plugins.context import prepare
 from ..plugins.handover import handover
@@ -177,6 +178,8 @@ class Session:
             check(not self.paused, "paused")
             if op != "state":
                 check(args.get("config") == self.config, "stale_settings")
+            if op == "clock":
+                return {"now": self.now().isoformat()}
             if op == "hint":
                 what = date_hint(args["phrase"], self.now().date())
                 return {
@@ -211,6 +214,23 @@ class Session:
             horizon = self._horizon(args, now)
             if op in ("skill", "packet"):
                 check(horizon == Horizon(now, now), "historical")
+            if op == "reading":
+                request = reading.Request(
+                    sequence(args["targets"]),
+                    args["items"],
+                    args["capacity"],
+                    args.get("states", 2048),
+                )
+                if "picked" in args:
+                    result, rows = reading.read_selected(
+                        e,
+                        request,
+                        horizon,
+                        expected=args["head"],
+                        picked=sequence(args["picked"]),
+                    )
+                    return {**asdict(result), "originals": [asdict(n) for n in rows]}
+                return asdict(reading.plan(e, request, horizon, expected=args["head"]))
             if op in ("bundle", "packet"):
                 if op == "packet":
                     capacity = args["capacity"]

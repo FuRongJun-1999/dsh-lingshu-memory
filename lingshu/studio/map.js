@@ -12,7 +12,6 @@ const words = {
   clear: '齐全',
   challenged: '受挑战',
 };
-const text = { diary: '日记', library: '图书馆', contacts: '联系人' };
 
 function graph(records, focus, whole, selected) {
   const rows = new Map(records.map((r) => [r.id, r]));
@@ -153,7 +152,7 @@ function wires(g, lost) {
   return `<svg class="wires" aria-hidden="true" width="${g.w}" height="${g.height}"><defs>${defs}</defs>${g.edges.map(line).join('')}</svg>`;
 }
 
-function card(p, focus, testing, removed, lost) {
+function card(p, focus, testing, removed, lost, partName) {
   const r = p.row,
     style = `left:${p.x}px;top:${p.y}px;width:${p.w}px;height:${p.h}px`;
   if (p.kind === 'gap') return `<div class="map-card gap" style="${style}">${i('warn')}${p.why}</div>`;
@@ -175,12 +174,13 @@ function card(p, focus, testing, removed, lost) {
     ? `data-mask="${p.id}" aria-pressed="${removed.has(p.id)}"`
     : 'data-action="detail"';
   return `<button class="map-card ${lost.has(p.id) ? 'sim-loss' : ''} ${select ? 'selectable' : ''} ${r.part} ${p.id === focus ? 'target' : ''}" style="${style}" ${press} data-id="${p.id}" title="${h(r.title)}">
-  <span>${i(r.part, 15)}${text[r.part] || h(r.part)}${r.archived ? ' · 已归档' : ''} <small class="${r.use !== 'ready' ? 'alert' : ''}">${stamp}</small></span>
+  <span>${i(r.part, 15)}${h(partName(r))}${r.archived ? ' · 已归档' : ''} <small class="${r.use !== 'ready' ? 'alert' : ''}">${stamp}</small></span>
   <strong>${h(r.title)}</strong><small>${r.paths.length > 1 ? r.paths.length + ' 套替代依据 · ' : ''}${h(r.event)}</small></button>`;
 }
 
 export function drawMap({
   main,
+  partName,
   records,
   focus,
   mapAll,
@@ -193,7 +193,11 @@ export function drawMap({
   omit,
   fail,
 }) {
-  const title = heading('关系画布', '从左向右读。每组内的条件须同时满足，多组之间可替代。');
+  const title = heading(
+    '关系画布',
+    '从左向右读。每组内的条件须同时满足，多组之间可替代。',
+    records.length ? btn('reading', '按预算复核', 'paper') : '',
+  );
   if (!records.length) {
     main.innerHTML = title + empty('还没有可画的记忆', '启用一个部件或新建记忆。');
     return () => {};
@@ -235,7 +239,7 @@ export function drawMap({
   function paint() {
     world.innerHTML =
       wires(g, lost) +
-      Array.from(g.points.values(), (p) => card(p, focus, testing, removed, lost)).join('');
+      Array.from(g.points.values(), (p) => card(p, focus, testing, removed, lost, partName)).join('');
   }
   function resetTest() {
     seq++;
@@ -245,6 +249,7 @@ export function drawMap({
     feedback.textContent = testing
       ? '点选虚线框中的依据，试着同时拿掉它们。目标保持不变，试算不改动记忆。'
       : '';
+    main.querySelector('[data-action=reading]').disabled = testing || g.root.archived;
     $('#whatif').setAttribute('aria-pressed', String(testing));
     $('#whatif').innerHTML = i('undo', 16) + (testing ? '退出试算' : '试算遗忘');
     paint();

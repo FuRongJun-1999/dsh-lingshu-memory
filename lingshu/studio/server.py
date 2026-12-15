@@ -15,6 +15,7 @@ ASSETS = {
     "theme.css": "text/css",
     "app.js": "text/javascript",
     "map.js": "text/javascript",
+    "reading.js": "text/javascript",
     "forms.js": "text/javascript",
     "icons.js": "text/javascript",
 }

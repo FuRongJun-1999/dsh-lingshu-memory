@@ -35,6 +35,7 @@ export function mountForm({
   op,
   selectedMethod,
   probe,
+  application,
   records,
   kindLabel,
   origins,
@@ -91,8 +92,7 @@ export function mountForm({
     selectedMethod &&
     records.find(
       (r) =>
-        r.kind === 'trial' &&
-        [...selectedMethod.training, ...selectedMethod.held, ...selectedMethod.transfer].includes(r.id),
+        r.id === (selectedMethod.training[0] || selectedMethod.held[0] || selectedMethod.transfer[0]),
     );
   const ids = linkedPaths.map((p) => new Set(p));
   const identifier = crypto.randomUUID();
@@ -100,7 +100,7 @@ export function mountForm({
   const sampleTitle = challenge ? '复核「' + old.title + '」' : editing ? old.title : '';
   showPanel(
     panelHead(header) +
-      `<form id="write" class="panel-body">
+      `<form id="write" class="panel-body"><div class="inputs-scroll">
   <p class="muted">${{ new: '把原话和出处一起存下。可在下方补充条件与费用。', correct: '修订原来就记错的内容，生效日沿用原记录，保留更正前后的版本。', change: '以前的记录仍适用于过去。从新时间起使用这一版。', trial: '选择事先指定的分组。同一个试验来源不能同时用于提炼和验证。', challenge: '保留原记录，让这条新证据单独进入复核。' }[op]}</p>
   ${challenge ? `<p class="callout">针对　${h(old.title)}</p>` : ''}
   <div class="fields pair" ${trial ? 'hidden' : ''}><label>部件<select name="part" ${fixed ? 'disabled' : ''}>${parts}</select></label>
@@ -118,7 +118,8 @@ export function mountForm({
       ? `<section class="block">
     <div class="fields pair"><label>方法名称<input name="method" required maxlength="80" value="${h(selectedMethod?.name || '')}" placeholder="例如，文件交付核验"></label>
     <label>版本<input name="version" value="${h(selectedMethod?.version || 'v1')}" pattern="[A-Za-z0-9][A-Za-z0-9_.\\-]{0,95}" required></label></div>
-    <div class="fields pair"><label>事先分组${pick('split', ['learn', 'check', 'transfer'], 'learn', { learn: '学习', check: '独立复核', transfer: '换任务' })}</label>
+    ${application ? '<p class="callout">带入了刚才核对的条件。请核实本次实际输入，另填实际结果。仅限事先另留的核验样本或换任务记录。</p>' : ''}
+    <div class="fields pair"><label>事先分组${application ? '<select name="split" required><option value="">请选择事先确定的用途</option><option value="check">独立复核</option><option value="transfer">换任务</option></select>' : pick('split', ['learn', 'check', 'transfer'], 'learn', { learn: '学习', check: '独立复核', transfer: '换任务' })}</label>
     <label>实际结果<select name="passed" required><option value="">请选择实际结果</option><option value="yes">通过</option><option value="no">未通过</option></select></label></div>
     <h3>事前能看到的条件</h3>${probe ? '<p class="tiny">已按待验证的情形预填，请按实际情况逐项更正。</p>' : ''}<div id="conditions"></div><button type="button" id="append-condition" class="btn">增加一个条件</button>
    </section>`
@@ -144,9 +145,10 @@ export function mountForm({
    <div class="fields pair">${num('acquisition', '首次取得', costs.acquisition)}${num('maintenance', '额外维护', costs.maintenance ?? 0)}</div>
    <div id="goal-costs" hidden><p class="tiny">每个独立用途只在一项目标上计费。</p><div class="fields pair">${num('rebuild', '忘记后重建', costs.rebuild)}${num('verify', '持有时复核', costs.verify)}</div>${num('chance', '使用机会（0 到 1）', costs.chance, 1)}</div>
   </details>
-  <p class="tiny" id="hint-edit"></p>
+  </div><div class="save-bar">
+  <p class="tiny" id="hint-edit" role="alert"></p>
   <div class="actions"><button type="button" class="btn" data-action="dismiss">取消</button>
-    <button id="save" class="btn primary" type="submit">${editing ? '保存新版本' : data.demo ? '保存到示例' : '保存记忆'}</button></div>
+    <button id="save" class="btn primary" type="submit">${editing ? '保存新版本' : data.demo ? '保存到示例' : '保存记忆'}</button></div></div>
   </form>`,
     true,
   );
@@ -204,7 +206,7 @@ export function mountForm({
         b.className = 'btn';
         b.textContent = val;
         b.onclick = () => {
-          f.due.value = val + 'T09:00';
+          f.due.value = val + 'T' + (f.due.value.slice(11, 16) || '09:00');
         };
         hint.append(b);
       }
@@ -272,6 +274,14 @@ export function mountForm({
       selectedMethod.probe.conditions.forEach(([name, yes]) => addField(name, yes ? 'yes' : 'no'));
       f.event.value = oldTrial?.event || '';
     } else addField();
+    if (application) {
+      f.method.readOnly = true;
+      f.version.readOnly = true;
+      f.event.value = oldTrial?.event || '';
+      $('#append-condition').disabled = true;
+      $('#save').disabled = true;
+      $('#conditions input').disabled = true;
+    }
     if (oldTrial && !probe) {
       api('detail', { head: data.head, at: data.at, known: data.known, id: oldTrial.id })
         .then((info) => {
@@ -283,7 +293,19 @@ export function mountForm({
           )
             return;
           $('#conditions').replaceChildren();
-          info.trial.inputs.forEach(([name]) => addField(name));
+          info.trial.inputs.forEach(([name]) => {
+            const value = application && Object.hasOwn(application, name) ? application[name] : null;
+            addField(name, value === null ? '' : value ? 'yes' : 'no');
+          });
+          if (application) {
+            $('#conditions')
+              .querySelectorAll('button')
+              .forEach((el) => (el.hidden = true));
+            $('#conditions')
+              .querySelectorAll('input')
+              .forEach((el) => (el.readOnly = true));
+            $('#save').disabled = false;
+          }
         })
         .catch(fail);
     }
@@ -365,9 +387,9 @@ export function mountForm({
       await save({ op: editing ? op : 'add', target: editing ? old.id : null, note: n }, identifier);
     } catch (e) {
       if (!form.isConnected) return;
-      if (e.code === 'stale_snapshot') {
+      if (e.code === 'stale_snapshot' || e.code === 'stale_settings') {
         show(
-          '另一处已经修改资料。原话暂留在这个窗口，请先复制需要保留的内容，刷新后核对最新记录再填写。',
+          '另一处已修改资料或插件设置。原话暂留在这个窗口，请先复制需要保留的内容，刷新后核对最新记录再填写。',
         );
         const b = document.createElement('button');
         b.type = 'button';

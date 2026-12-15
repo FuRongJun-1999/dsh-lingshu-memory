@@ -46,7 +46,7 @@ export const icon = (name, size = 18) =>
   '" height="' +
   size +
   '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
-  (paths[name] || paths.paper) +
+  (Object.hasOwn(paths, name) ? paths[name] : paths.paper) +
   '"/></svg>';
 export const esc = (v) =>
   String(v ?? '')
