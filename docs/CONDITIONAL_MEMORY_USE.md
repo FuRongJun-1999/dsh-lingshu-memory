@@ -160,6 +160,60 @@ assert agenda(view, "pickup-B").status == "completed"
 
 `agenda` 按事项编号检查。仅 `today` 可作为提醒依据，仍须有单独的整句许可。`upcoming`、`past`、`completed`、`cancelled`、无效日期、冲突、过期和未知都不触发。`revise_due` 返回一条新记录，宿主负责在追加前核对最新版本并持久化。当天改期从当天生效。多份并行依据、计划中的后续变更、临时条目、版本不符和已经结案都须另行复核。没有闹钟、自动外发、重复周期、时分或跨时区推算。
 
+### 先看说话那一天，再算「下周二」
+
+同事周日写下「下周二归还展板」，你到周三才翻到留言。拿周三当起点，就会多算一周。宿主应从有权查看的原文中选出短语，连同说话人的本地日期和当时可用的日历依据一起交给 `date_hint`。
+
+```mermaid
+flowchart LR
+  A[说话日和日期短语] --> B{有可用的算法或历表吗}
+  B -->|没有| C[保留未解短语]
+  B -->|有| D[列出未来窗口内的日期和依据]
+  D --> E{是否有歧义或只说了大概}
+  E -->|有| F[展示各个候选和疑点]
+  E -->|没有| G[展示待核对的日期]
+  F --> H[本人确认事项和履行日]
+  G --> H
+  H --> I[另行登记和核准提醒措辞]
+  style A fill:#dbeafe,color:#153455
+  style B fill:#fff0be,color:#693a08
+  style C fill:#ffe3dd,color:#77241a
+  style D fill:#d5f5e4,color:#154734
+  style E fill:#fff0be,color:#693a08
+  style F fill:#ffe3dd,color:#77241a
+  style G fill:#ece6ff,color:#39256a
+  style H fill:#d5f5e4,color:#154734
+  style I fill:#ece6ff,color:#39256a
+```
+
+```python
+from datetime import date
+from framework.date_hint import CalendarMark, date_hint
+
+spoken = date(2028, 2, 27)
+assert date_hint("下周二", spoken).options[0].on == date(2028, 2, 29)
+assert date_hint("月底", spoken).status == "approximate"
+assert date_hint("开幕日", spoken).status == "unresolved"
+a = CalendarMark("开幕日", date(2028, 3, 1), "hall")
+b = CalendarMark("开幕日", date(2028, 3, 2), "invitation")
+both = date_hint("开幕日前一天", spoken, marks=(a, b))
+assert both.status == "ambiguous"
+assert [p.on for p in both.options] == [date(2028, 2, 29), date(2028, 3, 1)]
+assert both.options[0].basis == a
+```
+
+| 状态 | 说明 |
+| --- | --- |
+| `candidate` | 算得一个候选日。同日的多份依据仍各存一条 |
+| `approximate` | 「月底」以月末日为查找线索。「开幕日前两天」按相减两天试算，也可能指一段时间 |
+| `ambiguous` | 返回多个不同日期，每条保留对应依据与近似标记 |
+| `outside` | 能算出日期，结果都不在说话次日起的三百六十六天内或超出支持的年份 |
+| `unresolved` | 没有可用的表达式规则或日历依据。可稍后补入历表再算 |
+
+可试「明天」「三天后」「本周三」「下个月最后一天」。一周从周一算起。「明早」「明晚」只取日。数字支持一到三位正整数或一到九十九的常用中文写法。年份限 1900 至 2199，短语限六十四个可打印字符，每次最多传六十四个可信历日。节日、农历日期和活动日都由宿主用 `CalendarMark` 指定，代码不会联网或自行猜测。宿主需要限定人、地点、历法、年份、有效版本和可见范围。
+
+这里只处理选出的一个短语。若原话是「取消下周二的展览」，单看「下周二」也能算对日期。登记前必须重新查看原话、后续变更和当事人的确认。候选不能直接作为约定或许可。详见[日期计算](<../framework/date_hint.py>)和[日期与提醒的衔接测试](<../tests/test_date_hint.py>)。
+
 ## 四、只找到追问时，给下一轮留一点预算
 
 翻聊天记录时，有时关键词都在问题里，回答只写了「多备两份」。先读排在前面的三轮。两路排名的各自前三名中，若至少两条也同时进入了这三轮，就先缩短窗口。对其中的追问可额外试读紧邻的一轮。其余情况下继续按排名填充。试读也算次数，补进的文字也占总预算。

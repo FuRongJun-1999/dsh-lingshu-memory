@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "de166a0fc2cfe24e8651de6cdef53b7b310807077a8708cafd4a15f72e2766ad",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "44b149f194695c5b216f31d95ab06c95fcf2761709253c59e537abf895bd0b15",
+    "context_acceptance.json": "3b53ed07ac840a1444ed18e0ae1715fa458508589029363fd6b16c94323f6d4a",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -22,6 +22,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "1adbb32aa7452181d6db7dbdf6fb78f4b0e97fdb3f22666478622945a1de143c",
-  "reason": "Bind C5 to optional precomputed turn sizes and separate length and body budgets. Only the selector and its additional size tests change the source inventory. All 22 checks and three demos have unchanged outcomes."
+  "previous_sha256": "1776a75e0a8a1702df2ac94319ba83b49bfcd9c8b2ff1f8c4330a868f9a79205",
+  "reason": "Bind C5 to standalone calendar review candidates and their date and reminder tests. Existing source digests, 22 behavioral checks and three demos are unchanged."
 }
