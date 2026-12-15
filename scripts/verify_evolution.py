@@ -26,7 +26,7 @@ if not sys.flags.isolated:
 
 from lingshu.adapters.journal import MemoryStore
 from lingshu.kernel import Change, Engine, Horizon, Note, Scope
-from lingshu.plugins import levels
+from lingshu.plugins import knowledge, levels
 from lingshu.plugins.search import builtins
 
 T = datetime(2025, 1, 1, 9, tzinfo=UTC)
@@ -176,6 +176,102 @@ def compare(rng, counter):
             else:
                 counter["first_fits"] += 1
         counter["packets"] += 1
+
+
+def graph(rng, counter):
+    """Independent synchronous fixed point with no objections or future roots.
+
+    Random cycles and cross-event links are allowed. Disable arbitrary originals
+    by archiving, vary completeness, then ask which previously usable records
+    lose their last support and which lose their last retrievable route.
+    """
+    ids = list("abcdefghij")
+    rows = {}
+    saved = set()
+    removed = frozenset(rng.sample(ids, rng.randint(1, 3)))
+    for k in ids:
+        others = [m for m in ids if m != k]
+        paths = ()
+        if k not in "ab" and rng.random() < 0.84:
+            paths = tuple(
+                dict.fromkeys(
+                    tuple(sorted(rng.sample(others, rng.randint(1, 3))))
+                    for _ in range(rng.randint(1, 3))
+                )
+            )
+        rows[k] = Note(
+            k,
+            "library",
+            "claim",
+            k,
+            "图例",
+            rng.choice(("甲", "乙")),
+            T,
+            "owner",
+            paths=paths,
+            role="review" if paths else "normal",
+            complete=rng.random() > 0.1,
+        )
+        if rng.random() < 0.23:
+            saved.add(k)
+    engine = Engine(MemoryStore(S), S, builtins())
+    head = engine.submit(
+        tuple(Change("add", note=n) for n in rows.values()),
+        expected=engine.store.read().head,
+        token="seed",
+        known=T,
+    ).digest
+    if saved:
+        engine.submit(
+            tuple(Change("archive", k) for k in sorted(saved)),
+            expected=head,
+            token="file",
+            known=T,
+        )
+    v = engine.snapshot(Horizon(T, T))
+
+    def derive(skip, event=None):
+        available = {
+            k
+            for k, n in rows.items()
+            if n.complete and k not in skip and (event is None or n.event == event)
+        }
+        grounded = set()
+        for _ in ids:
+            fresh = {
+                k
+                for k in available
+                if not rows[k].paths or any(set(p) <= grounded for p in rows[k].paths)
+            }
+            if fresh == grounded:
+                break
+            grounded = fresh
+        return grounded
+
+    for retrievable, mask in ((False, set()), (True, saved)):
+        before = derive(mask)
+        assert before == (v.readable() if retrievable else v.ready)
+        loss = before - derive(mask | removed)
+        assert loss == v.lost(removed, require_readable=retrievable)
+        counter["removals"] += 1
+    pending = {}
+    for event in ("甲", "乙"):
+        local = derive(saved, event)
+        assert local == v.readable(event)
+        for k, n in rows.items():
+            if n.event != event or not n.paths or k in saved:
+                continue
+            count = sum(set(p) <= local for p in n.paths)
+            if k not in local or count != len(n.paths):
+                pending[k] = (
+                    "review" if k not in local else "alternative",
+                    count,
+                    len(n.paths),
+                )
+    assert pending == {
+        item.id: (item.status, item.usable, item.total) for item in knowledge.pending(v)
+    }
+    counter["graphs"] += 1
 
 
 def cli(workspace, counter):
@@ -387,6 +483,8 @@ def main():
         and counter["first_fits"] > 0
         and counter["over_budget"] > 0
     )
+    for _ in range(400):
+        graph(rng, counter)
     with TemporaryDirectory() as folder:
         cli(Path(folder) / "practice", counter)
     print("EVOLUTION PASS", dict(counter))

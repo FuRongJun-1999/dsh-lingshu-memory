@@ -327,3 +327,32 @@ class ChangeReviewTests(unittest.TestCase):
         ):
             item = suggest(self.v, EVENT, msg, focus="old").candidates
             self.assertEqual([r.relation for r in item], [kind], msg)
+
+    def test_last_retrievable_route_is_distinct_from_last_support(self):
+        self.e.submit(
+            (Change("archive", "backup"),),
+            expected=self.v.head,
+            token="store-away",
+            known=NOW,
+        )
+        v = self.e.snapshot(Horizon(NOW, NOW))
+        candidate = suggest(v, EVENT, "周六改到六点", focus="old").candidates[0]
+        self.assertEqual(candidate.affected, ("child",))
+        self.assertEqual(candidate.unreadable, ("safe",))
+        self.assertIn("safe", v.readable())
+        confirm(
+            self.e,
+            expected=v.head,
+            token="shift",
+            now=NOW,
+            event=EVENT,
+            message="周六改到六点",
+            target="old",
+            fingerprint=candidate.fingerprint,
+            title="闭馆时间",
+            body="六点",
+        )
+        after = self.e.snapshot(Horizon(NOW, NOW))
+        self.assertIn("safe", after.ready)
+        self.assertNotIn("safe", after.readable())
+        self.assertNotIn("child", after.ready)

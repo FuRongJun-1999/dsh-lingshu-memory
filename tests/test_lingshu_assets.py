@@ -269,6 +269,7 @@ class AssetTests(unittest.TestCase):
         for invalid in (
             self.r.pack().replace("核对", "替换"),
             json.dumps(data | {"trusted": True}),
+            json.dumps(data | {"recipe": data["recipe"] | {"name": "\ud801"}}),
             "{}",
         ):
             with self.assertRaises(Rejected):
@@ -307,3 +308,42 @@ class AssetTests(unittest.TestCase):
         )
         commit(self.e, Change("restore", "v1-4"))
         self.assertFalse(inspect_queue())
+
+    def test_same_evidence_can_be_revisited_without_reusing_an_approval(self):
+        current = pin(self.e, self.r).ids[0]
+        positive = self.e.snapshot(H).live["v1-3"]
+        seen = [current]
+        bases = []
+        # A -> A+B -> A+B+C -> A+B. C is withdrawn. The last decision is
+        # supported by a familiar set of observations, but is a new approval.
+        for k in ("B", "C", None):
+            change = (
+                Change("add", note=replace(positive, id=k, source=k))
+                if k
+                else Change("withdraw", "C")
+            )
+            commit(self.e, change)
+            view = self.e.snapshot(H)
+            now = assets.catalog(view)[0]
+            self.assertEqual(now.status, "recheck")
+            bases.append(now.audit.basis)
+            receipt = assets.pin(
+                self.e,
+                self.r,
+                mode="local",
+                previous=current,
+                fingerprint=now.audit.fingerprint,
+                expected=view.head,
+                token=f"review-{len(seen)}",
+                now=T,
+            )
+            current = receipt.ids[0]
+            self.assertNotIn(current, seen)
+            seen.append(current)
+        self.assertEqual(bases[0], bases[2])
+        self.assertNotEqual(bases[1], bases[2])
+        self.assertEqual(
+            [r.status for r in assets.catalog(self.e.snapshot(H))],
+            ["ready", "superseded", "superseded", "superseded"],
+        )
+        self.assertEqual(assets.active(self.e.snapshot(H), current).recipe, self.r)

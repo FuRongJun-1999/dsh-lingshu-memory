@@ -341,6 +341,7 @@ async function changes(c) {
           <section><small>原记录 · 第 ${old.card.revision} 批</small><p class="raw-message">${h(old.body)}</p></section>
           <section><small>${h(label(choice.relation))}</small><p>${h(note)}</p>${choice.excerpt !== v.message ? `<p>相关原话 · ${h(choice.excerpt)}</p>` : ''}</section>
           <section><small>可能失去依据 · ${choice.affected.length} 条</small>${choice.affected.length ? refs(choice.affected) : '<p>当前没有其他结论只依赖这份材料。</p>'}</section>
+          ${choice.unreadable.length ? '<section><small>备用原件已归档 · ' + choice.unreadable.length + ' 条</small><p>结论仍有支持，但本次变更后将无法调齐可读原件。</p>' + refs(choice.unreadable) + '</section>' : ''}
         </div>
         <form class="ev-stack" id="ev-confirm">${
           drop
@@ -370,7 +371,7 @@ async function changes(c) {
             '已记录变化',
             (result) => {
               s.tab = 1;
-              s.id = choice.affected[0] || result.ids[0] || '';
+              s.id = choice.affected[0] || choice.unreadable[0] || result.ids[0] || '';
             },
           );
         });

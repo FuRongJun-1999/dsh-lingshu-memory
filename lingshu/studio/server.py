@@ -5,6 +5,7 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from secrets import compare_digest, token_hex
+from time import monotonic
 from webbrowser import open as open_browser
 
 from ..kernel.ledger import canonical, loads
@@ -74,6 +75,27 @@ class StudioHandler(BaseHTTPRequestHandler):
             data = data.replace(b"__SESSION_KEY__", self.server.secret.encode("ascii"))
         self.send_bytes(200, ASSETS[name], data)
 
+    def reject_post(self, status, reason):
+        # Closing with unread bytes can reset a local Windows connection before
+        # the caller receives the reason. Respond first, then discard a bounded
+        # remainder without decoding it or handing it to the owner session.
+        self.close_connection = True
+        self.respond(status, {"error": reason})
+        try:
+            remaining = min(int(self.headers.get("Content-Length", "0")), 1048576)
+        except ValueError:
+            return
+        deadline = monotonic() + 0.25
+        while remaining > 0:
+            left = deadline - monotonic()
+            if left <= 0:
+                break
+            self.connection.settimeout(left)
+            chunk = self.rfile.read1(min(remaining, 65536))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+
     def do_POST(self):
         key = self.headers.get("X-Lingshu", "")
         if (
@@ -84,11 +106,11 @@ class StudioHandler(BaseHTTPRequestHandler):
             or not key.isascii()
             or not compare_digest(key, self.server.secret)
         ):
-            return self.respond(403, {"error": "session"})
+            return self.reject_post(403, "session")
         try:
             size = int(self.headers.get("Content-Length", "-1"))
             if not 1 <= size <= 262144:
-                return self.respond(413, {"error": "size"})
+                return self.reject_post(413, "size")
             command = loads(self.rfile.read(size).decode("utf-8"))
             result = self.server.session.request(command)
         except Rejected as exc:

@@ -168,6 +168,12 @@ class View:
             {k: MappingProxyType(group) for k, group in groups.items()}
         )
 
+    @cached_property
+    def _retrievable(self):
+        if len(self._eligible) == len(self.ready):
+            return self.ready
+        return closure(self._eligible)
+
     def readable(self, event=None, *, witnesses=None):
         """Ground complete routes again using only retrievable originals.
 
@@ -175,19 +181,25 @@ class View:
         stand while a task has no route it may take into the next session.
         Retain global objections and ledger order even when narrowing the task.
         """
+        if event is None and witnesses is None:
+            return self._retrievable
         pool = self._eligible if event is None else self._events.get(event, {})
         return closure(pool, witnesses=witnesses)
 
-    def lost(self, removed: frozenset[str]):
+    def lost(self, removed: frozenset[str], *, require_readable=False):
         """Fixed policy, fixed objections. Removing evidence cannot restore a blocked assertion."""
         check(
             type(removed) is frozenset and removed <= self.live.keys(), "outside_view"
         )
-        affected = set(removed & self.ready)
+        check(type(require_readable) is bool, "selection")
+        # A filed-away alternative can sustain a claim but cannot supply an
+        # original to the next task. Re-evaluate each of those pools separately.
+        available = self.readable() if require_readable else self.ready
+        affected = set(removed & available)
         todo = list(affected)
         while todo:
             for target in self._reverse.get(todo.pop(), ()):
-                if target not in affected and target in self.ready:
+                if target not in affected and target in available:
                     todo.append(target)
                     affected.add(target)
         # Only grounded premises outside this region survive unconditionally.
@@ -198,6 +210,6 @@ class View:
             for n in graph.values()
             for path in n.paths
             for dep in path
-            if dep in self.ready and dep not in affected
+            if dep in available and dep not in affected
         }
         return frozenset(affected - closure(graph, seeds=external))

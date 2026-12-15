@@ -72,8 +72,8 @@ def unpack(blob):
         and set(info) == {"name", "version", "fields", "required", "steps", "boundary"},
         "recipe",
     )
-    check(data["checksum"] == digest([FORMAT, info]), "checksum")
-    return Recipe(
+    # Validate the declared field types and text before serializing them.
+    recipe = Recipe(
         info["name"],
         info["version"],
         sequence(info["fields"]),
@@ -81,6 +81,8 @@ def unpack(blob):
         sequence(info["steps"]),
         info["boundary"],
     )
+    check(data["checksum"] == digest([FORMAT, info]), "checksum")
+    return recipe
 
 
 @dataclass(frozen=True)
@@ -199,6 +201,12 @@ class Asset:
     audit: Audit | None
 
 
+def _approval_id(recipe, basis, source):
+    # The same trial set can recur after a withdrawal. Keep each approval
+    # distinct by including its pre-decision head, even with an identical basis.
+    return recipe.id + "." + digest([basis, source])[:24]
+
+
 def _open(view, row, *, skills=None):
     n = row.note
     previous = row.predecessor
@@ -208,7 +216,7 @@ def _open(view, row, *, skills=None):
         recipe = unpack(data["recipe"])
         check(
             key(data["basis"])
-            and n.id in (recipe.id, recipe.id + "." + data["basis"][:24])
+            and n.id in (recipe.id, _approval_id(recipe, data["basis"], n.source))
             and recipe.name == n.event
             and data["mode"] in ("local", "transfer"),
             "recipe",
@@ -300,6 +308,7 @@ def pin(engine, recipe, *, mode, previous, fingerprint, expected, token, now):
     )
     data = canonical({"recipe": recipe.pack(), "mode": mode, "basis": report.basis})
     edition = recipe.id
+    source = recipe.id
     if active:
         current = _open(view, active[0])
         if current.version == recipe.version:
@@ -311,7 +320,8 @@ def pin(engine, recipe, *, mode, previous, fingerprint, expected, token, now):
                 and current.mode == mode,
                 "new_version_required",
             )
-            edition += "." + report.basis[:24]
+            source = view.head
+            edition = _approval_id(recipe, report.basis, source)
     note = Note(
         edition,
         "library",
@@ -320,7 +330,7 @@ def pin(engine, recipe, *, mode, previous, fingerprint, expected, token, now):
         data,
         recipe.name,
         now,
-        recipe.id,
+        source,
         role="control",
         complete=False,
     )

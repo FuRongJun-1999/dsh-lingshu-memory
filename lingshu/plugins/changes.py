@@ -113,6 +113,7 @@ class Suggestion:
     excerpt: str
     reason: str
     affected: tuple[str, ...]
+    unreadable: tuple[str, ...]
     fingerprint: str
 
 
@@ -294,8 +295,14 @@ def suggest(view, event, message, *, focus=None, limit=8):
         relation = kind
         if kind == "cancel":
             relation = "close" if n.kind == "promise" else "cancel"
-        loss = view.lost(frozenset((n.id,))) - {n.id}
+        target = frozenset((n.id,))
+        loss = view.lost(target) - target
         affected = tuple(sorted(loss))
+        unreadable = ()
+        if len(view.readable()) != len(view.ready):
+            unreadable = tuple(
+                sorted(view.lost(target, require_readable=True) - target - loss)
+            )
         stamp = digest(
             [
                 asdict(view.scope),
@@ -306,10 +313,20 @@ def suggest(view, event, message, *, focus=None, limit=8):
                 n.id,
                 relation,
                 affected,
+                unreadable,
             ]
         )
         choices.append(
-            Suggestion(relation, n.id, cue, excerpt, ranks[n.id][1], affected, stamp)
+            Suggestion(
+                relation,
+                n.id,
+                cue,
+                excerpt,
+                ranks[n.id][1],
+                affected,
+                unreadable,
+                stamp,
+            )
         )
     return Review(
         "choose" if len(items) > 1 else "proposed",
