@@ -377,7 +377,7 @@
     "tests/test_lifecycle.py": "22d7dbbd42cfeac54f4373c03a14a8433abce46e29f4f2188e544ab85c766373",
     "tests/test_lifecycle_mutations.py": "850c2f995c4e95b80366c47d46aac1943a60ec86848cfb01d7b38c5603b3a9ea",
     "tests/test_lingshu_context.py": "a5315e051f967bf769c08cf8766aa5a5705d1583c7591b951b3e293a684bd741",
-    "tests/test_lingshu_kernel.py": "e14b1f8b31b7ea16bc6a8eec31ef7c796166feaa2e2bc7e244767c78b041a564",
+    "tests/test_lingshu_kernel.py": "205e0054d4f9483341860183ea1caeb2b1589aaf8a045a8477aac3b7d104408d",
     "tests/test_lingshu_store.py": "16c3204feacf92867e35aa9bd61009aa017e8b978ec20214c0e44dd9b3332376",
     "tests/test_lingshu_studio.py": "050f121037fec1a3259132df8054b606e50208de9dcf18a62cf20268028524a7",
     "tests/test_mcp.py": "b5aeb557954d8fb42bfc9754a48a66885854ccf2fbca6e5061a7e43cdd6f6207",

@@ -1,5 +1,6 @@
 """Independent owner-side acceptance cases. No copied algorithm output."""
 
+import itertools
 import unittest
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -569,3 +570,49 @@ class Core(unittest.TestCase):
                 Registry((Shelf("lab", "试验场", ("run",), kind_labels=kind_labels),))
         with self.assertRaisesRegex(Rejected, "plugin"):
             Registry((object(),))
+
+    def test_overlap_matches_a_full_scan_and_latest_tie(self):
+        from lingshu.plugins.importance import Deviation
+
+        scorer = Deviation()
+        generator = Random(81212)
+        history = []
+        for i in range(1113):
+            body = generator.choice(
+                (
+                    "好",
+                    "我到家了。",
+                    "去 看 看",
+                    "书店读书会",
+                    "".join(
+                        generator.choices(
+                            "那天下着雨为你写诗？天晴了！", k=generator.randrange(1, 52)
+                        )
+                    ),
+                )
+            )
+            s = "".join(c for c in body if not c.isspace())
+            pairs = {a + b for a, b in itertools.pairwise(s)} or {s}
+            best, latest = max(
+                ((len(pairs & old), j) for j, old in enumerate(history)),
+                default=(0, None),
+            )
+            score = scorer.next(str(i), body, Feeling())
+            self.assertEqual((score.shared, score.total), (best, len(pairs)))
+            self.assertEqual(score.previous, str(latest) if best else None)
+            self.assertEqual(score.cold, not i)
+            self.assertAlmostEqual(score.novelty, 1 - best / len(pairs))
+            history.append(pairs)
+
+    def test_rare_grains_and_dense_carries_across_three_blocks(self):
+        from lingshu.plugins.importance import Deviation
+
+        score = Deviation()
+        body = "".join(chr(0x4E00 + n) for n in range(257))
+        score.next("first", body, Feeling())
+        for n in range(2048):
+            score.next(str(n), "甲乙", Feeling())
+        result = score.next("later", body, Feeling(0.2))
+        self.assertEqual((result.shared, result.previous), (256, "first"))
+        self.assertEqual((result.low, result.high), (6, 6))
+        self.assertEqual(score.next("tie", "甲乙", Feeling()).previous, "2047")

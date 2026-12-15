@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
@@ -49,22 +49,55 @@ def grams(text):
     return {s[i : i + 2] for i in range(max(1, len(s) - 1))}
 
 
+# One bit per previous message in a nonempty block. Each bit-plane counts
+# intersections for many distinct prior messages; grams never merge across them.
+_BLOCK = 1024
+
+
+def _add(planes, mask):
+    i = 0
+    while mask and i < len(planes):
+        carry = planes[i] & mask
+        planes[i] ^= mask
+        mask = carry
+        i += 1
+    if mask:
+        planes.append(mask)
+
+
+def _best(planes):
+    """Keep only the messages with a maximal count prefix, highest bit first."""
+    candidates = 0
+    count = 0
+    for pos in range(len(planes) - 1, -1, -1):
+        high = planes[pos] if not candidates else candidates & planes[pos]
+        if high:
+            candidates = high
+            count |= 1 << pos
+    return count, candidates.bit_length() - 1
+
+
 class Deviation:
     """The host gives one speaker's ordered, authorized message stream."""
 
     def __init__(self, word_weight=0.7):
         check(number(word_weight, 1), "weight")
         self.weight = word_weight
-        self.index = defaultdict(list)
+        self.index = defaultdict(dict)
         self.sequence = []
 
     def next(self, id, body, feeling):
         tokens = grams(body)
-        overlap = Counter()
+        counts = defaultdict(list)
         for token in tokens:
-            overlap.update(self.index.get(token, ()))
-        best = max(overlap.values(), default=0)
-        tie = max((j for j, v in overlap.items() if v == best), default=None)
+            for block, bits in self.index[token].items():
+                _add(counts[block], bits)
+        best, tie = 0, None
+        for block, planes in counts.items():
+            strength, position = _best(planes)
+            index = block * _BLOCK + position
+            if strength > best or (strength == best and (tie is None or index > tie)):
+                best, tie = strength, index
         n = (len(tokens) - best) / len(tokens)
         e = feeling.deviation
         start = n * self.weight
@@ -80,8 +113,11 @@ class Deviation:
             best,
             len(tokens),
         )
+        block, offset = divmod(len(self.sequence), _BLOCK)
+        bit = 1 << offset
         for token in tokens:
-            self.index[token].append(len(self.sequence))
+            posting = self.index[token]
+            posting[block] = posting.get(block, 0) | bit
         self.sequence.append(id)
         return out
 
