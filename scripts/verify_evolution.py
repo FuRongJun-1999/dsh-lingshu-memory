@@ -15,6 +15,7 @@ import subprocess
 import sys
 from collections import Counter
 from datetime import UTC, datetime
+from itertools import product
 from pathlib import Path
 from random import Random
 from tempfile import TemporaryDirectory
@@ -25,9 +26,10 @@ if not sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lingshu.adapters.journal import MemoryStore
-from lingshu.kernel import Change, Engine, Horizon, Note, Scope
+from lingshu.kernel import Change, Engine, Horizon, Note, Rejected, Scope
 from lingshu.plugins import knowledge, levels
 from lingshu.plugins.search import builtins
+from lingshu.studio.session import Session
 
 T = datetime(2025, 1, 1, 9, tzinfo=UTC)
 S = Scope("example", "owner")
@@ -473,6 +475,153 @@ def cli(workspace, counter):
     assert call("status")["head"] == head
 
 
+def settings(counter, scenario):
+    """Exercise all three optional readers against one unchanged journal.
+
+    The same disabled reader can hide a needed original but must never lift
+    an existing objection. Turning a reader back on is not a new decision.
+    """
+    session = Session.practice(clock=lambda: T)
+    engine = session.engine()
+    event = "周报交接"
+
+    def work(action, **args):
+        return session.request(
+            {
+                "op": "work",
+                "config": session.config,
+                "head": engine.store.read().head,
+                "input": {"action": action, **args},
+            }
+        )
+
+    def configure(parts, *, paused=False):
+        session.request(
+            {
+                "op": "configure",
+                "config": session.config,
+                "enabled": parts,
+                "paused": paused,
+            }
+        )
+
+    draft = {
+        "event": event,
+        "title": "本版交付",
+        "body": "只认这一版周报。",
+        "paths": [["rule", "readback", "same"], ["rule", "signed"]],
+    }
+    preview = work("preview_entry", **draft)
+    entry = work(
+        "publish_entry", token="note", fingerprint=preview["fingerprint"], **draft
+    )["ids"][0]
+    candidate = work(
+        "extract_skill",
+        name="文件交付核验",
+        version="v1",
+        steps=["读回原件", "核对内容"],
+        boundary="只看本版",
+    )
+    work(
+        "pin_skill",
+        token="pin",
+        previous=None,
+        mode="local",
+        package=candidate["package"],
+        fingerprint=candidate["audit"]["fingerprint"],
+    )
+    for target in (entry, "rule"):
+        work(
+            "set_attention",
+            target=target,
+            preference=1,
+            deviation=0.4,
+            days=2,
+            token="like-" + target,
+        )
+    if scenario != "normal":
+        if scenario == "challenge":
+            note = Note(
+                "concern",
+                "contacts",
+                "agreement",
+                "异议",
+                "收件人说版本不符",
+                event,
+                session.now(),
+                "observer",
+                against=(entry,),
+            )
+            changes = (Change("add", note=note),)
+        else:
+            changes = (Change("archive", "signed"), Change("archive", "test-5"))
+        engine.submit(
+            changes,
+            expected=engine.store.read().head,
+            known=session.now(),
+            token="intervene",
+        )
+    before = session.request({"op": "state"})
+    journal = engine.store.read().dump()
+    readers = ["diary", "library", "contacts"]
+    for flags in product((False, True), repeat=3):
+        diary, library, contacts = flags
+        enabled = [name for name, flag in zip(readers, flags, strict=True) if flag]
+        configure(enabled)
+        state = session.request({"op": "state"})
+        assert all(r["part"] in enabled for r in state["records"])
+        todo = work("followups")
+        assert state["followups"] == todo
+        assert len(todo["entries"]) == int(
+            library and (not diary or scenario != "normal")
+        )
+        assert len(todo["skills"]) == int(
+            library and (not diary or scenario == "archive")
+        )
+        usable = diary and library and scenario != "challenge"
+        items = work("page", event=event)["entries"]
+        found = [x["status"] for x in items if x["id"] == entry]
+        wanted = (
+            "review"
+            if not usable
+            else "alternative"
+            if scenario == "archive"
+            else "grounded"
+        )
+        assert found == ([wanted] if library else [])
+        assets = work("catalog")["assets"]
+        status = "ready" if diary and scenario != "archive" else "recheck"
+        assert [x["status"] for x in assets] == ([status] if library else [])
+        signals = {s["target"] for s in work("attention")["signals"]}
+        assert ("rule" in signals) == (library and contacts)
+        assert (entry in signals) == (usable and contacts)
+        for depth in ("address", "original", "evidence"):
+            result = work("collect", event=event, targets=[entry], level=depth)
+            want = library if depth == "address" else usable
+            assert (result["status"] == "ready") == want and bool(
+                result["payload"]
+            ) == want
+        trail = work("trace", event=event, targets=[entry])
+        assert (trail["status"] == "located") == usable
+        changes_found = work(
+            "suggest", event="读书会", message="开场调整到周五。", focus="club"
+        )
+        assert bool(changes_found["candidates"]) == diary
+        configure(enabled, paused=True)
+        assert "records" not in session.request({"op": "state"})
+        try:
+            work("followups")
+        except Rejected as exc:
+            assert str(exc) == "paused"
+        else:
+            raise AssertionError("paused review")
+        configure(readers)
+        restored = session.request({"op": "state"})
+        assert restored == {**before, "config": session.config}
+        assert engine.store.read().dump() == journal
+        counter["reader_combinations"] += 1
+
+
 def main():
     counter = Counter()
     rng = Random(291310)
@@ -487,6 +636,8 @@ def main():
         graph(rng, counter)
     with TemporaryDirectory() as folder:
         cli(Path(folder) / "practice", counter)
+    for scenario in ("normal", "challenge", "archive"):
+        settings(counter, scenario)
     print("EVOLUTION PASS", dict(counter))
 
 

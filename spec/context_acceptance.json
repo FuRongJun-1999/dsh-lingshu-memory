@@ -378,7 +378,7 @@
     "tests/test_lifecycle_mutations.py": "850c2f995c4e95b80366c47d46aac1943a60ec86848cfb01d7b38c5603b3a9ea",
     "tests/test_lingshu_assets.py": "d6a49665a5948ea76a5465dc8b282bf3cfecd4f99e1ed7abddf872c8be890dbc",
     "tests/test_lingshu_attention.py": "e6820efea8c6238f3fe4c891d1f1ca87dbe8e9a78310413cd6624fb9c2773bd1",
-    "tests/test_lingshu_changes.py": "c532142dd812dbea9af6b5c46c935e77402adac0ce4c6823ea74522e8e00a754",
+    "tests/test_lingshu_changes.py": "ba32d2ee4b2a810ddf41162204fe8a942c5af789b38a72be99e00647b35b8a8c",
     "tests/test_lingshu_context.py": "2e447fe807465c74183a8a1991bc9c4475df8c03c882c9cfd6894c5cc1fc59a7",
     "tests/test_lingshu_inquiry.py": "721b486f7362fc7a685be4995a191d340ff16dabe870829034ea2e33b3d1cf57",
     "tests/test_lingshu_kernel.py": "bcaedd58749eb561d6bb39594e5a4bb92eb9481f75c0054625a4ee151896a62c",

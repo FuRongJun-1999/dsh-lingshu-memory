@@ -222,6 +222,128 @@ class ChangeReviewTests(unittest.TestCase):
         ):
             self.assertFalse(suggest(self.v, EVENT, msg, focus="old").candidates, msg)
 
+    def test_chinese_address_arrival_and_pending_proposals(self):
+        # An address and an arrival can both contain a clock or a number.
+        for msg, relation in (
+            ("集合地址改到青竹街一百零八号。", "update"),
+            ("地点改在星期天咖啡馆。", "update"),
+            ("签到改到东大路 17 号。", "update"),
+            ("收件人换成小周一行。", "update"),
+            ("原定地点不变，时间改到下月五号。", "reschedule"),
+            ("报到提前到了周三八点。", "reschedule"),
+            ("会议提前十分钟。", "reschedule"),
+            ("发车提前到明早。", "reschedule"),
+            ("报名截止提前到八月。", "reschedule"),
+            ("校会提前半小时。", "reschedule"),
+            ("开场提前一小时到九点。", "reschedule"),
+            ("预算改为三万一千元。", "update"),
+            ("发车时间挪至礼拜四。", "reschedule"),
+            ("开幕日抄错了，原本是月初。", "correct"),
+            ("延期申请已经获批，会议改到下周。", "reschedule"),
+            ("找到一份足以推翻原结论的反例。", "challenge"),
+            ("活动取消了，我来说明原因。", "cancel"),
+        ):
+            with self.subTest(message=msg):
+                r = suggest(self.v, EVENT, msg, focus="old")
+                self.assertEqual([s.relation for s in r.candidates], [relation])
+        for msg in (
+            "工作人员提前到达门口。",
+            "主持人提前了两刻钟到了。",
+            "我提前到了四十分钟。",
+            "我提前到现场拍了照。",
+            "我提前一天到办公室。",
+            "店员提前十分钟来上班了。",
+            "我提前半小时出门了。",
+            "万一推迟呢？",
+            "同事平时会提前半小时到场。",
+            "若活动取消，就用备用计划。",
+            "更正请求已遭驳回。",
+            "改期申请未通过审批。",
+            "上回取消预约的原因是下雨。",
+            "请查找能够推翻原结论的反例。",
+            "列举两种延期的方式。",
+            "活动照常，接送车取消了。",
+            "我反复检查以防抄错时间。",
+        ):
+            with self.subTest(message=msg):
+                self.assertFalse(suggest(self.v, EVENT, msg, focus="old").candidates)
+        self.assertEqual(len(self.log.read().commits), 1)
+
+    def test_contact_conventions_have_a_narrow_target_and_no_implicit_authority(self):
+        notes = (
+            ("alias", "preference", "展览里的称呼", "讨论布展时叫我阿苏。", "personal"),
+            ("topic", "agreement", "可以谈哪些话题", "可以聊布展的进度。", "normal"),
+            ("meal", "preference", "用餐", "收工后一起吃素面。", "personal"),
+            ("bio", "profile", "自述的称呼", "单位里叫我苏工。", "personal"),
+            ("task", "promise", "帮大家取胸牌", "进门时要交给主持人。", "duty"),
+            ("seats", "promise", "去预留位置", "答应要帮忙留两把椅子。", "duty"),
+        )
+        self.e.submit(
+            tuple(
+                Change(
+                    "add",
+                    note=Note(k, "contacts", kind, title, body, EVENT, T, k, role=role),
+                )
+                for k, kind, title, body, role in notes
+            ),
+            expected=self.v.head,
+            token="contacts",
+            known=NOW,
+        )
+        self.v = self.e.snapshot(Horizon(NOW, NOW))
+        msg = "以后只有布展的时候，你可以叫我小苏，平时还是苏工。"
+        for text, relation, target in (
+            (msg, "update", "alias"),
+            ("以后别叫我小苏了，直接叫我苏工。", "update", "alias"),
+            ("今后写清单时我叫你小助手。", "update", "alias"),
+            ("以后别主动提布展进度，等我问。", "update", "topic"),
+            ("之前答应去取胸牌的事，取消哈。", "close", "task"),
+        ):
+            with self.subTest(message=text):
+                r = suggest(self.v, EVENT, text)
+                self.assertEqual(
+                    [(c.relation, c.target) for c in r.candidates], [(relation, target)]
+                )
+                self.assertFalse(suggest(self.v, EVENT, text, focus="bio").candidates)
+        for text in (
+            "以后记得叫我起床。",
+            "以后别叫我起床了。",
+            "这次我没再把早晚的顺序弄反。",
+            "以后我叫你来帮忙。",
+            "如果以后叫我组长，我会很不习惯。",
+            "以后叫我小苏吗？",
+            "以后别提前告诉我结果。",
+            "以后别提供链接。",
+            "说好取胸牌的事，没取消哈。",
+            "之前答应去寄包裹的事，取消哈。",
+            "以后有人说要叫我阿星。",
+            "不必记录这些，以后请叫我阿苏。",
+            "我需要纠正一下。",
+        ):
+            with self.subTest(message=text):
+                self.assertFalse(suggest(self.v, EVENT, text).candidates)
+        self.assertEqual(self.log.read().head, self.v.head)
+        receipt = confirm(
+            self.e,
+            **self.draft(
+                msg,
+                focus="alias",
+                title="展览里的称呼",
+                body="只在布展时叫我小苏，平时还是苏工。",
+            ),
+        )
+        v = self.e.snapshot(Horizon(NOW, NOW))
+        self.assertEqual(v.live[receipt.ids[0]].kind, "preference")
+        self.assertEqual(v.live[receipt.ids[0]].role, "personal")
+        self.assertTrue({"task", "bio", "topic", "meal", "old"} <= v.ready)
+        self.assertFalse(v.controls)
+        self.assertEqual(
+            suggest(v, EVENT, "上回两份材料我说混了，先看周报。", focus="old")
+            .candidates[0]
+            .relation,
+            "correct",
+        )
+
     def test_cancellation_retains_history_and_duty_closure(self):
         msg = "周末的会议取消。"
         r = suggest(self.v, EVENT, msg, focus="old")

@@ -561,6 +561,33 @@ class BrowserTests(unittest.TestCase):
         self.q("#panel summary").filter(has_text="查看变更时的原话").click()
         expect(self.q("#panel .raw-message")).to_contain_text("读书会改到周六下午五点")
 
+    def test_conditional_name_preference_only_edits_the_reviewed_contact(self):
+        for kind, title, body in (
+            ("preference", "展览里的称呼", "只在会场叫我老张。"),
+            ("profile", "工作自述", "单位同事叫我张工。"),
+        ):
+            self.edit_new("contacts", kind, title, body, "参展")
+            self.submit()
+        before = self.session.store.read().head
+        said = "以后只有布展的时候，你可以叫我阿南，平时还是张工。"
+        self.edit_new("diary", "message", "称呼有变化", said, "参展")
+        self.button("只带原话和事项去核对")
+        expect(self.q(".ev-picks button")).to_have_count(1)
+        expect(self.q("#ev-decision")).to_contain_text("只在会场叫我老张")
+        expect(self.q("#ev-output")).not_to_contain_text("工作自述")
+        self.assertEqual(self.session.store.read().head, before)
+        self.q("#ev-confirm [name=title]").fill("布展时的称呼")
+        self.q("#ev-confirm [name=body]").fill("只在布展时叫我阿南，平时还是张工。")
+        self.button("确认保存新版")
+        self.q("#ev-output .jump").filter(has_text="布展时的称呼").first.click()
+        expect(self.q("#panel .original")).to_contain_text("只在布展时叫我阿南")
+        self.q("#panel summary").filter(has_text="查看变更时的原话").click()
+        expect(self.q("#panel .raw-message")).to_contain_text(said)
+        self.page.keyboard.press("Escape")
+        self.evolution(5, event="参展")
+        expect(self.q("#ev-feedback")).to_be_visible()
+        expect(self.q("[data-go=clear]")).to_have_count(0)
+
     def test_regular_editor_suggests_without_writing_or_forcing_the_choice(self):
         previous = self.session.store.read().head
         self.edit_new("diary", "message", "一则新通知", "我撤回上一条", "读书会")
