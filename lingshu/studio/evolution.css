@@ -395,6 +395,34 @@
 .ev .ev-depth label small {
   margin-top: 3px;
 }
+.ev-usage {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 14px 0 8px;
+  padding: 12px 14px;
+  background: var(--foam);
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--soft);
+}
+.ev-usage b {
+  display: block;
+  margin-top: 4px;
+  font-size: 14px;
+  color: var(--ink);
+}
+.ev-usage > :last-child b {
+  color: var(--accent, #0b6853);
+}
+.ev .ev-clocks {
+  flex-basis: 100%;
+  line-height: 1.6;
+}
+.ev-skipped ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
 .ev-meter {
   height: 6px;
   background: #edf2ef;

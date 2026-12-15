@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "de166a0fc2cfe24e8651de6cdef53b7b310807077a8708cafd4a15f72e2766ad",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "fd486aab98df1a9dc3a16aa98857804e4f1584ed469c03e0e2cff7d0c2c60502",
+    "context_acceptance.json": "d843256bd255712755bc818145711897f60105464cc4efb8a98d631e76b3a27c",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -22,6 +22,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "cd249e4b7b9a3e53e7b6d543005763608a652fc062d3668d7506f962edd24a59",
-  "reason": "Update the new change test digest for paired Chinese scheduling and contact review examples. The 22 checks, three demo results and all pre-workflow source digests are unchanged."
+  "previous_sha256": "eac106236aacf260aff477289491640eeb2dbb1c1b48fe042a9e7cd134a0bd9f",
+  "reason": "Bind the updated levels tests for lossless column packing, late observations and per-request spend limits. The 22 checks, three demo results and all pre-workflow source digests are unchanged."
 }

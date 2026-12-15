@@ -674,6 +674,68 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("#ev-output")).to_contain_text("本版移出")
         expect(self.q("#ev-output")).to_contain_text("已有新版")
 
+    def test_optional_originals_keep_target_and_report_unread_rows(self):
+        import json
+
+        self.page.set_viewport_size({"width": 375, "height": 850})
+        self.evolution(2, event="文件交付")
+        q = self.q
+        expect(q("#ev-extra")).to_be_hidden()
+        q("#ev-read [value=original]").check()
+        q("#ev-extra summary").click()
+        expect(q("#ev-choices input")).to_have_count(8)
+        target = q("#ev-read [name=target]").input_value()
+        q("#ev-batch").click()
+        expect(q("#ev-count")).to_contain_text("已选 8 条")
+        q("#ev-read [name=items]").fill("2")
+        self.button("按预算调阅")
+        expect(q("#ev-output")).to_contain_text("7 条超出")
+        expect(q("#ev-output .raw-message")).to_have_count(2)
+        expect(q(".ev-skipped li")).to_have_count(7)
+        expect(q("#ev-output .jump").first).to_have_attribute("data-id", target)
+        q("#ev-read [name=items]").fill("16")
+        self.button("按预算调阅")
+        expect(q("#ev-output")).to_contain_text("已按列合并字段")
+        expect(q("#ev-output .raw-message")).to_have_count(9)
+        expect(q("#ev-output .ev-clocks")).to_have_count(9)
+        q("#ev-output details:has(pre) summary").click()
+        wire = json.loads(q("#ev-output pre").inner_text())
+        originals = q("#ev-output .raw-message").all_inner_texts()
+        self.assertEqual(
+            [row[wire["columns"].index("body")] for row in wire["rows"]], originals
+        )
+        self.assertFalse(
+            self.page.evaluate("document.documentElement.scrollWidth>innerWidth")
+        )
+        q("#ev-read [name=capacity]").fill("1800")
+        q("#ev-read [name=conserve]").check()
+        self.button("按预算调阅")
+        expect(q("#ev-output .ev-usage")).to_be_visible()
+        counts = []
+        for value in q(".ev-usage b").all_text_contents():
+            items, _, _, used, _ = value.split()
+            counts.append((int(items), int(used)))
+        self.assertEqual(len(counts), 2)
+        self.assertGreaterEqual(counts[1][0], counts[0][0])
+        self.assertLessEqual(counts[1][1], counts[0][1])
+        self.assertLessEqual(counts[1][1], 1800)
+        next_target = q("#ev-choices input").first.input_value()
+        q("#ev-read [name=target]").select_option(next_target)
+        expect(q("#ev-choices :checked")).to_have_count(0)
+        expect(q("#ev-output .raw-message")).to_have_count(0)
+        q("#ev-extra summary").click()
+        q("#ev-batch").click()
+        q("#ev-read [value=address]").check()
+        expect(q("#ev-extra")).to_be_hidden()
+        self.button("按预算调阅")
+        expect(q("#ev-output")).to_contain_text("地址已取得")
+        expect(q("#ev-output .raw-message")).to_have_count(0)
+        self.evolution(2, event="周报交接")
+        q("#ev-read [value=original]").check()
+        expect(q("#ev-choices :checked")).to_have_count(0)
+        self.button("按预算调阅")
+        expect(q("#ev-output .raw-message")).to_have_count(1)
+
     def test_evolution_checklist_and_negative_transfer(self):
         self.evolution(4)
         self.button("复核技能版本")

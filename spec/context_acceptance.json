@@ -383,7 +383,7 @@
     "tests/test_lingshu_inquiry.py": "721b486f7362fc7a685be4995a191d340ff16dabe870829034ea2e33b3d1cf57",
     "tests/test_lingshu_kernel.py": "bcaedd58749eb561d6bb39594e5a4bb92eb9481f75c0054625a4ee151896a62c",
     "tests/test_lingshu_knowledge.py": "137b75e6575943f8ec99102aa259c941e3fb0b990eaf3a0be9039137c2e72689",
-    "tests/test_lingshu_levels.py": "d72fda353abfd0eae3b219b4b8cf877751e32c45ec61fcbc7a2f1c3d947233bb",
+    "tests/test_lingshu_levels.py": "dbfaa1bd2015ecfad053406de782a02f5113fcc600edb50ed29da0ad13be6435",
     "tests/test_lingshu_reading.py": "4980f15ab8652da2dd594d0128a9ee88c2a32c618021ac4569f9c5b8330fe58b",
     "tests/test_lingshu_store.py": "16c3204feacf92867e35aa9bd61009aa017e8b978ec20214c0e44dd9b3332376",
     "tests/test_lingshu_studio.py": "050f121037fec1a3259132df8054b606e50208de9dcf18a62cf20268028524a7",

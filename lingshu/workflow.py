@@ -126,7 +126,14 @@ def run(engine, request, *, expected, now):
         _fields(
             args,
             ("event", "targets", "level"),
-            ("max_bytes", "max_items", "max_states", "max_tokens", "optional"),
+            (
+                "max_bytes",
+                "max_items",
+                "max_states",
+                "max_tokens",
+                "optional",
+                "packing",
+            ),
         )
         args["targets"] = sequence(args["targets"])
         args["optional"] = sequence(args.get("optional", []))

@@ -528,6 +528,14 @@ async function inquiry(c) {
 
 function unpack(p) {
   if (!p.payload) return [];
+  if (p.encoding === 'columns') {
+    const { common, columns, rows, same_as } = JSON.parse(p.payload);
+    return rows.map((values) => {
+      const row = { ...common, ...Object.fromEntries(columns.map((key, j) => [key, values[j]])) };
+      if (same_as?.learned === 'occurred') row.learned = row.occurred;
+      return row;
+    });
+  }
   if (p.encoding === 'shared') {
     const { common, rows } = JSON.parse(p.payload);
     return rows.map((row) => ({ ...common, ...row }));
@@ -547,11 +555,75 @@ function originals(c, p) {
       item.body !== undefined
         ? `<p class="raw-message">${h(item.body)}</p>
       <small>${item.origin === 'observed' ? '直接观察' : '本人陈述'} · 来源 ${h(item.source)}</small>
+      ${item.occurred !== item.learned ? `<small class="ev-clocks">发生于 ${h(item.occurred.replace('T', ' '))}<br>得知于 ${h(item.learned.replace('T', ' '))}</small>` : ''}
       ${item.basis.length ? `<p>引用的依据</p>${c.refs(item.basis)}` : ''}`
         : `<p>编号 ${h(item.id)}</p>`
     }</article>`,
     )
     .join('');
+}
+
+// Extra originals always stay inside the same event. A different target or
+// depth clears the selection; editing the budget alone preserves it.
+function additionalOriginals(c, f) {
+  const box = c.$('#ev-extra'),
+    list = c.$('#ev-choices'),
+    toggle = c.$('#ev-batch');
+  let previous = '';
+  function update() {
+    const inputs = [...list.querySelectorAll('input')];
+    const count = inputs.filter((box) => box.checked).length;
+    c.$('#ev-count').textContent = count ? `已选 ${count} 条` : '可选';
+    toggle.textContent = count ? '取消全部' : inputs.length > 32 ? '选前 32 条' : '全选';
+    for (const cb of inputs) cb.disabled = !cb.checked && count >= 32;
+  }
+  toggle.onclick = () => {
+    const inputs = [...list.querySelectorAll('input')];
+    const clear = inputs.some((cb) => cb.checked);
+    inputs.forEach((cb, index) => {
+      cb.checked = !clear && index < 32;
+    });
+    list.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  return () => {
+    const target = f.elements.level.value === 'original' ? f.elements.target.value : '';
+    if (target !== previous) {
+      previous = target;
+      const extras = target ? c.rows.filter((r) => r.id !== target && r.readable) : [];
+      box.open = false;
+      box.hidden = !extras.length;
+      list.innerHTML = extras
+        .map(
+          (r) =>
+            `<label><input name="optional" type="checkbox" value="${h(r.id)}"><span>${h(c.caption(r.id))}</span></label>`,
+        )
+        .join('');
+    }
+    if (!box.hidden) update();
+  };
+}
+function deliveryNote(c, p) {
+  const base = p.baseline;
+  const compare =
+    base && (p.ids.length > 1 || p.status === 'partial')
+      ? `<div class="ev-usage"><div>逐条交付可装<b>${base.items} 条 · ${base.bytes_used} 字节</b></div>
+  <div>本次实际装入<b>${p.ids.length} 条 · ${p.bytes_used} 字节</b></div></div>`
+      : '';
+  const skipped = p.oversized.length
+    ? `<details class="ev-fold ev-skipped"><summary>查看未装入的 ${p.oversized.length} 条</summary><ul>${p.oversized.map((k) => `<li>${h(c.caption(k))}</li>`).join('')}</ul></details>`
+    : '';
+  const encoding = { lines: '', shared: '已合并相同字段', columns: '已按列合并字段' }[p.encoding];
+  const summary = encoding ? `<small>${encoding} · 逐条展开后 ${p.plain_bytes} 字节</small>` : '';
+  const missing = [
+    p.oversized.length ? `${p.oversized.length} 条超出内容或条数上限` : '',
+    p.excluded.length ? `${p.excluded.length} 条当前不可读` : '',
+  ].filter(Boolean);
+  return (
+    compare +
+    summary +
+    (missing.length ? tip(`主条目已送达。附加原文中有 ${missing.join('，')}。`, true) : '') +
+    skipped
+  );
 }
 
 async function read(c) {
@@ -572,6 +644,13 @@ async function read(c) {
           `<label><input type="radio" name="level" value="${key}" ${!j ? 'checked' : ''}><span><b>${name}</b><small>${desc}</small></span></label>`,
       )
       .join('')}</fieldset>
+    <details id="ev-extra" class="ev-fold" hidden>
+        <summary>同时带上其他原文 · <span id="ev-count">可选</span></summary>
+        <p>先保留主条目，再按列表顺序尽量装入。最多选 32 条。切换主条目或深度会取消勾选。</p>
+        <label class="check"><input type="checkbox" name="conserve">不超过逐条交付的实际用量</label>
+        <button type="button" id="ev-batch" class="btn link">全选</button>
+        <div class="ev-checks" id="ev-choices"></div>
+    </details>
     <div class="ev-pair"><label>内容上限（字节）<input type="number" name="capacity" min="0" max="262144" value="8192" required></label>
       <label>条数上限<input type="number" name="items" min="0" max="64" value="16" required></label></div>
     ${submit('按预算调阅', 'paper')}</form>
@@ -582,10 +661,17 @@ async function read(c) {
       event,
       targets: [v.target],
       level: v.level,
+      ...(v.level === 'original'
+        ? {
+            optional: new FormData(f).getAll('optional'),
+            packing: v.conserve ? 'conserve' : 'compact',
+          }
+        : {}),
       max_bytes: +v.capacity,
       max_items: +v.items,
     });
-    const ok = p.status === 'ready';
+    const ok = p.status === 'ready',
+      delivered = ok || p.status === 'partial';
     right.innerHTML =
       title(
         'paper',
@@ -599,10 +685,10 @@ async function read(c) {
           p.examined +
           ' 个组合</small>'
         : '') +
-      (ok
+      (delivered
         ? `<div class="ev-meter"><span style="width:${Math.min(100, (100 * p.bytes_used) / Number(v.capacity))}%"></span></div>
         <p>${{ address: '当前只定位了版本。点标题可单独检查详情。', original: '引用仅列编号，尚未核对整条依据。', evidence: '所选路线的前提都已在包内。仍需判断结论是否适合当前用途。' }[p.reached]}</p>
-        ${originals(c, p)}<details class="ev-fold"><summary>查看实际交付内容${p.encoding === 'shared' ? ' · 已合并相同字段' : ''}</summary><pre>${h(p.payload)}</pre></details>`
+        ${deliveryNote(c, p)}${originals(c, p)}<details class="ev-fold"><summary>查看实际交付内容</summary><pre>${h(p.payload)}</pre></details>`
         : tip(
             p.status === 'budget'
               ? '本次没有交付正文。可以提高预算或主动选择更浅的一层。'
@@ -617,7 +703,10 @@ async function read(c) {
     if (scroll) show();
   }
   const f = $('#ev-read');
+  const syncExtras = additionalOriginals(c, f);
+  syncExtras();
   dirty(f, () => {
+    syncExtras();
     right.innerHTML = explain('待调阅', '请选择深度与预算，然后按预算调阅。');
   });
   form('#ev-read', (v) => run(v, true));

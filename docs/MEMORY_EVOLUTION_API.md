@@ -90,7 +90,7 @@ flowchart TD
 | [`suggest`](../lingshu/plugins/changes.py) | `event, message, [focus, limit]` | `candidates` 含关系、目标、线索、原话片段、排序原因、受影响编号和指纹。`omitted` 是未列出的候选数 |
 | `confirm_change` 写 | `event, message, target, fingerprint, token, [title, body, due]` | 重算候选后登记。撤回和结案不填新正文，其余必须写完整标题与正文。原承诺有期限时新承诺也须给出期限 |
 | [`trace`](../lingshu/plugins/inquiry.py) | `event, [targets, conditions, related, max_steps, max_depth, max_hits]` | 目标和条件至少填一种。返回地址、各路缺口、查找经过、步数及是否截断 |
-| [`collect`](../lingshu/plugins/levels.py) | `event, targets, level, [optional, max_bytes, max_items, max_states, max_tokens]` | `address / original / evidence`。返回实际层次、版本号、可展开的交付内容、完整用量与尝试次数 |
+| [`collect`](../lingshu/plugins/levels.py) | `event, targets, level, [optional, packing, max_bytes, max_items, max_states, max_tokens]` | `address / original / evidence`。返回实际层次、版本号、可展开的交付内容、完整用量与尝试次数 |
 | [`page`](../lingshu/plugins/knowledge.py) | `event` | 同一事项的候选、正式整理条目、版本差异、各套依据现状及来源标识数 |
 | `preview_entry` | `event, title, body, paths, [previous, max_bytes]` | 核对所有备选原件。`review` 同时提供证据包和指纹，等待人核对 |
 | `publish_entry` 写 | 与预览一致的输入，另加 `fingerprint, token` | 保存新条目或替换 `previous` 指向的现行条目。被替换的版本仍可追查 |
@@ -129,6 +129,8 @@ flowchart LR
 - **识别。** 仅检查当前事项、启用部件中未归档且完整的直接陈述或观察。更正和变更限直接原件。撤回或反证也可针对已有依据的结论。`correct` 更正原生效时间上的说法，`reschedule / update / cancel` 以新的生效时间另记一版，`close` 结束承诺，`withdraw` 限制历史取回，`challenge` 增加反证。`affected` 是保持现有反证不变时可能失去支持的下游条目。`unreadable` 另列仍有支持却失去最后可读路线的条目。两者只覆盖已登记的依赖。
 - **追查。** 每个条件可以写成 `{"term":"验收","part":"diary","kind":"event","origin":"observed"}`，只有 `term` 必填。按完整词组在单个标题、正文或标签中匹配，字段约束同时成立。各最多 16 个起点、条件、许可事项。默认 32 步、2 跳、16 条线索，上限各为 512、6、64。`located` 表示已定位目标材料，`leads` 表示条件有线索，`gaps` 表示仍有缺口，`limit` 不能当作查完。
 - **调阅。** 最多 16 个必需目标，`optional` 只用于原文层，最多 32 条。默认 8192 字节、16 条、2048 个搜索状态，上限分别为 262144、64、8192。证据层独立限制最多核算 64 套交付内容。按正文费用尝试，不承诺找到交付字节或分词数的全局最小值。字节和条数不够返回 `budget`，搜索未完返回 `limit`。必需材料不齐返回 `blocked`。原文层的 `partial` 只允许缺可选项，`excluded` 与 `oversized` 分别报告不可读和在预算内未选中的编号。
+- **原文交付方式。** `packing` 默认 `standard`，先逐条尝试，再合并相同的元数据。原文层还可用 `compact` 尝试按列存储，或用 `conserve` 把每次用量压在这次逐条交付实际会花的额度之内。提供分词器时守住词元数，否则守住字节数。调用者设定的字节、词元、条数上限始终有效。逐条方式装不下必需目标时，`conserve` 返回 `budget`。工作台按字节计量，读原文时默认选 `compact`，勾选限用量后改用 `conserve`。
+- **看懂差额。** `baseline` 是在同一输入和上限下逐条交付可装入的 `items`、`bytes_used` 与 `tokens_used`，不适用或装不下时为 `null`。`plain_bytes` 是把本次最终入选的条目逐条展开后的字节数。先前选中的原文会保留，附加原文按输入顺序尝试，不保证数量最多。`encoding` 为 `columns` 时可按列还原，只有所有行两种时间都相同才会用 `same_as` 共用一列。展开结果用于核对。若把展开后的文字再送进模型，需要重新计量。
 - **计量。** 只有 Python 调用 `levels.collect(view, request, count_tokens=...)` 能接入宿主分词器。设置分词上限但没有计量器会返回 `meter_unavailable`。按 `levels.expand(packet.encoding, packet.payload)` 展开。用 `levels.verify(engine, request, packet, present=实际内容, now=当前时间)` 重查，计量时需提供相同的分词器。这里的实际内容指尚未展开的完整 `payload`。变更了一个字、版本过期或范围改变，都不能沿用旧确认。
 - **知识。** `paths=[["a","b"],["c"]]` 表示前两条同时成立，或第三条独立成立。每次最多核对 16 套、合计 16 条不同的同事项直接原件。默认核对预算 32768 字节。`grounded` 表示全部路线可读，`alternative` 表示还有可读路线，`review` 表示该结论需要复核。对结论本身的反证可使前提齐全的条目进入复核。
 - **技能。** [`assets.replay`](../lingshu/plugins/assets.py) 可在不打开资料库的情况下单独验证清单的布尔条件。每个用例按 `(来源编号, 完整布尔输入字典, 实际成功与否)` 提供，外层用元组。接收方仍需登记本地的学习、独立复核和换任务样本。来源编号由宿主负责，程序无法识别同一事实换了编号。清单的文字步骤由人检查，无法由布尔重放证明可行。
