@@ -112,14 +112,26 @@ def _estimate(selected, allowed, cost):
 
 def in_view(view, request):
     """Find one grounded route inside the requested event before optimizing cost."""
+    return next(routes(view, request))
+
+
+def routes(view, request):
+    """Yield grounded sets in body-cost order, followed by one terminal status.
+
+    A wire format can make the first route larger than later alternatives.
+    Continuing this same search preserves the shared state and frontier limits.
+    No proper superset of an already complete state is expanded on its behalf.
+    """
     if early := preflight(request):
-        return early
+        yield early
+        return
     targets = frozenset(request.targets)
     # Disabling a reader, objections, incomplete dependencies and archive state
     # are hard exclusions. Recompute after exclusion to avoid an archived bridge.
     eligible = view.readable(request.event)
     if not targets <= eligible:
-        return Reading("blocked", view.head)
+        yield Reading("blocked", view.head)
+        return
     allowed = {
         k: tuple(p for p in view.live[k].paths if eligible.issuperset(p))
         for k in eligible
@@ -133,7 +145,8 @@ def in_view(view, request):
 
     first = sum(map(cost, targets))
     if len(targets) > request.max_items or first > request.max_bytes:
-        return Reading("budget", view.head)
+        yield Reading("budget", view.head)
+        return
 
     # A* orders by both lower bounds. On ties advance the most complete state,
     # then use a stable edition order. Future choices depend only on the set.
@@ -152,7 +165,8 @@ def in_view(view, request):
     examined = 0
     while frontier:
         if examined >= request.max_states:
-            return Reading("limit", view.head, examined=examined)
+            yield Reading("limit", view.head, examined=examined)
+            return
         least, fewest, _, ids, total = heappop(frontier)
         examined += 1
         count = len(ids)
@@ -163,7 +177,8 @@ def in_view(view, request):
         if len(proven) == count:
             ordered = tuple(k for k in ids if k not in witnesses) + tuple(witnesses)
             steps = tuple(Step(k, witnesses.get(k, ()), cost(k)) for k in ordered)
-            return Reading("ready", view.head, steps, total, examined)
+            yield Reading("ready", view.head, steps, total, examined)
+            continue
         current = frozenset(ids)
         if count == request.max_items:
             continue
@@ -180,10 +195,11 @@ def in_view(view, request):
                 continue
             # Bound memory separately even on a graph with many overlapping cycles.
             if len(seen) >= 8192:
-                return Reading("limit", view.head, examined=examined)
+                yield Reading("limit", view.head, examined=examined)
+                return
             seen.add(new)
             heappush(frontier, entry(new, amount))
-    return Reading("budget", view.head, examined=examined)
+    yield Reading("budget", view.head, examined=examined)
 
 
 def _prepare(engine, request, horizon, expected):

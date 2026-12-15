@@ -293,3 +293,37 @@ class ChangeReviewTests(unittest.TestCase):
                 (choice.candidates[0].target, choice.candidates[0].reason),
                 (target, reason),
             )
+
+    def test_durative_edit_and_date_change_have_different_targets(self):
+        for text in (
+            "校稿一直改到凌晨一点，还有很多页。",
+            "稿子改到半夜，第二天白天都起不来。",
+            "改到这会儿，眼睛发酸。",
+            "改到后头就有点走神。",
+            "修改到深夜才想起要休息。",
+            "我又翻出了那时决定场地换成南区的记录。",
+            "上次说的那条通知作废，是不是记反了。",
+            "他昨晚说过申请作废，那只是一句转述。",
+            "如果前两天好像记错了，那就更正为五点。",
+            "我似乎要把值班改到凌晨。",
+            "那天定下的计划改成室外，我经常回想起这件事。",
+            "改到十页就别再动了。",
+            "我们在学怎么把不再使用的卡片作废。",
+            "我现在也不清楚是哪一条写错了。",
+            "昨晚记错了吧？",
+        ):
+            self.assertFalse(suggest(self.v, EVENT, text).candidates, text)
+        for msg, kind in (
+            ("值班时间改到凌晨一点。", "reschedule"),
+            ("发车延到明早八点。", "reschedule"),
+            ("场地不变，演出往后挪一天。", "reschedule"),
+            ("需要延到下周三，演出没取消。", "reschedule"),
+            ("改用新馆的入口。", "update"),
+            ("以后不叫林老师了，直接叫小林。", "update"),
+            ("前次申报的数量记岔了，实际有九件。", "correct"),
+            ("上回说好像是周一，刚核对过，之前说错了，是周二。", "correct"),
+            ("工作人员的名字改过来了，姓名是小苏。", "correct"),
+            ("那个旧的预约，这个取消。", "cancel"),
+        ):
+            item = suggest(self.v, EVENT, msg, focus="old").candidates
+            self.assertEqual([r.relation for r in item], [kind], msg)

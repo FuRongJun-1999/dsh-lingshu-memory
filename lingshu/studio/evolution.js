@@ -588,6 +588,13 @@ async function read(c) {
         ok ? label(p.reached) + '已取得' : label(p.status),
         tag(`${p.ids.length} 条 · ${p.bytes_used} 字节`, ok ? 'good' : 'amber'),
       ) +
+      (p.packages_checked
+        ? '<small>已按完整内容核算 ' +
+          p.packages_checked +
+          ' 套依据 · 探查 ' +
+          p.examined +
+          ' 个组合</small>'
+        : '') +
       (ok
         ? `<div class="ev-meter"><span style="width:${Math.min(100, (100 * p.bytes_used) / Number(v.capacity))}%"></span></div>
         <p>${{ address: '当前只定位了版本。点标题可单独检查详情。', original: '引用仅列编号，尚未核对整条依据。', evidence: '所选路线的前提都已在包内。仍需判断结论是否适合当前用途。' }[p.reached]}</p>
@@ -595,7 +602,9 @@ async function read(c) {
         : tip(
             p.status === 'budget'
               ? '本次没有交付正文。可以提高预算或主动选择更浅的一层。'
-              : '未能组成完整的可读路线。请追查缺口，核对有效期与来源。',
+              : p.status === 'limit'
+                ? '搜索已到上限，仍可能有合适的路线。可以分开核对，或先减少候选范围。'
+                : '未能组成完整的可读路线。请追查缺口，核对有效期与来源。',
             true,
           )) +
       `<div class="cluster ev-next">${action('trace', '追查依据', 'search')}${ok && p.reached === 'evidence' && c.on('library') ? action('page', '整理成知识', 'library', 'primary') : ''}</div>`;

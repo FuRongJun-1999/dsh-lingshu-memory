@@ -186,3 +186,79 @@ class LevelTests(unittest.TestCase):
                 run(self.e, args | patch, expected=self.v.head, now=T)
         with self.assertRaisesRegex(Rejected, "stale_snapshot"):
             run(self.e, args, expected="old", now=T)
+
+    def test_replan_when_cheapest_bodies_have_expensive_provenance(self):
+        # Two bytes of source text can require a larger package than nine
+        # when the original has a long title and an unrelated source label.
+        base = self.v.live["a"]
+        variants = (
+            replace(
+                base,
+                id="first",
+                title="很长的出处" * 18,
+                body="ab",
+                source="foreign_title",
+            ),
+            replace(base, id="second", body="alternate"),
+            replace(base, id="target", body="G", paths=(("first",), ("second",))),
+        )
+        self.e.submit(
+            tuple(Change("add", note=n) for n in variants),
+            expected=self.v.head,
+            token="alternates",
+            known=T,
+        )
+        view = self.e.snapshot(Horizon(T, T))
+        req = levels.Request(EVENT, ("target",), "evidence")
+        first = levels.collect(view, req)
+        self.assertEqual(first.ids, ("first", "target"))
+        tight = replace(req, max_bytes=first.bytes_used - 1)
+        packet = levels.collect(view, tight)
+        self.assertEqual((packet.status, packet.ids), ("ready", ("second", "target")))
+        self.assertNotIn("foreign_title", packet.payload)
+        self.assertTrue(
+            levels.verify(self.e, tight, packet, present=packet.payload, now=T)
+        )
+        self.assertEqual(packet.packages_checked, 2)
+        self.assertEqual(
+            levels.collect(view, replace(tight, max_states=2)).status, "limit"
+        )
+        # Token and byte constraints can disagree. The meter sees the entire wire string.
+        measured = levels.collect(
+            view,
+            replace(req, max_tokens=1),
+            count_tokens=lambda payload: 2 if "foreign_title" in payload else 1,
+        )
+        self.assertEqual(
+            (measured.ids, measured.tokens_used), (("second", "target"), 1)
+        )
+        for k in ("first", "second"):
+            self.assertEqual(
+                measured.payload.count('"id":"' + k + '"'), int(k == "second")
+            )
+
+    def test_payload_trial_cap_is_not_reported_as_impossible(self):
+        basis = self.v.live["a"]
+        candidates = []
+        targets = []
+        for i in range(3):
+            path = []
+            for j in range(5):
+                k = f"root{i}_{j}"
+                candidates.append(replace(basis, id=k, body="a"))
+                path.append((k,))
+            targets.append(f"result{i}")
+            candidates.append(replace(basis, id=targets[-1], paths=tuple(path)))
+        self.e.submit(
+            tuple(Change("add", note=n) for n in candidates),
+            expected=self.v.head,
+            token="many",
+            known=T,
+        )
+        view = self.e.snapshot(Horizon(T, T))
+        req = levels.Request(EVENT, tuple(targets), "evidence", max_tokens=1)
+        p = levels.collect(view, req, count_tokens=lambda _: 2)
+        self.assertEqual(
+            (p.status, p.packages_checked, p.ids, p.payload), ("limit", 64, (), "")
+        )
+        self.assertGreater(p.examined, p.packages_checked)

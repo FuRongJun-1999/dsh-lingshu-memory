@@ -148,3 +148,24 @@ class InquiryTests(unittest.TestCase):
         ):
             with self.assertRaises(Rejected):
                 replace(q, **kwargs)
+
+    def test_archived_reference_and_chain_are_opaque_to_the_walk(self):
+        self.write(Change("archive", "b"))
+        result = trace(self.v, Request("交接", ("goal",)))
+        self.assertEqual(result.status, "gaps")
+        self.assertEqual(
+            [(g.reason, g.reference, g.leads) for g in result.gaps if g.route == 1],
+            [("unavailable", None, ())],
+        )
+        self.assertFalse(result.searches)
+        self.assertIn("goal", self.v.ready)
+        self.assertNotIn("goal", self.v.readable())
+        self.write(Change("restore", "b"))
+        self.assertEqual(trace(self.v, Request("交接", ("goal",))).status, "located")
+        self.write(Change("change", "b", item("middle", title="另补")))
+        self.write(Change("change", "middle", item("new", title="后续版")))
+        self.write(Change("archive", "middle"))
+        cut = trace(self.v, Request("交接", ("goal",)))
+        self.assertEqual([g.leads for g in cut.gaps if g.reason == "superseded"], [()])
+        self.assertNotIn("middle", str(asdict(cut)))
+        self.assertNotIn("new", str(asdict(cut)))

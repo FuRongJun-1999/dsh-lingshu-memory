@@ -9,6 +9,10 @@ from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check, keys, text
 from . import context, reading
 
+# A search can have many feasible alternatives. Bound serialization and meter calls
+# independently of the count of search states. Exhaustion is not a negative proof.
+MAX_PACKAGES = 64
+
 
 @dataclass(frozen=True)
 class Request:
@@ -57,6 +61,7 @@ class Packet:
     excluded: tuple[str, ...] = ()
     oversized: tuple[str, ...] = ()
     examined: int = 0
+    packages_checked: int = 0
 
 
 def _share(lines):
@@ -124,10 +129,16 @@ def collect(view, request, *, count_tokens=None):
     check(type(request) is Request, "request")
     q = request
     signature = digest([asdict(view.scope), sorted(view.enabled), asdict(q)])
-    examined = 0
+    examined = packages_checked = 0
 
     def fail(reason):
-        return Packet(reason, view.head, signature, examined=examined)
+        return Packet(
+            reason,
+            view.head,
+            signature,
+            examined=examined,
+            packages_checked=packages_checked,
+        )
 
     if not q.max_bytes or q.max_tokens == 0 or len(q.targets) > q.max_items:
         return fail("budget")
@@ -160,30 +171,39 @@ def collect(view, request, *, count_tokens=None):
         ]
         picked = _best(lines, q, count_tokens, share=False)
     elif q.level == "evidence":
-        route = reading.in_view(
-            view, reading.Request(ids, q.max_items, q.max_bytes, q.max_states, q.event)
-        )
-        examined = route.examined
-        if route.status != "ready":
-            return fail(route.status)
-        ids = route.ids
-        witnesses = {step.id: step.via for step in route.steps}
-        # Certify the *selected* route. An address to an unselected root is insufficient.
-        proved = set()
-        for k in ids:
-            note = view.live[k]
-            basis = witnesses[k]
-            check(
-                (not basis and note.root)
-                or (basis in note.paths and proved.issuperset(basis)),
-                "witness",
-            )
-            proved.add(k)
-        check(
-            proved.issuperset(q.targets) and proved <= view.readable(q.event), "witness"
-        )
-        lines = [context.line(view, k, witnesses[k]) for k in ids]
-        picked = _best(lines, q, count_tokens, share=True)
+        # Prefer least body bytes. If its exact wire representation is too
+        # large, try the next grounded alternative without resetting the budget.
+        plan = reading.Request(ids, q.max_items, q.max_bytes, q.max_states, q.event)
+        picked = None
+        for route in reading.routes(view, plan):
+            examined = route.examined
+            if route.status != "ready":
+                return fail(route.status)
+            if packages_checked == MAX_PACKAGES:
+                return fail("limit")
+            packages_checked += 1
+            proved = set()
+            lines = []
+            for step in route.steps:
+                note = view.live[step.id]
+                basis = step.via
+                check(
+                    note.event == q.event
+                    and step.id in view.ready
+                    and not view.editions[step.id].archived
+                    and (
+                        (not basis and note.root)
+                        or (basis in note.paths and proved.issuperset(basis))
+                    ),
+                    "witness",
+                )
+                proved.add(step.id)
+                lines.append(context.line(view, step.id, basis))
+            check(proved.issuperset(q.targets), "witness")
+            picked = _best(lines, q, count_tokens, share=True)
+            if picked is not None:
+                ids = route.ids
+                break
     else:
         eligible = view.readable(q.event, witnesses=witnesses)
         if not eligible.issuperset(ids):
@@ -228,6 +248,7 @@ def collect(view, request, *, count_tokens=None):
         excluded,
         oversized,
         examined,
+        packages_checked,
     )
 
 

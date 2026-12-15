@@ -1,0 +1,396 @@
+"""Reproducible synthetic checks for the installed owner workflow.
+
+python -B scripts/verify_evolution.py
+python -I -B scripts/verify_evolution.py  # from an installed wheel
+
+Only small synthetic examples and temporary workspaces. No models or network.
+The byte oracle spells out the wire fields independently. It enumerates direct
+alternatives only; the separate reading oracle covers recursive graphs.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from collections import Counter
+from datetime import UTC, datetime
+from pathlib import Path
+from random import Random
+from tempfile import TemporaryDirectory
+
+if not __debug__:
+    raise SystemExit("Assertions must be enabled")
+if not sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from lingshu.adapters.journal import MemoryStore
+from lingshu.kernel import Change, Engine, Horizon, Note, Scope
+from lingshu.plugins import levels
+from lingshu.plugins.search import builtins
+
+T = datetime(2025, 1, 1, 9, tzinfo=UTC)
+S = Scope("example", "owner")
+EVENT = "画册校样"
+
+
+def line(data):
+    return (
+        json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        + "\n"
+    )
+
+
+def units(data):
+    # A deterministic second, non-byte meter for this test, not a tokenizer.
+    return len(data.encode("utf-16-le")) // 2
+
+
+def options(notes, path):
+    rows = [
+        {
+            "id": n.id,
+            "title": n.title,
+            "body": n.body,
+            "event": EVENT,
+            "revision": 1,
+            "scope": {"project": "example", "owner": "owner"},
+            "part": n.part,
+            "kind": n.kind,
+            "source": n.source,
+            "origin": "stated",
+            "occurred": T.isoformat(),
+            "learned": T.isoformat(),
+            "due": None,
+            "until": None,
+            "basis": list(path) if k == "g" else [],
+        }
+        for k in (*sorted(path), "g")
+        for n in (notes[k],)
+    ]
+    exact = "".join(map(line, rows))
+    common = set(rows[0]) - {"body"}
+    for row in rows[1:]:
+        common -= {k for k in common if row[k] != rows[0][k]}
+    compact = line(
+        {
+            "common": {k: rows[0][k] for k in common},
+            "rows": [{k: v for k, v in row.items() if k not in common} for row in rows],
+        }
+    )
+    return [exact, compact]
+
+
+def compare(rng, counter):
+    # Distinct direct alternatives, each internally an AND. The first and
+    # second have deliberately different body/provenance costs.
+    paths = (("a",), ("b",), ("e", "d"), ("f", "c"))
+    notes = {}
+    for k in "abcdef":
+        size = {"a": 1, "b": rng.randint(4, 42)}.get(k, rng.randint(2, 26))
+        title = ("校样" + "证" * rng.randrange(32, 84)) if k == "a" else "校样"
+        notes[k] = Note(
+            k,
+            "diary",
+            "message",
+            title,
+            rng.choice(["字", "A", '"\n', "🖋"]) * size,
+            EVENT,
+            T,
+            "source" if k == "a" else "owner",
+        )
+    notes["g"] = Note(
+        "g",
+        "library",
+        "claim",
+        "校样",
+        "原件和版式已核对。",
+        EVENT,
+        T,
+        "owner",
+        paths=paths,
+    )
+    engine = Engine(MemoryStore(S), S, builtins())
+    engine.submit(
+        tuple(Change("add", note=n) for n in notes.values()),
+        expected=engine.store.read().head,
+        token="seed",
+        known=T,
+    )
+    view = engine.snapshot(Horizon(T, T))
+
+    def key(path):
+        return sum(len(notes[x].body.encode()) for x in path), len(path), sorted(path)
+
+    orders = [(p, options(notes, p)) for p in sorted(paths, key=key)]
+    smallest = min(len(o.encode()) for _, variants in orders for o in variants)
+    unit_floor = min(units(o) for _, variants in orders for o in variants)
+    for size, cap in (
+        (smallest - 1, None),
+        (smallest, None),
+        (8192, None),
+        (8192, unit_floor - 1),
+        (8192, unit_floor),
+        (smallest + 32, unit_floor + 4),
+    ):
+        oracle = None
+        for path, variants in orders:
+            can = [
+                s
+                for s in variants
+                if len(s.encode()) <= size and (cap is None or units(s) <= cap)
+            ]
+            if can:
+                chosen = min(
+                    can, key=lambda s: (0 if cap is None else units(s), len(s.encode()))
+                )
+                oracle = path, chosen, variants[0]
+                break
+        req = levels.Request(EVENT, ("g",), "evidence", max_bytes=size, max_tokens=cap)
+        result = levels.collect(
+            view, req, count_tokens=units if cap is not None else None
+        )
+        if oracle is None:
+            assert (result.status, result.reached, result.payload, result.ids) == (
+                "budget",
+                "none",
+                "",
+                (),
+            )
+            counter["over_budget"] += 1
+        else:
+            path, chosen, plain = oracle
+            assert (result.status, result.reached, result.ids) == (
+                "ready",
+                "evidence",
+                (*sorted(path), "g"),
+            )
+            assert result.payload == chosen and result.bytes_used == len(
+                chosen.encode()
+            )
+            assert result.tokens_used == (None if cap is None else units(chosen))
+            assert levels.expand(result.encoding, result.payload) == plain
+            if path != orders[0][0]:
+                assert result.packages_checked > 1
+                counter["alternate_fits"] += 1
+            else:
+                counter["first_fits"] += 1
+        counter["packets"] += 1
+
+
+def cli(workspace, counter):
+    """Every call starts a fresh process. Do not pass any owner text as arguments."""
+    here = Path(__file__).resolve().parents[1]
+    base = (
+        [sys.executable]
+        + (["-I"] if sys.flags.isolated else [])
+        + ["-B", "-X", "utf8", "-m", "lingshu"]
+    )
+
+    def call(operation, *args, data=None, fail=None):
+        result = subprocess.run(
+            [*base, operation, "--workspace", str(workspace), *args],
+            input=None if data is None else line(data).encode("utf8"),
+            shell=False,
+            timeout=30,
+            cwd=here,
+            capture_output=True,
+            check=False,
+        )
+        counter["processes"] += 1
+        if fail:
+            assert result.returncode == 2 and not result.stdout
+            assert json.loads(result.stderr) == {"error": fail}
+            return None
+        assert result.returncode == 0, (operation, result.stderr[:96])
+        return json.loads(result.stdout)
+
+    start = call("init")
+    head = start["head"]
+
+    def request(action, *, fail=None, **args):
+        nonlocal head
+        response = call(
+            "work", "--expected", head, data=dict(action=action, **args), fail=fail
+        )
+        if response and "digest" in response:
+            head = response["digest"]
+        return response
+
+    def original(k, title, body):
+        return {
+            "op": "add",
+            "note": {
+                "id": k,
+                "part": "diary",
+                "kind": "message",
+                "title": title,
+                "body": body,
+                "event": EVENT,
+                "occurred": T.isoformat(),
+                "source": "owner",
+            },
+        }
+
+    rows = [
+        original("time", "校样时间", "周二下午交付。"),
+        original("place", "交付地点", "东厅见。"),
+    ]
+    for split in ("learn", "check", "transfer"):
+        for result in (False, True):
+            k = split + str(int(result))
+            n = original(k, "独立实验", "请对照实际记录。")
+            n["note"].update(
+                kind="trial",
+                source=k,
+                origin="observed",
+                trial={
+                    "method": "核对原件",
+                    "version": "v1",
+                    "split": split,
+                    "inputs": [["已读回", result]],
+                    "passed": result,
+                },
+            )
+            rows.append(n)
+    head = call("submit", "--expected", head, "--token", "seed", data=rows)["digest"]
+    item = {
+        "event": EVENT,
+        "title": "交付时间与地点",
+        "body": "周二下午在东厅交付。",
+        "paths": [["time", "place"]],
+    }
+    review = request("preview_entry", **item)
+    assert review["status"] == "review" and review["packet"]["reached"] == "evidence"
+    entry = request(
+        "publish_entry", **item, token="entry", fingerprint=review["fingerprint"]
+    )["ids"][0]
+    assert request("page", event=EVENT)["entries"][0]["status"] == "grounded"
+    attention = request(
+        "set_attention",
+        target=entry,
+        days=7,
+        preference=1,
+        deviation=0.75,
+        token="signal",
+    )
+    assert request("attention")["signals"][0]["id"] == attention["ids"][0]
+    msg = {"event": EVENT, "message": "交付时间改到周五。"}
+    proposal = request("suggest", **msg)["candidates"][0]
+    assert (proposal["target"], proposal["relation"], proposal["affected"]) == (
+        "time",
+        "reschedule",
+        [entry],
+    )
+    held = head
+    ack = request(
+        "confirm_change",
+        **msg,
+        target="time",
+        title="新时间",
+        body="周五下午交付。",
+        token="move",
+        fingerprint=proposal["fingerprint"],
+    )
+    new = ack["ids"][0]
+    assert call("lookup", "--token", "move")["head"] == head
+    call(
+        "work", "--expected", held, data={"action": "attention"}, fail="stale_snapshot"
+    )
+    assert not request("attention")["signals"]
+    assert request("page", event=EVENT)["entries"][0]["status"] == "review"
+    missing = request("trace", event=EVENT, targets=[entry])
+    assert [g["leads"] for g in missing["gaps"] if g["reason"] == "superseded"] == [
+        [new]
+    ]
+    for depth, expected in (
+        ("address", "ready"),
+        ("original", "blocked"),
+        ("evidence", "blocked"),
+    ):
+        result = request("collect", event=EVENT, targets=[entry], level=depth)
+        assert result["status"] == expected and "周二" not in result["payload"]
+    revised = dict(
+        item, body="周五下午在东厅交付。", previous=entry, paths=[[new, "place"]]
+    )
+    review = request("preview_entry", **revised)
+    current = request(
+        "publish_entry", **revised, token="v2", fingerprint=review["fingerprint"]
+    )["ids"][0]
+    assert not request("attention")["signals"]
+    page = request("page", event=EVENT)["entries"]
+    assert [x["status"] for x in page] == ["grounded", "superseded"]
+    assert (
+        page[0]["id"] == current
+        and page[0]["removed"] == ["time"]
+        and page[0]["added"] == [new]
+    )
+    complete = request("collect", event=EVENT, targets=[current], level="evidence")
+    assert complete["status"] == "ready" and set(complete["ids"]) == {
+        current,
+        new,
+        "place",
+    }
+    assert "周五" in complete["payload"] and "周二" not in complete["payload"]
+    plan = request(
+        "extract_skill",
+        name="核对原件",
+        version="v1",
+        steps=["确认原件已读回。"],
+        boundary="只检查读回。",
+    )
+    assert plan["audit"]["status"] == "review"
+    checked = request("review_transfer", package=plan["package"])
+    assert checked["audit"]["transfer"]["status"] == "covered"
+    asset = request(
+        "pin_skill",
+        token="pin",
+        previous=None,
+        mode="local",
+        package=plan["package"],
+        fingerprint=plan["audit"]["fingerprint"],
+    )["ids"][0]
+    assert request("export_skill", id=asset)["package"] == plan["package"]
+    for val, want in ((None, "unknown"), (False, "missing"), (True, "conditions_met")):
+        trial = request("use_skill", id=asset, version="v1", values={"已读回": val})
+        assert (
+            trial["status"] == want
+            and not trial["executed"]
+            and bool(trial["steps"]) == bool(val)
+        )
+    head = call(
+        "submit",
+        "--expected",
+        head,
+        "--token",
+        "revoke",
+        data=[
+            {"op": "withdraw", "target": "check0"},
+            {"op": "withdraw", "target": "place"},
+        ],
+    )["digest"]
+    assert request("page", event=EVENT)["entries"][0]["status"] == "review"
+    assert request("catalog")["assets"][0]["status"] == "recheck"
+    request(
+        "use_skill", id=asset, version="v1", values={"已读回": True}, fail="recheck"
+    )
+    assert call("status")["head"] == head
+
+
+def main():
+    counter = Counter()
+    rng = Random(291310)
+    for _ in range(200):
+        compare(rng, counter)
+    assert (
+        counter["alternate_fits"] > 0
+        and counter["first_fits"] > 0
+        and counter["over_budget"] > 0
+    )
+    with TemporaryDirectory() as folder:
+        cli(Path(folder) / "practice", counter)
+    print("EVOLUTION PASS", dict(counter))
+
+
+if __name__ == "__main__":
+    main()

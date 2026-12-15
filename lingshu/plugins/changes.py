@@ -13,7 +13,7 @@ from .search import clean, tokens
 # Abstain on questions, hypotheticals, negations and reports of someone else's words.
 # A missed suggestion can still be entered through the ordinary manual editor.
 _TENTATIVE = re.compile(
-    r"""[?？“”‘’「」『』"']|吗|是否|要不要|怎么办|怎么|怎样|几点|哪天|能否|为什么|好不好|可不可以|"""
+    r"""[?？“”‘’「」『』"']|吗|是否|是不是|要不要|怎么办|怎么|怎样|几点|哪天|能否|为什么|好不好|可不可以|"""
     r"如果|假如|假设|要是|比如|举例|以为|一旦|打算|考虑|听说|据说|转述|引用|"
     r"可能|也许|或许|似乎|尚未|暂缓|提议|建议(?=先|改|撤|取|推|延)|准备|希望|好像|不确定|还没|"
     r"差(?:一)?点|险些|想要|(?:想|试图|计划|拟)(?:要|去|先)?(?:撤|取消|改|延|换|问|了解)|想试|想不想|要不|不排除|未必|说不定|"
@@ -23,10 +23,12 @@ _TENTATIVE = re.compile(
 # Mentioning an operation, its failed attempt or a search for counterexamples
 # does not assert the operation or supply the missing evidence.
 _MENTION = re.compile(
+    r"回想|回忆|记得那次|(?:那天|当时|上次|那回|那时)[^,，。]{0,8}(?:定下|决定|早就)|"
+    r"(?:还没|没|不)(?:弄明白|清楚|知道|确定)[^,，。]{0,8}(?:哪|谁)|"
     r"演示|复习|(?:出现|程序|系统|软件|运行|安装|接口|代码|编译|启动|构建)报错|"
     r"(?:总是|每次|从来都?是|一向|平时)[^,，。]{0,8}提前|"
     r"(?:省得|免得|避免|以防|怕|担心|恐怕|防止)(?:我|又|自己|再|会|一时){0,3}(?:记|写|算|说|填|弄)错|"
-    r"改到(?:后来|最后|后面|一半|现在|第[^,，。]{1,4}版)|"
+    r"改到(?:后来|最后|后面|后头|一半|现在|这会|这个时候|这份上|这里|这儿|第[^,，。]{1,4}版|[一二三四五六七八九十0-9]+页)|"
     r"反证法|(?:按钮|操作说明|两个字|这几个字|这句话|名称解释)|"
     r"(?:撤回|撤销|改期|取消|更正)(?:操作|未成|失败|没成功|不成功|的原因)|"
     r"(?:待|等待|没有得到|尚未|还未)(?:查找|核实|确定|确认|批准)|"
@@ -48,7 +50,7 @@ _CUES = (
         "cancel",
         re.compile(
             r"取消(?:了|原|这|那|上|刚|之|先|安排|预约|约定|活动|会议)|"
-            r"(?:行程|会议|活动|安排|约定|预约|报名|计划|演出|课程|聚会)(?:已|正式)?取消"
+            r"(?:行程|会议|活动|安排|约定|预约|报名|计划|演出|课程|聚会|这[个项次]|那[个项次])(?:已|正式)?取消"
         ),
     ),
     (
@@ -63,6 +65,8 @@ _CUES = (
         re.compile(
             r"(?:你|您)(?:之前|刚才|上次)?猜[^,，。]{1,15}[,，]还真不是|猜错了|(?:之前|刚才|原来|先前|其实)(?:我)?(?:搞|弄|记)混了|"
             r"更正|纠正|勘误|(?:写|记|弄|说|填|录|搞|标|算)(?:错|反)了?|报错了(?:人|数|时|地|金)|"
+            r"(?:记|说|写|填)岔了|(?:姓名|名字|生日|地址|号码|登记)[^，,。]{0,8}改过来|"
+            r"改过来了?[,，](?:姓名|名字|生日|地址|号码|登记)|"
             r"有误|口误|笔误|(?:金额|人数|时间|日期|地点|原文|数字)不对|"
             r"(?:记|写|填)成了[^。；]{1,32}(?:其实|实际|应该)是|不是[^，。；]{1,30}[，, ]*而是"
         ),
@@ -70,13 +74,14 @@ _CUES = (
     (
         "reschedule",
         re.compile(
-            r"改期|延期|延后|延至|推迟|提前(?:到|至|了|[零一二三四五六七八九十两0-9])|顺延"
+            r"改期|延期|延后|延至|延到|推迟|推后|往后挪(?=到|至|[半一二三四五六七八九十两0-9]+(?:个?[时月周]|天|日|小时|分钟))|提前(?:到|至|了|[零一二三四五六七八九十两0-9])|顺延"
         ),
     ),
     (
         "update",
         re.compile(
-            r"(?:改在|改到|改至|挪到|移至|调整到|改为|改成|换成|调整为|变更为|从现在起|今后改|以后改)|"
+            r"(?:以后|今后|往后)不(?:再)?(?:叫|称作|用)[^，,。]{1,24}[，,](?:直接|只|就|改为)(?:叫|称作|用)|"
+            r"(?:改在|改到|改至|挪到|移至|调整到|改为|改成|改用|换用|换成|调整为|变更为|从现在起|今后改|以后改)|"
             r"从(?:今天|明天|本周|下周|本月|下月)起(?:我)?(?:就是|不再)|(?:会|课|活动)(?:临时|干脆)?挪[^,，。]{1,10}开了"
         ),
     ),
@@ -118,7 +123,29 @@ class Review:
     omitted: int = 0
 
 
+# Keep a change of plan separate from describing how long editing took.
+_NIGHT = re.compile(r"^(?:凌晨|深夜|半夜|后半夜|前半夜|天亮|天黑|傍晚)")
+_SCHEDULE = re.compile(
+    r"时间|安排|改期|议程|出发|开[场会]|集合|航班|开车|发车|值班|会议|预约|演[出唱]|活动|班次|交稿|截止"
+)
+_EDITING = re.compile(
+    r"(?:修改|一直改|稿[件子]?[^,，。]{0,9}改|作业[^,，。]{0,9}改|改了[^,，。]{0,4}页)"
+)
+# A historical hedge or a denied cancellation can coexist with an explicit new fact.
+# Never strip a question, a conditional or a request from the statement.
+_PAST_HEDGE = re.compile(
+    r"^(?:想起)?(?:上回|之前|前两天|上次|刚才)[^,，。?？]{0,24}(?:好像|似乎)[^,，。?？]{1,16}[,，]"
+)
+_NO_CANCEL = re.compile(
+    r"(?:^|[,，])(?:活动|演出|会议|预约|约定|安排|报名)?(?:并没|没有|没|并未|未)取消[啊呀的了]*[。!！]?(?=[,，]|$)"
+)
+
+
 def _clause(s):
+    if re.search(r"(?:记|说|写|填)(?:岔|错)了", s):
+        s = _PAST_HEDGE.sub("", s)
+    if re.search(r"延期|推迟|往后挪|挪到|延到|改到|改期", s):
+        s = _NO_CANCEL.sub("", s)
     if _TENTATIVE.search(s) or _NEGATED.search(s) or _MENTION.search(s):
         return "uncertain", ""
     hits = {kind: m.group() for kind, pattern in _CUES if (m := pattern.search(s))}
@@ -133,6 +160,12 @@ def _clause(s):
         # A weekday before “改为” may describe the old meeting. Only the
         # replacement value can distinguish a time change from a new venue.
         after = re.split(r"[，。；,;!]", s.partition(cue)[2], maxsplit=1)[0]
+        if (
+            cue == "改到"
+            and not _SCHEDULE.search(s.partition(cue)[0])
+            and (_NIGHT.match(after) or _EDITING.search(s))
+        ):
+            return "uncertain", ""
         if _TIME.search(after[:20]):
             kind = "reschedule"
         elif cue == "挪到" and not re.search(
