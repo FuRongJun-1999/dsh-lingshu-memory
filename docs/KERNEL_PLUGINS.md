@@ -1,6 +1,6 @@
 # 灵枢本地内核与插件接口
 
-[先看操作教程](<MEMORY_STUDIO.md>) · [功能对照](<STUDIO_COVERAGE.md>) · [验证记录](<STUDIO_EVIDENCE.md>)
+[先看操作教程](<MEMORY_STUDIO.md>) · [记忆演化接口](MEMORY_EVOLUTION_API.md) · [功能对照](<STUDIO_COVERAGE.md>) · [验证记录](<STUDIO_EVIDENCE.md>)
 
 ## 一　由什么负责哪件事
 
@@ -43,6 +43,7 @@ flowchart TD
 | [部件接口](../lingshu/kernel/parts.py) | 注册、过滤、排序复核、嵌套读取和用量 | 检索算法、任务要求 |
 | [适配器](../lingshu/adapters/journal.py) | 内存和可信本机目录两种存储 | 身份认证、保密、跨主机一致性 |
 | [插件](../lingshu/plugins/) | 三类材料、检索、印象、技能、交接、上下文 | 外部动作、提醒服务和模型推理 |
+| [演化请求](../lingshu/workflow.py) | 识别变化、补证、分层调阅、知识、技能、关注和待复核列表 | 判断原文是否蕴含结论、核实来源真实性与批准外部操作 |
 | [工作台](../lingshu/studio/session.py) | 把本人操作翻译成内核请求和有界预览 | 是否采纳、是否向他人转述 |
 | [命令行](../lingshu/__main__.py) | 结构化输入输出，便于本地脚本使用 | 保护输出和脚本日志 |
 
