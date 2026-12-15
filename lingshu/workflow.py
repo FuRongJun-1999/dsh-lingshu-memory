@@ -7,7 +7,7 @@ from dataclasses import asdict
 from .kernel import Horizon, Rejected
 from .kernel.ledger import sequence
 from .kernel.model import check, parse_time
-from .plugins import changes, inquiry
+from .plugins import changes, inquiry, levels
 
 
 def _fields(data, required=(), optional=()):
@@ -34,6 +34,15 @@ def run(engine, request, *, expected, now):
     if action == "suggest":
         _fields(args, ("event", "message"), ("focus", "limit"))
         result = asdict(changes.suggest(view, **args))
+    elif action == "collect":
+        _fields(
+            args,
+            ("event", "targets", "level"),
+            ("max_bytes", "max_items", "max_states", "max_tokens", "optional"),
+        )
+        args["targets"] = sequence(args["targets"])
+        args["optional"] = sequence(args.get("optional", []))
+        result = asdict(levels.collect(view, levels.Request(**args)))
     elif action == "trace":
         _fields(
             args,

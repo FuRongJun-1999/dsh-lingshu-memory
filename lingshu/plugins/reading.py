@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from heapq import heappop, heappush
 
 from ..kernel import Engine, Horizon
-from ..kernel.model import check, keys
+from ..kernel.model import check, keys, text
 from ..kernel.proof import closure
 
 
@@ -21,8 +21,10 @@ class Request:
     max_items: int = 12
     max_bytes: int = 4096
     max_states: int = 2048
+    event: str | None = None
 
     def __post_init__(self):
+        check(self.event is None or text(self.event, 96), "event")
         check(keys(self.targets, 16) and self.targets, "selection")
         for n, maximum in (
             (self.max_items, 64),
@@ -108,11 +110,14 @@ def _estimate(selected, allowed, cost):
     return amount, count
 
 
-def _search(view, request):
+def in_view(view, request):
+    """Find one grounded route inside the requested event before optimizing cost."""
+    if early := preflight(request):
+        return early
     targets = frozenset(request.targets)
     # Disabling a reader, objections, incomplete dependencies and archive state
     # are hard exclusions. Recompute after exclusion to avoid an archived bridge.
-    eligible = view.readable()
+    eligible = view.readable(request.event)
     if not targets <= eligible:
         return Reading("blocked", view.head)
     allowed = {
@@ -189,7 +194,7 @@ def _prepare(engine, request, horizon, expected):
         return early, None
     view = engine.snapshot(horizon)
     check(expected is None or view.head == expected, "stale_snapshot")
-    return _search(view, request), view
+    return in_view(view, request), view
 
 
 def plan(engine: Engine, request: Request, horizon: Horizon, *, expected=None):

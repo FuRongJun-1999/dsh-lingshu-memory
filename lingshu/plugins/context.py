@@ -58,7 +58,7 @@ class Packet:
     request_digest: str | None = None
 
 
-def _line(view, k, basis):
+def line(view, k, basis):
     n = view.live[k]
     row = view.editions[k]
     return (
@@ -110,7 +110,7 @@ def prepare(
     # or alternate roots outside the task. Select a locally grounded route.
     witnesses = {}
     eligible = view.readable(request.event, witnesses=witnesses)
-    lines = {k: _line(view, k, witnesses.get(k, ())) for k in order if k in eligible}
+    lines = {k: line(view, k, witnesses.get(k, ())) for k in order if k in eligible}
     excluded = tuple(k for k in order if k not in lines)
     # A stale or foreign line cannot be undone by sending a fresh line underneath it.
     by_text = {line: k for k, line in lines.items()}
