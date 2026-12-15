@@ -34,6 +34,7 @@ def parser():
         "compare": "预检同范围的另一份资料库，不合并",
         "lookup": "按原操作标记核对写入回执",
         "context": "按完整版本与预算准备本人上下文",
+        "work": "从标准输入复核记忆，变更需明确确认",
         "submit": "从标准输入提交一批修改",
         "find": "检索当前有依据的材料",
         "omit": "模拟拿掉若干条记忆",
@@ -69,6 +70,11 @@ def parser():
         if cmd == "studio":
             a.add_argument("--open", action="store_true")
             a.add_argument("--port", type=int, default=0)
+        if cmd == "work":
+            a.add_argument("--expected", required=True, help="上次核对的 head")
+            a.add_argument(
+                "--parts", nargs="+", default=["diary", "contacts", "library"]
+            )
         if cmd == "submit":
             a.add_argument("--expected", required=True, help="上次读取的 head")
             a.add_argument("--token", required=True, help="唯一重试标记")
@@ -151,6 +157,12 @@ def run(a):
         e = Engine(store, scope, registry)
         return asdict(e.submit(ops, expected=a.expected, token=a.token, known=now))
     e = Engine(store, scope, registry.subset(tuple(a.parts)))
+    if a.op == "work":
+        from .workflow import run as workflow
+
+        raw = sys.stdin.buffer.read(1048577)
+        check(len(raw) <= 1048576, "size")
+        return workflow(e, loads(raw.decode("utf-8-sig")), expected=a.expected, now=now)
     if a.op == "context":
         body = sys.stdin.buffer.read(262145) if a.present_stdin else b""
         check(len(body) <= 262144, "size")

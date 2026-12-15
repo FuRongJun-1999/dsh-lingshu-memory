@@ -212,6 +212,11 @@ class Session:
                 return asdict(result)
             now = self.now()
             horizon = self._horizon(args, now)
+            if op == "work":
+                from ..workflow import run
+
+                check(horizon == Horizon(now, now), "historical")
+                return run(e, args["input"], expected=args["head"], now=now)
             if op in ("skill", "packet"):
                 check(horizon == Horizon(now, now), "historical")
             if op == "reading":
@@ -340,6 +345,7 @@ class Session:
                 "head": view.head,
                 "card": _card(row, view, review),
                 "body": n.body,
+                "utterance": row.utterance,
                 "cost": asdict(n.cost),
                 "feeling": asdict(n.feeling),
                 "trial": asdict(n.trial) if n.trial else None,

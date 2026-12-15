@@ -276,12 +276,22 @@ class Change:
     op: str
     target: str | None = None
     note: Note | None = None
+    # Optional operator-supplied provenance. Never ranked as a second fact.
+    utterance: str | None = None
 
     def __post_init__(self):
         check(
             self.op
             in ("add", "correct", "change", "withdraw", "close", "archive", "restore"),
             "action",
+        )
+        check(
+            self.utterance is None
+            or (
+                self.op in ("add", "correct", "change", "withdraw")
+                and text(self.utterance, 4000)
+            ),
+            "utterance",
         )
         check((self.target is None if self.op == "add" else key(self.target)), "target")
         check(
