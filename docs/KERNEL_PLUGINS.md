@@ -1,0 +1,231 @@
+# 灵枢本地内核与插件接口
+
+[先看操作教程](<MEMORY_STUDIO.md>) · [功能对照](<STUDIO_COVERAGE.md>) · [验证记录](<STUDIO_EVIDENCE.md>)
+
+## 一　由什么负责哪件事
+
+设想有人请你在交班时只带一张纸。日记负责拿出这次的观察，图书馆负责找方法，联系人负责查尚未办完的承诺。每个部件都能单独打开。内核负责核对原件、处理反证和计算还放得下多少材料。应用决定这次必须有谁的记录。只有宿主知道谁正在使用它、实际交给谁和是否获准交付。
+
+```mermaid
+flowchart TD
+  A[本人操作或宿主调用] --> B[命令行或本地会话]
+  B --> C{项目、持有人、暂停状态}
+  C -->|通过| D[内核按两个时间恢复当前版本]
+  C -->|不符| X[停止]
+  D <--> E[本机账本或内存适配器]
+  D --> F{逐路核对证据}
+  F --> G[只给选中插件提供候选]
+  G --> H[日记]
+  G --> I[图书馆]
+  G --> J[联系人]
+  H --> K{内核复查编号、版本和预算}
+  I --> K
+  J --> K
+  K --> L[本人查看原话、影响、方法和缺口]
+  K -->|版本已变| X
+  style A fill:#dbeafe
+  style B fill:#d5f5e4
+  style C fill:#fff0be
+  style D fill:#d5f5e4
+  style E fill:#dbeafe
+  style F fill:#fff0be
+  style G fill:#d5f5e4
+  style K fill:#fff0be
+  style L fill:#ece6ff
+  style X fill:#ffe3dd
+```
+
+| 位置 | 负责 | 刻意留给调用方 |
+|---|---|---|
+| [内核值对象](../lingshu/kernel/model.py) | 校验范围、版本、来源、费用、试验和时间 | 来源真假、当时能否观测 |
+| [账本](../lingshu/kernel/ledger.py) | 原子批次、重试、历史回放、两份历史的前缀核对 | 主机时钟、介质、备份选择 |
+| [论证](../lingshu/kernel/proof.py) | 有根推导、反证、可取用路径、移除影响 | 发现真实世界中漏记的条件 |
+| [部件接口](../lingshu/kernel/parts.py) | 注册、过滤、排序复核、嵌套读取和用量 | 检索算法、任务要求 |
+| [适配器](../lingshu/adapters/journal.py) | 内存和可信本机目录两种存储 | 身份认证、保密、跨主机一致性 |
+| [插件](../lingshu/plugins/) | 三类材料、检索、印象、技能、交接、上下文 | 外部动作、提醒服务和模型推理 |
+| [工作台](../lingshu/studio/session.py) | 把本人操作翻译成内核请求和有界预览 | 是否采纳、是否向他人转述 |
+| [命令行](../lingshu/__main__.py) | 结构化输入输出，便于本地脚本使用 | 保护输出和脚本日志 |
+
+`lingshu.kernel` 不导入具体读者、工作台和存储实现。嵌套读取复用 [framework.review_bundle](../framework/review_bundle.py) 的纯逻辑。文件适配器复用旧运行时的本地文件操作。两个格式各自管理自己的账本，不对旧影子库做双写。工作台依赖的静态页面随包分发。
+
+## 二　在空白环境接入第四个部件
+
+下面的例子只使用内存。给实验室放一张读数卡，再替换排序器，最后移除部件。代码能在仓库根目录或安装包中直接运行。
+
+```python
+from dataclasses import replace
+from datetime import datetime, timezone
+
+from lingshu.adapters.journal import MemoryStore
+from lingshu.kernel import (
+    Change, Engine, Horizon, Match, Note, Query, Registry, Scope,
+)
+from lingshu.plugins.search import Shelf
+
+scope = Scope("project-a", "owner-a")
+store = MemoryStore(scope)
+reader = Shelf("lab", "实验室", ("reading",), kind_labels=(("reading", "读数"),))
+registry = Registry((reader,))
+engine = Engine(store, scope, registry)
+now = datetime(2026, 1, 2, tzinfo=timezone.utc)
+note = Note(
+    "r1", "lab", "reading", "收件箱", "原件可以重新读回",
+    "交接", now, "observation-1", origin="observed",
+)
+ops = (Change("add", note=note),)
+base = store.read().head
+receipt = engine.submit(ops, expected=base, token="once", known=now)
+assert engine.submit(ops, expected=base, token="once", known=now).duplicate
+assert store.read().lookup("once")["head"] == receipt.digest
+when = Horizon(now, now)
+assert engine.search("lab", Query("交接"), when).status == "found"
+
+def by_event(phrase, candidates, at):
+    return tuple(Match(d.id, 1) for d in candidates if d.event == phrase)
+
+custom = registry.replace(replace(reader, scorer=by_event))
+other = Engine(store, scope, custom)
+assert other.search("lab", Query("收件箱"), when).status == "unknown"
+empty = Engine(store, scope, custom.subset(()))
+assert empty.search("lab", Query("交接"), when).status == "unavailable"
+```
+
+需要在网页里使用时，给 `lingshu.studio.session.Session(store, registry=custom)` 传同一份注册表，再传到 `lingshu.studio.server.serve`。自定义类别可以使用普通记录表单。专用表单、关系类型或业务流程仍需单独实现。`builtins()` 返回三件套。只用一个部件时可以直接导入 `plugins.diary.DIARY`、`plugins.library.LIBRARY` 或 `plugins.contacts.CONTACTS`，再显式注册。
+
+| 接口 | 输入及保证 | 如何处理失败 |
+|---|---|---|
+| `Reader` 第 1 版 | `api=1, part, label, kinds`，可选 `kind_labels`。`rank(phrase, candidates, at)` 接收本部件允许查看的不可变文档元组，返回 `tuple[Match, ...]` | 编号必须在候选池内且唯一，分数须为有效范围内的有限非负数。插件出错或给出非法建议，整次返回 `invalid` |
+| `Registry` | 最多 32 个部件，按编号显式替换或取子集 | 重名、未知编号、重复类别或标签错误均拒绝 |
+| `Engine.search` | `Query(phrase, limit, max_bytes)` 加 `Horizon(valid_at, known_by)`，字节按 UTF-8 正文计。仅供本人查阅时可开 `inspect`，看历史还要开 `history` | `paused / unavailable / budget / invalid / unknown / partial / found` 必须分开处理。仅 `partial / found` 含命中，检查 `omitted` |
+| `Engine.bundle` | `Plan(nodes, slots)`，`Slot` 指定部件、类别、允许来源和是否同一事项。整棵树共用费用，单叶至多取一条 | 对照树上每组结果和实际访问记录。看不到需要的部件，不能凭空补齐 |
+| `Store` | 明确 `scope`，`read()` 返回经核对的 `Ledger`，`write(changes, expected=…, token=…, known=…)` 在同一临界区校验并提交 | 未知提交先按原标记查回执。不同操作占用同一标记、旧头上的新写入或回放不一致时停止 |
+
+插件是本机可信程序，注册机制没有进程隔离。不得把不可信插件放进程序。`hybrid` 允许宿主提供第二个排序函数。传给它的材料可能含原文，宿主必须先取得相应授权。内置实现不联网取模型。
+
+## 三　怎样记录一次改变
+
+```mermaid
+flowchart TD
+  A[宿主提供操作标记、旧版本摘要和整批修改] --> B{操作标记见过吗}
+  B -->|相同请求| C[返回原回执]
+  B -->|不同请求| D[拒绝冲突]
+  B -->|新标记| E{仍是同一版吗}
+  E -->|是| F[检查来源、引用、时间与整批约束]
+  E -->|否| D
+  F --> G[在锁内替换账本]
+  G --> H[交回新版本摘要]
+  style A fill:#dbeafe
+  style B fill:#fff0be
+  style C fill:#ece6ff
+  style D fill:#ffe3dd
+  style E fill:#fff0be
+  style F fill:#d5f5e4
+  style G fill:#d5f5e4
+  style H fill:#ece6ff
+```
+
+`Note.id` 标识一个确切版本。约定的下个版本使用新编号，旧证据不会自动改指它。`source` 是原始来源编号，试验的分组和版本绑定来源。时间要带时区。`occurred` 是该条开始生效的时间，`known` 是宿主登记时间。`until` 从该时刻起失效。`due` 是约定的期限，到期仍要查责任。`paths` 中每一组内同时满足，组间可替代，`against` 标明反对哪几个版本。
+
+| 操作 | 目标 | 结果 |
+|---|---|---|
+| `add` | 新条目 | 保留原文、事项、来源与时间 |
+| `correct` | 旧编号和新条目 | 更正以前就写错的内容，沿用原生效时刻 |
+| `change` | 旧编号和新条目 | 从新生效时刻采用新说法 |
+| `close` | 正在履行的承诺 | 结案，已排定的后续版本也不再接手 |
+| `archive / restore` | 指定编号 | 改变日常呈现，保留论证。未结责任受保护 |
+| `withdraw` | 指定编号 | 当前撤回优先，不允许历史查询重新取出。其他版本、独立转述以及磁盘上的旧字节仍需另管 |
+
+读者可按 [值对象](../lingshu/kernel/model.py) 的同名字段构造 JSON。`submit` 从标准输入读取 `Change` 数组。例如先运行 `status` 取得摘要，再把下列内容传给 `python -m lingshu submit --workspace ../my-notes --expected 上次摘要 --token add-001`。输出和命令历史由本机使用者保护。
+
+```json
+[{"op":"add","note":{"id":"r1","part":"diary","kind":"event","title":"收到原件","body":"重新读回后内容一致。","event":"周报交接","occurred":"2026-01-02T14:30:00+08:00","source":"receipt-1","origin":"observed"}}]
+```
+
+```bash
+python -m lingshu lookup --workspace ../my-notes --token add-001
+python -m lingshu find --workspace ../my-notes --part diary --match exact 周报交接
+python -m lingshu context --workspace ../my-notes --event 周报交接 --require r1 --bytes 4096
+```
+
+`FileStore` 使用专用目录下的 `journal.json` 和 `journal.lock`。每次更改都重写整份规范文本，大小上限 32 MiB。读取时核对规范字节、范围、提交次序和摘要链。进程内记住见过的头，跨次启动可指定在别处妥善保存的 `--checkpoint`。没有外部可信记录时，仅靠文件自身无法识别整份回退或重新计算的整条历史。`compare` 给出相同、较旧、延伸或分叉，以及双方单独提交、重名操作标记和撤回差异的数量。两次读取之间仍可能有变更。请在资料库停写时核对备份，保持两份原件独立。
+
+## 四　把“有根据”和“这次能用”分开
+
+```mermaid
+flowchart TD
+  A[当时可见的记录] --> B[从原始依据出发向前推]
+  A --> C[另列有效反证]
+  B --> D{每条路径有哪些缺口}
+  C --> D
+  D --> E[保留推导以及受挑战的原因]
+  E --> F{有一套完整且可用的依据吗}
+  F -->|有| G[作为本机候选]
+  F -->|无| H[待查、待复核或明确冲突]
+  style A fill:#dbeafe
+  style B fill:#d5f5e4
+  style C fill:#d5f5e4
+  style D fill:#fff0be
+  style E fill:#d5f5e4
+  style F fill:#fff0be
+  style G fill:#ece6ff
+  style H fill:#ffe3dd
+```
+
+1. `project` 先按 `known_by` 筛出已知记录，再按 `valid_at` 选择已生效版本。撤回与归档按现行要求处理。过期、新版本生效、责任结案都有独立状态。
+2. `closure` 从没有前置条件的观察或本人陈述出发，按路径统计尚未满足的条件数。一个编号最多入结果一次，相互引用的空环不会自证。`positive` 表示有正向依据。
+3. 对完整且有依据的实测或自述另算反证，包括临时停用部件中已知的反证。在保守策略下，反证之间的争议也要留下复核机会。`belief` 区分 `supported / refuted / conflict / unknown`。原依据撤销、出现反证、生效范围改变三者的历史不同。
+4. 排除不完整、受反证挑战、猜想、推断、转述或想象后重算 `ready`。`use` 还可能是 `incomplete / review / missing`。每条路线同时记录缺失与受挑战的前提。保留第一次有根推导作为可复核的直接依据，避免后来选中循环路径。
+5. `View.lost` 从被移除的可用条目沿反向引用扩展，只在受影响区域重算。`Review.segment` 固定目标问题和反证，另列目标卡本身的丢失。模拟不会写入。登记不全时须设 `complete=False`。仅凭图上没有边无法发现所有漏记的关系。
+
+| 要问的问题 | 可执行接口 | 结果边界 |
+|---|---|---|
+| 一句话、一个事项、一天值得怎样回顾 | [Review](../lingshu/plugins/importance.py) 的 `segment / event / day` | 逐句看印象，整组算移除。机会 ×（重建分钟 − 复核分钟）按失去依据的不同目标各计一次，再减本组维护分钟。首次取得成本另列，未知项不作零损失承诺 |
+| 这组经验能提炼什么 | [learn](../lingshu/plugins/learning.py) 和 `Skill.inspect` | 每次 1 到 8 个布尔条件。只比较非空正条件合取。选择唯一最短的相容组合，同时展示全部幸存数。留出核验不能参与选择，跨任务结果单列 |
+| 哪次观察最能分开剩余解释 | `Skill.probe` | 枚举可能输入，使两种预测结果中人数较多的一边尽量小。实验可行性、费用和噪声仍由人评估。冲突时可查看 `split_results` |
+| 怎么交接 | [handover](../lingshu/plugins/handover.py) | 方法、同一事项的直接观察、本人明确且仍未结案的责任。`signed=True` 把最后一项改为必需 |
+| 能带入下一轮吗 | [prepare / confirm](../lingshu/plugins/context.py) | 只限本人同一事项和确切版本。已在场、建议补充、被排除、装不下、实际使用分别报告。`used=None` 表示没有使用证据 |
+
+## 五　在有限上下文里复用
+
+下面接续第二节同一解释器中的 `other`、`scope` 和 `now`。传进来的 `present` 只包括目标会话专用记忆区的全部原始行。使用者需要明确授权，宿主不能把模型的转述冒充原始行。
+
+```python
+from lingshu.plugins.context import Request, prepare, confirm
+
+req = Request(scope, "交接", ("r1",), max_bytes=2048)
+draft = prepare(other, req, now=now)
+assert draft.status == "ready" and draft.added == ("r1",)
+payload = confirm(other, req, draft, now=now)
+assert payload and "原件可以重新读回" in payload
+again = prepare(other, req, now=now, present=payload)
+assert again.present == ("r1",) and again.append == ""
+assert prepare(other, req, now=now, present=payload[:-1]).status == "rebuild"
+```
+
+```mermaid
+flowchart TD
+  A[实际在场的原始行] --> B{每行都能对应当前材料吗}
+  B -->|不能| C[重建]
+  B -->|能| D[整组核算必需项]
+  D --> E{完整装得下吗}
+  E -->|否| F[不生成残片]
+  E -->|是| G[逐一尝试可选项]
+  G --> H[交付前重算]
+  H --> I{请求、证据和预算读数相同吗}
+  I -->|是| J[只返回需要补充的行]
+  I -->|否| C
+  style A fill:#dbeafe
+  style B fill:#fff0be
+  style C fill:#ffe3dd
+  style D fill:#d5f5e4
+  style E fill:#fff0be
+  style F fill:#ffe3dd
+  style G fill:#d5f5e4
+  style H fill:#d5f5e4
+  style I fill:#fff0be
+  style J fill:#ece6ff
+```
+
+`prepare` 对暂停、无法计费、必需项缺失、装不下和旧行分别返回 `paused / meter_unavailable / blocked / budget / rebuild`。仅 `ready` 和 `partial` 能进入 `confirm`。确认返回 `None` 时放弃旧预览，返回空字符串时已有材料足够。程序从不自动交付。若另设 `max_tokens`，两步都需提供同一个受信的 `count_tokens(text)`，它要对包含在场材料的完整候选文本重新计数。可选项按请求顺序贪心尝试，过长项会让位给后续较短项。
+
+**使用边界**　工作台服务仅监听本机回环地址。网页、命令行及插件都面向同一位本机持有人。浏览器会取得启用部件的列表元数据，正文按详情或工作流按需读取。正文、来源编号、备注和标题都可能敏感。主机用户隔离、加密、外发授权、实际操作执行和事后核验必须另行提供。不要用本例处理不受信的多人访问。

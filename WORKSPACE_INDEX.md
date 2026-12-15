@@ -27,7 +27,7 @@
 
 ## 关键入口
 
-- [工作台](<lingshu/studio/index.html>) / [内核](<lingshu/kernel/__init__.py>) / [插件](<lingshu/plugins/search.py>)
+- [工作台](<docs/MEMORY_STUDIO.md>) / [插件接口](<docs/KERNEL_PLUGINS.md>) / [验证记录](<docs/STUDIO_EVIDENCE.md>) / [内核](<lingshu/kernel/__init__.py>) / [插件](<lingshu/plugins/search.py>)
 - [规格](<spec/core.json>) / [生成规范](<docs/CONTRACTS.generated.md>)
 - [模型](<framework/model.py>) / [测试](<tests/test_model.py>)
 - [架构](<docs/ARCHITECTURE.md>) / [路线](<docs/ROADMAP.md>)
