@@ -207,35 +207,39 @@ def _approval_id(recipe, basis, source):
     return recipe.id + "." + digest([basis, source])[:24]
 
 
+def _stored(n):
+    """Read one approved checklist without fitting the trial set a second time."""
+    data = loads(n.body)
+    check(type(data) is dict and set(data) == {"recipe", "basis", "mode"}, "format")
+    recipe = unpack(data["recipe"])
+    check(
+        key(data["basis"])
+        and n.id in (recipe.id, _approval_id(recipe, data["basis"], n.source))
+        and recipe.name == n.event
+        and data["mode"] in ("local", "transfer"),
+        "recipe",
+    )
+    return recipe, data["mode"], data["basis"]
+
+
 def _open(view, row, *, skills=None):
     n = row.note
     previous = row.predecessor
     try:
-        data = loads(n.body)
-        check(type(data) is dict and set(data) == {"recipe", "basis", "mode"}, "format")
-        recipe = unpack(data["recipe"])
-        check(
-            key(data["basis"])
-            and n.id in (recipe.id, _approval_id(recipe, data["basis"], n.source))
-            and recipe.name == n.event
-            and data["mode"] in ("local", "transfer"),
-            "recipe",
-        )
+        recipe, mode, basis = _stored(n)
     except Rejected:
         return Asset(n.id, previous, n.event, "", "", "invalid", None, None)
     report = None
     status = "archived" if row.archived else row.state
     if status == "live":
         report = (
-            audit(view, recipe, mode=data["mode"])
+            audit(view, recipe, mode=mode)
             if skills is None
-            else _audit(
-                view, recipe, data["mode"], skills.get((recipe.name, recipe.version))
-            )
+            else _audit(view, recipe, mode, skills.get((recipe.name, recipe.version)))
         )
         status = (
             "ready"
-            if report.status == "review" and report.basis == data["basis"]
+            if report.status == "review" and report.basis == basis
             else "recheck"
         )
     return Asset(
@@ -243,7 +247,7 @@ def _open(view, row, *, skills=None):
         previous,
         recipe.name,
         recipe.version,
-        data["mode"],
+        mode,
         status,
         recipe,
         report,
@@ -283,45 +287,72 @@ def pending(view, *, learned=None):
     ]
 
 
+@dataclass(frozen=True)
+class Placement:
+    """What a reviewed recipe would do to the visible edition history."""
+
+    action: str
+    previous: str | None = None
+    current_version: str | None = None
+
+
+def placement(view, recipe, report, *, mode):
+    """Separate passing trials from eligibility to publish. Pin checks both again."""
+    check(type(recipe) is Recipe and mode in ("local", "transfer"), "recipe")
+    check(type(report) is Audit, "unreviewed")
+    if report.status != "review":
+        return None
+    if ("library", "asset") not in view.enabled:
+        return Placement("unavailable")
+    rows = [
+        row
+        for row in view.controls
+        if row.note.part == "library"
+        and row.note.kind == "asset"
+        and row.note.event == recipe.name
+    ]
+    active = [row for row in rows if row.state == "live"]
+    if len(active) > 1 or (active and active[0].archived):
+        return Placement("unavailable")
+    # Version names are opaque. A past approved edition never becomes a new
+    # replacement just because its checklist still passes the local trials.
+    key_id = recipe.id
+    used = any(
+        row.note.id == key_id or row.note.id.startswith(key_id + ".") for row in rows
+    )
+    if not active:
+        return Placement("past_version" if used else "create")
+    current = active[0].note
+    try:
+        old, old_mode, old_basis = _stored(current)
+    except Rejected:
+        return Placement("unavailable")
+    if old.version != recipe.version:
+        action = "past_version" if used else "replace"
+    elif old != recipe or old_mode != mode:
+        action = "new_version_required"
+    elif old_basis != report.basis:
+        action = "renew"
+    else:
+        action = "already_saved"
+    return Placement(action, current.id, old.version)
+
+
 def pin(engine, recipe, *, mode, previous, fingerprint, expected, token, now):
     """Create or replace a reviewed edition. No published asset follows new trials silently."""
     view = engine.snapshot(Horizon(now, now))
     check(view.head == expected, "stale_snapshot")
     report = audit(view, recipe, mode=mode)
     check(report.status == "review" and report.fingerprint == fingerprint, "unreviewed")
-    active = [
-        row
-        for row in view.controls
-        if row.state == "live"
-        and row.note.part == "library"
-        and row.note.kind == "asset"
-        and row.note.event == recipe.name
-    ]
-    check(
-        (not active and previous is None)
-        or (
-            len(active) == 1
-            and active[0].note.id == previous
-            and not active[0].archived
-        ),
-        "stale_target",
-    )
+    plan = placement(view, recipe, report, mode=mode)
+    check(plan.action != "unavailable" and plan.previous == previous, "stale_target")
+    check(plan.action in ("create", "replace", "renew"), "new_version_required")
     data = canonical({"recipe": recipe.pack(), "mode": mode, "basis": report.basis})
     edition = recipe.id
     source = recipe.id
-    if active:
-        current = _open(view, active[0])
-        if current.version == recipe.version:
-            # A refreshed evidence set is a new immutable approval. Editing the
-            # checklist itself or its mode requires a separately tested version.
-            check(
-                current.status == "recheck"
-                and current.recipe == recipe
-                and current.mode == mode,
-                "new_version_required",
-            )
-            source = view.head
-            edition = _approval_id(recipe, report.basis, source)
+    if plan.action == "renew":
+        source = view.head
+        edition = _approval_id(recipe, report.basis, source)
     note = Note(
         edition,
         "library",
@@ -338,7 +369,7 @@ def pin(engine, recipe, *, mode, previous, fingerprint, expected, token, now):
     return engine.submit((change,), expected=expected, token=token, known=now)
 
 
-def active(view, id):
+def edition(view, id):
     check(key(id), "target")
     row = next(
         (
@@ -351,7 +382,11 @@ def active(view, id):
         None,
     )
     check(row is not None, "missing_target")
-    item = _open(view, row)
+    return _open(view, row)
+
+
+def active(view, id):
+    item = edition(view, id)
     check(item.status == "ready", "recheck")
     return item
 

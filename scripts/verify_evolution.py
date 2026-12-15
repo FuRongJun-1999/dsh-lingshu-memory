@@ -527,24 +527,43 @@ def cli(workspace, counter):
         "place",
     }
     assert "周五" in complete["payload"] and "周二" not in complete["payload"]
-    plan = request(
-        "extract_skill",
-        name="核对原件",
-        version="v1",
-        steps=["确认原件已读回。"],
-        boundary="只检查读回。",
-    )
+
+    def preview(version):
+        return request(
+            "extract_skill",
+            name="核对原件",
+            version=version,
+            steps=["确认原件已读回。"],
+            boundary="只检查读回。",
+        )
+
+    def pin(proposal, token, fail=None):
+        return request(
+            "pin_skill",
+            token=token,
+            previous=proposal["placement"]["previous"],
+            mode=proposal["mode"],
+            package=proposal["package"],
+            fingerprint=proposal["audit"]["fingerprint"],
+            fail=fail,
+        )
+
+    plan = preview("v1")
     assert plan["audit"]["status"] == "review"
+    assert plan["placement"] == {
+        "action": "create",
+        "previous": None,
+        "current_version": None,
+    }
     checked = request("review_transfer", package=plan["package"])
     assert checked["audit"]["transfer"]["status"] == "covered"
-    asset = request(
-        "pin_skill",
-        token="pin",
-        previous=None,
-        mode="local",
-        package=plan["package"],
-        fingerprint=plan["audit"]["fingerprint"],
-    )["ids"][0]
+    asset = pin(plan, "pin")["ids"][0]
+    assert preview("v1")["placement"]["action"] == "already_saved"
+    # Replaying the same recipe under another mode needs a different edition.
+    switched = request("review_transfer", package=plan["package"])
+    assert switched["audit"]["status"] == "review"
+    assert switched["placement"]["action"] == "new_version_required"
+    pin(switched, "switch", fail="new_version_required")
     assert request("export_skill", id=asset)["package"] == plan["package"]
     for val, want in ((None, "unknown"), (False, "missing"), (True, "conditions_met")):
         trial = request("use_skill", id=asset, version="v1", values={"已读回": val})
@@ -569,6 +588,42 @@ def cli(workspace, counter):
     request(
         "use_skill", id=asset, version="v1", values={"已读回": True}, fail="recheck"
     )
+    assert request("reevaluate_skill", id=asset)["placement"] is None
+    # Independent fixtures for another version and a new source for the missing case.
+    additions = []
+    for sample in rows[2:]:
+        n = sample["note"]
+        for version in ("v1", "v2") if n["id"] == "check0" else ("v2",):
+            k = version + "-" + n["id"]
+            note = dict(n, id=k, source=k, trial=dict(n["trial"], version=version))
+            additions.append({"op": "add", "note": note})
+    head = call("submit", "--expected", head, "--token", "more", data=additions)[
+        "digest"
+    ]
+    renew = request("reevaluate_skill", id=asset)
+    assert renew["placement"] == {
+        "action": "renew",
+        "previous": asset,
+        "current_version": "v1",
+    }
+    updated = pin(renew, "confirm")["ids"][0]
+    assert asset != updated
+    fresh = preview("v2")
+    assert fresh["placement"] == {
+        "action": "replace",
+        "previous": updated,
+        "current_version": "v1",
+    }
+    latest = pin(fresh, "replace")["ids"][0]
+    past = preview("v1")
+    assert past["audit"]["status"] == "review"
+    assert past["placement"] == {
+        "action": "past_version",
+        "previous": latest,
+        "current_version": "v2",
+    }
+    pin(past, "rollback", fail="new_version_required")
+    assert request("export_skill", id=latest)["package"] == fresh["package"]
     assert call("status")["head"] == head
 
 

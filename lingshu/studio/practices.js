@@ -55,12 +55,13 @@ export async function skills(c) {
   const { assets } = await ask({ action: 'catalog' });
   if (s.asset) assets.sort((a, b) => Number(b.id === s.asset) - Number(a.id === s.asset));
   const candidates = data.skills.filter((x) => x.status === 'candidate');
+  const current = assets.find((a) => ['ready', 'recheck'].includes(a.status));
+  const selectedName = s.method ?? current?.name;
+  const selectedVersion = s.version ?? current?.version;
   let idx = Math.max(
     0,
-    candidates.findIndex((x) => x.name === s.method && x.version === s.version),
+    candidates.findIndex((x) => x.name === selectedName && x.version === selectedVersion),
   );
-  const active = (name) =>
-    assets.find((a) => a.name === name && !['superseded', 'archived'].includes(a.status));
   function score(key, r) {
     return r
       ? `<div class="ev-route"><div class="spread"><b>${key}</b>${tag(word(r.status), r.status === 'covered' ? 'good' : 'amber')}</div>
@@ -149,10 +150,26 @@ export async function skills(c) {
         ) + `<ol class="ev-steps">${r.steps.map((x) => `<li>${h(x)}</li>`).join('')}</ol>`;
     });
   }
-  function preview({ package: blob, mode, audit: r }) {
+  function confirmVersion(plan, mode) {
+    const block = {
+      past_version: '这是已经换下的旧版，只能回看。需要重用这份做法时，请另设版本并重新验收。',
+      already_saved: '本版已经保存。若修改步骤或适用边界，请为新版本另做试验。',
+      new_version_required:
+        '本版已保存其他清单或用途。更改条件、步骤、边界或用途时，请另设版本并补齐试验。',
+    };
+    const labels = { create: '确认保存技能', replace: '确认保存新版本', renew: '确认更新复核依据' };
+    if (!plan || !Object.hasOwn(labels, plan.action)) {
+      return tip(block[plan?.action] || '暂时不能保存。请先核对当前技能版本与归档状态。', true);
+    }
+    return `<form id="ev-pin" class="ev-stack">
+      ${mode === 'local' ? tip('仅在原范围复用。换任务的反例仍需保留。') : ''}
+      ${plan.action === 'replace' ? tip('确认后将替换当前的 ' + plan.current_version + '，旧版可回看。', true) : ''}
+      ${plan.action === 'renew' ? tip('保留当前的 ' + plan.current_version + '，仅更新本次复核依据。', true) : ''}
+      <label class="check"><input type="checkbox" required>已核对条件、反例和步骤</label>
+      ${submit(labels[plan.action], 'skills')}</form>`;
+  }
+  function preview({ package: blob, mode, audit: r, placement }) {
     const recipe = JSON.parse(blob).recipe;
-    const old = active(recipe.name);
-    const locked = old?.version === recipe.version && old.status !== 'recheck';
     right.innerHTML =
       title(
         'check',
@@ -164,13 +181,7 @@ export async function skills(c) {
       score('换任务复核', r.transfer) +
       (r.status !== 'review'
         ? tip(word(r.status) + '。需为这一版另行登记学习、独立复核与换任务用例。', true)
-        : locked
-          ? tip('本版已经保存。若修改步骤或适用边界，请为新版本另做试验。', true)
-          : `<form id="ev-pin" class="ev-stack">
-         ${mode === 'local' ? tip('仅在原范围复用。换任务的反例仍需保留。') : ''}
-         ${old ? tip('确认后将替换当前的 ' + old.version + '，旧版可回看。', true) : ''}
-         <label class="check"><input type="checkbox" required>已核对条件、反例和步骤</label>
-         ${submit(old ? '确认保存新版本' : '确认保存技能', 'skills')}</form>`);
+        : confirmVersion(placement, mode));
     back();
     if ($('#ev-pin'))
       form('#ev-pin', () =>
@@ -179,28 +190,18 @@ export async function skills(c) {
             action: 'pin_skill',
             mode,
             package: blob,
-            previous: old?.id ?? null,
+            previous: placement.previous,
             fingerprint: r.fingerprint,
           },
-          '技能版本已保存',
+          placement.action === 'renew' ? '已更新复核依据' : '技能版本已保存',
+          (r) =>
+            Object.assign(s, { asset: r.ids[0], method: recipe.name, version: recipe.version }),
         ),
       );
     show();
   }
   async function renew(a) {
-    if (a.mode === 'transfer') {
-      const blob = await ask({ action: 'reevaluate_skill', id: a.id });
-      preview(blob);
-    } else
-      preview(
-        await ask({
-          action: 'extract_skill',
-          name: a.name,
-          version: a.version,
-          steps: a.recipe.steps,
-          boundary: a.recipe.boundary,
-        }),
-      );
+    preview(await ask({ action: 'reevaluate_skill', id: a.id }));
   }
   function editor(importing) {
     const selected = candidates[idx];

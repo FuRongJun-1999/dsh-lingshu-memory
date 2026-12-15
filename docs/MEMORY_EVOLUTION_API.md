@@ -94,9 +94,9 @@ flowchart TD
 | [`page`](../lingshu/plugins/knowledge.py) | `event` | 同一事项的候选、正式整理条目、版本差异、各套依据现状及来源标识数 |
 | `preview_entry` | `event, title, body, paths, [previous, max_bytes]` | 核对所有备选原件。`review` 同时提供证据包和指纹，等待人核对 |
 | `publish_entry` 写 | 与预览一致的输入，另加 `fingerprint, token` | 保存新条目或替换 `previous` 指向的现行条目。被替换的版本仍可追查 |
-| [`extract_skill`](../lingshu/plugins/assets.py) | `name, version, steps, boundary` | 从通过本地核验的候选提取条件，结合人工填写的步骤和边界，返回 `package, mode, audit` |
+| [`extract_skill`](../lingshu/plugins/assets.py) | `name, version, steps, boundary` | 从通过本地核验的候选提取条件，结合人工填写的步骤和边界，返回 `package, mode, audit, placement` |
 | `review_transfer` | `package` | 技能包是完整的 JSON 字符串。接收方另用自己的试验核验。要求 `mode=transfer` 的复核 |
-| `pin_skill` 写 | `package, mode, previous, fingerprint, token` | 用同一次预览的 `audit.fingerprint` 保存这一版。首次保存 `previous` 明确写 `null`，换版时填当前技能编号 |
+| `pin_skill` 写 | `package, mode, previous, fingerprint, token` | 用同一次预览的 `audit.fingerprint` 保存这一版。使用 `placement.previous`，首次保存明确写 `null`，换版和更新依据时填现行编号 |
 | `catalog` | 无 | 按新到旧列出技能版本、边界、依据变化、独立复核和迁移结果 |
 | `reevaluate_skill` | `id` | 对 `recheck` 版本用原模式和当前证据再核对，不能自动续用 |
 | `export_skill` | `id` | 仅导出当前可用的清单数据和摘要 |
@@ -106,6 +106,22 @@ flowchart TD
 | `attention` | 无 | 当前可用的设置、目标、期限与已衰减的权重 |
 | `compare_attention` | `phrase, [limit, max_bytes]` | 对照相同候选的前后名次、原始分、系数、固定位置和遗漏数。每个部件独立计算限额 |
 | `followups` | 无 | 现行知识的复核项与可用前提套数，以及需要重新核对的技能。只读检查，不触发写入 |
+
+### 怎样处理技能复核的返回值
+
+`extract_skill`、`review_transfer` 和 `reevaluate_skill` 共用两项判定。先读 `audit` 看证据。未通过时 `placement` 为空。即便 `audit.status=review`，也要看这一次确认会对版本历史产生什么影响。`placement.current_version` 给出现行版本名，`placement.previous` 给出它的本地编号。版本名只做精确比较，不按数字或字母排序。
+
+| `placement.action` | 界面可以怎样处理 |
+|---|---|
+| `create` | 等本人确认后首次保存 |
+| `replace` | 明示要换下哪一版，确认后另存新版本，旧版可回看 |
+| `renew` | 清单和用途不变，重新核对变化后的依据，确认后另存复核记录 |
+| `already_saved` | 当前版已经保存，直接回看或试用 |
+| `past_version` | 该版已换下，即使试验通过也不提供替换按钮 |
+| `new_version_required` | 当前版的条件、步骤、适用边界或用途与提交内容不同，需另设版本并重新验收 |
+| `unavailable` | 现行记录不唯一、已归档或格式不可用，先核对当前状态 |
+
+只有前三种可以显示确认框。`pin_skill` 不接收客户端自报的 `placement`，会重新计算。预览基于当前可见记录，账本在提交时还会核对摘要和编号唯一性，撤回隐藏的记录也不能复用原编号。
 
 ## 三　边界、反例与停止条件
 

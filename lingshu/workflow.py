@@ -80,36 +80,30 @@ def run(engine, request, *, expected, now):
     elif action == "catalog":
         _fields(args)
         result = {"assets": [asdict(row) for row in assets.catalog(view)]}
-    elif action in ("extract_skill", "review_transfer"):
+    elif action in ("extract_skill", "review_transfer", "reevaluate_skill"):
+        report = None
         if action == "extract_skill":
             _fields(args, ("name", "version", "steps", "boundary"))
             args["steps"] = sequence(args["steps"])
             recipe = assets.extract(view, **args)
             mode = "local"
-        else:
+        elif action == "review_transfer":
             _fields(args, ("package",))
             recipe = assets.unpack(args["package"])
             mode = "transfer"
+        else:
+            _fields(args, ("id",))
+            selected = assets.edition(view, args["id"])
+            check(selected.status == "recheck", "recheck")
+            recipe, mode, report = selected.recipe, selected.mode, selected.audit
+        if report is None:
+            report = assets.audit(view, recipe, mode=mode)
+        placement = assets.placement(view, recipe, report, mode=mode)
         result = {
             "package": recipe.pack(),
             "mode": mode,
-            "audit": asdict(assets.audit(view, recipe, mode=mode)),
-        }
-    elif action == "reevaluate_skill":
-        _fields(args, ("id",))
-        selected = next(
-            (item for item in assets.catalog(view) if item.id == args["id"]), None
-        )
-        check(
-            selected is not None
-            and selected.status == "recheck"
-            and selected.recipe is not None,
-            "recheck",
-        )
-        result = {
-            "package": selected.recipe.pack(),
-            "mode": selected.mode,
-            "audit": asdict(selected.audit),
+            "audit": asdict(report),
+            "placement": asdict(placement) if placement else None,
         }
     elif action == "export_skill":
         _fields(args, ("id",))

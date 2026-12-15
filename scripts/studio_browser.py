@@ -799,6 +799,108 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("#ev-output")).to_contain_text("迁移依据不足")
         expect(self.q("#ev-pin")).to_have_count(0)
 
+    def test_transfer_replacement_and_reapproval_are_different(self):
+        from dataclasses import replace
+
+        from lingshu.kernel import Change, Horizon
+        from lingshu.plugins.assets import Recipe
+
+        engine = self.session.engine()
+        source = engine.snapshot(Horizon(NOW, NOW)).live["test-1"]
+        fields = tuple(k for k, _ in source.trial.inputs)
+        v1 = Recipe("回单确认", "v1", fields, fields[1:], ("读回。", "核对。"), "文件")
+        # Version labels have no ordering. Even a lower-looking unused label can
+        # be a replacement, while a previously approved version stays in history.
+        v2 = replace(
+            v1, version="next", required=fields, steps=("收取通知。", *v1.steps)
+        )
+
+        def put(*changes):
+            log = engine.store.read()
+            engine.submit(
+                changes, expected=log.head, known=NOW, token=f"test-{len(log.commits)}"
+            )
+            self.page.reload()
+            expect(self.q(".hero-copy")).to_be_visible()
+            self.evolution(4)
+
+        def sample(recipe, split, bits, passed, suffix=""):
+            k = f"{recipe.version}-{split}-{bits}{suffix}"
+            inputs = tuple(zip(fields, (c == "1" for c in bits), strict=True))
+            trial = replace(
+                source.trial,
+                method=recipe.name,
+                version=recipe.version,
+                split=split,
+                inputs=inputs,
+                passed=passed,
+            )
+            return Change(
+                "add",
+                note=replace(
+                    source, id=k, source=k, title=recipe.name, body=bits, trial=trial
+                ),
+            )
+
+        def receive(recipe):
+            self.button("验证外来技能")
+            self.q("#ev-file").set_input_files(
+                {
+                    "name": "checklist.json",
+                    "mimeType": "application/json",
+                    "buffer": recipe.pack().encode(),
+                }
+            )
+            expect(self.q("#ev-import textarea")).to_have_value(recipe.pack())
+            self.button("用本地试验独立核对")
+            expect(self.q("#ev-output")).to_contain_text("在本地验证迁移")
+
+        def save(button):
+            self.q("#ev-pin input").check()
+            self.button(button)
+            expect(self.q("#ev-output")).to_contain_text("1 项可用")
+
+        # The same observation (011) should succeed only for the earlier recipe.
+        put(
+            *(
+                sample(
+                    recipe,
+                    group,
+                    bits,
+                    bits == "111" or (recipe is v1 and bits == "011"),
+                )
+                for recipe in (v1, v2)
+                for group in ("learn", "check", "transfer")
+                for bits in ("111", "011", "101", "110")
+            )
+        )
+        receive(v1)
+        save("确认保存技能")
+        receive(v1)
+        expect(self.q("#ev-output")).to_contain_text("本版已经保存")
+        expect(self.q("#ev-pin")).to_have_count(0)
+        receive(v2)
+        expect(self.q("#ev-pin")).to_contain_text("替换当前的 v1")
+        save("确认保存新版本")
+        expect(self.q("#ev-extract option:checked")).to_contain_text("· next")
+        head = engine.store.read().head
+        receive(v1)
+        expect(self.q("#ev-output")).to_contain_text("已经换下的旧版")
+        expect(self.q("#ev-pin")).to_have_count(0)
+        receive(replace(v2, steps=("更改原做法。",)))
+        expect(self.q("#ev-output")).to_contain_text("请另设版本")
+        expect(self.q("#ev-pin")).to_have_count(0)
+        self.assertEqual(engine.store.read().head, head)
+        put(Change("withdraw", "next-transfer-110"))
+        expect(self.q("#ev-output")).to_contain_text("缺边界用例")
+        expect(self.q("[data-go^=test-], [data-go^=export-]")).to_have_count(0)
+        put(sample(v2, "transfer", "110", False, "-new"))
+        self.button("重新核对这套依据")
+        expect(self.q("#ev-pin")).to_contain_text("仅更新本次复核依据")
+        save("确认更新复核依据")
+        expect(self.q("[data-go^=test-]")).to_have_count(1)
+        expect(self.q("[data-go^=export-]")).to_have_count(1)
+
     def test_home_followups_recompute_after_source_and_trial_changes(self):
         from lingshu.kernel import Change
 
