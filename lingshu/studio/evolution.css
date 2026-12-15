@@ -524,3 +524,34 @@
     padding: 15px;
   }
 }
+
+.ev-pending-row {
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding: 14px 4px;
+  overflow-wrap: anywhere;
+}
+.ev-pending-row .grow {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.ev-pending-row small {
+  color: var(--soft);
+  font-size: 12px;
+}
+.ev-pending-row small:last-child {
+  color: #884612;
+}
+.ev-pending-row:hover b {
+  color: var(--green);
+}
+.ev-nav button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

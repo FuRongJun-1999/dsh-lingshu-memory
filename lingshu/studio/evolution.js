@@ -81,7 +81,8 @@ export function mountEvolution(ui) {
   const { main, selection: s, data, byId, heading, empty, btn, isPast, on } = ui;
   const live = ui.records.filter((r) => r.state === 'live' && !r.archived);
   const events = [...new Set(live.map((r) => r.event))];
-  if (isPast() || !events.length) {
+  if (!events.length && data.followups.skills.length) s.tab = 4;
+  if (isPast() || (!events.length && s.tab !== 4)) {
     main.innerHTML =
       heading('记忆演化', '在当前资料上核对和修订。') +
       (isPast()
@@ -98,7 +99,7 @@ export function mountEvolution(ui) {
   const tab = s.tab ?? 0;
   const fallback = data.demo && tab === 0 ? '读书会' : '周报交接';
   if (!events.includes(s.event)) s.event = events.includes(fallback) ? fallback : events[0];
-  const event = s.event;
+  const event = s.event || '';
   const rows = live.filter((r) => r.event === event);
   if (!rows.some((r) => r.id === s.id)) s.id = '';
   let attached = true,
@@ -127,6 +128,7 @@ export function mountEvolution(ui) {
   function move(tabNext, id = '', eventNext = event) {
     if (!attached || saving) return;
     if (eventNext !== event) delete s.query;
+    if (tabNext !== 4) delete s.asset;
     Object.assign(s, { tab: tabNext, id, event: eventNext });
     delete s.prefill;
     ui.navigate('evolution');
@@ -205,9 +207,10 @@ export function mountEvolution(ui) {
   const show = () => {
     if (matchMedia('(max-width: 760px)').matches) right.scrollIntoView({ block: 'start' });
   };
-  main
-    .querySelectorAll('[data-evo-tab]')
-    .forEach((b) => (b.onclick = () => move(+b.dataset.evoTab, s.id)));
+  main.querySelectorAll('[data-evo-tab]').forEach((b) => {
+    b.disabled = !events.length && +b.dataset.evoTab !== 4;
+    b.onclick = () => move(+b.dataset.evoTab, s.id);
+  });
   if ($('#evo-event')) $('#evo-event').onchange = (e) => move(tab, '', e.target.value);
   const ctx = {
     ...ui,

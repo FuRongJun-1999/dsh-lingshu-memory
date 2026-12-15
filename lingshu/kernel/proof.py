@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from dataclasses import dataclass
+from functools import cached_property
 from types import MappingProxyType
 
 from .ledger import Ledger, project
@@ -146,6 +147,27 @@ class View:
                     reverse[dep].add(id)
         self._reverse = {k: frozenset(v) for k, v in reverse.items()}
 
+    @cached_property
+    def _eligible(self):
+        return MappingProxyType(
+            {
+                k: n
+                for k, n in self.live.items()
+                if k in self.ready and not self.editions[k].archived
+            }
+        )
+
+    @cached_property
+    def _events(self):
+        # One owner view has a fixed horizon. Index it once so a review of
+        # many unrelated events does not rescan the entire journal per event.
+        groups = defaultdict(dict)
+        for k, n in self._eligible.items():
+            groups[n.event][k] = n
+        return MappingProxyType(
+            {k: MappingProxyType(group) for k, group in groups.items()}
+        )
+
     def readable(self, event=None, *, witnesses=None):
         """Ground complete routes again using only retrievable originals.
 
@@ -153,13 +175,7 @@ class View:
         stand while a task has no route it may take into the next session.
         Retain global objections and ledger order even when narrowing the task.
         """
-        pool = {
-            k: n
-            for k, n in self.live.items()
-            if k in self.ready
-            and not self.editions[k].archived
-            and (event is None or n.event == event)
-        }
+        pool = self._eligible if event is None else self._events.get(event, {})
         return closure(pool, witnesses=witnesses)
 
     def lost(self, removed: frozenset[str]):

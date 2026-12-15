@@ -34,7 +34,7 @@ def local_day(value, latest):
     return min(datetime.combine(d, time.max, tzinfo=latest.tzinfo), latest)
 
 
-def _card(row, view, review):
+def _card(row, view, review, readable):
     n = row.note
     proof = view.proofs.get(n.id)
     visible = view.editions.keys()
@@ -63,6 +63,7 @@ def _card(row, view, review):
         "until": stamp(n.until) if n.until else None,
         "state": row.state,
         "archived": row.archived,
+        "readable": n.id in readable,
         "score": score,
         "complete": n.complete,
         "prior": public_id(row.predecessor, visible),
@@ -307,11 +308,11 @@ class Session:
             view = e.snapshot(horizon)
             if op != "state":
                 check(view.head == args.get("head"), "stale_snapshot")
-            result = self._inspect(args, op, e, view, horizon)
+            result = self._inspect(args, op, e, view, horizon, now)
             e.validate(view)
             return result
 
-    def _inspect(self, args, op, e, view, horizon):
+    def _inspect(self, args, op, e, view, horizon, now):
         if op == "skill":
             method = next(
                 (
@@ -361,7 +362,7 @@ class Session:
             n = row.note
             return {
                 "head": view.head,
-                "card": _card(row, view, review),
+                "card": _card(row, view, review, view.readable()),
                 "body": n.body,
                 "utterance": row.utterance,
                 "cost": asdict(n.cost),
@@ -381,12 +382,24 @@ class Session:
             check(len(selected) <= 4096 and all(key(k) for k in selected), "selection")
             return _wire(review.segment(selected))
         check(op == "state", "request")
+        from ..workflow import _followups
+
+        readable = view.readable()
+        learned = learn(view)
+        followups = (
+            _followups(view, learned=learned)
+            if horizon == Horizon(now, now)
+            else {"entries": [], "skills": []}
+        )
         return {
             **self.summary(),
             "head": view.head,
             "at": str(horizon.valid_at.date()),
             "known": str(horizon.known_by.date()),
-            "records": [_card(r, view, review) for r in reversed(view.history)],
-            "skills": [asdict(s) for s in learn(view)],
+            "records": [
+                _card(r, view, review, readable) for r in reversed(view.history)
+            ],
+            "skills": [asdict(s) for s in learned],
+            "followups": followups,
             "day": _wire(review.day(horizon.valid_at.date())),
         }

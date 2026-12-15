@@ -53,6 +53,7 @@ export async function skills(c) {
     btn,
   } = c;
   const { assets } = await ask({ action: 'catalog' });
+  if (s.asset) assets.sort((a, b) => Number(b.id === s.asset) - Number(a.id === s.asset));
   const candidates = data.skills.filter((x) => x.status === 'candidate');
   let idx = Math.max(
     0,
@@ -88,6 +89,7 @@ export async function skills(c) {
         <small>${a.mode === 'transfer' ? '已核对迁移' : '限本地条件'}${a.previous ? ' · 已换版' : ''}</small>
         ${a.recipe ? `<p>${h(a.recipe.boundary)}</p><div class="cluster">${a.recipe.required.map((k) => tag(k)).join('')}</div>` : ''}
         ${a.audit ? score('独立复核', a.audit.local) + score('换任务复核', a.audit.transfer) : ''}
+        ${a.status === 'recheck' ? tip(a.audit?.status === 'review' ? '依据已有变化，请重新核对后再使用。' : word(a.audit?.status) + '。请先查看方法与试验。', true) : ''}
         ${a.status === 'ready' ? `<div class="cluster">${action('test-' + n, '试用清单', 'check', 'primary')}${action('export-' + n, '导出技能包', 'paper')}</div>` : ''}
         ${a.status === 'recheck' && a.audit?.status === 'review' ? action('renew-' + n, '重新核对这套依据', 'refresh') : ''}
         ${a.recipe ? `<details class="ev-fold"><summary>查看版本内容</summary>${description(a.recipe)}</details>` : ''}
@@ -293,7 +295,7 @@ export async function attention(c) {
     jump,
   } = c;
   const result = await ask({ action: 'attention' });
-  const options = rows.filter((r) => r.use === 'ready' && r.role !== 'duty');
+  const options = rows.filter((r) => r.readable && r.role !== 'duty');
   const chosen =
     options.find((r) => r.id === s.id) ||
     options.find((r) => r.kind === 'message') ||

@@ -393,7 +393,34 @@ function impacts(value) {
  <div class="money"><span>保留这些材料的已知净节省</span><b>${fmt(value.minutes)} 分钟</b></div>
  <p class="muted tiny">仅含已填的重复使用机会、重建、核验与维护费。责任和感受单列。</p>`;
 }
+function pendingRow(item) {
+  const skill = item.name !== undefined;
+  const label = skill ? item.name : byId.get(item.id)?.title;
+  const minor = !skill && item.status === 'alternative';
+  const explanation = skill
+    ? item.reason === 'review'
+      ? '试验有变化，需重核版本'
+      : '试验依据需复核'
+    : minor
+      ? '部分依据失效，仍有可用路线'
+      : item.usable
+        ? '结论待核对，前提仍有依据'
+        : '结论缺少完整依据';
+  const meta = skill
+    ? '技能 · ' + item.version
+    : '知识 · ' + item.usable + '/' + item.total + ' 套前提齐全';
+  return `<button class="ev-pending-row" data-action="followup" data-id="${h(item.id)}">
+    <span class="grow"><small>${h(meta)}</small><b>${h(label)}</b><small>${h(explanation)}</small></span>
+    ${i('right', 15)}</button>`;
+}
+
 function home() {
+  const pending = [
+    ...data.followups.entries.filter((x) => x.status === 'review'),
+    ...data.followups.skills,
+    ...data.followups.entries.filter((x) => x.status === 'alternative'),
+  ];
+
   const todayIds = new Set(data.day.keys);
   const items = records
     .filter((r) => current(r) && todayIds.has(r.id))
@@ -440,6 +467,12 @@ function home() {
     </section>
     <div class="side-stack">
     ${
+      pending.length
+        ? `<section class="paper insight ev-pending"><h2>${i('refresh')}待复核 · ${pending.length} 项</h2>
+      <div id="ev-pending-list"></div></section>`
+        : ''
+    }
+    ${
       peak
         ? `<section class="paper insight"><div class="section-top"><h2>${i('spark')}${candidates.length > 1 ? '印象较深的候选' : '印象最深的原话'}</h2><span class="score">${score}<small> 分</small></span></div>
     <button data-action="detail" data-id="${peak.id}" class="primary-jump">${h(peak.title)}${i('right', 16)}</button>
@@ -470,6 +503,7 @@ function home() {
     </div>
   </div>`;
   pageRows($('.timeline-items'), entries, line);
+  pageRows($('#ev-pending-list'), pending, pendingRow, 4);
   onExpand($('.more-candidates'), candidates.slice(1), (r) =>
     row(r, '印象 ' + scoreLabel(r.score)),
   );
@@ -583,7 +617,7 @@ async function detail(id, back = false) {
  <small>${h(r.event)}　·　第 ${r.revision} 批</small>
  <div class="original">${h(d.body)}</div>
  ${d.utterance ? `<details class="block"><summary>查看变更时的原话</summary><p class="raw-message">${h(d.utterance)}</p></details>` : ''}
- ${available && writable ? `<div class="cluster">${btn('evolve', '追查依据', 'evolution', '', id)}${r.kind !== 'trial' ? btn('change-review', '识别变化', 'edit', '', id) : ''}${r.role !== 'duty' && r.use === 'ready' && on('contacts') ? btn('prefer', '调整关注', 'heart', '', id) : ''}</div>` : ''}
+ ${available && writable ? `<div class="cluster">${btn('evolve', '追查依据', 'evolution', '', id)}${r.kind !== 'trial' ? btn('change-review', '识别变化', 'edit', '', id) : ''}${r.role !== 'duty' && r.readable && on('contacts') ? btn('prefer', '调整关注', 'heart', '', id) : ''}</div>` : ''}
  <div class="cluster">${r.tags.map((t) => tag(t)).join('')}</div>
  <dl class="meta"><dt>发生</dt><dd>${pretty(r.time)} ${clock(r.time)}</dd><dt>获知</dt><dd>${pretty(r.known)} ${clock(r.known)}</dd>
  <dt>出处</dt><dd>${h(r.source)}</dd>${r.due ? `<dt>期限</dt><dd>${pretty(r.due)} ${clock(r.due)}</dd>` : ''}
@@ -1013,6 +1047,16 @@ async function action(a, id) {
     return;
   }
   if (a === 'detail') return detail(id);
+  if (a === 'followup') {
+    const skill = data.followups.skills.find((item) => item.id === id);
+    if (skill) evolution = { tab: 4, asset: id, method: skill.name, version: skill.version };
+    else {
+      const entry = data.followups.entries.find((item) => item.id === id);
+      if (!entry || !byId.has(id)) return;
+      evolution = { tab: entry.status === 'alternative' ? 3 : 1, event: byId.get(id).event, id };
+    }
+    return navigate('evolution');
+  }
   if (a === 'evolve' || a === 'prefer' || a === 'change-review') {
     const r = byId.get(id);
     evolution = { tab: a === 'prefer' ? 5 : a === 'change-review' ? 0 : 1, event: r?.event, id };

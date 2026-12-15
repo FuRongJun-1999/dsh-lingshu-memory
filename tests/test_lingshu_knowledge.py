@@ -52,7 +52,7 @@ class KnowledgeTests(unittest.TestCase):
             self.engine,
             draft,
             expected=self.v.head,
-            token=f"edition-{len(self.v.history)}",
+            token=f"edition-{len(self.engine.store.read().commits)}",
             now=T,
             fingerprint=first.fingerprint,
         )
@@ -182,3 +182,56 @@ class KnowledgeTests(unittest.TestCase):
         )
         self.assertEqual(result["entries"][0]["category"], "entry")
         self.assertFalse(knowledge.page(off.snapshot(Horizon(T, T)), E))
+
+    def test_followups_separate_disputes_missing_roots_and_surviving_routes(self):
+        k = self.publish(self.draft)
+
+        def todo(v):
+            return run(
+                self.engine,
+                {"action": "followups"},
+                expected=v.head,
+                now=v.horizon.valid_at,
+            )
+
+        self.assertEqual(todo(self.v), {"entries": [], "skills": []})
+        later = self.engine.snapshot(Horizon(T + DAY, T + DAY))
+        self.assertEqual(
+            todo(later)["entries"],
+            [{"id": k, "usable": 1, "total": 2, "status": "alternative"}],
+        )
+        # A direct objection to the conclusion leaves both sets of premises intact.
+        self.add(Change("add", note=source("objection", against=(k,))))
+        self.assertEqual(
+            todo(self.v)["entries"],
+            [{"id": k, "usable": 2, "total": 2, "status": "review"}],
+        )
+        self.add(
+            Change("withdraw", "objection"),
+            Change("archive", "b"),
+            Change("withdraw", "c"),
+        )
+        self.assertEqual(
+            todo(self.v)["entries"],
+            [{"id": k, "usable": 0, "total": 2, "status": "review"}],
+        )
+        self.assertEqual(
+            knowledge.pending(self.v)[0].status, knowledge.page(self.v, E)[0].status
+        )
+        self.publish(replace(self.draft, previous=k, paths=(("a",),)))
+        self.assertFalse(todo(self.v)["entries"])
+        other = Engine(
+            self.engine.store, self.engine.scope, builtins().subset(("library",))
+        )
+        hidden = run(other, {"action": "followups"}, expected=self.v.head, now=T)
+        self.assertEqual(hidden["entries"][0]["usable"], 0)
+        self.assertEqual(hidden["entries"][0]["status"], "review")
+        self.assertNotIn("一号厅", str(hidden))
+        self.assertEqual(
+            knowledge.pending(
+                Engine(
+                    self.engine.store, self.engine.scope, builtins().subset(("diary",))
+                ).snapshot(Horizon(T, T))
+            ),
+            (),
+        )

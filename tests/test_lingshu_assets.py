@@ -279,3 +279,31 @@ class AssetTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(Rejected, "control"):
             Note("bad", "library", "asset", "标题", "内容", NAME, T, "here")
+
+    def test_followup_reports_only_active_edition_and_clears_on_restore(self):
+        pin(self.e, self.r)
+
+        def inspect_queue():
+            log = self.e.store.read()
+            result = run(
+                self.e, {"action": "followups"}, expected=log.head, now=H.valid_at
+            )
+            self.assertEqual(self.e.store.read().head, log.head)
+            self.assertNotIn("steps", str(result))
+            return result["skills"]
+
+        self.assertFalse(inspect_queue())
+        commit(self.e, Change("archive", "v1-4"))
+        self.assertEqual(
+            inspect_queue(),
+            [
+                {
+                    "id": self.r.id,
+                    "name": self.r.name,
+                    "version": "v1",
+                    "reason": "disputed",
+                }
+            ],
+        )
+        commit(self.e, Change("restore", "v1-4"))
+        self.assertFalse(inspect_queue())

@@ -133,6 +133,42 @@ def publish(engine, draft, *, expected, token, now, fingerprint):
     return engine.submit((change,), expected=expected, token=token, known=now)
 
 
+def _status(n, readable):
+    if n.id not in readable:
+        return "review"
+    if all(readable.issuperset(path) for path in n.paths):
+        return "grounded"
+    return "alternative"
+
+
+@dataclass(frozen=True)
+class Followup:
+    id: str
+    status: str
+    usable: int
+    total: int
+
+
+def pending(view):
+    """Active published knowledge only. No need to read bodies or expose stale ids."""
+    scopes = {}
+    result = []
+    for row in reversed(view.history):
+        n = row.note
+        if row.archived or row.state != "live" or not _entry(n):
+            continue
+        if n.event not in scopes:
+            scopes[n.event] = view.readable(n.event)
+        available = scopes[n.event]
+        status = _status(n, available)
+        if status != "grounded":
+            # Count intact sets of premises independently of objections to the entry itself.
+            valid = sum(available.issuperset(path) for path in n.paths)
+            result.append(Followup(n.id, status, valid, len(n.paths)))
+    result.sort(key=lambda item: item.status != "review")
+    return tuple(result)
+
+
 def page(view, event):
     """One event, most recent first. Project again on each read, including expiry without writes."""
     check(text(event, 96), "event")
@@ -189,12 +225,7 @@ def page(view, event):
         status = row.state
         if row.state == "live":
             routes = tuple(path_info(path) for path in n.paths)
-            if n.id not in readable:
-                status = "review"
-            elif all(path.state == "clear" for path in routes):
-                status = "grounded"
-            else:
-                status = "alternative"
+            status = _status(n, readable)
         result.append(
             Entry(
                 n.id,

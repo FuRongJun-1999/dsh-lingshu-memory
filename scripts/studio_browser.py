@@ -671,6 +671,57 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("#ev-output")).to_contain_text("迁移依据不足")
         expect(self.q("#ev-pin")).to_have_count(0)
 
+    def test_home_followups_recompute_after_source_and_trial_changes(self):
+        from lingshu.kernel import Change
+
+        self.evolution(3, event="周报交接")
+        self.button("用它起草")
+        expect(self.q("#ev-groups fieldset")).to_have_count(2)
+        self.q("#ev-entry [name=title]").fill("交接结论")
+        self.button("核对全部原文")
+        self.q("#ev-publish input").check()
+        self.button("存入图书馆")
+        expect(self.q("#ev-output")).to_contain_text("1 条已整理")
+        self.evolution(4)
+        self.button("复核技能版本")
+        self.q("#ev-pin input").check()
+        self.button("确认保存技能")
+        expect(self.q("#ev-output")).to_contain_text("1 项可用")
+        self.nav("home")
+        expect(self.q(".ev-pending-row")).to_have_count(0)
+
+        def change(op, *ids):
+            engine = self.session.engine()
+            log = engine.store.read()
+            engine.submit(
+                tuple(Change(op, k) for k in ids),
+                expected=log.head,
+                token="mask" + str(len(log.commits)),
+                known=NOW,
+            )
+            self.page.reload()
+            expect(self.q(".hero-copy")).to_be_visible()
+
+        change("archive", "signed", "test-5")
+        hint = self.q(".ev-pending-row").filter(has_text="交接结论")
+        expect(hint).to_contain_text("1/2 套前提齐全")
+        expect(self.q(".ev-pending-row")).to_have_count(2)
+        self.q(".ev-pending-row").filter(has_text="文件交付核验").click()
+        expect(self.q("#ev-output")).to_contain_text("需重新复核")
+        expect(self.q("[data-go^=test-]")).to_have_count(0)
+        self.nav("home")
+        hint.click()
+        expect(self.q("#ev-input")).to_contain_text("修订知识条目")
+        self.nav("home")
+        change("archive", "same")
+        expect(hint).to_contain_text("0/2 套前提齐全")
+        hint.click()
+        expect(self.q("#ev-trace")).to_be_visible()
+        expect(self.q("#ev-output")).to_contain_text("缺完整依据")
+        self.nav("home")
+        change("restore", "signed", "test-5", "same")
+        expect(self.q(".ev-pending-row")).to_have_count(0)
+
     def test_evolution_attention_in_search_and_no_horizontal_overflow(self):
         self.page.set_viewport_size({"width": 360, "height": 850})
         self.evolution(5, event="周报交接")

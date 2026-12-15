@@ -152,7 +152,10 @@ def audit(view, recipe, *, mode):
     check(type(recipe) is Recipe and mode in ("local", "transfer"), "recipe")
     if ("library", "asset") not in view.enabled:
         return Audit("unavailable")
-    s = _skill(view, recipe.name, recipe.version)
+    return _audit(view, recipe, mode, _skill(view, recipe.name, recipe.version))
+
+
+def _audit(view, recipe, mode, s):
     if not s or s.status != "candidate":
         return Audit(s.status if s else "need_examples")
     fields = dict(view.live[s.training[0]].trial.inputs)
@@ -196,7 +199,7 @@ class Asset:
     audit: Audit | None
 
 
-def _open(view, row):
+def _open(view, row, *, skills=None):
     n = row.note
     previous = row.predecessor
     try:
@@ -215,7 +218,13 @@ def _open(view, row):
     report = None
     status = "archived" if row.archived else row.state
     if status == "live":
-        report = audit(view, recipe, mode=data["mode"])
+        report = (
+            audit(view, recipe, mode=data["mode"])
+            if skills is None
+            else _audit(
+                view, recipe, data["mode"], skills.get((recipe.name, recipe.version))
+            )
+        )
         status = (
             "ready"
             if report.status == "review" and report.basis == data["basis"]
@@ -233,12 +242,37 @@ def _open(view, row):
     )
 
 
-def catalog(view):
-    return tuple(
-        _open(view, row)
+def _catalog(view, *, current_only=False, learned=None):
+    rows = [
+        row
         for row in reversed(view.controls)
         if (row.note.part, row.note.kind) == ("library", "asset")
-    )
+        and (not current_only or (row.state == "live" and not row.archived))
+    ]
+    if not rows:
+        return ()
+    # Fit the current trials once, not again for every saved skill.
+    trials = learn(view) if learned is None else learned
+    index = {(s.name, s.version): s for s in trials}
+    return tuple(_open(view, row, skills=index) for row in rows)
+
+
+def catalog(view):
+    return _catalog(view)
+
+
+def pending(view, *, learned=None):
+    """Status summaries only. Used by the shared owner workflow."""
+    return [
+        {
+            "id": item.id,
+            "name": item.name,
+            "version": item.version,
+            "reason": item.audit.status if item.audit else item.status,
+        }
+        for item in _catalog(view, current_only=True, learned=learned)
+        if item.status != "ready"
+    ]
 
 
 def pin(engine, recipe, *, mode, previous, fingerprint, expected, token, now):

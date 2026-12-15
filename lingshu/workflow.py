@@ -15,6 +15,14 @@ def _fields(data, required=(), optional=()):
     return data
 
 
+def _followups(view, *, learned=None):
+    # Summary only. Never publish, perform or restore anything as a side effect.
+    return {
+        "entries": [asdict(item) for item in knowledge.pending(view)],
+        "skills": assets.pending(view, learned=learned),
+    }
+
+
 def run(engine, request, *, expected, now):
     """Use the host's current scope and clock. No history, implicit writes or outside actions."""
     check(type(request) is dict and type(request.get("action")) is str, "request")
@@ -60,6 +68,9 @@ def run(engine, request, *, expected, now):
     if action == "suggest":
         _fields(args, ("event", "message"), ("focus", "limit"))
         result = asdict(changes.suggest(view, **args))
+    elif action == "followups":
+        _fields(args)
+        result = _followups(view)
     elif action == "attention":
         _fields(args)
         result = {"signals": [asdict(s) for s in attention.active(view)]}
