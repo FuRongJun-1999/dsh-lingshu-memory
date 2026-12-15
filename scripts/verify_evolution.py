@@ -14,7 +14,7 @@ import json
 import subprocess
 import sys
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import product
 from pathlib import Path
 from random import Random
@@ -48,28 +48,29 @@ def units(data):
     return len(data.encode("utf-16-le")) // 2
 
 
+def wire_row(n, revision, learned, basis=()):
+    return {
+        "id": n.id,
+        "title": n.title,
+        "body": n.body,
+        "event": n.event,
+        "revision": revision,
+        "scope": {"project": "example", "owner": "owner"},
+        "part": n.part,
+        "kind": n.kind,
+        "source": n.source,
+        "origin": n.origin,
+        "occurred": n.occurred.isoformat(),
+        "learned": learned.isoformat(),
+        "due": None,
+        "until": None,
+        "basis": list(basis),
+    }
+
+
 def options(notes, path):
-    rows = [
-        {
-            "id": n.id,
-            "title": n.title,
-            "body": n.body,
-            "event": EVENT,
-            "revision": 1,
-            "scope": {"project": "example", "owner": "owner"},
-            "part": n.part,
-            "kind": n.kind,
-            "source": n.source,
-            "origin": "stated",
-            "occurred": T.isoformat(),
-            "learned": T.isoformat(),
-            "due": None,
-            "until": None,
-            "basis": list(path) if k == "g" else [],
-        }
-        for k in (*sorted(path), "g")
-        for n in (notes[k],)
-    ]
+    rows = [wire_row(notes[k], 1, T) for k in sorted(path)]
+    rows.append(wire_row(notes["g"], 1, T, path))
     exact = "".join(map(line, rows))
     common = set(rows[0]) - {"body"}
     for row in rows[1:]:
@@ -178,6 +179,102 @@ def compare(rng, counter):
             else:
                 counter["first_fits"] += 1
         counter["packets"] += 1
+
+
+def original_series(seed, late, counter):
+    """Compare three encodings to an independent plain-line selection.
+
+    Pair the exact same data and limits with and without a delayed observation.
+    Only losslessness, bounds and preservation are required, not optimal packing.
+    """
+    rng = Random(seed)
+    engine = Engine(MemoryStore(S), S, builtins())
+    lines = {}
+    for i in range(1, 10):
+        k = f"proof-{i}"
+        learned = T + timedelta(minutes=i)
+        note = Note(
+            k,
+            "diary",
+            "message",
+            f"第 {i} 张校样",
+            rng.choice(["图", "Y", '"\n', "🖋"]) * rng.randint(1, 42),
+            EVENT,
+            learned - timedelta(minutes=21 if late and i == 1 else 0),
+            rng.choice(["author", "host"]),
+            origin=rng.choice(["observed", "stated"]),
+        )
+        engine.submit(
+            (Change("add", note=note),),
+            expected=engine.store.read().head,
+            token=k,
+            known=learned,
+        )
+        lines[k] = line(wire_row(note, i, learned))
+    view = engine.snapshot(Horizon(learned, learned))
+    ids = tuple(lines)
+    optional = tuple(rng.sample(ids[1:], len(ids) - 1))
+    max_items = rng.randint(2, 9)
+    size = rng.randint(550, 3050)
+    for tokens in (None, rng.randint(480, 2140)):
+        meter = None if tokens is None else units
+        # Replay the greedy plain-line baseline without using any planner.
+        plain = ""
+        previous = []
+        for k in (ids[0], *optional):
+            trial = plain + lines[k]
+            if len(previous) == max_items or len(trial.encode()) > size:
+                continue
+            if tokens is not None and units(trial) > tokens:
+                continue
+            previous.append(k)
+            plain = trial
+        assert previous[0] == ids[0]
+        for packing in ("standard", "compact", "conserve"):
+            request = levels.Request(
+                EVENT,
+                ids[:1],
+                "original",
+                optional=optional,
+                packing=packing,
+                max_items=max_items,
+                max_bytes=size,
+                max_tokens=tokens,
+            )
+            packet = levels.collect(view, request, count_tokens=meter)
+            used = packet.ids
+            assert len(used) <= max_items and set(previous) <= set(used)
+            assert used == tuple(k for k in (ids[0], *optional) if k in used)
+            assert not packet.excluded
+            assert packet.oversized == tuple(k for k in optional if k not in used)
+            assert packet.status == ("partial" if packet.oversized else "ready")
+            assert packet.baseline == levels.Usage(
+                len(previous), len(plain.encode()), meter(plain) if meter else None
+            )
+            expected = "".join(lines[k] for k in used)
+            assert packet.plain_bytes == len(expected.encode())
+            assert levels.expand(packet.encoding, packet.payload) == expected
+            assert packet.bytes_used == len(packet.payload.encode()) <= size
+            if meter:
+                assert packet.tokens_used == meter(packet.payload) <= tokens
+            else:
+                assert packet.tokens_used is None
+            if packing == "standard":
+                initial = used
+            elif packing == "compact":
+                assert set(initial) <= set(used)
+            else:
+                if meter:
+                    assert packet.tokens_used <= meter(plain)
+                else:
+                    assert packet.bytes_used <= len(plain.encode())
+                if len(used) > len(previous):
+                    counter["more_within_spend"] += 1
+            if packet.encoding == "columns":
+                table = json.loads(packet.payload)
+                assert ("same_as" in table) == (not late)
+                counter["two_clocks" if late else "same_clock"] += 1
+            counter["original_packets"] += 1
 
 
 def graph(rng, counter):
@@ -631,6 +728,11 @@ def main():
         counter["alternate_fits"] > 0
         and counter["first_fits"] > 0
         and counter["over_budget"] > 0
+    )
+    for seed, late in product(range(64), (False, True)):
+        original_series(seed, late, counter)
+    assert (
+        counter["same_clock"] and counter["two_clocks"] and counter["more_within_spend"]
     )
     for _ in range(400):
         graph(rng, counter)

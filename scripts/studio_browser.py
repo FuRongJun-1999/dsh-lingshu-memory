@@ -708,7 +708,13 @@ class BrowserTests(unittest.TestCase):
             self.page.evaluate("document.documentElement.scrollWidth>innerWidth")
         )
         q("#ev-read [name=capacity]").fill("1800")
-        q("#ev-read [name=conserve]").check()
+        guard = q("#ev-read [name=conserve]")
+        guard.check()
+        rect = guard.bounding_box()
+        self.assertGreaterEqual(min(rect["width"], rect["height"]), 24)
+        self.assertGreaterEqual(
+            q("#ev-batch").bounding_box()["y"], rect["y"] + rect["height"] + 4
+        )
         self.button("按预算调阅")
         expect(q("#ev-output .ev-usage")).to_be_visible()
         counts = []
@@ -719,6 +725,13 @@ class BrowserTests(unittest.TestCase):
         self.assertGreaterEqual(counts[1][0], counts[0][0])
         self.assertLessEqual(counts[1][1], counts[0][1])
         self.assertLessEqual(counts[1][1], 1800)
+        self.assertLess(counts[0][1], 1800)
+        expect(q("#ev-output")).to_contain_text(f"限制在 {counts[0][1]} 字节内")
+        guard.uncheck()
+        self.button("按预算调阅")
+        expect(q("#ev-output .raw-message")).to_have_count(9)
+        expect(q("#ev-output")).not_to_contain_text("按逐条用量限制")
+        expect(q("#ev-output")).to_contain_text("直接观察")
         next_target = q("#ev-choices input").first.input_value()
         q("#ev-read [name=target]").select_option(next_target)
         expect(q("#ev-choices :checked")).to_have_count(0)

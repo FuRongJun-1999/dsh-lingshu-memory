@@ -419,6 +419,19 @@
   flex-basis: 100%;
   line-height: 1.6;
 }
+#ev-extra .check {
+  align-items: center;
+  min-height: 44px;
+  margin-block: 4px;
+}
+#ev-extra .check input {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+}
+#ev-batch {
+  min-height: 36px;
+}
 .ev-skipped ul {
   margin: 8px 0 0;
   padding-left: 18px;

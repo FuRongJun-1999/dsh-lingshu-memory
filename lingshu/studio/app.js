@@ -966,6 +966,7 @@ function render() {
   else if (page === 'evolution') {
     unmount = mountEvolution({
       main,
+      origins,
       data,
       records,
       byId,

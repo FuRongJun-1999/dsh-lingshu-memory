@@ -554,7 +554,7 @@ function originals(c, p) {
     ${
       item.body !== undefined
         ? `<p class="raw-message">${h(item.body)}</p>
-      <small>${item.origin === 'observed' ? '直接观察' : '本人陈述'} · 来源 ${h(item.source)}</small>
+      <small>${h(c.origins[item.origin] || '来源待核对')} · 来源 ${h(item.source)}</small>
       ${item.occurred !== item.learned ? `<small class="ev-clocks">发生于 ${h(item.occurred.replace('T', ' '))}<br>得知于 ${h(item.learned.replace('T', ' '))}</small>` : ''}
       ${item.basis.length ? `<p>引用的依据</p>${c.refs(item.basis)}` : ''}`
         : `<p>编号 ${h(item.id)}</p>`
@@ -602,7 +602,7 @@ function additionalOriginals(c, f) {
     if (!box.hidden) update();
   };
 }
-function deliveryNote(c, p) {
+function deliveryNote(c, p, limit) {
   const base = p.baseline;
   const compare =
     base && (p.ids.length > 1 || p.status === 'partial')
@@ -613,14 +613,20 @@ function deliveryNote(c, p) {
     ? `<details class="ev-fold ev-skipped"><summary>查看未装入的 ${p.oversized.length} 条</summary><ul>${p.oversized.map((k) => `<li>${h(c.caption(k))}</li>`).join('')}</ul></details>`
     : '';
   const encoding = { lines: '', shared: '已合并相同字段', columns: '已按列合并字段' }[p.encoding];
-  const summary = encoding ? `<small>${encoding} · 逐条展开后 ${p.plain_bytes} 字节</small>` : '';
+  const summary = [
+    limit ? `本次按逐条用量限制在 ${limit} 字节内` : '',
+    encoding,
+    encoding ? `逐条展开后 ${p.plain_bytes} 字节` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const missing = [
     p.oversized.length ? `${p.oversized.length} 条超出内容或条数上限` : '',
     p.excluded.length ? `${p.excluded.length} 条当前不可读` : '',
   ].filter(Boolean);
   return (
     compare +
-    summary +
+    (summary ? `<small>${summary}</small>` : '') +
     (missing.length ? tip(`主条目已送达。附加原文中有 ${missing.join('，')}。`, true) : '') +
     skipped
   );
@@ -672,6 +678,10 @@ async function read(c) {
     });
     const ok = p.status === 'ready',
       delivered = ok || p.status === 'partial';
+    const limit =
+      v.conserve && p.baseline && p.baseline.bytes_used < Number(v.capacity)
+        ? p.baseline.bytes_used
+        : 0;
     right.innerHTML =
       title(
         'paper',
@@ -686,9 +696,9 @@ async function read(c) {
           ' 个组合</small>'
         : '') +
       (delivered
-        ? `<div class="ev-meter"><span style="width:${Math.min(100, (100 * p.bytes_used) / Number(v.capacity))}%"></span></div>
+        ? `<div class="ev-meter"><span style="width:${Math.min(100, (100 * p.bytes_used) / (limit || Number(v.capacity)))}%"></span></div>
         <p>${{ address: '当前只定位了版本。点标题可单独检查详情。', original: '引用仅列编号，尚未核对整条依据。', evidence: '所选路线的前提都已在包内。仍需判断结论是否适合当前用途。' }[p.reached]}</p>
-        ${deliveryNote(c, p)}${originals(c, p)}<details class="ev-fold"><summary>查看实际交付内容</summary><pre>${h(p.payload)}</pre></details>`
+        ${deliveryNote(c, p, limit)}${originals(c, p)}<details class="ev-fold"><summary>查看实际交付内容</summary><pre>${h(p.payload)}</pre></details>`
         : tip(
             p.status === 'budget'
               ? '本次没有交付正文。可以提高预算或主动选择更浅的一层。'
