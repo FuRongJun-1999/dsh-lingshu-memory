@@ -5,8 +5,9 @@ from __future__ import annotations
 from dataclasses import asdict
 
 from .kernel import Horizon, Rejected
+from .kernel.ledger import sequence
 from .kernel.model import check, parse_time
-from .plugins import changes
+from .plugins import changes, inquiry
 
 
 def _fields(data, required=(), optional=()):
@@ -33,6 +34,25 @@ def run(engine, request, *, expected, now):
     if action == "suggest":
         _fields(args, ("event", "message"), ("focus", "limit"))
         result = asdict(changes.suggest(view, **args))
+    elif action == "trace":
+        _fields(
+            args,
+            ("event",),
+            ("targets", "conditions", "related", "max_steps", "max_depth", "max_hits"),
+        )
+        for name in ("targets", "related"):
+            if name in args:
+                args[name] = sequence(args[name])
+        conditions = sequence(args.get("conditions", []))
+        check(
+            len(conditions) <= 16 and all(type(c) is dict for c in conditions),
+            "condition",
+        )
+        args["conditions"] = tuple(
+            inquiry.Condition(**_fields(c, ("term",), ("part", "kind", "origin")))
+            for c in conditions
+        )
+        result = asdict(inquiry.trace(view, inquiry.Request(**args)))
     else:
         raise Rejected("action")
     engine.validate(view)
