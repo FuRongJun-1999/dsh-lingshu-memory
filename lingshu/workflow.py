@@ -7,7 +7,7 @@ from dataclasses import asdict
 from .kernel import Horizon, Rejected
 from .kernel.ledger import sequence
 from .kernel.model import check, parse_time
-from .plugins import changes, inquiry, levels
+from .plugins import changes, inquiry, knowledge, levels
 
 
 def _fields(data, required=(), optional=()):
@@ -29,11 +29,28 @@ def run(engine, request, *, expected, now):
         if args.get("due") is not None:
             args["due"] = parse_time(args["due"])
         return asdict(changes.confirm(engine, expected=expected, now=now, **args))
+    if action in ("preview_entry", "publish_entry"):
+        extra = ("token", "fingerprint") if action == "publish_entry" else ()
+        _fields(
+            args, ("event", "title", "body", "paths", *extra), ("previous", "max_bytes")
+        )
+        options = {k: args.pop(k) for k in extra}
+        args["paths"] = tuple(sequence(p) for p in sequence(args["paths"]))
+        draft = knowledge.Draft(**args)
+        if action == "publish_entry":
+            return asdict(
+                knowledge.publish(engine, draft, expected=expected, now=now, **options)
+            )
     view = engine.snapshot(Horizon(now, now))
     check(view.head == expected, "stale_snapshot")
     if action == "suggest":
         _fields(args, ("event", "message"), ("focus", "limit"))
         result = asdict(changes.suggest(view, **args))
+    elif action == "page":
+        _fields(args, ("event",))
+        result = {"entries": [asdict(row) for row in knowledge.page(view, **args)]}
+    elif action == "preview_entry":
+        result = asdict(knowledge.preview(view, draft))
     elif action == "collect":
         _fields(
             args,
