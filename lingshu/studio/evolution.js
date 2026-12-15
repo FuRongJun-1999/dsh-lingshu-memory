@@ -202,7 +202,7 @@ export function mountEvolution(ui) {
   };
   const select = (list, chosen, blank = '') =>
     (blank ? option('', blank, !chosen) : '') +
-    list.map((r) => option(r.id, `${r.title} · 第 ${r.revision} 批`, chosen === r.id)).join('');
+    list.map((r) => option(r.id, `${r.title} · ${ui.batchLabel(r)}`, chosen === r.id)).join('');
   const refs = (ids) => `<div class="cluster ev-refs">${ids.map(ui.jump).join('')}</div>`;
   const show = () => {
     if (matchMedia('(max-width: 760px)').matches) right.scrollIntoView({ block: 'start' });
@@ -311,7 +311,7 @@ async function changes(c) {
       const choose = result.status === 'choose';
       right.innerHTML =
         title('target', '变更候选', tag(choose ? '请选择对象' : '等待确认', 'amber')) +
-        `<div class="ev-picks">${result.candidates.map((p, n) => `<button type="button" data-pick="${n}" aria-pressed="false"><span class="grow"><b>${h(c.byId.get(p.target)?.title)}</b><small>${h(label(p.relation))} · 线索“${h(p.cue)}” · ${targetReasons[p.reason]}</small></span>${i('right', 16)}</button>`).join('')}</div>${result.omitted ? `<p>还有 ${result.omitted} 条候选，请缩小对照范围。</p>` : ''}<div id="ev-decision"></div>`;
+        `<div class="ev-picks">${result.candidates.map((p, n) => `<button type="button" data-pick="${n}" aria-pressed="false"><span class="grow"><b>${h(c.caption(p.target))}</b><small>${h(label(p.relation))} · 线索“${h(p.cue)}” · ${targetReasons[p.reason]}</small></span>${i('right', 16)}</button>`).join('')}</div>${result.omitted ? `<p>还有 ${result.omitted} 条候选，请缩小对照范围。</p>` : ''}<div id="ev-decision"></div>`;
       const cards = [...right.querySelectorAll('[data-pick]')];
       async function open(index) {
         cards.forEach((b, j) => b.setAttribute('aria-pressed', String(j === index)));
@@ -730,7 +730,7 @@ async function knowledge(c) {
         .map((group, j) => {
           const missing = group.filter((k) => !ids.has(k)).length;
           return `<fieldset><legend>${j ? '或 · ' : ''}第 ${j + 1} 套依据</legend>
-          <div class="ev-checks">${sources.map((r) => `<label><input type="checkbox" name="g${j}" value="${h(r.id)}" ${group.includes(r.id) ? 'checked' : ''}>${h(r.title)}<small>第 ${r.revision} 批</small></label>`).join('')}</div>
+          <div class="ev-checks">${sources.map((r) => `<label><input type="checkbox" name="g${j}" value="${h(r.id)}" ${group.includes(r.id) ? 'checked' : ''}>${h(r.title)}<small>${h(c.batchLabel(r))}</small></label>`).join('')}</div>
           ${missing ? `<label class="check"><input type="checkbox" required>本套有 ${missing} 项已失效或需追到原件，我已重新核对。</label>` : ''}
           ${groups.length > 1 ? action('remove-' + j, '移除这套依据', 'minus', 'link') : ''}</fieldset>`;
         })

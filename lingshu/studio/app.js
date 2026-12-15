@@ -183,9 +183,30 @@ const partName = (r) => data.plugins.find((p) => p.id === r.part)?.label || r.pa
 const tile = (kind, ic = kind) => `<span class="tile ${kind}">${i(ic, 19)}</span>`;
 const empty = (title, help, action = '') =>
   `<div class="empty">${i('folder', 30)}<h3>${h(title)}</h3><p>${h(help)}</p>${action}</div>`;
+// Same-titled material and its derived entry can both be visible. Only add
+// the identifier when the batch alone cannot distinguish two choices.
+const titles = new Map();
+function indexTitles() {
+  titles.clear();
+  for (const { title, revision } of records) {
+    if (!titles.has(title)) titles.set(title, new Map());
+    const counts = titles.get(title);
+    counts.set(revision, (counts.get(revision) || 0) + 1);
+  }
+}
+function batchLabel(r) {
+  const sameBatch = titles.get(r.title)?.get(r.revision) > 1;
+  return `第 ${r.revision} 批` + (sameBatch ? ` · ${r.id}` : '');
+}
+function caption(id) {
+  const r = byId.get(id);
+  if (!r) return '依据不可用';
+  const counts = titles.get(r.title);
+  return counts.size > 1 || counts.get(r.revision) > 1 ? `${r.title} · ${batchLabel(r)}` : r.title;
+}
 const jump = (id) =>
   byId.has(id)
-    ? `<button class="jump" data-action="detail" data-id="${h(id)}">${i('link', 14)}${h(byId.get(id).title)}</button>`
+    ? `<button class="jump" data-action="detail" data-id="${h(id)}">${i('link', 14)}${h(caption(id))}</button>`
     : tag('依据不可用', 'amber');
 const references = (ids) => ids.map(jump).join('');
 const row = (
@@ -336,6 +357,7 @@ async function load() {
     data = d;
     records = d.records || [];
     byId = new Map(records.map((r) => [r.id, r]));
+    indexTitles();
     if (data.paused) page = 'plugin';
     if (data.plugins.some((p) => navKey(p.id) === page && !p.enabled)) page = 'home';
     if (focus && !byId.has(focus)) focus = '';
@@ -346,6 +368,7 @@ async function load() {
     dismiss();
     records = [];
     byId.clear();
+    titles.clear();
     menu(false, false);
     $('#time-ribbon').hidden = true;
     $('#top').replaceChildren();
@@ -950,6 +973,8 @@ function render() {
       empty,
       tag,
       jump,
+      batchLabel,
+      caption,
       btn,
       notice,
       on,
@@ -994,6 +1019,7 @@ async function configure(enabled, paused) {
   if (paused) {
     records = [];
     byId.clear();
+    titles.clear();
     evolution = {};
     phrase = '';
     topic = '';

@@ -370,7 +370,7 @@ export async function attention(c) {
     s.query = v.phrase;
     const list = $('#ev-order-list');
     list.innerHTML = r.ranking.length
-      ? `<div class="ev-rankhead"><span>原位 → 当前</span><span>已按关注调整</span><span>权重</span></div>${r.ranking
+      ? `<div class="ev-rankhead"><span title="调整前后的名次">前 → 后</span><span>已按关注调整</span><span>权重</span></div>${r.ranking
           .map(
             (p) => `<div class="ev-rank">
        <span class="ev-index ${p.after < p.before ? 'up' : p.after > p.before ? 'down' : ''}">${p.before} → ${p.after}</span>
