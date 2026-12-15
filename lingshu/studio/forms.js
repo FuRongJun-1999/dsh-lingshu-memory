@@ -180,7 +180,8 @@ export function mountForm({
         f.origin.value !== 'stated' ||
         !message.trim() ||
         message.length > 4000 ||
-        !records.some((r) => r.event === event)
+        !event ||
+        event.length > 96
       )
         return;
       pending = setTimeout(async () => {
@@ -190,7 +191,13 @@ export function mountForm({
             head: data.head,
             input: { action: 'suggest', event, message },
           });
-          if (!form.isConnected || seq !== current || !r.candidates.length) return;
+          if (!form.isConnected || seq !== current) return;
+          if (r.status === 'opt_out') {
+            box.textContent = '原话中有不记录的要求。这里仍是草稿，手动保存会保留这条消息。';
+            box.hidden = false;
+            return;
+          }
+          if (!r.candidates.length) return;
           const names = {
             correct: '纠错',
             reschedule: '改期',

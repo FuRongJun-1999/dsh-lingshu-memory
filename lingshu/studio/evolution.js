@@ -17,6 +17,8 @@ const terms = {
   close: '结束约定',
   cancel: '取消安排',
   update: '从此变更',
+  opt_out: '原话中有不记录的要求。',
+  unconfirmed: '原话里有待核实的说法或事后否定。',
   uncertain: '有疑问、否定或转述，暂不提出变更。',
   no_cue: '没有识别到明确的变更说法。',
   no_target: '当前范围没有可供修改的原记录。',
@@ -303,10 +305,25 @@ async function changes(c) {
     const args = { event, message: v.message, ...(v.focus ? { focus: v.focus } : {}) };
     const result = await ask({ action: 'suggest', ...args });
     if (!result.candidates.length) {
+      const skip = result.status === 'opt_out';
+      const help = skip
+        ? '本次不提出变更，也不会撤回已经保存的记录。'
+        : result.status === 'unconfirmed'
+          ? '请先核实来源和适用范围，再决定是否采纳。'
+          : '请核对原话和事项，或换一种更明确的说法。';
       right.innerHTML =
         title('search', '暂不修改', tag('没有写入')) +
-        explain(label(result.status), '可以换一种更明确的说法，或直接记下一条新记录。') +
-        refs(rows.slice(0, 5).map((r) => r.id));
+        explain(label(result.status), help) +
+        (skip
+          ? action('discard', '清空这次输入', 'undo')
+          : refs(rows.slice(0, 5).map((r) => r.id)));
+      if (skip)
+        tap('discard', () => {
+          const message = f.elements.message;
+          message.value = '';
+          message.dispatchEvent(new Event('input', { bubbles: true }));
+          message.focus();
+        });
     } else {
       const choose = result.status === 'choose';
       right.innerHTML =

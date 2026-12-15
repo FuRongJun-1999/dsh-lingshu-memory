@@ -60,8 +60,33 @@ _UNDERTAKING = re.compile(
 )
 _NAME_NOTE = re.compile(r"称呼|称谓|昵称|外号|代称|[叫喊][我你]|称作")
 _TOPIC_NOTE = re.compile(r"话题|提起|提及|谈论|聊天|聊到|主动提|别聊")
+# A direct request not to keep this message applies across its sentences.
+# Keep the bare verbs narrow: "别记错了" does not ask us to suppress a change.
 _OPT_OUT = re.compile(
-    r"(?:不要|不用|不必|别|请勿)(?:再)?(?:记住|记录|保存|记下|记入|记到|存入)"
+    r"(?:不要|不用|不必|无需|(?<![分区])别|请勿|禁止|不许)(?:再)?\s*"
+    r"(?:(?:把|将)(?:这|那|刚才|上面|以上|它)[^。!?！？,，；;\n]{0,12}?)?"
+    r"(?:记住|记录|保存|记下|记入|记到|记笔记|存入|存档|留档|"
+    r"(?:写|存|放|记|留)(?:进|入|到|在)(?:我的|你的)?(?:长期|个人)?(?:记忆|日记|笔记|档案|备忘录|资料库)|"
+    r"(?:记|存)(?=(?:这|那|刚才|以上)|[啊呀了吧啦]?(?:$|[\s。，,;；!！?？])))"
+)
+# A qualifier can occur either before or after a declaration. Only explicit
+# references to the message (or a stand-alone disclaimer) span sentences.
+# An unrelated "车票还没确认" has no bearing on a confirmed change to meeting time.
+_REFERENCE = (
+    r"(?:[这那](?:一|几)?(?:条|件|段|则|个|句|次)?"
+    r"(?:消息|信息|通知|说法|变更|安排|话|事|内容)|"
+    r"(?:上|前)一?[句条]|(?:刚才|上面)(?:那句|这句|那条|说的|的话)|以上)"
+)
+_UNVERIFIED = (
+    r"(?:(?:还没(?:有)?|尚未|暂未|没有|未|待)(?:得到|能)?(?:核实|确认|证实|确定|核对)|"
+    r"(?:还)?不确定|(?:先|暂时)?别(?:相信|信|当真))"
+)
+_DISCLAIMER = re.compile(
+    rf"{_REFERENCE}(?:我|目前|暂时)?{_UNVERIFIED}|{_UNVERIFIED}{_REFERENCE}|"
+    r"(?:刚才那句|上(?:一)?句|我刚才说的)(?:话)?(?:不算|当我没说)|"
+    r"(?:^|[,，:：])(?:以上|这(?:个|些|条消息|句话)?|刚才那句)?"
+    r"(?:都|也)?(?:只是|仅是|仅为|纯属|是)(?:个|一种|我的|本人的)?"
+    r"(?:假设|假想|猜测|猜想|推测|传言|传闻|示例|例子|举例|演示|玩笑)"
 )
 
 
@@ -282,7 +307,7 @@ def _recognize(message):
     # cannot cancel a definite correction in the previous sentence. Keep the
     # original excerpt for the operator; never put just that excerpt on file.
     if _OPT_OUT.search(message):
-        return "uncertain", "", ""
+        return "opt_out", "", ""
     if re.search(r"开玩笑|只是举例|举个例|说着玩|仅作示例|假设如下|先别当真", message):
         return "uncertain", "", ""
     found = []
@@ -301,7 +326,10 @@ def _recognize(message):
         if quoted:
             uncertain = True
             continue
-        kind, cue = _clause(clean(part))
+        normalized = clean(part)
+        if _DISCLAIMER.search(normalized):
+            return "unconfirmed", "", ""
+        kind, cue = _clause(normalized)
         if kind == "mixed":
             return "mixed", "", ""
         if cue:

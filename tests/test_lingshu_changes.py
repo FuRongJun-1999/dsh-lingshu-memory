@@ -222,6 +222,75 @@ class ChangeReviewTests(unittest.TestCase):
         ):
             self.assertFalse(suggest(self.v, EVENT, msg, focus="old").candidates, msg)
 
+    def test_explicit_opt_out_filters_all_sentences_without_withdrawing(self):
+        accepted = self.draft("会议改到周日。", title="会期", body="周日开会")
+        for msg in (
+            "会议改到周日。这条别记。",
+            "先别记下来。会议改到周日。",
+            "会议改到周日。请不要存这条消息。",
+            "不要写进日记。会议改到周日。",
+            "会议改到周日，这几句不用记笔记。",
+            "别把刚才的话记下来。上一条不作数。",
+            "会议取消了。不要放进长期记忆。",
+            "地点改成北门。请勿保存。",
+            "会议取消了。别记在我的日记里。",
+            "请不要把它写进记忆。地点改成东区。",
+        ):
+            with self.subTest(msg=msg):
+                result = suggest(self.v, EVENT, msg)
+                self.assertEqual(
+                    (result.status, result.candidates, result.omitted),
+                    ("opt_out", (), 0),
+                )
+                with self.assertRaisesRegex(Rejected, "selection"):
+                    confirm(self.e, **{**accepted, "message": msg})
+        self.assertEqual(self.log.read().head, self.v.head)
+        self.assertEqual(
+            suggest(self.v, EVENT, "上一条不作数。", focus="old")
+            .candidates[0]
+            .relation,
+            "withdraw",
+        )
+
+    def test_message_qualifier_has_scope_beyond_its_sentence(self):
+        for statement, expected in (
+            ("更正，原来就在北门", "correct"),
+            ("会议改到周日", "reschedule"),
+            ("地点改成东区", "update"),
+            ("我撤回上一条消息", "withdraw"),
+            ("复测与原结论相反", "challenge"),
+            ("会议取消了", "cancel"),
+        ):
+            for suffix in (
+                "这消息还没核实。",
+                "刚才那句不算。",
+                "以上是示例。",
+                "只是传闻，尚未证实。",
+                "这只是我的猜测。",
+                "先别信这条消息。",
+                "以上只是个假设。",
+            ):
+                msg = statement + "。" + suffix
+                with self.subTest(msg=msg):
+                    r = suggest(self.v, EVENT, msg, focus="old")
+                    self.assertEqual((r.status, r.candidates), ("unconfirmed", ()))
+            for suffix in (
+                "别记错了。",
+                "两份回执请分别记录。",
+                "你怎么过去？",
+                "车票还没确认。",
+                "她问“这条消息还没核实吗？”",
+                "不用记得带伞。",
+            ):
+                msg = statement + "。" + suffix
+                with self.subTest(msg=msg):
+                    r = suggest(self.v, EVENT, msg, focus="old")
+                    self.assertEqual(r.candidates[0].relation, expected)
+        self.assertFalse(
+            suggest(self.v, EVENT, "还不确定这条消息。会议改到周日。").candidates
+        )
+        self.assertEqual(self.log.read().head, self.v.head)
+
     def test_chinese_address_arrival_and_pending_proposals(self):
         # An address and an arrival can both contain a clock or a number.
         for msg, relation in (

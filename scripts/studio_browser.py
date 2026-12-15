@@ -601,6 +601,32 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("#ev-confirm")).to_have_count(0)
         self.assertEqual(self.session.store.read().head, previous)
 
+    def test_no_record_request_clears_a_previous_proposal_and_offers_no_save_prompt(
+        self,
+    ):
+        before = self.session.store.read().head
+        msg = "读书会改到周日。这条别记。"
+        self.edit_new("diary", "message", "新通知", msg, "临时事项")
+        expect(self.q("#ev-suggestion")).to_contain_text("不记录")
+        self.q("#write [name=event]").fill("读书会")
+        expect(self.q("#ev-suggestion")).to_contain_text("不记录")
+        expect(self.q("#ev-suggestion button")).to_have_count(0)
+        self.q("#write textarea[name=body]").fill("读书会改到周日。")
+        self.button("只带原话和事项去核对")
+        expect(self.q("#ev-confirm")).to_be_visible()
+        entry = self.q("#ev-change textarea")
+        entry.fill(msg)
+        expect(self.q("#ev-output")).to_contain_text("不记录")
+        expect(self.q("#ev-output")).not_to_contain_text("新记录")
+        expect(self.q("#ev-confirm")).to_have_count(0)
+        self.button("清空这次输入")
+        expect(entry).to_have_value("")
+        expect(entry).to_be_focused()
+        entry.fill("读书会改到周日。这消息尚未确认。")
+        expect(self.q("#ev-output")).to_contain_text("核实来源")
+        expect(self.q("#ev-confirm")).to_have_count(0)
+        self.assertEqual(self.session.store.read().head, before)
+
     def test_changing_target_removes_previous_confirmation_immediately(self):
         self.evolution(0, event="周报交接")
         self.q("#ev-change textarea").fill("时间改到周日下午。")
