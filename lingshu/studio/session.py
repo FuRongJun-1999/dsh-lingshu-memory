@@ -143,7 +143,9 @@ class Session:
                 {
                     "id": k,
                     "label": v.label,
-                    "kinds": v.kinds,
+                    "kinds": tuple(
+                        kind for kind in v.kinds if kind not in ("asset", "attention")
+                    ),
                     "labels": dict(getattr(v, "kind_labels", ())),
                     "enabled": k in self.enabled,
                 }

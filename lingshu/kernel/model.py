@@ -202,7 +202,7 @@ class Note:
             self.origin in ("stated", "observed", "inferred", "retold", "imagined"),
             "origin",
         )
-        check(self.role in ("normal", "duty", "personal", "review"), "role")
+        check(self.role in ("normal", "duty", "personal", "review", "control"), "role")
         check(
             instant(self.occurred)
             and (
@@ -250,6 +250,22 @@ class Note:
             ),
             "trial",
         )
+        # Owner controls live in the same journal but cannot assert, challenge,
+        # fulfil, or become evidence for a fact. Plugins own the payload schemas.
+        check(
+            (self.kind in ("asset", "attention")) == (self.role == "control")
+            and (
+                self.role != "control"
+                or (
+                    self.origin == "stated"
+                    and not self.complete
+                    and not self.references
+                    and not self.tags
+                    and self.trial is None
+                )
+            ),
+            "control",
+        )
         check(self.kind != "feeling" or self.until is not None, "feeling_end")
         check(
             self.kind != "promise"
@@ -265,7 +281,8 @@ class Note:
     def root(self):
         # A possible explanation is not a verified observation.
         return (
-            not self.paths
+            self.role != "control"
+            and not self.paths
             and self.origin in ("observed", "stated")
             and self.kind != "hypothesis"
         )

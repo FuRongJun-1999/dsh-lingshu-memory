@@ -73,7 +73,13 @@ class View:
         self.horizon = horizon
         self.head = ledger.head
         self.enabled = enabled
-        rows = project(ledger, horizon)
+        projected = project(ledger, horizon)
+        self.controls = tuple(
+            row
+            for row in projected
+            if row.note.role == "control" and (row.note.part, row.note.kind) in enabled
+        )
+        rows = tuple(row for row in projected if row.note.role != "control")
         self.history = tuple(
             row for row in rows if (row.note.part, row.note.kind) in enabled
         )

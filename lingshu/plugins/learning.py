@@ -96,8 +96,9 @@ def learn(view):
             roots[n.source].add((n.trial.method, n.trial.version, n.trial.split))
             if row.state == "live":
                 groups[n.trial.method, n.trial.version].append(n)
+    readable = view.readable()
     return tuple(
-        _assess(name, version, group, roots, view.ready)
+        _assess(name, version, group, roots, readable)
         for (name, version), group in sorted(groups.items())
     )
 
