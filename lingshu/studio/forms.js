@@ -195,6 +195,8 @@ export function mountForm({
             correct: '纠错',
             reschedule: '改期',
             withdraw: '撤回',
+            close: '结束约定',
+            cancel: '取消安排',
             challenge: '反证',
             update: '变更',
           };

@@ -574,6 +574,41 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("#ev-confirm")).to_have_count(0)
         self.assertEqual(self.session.store.read().head, previous)
 
+    def test_changing_target_removes_previous_confirmation_immediately(self):
+        self.evolution(0, event="周报交接")
+        self.q("#ev-change textarea").fill("时间改到周日下午。")
+        self.q("#ev-change [type=submit]").click()
+        cards = self.q("[data-pick]")
+        cards.first.click()
+        expect(self.q("#ev-confirm")).to_be_visible()
+        pending = []
+        self.page.route("**/api", lambda route: pending.append(route))
+        with self.page.expect_request("**/api"):
+            cards.nth(1).click()
+        try:
+            self.assertEqual(self.q("#ev-confirm").count(), 0)
+        finally:
+            for route in pending:
+                route.continue_()
+            self.page.unroute("**/api")
+        expect(self.q("#ev-confirm")).to_be_visible()
+
+    def test_changing_group_while_reading_invalidates_pending_approval(self):
+        self.evolution(3, event="周报交接")
+        self.button("用它起草")
+        expect(self.q("#ev-groups fieldset")).to_have_count(2)
+        pending = []
+        self.page.route("**/api", lambda route: pending.append(route))
+        with self.page.expect_request("**/api"):
+            self.button("核对全部原文")
+        self.button("增加另一套依据")
+        with self.page.expect_response("**/api"):
+            pending.pop().continue_()
+        self.page.unroute("**/api")
+        expect(self.q("#ev-groups fieldset")).to_have_count(3)
+        # The old verification for two groups must never confirm the new draft.
+        self.assertEqual(self.q("#ev-publish").count(), 0)
+
     def test_evolution_trace_levels_and_knowledge(self):
         self.evolution(1, event="周报交接")
         self.button("试查关联的交付试验")

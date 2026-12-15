@@ -73,6 +73,7 @@ export async function skills(c) {
     <ol class="ev-steps">${r.steps.map((line) => `<li>${h(line)}</li>`).join('')}</ol>`;
   }
   function catalog() {
+    c.invalidate();
     right.innerHTML =
       title(
         'library',
@@ -231,13 +232,15 @@ export async function skills(c) {
     });
     const f = left.querySelector('form');
     if (!f) return;
-    dirty(f, catalog);
+    dirty(f, () => {
+      if ($('#ev-pin, #ev-package, #ev-test, [data-go="back"]')) catalog();
+    });
     if (importing) {
       $('#ev-file').onchange = perform(async (e) => {
         const selected = e.target.files[0];
         if (!selected) return;
         if (selected.size > 65536) throw new Error('技能包文件过大。');
-        f.elements.package.value = await selected.text();
+        f.elements.package.value = await c.latest(selected.text());
       });
       form('#ev-import', async (v) =>
         preview(await ask({ action: 'review_transfer', package: v.package })),

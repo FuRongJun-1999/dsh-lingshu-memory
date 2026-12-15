@@ -13,44 +13,77 @@ from .search import clean, tokens
 # Abstain on questions, hypotheticals, negations and reports of someone else's words.
 # A missed suggestion can still be entered through the ordinary manual editor.
 _TENTATIVE = re.compile(
-    r"""[?？“”‘’「」『』"']|吗|是否|要不要|怎么办|能否|为什么|好不好|可不可以|"""
+    r"""[?？“”‘’「」『』"']|吗|是否|要不要|怎么办|怎么|怎样|几点|哪天|能否|为什么|好不好|可不可以|"""
     r"如果|假如|假设|要是|比如|举例|以为|一旦|打算|考虑|听说|据说|转述|引用|"
-    r"可能|也许|或许|似乎|尚未|暂缓|建议|准备|希望|好像|不确定|还没|"
-    r"谁说|误以为|开玩笑|(?:他|她|对方|朋友|有人)说|(?:吧|呢)[。!！\s]*$"
+    r"可能|也许|或许|似乎|尚未|暂缓|提议|建议(?=先|改|撤|取|推|延)|准备|希望|好像|不确定|还没|"
+    r"差(?:一)?点|险些|想要|(?:想|试图|计划|拟)(?:要|去|先)?(?:撤|取消|改|延|换|问|了解)|想试|想不想|要不|不排除|未必|说不定|"
+    r"谁说|开玩笑|(?:他|她|对方|朋友|有人|同事|老[\u4e00-\u9fff]|小[\u4e00-\u9fff])说|"
+    r"(?:吧|呢)[。!！\s]*$"
+)
+# Mentioning an operation, its failed attempt or a search for counterexamples
+# does not assert the operation or supply the missing evidence.
+_MENTION = re.compile(
+    r"演示|复习|(?:出现|程序|系统|软件|运行|安装|接口|代码|编译|启动|构建)报错|"
+    r"(?:总是|每次|从来都?是|一向|平时)[^,，。]{0,8}提前|"
+    r"(?:省得|免得|避免|以防|怕|担心|恐怕|防止)(?:我|又|自己|再|会|一时){0,3}(?:记|写|算|说|填|弄)错|"
+    r"改到(?:后来|最后|后面|一半|现在|第[^,，。]{1,4}版)|"
+    r"反证法|(?:按钮|操作说明|两个字|这几个字|这句话|名称解释)|"
+    r"(?:撤回|撤销|改期|取消|更正)(?:操作|未成|失败|没成功|不成功|的原因)|"
+    r"(?:待|等待|没有得到|尚未|还未)(?:查找|核实|确定|确认|批准)|"
+    r"(?:找出|寻找|找一找|请找|搜集|征集|查找|求)(?:[^，。；]{0,5})(?:反例|反证)|"
+    r"(?:反例|反证)(?:找出|在哪|何在|是什么)"
 )
 _NEGATED = re.compile(
-    r"(?:不|未|没|别|勿|无须|禁止|取消|拒绝|否认|无需|并非|不能|不用|不要|没有|从未|并未|并没)"
-    r"[^，。；,;!\n]{0,9}(?:改|延|提前|推迟|纠正|更正|弄错|写错|记错|说错|撤|取消|作废|收回|反证|反例|相反|不符|矛盾|推翻)"
+    r"(?:不|未|没|别|勿|无|禁止|取消|拒绝|否认|无需|并非|不能|不用|不要|没有|从未|并未|并没)"
+    r"[^，。；,;!\n]{0,9}(?:改|延|提前|推迟|纠正|更正|弄错|写错|记错|说错|撤|取消|作废|收回|反证|反例|相反|矛盾|推翻)"
 )
 _CUES = (
     (
         "withdraw",
         re.compile(
-            r"撤回|撤销|作废|收回(?:前|原|这|那|上|刚|之|先)|取消(?:了|原|这|那|上|刚|之|先|安排|预约|约定|活动|会议)"
+            r"撤回|撤销|撤掉|作废|收回(?:前|原|这|那|上|刚|之|先|此)|(?:上|前|这)一?条不(?:算数|作数)"
+        ),
+    ),
+    (
+        "cancel",
+        re.compile(
+            r"取消(?:了|原|这|那|上|刚|之|先|安排|预约|约定|活动|会议)|"
+            r"(?:行程|会议|活动|安排|约定|预约|报名|计划|演出|课程|聚会)(?:已|正式)?取消"
         ),
     ),
     (
         "challenge",
         re.compile(
-            r"反证|反例|相矛盾|与[^，。；]{1,24}(?:不符|相反|矛盾)|无法复现|复测未通过|不支持原结论|推翻原结论"
+            r"反证|反例|相矛盾|(?:和|与)[^，。；]{1,24}(?:不符|相反|矛盾|不一致)|"
+            r"无法复现|复测未通过|不支持原结论|推翻原结论|不相容的证据|(?:证据|结果)反驳"
         ),
     ),
     (
         "correct",
         re.compile(
-            r"更正|纠正|勘误|(?:写|记|弄|说|填|录|报|标|算)错了?|有误|口误|不是[^，。；]{1,30}[，, ]*而是"
+            r"(?:你|您)(?:之前|刚才|上次)?猜[^,，。]{1,15}[,，]还真不是|猜错了|(?:之前|刚才|原来|先前|其实)(?:我)?(?:搞|弄|记)混了|"
+            r"更正|纠正|勘误|(?:写|记|弄|说|填|录|搞|标|算)(?:错|反)了?|报错了(?:人|数|时|地|金)|"
+            r"有误|口误|笔误|(?:金额|人数|时间|日期|地点|原文|数字)不对|"
+            r"(?:记|写|填)成了[^。；]{1,32}(?:其实|实际|应该)是|不是[^，。；]{1,30}[，, ]*而是"
         ),
     ),
     (
         "reschedule",
         re.compile(
-            r"改期|延期|延后|推迟|提前(?:到|至|了)|顺延|改在|改到|改至|挪到|移至|调整到"
+            r"改期|延期|延后|延至|推迟|提前(?:到|至|了|[零一二三四五六七八九十两0-9])|顺延"
         ),
     ),
-    ("update", re.compile(r"改为|改成|换成|调整为|变更为|从现在起|今后改|以后改")),
+    (
+        "update",
+        re.compile(
+            r"(?:改在|改到|改至|挪到|移至|调整到|改为|改成|换成|调整为|变更为|从现在起|今后改|以后改)|"
+            r"从(?:今天|明天|本周|下周|本月|下月)起(?:我)?(?:就是|不再)|(?:会|课|活动)(?:临时|干脆)?挪[^,，。]{1,10}开了"
+        ),
+    ),
 )
 _TIME = re.compile(
-    r"周[一二三四五六日天末]|星期|礼拜|[今明后]天|[今明]晚|下[月周]|[上中下]午|晚上|凌晨|[0-9零一二三四五六七八九十两]+(?:[点时年月日号分]|:[0-9])|[0-9]{1,4}[-/][0-9]+"
+    r"周[一二三四五六日天末1-7]|星期|礼拜|[今明后]天|[今明]晚|下[月周]|[上中下]午|晚上|凌晨|"
+    r"[0-9零一二三四五六七八九十两]+\s*(?:[点时年月日分]|号(?!厅|楼|室|馆|线|门|桌|站)|:[0-9])|[0-9]{1,4}[-/][0-9]+"
 )
 _EDITABLE = frozenset(
     (
@@ -72,6 +105,8 @@ class Suggestion:
     relation: str
     target: str
     cue: str
+    excerpt: str
+    reason: str
     affected: tuple[str, ...]
     fingerprint: str
 
@@ -83,8 +118,8 @@ class Review:
     omitted: int = 0
 
 
-def _classify(s):
-    if _TENTATIVE.search(s) or _NEGATED.search(s):
+def _clause(s):
+    if _TENTATIVE.search(s) or _NEGATED.search(s) or _MENTION.search(s):
         return "uncertain", ""
     hits = {kind: m.group() for kind, pattern in _CUES if (m := pattern.search(s))}
     if not hits:
@@ -94,28 +129,95 @@ def _classify(s):
     if len(hits) != 1:
         return "mixed", ""
     kind, cue = next(iter(hits.items()))
-    if kind == "update" and _TIME.search(s):
-        kind = "reschedule"
-    if (
-        kind == "reschedule"
-        and cue in ("改在", "改到", "改至", "挪到", "移至", "调整到")
-        and not _TIME.search(s)
-    ):
-        kind = "update"
+    if kind == "update":
+        # A weekday before “改为” may describe the old meeting. Only the
+        # replacement value can distinguish a time change from a new venue.
+        after = re.split(r"[，。；,;!]", s.partition(cue)[2], maxsplit=1)[0]
+        if _TIME.search(after[:20]):
+            kind = "reschedule"
+        elif cue == "挪到" and not re.search(
+            r"地点|会场|会议|活动|集合|地址|场地|房间", s
+        ):
+            return "no_cue", ""
     return kind, cue
 
 
-def _priority(note, phrase):
+def _recognize(message):
+    # Split statements before normalizing whitespace. An unrelated question
+    # cannot cancel a definite correction in the previous sentence. Keep the
+    # original excerpt for the operator; never put just that excerpt on file.
+    if re.search(r"开玩笑|只是举例|举个例|说着玩|仅作示例|假设如下|先别当真", message):
+        return "uncertain", "", ""
+    found = []
+    uncertain = False
+    quotes = {"“": "”", "‘": "’", "「": "」", "『": "』", '"': '"', "'": "'"}
+    closing = None
+    for part in re.findall(r"[^。！？!?；;\r\n]+[。！？!?；;]*", message):
+        quoted = closing is not None
+        for char in part:
+            if closing is not None:
+                if char == closing:
+                    closing = None
+            elif char in quotes:
+                quoted = True
+                closing = quotes[char]
+        if quoted:
+            uncertain = True
+            continue
+        kind, cue = _clause(clean(part))
+        if kind == "mixed":
+            return "mixed", "", ""
+        if cue:
+            found.append((kind, cue, part.strip()))
+        elif kind == "uncertain":
+            uncertain = True
+    if len(found) > 1:
+        return "mixed", "", ""
+    if not found:
+        return ("uncertain" if uncertain else "no_cue"), "", ""
+    return found[0]
+
+
+_FIELDS = (
+    (
+        "time",
+        re.compile(r"日期|时间|到期|改期|几点|开场|原定|暂定|开幕|日程|排期|班次|期限"),
+    ),
+    ("place", re.compile(r"地点|地址|场地|会场|房间|入口|楼下|门口|[东西南北]门|号厅")),
+    (
+        "amount",
+        re.compile(
+            r"费用|票价|金额|单价|总价|开销|预算|[0-9一二三四五六七八九十百千万]元"
+        ),
+    ),
+    ("person", re.compile(r"谁|姓名|名字|联系人|负责人|负责|昵称|称呼")),
+)
+
+
+def _priority(note, phrase, query, fields):
     # Similarity orders possible targets. It never resolves ambiguity on its own.
-    words = tokens(clean(note.title + " " + note.body))
-    query = tokens(phrase)
+    # Remove the event label shared by all candidates before comparing fields.
     title = clean(note.title)
-    return (
-        title in phrase,
-        len(query & words) / max(1, len(query)),
-        note.occurred,
-        note.id,
+    content = clean(note.title + " " + note.body).replace(clean(note.event), "")
+    overlap = len(query & tokens(content))
+    matching = [f for f, p in _FIELDS if f in fields and p.search(content)]
+    if (
+        "time" in fields
+        and (note.due or _TIME.search(content))
+        and "time" not in matching
+    ):
+        matching.append("time")
+    named = len(title) >= 2 and title != clean(note.event) and title in phrase
+    reason = (
+        "title"
+        if named
+        else matching[0]
+        if matching
+        else "terms"
+        if overlap
+        else "recent"
     )
+    return (named, len(matching), overlap, note.occurred, note.id), reason
 
 
 def suggest(view, event, message, *, focus=None, limit=8):
@@ -123,8 +225,8 @@ def suggest(view, event, message, *, focus=None, limit=8):
     check(text(event, 96) and text(message, 4000), "message")
     check(focus is None or key(focus), "target")
     check(type(limit) is int and 1 <= limit <= 32, "budget")
-    phrase = clean(message)
-    kind, cue = _classify(phrase)
+    kind, cue, excerpt = _recognize(message)
+    phrase = clean(excerpt)
     if not cue:
         return Review(kind)
     items = [
@@ -145,9 +247,20 @@ def suggest(view, event, message, *, focus=None, limit=8):
         pair in view.enabled for pair in (("diary", "event"), ("library", "claim"))
     ):
         return Review("unavailable")
-    items.sort(key=lambda n: _priority(n, phrase), reverse=True)
+    focus_text = phrase.replace(clean(event), "")
+    query = tokens(focus_text)
+    fields = {f for f, p in _FIELDS if p.search(focus_text)}
+    if kind == "reschedule":
+        fields.add("time")
+    ranks = {n.id: _priority(n, phrase, query, fields) for n in items}
+    items.sort(key=lambda n: ranks[n.id][0], reverse=True)
     choices = []
     for n in items[:limit]:
+        # Ending a commitment preserves past use. Cancelling a scheduled
+        # event changes its current description. Neither erases the old words.
+        relation = kind
+        if kind == "cancel":
+            relation = "close" if n.kind == "promise" else "cancel"
         loss = view.lost(frozenset((n.id,))) - {n.id}
         affected = tuple(sorted(loss))
         stamp = digest(
@@ -158,11 +271,13 @@ def suggest(view, event, message, *, focus=None, limit=8):
                 event,
                 message,
                 n.id,
-                kind,
+                relation,
                 affected,
             ]
         )
-        choices.append(Suggestion(kind, n.id, cue, affected, stamp))
+        choices.append(
+            Suggestion(relation, n.id, cue, excerpt, ranks[n.id][1], affected, stamp)
+        )
     return Review(
         "choose" if len(items) > 1 else "proposed",
         tuple(choices),
@@ -196,12 +311,14 @@ def confirm(
     check(len(choices) == 1 and choices[0].fingerprint == fingerprint, "selection")
     relation = choices[0].relation
     old = view.live[target]
-    if relation == "withdraw":
+    if relation in ("withdraw", "close"):
         check(title is None and body is None and due is None, "restatement")
-        change = Change("withdraw", target, utterance=message)
+        change = Change(relation, target, utterance=message)
     else:
         check(text(title, 96) and text(body, 16000), "restatement")
         id = "review-" + digest([token, fingerprint])[:32]
+        # New records have distinct ids, but a single owner restating two
+        # facts must not appear as two independent sources on a knowledge page.
         if relation == "challenge":
             check(due is None, "due")
             part, kind = (
@@ -209,7 +326,9 @@ def confirm(
                 if ("diary", "event") in view.enabled
                 else ("library", "claim")
             )
-            n = Note(id, part, kind, title, body, event, now, id, against=(old.id,))
+            n = Note(
+                id, part, kind, title, body, event, now, "owner", against=(old.id,)
+            )
             change = Change("add", note=n, utterance=message)
         else:
             check(due is None or old.kind == "promise", "due")
@@ -226,7 +345,7 @@ def confirm(
                 body,
                 event,
                 when,
-                id,
+                "owner",
                 role=old.role,
                 until=old.until,
                 due=due,

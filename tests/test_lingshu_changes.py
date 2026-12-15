@@ -107,6 +107,7 @@ class ChangeReviewTests(unittest.TestCase):
         self.assertIn(id, revised.ready)
         self.assertNotIn("old", revised.live)
         self.assertEqual(revised.live[id].origin, "stated")
+        self.assertEqual(revised.live[id].source, "owner")
         self.assertEqual(revised.editions[id].utterance, msg)
         self.assertEqual(revised.live[id].body, "周六五点开幕")
         self.assertIn("safe", revised.ready)
@@ -192,3 +193,103 @@ class ChangeReviewTests(unittest.TestCase):
         self.assertEqual(
             self.e.snapshot(Horizon(NOW, NOW)).live[ack.ids[0]].role, "duty"
         )
+
+    def test_segmented_declarations_and_nonasserting_mentions(self):
+        for msg, kind in (
+            ("准备出发了。对了，活动改到下周一。你吃饭了吗？", "reschedule"),
+            ("上周散步真好。其实搞混了，画展在东区。", "correct"),
+            ("周三讲座地点改为三号厅。", "update"),
+            ("更正，日期是六月五日。要带伞吗？", "correct"),
+            ("复核结果与原主张不一致。", "challenge"),
+        ):
+            item = suggest(self.v, EVENT, msg, focus="old").candidates[0]
+            self.assertEqual(item.relation, kind)
+            self.assertIn(item.excerpt, msg)
+        for msg in (
+            "程序报错了。",
+            "今天读到反证法。",
+            "我撤回失败了。",
+            "暂时没有反证。",
+            "改到后面眼睛都酸了。",
+            "差点取消了。",
+            "不能排除推迟。",
+            "原来想换成橙色，现在决定不换。",
+            "我只是在演示撤回操作。",
+            "改到周六。改到周日。",
+            "地点改成南门。更正，东门。",
+            "先记下来，省得记错。",
+            "我说“昨晚的事。时间改到五点。天气还好。”",
+        ):
+            self.assertFalse(suggest(self.v, EVENT, msg, focus="old").candidates, msg)
+
+    def test_cancellation_retains_history_and_duty_closure(self):
+        msg = "周末的会议取消。"
+        r = suggest(self.v, EVENT, msg, focus="old")
+        self.assertEqual(r.candidates[0].relation, "cancel")
+        ack = confirm(self.e, **self.draft(msg, title="活动取消", body="活动已取消。"))
+        self.assertIn("old", self.e.snapshot(Horizon(T, NOW)).ready)
+        self.assertIn(ack.ids[0], self.e.snapshot(Horizon(NOW, NOW)).ready)
+        duty = Note(
+            "duty",
+            "contacts",
+            "promise",
+            "通知",
+            "我负责通知",
+            EVENT,
+            T,
+            "person",
+            role="duty",
+        )
+        self.e.submit(
+            (Change("add", note=duty),),
+            expected=ack.digest,
+            token="add-duty",
+            known=NOW,
+        )
+        self.v = self.e.snapshot(Horizon(NOW, NOW))
+        self.assertEqual(
+            suggest(self.v, EVENT, msg, focus="duty").candidates[0].relation, "close"
+        )
+        args = self.draft(msg, focus="duty")
+        confirm(self.e, **(args | {"token": "ended"}))
+        self.assertEqual(
+            self.e.snapshot(Horizon(NOW, NOW)).editions["duty"].state, "closed"
+        )
+        self.assertIn("duty", self.e.snapshot(Horizon(T, NOW)).ready)
+
+    def test_rank_the_matched_field_ahead_of_recent_unrelated_news(self):
+        e = Engine(MemoryStore(self.e.scope), self.e.scope, builtins())
+        messages = (
+            ("schedule", "画展原定在周三开门"),
+            ("price", "画展票价二十元"),
+            ("loc", "画展地点是东门"),
+            ("poster", "画展海报用蓝色背景"),
+        )
+        e.submit(
+            tuple(
+                Change(
+                    "add",
+                    note=replace(
+                        entry(k),
+                        title="通知",
+                        body=body,
+                        occurred=T + timedelta(minutes=j),
+                    ),
+                )
+                for j, (k, body) in enumerate(messages)
+            ),
+            expected=e.store.read().head,
+            token="messages",
+            known=NOW,
+        )
+        for msg, target, reason in (
+            ("画展改到周五", "schedule", "time"),
+            ("画展地点改到北门", "loc", "place"),
+            ("票价改为三十元", "price", "amount"),
+        ):
+            choice = suggest(e.snapshot(Horizon(NOW, NOW)), EVENT, msg, limit=1)
+            self.assertEqual(choice.status, "choose")
+            self.assertEqual(
+                (choice.candidates[0].target, choice.candidates[0].reason),
+                (target, reason),
+            )

@@ -14,6 +14,8 @@ const terms = {
   reschedule: '改期',
   challenge: '补充反证',
   withdraw: '撤回',
+  close: '结束约定',
+  cancel: '取消安排',
   update: '从此变更',
   uncertain: '有疑问、否定或转述，暂不提出变更。',
   no_cue: '没有识别到明确的变更说法。',
@@ -44,6 +46,15 @@ const terms = {
   address: '地址',
   original: '原文',
   evidence: '完整依据',
+};
+const targetReasons = {
+  title: '标题命中',
+  time: '含时间安排',
+  place: '含地点',
+  person: '含人员信息',
+  amount: '含金额',
+  terms: '措辞相关',
+  recent: '同一事项',
 };
 const label = (s) => terms[s] || '待核对';
 const option = (v, name, picked = false) =>
@@ -115,6 +126,7 @@ export function mountEvolution(ui) {
   const error = $('.ev-error');
   function move(tabNext, id = '', eventNext = event) {
     if (!attached || saving) return;
+    if (eventNext !== event) delete s.query;
     Object.assign(s, { tab: tabNext, id, event: eventNext });
     delete s.prefill;
     ui.navigate('evolution');
@@ -146,22 +158,29 @@ export function mountEvolution(ui) {
     const button = $(`[data-go="${id}"]`);
     if (button) button.onclick = perform(fn);
   };
-  const ask = async (input) => {
+  // A completed read may refer to another draft, another target, or a tab
+  // that was just closed. Ignore late errors as well as late successes.
+  const invalidate = () => {
+    serial++;
+    error.hidden = true;
+  };
+  const latest = async (pending) => {
     const n = ++serial;
-    const result = await ui.request(input);
+    let result;
+    try {
+      result = await pending;
+    } catch (err) {
+      if (n !== serial || !attached) throw stop;
+      throw err;
+    }
     if (n !== serial || !attached) throw stop;
     return result;
   };
-  const detail = async (id) => {
-    const n = ++serial;
-    const result = await ui.detail(id);
-    if (n !== serial || !attached) throw stop;
-    return result;
-  };
+  const ask = (input) => latest(ui.request(input));
+  const detail = (id) => latest(ui.detail(id));
   function dirty(f, fn) {
     f.addEventListener('input', () => {
-      serial++;
-      error.hidden = true;
+      invalidate();
       fn();
     });
   }
@@ -203,6 +222,8 @@ export function mountEvolution(ui) {
     ask,
     detail,
     dirty,
+    invalidate,
+    latest,
     tap,
     form,
     perform,
@@ -287,19 +308,23 @@ async function changes(c) {
       const choose = result.status === 'choose';
       right.innerHTML =
         title('target', '变更候选', tag(choose ? '请选择对象' : '等待确认', 'amber')) +
-        `<div class="ev-picks">${result.candidates.map((p, n) => `<button type="button" data-pick="${n}" aria-pressed="false"><span class="grow"><b>${h(c.byId.get(p.target)?.title)}</b><small>${h(label(p.relation))} · 线索“${h(p.cue)}”</small></span>${i('right', 16)}</button>`).join('')}</div>${result.omitted ? `<p>还有 ${result.omitted} 条候选，请缩小对照范围。</p>` : ''}<div id="ev-decision"></div>`;
+        `<div class="ev-picks">${result.candidates.map((p, n) => `<button type="button" data-pick="${n}" aria-pressed="false"><span class="grow"><b>${h(c.byId.get(p.target)?.title)}</b><small>${h(label(p.relation))} · 线索“${h(p.cue)}” · ${targetReasons[p.reason]}</small></span>${i('right', 16)}</button>`).join('')}</div>${result.omitted ? `<p>还有 ${result.omitted} 条候选，请缩小对照范围。</p>` : ''}<div id="ev-decision"></div>`;
       const cards = [...right.querySelectorAll('[data-pick]')];
       async function open(index) {
         cards.forEach((b, j) => b.setAttribute('aria-pressed', String(j === index)));
+        $('#ev-decision').replaceChildren();
         const choice = result.candidates[index],
           old = await detail(choice.target);
-        const drop = choice.relation === 'withdraw',
+        const close = choice.relation === 'close',
+          drop = choice.relation === 'withdraw' || close,
           counter = choice.relation === 'challenge',
           promise = old.card.kind === 'promise' && !counter;
         const note = {
           correct: '更正会回到原记录的生效时间。',
           reschedule: '原安排保留在过去，从现在起采用新安排。',
           update: '从现在开始生效，过去的版本可以回看。',
+          close: '从现在起结束承诺，包括预先设置的后续版本。以往的记录仍可回看。',
+          cancel: '保留过去的有效安排。请确认取消后当前应显示的完整状态。',
           withdraw: '撤回后，往回查看也无法再取用该版本。账本仍保留记录。',
           challenge: '另存一条反证，原话和原论证继续保留，冲突需要复核。',
         }[choice.relation];
@@ -311,17 +336,17 @@ async function changes(c) {
           !counter;
         $('#ev-decision').innerHTML = `<div class="ev-chain">
           <section><small>原记录 · 第 ${old.card.revision} 批</small><p class="raw-message">${h(old.body)}</p></section>
-          <section><small>${h(label(choice.relation))}</small><p>${h(note)}</p></section>
+          <section><small>${h(label(choice.relation))}</small><p>${h(note)}</p>${choice.excerpt !== v.message ? `<p>相关原话 · ${h(choice.excerpt)}</p>` : ''}</section>
           <section><small>可能失去依据 · ${choice.affected.length} 条</small>${choice.affected.length ? refs(choice.affected) : '<p>当前没有其他结论只依赖这份材料。</p>'}</section>
         </div>
         <form class="ev-stack" id="ev-confirm">${
           drop
-            ? '<label class="check"><input type="checkbox" required>我已核对撤回范围</label>'
+            ? `<label class="check"><input type="checkbox" required>我已核对${close ? '结案' : '撤回'}范围</label>`
             : `<label>${counter ? '反证标题' : '新标题'}<input name="title" required maxlength="96" value="${h(preset ? '读书会改到五点' : counter ? '' : event + ' · 新记录')}"></label>
           <label>${counter ? '核实过的反证原文' : '确认后的完整正文'}<textarea name="body" rows="3" required maxlength="16000" placeholder="请补全仍适用的时间、地点和条件">${h(preset ? '周六读书会下午五点开始，地点还在老书店。' : '')}</textarea></label>
           ${promise ? `<label>新的期限<input type="datetime-local" name="due" ${old.card.due ? 'required' : ''} value="${h(old.card.due?.slice(0, 16) || '')}"></label>` : ''}`
         }
-          ${submit(drop ? '确认撤回' : counter ? '确认添加反证' : '确认保存新版', 'check', drop ? 'danger' : 'primary')}</form>`;
+          ${submit(close ? '确认结束约定' : drop ? '确认撤回' : counter ? '确认添加反证' : '确认保存新版', 'check', drop ? 'danger' : 'primary')}</form>`;
         form('#ev-confirm', async (fields) => {
           const edit = drop
             ? {}
@@ -352,8 +377,11 @@ async function changes(c) {
     }
     if (scroll) show();
   }
-  form('#ev-change', (v) => review(v, true));
   let timeout;
+  form('#ev-change', (v) => {
+    clearTimeout(timeout);
+    return review(v, true);
+  });
   dirty(f, () => {
     standby();
     clearTimeout(timeout);
@@ -681,6 +709,7 @@ async function knowledge(c) {
         ${submit('核对全部原文', 'paper')}</form>`;
     const f = $('#ev-entry');
     const cancel = () => {
+      c.invalidate();
       if ($('#ev-publish')) list();
     };
     function draw() {
@@ -718,11 +747,12 @@ async function knowledge(c) {
       draw();
     });
     tap('fresh', () => {
+      c.invalidate();
       list();
       return edit(null);
     });
     dirty(f, () => {
-      list();
+      if ($('#ev-publish')) list();
     });
     form('#ev-entry', async (v) => {
       const data = new FormData(f);

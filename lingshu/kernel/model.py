@@ -305,7 +305,7 @@ class Change:
         check(
             self.utterance is None
             or (
-                self.op in ("add", "correct", "change", "withdraw")
+                self.op in ("add", "correct", "change", "withdraw", "close")
                 and text(self.utterance, 4000)
             ),
             "utterance",
