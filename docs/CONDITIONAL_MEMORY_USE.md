@@ -206,9 +206,51 @@ assert select(prefix, items.get, WindowBudget(probes=0)).pending == 1
 | 查看哪个读数 | 能解释什么 |
 | --- | --- |
 | `selected`、`added`、`text` | 选取顺序、补入的轮号、按时间排列且计入换行的完整材料 |
-| `reads`、`probes` | 实际调用读取器的次数，其中有几次属于追读。相同轮号只取一次 |
+| `reads`、`probes` | 实际回读正文的次数、尝试追读的次数。预查后放弃的追读仍算一次尝试。相同轮号只取一次 |
+| `size_checks`、`skipped_by_size` | 实际查询长度的次数、预查后省下的正文回读次数。预查跳过的条目不重复计入正文过长或尚未检查 |
 | `unavailable`、`oversized`、`unrelated` | 取不到、整条放不下、相邻但未确认属于同一段交流 |
-| `deferred`、`pending` | 排名里还未读的数量、首批追问仍未匹配到相邻交流的数量。不能据此声称没有答案 |
+| `deferred`、`pending` | 排名里还未检查的数量、首批追问仍未匹配到相邻交流的数量。不能据此声称没有答案 |
+
+### 放不下的一整条，可以少读一次吗
+
+像借书前查页数。若系统在写入时已经记好各条原话的准确长度，可以先判断整条还能否放入。沿用上一段的材料，留出三十七个字节。第二轮占二十一个字节，第四轮加换行还需十九个字节，第一轮加换行正好只需十六个字节。
+
+```mermaid
+flowchart LR
+  A[已授权的候选轮号] --> B{有本次可用的长度吗}
+  B -->|有| C{整条加换行放得下吗}
+  B -->|未知或预查次数用完| D[照常回读正文]
+  C -->|放得下| D
+  C -->|放不下| E[跳过并单独计数]
+  D --> F{正文身份和实际长度通过了吗}
+  F -->|通过| G[交付完整原话]
+  F -->|未通过| H[不纳入]
+  style A fill:#dbeafe,color:#153455
+  style B fill:#fff0be,color:#693a08
+  style C fill:#fff0be,color:#693a08
+  style D fill:#d5f5e4,color:#154734
+  style E fill:#ffe3dd,color:#77241a
+  style F fill:#fff0be,color:#693a08
+  style G fill:#ece6ff,color:#39256a
+  style H fill:#ffe3dd,color:#77241a
+```
+
+```python
+from framework.turn_window import TurnSize
+
+sizes = {n: TurnSize.measure(turn) for n, turn in items.items()}
+limit = WindowBudget(max_bytes=37, size_checks=3)
+plain = select(prefix, items.get, limit)
+measured = select(prefix, items.get, limit, size_of=sizes.get)
+assert plain.selected == measured.selected == (2, 1)
+assert plain.text == measured.text
+assert (plain.reads, measured.reads) == (3, 2)
+assert (measured.size_checks, measured.skipped_by_size) == (3, 1)
+```
+
+`size_of(number)` 是可选的本次授权视图查询。它与 `read` 使用同一稳定前缀。宿主必须在内容、版本、权限或会话变化时更新或丢弃长度表。不能确认就返回 `None`。不同项目、主人、会话或轮号的长度会被忽略。长度估小仍会按实文复核，估大可能漏掉本来放得下的条目。长度表及计数也仅限内部使用。
+
+`size_checks` 单独计费，默认上限四十二次。省下的正文次数可以继续用于后面的候选，因而当正文次数很紧时，两种方式可能选中不同材料。长文本多且查表便宜时才有机会省时。把建表、维护和查询的代价都算进去。如果查询长度也要读一遍正文，可以不提供这个参数。
 
 ## 五、接入合成文件库
 
@@ -235,7 +277,7 @@ flowchart LR
 | 想改什么 | 先看哪份文件 |
 | --- | --- |
 | 听众、许可、冲突、改期与办结 | [纯逻辑](<../framework/memory_use.py>)、[行为用例](<../tests/test_memory_use.py>) |
-| 排序分歧、追读与资源上限 | [选材](<../framework/turn_window.py>)、[预算用例](<../tests/test_turn_window.py>) |
+| 排序分歧、追读与资源上限 | [选材](<../framework/turn_window.py>)、[预算用例](<../tests/test_turn_window.py>)、[长度用例](<../tests/test_turn_sizes.py>) |
 | 实际文件库的来源与权限 | [可运行示例](<../scripts/memory_use_demo.py>)、[接入用例](<../tests/test_memory_use_port.py>) |
 | 检查故意改错会不会被发现 | [局部替换测试](<../tests/test_memory_use_mutations.py>) |
 
