@@ -84,6 +84,22 @@ def run(engine, request, *, expected, now):
             "mode": mode,
             "audit": asdict(assets.audit(view, recipe, mode=mode)),
         }
+    elif action == "reevaluate_skill":
+        _fields(args, ("id",))
+        selected = next(
+            (item for item in assets.catalog(view) if item.id == args["id"]), None
+        )
+        check(
+            selected is not None
+            and selected.status == "recheck"
+            and selected.recipe is not None,
+            "recheck",
+        )
+        result = {
+            "package": selected.recipe.pack(),
+            "mode": selected.mode,
+            "audit": asdict(selected.audit),
+        }
     elif action == "export_skill":
         _fields(args, ("id",))
         result = {"package": assets.active(view, args["id"]).recipe.pack()}

@@ -539,6 +539,133 @@ class BrowserTests(unittest.TestCase):
             self.page.evaluate("document.documentElement.scrollWidth"), 360
         )
 
+    def evolution(self, index, *, event=None):
+        if not self.q(".ev-nav").count():
+            self.nav("evolution")
+        self.q(f'[data-evo-tab="{index}"]').click()
+        if event:
+            self.q("#evo-event").select_option(event)
+
+    def test_evolution_schedule_trace_and_new_utterance(self):
+        self.nav("evolution")
+        expect(self.q("#ev-decision")).to_contain_text("确认周六的集合时间")
+        self.button("疑问")
+        expect(self.q("#ev-output")).to_contain_text("暂不修改")
+        expect(self.q("#ev-confirm")).to_have_count(0)
+        self.button("改期")
+        self.button("确认保存新版")
+        expect(self.q("#ev-output")).to_contain_text("找到后续版本")
+        expect(self.q("#ev-output")).to_contain_text("读书会改到五点")
+        self.q("#ev-output .jump").filter(has_text="读书会改到五点").first.click()
+        expect(self.q("#panel .original")).to_contain_text("周六读书会下午五点开始")
+        self.q("#panel summary").filter(has_text="查看变更时的原话").click()
+        expect(self.q("#panel .raw-message")).to_contain_text("读书会改到周六下午五点")
+
+    def test_regular_editor_suggests_without_writing_or_forcing_the_choice(self):
+        previous = self.session.store.read().head
+        self.edit_new("diary", "message", "一则新通知", "我撤回上一条", "读书会")
+        expect(self.q("#ev-suggestion")).to_contain_text("撤回")
+        self.q("#write textarea[name=body]").fill("我并没有撤回")
+        expect(self.q("#ev-suggestion")).to_be_hidden()
+        self.q("#write textarea[name=body]").fill("时间记错了，实际在五点")
+        self.button("只带原话和事项去核对")
+        expect(self.q("#ev-decision")).to_contain_text("更正会回到原记录")
+        self.q("#ev-change textarea").fill("需要改期吗？")
+        expect(self.q("#ev-confirm")).to_have_count(0)
+        self.assertEqual(self.session.store.read().head, previous)
+
+    def test_evolution_trace_levels_and_knowledge(self):
+        self.evolution(1, event="周报交接")
+        self.button("试查关联的交付试验")
+        expect(self.q("#ev-output")).to_contain_text("沿关联记录进入")
+        self.button("调阅这条结论")
+        expect(self.q("#ev-output")).to_contain_text("地址已取得")
+        expect(self.q("#ev-output")).not_to_contain_text("独立复核人已确认")
+        self.q("#ev-read [name=level][value=original]").check()
+        self.button("按预算调阅")
+        expect(self.q("#ev-output")).to_contain_text("原文已取得")
+        expect(self.q("#ev-output")).not_to_contain_text("独立复核人已确认")
+        self.q("#ev-read [name=level][value=evidence]").check()
+        self.q("#ev-read [name=capacity]").fill("2")
+        self.button("按预算调阅")
+        expect(self.q("#ev-output")).to_contain_text("阅读预算不足")
+        self.q("#ev-read [name=capacity]").fill("8192")
+        self.button("按预算调阅")
+        expect(self.q("#ev-output")).to_contain_text("独立复核人已确认")
+        self.button("整理成知识")
+        expect(self.q("#ev-groups fieldset")).to_have_count(2)
+        self.button("核对全部原文")
+        expect(self.q("#ev-publish")).to_be_visible()
+        self.q("#ev-entry [name=title]").fill("交接知识")
+        expect(self.q("#ev-publish")).to_have_count(0)
+        self.button("核对全部原文")
+        self.q("#ev-publish input").check()
+        self.button("存入图书馆")
+        expect(self.q("#ev-output")).to_contain_text("1 条已整理")
+        self.button("修订条目")
+        expect(self.q("#ev-entry [name=title]")).to_have_value("交接知识")
+        self.q("#ev-entry [name=body]").fill("第二版核对规则")
+        self.q("#ev-groups fieldset").last.get_by_role("button").click()
+        self.button("核对全部原文")
+        self.q("#ev-publish input").check()
+        self.button("保存新版")
+        expect(self.q("#ev-output")).to_contain_text("本版移出")
+        expect(self.q("#ev-output")).to_contain_text("已有新版")
+
+    def test_evolution_checklist_and_negative_transfer(self):
+        self.evolution(4)
+        self.button("复核技能版本")
+        expect(self.q("#ev-output")).to_contain_text("存在反例")
+        self.q("#ev-pin input").check()
+        self.button("确认保存技能")
+        self.button("试用清单")
+        self.button("核对条件")
+        expect(self.q("#ev-test-out")).to_contain_text("条件未知")
+        sel = self.q("#ev-test select")
+        for i in range(sel.count()):
+            sel.nth(i).select_option("yes")
+        self.button("核对条件")
+        expect(self.q("#ev-test-out")).to_contain_text("未自动执行")
+        self.button("返回")
+        self.button("导出技能包")
+        value = self.q("#ev-package").input_value()
+        self.assertNotIn("test-1", value)
+        self.button("验证外来技能")
+        self.q("#ev-import [name=package]").fill(value)
+        self.button("用本地试验独立核对")
+        expect(self.q("#ev-output")).to_contain_text("迁移依据不足")
+        expect(self.q("#ev-pin")).to_have_count(0)
+
+    def test_evolution_attention_in_search_and_no_horizontal_overflow(self):
+        self.page.set_viewport_size({"width": 360, "height": 850})
+        self.evolution(5, event="周报交接")
+        self.q("#ev-feedback [name=target]").select_option("delivery")
+        self.q("#ev-feedback [name=deviation]").fill("1")
+        expect(self.q("#ev-factor")).to_contain_text("1.180")
+        self.button("保存关注")
+        expect(self.q(".ev-index.up")).to_contain_text("3 → 2")
+        for tab in range(6):
+            self.evolution(tab)
+            expect(self.q("#ev-input")).not_to_be_empty()
+            self.assertLessEqual(
+                self.page.evaluate("document.documentElement.scrollWidth"), 360
+            )
+        self.q("#find input").fill("周报交接")
+        self.q("#find input").press("Enter")
+        self.button("只看可用")
+        expect(self.q(".record").nth(1)).to_contain_text("核对方法")
+        self.button("按关注排序")
+        expect(self.q(".record").nth(1)).to_contain_text("有交付依据")
+        expect(self.q(".record").first).to_contain_text("小满")
+        self.assertLessEqual(
+            self.page.evaluate("document.documentElement.scrollWidth"), 360
+        )
+        self.evolution(5, event="周报交接")
+        self.q("#ev-feedback [name=target]").select_option("delivery")
+        self.button("取消关注设置")
+        expect(self.q("#ev-feedback")).to_contain_text("保存关注")
+        expect(self.q(".ev-index.up")).to_have_count(0)
+
     def test_local_persistence_after_restart(self):
         from tempfile import TemporaryDirectory
 

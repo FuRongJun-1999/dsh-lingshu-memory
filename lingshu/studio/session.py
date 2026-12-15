@@ -219,6 +219,11 @@ class Session:
 
                 check(horizon == Horizon(now, now), "historical")
                 return run(e, args["input"], expected=args["head"], now=now)
+            if op == "find" and args.get("order", "all") != "all":
+                check(
+                    horizon == Horizon(now, now) and args.get("history") is False,
+                    "historical",
+                )
             if op in ("skill", "packet"):
                 check(horizon == Horizon(now, now), "historical")
             if op == "reading":
@@ -326,14 +331,25 @@ class Session:
             )
             return {"status": status, "gaps": gaps}
         if op == "find":
+            order = args.get("order", "all")
+            check(order in ("all", "verified", "attention"), "query")
             query = Query(
-                args["phrase"], 50, 262144, inspect=True, history=args["history"]
+                args["phrase"],
+                50,
+                262144,
+                inspect=order == "all",
+                history=args["history"],
             )
             results = [(p, e.in_view(p, query, view)) for p in self.enabled]
             hits = [h for p, r in results for h in r.hits]
             hits.sort(key=lambda h: -h.score)
+            ids = [h.document.id for h in hits]
+            if order == "attention":
+                from ..plugins.attention import order as rerank
+
+                ids = [p.id for p in rerank(view, query.phrase, hits)]
             return {
-                "ids": [h.document.id for h in hits],
+                "ids": ids,
                 "omitted": sum(r.omitted for p, r in results),
                 "failed": [p for p, r in results if r.status == "invalid"],
             }

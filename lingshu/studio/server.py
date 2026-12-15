@@ -13,6 +13,9 @@ from ..kernel.model import Rejected
 ASSETS = {
     "index.html": "text/html",
     "theme.css": "text/css",
+    "evolution.css": "text/css",
+    "evolution.js": "text/javascript",
+    "practices.js": "text/javascript",
     "app.js": "text/javascript",
     "map.js": "text/javascript",
     "reading.js": "text/javascript",

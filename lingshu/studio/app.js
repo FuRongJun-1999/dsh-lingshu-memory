@@ -1,4 +1,5 @@
 import { icon as i, esc as h, logo, landscape } from './icons.js';
+import { mountEvolution } from './evolution.js';
 import { drawMap } from './map.js';
 import { openReading } from './reading.js';
 import { mountForm, confirmAction } from './forms.js';
@@ -8,6 +9,20 @@ const $ = (s) => document.querySelector(s),
   panel = $('#panel');
 const secret = $('meta[name="lingshu-session"]').content;
 const errors = {
+  no_effect: '请选一种偏好，或填入大于零的本人情绪偏差。',
+  unreviewed: '条件已经变化，请重看原文和复核结果。',
+  need_check: '请先补齐学习与独立复核用例。',
+  new_version_required: '这个版本已经封存。更改步骤或边界时，请另设版本并补齐试验。',
+  recheck: '技能所需的依据已变化，请重新核对。',
+  version: '请选择当前有效的技能版本。',
+  checksum: '技能包与生成时不一致，请检查文件。',
+  recipe: '请检查技能包、条件名称和步骤。',
+  format: '请使用工作台导出的技能包。',
+  condition: '请检查补证关键词，每个最多 96 字。',
+  json: '无法读取这段数据，请粘贴完整的技能包。',
+  message: '请填写新消息，每条最多 4000 字。',
+  restatement: '请确认完整的标题和正文。',
+  budget: '请检查阅读预算与检索次数。',
   history_changed: '资料库比已核实的版本旧或出现分叉，请先核对备份',
   selection: '材料已变化，请重新复核交接',
   historical: '回看历史时不能用旧条件指导今天的任务',
@@ -44,6 +59,7 @@ const errors = {
 const views = {
   home: '今日回顾',
   map: '关系画布',
+  evolution: '记忆演化',
   skills: '方法与技能',
   handover: '交接复核',
   plugin: '插件管理',
@@ -123,12 +139,14 @@ let data = null,
   grouped = true,
   focus = '',
   mode = 'related',
+  order = 'all',
   activeSkill = 0,
   signed = false,
   reads = 3,
   bytes = 4096,
   topic = '',
   mapAll = false;
+let evolution = {};
 let trail = [];
 let revision = 0,
   unmount = () => {},
@@ -274,7 +292,7 @@ function renderRail() {
     `<button data-action="view" data-id="${k}" class="nav-item ${page === k ? 'selected' : ''}" ${page === k ? 'aria-current="page"' : ''}>${i(k, 19)}${h(label)}<span>${count}</span></button>`;
   $('#rail').innerHTML =
     `<div class="brand">${logo}<div><b>灵枢</b><small>记忆工作台</small></div>${mini('menu', 'close', '收起菜单')}</div>
-   <nav><p class="eyebrow">工作台</p>${['home', 'map', 'skills', 'handover'].map((k) => nav(k)).join('')}
+   <nav><p class="eyebrow">工作台</p>${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
    <p class="eyebrow">我的记忆</p>${data.plugins
      .filter((p) => p.enabled)
      .map((p) =>
@@ -365,7 +383,8 @@ function impacts(value) {
  ${each(
    '失去依据的其他条目',
    value.lost.filter(
-     (id) => !value.duties.includes(id) && !value.checks.includes(id) && !value.keepsakes.includes(id),
+     (id) =>
+       !value.duties.includes(id) && !value.checks.includes(id) && !value.keepsakes.includes(id),
    ),
    '',
  )}
@@ -451,7 +470,9 @@ function home() {
     </div>
   </div>`;
   pageRows($('.timeline-items'), entries, line);
-  onExpand($('.more-candidates'), candidates.slice(1), (r) => row(r, '印象 ' + scoreLabel(r.score)));
+  onExpand($('.more-candidates'), candidates.slice(1), (r) =>
+    row(r, '印象 ' + scoreLabel(r.score)),
+  );
 }
 
 async function list(serial) {
@@ -461,7 +482,8 @@ async function list(serial) {
   );
   let extra = '';
   if (page === 'search') {
-    const result = await api('find', { ...context(), phrase, history, mode });
+    if (history || isPast() || (order === 'attention' && !on('contacts'))) order = 'all';
+    const result = await api('find', { ...context(), phrase, history, mode, order });
     if (serial !== revision) return;
     shown = result.ids.map((k) => byId.get(k)).filter(Boolean);
     const names = { related: '关联', exact: '精确', broad: '放宽' };
@@ -472,7 +494,20 @@ async function list(serial) {
     };
     if (data.match_modes.length > 1)
       extra = `<div class="search-modes"><div class="toggle">${data.match_modes.map((m) => `<button data-action="match" data-id="${m}" aria-pressed="${mode === m}">${names[m]}</button>`).join('')}</div><span>${desc[mode]}</span></div>`;
-    if (result.omitted) extra += `<p class="caution">阅读上限之外还有 ${result.omitted} 条候选。</p>`;
+    if (!history && !isPast()) {
+      const sorts = { all: '全部可见', verified: '只看可用', attention: '按关注排序' };
+      extra += `<div class="search-modes ev-order"><div class="toggle">${Object.entries(sorts)
+        .filter(([k]) => k !== 'attention' || on('contacts'))
+        .map(
+          ([k, name]) =>
+            `<button data-action="order" data-id="${k}" aria-pressed="${order === k}">${name}</button>`,
+        )
+        .join(
+          '',
+        )}</div><span>${order === 'all' ? '含待复核的材料。' : '只看有可读依据的记录。关注设置只改变顺序。'}</span></div>`;
+    }
+    if (result.omitted)
+      extra += `<p class="caution">阅读上限之外还有 ${result.omitted} 条候选。</p>`;
     if (result.failed.length) extra += '<p class="caution">有插件未完成检索。</p>';
   }
   const desc = {
@@ -547,6 +582,8 @@ async function detail(id, back = false) {
  <h1>${h(r.title)}</h1>
  <small>${h(r.event)}　·　第 ${r.revision} 批</small>
  <div class="original">${h(d.body)}</div>
+ ${d.utterance ? `<details class="block"><summary>查看变更时的原话</summary><p class="raw-message">${h(d.utterance)}</p></details>` : ''}
+ ${available && writable ? `<div class="cluster">${btn('evolve', '追查依据', 'evolution', '', id)}${r.kind !== 'trial' ? btn('change-review', '识别变化', 'edit', '', id) : ''}${r.role !== 'duty' && r.use === 'ready' && on('contacts') ? btn('prefer', '调整关注', 'heart', '', id) : ''}</div>` : ''}
  <div class="cluster">${r.tags.map((t) => tag(t)).join('')}</div>
  <dl class="meta"><dt>发生</dt><dd>${pretty(r.time)} ${clock(r.time)}</dd><dt>获知</dt><dd>${pretty(r.known)} ${clock(r.known)}</dd>
  <dt>出处</dt><dd>${h(r.source)}</dd>${r.due ? `<dt>期限</dt><dd>${pretty(r.due)} ${clock(r.due)}</dd>` : ''}
@@ -631,7 +668,8 @@ function skills() {
   );
   if (!group.length) {
     main.innerHTML =
-      entry + empty('还没有可对照的试验', '先登记一次成功和一次失败。试验输入应来自当时可观察的条件。');
+      entry +
+      empty('还没有可对照的试验', '先登记一次成功和一次失败。试验输入应来自当时可观察的条件。');
     return;
   }
   activeSkill = Math.min(activeSkill, group.length - 1);
@@ -682,7 +720,8 @@ function skills() {
      ? `<section class="block"><h3>在本次任务中试用</h3><p class="tiny">逐项填写现在能确认的条件。这里不会替你执行或结案。</p>
  <form id="check-skill">${s.conditions.map((c, j) => `<label class="condition"><b>${h(c)}</b><select aria-label="${h(c)}" name="f${j}"><option value="">未知</option><option value="yes">具备</option><option value="no">缺少</option></select></label>`).join('')}
  <button class="btn primary" type="submit">核对条件</button>
- <div id="skill-result" aria-live="polite"></div></form></section>`
+ <div id="skill-result" aria-live="polite"></div></form></section>
+ ${on('library') ? btn('asset', '整理为技能清单', 'library') : ''}`
      : ''
  }
  ${proof('提炼条件用的材料', s.training)}${proof('另留的核验材料', s.held)}${proof('换任务的试验', s.transfer)}</article></div>`;
@@ -706,7 +745,10 @@ function skills() {
     e.preventDefault();
     const form = e.target;
     const values = Object.fromEntries(
-      s.conditions.map((c, j) => [c, { '': null, yes: true, no: false }[form.elements['f' + j].value]]),
+      s.conditions.map((c, j) => [
+        c,
+        { '': null, yes: true, no: false }[form.elements['f' + j].value],
+      ]),
     );
     try {
       const r = await api('skill', { ...context(), name: s.name, version: s.version, values });
@@ -864,7 +906,28 @@ function render() {
   main.className = page === 'map' ? 'map-main' : '';
   if (data.paused || page === 'plugin') plugins();
   else if (page === 'home') home();
-  else if (page === 'skills') skills();
+  else if (page === 'evolution') {
+    unmount = mountEvolution({
+      main,
+      data,
+      records,
+      byId,
+      heading,
+      empty,
+      tag,
+      jump,
+      btn,
+      notice,
+      on,
+      isPast,
+      fail,
+      selection: evolution,
+      request: (input) => api('work', { ...context(), input }),
+      detail: (id) => api('detail', { ...context(), id }),
+      reload: load,
+      navigate,
+    });
+  } else if (page === 'skills') skills();
   else if (page === 'handover') handover();
   else if (page === 'map') {
     unmount = drawMap({
@@ -897,6 +960,7 @@ async function configure(enabled, paused) {
   if (paused) {
     records = [];
     byId.clear();
+    evolution = {};
     phrase = '';
     topic = '';
     focus = '';
@@ -949,6 +1013,11 @@ async function action(a, id) {
     return;
   }
   if (a === 'detail') return detail(id);
+  if (a === 'evolve' || a === 'prefer' || a === 'change-review') {
+    const r = byId.get(id);
+    evolution = { tab: a === 'prefer' ? 5 : a === 'change-review' ? 0 : 1, event: r?.event, id };
+    return navigate('evolution');
+  }
   if (a === 'reading') {
     detailSerial++;
     return openReading({
@@ -963,10 +1032,20 @@ async function action(a, id) {
       fail,
     });
   }
+  if (a === 'order') {
+    order = id;
+    render();
+    return;
+  }
   if (a === 'match') {
     mode = id;
     render();
     return;
+  }
+  if (a === 'asset') {
+    const skill = data.skills[activeSkill];
+    evolution = { tab: 4, method: skill.name, version: skill.version };
+    return navigate('evolution');
   }
   if (a === 'skill') {
     activeSkill = Number(id);
@@ -1043,6 +1122,10 @@ async function action(a, id) {
       save,
       fail,
       notice,
+      propose: (event, prefill) => {
+        evolution = { tab: 0, event, prefill };
+        navigate('evolution');
+      },
       defaultPart: activePart()?.id || 'diary',
     });
   }
@@ -1068,7 +1151,9 @@ document.addEventListener('change', (ev) => {
     render();
   }
   if (el.dataset.enable) {
-    const names = [...document.querySelectorAll('[data-enable]:checked')].map((x) => x.dataset.enable);
+    const names = [...document.querySelectorAll('[data-enable]:checked')].map(
+      (x) => x.dataset.enable,
+    );
     configure(names, false).catch((e) => {
       fail(e);
       load();
