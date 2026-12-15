@@ -284,6 +284,8 @@ class ChangeReviewTests(unittest.TestCase):
         )
         for msg, target, reason in (
             ("画展改到周五", "schedule", "time"),
+            ("画展改到周五，地点还是东门。", "schedule", "time"),
+            ("画展票价不变，改到周五。", "schedule", "time"),
             ("画展地点改到北门", "loc", "place"),
             ("票价改为三十元", "price", "amount"),
         ):

@@ -283,9 +283,13 @@ def suggest(view, event, message, *, focus=None, limit=8):
         return Review("unavailable")
     focus_text = phrase.replace(clean(event), "")
     query = tokens(focus_text)
-    fields = {f for f, p in _FIELDS if p.search(focus_text)}
-    if kind == "reschedule":
-        fields.add("time")
+    # Incidental details in a schedule change (such as an unchanged venue)
+    # must not promote a place-only note over the actual schedule.
+    fields = (
+        {"time"}
+        if kind == "reschedule"
+        else {f for f, p in _FIELDS if p.search(focus_text)}
+    )
     ranks = {n.id: _priority(n, phrase, query, fields) for n in items}
     items.sort(key=lambda n: ranks[n.id][0], reverse=True)
     choices = []
