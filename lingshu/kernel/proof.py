@@ -140,6 +140,22 @@ class View:
                     reverse[dep].add(id)
         self._reverse = {k: frozenset(v) for k, v in reverse.items()}
 
+    def readable(self, event=None, *, witnesses=None):
+        """Ground complete routes again using only retrievable originals.
+
+        An archive does not refute a claim. The owner's full proof can still
+        stand while a task has no route it may take into the next session.
+        Retain global objections and ledger order even when narrowing the task.
+        """
+        pool = {
+            k: n
+            for k, n in self.live.items()
+            if k in self.ready
+            and not self.editions[k].archived
+            and (event is None or n.event == event)
+        }
+        return closure(pool, witnesses=witnesses)
+
     def lost(self, removed: frozenset[str]):
         """Fixed policy, fixed objections. Removing evidence cannot restore a blocked assertion."""
         check(

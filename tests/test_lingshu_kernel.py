@@ -513,6 +513,31 @@ class Core(unittest.TestCase):
             parts, _ = self.engine.bundle(plan, Budget(3, 4, 1, 2), Query(phrase), H)
             self.assertEqual(parts[0].state, "blocked")
 
+    def test_handover_checks_support_before_offering_candidates_to_a_reader(self):
+        self.add(
+            replace(fact("other"), event="另一次交接"),
+            fact("old"),
+            fact("method", "library", "method"),
+            fact("via", paths=(("other",), ("old",))),
+            fact("out", origin="observed", paths=(("via",),)),
+        )
+        self.write(Change("archive", "old"))
+        observed = []
+
+        def inspect(phrase, candidates, now):
+            observed.extend(d.id for d in candidates)
+            return tuple(Match(d.id, 1) for d in candidates)
+
+        reader = replace(builtins().readers["diary"], scorer=inspect)
+        e = Engine(self.store, SCOPE, builtins().replace(reader))
+        parts, _ = e.bundle(handover(), Budget(3, 4, 1, 2), Query("交接"), H)
+        self.assertEqual(observed, [])
+        self.assertEqual(parts[0].state, "blocked")
+        self.write(Change("restore", "old"))
+        parts, _ = e.bundle(handover(), Budget(3, 4, 1, 2), Query("交接"), H)
+        self.assertEqual(observed, ["out"])
+        self.assertEqual(parts[3].items[0].document.id, "out")
+
     def test_malformed_change_has_stable_rejection(self):
         with self.assertRaisesRegex(Rejected, "changes"):
             self.write(None)

@@ -58,13 +58,9 @@ class Packet:
     request_digest: str | None = None
 
 
-def _line(view, k):
-    n = view.live.get(k)
-    if n is None or k not in view.ready or view.editions[k].archived:
-        return None
+def _line(view, k, basis):
+    n = view.live[k]
     row = view.editions[k]
-    # Do not expose the other routes, hidden ids, personal scores or unrelated notes.
-    basis = view.witnesses.get(k, ())
     return (
         canonical(
             {
@@ -110,14 +106,11 @@ def prepare(
     view = engine.snapshot(Horizon(now, now))
     check(expected is None or expected == view.head, "stale_snapshot")
     order = request.required + request.optional
-    lines = {}
-    for k in order:
-        n = view.live.get(k)
-        if n is None or n.event != request.event:
-            continue
-        reader = engine.registry.readers[n.part]
-        if n.kind in reader.kinds and (line := _line(view, k)):
-            lines[k] = line
+    # A global certificate may use an archived edition, a foreign event,
+    # or alternate roots outside the task. Select a locally grounded route.
+    witnesses = {}
+    eligible = view.readable(request.event, witnesses=witnesses)
+    lines = {k: _line(view, k, witnesses.get(k, ())) for k in order if k in eligible}
     excluded = tuple(k for k in order if k not in lines)
     # A stale or foreign line cannot be undone by sending a fresh line underneath it.
     by_text = {line: k for k, line in lines.items()}

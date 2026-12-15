@@ -275,6 +275,13 @@ class Engine:
         if reader is None:
             return Result("unavailable")
         self.validate(view)
+        # A same-event leaf can only cite evidence grounded within that
+        # event. Apply this before any ranking or per-leaf limit.
+        eligible = (
+            view.readable(query.phrase)
+            if slot is not None and slot.same_event
+            else view.ready
+        )
         docs = {}
         for row in view.history:
             n = row.note
@@ -282,7 +289,7 @@ class Engine:
                 not query.history and (row.archived or row.state != "live")
             ):
                 continue
-            if not query.inspect and n.id not in view.ready:
+            if not query.inspect and n.id not in eligible:
                 continue
             if slot and not slot.accepts(n, query.phrase):
                 continue

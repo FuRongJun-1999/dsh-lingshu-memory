@@ -112,18 +112,18 @@ def _search(view, request):
     targets = frozenset(request.targets)
     # Disabling a reader, objections, incomplete dependencies and archive state
     # are hard exclusions. Recompute after exclusion to avoid an archived bridge.
-    pool = {k: view.live[k] for k in view.ready if not view.editions[k].archived}
-    eligible = closure(pool)
+    eligible = view.readable()
     if not targets <= eligible:
         return Reading("blocked", view.head)
     allowed = {
-        k: tuple(p for p in pool[k].paths if eligible.issuperset(p)) for k in eligible
+        k: tuple(p for p in view.live[k].paths if eligible.issuperset(p))
+        for k in eligible
     }
     sizes = {}
 
     def cost(k):
         if k not in sizes:
-            sizes[k] = len(pool[k].body.encode("utf8"))
+            sizes[k] = len(view.live[k].body.encode("utf8"))
         return sizes[k]
 
     first = sum(map(cost, targets))
@@ -154,7 +154,7 @@ def _search(view, request):
         if least > request.max_bytes or fewest > request.max_items:
             continue
         witnesses = {}
-        proven = closure({k: pool[k] for k in ids}, witnesses=witnesses)
+        proven = closure({k: view.live[k] for k in ids}, witnesses=witnesses)
         if len(proven) == count:
             ordered = tuple(k for k in ids if k not in witnesses) + tuple(witnesses)
             steps = tuple(Step(k, witnesses.get(k, ()), cost(k)) for k in ordered)

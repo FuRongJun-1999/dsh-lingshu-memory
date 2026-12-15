@@ -199,6 +199,97 @@ class ContextTests(unittest.TestCase):
         }
         self.assertEqual(parents, {"a": ["r"], "b": ["a"]})
 
+    def test_context_requires_a_complete_path_inside_this_event(self):
+        self.e.submit(
+            (
+                add("via", paths=(("elsewhere",),)),
+                add("dependent", paths=(("via",),)),
+                add("local", paths=(("elsewhere",), ("x",))),
+                add("mixed", paths=(("r", "elsewhere"),)),
+            ),
+            expected=self.store.read().head,
+            token="bridges",
+            known=T,
+        )
+        # The owner can still see the global proof. No local route supports via,
+        # its transitive descendant, or the mixed AND group.
+        view = self.e.snapshot(Horizon(T, T))
+        self.assertTrue(view.ready.issuperset({"via", "dependent", "mixed"}))
+        req = replace(
+            self.single, required=("local",), optional=("via", "dependent", "mixed")
+        )
+        result = prepare(self.e, req, now=T)
+        self.assertEqual(result.status, "partial")
+        self.assertEqual(result.excluded, req.optional)
+        self.assertEqual(json.loads(result.append)["basis"], ["x"])
+        self.assertNotIn("elsewhere", result.append)
+        only = replace(self.single, required=("dependent",))
+        denied = prepare(self.e, only, now=T)
+        self.assertEqual((denied.status, denied.append), ("blocked", ""))
+
+    def test_outside_objection_still_blocks_even_if_its_reader_is_disabled(self):
+        objection = replace(
+            add("contrary", event="另一次核验", against=("x",)).note,
+            part="library",
+            kind="claim",
+        )
+        self.e.submit(
+            (Change("add", note=objection), add("relies", paths=(("x",),))),
+            expected=self.store.read().head,
+            token="question",
+            known=T,
+        )
+        self.e.submit(
+            (Change("archive", "contrary"),),
+            expected=self.store.read().head,
+            token="file",
+            known=T,
+        )
+        engine = Engine(self.store, S, builtins().subset(("diary",)))
+        for current in (self.e, engine):
+            q = replace(self.single, required=("relies",))
+            denied = prepare(current, q, now=T)
+            self.assertEqual((denied.status, denied.append), ("blocked", ""))
+            self.assertEqual(denied.excluded, ("relies",))
+            self.assertNotIn("contrary", str(denied))
+
+    def test_archive_reselects_a_grounded_route_and_invalidates_old_context(self):
+        self.e.submit(
+            (add("a", paths=(("b",), ("large",), ("x",))), add("b", paths=(("a",),))),
+            expected=self.store.read().head,
+            token="two_roots",
+            known=T,
+        )
+        req = replace(self.single, required=("a", "b"))
+        first = prepare(self.e, req, now=T)
+
+        def archive(k):
+            self.e.submit(
+                (Change("archive", k),),
+                expected=self.store.read().head,
+                token="hide-" + k,
+                known=T,
+            )
+
+        def basis(packet):
+            return {
+                row["id"]: row["basis"]
+                for row in map(json.loads, packet.append.splitlines())
+            }
+
+        self.assertEqual(basis(first), {"a": ["large"], "b": ["a"]})
+        archive("large")
+        self.assertIsNone(confirm(self.e, req, first, now=T))
+        self.assertEqual(
+            prepare(self.e, req, now=T, present=first.append).status, "rebuild"
+        )
+        second = prepare(self.e, req, now=T)
+        self.assertEqual(basis(second), {"a": ["x"], "b": ["a"]})
+        archive("x")
+        final = prepare(self.e, req, now=T)
+        self.assertEqual((final.status, final.append), ("blocked", ""))
+        self.assertTrue(self.e.snapshot(Horizon(T, T)).ready.issuperset({"a", "b"}))
+
     def test_kind_restriction_applies_to_replay_writes_and_ranking(self):
         registry = builtins()
         diary = replace(registry.readers["diary"], kinds=("message",))
