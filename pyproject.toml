@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lingshu-memory"
-version = "1.0.5"
-description = "Auditable agent memory: public architecture, reference model and an isolated shadow runtime"
+version = "2.0.0.dev0"
+description = "Lingshu local memory kernel, optional readers and evidence review studio"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -19,14 +19,17 @@ host-auth = ["cryptography>=41"]
 word-search = ["jieba==0.42.1"]
 isolated-memory = ["jsonschema>=4.18,<5", "rfc3339-validator>=0.1.4,<1"]
 
+[project.scripts]
+lingshu = "lingshu.__main__:main"
+
 [tool.setuptools]
-# An editable install is for importing these packages from another project.
-# The command line still runs scripts/lingshu_cli.py, and nothing is published.
-# sandbox_runtime is imported by shadow_runtime.store, so it ships too; the CLI
-# stays out of the package on purpose (it is run from scripts/ in the repo).
-packages = ["shadow_runtime", "framework", "sandbox_runtime"]
+packages = [
+  "shadow_runtime", "framework", "sandbox_runtime", "lingshu", "lingshu.kernel",
+  "lingshu.plugins", "lingshu.adapters", "lingshu.studio"
+]
 
 [tool.setuptools.package-data]
+"lingshu.studio" = ["index.html", "theme.css", "app.js", "map.js", "forms.js", "icons.js"]
 sandbox_runtime = ["记忆记录_schema_v0.1.json"]
 
 [tool.setuptools.data-files]

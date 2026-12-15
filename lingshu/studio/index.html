@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="lingshu-session" content="__SESSION_KEY__" />
+    <meta name="color-scheme" content="light" />
+    <title>灵枢 · 记忆工作台</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/theme.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">跳到内容</a>
+    <div id="frame">
+      <aside id="rail" aria-label="导航"></aside>
+      <button type="button" id="veil" data-action="menu" aria-label="关闭侧栏"></button>
+      <div class="page">
+        <header id="top"></header>
+        <div id="time-ribbon" hidden></div>
+        <main id="main" tabindex="-1"><p class="muted">正在核对当前资料库…</p></main>
+      </div>
+    </div>
+    <dialog id="panel" aria-labelledby="panel-title"></dialog>
+    <dialog id="confirm" aria-labelledby="confirm-title"></dialog>
+    <div id="notice" role="status" aria-live="polite"></div>
+    <noscript>工作台需启用本机脚本。也可使用 lingshu 命令。</noscript>
+  </body>
+</html>

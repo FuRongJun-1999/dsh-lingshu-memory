@@ -1,0 +1,201 @@
+"""Owner CLI. JSON on stdout for scripts, with no implicit access to a live store."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import asdict
+from datetime import datetime
+from pathlib import Path
+
+from framework.review_bundle import Budget
+
+from .adapters.journal import FileStore
+from .demo import ZONE
+from .kernel import Engine, Horizon, Query, Rejected, Scope
+from .kernel.ledger import canonical, change_from, compare, loads, sequence
+from .kernel.model import check, parse_time
+from .plugins.context import Request, prepare
+from .plugins.handover import handover
+from .plugins.importance import Review
+from .plugins.learning import learn
+from .plugins.search import MATCH_MODES, builtins
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="lingshu", description="灵枢 · 本地记忆工作台")
+    sub = p.add_subparsers(dest="op", required=True)
+    for cmd, description in {
+        "init": "创建空白资料库",
+        "studio": "打开工作台，默认使用内存示例",
+        "status": "复核本地账本和版本",
+        "compare": "预检同范围的另一份资料库，不合并",
+        "lookup": "按原操作标记核对写入回执",
+        "context": "按完整版本与预算准备本人上下文",
+        "submit": "从标准输入提交一批修改",
+        "find": "检索当前有依据的材料",
+        "omit": "模拟拿掉若干条记忆",
+        "handover": "按预算复核交接",
+        "skills": "检查方法的支持、复核与迁移",
+    }.items():
+        a = sub.add_parser(cmd, help=description)
+        a.add_argument(
+            "--workspace", type=Path, required=cmd != "studio", help="专用目录"
+        )
+        a.add_argument("--project", default="local")
+        a.add_argument("--owner", default="owner")
+        if cmd != "init":
+            a.add_argument("--checkpoint", help="必须包含的已核对账本摘要")
+        if cmd == "compare":
+            a.add_argument("candidate", type=Path)
+        if cmd == "lookup":
+            a.add_argument("--token", required=True)
+        if cmd == "context":
+            a.add_argument("--event", required=True)
+            a.add_argument("--require", nargs="+", required=True)
+            a.add_argument("--optional", nargs="*", default=[])
+            a.add_argument("--bytes", type=int, default=4096)
+            a.add_argument(
+                "--present-stdin",
+                action="store_true",
+                help="标准输入为本次实际在场的完整记忆行",
+            )
+            a.add_argument(
+                "--parts", nargs="+", default=["diary", "contacts", "library"]
+            )
+        if cmd == "studio":
+            a.add_argument("--open", action="store_true")
+            a.add_argument("--port", type=int, default=0)
+        if cmd == "submit":
+            a.add_argument("--expected", required=True, help="上次读取的 head")
+            a.add_argument("--token", required=True, help="唯一重试标记")
+        if cmd in ("find", "omit", "skills", "handover"):
+            a.add_argument("--valid-at", type=parse_time)
+            a.add_argument("--known-by", type=parse_time)
+            a.add_argument(
+                "--parts", nargs="+", default=["diary", "contacts", "library"]
+            )
+        if cmd in ("find", "handover"):
+            a.add_argument("phrase")
+            a.add_argument("--bytes", type=int, default=4096)
+        if cmd == "find":
+            a.add_argument("--match", choices=MATCH_MODES, default="related")
+            a.add_argument("--part", required=True)
+            a.add_argument("--limit", type=int, default=5)
+            a.add_argument(
+                "--inspect", action="store_true", help="供本人查阅待复核材料"
+            )
+        if cmd == "handover":
+            a.add_argument("--reads", type=int, choices=range(4), default=3)
+            a.add_argument("--signed", action="store_true")
+        if cmd == "omit":
+            a.add_argument("ids", nargs="+")
+    return p
+
+
+def run(a):
+    if a.op == "studio":
+        from .studio.server import serve
+        from .studio.session import Session
+
+        check(0 <= a.port <= 65535, "port")
+        check(a.workspace or a.checkpoint is None, "checkpoint")
+        session = (
+            Session(
+                FileStore(
+                    a.workspace, Scope(a.project, a.owner), checkpoint=a.checkpoint
+                )
+            )
+            if a.workspace
+            else Session.practice()
+        )
+        serve(session, a.port, a.open)
+        return None
+    scope = Scope(a.project, a.owner)
+    store = FileStore(
+        a.workspace,
+        scope,
+        create=a.op == "init",
+        checkpoint=getattr(a, "checkpoint", None),
+    )
+    registry = builtins(getattr(a, "match", "related"))
+    if a.op == "lookup":
+        return store.read().lookup(a.token)
+    if a.op == "compare":
+        other = FileStore(a.candidate, scope)
+        return asdict(compare(store.read(), other.read()))
+    if a.op in ("init", "status"):
+        log = store.read()
+        return {
+            "head": log.head,
+            "revision": len(log.commits),
+            "status": "verified_local_chain",
+            "scope": asdict(scope),
+        }
+    now = datetime.now(ZONE)
+    if a.op == "submit":
+        raw = sys.stdin.buffer.read(2**23 + 1)
+        check(len(raw) <= 2**23, "size")
+        ops = tuple(change_from(c) for c in sequence(loads(raw.decode("utf-8-sig"))))
+        e = Engine(store, scope, registry)
+        return asdict(e.submit(ops, expected=a.expected, token=a.token, known=now))
+    e = Engine(store, scope, registry.subset(tuple(a.parts)))
+    if a.op == "context":
+        body = sys.stdin.buffer.read(262145) if a.present_stdin else b""
+        check(len(body) <= 262144, "size")
+        req = Request(
+            scope, a.event, tuple(a.require), tuple(a.optional), max_bytes=a.bytes
+        )
+        return asdict(prepare(e, req, now=now, present=body.decode("utf8")))
+    h = Horizon(a.valid_at or now, a.known_by or now)
+    if a.op == "find":
+        return asdict(e.search(a.part, Query(a.phrase, a.limit, a.bytes, a.inspect), h))
+    if a.op == "handover":
+        nodes, details = e.bundle(
+            handover(signed=a.signed),
+            Budget(a.reads, 4, 1, 2),
+            Query(a.phrase, 3, a.bytes),
+            h,
+        )
+        return {
+            "parts": [asdict(p) for p in nodes],
+            "routes": [
+                {"part": k, "status": r.status, "bytes": r.bytes_used}
+                for k, r in details
+            ],
+        }
+    v = e.snapshot(h)
+    if a.op == "omit":
+        result = asdict(Review(v).segment(a.ids))
+    elif a.op == "skills":
+        result = [asdict(s) for s in learn(v)]
+    else:
+        raise Rejected("command")
+    e.validate(v)
+    return result
+
+
+def main():
+    args = parser().parse_args()
+    try:
+        result = run(args)
+        if result is not None:
+            sys.stdout.buffer.write((canonical(result) + "\n").encode("utf8"))
+        return 0
+    except (
+        Rejected,
+        ValueError,
+        TypeError,
+        KeyError,
+        RuntimeError,
+        OverflowError,
+        OSError,
+    ) as exc:
+        code = str(exc) if type(exc) is Rejected else "invalid_or_unavailable"
+        print(json.dumps({"error": code}), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
