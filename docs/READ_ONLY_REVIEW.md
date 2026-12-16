@@ -2,6 +2,8 @@
 
 [设计决定](<adr/0007-read-only-review.md>) · [可运行示例](<../scripts/review_demo.py>) · [组合读取](<../framework/review_bundle.py>) · [证据判断](<../framework/evidence_review.py>) · [合成库入口](<../shadow_runtime/review_port.py>)
 
+核对原件和派生摘要的独立预算、血缘与覆盖缺口，参见[双通道证据包](<EVIDENCE_PACK.md>)。本页的引用复用按位置计量，证据包另按交付字节计量。
+
 ## 先看结果
 
 在仓库根目录使用 Python 3.11 及以上版本运行以下命令。示例只在临时目录创建合成记录，结束时清理。它不会查找当前宿主的记忆库。
