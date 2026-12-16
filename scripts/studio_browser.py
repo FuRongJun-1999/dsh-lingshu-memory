@@ -963,6 +963,95 @@ class BrowserTests(unittest.TestCase):
         self.nav("skills")
         expect(self.q("#check-skill")).to_be_visible()
 
+    def test_map_long_forward_edges_clear_cards(self):
+        """功能名：核对交接图中跨列的依据线不被中途的卡片遮住。
+        适用条件：独立练习账本，短路径与多层路径共同支持同一目标。
+        子功能：核对两幅图的原件、判断框与连线端点，沿线检查遮挡和裁切，再试算遗忘。
+        不适用条件：不要求不同连线彼此无交叉，不验证回环图的布局。
+        """
+        from lingshu.kernel import Change, Note
+
+        rows = (
+            ("root", ()),
+            ("middle", ("root",)),
+            ("outer", ("root", "middle")),
+            ("owner", ()),
+            ("guide", ("owner",)),
+            ("gap", ()),
+            ("recheck", ()),
+            ("observed", ()),
+            ("rule", ("gap", "recheck")),
+            ("limits", ("observed",)),
+            ("checks", ("rule", "limits")),
+            ("next", ("checks", "guide")),
+        )
+        changes = []
+        for key, refs in rows:
+            record = Note(
+                "handoff-" + key,
+                "library",
+                "claim",
+                "交接 " + key,
+                "合成依据",
+                "接力试验",
+                NOW,
+                "exercise",
+                paths=(tuple("handoff-" + r for r in refs),) if refs else (),
+            )
+            changes.append(Change("add", note=record))
+        self.session.engine().submit(
+            tuple(changes), expected=self.session.store.read().head, known=NOW, token="handoff"
+        )
+        head = self.session.store.read().head
+        self.page.reload()
+        expect(self.q(".hero-copy")).to_be_visible()
+        self.nav("map")
+        for topic, cards, gates, edges, preview in (
+            ("outer", 3, 2, 5, False),
+            ("next", 9, 5, 13, False),
+            ("next", 9, 5, 13, True),
+        ):
+            if not preview:
+                self.q("#map-topic").select_option("handoff-" + topic)
+            else:
+                self.button("试算遗忘")
+                self.q('[data-mask="handoff-owner"]').click()
+                expect(self.q(".gate.missing").first).to_be_visible()
+            expect(self.q("#world .map-card")).to_have_count(cards)
+            expect(self.q("#world .gate")).to_have_count(gates)
+            expect(self.q("#world .edge")).to_have_count(edges)
+            hits = self.q("#world").evaluate(
+                """world => {
+                  const cards = [...world.querySelectorAll('.map-card, .gate')];
+                  const hits = new Set();
+                  const svg = world.querySelector('svg.wires');
+                  const width = svg.width.baseVal.value, height = svg.height.baseVal.value;
+                  for (const edge of world.querySelectorAll('.edge')) {
+                    const length = edge.getTotalLength();
+                    const start = edge.getPointAtLength(0), end = edge.getPointAtLength(length);
+                    if (!length || !cards.some(c =>
+                        Math.abs(start.x - c.offsetLeft - c.offsetWidth) <= 1 &&
+                        Math.abs(start.y - c.offsetTop - c.offsetHeight / 2) <= 1))
+                      hits.add('start');
+                    if (!cards.some(c => Math.abs(end.x - c.offsetLeft + 4) <= 1 &&
+                        Math.abs(end.y - c.offsetTop - c.offsetHeight / 2) <= 1))
+                      hits.add('end');
+                    for (let i = 1; i < length; i += 1) {
+                      const {x, y} = edge.getPointAtLength(i);
+                      if (x < 0 || y < 0 || x > width || y > height) hits.add('clip');
+                      for (const c of cards) {
+                        const dx = x - c.offsetLeft, dy = y - c.offsetTop;
+                        if (dx > 1 && dx < c.offsetWidth - 1 && dy > 1 && dy < c.offsetHeight - 1)
+                          hits.add(c.dataset.id || c.dataset.focus);
+                      }
+                    }
+                  }
+                  return [...hits];
+                }"""
+            )
+            self.assertEqual(hits, [])
+        self.assertEqual(self.session.store.read().head, head)
+
     def test_map_groups_and_joint_loss(self):
         head = self.session.store.read().head
         self.nav("map")
