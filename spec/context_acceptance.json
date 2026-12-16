@@ -398,6 +398,7 @@
     "tests/test_lingshu_life_example.py": "0a5433ec7eac7e7c83abbf51713c40e37a9fcfb1517a1fc70af0c04b79571872",
     "tests/test_lingshu_network.py": "47795d36c8ec85a6b37243333a0e33849fe0727a0c0f4a5566c7e796865d2b53",
     "tests/test_lingshu_network_paths.py": "c088c2422431ee3972db710bd2dc31e64c22647de3e22107bc5d6fa2b4d20279",
+    "tests/test_lingshu_notebook.py": "6e7a7394d9b03bbe70a2c63a915941996071f7c8209e4a246afb3bb229ce1c72",
     "tests/test_lingshu_reading.py": "4980f15ab8652da2dd594d0128a9ee88c2a32c618021ac4569f9c5b8330fe58b",
     "tests/test_lingshu_recall.py": "ca6bf565cf1da3bd1ff2a7ed9eb0a949a7af2ed8f65550ef7667e43f39bd6486",
     "tests/test_lingshu_store.py": "16c3204feacf92867e35aa9bd61009aa017e8b978ec20214c0e44dd9b3332376",
