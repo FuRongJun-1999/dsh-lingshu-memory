@@ -19,6 +19,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Check the local Codex query path and its six documentation fields
         run: python -X utf8 -B -m scripts.verify_codex_path
+      - name: Check six retrieval arms, hidden-answer controls and experiment records offline
+        run: python -X utf8 -B -m scripts.verify_codex_transfer
       - name: Enable optional host credential tests
         run: |
           python -m pip install --only-binary=:all: "cryptography>=41"
@@ -80,3 +82,4 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: "mcp>=2.3,<3"
           python -I -X utf8 -B scripts/verify_codex_studio.py
+          python -X utf8 -B -m scripts.verify_codex_transfer --mcp

@@ -98,7 +98,7 @@ python -X utf8 -B -m lingshu studio --open
 
 - [MCP stdio 适配器](<docs/MCP.md>)：介绍操作员的四个工具、宿主只读入口、可选凭据实验和共享设备换号。
 - [ZCode 核心 MCP 实测](<docs/ZCODE_COMPATIBILITY_TRIAL.md>)：瘦身后的四个记忆工具接入、边界与回归结果。
-- [工作台接入 Codex](docs/CODEX_STUDIO.md) · [实测证据](docs/CODEX_STUDIO_TESTS.md) · [六阶段计划](docs/ROADMAP.md)。使用本机单事项只读查询，日常工作台无需安装可选依赖。
+- [工作台接入 Codex](docs/CODEX_STUDIO.md) · [调用实测](docs/CODEX_STUDIO_TESTS.md) · [六组代码交接对照](docs/CODEX_TRANSFER.md) · [六阶段计划](docs/ROADMAP.md)。使用本机单事项只读查询，日常工作台无需安装可选依赖。
 - [早期 Codex 对照实验](<docs/CODEX.md>)仅适用独立的影子库。
 
 </details>

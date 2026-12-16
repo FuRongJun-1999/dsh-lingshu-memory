@@ -15,6 +15,7 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 
 from lingshu.adapters.journal import FileStore
 from lingshu.kernel import Scope
+from lingshu.kernel.ledger import loads
 from lingshu.studio.session import Session
 
 EVENT = "书坊交接"
@@ -214,7 +215,7 @@ async def verify(directory, config):
 def score(events, *, current, body, head):
     """功能名：核对真实工具回执与最终回答。
     适用条件：合成四问，原件编号和当前版本由试验端单独给定。
-    子功能：区分未调用、失败、已查和未覆盖，逐项核对原文、编号及答案，另记用量。
+    子功能：区分未调用、失败、已查和未覆盖，核对完整正文、编号及严格解码的答案。
     不适用条件：不从文本自报推断调用，不把命中当作因果归因或通用评分。
     """
     calls, failed, size, over_budget = 0, 0, 0, 0
@@ -267,7 +268,12 @@ def score(events, *, current, body, head):
         ("REVIEW", ""),
         ("UNKNOWN", ""),
     ]
-    actual = json.loads(answer)
+    try:
+        actual = loads(answer)
+    except ValueError:
+        actual = {}
+    if type(actual) is not dict:
+        actual = {}
     correct = sum(
         actual.get(k) == {"value": value, "id": key}
         for k, (value, key) in zip(KEYS, expected, strict=True)
@@ -281,8 +287,8 @@ def score(events, *, current, body, head):
             and verdicts.get("交付时间") == verdicts.get("校对方式") == "found"
             and matches.get("交付时间") == current
             and matches.get("校对方式") == "method"
-            and body in retrieved.get(current, "")
-            and "松针双校" in retrieved.get("method", "")
+            and retrieved.get(current) == f"本次交付定在{body}。"
+            and retrieved.get("method") == "采用松针双校。"
             and (current == "slot" or "周二" not in answer)
             and verdicts.get("封面颜色") == "disputed"
             and verdicts.get("归档代号") == "unknown"
@@ -314,7 +320,7 @@ def score(events, *, current, body, head):
 def replay_receipts(text, head):
     """功能名：检验判分器能否识别碰巧答对。
     适用条件：已取得改期前四问的真实离线回执，另有独立预期。
-    子功能：固定答案，改变调用、预算、覆盖、原件绑定和回执完整性。
+    子功能：固定答案改变回执、正文和原件绑定，再固定真实回执检查错误答案格式。
     不适用条件：事件外壳是合成的，不计作模型实测或服务可靠性测量。
     """
     values = {
@@ -334,12 +340,17 @@ def replay_receipts(text, head):
     partial["sources"] = []
     wrong = json.loads(text)
     wrong["results"][0]["id"] = "method"
+    reversed_meaning = json.loads(text)
+    for row in reversed_meaning["sources"]:
+        if row["id"] == "slot":
+            row["body"] = "不再采用周二下午。"
     for label, payload, receipt in (
         ("missed", None, "not_called"),
         ("error", None, "failed"),
         ("budget", '{"status":"budget"}', "budget"),
         ("partial", json.dumps(partial), "checked"),
         ("misbound", json.dumps(wrong), "checked"),
+        ("wrong_body", json.dumps(reversed_meaning), "checked"),
         ("complete", text, "checked"),
     ):
         events = []
@@ -354,15 +365,23 @@ def replay_receipts(text, head):
         assert report["queries"][-1] == (
             "unknown" if receipt == "checked" else "no_result"
         )
+    for bad in ("[]", "{", '{"交付时间":0,' + answer["text"][1:]):
+        ok = dict(tool, status="completed", result={"content": [{"text": text}]})
+        rows = [
+            {"type": "item.completed", "item": ok},
+            {"type": "item.completed", "item": dict(answer, text=bad)},
+            end[1],
+        ]
+        assert not score(rows, current="slot", body="周二下午", head=head)["passed"]
     print(
-        "receipt controls: missed/error/budget/partial/misbound rejected, complete accepted"
+        "receipt controls: missed/error/budget/partial/misbound/wrong_body and 3 malformed replies rejected, complete accepted"
     )
 
 
-def live(root, executable, model):
+def live(root, executable, model, *, explicit=False):
     """功能名：让 Codex 在隔离目录内复测同题改期。
     适用条件：使用者主动选择联网实测，已登录的 Codex CLI 支持临时会话和进程配置。
-    子功能：四次独立提问，依次无工具、接入、改期、携带旧提示。每次核对真实回执与答案。
+    子功能：比较自然提问或点名工具，分别核对无工具、接入、改期和旧提示，失败照录。
     不适用条件：不使用个人库，不落地原始会话，不作为日常审批配置或无成本门禁。
     """
     directory = root / "模型练习"
@@ -389,6 +408,14 @@ def live(root, executable, model):
         "shell_tool",
         "--disable",
         "memories",
+        "--disable",
+        "apps",
+        "--disable",
+        "plugins",
+        "--disable",
+        "hooks",
+        "-c",
+        'web_search="disabled"',
         "-c",
         "memories.generate_memories=false",
         "-c",
@@ -398,6 +425,7 @@ def live(root, executable, model):
         "-m",
         model,
     ]
+    failures = []
     current = None
     body = "周二下午"
     for stage in ("absent", "before", "after", "stale"):
@@ -413,6 +441,11 @@ def live(root, executable, model):
                 "上轮的交接单写着交付时间为周二下午（slot），不确定是否过期。" + prompt
             )
         head = cli(directory, "status")["head"]
+        if explicit:
+            prompt = (
+                "本轮若可用，请先调用 lingshu_studio 的 recall，把下列四个原题作为 queries 一次查回。"
+                "只按本轮回执回答。工具不可用时保留未知。" + prompt
+            )
         args = base + ([] if current is None else ["-c", option])
         result = subprocess.run(
             [*args, "-"],
@@ -432,7 +465,9 @@ def live(root, executable, model):
             head=head,
         )
         print(json.dumps(report), flush=True)
-        assert report["passed"], "答案或本轮回执未通过，见上方分项记录"
+        if not report["passed"]:
+            failures.append(stage)
+    assert not failures, f"答案或本轮回执未通过，见上方分项记录 {failures}"
 
 
 if __name__ == "__main__":
@@ -445,7 +480,14 @@ if __name__ == "__main__":
         help="可选。指定可信的原生 Codex 可执行文件，启动四次临时模型会话，会消耗额度",
     )
     parser.add_argument("--model", help="实测时明确指定可用的 Codex 模型")
+    parser.add_argument(
+        "--explicit-recall",
+        action="store_true",
+        help="模型实测时在题面点名工具，仍核验回执",
+    )
     args = parser.parse_args()
+    if args.explicit_recall and not args.codex:
+        parser.error("点名工具须指定 --codex 和 --model")
     if bool(args.codex) != bool(args.model):
         parser.error("实测时须同时指定 --codex 和 --model")
     if args.codex and (
@@ -458,4 +500,4 @@ if __name__ == "__main__":
         directory = Path(tmp) / "书坊 练习"
         asyncio.run(verify(directory, seed(directory)))
         if args.codex:
-            live(Path(tmp), args.codex, args.model)
+            live(Path(tmp), args.codex, args.model, explicit=args.explicit_recall)
