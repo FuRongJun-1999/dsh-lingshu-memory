@@ -35,6 +35,57 @@ export function editor(ctx, { people, state, focus, save, active }) {
     showPanel(panelHead(title) + content, true);
     return panel.querySelector('.net-dialog');
   };
+  // Keep only changed free text. A stale preview, source selection or person
+  // ID must not turn into a rebased write. Closing discards the temporary text.
+  function editorFailure(el, err) {
+    if (!active() || !el.isConnected || !panel.open) return;
+    if (!keepDraft(err.code)) fail(err);
+  }
+  function keepDraft(code) {
+    if (!panel.open || !['stale_snapshot', 'historical'].includes(code)) return false;
+    if (panel.querySelector('#net-draft')) return true;
+    const el = panel.querySelector('form.net-dialog');
+    if (!el) return false;
+    const lines = [];
+    const fields = {
+      name: '姓名',
+      caption: '辨认备注',
+      aliases: '别名',
+      label: '关系名称',
+      matter: '事项',
+      observation: '亲历原文',
+      until: '失效时刻',
+    };
+    for (const [key, label] of Object.entries(fields)) {
+      const field = el.elements.namedItem(key);
+      if (field && !field.readOnly && field.value && field.value !== field.defaultValue)
+        lines.push(label + '　' + field.value);
+    }
+    if (!lines.length) return false;
+    const midnight = code === 'historical';
+    const box = show(
+      midnight ? '日期已变化，草稿未保存' : '资料已变化，草稿未保存',
+      `<section class="panel-body net-dialog">
+      <p class="net-hint net-caution">${midnight ? '现在已是新的一天。' : '另一处改动了资料。'}请先复制需要保留的文字，关闭后会清空。刷新后请重新核对人物与原文。</p>
+      <label>刚才修改的文字<textarea id="net-draft" rows="9" readonly></textarea></label>
+      <div class="actions">${ctx.btn('dismiss', '已复制，刷新资料', 'refresh', 'primary')}</div></section>`,
+    );
+    const copy = box.querySelector('#net-draft');
+    copy.value = lines.join('\n');
+    copy.focus();
+    copy.select();
+    panel.addEventListener(
+      'close',
+      () => {
+        copy.value = '';
+        if (box.isConnected && !panel.open) dismiss();
+        if (active()) ctx.reload();
+      },
+      { once: true },
+    );
+    return true;
+  }
+
   function form(title, body, submit, handler, danger = false) {
     const el = show(
       title,
@@ -50,7 +101,7 @@ export function editor(ctx, { people, state, focus, save, active }) {
       try {
         await handler(new FormData(el));
       } catch (err) {
-        if (active()) fail(err);
+        editorFailure(el, err);
       } finally {
         button.disabled = false;
       }
@@ -172,7 +223,7 @@ export function editor(ctx, { people, state, focus, save, active }) {
       } catch (e) {
         if (active() && turn === serial) {
           details.textContent = '原文暂不可用，请更换选择。';
-          fail(e);
+          editorFailure(el, e);
         }
       }
     };
@@ -382,5 +433,5 @@ export function editor(ctx, { people, state, focus, save, active }) {
       true,
     );
   }
-  return { directory, person, pin, relation, remove };
+  return { directory, person, pin, relation, remove, keepDraft };
 }

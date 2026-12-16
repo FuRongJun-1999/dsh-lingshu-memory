@@ -293,11 +293,11 @@ function dismiss() {
   panel.innerHTML = '';
 }
 function fail(error) {
-  notice(error.message || '无法连接本机工作台');
   if (['stale_snapshot', 'stale_settings', 'paused'].includes(error.code)) {
     dismiss();
     load().catch(() => {});
   }
+  notice(error.message || '无法连接本机工作台');
 }
 function showPanel(html, wide = false) {
   panel.className = wide ? 'editor' : 'drawer';

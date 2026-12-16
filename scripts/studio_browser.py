@@ -1244,6 +1244,115 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("#net-map, #net-inspector, .net-dialog")).to_have_count(0)
         self.assertEqual(head, self.session.store.read().head)
 
+    def test_network_stale_save_keeps_only_typed_words_and_no_old_evidence(self):
+        self.network_example()
+        self.q("[data-contact-relation]").filter(has_text="邀请").click()
+        self.button("编辑关系")
+        expect(self.q(".net-preview")).to_contain_text("拍摄星河展览的布展过程")
+        self.q(".net-dialog [name=label]").fill("约拍草稿")
+        self.q(".net-dialog [name=mode]").select_option("inline")
+        draft = "这次还要拍展签。\n分两天拍，先核对。"
+        self.q(".net-dialog [name=observation]").fill(draft)
+        other = self.page_at_home()
+        other.locator('.nav-item[data-id="network"]').click()
+        other.locator("[data-net=add]").click()
+        other.locator(".net-dialog [name=name]").fill("场务")
+        other.get_by_role("button", name="建立人物卡").click()
+        expect(other.locator("[data-net=directory]")).to_contain_text("7")
+        head = self.session.store.read().head
+        self.button("保存新版本")
+        text = self.q("#net-draft")
+        expect(text).to_have_value("关系名称　约拍草稿\n亲历原文　" + draft)
+        expect(text).not_to_be_editable()
+        expect(self.q("#panel .net-preview")).to_have_count(0)
+        expect(self.q("#panel [type=submit]")).to_have_count(0)
+        expect(self.q("#panel")).not_to_contain_text("拍摄星河展览的布展过程")
+        self.button("已复制，刷新资料")
+        expect(self.q("[data-net=directory]")).to_contain_text("7")
+        expect(self.q("#net-draft")).to_have_count(0)
+        expect(self.q("[data-contact-relation]").filter(has_text="邀请")).to_have_count(
+            1
+        )
+        self.assertEqual(head, self.session.store.read().head)
+        other.close()
+
+    def test_network_stale_preview_drops_original_and_escape_clears_draft(self):
+        self.network_example()
+        self.q("[data-contact-relation]").filter(has_text="邀请").click()
+        self.button("编辑关系")
+        expect(self.q(".net-preview")).to_contain_text("拍摄星河展览的布展过程")
+        self.q(".net-dialog [name=label]").fill("交付核对")
+        self.session.request(
+            {
+                "op": "work",
+                "config": self.session.config,
+                "head": self.session.store.read().head,
+                "input": {"action": "save_person", "name": "场务", "token": "later"},
+            }
+        )
+        head = self.session.store.read().head
+        self.q("[name=evidence][value=contact-demo-review]").check()
+        expect(self.q("#net-draft")).to_have_value("关系名称　交付核对")
+        expect(self.q("#panel")).not_to_contain_text("拍摄星河展览的布展过程")
+        self.page.keyboard.press("Escape")
+        expect(self.q("#net-draft")).to_have_count(0)
+        expect(self.q("[data-net=directory]")).to_contain_text("7")
+        self.assertEqual(head, self.session.store.read().head)
+
+    def test_network_midnight_does_not_discard_name_draft_or_write_yesterday(self):
+        from datetime import timedelta
+
+        self.page.clock.install()
+        self.network_example()
+        head = self.session.store.read().head
+        self.button("新建人物")
+        self.q(".net-dialog [name=name]").fill("待核对人")
+        self.q(".net-dialog [name=caption]").fill("两份同名资料")
+        self.session.clock = lambda: NOW + timedelta(hours=2)
+        self.page.clock.fast_forward(2 * 60 * 60 * 1000)
+        expect(self.q("#net-draft")).to_have_value(
+            "姓名　待核对人\n辨认备注　两份同名资料"
+        )
+        expect(self.q("#panel-title")).to_contain_text("日期已变化")
+        self.button("已复制，刷新资料")
+        expect(self.q("#at")).to_have_value("2026-12-16")
+        expect(self.q("[data-net=directory]")).to_contain_text("6")
+        self.assertEqual(head, self.session.store.read().head)
+
+    def test_network_day_refresh_waits_for_ordinary_diary_form(self):
+        from datetime import timedelta
+
+        self.page.clock.install()
+        self.network_example()
+        self.edit_new("diary", "event", "临时试印", "稿件待确认。", "试印")
+        self.session.clock = lambda: NOW + timedelta(hours=2)
+        self.page.clock.fast_forward(2 * 60 * 60 * 1000)
+        expect(self.q("#write")).to_be_visible()
+        expect(self.q("#write [name=body]")).to_have_value("稿件待确认。")
+        self.page.keyboard.press("Escape")
+        expect(self.q("#at")).to_have_value("2026-12-16")
+        expect(self.q("[data-contact-relation]")).to_have_count(6)
+
+    def test_network_pause_closes_old_editor_without_draft_or_commit(self):
+        self.network_example()
+        head = self.session.store.read().head
+        self.button("新建人物")
+        self.q(".net-dialog [name=name]").fill("临时录入")
+        self.session.request(
+            {
+                "op": "configure",
+                "config": self.session.config,
+                "enabled": ["contacts", "diary", "library"],
+                "paused": True,
+            }
+        )
+        self.button("建立人物卡")
+        expect(self.q("#main")).to_contain_text("已暂停")
+        expect(self.q("#panel")).to_be_hidden()
+        expect(self.q("#net-draft")).to_have_count(0)
+        expect(self.q("[data-contact-relation]")).to_have_count(0)
+        self.assertEqual(head, self.session.store.read().head)
+
     def test_network_mobile_list_and_keyboard_focus(self):
         self.page.set_viewport_size({"width": 360, "height": 740})
         self.network_example()

@@ -373,6 +373,17 @@ export function mountNetwork(ctx) {
       () => {
         if (!active()) return;
         if (next === dayEnd) {
+          if (edit.keepDraft('historical')) return;
+          if (ctx.panel.open && ctx.panel.querySelector('#write')) {
+            ctx.panel.addEventListener(
+              'close',
+              () => {
+                if (active()) reload();
+              },
+              { once: true, signal: controller.signal },
+            );
+            return;
+          }
           dismiss();
           reload();
         } else refresh(undefined, false, true);
@@ -471,7 +482,7 @@ export function mountNetwork(ctx) {
         q('#net-results').replaceChildren();
         inspector.replaceChildren();
         q('#net-summary').textContent = '未能核对当前结果，请刷新资料。';
-        fail(e);
+        if (!edit.keepDraft(e.code)) fail(e);
       }
     } finally {
       if (active() && n === serial) {
