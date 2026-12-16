@@ -10,6 +10,7 @@ import hashlib
 import json
 import pathlib
 import re
+import tomllib
 
 from framework.spec import parse
 from shadow_runtime.durability import ExclusiveFileLock, LockBusyError, atomic_write_text, check_local_file
@@ -23,6 +24,14 @@ FAR_SECONDS = 1893456000   # 2030-01-01T00:00:00Z; the store's far edge
 MAX_CONTENT_LENGTH = 65536
 REQUEST_BYTE_LIMIT = 131072   # framework/api.py refuses canonical requests above this
 STORE_MARKER = "store.json"
+
+
+def product_version():
+    """Report this checkout's product version, independent of installed wheels."""
+    metadata = pathlib.Path(__file__).resolve().parents[1] / "pyproject.toml"
+    with metadata.open("rb") as stream:
+        return tomllib.load(stream)["project"]["version"]
+
 
 # Only these framework detail words may travel with a code; data-shaped text never does.
 SAFE_DETAILS = frozenset({
