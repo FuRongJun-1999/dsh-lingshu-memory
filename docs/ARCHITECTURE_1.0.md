@@ -1,9 +1,86 @@
 # 灵枢记忆 1.0 架构总图
 
+## 试行版从哪里开始
+
+用户从[打开灵枢](<../打开灵枢.py>)进入，先看到[记忆全景](<MEMORY_ATLAS.md>)。开发构建编号 `1.0.6.dev0`。这个版本沿用 1.0 的项目名和试行定位，桌面与命令行共用 `lingshu` 内核、插件和账本。早期影子库的文件格式与本机工作台分开，两个系统均未完成生产验收。
+
+![桌面练习空间的全景、事项清单与按日分布](<memory-atlas.png>)
+
+### 一　从打开工作台到找到原文
+
+```mermaid
+flowchart TD
+  A[桌面选择窗口或命令行] --> B{练习还是本机资料库}
+  B -->|练习| C[内存中的虚构材料]
+  B -->|本机| D[核对专用目录与明文账本]
+  C --> E[启动本机工作台]
+  D --> E
+  E --> F[按项目、持有人和启用部件建立视图]
+  F --> G[按发生时间与获知时间核对版本]
+  G --> H[日记、图书馆、联系人]
+  H --> I[全景归组与按日分布]
+  I --> J{想查什么}
+  J -->|为什么成立| K[关系画布逐组核对依据]
+  J -->|和谁有关| L[人物经历树与联系人关系网]
+  J -->|原话是什么| M[按编号核对并读取原文]
+  K --> M
+  L --> M
+  M --> N{需要修改吗}
+  N -->|本人提交| O[内核检查版本与请求标记]
+  O --> P[追加一批变更并重建视图]
+  P --> F
+  style A fill:#dbeafe
+  style B fill:#fff0be
+  style G fill:#d5f5e4
+  style I fill:#ece6ff
+  style J fill:#fff0be
+  style M fill:#ece6ff
+  style N fill:#fff0be
+  style P fill:#ffe3dd
+```
+
+| 负责什么 | 实际调用位置 | 能换掉什么 |
+|---|---|---|
+| 启动和退出 | [桌面入口](<../lingshu/desktop.py>)里的 `LocalStudio` 或[命令行](<../lingshu/__main__.py>) | 无图形窗口时直接启动本机网页 |
+| 接收请求 | [本机服务](<../lingshu/studio/server.py>)把请求交给 [Session.request](<../lingshu/studio/session.py>) | 其他宿主可按相同内核调用，自行管理身份和权限 |
+| 保留记录 | [账本适配器](<../lingshu/adapters/journal.py>)负责内存或本机文件，[账本](<../lingshu/kernel/ledger.py>)保留版本 | 练习用内存，个人资料库用本地文件 |
+| 作出判断 | [Engine.snapshot 与 submit](<../lingshu/kernel/parts.py>)、[View.readable](<../lingshu/kernel/proof.py>) | 更换登记的读取部件，仍须遵守版本和依据规则 |
+| 展示不同问题 | [全景](<../lingshu/studio/atlas.js>)、[按日分布](<../lingshu/studio/rhythm.js>)、[关系画布](<../lingshu/studio/map.js>) | 同一条原文可从多张图打开。图中筛选不写回账本 |
+
+**小结**　全景用同一个事项名归组，画布按明确登记的依赖判断，人物树按人物编号和参与记录整理。这三种连线含义不同。接口和替换方式见[内核与插件](<KERNEL_PLUGINS.md>)。
+
+### 二　安装包与研究源码的边界
+
+```mermaid
+flowchart LR
+  A[完整源码] --> B[本机试行版]
+  A --> C[历史契约、影子库和隔离实验]
+  B --> D[内核、适配器、插件、工作台]
+  B --> E[计数范围、日期提示、读取预算、文件操作]
+  D --> F[可安装的工作台]
+  E --> F
+  C --> G[从源码复跑合成验证]
+  style A fill:#dbeafe
+  style B fill:#d5f5e4
+  style C fill:#fff0be
+  style F fill:#ece6ff
+  style G fill:#ece6ff
+```
+
+本机安装包按[明确文件清单](<../pyproject.toml>)构建。旧库、模型验证、全量规格和测试留在源码内。桌面入口只选择工作台资料库，不能用来升级旧数据。默认持有人标识用于对照范围，不能验证身份。二次开发请先看[功能边界](<STUDIO_COVERAGE.md>)。
+
+**小结**　在电脑上试用看上面两节。需要追溯已发布的 1.0.5、MCP、存储契约或故障注入时，再读下面的历史结构。
+
+---
+
+# 早期源码图 · 1.0.5 影子库
+
+以下数字、模块数量和调用链以 1.0.5 时的源码为准，仅用于复核当时的结构。
+
 > 版本锚：产品 **1.0.5** ｜ 存储契约 `spec/core.json` **0.2.0** ｜ `status_schema` **7** ｜ 能力表 **53 项**
 > 状态：`runtime_released = false` —— 这是**隔离影子实现**，不是生产运行时。
 
-本文回答两个问题：**现在到底有哪些功能**，以及**它们之间怎么依赖、怎么被用**。全部数字来自本仓代码与生成件，不是估算。
+下文回顾当时有哪些功能，以及它们如何依赖和调用。
 
 ---
 

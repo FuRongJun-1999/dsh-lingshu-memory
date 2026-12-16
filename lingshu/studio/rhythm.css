@@ -1,0 +1,246 @@
+.rh-card {
+  container-type: inline-size;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.rh-body {
+  padding: 19px 24px 16px;
+}
+.rh-head,
+.rh-key,
+.rh-key > div,
+.rh-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.rh-head {
+  gap: 8px 12px;
+  justify-content: space-between;
+}
+.rh-intro,
+.rh-note,
+.rh-key {
+  color: var(--muted);
+  font-size: 13px;
+}
+.rh-intro {
+  margin-right: auto;
+}
+.rh-plot {
+  --rh-cols: 7;
+  --rh-unit: 100px;
+  --rh-width: 52px;
+  display: grid;
+  grid-template-columns: repeat(var(--rh-cols), minmax(0, 1fr));
+  row-gap: 9px;
+  margin: 12px 0 13px;
+}
+.rh-30 {
+  --rh-cols: 30;
+  --rh-width: 26px;
+}
+.rh-day {
+  display: block;
+  position: relative;
+  text-align: center;
+  font-size: 12px;
+  color: var(--soft);
+  border-radius: 8px;
+  padding-block: 3px;
+  line-height: 1.45;
+  touch-action: manipulation;
+}
+.rh-track {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  height: var(--rh-unit);
+  margin-top: 22px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(
+    transparent calc(50% - 0.5px),
+    #eaf0ed calc(50% - 0.5px) calc(50% + 0.5px),
+    transparent calc(50% + 0.5px)
+  );
+}
+.rh-value {
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  padding-bottom: 2px;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rh-day[data-total='0'] .rh-value {
+  color: var(--muted);
+  font-weight: 400;
+}
+.rh-stack {
+  display: flex;
+  flex-direction: column-reverse;
+  flex-shrink: 0;
+  width: min(64%, var(--rh-width));
+  overflow: hidden;
+  border-radius: 5px 5px 1px 1px;
+}
+.rh-30 .rh-stack {
+  border-radius: 3px 3px 1px 1px;
+}
+.rh-card :is([data-rhythm-part='diary'], [data-rhythm-color='diary']) {
+  background: var(--memory-diary);
+}
+.rh-card :is([data-rhythm-part='library'], [data-rhythm-color='library']) {
+  background: var(--memory-library);
+}
+.rh-card :is([data-rhythm-part='contacts'], [data-rhythm-color='contacts']) {
+  background: var(--memory-contacts);
+}
+.rh-card :is([data-rhythm-part='other'], [data-rhythm-color='other']) {
+  background: var(--memory-other);
+}
+.rh-day time {
+  display: block;
+  margin-top: 4px;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  .rh-day:hover {
+    background: var(--foam);
+  }
+}
+.rh-day[aria-pressed='true'] {
+  color: var(--evergreen);
+  background: #e8f3ed;
+  font-weight: 600;
+  box-shadow: inset 0 -2px var(--green);
+}
+.rh-day:focus-visible {
+  outline-offset: -2px;
+}
+.rh-key {
+  gap: 5px 18px;
+  min-height: 24px;
+}
+.rh-for {
+  min-width: 135px;
+  font-weight: 600;
+  color: var(--evergreen);
+}
+.rh-key > div {
+  gap: 4px 18px;
+}
+.rh-item {
+  flex-wrap: nowrap;
+  gap: 5px;
+}
+.rh-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+.rh-item b {
+  color: var(--ink);
+}
+.rh-note {
+  margin-left: auto;
+}
+.rh-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.rh-day:not([data-total='0']) .rh-stack {
+  min-height: 1px;
+}
+.rh-day .rh-many {
+  font-size: 11px;
+  letter-spacing: -0.055em;
+}
+.rh-30 .rh-day[data-total='0']:not(:hover, :focus, [aria-pressed='true']) .rh-value {
+  visibility: hidden;
+}
+@container (max-width:795px) {
+  .rh-30 {
+    --rh-cols: 15;
+    --rh-unit: 70px;
+  }
+}
+@container (max-width:775px) {
+  .rh-note {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+}
+@container (max-width:555px) {
+  .rh-intro {
+    flex-basis: 100%;
+    order: 1;
+  }
+  .rh-head {
+    row-gap: 2px;
+  }
+}
+@container (max-width:535px) {
+  .rh-body {
+    padding: 14px 15px;
+  }
+  .rh-30 {
+    --rh-cols: 10;
+    --rh-unit: 52px;
+  }
+  .rh-key {
+    display: grid;
+  }
+  .rh-key > div {
+    gap: 3px 15px;
+  }
+  .rh-head h2 {
+    font-size: 16px;
+    gap: 6px;
+  }
+  .rh-head .toggle button {
+    padding: 6px 9px;
+  }
+  .rh-plot {
+    margin: 8px 0 10px;
+  }
+}
+@container (max-width:345px) {
+  .rh-body {
+    padding: 12px 9px;
+  }
+  .rh-head .toggle button {
+    padding-inline: 7px;
+  }
+  .rh-note,
+  .rh-key,
+  .rh-intro {
+    font-size: 12px;
+  }
+}
+
+.rh-plot.rh-empty {
+  --rh-unit: 25px;
+}
+
+.rh-empty .rh-track {
+  background: none;
+}
+@media (forced-colors: active) {
+  .rh-day[aria-pressed='true'] {
+    border-bottom: 2px solid Highlight;
+  }
+  .rh-card .rh-stack > [data-rhythm-part] {
+    background: CanvasText;
+    box-shadow: inset 0 1px Canvas;
+    forced-color-adjust: none;
+  }
+}

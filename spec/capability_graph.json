@@ -88,7 +88,7 @@
           "symbol": "can_read_with_epoch_cache"
         },
         {
-          "path": "framework/security.py",
+          "path": "framework/scalars.py",
           "symbol": "integer"
         },
         {

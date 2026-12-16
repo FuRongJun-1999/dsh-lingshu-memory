@@ -6,7 +6,7 @@ import os
 import sys
 import threading
 import unittest
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -61,7 +61,7 @@ class BrowserTests(unittest.TestCase):
     def page_at_home(self):
         page = self.context.new_page()
         page.on("pageerror", lambda e: self.errors.append(str(e)))
-        page.goto(self.http.origin)
+        page.goto(self.http.origin + "/#home")
         expect(page.locator(".hero-copy")).to_be_visible()
         return page
 
@@ -291,6 +291,7 @@ class BrowserTests(unittest.TestCase):
     def test_method_has_an_independent_check_and_bad_transfer(self):
         self.nav("skills")
         expect(self.q(".samples b")).to_have_text(["7", "7", "3", "2", "1"])
+        expect(self.q(".transfer h2")).to_have_text("换任务以后")
         expect(self.q(".transfer")).to_contain_text("1 / 2")
         self.button("核对条件")
         expect(self.q("#skill-result")).to_contain_text("先补查")
@@ -2022,6 +2023,476 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("#bio-summary")).to_contain_text("1 条")
         expect(self.q("[data-life-source=home]")).to_contain_text("报平安的人")
         expect(self.q("#bio-tree")).not_to_contain_text("我到家了。")
+
+    def prepare_map_records(self):
+        from datetime import timedelta
+
+        from lingshu.kernel import Change, Note
+
+        when = NOW - timedelta(minutes=10)
+        engine = self.session.engine()
+
+        def note(key, title, part="diary", at=when, **kwargs):
+            return Note(
+                key,
+                part,
+                {"diary": "event", "library": "claim", "contacts": "profile"}[part],
+                title,
+                "合成原文 " + key,
+                "合成校样",
+                at,
+                key,
+                origin="observed",
+                **kwargs,
+            )
+
+        def fact(key, title, *paths):
+            return note(key, title, "library", paths=paths)
+
+        notes = (
+            note("map-base", "旧底稿"),
+            note("map-old", "旧校样", paths=(("map-base",),)),
+            note("map-expired", "临时签收单", until=NOW - timedelta(minutes=5)),
+            fact("map-history", "按旧版复核", ("map-old", "map-expired")),
+            note("map-arch", "归档凭据"),
+            fact("map-proof", "依据仅存于归档", ("map-arch",)),
+            note("map-twin-a", "同一张单据"),
+            note("map-twin-b", "同一张单据"),
+            fact("map-twins", "有两张同名单据", ("map-twin-a",), ("map-twin-b",)),
+            fact("map-other", "另有当前凭据", ("map-arch",), ("map-twin-a",)),
+            note("map-p1", "合成隐匿甲", "contacts"),
+            note("map-p2", "合成隐匿乙", "contacts"),
+            note("map-no", "合成隐匿反证", "contacts", against=("map-mask",)),
+            fact("map-mask", "联系记录支持的判断", ("map-p1", "map-p2")),
+        )
+        engine.submit(
+            tuple(Change("add", note=n) for n in notes),
+            expected=self.session.store.read().head,
+            known=when,
+            token="canvas-fixtures",
+        )
+        engine.submit(
+            (
+                Change("archive", "map-arch"),
+                Change("change", "map-old", note("map-new", "新校样", at=NOW)),
+            ),
+            expected=self.session.store.read().head,
+            known=NOW,
+            token="replace-map-edition",
+        )
+        self.page.reload()
+        expect(self.q(".hero-copy")).to_be_visible()
+
+    def test_map_older_editions_are_read_only_endpoints(self):
+        self.prepare_map_records()
+        head = self.session.store.read().head
+        self.nav("map")
+        self.q("#map-topic").select_option("map-history")
+        expect(self.q(".gate.missing")).to_have_count(1)
+        expect(self.q(".map-card.history-ref")).to_have_count(2)
+        expect(self.q('#world [data-id="map-expired"]')).to_contain_text("已到期")
+        expect(self.q('#map-topic option[value="map-old"]')).to_have_count(0)
+        expect(
+            self.q('#world [data-id="map-new"], #world [data-id="map-base"]')
+        ).to_have_count(0)
+        self.button("试算遗忘")
+        expect(self.q("#world [data-history-ref][data-mask]")).to_have_count(0)
+        self.q('#world [data-history-ref][data-id="map-old"]').click()
+        expect(self.q("#panel .original")).to_have_text("合成原文 map-old")
+        expect(
+            self.q("#panel [data-action=withdraw], #panel [data-action=focus]")
+        ).to_have_count(0)
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_map_archive_keeps_support_distinct_from_retrieval(self):
+        self.prepare_map_records()
+        self.nav("map")
+        self.q("#map-topic").select_option("map-proof")
+        expect(self.q(".gate.restricted[data-focus=map-proof]")).to_contain_text(
+            "调阅受限"
+        )
+        expect(self.q(".map-card.target")).to_contain_text("调阅受限")
+        self.button("按预算复核")
+        expect(self.q("#review-plan")).to_contain_text("无法从当前可取用")
+        self.page.keyboard.press("Escape")
+        self.q("#map-topic").select_option("map-other")
+        expect(self.q(".gate.restricted[data-focus=map-other]")).to_have_count(1)
+        expect(self.q(".gate.clear[data-focus=map-other]")).to_have_count(1)
+        expect(self.q(".map-card.target")).not_to_contain_text("调阅受限")
+
+    def test_map_hidden_support_and_objections_remain_distinct(self):
+        self.prepare_map_records()
+        self.nav("plugin")
+        self.q("[data-enable=contacts]").uncheck()
+        expect(self.q(".nav-item[data-id=contacts]")).to_have_count(0)
+        self.nav("map")
+        self.q("#map-topic").select_option("map-mask")
+        expect(self.q("#world .gap")).to_have_count(2)
+        expect(self.q("#world")).to_contain_text("2 项依据不可见")
+        expect(self.q("#world")).to_contain_text("反证不可见")
+        expect(self.q("#world [data-history-ref]")).to_have_count(0)
+        rendered = self.q(".board").inner_html()
+        for hidden in ("map-p1", "map-p2", "map-no", "合成隐匿"):
+            self.assertNotIn(hidden, rendered)
+
+    def test_map_same_title_and_keyboard_route(self):
+        self.prepare_map_records()
+        self.nav("map")
+        self.q("#map-topic").select_option("map-twins")
+        labels = (
+            self.q("#map-topic option").filter(has_text="同一张单据").all_inner_texts()
+        )
+        self.assertEqual(len(set(labels)), 2)
+        for key in ("map-twin-a", "map-twin-b"):
+            expect(self.q(f'#world [data-id="{key}"]')).to_contain_text(key)
+        self.q(".gate").first.focus()
+        self.page.keyboard.press("Enter")
+        expect(self.q("#map-routes button")).to_be_focused()
+        self.page.keyboard.press("Enter")
+        expect(self.q("#world .target")).to_be_focused()
+        self.q(".gate").first.press("Home")
+        expect(self.q("#world .target")).to_be_focused()
+
+    def test_map_mobile_simulation_updates_the_same_routes(self):
+        self.page.set_viewport_size({"width": 375, "height": 810})
+        head = self.session.store.read().head
+        self.nav("map")
+        self.button("试算遗忘")
+        near = self.q('#map-near [data-id="same"]')
+        near.click()
+        expect(near).to_contain_text("还原")
+        expect(near).to_be_focused()
+        expect(self.q('[data-mask="same"]')).to_have_attribute("aria-pressed", "true")
+        expect(self.q("#map-near")).to_contain_text("试算中断")
+        expect(self.q(".gate.missing")).to_have_count(1)
+        self.button("清空试算")
+        expect(self.q("#map-near")).not_to_contain_text("试算中断")
+        expect(near).to_contain_text("移去")
+        expect(self.q(".gate.missing")).to_have_count(0)
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_book_then_exhibition_can_both_load_with_existing_people(self):
+        book = self.life_example()
+        self.nav("network")
+        expect(self.q("[data-net=example]")).to_be_visible()
+        self.button("载入虚构示例")
+        expect(self.q("#net-inspector .net-id")).to_contain_text("策展人")
+        expect(self.q("#net-map [data-contact-relation]")).to_have_count(6)
+        expect(self.q("[data-net=example]")).to_have_count(0)
+        self.nav("life")
+        expect(self.q("#bio-person")).to_have_value(book)
+        expect(self.q("[data-life-source]")).to_have_count(7)
+        expect(self.q("[data-bio=example]")).to_have_count(0)
+
+    def test_exhibition_then_book_preserves_people_and_only_loads_once(self):
+        self.network_example()
+        start = self.q("#net-controls [name=start]").input_value()
+        self.life_example()
+        expect(self.q("[data-bio=example]")).to_have_count(0)
+        self.nav("network")
+        expect(self.q("#net-controls [name=start]")).to_have_value(start)
+        expect(self.q("#net-map [data-contact-relation]")).to_have_count(6)
+        expect(self.q("[data-net=example]")).to_have_count(0)
+        self.page.reload()
+        expect(self.q(".hero-copy")).to_be_visible()
+        self.nav("life")
+        expect(self.q("#bio-person")).to_be_visible()
+        expect(self.q("[data-bio=example]")).to_have_count(0)
+
+    def test_atlas_first_screen_counts_and_cross_component_bands(self):
+        self.page.goto("about:blank")
+        self.page.goto(self.http.origin + "/")
+        expect(self.q(".atlas-context")).to_contain_text("24 条记忆")
+        expect(self.q("[data-atlas-event]")).to_have_count(7)
+        expect(self.q("#atlas-notes h3")).to_have_text("周报交接")
+        expect(self.q(".atlas-note")).to_have_count(6)
+        edges = self.q(".atlas-bands path")
+        expect(edges).to_have_count(11)
+        for part, n in [("library", 3), ("contacts", 3), ("diary", 18)]:
+            expect(self.q(f"[data-atlas-part={part}]")).to_contain_text(f"{n} 条")
+            values = self.q(f"[data-atlas-link={part}]").evaluate_all(
+                "list=>list.map(x=>Number(x.dataset.count))"
+            )
+            self.assertEqual(sum(values), n)
+            expect(self.q(f"[data-rhythm-count={part}]")).to_have_text(str(n))
+        expect(self.q("#atlas-scope")).not_to_contain_text("保留读回与内容核对")
+        self.q(".atlas-note[data-id=delivery]").click()
+        expect(self.q(".original")).to_contain_text("保留读回与内容核对")
+        self.page.keyboard.press("Escape")
+        self.q(".atlas-jump button").click()
+        expect(self.q("#map-topic")).to_have_value("delivery")
+        expect(self.q(".gate")).to_have_count(2)
+
+    def test_atlas_day_filter_has_no_effect_on_the_evidence_horizon(self):
+        head = self.session.store.read().head
+        self.nav("atlas")
+        for date, count in [(12, 11), (13, 0), (14, 4), (15, 9)]:
+            expect(self.q(f'[data-rhythm-day="2026-12-{date}"]')).to_have_attribute(
+                "data-total", str(count)
+            )
+        self.q('[data-rhythm-day="2026-12-15"]').click()
+        self.q("[data-atlas-part=library]").click()
+        expect(self.q("#atlas-filters")).to_contain_text("图书馆 · 2 条")
+        expect(self.q("[data-atlas-event]")).to_have_count(2)
+        self.q("[data-atlas-event]").filter(has_text="周报交接").click()
+        expect(self.q(".atlas-note")).to_have_count(1)
+        expect(self.q("#at")).to_have_value("2026-12-15")
+        self.q(".atlas-jump button").click()
+        expect(self.q(".gate")).to_have_count(2)
+        expect(self.q("#world [data-id=rule]")).to_be_visible()
+        self.nav("atlas")
+        self.q('[data-rhythm-day="2026-12-13"]').click()
+        expect(self.q(".atlas-bands path, .atlas-note")).to_have_count(0)
+        expect(self.q("#atlas-flows")).to_contain_text("此范围没有记录")
+        self.q("[data-atlas-reset]").press("Enter")
+        expect(self.q(".atlas-note")).to_have_count(6)
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_atlas_month_keyboard_and_out_of_window_reset(self):
+        self.nav("atlas")
+        self.q('[data-rhythm-span="30"]').click()
+        expect(self.q(".rh-day")).to_have_count(30)
+        last = self.q('[data-rhythm-day="2026-12-15"]')
+        last.press("ArrowLeft")
+        expect(self.q('[data-rhythm-day="2026-12-14"]')).to_be_focused()
+        self.page.keyboard.press("Enter")
+        expect(self.q("#atlas-filters")).to_contain_text("2026.12.14 · 4 条")
+        self.q('[data-rhythm-day="2026-11-16"]').click()
+        expect(self.q("#atlas-filters")).to_contain_text("0 条")
+        self.q('[data-rhythm-span="7"]').click()
+        expect(self.q(".rh-day")).to_have_count(7)
+        expect(self.q("[data-atlas-reset]")).to_be_hidden()
+        expect(self.q("[data-atlas-event]")).to_have_count(7)
+
+    def test_atlas_historical_edition_and_return_to_live(self):
+        self.nav("atlas")
+        self.button("前一天")
+        expect(self.q("#at")).to_have_value("2026-12-14")
+        self.q("#as-known").check()
+        expect(self.q("#time-ribbon")).to_contain_text("截至 2026.12.14")
+        self.q("[data-atlas-event]").filter(has_text="读书会").click()
+        expect(self.q(".atlas-note[data-id=club-old]")).to_contain_text("原定三点")
+        expect(self.q(".atlas-note[data-id=club], [data-action=new]")).to_have_count(0)
+        self.button("回到今天")
+        expect(self.q("#at")).to_have_value("2026-12-15")
+        self.q("[data-atlas-event]").filter(has_text="读书会").click()
+        expect(self.q(".atlas-note[data-id=club-old]")).to_have_count(0)
+        expect(self.q(".atlas-note[data-id=club]")).to_be_visible()
+
+    def test_atlas_locate_card_and_open_people_views(self):
+        self.button("逐条看")
+        self.q(".entry[data-id=home]").click()
+        self.button("在全景中定位")
+        expect(self.q(".atlas-note[aria-current=true]")).to_have_attribute(
+            "data-id", "home"
+        )
+        expect(self.q("#atlas-notes h3")).to_have_text("今天报到")
+        self.q(".atlas-note[aria-current=true]").click()
+        expect(self.q(".original")).to_have_text("我到家了。")
+        self.page.keyboard.press("Escape")
+        self.button("按人物读日记")
+        expect(self.q(".nav-item[data-id=life]")).to_have_attribute(
+            "aria-current", "page"
+        )
+        self.nav("atlas")
+        self.button("查看联系人关系")
+        expect(self.q(".nav-item[data-id=network]")).to_have_attribute(
+            "aria-current", "page"
+        )
+
+    def test_atlas_narrow_view_keyboard_and_pagination(self):
+        self.page.set_viewport_size({"width": 320, "height": 760})
+        self.nav("atlas")
+        row = self.q("[data-atlas-event]").filter(has_text="文件交付")
+        row.press("Enter")
+        expect(self.q("#atlas-notes")).to_be_focused()
+        expect(self.q(".atlas-note")).to_have_count(6)
+        self.button("下一页记忆")
+        expect(self.q(".atlas-note")).to_have_count(3)
+        expect(self.q(".atlas-note[data-id=test-1]")).to_be_visible()
+        self.button("上一页记忆")
+        self.q("[data-atlas-back]").press("Enter")
+        expect(row).to_be_focused()
+        self.assertLessEqual(
+            self.page.evaluate("document.documentElement.scrollWidth"), 320
+        )
+
+    def test_atlas_paged_events_ignore_inactive_editions_and_raw_markup(self):
+        from lingshu.kernel import Change, Note
+
+        engine = self.session.engine()
+        strange = "<strong>本地事项</strong>"
+        engine.submit(
+            (
+                Change(
+                    "add",
+                    note=Note(
+                        "extra-atlas",
+                        "diary",
+                        "event",
+                        "补充记录",
+                        "合成原文",
+                        strange,
+                        NOW,
+                        "local",
+                        origin="observed",
+                    ),
+                ),
+            ),
+            expected=self.session.store.read().head,
+            known=NOW,
+            token="atlas-page",
+        )
+        self.page.reload()
+        expect(self.q(".hero-copy")).to_be_visible()
+        self.nav("atlas")
+        expect(self.q("[data-atlas-event]")).to_have_count(7)
+        expect(self.q(".atlas-right")).to_contain_text(strange)
+        expect(self.q(".atlas-right strong")).to_have_count(0)
+        self.button("下一页事项")
+        expect(self.q("[data-atlas-event]")).to_have_count(1)
+        expect(self.q("#atlas-notes h3")).to_have_text("文件交付")
+        self.button("上一页事项")
+        expect(self.q("[data-atlas-event]")).to_have_count(7)
+
+    def test_atlas_disabling_plugins_clears_selection_and_totals(self):
+        self.nav("atlas")
+        self.q("[data-atlas-part=contacts]").click()
+        expect(self.q("#atlas-filters")).to_contain_text("联系人 · 3 条")
+        self.nav("plugin")
+        for part in ("contacts", "library", "diary"):
+            self.q(f"[data-enable={part}]").uncheck()
+            expect(self.q(f".nav-item[data-id={part}]")).to_have_count(0)
+            if part == "contacts":
+                self.nav("atlas")
+                expect(
+                    self.q("[data-atlas-part=contacts], [data-rhythm-count=contacts]")
+                ).to_have_count(0)
+                expect(self.q(".atlas-context")).to_contain_text("21 条记忆")
+                expect(self.q("#atlas-scope")).not_to_contain_text("小满负责复核周报")
+                expect(self.q("[data-atlas-reset]")).to_be_hidden()
+                self.nav("plugin")
+        self.nav("atlas")
+        expect(self.q("#atlas-flows")).to_contain_text("尚未启用记忆部件")
+        expect(
+            self.q(".atlas-note, .atlas-bands path, [data-action=new]")
+        ).to_have_count(0)
+        self.q("#atlas-flows [data-id=plugin]").click()
+        expect(self.q("[data-enable=diary]")).not_to_be_checked()
+
+    def test_atlas_first_entry_in_empty_local_session(self):
+        from lingshu.adapters.journal import MemoryStore
+        from lingshu.kernel import Scope
+
+        self.http.session = Session(
+            MemoryStore(Scope("example", "local")), clock=lambda: NOW
+        )
+        self.page.reload()
+        expect(self.q("#at")).to_have_value("2026-12-15")
+        self.nav("atlas")
+        expect(self.q("#atlas-notes")).to_be_hidden()
+        self.button("前一天")
+        expect(self.q("#atlas-flows")).to_contain_text("还没有可见记忆")
+        expect(self.q("[data-action=new]")).to_have_count(0)
+        self.button("回到今日全景")
+        self.button("记下第一笔")
+        self.q("[name=part]").select_option("diary")
+        self.q("[name=kind]").select_option("event")
+        self.q("[name=title]").fill("运回一箱书")
+        self.q("[name=body]").fill("合成读书记录")
+        self.q("[name=event]").fill("读书分享")
+        self.submit()
+        expect(self.q("#atlas-notes h3")).to_have_text("读书分享")
+        expect(self.q(".atlas-bands path")).to_have_attribute("data-count", "1")
+        self.q(".atlas-note").click()
+        expect(self.q(".original")).to_have_text("合成读书记录")
+
+    def test_atlas_waits_for_editor_then_expires_without_journal_change(self):
+        from datetime import timedelta
+
+        from lingshu.kernel import Change, Note
+
+        self.session.engine().submit(
+            (
+                Change(
+                    "add",
+                    note=Note(
+                        "temporary",
+                        "diary",
+                        "event",
+                        "临时材料",
+                        "短期观察",
+                        "临时事项",
+                        NOW,
+                        "local",
+                        origin="observed",
+                        until=NOW + timedelta(seconds=6),
+                    ),
+                ),
+            ),
+            expected=self.session.store.read().head,
+            known=NOW,
+            token="atlas-expiry",
+        )
+        head = self.session.store.read().head
+        self.page.reload()
+        expect(self.q(".hero-copy")).to_be_visible()
+        self.nav("atlas")
+        expect(self.q(".atlas-context")).to_contain_text("25 条记忆")
+        self.edit_new("diary", "event", "暂不保存", "草稿原文", "起草")
+        self.session.clock = lambda: NOW + timedelta(seconds=10)
+        self.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(self.q("[name=body]")).to_have_value("草稿原文")
+        self.page.keyboard.press("Escape")
+        expect(self.q(".atlas-context")).to_contain_text("24 条记忆")
+        expect(self.q("#atlas-flows")).not_to_contain_text("临时事项")
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_atlas_late_entry_counts_once_on_the_beijing_occurrence_day(self):
+
+        from lingshu.kernel import Change, Note
+
+        # UTC Dec 12, Beijing Dec 13, learned on Dec 15. All three dates differ.
+        observed = datetime(2026, 12, 12, 16, 30, tzinfo=UTC)
+        late = Note(
+            "late-diagram",
+            "diary",
+            "event",
+            "清早补录",
+            "合成补记原文",
+            "夜班交接",
+            observed,
+            "local",
+            origin="observed",
+        )
+        self.session.engine().submit(
+            (Change("add", note=late),),
+            expected=self.session.store.read().head,
+            known=NOW,
+            token="atlas-backfill",
+        )
+        self.page.reload()
+        expect(self.q(".hero-copy")).to_be_visible()
+        self.nav("atlas")
+        for day, n in [(12, 11), (13, 1), (15, 9)]:
+            expect(self.q(f'[data-rhythm-day="2026-12-{day}"]')).to_have_attribute(
+                "data-total", str(n)
+            )
+        self.q('[data-rhythm-day="2026-12-13"]').click()
+        expect(self.q(".atlas-note")).to_have_count(1)
+        expect(self.q(".atlas-note")).to_have_attribute("data-id", "late-diagram")
+        expect(self.q(".atlas-note")).to_contain_text("00:30")
+        self.button("前一天")
+        expect(self.q("#at")).to_have_value("2026-12-14")
+        expect(self.q('[data-rhythm-day="2026-12-13"]')).to_have_attribute(
+            "data-total", "1"
+        )
+        self.q("#as-known").check()
+        expect(self.q("#time-ribbon")).to_contain_text("截至 2026.12.14")
+        expect(self.q('[data-rhythm-day="2026-12-13"]')).to_have_attribute(
+            "data-total", "0"
+        )
+        expect(self.q("#atlas-scope")).not_to_contain_text("夜班交接")
 
 
 if __name__ == "__main__":

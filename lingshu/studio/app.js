@@ -1,4 +1,5 @@
 import { icon as i, esc as h, logo, landscape } from './icons.js';
+import { mountAtlas } from './atlas.js';
 import { mountEvolution } from './evolution.js';
 import { drawMap } from './map.js';
 import { openReading } from './reading.js';
@@ -71,6 +72,7 @@ const errors = {
   invalid: '输入格式或日期不符合要求',
 };
 const views = {
+  atlas: '记忆全景',
   home: '今日回顾',
   map: '关系画布',
   evolution: '记忆演化',
@@ -147,7 +149,9 @@ const api = async (op, params = {}) => {
 let data = null,
   records = [],
   byId = new Map(),
-  page = ['#network', '#life'].includes(location.hash) ? location.hash.slice(1) : 'home',
+  page = ['#network', '#life', '#home', '#map'].includes(location.hash)
+    ? location.hash.slice(1)
+    : 'atlas',
   at = '',
   asKnown = '',
   phrase = '',
@@ -162,7 +166,9 @@ let data = null,
   bytes = 4096,
   topic = '',
   mapAll = false;
-let evolution = {},
+let snapshotTime = 0,
+  atlas = {},
+  evolution = {},
   network = {},
   life = {};
 let trail = [];
@@ -188,7 +194,9 @@ const stateTag = (r) =>
   r.archived
     ? tag('已归档')
     : r.use === 'ready'
-      ? tag(statuses[r.belief], 'good')
+      ? r.readable
+        ? tag(statuses[r.belief], 'good')
+        : tag('有据 · 调阅受限', 'amber')
       : tag(statuses[r.use] || r.use, 'amber');
 const navKey = (id) => (['diary', 'library', 'contacts'].includes(id) ? id : 'part:' + id);
 const activePart = () => data.plugins.find((p) => navKey(p.id) === page);
@@ -232,7 +240,7 @@ const row = (
   sub = '',
 ) => `<button class="record" data-action="detail" data-id="${h(r.id)}">${tile(r.part, r.role === 'personal' ? 'heart' : r.kind === 'promise' ? 'duty' : r.part)}
   <span class="grow"><strong>${h(r.title)}</strong><small>${h(sub || [partName(r), r.event, pretty(r.time) + ' ' + clock(r.time)].join(' · '))}</small></span>
-  ${r.use === 'ready' && marks[r.role] ? tag(marks[r.role], r.role === 'duty' ? 'amber' : 'violet') : stateTag(r)}${i('right', 15)}</button>`;
+  ${r.readable && marks[r.role] ? tag(marks[r.role], r.role === 'duty' ? 'amber' : 'violet') : stateTag(r)}${i('right', 15)}</button>`;
 
 // Render only a page of rows. The surrounding counts still describe the full set.
 function pageRows(host, entries, draw, size = 50) {
@@ -330,8 +338,8 @@ function renderRail() {
   const nav = (k, label = views[k], count = '') =>
     `<button data-action="view" data-id="${k}" class="nav-item ${page === k ? 'selected' : ''}" ${page === k ? 'aria-current="page"' : ''}>${i(k, 19)}${h(label)}<span>${count}</span></button>`;
   $('#rail').innerHTML =
-    `<div class="brand">${logo}<div><b>灵枢</b><small>记忆工作台</small></div>${mini('menu', 'close', '收起菜单')}</div>
-   <nav><p class="eyebrow">工作台</p>${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
+    `<div class="brand">${logo}<div><b>灵枢</b><small>1.0 试行版</small></div>${mini('menu', 'close', '收起菜单')}</div>
+   <nav><p class="eyebrow">工作台</p>${['atlas', 'home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
    <p class="eyebrow">我的记忆</p>${data.plugins
      .filter((p) => p.enabled)
      .map((p) =>
@@ -371,9 +379,13 @@ function navigate(next) {
 }
 async function load() {
   const serial = ++revision;
+  const started = performance.now();
   try {
     const d = await api('state', { ...(at ? { at } : {}), ...(asKnown ? { known: asKnown } : {}) });
     if (serial !== revision) return;
+    if (d.config !== data?.config || d.at !== data?.at || d.known !== data?.known || d.paused)
+      atlas = {};
+    snapshotTime = started;
     data = d;
     records = d.records || [];
     byId = new Map(records.map((r) => [r.id, r]));
@@ -547,7 +559,7 @@ function home() {
             .slice(0, 3)
             .map(
               (r) =>
-                `<button class="promise" data-action="detail" data-id="${r.id}"><b>${h(r.title)}</b><small>${pretty(r.due)} · ${clock(r.due)}${Date.parse(r.due) < Date.parse(data.now) ? ' · 需复核' : ''}</small></button>`,
+                `<button class="promise" data-action="detail" data-id="${r.id}"><b>${h(r.title)}</b><small>${pretty(r.due)} · ${clock(r.due)}${Date.parse(r.due) < Date.parse(data.valid_at) ? ' · 需复核' : ''}</small></button>`,
             )
             .join('')}</section>`
         : ''
@@ -656,12 +668,12 @@ async function detail(id, back = false, stillCurrent = () => true) {
       (
         route,
         index,
-      ) => `<div class="route"><div class="spread"><b>依据 ${index + 1}</b>${tag(statuses[route.state], route.state === 'clear' ? 'good' : 'amber')}</div>
+      ) => `<div class="route"><div class="spread"><b>依据 ${index + 1}</b>${tag(route.state === 'clear' && !route.readable ? '齐全 · 调阅受限' : statuses[route.state], route.readable ? 'good' : 'amber')}</div>
   <div class="cluster">${route.refs.map(jump).join('<span class="muted">和</span>')}</div></div>`,
     )
     .join('<div class="or">或者</div>');
   const canEdit = available && r.kind !== 'trial';
-  const writable = !isPast();
+  const writable = !isPast() && (page !== 'map' || live);
   showPanel(
     panelHead(
       partName(r) + ' · ' + kindLabel(r.part, r.kind),
@@ -669,7 +681,7 @@ async function detail(id, back = false, stillCurrent = () => true) {
     ) +
       `<div class="panel-body"><div class="cluster">${stateTag(r)}${tag(origins[r.origin])}${r.role !== 'normal' ? tag(marks[r.role], 'violet') : ''}</div>
  <h1>${h(r.title)}</h1>
- <small>${h(r.event)}　·　第 ${r.revision} 批</small>
+ <div class="cluster"><small>${h(r.event)}　·　第 ${r.revision} 批</small>${available && page !== 'atlas' ? btn('locate', '在全景中定位', 'atlas', 'subtle', id) : ''}</div>
  <div class="original">${h(d.body)}</div>
  ${d.utterance ? `<details class="block"><summary>查看变更时的原话</summary><p class="raw-message">${h(d.utterance)}</p></details>` : ''}
  ${available && writable ? `<div class="cluster">${btn('evolve', '追查依据', 'evolution', '', id)}${r.kind !== 'trial' ? btn('change-review', '识别变化', 'edit', '', id) : ''}${r.role !== 'duty' && r.readable && on('contacts') ? btn('prefer', '调整关注', 'heart', '', id) : ''}</div>` : ''}
@@ -690,7 +702,7 @@ async function detail(id, back = false, stillCurrent = () => true) {
  ${r.prior ? `<div class="cluster">上一版 ${jump(r.prior)}</div>` : ''}
  <section class="block">
  <div class="spread"><h2 class="detail-heading">证据与使用</h2>${live ? btn('focus', '看关系', 'map', 'link', id) : ''}</div>
- <p>${h(statuses[r.belief])} · ${h(statuses[r.use])}。${r.paths.length ? '一组内的条件需同时满足。' : r.use === 'ready' ? '依据为这条直接记录，仍须核实适用范围。' : '保留原话，不能据此直接行动。'}</p>
+ <p>${h(statuses[r.belief])} · ${h(r.use === 'ready' && !r.readable ? '依据仍在，当前无法完整调阅' : statuses[r.use])}。${r.paths.length ? '一组内的条件需同时满足。' : r.use === 'ready' ? '依据为这条直接记录，仍须核实适用范围。' : '保留原话，不能据此直接行动。'}</p>
  ${displayPaths}${r.paths.length && available ? btn('reading', '按预算复核', 'paper', '', id) : ''}${r.objections.length ? `<p class="danger-text">有反证</p>${references(r.objections)}` : ''}
  ${r.against.length ? `<p>这条记录反驳了</p>${references(r.against)}` : ''}
  ${supporting.length ? `<p>依赖这条记录的结论</p>${references(supporting.map((x) => x.id))}` : ''}
@@ -825,7 +837,7 @@ function skills() {
     `<details class="block trial-group"><summary>${label} · ${ids.length} 条</summary><div></div></details>`;
   main.innerHTML =
     entry +
-    `<div class="two-col skill-grid"><div class="side-stack"><div class="paper menu-list">${options}</div> <section class="paper transfer"><h3>换任务以后</h3>
+    `<div class="two-col skill-grid"><div class="side-stack"><div class="paper menu-list">${options}</div> <section class="paper transfer"><h2>换任务以后</h2>
  <p>${usable && ready ? '与实际结果相符 ' + s.transfer_hits + ' / ' + usable + ' 次。' : '尚无可用的迁移读数。'}${usable !== s.transfer_hits && ready ? '存在错误类比，保留原适用范围。' : ''}</p>
  ${s.transfer_unverified.length ? `<p>下列换任务样本仍需核实，未计入命中率。</p>${references(s.transfer_unverified)}` : ''}
  ${ready && s.failures.length ? `<p class="danger-text">结果不符的例子</p>${references(s.failures)}` : ''}</section>
@@ -1043,6 +1055,116 @@ function openNetwork(start, matter) {
   network = { scope: data.config, start, matter, direction: 'both' };
   navigate('network');
 }
+// Validity can change even if the journal head is unchanged. Recheck the host
+// clock at the nearest visible boundary, never the browser's time zone. Keep
+// open forms in place, then refresh the graph when the dialog closes.
+function watchDates() {
+  if (isPast()) return;
+  let boundary = Date.parse(data.at + 'T00:00:00+08:00') + 86400000;
+  const now = Date.parse(data.valid_at);
+  for (const r of records) {
+    if (r.state !== 'live') continue;
+    const end = Date.parse(r.until);
+    if (end > now) boundary = Math.min(boundary, end);
+    // An edition expires at its endpoint. A promise only becomes late after it.
+    const due = Date.parse(r.due);
+    if (r.kind === 'promise' && due >= now) boundary = Math.min(boundary, due + 1);
+  }
+  const teardown = unmount;
+  let timer,
+    checking = false,
+    active = true;
+  async function recheck() {
+    if (!active || checking) return;
+    if (document.hidden || document.querySelector('dialog[open]')) return;
+    checking = true;
+    try {
+      const clock = await api('clock');
+      if (!active) return;
+      if (document.querySelector('dialog[open]')) return;
+      const remaining = boundary - Date.parse(clock.now);
+      if (remaining <= 0) await load();
+      else schedule(Math.max(100, remaining + 20));
+    } catch (e) {
+      if (active) fail(e);
+    } finally {
+      checking = false;
+    }
+  }
+  function resume() {
+    if (!document.hidden) recheck();
+  }
+  function schedule(wait) {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      recheck();
+    }, wait);
+  }
+  schedule(Math.max(0, boundary - now - (performance.now() - snapshotTime) + 30));
+  document.addEventListener('visibilitychange', resume);
+  document.addEventListener('close', resume, true);
+  unmount = () => {
+    active = false;
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', resume);
+    document.removeEventListener('close', resume, true);
+    teardown();
+  };
+}
+// Both contact views share one request scope, including the view's date,
+// config and head. Late imports may not paint another page.
+async function mountContacts(view, serial) {
+  const query = context();
+  const personal = view === 'life';
+  const title = views[view];
+  main.innerHTML = '<p class="muted">正在打开' + title + '…</p>';
+  try {
+    const mount = personal
+      ? (await import('./life.js')).mountLife
+      : (await import('./network.js')).mountNetwork;
+    if (serial !== revision || page !== view) return;
+    unmount = mount({
+      main,
+      data,
+      byId,
+      heading,
+      tag,
+      jump,
+      btn,
+      dates,
+      timeChoice,
+      panel,
+      panelHead,
+      showPanel,
+      dismiss,
+      notice,
+      fail,
+      caption,
+      kindLabel,
+      selection: personal ? life : network,
+      past: isPast(),
+      reload: load,
+      read: (input) => api('contact_read', { ...query, input }),
+      original: (id) => api('detail', { ...query, id }),
+      ask: (input) => api('work', { ...query, input }),
+      example: () =>
+        api(personal ? 'life_example' : 'contact_example', {
+          head: query.head,
+          token: crypto.randomUUID(),
+        }),
+      ...(personal
+        ? {
+            openNetwork,
+            detail: (id, guard) => detail(id, false, guard),
+            clock: () => api('clock'),
+          }
+        : { openLife }),
+    });
+  } catch {
+    if (serial === revision) main.innerHTML = empty('无法打开' + title, '请刷新本机页面后重试。');
+  }
+}
 function render() {
   revision++;
   unmount();
@@ -1051,84 +1173,24 @@ function render() {
   main.innerHTML = '';
   main.className = page === 'map' ? 'map-main' : '';
   if (data.paused || page === 'plugin') plugins();
-  else if (page === 'home') home();
-  else if (page === 'life' && data.life) {
-    const query = context();
-    const serial = revision;
-    main.innerHTML = '<p class="muted">正在按人物核对经历…</p>';
-    import('./life.js')
-      .then(({ mountLife }) => {
-        if (serial !== revision || page !== 'life') return;
-        unmount = mountLife({
-          main,
-          data,
-          byId,
-          heading,
-          tag,
-          jump,
-          btn,
-          panel,
-          panelHead,
-          showPanel,
-          dismiss,
-          notice,
-          fail,
-          caption,
-          kindLabel,
-          openNetwork,
-          selection: life,
-          past: isPast(),
-          reload: load,
-          detail: (id, guard) => detail(id, false, guard),
-          read: (input) => api('contact_read', { ...query, input }),
-          original: (id) => api('detail', { ...query, id }),
-          ask: (input) => api('work', { ...query, input }),
-          example: () => api('life_example', { head: query.head, token: crypto.randomUUID() }),
-          clock: () => api('clock'),
-        });
-      })
-      .catch(() => {
-        if (serial === revision)
-          main.innerHTML = empty('无法打开人物经历树', '请刷新本机页面后重试。');
-      });
-  } else if (page === 'network' && data.network) {
-    const query = context();
-    const serial = revision;
-    main.innerHTML = '<p class="muted">正在打开联系人关系网…</p>';
-    import('./network.js')
-      .then(({ mountNetwork }) => {
-        if (serial !== revision || page !== 'network') return;
-        unmount = mountNetwork({
-          main,
-          data,
-          byId,
-          heading,
-          tag,
-          jump,
-          btn,
-          dates,
-          timeChoice,
-          panel,
-          panelHead,
-          showPanel,
-          dismiss,
-          notice,
-          fail,
-          caption,
-          kindLabel,
-          openLife,
-          selection: network,
-          past: isPast(),
-          read: (input) => api('contact_read', { ...query, input }),
-          original: (id) => api('detail', { ...query, id }),
-          ask: (input) => api('work', { ...query, input }),
-          example: () => api('contact_example', { head: query.head, token: crypto.randomUUID() }),
-          reload: load,
-        });
-      })
-      .catch(() => {
-        if (serial === revision) main.innerHTML = empty('无法打开关系网', '请刷新本机页面后重试。');
-      });
+  else if (page === 'atlas') {
+    unmount = mountAtlas({
+      main,
+      data,
+      records: records.filter(current),
+      selection: atlas,
+      past: isPast(),
+      dates,
+      timeChoice,
+      caption,
+      kindLabel,
+      btn,
+      empty,
+      heading,
+    });
+  } else if (page === 'home') home();
+  else if ((page === 'life' && data.life) || (page === 'network' && data.network)) {
+    mountContacts(page, revision);
   } else if (page === 'evolution') {
     unmount = mountEvolution({
       main,
@@ -1159,6 +1221,9 @@ function render() {
     unmount = drawMap({
       main,
       partName,
+      byId,
+      caption,
+      past: isPast(),
       records: records.filter((r) => r.state === 'live'),
       focus,
       mapAll,
@@ -1176,12 +1241,14 @@ function render() {
       omit: (ids) => api('omit', { ...context(), ids }),
     });
   } else list(revision).catch(fail);
-  document.title = pageName() + ' · 灵枢';
+  if (['atlas', 'map', 'home'].includes(page) && !data.paused) watchDates();
+  document.title = pageName() + ' · 灵枢 1.0 试行版';
 }
 
 async function configure(enabled, paused) {
   const r = await api('configure', { paused, enabled });
   data.config = r.config;
+  atlas = {};
   dismiss();
   if (paused) {
     records = [];
@@ -1229,6 +1296,12 @@ async function action(a, id) {
   }
   if (!data) return;
   if (a === 'view') return navigate(id);
+  if (a === 'locate') {
+    const row = byId.get(id);
+    if (!row || !current(row)) return;
+    atlas = { days: atlas.days, key: row.event, locate: id };
+    return navigate('atlas');
+  }
   if (a === 'focus') {
     focus = id;
     mapAll = false;

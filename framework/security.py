@@ -2,13 +2,10 @@
 import copy
 import re
 from framework.api import _json_domain
+from framework.scalars import MAX as MAX, integer as integer
 
-MAX=9007199254740991
 CONTEXT={"tenant","principal","clearance","auth_epoch","policy_generation","expires_at"}
 SNAPSHOT={"id","content_generation","policy_generation","expires_at"}
-
-def integer(v):
-    return type(v) is int and 0<=v<=MAX
 
 def context_shape(value):
     _json_domain(value)

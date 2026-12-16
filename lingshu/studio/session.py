@@ -72,7 +72,11 @@ def _card(row, view, review, readable):
         "belief": proof.belief if proof else "unknown",
         "use": proof.use if proof else row.state,
         "paths": [
-            {"state": p.state, "refs": [public_id(k, visible) for k in p.refs]}
+            {
+                "state": p.state,
+                "refs": [public_id(k, visible) for k in p.refs],
+                "readable": p.state == "clear" and all(k in readable for k in p.refs),
+            }
             for p in proof.routes
         ]
         if proof
@@ -108,6 +112,7 @@ class Session:
         self.paused = False
         self.enabled = tuple(self.catalog.readers)
         self.config = uuid4().hex
+        self._loaded_examples: set[str] = set()
         self._start = self.clock()
         if demo:
             seed(self.engine(), self._start.date())
@@ -135,7 +140,7 @@ class Session:
             paused=self.paused,
         )
 
-    def summary(self):
+    def summary(self, *, instant=None):
         return {
             "config": self.config,
             "paused": self.paused,
@@ -149,7 +154,7 @@ class Session:
                 k in self.catalog.readers["contacts"].kinds
                 for k in (*CONTACT_KINDS, "experience")
             ),
-            "now": self.now().isoformat(),
+            "now": (self.now() if instant is None else instant).isoformat(),
             "scope": asdict(self.store.scope),
             "match_modes": tuple(self.searches),
             "plugins": [
@@ -247,9 +252,11 @@ class Session:
                     self.demo and set(args) == {"op", "config", "head", "token"},
                     "request",
                 )
-                return asdict(
-                    load_example(e, expected=args["head"], token=args["token"], now=now)
+                receipt = load_example(
+                    e, expected=args["head"], token=args["token"], now=now
                 )
+                self._loaded_examples.add(op)
+                return asdict(receipt)
             if op == "work":
                 from ..workflow import run
 
@@ -431,9 +438,21 @@ class Session:
             else {"entries": [], "skills": []}
         )
         return {
-            **self.summary(),
+            # A large view may finish after midnight. Its clock and horizon
+            # must still describe the same read, including on the first page.
+            **self.summary(instant=now),
+            # Independent practice exercises can coexist. The directory may
+            # already contain people, and a withdrawn sample cannot be reused.
+            "examples": sorted(
+                {"life_example", "contact_example"} - self._loaded_examples
+            )
+            if self.demo
+            and horizon == Horizon(now, now)
+            and {"library", "diary", "contacts"} <= set(self.enabled)
+            else [],
             "head": view.head,
             "at": str(horizon.valid_at.date()),
+            "valid_at": horizon.valid_at.isoformat(),
             "known": str(horizon.known_by.date()),
             "records": [
                 _card(r, view, review, readable) for r in reversed(view.history)
