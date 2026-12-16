@@ -33,6 +33,13 @@ class ReviewMutationTests(unittest.TestCase):
             (
                 evidence_review,
                 test_evidence_review,
+                "pack",
+                "if (ref in existing) == reuse:",
+                "if True:",
+            ),
+            (
+                evidence_review,
+                test_evidence_review,
                 "assess",
                 "elif counter or not clean:",
                 "elif not clean:",

@@ -1,6 +1,7 @@
 import tempfile
 import unittest
-from dataclasses import replace
+from dataclasses import asdict, replace
+from itertools import combinations
 from unittest.mock import patch
 
 from test_review_bundle import HANDOFF
@@ -100,22 +101,53 @@ class FileReviewTests(unittest.TestCase):
         self.assertEqual((decision.status, decision.reads), ("eligible", 3))
         self.assertEqual([ref.id for ref in decision.sources], ["node-1", "node-2"])
         for ref in decision.sources:
-            response = self.store.execute(
-                {
-                    "kind": "Read.get",
-                    "node_id": ref.id,
-                    "include_provenance": True,
-                    "condition_query": cspace(),
-                    "time_axis": "effective",
-                    "time_point": Q,
-                },
-                self.actor,
-                10,
-            )
-            loc = response["records"][0]["locator"]
-            self.assertEqual(loc, {"id": ref.id, "revision": ref.revision, "content_sha": ref.content_sha})
+            self.read_back(ref)
         self.request = replace(self.request, present=decision.sources)
         self.assertEqual(self.review().context.status, "reused")
+
+    def read_back(self, ref):
+        response = self.store.execute(
+            {
+                "kind": "Read.get",
+                "node_id": ref.id,
+                "include_provenance": True,
+                "condition_query": cspace(),
+                "time_axis": "effective",
+                "time_point": Q,
+            },
+            self.actor,
+            10,
+        )
+        self.assertEqual(response["outcome"], "ok")
+        record = response["records"][0]
+        self.assertEqual(record["locator"], asdict(ref))
+        return record["body"]
+
+    def test_preloaded_pairs_survive_a_tighter_context_budget(self):
+        self.save(annotated("method", METHOD))
+        for key in ("r1", "r2", "r3", "r4"):
+            self.save(annotated(key, RESULT))
+        self.request = request(limit=5)
+        initial = self.confirm(self.review())
+        self.assertEqual(initial.status, "eligible")
+        self.assertEqual(len(initial.sources), 5)
+        method, *reports = initial.sources
+        self.assertEqual(method.id, "node-1")
+        new_refs = new_bytes = readbacks = 0
+        for pair in combinations(reports, 2):
+            present = (method, *pair)
+            self.request = request(limit=3, present=present)
+            draft = self.review()
+            decision = self.confirm(draft)
+            self.assertEqual((decision.status, len(set(decision.sources))), ("eligible", 3))
+            self.assertIn(method, decision.sources)
+            for ref in decision.sources:
+                body = self.read_back(ref)
+                readbacks += 1
+                if ref not in present:
+                    new_refs += 1
+                    new_bytes += len(body.encode("utf-8"))
+        self.assertEqual((readbacks, new_refs, new_bytes), (18, 0, 0))
 
     def test_hit_is_not_proof_and_read_limits_are_distinct(self):
         self.save(annotated("method", METHOD))
@@ -193,7 +225,9 @@ class FileReviewTests(unittest.TestCase):
 
     def test_changed_revision_even_with_same_body_invalidates_draft(self):
         self.populate()
+        self.request = request(present=self.confirm(self.review()).sources)
         draft = self.review()
+        self.assertEqual(draft.context.status, "reused")
         updated = annotated("new", RESULT)
         updated.update(
             kind="Write.modify", node_id="node-2", expected_revision=1, content="synthetic content read"
