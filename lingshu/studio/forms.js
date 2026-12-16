@@ -1,5 +1,6 @@
 import { esc as h, icon as i } from './icons.js';
 import { locales } from './locale.js';
+import { exceptionFields } from './recall.js';
 
 const option = (v, label, sel = false) =>
   `<option value="${h(v)}" ${sel ? 'selected' : ''}>${h(label)}</option>`;
@@ -47,7 +48,8 @@ export function mountForm({
   const help = locales.select(helpLanguage);
   const old = prior?.card,
     challenge = op === 'challenge',
-    editing = op === 'change' || op === 'correct',
+    exception = op === 'override',
+    editing = exception || op === 'change' || op === 'correct',
     trial = op === 'trial';
   const choices = data.plugins.filter((p) => p.enabled);
   const first = editing ? old.part : trial || challenge ? 'diary' : defaultPart;
@@ -72,15 +74,16 @@ export function mountForm({
     new: '记一笔',
     correct: '更正原记录',
     change: '从现在开始改变',
+    override: help.recall.action,
     trial: '登记一次试验',
     challenge: '补充反证',
   }[op];
   const now = data.now,
     zone = now.slice(-6);
   const fixed = editing || trial || challenge;
-  const source = editing ? old.source : '';
-  const previous = editing ? prior : null;
-  const linkedPaths = editing ? old.paths.map((p) => p.refs) : [];
+  const source = editing && !exception ? old.source : '';
+  const previous = editing && !exception ? prior : null;
+  const linkedPaths = previous ? old.paths.map((p) => p.refs) : [];
   if (linkedPaths.flat().some((x) => !x)) {
     notice('已有依据不可用，请另记新条目并复核来源。');
     return;
@@ -97,11 +100,12 @@ export function mountForm({
   const ids = linkedPaths.map((p) => new Set(p));
   const identifier = crypto.randomUUID();
   const costs = previous?.cost || {};
-  const sampleTitle = challenge ? '复核「' + old.title + '」' : editing ? old.title : '';
+  const sampleTitle = exception ? help.recall.label + ' · ' + old.title : challenge ? '复核「' + old.title + '」' : editing ? old.title : '';
   showPanel(
     panelHead(header) +
       `<form id="write" class="panel-body"><div class="inputs-scroll">
   <p class="muted" lang="${h(help.language)}">${h(help.operations[op])}</p>
+  ${exception ? `<p class="callout">${h(help.recall.base)} · ${h(old.title)}<br>${h(help.recall.original)}　${h(prior.body)}</p>${exceptionFields(help, old)}` : ''}
   ${challenge ? `<p class="callout">针对　${h(old.title)}</p>` : ''}
   <div class="fields pair" ${trial ? 'hidden' : ''}><label>部件<select name="part" ${fixed ? 'disabled' : ''}>${parts}</select></label>
     <label>类别<select name="kind" ${fixed ? 'disabled' : ''}>${(trial ? ['trial'] : kinds(part)).map((k) => option(k, kindLabel(part.id, k), initialKind === k)).join('')}</select></label>
@@ -132,7 +136,7 @@ export function mountForm({
   <div id="promise" hidden class="block"><label>约定期限（东八区）<input type="datetime-local" name="due" value="${h(previous?.card.due?.slice(0, 16))}"></label>
    <label>也可以试算相对日期<div class="inline"><input name="phrase" maxlength="64" placeholder="例如，明天"><button id="calc-day" type="button" class="btn">查日期</button></div></label><p class="tiny" id="hint"></p></div>
   ${
-    trial
+    trial || exception
       ? ''
       : `<details class="block" id="evidence"><summary>成立条件与原始依据</summary>
    <p class="tiny" lang="${h(help.language)}">${h(help.parameters.paths)}</p>
@@ -140,7 +144,7 @@ export function mountForm({
    <label class="check"><input type="checkbox" name="unclear" ${previous?.card.complete === false ? 'checked' : ''}>还有依赖没有查清</label></details>`
   }
   <details class="block"><summary>有效时限与成本估计</summary>
-   <label id="until-label">有效到此刻之前<input type="datetime-local" name="until" value="${h(previous?.card.until?.slice(0, 16))}"></label>
+   ${exception ? '' : `<label id="until-label">有效到此刻之前<input type="datetime-local" name="until" value="${h(previous?.card.until?.slice(0, 16))}"></label>`}
    <p class="tiny" lang="${h(help.language)}">${h(help.parameters.costs)}</p>
    <div class="fields pair">${num('acquisition', '首次取得', costs.acquisition)}${num('maintenance', '额外维护', costs.maintenance ?? 0)}</div>
    <div id="goal-costs" hidden><p class="tiny" lang="${h(help.language)}">${h(help.parameters.uses)}</p><div class="fields pair">${num('rebuild', '忘记后重建', costs.rebuild)}${num('verify', '持有时复核', costs.verify)}</div>${num('chance', '使用机会（0 到 1）', costs.chance, 1)}</div>
@@ -149,7 +153,7 @@ export function mountForm({
   <section class="callout" id="ev-suggestion" role="status" hidden></section>
   <p class="tiny" id="hint-edit" role="alert"></p>
   <div class="actions"><button type="button" class="btn" data-action="dismiss">取消</button>
-    <button id="save" class="btn primary" type="submit">${editing ? '保存新版本' : data.demo ? '保存到示例' : '保存记忆'}</button></div></div>
+    <button id="save" class="btn primary" type="submit">${exception ? h(help.recall.save) : editing ? '保存新版本' : data.demo ? '保存到示例' : '保存记忆'}</button></div></div>
   </form>`,
     true,
   );
@@ -235,8 +239,8 @@ export function mountForm({
     }
     forced = k === 'promise';
     f.role.disabled = forced;
-    f.origin.disabled = forced || trial;
-    $('#until-label').hidden = forced;
+    f.origin.disabled = forced || trial || exception;
+    if (!exception) $('#until-label').hidden = forced;
     f.until.disabled = forced;
     for (const group of [$('#goal-costs'), $('#feeling'), $('#promise')]) {
       group.querySelectorAll('input').forEach((x) => (x.disabled = group.hidden));
@@ -308,7 +312,15 @@ export function mountForm({
         }),
     );
   }
-  if (!trial) {
+  if (exception) {
+    const subject = f.subject;
+    f.range.onchange = () => {
+      const named = f.range.value === 'one';
+      $('#exception-name').hidden = !named;
+      subject.disabled = !named;
+      subject.required = named;
+    };
+  } else if (!trial) {
     drawPaths();
     $('#append-path').onclick = () => {
       if (ids.length < 16) {
@@ -403,7 +415,7 @@ export function mountForm({
         ),
       ],
       paths: ids.map((s) => [...s]),
-      against: challenge ? [old.id] : editing ? old.against : [],
+      against: challenge ? [old.id] : previous ? old.against : [],
       complete: !f.unclear?.checked,
       until: k !== 'promise' && f.until.value ? f.until.value + ':00' + zone : null,
       due: k === 'promise' && f.due.value ? f.due.value + ':00' + zone : null,
@@ -441,10 +453,19 @@ export function mountForm({
         inputs,
       };
     }
+    if (exception && (!n.until || Date.parse(n.until) <= Date.parse(at))) {
+      show(help.errors.override);
+      return;
+    }
     $('#save').disabled = true;
     try {
       await save(
-        { op: editing ? op : 'add', target: editing ? old.id : null, note: n },
+        {
+          op: editing ? op : 'add',
+          target: editing ? old.id : null,
+          note: n,
+          ...(exception && f.range.value === 'one' ? { subject: value('subject') } : {}),
+        },
         identifier,
       );
     } catch (e) {

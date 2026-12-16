@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from types import MappingProxyType
 
-from .ledger import Ledger, project
+from .ledger import Ledger, original_key, project
 from .model import Horizon, check
 
 
@@ -64,6 +64,46 @@ def closure(notes, blocked=frozenset(), seeds=(), *, witnesses=None):
     return frozenset(known)
 
 
+def _disputes(objections, live, rows):
+    """Connected sets of current, grounded counterclaims, in either direction."""
+    links = defaultdict(set)
+    for target, challengers in objections.items():
+        if target in live:
+            links[target].update(challengers)
+            for k in challengers:
+                links[k].add(target)
+    if links:
+        # A fresh import id must not free an identical original from review.
+        # Link each copy to one representative, without inventing directed votes.
+        by_origin = {
+            original_key(row): row.note.id
+            for row in rows
+            if row.note.id in links and row.note.root
+        }
+        for row in rows:
+            n = row.note
+            if n.id in live and n.root:
+                other = by_origin.get(original_key(row))
+                if other is not None and other != n.id:
+                    links[other].add(n.id)
+                    links[n.id].add(other)
+    groups = {}
+    for start in links:
+        if start in groups:
+            continue
+        seen = {start}
+        pending = [start]
+        while pending:
+            for k in links[pending.pop()]:
+                if k not in seen:
+                    seen.add(k)
+                    pending.append(k)
+        members = frozenset(seen)
+        for k in members:
+            groups[k] = members
+    return MappingProxyType(groups)
+
+
 class View:
     """Owner-only view. Never return this whole object to a part or external listener."""
 
@@ -101,7 +141,10 @@ class View:
         for id in sorted(closure(facts)):
             for target in all_live[id].against:
                 objections[target].append(id)
-        self.blocked = frozenset(objections) | frozenset(
+        # Proof remains directional. Use is suspended on *both* sides, even
+        # when a second shelf is disabled or an objection has been archived.
+        self.disputes = _disputes(objections, all_live, rows)
+        self.blocked = frozenset(self.disputes) | frozenset(
             k
             for k, n in live.items()
             if not n.complete
@@ -185,6 +228,13 @@ class View:
             return self._retrievable
         pool = self._eligible if event is None else self._events.get(event, {})
         return closure(pool, witnesses=witnesses)
+
+    def direct_sources(self, ids):
+        """Count distinct declared originals in this delivery, never extra votes from views."""
+        readable = self.readable()
+        return frozenset(
+            self.live[k].source for k in ids if k in readable and self.live[k].root
+        )
 
     def lost(self, removed: frozenset[str], *, require_readable=False):
         """Fixed policy, fixed objections. Removing evidence cannot restore a blocked assertion."""

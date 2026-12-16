@@ -91,6 +91,7 @@ def parser():
             a.add_argument("--match", choices=MATCH_MODES, default="related")
             a.add_argument("--part", required=True)
             a.add_argument("--limit", type=int, default=5)
+            a.add_argument("--subject", help="本次偏好适用的确切对象，例如拿铁")
             a.add_argument(
                 "--inspect", action="store_true", help="供本人查阅待复核材料"
             )
@@ -188,7 +189,7 @@ def run(a):
             scope, a.event, tuple(a.require), tuple(a.optional), max_bytes=a.bytes
         )
         return asdict(prepare(e, req, now=now, present=body.decode("utf8")))
-    h = Horizon(a.valid_at or now, a.known_by or now)
+    h = Horizon(a.valid_at or now, a.known_by or now, getattr(a, "subject", None))
     if a.op == "reading":
         return asdict(reading.plan(e, request, h))
     if a.op == "find":

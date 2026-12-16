@@ -304,17 +304,28 @@ class Change:
     note: Note | None = None
     # Optional operator-supplied provenance. Never ranked as a second fact.
     utterance: str | None = None
+    # A bounded exception may apply to exactly one named subject.
+    subject: str | None = None
 
     def __post_init__(self):
         check(
             self.op
-            in ("add", "correct", "change", "withdraw", "close", "archive", "restore"),
+            in (
+                "add",
+                "correct",
+                "change",
+                "override",
+                "withdraw",
+                "close",
+                "archive",
+                "restore",
+            ),
             "action",
         )
         check(
             self.utterance is None
             or (
-                self.op in ("add", "correct", "change", "withdraw", "close")
+                self.op in ("add", "correct", "change", "override", "withdraw", "close")
                 and text(self.utterance, 4000)
             ),
             "utterance",
@@ -323,11 +334,35 @@ class Change:
         check(
             (
                 type(self.note) is Note
-                if self.op in ("add", "correct", "change")
+                if self.op in ("add", "correct", "change", "override")
                 else self.note is None
             ),
             "note",
         )
+        check(
+            self.subject is None
+            or self.op == "override"
+            and valid_subject(self.subject),
+            "subject",
+        )
+        if self.op == "override":
+            check(
+                self.note.part == "contacts"
+                and self.note.kind == "preference"
+                and self.note.origin == "stated"
+                and self.note.until is not None
+                and self.note.complete
+                and not self.note.references,
+                "override",
+            )
+
+
+def valid_subject(value):
+    return (
+        text(value, 48)
+        and value == value.strip()
+        and not any(ord(c) < 32 for c in value)
+    )
 
 
 @dataclass(frozen=True)
@@ -350,6 +385,8 @@ class Receipt:
 class Horizon:
     valid_at: datetime
     known_by: datetime
+    subject: str | None = None
 
     def __post_init__(self):
         check(instant(self.valid_at) and instant(self.known_by), "time")
+        check(self.subject is None or valid_subject(self.subject), "subject")

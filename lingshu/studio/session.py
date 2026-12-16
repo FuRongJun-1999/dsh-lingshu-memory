@@ -69,6 +69,18 @@ def _card(row, view, review, readable):
         "score": score,
         "complete": n.complete,
         "prior": public_id(row.predecessor, visible),
+        "override_of": public_id(row.override_of, visible),
+        "subject": row.subject,
+        "can_override": (
+            n.part == "contacts"
+            and n.kind == "preference"
+            and row.override_of is None
+            and n.root
+            and n.complete
+            and not n.against
+            and not row.archived
+            and row.state in ("live", "overridden")
+        ),
         "belief": proof.belief if proof else "unknown",
         "use": proof.use if proof else row.state,
         "paths": [
@@ -174,7 +186,12 @@ class Session:
     def _horizon(self, args, now):
         valid = local_day(args.get("at", str(now.date())), now)
         known = local_day(args.get("known", str(now.date())), now)
-        return Horizon(valid, known)
+        subject = (
+            args.get("subject")
+            if args["op"] in ("detail", "state", "omit", "find", "reading")
+            else None
+        )
+        return Horizon(valid, known, subject)
 
     def request(self, args):
         with self._lock:
@@ -264,7 +281,8 @@ class Session:
                 return run(e, args["input"], expected=args["head"], now=now)
             if op == "find" and args.get("order", "all") != "all":
                 check(
-                    horizon == Horizon(now, now) and args.get("history") is False,
+                    horizon == Horizon(now, now, horizon.subject)
+                    and args.get("history") is False,
                     "historical",
                 )
             if op in ("skill", "packet"):
@@ -382,21 +400,74 @@ class Session:
             check(order in ("all", "verified", "attention"), "query")
             query = Query(
                 args["phrase"],
-                50,
-                262144,
+                args.get("limit", 50),
+                args.get("bytes", 262144),
                 inspect=order == "all",
                 history=args["history"],
             )
+            scoped = (
+                e.focus(view, query.phrase) if query.limit and query.max_bytes else view
+            )
+            if scoped is None:
+                return {
+                    "ids": [],
+                    "omitted": 0,
+                    "failed": [],
+                    "ambiguous": True,
+                    "review_limited": False,
+                    "matched": 0,
+                    "weak": 0,
+                    "duplicates": 0,
+                    "disputed": False,
+                    "evidence_count": 0,
+                    "subject": None,
+                    "flags": {},
+                }
+            view = scoped
             results = [(p, e.in_view(p, query, view)) for p in self.enabled]
             hits = [h for p, r in results for h in r.hits]
-            hits.sort(key=lambda h: -h.score)
-            ids = [h.document.id for h in hits]
+            hits.sort(key=lambda h: (h.use == "candidate", -h.score))
+            # Rank a disputed set by its best match and keep the visible
+            # members adjacent even when they have different lexical scores.
+            units = {}
+            for h in hits:
+                k = h.document.id
+                units.setdefault(view.disputes.get(k, k), []).append(k)
+            group_ids = {
+                k: i
+                for i, group in enumerate(
+                    (key for key in units if isinstance(key, frozenset)), start=1
+                )
+                for k in units[group]
+            }
+            ids = [k for unit in units.values() for k in unit]
             if order == "attention":
                 from ..plugins.attention import order as rerank
 
                 ids = [p.id for p in rerank(view, query.phrase, hits)]
+            readable = view.readable()
             return {
                 "ids": ids,
+                "flags": {
+                    h.document.id: {
+                        "use": h.use,
+                        "dispute": group_ids.get(h.document.id),
+                        "belief": h.belief,
+                        "state": view.editions[h.document.id].state,
+                        "readable": h.document.id in readable and h.use == "ready",
+                    }
+                    for h in hits
+                },
+                "subject": view.horizon.subject,
+                "ambiguous": False,
+                "matched": sum(r.matched for p, r in results),
+                "weak": sum(r.weak for p, r in results),
+                "duplicates": sum(r.duplicates for p, r in results),
+                "disputed": any(r.disputes for p, r in results),
+                "review_limited": any(r.review_limited for p, r in results),
+                "evidence_count": len(
+                    view.direct_sources(h.document.id for h in hits if h.use == "ready")
+                ),
                 "omitted": sum(r.omitted for p, r in results),
                 "failed": [p for p, r in results if r.status == "invalid"],
             }

@@ -36,6 +36,7 @@ ASSETS = {
     "network.js": "text/javascript",
     "practices.js": "text/javascript",
     "reading.js": "text/javascript",
+    "recall.js": "text/javascript",
     "rhythm.css": "text/css",
     "rhythm.js": "text/javascript",
     "theme.css": "text/css",

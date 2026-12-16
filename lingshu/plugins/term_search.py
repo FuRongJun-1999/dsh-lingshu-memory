@@ -6,7 +6,7 @@ from collections import Counter
 from math import log1p
 
 from ..kernel.parts import Match
-from .search import clean
+from .search import clean, names_of
 
 
 def terms(s):
@@ -37,7 +37,7 @@ def distinctive(phrase, docs, at):
     seen = Counter()
     for doc in docs:
         counts = terms(doc.body)
-        for value in (doc.title, doc.event, *doc.tags):
+        for value in names_of(doc):
             extra = terms(value)
             counts.update(extra)
             counts.update(extra)
@@ -61,9 +61,9 @@ def distinctive(phrase, docs, at):
         # arbitrary ranking units out of any importance or confidence display.
         if q == clean(doc.title):
             strength = 1000000
-        elif q in tuple(clean(x) for x in (doc.event, *doc.tags)):
+        elif q in tuple(clean(x) for x in names_of(doc)[1:]):
             strength += 8
-        elif any(q in clean(x) for x in (doc.title, doc.event, *doc.tags, doc.body)):
+        elif any(q in clean(x) for x in (*names_of(doc), doc.body)):
             strength += 4
         scored.append(Match(doc.id, strength))
     return tuple(scored)
@@ -75,9 +75,7 @@ def literal(phrase, docs, at):
     from .search import lexical
 
     eligible = tuple(
-        d
-        for d in docs
-        if any(q in clean(t) for t in (d.title, d.event, *d.tags, d.body))
+        d for d in docs if any(q in clean(t) for t in (*names_of(d), d.body))
     )
     return lexical(q, eligible, at)
 
@@ -92,9 +90,7 @@ def anchored(phrase, docs, at):
         d
         for d in docs
         if any(
-            t in field
-            for field in map(clean, (d.title, d.event, *d.tags, d.body))
-            for t in pairs
+            t in field for field in map(clean, (*names_of(d), d.body)) for t in pairs
         )
     )
     return distinctive(q, eligible, at)

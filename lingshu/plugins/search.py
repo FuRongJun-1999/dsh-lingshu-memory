@@ -20,13 +20,17 @@ def tokens(text):
     return {s[i : i + 2] for i in range(len(s) - 1)}
 
 
+def names_of(doc):
+    return (doc.title, doc.event, *doc.tags) + ((doc.subject,) if doc.subject else ())
+
+
 def lexical(phrase, docs, at):
     """Match title, event and body, with explicit host aliases. No sentiment inference."""
     q = clean(phrase)
     qgrams = tokens(q)
     answers = []
     for doc in docs:
-        names = tuple(clean(x) for x in (doc.title, doc.event, *doc.tags))
+        names = tuple(clean(x) for x in names_of(doc))
         body = clean(doc.body)
         if not q:
             score = 1
@@ -58,6 +62,7 @@ class Shelf:
     scorer: object = lexical
     api: int = 1
     kind_labels: tuple[tuple[str, str], ...] = ()
+    review_rank: object = None
 
     def rank(self, phrase, candidates, at):
         return self.scorer(phrase, candidates, at)
@@ -70,12 +75,20 @@ def builtins(mode="related"):
     from .contacts import CONTACTS
     from .diary import DIARY
     from .library import LIBRARY
+    from .preference import assess
     from .term_search import anchored, distinctive, literal
 
     check(mode in MATCH_MODES, "match_mode")
-    score = {"exact": literal, "related": anchored, "broad": distinctive}[mode]
+    ranker = {"exact": literal, "related": anchored, "broad": distinctive}[mode]
+
+    def score(phrase, docs, at):
+        return assess(phrase, docs, ranker(phrase, docs, at), expand=mode != "exact")
+
     return Registry(
-        tuple(replace(reader, scorer=score) for reader in (DIARY, LIBRARY, CONTACTS))
+        tuple(
+            replace(reader, scorer=score, review_rank=score)
+            for reader in (DIARY, LIBRARY, CONTACTS)
+        )
     )
 
 

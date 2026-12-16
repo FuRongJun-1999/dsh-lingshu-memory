@@ -89,6 +89,173 @@ class BrowserTests(unittest.TestCase):
         self.q("#save").click()
         expect(self.q("#write")).to_have_count(0)
 
+    def _recall_store(self, *notes):
+        from lingshu.adapters.journal import MemoryStore
+        from lingshu.kernel import Change, Scope
+
+        self.session = self.http.session = Session(
+            MemoryStore(Scope("recall", "owner")), clock=lambda: NOW
+        )
+        if notes:
+            self.session.engine().submit(
+                tuple(Change("add", note=n) for n in notes),
+                expected=self.session.store.read().head,
+                known=NOW,
+                token="recall-setup",
+            )
+        self.page.reload()
+        expect(self.q(".hero-copy")).to_be_visible()
+
+    def _search(self, phrase):
+        self.q("#find input").fill(phrase)
+        self.q("#find input").press("Enter")
+        expect(self.q(".recall-review")).to_be_visible()
+        expect(self.q("#main h1")).to_contain_text(phrase)
+
+    def test_recall_temporary_preference_expires_and_replays(self):
+        from datetime import timedelta
+
+        self._recall_store()
+        self.edit_new("contacts", "preference", "默认点单", "咖啡不加糖", "点单")
+        self.submit()
+        self.nav("contacts")
+        self.q(".record").filter(has_text="默认点单").click()
+        self.button("设置临时例外")
+        expect(self.q("[name=until]")).to_have_attribute("required", "")
+        self.q("[name=range]").select_option("one")
+        self.q("[name=subject]").fill("拿铁")
+        self.q("[name=until]").fill("2026-12-16T00:00")
+        self.q("[name=title]").fill("今天点单")
+        self.q("[name=body]").fill("今天加糖")
+        self.submit()
+        self._search("美式不要放方糖")
+        self.button("只看可用")
+        expect(self.q(".record")).to_have_count(1)
+        expect(self.q(".record")).to_contain_text("默认点单")
+        self._search("拿铁加糖")
+        expect(self.q(".recall-review")).to_contain_text("当前按此对象核对 · 拿铁")
+        expect(self.q(".record")).to_contain_text("今天点单")
+        self.q(".record").click()
+        expect(self.q(".recall-link")).to_contain_text("默认点单")
+        expect(self.q(".original")).to_have_text("今天加糖")
+        expect(self.q(".recall-track")).to_contain_text("到期重查默认偏好")
+        expect(self.q("#panel [data-action=locate]")).to_have_count(0)
+        self.q(".recall-link .jump").click()
+        expect(self.q(".original")).to_have_text("咖啡不加糖")
+        expect(self.q(".recall-link")).to_contain_text("今天点单")
+        self.page.keyboard.press("Escape")
+        head = self.session.store.read().head
+        self.session.clock = lambda: NOW + timedelta(hours=2)
+        self.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(self.q(".record")).to_have_count(0)
+        self._search("无糖拿铁")
+        expect(self.q(".record")).to_contain_text("默认点单")
+        self._search("拿铁加糖")
+        self.q("#at").fill("2026-12-15")
+        self.q("#at").press("Tab")
+        expect(self.q(".record")).to_contain_text("今天点单")
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_recall_disputes_stay_together_under_item_and_utf8_limits(self):
+        from lingshu.kernel import Note
+
+        self._recall_store(
+            Note("yes", "diary", "message", "早班", "轮渡开航", "轮渡", NOW, "pier"),
+            Note(
+                "no",
+                "diary",
+                "message",
+                "晚报",
+                "轮渡停航",
+                "轮渡",
+                NOW,
+                "desk",
+                against=("yes",),
+            ),
+        )
+        self._search("轮渡")
+        metrics = self.q(".recall-metrics dd")
+        expect(metrics).to_have_text(["2", "0", "2", "0"])
+        expect(self.q(".recall-review")).to_contain_text("相互反驳")
+        expect(self.q(".record .tag")).to_have_text(["争议组 1", "争议组 1"])
+        self.q(".recall-review summary").click()
+        self.q("#recall-limits [name=limit]").fill("1")
+        self.button("按此上限核对")
+        expect(self.q(".record")).to_have_count(0)
+        expect(self.q(".recall-review")).to_contain_text("超出当前范围或上限")
+        self.q("#recall-limits [name=limit]").fill("2")
+        self.q("#recall-limits [name=bytes]").fill("23")
+        self.button("按此上限核对")
+        expect(self.q(".recall-metrics dd")).to_have_text(["2", "0", "0", "0"])
+        self.q("#recall-limits [name=bytes]").fill("24")
+        self.button("按此上限核对")
+        expect(self.q(".record")).to_have_count(2)
+        self.button("只看可用")
+        expect(self.q(".record")).to_have_count(0)
+        expect(self.q(".recall-review")).to_contain_text("相互反驳")
+        self.button("恢复默认上限")
+        expect(self.q(".recall-review details")).not_to_have_attribute("open", "")
+
+    def test_recall_page_boundary_and_one_sided_phrase_keep_peers_together(self):
+        from dataclasses import replace
+        from datetime import timedelta
+
+        from lingshu.kernel import Note
+
+        n = Note("first", "diary", "message", "轮渡", "开航", "渡口", NOW, "pier")
+        self._recall_store(
+            *(replace(n, id=f"n{i}", source=f"s{i}") for i in range(49)),
+            replace(n, occurred=NOW - timedelta(hours=1)),
+            replace(n, id="opposite", title="更新", body="停航", against=("first",)),
+            replace(n, id="after", occurred=NOW - timedelta(hours=2)),
+        )
+        self._search("轮渡")
+        self.q(".recall-review summary").click()
+        self.q("#recall-limits [name=limit]").fill("52")
+        self.button("按此上限核对")
+        expect(self.q(".record")).to_have_count(51)
+        expect(self.q(".record").nth(49)).to_contain_text("争议组 1")
+        expect(self.q(".record").nth(50)).to_contain_text("争议组 1")
+        self.q(".row-pages select").first.select_option("1")
+        expect(self.q(".record")).to_have_count(1)
+        expect(self.q(".record")).to_have_attribute("data-id", "after")
+
+    def test_recall_source_units_and_weak_hits_on_mobile(self):
+        from dataclasses import replace
+
+        from lingshu.kernel import Note
+
+        n = Note(
+            "a", "contacts", "preference", "咖啡", "咖啡不加糖", "饮品", NOW, "receipt"
+        )
+        self._recall_store(
+            n,
+            replace(n, id="b"),
+            replace(n, id="c"),
+            replace(n, id="d", title="可乐", body="无糖可乐", source="another"),
+        )
+        self._search("无糖咖啡")
+        metrics = self.q(".recall-metrics dd")
+        expect(metrics).to_have_text(["4", "1", "4", "1"])
+        self.q('.record[data-id="d"]').click()
+        expect(self.q("#panel")).to_contain_text("不计作本次证据")
+        expect(self.q("#panel")).not_to_contain_text("有可用依据")
+        self.page.keyboard.press("Escape")
+        self.button("只看可用")
+        expect(metrics).to_have_text(["4", "1", "1", "1"])
+        expect(self.q(".recall-review")).to_contain_text("合并显示的重复记录 · 2")
+        self.button("按关注排序")
+        expect(metrics).to_have_text(["4", "1", "1", "1"])
+        self.page.set_viewport_size({"width": 360, "height": 800})
+        self.q(".recall-review summary").click()
+        expect(self.q("#recall-limits")).to_be_visible()
+        self.assertLessEqual(
+            self.page.evaluate("document.documentElement.scrollWidth"), 360
+        )
+        self._search("月球地形")
+        expect(metrics).to_have_text(["0", "0", "0", "0"])
+        expect(self.q(".empty")).to_contain_text("没有找到匹配的记录")
+
     def test_locale_tables_have_independent_keys_and_one_default(self):
         for name in ASSETS:
             if name.endswith(".js"):
@@ -111,7 +278,7 @@ class BrowserTests(unittest.TestCase):
                 "stale_settings duplicate_id missing_reference not_promise "
                 "unconfirmed_revision trial_lineage time effective_time trial "
                 "journal_limit missing_target future_observation due protected paused "
-                "unknown_method content paths session integrity unavailable invalid"
+                "unknown_method content paths session integrity unavailable invalid subject override override_overlap"
             ),
             "views": (
                 "atlas home map evolution skills handover plugin diary library "
@@ -125,11 +292,16 @@ class BrowserTests(unittest.TestCase):
             "statuses": (
                 "ready review incomplete missing unknown supported conflict refuted "
                 "superseded closed expired live clear challenged partial blocked "
-                "found budget unavailable invalid"
+                "found budget unavailable invalid candidate overridden conditional"
             ),
             "marks": "personal review duty",
-            "operations": "new correct change trial challenge close archive restore withdraw",
-            "parameters": "paths costs uses states",
+            "operations": "new correct change override trial challenge close archive restore withdraw",
+            "parameters": "paths costs uses states subject",
+            "recall": (
+                "action save label applies item general name example until base original "
+                "confirm ambiguity dispute weak held summary matched weakCount displayed "
+                "sources help copies budget items bytes apply restore recheck checking group omitted inspect stage"
+            ),
             "questions": "close archive restore withdraw",
             "buttons": "cancel close archive restore withdraw",
         }

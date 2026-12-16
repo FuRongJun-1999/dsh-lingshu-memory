@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import datetime
+from itertools import chain
 from typing import Protocol
 
 from .model import (
@@ -96,7 +97,7 @@ def change_from(data):
     check(
         type(data) is dict
         and "op" in data
-        and set(data) <= {"op", "target", "note", "utterance"},
+        and set(data) <= {"op", "target", "note", "utterance", "subject"},
         "change_fields",
     )
     raw = data.get("note")
@@ -105,6 +106,7 @@ def change_from(data):
         data.get("target"),
         None if raw is None else note_from(raw),
         data.get("utterance"),
+        data.get("subject"),
     )
 
 
@@ -124,12 +126,38 @@ def _descendants(target, successor):
         target = successor.get(target)
 
 
+# Only exact original imports are interchangeable. Preserve distinct views
+# and avoid sharing an exception with a successor or a different source.
+_VIEW_FIELDS = tuple(f.name for f in fields(Note) if f.name != "id")
+
+
+def _original(note, prior, utterance):
+    return prior, utterance, tuple(getattr(note, key) for key in _VIEW_FIELDS)
+
+
+def original_key(row):
+    return (
+        row.override_of,
+        row.subject,
+        _original(row.note, row.predecessor, row.utterance),
+    )
+
+
+def _preference_key(note, prior, utterance):
+    if note.part == "contacts" and note.kind == "preference" and prior is None:
+        return _original(note, prior, utterance)
+    return note.id
+
+
 class _Index:
     """Rebuilt during verified replay. Never persisted or trusted separately."""
 
     def __init__(self):
         self.items = {}
         self.successor = {}
+        self.temporary = set()
+        self.windows = {}
+        self.defaults = {}
         self.closed = set()
         self.archived = set()
         self.withdrawn = set()
@@ -146,8 +174,15 @@ class _Index:
                         n.trial.version,
                         n.trial.split,
                     )
-                if c.target:
-                    self.successor[c.target] = n.id
+                if c.op == "override":
+                    self.temporary.add(n.id)
+                    scope = (self.defaults[c.target], c.subject)
+                    self.windows.setdefault(scope, []).append(c)
+                else:
+                    if n.part == "contacts" and n.kind == "preference":
+                        self.defaults[n.id] = _preference_key(n, c.target, c.utterance)
+                    if c.target:
+                        self.successor[c.target] = n.id
             elif c.op == "close":
                 self.closed.update(_descendants(c.target, self.successor))
             elif c.op == "withdraw":
@@ -177,6 +212,7 @@ class _Index:
         )
         withdrawn = {c.target for c in changes if c.op == "withdraw"}
         assignments = {}
+        proposed = {}
         for c in changes:
             n = c.note
             if n:
@@ -209,7 +245,36 @@ class _Index:
             k = c.target
             check(k in self.items and k not in self.withdrawn, "missing_target")
             old = self.items[k]
-            if c.op in ("correct", "change"):
+            if c.op == "override":
+                # An exception is tied to one exact default, never to its successors.
+                check(
+                    (old.part, old.kind, old.event) == (n.part, n.kind, n.event)
+                    and old.root
+                    and old.complete
+                    and not old.against
+                    and k not in self.temporary
+                    and k not in self.archived
+                    and not self._ended(k, n.occurred)
+                    and old.occurred <= n.occurred
+                    and (old.until is None or n.until <= old.until),
+                    "override",
+                )
+                scope = (self.defaults[k], c.subject)
+                batch = proposed.setdefault(scope, [])
+                for existing in chain(self.windows.get(scope, ()), batch):
+                    check(
+                        existing.note.id in self.withdrawn
+                        or existing.note.id in withdrawn
+                        or existing.target in self.withdrawn
+                        or existing.target in withdrawn
+                        or self._ended(existing.target, n.occurred)
+                        or n.until <= existing.note.occurred
+                        or n.occurred >= existing.note.until,
+                        "override_overlap",
+                    )
+                batch.append(c)
+            elif c.op in ("correct", "change"):
+                check(k not in self.temporary, "override")
                 check(k not in self.successor and k not in self.closed, "stale_target")
                 check(
                     (n.part, n.kind, n.event) == (old.part, old.kind, old.event),
@@ -255,6 +320,8 @@ def _change_data(change):
     raw = asdict(change)
     if change.utterance is None:
         del raw["utterance"]
+    if change.subject is None:
+        del raw["subject"]
     return raw
 
 
@@ -401,6 +468,8 @@ class Edition:
     state: str
     archived: bool
     utterance: str | None = None
+    override_of: str | None = None
+    subject: str | None = None
 
 
 def project(log: Ledger, horizon: Horizon):
@@ -410,6 +479,8 @@ def project(log: Ledger, horizon: Horizon):
     replaced = set()
     closed = set()
     successor = {}
+    temporary = {}
+    active = {}
     rows = []
     for rev, commit in enumerate(log.commits, 1):
         for c in commit.changes:
@@ -421,6 +492,11 @@ def project(log: Ledger, horizon: Horizon):
                 archived.discard(c.target)
             if commit.known > horizon.known_by:
                 continue
+            if c.op == "override":
+                if c.note.occurred <= horizon.valid_at:
+                    temporary[c.note.id] = c
+                    rows.append((c.note, commit.known, rev, None, c.utterance))
+                continue
             if c.note and c.target:
                 successor[c.target] = c.note.id
             if c.note is not None and c.note.occurred <= horizon.valid_at:
@@ -429,9 +505,33 @@ def project(log: Ledger, horizon: Horizon):
                 rows.append((c.note, commit.known, rev, c.target, c.utterance))
             if c.op == "close" and commit.known <= horizon.valid_at:
                 closed.update(_descendants(c.target, successor))
+    # Withdrawal is retroactive. Only resolve windows after seeing the full
+    # journal. A specific subject wins over the unqualified window, regardless
+    # of arrival order. Overlap at the same specificity is rejected on write.
+    defaults = (
+        {
+            n.id: _preference_key(n, prior, utterance)
+            for n, _, _, prior, utterance in rows
+            if n.part == "contacts" and n.kind == "preference" and n.id not in temporary
+        }
+        if temporary
+        else {}
+    )
+    for k, c in temporary.items():
+        target = defaults[c.target]
+        if (
+            k not in hidden
+            and c.target not in hidden
+            and c.target not in replaced
+            and horizon.valid_at < c.note.until
+            and (c.subject is None or c.subject == horizon.subject)
+            and (target not in active or c.subject is not None)
+        ):
+            active[target] = k
     result = []
     for n, known, rev, prior, utterance in rows:
-        if n.id in hidden:
+        exception = temporary.get(n.id)
+        if n.id in hidden or (exception and exception.target in hidden):
             continue
         state = "live"
         if n.id in replaced:
@@ -440,6 +540,12 @@ def project(log: Ledger, horizon: Horizon):
             state = "closed"
         elif n.until and horizon.valid_at >= n.until:
             state = "expired"
+        elif defaults.get(n.id) in active:
+            state = "overridden"
+        elif exception and exception.target in replaced:
+            state = "superseded"
+        elif exception and active.get(defaults[exception.target]) != n.id:
+            state = "conditional"
         result.append(
             Edition(
                 n,
@@ -449,6 +555,8 @@ def project(log: Ledger, horizon: Horizon):
                 state,
                 n.id in archived,
                 utterance if prior not in hidden else None,
+                exception.target if exception else None,
+                exception.subject if exception else None,
             )
         )
     return tuple(result)

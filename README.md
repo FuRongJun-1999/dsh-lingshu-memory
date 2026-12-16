@@ -33,13 +33,14 @@ python -X utf8 -B -m lingshu studio --open
 | 关系画布 → 按预算复核 | 时间只够读三条时，怎样从多条路线选出 216 字节的完整原件 |
 | 记忆演化 → 识别变化 → 读书会 | 比一比“原先就写错了”和“刚刚改期”，再看集合提醒还缺什么 |
 | 记忆演化 → 分层调阅 → 周报交接 | 从地址读到完整依据，整理出两套可以分别核对的交付条件 |
+| [联系人 → 临时例外与检索核对](docs/STUDIO_RECALL.md) | 今天拿铁加糖，明天恢复默认。试试在 23 和 24 字节的限额下核对两条相反的渡船通知 |
 | 记忆演化 → 技能资产、关注反馈 | 把经验做成清单，试一次失败迁移，再看关注会改变谁的检索位置 |
 | 方法与技能 → 文件交付核验 | 七种候选怎样剩下一种，换任务后又为什么失败一次 |
 | 交接复核 → 减少读取次数 | 哪些条件已查、哪些没有机会读、下轮材料装得下多少 |
 
 [从一句话到可复用的方法](docs/MEMORY_STUDIO.md) · **[人物经历树图解](docs/PERSON_LIFE.md)** · [经历树接口](docs/PERSON_LIFE_API.md) · **[联系人关系网图解](docs/CONTACT_NETWORK.md)** · [关系网接口](docs/CONTACT_NETWORK_API.md) · **[六步记忆演化图解](docs/MEMORY_EVOLUTION.md)** · [演化接口](docs/MEMORY_EVOLUTION_API.md) · [内核与插件接口](docs/KERNEL_PLUGINS.md) · [逐项功能对照](docs/STUDIO_COVERAGE.md) · [实验与复跑](docs/STUDIO_EVIDENCE.md)
 
-在独立环境运行 `python -m pip install .` 后，可用 `lingshu-desktop` 打开选择窗口，或用 `lingshu studio --open` 进入练习。安装包版本 `1.0.6.dev0` 标识试行中的开发构建。
+在独立环境运行 `python -m pip install .` 后，可用 `lingshu-desktop` 打开选择窗口，或用 `lingshu studio --open` 进入练习。安装包版本 `1.0.6.dev1` 标识试行中的开发构建。
 
 > **请先用示例**　关闭本机服务会清空示例。要保留本地数据，请按教程另建专用目录。工作台为单人本机明文预览，不接管旧影子库，不自动调用模型或外发消息。宿主身份核验、掉电恢复、多机同步和生产运行时均未验收。
 

@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from types import MappingProxyType
 from typing import Protocol
 
 from framework.review_bundle import Budget, Node, read_bundle
 
-from .ledger import Store, check_batch
+from .ledger import Store, check_batch, original_key
 from .model import Horizon, Scope, check, key, keys, number, text
 from .proof import View
 
@@ -25,6 +25,7 @@ class Document:
     occurred: datetime
     due: datetime | None
     role: str
+    subject: str | None = None
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,7 @@ class Plan:
 class Match:
     id: str
     score: float
+    candidate_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -131,6 +133,13 @@ class Result:
     matched: int = 0
     bytes_used: int = 0
     omitted: int = 0
+    # Review material is never returned as ordinary usable evidence.
+    disputes: int = 0
+    reviews: tuple[tuple[Hit, ...], ...] = ()
+    evidence_count: int = 0
+    duplicates: int = 0
+    weak: int = 0
+    review_limited: bool = False
 
 
 class Registry:
@@ -152,7 +161,10 @@ class Registry:
                 and text(r.label, 40)
                 and keys(r.kinds)
                 and r.kinds
-                and callable(r.rank),
+                and callable(r.rank)
+                and (
+                    getattr(r, "review_rank", None) is None or callable(r.review_rank)
+                ),
                 "plugin",
             )
             names = getattr(r, "kind_labels", ())
@@ -187,9 +199,18 @@ class Registry:
         return Registry(tuple(self.readers[k] for k in names))
 
 
-def document(n):
+def document(n, subject=None):
     return Document(
-        n.id, n.kind, n.title, n.body, n.event, n.tags, n.occurred, n.due, n.role
+        n.id,
+        n.kind,
+        n.title,
+        n.body,
+        n.event,
+        n.tags,
+        n.occurred,
+        n.due,
+        n.role,
+        subject,
     )
 
 
@@ -260,6 +281,23 @@ class Engine:
         )
         check(self._load().head == view.head, "stale_snapshot")
 
+    def focus(self, view, phrase):
+        """Select a named exception only when the phrase identifies one scope."""
+        if view.horizon.subject is not None or not phrase:
+            return view
+        names = {
+            row.subject
+            for row in view.history
+            if row.subject and row.state == "conditional" and row.subject in phrase
+        }
+        if not names:
+            return view
+        if len(names) > 1:
+            return None
+        focused = self.snapshot(replace(view.horizon, subject=next(iter(names))))
+        check(focused.head == view.head, "stale_snapshot")
+        return focused
+
     def in_view(self, part, query, view, *, slot=None):
         check(key(part) and type(query) is Query and type(view) is View, "query")
         check(slot is None or type(slot) is Slot and slot.part == part, "slot")
@@ -275,6 +313,10 @@ class Engine:
         if reader is None:
             return Result("unavailable")
         self.validate(view)
+        if slot is None:
+            view = self.focus(view, query.phrase)
+            if view is None:
+                return Result("review")
         # A same-event leaf can only cite evidence grounded within that
         # event. Apply this before any ranking or per-leaf limit.
         eligible = (
@@ -282,72 +324,41 @@ class Engine:
             if slot is not None and slot.same_event
             else view.readable()
         )
-        docs = {}
+        docs, pending, enabled_groups = {}, {}, {}
+        review_rank = getattr(reader, "review_rank", None)
         for row in view.history:
             n = row.note
             if n.part != part or (
                 not query.history and (row.archived or row.state != "live")
             ):
                 continue
+            pool = docs
             if not query.inspect and n.id not in eligible:
-                continue
+                # Third party rankers keep their original, readable-only input.
+                # Opt-in review is isolated from normal ranking and task slots.
+                group = view.disputes.get(n.id)
+                if slot or not group or review_rank is None:
+                    continue
+                if group not in enabled_groups:
+                    enabled_groups[group] = group <= view.live.keys()
+                if not enabled_groups[group]:
+                    continue
+                pool = pending
             if slot and not slot.accepts(n, query.phrase):
                 continue
             if n.kind not in reader.kinds:
                 return Result("invalid")
-            docs[n.id] = document(n)
+            pool[n.id] = document(n, row.subject)
         try:
-            proposals = reader.rank(
-                query.phrase, tuple(docs.values()), view.horizon.valid_at
-            )
-            check(type(proposals) is tuple and len(proposals) <= len(docs), "proposal")
-            seen = set()
-            for r in proposals:
-                check(
-                    type(r) is Match
-                    and key(r.id)
-                    and r.id in docs
-                    and r.id not in seen
-                    and number(r.score),
-                    "proposal",
-                )
-                seen.add(r.id)
+            proposals = _propose(reader.rank, query, docs, view.horizon)
+            if pending:
+                proposals += _propose(review_rank, query, pending, view.horizon)
+                docs.update(pending)
         except Exception:  # noqa: BLE001 - isolate failures at the trusted plugin boundary
             # Do not expose arbitrary code's error string or partial results.
             return Result("invalid")
         self.validate(view)
-        matches = sorted(proposals, key=lambda r: r.id)
-        matches.sort(key=lambda r: (r.score, docs[r.id].occurred), reverse=True)
-        selected = []
-        used = 0
-        for hit in matches:
-            doc = docs[hit.id]
-            cost = len(doc.body.encode("utf8"))
-            if len(selected) >= query.limit:
-                break
-            if used + cost > query.max_bytes:
-                continue
-            used += cost
-            proof = view.proofs.get(doc.id)
-            selected.append(
-                Hit(
-                    doc,
-                    proof.belief if proof else "unknown",
-                    proof.use if proof else view.editions[doc.id].state,
-                    hit.score,
-                )
-            )
-        skipped = len(matches) - len(selected)
-        status = (
-            "unknown"
-            if not matches
-            else "budget"
-            if not selected
-            else "partial"
-            if skipped
-            else "found"
-        )
-        return Result(status, tuple(selected), len(matches), used, skipped)
+        return _select(view, query, docs, proposals)
 
     def bundle(
         self,
@@ -401,7 +412,7 @@ class Engine:
                 "found"
                 if result.hits
                 else "unavailable"
-                if result.status in ("paused", "budget")
+                if result.status in ("paused", "budget", "review")
                 else result.status
             )
             return state, result.hits
@@ -410,3 +421,125 @@ class Engine:
         if view is not None:
             self.validate(view)
         return parts, tuple(receipts)
+
+
+def _propose(ranker, query, docs, horizon):
+    proposals = ranker(query.phrase, tuple(docs.values()), horizon.valid_at)
+    check(type(proposals) is tuple and len(proposals) <= len(docs), "proposal")
+    seen = set()
+    for r in proposals:
+        check(
+            type(r) is Match
+            and key(r.id)
+            and r.id in docs
+            and r.id not in seen
+            and number(r.score)
+            and type(r.candidate_only) is bool,
+            "proposal",
+        )
+        seen.add(r.id)
+    return proposals
+
+
+def _select(view, query, docs, proposals):
+    """Classify candidates, then budget whole disputes and ordinary evidence."""
+    ranked = sorted(proposals, key=lambda m: m.id)
+    ranked.sort(
+        key=lambda m: (not m.candidate_only, m.score, docs[m.id].occurred), reverse=True
+    )
+    scores = {m.id: m.score for m in ranked}
+    candidates = {m.id for m in ranked if m.candidate_only}
+    hits = []
+    reviews = []
+    selected = set()
+    copies = set()
+    groups = set()
+    limited = False
+    charged = omitted = used = duplicates = 0
+    for match in ranked:
+        k = match.id
+        group = view.disputes.get(k)
+        if group:
+            if group in groups:
+                continue
+            groups.add(group)
+            # Do not export another shelf's content, identifiers or sizes.
+            visible = group.intersection(docs)
+            limited |= visible != group
+            if not query.inspect and visible != group:
+                omitted += len(visible)
+                continue
+            keys_in_unit = [k, *sorted(visible - {k})]
+        else:
+            if not query.inspect:
+                if k in candidates:
+                    continue
+                row = view.editions[k]
+                n = row.note
+                if n.root and not n.against:
+                    # Collapse only interchangeable editions. A different view of
+                    # this source still has its own address and reading cost.
+                    signature = original_key(row)
+                    if signature in copies:
+                        duplicates += 1
+                        continue
+                    copies.add(signature)
+            keys_in_unit = [k]
+        size = len(keys_in_unit)
+        if charged + size > query.limit:
+            limited |= bool(group)
+            omitted += size
+            continue
+        cost = sum(len(docs[ref].body.encode("utf8")) for ref in keys_in_unit)
+        if used + cost > query.max_bytes:
+            limited |= bool(group)
+            omitted += size
+            continue
+        unit = []
+        for ref in keys_in_unit:
+            proof = view.proofs.get(ref)
+            use = proof.use if proof else view.editions[ref].state
+            if group:
+                use = "review"
+            elif ref in candidates:
+                use = "candidate"
+            elif use == "ready":
+                selected.add(ref)
+            unit.append(
+                Hit(
+                    docs[ref],
+                    proof.belief if proof else "unknown",
+                    use,
+                    scores.get(ref, 0),
+                )
+            )
+        if group and not query.inspect:
+            reviews.append(tuple(unit))
+        else:
+            hits.extend(unit)
+        charged += size
+        used += cost
+    weak = len(candidates - view.disputes.keys())
+    if not ranked:
+        status = "unknown"
+    elif not hits and (groups or weak and not omitted):
+        status = "review"
+    elif not hits:
+        status = "budget"
+    elif omitted or groups and not query.inspect:
+        status = "partial"
+    else:
+        status = "found"
+    return Result(
+        status,
+        tuple(hits),
+        charged + omitted + duplicates + (0 if query.inspect else weak),
+        used,
+        omitted,
+        disputes=len(groups),
+        reviews=tuple(reviews),
+        evidence_count=len(view.direct_sources(selected)),
+        duplicates=duplicates,
+        weak=weak,
+        review_limited=limited,
+    )
