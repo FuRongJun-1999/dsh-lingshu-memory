@@ -305,6 +305,7 @@ export function mountNetwork(ctx) {
       <div class="net-id"><span class="net-avatar">${h(Array.from(p.name)[0])}</span>
        <div class="grow"><h2>${h(p.name)}</h2><small>${p.caption ? h(p.caption) + ' · ' : ''}#${h(p.code)}</small></div>
        ${writable(button('edit', '编辑', 'edit', 'subtle'))}</div>
+      ${data.life ? button('life', '查看人物经历树', 'life', 'subtle') : ''}
       ${p.aliases.length ? `<small>别名　${h(p.aliases.join('、'))}</small>` : ''}
       <div class="net-row net-context">${tag(p.id === state.start ? '中心人物' : '已选择', 'good')}
       ${p.id === state.start ? tag(stateLabel[result.status], result.status === 'disputed' ? 'amber' : '') : button('focus', '设为中心', 'target', 'subtle', p.id)}</div>
@@ -519,6 +520,7 @@ export function mountNetwork(ctx) {
         f.elements[k].value = v;
       f.onchange();
     }
+    if (key === 'life' && data.life && person) return ctx.openLife(person.id);
     if (key === 'directory') edit.directory();
     if (key === 'person' || key === 'edge')
       return select({ kind: key === 'edge' ? 'relation' : 'person', id }, true);

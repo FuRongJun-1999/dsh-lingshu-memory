@@ -7,10 +7,30 @@ from dataclasses import asdict
 from ..kernel import Change, Horizon, Note
 from ..kernel.ledger import sequence
 from ..kernel.model import check, key, parse_time, text
+from .biography import Biography, sources
 from .contact_records import Item, Person, Relation, annotate, identifier
+from .life_events import record_experience, save_experience
 from .network import Network, category, source_ok
 
 READ = {
+    "person_life": (
+        ("person",),
+        (
+            "group",
+            "order",
+            "since",
+            "through",
+            "topic",
+            "matter",
+            "offset",
+            "limit",
+            "locate",
+            "include_inferences",
+        ),
+    ),
+    "life_people": (("source",), ("offset", "limit")),
+    "life_sources": ((), ("query", "matter", "offset", "limit")),
+    "life_review": (("person",), ("offset", "limit")),
     "contact_directory": ((), ("query",)),
     "contact_sources": ((), ("person",)),
     "contact_review": (("person", "matter", "edition"), ()),
@@ -31,6 +51,11 @@ READ = {
 _required, _limits = READ["contact_network"]
 READ["contact_scene"] = (_required, (*_limits, "selected"))
 WRITE = {
+    "save_experience": (("person", "source", "role", "topic"), ("previous",)),
+    "record_experience": (
+        ("title", "body", "matter", "occurred", "origin", "topic", "participants"),
+        (),
+    ),
     "save_person": (("name",), ("caption", "aliases", "previous")),
     "save_relation": (
         ("left", "right", "label", "matter", "symmetric", "evidence"),
@@ -52,7 +77,15 @@ def read(view, request, *, index=None):
     action = args.pop("action", None)
     check(type(action) is str and action in READ, "action")
     _fields(args, *READ[action])
+    if action == "life_sources":
+        return sources(view, **args)
     net = Network(view, index=index)
+    if action == "person_life":
+        return Biography(net).life(**args)
+    if action == "life_people":
+        return Biography(net).people(**args)
+    if action == "life_review":
+        return Biography(net).review(**args)
     if action == "contact_review":
         return net.inspect(**args)
     if action == "contact_references":
@@ -134,6 +167,10 @@ def _relation(
 
 def _changes(net, action, args, token):
     view = net.view
+    if action == "save_experience":
+        return save_experience(net, token, **args)
+    if action == "record_experience":
+        return record_experience(net, token, **args)
     if action == "save_person":
         previous = args.get("previous")
         before = _current(net, previous, Person)[0] if previous is not None else None

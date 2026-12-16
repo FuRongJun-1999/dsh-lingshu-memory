@@ -14,7 +14,8 @@ from ..kernel.ledger import canonical, digest, loads, sequence
 from ..kernel.model import check, key, keys, text
 from .search import clean
 
-KINDS = ("person", "relation", "contact_item")
+NETWORK_KINDS = ("person", "relation", "contact_item")
+KINDS = (*NETWORK_KINDS, "experience")
 
 
 def short(value, limit):
@@ -92,6 +93,22 @@ class Item:
         check(key(self.person) and key(self.source) and text(self.matter, 96), "item")
 
 
+@dataclass(frozen=True)
+class Experience:
+    """An owner's attribution for one person and one exact source edition."""
+
+    person: str
+    source: str
+    matter: str
+    role: str
+    topic: str
+
+    def __post_init__(self):
+        check(key(self.person) and key(self.source) and text(self.matter, 96), "item")
+        check(short(self.role, 24), "role")
+        check(short(self.topic, 32) and clean(self.topic) != "待核推断", "topic")
+
+
 def identifier(view, token, kind):
     check(key(token), "stamp")
     return kind + "-" + digest([view.head, token, kind])[:32]
@@ -116,7 +133,12 @@ def _seal(scope, note, previous):
 
 
 def annotate(view, token, data, *, previous=None, until=None, correct=False):
-    kind = {Person: "person", Relation: "relation", Item: "contact_item"}[type(data)]
+    kind = {
+        Person: "person",
+        Relation: "relation",
+        Item: "contact_item",
+        Experience: "experience",
+    }[type(data)]
     id = identifier(view, token, kind)
     prior = previous.id if previous else None
     note = Note(
@@ -151,6 +173,8 @@ def _decode(row, scope):
     if n.kind == "person":
         fields["aliases"] = sequence(fields["aliases"])
         return Person(**fields)
+    if n.kind == "experience":
+        return Experience(**fields)
     return Item(**fields)
 
 
@@ -161,7 +185,7 @@ def records(view, *, include_expired=False):
     lineage never falls back to a superseded version. Withdrawals are already
     projected out of the view, including when reading an earlier horizon.
     """
-    check(all(("contacts", k) in view.enabled for k in KINDS), "unavailable")
+    check(all(("contacts", k) in view.enabled for k in NETWORK_KINDS), "unavailable")
     versions = {}
     for row in view.controls:
         n = row.note
@@ -182,7 +206,7 @@ def records(view, *, include_expired=False):
                         == (before.left, before.right, before.matter),
                         "control",
                     )
-                if isinstance(data, Item):
+                if isinstance(data, (Item, Experience)):
                     check(
                         (data.person, data.matter) == (before.person, before.matter),
                         "control",

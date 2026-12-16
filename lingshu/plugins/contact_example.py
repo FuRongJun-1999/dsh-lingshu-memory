@@ -2,7 +2,7 @@
 
 from ..kernel import Change, Engine, Horizon, Note, Rejected
 from ..kernel.model import Receipt, check
-from .contact_records import KINDS, Item, Person, Relation, annotate
+from .contact_records import NETWORK_KINDS, Item, Person, Relation, annotate
 
 _SHOW = "星河展览"
 _PREFIX = "contact-demo-"
@@ -11,7 +11,7 @@ _REQUIRED = {
     ("library", "hypothesis"),
     ("contacts", "profile"),
     ("contacts", "promise"),
-    *(("contacts", kind) for kind in KINDS),
+    *(("contacts", kind) for kind in NETWORK_KINDS),
 }
 
 
