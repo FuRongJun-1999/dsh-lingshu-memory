@@ -17,6 +17,7 @@ COMMANDS = [
     [sys.executable, '-B', 'scripts/migration_gate.py'],
     [sys.executable, '-B', 'scripts/workspace_index.py'],
     [sys.executable, '-B', 'scripts/public_guard.py'],
+    [sys.executable, '-B', 'scripts/layer_guard.py'],
     [sys.executable, '-B', '-m', 'unittest', 'discover', '-s', 'tests', '-v'],
 ]
 

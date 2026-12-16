@@ -1,0 +1,133 @@
+# 灵枢 1.0 的代码依赖与迁移复核
+
+[架构总图](<ARCHITECTURE_1.0.md>) · [内核和插件](<KERNEL_PLUGINS.md>) · [检查脚本](<../scripts/layer_guard.py>) · [总门禁](<../scripts/check_all.py>)
+
+## 一　谁能直接去取原件
+
+想象图书馆把办事窗口和书库分开。窗口收到问题，借阅员按读者权限取书。整理主题的人只看交给他的材料。假如主题插件自己跑到书库里找，换掉插件就可能改变可见范围。灵枢把这条分工落实到导入关系，同时用带权限的读写回放核对行为。
+
+```mermaid
+flowchart LR
+  A[桌面或命令行] --> B[组装本机会话]
+  A --> C[启动浏览器服务]
+  C -.请求交给已注入的会话.-> B
+  B --> D[应用与插件]
+  B --> E[账本适配器]
+  D --> F{内核核对范围与证据}
+  E --> F
+  E --> G[文件操作]
+  F --> H[共享判据]
+  D -.禁止直接取件.-> X[直接读取账本文件]
+  style A fill:#dbeafe
+  style B fill:#d5f5e4
+  style C fill:#dbeafe
+  style D fill:#d5f5e4
+  style E fill:#d5f5e4
+  style F fill:#fff0be
+  style G fill:#ece6ff
+  style H fill:#ece6ff
+  style X fill:#ffe3dd
+```
+
+实线从使用方指向它可以导入的部件。虚线标出运行时传递和应拒绝的捷径。浏览器服务使用外部传入的会话，不自行寻找个人目录。插件能提出候选，要读哪份原件仍由内核按当前范围决定。
+
+### 现行分工
+
+下表右栏是仓内直接依赖的允许集合，未列的方向默认禁止。层名与程序输出一致，具体文件可用 `--list` 查看。表内“自身”表示同一层的其他模块。
+
+| 目录或模块 | 层与责任 | 可以导入 |
+|---|---|---|
+| `打开灵枢.py` | `shortcut` 启动按钮 | launcher |
+| `lingshu.desktop`、`lingshu.__main__` | `launcher` 组装入口 | session、http、kernel、plugin、workflow、journal、shared |
+| `lingshu.studio.server` | `http` 浏览器协议 | 仅下文的指定接口 |
+| `lingshu.studio.session` | `session` 组装会话、派发请求 | kernel、plugin、workflow、journal、shared |
+| `lingshu.workflow`、`lingshu.demo` | `workflow` 业务步骤和练习 | 自身、kernel、plugin、shared |
+| `lingshu.plugins.*` | `plugin` 按任务分析材料 | 自身、kernel、shared |
+| `lingshu.kernel` 及子模块 | `kernel` 值对象、账本协议、依据核对 | 自身、shared |
+| `lingshu.adapters.*` | `journal` 账本适配器 | 自身、kernel、disk |
+| `framework.scalars`、`review_bundle`、`date_hint` | `shared` 安装包共享的计数、阅读与日期判据 | 自身 |
+| 其余 `framework.*` | `logic` 参考模型、契约、治理、排序 | 自身、shared |
+| `shadow_runtime.durability` | `disk` 本地文件操作 | 无 |
+| `shadow_runtime.audit`、`writer_status`、`bucket_index`、`word_boundary` | `index` 审计、状态、索引和分词 | 自身、disk、logic、shared |
+| `shadow_runtime.surface` | `surface` 请求构造与检查 | engine、index、disk、logic |
+| `shadow_runtime.host_credentials`、`host_profile`、`host_session`、`shared_host` | `host` 绑定合成身份与连接 | 自身、surface、logic |
+| `shadow_runtime.*_port` | `port` 合成适配端口 | 自身、surface、engine、index、disk、logic、shared |
+| 其余 `shadow_runtime.*` | `engine` 影子库执行与存储 | 自身、index、disk、logic、shared |
+| `sandbox_runtime.*` 中除验收驱动以外的代码 | `sandbox` 合成验收库 | 自身、logic、shared |
+| `scripts.lingshu_cli`、`scripts.lingshu_mcp` | `wire` 影子库传输入口 | surface、host |
+| `scripts.codex_config` | `config` 输出配置 | wire |
+| 其余 `scripts.*` 和 `sandbox_runtime.acceptance` | `tool` 离线复核与生成 | 可跨层检查。上述业务层都不得回引这些工具 |
+| 各包的空 `__init__.py`，内核公开接口除外 | `namespace` 仅声明包 | 无 |
+
+新入口须登记实际职责。根目录和 `lingshu` 中不认识的 Python 位置会报错。测试、浏览器脚本、样例、规格数据、文章和生成物不承担这份 Python 分层契约。浏览器本身另跑交互测试，多语言见 [#4](https://github.com/FuRongJun-1999/dsh-lingshu-memory/issues/4)。
+
+## 二　怎样阻止例外越放越宽
+
+```mermaid
+flowchart LR
+  A[枚举实际源码] --> B[解析绝对与相对导入]
+  B --> C{允许这个方向吗}
+  C -->|允许| D[核对剩余例外]
+  C -->|越层| E{有完全相同的例外吗}
+  E -->|有| F[消费一次登记]
+  F --> D
+  E -->|没有或重复| X[检查失败]
+  D -->|有陈旧登记| X
+  D -->|每条都恰好一次| G[通过这项检查]
+  style A fill:#dbeafe
+  style B fill:#d5f5e4
+  style C fill:#fff0be
+  style D fill:#fff0be
+  style E fill:#fff0be
+  style F fill:#d5f5e4
+  style X fill:#ffe3dd
+  style G fill:#ece6ff
+```
+
+[依赖守卫](<../scripts/layer_guard.py>)从[公开候选清单](<../scripts/public_candidates.py>)读取根目录和五个代码目录下的 Python 源码并解析语法树。缺少启动文件或任一代码目录时直接报错。只统计仓内导入和需单独复核的例外。同一行导入两个名字计两次，条件分支和函数内的延迟导入也计入。改别名不会增加名额。登记精确到导入方、目标模块和目标符号。常见文件操作按语法树规范化后的完整表达式登记。重复登记、超额使用、删代码留登记，或放宽层规则后遗留不再需要的登记都会失败。
+
+| 登记位置 | 为什么需要 | 何时删除 |
+|---|---|---|
+| 影子库的 `recall_port` | 合成回放要借用控制器的 `AlertSink`、`Controller`、`RecallPorts` 与观察器 `Probe` | 回放改由外部组装并传入这些能力后逐项删 |
+| 本机浏览器服务 | 只借用 `canonical`、`loads` 与 `Rejected`，并读取安装包内置网页 | 编解码、错误和资源交付改由宿主提供后删对应项 |
+| 影子库协议入口 | 共用严格的 `parse`，关闭管道时可将标准输出改到空设备 | 解析或管道收尾移出该入口时删 |
+| 规格读取 | `api`、`contracts`、`spec`、`migration`、`responses` 读取固定词表和契约，`spec` 还查找安装前缀 | 规格完全由调用方注入后删相应导入和读取表达式 |
+
+内核、插件、治理和工作流只允许指定计算库。租户、主体、权限与有效时间应由调用方明确给出。直接导入环境变量、当前账号、文件库或运行时，都会在这些层被拒。检查能识别常见的直接动态导入和文件调用。传输入口也不能直接从转引的模块取出已知的存储类。守卫无法追踪任意反射、函数参数的真实能力或全部间接调用，仍要审查行为测试和实际授权。工具及合成验收程序需要动态装载测试，另行审查。
+
+## 三　一次已经执行的迁移
+
+```mermaid
+flowchart TD
+  W[写入两条相同主题的记录] --> O[旧索引借用合成库分词]
+  W --> N[新索引使用参考排序分词]
+  O --> R[换用另一种分词重开]
+  N --> R
+  R --> Q{只读者搜索并回读}
+  Q --> V[只返回允许查看的原文]
+  V --> T{核对版本、摘要和索引字节}
+  T -->|不变| Y[保留原格式]
+  T -->|不同| X[拒绝迁移]
+  style W fill:#dbeafe
+  style O fill:#d5f5e4
+  style N fill:#d5f5e4
+  style R fill:#d5f5e4
+  style Q fill:#fff0be
+  style T fill:#fff0be
+  style V fill:#ece6ff
+  style Y fill:#ece6ff
+  style X fill:#ffe3dd
+```
+
+旧版 `2d99d32` 中，[影子库](<../shadow_runtime/store.py>)依赖合成库的 `wordset`，读取排序已采用[参考排序](<../framework/ranking.py>)的同义函数。先恢复并检查这一条旧边，守卫指出 `engine -> sandbox` 违规。迁移只换了该导入，影子库建索引与检索现在共用排序层的分词。合成库独立保留，旧索引无须改写。
+
+[索引回放](<../tests/test_index_replay.py>)用两位虚构读者，写入仅作者可见和双方可见的两条记录。先写隐藏记录，再让另一位读者只取一条，检查大小写、下划线、汉字区间两端、无结果、精确编号、修订、摘要和原文。迁移前后都用同一份断言。合入后的测试还会交叉使用旧写新读、新写旧读、当前自读，确认读后索引字节未变。另一次故意漏记可见记录里的混合词，回放应当报告索引不一致。[分层测试](<../tests/test_layer_guard.py>)另在隔离进程里屏蔽整个合成包，检查影子库能独立载入。
+
+```bash
+python -X utf8 -B scripts/layer_guard.py --list
+python -X utf8 -B -m unittest discover -s tests -p test_layer_guard.py -v
+python -X utf8 -B -m unittest discover -s tests -p test_index_replay.py -v
+python -X utf8 -B scripts/check_all.py
+```
+
+现行总门禁共 11 步。依赖守卫在公开内容检查后、全部单元测试前执行。四组平台与解释器组合都运行这份清单。查看对应提交的自动检查日志时，依赖检查通过、回放通过和主机条件跳过要分别记录。这里的回放只覆盖合成资料和指定索引操作。异常掉电、多机共享、生产宿主认证均未运行，`runtime_released` 仍为 `false`。
