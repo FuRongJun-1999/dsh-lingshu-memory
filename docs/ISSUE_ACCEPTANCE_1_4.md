@@ -9,7 +9,7 @@
 | #1 记忆投毒/指令注入 | PASS（规格与隔离边界） | 正文封装、数据/控制通道分离、伪造边界拒绝和变异测试 | 真实宿主、真实 LLM 或跨进程执行面已证明安全 |
 | #2 一库多写者 | PASS（隔离 shadow 状态契约） | writer_id、独立状态槽、句柄归属、过期/损坏 unknown、回执/审计归属、双进程测试 | 生产跨主机认证、接管、断电恢复或共享真实库已验收 |
 | #3 规格治理与迁移 gate | PASS（机器门禁） | 验收注册表、spec/** 清单锁及前序摘要链、release gate、S0–S6 gate、变异测试 | S6 production_rollout 或 production/power 发布资格 |
-| #4 UI 多语言表驱动重构 | BLOCK（源码不在本仓） | 当前 1.0 工作树没有 ui/minimal/payload/web/app.js 或对应 UI 测试 | UI 已重构；不关闭该 issue |
+| #4 UI 多语言表驱动重构 | PARTIAL，旧版验收仍阻断 | 1.0 工作台的三种语言文案与分语言检查 | 旧版 39 个操作的原始验收已通过，或当前整套页面可切换语言 |
 
 ## #1：数据面不授予指令权限
 
@@ -45,9 +45,33 @@
 
 边界：production、power 和 S6 production_rollout 仍由门禁报告 BLOCK/NOT_RUN；本条证明机器判定存在，不证明生产发布资格。
 
-## #4：UI 多语言表驱动
+## #4 工作台界面文案
 
-Issue #4 指向 ui/minimal/payload/web/app.js 及其 UI 测试，但当前 1.0 工作树目录索引没有 ui/，也没有该文件或对应测试。本次提交不添加来源不明的 UI 副本，不关闭该 issue；需在 UI 源码进入本仓或明确指定 UI 仓库后，按 issue 原有机械验收标准单独处理。
+当前试行版在 [工作台文案表](<../lingshu/studio/locale.js>) 登记中文、英文和俄文。三份表各有 137 项，范围如下。
+
+| 界面 | 每种语言的条目 | 用法 |
+|---|---|---|
+| [工作台](<../lingshu/studio/app.js>) | 60 个错误提示、14 个视图、13 个类别、5 个来源、20 个状态、3 个留存标记 | 只按固定编号取词。插件自己提供的标签仍由插件决定。 |
+| [记一笔与操作确认](<../lingshu/studio/forms.js>) | 9 个操作说明、4 个确认问题、5 个按钮 | 调用方可给确认框单独指定语言。标题永远沿用记忆原文。 |
+| 记一笔与[预算复核](<../lingshu/studio/reading.js>) | 4 个参数说明 | 说明依据分组、费用估计、用途计费和搜索上限。 |
+
+工作台默认使用中文。页面没有全局切换按钮。正文、备注、用户标签和回执原文不送入文案表。未列出的页面文字仍为中文。
+
+### 怎样增加一种语言
+
+1. 在 `createLocales` 的数据列表末尾新增一个完整条目，填入语言代号和十组文案。顺序取自列表，第一项同时给出默认值和未知语言的回退值。重复代号、缺键或空白译文会在载入时报告错误。
+2. 在组件中用 `locales.select('en').parameters.paths` 读取英文分组说明。表单与预算面板可以传入 `helpLanguage`，仅改变帮助文字。确认框可传入第三个参数指定语言。切换局部文案不改资料库和其他页面。
+3. 安装 Playwright 和 Chromium 后运行 `python -X utf8 -B scripts/studio_browser.py -k locale`。[浏览器验收](<../scripts/studio_browser.py>) 逐语种对照独立键表，检查缺项、未知语言、第四种模拟语言、中文画面与原文保留。安装包与服务的资源清单都必须包含文案模块。
+
+### 为什么仍保留 #4
+
+[原议题](https://github.com/FuRongJun-1999/dsh-lingshu-memory/issues/4) 的验收对象是另一套界面。上游 [#998](https://github.com/FuRongJun-1999/dsh-memory/pull/998) 关闭后，由 [#1088](https://github.com/FuRongJun-1999/dsh-memory/pull/1088) 合入俄语支持。按上游提交 `66044ba` 复核，仍有三项差异。
+
+- [旧界面的语言选择](https://github.com/FuRongJun-1999/dsh-memory/blob/66044ba2e253117c27cbd7706f184d853d98c95d/ui/minimal/payload/web/app.js#L594-L685) 已共用默认值，但仍有七处语言常量比较，[旧测试](https://github.com/FuRongJun-1999/dsh-memory/blob/66044ba2e253117c27cbd7706f184d853d98c95d/test/ui-locale.test.ts#L134) 还要求特定三元表达式。
+- [参数说明](https://github.com/FuRongJun-1999/dsh-memory/blob/66044ba2e253117c27cbd7706f184d853d98c95d/ui/minimal/payload/web/app.js#L1217) 现在直接来自字段描述。该路径尚未按语言选择参数译文。
+- 按 [旧版测试清单](https://github.com/FuRongJun-1999/dsh-memory/blob/66044ba2e253117c27cbd7706f184d853d98c95d/test/ui-i18n-op-coverage.test.ts#L12-L23) 分别检查两个操作表，英、俄两表都含全部 39 个指定操作。但旧测试仍在整份脚本中查找，单独删去某一语种的操作可能漏检。
+
+本仓没有上述旧界面、操作表与测试。另在固定提交的临时副本中做了原型对照。逐次删除英文和俄文的一个操作译名时，旧检查漏掉了全部 78 次缺失。改成逐语种核对后，中、英、俄共 117 次删除都触发失败。独立原型还复核了 10 个字段译文、语言按钮和第四种模拟语言。这些结果仅适用于该临时副本，未将原型合入上游。1.0 现有界面的验收仅覆盖表中项目。
 
 ## 关闭规则
 

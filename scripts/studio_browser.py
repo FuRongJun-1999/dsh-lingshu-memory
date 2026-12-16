@@ -7,6 +7,7 @@ import sys
 import threading
 import unittest
 from datetime import UTC, datetime
+from importlib.resources import files
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -15,7 +16,7 @@ if not sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lingshu.demo import ZONE
-from lingshu.studio.server import Studio
+from lingshu.studio.server import ASSETS, Studio
 from lingshu.studio.session import Session
 
 NOW = datetime(2026, 12, 15, 22, 30, tzinfo=ZONE)
@@ -87,6 +88,205 @@ class BrowserTests(unittest.TestCase):
     def submit(self):
         self.q("#save").click()
         expect(self.q("#write")).to_have_count(0)
+
+    def test_locale_tables_have_independent_keys_and_one_default(self):
+        for name in ASSETS:
+            if name.endswith(".js"):
+                text = files("lingshu.studio").joinpath(name).read_text(encoding="utf8")
+                for line in text.splitlines():
+                    self.assertNotRegex(
+                        line,
+                        r"(?i)(?<!typeof )\blang(?:uage)?\s*[!=]==?\s*['\"`]",
+                        name,
+                    )
+        # These are the 1.0 surfaces in scope, independent of the shipped translations.
+        required = {
+            "errors": (
+                "duplicate_experience participants role topic date stale_target "
+                "duplicate_relation duplicate_item person aliases link observation "
+                "example_loaded wrong_lineage matter no_effect unreviewed need_check "
+                "new_version_required recheck version checksum recipe format condition "
+                "json message restatement budget history_changed selection historical "
+                "not_active promise duplicate_path tags identifier stale_snapshot "
+                "stale_settings duplicate_id missing_reference not_promise "
+                "unconfirmed_revision trial_lineage time effective_time trial "
+                "journal_limit missing_target future_observation due protected paused "
+                "unknown_method content paths session integrity unavailable invalid"
+            ),
+            "views": (
+                "atlas home map evolution skills handover plugin diary library "
+                "contacts network life search all"
+            ),
+            "labels": (
+                "message event feeling trial feedback claim goal method hypothesis "
+                "promise profile agreement preference"
+            ),
+            "origins": "stated observed inferred retold imagined",
+            "statuses": (
+                "ready review incomplete missing unknown supported conflict refuted "
+                "superseded closed expired live clear challenged partial blocked "
+                "found budget unavailable invalid"
+            ),
+            "marks": "personal review duty",
+            "operations": "new correct change trial challenge close archive restore withdraw",
+            "parameters": "paths costs uses states",
+            "questions": "close archive restore withdraw",
+            "buttons": "cancel close archive restore withdraw",
+        }
+        data = self.page.evaluate("""async () => {
+          const { locales, ui } = await import('/locale.js');
+          return {
+            packs: locales.languages.map(locales.select),
+            initial: [locales.defaultLanguage, ui.language, document.documentElement.lang],
+            fallback: locales.select('unregistered').language,
+          };
+        }""")
+        self.assertEqual(data["initial"], ["zh-CN"] * 3)
+        self.assertEqual(data["fallback"], "zh-CN")
+        codes = [p["language"] for p in data["packs"]]
+        self.assertEqual(codes[0], "zh-CN")
+        self.assertTrue({"en", "ru"} <= set(codes))
+        for pack in data["packs"]:
+            code = pack.pop("language")
+            self.assertEqual(set(pack), set(required))
+            for group, keys in required.items():
+                with self.subTest(language=code, group=group):
+                    table = pack[group]
+                    self.assertEqual(set(table), set(keys.split()))
+                    for label in table.values():
+                        self.assertTrue(label.strip())
+                        if code in {"en", "ru"}:
+                            self.assertNotRegex(label, r"[一-鿿]")
+                            self.assertRegex(
+                                label, "[А-Яа-яЁё]" if code == "ru" else "[A-Za-z]"
+                            )
+
+    def test_locale_fourth_language_and_rejected_catalogues(self):
+        result = self.page.evaluate("""async () => {
+          const { createLocales, locales } = await import('/locale.js');
+          const packs = locales.languages.map(locales.select);
+          const en = locales.select('en');
+          const extra = { ...en, language: 'x-example',
+            parameters: { ...en.parameters, states: 'A new limit explanation' } };
+          const extended = createLocales([...packs, extra]);
+          const reordered = createLocales([extra, ...packs]);
+          // Remove one key at a time, even in the first (default) language.
+          const missed = [];
+          for (const pack of packs) {
+            const { language, ...groups } = pack;
+            for (const [group, table] of Object.entries(groups)) {
+              for (const key of Object.keys(table)) {
+                const copy = { ...table };
+                delete copy[key];
+                const broken = { ...pack, [group]: copy };
+                try {
+                  createLocales(packs.map(p => p === pack ? broken : p));
+                  missed.push([language, group, key]);
+                } catch (e) {
+                  if (!e.message.includes('Incomplete UI table')) throw e;
+                }
+              }
+            }
+          }
+          const incomplete = { ...extra.parameters };
+          delete incomplete.states;
+          const invalid = [[], [...packs, en], [...packs, { ...extra, parameters: incomplete }],
+            [...packs, { ...extra, parameters: { ...incomplete, wrong: 'wrong key' } }],
+            [...packs, { ...extra, operations: { ...extra.operations, change: ' ' } }]];
+          return {
+            missed,
+            rejected: invalid.map(entries => {
+              try { createLocales(entries); return false; } catch { return true; }
+            }),
+            selected: extended.select(extended.languages.at(-1)).parameters.states,
+            defaulted: [reordered.defaultLanguage, reordered.select().language,
+                        reordered.select('constructor').language],
+            inherited: 'constructor' in en.errors,
+          };
+        }""")
+        self.assertEqual(result["missed"], [])
+        self.assertEqual(result["rejected"], [True] * 5)
+        self.assertEqual(result["selected"], "A new limit explanation")
+        self.assertEqual(result["defaulted"], ["x-example"] * 3)
+        self.assertFalse(result["inherited"])
+
+    def test_locale_specific_parameter_help_keeps_data_and_controls_separate(self):
+        values = self.page.evaluate("""async () => {
+          const { ui } = await import('/locale.js');
+          const { openReading } = await import('/reading.js');
+          const { mountForm } = await import('/forms.js');
+          const panel = document.createElement('div');
+          const render = {
+            panel, panelHead: () => '', showPanel: html => { panel.innerHTML = html; },
+            helpLanguage: 'en', records: [{id: 'card', state: 'live', title: 'states'}],
+          };
+          mountForm({
+            ...render, op: 'new', origins: ui.origins, marks: ui.marks, kindLabel: () => 'home',
+            data: { now: '2026-12-15T22:30:00+08:00', plugins: [
+              {enabled: true, id: 'diary', label: 'mine', kinds: ['message']},
+            ] },
+          });
+          const help = () => Array.from(panel.querySelectorAll('p[lang=en]'), p => p.textContent);
+          const displayed = help();
+          const label = panel.querySelector('[name=kind] option').textContent;
+          openReading({ ...render, start: 'card', review: async () => ({status: 'budget'}) });
+          return { displayed: displayed.concat(help()), label,
+                   title: panel.querySelector('#review-targets strong').textContent };
+        }""")
+        self.assertEqual(values["label"], "home")
+        self.assertEqual(values["title"], "states")
+        self.assertEqual(len(values["displayed"]), 5)
+        for text, snippet in zip(
+            values["displayed"],
+            [
+                "original words",
+                "conditions",
+                "minutes",
+                "one goal",
+                "planning and confirmation",
+            ],
+        ):
+            self.assertIn(snippet, text)
+
+    def test_locale_confirmation_keeps_title_and_resets_language(self):
+        title = "archive <b>归档</b>"
+        for language, actual, question in (
+            ("en", "en", "Archive this memory?"),
+            ("ru", "ru", "Переместить запись в архив?"),
+            ("unregistered", "zh-CN", "归档这条记忆？"),
+        ):
+            self.page.evaluate(
+                """async ([title, language]) => {
+                  const { confirmAction } = await import('/forms.js');
+                  void confirmAction('archive', { title }, language);
+                }""",
+                [title, language],
+            )
+            expect(self.q("#confirm")).to_have_attribute("lang", actual)
+            expect(self.q("#confirm-title")).to_have_text(question)
+            expect(self.q("#confirm b")).to_have_text(title)
+            expect(self.q("#confirm b b")).to_have_count(0)
+            self.q("#confirm [value=cancel]").click()
+            expect(self.q("#confirm")).to_be_hidden()
+        expect(self.q("html")).to_have_attribute("lang", "zh-CN")
+
+    def test_locale_does_not_translate_user_values_or_server_prose(self):
+        self.edit_new("diary", "message", "home", "withdraw", "archive")
+        expect(self.q("#write .muted").first).to_contain_text("把原话和出处一起存下")
+        expect(self.q("#evidence .tiny").first).to_contain_text("不同组可以相互替代")
+        self.q("[name=tags]").fill("message,ready")
+        self.submit()
+        self.q(".entry").filter(has_text="home").click()
+        expect(self.q("#panel h1")).to_have_text("home")
+        expect(self.q(".original")).to_have_text("withdraw")
+        for tag in ("message", "ready"):
+            expect(self.q("#panel .tag").filter(has_text=tag)).to_have_count(1)
+        self.page.keyboard.press("Escape")
+        self.page.route(
+            "**/api", lambda r: r.fulfill(status=400, json={"error": "constructor"})
+        )
+        self.button("重新核对当前资料")
+        expect(self.q("#main")).to_contain_text("未能完成操作，请核对输入和当前版本")
 
     def test_day_review_and_back(self):
         expect(self.q(".entry")).to_have_count(4)

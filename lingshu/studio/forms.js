@@ -1,4 +1,5 @@
 import { esc as h, icon as i } from './icons.js';
+import { locales } from './locale.js';
 
 const option = (v, label, sel = false) =>
   `<option value="${h(v)}" ${sel ? 'selected' : ''}>${h(label)}</option>`;
@@ -7,18 +8,13 @@ const pick = (name, values, selected, labels) =>
 const num = (name, label, val = '', max = 10000000) =>
   `<label>${label}<input type="number" name="${name}" value="${val ?? ''}" min="0" max="${max}" step="any" placeholder="未估计"></label>`;
 
-export function confirmAction(action, card) {
-  const verbs = { close: '结案', archive: '归档', restore: '移出归档', withdraw: '撤回' };
-  const help = {
-    close: '记录这项承诺已结案，不会执行或发送任何内容。',
-    archive: '它会离开日常列表，仍可作为依据。可在“含归档与旧版本”里恢复。',
-    restore: '恢复在日常列表中的显示，不改变原有时间和判断。',
-    withdraw:
-      '未来复核和回看旧日期都不能再从工作台取用这个版本。依赖它的结论会重新判断。此操作不会擦除磁盘中的历史记录。',
-  };
+export function confirmAction(action, card, language) {
+  const text = locales.select(language);
+  const { questions, operations, buttons } = text;
   const dialog = document.querySelector('#confirm');
-  dialog.innerHTML = `<form method="dialog" class="panel-body"><h2 id="confirm-title">${verbs[action]}这条记忆？</h2><b>${h(card.title)}</b><p>${help[action]}</p>
- <div class="actions"><button class="btn" value="cancel" autofocus>取消</button><button class="btn ${action === 'withdraw' ? 'danger' : 'primary'}" value="yes">确认${verbs[action]}</button></div></form>`;
+  dialog.lang = text.language;
+  dialog.innerHTML = `<form method="dialog" class="panel-body"><h2 id="confirm-title">${h(questions[action])}</h2><b>${h(card.title)}</b><p>${h(operations[action])}</p>
+ <div class="actions"><button class="btn" value="cancel" autofocus>${h(buttons.cancel)}</button><button class="btn ${action === 'withdraw' ? 'danger' : 'primary'}" value="yes">${h(buttons[action])}</button></div></form>`;
   dialog.returnValue = '';
   dialog.showModal();
   return new Promise((resolve) =>
@@ -46,7 +42,9 @@ export function mountForm({
   notice,
   defaultPart,
   propose,
+  helpLanguage,
 }) {
+  const help = locales.select(helpLanguage);
   const old = prior?.card,
     challenge = op === 'challenge',
     editing = op === 'change' || op === 'correct',
@@ -103,7 +101,7 @@ export function mountForm({
   showPanel(
     panelHead(header) +
       `<form id="write" class="panel-body"><div class="inputs-scroll">
-  <p class="muted">${{ new: '把原话和出处一起存下。可在下方补充条件与费用。', correct: '修订原来就记错的内容，生效日沿用原记录，保留更正前后的版本。', change: '以前的记录仍适用于过去。从新时间起使用这一版。', trial: '选择事先指定的分组。同一个试验来源不能同时用于提炼和验证。', challenge: '保留原记录，让这条新证据单独进入复核。' }[op]}</p>
+  <p class="muted" lang="${h(help.language)}">${h(help.operations[op])}</p>
   ${challenge ? `<p class="callout">针对　${h(old.title)}</p>` : ''}
   <div class="fields pair" ${trial ? 'hidden' : ''}><label>部件<select name="part" ${fixed ? 'disabled' : ''}>${parts}</select></label>
     <label>类别<select name="kind" ${fixed ? 'disabled' : ''}>${(trial ? ['trial'] : kinds(part)).map((k) => option(k, kindLabel(part.id, k), initialKind === k)).join('')}</select></label>
@@ -137,15 +135,15 @@ export function mountForm({
     trial
       ? ''
       : `<details class="block" id="evidence"><summary>成立条件与原始依据</summary>
-   <p class="tiny">一组内的条件必须同时具备。不同组可以相互替代。请只选择实际支持这条记录的依据。</p>
+   <p class="tiny" lang="${h(help.language)}">${h(help.parameters.paths)}</p>
    <div id="paths"></div><button type="button" class="btn" id="append-path">${i('plus', 15)}增加一组依据</button>
    <label class="check"><input type="checkbox" name="unclear" ${previous?.card.complete === false ? 'checked' : ''}>还有依赖没有查清</label></details>`
   }
   <details class="block"><summary>有效时限与成本估计</summary>
    <label id="until-label">有效到此刻之前<input type="datetime-local" name="until" value="${h(previous?.card.until?.slice(0, 16))}"></label>
-   <p class="tiny">感受默认只用于当天。所有费用以分钟计，估计不出来的项目留空。</p>
+   <p class="tiny" lang="${h(help.language)}">${h(help.parameters.costs)}</p>
    <div class="fields pair">${num('acquisition', '首次取得', costs.acquisition)}${num('maintenance', '额外维护', costs.maintenance ?? 0)}</div>
-   <div id="goal-costs" hidden><p class="tiny">每个独立用途只在一项目标上计费。</p><div class="fields pair">${num('rebuild', '忘记后重建', costs.rebuild)}${num('verify', '持有时复核', costs.verify)}</div>${num('chance', '使用机会（0 到 1）', costs.chance, 1)}</div>
+   <div id="goal-costs" hidden><p class="tiny" lang="${h(help.language)}">${h(help.parameters.uses)}</p><div class="fields pair">${num('rebuild', '忘记后重建', costs.rebuild)}${num('verify', '持有时复核', costs.verify)}</div>${num('chance', '使用机会（0 到 1）', costs.chance, 1)}</div>
   </details>
   </div><div class="save-bar">
   <section class="callout" id="ev-suggestion" role="status" hidden></section>
