@@ -278,6 +278,84 @@ class ProfileTests(unittest.TestCase):
                 self.assertEqual(mcp._serve(server, io.BytesIO(frame.encode())), 1)
                 emit.assert_called_once_with(mcp.error(None, -32603, "AUTH_REQUIRED"))
 
+    def test_synthetic_owner_and_other_share_all_observable_cases(self):
+        """B4.2. The label is for scoring only, never an input to the host."""
+        # Order is deliberate. First five reproduce the old experiment, then
+        # four cases isolate missingness. Expected blocks were fixed by hand.
+        cases = (("zh", "interactive"), ("en", "interactive"), ("zh", "batch"),
+                 ("en", "batch"), (None, None), ("zh", None), ("en", None),
+                 (None, "interactive"), (None, "batch"))
+        blocked = {"off": set(), "owner": {1, 3, 6}, "host": {2, 3, 8},
+                   "both": {1, 2, 3, 6, 8}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            surface.write_marker(root, "local")
+            at, stamp = surface.parse_instant("2026-01-01T00:00:00Z")
+            result = surface.open_store(root).execute(
+                surface.write_request("trial", "orchid", at, ["alice"], 0),
+                surface.context("alice", "local", 0), stamp, trusted_session_id="seed")
+            self.assertEqual(result["outcome"], "ok")
+
+            def read(session):
+                reader = HostReader(root, resolve=session, clock=lambda: self.now)
+                error, page = mcp.HostedServer(reader).call("memory_read", {"query": "orchid", "at": at})
+                self.assertFalse(error)
+                self.assertEqual([hit["body"] for hit in page["hits"]], ["orchid"])
+
+            def attempt(method, inputs):
+                active = self.login() if method == "key" else self.host.login_password(
+                    self.host.begin(), self.password)
+                sibling = self.login()
+                try:
+                    for source, value in inputs:
+                        self.host.check_profile(active, source=source, value=value)
+                except SessionDenied:
+                    # A new valid login cannot lift the freeze. Signed review
+                    # must not revive the old or the simultaneous connection.
+                    for session in (active, sibling, self.login()):
+                        with self.assertRaises(SessionDenied):
+                            read(session)
+                    self.edit("review")
+                    for session in (active, sibling):
+                        with self.assertRaises(SessionDenied):
+                            read(session)
+                    fresh = self.login()
+                    read(fresh)
+                    fresh.close()
+                    return True
+                read(active)
+                active.close()
+                sibling.close()
+                return False
+
+            for mode, expected in blocked.items():
+                if mode != "off":
+                    self.edit("enable")
+                if mode in ("owner", "both"):
+                    self.edit("declare", "zh")
+                if mode in ("host", "both"):
+                    self.observe()
+                    self.observe()
+                    self.edit("confirm_observation", "interactive")
+                for method in ("key", "password"):
+                    for label in ("owner", "other"):
+                        actual = set()
+                        for i, pair in enumerate(cases):
+                            inputs = [(k, value) for k, value in zip(("owner", "host"), pair)
+                                      if value is not None and mode in (k, "both")]
+                            with self.subTest(mode=mode, method=method, label=label, case=i):
+                                if attempt(method, inputs):
+                                    actual.add(i)
+                        self.assertEqual(actual, expected)
+                if mode == "both":
+                    # Reverse the arrival order independently of the actor labels.
+                    for i, (declaration, observation) in enumerate(cases[:4]):
+                        with self.subTest(order="observation first", case=i):
+                            reverse = [("host", observation), ("owner", declaration)]
+                            self.assertEqual(attempt("key", reverse), i in expected)
+                if mode != "off":
+                    self.edit("withdraw")
+
     def test_mutant_that_trains_on_current_input_silences_conflict(self):
         source = inspect.getsource(host_profile.ProfileState)
         old = "expected = state.declaration"
