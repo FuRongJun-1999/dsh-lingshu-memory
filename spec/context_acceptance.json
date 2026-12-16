@@ -367,7 +367,7 @@
     "tests/test_govern_recovery_plan.py": "3e8959b355f558d35ee8f967de5ec3131f8e5a3dfd696f126eaffc82e982e08f",
     "tests/test_heartbeat_status.py": "00753e694d058331f8bb41bdc8f476bc56be1b94306fc718935c6c938b0222c7",
     "tests/test_host_credentials.py": "c0627a90b8ebc74960055e934b107853d74277163d9d46b41165d096e98d4d61",
-    "tests/test_host_profile.py": "8d8cf1c25deaaa2ad8340b3b4b851520d892c09c5e3e02e90ead447784ffdad0",
+    "tests/test_host_profile.py": "2a52e8235b5cf91f1dcd708ce99eba2129c9e1bb9ee9e9473b4edf4b6600ee74",
     "tests/test_host_session.py": "f886ba671f7f1e80154e88bc762a41f1bb2c015438ccada128cf882a0a37d524",
     "tests/test_hosted_privacy.py": "52e3a42a9b5687465402dc21c559f9d0b576d81ae4d7c353dfa294bdf66abc94",
     "tests/test_identity_assurance.py": "38991906ccee108473380baca5f0277b7ae67dfe963c426cd401d778ce5149db",
