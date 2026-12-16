@@ -13,13 +13,15 @@ from framework.review_bundle import Budget
 from ..demo import ZONE, seed
 from ..kernel import Engine, Horizon, Query, Scope
 from ..kernel.ledger import change_from, sequence
-from ..kernel.model import check, key
+from ..kernel.model import check, control_kind, key
 from ..plugins import reading
+from ..plugins.contact_records import KINDS as CONTACT_KINDS
 from ..plugins.context import Request as ContextRequest
 from ..plugins.context import prepare
 from ..plugins.handover import handover
 from ..plugins.importance import Review
 from ..plugins.learning import learn
+from ..plugins.network import ContactIndex
 from ..plugins.search import MATCH_MODES, builtins
 
 
@@ -102,6 +104,7 @@ class Session:
         self.catalog = self.searches["related"]
         self.clock = clock if clock is not None else lambda: datetime.now(ZONE)
         self._lock = RLock()
+        self._contacts = ContactIndex()
         self.paused = False
         self.enabled = tuple(self.catalog.readers)
         self.config = uuid4().hex
@@ -137,6 +140,9 @@ class Session:
             "config": self.config,
             "paused": self.paused,
             "demo": self.demo,
+            "network": not self.paused
+            and "contacts" in self.enabled
+            and all(k in self.catalog.readers["contacts"].kinds for k in CONTACT_KINDS),
             "now": self.now().isoformat(),
             "scope": asdict(self.store.scope),
             "match_modes": tuple(self.searches),
@@ -145,7 +151,7 @@ class Session:
                     "id": k,
                     "label": v.label,
                     "kinds": tuple(
-                        kind for kind in v.kinds if kind not in ("asset", "attention")
+                        kind for kind in v.kinds if not control_kind(k, kind)
                     ),
                     "labels": dict(getattr(v, "kind_labels", ())),
                     "enabled": k in self.enabled,
@@ -163,6 +169,8 @@ class Session:
         with self._lock:
             check(type(args) is dict and type(args.get("op")) is str, "request")
             op = args["op"]
+            if op in ("configure", "write", "contact_example", "work", "state"):
+                self._contacts.clear()
             if op == "configure":
                 check(
                     set(args) == {"op", "config", "enabled", "paused"}
@@ -196,6 +204,7 @@ class Session:
                     "request",
                 )
                 c = change_from(args["change"])
+                check(not c.note or c.note.role != "control", "control")
                 # The only local actor is the operator of this session.
                 # Never rebind unseen references across disabled shelves.
                 log = e._load()
@@ -215,6 +224,16 @@ class Session:
                 return asdict(result)
             now = self.now()
             horizon = self._horizon(args, now)
+            if op == "contact_example":
+                from ..plugins.contact_example import load_example
+
+                check(
+                    self.demo and set(args) == {"op", "config", "head", "token"},
+                    "request",
+                )
+                return asdict(
+                    load_example(e, expected=args["head"], token=args["token"], now=now)
+                )
             if op == "work":
                 from ..workflow import run
 
@@ -313,6 +332,10 @@ class Session:
             return result
 
     def _inspect(self, args, op, e, view, horizon, now):
+        if op == "contact_read":
+            from ..plugins.contact_actions import read
+
+            return read(view, args["input"], index=self._contacts)
         if op == "skill":
             method = next(
                 (

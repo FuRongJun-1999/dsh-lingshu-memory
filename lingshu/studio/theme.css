@@ -2544,3 +2544,8 @@ dialog.editor[open]:has(#write),
     font-size: 13px;
   }
 }
+
+#panel .detail-heading {
+  display: block;
+  font-size: 16px;
+}

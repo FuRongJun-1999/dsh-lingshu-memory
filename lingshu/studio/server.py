@@ -16,6 +16,13 @@ ASSETS = {
     "theme.css": "text/css",
     "evolution.css": "text/css",
     "evolution.js": "text/javascript",
+    "network.css": "text/css",
+    "network.js": "text/javascript",
+    "network-editor.js": "text/javascript",
+    "contact-map.css": "text/css",
+    "contact-list.css": "text/css",
+    "contact-list.js": "text/javascript",
+    "contact-map.js": "text/javascript",
     "practices.js": "text/javascript",
     "app.js": "text/javascript",
     "map.js": "text/javascript",
@@ -137,6 +144,8 @@ class StudioHandler(BaseHTTPRequestHandler):
 
 class Studio(ThreadingHTTPServer):
     daemon_threads = True
+    # A new browser can request several local modules at once, even on loopback.
+    request_queue_size = 32
 
     def __init__(self, session, port=0):
         super().__init__(("127.0.0.1", port), StudioHandler)

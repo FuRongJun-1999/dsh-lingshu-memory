@@ -1007,6 +1007,327 @@ class BrowserTests(unittest.TestCase):
             self.q(".entry").click()
             expect(self.q(".original")).to_have_text("阳台的小树发芽了。")
 
+    def network_example(self):
+        self.nav("network")
+        self.button("载入虚构示例")
+        expect(self.q("#net-inspector .net-id")).to_contain_text("策展人")
+        expect(self.q("#net-map [data-contact-relation]")).to_have_count(6)
+
+    def choose_network_option(self, selector, text):
+        field = self.q(selector)
+        option = field.locator("option").filter(has_text=text)
+        expect(option).to_have_count(1)
+        field.select_option(value=option.get_attribute("value"))
+
+    def test_network_example_distinguishes_names_and_subjects(self):
+        self.network_example()
+        head = self.session.store.read().head
+        curator = self.q("#net-controls [name=start]").input_value()
+        expect(self.q("#net-inspector .net-item-group b")).to_have_text(
+            ["自述", "互动", "承诺", "推断"]
+        )
+        self.q("#net-map [data-contact-relation]").filter(has_text="邀请").click()
+        expect(self.q("#net-inspector h2")).to_have_text("邀请")
+        self.q("#net-inspector .net-originals .jump").click()
+        expect(self.q("#panel .original")).to_have_text(
+            "策展人林舟邀请季青拍摄星河展览的布展过程。"
+        )
+        self.page.keyboard.press("Escape")
+        self.q("#net-controls [name=matter]").select_option(label="阅读小组")
+        expect(self.q("#net-summary")).to_contain_text("0 条关系")
+        expect(self.q("#net-inspector .net-id")).to_contain_text("策展人")
+        expect(self.q("#net-inspector .jump")).to_have_count(0)
+        expect(self.q("#net-map [data-contact-relation]")).to_have_count(0)
+
+        self.q("[data-net=directory]").click()
+        search = self.q(".net-dialog [type=search]")
+        search.fill("林舟")
+        rows = self.q(".net-person-row")
+        expect(rows).to_have_count(2)
+        expect(rows.filter(has_text="策展人")).to_have_count(1)
+        expect(rows.filter(has_text="志愿者")).to_have_count(1)
+        search.fill("小舟")
+        expect(rows).to_have_count(1)
+        expect(rows).to_contain_text("志愿者")
+        rows.get_by_role("button", name="设为中心").click()
+        expect(self.q("#net-inspector .net-id")).to_contain_text("志愿者")
+        self.assertNotEqual(curator, self.q("#net-controls [name=start]").input_value())
+        expect(self.q("#net-map [data-contact-relation]")).to_have_text(["推荐"])
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_network_path_direction_and_limits(self):
+        self.network_example()
+        self.choose_network_option("#net-controls [name=target]", "夏遥")
+        hint = self.q("#net-results .net-hint")
+        expect(hint).to_contain_text("最短路径 · 2 步")
+        expect(hint).to_contain_text("林舟 › 周禾 › 夏遥")
+        expect(self.q("#net-results .net-line")).to_contain_text(["合作", "委托"])
+        self.button("更多条件")
+        direction = self.q("#net-settings [name=direction]")
+        direction.select_option("in")
+        expect(hint).to_contain_text("未找到有据可查的路径")
+        expect(self.q("#net-map [data-contact-relation]")).to_have_count(0)
+        direction.select_option("out")
+        expect(hint).to_contain_text("最短路径 · 2 步")
+        steps = self.q("#net-settings [name=max_steps]")
+        steps.fill("1")
+        steps.press("Tab")
+        expect(hint).to_contain_text("已到查找上限")
+        expect(self.q("#net-summary")).to_contain_text("已检查 1 条")
+        expect(self.q("#net-results .net-line")).to_have_count(0)
+        self.button("恢复默认")
+        expect(hint).to_contain_text("最短路径 · 2 步")
+
+    def test_network_inline_observation_survives_link_and_pin_removal(self):
+        self.nav("contacts")
+        self.button("打开关系网")
+        for name in ("林芽", "唐宁"):
+            self.button("新建人物")
+            self.q(".net-dialog [name=name]").fill(name)
+            self.button("建立人物卡")
+            expect(self.q("#net-inspector h2")).to_have_text(name)
+        self.button("建立关系")
+        self.choose_network_option(".net-dialog [name=right]", "林芽")
+        self.q(".net-dialog [name=label]").fill("邀约")
+        self.q(".net-dialog [name=mode]").select_option("inline")
+        self.q(".net-dialog [name=matter]").fill("翻页工作坊")
+        body = "我听到唐宁请林芽参加翻页工作坊。"
+        self.q(".net-dialog [name=observation]").fill(body)
+        self.button("确认建立")
+        expect(self.q("#net-inspector h2")).to_have_text("邀约")
+        self.q("#net-inspector .net-originals .jump").click()
+        expect(self.q("#panel .original")).to_have_text(body)
+        self.page.keyboard.press("Escape")
+        self.button("撤回关系")
+        self.button("确认撤回关系")
+        expect(self.q("#net-summary")).to_contain_text("0 条关系")
+        expect(self.q("#net-inspector h2")).to_have_text("唐宁")
+        self.button("关联资料")
+        self.choose_network_option(".net-dialog [name=source]", "翻页工作坊")
+        expect(self.q(".net-preview")).to_have_text(body)
+        self.button("确认关联")
+        expect(self.q("#net-inspector .net-item-group b")).to_have_text("互动")
+        expect(self.q("#net-inspector .net-item .jump")).to_have_text("邀约")
+        self.q("#net-inspector [data-net=unpin]").click()
+        self.button("确认解除关联")
+        expect(self.q("#net-inspector")).to_contain_text("暂未关联此事项的资料")
+        self.nav("diary")
+        self.q(".record").filter(has_text="翻页工作坊").click()
+        expect(self.q("#panel .original")).to_have_text(body)
+
+    def test_network_disabling_readers_clears_open_graph(self):
+        self.network_example()
+        head = self.session.store.read().head
+        self.nav("plugin")
+        self.q("[data-enable=diary]").uncheck()
+        expect(self.q(".nav-item[data-id=diary]")).to_have_count(0)
+        self.nav("network")
+        expect(self.q("#net-summary")).to_contain_text("0 条关系")
+        expect(self.q("#net-inspector .net-item-group b")).to_have_text(
+            ["自述", "承诺"]
+        )
+        # Another tab changes the configuration while this one still has a selection.
+        other = self.page_at_home()
+        other.locator(".nav-item[data-id=plugin]").click()
+        other.locator("[data-enable=contacts]").uncheck()
+        expect(other.locator(".nav-item[data-id=network]")).to_have_count(0)
+        self.q("[data-net=directory]").click()
+        self.q(".net-dialog [type=search]").fill("林舟")
+        expect(self.q(".nav-item[data-id=network]")).to_have_count(0)
+        expect(self.q("#net-map, #net-inspector, .net-dialog")).to_have_count(0)
+        self.assertEqual(head, self.session.store.read().head)
+
+    def test_network_mobile_list_and_keyboard_focus(self):
+        self.page.set_viewport_size({"width": 360, "height": 740})
+        self.network_example()
+        self.q("#net-results .net-text summary").click()
+        self.q("#net-results .net-line").filter(has_text="审稿").click()
+        expect(self.q("#net-inspector h2")).to_have_text("审稿")
+        expect(self.q("#net-inspector")).to_be_in_viewport()
+        self.q("#net-inspector .net-originals .jump").click()
+        expect(self.q("#panel .original")).to_contain_text("圈出两处缺失的拍摄日期")
+        self.page.keyboard.press("Escape")
+        self.q("#net-map [data-contact-person]").filter(has_text="摄影师").press(
+            "Shift+Enter"
+        )
+        expect(self.q("#net-inspector .net-id")).to_contain_text("摄影师")
+        expect(self.q("#net-map .cm-root")).to_contain_text("季青")
+        self.assertLessEqual(
+            self.page.evaluate("document.documentElement.scrollWidth"), 360
+        )
+
+    def timed_invitation(self, deadline):
+        """Give one of the parallel edges a deadline using the normal owner workflow."""
+        self.network_example()
+        start = self.q("#net-controls [name=start]").input_value()
+
+        def request(op, **payload):
+            return self.session.request(
+                {
+                    "op": op,
+                    "head": self.session.store.read().head,
+                    "config": self.session.config,
+                    "input": payload,
+                }
+            )
+
+        def current():
+            graph = request(
+                "contact_read", action="contact_network", start=start, matter="星河展览"
+            )
+            [edge] = [e for e in graph["edges"] if e["label"] == "邀请"]
+            return edge
+
+        edge = current()
+        request(
+            "work",
+            action="save_relation",
+            token="deadline",
+            previous=edge["edition"],
+            left=edge["left"],
+            right=edge["right"],
+            label=edge["label"],
+            symmetric=edge["symmetric"],
+            evidence=list(edge["evidence"]),
+            matter=edge["matter"],
+            until=deadline.isoformat(),
+        )
+        self.page.reload()
+        self.nav("network")
+        chip = self.q("#net-map [data-contact-relation]").filter(has_text="邀请")
+        expect(chip).to_have_count(1)
+        return chip, current
+
+    def test_network_click_rechecks_expiry_without_a_write(self):
+        from datetime import timedelta
+
+        chip, _ = self.timed_invitation(NOW + timedelta(minutes=1))
+        head = self.session.store.read().head
+        chip.click()
+        expect(self.q("#net-inspector h2")).to_have_text("邀请")
+        self.session.clock = lambda: NOW + timedelta(minutes=2)
+        chip.click()
+        expect(chip).to_have_count(0)
+        # The other relationship between the same people is still current.
+        expect(
+            self.q("#net-map [data-contact-relation]").filter(has_text="审稿")
+        ).to_be_visible()
+        expect(self.q("#net-inspector h2")).to_be_visible()
+        expect(
+            self.q("#net-inspector .net-line").filter(has_text="邀请")
+        ).to_have_count(0)
+        expect(self.q("#net-inspector [data-net=edit-link]")).to_have_count(0)
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_network_editor_converts_utc_without_losing_seconds(self):
+        from datetime import UTC, timedelta
+
+        deadline = (NOW + timedelta(hours=1, seconds=37)).astimezone(UTC)
+        chip, current = self.timed_invitation(deadline)
+        chip.click()
+        expect(self.q("#net-inspector .net-dates")).to_contain_text("23:30")
+        self.button("编辑关系")
+        expect(self.q(".net-dialog [name=until]")).to_have_value("2026-12-15T23:30")
+        self.button("保存新版本")
+        expect(self.q(".net-dialog")).to_have_count(0)
+        self.assertEqual(datetime.fromisoformat(current()["until"]), deadline)
+
+    def test_network_reverse_links_and_explicit_review_after_source_update(self):
+        from dataclasses import replace
+
+        from lingshu.kernel import Change, Horizon
+
+        self.network_example()
+        self.q("#net-map [data-contact-relation]").filter(has_text="审稿").click()
+        self.q("#net-inspector .net-originals .jump").click()
+        self.q("#net-backlinks summary").click()
+        linked = self.q("#net-backlinks .net-ref")
+        expect(linked).to_have_count(2)
+        expect(linked.first).to_contain_text("策展人")
+        linked.filter(has_text="审稿").click()
+        expect(self.q("#net-inspector h2")).to_have_text("审稿")
+        engine = self.session.engine()
+        old = engine.snapshot(Horizon(NOW, NOW)).live["contact-demo-invite"]
+        engine.submit(
+            (
+                Change(
+                    "correct",
+                    old.id,
+                    replace(
+                        old,
+                        id="corrected",
+                        title="邀请原文更正",
+                        body="林舟邀请季青记录搭建。",
+                    ),
+                ),
+            ),
+            expected=self.session.store.read().head,
+            known=NOW,
+            token="corrected",
+        )
+        self.page.reload()
+        self.nav("network")
+        expect(self.q("[data-contact-relation]")).to_have_count(5)
+        self.q("[data-net-review] summary").click()
+        expect(self.q("[data-net-review]")).to_contain_text("邀请")
+        self.button("重新选原文")
+        self.q("[name=evidence][value=corrected]").check()
+        expect(self.q(".net-preview")).to_have_text("林舟邀请季青记录搭建。")
+        self.button("保存新版本")
+        expect(self.q("[data-contact-relation]")).to_have_count(6)
+        expect(self.q(".net-originals .jump")).to_have_text("邀请原文更正")
+
+    def test_network_dense_pages_and_single_selection_in_canvas(self):
+        def work(action, token, **args):
+            return self.session.request(
+                {
+                    "op": "work",
+                    "head": self.session.store.read().head,
+                    "config": self.session.config,
+                    "input": {"action": action, "token": token, **args},
+                }
+            )["ids"][0]
+
+        center = work("save_person", "center", name="校样台")
+        edges = []
+        for index in range(17):
+            name = f"试读者{index + 1}"
+            other = work("save_person", f"to{index}", name=name)
+            edges.append(
+                work(
+                    "save_relation",
+                    f"link{index}",
+                    left=center,
+                    right=other,
+                    matter="共读",
+                    label="试读",
+                    symmetric=False,
+                    evidence=[],
+                    observation=f"将样书送给{name}。",
+                )
+            )
+        self.page.reload()
+        self.nav("network")
+        expect(self.q("#net-summary")).to_contain_text("18 人 · 17 条关系")
+        expect(self.q("#net-map .cl-row")).to_have_count(8)
+        self.q("[data-cl-page=next]").click()
+        self.q("[data-cl-page=next]").click()
+        expect(self.q("#net-map .cl-row")).to_have_count(1)
+        last = self.q(".cl-row [data-contact-relation]")
+        self.assertEqual(last.get_attribute("data-contact-relation"), max(edges))
+        last.click()
+        expect(self.q(".net-originals .jump")).to_have_count(1)
+        self.button("关系图")
+        expect(self.q(".cm-label")).to_have_count(17)
+        selected = self.q(".cm-label[aria-pressed=true]")
+        expect(selected).to_have_attribute("data-contact-relation", max(edges))
+        self.button("分行核对")
+        expect(last).to_have_attribute("data-contact-relation", max(edges))
+        self.page.set_viewport_size({"width": 320, "height": 790})
+        self.assertLessEqual(
+            self.page.evaluate("document.documentElement.scrollWidth"), 320
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
