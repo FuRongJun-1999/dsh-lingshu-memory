@@ -10,6 +10,8 @@ python -X utf8 -B -m lingshu studio --open
 
 | 试一试 | 可以看到什么 |
 |---|---|
+| 日记 → 人物经历树 → 载入书坊示例 | 按日期或类型展开沈青的经历，从同一篇日记切到另一位同名人物，核对各自角色 |
+| 联系人关系网 → 载入虚构示例 | 分清两个林舟，沿“合作、委托”找到夏遥，点开每一步的原文 |
 | 今日回顾 → 逐条看 → 今天的报平安 | 重复的一句话印象为零，仍然关系到今晚的约定 |
 | 关系画布 → 试算遗忘 | 把核对记录与独立回执先后拿掉，比较两条依据 |
 | 关系画布 → 按预算复核 | 时间只够读三条时，怎样从多条路线选出 216 字节的完整原件 |
@@ -19,7 +21,7 @@ python -X utf8 -B -m lingshu studio --open
 | 方法与技能 → 文件交付核验 | 七种候选怎样剩下一种，换任务后又为什么失败一次 |
 | 交接复核 → 减少读取次数 | 哪些条件已查、哪些没有机会读、下轮材料装得下多少 |
 
-[八节入门](docs/MEMORY_STUDIO.md) · **[六步记忆演化图解](docs/MEMORY_EVOLUTION.md)** · [演化接口](docs/MEMORY_EVOLUTION_API.md) · [内核与插件接口](docs/KERNEL_PLUGINS.md) · [逐项功能对照](docs/STUDIO_COVERAGE.md) · [实验与复跑](docs/STUDIO_EVIDENCE.md)
+[八节入门](docs/MEMORY_STUDIO.md) · **[人物经历树图解](docs/PERSON_LIFE.md)** · [经历树接口](docs/PERSON_LIFE_API.md) · **[联系人关系网图解](docs/CONTACT_NETWORK.md)** · [关系网接口](docs/CONTACT_NETWORK_API.md) · **[六步记忆演化图解](docs/MEMORY_EVOLUTION.md)** · [演化接口](docs/MEMORY_EVOLUTION_API.md) · [内核与插件接口](docs/KERNEL_PLUGINS.md) · [逐项功能对照](docs/STUDIO_COVERAGE.md) · [实验与复跑](docs/STUDIO_EVIDENCE.md)
 
 在独立环境运行 `python -m pip install .` 也可安装命令行和本地网页。安装后可用 `lingshu studio --open`。此分支尚未发布为正式版本。
 

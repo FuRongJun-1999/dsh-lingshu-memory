@@ -7,7 +7,15 @@ from dataclasses import asdict
 from .kernel import Horizon, Rejected
 from .kernel.ledger import sequence
 from .kernel.model import check, parse_time
-from .plugins import assets, attention, changes, inquiry, knowledge, levels
+from .plugins import (
+    assets,
+    attention,
+    changes,
+    contact_actions,
+    inquiry,
+    knowledge,
+    levels,
+)
 
 
 def _fields(data, required=(), optional=()):
@@ -24,10 +32,12 @@ def _followups(view, *, learned=None):
 
 
 def run(engine, request, *, expected, now):
-    """Use the host's current scope and clock. No history, implicit writes or outside actions."""
+    """Use the host's current scope and clock. Historical contact views are read-only. No implicit writes."""
     check(type(request) is dict and type(request.get("action")) is str, "request")
     args = dict(request)
     action = args.pop("action")
+    if action in contact_actions.READ or action in contact_actions.WRITE:
+        return contact_actions.run(engine, action, args, expected=expected, now=now)
     if action in ("set_attention", "clear_attention"):
         if action == "set_attention":
             _fields(

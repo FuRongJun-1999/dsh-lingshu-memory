@@ -154,6 +154,24 @@ def run(a):
         raw = sys.stdin.buffer.read(2**23 + 1)
         check(len(raw) <= 2**23, "size")
         ops = tuple(change_from(c) for c in sequence(loads(raw.decode("utf-8-sig"))))
+        from .plugins.contact_records import KINDS
+
+        def annotation(n):
+            return n and n.part == "contacts" and n.kind in KINDS
+
+        check(not any(annotation(c.note) for c in ops), "control")
+        targets = {c.target for c in ops if c.target}
+        if targets:
+            # A raw withdrawal of just one edition cannot replace the
+            # explicit whole-history withdrawal of a contact annotation.
+            check(
+                not any(
+                    annotation(c.note) and c.note.id in targets
+                    for batch in store.read().commits
+                    for c in batch.changes
+                ),
+                "control",
+            )
         e = Engine(store, scope, registry)
         return asdict(e.submit(ops, expected=a.expected, token=a.token, known=now))
     e = Engine(store, scope, registry.subset(tuple(a.parts)))

@@ -8,6 +8,15 @@ from datetime import datetime
 from math import isfinite
 
 
+# Controls have no evidentiary weight. Keep the owner-only kinds local to
+# their shelf so that unrelated third-party readers can still use those names.
+def control_kind(part, kind):
+    return kind in ("asset", "attention") or (
+        part == "contacts"
+        and kind in ("person", "relation", "contact_item", "experience")
+    )
+
+
 class Rejected(ValueError):
     """A stable reason code, never the caller's text."""
 
@@ -253,7 +262,7 @@ class Note:
         # Owner controls live in the same journal but cannot assert, challenge,
         # fulfil, or become evidence for a fact. Plugins own the payload schemas.
         check(
-            (self.kind in ("asset", "attention")) == (self.role == "control")
+            control_kind(self.part, self.kind) == (self.role == "control")
             and (
                 self.role != "control"
                 or (

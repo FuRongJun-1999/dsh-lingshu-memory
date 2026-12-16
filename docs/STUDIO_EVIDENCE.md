@@ -1,6 +1,6 @@
 # 灵枢工作台的验证记录与可复跑实验
 
-[上手教程](MEMORY_STUDIO.md) · [内核和插件](KERNEL_PLUGINS.md) · [功能边界](STUDIO_COVERAGE.md)
+[上手教程](MEMORY_STUDIO.md) · [内核和插件](KERNEL_PLUGINS.md) · [功能边界](STUDIO_COVERAGE.md) · [联系人关系网的复跑命令与预期结果](CONTACT_NETWORK_API.md) · [人物经历树的复跑方法](PERSON_LIFE_API.md)
 
 ## 一　先找能推翻设计的例子
 
