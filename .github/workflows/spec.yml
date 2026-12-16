@@ -74,3 +74,7 @@ jobs:
           python -m pip install "playwright>=1.49,<2"
           python -m playwright install --with-deps chromium --only-shell
           python -I -X utf8 -B scripts/studio_browser.py
+      - name: Verify the optional read-only studio MCP against a synthetic journal
+        run: |
+          python -m pip install --only-binary=:all: "mcp>=2.3,<3"
+          python -I -X utf8 -B scripts/verify_codex_studio.py

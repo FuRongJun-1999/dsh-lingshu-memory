@@ -1,0 +1,158 @@
+"""把本机工作台的一项事务交给宿主复查。只组装材料，不决定答案。"""
+
+from ..kernel import Horizon, Query, Selection
+from ..kernel.ledger import canonical, loads
+from ..kernel.model import check, text
+from .context import line
+from .search import clean
+
+MAX_KEYS = 6
+MAX_KEY_LENGTH = 64
+
+
+def _evidence(view, target, witnesses, limit):
+    """功能名：取齐一项结论的原文和所依赖的原件。
+    适用条件：版本来自当前事项可读集合，依据由同一视图给出。
+    子功能：迭代展开一条有根路径，去重，沿用上下文的版本和来源字段。
+    不适用条件：路径超出预算时不交付残缺的结论。不会寻找最便宜的替代路径。
+    """
+    rows, pending = {}, [target]
+    while pending:
+        key = pending.pop()
+        if key in rows:
+            continue
+        basis = witnesses.get(key, ())
+        row = loads(line(view, key, basis))
+        # 事项只在外层标一次。项目名和本机持有人不交给模型。
+        del row["scope"], row["event"]
+        limit -= len(canonical(row).encode("utf8"))
+        if limit < 0:
+            return None
+        rows[key] = row
+        pending.extend(basis)
+    return rows
+
+
+def _lookup(engine, snapshot, event, phrase, limit):
+    """功能名：在三个可用部件中核对一条项目关键词。
+    适用条件：宿主绑定事项，内核按当前时点读取，读者使用连续字词匹配。
+    子功能：确定临时例外，先限制可读范围再排序，保留反证影响，只为唯一命中取齐原件。
+    不适用条件：多个解释、待复核、部件出错或预算不足时不自行选一个版本。
+    """
+    view = engine.focus(snapshot, phrase)
+    if view is None:
+        return "review", None, {}
+    witnesses = {}
+    ready = view.readable(event, witnesses=witnesses)
+    # 争议也要参与判定，包括对方在另一部件或另一事项的情形。
+    contested = {
+        k for k in view.disputes if k in view.live and view.live[k].event == event
+    }
+    # 整组反证因部件停用而不能进入排序时，仍可按本事项可见的原题报告争议。
+    if any(
+        not view.editions[k].archived and clean(view.live[k].title) == clean(phrase)
+        for k in contested
+    ):
+        return "disputed", None, {}
+    within = Selection(view, ready.union(contested))
+    hits = []
+    pending = False
+    limited = False
+    for part in engine.registry.readers:
+        result = engine.in_view(part, Query(phrase, 2, limit), view, within=within)
+        if result.status not in {"found", "unknown", "review", "budget", "partial"}:
+            return "unavailable", None, {}
+        if result.disputes or result.review_limited:
+            return "disputed", None, {}
+        pending |= bool(result.weak or result.status == "review")
+        limited |= bool(result.omitted or result.status in ("partial", "budget"))
+        hits.extend(result.hits)
+    if pending or len(hits) > 1:
+        return "review", None, {}
+    if limited:
+        return "budget", None, {}
+    if not hits:
+        return "unknown", None, {}
+    target = hits[0].document.id
+    check(hits[0].use == "ready" and target in ready, "selection")
+    rows = _evidence(view, target, witnesses, limit)
+    if rows is None:
+        return "budget", None, {}
+    return "found", target, rows
+
+
+def _titles(view, event, packet, limit):
+    """功能名：为忘记原词的使用者提供有限的标题索引。
+    适用条件：持有人主动开放标题，且这次没有取得正文。
+    子功能：仅列本事项未归档的可读或争议标题，按最近写入去重，最多八条，计入预算。
+    不适用条件：标题可能只是线索，不提供可引用编号，也不保证列全。
+    """
+    eligible = view.readable(event)
+    titles = []
+    packet["title_hints"] = titles
+    for row in reversed(view.history):
+        n = row.note
+        if row.archived or row.state != "live" or n.event != event:
+            continue
+        if n.id not in eligible and n.id not in view.disputes:
+            continue
+        if (
+            n.title in titles
+            or n.title != n.title.strip()
+            or len(n.title) > MAX_KEY_LENGTH
+        ):
+            continue
+        titles.append(n.title)
+        if len(canonical(packet).encode("utf8")) > limit:
+            titles.pop()
+        if len(titles) == 8:
+            break
+    if not titles:
+        del packet["title_hints"]
+
+
+def recall(engine, *, event, queries, now, max_bytes=8192, show_titles=False):
+    """功能名：一次向宿主交付同一事项的多项可引用记忆。
+    适用条件：本机持有人指定事项、时钟、只读部件和单次字节预算，查询为不同的短词。
+    子功能：固定快照，逐词查找，共享原件，按完整返回文本计费，发出前重验账本。
+    不适用条件：不代答、不写入、不保证模型使用。不能跨事项取材或合并旧上下文。
+    """
+    check(text(event, 96) and not engine.paused, "scope")
+    check(type(show_titles) is bool, "options")
+    check(type(max_bytes) is int and 256 <= max_bytes <= 65536, "budget")
+    check(
+        type(queries) is list
+        and len(queries) <= MAX_KEYS
+        and (queries or show_titles)
+        and all(text(q, MAX_KEY_LENGTH) and q == q.strip() for q in queries)
+        and len(set(queries)) == len(queries),
+        "queries",
+    )
+    view = engine.snapshot(Horizon(now, now))
+    results = [{"query": q, "status": "budget"} for q in queries]
+    packet = {"event": event, "head": view.head, "results": results, "sources": []}
+    candidates = []
+    for item in results:
+        status, target, rows = _lookup(engine, view, event, item["query"], max_bytes)
+        if target is None:
+            item["status"] = status
+        else:
+            candidates.append((item, target, rows))
+    # 先为每个问题保留状态。任何时候都不截断正文或拆散一条依据。
+    if len(canonical(packet).encode("utf8")) > max_bytes:
+        return {"status": "budget"}
+    included = set()
+    for item, target, rows in candidates:
+        count = len(packet["sources"])
+        item.update(status="found", id=target)
+        packet["sources"].extend(row for k, row in rows.items() if k not in included)
+        if len(canonical(packet).encode("utf8")) > max_bytes:
+            del packet["sources"][count:]
+            del item["id"]
+            item["status"] = "budget"
+        else:
+            included.update(rows)
+    if show_titles and not packet["sources"]:
+        _titles(view, event, packet, max_bytes)
+    engine.validate(view)
+    return packet
