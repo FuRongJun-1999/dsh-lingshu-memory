@@ -1,4 +1,8 @@
-# 灵枢 Memory 1.0 架构总览（人类可读导读）
+# 灵枢记忆 1.0 架构总览
+
+试行版工作台的实际路径见[桌面、插件与画布总图](<ARCHITECTURE_1.0.md>)。想亲手尝试，可以打开[全景图解](<MEMORY_ATLAS.md>)。
+
+## 早期规范与影子实现导读
 
 > **权威与范围声明**：本文是 [dsh-lingshu-memory](<../README.md>) 的**人类可读导读，不新增规范**。
 > 可执行核心规则唯一权威为 [core.json](<../spec/core.json>)（当前 `0.2.0`，受 [contract.lock.json](<../spec/contract.lock.json>) 冻结保护；统一条件空间与双时间轴已按 [ADR-0005](<adr/0005-unified-conditions-bitemporal.md>) 纳入真源）。

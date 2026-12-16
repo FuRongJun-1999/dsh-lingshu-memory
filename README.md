@@ -1,16 +1,62 @@
-# dsh-lingshu-memory
+# 灵枢记忆 · 1.0 试行版
 
-灵枢 Memory 1.0：可审计 Agent 记忆的公开架构与可执行契约框架。
+**从一张图找回一件事。** 日记保存经历，图书馆整理方法和结论，联系人记录人物与约定。在全景里选「周报交接」，就能同时看到昨天的承诺、今天的回执和交付依据。
 
-> **1.0.x 已作为源码发布（GitHub Release + tag），但仍不是生产运行时**：不提供生产存储/MCP 服务，也不提供掉电安全承诺；参考模型只验证规格。发布件是源码归档；仓内含一个最小 `pyproject.toml`，只支持 `pip install -e .` 让别的项目 import 这两个包（不出命令行入口、未发布到包索引），npm 未发布。
+**[看图上手](docs/MEMORY_ATLAS.md)** · [人物经历树](docs/PERSON_LIFE.md) · [联系人关系网](docs/CONTACT_NETWORK.md) · [架构与调用图](docs/ARCHITECTURE_1.0.md) · [复跑验证](docs/STUDIO_EVIDENCE.md)
 
-## 阅读入口
+![练习库的记忆全景。左列三个部件连到七件事，右列展开周报交接的六条记录，下方按发生日显示各类记忆。](<docs/memory-atlas.png>)
+
+*实际工作台截图，使用虚构的练习资料。下方柱高表示记录数量，线条表示归组。点「在画布核对依据」才会看到某条结论依赖什么。*
+
+## 打开工作台
+
+1. 下载或克隆本仓库，在本机安装带 Tk 的 Python 3.11 或更高版本。
+2. 在根目录打开 [打开灵枢.py](<打开灵枢.py>)，选择「进入练习」。在已关联 Python 的桌面可以双击运行。保持启动窗口打开。
+3. 点一根日期柱，再选一个事项和一条记录，读它的原文。想自己记，先结束练习，选「新建资料库」，指定一个专用的本机空文件夹。
+
+也可以在仓库根目录直接启动浏览器练习，运行时只用 Python 标准库。
+
+```bash
+python -X utf8 -B -m lingshu studio --open
+```
+
+## 从图中核对一件事
+
+| 试一试 | 可以看到什么 |
+|---|---|
+| 记忆全景 → 周报交接 → 在画布核对依据 | 两条路线共用哪份方法，少一张回执会影响哪条结论 |
+| 记忆分布 → 昨天 → 联系人 | 只看那天记录的联络与约定，清除筛选即可回到全景 |
+| 日记 → 人物经历树 → 载入书坊示例 | 按日期或类型展开沈青的经历，从同一篇日记切到另一位同名人物，核对各自角色 |
+| 联系人关系网 → 载入虚构示例 | 分清两个林舟，沿“合作、委托”找到夏遥，点开每一步的原文 |
+| 今日回顾 → 逐条看 → 今天的报平安 | 重复的一句话印象为零，仍然关系到今晚的约定 |
+| 关系画布 → 试算遗忘 | 把核对记录与独立回执先后拿掉，比较两条依据 |
+| 关系画布 → 按预算复核 | 时间只够读三条时，怎样从多条路线选出 216 字节的完整原件 |
+| 记忆演化 → 识别变化 → 读书会 | 比一比“原先就写错了”和“刚刚改期”，再看集合提醒还缺什么 |
+| 记忆演化 → 分层调阅 → 周报交接 | 从地址读到完整依据，整理出两套可以分别核对的交付条件 |
+| 记忆演化 → 技能资产、关注反馈 | 把经验做成清单，试一次失败迁移，再看关注会改变谁的检索位置 |
+| 方法与技能 → 文件交付核验 | 七种候选怎样剩下一种，换任务后又为什么失败一次 |
+| 交接复核 → 减少读取次数 | 哪些条件已查、哪些没有机会读、下轮材料装得下多少 |
+
+[从一句话到可复用的方法](docs/MEMORY_STUDIO.md) · **[人物经历树图解](docs/PERSON_LIFE.md)** · [经历树接口](docs/PERSON_LIFE_API.md) · **[联系人关系网图解](docs/CONTACT_NETWORK.md)** · [关系网接口](docs/CONTACT_NETWORK_API.md) · **[六步记忆演化图解](docs/MEMORY_EVOLUTION.md)** · [演化接口](docs/MEMORY_EVOLUTION_API.md) · [内核与插件接口](docs/KERNEL_PLUGINS.md) · [逐项功能对照](docs/STUDIO_COVERAGE.md) · [实验与复跑](docs/STUDIO_EVIDENCE.md)
+
+在独立环境运行 `python -m pip install .` 后，可用 `lingshu-desktop` 打开选择窗口，或用 `lingshu studio --open` 进入练习。安装包版本 `1.0.6.dev0` 标识试行中的开发构建。
+
+> **请先用示例**　关闭本机服务会清空示例。要保留本地数据，请按教程另建专用目录。工作台为单人本机明文预览，不接管旧影子库，不自动调用模型或外发消息。宿主身份核验、掉电恢复、多机同步和生产运行时均未验收。
+
+<details>
+<summary>查看 1.0 早期源码、独立实验与历史契约</summary>
+
+以下是已发布源码和早期研究的记录。旧版命令行、MCP 与影子库使用独立格式，仍可在源码检出目录复跑。新工作台的读写范围见[内核和插件](<docs/KERNEL_PLUGINS.md>)。
+
+**情境记忆实验** · [从历史回答到有界联想](<docs/CONTEXT_MEMORY_REVIEW.md>)。运行 `python -X utf8 -B scripts/context_memory_demo.py`，对照当时与事后回答，检查感受、约定和主动提及条件。
+
+**使用记忆前的检查** · [来宾在场时能说什么，改期后听哪一张单](<docs/CONDITIONAL_MEMORY_USE.md>)。运行 `python -X utf8 -B scripts/memory_use_demo.py`，试验整句许可、撤权和来源复核。手册还提供按预算追读下一轮的示例。
 
 **只读证据复核实验** · [交接示例与实测](<docs/READ_ONLY_REVIEW.md>)。运行 `python -X utf8 -B scripts/review_demo.py` 查看组合预算、迟到反证和旧草案失效。仅使用临时合成库。
 
 **1.0 重要功能提案** · [使用者身份核验与防冒用](<docs/adr/0006-identity-assurance.md>)。由宿主验证密码或个人密钥，经本人同意后用自述和行为画像识别异常。附隔离反例，真实认证尚未接入。
 
-新长期任务：[上下文主动取用](<docs/CONTEXT_LOOP.md>)、[隔离存储C1](<docs/CONTEXT_STORE.md>)、[C2可运行动作环](<docs/CONTEXT_ACTION_LOOP.md>)、[C3隔离事件重放](<docs/CONTEXT_REPLAY.md>)、[C4行为基准](<docs/CONTEXT_BENCHMARK.md>)、[C5隔离验收](<docs/CONTEXT_ACCEPTANCE.md>)（隔离闭环通过，未接现用宿主，不证明生产/LLM效果）。
+既有研究入口　[上下文主动取用](<docs/CONTEXT_LOOP.md>)、[隔离存储C1](<docs/CONTEXT_STORE.md>)、[C2可运行动作环](<docs/CONTEXT_ACTION_LOOP.md>)、[C3隔离事件重放](<docs/CONTEXT_REPLAY.md>)、[C4行为基准](<docs/CONTEXT_BENCHMARK.md>)、[C5隔离验收](<docs/CONTEXT_ACCEPTANCE.md>)（隔离闭环通过，未接现用宿主，不证明生产/LLM效果）。
 
 - [方案基线验收单](<docs/BASELINE_ACCEPTANCE.md>)
 - [架构总览（人类可读导读）](<docs/ARCHITECTURE_OVERVIEW.md>)
@@ -50,6 +96,8 @@
 - [MCP stdio 适配器](<docs/MCP.md>)：介绍操作员的四个工具、宿主只读入口、可选凭据实验和共享设备换号。
 - [ZCode 核心 MCP 实测](<docs/ZCODE_COMPATIBILITY_TRIAL.md>)：瘦身后的四个记忆工具接入、边界与回归结果。
 - [Codex 项目级接入与对照实验](<docs/CODEX.md>)：用只读 MCP 查项目原文，与原生记忆分开管理。
+
+</details>
 
 ## 本地验证
 

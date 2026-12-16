@@ -1,0 +1,471 @@
+import { esc as h, icon as i } from './icons.js';
+
+const option = (v, label, sel = false) =>
+  `<option value="${h(v)}" ${sel ? 'selected' : ''}>${h(label)}</option>`;
+const pick = (name, values, selected, labels) =>
+  `<select name="${name}">${values.map((x) => option(x, labels[x] || x, x === selected)).join('')}</select>`;
+const num = (name, label, val = '', max = 10000000) =>
+  `<label>${label}<input type="number" name="${name}" value="${val ?? ''}" min="0" max="${max}" step="any" placeholder="未估计"></label>`;
+
+export function confirmAction(action, card) {
+  const verbs = { close: '结案', archive: '归档', restore: '移出归档', withdraw: '撤回' };
+  const help = {
+    close: '记录这项承诺已结案，不会执行或发送任何内容。',
+    archive: '它会离开日常列表，仍可作为依据。可在“含归档与旧版本”里恢复。',
+    restore: '恢复在日常列表中的显示，不改变原有时间和判断。',
+    withdraw:
+      '未来复核和回看旧日期都不能再从工作台取用这个版本。依赖它的结论会重新判断。此操作不会擦除磁盘中的历史记录。',
+  };
+  const dialog = document.querySelector('#confirm');
+  dialog.innerHTML = `<form method="dialog" class="panel-body"><h2 id="confirm-title">${verbs[action]}这条记忆？</h2><b>${h(card.title)}</b><p>${help[action]}</p>
+ <div class="actions"><button class="btn" value="cancel" autofocus>取消</button><button class="btn ${action === 'withdraw' ? 'danger' : 'primary'}" value="yes">确认${verbs[action]}</button></div></form>`;
+  dialog.returnValue = '';
+  dialog.showModal();
+  return new Promise((resolve) =>
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'yes'), { once: true }),
+  );
+}
+
+export function mountForm({
+  panel,
+  showPanel,
+  panelHead,
+  data,
+  prior,
+  op,
+  selectedMethod,
+  probe,
+  application,
+  records,
+  kindLabel,
+  origins,
+  marks,
+  api,
+  save,
+  fail,
+  notice,
+  defaultPart,
+  propose,
+}) {
+  const old = prior?.card,
+    challenge = op === 'challenge',
+    editing = op === 'change' || op === 'correct',
+    trial = op === 'trial';
+  const choices = data.plugins.filter((p) => p.enabled);
+  const first = editing ? old.part : trial || challenge ? 'diary' : defaultPart;
+  const part = choices.find((p) => p.id === first) || choices[0];
+  if (!part) {
+    notice('请先启用一个部件');
+    return;
+  }
+  if (challenge && part.id !== 'diary' && part.id !== 'library') {
+    notice('补充反证需要先启用日记或图书馆');
+    return;
+  }
+  const kinds = (p) => p.kinds.filter((k) => k !== 'trial');
+  const initialKind = editing
+    ? old.kind
+    : challenge && part.id === 'diary'
+      ? 'event'
+      : trial
+        ? 'trial'
+        : kinds(part)[0];
+  const header = {
+    new: '记一笔',
+    correct: '更正原记录',
+    change: '从现在开始改变',
+    trial: '登记一次试验',
+    challenge: '补充反证',
+  }[op];
+  const now = data.now,
+    zone = now.slice(-6);
+  const fixed = editing || trial || challenge;
+  const source = editing ? old.source : '';
+  const previous = editing ? prior : null;
+  const linkedPaths = editing ? old.paths.map((p) => p.refs) : [];
+  if (linkedPaths.flat().some((x) => !x)) {
+    notice('已有依据不可用，请另记新条目并复核来源。');
+    return;
+  }
+  const pool = records.filter((r) => r.state === 'live' && (!editing || r.id !== old.id));
+  const parts = choices.map((p) => option(p.id, p.label, p.id === part.id)).join('');
+  const oldTrial =
+    selectedMethod &&
+    records.find(
+      (r) =>
+        r.id ===
+        (selectedMethod.training[0] || selectedMethod.held[0] || selectedMethod.transfer[0]),
+    );
+  const ids = linkedPaths.map((p) => new Set(p));
+  const identifier = crypto.randomUUID();
+  const costs = previous?.cost || {};
+  const sampleTitle = challenge ? '复核「' + old.title + '」' : editing ? old.title : '';
+  showPanel(
+    panelHead(header) +
+      `<form id="write" class="panel-body"><div class="inputs-scroll">
+  <p class="muted">${{ new: '把原话和出处一起存下。可在下方补充条件与费用。', correct: '修订原来就记错的内容，生效日沿用原记录，保留更正前后的版本。', change: '以前的记录仍适用于过去。从新时间起使用这一版。', trial: '选择事先指定的分组。同一个试验来源不能同时用于提炼和验证。', challenge: '保留原记录，让这条新证据单独进入复核。' }[op]}</p>
+  ${challenge ? `<p class="callout">针对　${h(old.title)}</p>` : ''}
+  <div class="fields pair" ${trial ? 'hidden' : ''}><label>部件<select name="part" ${fixed ? 'disabled' : ''}>${parts}</select></label>
+    <label>类别<select name="kind" ${fixed ? 'disabled' : ''}>${(trial ? ['trial'] : kinds(part)).map((k) => option(k, kindLabel(part.id, k), initialKind === k)).join('')}</select></label>
+  </div>
+  <label>标题<input name="title" maxlength="96" value="${h(sampleTitle.slice(0, 96))}" placeholder="${trial ? '例如，第 1 次交付测试' : '一句话概括这件事'}" required autofocus></label>
+  <label>${trial ? '本次观察和实际结果' : '原话或观察'}<textarea name="body" maxlength="16000" rows="4" required placeholder="保留可回查的原文">${h(previous?.body)}</textarea></label>
+  <div class="fields pair"><label>所属事项<input name="event" maxlength="96" list="events" value="${h(old?.event || '')}" required placeholder="例如，周报交接" ${editing ? 'readonly' : ''}></label>
+  <datalist id="events">${[...new Set(records.map((r) => r.event))].map((x) => option(x, x)).join('')}</datalist>
+  <label>发生时间（东八区）<input type="datetime-local" name="time" max="${now.slice(0, 16)}" value="${op === 'correct' ? old.time.slice(0, 16) : now.slice(0, 16)}" required ${op === 'correct' ? 'readonly' : ''}></label></div>
+  <div class="fields pair"><label>来源编号<input name="source" pattern="[a-zA-Z0-9][a-zA-Z0-9_.\\-]{0,95}" maxlength="96" value="${h(source)}" placeholder="${trial ? '填写独立试验编号' : '不填则使用本人的来源标记'}" ${trial ? 'required' : ''}></label>
+   <label>材料来自${pick('origin', trial ? ['observed'] : editing ? ['stated', 'observed'] : Object.keys(origins), previous?.card.origin || (trial ? 'observed' : 'stated'), origins)}</label></div>
+  ${
+    trial
+      ? `<section class="block">
+    <div class="fields pair"><label>方法名称<input name="method" required maxlength="80" value="${h(selectedMethod?.name || '')}" placeholder="例如，文件交付核验"></label>
+    <label>版本<input name="version" value="${h(selectedMethod?.version || 'v1')}" pattern="[A-Za-z0-9][A-Za-z0-9_.\\-]{0,95}" required></label></div>
+    ${application ? '<p class="callout">带入了刚才核对的条件。请核实本次实际输入，另填实际结果。仅限事先另留的核验样本或换任务记录。</p>' : ''}
+    <div class="fields pair"><label>事先分组${application ? '<select name="split" required><option value="">请选择事先确定的用途</option><option value="check">独立复核</option><option value="transfer">换任务</option></select>' : pick('split', ['learn', 'check', 'transfer'], 'learn', { learn: '学习', check: '独立复核', transfer: '换任务' })}</label>
+    <label>实际结果<select name="passed" required><option value="">请选择实际结果</option><option value="yes">通过</option><option value="no">未通过</option></select></label></div>
+    <h3>事前能看到的条件</h3>${probe ? '<p class="tiny">已按待验证的情形预填，请按实际情况逐项更正。</p>' : ''}<div id="conditions"></div><button type="button" id="append-condition" class="btn">增加一个条件</button>
+   </section>`
+      : ''
+  }
+  <div class="fields pair"><label>留存意愿${pick('role', ['normal', ...Object.keys(marks)], previous?.card.role || 'normal', { normal: '普通', ...marks })}</label>
+    <label>标签<input name="tags" value="${h(previous?.card.tags.join('，'))}" placeholder="多个标签用逗号分开"></label></div>
+  <div id="feeling" hidden class="fields pair">${num('emotion', '本人情绪偏差（0 到 1）', previous?.feeling.deviation, 1)}
+    ${num('expression', '对外表达（可不填）', previous?.feeling.expression, 1)}</div>
+  <div id="promise" hidden class="block"><label>约定期限（东八区）<input type="datetime-local" name="due" value="${h(previous?.card.due?.slice(0, 16))}"></label>
+   <label>也可以试算相对日期<div class="inline"><input name="phrase" maxlength="64" placeholder="例如，明天"><button id="calc-day" type="button" class="btn">查日期</button></div></label><p class="tiny" id="hint"></p></div>
+  ${
+    trial
+      ? ''
+      : `<details class="block" id="evidence"><summary>成立条件与原始依据</summary>
+   <p class="tiny">一组内的条件必须同时具备。不同组可以相互替代。请只选择实际支持这条记录的依据。</p>
+   <div id="paths"></div><button type="button" class="btn" id="append-path">${i('plus', 15)}增加一组依据</button>
+   <label class="check"><input type="checkbox" name="unclear" ${previous?.card.complete === false ? 'checked' : ''}>还有依赖没有查清</label></details>`
+  }
+  <details class="block"><summary>有效时限与成本估计</summary>
+   <label id="until-label">有效到此刻之前<input type="datetime-local" name="until" value="${h(previous?.card.until?.slice(0, 16))}"></label>
+   <p class="tiny">感受默认只用于当天。所有费用以分钟计，估计不出来的项目留空。</p>
+   <div class="fields pair">${num('acquisition', '首次取得', costs.acquisition)}${num('maintenance', '额外维护', costs.maintenance ?? 0)}</div>
+   <div id="goal-costs" hidden><p class="tiny">每个独立用途只在一项目标上计费。</p><div class="fields pair">${num('rebuild', '忘记后重建', costs.rebuild)}${num('verify', '持有时复核', costs.verify)}</div>${num('chance', '使用机会（0 到 1）', costs.chance, 1)}</div>
+  </details>
+  </div><div class="save-bar">
+  <section class="callout" id="ev-suggestion" role="status" hidden></section>
+  <p class="tiny" id="hint-edit" role="alert"></p>
+  <div class="actions"><button type="button" class="btn" data-action="dismiss">取消</button>
+    <button id="save" class="btn primary" type="submit">${editing ? '保存新版本' : data.demo ? '保存到示例' : '保存记忆'}</button></div></div>
+  </form>`,
+    true,
+  );
+  const form = panel.querySelector('#write'),
+    f = form.elements;
+  const $ = (s) => form.querySelector(s);
+  const optional = (x) => (f[x]?.value ? Number(f[x].value) : null);
+  const show = (s) => {
+    $('#hint-edit').textContent = s;
+    $('#hint-edit').className = 'danger-text';
+  };
+  if (op === 'new') {
+    const box = $('#ev-suggestion');
+    let seq = 0,
+      pending;
+    form.addEventListener('input', () => {
+      const current = ++seq;
+      clearTimeout(pending);
+      box.hidden = true;
+      box.replaceChildren();
+      const event = f.event.value.trim(),
+        message = f.body.value;
+      if (
+        f.part.value !== 'diary' ||
+        f.kind.value !== 'message' ||
+        f.origin.value !== 'stated' ||
+        !message.trim() ||
+        message.length > 4000 ||
+        !event ||
+        event.length > 96
+      )
+        return;
+      pending = setTimeout(async () => {
+        if (!form.isConnected) return;
+        try {
+          const r = await api('work', {
+            head: data.head,
+            input: { action: 'suggest', event, message },
+          });
+          if (!form.isConnected || seq !== current) return;
+          if (r.status === 'opt_out') {
+            box.textContent = '原话中有不记录的要求。这里仍是草稿，手动保存会保留这条消息。';
+            box.hidden = false;
+            return;
+          }
+          if (!r.candidates.length) return;
+          const names = {
+            correct: '纠错',
+            reschedule: '改期',
+            withdraw: '撤回',
+            close: '结束约定',
+            cancel: '取消安排',
+            challenge: '反证',
+            update: '变更',
+          };
+          box.innerHTML = `<p>可能是${names[r.candidates[0].relation]}。直接保存会新增消息，原记录保持不变。</p><button type="button" class="btn link">只带原话和事项去核对 ${i('right', 16)}</button>`;
+          box.hidden = false;
+          box.querySelector('button').onclick = () => propose(event, message);
+        } catch {
+          // Suggestions never write or replace the user's unsaved draft.
+          if (form.isConnected && seq === current) {
+            box.textContent = '暂时无法核对变更，请保留原话并检查资料版本。';
+            box.hidden = false;
+          }
+        }
+      }, 320);
+    });
+  }
+  let forced = false;
+  let original = { role: f.role.value, origin: f.origin.value };
+  function typeChange() {
+    const k = f.kind.value;
+    $('#promise').hidden = k !== 'promise';
+    $('#feeling').hidden = k !== 'message';
+    $('#goal-costs').hidden = k !== 'goal';
+    if (k === 'promise' && !forced) {
+      original = { role: f.role.value, origin: f.origin.value };
+      f.role.value = 'duty';
+      f.origin.value = 'stated';
+    } else if (k !== 'promise' && forced) {
+      f.role.value = original.role;
+      f.origin.value = original.origin;
+    }
+    forced = k === 'promise';
+    f.role.disabled = forced;
+    f.origin.disabled = forced || trial;
+    $('#until-label').hidden = forced;
+    f.until.disabled = forced;
+    for (const group of [$('#goal-costs'), $('#feeling'), $('#promise')]) {
+      group.querySelectorAll('input').forEach((x) => (x.disabled = group.hidden));
+    }
+  }
+  typeChange();
+  f.part.onchange = () => {
+    f.kind.innerHTML = kinds(choices.find((p) => p.id === f.part.value))
+      .map((k) => option(k, kindLabel(f.part.value, k)))
+      .join('');
+    typeChange();
+  };
+  f.kind.onchange = typeChange;
+  $('#calc-day').onclick = async () => {
+    try {
+      const r = await api('hint', { phrase: f.phrase.value.trim() });
+      if (!form.isConnected) return;
+      const hint = $('#hint');
+      hint.textContent = r.options.length
+        ? '候选日期，选择后仍需确认期限。'
+        : '日期不明确，请直接填写。';
+      for (const val of r.options) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn';
+        b.textContent = val;
+        b.onclick = () => {
+          f.due.value = val + 'T' + (f.due.value.slice(11, 16) || '09:00');
+        };
+        hint.append(b);
+      }
+    } catch (e) {
+      fail(e);
+    }
+  };
+  function drawPaths() {
+    $('#paths').innerHTML = ids
+      .map(
+        (path, index) => `<fieldset><legend>第 ${index + 1} 组 · 同时具备</legend>
+    <div class="cluster">${[...path].map((k) => `<button type="button" class="btn" data-unlink="${index}" data-key="${k}">${h(records.find((x) => x.id === k)?.title || '依据不可用')} ${i('close', 13)}</button>`).join('')}</div>
+    <div class="inline"><select data-attach="${index}" aria-label="添加依据"><option value="">选择一条依据…</option>${pool
+      .filter((p) => !path.has(p.id))
+      .map((r) => option(r.id, r.title))
+      .join('')}</select>
+    <button type="button" class="btn" data-drop="${index}">移除本组</button></div></fieldset>`,
+      )
+      .join('');
+    form.querySelectorAll('[data-attach]').forEach(
+      (el) =>
+        (el.onchange = () => {
+          if (el.value) {
+            ids[el.dataset.attach].add(el.value);
+            drawPaths();
+          }
+        }),
+    );
+    form.querySelectorAll('[data-drop]').forEach(
+      (el) =>
+        (el.onclick = () => {
+          ids.splice(Number(el.dataset.drop), 1);
+          drawPaths();
+        }),
+    );
+    form.querySelectorAll('[data-unlink]').forEach(
+      (el) =>
+        (el.onclick = () => {
+          ids[el.dataset.unlink].delete(el.dataset.key);
+          drawPaths();
+        }),
+    );
+  }
+  if (!trial) {
+    drawPaths();
+    $('#append-path').onclick = () => {
+      if (ids.length < 16) {
+        ids.push(new Set());
+        drawPaths();
+      }
+    };
+  } else {
+    function addField(key = '', initial = '') {
+      const root = $('#conditions');
+      if (root.children.length >= 8) return;
+      const el = document.createElement('div');
+      el.className = 'inline trial-field';
+      el.innerHTML = `<input required aria-label="条件名" maxlength="48" placeholder="条件名称" value="${h(key)}"><select aria-label="条件具备" required><option value="">请选择</option><option value="yes">具备</option><option value="no">缺少</option></select><button class="ib" type="button" aria-label="移除条件">${i('close', 16)}</button>`;
+      el.querySelector('select').value = initial;
+      el.querySelector('button').onclick = () => el.remove();
+      root.append(el);
+    }
+    $('#append-condition').onclick = () => addField();
+    if (probe) {
+      selectedMethod.probe.conditions.forEach(([name, yes]) => addField(name, yes ? 'yes' : 'no'));
+      f.event.value = oldTrial?.event || '';
+    } else addField();
+    if (application) {
+      f.method.readOnly = true;
+      f.version.readOnly = true;
+      f.event.value = oldTrial?.event || '';
+      $('#append-condition').disabled = true;
+      $('#save').disabled = true;
+      $('#conditions input').disabled = true;
+    }
+    if (oldTrial && !probe) {
+      api('detail', { head: data.head, at: data.at, known: data.known, id: oldTrial.id })
+        .then((info) => {
+          if (
+            !form.isConnected ||
+            $('#conditions input')?.value !== '' ||
+            $('#conditions').children.length !== 1 ||
+            info.trial?.method !== f.method.value
+          )
+            return;
+          $('#conditions').replaceChildren();
+          info.trial.inputs.forEach(([name]) => {
+            const value =
+              application && Object.hasOwn(application, name) ? application[name] : null;
+            addField(name, value === null ? '' : value ? 'yes' : 'no');
+          });
+          if (application) {
+            $('#conditions')
+              .querySelectorAll('button')
+              .forEach((el) => (el.hidden = true));
+            $('#conditions')
+              .querySelectorAll('input')
+              .forEach((el) => (el.readOnly = true));
+            $('#save').disabled = false;
+          }
+        })
+        .catch(fail);
+    }
+  }
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (ids.some((p) => !p.size)) {
+      show('每组至少选一条依据，或移除空组。');
+      return;
+    }
+    const at =
+      op === 'correct'
+        ? old.time
+        : f.time.value === now.slice(0, 16)
+          ? now
+          : f.time.value + ':00' + zone;
+    const value = (x) => f[x].value.trim();
+    const k = f.kind.value;
+    const n = {
+      id: identifier,
+      part: f.part.value,
+      kind: k,
+      title: value('title'),
+      body: f.body.value,
+      event: value('event'),
+      occurred: at,
+      source: value('source') || 'owner',
+      origin: f.origin.value,
+      role: f.role.value,
+      tags: [
+        ...new Set(
+          f.tags.value
+            .split(/[,，]/)
+            .map((s) => s.trim())
+            .filter(Boolean),
+        ),
+      ],
+      paths: ids.map((s) => [...s]),
+      against: challenge ? [old.id] : editing ? old.against : [],
+      complete: !f.unclear?.checked,
+      until: k !== 'promise' && f.until.value ? f.until.value + ':00' + zone : null,
+      due: k === 'promise' && f.due.value ? f.due.value + ':00' + zone : null,
+      feeling: {
+        deviation: k === 'message' ? optional('emotion') : null,
+        expression: k === 'message' ? optional('expression') : null,
+      },
+      cost: {
+        acquisition: optional('acquisition'),
+        maintenance: optional('maintenance') ?? 0,
+        chance: k === 'goal' ? optional('chance') : null,
+        rebuild: k === 'goal' ? optional('rebuild') : null,
+        verify: k === 'goal' ? optional('verify') : null,
+      },
+    };
+    if (k === 'feeling' && !n.until) {
+      const end = new Date(at.slice(0, 10) + 'T00:00:00Z');
+      end.setUTCDate(end.getUTCDate() + 1);
+      n.until = end.toISOString().slice(0, 10) + 'T00:00:00' + zone;
+    }
+    if (trial) {
+      const inputs = [...form.querySelectorAll('.trial-field')].map((el) => [
+        el.querySelector('input').value.trim(),
+        el.querySelector('select').value === 'yes',
+      ]);
+      if (!inputs.length || new Set(inputs.map((x) => x[0])).size !== inputs.length) {
+        show('请填写 1 到 8 个不重复的条件。');
+        return;
+      }
+      n.trial = {
+        method: value('method'),
+        version: value('version'),
+        split: f.split.value,
+        passed: f.passed.value === 'yes',
+        inputs,
+      };
+    }
+    $('#save').disabled = true;
+    try {
+      await save(
+        { op: editing ? op : 'add', target: editing ? old.id : null, note: n },
+        identifier,
+      );
+    } catch (e) {
+      if (!form.isConnected) return;
+      if (e.code === 'stale_snapshot' || e.code === 'stale_settings') {
+        show(
+          '另一处已修改资料或插件设置。原话暂留在这个窗口，请先复制需要保留的内容，刷新后核对最新记录再填写。',
+        );
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn';
+        b.dataset.action = 'reload';
+        b.textContent = '已复制，刷新资料';
+        $('#hint-edit').after(b);
+        return;
+      }
+      $('#save').disabled = false;
+      show(e.message);
+      fail(e);
+    }
+  };
+}
