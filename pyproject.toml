@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lingshu-memory"
-version = "2.0.0.dev0"
-description = "Lingshu local memory kernel, optional readers and evidence review studio"
+version = "1.0.6.dev0"
+description = "灵枢 1.0 试行版 · 本地记忆画布、日记、图书馆与联系人"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -22,15 +22,25 @@ isolated-memory = ["jsonschema>=4.18,<5", "rfc3339-validator>=0.1.4,<1"]
 [project.scripts]
 lingshu = "lingshu.__main__:main"
 
+[project.gui-scripts]
+lingshu-desktop = "lingshu.desktop:main"
+
 [tool.setuptools]
-packages = [
-  "shadow_runtime", "framework", "sandbox_runtime", "lingshu", "lingshu.kernel",
-  "lingshu.plugins", "lingshu.adapters", "lingshu.studio"
+# Only the studio, its readers and the four shared modules used by the trial.
+# The historical experiments and specification suites run from the checkout.
+include-package-data = false
+packages = ["lingshu", "lingshu.kernel", "lingshu.plugins", "lingshu.adapters", "lingshu.studio"]
+py-modules = [
+  "shadow_runtime.durability", "framework.review_bundle", "framework.date_hint",
+  "framework.scalars",
 ]
 
 [tool.setuptools.package-data]
-"lingshu.studio" = ["index.html", "theme.css", "evolution.css", "evolution.js", "network.css", "network.js", "network-editor.js", "life.css", "life-tree.css", "life-tree.js", "life-editor.js", "life.js", "contact-map.css", "contact-map.js", "contact-list.css", "contact-list.js", "practices.js", "app.js", "map.js", "reading.js", "forms.js", "icons.js"]
-sandbox_runtime = ["记忆记录_schema_v0.1.json"]
-
-[tool.setuptools.data-files]
-"share/lingshu-memory/spec" = ["spec/*.json"]
+"lingshu.studio" = [
+  "app.js", "atlas.css", "atlas.js", "contact-list.css", "contact-list.js",
+  "contact-map.css", "contact-map.js", "evolution.css", "evolution.js", "forms.js",
+  "icons.js", "index.html", "life-editor.js", "life-tree.css", "life-tree.js",
+  "life.css", "life.js", "map.js", "network-editor.js", "network.css",
+  "network.js", "practices.js", "reading.js", "rhythm.css", "rhythm.js",
+  "theme.css",
+]

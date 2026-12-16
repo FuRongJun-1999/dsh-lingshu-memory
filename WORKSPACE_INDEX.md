@@ -24,10 +24,11 @@
 - [SECURITY.md](<SECURITY.md>): 漏洞报告边界
 - [WORKSPACE_INDEX.md](<WORKSPACE_INDEX.md>): 本生成索引
 - [pyproject.toml](<pyproject.toml>): 可安装包、lingshu 命令及工作台文本资源
+- [打开灵枢.py](<打开灵枢.py>): 灵枢 1.0 试行版桌面入口
 
 ## 关键入口
 
-- [工作台](<docs/MEMORY_STUDIO.md>) / [插件接口](<docs/KERNEL_PLUGINS.md>) / [验证记录](<docs/STUDIO_EVIDENCE.md>) / [内核](<lingshu/kernel/__init__.py>) / [插件](<lingshu/plugins/search.py>)
+- [记忆全景](<docs/MEMORY_ATLAS.md>) / [工作台](<docs/MEMORY_STUDIO.md>) / [插件接口](<docs/KERNEL_PLUGINS.md>) / [验证记录](<docs/STUDIO_EVIDENCE.md>) / [内核](<lingshu/kernel/__init__.py>) / [插件](<lingshu/plugins/search.py>)
 - [规格](<spec/core.json>) / [生成规范](<docs/CONTRACTS.generated.md>)
 - [模型](<framework/model.py>) / [测试](<tests/test_model.py>)
 - [架构](<docs/ARCHITECTURE.md>) / [路线](<docs/ROADMAP.md>)

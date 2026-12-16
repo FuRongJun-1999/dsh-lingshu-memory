@@ -38,6 +38,28 @@ class MemoryStore:
 MAX_BYTES = 32 * 1024 * 1024
 
 
+def _decode(path, scope, cached=None):
+    check_local_file(path)
+    check(path.is_file(), "missing_journal")
+    with path.open("rb") as f:
+        blob = f.read(MAX_BYTES + 1)
+    check(len(blob) <= MAX_BYTES, "journal_limit")
+    if cached is not None and blob == cached[0]:
+        return cached
+    try:
+        log = Ledger.load(blob.decode("utf8"), scope)
+    except (ValueError, TypeError, OverflowError, RecursionError) as exc:
+        if isinstance(exc, Rejected) and str(exc) == "scope":
+            raise
+        raise Rejected("integrity") from exc
+    return blob, log
+
+
+def inspect_head(directory, scope):
+    """Validate without creating a lock. The real open must check this head again."""
+    return _decode(Path(directory) / "journal.json", scope)[1].head
+
+
 class FileStore:
     """Small trusted local directories only. No server authentication or power-loss promise."""
 
@@ -67,19 +89,10 @@ class FileStore:
             self._read()
 
     def _read(self):
-        check_local_file(self.path)
-        check(self.path.is_file(), "missing_journal")
-        with self.path.open("rb") as f:
-            blob = f.read(MAX_BYTES + 1)
-        check(len(blob) <= MAX_BYTES, "journal_limit")
-        if self._cached is not None and blob == self._cached[0]:
-            return self._cached[1]
-        try:
-            log = Ledger.load(blob.decode("utf8"), self.scope)
-        except (ValueError, TypeError, OverflowError, RecursionError) as exc:
-            if isinstance(exc, Rejected) and str(exc) == "scope":
-                raise
-            raise Rejected("integrity") from exc
+        pair = _decode(self.path, self.scope, self._cached)
+        if pair is self._cached:
+            return pair[1]
+        blob, log = pair
         pin = self._cached[1].head if self._cached is not None else self._checkpoint
         check(pin is None or log.includes(pin), "history_changed")
         self._cached = (blob, log)

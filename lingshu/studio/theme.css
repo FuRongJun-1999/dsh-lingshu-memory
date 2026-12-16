@@ -1,5 +1,9 @@
 /* Local typefaces, one reading surface, color always repeated in labels. */
 :root {
+  --memory-diary: #237565;
+  --memory-library: #8868ad;
+  --memory-contacts: #4b7fb2;
+  --memory-other: #a36935;
   --ink: #1f3934;
   --soft: #566f68;
   --muted: #546d66;
@@ -1536,6 +1540,10 @@ legend {
 
 @media (min-width: 1600px) {
   :root {
+  --memory-diary: #237565;
+  --memory-library: #8868ad;
+  --memory-contacts: #4b7fb2;
+  --memory-other: #a36935;
     --rail: 248px;
   }
   .landscape {
@@ -1598,6 +1606,10 @@ legend {
 }
 @media (max-width: 1190px) {
   :root {
+  --memory-diary: #237565;
+  --memory-library: #8868ad;
+  --memory-contacts: #4b7fb2;
+  --memory-other: #a36935;
     --rail: 195px;
     --pad: 24px;
   }
@@ -1649,6 +1661,10 @@ legend {
 }
 @media (max-width: 1000px) {
   :root {
+  --memory-diary: #237565;
+  --memory-library: #8868ad;
+  --memory-contacts: #4b7fb2;
+  --memory-other: #a36935;
     --rail: 0px;
     --pad: 22px;
   }
@@ -1760,6 +1776,10 @@ legend {
 }
 @media (max-width: 640px) {
   :root {
+  --memory-diary: #237565;
+  --memory-library: #8868ad;
+  --memory-contacts: #4b7fb2;
+  --memory-other: #a36935;
     --pad: 14px;
     font-size: 14px;
   }
@@ -2039,6 +2059,10 @@ legend {
 }
 @media (max-width: 365px) {
   :root {
+  --memory-diary: #237565;
+  --memory-library: #8868ad;
+  --memory-contacts: #4b7fb2;
+  --memory-other: #a36935;
     --pad: 10px;
   }
   .hero-copy {

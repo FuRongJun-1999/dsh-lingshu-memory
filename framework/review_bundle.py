@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from framework.security import integer
+from framework.scalars import integer
 
 UNITS = ("library", "diary", "contacts")
 

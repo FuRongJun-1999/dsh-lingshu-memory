@@ -25,7 +25,7 @@ from .plugins.search import MATCH_MODES, builtins
 
 
 def parser():
-    p = argparse.ArgumentParser(prog="lingshu", description="灵枢 · 本地记忆工作台")
+    p = argparse.ArgumentParser(prog="lingshu", description="灵枢 1.0 试行版 · 本地记忆工作台")
     sub = p.add_subparsers(dest="op", required=True)
     for cmd, description in {
         "init": "创建空白资料库",

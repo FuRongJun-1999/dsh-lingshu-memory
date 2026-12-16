@@ -11,32 +11,34 @@ const words = {
   review: '须复核',
   clear: '齐全',
   challenged: '受挑战',
+  superseded: '旧版',
+  expired: '已到期',
+  closed: '已结案',
 };
 
-function graph(records, focus, whole, selected) {
-  const rows = new Map(records.map((r) => [r.id, r]));
+function graph(records, rows, focus, whole, selected) {
   const near = new Map(records.map((r) => [r.id, new Set()]));
-  function groups(r) {
-    return r.paths
-      .map((path, k) => ({ ...path, k }))
-      .filter((p) => r.id !== focus || selected === -1 || p.k === selected);
+  const root = rows.get(focus);
+  const numbered = (r) => r.paths.map((path, k) => ({ ...path, k }));
+  const paths = numbered(root).filter((p) => selected === -1 || p.k === selected);
+  function connect(id, dep) {
+    if (!near.has(dep)) return;
+    near.get(dep).add(id);
+    near.get(id).add(dep);
   }
   for (const r of records) {
-    for (const dep of [...groups(r).flatMap((p) => p.refs), ...r.objections]) {
-      if (rows.has(dep)) {
-        near.get(dep).add(r.id);
-        near.get(r.id).add(dep);
-      }
+    for (const path of r.id === focus ? paths : r.paths) {
+      for (const dep of path.refs) connect(r.id, dep);
     }
+    for (const dep of r.objections) connect(r.id, dep);
   }
   const ids = new Set([focus]);
   for (const id of ids) for (const other of near.get(id)) ids.add(other);
-  const relevant = ids.size;
   if (whole) for (const r of records) ids.add(r.id);
   const shown = new Set(Array.from(ids).slice(0, LIMIT)),
     points = new Map(),
     edges = [];
-  const root = rows.get(focus);
+  let historyCount = 0;
   function add(id, kind, row, extra = {}) {
     const gate = kind === 'gate';
     points.set(id, {
@@ -54,9 +56,21 @@ function graph(records, focus, whole, selected) {
   for (const id of shown) add(id, 'note', rows.get(id));
   function link(src, dst, type) {
     if (!points.has(src)) {
-      const why = !src ? '依据不可见' : rows.has(src) ? '超出显示上限' : '原依据已不可用';
-      src = '?' + dst + '|' + why;
-      if (!points.has(src)) add(src, 'gap', null, { why });
+      const ref = rows.get(src);
+      if (ref && ref.state !== 'live' && shown.size + historyCount < LIMIT) {
+        // An authorized prior edition is a terminal inspection link. It must
+        // never join the current graph, expand old paths or substitute a successor.
+        add(src, 'history', ref);
+        historyCount++;
+      } else {
+        const why = ref ? '超出显示上限' : type === 'against' ? '反证不可见' : '依据不可见';
+        src = '?' + dst + '|' + why;
+        if (points.has(src)) {
+          points.get(src).count++;
+          return;
+        }
+        add(src, 'gap', null, { why, count: 1 });
+      }
     }
     const a = points.get(src),
       b = points.get(dst);
@@ -66,11 +80,14 @@ function graph(records, focus, whole, selected) {
   }
   for (const id of shown) {
     const row = rows.get(id);
-    for (const p of groups(row)) {
+    for (const p of id === focus ? paths : numbered(row)) {
       const key = '@' + id + '|' + p.k;
-      add(key, 'gate', row, { path: p });
-      for (const ref of p.refs) link(ref, key, p.state);
-      link(key, id, p.state);
+      // Archiving preserves logical support but can prevent automatic retrieval.
+      const restricted = p.state === 'clear' && !p.readable;
+      const type = restricted ? 'restricted' : p.state;
+      add(key, 'gate', row, { path: p, restricted });
+      for (const ref of p.refs) link(ref, key, type);
+      link(key, id, type);
     }
     for (const objection of row.objections) link(objection, id, 'against');
   }
@@ -122,14 +139,20 @@ function graph(records, focus, whole, selected) {
     height = isolated.at(-1).y + 94;
   }
   // Use one focus and one focused route even if the same evidence serves other goals.
-  return { root, shown, points, edges, w, height, relevant, omitted: ids.size - shown.size };
+  return { root, paths, shown, points, edges, w, height, historyCount, omitted: ids.size - shown.size };
 }
 
 function disrupted(p, lost) {
   return p.kind === 'gate' && p.path.state === 'clear' && p.path.refs.some((k) => lost.has(k));
 }
 function wires(g, lost) {
-  const names = { clear: '#458876', challenged: '#b37b38', missing: '#929c99', against: '#bd5550' };
+  const names = {
+    clear: '#458876',
+    challenged: '#b37b38',
+    restricted: '#a36526',
+    missing: '#929c99',
+    against: '#bd5550',
+  };
   const defs = Object.entries(names)
     .map(
       ([k, color]) =>
@@ -137,7 +160,7 @@ function wires(g, lost) {
     )
     .join('');
   const line = ({ a, b, type }) => {
-    if (type === 'clear' && (lost.has(a.id) || disrupted(a, lost))) type = 'missing';
+    if ((type === 'clear' || type === 'restricted') && (lost.has(a.id) || disrupted(a, lost))) type = 'missing';
     const x = a.x + a.w,
       y = a.y + a.h / 2,
       x2 = b.x - 4,
@@ -147,41 +170,72 @@ function wires(g, lost) {
       x2 > x
         ? `M${x} ${y} C${mid} ${y} ${mid} ${y2} ${x2} ${y2}`
         : `M${x} ${y} C${x + 70} ${y} ${x + 70} ${y - 62} ${x} ${y - 62} L${x2} ${y - 62} Q${x2 - 64} ${y - 62} ${x2 - 36} ${y2} H${x2}`;
-    return `<path class="edge ${type}" d="${d}" fill="none" stroke="${names[type]}" stroke-width="2" marker-end="url(#tip-${type})"/>`;
+    return `<path class="edge ${type}" d="${d}" fill="none" stroke="${names[type]}" ${type === 'restricted' ? 'stroke-dasharray="3 5"' : ''} stroke-width="2" marker-end="url(#tip-${type})"/>`;
   };
   return `<svg class="wires" aria-hidden="true" width="${g.w}" height="${g.height}"><defs>${defs}</defs>${g.edges.map(line).join('')}</svg>`;
 }
 
-function card(p, focus, testing, removed, lost, partName) {
+function gateStatus(p, lost) {
+  const broken = disrupted(p, lost);
+  const count = p.path.refs.length;
+  return {
+    type: broken ? 'missing' : p.restricted ? 'restricted' : p.path.state,
+    title: `依据 ${p.path.k + 1} · ${broken ? '试算中断' : words[p.path.state]}`,
+    note: !broken && p.restricted ? count + ' 项 · 调阅受限' : '需同时具备 ' + count + ' 项',
+  };
+}
+
+function canOmit(r) {
+  return r.state === 'live' && r.use === 'ready' && r.kind !== 'goal';
+}
+
+function noteStatus(r, removed, lost) {
+  if (removed.has(r.id)) return '试算移去';
+  if (lost.has(r.id)) return '试算失据';
+  if (r.belief === 'conflict') return '有冲突';
+  if (r.belief === 'refuted') return '有反证';
+  if (r.use === 'ready' && !r.readable) return r.archived ? '调阅受限' : '有据 · 调阅受限';
+  return words[r.use];
+}
+
+function card(p, focus, testing, removed, lost, partName, caption) {
   const r = p.row,
     style = `left:${p.x}px;top:${p.y}px;width:${p.w}px;height:${p.h}px`;
-  if (p.kind === 'gap') return `<div class="map-card gap" style="${style}">${i('warn')}${p.why}</div>`;
-  if (p.kind === 'gate') {
-    const path = p.path,
-      broken = disrupted(p, lost);
-    return `<button class="gate ${broken ? 'missing' : path.state}" style="${style}" data-route="${path.k}" data-focus="${r.id}" title="聚焦这组依据">
-    <b>依据 ${path.k + 1} · ${broken ? '试算中断' : words[path.state]}</b><small>需同时具备 ${path.refs.length} 项</small></button>`;
+  if (p.kind === 'gap') {
+    const hint = p.why === '超出显示上限' ? '打开结论详情逐项查看' : '当前范围内无法查看原件';
+    return `<div class="map-card gap" role="note" title="${hint}" style="${style}">${i('warn')}${p.count > 1 ? p.count + ' 项' : ''}${p.why}</div>`;
   }
-  const select = testing && r.use === 'ready' && r.kind !== 'goal';
-  const stamp = removed.has(p.id)
-    ? '试算移去'
-    : lost.has(p.id)
-      ? '试算失据'
-      : r.belief === 'conflict'
-        ? '有冲突'
-        : words[r.use];
+  const label = caption(r.id),
+    name = h(label);
+  if (p.kind === 'gate') {
+    const { type, title, note } = gateStatus(p, lost);
+    return `<button class="gate ${type}" style="${style}" data-route="${p.path.k}" data-focus="${r.id}"
+      aria-label="聚焦${name}的${title}，${note}" title="聚焦这组依据">
+    <b>${title}</b><small>${note}</small></button>`;
+  }
+  if (p.kind === 'history') {
+    return `<button class="map-card history-ref" style="${style}" data-action="detail" data-history-ref data-id="${r.id}" title="${name} · 只读回查">
+    <span>${i('clock', 15)}${words[r.state] || '历史版本'}<small class="alert">只读回查</small></span>
+    <strong>${name}</strong><small>查看原文 · 不作当前依据</small></button>`;
+  }
+  const select = testing && canOmit(r);
+  const stamp = noteStatus(r, removed, lost);
   const press = select
     ? `data-mask="${p.id}" aria-pressed="${removed.has(p.id)}"`
     : 'data-action="detail"';
-  return `<button class="map-card ${lost.has(p.id) ? 'sim-loss' : ''} ${select ? 'selectable' : ''} ${r.part} ${p.id === focus ? 'target' : ''}" style="${style}" ${press} data-id="${p.id}" title="${h(r.title)}">
-  <span>${i(r.part, 15)}${h(partName(r))}${r.archived ? ' · 已归档' : ''} <small class="${r.use !== 'ready' ? 'alert' : ''}">${stamp}</small></span>
-  <strong>${h(r.title)}</strong><small>${r.paths.length > 1 ? r.paths.length + ' 套替代依据 · ' : ''}${h(r.event)}</small></button>`;
+  const shortId = label === r.title ? '' : h(r.id.slice(-6)) + ' · ';
+  return `<button class="map-card ${lost.has(p.id) ? 'sim-loss' : ''} ${select ? 'selectable' : ''} ${r.part} ${p.id === focus ? 'target' : ''}" style="${style}" ${press} data-id="${p.id}" title="${name}" ${p.id === focus ? 'aria-current="true"' : ''}>
+  <span>${i(r.part, 15)}${h(partName(r))}${r.archived ? ' · 已归档' : ''} <small class="${r.use !== 'ready' || !r.readable ? 'alert' : ''}">${stamp}</small></span>
+  <strong>${name}</strong><small>${shortId}${r.paths.length > 1 ? r.paths.length + ' 套替代依据 · ' : ''}${h(r.event)}</small></button>`;
 }
 
 export function drawMap({
   main,
   partName,
   records,
+  byId,
+  caption,
+  past,
   focus,
   mapAll,
   setFocus,
@@ -195,7 +249,7 @@ export function drawMap({
 }) {
   const title = heading(
     '关系画布',
-    '从左向右读。每组内的条件须同时满足，多组之间可替代。',
+    (past ? '历史回看，' : '') + '从左向右读。每组条件须同时满足，多组之间可替代。',
     records.length ? btn('reading', '按预算复核', 'paper') : '',
   );
   if (!records.length) {
@@ -210,18 +264,18 @@ export function drawMap({
   main.innerHTML =
     title +
     `<section class="paper board">
-  <div class="map-tools"><label>聚焦<select id="map-topic" aria-label="聚焦记忆">${ranked.map((r) => `<option value="${r.id}" ${r.id === focus ? 'selected' : ''}>${h(r.title)} · ${h(r.event)}</option>`).join('')}</select></label>
-   <div class="cluster"><button type="button" class="btn" id="whatif" aria-pressed="false">${i('undo', 16)}试算遗忘</button>
+  <div class="map-tools"><label>聚焦<select id="map-topic" aria-label="聚焦记忆">${ranked.map((r) => `<option value="${r.id}" ${r.id === focus ? 'selected' : ''}>${h(caption(r.id))} · ${h(r.event)}${r.archived ? ' · 已归档' : ''}</option>`).join('')}</select></label>
+   <div class="cluster"><button type="button" class="btn" id="whatif" aria-controls="simulation world map-near" aria-pressed="false">${i('undo', 16)}试算遗忘</button>
    <div class="toggle" id="map-mode"><button type="button" data-all="0">只看关联</button><button type="button" data-all="1">全部记忆</button></div></div>
   </div>
   <div id="simulation" hidden aria-live="polite"></div>
   <div id="map-near"></div>
-  <div id="map-viewport" role="region" aria-label="记忆关系图，方向键可平移，加减号可缩放" tabindex="0"><div id="world"></div></div>
+  <div id="map-viewport" role="region" aria-label="记忆关系图，方向键可平移，加减号可缩放" aria-describedby="map-hint" tabindex="0"><div id="world"></div></div>
   <div class="map-overlay"><div id="map-routes"></div>
    <div class="zoom">${mini('zoom-out', 'minus', '缩小')}<output id="level"></output>${mini('zoom-in', 'plus', '放大')}${mini('fit', 'fit', '适应画布')}${mini('center', 'target', '定位当前记忆')}</div>
   </div>
-  <div class="map-info"><div class="map-key"><span>条件齐全</span><span>待核或缺失</span><span>反证</span></div><span id="map-count"></span></div>
- </section><p class="tiny map-hint">拖动空白处平移，滚轮或双指缩放。点开节点查看原话，点判断框单看一组依据。</p>`;
+  <div class="map-info"><div class="map-key"><span>条件齐全</span><span>待核或受限</span><span>反证</span></div><span id="map-count" aria-live="polite"></span></div>
+ </section><p class="tiny map-hint" id="map-hint">点记录看原文，点判断框聚焦一组依据。拖动平移，滚轮或双指缩放，按 0 适应画布，Home 定位当前条目。历史引用仅供回查。</p>`;
   const $ = (s) => main.querySelector(s),
     plane = $('#map-viewport'),
     world = $('#world'),
@@ -237,9 +291,31 @@ export function drawMap({
     seq = 0;
   const feedback = $('#simulation');
   function paint() {
+    const active = world.contains(document.activeElement) && document.activeElement.dataset.mask;
     world.innerHTML =
       wires(g, lost) +
-      Array.from(g.points.values(), (p) => card(p, focus, testing, removed, lost, partName)).join('');
+      Array.from(g.points.values(), (p) => card(p, focus, testing, removed, lost, partName, caption)).join('');
+    if (active) world.querySelector(`[data-mask="${active}"]`)?.focus({ preventScroll: true });
+    syncNearby();
+  }
+  function syncNearby() {
+    for (const label of main.querySelectorAll('[data-gate-status]')) {
+      const point = g.points.get('@' + focus + '|' + label.dataset.gateStatus);
+      const { title, note } = gateStatus(point, lost);
+      label.textContent = title + ' · ' + note;
+    }
+    // The narrow view can run the same trial without zooming into the graph.
+    for (const b of main.querySelectorAll('#map-near .trial-source')) {
+      const selected = removed.has(b.dataset.id);
+      if (testing) {
+        delete b.dataset.action;
+        b.setAttribute('aria-pressed', String(selected));
+      } else {
+        b.dataset.action = 'detail';
+        b.removeAttribute('aria-pressed');
+      }
+      b.querySelector('span').textContent = !testing ? '' : selected ? '还原' : '移去';
+    }
   }
   function resetTest() {
     seq++;
@@ -247,7 +323,7 @@ export function drawMap({
     lost.clear();
     feedback.hidden = !testing;
     feedback.textContent = testing
-      ? '点选虚线框中的依据，试着同时拿掉它们。目标保持不变，试算不改动记忆。'
+      ? '点虚线框或速览中的“移去”，试算推导是否中断。不会改动记忆。'
       : '';
     main.querySelector('[data-action=reading]').disabled = testing || g.root.archived;
     $('#whatif').setAttribute('aria-pressed', String(testing));
@@ -271,7 +347,7 @@ export function drawMap({
       const others = impact.lost.filter((k) => !removed.has(k)),
         names = others
           .slice(0, 3)
-          .map((k) => records.find((r) => r.id === k)?.title)
+          .map((k) => (byId.has(k) ? caption(k) : null))
           .filter(Boolean);
       const result = others.length
         ? '另有 ' +
@@ -281,9 +357,8 @@ export function drawMap({
           (others.length > names.length ? '等' : '') +
           '）'
         : '其他可用结论仍有依据';
-      feedback.innerHTML = `<span>移去 ${removed.size} 条 · ${h(result)} · 涉及 ${impact.duties.length} 项责任 · 保留这些材料的已知净节省 ${Number(impact.minutes.toFixed(2))} 分钟</span>${btn('clear-omit', '清空试算', 'undo', 'link')}`;
+      feedback.innerHTML = `<span>移去 ${removed.size} 条 · ${h(result)} · 涉及 ${impact.duties.length} 项责任 · 保留这些材料的已知净节省 ${Number(impact.minutes.toFixed(2))} 分钟。只试算推导，反证和调阅标记保持不变。</span>${btn('clear-omit', '清空试算', 'undo', 'link')}`;
       paint();
-      world.querySelector(`[data-mask="${id}"]`)?.focus({ preventScroll: true });
     } catch (err) {
       if (ticket === seq && world.isConnected) {
         resetTest();
@@ -319,26 +394,66 @@ export function drawMap({
     show();
   }
   function draw() {
-    g = graph(records, focus, mapAll, route);
+    g = graph(records, byId, focus, mapAll, route);
     const here = g.root;
-    const node = (id) => records.find((r) => r.id === id);
-    const jump = (id) =>
-      node(id)
-        ? btn('detail', node(id).title + (node(id).archived ? ' · 已归档' : ''), 'link', 'jump', id)
-        : '<span class="tag amber">依据不可见</span>';
-    const lines = here.paths
-      .map(
-        (p, k) =>
-          `<div class="tiny">依据 ${k + 1} · ${words[p.state]} · 需同时具备</div><div class="cluster">${p.refs.map(jump).join('')}</div>`,
-      )
-      .join('');
-    $('#map-near').innerHTML = `<details open><summary>关系速览 · ${h(here.title)}</summary>
-   ${lines || '<p class="tiny">这条记忆没有登记前提。</p>'}
-   ${here.objections.length ? `<p class="danger-text">反证</p>${here.objections.map(jump).join('')}` : ''}
-   ${btn('detail', '查看聚焦条目', 'paper', 'link', here.id)}</details>`;
+    function jumps(ids, kind) {
+      const buttons = [];
+      let hidden = 0;
+      for (const id of ids) {
+        const record = byId.get(id);
+        if (!record) {
+          hidden++;
+          continue;
+        }
+        const label = caption(id);
+        if (record.state !== 'live') {
+          const state = words[record.state] || '历史版本';
+          buttons.push(`<button type="button" class="btn jump" data-action="detail" data-history-ref data-id="${id}">${i('clock', 16)}${h(label)} · ${state} · 只读回查</button>`);
+        } else {
+          const title = h(label) + (record.archived ? ' · 已归档' : '');
+          const selectable = canOmit(record);
+          buttons.push(`<button type="button" class="btn jump ${selectable ? 'trial-source' : ''}" data-action="detail" data-id="${id}">${i('link', 16)}${selectable ? '<span></span>' : ''}${title}</button>`);
+        }
+      }
+      if (hidden) buttons.push(`<span class="tag amber">${hidden} 项${kind}不可见</span>`);
+      return buttons.join('');
+    }
+    const count = g.paths.reduce((n, path) => n + path.refs.length, here.objections.length);
+    const folded = count > 8;
+    const scope = route < 0 ? '' : `仅看依据 ${route + 1}，结论按全部依据判断`;
+    // A large adjacent list must not push the phone canvas several screens down.
+    $('#map-near').innerHTML = `<details ${folded ? '' : 'open'}><summary>关系速览 · ${h(caption(here.id))}${folded ? ' · 共 ' + count + ' 项引用' : ''}</summary></details>`;
+    const details = $('#map-near details');
+    function fill() {
+      const lines = g.paths
+        .map(
+          (p) => `<div class="tiny" data-gate-status="${p.k}"></div><div class="cluster">${jumps(p.refs, '依据')}</div>`,
+        )
+        .join('');
+      details.insertAdjacentHTML(
+        'beforeend',
+        `
+        ${scope ? `<p class="tiny">${scope}</p>` : ''}
+        ${lines || '<p class="tiny">这条记忆没有登记前提。</p>'}
+        ${here.objections.length ? `<p class="danger-text">反证</p>${jumps(here.objections, '反证')}` : ''}
+        ${btn('detail', '查看聚焦条目', 'paper', 'link', here.id)}`,
+      );
+    }
+    if (!folded) fill();
+    else {
+      details.ontoggle = () => {
+        if (!details.open || !details.isConnected) return;
+        details.ontoggle = null;
+        fill();
+        syncNearby();
+      };
+    }
     resetTest();
     $('#map-count').textContent =
-      `已显示 ${g.shown.size} / ${records.length} 条${g.omitted ? ' · 还有 ' + g.omitted + ' 条超出画布上限' : ''}`;
+      (scope ? scope + ' · ' : '') +
+      `已显示 ${g.shown.size} / ${records.length} 条` +
+      (g.historyCount ? ' · 另有 ' + g.historyCount + ' 条历史引用' : '') +
+      (g.omitted ? ' · 还有 ' + g.omitted + ' 条超出画布上限' : '');
     $('#map-routes').innerHTML = route < 0 ? '' : btn('reset-route', '返回全部依据', 'undo');
     $('#map-mode')
       .querySelectorAll('button')
@@ -364,17 +479,21 @@ export function drawMap({
     }
     if (a === 'clear-omit') {
       resetTest();
+      if (ev.detail === 0) $('#whatif').focus({ preventScroll: true });
       return;
     }
-    if (el.dataset.mask) {
-      toggle(el.dataset.mask);
+    if (el.dataset.mask || (testing && el.classList.contains('trial-source'))) {
+      toggle(el.dataset.id);
       return;
     }
     if (a === 'zoom-in') zoom(1.25);
     if (a === 'zoom-out') zoom(0.8);
     if (a === 'fit') fit();
     if (a === 'center') center();
-    if (a === 'reset-route') choose(focus);
+    if (a === 'reset-route') {
+      choose(focus);
+      if (ev.detail === 0) world.querySelector('.target').focus({ preventScroll: true });
+    }
     if (el.dataset.all !== undefined) {
       mapAll = Boolean(+el.dataset.all);
       setAll(mapAll);
@@ -384,6 +503,7 @@ export function drawMap({
       mapAll = false;
       setAll(false);
       choose(el.dataset.focus, +el.dataset.route);
+      if (ev.detail === 0) $('#map-routes button').focus({ preventScroll: true });
     }
   };
   plane.onwheel = (e) => {
@@ -402,6 +522,11 @@ export function drawMap({
     if (e.key === '+' || e.key === '=') zoom(1.25);
     if (e.key === '-') zoom(0.8);
     if (e.key === '0') fit();
+    if (e.key === 'Home') {
+      e.preventDefault();
+      world.querySelector('.target').focus({ preventScroll: true });
+      center();
+    }
   };
   plane.onfocusin = (e) => {
     if (e.target === plane || !e.target.matches(':focus-visible')) return;

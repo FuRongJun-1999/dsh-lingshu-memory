@@ -1,7 +1,9 @@
-"""Public text hygiene checks; not a proof of perfect secret detection."""
+"""Public text hygiene checks and the reviewed synthetic screenshot."""
 from __future__ import annotations
+import hashlib
 import pathlib
 import re
+import tomllib
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SKIP = {".git", "__pycache__", ".venv", ".pytest_cache", "artifacts", ".private"}
 # .toml carries the packaging entry; it is scanned like the other text files.
@@ -15,9 +17,25 @@ PRIVACY_DENY = [("private_drive", r"[A-Za-z]:[\\/](?:Users|program|dsh-home|ไปฃ็
                 ("private_unix_home", r"/(?:home|Users)/[^/\s]+/"),
                 ("secret_assignment", r'''(?i)(?:api_key|access_token|password)\s*[:=]\s*["'][A-Za-z0-9_-]{16,}["']''')]
 
-# Only these source assets are packaged. They receive all text and privacy checks below.
-STUDIO_FILES = frozenset("lingshu/studio/" + name for name in
-    ("index.html", "theme.css", "evolution.css", "evolution.js", "network.css", "network.js", "network-editor.js", "life.css", "life-tree.css", "life-tree.js", "life-editor.js", "life.js", "contact-map.css", "contact-map.js", "contact-list.css", "contact-list.js", "practices.js", "app.js", "map.js", "reading.js", "forms.js", "icons.js"))
+# The explicit package list is also the public text allowlist. A pattern,
+# subdirectory or private file must never gain an exception via package-data.
+def studio_files():
+    with (ROOT / "pyproject.toml").open("rb") as stream:
+        names = tomllib.load(stream)["tool"]["setuptools"]["package-data"]["lingshu.studio"]
+    if not names or len(names) != len(set(names)) or any(
+        not re.fullmatch(r"index[.]html|[a-z][a-z0-9-]*[.](?:css|js)", name)
+        for name in names
+    ):
+        raise ValueError("Invalid studio asset list")
+    return frozenset("lingshu/studio/" + name for name in names)
+
+
+STUDIO_FILES = studio_files()
+
+# Exact, manually reviewed capture of Session.practice(). No blanket image
+# exception. The PNG contains only IHDR/IDAT/IEND chunks and no metadata.
+ATLAS_CAPTURE = "docs/memory-atlas.png"
+ATLAS_SHA256 = "37c25bfd0e11fb5383376f824310f0a2c9504726689bf215bc6052f8cc4fae61"
 
 
 def public_files():
@@ -39,6 +57,10 @@ def main():
     files = public_files()
     for p in files:
         rel = p.relative_to(ROOT).as_posix()
+        if rel == ATLAS_CAPTURE:
+            if p.is_symlink() or hashlib.sha256(p.read_bytes()).hexdigest() != ATLAS_SHA256:
+                errors.append((rel, "unreviewed_capture"))
+            continue
         if p.suffix not in TEXT_SUFFIXES and p.name not in {"LICENSE", ".gitignore", ".gitattributes"} and rel != "scripts/linux_dsh_mcp_lab.mjs" and rel not in STUDIO_FILES:
             errors.append((rel, "unapproved_file_type"))
             continue

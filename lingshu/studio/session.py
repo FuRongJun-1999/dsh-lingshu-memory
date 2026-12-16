@@ -72,7 +72,11 @@ def _card(row, view, review, readable):
         "belief": proof.belief if proof else "unknown",
         "use": proof.use if proof else row.state,
         "paths": [
-            {"state": p.state, "refs": [public_id(k, visible) for k in p.refs]}
+            {
+                "state": p.state,
+                "refs": [public_id(k, visible) for k in p.refs],
+                "readable": p.state == "clear" and all(k in readable for k in p.refs),
+            }
             for p in proof.routes
         ]
         if proof
@@ -135,7 +139,7 @@ class Session:
             paused=self.paused,
         )
 
-    def summary(self):
+    def summary(self, *, instant=None):
         return {
             "config": self.config,
             "paused": self.paused,
@@ -149,7 +153,7 @@ class Session:
                 k in self.catalog.readers["contacts"].kinds
                 for k in (*CONTACT_KINDS, "experience")
             ),
-            "now": self.now().isoformat(),
+            "now": (self.now() if instant is None else instant).isoformat(),
             "scope": asdict(self.store.scope),
             "match_modes": tuple(self.searches),
             "plugins": [
@@ -431,9 +435,12 @@ class Session:
             else {"entries": [], "skills": []}
         )
         return {
-            **self.summary(),
+            # A large view may finish after midnight. Its clock and horizon
+            # must still describe the same read, including on the first page.
+            **self.summary(instant=now),
             "head": view.head,
             "at": str(horizon.valid_at.date()),
+            "valid_at": horizon.valid_at.isoformat(),
             "known": str(horizon.known_by.date()),
             "records": [
                 _card(r, view, review, readable) for r in reversed(view.history)

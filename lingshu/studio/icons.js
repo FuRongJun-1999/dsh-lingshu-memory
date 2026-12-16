@@ -1,4 +1,5 @@
 const paths = {
+  atlas: 'M3 3h6v7H3zM3 14h6v7H3zM15 6h6v12h-6zM9 6.5c3 0 3 3 6 3m-6 8c3 0 3-3 6-3',
   home: 'M3 10 12 3l9 7v10H3z M9 20V13h6v7',
   diary: 'M6 3h14v18H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Z M3 18a3 3 0 0 1 3-3h14 M9 8h6',
   library: 'M4 4v16M8 4v16m4-15v15m2-15 4-1 3 15-4 1z',
