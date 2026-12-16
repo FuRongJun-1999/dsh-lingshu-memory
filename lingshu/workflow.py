@@ -16,7 +16,10 @@ from .plugins import (
     inquiry,
     knowledge,
     levels,
+    notebook_actions,
 )
+from .plugins.notebook import Notebook
+from .plugins.resume import resume
 
 
 def _fields(data, required=(), optional=()):
@@ -37,9 +40,10 @@ def run(engine, request, *, expected, now):
     check(type(request) is dict and type(request.get("action")) is str, "request")
     args = dict(request)
     action = args.pop("action")
-    if action == "catalog_edit":
+    if action in ("catalog_edit", "notebook_edit"):
         _fields(args, ("input", "token"))
-        return catalog_actions.edit(
+        owner = catalog_actions if action == "catalog_edit" else notebook_actions
+        return owner.edit(
             engine, token=args["token"], data=args["input"], expected=expected, now=now
         )
     if action in contact_actions.READ or action in contact_actions.WRITE:
@@ -81,7 +85,28 @@ def run(engine, request, *, expected, now):
             )
     view = engine.snapshot(Horizon(now, now))
     check(view.head == expected, "stale_snapshot")
-    if action == "suggest":
+    if action == "notebook":
+        _fields(
+            args,
+            (),
+            (
+                "session",
+                "target",
+                "phrase",
+                "category",
+                "state",
+                "offset",
+                "start",
+                "limit",
+            ),
+        )
+        result = Notebook(view).browse(**args)
+    elif action == "resume_session":
+        _fields(
+            args, ("session",), ("include_retold", "selected", "limit", "max_bytes")
+        )
+        result = resume(Notebook(view), **args)
+    elif action == "suggest":
         _fields(args, ("event", "message"), ("focus", "limit"))
         result = asdict(changes.suggest(view, **args))
     elif action == "followups":

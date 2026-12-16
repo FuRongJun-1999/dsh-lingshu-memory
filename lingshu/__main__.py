@@ -188,7 +188,7 @@ def run(a):
                 and n.role == "control"
                 and (
                     (n.part == "contacts" and n.kind in KINDS)
-                    or n.kind in ("filing", "saved_search")
+                    or n.kind in ("filing", "saved_search", "excerpt", "bookmark")
                 )
             )
 

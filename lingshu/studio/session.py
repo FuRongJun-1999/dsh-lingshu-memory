@@ -159,6 +159,9 @@ class Session:
         return {
             "config": self.config,
             "paused": self.paused,
+            "notebook": not self.paused
+            and "library" in self.enabled
+            and "excerpt" in self.catalog.readers["library"].kinds,
             "demo": self.demo,
             "network": not self.paused
             and "contacts" in self.enabled
@@ -577,6 +580,16 @@ class Session:
             return {
                 "head": view.head,
                 "card": _card(row, view, review, view.readable()),
+                "notes": sum(
+                    e.note.event == k
+                    and e.note.kind == "excerpt"
+                    and e.note.part == "library"
+                    and e.state == "live"
+                    and not e.archived
+                    for e in view.controls
+                )
+                if horizon == Horizon(now, now, horizon.subject)
+                else 0,
                 "filing": asdict(Files(view, only=k).items.get(k, Filing())),
                 "body": n.body,
                 "utterance": row.utterance,

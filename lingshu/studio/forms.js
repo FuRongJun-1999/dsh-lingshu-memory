@@ -44,6 +44,7 @@ export function mountForm({
   fail,
   notice,
   defaultPart,
+  continuation,
   propose,
   helpLanguage,
 }) {
@@ -108,13 +109,14 @@ export function mountForm({
       `<form id="write" class="panel-body"><div class="inputs-scroll">
   <p class="muted" lang="${h(help.language)}">${h(help.operations[op])}</p>
   ${exception ? `<p class="callout">${h(help.recall.base)} · ${h(old.title)}<br>${h(help.recall.original)}　${h(prior.body)}</p>${exceptionFields(help, old)}` : ''}
+  ${continuation ? `<p class="callout">续接会话　${h(continuation.name)} · #${h(continuation.id)}<br>已在「整理分类」中预选这场会话，可自行更改。</p>` : ''}
   ${challenge ? `<p class="callout">针对　${h(old.title)}</p>` : ''}
   <div class="fields pair" ${trial ? 'hidden' : ''}><label>部件<select name="part" ${fixed ? 'disabled' : ''}>${parts}</select></label>
     <label>类别<select name="kind" ${fixed ? 'disabled' : ''}>${(trial ? ['trial'] : kinds(part)).map((k) => option(k, kindLabel(part.id, k), initialKind === k)).join('')}</select></label>
   </div>
   <label>标题<input name="title" maxlength="96" value="${h(sampleTitle.slice(0, 96))}" placeholder="${trial ? '例如，第 1 次交付测试' : '一句话概括这件事'}" required autofocus></label>
   <label>${trial ? '本次观察和实际结果' : '原话或观察'}<textarea name="body" maxlength="16000" rows="4" required placeholder="保留可回查的原文">${h(previous?.body)}</textarea></label>
-  <div class="fields pair"><label>所属事项<input name="event" maxlength="96" list="events" value="${h(old?.event || '')}" required placeholder="例如，周报交接" ${editing ? 'readonly' : ''}></label>
+  <div class="fields pair"><label>所属事项<input name="event" maxlength="96" list="events" value="${h(old?.event || continuation?.name || '')}" required placeholder="例如，周报交接" ${editing ? 'readonly' : ''}></label>
   <datalist id="events">${[...new Set(records.map((r) => r.event))].map((x) => option(x, x)).join('')}</datalist>
   <label>发生时间（东八区）<input type="datetime-local" name="time" max="${now.slice(0, 16)}" value="${op === 'correct' ? old.time.slice(0, 16) : now.slice(0, 16)}" required ${op === 'correct' ? 'readonly' : ''}></label></div>
   <div class="fields pair"><label>来源编号<input name="source" pattern="[a-zA-Z0-9][a-zA-Z0-9_.\\-]{0,95}" maxlength="96" value="${h(source)}" placeholder="${trial ? '填写独立试验编号' : '不填则使用本人的来源标记'}" ${trial ? 'required' : ''}></label>
@@ -167,7 +169,8 @@ export function mountForm({
   const form = panel.querySelector('#write'),
     f = form.elements;
   const $ = (s) => form.querySelector(s);
-  const readFiling = mountFiling($('#write-filing'), () => api('catalog', { head:data.head }));
+  const readFiling = mountFiling($('#write-filing'), () => api('catalog', { head:data.head }),
+    continuation ? {session:continuation, objects:[], collections:[], purposes:[], tags:[]} : undefined);
   const optional = (x) => (f[x]?.value ? Number(f[x].value) : null);
   const show = (s) => {
     $('#hint-edit').textContent = s;

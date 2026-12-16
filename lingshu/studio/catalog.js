@@ -103,6 +103,8 @@ export function mountCatalog(host, content, ctx) {
     data.at === data.now.slice(0, 10) &&
     data.known === data.at;
   const chosen = terms(filters);
+  const conversation = data.notebook && data.at === data.now.slice(0,10) && data.known === data.at
+    && filters.include?.session?.length === 1 && options.session.find(x => x.value === filters.include.session[0]);
   const labels = { object: codeLabels(options.object), session: codeLabels(options.session) };
   const format = (key, v) => {
     const raw = v.value;
@@ -157,6 +159,7 @@ export function mountCatalog(host, content, ctx) {
         .map(([label, value]) => `<li><span>${t[label]}</span><b>${value}</b></li>`)
         .join('')}</ol>
       <div class="cat-tools">
+        ${conversation ? `<button class="btn subtle" data-action="resume" data-id="${h(conversation.value)}" title="查看这场会话，不继承其他筛选条件">${icon('notebook',15)}${ui.notebook.resume}</button>` : ''}
         ${practice ? btn('example', t.example, 'spark', 'subtle') : ''}
         ${saved.length ? `<button class="btn subtle" data-cat="saved" aria-expanded="false">${icon('pin', 15)}${t.saved} · ${saved.length}</button>` : ''}
         ${canSave && (has || phrase) ? btn('save', t.save, 'plus', 'subtle') : ''}

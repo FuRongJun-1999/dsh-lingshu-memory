@@ -167,7 +167,9 @@ export function mountFiling(details, options, value = empty, submit = null) {
   };
   details.ontoggle = load;
   return () => {
-    const filing = read?.();
+    // A conversation picked from the notebook is valid before the user opens the optional fields.
+    if (pending && original.session) throw new Error(t.loading);
+    const filing = read ? read() : original;
     return hasFiling(filing) ? filing : undefined;
   };
 }

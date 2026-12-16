@@ -1,5 +1,7 @@
 import { icon as i, esc as h, logo, landscape } from './icons.js';
 import { ui } from './locale.js';
+import { mountNotebook } from './notebook.js';
+import { attachNotes, renderOriginal } from './notebook-editor.js';
 import { mountAtlas } from './atlas.js';
 import { mountEvolution } from './evolution.js';
 import { drawMap } from './map.js';
@@ -31,7 +33,7 @@ const api = async (op, params = {}) => {
 let data = null,
   records = [],
   byId = new Map(),
-  page = ['#network', '#life', '#home', '#map', '#search'].includes(location.hash)
+  page = ['#network', '#life', '#home', '#map', '#search', '#notebook'].includes(location.hash)
     ? location.hash.slice(1)
     : 'atlas',
   at = '',
@@ -56,7 +58,8 @@ let snapshotTime = 0,
   atlas = {},
   evolution = {},
   network = {},
-  life = {};
+  life = {},
+  notebook = {};
 let trail = [];
 let revision = 0,
   unmount = () => {},
@@ -240,7 +243,7 @@ function renderRail() {
     `<button data-action="view" data-id="${k}" class="nav-item ${page === k ? 'selected' : ''}" ${page === k ? 'aria-current="page"' : ''}>${i(k, 19)}${h(label)}<span>${count}</span></button>`;
   $('#rail').innerHTML =
     `<div class="brand">${logo}<div><b>灵枢</b><small>1.0 试行版</small></div>${mini('menu', 'close', '收起菜单')}</div>
-   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${nav('search', ui.catalog.title)}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
+   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${nav('search', ui.catalog.title)}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
    <p class="eyebrow">我的记忆</p>${data.plugins
      .filter((p) => p.enabled)
      .map((p) =>
@@ -274,6 +277,7 @@ function renderRail() {
 function openCatalog(term) {
   if (page !== 'search') {
     filters = inherited(page, { life, atlas, network, active: activePart()?.id, data });
+    if (page === 'notebook' && notebook.session) filters.include.session = [notebook.session];
     directory = {};
     order = 'all';
     if (!activePart() && page !== 'all') history = false;
@@ -304,6 +308,10 @@ async function load() {
       filters = {};
       recallResult = null;
     }
+    if (!d.notebook || d.config !== data?.config || d.at !== data?.at || d.known !== data?.known)
+      notebook = {};
+    if (d.head !== data?.head) notebook.selected = new Set();
+    if (page === 'notebook' && !d.notebook) page = 'home';
     snapshotTime = started;
     data = d;
     records = d.records || [];
@@ -615,7 +623,27 @@ function trialFacts(r, t) {
   </section>`;
 }
 
-async function detail(id, back = false, stillCurrent = () => true) {
+function openBook(choice = {}) {
+  notebook = choice;
+  navigate('notebook');
+}
+function notebookContext() {
+  const snapshot = { config: data.config, ...context() };
+  const serial = revision;
+  const request = (input) => api('work', { ...snapshot, input });
+  return {
+    main, panel, data, byId, state: notebook, past:isPast(), request,
+    showPanel, panelHead, heading, btn, notice, fail, dismiss, load, openBook,
+    active: () => serial === revision,
+    choose: (next) => { notebook = next; },
+    write: (input, token) => request({action:'notebook_edit', token, input}),
+    record: (session) => action('new', '', session),
+    detail: (k, mark) => detail(k, false, () => true, mark),
+    headings: async () => (await api('catalog', snapshot)).catalog.options.session,
+  };
+}
+
+async function detail(id, back = false, stillCurrent = () => true, mark = null) {
   if (!byId.has(id)) return;
   const serial = ++detailSerial;
   const d = await api('detail', { ...readContext(), id }).catch((err) => {
@@ -659,7 +687,8 @@ async function detail(id, back = false, stillCurrent = () => true) {
  <div class="cluster"><small>${h(r.event)}　·　第 ${r.revision} 批</small>${offerTools && page !== 'atlas' ? btn('locate', '在全景中定位', 'atlas', 'subtle', id) : ''}</div>
  ${exceptionLabel(r, jump, records)}
  ${candidate ? `<p class="caution">${h(ui.recall.weak)}</p>` : ''}
- <div class="original">${h(d.body)}</div>
+ <div class="original"></div>
+ ${data.notebook && writable && (offerTools || d.notes) ? '<div id="note-tools"></div>' : ''}
  ${d.utterance ? `<details class="block"><summary>查看变更时的原话</summary><p class="raw-message">${h(d.utterance)}</p></details>` : ''}
  ${offerTools && writable ? `<div class="cluster">${btn('evolve', '追查依据', 'evolution', '', id)}${canEdit ? btn('change-review', '识别变化', 'edit', '', id) : ''}${r.role !== 'duty' && r.readable && on('contacts') ? btn('prefer', '调整关注', 'heart', '', id) : ''}</div>` : ''}
  <div class="cluster">${r.tags.map((t) => tag(t)).join('')}</div>
@@ -711,6 +740,8 @@ async function detail(id, back = false, stillCurrent = () => true) {
  }
  </div>`,
   );
+  renderOriginal(panel.querySelector('.original'), d.body, mark);
+  if (panel.querySelector('#note-tools')) attachNotes(notebookContext(), d, offerTools);
   const refile = panel.querySelector('#refile');
   if (refile) {
     const target = context();
@@ -1167,7 +1198,10 @@ function render() {
   main.innerHTML = '';
   main.className = page === 'map' ? 'map-main' : '';
   if (data.paused || page === 'plugin') plugins();
-  else if (page === 'atlas') {
+  else if (page === 'notebook') {
+    const c = notebookContext();
+    mountNotebook(c).catch(e => { if (c.active()) fail(e); });
+  } else if (page === 'atlas') {
     unmount = mountAtlas({
       main,
       data,
@@ -1248,6 +1282,7 @@ async function configure(enabled, paused) {
   recallResult = null;
   network = {};
   life = {};
+  notebook = {};
   dismiss();
   if (paused) {
     records = [];
@@ -1281,7 +1316,7 @@ async function save(change, token = crypto.randomUUID(), filing = undefined) {
   );
   return result;
 }
-async function action(a, id) {
+async function action(a, id, continuation) {
   if (a === 'menu') {
     menu(!document.body.classList.contains('menu-open'));
     return;
@@ -1296,7 +1331,9 @@ async function action(a, id) {
     return load();
   }
   if (!data) return;
+  if (a === 'resume') return openBook({session:id});
   if (a === 'view') {
+    if (id === 'notebook') notebook = {};
     if (id === 'search') {
       phrase = '';
       filters = {};
@@ -1439,7 +1476,14 @@ async function action(a, id) {
       origins,
       marks,
       api,
-      save,
+      save: continuation ? async (change, token, filing) => {
+        const result = await save(change, token, filing);
+        if (filing?.session?.id === continuation.id) {
+          openBook({session:continuation.id,tab:'log'});
+          await detail(change.note.id);
+        }
+        return result;
+      } : save,
       fail,
       notice,
       propose: (event, prefill) => {
@@ -1447,6 +1491,7 @@ async function action(a, id) {
         navigate('evolution');
       },
       defaultPart: activePart()?.id || 'diary',
+      continuation,
     });
   }
 }

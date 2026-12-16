@@ -13,7 +13,7 @@ from math import isfinite
 def control_kind(part, kind):
     if kind == "filing" and part in ("diary", "contacts", "library"):
         return True
-    if (part, kind) == ("library", "saved_search"):
+    if part == "library" and kind in ("saved_search", "excerpt", "bookmark"):
         return True
     return kind in ("asset", "attention") or (
         part == "contacts"
