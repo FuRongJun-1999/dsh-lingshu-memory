@@ -1104,10 +1104,63 @@ class BrowserTests(unittest.TestCase):
         self.button("前一天")
         expect(self.q(".net-welcome")).to_contain_text("原选的人物或事项在此时不可用")
         expect(self.q("#net-map")).to_have_count(0)
+        expect(self.page.get_by_role("region", name="历史回看范围")).to_contain_text(
+            "2026.12.15"
+        )
+        self.page.set_viewport_size({"width": 320, "height": 740})
+        self.assertLessEqual(
+            self.page.evaluate("document.documentElement.scrollWidth"), 320
+        )
         self.q("[name=choose]").select_option(value=volunteer)
+        expect(self.q("[name=subject] option:checked")).to_have_text("阅读小组")
+        self.button("查看所选范围")
         expect(start).to_have_value(volunteer)
         expect(self.q("[data-contact-relation]")).to_have_text(["推荐"])
         expect(self.q("[data-net=edit]")).to_have_count(0)
+
+    def test_network_historical_missing_matter_cannot_choose_another_silently(self):
+        from datetime import timedelta
+
+        self.network_example()
+        self.session.clock = lambda: NOW + timedelta(days=1)
+        form = self.q("#net-controls")
+        start = form.locator("[name=start]").input_value()
+        target = (
+            form.locator("[name=target] option")
+            .filter(has_text="夏遥")
+            .get_attribute("value")
+        )
+        self.session.request(
+            {
+                "op": "work",
+                "head": self.session.store.read().head,
+                "config": self.session.config,
+                "input": {
+                    "action": "save_relation",
+                    "token": "today",
+                    "label": "复核",
+                    "matter": "临时复核",
+                    "left": start,
+                    "right": target,
+                    "symmetric": True,
+                    "evidence": [],
+                    "observation": "林舟与夏遥复核展签。",
+                },
+            }
+        )
+        self.page.reload()
+        self.nav("network")
+        form.locator("[name=matter]").select_option(label="临时复核")
+        expect(self.q("[data-contact-relation]")).to_have_text(["复核"])
+        self.button("前一天")
+        expect(self.q("[name=choose]")).to_have_value(start)
+        expect(self.q("[name=subject]")).to_have_value("")
+        self.button("查看所选范围")
+        expect(self.q("#net-map")).to_have_count(0)
+        self.q("[name=subject]").select_option(label="星河展览")
+        self.button("查看所选范围")
+        expect(self.q("[data-contact-relation]")).to_have_count(6)
+        expect(form.locator("[name=start]")).to_be_focused()
 
     def test_network_path_direction_and_limits(self):
         self.network_example()

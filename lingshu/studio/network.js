@@ -564,18 +564,25 @@ export function mountNetwork(ctx) {
         (state.matter && !matters.includes(state.matter)))
     ) {
       // Do not silently substitute a different person or matter on a date change.
+      const current = matters.indexOf(state.matter);
+      const choices = matters.map((m, j) => option(j, m, current)).join('');
       main.innerHTML =
         heading('联系人关系网', '请核对查看日期与人物。', dateTools()) +
-        `<section class="paper net-welcome"><div><h2>原选的人物或事项在此时不可用</h2>
-        <p>可以切回原来的日期，或重新选择当时可见的人物。</p>
-        <label>中心人物<select name="choose"><option value="">请选择人物</option>${peopleOptions(people)}</select></label></div></section>`;
-      q('[name=choose]').onchange = (e) => {
-        if (!e.target.value) return;
-        if (!matters.includes(state.matter)) state.matter = matters[0] ?? null;
+        `<section class="paper net-welcome net-choose"><h2>原选的人物或事项在此时不可用</h2>
+        <p>可以切回原日期，也可以重新选定范围，查看中心人物周围的关系。</p>
+        <form><label>中心人物<select name="choose" required><option value="">请选择人物</option>${peopleOptions(people, state.start)}</select></label>
+        <label>事项<select name="subject" ${matters.length ? 'required' : 'disabled'}>
+        <option value="">${matters.length ? '请选择事项' : '此时尚未关联事项'}</option>${choices}</select></label>
+        <button class="btn primary" type="submit">查看所选范围</button></form></section>`;
+      q('.net-choose form').onsubmit = (e) => {
+        e.preventDefault();
+        const fields = e.currentTarget.elements;
+        state.start = fields.choose.value;
+        state.matter = matters[Number(fields.subject.value)] ?? null;
         state.changedDay = false;
-        state.start = e.target.value;
         state.target = state.selected = null;
         layout();
+        q('#net-controls [name=start]').focus();
         refresh();
       };
       return;

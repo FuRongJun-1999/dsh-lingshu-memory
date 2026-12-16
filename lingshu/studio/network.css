@@ -36,6 +36,19 @@
   padding: clamp(24px, 4.2vw, 80px);
   gap: clamp(24px, 4vw, 64px);
 }
+.net-welcome.net-choose {
+  max-width: 600px;
+  display: block;
+}
+.net-choose form {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.net-choose .btn {
+  justify-self: start;
+  margin-top: 6px;
+}
 .net-mark,
 .net-avatar,
 .net-step {
@@ -114,6 +127,7 @@
   grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
 }
 #net-controls label,
+.net-choose label,
 .net-dialog label,
 .net-checks legend {
   display: block;
