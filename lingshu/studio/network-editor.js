@@ -149,13 +149,12 @@ export function editor(ctx, { people, state, focus, save, active }) {
     const details = el.querySelector('.net-preview');
     let serial = 0;
     const send = el.querySelector('[type=submit]');
-    return async (selection) => {
+    return async (selection, inline = false) => {
       const ids = Array.isArray(selection) ? selection : selection ? [selection] : [];
       const turn = ++serial;
       details.replaceChildren();
-      send.disabled = false;
+      send.disabled = !inline;
       if (!ids.length) return;
-      send.disabled = true;
       if (ids.length > 8) {
         details.textContent = '共同依据最多 8 条。';
         return;
@@ -236,6 +235,7 @@ export function editor(ctx, { people, state, focus, save, active }) {
           ),
       );
       const peek = preview(el);
+      peek([]);
       el.elements.source.onchange = (e) => peek(e.target.value);
     });
   }
@@ -243,6 +243,9 @@ export function editor(ctx, { people, state, focus, save, active }) {
   function relation(old = null) {
     return sources(undefined, (rows) => {
       if (old) rows = rows.filter((r) => r.matter === old.matter);
+      // A failed joint premise must not silently become a weaker one.
+      const reselect =
+        old?.kind === 'relation' || old?.evidence.some((k) => !rows.some((r) => r.id === k));
       const matters = [...new Set(rows.map((r) => r.matter))];
       const subject = old?.matter || (matters.includes(state.matter) ? state.matter : matters[0]);
       const inline = diary && (!rows.length || (state.matter && !matters.includes(state.matter)));
@@ -257,6 +260,7 @@ export function editor(ctx, { people, state, focus, save, active }) {
       const el = form(
         old ? '编辑关系' : '建立关系',
         `
+      ${reselect ? '<p class="net-hint net-caution">旧依据有变。请重新选择全部共同依据，逐条核对后再保存。</p>' : ''}
       <div class="net-pair">
       <label>发起人<select name="left" required ${old ? 'disabled' : ''}>${peopleOptions(people, old?.left || state.start)}</select></label>
       <label>另一人<select name="right" required ${old ? 'disabled' : ''}><option value="">请选择另一人</option>${peopleOptions(people, old?.right || state.target)}</select></label>
@@ -327,7 +331,7 @@ export function editor(ctx, { people, state, focus, save, active }) {
         list.innerHTML = matches
           .map(
             (s) =>
-              `<label><input type="checkbox" name="evidence" value="${h(s.id)}" ${old?.evidence.includes(s.id) ? 'checked' : ''}><span>${h(sourceLabel(s.id))}</span></label>`,
+              `<label><input type="checkbox" name="evidence" value="${h(s.id)}" ${!reselect && old?.evidence.includes(s.id) ? 'checked' : ''}><span>${h(sourceLabel(s.id))}</span></label>`,
           )
           .join('');
         const inspect = () => peek([...list.querySelectorAll('input:checked')].map((x) => x.value));
@@ -340,7 +344,7 @@ export function editor(ctx, { people, state, focus, save, active }) {
         el.querySelector('[data-recorded]').hidden = writing;
         matter.required = observation.required = writing;
         if (!writing) choices();
-        else peek([]);
+        else peek([], true);
       }
       left.onchange = other;
       mode.onchange = toggle;

@@ -1055,6 +1055,60 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("#net-map [data-contact-relation]")).to_have_text(["推荐"])
         self.assertEqual(self.session.store.read().head, head)
 
+    def test_network_reverse_link_remembers_requested_edge_within_limits(self):
+        self.network_example()
+        head = self.session.store.read().head
+        depth = self.q("#net-controls [name=max_depth]")
+        depth.select_option("0")
+        expect(self.q("#net-summary")).to_contain_text("0 条关系")
+        self.q("#net-inspector .net-item .jump").filter(
+            has_text="组照说明缺少日期"
+        ).click()
+        self.q("#net-backlinks summary").click()
+        self.q("#net-backlinks .net-ref").filter(has_text="审稿").click()
+        expect(self.q("#net-summary")).to_contain_text("未能定位选中的关系")
+        expect(depth).to_have_value("0")
+        expect(self.q("[data-contact-relation]")).to_have_count(0)
+        self.button("更多条件")
+        self.button("恢复默认")
+        expect(self.q("#net-inspector h2")).to_have_text("审稿")
+        expect(self.q("#net-summary")).not_to_contain_text("未能定位")
+        self.assertEqual(head, self.session.store.read().head)
+
+    def test_network_same_name_as_of_and_absent_person_require_explicit_choice(self):
+        from datetime import timedelta
+
+        self.network_example()
+        self.session.clock = lambda: NOW + timedelta(days=1)
+        self.page.reload()
+        self.nav("network")
+        self.q("#net-controls [name=matter]").select_option(label="阅读小组")
+        start = self.q("#net-controls [name=start]")
+        self.choose_network_option("#net-controls [name=start]", "志愿者")
+        volunteer = start.input_value()
+        expect(self.q("[data-contact-relation]")).to_have_text(["推荐"])
+        self.button("前一天")
+        expect(self.q("#at")).to_have_value("2026-12-15")
+        expect(start).to_have_value(volunteer)
+        expect(self.q("#net-inspector .net-id")).to_contain_text("志愿者")
+        self.q("#as-known").check()
+        expect(self.q("#time-ribbon")).to_contain_text("截至 2026.12.15")
+        expect(self.q("[data-contact-relation]")).to_have_text(["推荐"])
+        self.button("回到今天")
+        expect(self.q("#at")).to_have_value("2026-12-16")
+        self.button("新建人物")
+        self.q(".net-dialog [name=name]").fill("林舟")
+        self.button("建立人物卡")
+        expect(start).not_to_have_value(volunteer)
+        expect(self.q("#net-inspector .net-id")).not_to_contain_text("志愿者")
+        self.button("前一天")
+        expect(self.q(".net-welcome")).to_contain_text("原选的人物或事项在此时不可用")
+        expect(self.q("#net-map")).to_have_count(0)
+        self.q("[name=choose]").select_option(value=volunteer)
+        expect(start).to_have_value(volunteer)
+        expect(self.q("[data-contact-relation]")).to_have_text(["推荐"])
+        expect(self.q("[data-net=edit]")).to_have_count(0)
+
     def test_network_path_direction_and_limits(self):
         self.network_example()
         self.choose_network_option("#net-controls [name=target]", "夏遥")
@@ -1198,6 +1252,42 @@ class BrowserTests(unittest.TestCase):
         expect(chip).to_have_count(1)
         return chip, current
 
+    def test_network_backlinks_empty_last_page_after_expiry_is_not_no_links(self):
+        from datetime import timedelta
+
+        _, current = self.timed_invitation(NOW + timedelta(minutes=1))
+        edge = current()
+        for ix in range(16):
+            self.session.request(
+                {
+                    "op": "work",
+                    "head": self.session.store.read().head,
+                    "config": self.session.config,
+                    "input": {
+                        "action": "save_relation",
+                        "token": f"relation{ix}",
+                        "label": f"试验{ix}",
+                        "evidence": list(edge["evidence"]),
+                        **{
+                            k: edge[k] for k in ("matter", "left", "right", "symmetric")
+                        },
+                    },
+                }
+            )
+        self.page.reload()
+        self.nav("network")
+        expect(self.q("#net-summary")).to_contain_text("22 条关系")
+        self.q("#net-map [data-contact-relation]").filter(has_text="试验").first.click()
+        self.q("#net-inspector .net-originals .jump").click()
+        self.q("#net-backlinks summary").click()
+        links = self.q("#net-backlinks .net-ref")
+        expect(links).to_have_count(16)
+        self.session.clock = lambda: NOW + timedelta(minutes=2)
+        self.q("#net-backlinks").get_by_role("button", name="下一页").click()
+        expect(self.q("#net-backlinks")).to_contain_text("已返回第一页")
+        expect(links).to_have_count(16)
+        expect(links.filter(has_text="邀请")).to_have_count(0)
+
     def test_network_click_rechecks_expiry_without_a_write(self):
         from datetime import timedelta
 
@@ -1246,6 +1336,12 @@ class BrowserTests(unittest.TestCase):
         expect(linked.first).to_contain_text("策展人")
         linked.filter(has_text="审稿").click()
         expect(self.q("#net-inspector h2")).to_have_text("审稿")
+        self.q("[data-contact-relation]").filter(has_text="邀请").click()
+        self.button("编辑关系")
+        expect(self.q("[name=evidence]:checked")).to_have_count(1)
+        self.q("[name=evidence][value=contact-demo-review]").check()
+        self.button("保存新版本")
+        expect(self.q("#net-inspector .net-originals .jump")).to_have_count(2)
         engine = self.session.engine()
         old = engine.snapshot(Horizon(NOW, NOW)).live["contact-demo-invite"]
         engine.submit(
@@ -1271,6 +1367,10 @@ class BrowserTests(unittest.TestCase):
         self.q("[data-net-review] summary").click()
         expect(self.q("[data-net-review]")).to_contain_text("邀请")
         self.button("重新选原文")
+        # A correction must not silently turn A AND B into B.
+        expect(self.q("[name=evidence][value=contact-demo-review]")).to_be_visible()
+        expect(self.q("[name=evidence]:checked")).to_have_count(0)
+        expect(self.q(".net-dialog [type=submit]")).to_be_disabled()
         self.q("[name=evidence][value=corrected]").check()
         expect(self.q(".net-preview")).to_have_text("林舟邀请季青记录搭建。")
         self.button("保存新版本")

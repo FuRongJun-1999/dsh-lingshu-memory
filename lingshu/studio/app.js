@@ -369,9 +369,12 @@ async function load() {
     records = d.records || [];
     byId = new Map(records.map((r) => [r.id, r]));
     indexTitles();
-    if (!data.network || network.scope !== JSON.stringify([data.config, data.at, data.known])) {
-      network = { scope: JSON.stringify([data.config, data.at, data.known]) };
-    }
+    // Retain the requested IDs across dates, never across plugin settings.
+    // Each read rebuilds the directory, graph and inspector at the new horizon.
+    if (!data.network || network.scope !== data.config) network = { scope: data.config };
+    const day = [data.at, data.known].join('/');
+    if (network.day && network.day !== day) network.changedDay = true;
+    network.day = day;
     if (!data.network && page === 'network') page = 'home';
     if (data.paused) page = 'plugin';
     if (data.plugins.some((p) => navKey(p.id) === page && !p.enabled)) page = 'home';

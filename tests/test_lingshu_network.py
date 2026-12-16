@@ -643,3 +643,65 @@ class ContactTests(unittest.TestCase):
                     matter=MARKET,
                     person=self.a,
                 )
+
+    def test_one_challenged_conjunct_disables_exactly_its_own_route(self):
+        shared = self.connect(evidence=["d1", "l"])
+        alternative = self.connect(evidence=["d2"])
+        self.submit(source("correction", part="library", kind="claim", against=("l",)))
+        self.assertIn("d1", self.engine.snapshot(Horizon(T, T)).readable())
+        self.assertEqual([e["id"] for e in self.graph()["edges"]], [alternative])
+        self.assertEqual(self.graph(target=self.b)["status"], "found")
+        self.assertEqual(self.detail()["status"], "disputed")
+        self.assertEqual(
+            self.detail()["review"],
+            [{"edition": shared, "kind": "relation", "reason": "disputed"}],
+        )
+        self.assertEqual(self.read("contact_references", source="d1")["links"], [])
+        self.assertEqual(
+            self.read("contact_references", source="d2")["links"][0]["id"], alternative
+        )
+        self.submit(Change("withdraw", "correction"))
+        self.assertEqual(
+            {e["id"] for e in self.graph()["edges"]}, {shared, alternative}
+        )
+
+    def test_one_expired_conjunct_rechecks_before_a_cached_selection(self):
+        self.submit(source("temp", until=NEXT))
+        edge = self.connect(evidence=["temp", "c"])
+        app = Session(self.store, clock=lambda: self.clock)
+        args = {
+            "op": "contact_read",
+            "config": app.config,
+            "head": self.head,
+            "input": {"action": "contact_network", "start": self.a, "matter": MARKET},
+        }
+        self.assertEqual(app.request(args)["edges"][0]["id"], edge)
+        self.clock = NEXT
+        self.assertEqual(app.request(args)["edges"], [])
+        self.assertEqual(self.detail()["status"], "unknown")
+        self.assertEqual(self.detail()["review"][0]["reason"], "changed")
+
+    def test_ended_relations_remain_reviewable_but_cost_no_search_steps(self):
+        self.connect(until=NEXT.isoformat())
+        self.clock = NEXT
+        self.assertEqual(self.graph()["steps"], 0)
+        self.assertEqual(len(self.detail()["ended"]), 1)
+        self.assertFalse(self.detail()["relations"])
+        self.assertEqual(self.read("contact_references", source="d1")["links"], [])
+        self.assertEqual(self.read("contact_directory")["review_matters"], [MARKET])
+
+    def test_ended_with_expired_original_still_allows_history_withdrawal(self):
+        self.submit(source("temp", until=NEXT))
+        edge = self.connect(evidence=["temp"])
+        self.clock += timedelta(seconds=30)
+        latest = self.write("end_relation", edition=edge)["ids"][0]
+        self.assertEqual(self.detail()["ended"][0]["evidence_status"], "available")
+        self.clock = NEXT
+        self.assertEqual(self.detail()["ended"][0]["evidence_status"], "changed")
+        self.assertEqual(self.read("contact_directory")["review_matters"], [MARKET])
+        self.assertFalse(self.read("contact_references", source="temp")["links"])
+        self.assertEqual(self.graph()["steps"], 0)
+        self.assertEqual(len(self.graph(valid_at=T.isoformat())["edges"]), 1)
+        self.write("remove_contact", edition=latest)
+        self.assertFalse(self.graph(valid_at=T.isoformat())["edges"])
+        self.assertFalse(self.detail()["ended"])

@@ -160,10 +160,13 @@ class Network:
                 else category(view, data.source, matter)
             )
             if row.state == "expired":
-                if valid:
-                    self.review_matters[matter] = None
-                    for p in parties:
-                        self.ended[p, matter].append(_card(stable, row, data))
+                # The owner may still withdraw visible history after a source
+                # changes. This list never supplies paths or active backlinks.
+                self.review_matters[matter] = None
+                card = _card(stable, row, data)
+                card["evidence_status"] = "available" if valid else "changed"
+                for p in parties:
+                    self.ended[p, matter].append(card)
                 continue
             self.editions[row.note.id] = (row.note, data, chain)
             if not valid:

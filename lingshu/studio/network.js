@@ -50,7 +50,8 @@ export function mountNetwork(ctx) {
     );
   const controller = new AbortController();
   const active = () => !controller.signal.aborted;
-  let people = [],
+  let deferred = null,
+    people = [],
     matters = [],
     cards,
     map = null,
@@ -67,6 +68,7 @@ export function mountNetwork(ctx) {
   });
   const writable = (html) => (past ? '' : html);
   function focus(id, target = null) {
+    deferred = null;
     state.start = id;
     state.target = target;
     state.selected = null;
@@ -171,6 +173,12 @@ export function mountNetwork(ctx) {
     f.onchange = (e) => {
       if (!f.reportValidity()) return;
       const fields = f.elements;
+      const sameNeighborhood =
+        !state.target &&
+        !fields.target.value &&
+        state.start === fields.start.value &&
+        state.matter === matters[Number(fields.matter.value)];
+      if (!sameNeighborhood) deferred = null;
       state.matter = matters[Number(fields.matter.value)] ?? null;
       state.start = fields.start.value;
       state.target =
@@ -178,7 +186,7 @@ export function mountNetwork(ctx) {
       state.direction = fields.direction.value;
       for (const k of ['max_depth', 'max_steps', 'max_nodes', 'max_edges'])
         state[k] = Number(fields[k].value);
-      state.selected = null;
+      if (!sameNeighborhood) state.selected = null;
       updateControls();
       refresh();
     };
@@ -289,7 +297,7 @@ export function mountNetwork(ctx) {
     const ended = result.ended
       .map(
         (e) => `<div class="net-history"><b>${h(endNames(e, people))} · ${h(e.label)}</b>
-      <div class="net-row"><small>截至 ${stamp(e.until)}</small>${writable(button('remove-ended', '撤回历史', '', 'subtle net-red', e.edition))}</div></div>`,
+      <div class="net-row"><small>截至 ${stamp(e.until)}${e.evidence_status === 'changed' ? ' · 依据有变' : ''}</small>${writable(button('remove-ended', '撤回历史', '', 'subtle net-red', e.edition))}</div></div>`,
       )
       .join('');
     const inspector = q('#net-inspector');
@@ -367,7 +375,7 @@ export function mountNetwork(ctx) {
         if (next === dayEnd) {
           dismiss();
           reload();
-        } else refresh(state.selected, false, true);
+        } else refresh(undefined, false, true);
       },
       Math.max(20, delay + 5),
     );
@@ -375,7 +383,7 @@ export function mountNetwork(ctx) {
   function select(value, reveal = false) {
     return refresh(value, reveal, true);
   }
-  async function refresh(chosen = state.selected, reveal = false, keep = false) {
+  async function refresh(chosen = deferred ?? state.selected, reveal = false, keep = false) {
     const n = ++serial;
     clearTimeout(expiryTimer);
     clearTimeout(revealTimer);
@@ -406,6 +414,12 @@ export function mountNetwork(ctx) {
       });
       if (!active() || n !== serial) return;
       const { graph: result, selected: value, detail } = scene;
+      // Respect bounded reads, while allowing a backlink to be located after
+      // the owner expands the same neighborhood. Never render an unchecked ID.
+      deferred =
+        !target && chosen?.kind === 'relation' && chosen.id !== value.id && result.truncated
+          ? chosen
+          : null;
       state.selected = value;
       if (map && JSON.stringify(graph) === JSON.stringify(result)) {
         map.select(value);
@@ -428,6 +442,13 @@ export function mountNetwork(ctx) {
           onFocus: (id) => focus(id),
         });
         results(result);
+      }
+      q('#net-pending')?.remove();
+      if (deferred) {
+        const hint = document.createElement('small');
+        hint.id = 'net-pending';
+        hint.textContent = '未能定位选中的关系，扩大范围后再试。';
+        q('#net-summary').append(hint);
       }
       if (detail) cardInfo(detail);
       else edgeInfo(graph.edges.find((e) => e.id === value.id));
@@ -528,7 +549,7 @@ export function mountNetwork(ctx) {
     document.addEventListener(
       'visibilitychange',
       () => {
-        if (!document.hidden && graph && !ctx.panel.open) refresh(state.selected, false, true);
+        if (!document.hidden && graph && !ctx.panel.open) refresh(undefined, false, true);
       },
       { signal: controller.signal },
     );
@@ -536,6 +557,30 @@ export function mountNetwork(ctx) {
       welcome();
       return;
     }
+    if (
+      state.changedDay &&
+      ((state.start && !cards.has(state.start)) ||
+        (state.target && !cards.has(state.target)) ||
+        (state.matter && !matters.includes(state.matter)))
+    ) {
+      // Do not silently substitute a different person or matter on a date change.
+      main.innerHTML =
+        heading('联系人关系网', '请核对查看日期与人物。', dateTools()) +
+        `<section class="paper net-welcome"><div><h2>原选的人物或事项在此时不可用</h2>
+        <p>可以切回原来的日期，或重新选择当时可见的人物。</p>
+        <label>中心人物<select name="choose"><option value="">请选择人物</option>${peopleOptions(people)}</select></label></div></section>`;
+      q('[name=choose]').onchange = (e) => {
+        if (!e.target.value) return;
+        if (!matters.includes(state.matter)) state.matter = matters[0] ?? null;
+        state.changedDay = false;
+        state.start = e.target.value;
+        state.target = state.selected = null;
+        layout();
+        refresh();
+      };
+      return;
+    }
+    state.changedDay = false;
     if (!cards.has(state.start)) state.start = people[0].id;
     if (state.start === state.target || !cards.has(state.target)) state.target = null;
     if (!matters.includes(state.matter)) state.matter = matters[0] ?? null;
@@ -559,12 +604,15 @@ export function mountNetwork(ctx) {
 // create a link, request material not already available, or change the graph.
 export async function references(box, read, open, fail) {
   const host = box.querySelector('div');
-  const page = async (offset) => {
+  const page = async (offset, changed = false) => {
     host.textContent = '正在查找明确关联…';
     const result = await read(offset);
     if (!box.isConnected || !box.open) return;
+    // Valid links can expire between pages without a ledger write.
+    if (offset > 0 && !result.links.length) return page(0, true);
     host.replaceChildren();
-    if (!result.links.length) host.textContent = '这份原文还没有可用的人物关联。';
+    if (changed) host.append('关联已变化，已返回第一页。');
+    if (!result.links.length) host.append('这份原文还没有可用的人物关联。');
     for (const row of result.links) {
       const item = document.createElement('button');
       item.className = 'net-ref';
