@@ -185,21 +185,41 @@ class NotebookTests(TestCase):
     def test_old_session_cannot_inherit_or_silently_transfer_owner_notes(self):
         self.add(source("also"), A)
         other = self.clip("also")
-        k = self.clip()
+        k = self.clip(comment={"remark": "等待明确同意的批注"})
         self.edit("mark", session="day1", target="src")
         self.call(
             "catalog_edit",
             token="move",
             input={"action": "refile", "id": "src", "filing": {"session": B}},
         )
+        # A blocked export alone cannot prove both session lists and counts are clean.
+        old = self.browse(session="day1")
+        new = self.browse(session="day2")
+        self.assertEqual([e["id"] for e in old["entries"]], [other])
+        self.assertEqual((old["total"], new["total"], new["entries"]), (1, 0, []))
+        counts = {r["id"]: r["notes"] for r in old["sessions"]}
+        self.assertEqual(counts, {"day1": 1, "day2": 0})
+        self.assertIsNone(old["timeline"]["position"])
+        for sid in ("day1", "day2"):
+            self.assertNotIn("等待明确同意的批注", canonical(self.browse(session=sid)))
+            self.assertEqual(self.browse(session=sid, target="src")["total"], 0)
+            self.assertNotIn("等待明确同意的批注", self.send(sid)["markdown"])
         self.assertEqual(self.send()["included"], [other])
+        self.assertEqual(self.send()["total"], 1)
         self.assertEqual(self.send("day2")["status"], "empty")
-        self.assertEqual(self.browse(target="src")["entries"][0]["status"], "moved")
-        self.assertIsNone(self.browse(session="day1")["timeline"]["position"])
+        detached = self.browse(target="src")["entries"][0]
+        self.assertEqual(detached["status"], "moved")
+        self.assertIsNone(detached["session"])
+        self.assertEqual(detached["filed_session"], "day2")
         with self.assertRaisesRegex(Rejected, "session_mismatch"):
             self.edit("mark", session="day1", target="src")
         k2 = self.edit("rebind", id=k)["ids"][0]
         self.assertEqual(self.send("day2")["included"], [k2])
+        self.assertIn("等待明确同意的批注", self.send("day2")["markdown"])
+        self.assertNotIn("等待明确同意的批注", self.send("day1")["markdown"])
+        self.assertEqual(
+            [e["id"] for e in self.browse(session="day2")["entries"]], [k2]
+        )
         with self.assertRaisesRegex(Rejected, "selection"):
             self.send(selected=[k2])
 

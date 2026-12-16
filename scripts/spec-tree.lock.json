@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "91edd12e62fe16433ce4bfc15c9d9bf0f2e569b212bd4e73fa4f1d21b12283f9",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "c88c46ab24e27953c09e5c526203887532418ce7e884924e8d93cc1c9aac938e",
+    "context_acceptance.json": "25674dcb9ca016ee291567008af0e8e32d4ce3d8e3962c27809e46eff6fe6254",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "a8d00ea06780983d98bff914575e6e0bade57bfe2f934ca83561b990f3847658",
-  "reason": "Bind the new notebook and session replay regression suite. Rechecked all 22 isolated cases and three demonstrations, with no changes to their outputs or existing source digests."
+  "previous_sha256": "13f34adc2dce8b430c0daa43fa96f1af68b298946964baff241c77be74017667",
+  "reason": "Extend the refile test to cover both session lists, counts and pre-approval exclusion independently from Markdown export. Rechecked all 22 isolated cases and three demonstrations, with no changes to their outputs or existing source digests."
 }
