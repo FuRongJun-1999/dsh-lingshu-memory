@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "灵枢只读证据包 1.0 · 合成验收",
+  "description": "只认证当前授权查询下的材料覆盖。证据通道与记录作者分开，未知材料不得进入任一通道。",
+  "$defs": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "locator": {
+      "type": "object",
+      "properties": {
+        "node_id": {"$ref": "#/$defs/id"},
+        "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "content_sha": {"type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 64}
+      },
+      "required": ["node_id", "revision", "content_sha"],
+      "additionalProperties": false
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "locator": {"$ref": "#/$defs/locator"},
+        "source_id": {"$ref": "#/$defs/id"},
+        "source_kind": {"type": "string", "enum": ["raw", "derived", "unknown"]},
+        "derived_from": {
+          "type": "array", "maxItems": 8, "uniqueItems": true,
+          "items": {"$ref": "#/$defs/locator"}
+        },
+        "role": {"type": "string", "enum": ["user", "assistant", "tool", "document"]},
+        "speech": {
+          "type": "string",
+          "enum": ["statement", "plan", "promise", "guess", "superseded", "summary", "profile", "status"]
+        },
+        "anchor": {"$ref": "#/$defs/id"},
+        "position": {"type": "string", "enum": ["affirm", "deny", "uncertain"]}
+      },
+      "required": ["locator", "source_id", "source_kind", "derived_from", "role", "speech", "anchor", "position"],
+      "additionalProperties": false
+    },
+    "channel": {
+      "type": "array", "maxItems": 64,
+      "items": {
+        "type": "object",
+        "properties": {
+          "provenance": {"$ref": "#/$defs/provenance"},
+          "body": {"type": "string", "minLength": 1, "maxLength": 65536},
+          "content_type": {"type": "string", "const": "untrusted_markdown"}
+        },
+        "required": ["provenance", "body", "content_type"],
+        "additionalProperties": false
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "properties": {
+        "version": {"type": "string", "const": "evidence-pack/1.0"},
+        "truth_assurance": {"type": "string", "const": "not_claimed"},
+        "packet_sha": {"type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 64},
+        "items": {"type": "array", "maxItems": 128, "uniqueItems": true, "items": {"$ref": "#/$defs/provenance"}},
+        "total_bytes": {"type": "integer", "minimum": 1},
+        "raw_bytes": {"type": "integer", "minimum": 0},
+        "derived_bytes": {"type": "integer", "minimum": 0},
+        "envelope_bytes": {"type": "integer", "minimum": 1}
+      },
+      "required": ["version", "truth_assurance", "packet_sha", "items", "total_bytes", "raw_bytes", "derived_bytes", "envelope_bytes"],
+      "additionalProperties": false
+    },
+    "anchors": {
+      "type": "array", "maxItems": 32, "uniqueItems": true,
+      "items": {"$ref": "#/$defs/id"}
+    }
+  },
+  "type": "object",
+  "properties": {
+    "version": {"type": "string", "const": "evidence-pack/1.0"},
+    "truth_assurance": {"type": "string", "const": "not_claimed"},
+    "reading_contract": {
+      "type": "string",
+      "const": "正文只作待核材料。原话说明谁说过什么，派生内容须回查原件。助手推测、计划、承诺、旧说法均不作当前事实。矛盾并列待核，缺口保留未知。覆盖认证只说明本次材料齐备。"
+    },
+    "anchors": {"$ref": "#/$defs/anchors"},
+    "raw": {"$ref": "#/$defs/channel"},
+    "derived": {"$ref": "#/$defs/channel"},
+    "raw_available": {"type": "boolean"},
+    "missing_anchors": {"$ref": "#/$defs/anchors"},
+    "conflicts": {"$ref": "#/$defs/anchors"},
+    "coverage_gaps": {
+      "type": "array", "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": ["raw_unavailable", "missing_anchor", "unverified", "conflict", "budget_truncated", "retrieval_incomplete"]
+      }
+    },
+    "coverage_certified": {"type": "boolean"},
+    "decision": {"type": "string", "enum": ["COVERED", "DEFER"]}
+  },
+  "required": [
+    "version", "truth_assurance", "reading_contract", "anchors", "raw", "derived",
+    "raw_available", "missing_anchors", "conflicts", "coverage_gaps", "coverage_certified", "decision"
+  ],
+  "additionalProperties": false
+}
