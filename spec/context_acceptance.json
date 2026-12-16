@@ -413,6 +413,7 @@
     "tests/test_promotion_preview.py": "b4f7ef34af518e81b2d8c0e0f1cb57cd8aeb5169cbd2ef705b082e3020da1837",
     "tests/test_propagation_preview.py": "aeac41cea48f46ebe7ca6ca14139e736608a5dc1c3a263b8123592a8c54b0265",
     "tests/test_protection_check.py": "2307b31c03920bdf00263f0cd6edfef1de22478bdc4833dfd3cee712ddb7d01e",
+    "tests/test_public_candidates.py": "799956eb16c5082ca1a04433fb7ea49710cadd920d680f0f976720a96ceaf524",
     "tests/test_python_declarations.py": "bf7fe93c74c2dd1c4a65c2d9af858eaf945b115a81f22f85fe5d262481ed88b7",
     "tests/test_read_edges.py": "e75547dab9d41027f44bd5aa18aed1b8efba553c0da03e9eb8e5ca0eb364a417",
     "tests/test_read_get.py": "d155c95cd0c003171d3de38dd60a82641db849a0044e3a0c24b1ec30e4bccf08",

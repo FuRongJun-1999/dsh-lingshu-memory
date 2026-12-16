@@ -1,11 +1,17 @@
 """Public text hygiene checks and the reviewed synthetic screenshot."""
 from __future__ import annotations
 import hashlib
+import os
 import pathlib
 import re
 import tomllib
+
+if __package__:
+    from .public_candidates import candidates
+else:
+    from public_candidates import candidates
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SKIP = {".git", "__pycache__", ".venv", ".pytest_cache", "artifacts", ".private"}
 # .toml carries the packaging entry; it is scanned like the other text files.
 TEXT_SUFFIXES = {".py", ".md", ".json", ".yml", ".yaml", ".txt", ".toml"}
 # Patterns live in code; files are never printed when they contain a match.
@@ -39,24 +45,24 @@ ATLAS_SHA256 = "37c25bfd0e11fb5383376f824310f0a2c9504726689bf215bc6052f8cc4fae61
 
 
 def public_files():
-    import os
-    files = []
-    def fail(error):
-        raise error
-    for parent, dirs, names in os.walk(ROOT, followlinks=False, onerror=fail):
-        dirs[:] = [name for name in dirs if name not in SKIP]
-        for name in names:
-            if name not in SKIP:
-                p = pathlib.Path(parent) / name
-                if p.is_file():
-                    files.append(p)
-    return sorted(files)
+    return candidates(ROOT)
+
 
 def main():
     errors = []
-    files = public_files()
+    try:
+        files = public_files()
+    except ValueError:
+        print("FAIL: candidate_inventory")
+        return True
+    published = set(files)
     for p in files:
         rel = p.relative_to(ROOT).as_posix()
+        parts = p.relative_to(ROOT).parts
+        if ({"state", ".private"}.intersection(parts[:-1]) or parts[0] == ".zcode"
+                or p.name == ".env" or p.name.startswith(".env.")):
+            errors.append(("<local data>", "private_candidate"))
+            continue
         if rel == ATLAS_CAPTURE:
             if p.is_symlink() or hashlib.sha256(p.read_bytes()).hexdigest() != ATLAS_SHA256:
                 errors.append((rel, "unreviewed_capture"))
@@ -75,8 +81,8 @@ def main():
             for dest in re.findall(r"\]\(<([^>]+)>\)", text):
                 if re.match(r"https?://", dest):
                     continue
-                target = (p.parent / dest.split("#", 1)[0]).resolve()
-                if not target.is_relative_to(ROOT.resolve()) or not target.is_file():
+                target = pathlib.Path(os.path.abspath(p.parent / dest.split("#", 1)[0]))
+                if target not in published:
                     errors.append((rel, "broken_local_link:" + dest))
     for rel, kind in errors:
         print("FAIL:", rel, kind)

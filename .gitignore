@@ -6,5 +6,6 @@ __pycache__/
 artifacts/
 .private/
 state/
+/.zcode/
 .env
 .env.*

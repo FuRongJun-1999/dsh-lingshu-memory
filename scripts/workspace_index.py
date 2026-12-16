@@ -2,15 +2,28 @@
 from __future__ import annotations
 import argparse
 import pathlib
+
+if __package__:
+    from .public_candidates import candidates
+else:
+    from public_candidates import candidates
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DIR_ROLES = {"lingshu": "本地记忆内核、可替换部件、存储适配器和中文工作台","sandbox_runtime": "显式隔离合成执行，不接生产",
     "shadow_runtime": "M4/M5纯文本MD真源+JSON结构化索引影子运行时（隔离验证，禁封闭二进制）", ".github": "跨平台公开CI", "docs": "架构、恢复、安全、迁移与ADR", "spec": "结构化契约真源与冻结锁", "framework": "纯参考模型与CCG兼容协议边界（无存储/认证）", "scripts": "规格、索引、合规和门禁工具", "tests": "独立预期样例与变异自证"}
 ROOT_FILES = {"打开灵枢.py": "灵枢 1.0 试行版桌面入口", "README.md": "项目入口与状态", "pyproject.toml": "可安装包、lingshu 命令及工作台文本资源", "LICENSE": "MIT许可", "CONTRIBUTING.md": "贡献与验证纪律", "SECURITY.md": "漏洞报告边界", "WORKSPACE_INDEX.md": "本生成索引", ".gitignore": "本地产物排除", ".gitattributes": "文本格式"}
-IGNORE = {".git", "__pycache__", ".pytest_cache", ".venv", "artifacts", ".private"}
+
 
 def rendered():
-    dirs = {p.name for p in ROOT.iterdir() if p.is_dir() and p.name not in IGNORE}
+    dirs = {p.name for p in ROOT.iterdir() if p.is_dir() and p.name != ".git"}
     files = {p.name for p in ROOT.iterdir() if p.is_file() and p.name != ".git"} | {"WORKSPACE_INDEX.md"}
+    # Keep missing-root checks independent of Git (empty roots in fixtures
+    # and a freshly generated index). Only extra roots need classification.
+    extra = (dirs - DIR_ROLES.keys()) | (files - ROOT_FILES.keys())
+    if extra:
+        public = {p.relative_to(ROOT).parts[0] for p in candidates(ROOT)}
+        dirs -= extra - public
+        files -= extra - public
     if dirs != set(DIR_ROLES) or files != set(ROOT_FILES):
         raise ValueError("unregistered or missing roots: " + repr((dirs ^ set(DIR_ROLES), files ^ set(ROOT_FILES))))
     lines = ["# 工作区索引（生成）", "", "先按职责定位文件；新增根目录/文件须改本脚本登记后重生成。", "", "## 目录", ""]
