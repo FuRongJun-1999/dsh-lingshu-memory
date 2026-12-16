@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "91edd12e62fe16433ce4bfc15c9d9bf0f2e569b212bd4e73fa4f1d21b12283f9",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "a38368f5078d8df0a973adfcbb33ed0214019905529b73ee8aecae9234c701f5",
+    "context_acceptance.json": "4a847fa3fdc94d2cdc50eba4c06239339009c7434a23165d41c06347ceba55f5",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "2a4ca495c030b2b571d9dd1f33be175ef6d38133b8e628a0c27f18406adc1447",
-  "reason": "Check the MCP initialize response against the package version even on untagged builds. Replayed all 22 isolated cases and three demonstrations. Only the digest of tests/test_mcp.py changed."
+  "previous_sha256": "a4565467912c7ec83d14ed7858a9090a3aaf911564496183ebc25fd89c22d037",
+  "reason": "Register only the new tests/test_project_recall.py digest after replaying 22 isolated checks and three demos. Existing sources, test outcomes, demos and verdict are identical."
 }
