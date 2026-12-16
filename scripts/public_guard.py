@@ -15,6 +15,11 @@ PRIVACY_DENY = [("private_drive", r"[A-Za-z]:[\\/](?:Users|program|dsh-home|ไปฃ็
                 ("private_unix_home", r"/(?:home|Users)/[^/\s]+/"),
                 ("secret_assignment", r'''(?i)(?:api_key|access_token|password)\s*[:=]\s*["'][A-Za-z0-9_-]{16,}["']''')]
 
+# Only these source assets are packaged. They receive all text and privacy checks below.
+STUDIO_FILES = frozenset("lingshu/studio/" + name for name in
+    ("index.html", "theme.css", "evolution.css", "evolution.js", "network.css", "network.js", "network-editor.js", "life.css", "life-tree.css", "life-tree.js", "life-editor.js", "life.js", "contact-map.css", "contact-map.js", "contact-list.css", "contact-list.js", "practices.js", "app.js", "map.js", "reading.js", "forms.js", "icons.js"))
+
+
 def public_files():
     import os
     files = []
@@ -34,7 +39,7 @@ def main():
     files = public_files()
     for p in files:
         rel = p.relative_to(ROOT).as_posix()
-        if p.suffix not in TEXT_SUFFIXES and p.name not in {"LICENSE", ".gitignore", ".gitattributes"} and rel != "scripts/linux_dsh_mcp_lab.mjs":
+        if p.suffix not in TEXT_SUFFIXES and p.name not in {"LICENSE", ".gitignore", ".gitattributes"} and rel != "scripts/linux_dsh_mcp_lab.mjs" and rel not in STUDIO_FILES:
             errors.append((rel, "unapproved_file_type"))
             continue
         text = p.read_text(encoding="utf-8")

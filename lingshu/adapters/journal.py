@@ -1,0 +1,107 @@
+"""Text and in-memory ports for a single host-authorized, local owner."""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+from shadow_runtime.durability import (
+    ExclusiveFileLock,
+    atomic_write_text,
+    check_directory,
+    check_local_file,
+)
+
+from ..kernel.ledger import Ledger
+from ..kernel.model import Rejected, Scope, check
+
+
+class MemoryStore:
+    def __init__(self, scope):
+        check(type(scope) is Scope, "scope")
+        self.scope = scope
+        self._log = Ledger(scope)
+        self._lock = threading.RLock()
+
+    def read(self):
+        with self._lock:
+            return self._log
+
+    def write(self, changes, *, expected, token, known):
+        with self._lock:
+            self._log, receipt = self._log.append(
+                changes, expected=expected, token=token, known=known
+            )
+            return receipt
+
+
+MAX_BYTES = 32 * 1024 * 1024
+
+
+class FileStore:
+    """Small trusted local directories only. No server authentication or power-loss promise."""
+
+    def __init__(self, directory, scope, *, create=False, checkpoint=None):
+        check(
+            checkpoint is None
+            or type(checkpoint) is str
+            and len(checkpoint) == 64
+            and not create,
+            "checkpoint",
+        )
+        self._checkpoint = checkpoint
+        check(type(scope) is Scope, "scope")
+        self.scope = scope
+        root = Path(directory).absolute()
+        if create:
+            root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        check_directory(root)
+        self.path = root / "journal.json"
+        self.lock = ExclusiveFileLock(root / "journal.lock")
+        self._cached = None
+        with self.lock:
+            check_local_file(self.path)
+            if create:
+                check(not self.path.exists(), "already_initialized")
+                self._save(Ledger(scope))
+            self._read()
+
+    def _read(self):
+        check_local_file(self.path)
+        check(self.path.is_file(), "missing_journal")
+        with self.path.open("rb") as f:
+            blob = f.read(MAX_BYTES + 1)
+        check(len(blob) <= MAX_BYTES, "journal_limit")
+        if self._cached is not None and blob == self._cached[0]:
+            return self._cached[1]
+        try:
+            log = Ledger.load(blob.decode("utf8"), self.scope)
+        except (ValueError, TypeError, OverflowError, RecursionError) as exc:
+            if isinstance(exc, Rejected) and str(exc) == "scope":
+                raise
+            raise Rejected("integrity") from exc
+        pin = self._cached[1].head if self._cached is not None else self._checkpoint
+        check(pin is None or log.includes(pin), "history_changed")
+        self._cached = (blob, log)
+        return log
+
+    def _save(self, log):
+        data = log.dump()
+        raw = data.encode("utf-8")
+        check(len(raw) <= MAX_BYTES, "journal_limit")
+        check_local_file(self.path)
+        atomic_write_text(self.path, data, durable=False)
+        self._cached = (raw, log)
+
+    def read(self):
+        with self.lock:
+            return self._read()
+
+    def write(self, changes, *, expected, token, known):
+        with self.lock:
+            log, receipt = self._read().append(
+                changes, expected=expected, token=token, known=known
+            )
+            if not receipt.duplicate:
+                self._save(log)
+            return receipt

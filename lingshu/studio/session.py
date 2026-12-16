@@ -1,0 +1,444 @@
+"""Use-case adapter for one local operator. No filesystem paths, listeners or plugin names in data."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from datetime import date, datetime, time
+from threading import RLock
+from uuid import uuid4
+
+from framework.date_hint import date_hint
+from framework.review_bundle import Budget
+
+from ..demo import ZONE, seed
+from ..kernel import Engine, Horizon, Query, Scope
+from ..kernel.ledger import change_from, sequence
+from ..kernel.model import check, control_kind, key
+from ..plugins import reading
+from ..plugins.contact_records import NETWORK_KINDS as CONTACT_KINDS
+from ..plugins.context import Request as ContextRequest
+from ..plugins.context import prepare
+from ..plugins.handover import handover
+from ..plugins.importance import Review
+from ..plugins.learning import learn
+from ..plugins.network import ContactIndex
+from ..plugins.search import MATCH_MODES, builtins
+
+
+def public_id(id, visible):
+    return id if id in visible else None
+
+
+def local_day(value, latest):
+    check(type(value) is str, "date")
+    d = date.fromisoformat(value)
+    check(1900 <= d.year <= 2199 and d <= latest.date(), "date")
+    return min(datetime.combine(d, time.max, tzinfo=latest.tzinfo), latest)
+
+
+def _card(row, view, review, readable):
+    n = row.note
+    proof = view.proofs.get(n.id)
+    visible = view.editions.keys()
+
+    def stamp(t):
+        return t.astimezone(view.horizon.valid_at.tzinfo).isoformat()
+
+    scores = review.scores
+    score = asdict(scores[n.id]) if n.id in scores else None
+    if score is not None:
+        score["previous"] = public_id(score["previous"], visible)
+    return {
+        "id": n.id,
+        "part": n.part,
+        "kind": n.kind,
+        "title": n.title,
+        "event": n.event,
+        "time": stamp(n.occurred),
+        "known": stamp(row.known),
+        "source": n.source,
+        "role": n.role,
+        "origin": n.origin,
+        "tags": n.tags,
+        "revision": row.revision,
+        "due": stamp(n.due) if n.due else None,
+        "until": stamp(n.until) if n.until else None,
+        "state": row.state,
+        "archived": row.archived,
+        "readable": n.id in readable,
+        "score": score,
+        "complete": n.complete,
+        "prior": public_id(row.predecessor, visible),
+        "belief": proof.belief if proof else "unknown",
+        "use": proof.use if proof else row.state,
+        "paths": [
+            {"state": p.state, "refs": [public_id(k, visible) for k in p.refs]}
+            for p in proof.routes
+        ]
+        if proof
+        else [],
+        "against": [k for k in n.against if k in visible],
+        "objections": [public_id(k, visible) for k in proof.objections]
+        if proof
+        else [],
+    }
+
+
+def _wire(x):
+    from ..kernel.ledger import canonical, loads
+
+    return loads(canonical(asdict(x)))
+
+
+class Session:
+    """One app instance. Configuration is session-local; data commits go through the ledger."""
+
+    def __init__(self, store, *, demo=False, registry=None, clock=None):
+        self.store = store
+        self.demo = demo
+        self.searches = (
+            {mode: builtins(mode) for mode in MATCH_MODES}
+            if registry is None
+            else {"related": registry}
+        )
+        self.catalog = self.searches["related"]
+        self.clock = clock if clock is not None else lambda: datetime.now(ZONE)
+        self._lock = RLock()
+        self._contacts = ContactIndex()
+        self.paused = False
+        self.enabled = tuple(self.catalog.readers)
+        self.config = uuid4().hex
+        self._start = self.clock()
+        if demo:
+            seed(self.engine(), self._start.date())
+
+    @classmethod
+    def practice(cls, clock=None):
+        from ..adapters.journal import MemoryStore
+
+        return cls(MemoryStore(Scope("example", "local")), demo=True, clock=clock)
+
+    def now(self):
+        now = self.clock()
+        if self.demo:
+            # The practice day includes the 22:00 report. Never backdate owner data.
+            end = datetime.combine(self._start.date(), time(22, 5), tzinfo=ZONE)
+            return max(now, end + (now - self._start))
+        return now
+
+    def engine(self, mode="related"):
+        check(type(mode) is str and mode in self.searches, "match_mode")
+        return Engine(
+            self.store,
+            self.store.scope,
+            self.searches[mode].subset(self.enabled),
+            paused=self.paused,
+        )
+
+    def summary(self):
+        return {
+            "config": self.config,
+            "paused": self.paused,
+            "demo": self.demo,
+            "network": not self.paused
+            and "contacts" in self.enabled
+            and all(k in self.catalog.readers["contacts"].kinds for k in CONTACT_KINDS),
+            "life": not self.paused
+            and "contacts" in self.enabled
+            and all(
+                k in self.catalog.readers["contacts"].kinds
+                for k in (*CONTACT_KINDS, "experience")
+            ),
+            "now": self.now().isoformat(),
+            "scope": asdict(self.store.scope),
+            "match_modes": tuple(self.searches),
+            "plugins": [
+                {
+                    "id": k,
+                    "label": v.label,
+                    "kinds": tuple(
+                        kind for kind in v.kinds if not control_kind(k, kind)
+                    ),
+                    "labels": dict(getattr(v, "kind_labels", ())),
+                    "enabled": k in self.enabled,
+                }
+                for k, v in self.catalog.readers.items()
+            ],
+        }
+
+    def _horizon(self, args, now):
+        valid = local_day(args.get("at", str(now.date())), now)
+        known = local_day(args.get("known", str(now.date())), now)
+        return Horizon(valid, known)
+
+    def request(self, args):
+        with self._lock:
+            check(type(args) is dict and type(args.get("op")) is str, "request")
+            op = args["op"]
+            if op in (
+                "configure",
+                "write",
+                "contact_example",
+                "life_example",
+                "work",
+                "state",
+            ):
+                self._contacts.clear()
+            if op == "configure":
+                check(
+                    set(args) == {"op", "config", "enabled", "paused"}
+                    and self.config == args["config"],
+                    "stale_settings",
+                )
+                names = sequence(args["enabled"])
+                self.catalog.subset(names)
+                check(type(args["paused"]) is bool, "paused")
+                self.enabled = names
+                self.paused = args["paused"]
+                self.config = uuid4().hex
+                return self.summary()
+            if op == "state" and self.paused:
+                return self.summary()
+            check(not self.paused, "paused")
+            if op != "state":
+                check(args.get("config") == self.config, "stale_settings")
+            if op == "clock":
+                return {"now": self.now().isoformat()}
+            if op == "hint":
+                what = date_hint(args["phrase"], self.now().date())
+                return {
+                    "status": what.status,
+                    "options": [str(t.on) for t in what.options],
+                }
+            e = self.engine(args.get("mode", "related") if op == "find" else "related")
+            if op == "write":
+                check(
+                    set(args) == {"op", "config", "expected", "token", "change"},
+                    "request",
+                )
+                c = change_from(args["change"])
+                check(not c.note or c.note.role != "control", "control")
+                # The only local actor is the operator of this session.
+                # Never rebind unseen references across disabled shelves.
+                log = e._load()
+                if log.head == args["expected"]:
+                    now = self.now()
+                    allowed = {r.note.id for r in e.snapshot(Horizon(now, now)).history}
+                    check(c.target is None or c.target in allowed, "missing_target")
+                    if c.note:
+                        check(c.note.references <= allowed, "missing_reference")
+                        check(c.note.occurred <= now, "future_observation")
+                result = e.submit(
+                    (c,),
+                    expected=args["expected"],
+                    token=args["token"],
+                    known=self.now(),
+                )
+                return asdict(result)
+            now = self.now()
+            horizon = self._horizon(args, now)
+            if op in ("contact_example", "life_example"):
+                if op == "contact_example":
+                    from ..plugins.contact_example import load_example
+                else:
+                    from ..plugins.life_example import load_example
+
+                check(
+                    self.demo and set(args) == {"op", "config", "head", "token"},
+                    "request",
+                )
+                return asdict(
+                    load_example(e, expected=args["head"], token=args["token"], now=now)
+                )
+            if op == "work":
+                from ..workflow import run
+
+                check(horizon == Horizon(now, now), "historical")
+                return run(e, args["input"], expected=args["head"], now=now)
+            if op == "find" and args.get("order", "all") != "all":
+                check(
+                    horizon == Horizon(now, now) and args.get("history") is False,
+                    "historical",
+                )
+            if op in ("skill", "packet"):
+                check(horizon == Horizon(now, now), "historical")
+            if op == "reading":
+                request = reading.Request(
+                    sequence(args["targets"]),
+                    args["items"],
+                    args["capacity"],
+                    args.get("states", 2048),
+                )
+                if "picked" in args:
+                    result, rows = reading.read_selected(
+                        e,
+                        request,
+                        horizon,
+                        expected=args["head"],
+                        picked=sequence(args["picked"]),
+                    )
+                    return {**asdict(result), "originals": [asdict(n) for n in rows]}
+                return asdict(reading.plan(e, request, horizon, expected=args["head"]))
+            if op in ("bundle", "packet"):
+                if op == "packet":
+                    capacity = args["capacity"]
+                    check(type(capacity) is int and 0 <= capacity <= 262144, "budget")
+                    if not capacity:
+                        return {
+                            "status": "budget",
+                            "source_state": "not_read",
+                            "unfilled": [],
+                        }
+                reads = args["reads"]
+                check(type(reads) is int and 0 <= reads <= 3, "budget")
+                phrase = args["phrase"]
+                nodes, leaves = e.bundle(
+                    handover(signed=args["signed"]),
+                    Budget(reads, 4, 1, 2),
+                    Query(phrase, 3, args["bytes"]),
+                    horizon,
+                    expected=args["head"],
+                )
+                if op == "packet":
+                    missing = [
+                        r.node
+                        for r in nodes
+                        if r.node in ("method", "run", "responsible") and not r.items
+                    ]
+                    source = {"source_state": nodes[0].state, "unfilled": missing}
+                    picked = tuple(h.document.id for r in nodes for h in r.items)
+                    if nodes[0].state == "blocked" or not picked:
+                        return {"status": "blocked", **source}
+                    check(picked == sequence(args["picked"]), "selection")
+                    # A separate, requested read. Never use a previous delivery flag as presence.
+                    req = ContextRequest(
+                        e.scope, phrase, picked, max_bytes=args["capacity"]
+                    )
+                    return {
+                        **source,
+                        **asdict(
+                            prepare(e, req, now=self.now(), expected=args["head"])
+                        ),
+                    }
+                return {
+                    "nodes": [
+                        {
+                            "id": r.node,
+                            "state": r.state,
+                            "reads": r.reads,
+                            "hits": [h.document.id for h in r.items],
+                        }
+                        for r in nodes
+                    ],
+                    "receipts": [
+                        {
+                            "part": p,
+                            "status": r.status,
+                            "cost": r.bytes_used,
+                            "omitted": r.omitted,
+                        }
+                        for p, r in leaves
+                    ],
+                }
+            view = e.snapshot(horizon)
+            if op != "state":
+                check(view.head == args.get("head"), "stale_snapshot")
+            result = self._inspect(args, op, e, view, horizon, now)
+            e.validate(view)
+            return result
+
+    def _inspect(self, args, op, e, view, horizon, now):
+        if op == "contact_read":
+            from ..plugins.contact_actions import read
+
+            return read(view, args["input"], index=self._contacts)
+        if op == "skill":
+            method = next(
+                (
+                    s
+                    for s in learn(view)
+                    if s.name == args["name"] and s.version == args["version"]
+                ),
+                None,
+            )
+            check(method is not None, "unknown_method")
+            status, gaps = method.inspect(
+                args["values"],
+                version=args["version"],
+                engine=e,
+                view=view,
+                now=horizon.valid_at,
+            )
+            return {"status": status, "gaps": gaps}
+        if op == "find":
+            order = args.get("order", "all")
+            check(order in ("all", "verified", "attention"), "query")
+            query = Query(
+                args["phrase"],
+                50,
+                262144,
+                inspect=order == "all",
+                history=args["history"],
+            )
+            results = [(p, e.in_view(p, query, view)) for p in self.enabled]
+            hits = [h for p, r in results for h in r.hits]
+            hits.sort(key=lambda h: -h.score)
+            ids = [h.document.id for h in hits]
+            if order == "attention":
+                from ..plugins.attention import order as rerank
+
+                ids = [p.id for p in rerank(view, query.phrase, hits)]
+            return {
+                "ids": ids,
+                "omitted": sum(r.omitted for p, r in results),
+                "failed": [p for p, r in results if r.status == "invalid"],
+            }
+        review = Review(view)
+        if op == "detail":
+            k = args["id"]
+            check(key(k) and k in view.editions, "missing_target")
+            row = view.editions[k]
+            n = row.note
+            return {
+                "head": view.head,
+                "card": _card(row, view, review, view.readable()),
+                "body": n.body,
+                "utterance": row.utterance,
+                "cost": asdict(n.cost),
+                "feeling": asdict(n.feeling),
+                "trial": asdict(n.trial) if n.trial else None,
+                "impact": _wire(review.segment((k,))) if k in view.live else None,
+                "episode": _wire(review.event(n.event)),
+                "day_episode": _wire(
+                    review.event(
+                        n.event,
+                        day=n.occurred.astimezone(horizon.valid_at.tzinfo).date(),
+                    )
+                ),
+            }
+        if op == "omit":
+            selected = sequence(args["ids"])
+            check(len(selected) <= 4096 and all(key(k) for k in selected), "selection")
+            return _wire(review.segment(selected))
+        check(op == "state", "request")
+        from ..workflow import _followups
+
+        readable = view.readable()
+        learned = learn(view)
+        followups = (
+            _followups(view, learned=learned)
+            if horizon == Horizon(now, now)
+            else {"entries": [], "skills": []}
+        )
+        return {
+            **self.summary(),
+            "head": view.head,
+            "at": str(horizon.valid_at.date()),
+            "known": str(horizon.known_by.date()),
+            "records": [
+                _card(r, view, review, readable) for r in reversed(view.history)
+            ],
+            "skills": [asdict(s) for s in learned],
+            "followups": followups,
+            "day": _wire(review.day(horizon.valid_at.date())),
+        }

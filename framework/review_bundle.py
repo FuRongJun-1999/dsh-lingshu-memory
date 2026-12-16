@@ -46,10 +46,13 @@ class Part:
     items: tuple = ()
 
 
-def validate_plan(nodes, budget):
+def validate_plan(nodes, budget, *, units=UNITS):
     """Validate the entire preorder tree before invoking a reader. Root depth is zero."""
     if type(budget) is not Budget or type(nodes) is not tuple or not nodes:
         raise ValueError("INVALID_PLAN")
+    if (type(units) is not tuple or not all(identifier(u) and u != "group" for u in units)
+            or len(units) != len(set(units))):
+        raise ValueError("INVALID_UNITS")
     children = {}
     ancestors = []
     for index, node in enumerate(nodes):
@@ -58,7 +61,7 @@ def validate_plan(nodes, budget):
             or not identifier(node.key)
             or node.key in children
             or type(node.required) is not bool
-            or node.unit not in (*UNITS, "group")
+            or node.unit not in (*units, "group")
         ):
             raise ValueError("INVALID_NODE")
         if index == 0:
@@ -80,9 +83,9 @@ def validate_plan(nodes, budget):
     return children
 
 
-def read_bundle(nodes, budget, read):
+def read_bundle(nodes, budget, read, *, units=UNITS):
     """Return parts in request order. Only leaves attempt I/O, including misses."""
-    children = validate_plan(nodes, budget)
+    children = validate_plan(nodes, budget, units=units)
     left = budget.available
     parts = {}
     for node in nodes:

@@ -7,6 +7,7 @@
 - .github: 跨平台公开CI
 - docs: 架构、恢复、安全、迁移与ADR
 - framework: 纯参考模型与CCG兼容协议边界（无存储/认证）
+- lingshu: 本地记忆内核、可替换部件、存储适配器和中文工作台
 - sandbox_runtime: 显式隔离合成执行，不接生产
 - scripts: 规格、索引、合规和门禁工具
 - shadow_runtime: M4/M5纯文本MD真源+JSON结构化索引影子运行时（隔离验证，禁封闭二进制）
@@ -22,10 +23,11 @@
 - [README.md](<README.md>): 项目入口与状态
 - [SECURITY.md](<SECURITY.md>): 漏洞报告边界
 - [WORKSPACE_INDEX.md](<WORKSPACE_INDEX.md>): 本生成索引
-- [pyproject.toml](<pyproject.toml>): 最小可安装入口（pip install -e .，不出命令）
+- [pyproject.toml](<pyproject.toml>): 可安装包、lingshu 命令及工作台文本资源
 
 ## 关键入口
 
+- [工作台](<docs/MEMORY_STUDIO.md>) / [插件接口](<docs/KERNEL_PLUGINS.md>) / [验证记录](<docs/STUDIO_EVIDENCE.md>) / [内核](<lingshu/kernel/__init__.py>) / [插件](<lingshu/plugins/search.py>)
 - [规格](<spec/core.json>) / [生成规范](<docs/CONTRACTS.generated.md>)
 - [模型](<framework/model.py>) / [测试](<tests/test_model.py>)
 - [架构](<docs/ARCHITECTURE.md>) / [路线](<docs/ROADMAP.md>)
