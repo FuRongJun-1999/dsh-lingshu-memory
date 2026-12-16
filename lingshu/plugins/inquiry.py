@@ -183,7 +183,18 @@ def trace(view, request):
             continue
         proof = view.proofs[k]
         if proof.objections:
-            matched = [x for x in proof.objections if x in local]
+            # A grounded objection is a lead for owner review, never an
+            # automatically usable premise. Keep event and archive boundaries.
+            matched = [
+                x
+                for x in proof.objections
+                if x in headings
+                and x in view.live
+                and (
+                    view.live[x].root
+                    or any(local.issuperset(path) for path in view.live[x].paths)
+                )
+            ]
             gaps.append(Gap(parent, route, "challenged", k, leads(matched)))
         elif k in view.blocked or not row.note.paths:
             gaps.append(Gap(parent, route, "unverified", k))

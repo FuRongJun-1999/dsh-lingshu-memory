@@ -1,4 +1,5 @@
 import { esc as h } from './icons.js';
+import { ui } from './locale.js';
 
 const names = {
   ready: '可核对使用',
@@ -370,7 +371,13 @@ export async function attention(c) {
     const r = await ask({ action: 'compare_attention', phrase: v.phrase });
     s.query = v.phrase;
     const list = $('#ev-order-list');
-    list.innerHTML = r.ranking.length
+    const notes = [
+      r.subject && `${ui.recall.confirm} · ${r.subject}`,
+      r.ambiguous && ui.recall.ambiguity,
+      r.disputed && ui.recall.dispute,
+      r.weak && ui.recall.weak,
+    ].filter(Boolean);
+    const rows = r.ranking.length
       ? `<div class="ev-rankhead"><span title="调整前后的名次">前 → 后</span><span>已按关注调整</span><span>权重</span></div>${r.ranking
           .map(
             (p) => `<div class="ev-rank">
@@ -379,7 +386,8 @@ export async function attention(c) {
        <span>${p.fixed ? '固定' : '×' + p.factor.toFixed(3)}</span></div>`,
           )
           .join('')}${r.omitted ? `<p>另有 ${r.omitted} 条未进入本次对照。</p>` : ''}`
-      : explain('没有符合条件的候选', '反馈不会把未命中的材料插入列表。');
+      : notes.length ? '' : explain('没有符合条件的候选', '反馈不会把未命中的材料插入列表。');
+    list.innerHTML = notes.map((note) => `<p class="caution">${h(note)}</p>`).join('') + rows;
   };
   dirty($('#ev-order'), () => $('#ev-order-list').replaceChildren());
   form('#ev-order', async (v) => {

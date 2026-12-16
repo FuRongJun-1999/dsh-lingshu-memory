@@ -2573,3 +2573,153 @@ dialog.editor[open]:has(#write),
   display: block;
   font-size: 16px;
 }
+
+/* Candidate counts describe the current search. A source is counted only once. */
+.recall-review {
+  padding: 17px 20px;
+  margin-bottom: 15px;
+  border-radius: 16px;
+}
+.recall-line,
+#recall-limits {
+  display: flex;
+  align-items: center;
+  gap: 10px 18px;
+  flex-wrap: wrap;
+}
+.recall-line span {
+  color: var(--blue);
+  overflow-wrap: anywhere;
+}
+.recall-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 13px 0;
+}
+.recall-metrics > div {
+  color: var(--soft);
+  background: var(--canvas);
+  padding: 8px 14px;
+  border-radius: 10px;
+}
+.recall-metrics > div:first-child {
+  color: var(--blue);
+  background: #edf4fc;
+}
+.recall-metrics > div:last-child {
+  color: var(--evergreen);
+  background: var(--foam);
+}
+.recall-metrics dt {
+  font-size: 13px;
+}
+.recall-metrics dd {
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.recall-review > .caution {
+  margin: 10px 0 0;
+}
+.recall-review summary {
+  color: var(--evergreen);
+  margin-top: 10px;
+  cursor: pointer;
+  font-size: 14px;
+}
+#recall-limits {
+  align-items: flex-end;
+  margin-top: 8px;
+}
+#recall-limits label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  min-width: 0;
+  max-width: 100%;
+}
+#recall-limits input {
+  width: min(160px, 100%);
+  min-width: 0;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid #b3c6bf;
+  border-radius: 8px;
+  background: white;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.recall-window {
+  min-width: 0;
+  margin: 12px 0;
+  padding: 10px 14px;
+  border: 1px solid #cbded3;
+  background: var(--foam);
+  border-radius: 12px;
+}
+.recall-window legend {
+  color: var(--evergreen);
+  font-weight: 600;
+}
+.recall-window small,
+.recall-link small {
+  color: var(--muted);
+}
+.recall-link {
+  overflow-wrap: anywhere;
+}
+.recall-track {
+  margin-top: 10px;
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+}
+.recall-track > div {
+  flex: 1;
+  min-width: 0;
+  border-top: 3px solid var(--green);
+  background: var(--foam);
+  border-radius: 4px 4px 9px 9px;
+  padding: 8px;
+  font-size: 13px;
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 5px;
+}
+.recall-track > div:nth-child(2) {
+  border-color: var(--blue);
+  background: #edf4fc;
+}
+.recall-track > div:last-child {
+  border-color: var(--orange);
+  background: #fff7e9;
+}
+.recall-track .jump {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+}
+@media (max-width: 465px) {
+  .recall-track {
+    flex-direction: column;
+  }
+  .recall-track > div {
+    border-width: 0 0 0 3px;
+    border-left-style: solid;
+  }
+}
+@media (max-width: 660px) {
+  .recall-review {
+    padding: 14px;
+  }
+  .recall-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #recall-limits label,
+  #recall-limits input {
+    width: 100%;
+  }
+}

@@ -170,6 +170,19 @@ def compare(engine, view, *, phrase, limit=50, max_bytes=262144):
     """Compare the same per-reader window. Return addresses only. No history/inspection mode."""
     query = Query(phrase, limit, max_bytes)
     check(bool(phrase), "query")
+    if limit and max_bytes and not engine.paused:
+        engine.validate(view)
+        view = engine.focus(view, phrase)
+        if view is None:
+            return {
+                "ranking": [],
+                "omitted": 0,
+                "bytes_used": 0,
+                "subject": None,
+                "ambiguous": True,
+                "disputed": False,
+                "weak": 0,
+            }
     results = [engine.in_view(part, query, view) for part in engine.registry.readers]
     check(all(r.status != "invalid" for r in results), "invalid")
     hits = [h for r in results for h in r.hits]
@@ -178,6 +191,10 @@ def compare(engine, view, *, phrase, limit=50, max_bytes=262144):
     engine.validate(view)
     return {
         "ranking": [asdict(p) for p in ranking],
+        "subject": view.horizon.subject,
+        "ambiguous": False,
+        "disputed": any(r.disputes for r in results),
+        "weak": sum(r.weak for r in results),
         "omitted": sum(r.omitted for r in results),
         "bytes_used": sum(r.bytes_used for r in results),
     }

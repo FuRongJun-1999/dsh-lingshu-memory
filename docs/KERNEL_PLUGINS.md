@@ -95,11 +95,20 @@ assert empty.search("lab", Query("交接"), when).status == "unavailable"
 
 | 接口 | 输入及保证 | 如何处理失败 |
 |---|---|---|
-| `Reader` 第 1 版 | `api=1, part, label, kinds`，可选 `kind_labels`。`rank(phrase, candidates, at)` 接收本部件允许查看的不可变文档元组，返回 `tuple[Match, ...]` | 编号必须在候选池内且唯一，分数须为有效范围内的有限非负数。插件出错或给出非法建议，整次返回 `invalid` |
+| `Reader` 第 1 版 | `api=1, part, label, kinds`，可选 `kind_labels` 与独立的争议排序函数 `review_rank`。`rank(phrase, candidates, at)` 接收本部件允许查看的不可变文档元组，返回 `tuple[Match, ...]` | 编号必须在候选池内且唯一，分数须为有效范围内的有限非负数。插件出错或给出非法建议，整次返回 `invalid` |
 | `Registry` | 最多 32 个部件，按编号显式替换或取子集 | 重名、未知编号、重复类别或标签错误均拒绝 |
-| `Engine.search` | `Query(phrase, limit, max_bytes)` 加 `Horizon(valid_at, known_by)`，字节按 UTF-8 正文计。仅供本人查阅时可开 `inspect`，看历史还要开 `history` | `paused / unavailable / budget / invalid / unknown / partial / found` 必须分开处理。仅 `partial / found` 含命中，检查 `omitted` |
+| `Engine.search` | `Query(phrase, limit, max_bytes)` 加 `Horizon(valid_at, known_by, subject=None)`，字节按 UTF-8 正文计。仅供本人查阅时可开 `inspect`，看历史还要开 `history` | `paused / unavailable / budget / invalid / unknown / review / partial / found` 分开处理。仅 `partial / found` 含命中。复核材料可能另计字节 |
 | `Engine.bundle` | `Plan(nodes, slots)`，`Slot` 指定部件、类别、允许来源和是否同一事项。整棵树共用费用，单叶至多取一条 | 对照树上每组结果和实际访问记录。看不到需要的部件，不能凭空补齐 |
 | `Store` | 明确 `scope`，`read()` 返回经核对的 `Ledger`，`write(changes, expected=…, token=…, known=…)` 在同一临界区校验并提交 | 未知提交先按原标记查回执。不同操作占用同一标记、旧头上的新写入或回放不一致时停止 |
+
+**检索交付。** [四次检索图解](STUDIO_RECALL.md)给出了从候选到可用原件的示例。普通排序器只拿可读材料。部件可单独注册与 `rank` 同签名的 `review_rank`，仅在普通检索中核对当前部件的争议池。两边不能互报编号。任务槽始终排除争议。本人显式 `inspect=True` 可以查阅范围内的待核记录，列表中的 `use` 必须逐条检查。
+
+| 返回字段 | 调用方应该怎么做 |
+|---|---|
+| `hits`、`reviews` | 普通检索的可用材料和待核组分开传递。`review` 表示当前没有可用结果但需要核对。`partial` 也可能伴有复核组。两处正文共用同一份条数与字节预算 |
+| `matched`、`weak`、`duplicates`、`omitted` | 候选包含同组补入的条目。弱匹配由 `Match(candidate_only=True)` 标明。同源完全重复的可用原件合并显示。超出预算或跨部件无法成组的可见材料计入未交付数。本人查阅时弱候选仍可出现，几个计数不能直接相加 |
+| `disputes`、`review_limited` | 本部件遇到的争议组数，以及是否因范围或预算受限。不能用缺席的一方推导无争议 |
+| `evidence_count` | 只统计本次交付的、可读的直接来源编号。同一编号跨部件时由工作台再去重，不能把部件计数直接相加。派生条目需要另行回读原件 |
 
 插件是本机可信程序，注册机制没有进程隔离。不得把不可信插件放进程序。`hybrid` 允许宿主提供第二个排序函数。传给它的材料可能含原文，宿主必须先取得相应授权。内置实现不联网取模型。
 
@@ -131,7 +140,8 @@ flowchart TD
 |---|---|---|
 | `add` | 新条目 | 保留原文、事项、来源与时间 |
 | `correct` | 旧编号和新条目 | 更正以前就写错的内容，沿用原生效时刻 |
-| `change` | 旧编号和新条目 | 从新生效时刻采用新说法 |
+| `change` | 旧编号和新条目 | 从新生效时刻采用新说法，过期也不恢复旧版 |
+| `override` | 默认偏好编号、带截止时刻的新偏好和可选的 `subject` | 同一事项、直接陈述。对象可省略，起点生效，终点重查原版。例外不能再套例外 |
 | `close` | 正在履行的承诺 | 结案，已排定的后续版本也不再接手 |
 | `archive / restore` | 指定编号 | 改变日常呈现，保留论证。未结责任受保护 |
 | `withdraw` | 指定编号 | 当前撤回优先，不允许历史查询重新取出。其他版本、独立转述以及磁盘上的旧字节仍需另管 |

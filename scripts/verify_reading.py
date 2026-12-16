@@ -177,8 +177,31 @@ def trial(n, rng, counter, dense):
             ):
                 continue
             feasible[current | bit] = feasible[current] + costs[j]
+    # Freeze the old, directional baseline as well. For current use remove
+    # every feasible set containing a grounded challenger of a live target.
+    # Grounding ignores archive and reader availability. A withdrawn target
+    # leaves no live dispute. This oracle needs neither components nor View.
+    counter["directional_subsets"] += len(feasible)
+    challengers = mask(
+        r.id
+        for j, r in enumerate(rows)
+        if facts & (1 << j) and any(k not in hidden for k in r.against)
+    )
+    if challengers & max(feasible):
+        original = Counter()
+        check_bound(names, rows, costs, feasible, original)
+        counter["directional_bounds"] += original["bounds_checked"]
+        counter["changed_graphs"] += 1
+        feasible = {bits: c for bits, c in feasible.items() if not bits & challengers}
+    else:
+        counter["directional_bounds"] += 1 << max(feasible).bit_count()
     counter["subsets"] += len(feasible)
     check_bound(names, rows, costs, feasible, counter)
+    # Check the entire accessible set as well as the optimally selected plan.
+    universe = max(feasible)
+    assert e.snapshot(H).readable() == {
+        k for j, k in enumerate(names) if universe & (1 << j)
+    }
     for h in range(4):
         targets = (
             tuple(rng.sample(names, rng.randint(1, min(n, 4))))
@@ -220,6 +243,7 @@ def trial(n, rng, counter, dense):
                     valid = rows[idx].paths
                     assert (not s.via and not valid) or s.via in valid
                     assert set(s.via) <= visited and s.id not in visited and usable[idx]
+                    assert not challengers & (1 << idx)
                     assert s.body_bytes == costs[idx]
                     visited.add(s.id)
                 assert set(targets) <= visited
@@ -324,17 +348,20 @@ def adapters():
 
 def main():
     total = Counter()
-    for seed_num, graphs, lo, hi, dense, nsets in [
-        (209342, 1250, 5, 10, False, 12673),
-        (410205, 1600, 8, 11, True, 154316),
+    for seed_num, graphs, lo, hi, dense, old, current, changed in [
+        (209342, 1250, 5, 10, False, 12673, 11009, 260),
+        (410205, 1600, 8, 11, True, 154316, 146524, 213),
     ]:
         rng = Random(seed_num)
         counters = Counter()
         for _ in range(graphs):
             trial(rng.randint(lo, hi), rng, counters, dense)
-        assert counters["subsets"] == nsets
+        assert counters["directional_subsets"] == old
+        assert counters["subsets"] == current
+        assert counters["changed_graphs"] == changed
         print(seed_num, graphs, dict(counters), flush=True)
         total.update(counters)
+    assert total["directional_bounds"] == 772831
     print("Total", dict(total), flush=True)
     scaled()
     adapters()
