@@ -5,6 +5,7 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from secrets import compare_digest, token_hex
+from time import monotonic
 from webbrowser import open as open_browser
 
 from ..kernel.ledger import canonical, loads
@@ -13,6 +14,21 @@ from ..kernel.model import Rejected
 ASSETS = {
     "index.html": "text/html",
     "theme.css": "text/css",
+    "evolution.css": "text/css",
+    "evolution.js": "text/javascript",
+    "life.css": "text/css",
+    "life-tree.css": "text/css",
+    "life-tree.js": "text/javascript",
+    "life-editor.js": "text/javascript",
+    "life.js": "text/javascript",
+    "network.css": "text/css",
+    "network.js": "text/javascript",
+    "network-editor.js": "text/javascript",
+    "contact-map.css": "text/css",
+    "contact-list.css": "text/css",
+    "contact-list.js": "text/javascript",
+    "contact-map.js": "text/javascript",
+    "practices.js": "text/javascript",
     "app.js": "text/javascript",
     "map.js": "text/javascript",
     "reading.js": "text/javascript",
@@ -71,6 +87,27 @@ class StudioHandler(BaseHTTPRequestHandler):
             data = data.replace(b"__SESSION_KEY__", self.server.secret.encode("ascii"))
         self.send_bytes(200, ASSETS[name], data)
 
+    def reject_post(self, status, reason):
+        # Closing with unread bytes can reset a local Windows connection before
+        # the caller receives the reason. Respond first, then discard a bounded
+        # remainder without decoding it or handing it to the owner session.
+        self.close_connection = True
+        self.respond(status, {"error": reason})
+        try:
+            remaining = min(int(self.headers.get("Content-Length", "0")), 1048576)
+        except ValueError:
+            return
+        deadline = monotonic() + 0.25
+        while remaining > 0:
+            left = deadline - monotonic()
+            if left <= 0:
+                break
+            self.connection.settimeout(left)
+            chunk = self.rfile.read1(min(remaining, 65536))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+
     def do_POST(self):
         key = self.headers.get("X-Lingshu", "")
         if (
@@ -81,11 +118,11 @@ class StudioHandler(BaseHTTPRequestHandler):
             or not key.isascii()
             or not compare_digest(key, self.server.secret)
         ):
-            return self.respond(403, {"error": "session"})
+            return self.reject_post(403, "session")
         try:
             size = int(self.headers.get("Content-Length", "-1"))
             if not 1 <= size <= 262144:
-                return self.respond(413, {"error": "size"})
+                return self.reject_post(413, "size")
             command = loads(self.rfile.read(size).decode("utf-8"))
             result = self.server.session.request(command)
         except Rejected as exc:
@@ -112,6 +149,8 @@ class StudioHandler(BaseHTTPRequestHandler):
 
 class Studio(ThreadingHTTPServer):
     daemon_threads = True
+    # A new browser can request several local modules at once, even on loopback.
+    request_queue_size = 32
 
     def __init__(self, session, port=0):
         super().__init__(("127.0.0.1", port), StudioHandler)

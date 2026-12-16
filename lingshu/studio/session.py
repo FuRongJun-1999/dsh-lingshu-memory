@@ -13,13 +13,15 @@ from framework.review_bundle import Budget
 from ..demo import ZONE, seed
 from ..kernel import Engine, Horizon, Query, Scope
 from ..kernel.ledger import change_from, sequence
-from ..kernel.model import check, key
+from ..kernel.model import check, control_kind, key
 from ..plugins import reading
+from ..plugins.contact_records import NETWORK_KINDS as CONTACT_KINDS
 from ..plugins.context import Request as ContextRequest
 from ..plugins.context import prepare
 from ..plugins.handover import handover
 from ..plugins.importance import Review
 from ..plugins.learning import learn
+from ..plugins.network import ContactIndex
 from ..plugins.search import MATCH_MODES, builtins
 
 
@@ -34,7 +36,7 @@ def local_day(value, latest):
     return min(datetime.combine(d, time.max, tzinfo=latest.tzinfo), latest)
 
 
-def _card(row, view, review):
+def _card(row, view, review, readable):
     n = row.note
     proof = view.proofs.get(n.id)
     visible = view.editions.keys()
@@ -63,6 +65,7 @@ def _card(row, view, review):
         "until": stamp(n.until) if n.until else None,
         "state": row.state,
         "archived": row.archived,
+        "readable": n.id in readable,
         "score": score,
         "complete": n.complete,
         "prior": public_id(row.predecessor, visible),
@@ -101,6 +104,7 @@ class Session:
         self.catalog = self.searches["related"]
         self.clock = clock if clock is not None else lambda: datetime.now(ZONE)
         self._lock = RLock()
+        self._contacts = ContactIndex()
         self.paused = False
         self.enabled = tuple(self.catalog.readers)
         self.config = uuid4().hex
@@ -136,6 +140,15 @@ class Session:
             "config": self.config,
             "paused": self.paused,
             "demo": self.demo,
+            "network": not self.paused
+            and "contacts" in self.enabled
+            and all(k in self.catalog.readers["contacts"].kinds for k in CONTACT_KINDS),
+            "life": not self.paused
+            and "contacts" in self.enabled
+            and all(
+                k in self.catalog.readers["contacts"].kinds
+                for k in (*CONTACT_KINDS, "experience")
+            ),
             "now": self.now().isoformat(),
             "scope": asdict(self.store.scope),
             "match_modes": tuple(self.searches),
@@ -143,7 +156,9 @@ class Session:
                 {
                     "id": k,
                     "label": v.label,
-                    "kinds": v.kinds,
+                    "kinds": tuple(
+                        kind for kind in v.kinds if not control_kind(k, kind)
+                    ),
                     "labels": dict(getattr(v, "kind_labels", ())),
                     "enabled": k in self.enabled,
                 }
@@ -160,6 +175,15 @@ class Session:
         with self._lock:
             check(type(args) is dict and type(args.get("op")) is str, "request")
             op = args["op"]
+            if op in (
+                "configure",
+                "write",
+                "contact_example",
+                "life_example",
+                "work",
+                "state",
+            ):
+                self._contacts.clear()
             if op == "configure":
                 check(
                     set(args) == {"op", "config", "enabled", "paused"}
@@ -193,6 +217,7 @@ class Session:
                     "request",
                 )
                 c = change_from(args["change"])
+                check(not c.note or c.note.role != "control", "control")
                 # The only local actor is the operator of this session.
                 # Never rebind unseen references across disabled shelves.
                 log = e._load()
@@ -212,6 +237,29 @@ class Session:
                 return asdict(result)
             now = self.now()
             horizon = self._horizon(args, now)
+            if op in ("contact_example", "life_example"):
+                if op == "contact_example":
+                    from ..plugins.contact_example import load_example
+                else:
+                    from ..plugins.life_example import load_example
+
+                check(
+                    self.demo and set(args) == {"op", "config", "head", "token"},
+                    "request",
+                )
+                return asdict(
+                    load_example(e, expected=args["head"], token=args["token"], now=now)
+                )
+            if op == "work":
+                from ..workflow import run
+
+                check(horizon == Horizon(now, now), "historical")
+                return run(e, args["input"], expected=args["head"], now=now)
+            if op == "find" and args.get("order", "all") != "all":
+                check(
+                    horizon == Horizon(now, now) and args.get("history") is False,
+                    "historical",
+                )
             if op in ("skill", "packet"):
                 check(horizon == Horizon(now, now), "historical")
             if op == "reading":
@@ -295,11 +343,15 @@ class Session:
             view = e.snapshot(horizon)
             if op != "state":
                 check(view.head == args.get("head"), "stale_snapshot")
-            result = self._inspect(args, op, e, view, horizon)
+            result = self._inspect(args, op, e, view, horizon, now)
             e.validate(view)
             return result
 
-    def _inspect(self, args, op, e, view, horizon):
+    def _inspect(self, args, op, e, view, horizon, now):
+        if op == "contact_read":
+            from ..plugins.contact_actions import read
+
+            return read(view, args["input"], index=self._contacts)
         if op == "skill":
             method = next(
                 (
@@ -319,14 +371,25 @@ class Session:
             )
             return {"status": status, "gaps": gaps}
         if op == "find":
+            order = args.get("order", "all")
+            check(order in ("all", "verified", "attention"), "query")
             query = Query(
-                args["phrase"], 50, 262144, inspect=True, history=args["history"]
+                args["phrase"],
+                50,
+                262144,
+                inspect=order == "all",
+                history=args["history"],
             )
             results = [(p, e.in_view(p, query, view)) for p in self.enabled]
             hits = [h for p, r in results for h in r.hits]
             hits.sort(key=lambda h: -h.score)
+            ids = [h.document.id for h in hits]
+            if order == "attention":
+                from ..plugins.attention import order as rerank
+
+                ids = [p.id for p in rerank(view, query.phrase, hits)]
             return {
-                "ids": [h.document.id for h in hits],
+                "ids": ids,
                 "omitted": sum(r.omitted for p, r in results),
                 "failed": [p for p, r in results if r.status == "invalid"],
             }
@@ -338,8 +401,9 @@ class Session:
             n = row.note
             return {
                 "head": view.head,
-                "card": _card(row, view, review),
+                "card": _card(row, view, review, view.readable()),
                 "body": n.body,
+                "utterance": row.utterance,
                 "cost": asdict(n.cost),
                 "feeling": asdict(n.feeling),
                 "trial": asdict(n.trial) if n.trial else None,
@@ -357,12 +421,24 @@ class Session:
             check(len(selected) <= 4096 and all(key(k) for k in selected), "selection")
             return _wire(review.segment(selected))
         check(op == "state", "request")
+        from ..workflow import _followups
+
+        readable = view.readable()
+        learned = learn(view)
+        followups = (
+            _followups(view, learned=learned)
+            if horizon == Horizon(now, now)
+            else {"entries": [], "skills": []}
+        )
         return {
             **self.summary(),
             "head": view.head,
             "at": str(horizon.valid_at.date()),
             "known": str(horizon.known_by.date()),
-            "records": [_card(r, view, review) for r in reversed(view.history)],
-            "skills": [asdict(s) for s in learn(view)],
+            "records": [
+                _card(r, view, review, readable) for r in reversed(view.history)
+            ],
+            "skills": [asdict(s) for s in learned],
+            "followups": followups,
             "day": _wire(review.day(horizon.valid_at.date())),
         }

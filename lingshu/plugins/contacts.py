@@ -3,7 +3,19 @@
 from .search import Shelf
 
 CONTACTS = Shelf(
-    "contacts", "联系人", ("promise", "profile", "preference", "agreement")
+    "contacts",
+    "联系人",
+    (
+        "promise",
+        "profile",
+        "preference",
+        "agreement",
+        "attention",
+        "person",
+        "relation",
+        "contact_item",
+        "experience",
+    ),
 )
 
 

@@ -50,6 +50,12 @@ jobs:
           python -I -B -m lingshu --help
       - name: Check reading plans against an independent synthetic oracle
         run: python -I -X utf8 -B scripts/verify_reading.py
+      - name: Cross-check evidence budgets and reopen the six-step owner workflow
+        run: python -I -X utf8 -B scripts/verify_evolution.py
+      - name: Verify the contact network against an isolated workspace
+        run: python -I -X utf8 -B scripts/verify_contacts.py
+      - name: Verify person timelines, cross-references and attribution history
+        run: python -I -X utf8 -B scripts/verify_lives.py
       - name: Exercise the installed local studio with synthetic data
         run: |
           python -m pip install "playwright>=1.49,<2"

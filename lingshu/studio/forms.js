@@ -45,6 +45,7 @@ export function mountForm({
   fail,
   notice,
   defaultPart,
+  propose,
 }) {
   const old = prior?.card,
     challenge = op === 'challenge',
@@ -92,7 +93,8 @@ export function mountForm({
     selectedMethod &&
     records.find(
       (r) =>
-        r.id === (selectedMethod.training[0] || selectedMethod.held[0] || selectedMethod.transfer[0]),
+        r.id ===
+        (selectedMethod.training[0] || selectedMethod.held[0] || selectedMethod.transfer[0]),
     );
   const ids = linkedPaths.map((p) => new Set(p));
   const identifier = crypto.randomUUID();
@@ -146,6 +148,7 @@ export function mountForm({
    <div id="goal-costs" hidden><p class="tiny">每个独立用途只在一项目标上计费。</p><div class="fields pair">${num('rebuild', '忘记后重建', costs.rebuild)}${num('verify', '持有时复核', costs.verify)}</div>${num('chance', '使用机会（0 到 1）', costs.chance, 1)}</div>
   </details>
   </div><div class="save-bar">
+  <section class="callout" id="ev-suggestion" role="status" hidden></section>
   <p class="tiny" id="hint-edit" role="alert"></p>
   <div class="actions"><button type="button" class="btn" data-action="dismiss">取消</button>
     <button id="save" class="btn primary" type="submit">${editing ? '保存新版本' : data.demo ? '保存到示例' : '保存记忆'}</button></div></div>
@@ -160,6 +163,63 @@ export function mountForm({
     $('#hint-edit').textContent = s;
     $('#hint-edit').className = 'danger-text';
   };
+  if (op === 'new') {
+    const box = $('#ev-suggestion');
+    let seq = 0,
+      pending;
+    form.addEventListener('input', () => {
+      const current = ++seq;
+      clearTimeout(pending);
+      box.hidden = true;
+      box.replaceChildren();
+      const event = f.event.value.trim(),
+        message = f.body.value;
+      if (
+        f.part.value !== 'diary' ||
+        f.kind.value !== 'message' ||
+        f.origin.value !== 'stated' ||
+        !message.trim() ||
+        message.length > 4000 ||
+        !event ||
+        event.length > 96
+      )
+        return;
+      pending = setTimeout(async () => {
+        if (!form.isConnected) return;
+        try {
+          const r = await api('work', {
+            head: data.head,
+            input: { action: 'suggest', event, message },
+          });
+          if (!form.isConnected || seq !== current) return;
+          if (r.status === 'opt_out') {
+            box.textContent = '原话中有不记录的要求。这里仍是草稿，手动保存会保留这条消息。';
+            box.hidden = false;
+            return;
+          }
+          if (!r.candidates.length) return;
+          const names = {
+            correct: '纠错',
+            reschedule: '改期',
+            withdraw: '撤回',
+            close: '结束约定',
+            cancel: '取消安排',
+            challenge: '反证',
+            update: '变更',
+          };
+          box.innerHTML = `<p>可能是${names[r.candidates[0].relation]}。直接保存会新增消息，原记录保持不变。</p><button type="button" class="btn link">只带原话和事项去核对 ${i('right', 16)}</button>`;
+          box.hidden = false;
+          box.querySelector('button').onclick = () => propose(event, message);
+        } catch {
+          // Suggestions never write or replace the user's unsaved draft.
+          if (form.isConnected && seq === current) {
+            box.textContent = '暂时无法核对变更，请保留原话并检查资料版本。';
+            box.hidden = false;
+          }
+        }
+      }, 320);
+    });
+  }
   let forced = false;
   let original = { role: f.role.value, origin: f.origin.value };
   function typeChange() {
@@ -294,7 +354,8 @@ export function mountForm({
             return;
           $('#conditions').replaceChildren();
           info.trial.inputs.forEach(([name]) => {
-            const value = application && Object.hasOwn(application, name) ? application[name] : null;
+            const value =
+              application && Object.hasOwn(application, name) ? application[name] : null;
             addField(name, value === null ? '' : value ? 'yes' : 'no');
           });
           if (application) {
@@ -384,7 +445,10 @@ export function mountForm({
     }
     $('#save').disabled = true;
     try {
-      await save({ op: editing ? op : 'add', target: editing ? old.id : null, note: n }, identifier);
+      await save(
+        { op: editing ? op : 'add', target: editing ? old.id : null, note: n },
+        identifier,
+      );
     } catch (e) {
       if (!form.isConnected) return;
       if (e.code === 'stale_snapshot' || e.code === 'stale_settings') {

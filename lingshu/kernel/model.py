@@ -8,6 +8,15 @@ from datetime import datetime
 from math import isfinite
 
 
+# Controls have no evidentiary weight. Keep the owner-only kinds local to
+# their shelf so that unrelated third-party readers can still use those names.
+def control_kind(part, kind):
+    return kind in ("asset", "attention") or (
+        part == "contacts"
+        and kind in ("person", "relation", "contact_item", "experience")
+    )
+
+
 class Rejected(ValueError):
     """A stable reason code, never the caller's text."""
 
@@ -202,7 +211,7 @@ class Note:
             self.origin in ("stated", "observed", "inferred", "retold", "imagined"),
             "origin",
         )
-        check(self.role in ("normal", "duty", "personal", "review"), "role")
+        check(self.role in ("normal", "duty", "personal", "review", "control"), "role")
         check(
             instant(self.occurred)
             and (
@@ -250,6 +259,22 @@ class Note:
             ),
             "trial",
         )
+        # Owner controls live in the same journal but cannot assert, challenge,
+        # fulfil, or become evidence for a fact. Plugins own the payload schemas.
+        check(
+            control_kind(self.part, self.kind) == (self.role == "control")
+            and (
+                self.role != "control"
+                or (
+                    self.origin == "stated"
+                    and not self.complete
+                    and not self.references
+                    and not self.tags
+                    and self.trial is None
+                )
+            ),
+            "control",
+        )
         check(self.kind != "feeling" or self.until is not None, "feeling_end")
         check(
             self.kind != "promise"
@@ -265,7 +290,8 @@ class Note:
     def root(self):
         # A possible explanation is not a verified observation.
         return (
-            not self.paths
+            self.role != "control"
+            and not self.paths
             and self.origin in ("observed", "stated")
             and self.kind != "hypothesis"
         )
@@ -276,12 +302,22 @@ class Change:
     op: str
     target: str | None = None
     note: Note | None = None
+    # Optional operator-supplied provenance. Never ranked as a second fact.
+    utterance: str | None = None
 
     def __post_init__(self):
         check(
             self.op
             in ("add", "correct", "change", "withdraw", "close", "archive", "restore"),
             "action",
+        )
+        check(
+            self.utterance is None
+            or (
+                self.op in ("add", "correct", "change", "withdraw", "close")
+                and text(self.utterance, 4000)
+            ),
+            "utterance",
         )
         check((self.target is None if self.op == "add" else key(self.target)), "target")
         check(

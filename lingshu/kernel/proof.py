@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from dataclasses import dataclass
+from functools import cached_property
 from types import MappingProxyType
 
 from .ledger import Ledger, project
@@ -73,7 +74,13 @@ class View:
         self.horizon = horizon
         self.head = ledger.head
         self.enabled = enabled
-        rows = project(ledger, horizon)
+        projected = project(ledger, horizon)
+        self.controls = tuple(
+            row
+            for row in projected
+            if row.note.role == "control" and (row.note.part, row.note.kind) in enabled
+        )
+        rows = tuple(row for row in projected if row.note.role != "control")
         self.history = tuple(
             row for row in rows if (row.note.part, row.note.kind) in enabled
         )
@@ -140,6 +147,33 @@ class View:
                     reverse[dep].add(id)
         self._reverse = {k: frozenset(v) for k, v in reverse.items()}
 
+    @cached_property
+    def _eligible(self):
+        return MappingProxyType(
+            {
+                k: n
+                for k, n in self.live.items()
+                if k in self.ready and not self.editions[k].archived
+            }
+        )
+
+    @cached_property
+    def _events(self):
+        # One owner view has a fixed horizon. Index it once so a review of
+        # many unrelated events does not rescan the entire journal per event.
+        groups = defaultdict(dict)
+        for k, n in self._eligible.items():
+            groups[n.event][k] = n
+        return MappingProxyType(
+            {k: MappingProxyType(group) for k, group in groups.items()}
+        )
+
+    @cached_property
+    def _retrievable(self):
+        if len(self._eligible) == len(self.ready):
+            return self.ready
+        return closure(self._eligible)
+
     def readable(self, event=None, *, witnesses=None):
         """Ground complete routes again using only retrievable originals.
 
@@ -147,25 +181,25 @@ class View:
         stand while a task has no route it may take into the next session.
         Retain global objections and ledger order even when narrowing the task.
         """
-        pool = {
-            k: n
-            for k, n in self.live.items()
-            if k in self.ready
-            and not self.editions[k].archived
-            and (event is None or n.event == event)
-        }
+        if event is None and witnesses is None:
+            return self._retrievable
+        pool = self._eligible if event is None else self._events.get(event, {})
         return closure(pool, witnesses=witnesses)
 
-    def lost(self, removed: frozenset[str]):
+    def lost(self, removed: frozenset[str], *, require_readable=False):
         """Fixed policy, fixed objections. Removing evidence cannot restore a blocked assertion."""
         check(
             type(removed) is frozenset and removed <= self.live.keys(), "outside_view"
         )
-        affected = set(removed & self.ready)
+        check(type(require_readable) is bool, "selection")
+        # A filed-away alternative can sustain a claim but cannot supply an
+        # original to the next task. Re-evaluate each of those pools separately.
+        available = self.readable() if require_readable else self.ready
+        affected = set(removed & available)
         todo = list(affected)
         while todo:
             for target in self._reverse.get(todo.pop(), ()):
-                if target not in affected and target in self.ready:
+                if target not in affected and target in available:
                     todo.append(target)
                     affected.add(target)
         # Only grounded premises outside this region survive unconditionally.
@@ -176,6 +210,6 @@ class View:
             for n in graph.values()
             for path in n.paths
             for dep in path
-            if dep in self.ready and dep not in affected
+            if dep in available and dep not in affected
         }
         return frozenset(affected - closure(graph, seeds=external))

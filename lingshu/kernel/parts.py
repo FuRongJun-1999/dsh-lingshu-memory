@@ -280,7 +280,7 @@ class Engine:
         eligible = (
             view.readable(query.phrase)
             if slot is not None and slot.same_event
-            else view.ready
+            else view.readable()
         )
         docs = {}
         for row in view.history:

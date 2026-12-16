@@ -1,4 +1,5 @@
 import { icon as i, esc as h, logo, landscape } from './icons.js';
+import { mountEvolution } from './evolution.js';
 import { drawMap } from './map.js';
 import { openReading } from './reading.js';
 import { mountForm, confirmAction } from './forms.js';
@@ -8,6 +9,35 @@ const $ = (s) => document.querySelector(s),
   panel = $('#panel');
 const secret = $('meta[name="lingshu-session"]').content;
 const errors = {
+  duplicate_experience: '这位人物已标注过这条原文。请在经历树里修改现有标注。',
+  participants: '同一篇日记请选 1 到 16 位不同的人。',
+  role: '请为每位人物填写简短的角色，最多 24 字。',
+  topic: '请填写 32 字以内的类型。“待核推断”由系统单独归类。',
+  date: '请核对起止日期。',
+  stale_target: '这份标注或人物卡已变化，请重新核对。',
+  duplicate_relation: '同一关系已经使用这组原文。可选择该关系编辑依据。',
+  duplicate_item: '这份原文已经关联。请核对人物和事项。',
+  person: '请填写姓名，备注最多 64 字。姓名和备注请保持在一行。',
+  aliases: '别名不能重复或与姓名相同，最多 12 个，每个最多 48 字。',
+  link: '请选择两个不同的人并填写关系，关系最多 32 字。',
+  observation: '请填写亲自观察到的经过，最多 4000 字。',
+  example_loaded: '这个空间已经载入过人物示例。',
+  wrong_lineage: '修订时请保留原来的人物和事项。',
+  matter: '请填写这条关系所属的事项。',
+  no_effect: '请选一种偏好，或填入大于零的本人情绪偏差。',
+  unreviewed: '条件已经变化，请重看原文和复核结果。',
+  need_check: '请先补齐学习与独立复核用例。',
+  new_version_required: '这个版本已经封存。更改步骤或边界时，请另设版本并补齐试验。',
+  recheck: '技能所需的依据已变化，请重新核对。',
+  version: '请选择当前有效的技能版本。',
+  checksum: '技能包与生成时不一致，请检查文件。',
+  recipe: '请检查技能包、条件名称和步骤。',
+  format: '请使用工作台导出的技能包。',
+  condition: '请检查补证关键词，每个最多 96 字。',
+  json: '无法读取这段数据，请粘贴完整的技能包。',
+  message: '请填写新消息，每条最多 4000 字。',
+  restatement: '请确认完整的标题和正文。',
+  budget: '请检查阅读预算与检索次数。',
   history_changed: '资料库比已核实的版本旧或出现分叉，请先核对备份',
   selection: '材料已变化，请重新复核交接',
   historical: '回看历史时不能用旧条件指导今天的任务',
@@ -28,7 +58,6 @@ const errors = {
   trial: '请核对试验来源、名称、版本和条件。',
   journal_limit: '账本已到容量上限，无法继续写入。请保留原始文件，另建资料库。',
   missing_target: '找不到当前版本，请重新选择',
-  stale_target: '这条记忆已经更新',
   future_observation: '发生时间不能晚于当前时刻',
   due: '约定期限不能早于发生时间',
   protected: '未结责任需要先核对',
@@ -44,12 +73,15 @@ const errors = {
 const views = {
   home: '今日回顾',
   map: '关系画布',
+  evolution: '记忆演化',
   skills: '方法与技能',
   handover: '交接复核',
   plugin: '插件管理',
   diary: '日记',
   library: '图书馆',
   contacts: '联系人',
+  network: '联系人关系网',
+  life: '人物经历树',
   search: '检索结果',
   all: '全部记忆',
 };
@@ -69,7 +101,7 @@ const labels = {
   preference: '偏好',
 };
 const origins = {
-  stated: '本人陈述',
+  stated: '陈述记录',
   observed: '直接观察',
   inferred: '推断',
   retold: '转述',
@@ -115,7 +147,7 @@ const api = async (op, params = {}) => {
 let data = null,
   records = [],
   byId = new Map(),
-  page = 'home',
+  page = ['#network', '#life'].includes(location.hash) ? location.hash.slice(1) : 'home',
   at = '',
   asKnown = '',
   phrase = '',
@@ -123,12 +155,16 @@ let data = null,
   grouped = true,
   focus = '',
   mode = 'related',
+  order = 'all',
   activeSkill = 0,
   signed = false,
   reads = 3,
   bytes = 4096,
   topic = '',
   mapAll = false;
+let evolution = {},
+  network = {},
+  life = {};
 let trail = [];
 let revision = 0,
   unmount = () => {},
@@ -165,9 +201,30 @@ const partName = (r) => data.plugins.find((p) => p.id === r.part)?.label || r.pa
 const tile = (kind, ic = kind) => `<span class="tile ${kind}">${i(ic, 19)}</span>`;
 const empty = (title, help, action = '') =>
   `<div class="empty">${i('folder', 30)}<h3>${h(title)}</h3><p>${h(help)}</p>${action}</div>`;
+// Same-titled material and its derived entry can both be visible. Only add
+// the identifier when the batch alone cannot distinguish two choices.
+const titles = new Map();
+function indexTitles() {
+  titles.clear();
+  for (const { title, revision } of records) {
+    if (!titles.has(title)) titles.set(title, new Map());
+    const counts = titles.get(title);
+    counts.set(revision, (counts.get(revision) || 0) + 1);
+  }
+}
+function batchLabel(r) {
+  const sameBatch = titles.get(r.title)?.get(r.revision) > 1;
+  return `第 ${r.revision} 批` + (sameBatch ? ` · ${r.id}` : '');
+}
+function caption(id) {
+  const r = byId.get(id);
+  if (!r) return '依据不可用';
+  const counts = titles.get(r.title);
+  return counts.size > 1 || counts.get(r.revision) > 1 ? `${r.title} · ${batchLabel(r)}` : r.title;
+}
 const jump = (id) =>
   byId.has(id)
-    ? `<button class="jump" data-action="detail" data-id="${h(id)}">${i('link', 14)}${h(byId.get(id).title)}</button>`
+    ? `<button class="jump" data-action="detail" data-id="${h(id)}">${i('link', 14)}${h(caption(id))}</button>`
     : tag('依据不可用', 'amber');
 const references = (ids) => ids.map(jump).join('');
 const row = (
@@ -243,11 +300,11 @@ function dismiss() {
   panel.innerHTML = '';
 }
 function fail(error) {
-  notice(error.message || '无法连接本机工作台');
   if (['stale_snapshot', 'stale_settings', 'paused'].includes(error.code)) {
     dismiss();
     load().catch(() => {});
   }
+  notice(error.message || '无法连接本机工作台');
 }
 function showPanel(html, wide = false) {
   panel.className = wide ? 'editor' : 'drawer';
@@ -274,7 +331,7 @@ function renderRail() {
     `<button data-action="view" data-id="${k}" class="nav-item ${page === k ? 'selected' : ''}" ${page === k ? 'aria-current="page"' : ''}>${i(k, 19)}${h(label)}<span>${count}</span></button>`;
   $('#rail').innerHTML =
     `<div class="brand">${logo}<div><b>灵枢</b><small>记忆工作台</small></div>${mini('menu', 'close', '收起菜单')}</div>
-   <nav><p class="eyebrow">工作台</p>${['home', 'map', 'skills', 'handover'].map((k) => nav(k)).join('')}
+   <nav><p class="eyebrow">工作台</p>${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
    <p class="eyebrow">我的记忆</p>${data.plugins
      .filter((p) => p.enabled)
      .map((p) =>
@@ -284,7 +341,9 @@ function renderRail() {
          data.paused ? '' : records.filter((r) => r.part === p.id && current(r)).length,
        ),
      )
-     .join('')}</nav>
+     .join(
+       '',
+     )}${data.life ? nav('life') : ''}${data.network ? nav('network', '联系人关系网') : ''}</nav>
    <div class="rail-foot">${nav('plugin')}<div class="workspace">${tile('local', data.demo ? 'spark' : 'lock')}<div><b>${h(data.demo ? '示例空间' : data.scope.project)}</b><small>${data.paused ? '记忆已暂停' : data.demo ? '合成数据 · 仅本次' : '本地文件 · ' + h(data.scope.owner)}</small></div></div></div>`;
   $('#top').innerHTML =
     `<div class="crumb">${mini('menu', 'menu', '打开菜单')}<span>工作台</span>${i('right', 14)}<strong>${h(pageName())}</strong></div>
@@ -318,6 +377,16 @@ async function load() {
     data = d;
     records = d.records || [];
     byId = new Map(records.map((r) => [r.id, r]));
+    indexTitles();
+    // Retain the requested IDs across dates, never across plugin settings.
+    // Each read rebuilds the directory, graph and inspector at the new horizon.
+    if (!data.network || network.scope !== data.config) network = { scope: data.config };
+    if (!data.life || life.scope !== data.config) life = { scope: data.config };
+    if (!data.life && page === 'life') page = 'home';
+    const day = [data.at, data.known].join('/');
+    if (network.day && network.day !== day) network.changedDay = true;
+    network.day = day;
+    if (!data.network && page === 'network') page = 'home';
     if (data.paused) page = 'plugin';
     if (data.plugins.some((p) => navKey(p.id) === page && !p.enabled)) page = 'home';
     if (focus && !byId.has(focus)) focus = '';
@@ -328,6 +397,7 @@ async function load() {
     dismiss();
     records = [];
     byId.clear();
+    titles.clear();
     menu(false, false);
     $('#time-ribbon').hidden = true;
     $('#top').replaceChildren();
@@ -365,7 +435,8 @@ function impacts(value) {
  ${each(
    '失去依据的其他条目',
    value.lost.filter(
-     (id) => !value.duties.includes(id) && !value.checks.includes(id) && !value.keepsakes.includes(id),
+     (id) =>
+       !value.duties.includes(id) && !value.checks.includes(id) && !value.keepsakes.includes(id),
    ),
    '',
  )}
@@ -374,7 +445,34 @@ function impacts(value) {
  <div class="money"><span>保留这些材料的已知净节省</span><b>${fmt(value.minutes)} 分钟</b></div>
  <p class="muted tiny">仅含已填的重复使用机会、重建、核验与维护费。责任和感受单列。</p>`;
 }
+function pendingRow(item) {
+  const skill = item.name !== undefined;
+  const label = skill ? item.name : byId.get(item.id)?.title;
+  const minor = !skill && item.status === 'alternative';
+  const explanation = skill
+    ? item.reason === 'review'
+      ? '试验有变化，需重核版本'
+      : '试验依据需复核'
+    : minor
+      ? '部分依据失效，仍有可用路线'
+      : item.usable
+        ? '结论待核对，前提仍有依据'
+        : '结论缺少完整依据';
+  const meta = skill
+    ? '技能 · ' + item.version
+    : '知识 · ' + item.usable + '/' + item.total + ' 套前提齐全';
+  return `<button class="ev-pending-row" data-action="followup" data-id="${h(item.id)}">
+    <span class="grow"><small>${h(meta)}</small><b>${h(label)}</b><small>${h(explanation)}</small></span>
+    ${i('right', 15)}</button>`;
+}
+
 function home() {
+  const pending = [
+    ...data.followups.entries.filter((x) => x.status === 'review'),
+    ...data.followups.skills,
+    ...data.followups.entries.filter((x) => x.status === 'alternative'),
+  ];
+
   const todayIds = new Set(data.day.keys);
   const items = records
     .filter((r) => current(r) && todayIds.has(r.id))
@@ -421,6 +519,12 @@ function home() {
     </section>
     <div class="side-stack">
     ${
+      pending.length
+        ? `<section class="paper insight ev-pending"><h2>${i('refresh')}待复核 · ${pending.length} 项</h2>
+      <div id="ev-pending-list"></div></section>`
+        : ''
+    }
+    ${
       peak
         ? `<section class="paper insight"><div class="section-top"><h2>${i('spark')}${candidates.length > 1 ? '印象较深的候选' : '印象最深的原话'}</h2><span class="score">${score}<small> 分</small></span></div>
     <button data-action="detail" data-id="${peak.id}" class="primary-jump">${h(peak.title)}${i('right', 16)}</button>
@@ -451,7 +555,10 @@ function home() {
     </div>
   </div>`;
   pageRows($('.timeline-items'), entries, line);
-  onExpand($('.more-candidates'), candidates.slice(1), (r) => row(r, '印象 ' + scoreLabel(r.score)));
+  pageRows($('#ev-pending-list'), pending, pendingRow, 4);
+  onExpand($('.more-candidates'), candidates.slice(1), (r) =>
+    row(r, '印象 ' + scoreLabel(r.score)),
+  );
 }
 
 async function list(serial) {
@@ -461,7 +568,8 @@ async function list(serial) {
   );
   let extra = '';
   if (page === 'search') {
-    const result = await api('find', { ...context(), phrase, history, mode });
+    if (history || isPast() || (order === 'attention' && !on('contacts'))) order = 'all';
+    const result = await api('find', { ...context(), phrase, history, mode, order });
     if (serial !== revision) return;
     shown = result.ids.map((k) => byId.get(k)).filter(Boolean);
     const names = { related: '关联', exact: '精确', broad: '放宽' };
@@ -472,7 +580,20 @@ async function list(serial) {
     };
     if (data.match_modes.length > 1)
       extra = `<div class="search-modes"><div class="toggle">${data.match_modes.map((m) => `<button data-action="match" data-id="${m}" aria-pressed="${mode === m}">${names[m]}</button>`).join('')}</div><span>${desc[mode]}</span></div>`;
-    if (result.omitted) extra += `<p class="caution">阅读上限之外还有 ${result.omitted} 条候选。</p>`;
+    if (!history && !isPast()) {
+      const sorts = { all: '全部可见', verified: '只看可用', attention: '按关注排序' };
+      extra += `<div class="search-modes ev-order"><div class="toggle">${Object.entries(sorts)
+        .filter(([k]) => k !== 'attention' || on('contacts'))
+        .map(
+          ([k, name]) =>
+            `<button data-action="order" data-id="${k}" aria-pressed="${order === k}">${name}</button>`,
+        )
+        .join(
+          '',
+        )}</div><span>${order === 'all' ? '含待复核的材料。' : '只看有可读依据的记录。关注设置只改变顺序。'}</span></div>`;
+    }
+    if (result.omitted)
+      extra += `<p class="caution">阅读上限之外还有 ${result.omitted} 条候选。</p>`;
     if (result.failed.length) extra += '<p class="caution">有插件未完成检索。</p>';
   }
   const desc = {
@@ -486,7 +607,7 @@ async function list(serial) {
       desc[page] || '仅展示当前插件和所选时间范围内可查的记忆。',
       dates(),
     ) +
-    `<div class="list-filters"><b>${shown.length} 条记录</b>${archive()}${timeChoice()}</div>${extra}
+    `<div class="list-filters">${['contacts', 'diary'].includes(page) && data.life ? btn('view', '人物经历树', 'life', '', 'life') : ''}${page === 'contacts' && data.network ? btn('view', '打开关系网', 'network', '', 'network') : ''}<b>${shown.length} 条记录</b>${archive()}${timeChoice()}</div>${extra}
  <section class="paper list">${shown.length ? '' : empty('没有找到匹配的记录', '检查日期、归档范围和启用的插件。', btn('view', '查看插件', 'plugin', '', 'plugin'))}</section>`;
   pageRows($('.paper.list'), shown, row);
 }
@@ -503,7 +624,7 @@ function trialFacts(r, t) {
       ? `<p>按学习顺序，候选规则从 ${before} 种 → ${after} 种。${after && before ? '在既定候选中减少约 ' + fmt(Math.log2(before / after)) + ' 比特。' : '当前解释不能同时满足这些观察。'}</p>`
       : '';
   return `<section class="block trial-facts">
-    <div class="spread"><h3>${h(t.method)} · ${h(t.version)}</h3>${tag(split)}</div>
+    <div class="spread"><h2 class="detail-heading">${h(t.method)} · ${h(t.version)}</h2>${tag(split)}</div>
     <p class="tiny">填写的事前可见条件</p>
     <dl class="trial-table">${t.inputs.map(([name, yes]) => `<div><dt>${h(name)}</dt><dd>${yes ? '具备' : '缺少'}</dd></div>`).join('')}</dl>
     <div class="spread"><b>实际结果</b>${tag(t.passed ? '通过' : '未通过', t.passed ? 'good' : 'amber')}</div>
@@ -511,11 +632,14 @@ function trialFacts(r, t) {
   </section>`;
 }
 
-async function detail(id, back = false) {
+async function detail(id, back = false, stillCurrent = () => true) {
   if (!byId.has(id)) return;
   const serial = ++detailSerial;
-  const d = await api('detail', { ...context(), id });
-  if (serial !== detailSerial) return;
+  const d = await api('detail', { ...context(), id }).catch((err) => {
+    if (serial === detailSerial && stillCurrent()) throw err;
+    return null;
+  });
+  if (!d || serial !== detailSerial || !stillCurrent()) return;
   const r = d.card,
     s = r.score,
     live = r.state === 'live';
@@ -547,13 +671,15 @@ async function detail(id, back = false) {
  <h1>${h(r.title)}</h1>
  <small>${h(r.event)}　·　第 ${r.revision} 批</small>
  <div class="original">${h(d.body)}</div>
+ ${d.utterance ? `<details class="block"><summary>查看变更时的原话</summary><p class="raw-message">${h(d.utterance)}</p></details>` : ''}
+ ${available && writable ? `<div class="cluster">${btn('evolve', '追查依据', 'evolution', '', id)}${r.kind !== 'trial' ? btn('change-review', '识别变化', 'edit', '', id) : ''}${r.role !== 'duty' && r.readable && on('contacts') ? btn('prefer', '调整关注', 'heart', '', id) : ''}</div>` : ''}
  <div class="cluster">${r.tags.map((t) => tag(t)).join('')}</div>
  <dl class="meta"><dt>发生</dt><dd>${pretty(r.time)} ${clock(r.time)}</dd><dt>获知</dt><dd>${pretty(r.known)} ${clock(r.known)}</dd>
  <dt>出处</dt><dd>${h(r.source)}</dd>${r.due ? `<dt>期限</dt><dd>${pretty(r.due)} ${clock(r.due)}</dd>` : ''}
  ${r.until ? `<dt>有效至</dt><dd>${pretty(r.until)} ${clock(r.until)} 前</dd>` : ''}</dl>
  ${
    s
-     ? `<section class="block"><div class="spread"><h3>当时的印象</h3><b class="score">${scoreLabel(s)} 分</b></div>
+     ? `<section class="block"><div class="spread"><h2 class="detail-heading">当时的印象</h2><b class="score">${scoreLabel(s)} 分</b></div>
  <p>新颖度 ${fmt(s.novelty)}，本人情绪偏差${s.deviation === null ? '未知，保留范围' : ' ' + fmt(s.deviation)}。</p>
  ${d.feeling.expression !== null ? `<p class="tiny">对外表达 ${fmt(d.feeling.expression)}，单列保存，不代替本人感受。</p>` : ''}
  <p class="tiny">${s.cold ? '第一条可比较原话，按全新计算。' : `${s.total} 组双字中，有 ${s.shared} 组在同一句前文中出现过。`}
@@ -563,13 +689,15 @@ async function detail(id, back = false) {
  ${trialFacts(r, d.trial)}
  ${r.prior ? `<div class="cluster">上一版 ${jump(r.prior)}</div>` : ''}
  <section class="block">
- <div class="spread"><h3>证据与使用</h3>${live ? btn('focus', '看关系', 'map', 'link', id) : ''}</div>
+ <div class="spread"><h2 class="detail-heading">证据与使用</h2>${live ? btn('focus', '看关系', 'map', 'link', id) : ''}</div>
  <p>${h(statuses[r.belief])} · ${h(statuses[r.use])}。${r.paths.length ? '一组内的条件需同时满足。' : r.use === 'ready' ? '依据为这条直接记录，仍须核实适用范围。' : '保留原话，不能据此直接行动。'}</p>
  ${displayPaths}${r.paths.length && available ? btn('reading', '按预算复核', 'paper', '', id) : ''}${r.objections.length ? `<p class="danger-text">有反证</p>${references(r.objections)}` : ''}
  ${r.against.length ? `<p>这条记录反驳了</p>${references(r.against)}` : ''}
  ${supporting.length ? `<p>依赖这条记录的结论</p>${references(supporting.map((x) => x.id))}` : ''}
  </section>
- ${d.impact ? `<section class="block"><h3>如果拿掉</h3>${toggles}<div id="effects">${impacts(d.impact.impact)}</div></section>` : ''}
+ ${d.impact ? `<section class="block"><h2 class="detail-heading">如果拿掉</h2>${toggles}<div id="effects">${impacts(d.impact.impact)}</div></section>` : ''}
+ ${data.life && available ? '<details class="block" id="life-backlinks"><summary>在人物经历树中查看</summary><div></div></details>' : ''}
+ ${data.network && available ? '<details class="block" id="net-backlinks"><summary>此条关联的人物与关系</summary><div></div></details>' : ''}
  <details class="block"><summary>五维评价与已知费用</summary>
  <p>信息量 · ${d.trial ? '方法页按学习样本列出候选规则数量和变化。' : '未指定备选解释，无法按比特计量。文字新颖度单列。'}</p>
  <p>取得成本 · ${d.cost.acquisition === null ? '未测' : fmt(d.cost.acquisition) + ' 分钟'}</p>
@@ -590,6 +718,53 @@ async function detail(id, back = false) {
  }
  </div>`,
   );
+  const lives = panel.querySelector('#life-backlinks');
+  if (lives) {
+    const query = context();
+    lives.ontoggle = async () => {
+      if (!lives.open) return;
+      try {
+        const { backlinks } = await import('./life.js');
+        if (serial !== detailSerial || !lives.open) return;
+        await backlinks(lives, {
+          read: (input) => api('contact_read', { ...query, input }),
+          source: id,
+          writable,
+          fail,
+          openLife,
+          active: () => serial === detailSerial && lives.open && panel.open,
+        });
+      } catch (e) {
+        if (serial === detailSerial) fail(e);
+      }
+    };
+  }
+  const related = panel.querySelector('#net-backlinks');
+  if (related) {
+    related.ontoggle = async () => {
+      if (!related.open) return;
+      const snapshot = context();
+      try {
+        const { references: showLinks } = await import('./network.js');
+        if (serial !== detailSerial || !related.open) return;
+        await showLinks(
+          related,
+          (offset) =>
+            api('contact_read', {
+              ...snapshot,
+              input: { action: 'contact_references', source: id, offset },
+            }),
+          (choice) => {
+            network = { ...network, ...choice, target: null, direction: 'both' };
+            navigate('network');
+          },
+          fail,
+        );
+      } catch (err) {
+        if (serial === detailSerial) fail(err);
+      }
+    };
+  }
   onExpand(panel.querySelector('.related'), associated);
   if (d.impact)
     panel.querySelectorAll('[data-scope]').forEach(
@@ -631,7 +806,8 @@ function skills() {
   );
   if (!group.length) {
     main.innerHTML =
-      entry + empty('还没有可对照的试验', '先登记一次成功和一次失败。试验输入应来自当时可观察的条件。');
+      entry +
+      empty('还没有可对照的试验', '先登记一次成功和一次失败。试验输入应来自当时可观察的条件。');
     return;
   }
   activeSkill = Math.min(activeSkill, group.length - 1);
@@ -682,7 +858,8 @@ function skills() {
      ? `<section class="block"><h3>在本次任务中试用</h3><p class="tiny">逐项填写现在能确认的条件。这里不会替你执行或结案。</p>
  <form id="check-skill">${s.conditions.map((c, j) => `<label class="condition"><b>${h(c)}</b><select aria-label="${h(c)}" name="f${j}"><option value="">未知</option><option value="yes">具备</option><option value="no">缺少</option></select></label>`).join('')}
  <button class="btn primary" type="submit">核对条件</button>
- <div id="skill-result" aria-live="polite"></div></form></section>`
+ <div id="skill-result" aria-live="polite"></div></form></section>
+ ${on('library') ? btn('asset', '整理为技能清单', 'library') : ''}`
      : ''
  }
  ${proof('提炼条件用的材料', s.training)}${proof('另留的核验材料', s.held)}${proof('换任务的试验', s.transfer)}</article></div>`;
@@ -706,7 +883,10 @@ function skills() {
     e.preventDefault();
     const form = e.target;
     const values = Object.fromEntries(
-      s.conditions.map((c, j) => [c, { '': null, yes: true, no: false }[form.elements['f' + j].value]]),
+      s.conditions.map((c, j) => [
+        c,
+        { '': null, yes: true, no: false }[form.elements['f' + j].value],
+      ]),
     );
     try {
       const r = await api('skill', { ...context(), name: s.name, version: s.version, values });
@@ -855,6 +1035,14 @@ function plugins() {
  <hr><p class="tiny">${data.demo ? '当前是内存示例，关闭本机服务后清空。' : '数据写入本地资料库，停用插件后原始资料仍保存在磁盘。'}本机单用户模式，不向他人发送内容。</p></section></div>`;
 }
 
+function openLife(start, source, inference = false, annotate = false) {
+  life = { scope: data.config, start, source, inference, annotate };
+  navigate('life');
+}
+function openNetwork(start, matter) {
+  network = { scope: data.config, start, matter, direction: 'both' };
+  navigate('network');
+}
 function render() {
   revision++;
   unmount();
@@ -864,7 +1052,108 @@ function render() {
   main.className = page === 'map' ? 'map-main' : '';
   if (data.paused || page === 'plugin') plugins();
   else if (page === 'home') home();
-  else if (page === 'skills') skills();
+  else if (page === 'life' && data.life) {
+    const query = context();
+    const serial = revision;
+    main.innerHTML = '<p class="muted">正在按人物核对经历…</p>';
+    import('./life.js')
+      .then(({ mountLife }) => {
+        if (serial !== revision || page !== 'life') return;
+        unmount = mountLife({
+          main,
+          data,
+          byId,
+          heading,
+          tag,
+          jump,
+          btn,
+          panel,
+          panelHead,
+          showPanel,
+          dismiss,
+          notice,
+          fail,
+          caption,
+          kindLabel,
+          openNetwork,
+          selection: life,
+          past: isPast(),
+          reload: load,
+          detail: (id, guard) => detail(id, false, guard),
+          read: (input) => api('contact_read', { ...query, input }),
+          original: (id) => api('detail', { ...query, id }),
+          ask: (input) => api('work', { ...query, input }),
+          example: () => api('life_example', { head: query.head, token: crypto.randomUUID() }),
+          clock: () => api('clock'),
+        });
+      })
+      .catch(() => {
+        if (serial === revision)
+          main.innerHTML = empty('无法打开人物经历树', '请刷新本机页面后重试。');
+      });
+  } else if (page === 'network' && data.network) {
+    const query = context();
+    const serial = revision;
+    main.innerHTML = '<p class="muted">正在打开联系人关系网…</p>';
+    import('./network.js')
+      .then(({ mountNetwork }) => {
+        if (serial !== revision || page !== 'network') return;
+        unmount = mountNetwork({
+          main,
+          data,
+          byId,
+          heading,
+          tag,
+          jump,
+          btn,
+          dates,
+          timeChoice,
+          panel,
+          panelHead,
+          showPanel,
+          dismiss,
+          notice,
+          fail,
+          caption,
+          kindLabel,
+          openLife,
+          selection: network,
+          past: isPast(),
+          read: (input) => api('contact_read', { ...query, input }),
+          original: (id) => api('detail', { ...query, id }),
+          ask: (input) => api('work', { ...query, input }),
+          example: () => api('contact_example', { head: query.head, token: crypto.randomUUID() }),
+          reload: load,
+        });
+      })
+      .catch(() => {
+        if (serial === revision) main.innerHTML = empty('无法打开关系网', '请刷新本机页面后重试。');
+      });
+  } else if (page === 'evolution') {
+    unmount = mountEvolution({
+      main,
+      origins,
+      data,
+      records,
+      byId,
+      heading,
+      empty,
+      tag,
+      jump,
+      batchLabel,
+      caption,
+      btn,
+      notice,
+      on,
+      isPast,
+      fail,
+      selection: evolution,
+      request: (input) => api('work', { ...context(), input }),
+      detail: (id) => api('detail', { ...context(), id }),
+      reload: load,
+      navigate,
+    });
+  } else if (page === 'skills') skills();
   else if (page === 'handover') handover();
   else if (page === 'map') {
     unmount = drawMap({
@@ -897,6 +1186,8 @@ async function configure(enabled, paused) {
   if (paused) {
     records = [];
     byId.clear();
+    titles.clear();
+    evolution = {};
     phrase = '';
     topic = '';
     focus = '';
@@ -949,6 +1240,21 @@ async function action(a, id) {
     return;
   }
   if (a === 'detail') return detail(id);
+  if (a === 'followup') {
+    const skill = data.followups.skills.find((item) => item.id === id);
+    if (skill) evolution = { tab: 4, asset: id, method: skill.name, version: skill.version };
+    else {
+      const entry = data.followups.entries.find((item) => item.id === id);
+      if (!entry || !byId.has(id)) return;
+      evolution = { tab: entry.status === 'alternative' ? 3 : 1, event: byId.get(id).event, id };
+    }
+    return navigate('evolution');
+  }
+  if (a === 'evolve' || a === 'prefer' || a === 'change-review') {
+    const r = byId.get(id);
+    evolution = { tab: a === 'prefer' ? 5 : a === 'change-review' ? 0 : 1, event: r?.event, id };
+    return navigate('evolution');
+  }
   if (a === 'reading') {
     detailSerial++;
     return openReading({
@@ -963,10 +1269,20 @@ async function action(a, id) {
       fail,
     });
   }
+  if (a === 'order') {
+    order = id;
+    render();
+    return;
+  }
   if (a === 'match') {
     mode = id;
     render();
     return;
+  }
+  if (a === 'asset') {
+    const skill = data.skills[activeSkill];
+    evolution = { tab: 4, method: skill.name, version: skill.version };
+    return navigate('evolution');
   }
   if (a === 'skill') {
     activeSkill = Number(id);
@@ -1043,6 +1359,10 @@ async function action(a, id) {
       save,
       fail,
       notice,
+      propose: (event, prefill) => {
+        evolution = { tab: 0, event, prefill };
+        navigate('evolution');
+      },
       defaultPart: activePart()?.id || 'diary',
     });
   }
@@ -1068,7 +1388,9 @@ document.addEventListener('change', (ev) => {
     render();
   }
   if (el.dataset.enable) {
-    const names = [...document.querySelectorAll('[data-enable]:checked')].map((x) => x.dataset.enable);
+    const names = [...document.querySelectorAll('[data-enable]:checked')].map(
+      (x) => x.dataset.enable,
+    );
     configure(names, false).catch((e) => {
       fail(e);
       load();
@@ -1090,6 +1412,9 @@ document.addEventListener('keydown', (ev) => {
     ev.preventDefault();
     $('#find input').focus();
   }
+});
+panel.addEventListener('close', () => {
+  if (!panel.open) panel.replaceChildren();
 });
 panel.addEventListener('cancel', () => {
   trail = [];

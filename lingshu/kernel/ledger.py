@@ -94,12 +94,17 @@ def note_from(raw):
 
 def change_from(data):
     check(
-        type(data) is dict and "op" in data and set(data) <= {"op", "target", "note"},
+        type(data) is dict
+        and "op" in data
+        and set(data) <= {"op", "target", "note", "utterance"},
         "change_fields",
     )
     raw = data.get("note")
     return Change(
-        data["op"], data.get("target"), None if raw is None else note_from(raw)
+        data["op"],
+        data.get("target"),
+        None if raw is None else note_from(raw),
+        data.get("utterance"),
     )
 
 
@@ -245,8 +250,25 @@ class _Index:
                 check(k in self.archived, "not_archived")
 
 
+def _change_data(change):
+    # Keep the canonical bytes of earlier entries, including their hash chain.
+    raw = asdict(change)
+    if change.utterance is None:
+        del raw["utterance"]
+    return raw
+
+
+def _commit_data(commit):
+    return {
+        "token": commit.token,
+        "known": commit.known,
+        "changes": [_change_data(c) for c in commit.changes],
+        "digest": commit.digest,
+    }
+
+
 def _stamp(head, token, known, changes):
-    return digest([head, token, known, [asdict(c) for c in changes]])
+    return digest([head, token, known, [_change_data(c) for c in changes]])
 
 
 @dataclass(frozen=True)
@@ -281,8 +303,8 @@ class Ledger:
         for i, old in enumerate(self.commits, 1):
             if token == old.token:
                 check(
-                    canonical([asdict(c) for c in changes])
-                    == canonical([asdict(c) for c in old.changes]),
+                    canonical([_change_data(c) for c in changes])
+                    == canonical([_change_data(c) for c in old.changes]),
                     "token_conflict",
                 )
                 return self, Receipt(
@@ -310,7 +332,7 @@ class Ledger:
                     "format": "lingshu/1",
                     "scope": asdict(self.scope),
                     "head": self.head,
-                    "commits": [asdict(c) for c in self.commits],
+                    "commits": [_commit_data(c) for c in self.commits],
                 }
             )
             + "\n"
@@ -378,6 +400,7 @@ class Edition:
     predecessor: str | None
     state: str
     archived: bool
+    utterance: str | None = None
 
 
 def project(log: Ledger, horizon: Horizon):
@@ -403,11 +426,11 @@ def project(log: Ledger, horizon: Horizon):
             if c.note is not None and c.note.occurred <= horizon.valid_at:
                 if c.target:
                     replaced.add(c.target)
-                rows.append((c.note, commit.known, rev, c.target))
+                rows.append((c.note, commit.known, rev, c.target, c.utterance))
             if c.op == "close" and commit.known <= horizon.valid_at:
                 closed.update(_descendants(c.target, successor))
     result = []
-    for n, known, rev, prior in rows:
+    for n, known, rev, prior, utterance in rows:
         if n.id in hidden:
             continue
         state = "live"
@@ -425,6 +448,7 @@ def project(log: Ledger, horizon: Horizon):
                 prior if prior not in hidden else None,
                 state,
                 n.id in archived,
+                utterance if prior not in hidden else None,
             )
         )
     return tuple(result)
