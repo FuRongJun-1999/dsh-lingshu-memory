@@ -39,6 +39,11 @@ MAX_BYTES = 32 * 1024 * 1024
 
 
 def _decode(path, scope, cached=None):
+    """功能名：读取并核对本机账本文件。
+    适用条件：给定当前范围、文件位置及可选的上次原始字节。
+    子功能：核对文件、限制长度，全文相同才复用旧结果，否则解码并重放历史。
+    不适用条件：不凭文件长度或修改时间跳过核验，不能自动修复损坏数据。
+    """
     check_local_file(path)
     check(path.is_file(), "missing_journal")
     with path.open("rb") as f:
@@ -64,6 +69,11 @@ class FileStore:
     """Small trusted local directories only. No server authentication or power-loss promise."""
 
     def __init__(self, directory, scope, *, create=False, checkpoint=None):
+        """功能名：在既定范围下开启一份工作台文件库。
+        适用条件：宿主指定专用目录，明确新建还是打开，可为旧库指定历史锚点。
+        子功能：核对参数和目录，加锁后按需创建空账本，再读取当前文件。
+        不适用条件：不覆盖已有资料库，不把锚点当作登录凭证。
+        """
         check(
             checkpoint is None
             or type(checkpoint) is str
@@ -89,6 +99,11 @@ class FileStore:
             self._read()
 
     def _read(self):
+        """功能名：检查新读入的历史是否延续已知版本。
+        适用条件：调用方已持有文件锁，可使用先前摘要或首次启动锚点。
+        子功能：完整字节相同则复用，否则确认包含已知摘要，再替换进程内缓存。
+        不适用条件：发现回退或换支时不能私自接受新的历史。
+        """
         pair = _decode(self.path, self.scope, self._cached)
         if pair is self._cached:
             return pair[1]
@@ -107,6 +122,11 @@ class FileStore:
         self._cached = (raw, log)
 
     def read(self):
+        """功能名：在锁内获取当前不可变账本。
+        适用条件：调用者需要这一次读取时的文件状态。
+        子功能：持锁读取并校验，离开锁后返回已核对版本。
+        不适用条件：锁不延伸到后续模型回答，跨轮要重新读取。
+        """
         with self.lock:
             return self._read()
 

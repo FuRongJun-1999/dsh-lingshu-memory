@@ -70,7 +70,11 @@ def distinctive(phrase, docs, at):
 
 
 def literal(phrase, docs, at):
-    """Only contiguous text after case, whitespace and width normalization."""
+    """功能名：要求完整检索词连续出现。
+    适用条件：当前选择连续匹配，候选已限定在允许范围。
+    子功能：统一写法，在名称字段或正文内找连续文字，只给通过的文档评分。
+    不适用条件：不拼合不同字段，不自动替换近义词。
+    """
     q = clean(phrase)
     from .search import lexical
 

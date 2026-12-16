@@ -37,6 +37,11 @@ class Query:
     history: bool = False
 
     def __post_init__(self):
+        """功能名：核对查询内容、结果上限和查阅模式。
+        适用条件：上层提交查询字词、条数、正文预算与查看选项。
+        子功能：检查字词和数值范围，要求查历史时同时打开检查模式。
+        不适用条件：本层允许零预算和空词，不能代替宿主更严格的输入限制。
+        """
         check(
             type(self.phrase) is str and (not self.phrase or text(self.phrase, 256)),
             "query",
@@ -152,6 +157,11 @@ class Selection:
     ids: frozenset[str]
 
     def __post_init__(self):
+        """功能名：把筛选出的编号绑定到一个视图。
+        适用条件：已有当前视图和不可变的候选编号集合。
+        子功能：检查集合类型以及所有编号是否都在该视图中。
+        不适用条件：只能缩小候选范围，不能扩大授权，也不能沿用到另一视图。
+        """
         check(
             type(self.view) is View
             and type(self.ids) is frozenset
@@ -164,6 +174,11 @@ class Registry:
     """Installed readers are trusted Python. Record content can never name code to import."""
 
     def __init__(self, readers: tuple[Reader, ...]):
+        """功能名：登记可替换的部件读取器。
+        适用条件：宿主已选好一组可信的本地读取器。
+        子功能：检查接口版本、部件名、种类、显示名、排序入口及重名情况，建立只读映射。
+        不适用条件：不能按记忆正文动态加载代码，也不隔离不可信的插件。
+        """
         check(type(readers) is tuple and len(readers) <= 32, "plugin")
         slots = {}
         for r in readers:
@@ -218,6 +233,11 @@ class Registry:
 
 
 def document(n, subject=None):
+    """功能名：生成交给排序器的文档。
+    适用条件：上层已选好一条允许进入候选池的记录。
+    子功能：复制编号、种类、题名、正文、事项、标签和时间等检索字段，附带适用对象。
+    不适用条件：不传完整账本或证据图，也不自行决定能否公开。
+    """
     return Document(
         n.id,
         n.kind,
@@ -236,6 +256,11 @@ class Engine:
     """Local owner operations. One already-bound scope per engine. No implicit output grants."""
 
     def __init__(self, store: Store, scope: Scope, registry: Registry, *, paused=False):
+        """功能名：组装单一范围的记忆引擎。
+        适用条件：已选定存储端口、范围、部件表和暂停状态。
+        子功能：检查范围一致、部件表和暂停标志类型，保存本实例的依赖。
+        不适用条件：不替换存储持有人，不从外部自动选择范围。
+        """
         check(type(scope) is Scope and store.scope == scope, "scope")
         check(type(registry) is Registry and type(paused) is bool, "configuration")
         self.scope = scope
@@ -244,12 +269,22 @@ class Engine:
         self.paused = paused
 
     def _load(self):
+        """功能名：按当前范围加载账本。
+        适用条件：引擎需要生成视图或复查既有视图。
+        子功能：先确认没有暂停，再从端口读取并复核账本范围。
+        不适用条件：暂停时不读取，错误范围不能作为空库继续执行。
+        """
         check(not self.paused, "paused")
         log = self.store.read()
         check(log.scope == self.scope, "scope")
         return log
 
     def snapshot(self, horizon):
+        """功能名：把一份账本固定到指定时点和部件。
+        适用条件：调用者提供已经校验过的双时间截点。
+        子功能：加载同一范围账本，按已启用的记录种类生成查询视图。
+        不适用条件：视图不保证之后仍新鲜，交付前需要重新核对。
+        """
         check(type(horizon) is Horizon, "horizon")
         return View(self._load(), horizon, self.registry.enabled)
 
@@ -293,6 +328,11 @@ class Engine:
         return self.in_view(part, query, self.snapshot(horizon))
 
     def validate(self, view):
+        """功能名：复核查询前后的版本与范围。
+        适用条件：排序或组装过程中保留了一份原始视图。
+        子功能：检查范围和启用种类，再比对存储端的最新摘要。
+        不适用条件：不能让已经送达宿主的旧材料自动消失。
+        """
         check(
             view.scope == self.scope and view.enabled == self.registry.enabled,
             "scope",
@@ -300,7 +340,11 @@ class Engine:
         check(self._load().head == view.head, "stale_snapshot")
 
     def focus(self, view, phrase):
-        """Select a named exception only when the phrase identifies one scope."""
+        """功能名：从查询文字确定临时例外的适用对象。
+        适用条件：视图尚未指定对象，关键词中可能包含对象名称。
+        子功能：无匹配时沿用原视图，唯一匹配时重建同版本视图，多解时返回待澄清信号。
+        不适用条件：不在多个对象之间猜测，不跨版本合并。
+        """
         if view.horizon.subject is not None or not phrase:
             return view
         names = {
@@ -317,6 +361,11 @@ class Engine:
         return focused
 
     def in_view(self, part, query, view, *, slot=None, within=None):
+        """功能名：在已定视图中检索一个部件。
+        适用条件：已知部件、查询和视图，可附上任务要求或更小的候选范围。
+        子功能：先核对可读资格与任务条件，分开普通和待复核项，调用排序器前后都检查版本。
+        不适用条件：不接受其他视图的筛选集，插件出错时不交付半份结果。
+        """
         check(key(part) and type(query) is Query and type(view) is View, "query")
         check(slot is None or type(slot) is Slot and slot.part == part, "slot")
         check(
@@ -452,6 +501,11 @@ class Engine:
 
 
 def _propose(ranker, query, docs, horizon):
+    """功能名：核对排序器提出的匹配。
+    适用条件：读取器只收到当前候选文档。
+    子功能：逐项核对编号、得分、重复项和候选标志，限制返回数量。
+    不适用条件：排序器不能补交池外原件，也不能用分数替代证据。
+    """
     proposals = ranker(query.phrase, tuple(docs.values()), horizon.valid_at)
     check(type(proposals) is tuple and len(proposals) <= len(docs), "proposal")
     seen = set()
@@ -470,7 +524,11 @@ def _propose(ranker, query, docs, horizon):
 
 
 def _select(view, query, docs, proposals, within=None):
-    """Classify candidates, then budget whole disputes and ordinary evidence."""
+    """功能名：在条数和字节预算内选取完整结果。
+    适用条件：排序提议已经校验，当前视图包含可用状态和争议关系。
+    子功能：先排候选、去重，再按整组计算争议和正文用量，区分待核、遗漏及普通命中。
+    不适用条件：这里计算正文开销，包含来源与结构的总字节还需由交付层检查。
+    """
     ranked = sorted(proposals, key=lambda m: m.id)
     ranked.sort(
         key=lambda m: (not m.candidate_only, m.score, docs[m.id].occurred), reverse=True
