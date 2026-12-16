@@ -1,4 +1,5 @@
 import { icon as i, esc as h, logo, landscape } from './icons.js';
+import { ui } from './locale.js';
 import { mountAtlas } from './atlas.js';
 import { mountEvolution } from './evolution.js';
 import { drawMap } from './map.js';
@@ -9,129 +10,7 @@ const $ = (s) => document.querySelector(s),
   main = $('#main'),
   panel = $('#panel');
 const secret = $('meta[name="lingshu-session"]').content;
-const errors = {
-  duplicate_experience: '这位人物已标注过这条原文。请在经历树里修改现有标注。',
-  participants: '同一篇日记请选 1 到 16 位不同的人。',
-  role: '请为每位人物填写简短的角色，最多 24 字。',
-  topic: '请填写 32 字以内的类型。“待核推断”由系统单独归类。',
-  date: '请核对起止日期。',
-  stale_target: '这份标注或人物卡已变化，请重新核对。',
-  duplicate_relation: '同一关系已经使用这组原文。可选择该关系编辑依据。',
-  duplicate_item: '这份原文已经关联。请核对人物和事项。',
-  person: '请填写姓名，备注最多 64 字。姓名和备注请保持在一行。',
-  aliases: '别名不能重复或与姓名相同，最多 12 个，每个最多 48 字。',
-  link: '请选择两个不同的人并填写关系，关系最多 32 字。',
-  observation: '请填写亲自观察到的经过，最多 4000 字。',
-  example_loaded: '这个空间已经载入过人物示例。',
-  wrong_lineage: '修订时请保留原来的人物和事项。',
-  matter: '请填写这条关系所属的事项。',
-  no_effect: '请选一种偏好，或填入大于零的本人情绪偏差。',
-  unreviewed: '条件已经变化，请重看原文和复核结果。',
-  need_check: '请先补齐学习与独立复核用例。',
-  new_version_required: '这个版本已经封存。更改步骤或边界时，请另设版本并补齐试验。',
-  recheck: '技能所需的依据已变化，请重新核对。',
-  version: '请选择当前有效的技能版本。',
-  checksum: '技能包与生成时不一致，请检查文件。',
-  recipe: '请检查技能包、条件名称和步骤。',
-  format: '请使用工作台导出的技能包。',
-  condition: '请检查补证关键词，每个最多 96 字。',
-  json: '无法读取这段数据，请粘贴完整的技能包。',
-  message: '请填写新消息，每条最多 4000 字。',
-  restatement: '请确认完整的标题和正文。',
-  budget: '请检查阅读预算与检索次数。',
-  history_changed: '资料库比已核实的版本旧或出现分叉，请先核对备份',
-  selection: '材料已变化，请重新复核交接',
-  historical: '回看历史时不能用旧条件指导今天的任务',
-  not_active: '只能结案当前有效的承诺',
-  promise: '未结承诺需要另外结案，不能设置自动到期',
-  duplicate_path: '相同的一组依据只需填写一次',
-  tags: '最多 20 个标签，每个不超过 48 个字',
-  identifier: '来源请用字母或数字开头，只含英文字母、数字、点、横线或下划线',
-  stale_snapshot: '资料已变化，请重新打开这条记忆再操作',
-  stale_settings: '插件或暂停状态有变化，已重新核对',
-  duplicate_id: '编号已存在',
-  missing_reference: '缺少当前可见的依据',
-  not_promise: '只有承诺可以结案',
-  unconfirmed_revision: '更正需采用已核实的材料。更改反证的对象或前提，要先显式撤回原反证',
-  trial_lineage: '同一来源不能跨组、跨版本使用。请核实原试验来源。',
-  time: '请核对时间。截止时刻必须晚于生效时刻。',
-  effective_time: '新版本不能早于原来的生效时间，请核对发生时间。',
-  trial: '请核对试验来源、名称、版本和条件。',
-  journal_limit: '账本已到容量上限，无法继续写入。请保留原始文件，另建资料库。',
-  missing_target: '找不到当前版本，请重新选择',
-  future_observation: '发生时间不能晚于当前时刻',
-  due: '约定期限不能早于发生时间',
-  protected: '未结责任需要先核对',
-  paused: '当前已暂停',
-  unknown_method: '方法或版本已变化',
-  content: '请填写标题、事项和原文',
-  paths: '各组依据中不能有重复项目',
-  session: '页面已失效，请刷新本机页面',
-  integrity: '本地账本校验失败。已停止取材，请检查原始文件',
-  unavailable: '当前无法读写资料库，请检查文件和占用状态',
-  invalid: '输入格式或日期不符合要求',
-};
-const views = {
-  atlas: '记忆全景',
-  home: '今日回顾',
-  map: '关系画布',
-  evolution: '记忆演化',
-  skills: '方法与技能',
-  handover: '交接复核',
-  plugin: '插件管理',
-  diary: '日记',
-  library: '图书馆',
-  contacts: '联系人',
-  network: '联系人关系网',
-  life: '人物经历树',
-  search: '检索结果',
-  all: '全部记忆',
-};
-const labels = {
-  message: '消息',
-  event: '经历',
-  feeling: '感受',
-  trial: '试验',
-  feedback: '反馈',
-  claim: '主张',
-  goal: '目标',
-  method: '方法',
-  hypothesis: '猜想',
-  promise: '承诺',
-  profile: '自述',
-  agreement: '约定',
-  preference: '偏好',
-};
-const origins = {
-  stated: '陈述记录',
-  observed: '直接观察',
-  inferred: '推断',
-  retold: '转述',
-  imagined: '设想',
-};
-const statuses = {
-  ready: '有可用依据',
-  review: '需要复核',
-  incomplete: '依赖未查全',
-  missing: '待补依据',
-  unknown: '未知',
-  supported: '有支持',
-  conflict: '存在冲突',
-  refuted: '有反证',
-  superseded: '已更新',
-  closed: '已结案',
-  expired: '已到期',
-  live: '当前版本',
-  clear: '齐全',
-  challenged: '受挑战',
-  partial: '部分取得',
-  blocked: '缺必要材料',
-  found: '已取得',
-  budget: '预算不足',
-  unavailable: '未启用',
-  invalid: '插件返回异常',
-};
-const marks = { personal: '本人珍藏', review: '留待复查', duty: '需保留依据' };
+const { errors, views, labels, origins, statuses, marks } = ui;
 const api = async (op, params = {}) => {
   const response = await fetch('/api', {
     method: 'POST',
@@ -351,7 +230,7 @@ function renderRail() {
      )
      .join(
        '',
-     )}${data.life ? nav('life') : ''}${data.network ? nav('network', '联系人关系网') : ''}</nav>
+     )}${data.life ? nav('life') : ''}${data.network ? nav('network') : ''}</nav>
    <div class="rail-foot">${nav('plugin')}<div class="workspace">${tile('local', data.demo ? 'spark' : 'lock')}<div><b>${h(data.demo ? '示例空间' : data.scope.project)}</b><small>${data.paused ? '记忆已暂停' : data.demo ? '合成数据 · 仅本次' : '本地文件 · ' + h(data.scope.owner)}</small></div></div></div>`;
   $('#top').innerHTML =
     `<div class="crumb">${mini('menu', 'menu', '打开菜单')}<span>工作台</span>${i('right', 14)}<strong>${h(pageName())}</strong></div>

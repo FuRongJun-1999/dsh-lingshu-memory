@@ -29,6 +29,7 @@ ASSETS = {
     "life-tree.js": "text/javascript",
     "life.css": "text/css",
     "life.js": "text/javascript",
+    "locale.js": "text/javascript",
     "map.js": "text/javascript",
     "network-editor.js": "text/javascript",
     "network.css": "text/css",

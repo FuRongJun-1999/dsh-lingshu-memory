@@ -1,8 +1,12 @@
 import { esc as h, icon as i } from './icons.js';
+import { locales } from './locale.js';
 
 // A local owner selects the questions. The server computes a grounded reading
 // order. Titles are already visible in the workspace; bodies need a second click.
-export function openReading({ panel, showPanel, panelHead, mini, start, back, records, review, fail }) {
+export function openReading({
+  panel, showPanel, panelHead, mini, start, back, records, review, fail, helpLanguage,
+}) {
+  const help = locales.select(helpLanguage);
   const live = records.filter((r) => r.state === 'live' && !r.archived);
   const cards = new Map(live.map((r) => [r.id, r]));
   if (!cards.has(start)) return;
@@ -20,7 +24,7 @@ export function openReading({ panel, showPanel, panelHead, mini, start, back, re
      <label>最多读几条<input name="items" type="number" min="0" max="64" value="3" required></label>
      <label>正文总字节<input name="capacity" type="number" min="0" max="262144" value="4096" required></label>
    </div>
-   <details class="search-cost"><summary>限制搜索工作量</summary><label>最多检查几组候选<input name="states" type="number" min="0" max="8192" value="2048" required></label><p class="tiny">每次规划和确认各自受此上限约束。搜索提前停止时无法确定是否有合适的组合。</p></details>
+   <details class="search-cost"><summary>限制搜索工作量</summary><label>最多检查几组候选<input name="states" type="number" min="0" max="8192" value="2048" required></label><p class="tiny" lang="${h(help.language)}">${h(help.parameters.states)}</p></details>
    <div class="actions"><button class="btn primary" type="submit">重算路径</button></div>
  </form>
  <section id="review-plan" aria-live="polite"></section>
