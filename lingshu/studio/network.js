@@ -42,12 +42,7 @@ export function mountNetwork(ctx) {
     timeChoice,
   } = ctx;
   const q = (s) => main.querySelector(s);
-  const owner =
-    !!data.demo &&
-    !past &&
-    ['diary', 'library', 'contacts'].every((id) =>
-      data.plugins.some((p) => p.id === id && p.enabled),
-    );
+  const canLoad = data.demo && !past && data.examples.includes('contact_example');
   const controller = new AbortController();
   const active = () => !controller.signal.aborted;
   let deferred = null,
@@ -91,6 +86,7 @@ export function mountNetwork(ctx) {
   }
   const dateTools = () => `<div class="net-time">${dates()}${timeChoice()}</div>`;
   const actionBar = () => `<div class="net-actions">
+    ${canLoad ? button('example', '载入虚构示例', 'spark') : ''}
     ${people.length ? button('directory', '人物名录 · ' + people.length, 'contacts') : ''}
     ${writable(button('add', '新建人物', 'plus', people.length < 2 ? 'primary' : ''))}
     ${people.length >= 2 ? writable(button('link', '建立关系', 'link', 'primary')) : ''}</div>`;
@@ -101,9 +97,9 @@ export function mountNetwork(ctx) {
      <div><span class="net-mark">${icon('network', 30)}</span>
      <h2>${past ? '这一天没有可见人物' : '从第一张人物卡开始'}</h2>
      <p>${past ? '调整查看日期或已知材料范围。' : '先建立两张人物卡，再选择同一事项下的原文，把两人连起来。姓名相同也能分别记录。'}</p>
-     <div class="net-actions">${writable(button('add', '新建人物', 'plus', owner ? '' : 'primary'))}
-     ${owner ? button('example', '载入虚构示例', 'spark', 'primary') : ''}</div>
-     ${owner ? '<small>6 位人物 · 2 个事项 · 仅保留到示例服务关闭</small>' : ''}</div>
+     <div class="net-actions">${writable(button('add', '新建人物', 'plus', canLoad ? '' : 'primary'))}
+     ${canLoad ? button('example', '载入虚构示例', 'spark', 'primary') : ''}</div>
+     ${canLoad ? '<small>6 位人物 · 2 个事项 · 仅保留到示例服务关闭</small>' : ''}</div>
      <ol class="net-steps"><li>${icon('contacts')}<div><b>辨认人物</b><small>用备注与短号分辨同名者</small></div></li>
      <li>${icon('link')}<div><b>标出关系</b><small>注明事项、方向与原文</small></div></li>
      <li>${icon('target')}<div><b>找出路径</b><small>检查每一步，分清直接与间接联系</small></div></li></ol></section>`;
@@ -526,9 +522,11 @@ export function mountNetwork(ctx) {
       return select({ kind: key === 'edge' ? 'relation' : 'person', id }, true);
     if (key === 'focus') return focus(id);
     if (past) return;
-    if (key === 'example' && owner)
+    if (key === 'example' && canLoad)
       return save(null, (r) => {
         state.start = r.ids[0];
+        state.target = null;
+        state.selected = null;
         state.matter = '星河展览';
       });
     if (key === 'add') edit.person();

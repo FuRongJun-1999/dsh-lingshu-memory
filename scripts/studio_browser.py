@@ -291,6 +291,7 @@ class BrowserTests(unittest.TestCase):
     def test_method_has_an_independent_check_and_bad_transfer(self):
         self.nav("skills")
         expect(self.q(".samples b")).to_have_text(["7", "7", "3", "2", "1"])
+        expect(self.q(".transfer h2")).to_have_text("换任务以后")
         expect(self.q(".transfer")).to_contain_text("1 / 2")
         self.button("核对条件")
         expect(self.q("#skill-result")).to_contain_text("先补查")
@@ -2169,6 +2170,34 @@ class BrowserTests(unittest.TestCase):
         expect(near).to_contain_text("移去")
         expect(self.q(".gate.missing")).to_have_count(0)
         self.assertEqual(self.session.store.read().head, head)
+
+    def test_book_then_exhibition_can_both_load_with_existing_people(self):
+        book = self.life_example()
+        self.nav("network")
+        expect(self.q("[data-net=example]")).to_be_visible()
+        self.button("载入虚构示例")
+        expect(self.q("#net-inspector .net-id")).to_contain_text("策展人")
+        expect(self.q("#net-map [data-contact-relation]")).to_have_count(6)
+        expect(self.q("[data-net=example]")).to_have_count(0)
+        self.nav("life")
+        expect(self.q("#bio-person")).to_have_value(book)
+        expect(self.q("[data-life-source]")).to_have_count(7)
+        expect(self.q("[data-bio=example]")).to_have_count(0)
+
+    def test_exhibition_then_book_preserves_people_and_only_loads_once(self):
+        self.network_example()
+        start = self.q("#net-controls [name=start]").input_value()
+        self.life_example()
+        expect(self.q("[data-bio=example]")).to_have_count(0)
+        self.nav("network")
+        expect(self.q("#net-controls [name=start]")).to_have_value(start)
+        expect(self.q("#net-map [data-contact-relation]")).to_have_count(6)
+        expect(self.q("[data-net=example]")).to_have_count(0)
+        self.page.reload()
+        expect(self.q(".hero-copy")).to_be_visible()
+        self.nav("life")
+        expect(self.q("#bio-person")).to_be_visible()
+        expect(self.q("[data-bio=example]")).to_have_count(0)
 
     def test_atlas_first_screen_counts_and_cross_component_bands(self):
         self.page.goto("about:blank")

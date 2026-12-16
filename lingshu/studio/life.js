@@ -104,7 +104,7 @@ export function mountLife(ctx) {
     diary &&
     enabled('library', 'hypothesis') &&
     enabled('contacts', 'promise') &&
-    !ctx.byId.has('life-demo-book');
+    data.examples.includes('life_example');
   const write = (html) => (past ? '' : html);
   const example = () => (canLoad ? button('example', '载入书坊示例', 'spark') : '');
   let people = [],

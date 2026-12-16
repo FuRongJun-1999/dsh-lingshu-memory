@@ -112,6 +112,7 @@ class Session:
         self.paused = False
         self.enabled = tuple(self.catalog.readers)
         self.config = uuid4().hex
+        self._loaded_examples: set[str] = set()
         self._start = self.clock()
         if demo:
             seed(self.engine(), self._start.date())
@@ -251,9 +252,11 @@ class Session:
                     self.demo and set(args) == {"op", "config", "head", "token"},
                     "request",
                 )
-                return asdict(
-                    load_example(e, expected=args["head"], token=args["token"], now=now)
+                receipt = load_example(
+                    e, expected=args["head"], token=args["token"], now=now
                 )
+                self._loaded_examples.add(op)
+                return asdict(receipt)
             if op == "work":
                 from ..workflow import run
 
@@ -438,6 +441,15 @@ class Session:
             # A large view may finish after midnight. Its clock and horizon
             # must still describe the same read, including on the first page.
             **self.summary(instant=now),
+            # Independent practice exercises can coexist. The directory may
+            # already contain people, and a withdrawn sample cannot be reused.
+            "examples": sorted(
+                {"life_example", "contact_example"} - self._loaded_examples
+            )
+            if self.demo
+            and horizon == Horizon(now, now)
+            and {"library", "diary", "contacts"} <= set(self.enabled)
+            else [],
             "head": view.head,
             "at": str(horizon.valid_at.date()),
             "valid_at": horizon.valid_at.isoformat(),

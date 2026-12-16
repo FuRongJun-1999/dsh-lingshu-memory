@@ -837,7 +837,7 @@ function skills() {
     `<details class="block trial-group"><summary>${label} · ${ids.length} 条</summary><div></div></details>`;
   main.innerHTML =
     entry +
-    `<div class="two-col skill-grid"><div class="side-stack"><div class="paper menu-list">${options}</div> <section class="paper transfer"><h3>换任务以后</h3>
+    `<div class="two-col skill-grid"><div class="side-stack"><div class="paper menu-list">${options}</div> <section class="paper transfer"><h2>换任务以后</h2>
  <p>${usable && ready ? '与实际结果相符 ' + s.transfer_hits + ' / ' + usable + ' 次。' : '尚无可用的迁移读数。'}${usable !== s.transfer_hits && ready ? '存在错误类比，保留原适用范围。' : ''}</p>
  ${s.transfer_unverified.length ? `<p>下列换任务样本仍需核实，未计入命中率。</p>${references(s.transfer_unverified)}` : ''}
  ${ready && s.failures.length ? `<p class="danger-text">结果不符的例子</p>${references(s.failures)}` : ''}</section>
