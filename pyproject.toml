@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lingshu-memory"
-version = "1.0.6.dev1"
+version = "1.0.6.dev2"
 description = "灵枢 1.0 试行版 · 本地记忆画布、日记、图书馆与联系人"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -37,8 +37,9 @@ py-modules = [
 
 [tool.setuptools.package-data]
 "lingshu.studio" = [
-  "app.js", "atlas.css", "atlas.js", "contact-list.css", "contact-list.js",
-  "contact-map.css", "contact-map.js", "evolution.css", "evolution.js", "forms.js",
+  "app.js", "atlas.css", "atlas.js", "catalog.css", "catalog.js",
+  "contact-list.css", "contact-list.js", "contact-map.css", "contact-map.js",
+  "evolution.css", "evolution.js", "filing.js", "forms.js",
   "icons.js", "index.html", "life-editor.js", "life-tree.css", "life-tree.js",
   "life.css", "life.js", "locale.js", "map.js", "network-editor.js", "network.css",
   "network.js", "practices.js", "reading.js", "recall.js", "rhythm.css", "rhythm.js",

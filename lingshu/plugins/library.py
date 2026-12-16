@@ -2,4 +2,8 @@
 
 from .search import Shelf
 
-LIBRARY = Shelf("library", "图书馆", ("claim", "goal", "method", "hypothesis", "asset"))
+LIBRARY = Shelf(
+    "library",
+    "图书馆",
+    ("claim", "goal", "method", "hypothesis", "asset", "filing", "saved_search"),
+)

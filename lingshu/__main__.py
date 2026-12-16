@@ -16,7 +16,10 @@ from .demo import ZONE
 from .kernel import Engine, Horizon, Query, Rejected, Scope
 from .kernel.ledger import canonical, change_from, compare, loads, sequence
 from .kernel.model import check, parse_time
+from .kernel.parts import Result
 from .plugins import reading
+from .plugins.catalog import Catalog, checked
+from .plugins.catalog_actions import saved
 from .plugins.context import Request, prepare
 from .plugins.handover import handover
 from .plugins.importance import Review
@@ -25,7 +28,9 @@ from .plugins.search import MATCH_MODES, builtins
 
 
 def parser():
-    p = argparse.ArgumentParser(prog="lingshu", description="灵枢 1.0 试行版 · 本地记忆工作台")
+    p = argparse.ArgumentParser(
+        prog="lingshu", description="灵枢 1.0 试行版 · 本地记忆工作台"
+    )
     sub = p.add_subparsers(dest="op", required=True)
     for cmd, description in {
         "init": "创建空白资料库",
@@ -36,6 +41,7 @@ def parser():
         "context": "按完整版本与预算准备本人上下文",
         "work": "从标准输入复核记忆，变更需明确确认",
         "submit": "从标准输入提交一批修改",
+        "catalog": "浏览本机分类、计数和版本编号，不输出正文",
         "find": "检索当前有依据的材料",
         "omit": "模拟拿掉若干条记忆",
         "reading": "在条数和字节上限内找齐核验依据，只返回编号和费用",
@@ -78,7 +84,7 @@ def parser():
         if cmd == "submit":
             a.add_argument("--expected", required=True, help="上次读取的 head")
             a.add_argument("--token", required=True, help="唯一重试标记")
-        if cmd in ("find", "omit", "skills", "handover", "reading"):
+        if cmd in ("catalog", "find", "omit", "skills", "handover", "reading"):
             a.add_argument("--valid-at", type=parse_time)
             a.add_argument("--known-by", type=parse_time)
             a.add_argument(
@@ -87,11 +93,24 @@ def parser():
         if cmd in ("find", "handover"):
             a.add_argument("phrase")
             a.add_argument("--bytes", type=int, default=4096)
+        if cmd in ("catalog", "find"):
+            a.add_argument(
+                "--filters-stdin",
+                action="store_true",
+                help="从标准输入读取一份目录筛选条件",
+            )
+            a.add_argument("--subject", help="本次偏好适用的确切对象，例如拿铁")
+        if cmd == "catalog":
+            a.add_argument("--history", action="store_true", help="含归档与旧版本")
+            a.add_argument(
+                "--saved",
+                action="store_true",
+                help="另列本人当前的常用检索条件和关键词",
+            )
         if cmd == "find":
             a.add_argument("--match", choices=MATCH_MODES, default="related")
             a.add_argument("--part", required=True)
             a.add_argument("--limit", type=int, default=5)
-            a.add_argument("--subject", help="本次偏好适用的确切对象，例如拿铁")
             a.add_argument(
                 "--inspect", action="store_true", help="供本人查阅待复核材料"
             )
@@ -105,6 +124,12 @@ def parser():
         if cmd in ("omit", "reading"):
             a.add_argument("ids", nargs="+")
     return p
+
+
+def _input():
+    raw = sys.stdin.buffer.read(1048577)
+    check(len(raw) <= 1048576, "size")
+    return loads(raw.decode("utf-8-sig"))
 
 
 def run(a):
@@ -158,13 +183,20 @@ def run(a):
         from .plugins.contact_records import KINDS
 
         def annotation(n):
-            return n and n.part == "contacts" and n.kind in KINDS
+            return (
+                n
+                and n.role == "control"
+                and (
+                    (n.part == "contacts" and n.kind in KINDS)
+                    or n.kind in ("filing", "saved_search")
+                )
+            )
 
         check(not any(annotation(c.note) for c in ops), "control")
         targets = {c.target for c in ops if c.target}
         if targets:
-            # A raw withdrawal of just one edition cannot replace the
-            # explicit whole-history withdrawal of a contact annotation.
+            # Use the owner's typed commands for contacts, filing and saved
+            # queries, including changes that only name a previous version.
             check(
                 not any(
                     annotation(c.note) and c.note.id in targets
@@ -179,9 +211,7 @@ def run(a):
     if a.op == "work":
         from .workflow import run as workflow
 
-        raw = sys.stdin.buffer.read(1048577)
-        check(len(raw) <= 1048576, "size")
-        return workflow(e, loads(raw.decode("utf-8-sig")), expected=a.expected, now=now)
+        return workflow(e, _input(), expected=a.expected, now=now)
     if a.op == "context":
         body = sys.stdin.buffer.read(262145) if a.present_stdin else b""
         check(len(body) <= 262144, "size")
@@ -192,8 +222,32 @@ def run(a):
     h = Horizon(a.valid_at or now, a.known_by or now, getattr(a, "subject", None))
     if a.op == "reading":
         return asdict(reading.plan(e, request, h))
+    if a.op == "catalog":
+        filters = checked(_input()) if a.filters_stdin else {}
+        check(not a.saved or h == Horizon(now, now), "historical")
+        view = e.snapshot(h)
+        directory = Catalog(view, history=a.history)
+        result = {
+            "head": view.head,
+            **directory.browse(filters),
+            "catalog": directory.describe(filters),
+        }
+        if a.saved:
+            result["catalog"]["saved"] = saved(view)
+        e.validate(view)
+        return result
     if a.op == "find":
-        return asdict(e.search(a.part, Query(a.phrase, a.limit, a.bytes, a.inspect), h))
+        query = Query(a.phrase, a.limit, a.bytes, a.inspect)
+        if not a.filters_stdin:
+            return asdict(e.search(a.part, query, h))
+        filters = checked(_input())
+        if not query.limit or not query.max_bytes or a.part not in e.registry.readers:
+            return asdict(e.search(a.part, query, h))
+        view = e.focus(e.snapshot(h), query.phrase)
+        if view is None:
+            return asdict(Result("review"))
+        selection = Catalog(view).select(filters)
+        return asdict(e.in_view(a.part, query, view, within=selection))
     if a.op == "handover":
         nodes, details = e.bundle(
             handover(signed=a.signed),

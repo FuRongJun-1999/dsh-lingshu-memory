@@ -140,6 +140,24 @@ class Result:
     duplicates: int = 0
     weak: int = 0
     review_limited: bool = False
+    ranked: int = 0
+    review_outside: bool = False
+
+
+@dataclass(frozen=True)
+class Selection:
+    """An owner-side narrowing of one projection. Never a grant to read."""
+
+    view: View
+    ids: frozenset[str]
+
+    def __post_init__(self):
+        check(
+            type(self.view) is View
+            and type(self.ids) is frozenset
+            and self.ids <= self.view.editions.keys(),
+            "selection",
+        )
 
 
 class Registry:
@@ -298,7 +316,7 @@ class Engine:
         check(focused.head == view.head, "stale_snapshot")
         return focused
 
-    def in_view(self, part, query, view, *, slot=None):
+    def in_view(self, part, query, view, *, slot=None, within=None):
         check(key(part) and type(query) is Query and type(view) is View, "query")
         check(slot is None or type(slot) is Slot and slot.part == part, "slot")
         check(
@@ -317,6 +335,10 @@ class Engine:
             view = self.focus(view, query.phrase)
             if view is None:
                 return Result("review")
+        # Bind the selection to the *focused* horizon, including objections
+        # and disabled readers. A stale filter must never widen the search.
+        if within is not None:
+            check(type(within) is Selection and within.view is view, "selection")
         # A same-event leaf can only cite evidence grounded within that
         # event. Apply this before any ranking or per-leaf limit.
         eligible = (
@@ -328,6 +350,8 @@ class Engine:
         review_rank = getattr(reader, "review_rank", None)
         for row in view.history:
             n = row.note
+            if within is not None and n.id not in within.ids:
+                continue
             if n.part != part or (
                 not query.history and (row.archived or row.state != "live")
             ):
@@ -350,7 +374,11 @@ class Engine:
                 return Result("invalid")
             pool[n.id] = document(n, row.subject)
         try:
-            proposals = _propose(reader.rank, query, docs, view.horizon)
+            proposals = (
+                _propose(reader.rank, query, docs, view.horizon)
+                if docs or within is None
+                else ()
+            )
             if pending:
                 proposals += _propose(review_rank, query, pending, view.horizon)
                 docs.update(pending)
@@ -358,7 +386,7 @@ class Engine:
             # Do not expose arbitrary code's error string or partial results.
             return Result("invalid")
         self.validate(view)
-        return _select(view, query, docs, proposals)
+        return replace(_select(view, query, docs, proposals, within), ranked=len(docs))
 
     def bundle(
         self,
@@ -441,7 +469,7 @@ def _propose(ranker, query, docs, horizon):
     return proposals
 
 
-def _select(view, query, docs, proposals):
+def _select(view, query, docs, proposals, within=None):
     """Classify candidates, then budget whole disputes and ordinary evidence."""
     ranked = sorted(proposals, key=lambda m: m.id)
     ranked.sort(
@@ -454,7 +482,7 @@ def _select(view, query, docs, proposals):
     selected = set()
     copies = set()
     groups = set()
-    limited = False
+    limited = outside = False
     charged = omitted = used = duplicates = 0
     for match in ranked:
         k = match.id
@@ -466,6 +494,7 @@ def _select(view, query, docs, proposals):
             # Do not export another shelf's content, identifiers or sizes.
             visible = group.intersection(docs)
             limited |= visible != group
+            outside |= within is not None and not group <= within.ids
             if not query.inspect and visible != group:
                 omitted += len(visible)
                 continue
@@ -542,4 +571,5 @@ def _select(view, query, docs, proposals):
         duplicates=duplicates,
         weak=weak,
         review_limited=limited,
+        review_outside=outside,
     )

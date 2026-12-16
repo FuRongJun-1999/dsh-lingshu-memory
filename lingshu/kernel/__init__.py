@@ -2,7 +2,7 @@
 
 from .ledger import Ledger, Store
 from .model import Change, Cost, Feeling, Horizon, Note, Rejected, Scope, Trial
-from .parts import Engine, Match, Plan, Query, Reader, Registry, Slot
+from .parts import Engine, Match, Plan, Query, Reader, Registry, Selection, Slot
 from .proof import View
 
 __all__ = [
@@ -20,6 +20,7 @@ __all__ = [
     "Registry",
     "Rejected",
     "Scope",
+    "Selection",
     "Slot",
     "Store",
     "Trial",

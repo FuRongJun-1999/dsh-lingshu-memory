@@ -1,6 +1,8 @@
 import { esc as h, icon as i } from './icons.js';
 import { locales } from './locale.js';
 import { exceptionFields } from './recall.js';
+import { mountFiling } from './filing.js';
+import { upgradeNote } from './catalog.js';
 
 const option = (v, label, sel = false) =>
   `<option value="${h(v)}" ${sel ? 'selected' : ''}>${h(label)}</option>`;
@@ -143,6 +145,11 @@ export function mountForm({
    <div id="paths"></div><button type="button" class="btn" id="append-path">${i('plus', 15)}增加一组依据</button>
    <label class="check"><input type="checkbox" name="unclear" ${previous?.card.complete === false ? 'checked' : ''}>还有依赖没有查清</label></details>`
   }
+  <details id="write-filing" class="block" ${part.filing ? '' : 'hidden'}>
+    <summary>${h(help.catalog.edit)} · ${h(help.catalog.moreInfo)}</summary>
+    ${upgradeNote(data, help.catalog)}
+    <div class="file-inputs"></div>
+  </details>
   <details class="block"><summary>有效时限与成本估计</summary>
    ${exception ? '' : `<label id="until-label">有效到此刻之前<input type="datetime-local" name="until" value="${h(previous?.card.until?.slice(0, 16))}"></label>`}
    <p class="tiny" lang="${h(help.language)}">${h(help.parameters.costs)}</p>
@@ -160,6 +167,7 @@ export function mountForm({
   const form = panel.querySelector('#write'),
     f = form.elements;
   const $ = (s) => form.querySelector(s);
+  const readFiling = mountFiling($('#write-filing'), () => api('catalog', { head:data.head }));
   const optional = (x) => (f[x]?.value ? Number(f[x].value) : null);
   const show = (s) => {
     $('#hint-edit').textContent = s;
@@ -248,6 +256,7 @@ export function mountForm({
   }
   typeChange();
   f.part.onchange = () => {
+    $('#write-filing').hidden = !choices.find(p => p.id === f.part.value)?.filing;
     f.kind.innerHTML = kinds(choices.find((p) => p.id === f.part.value))
       .map((k) => option(k, kindLabel(f.part.value, k)))
       .join('');
@@ -467,6 +476,7 @@ export function mountForm({
           ...(exception && f.range.value === 'one' ? { subject: value('subject') } : {}),
         },
         identifier,
+        $('#write-filing').hidden ? undefined : readFiling(),
       );
     } catch (e) {
       if (!form.isConnected) return;

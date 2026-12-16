@@ -129,6 +129,7 @@ export function mountAtlas({
       selected: s.date,
       onPick(day) {
         s.locate = '';
+        s.explicit = false;
         s.date = s.date === day ? '' : day;
         s.part = '';
         s.key = null;
@@ -142,6 +143,7 @@ export function mountAtlas({
       onSpan(span) {
         s.days = span;
         if (s.date && Date.parse(data.at) - Date.parse(s.date) >= span * 86400000) {
+          s.explicit = false;
           s.date = '';
           s.sheet = 0;
           s.key = null;
@@ -253,7 +255,10 @@ export function mountAtlas({
     else if (s.sheet >= events.length) s.sheet = 0;
     shown = events.slice(s.sheet, s.sheet + PAGE);
     current = shown.find((e) => e.key === s.key) || shown[0];
-    if (s.key !== current?.key) s.start = 0;
+    if (s.key !== current?.key) {
+      s.start = 0;
+      s.explicit = false;
+    }
     s.key = current?.key;
     // Separate page membership from geometry. Order the drawn subjects by
     // their contributing lanes to keep unrelated lines from crossing.
@@ -329,6 +334,7 @@ export function mountAtlas({
       s.locate = '';
     if (d.atlasEvent !== undefined) {
       current = shown[Number(d.atlasEvent)];
+      s.explicit = true;
       s.key = current.key;
       s.start = 0;
       mark();
@@ -338,6 +344,7 @@ export function mountAtlas({
       }
     } else if (d.atlasBack !== undefined) highlight();
     else if (d.atlasReset !== undefined) {
+      s.explicit = false;
       s.part = '';
       s.date = '';
       s.sheet = 0;
@@ -347,6 +354,7 @@ export function mountAtlas({
       chart();
       highlight();
     } else if (d.atlasPart) {
+      s.explicit = false;
       s.part = s.part === d.atlasPart ? '' : d.atlasPart;
       s.key = null;
       s.sheet = 0;
