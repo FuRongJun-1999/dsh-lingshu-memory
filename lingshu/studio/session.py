@@ -512,9 +512,13 @@ class Session:
                 }
             view = scoped
             selection = catalog.select(filters) if catalog else None
-            results = [
-                (p, e.in_view(p, query, view, within=selection)) for p in self.enabled
-            ]
+            # Dispatch only to readers with a selected edition. Each actual reader
+            # keeps both version checks, and request() validates even the empty case.
+            parts = self.enabled
+            if selection is not None:
+                present = {view.editions[k].note.part for k in selection.ids}
+                parts = tuple(p for p in self.enabled if p in present)
+            results = [(p, e.in_view(p, query, view, within=selection)) for p in parts]
             hits = [h for p, r in results for h in r.hits]
             hits.sort(key=lambda h: (h.use == "candidate", -h.score))
             # Rank a disputed set by its best match and keep the visible

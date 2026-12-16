@@ -14,10 +14,11 @@ if not sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lingshu.adapters.journal import MemoryStore
-from lingshu.kernel import Change, Engine, Horizon, Note, Scope
+from lingshu.kernel import Change, Engine, Horizon, Note, Rejected, Scope
 from lingshu.plugins.catalog import Catalog
 from lingshu.plugins.catalog_records import Filing, Heading, file_change
 from lingshu.plugins.search import builtins
+from lingshu.studio.session import Session
 
 NOW = datetime(2026, 12, 16, 23, tzinfo=timezone(timedelta(hours=8)))
 NAMES = {
@@ -108,6 +109,83 @@ def conditions(seed):
     if rng.getrandbits(1):
         spec["through"] = "2026-12-15"
     return spec
+
+
+def verify_dispatch():
+    """Count store calls for identical results with zero, one and several shelves."""
+
+    class Meter(MemoryStore):
+        calls = 0
+        invalidate = False
+
+        def read(self):
+            self.calls += 1
+            if self.invalidate and self.calls == 2:
+                # Another local process changed the ledger after selection.
+                self.write(
+                    (Change("withdraw", "page"),),
+                    expected=super().read().head,
+                    token="elsewhere",
+                    known=NOW,
+                )
+            return super().read()
+
+    db = Meter(Scope("example", "operator"))
+    app = Session(db, clock=lambda: NOW)
+    changes = tuple(
+        Change("add", note=Note(k, part, kind, "凭证", "原文", "书坊", NOW, k))
+        for k, part, kind in (
+            ("page", "diary", "event"),
+            ("document", "library", "claim"),
+            ("person", "contacts", "preference"),
+        )
+    )
+    receipt = app.engine().submit(
+        changes, expected=db.read().head, token="seed", known=NOW
+    )
+
+    def search(filters):
+        db.calls = 0
+        return app.request(
+            {
+                "op": "find",
+                "config": app.config,
+                "head": receipt.digest,
+                "phrase": "凭证",
+                "mode": "exact",
+                "history": False,
+                "filters": filters,
+            }
+        )
+
+    costs = []
+    absent = {"include": {"source": ["unknown"]}}
+    for f, expected in (
+        (absent, set()),
+        ({"include": {"part": ["diary"]}}, {"page"}),
+        ({}, {"page", "document", "person"}),
+    ):
+        found = search(f)
+        if set(found["ids"]) != expected or found["ranked"] != len(expected):
+            raise AssertionError("dispatch")
+        costs.append(db.calls)
+    if not 2 <= costs[0] < costs[1] < costs[2]:
+        raise AssertionError(("unneeded ledger reads", costs))
+    db.invalidate = True
+    try:
+        search(absent)
+    except Rejected as error:
+        if str(error) != "stale_snapshot":
+            raise
+    else:
+        raise AssertionError(
+            "empty selection was returned without a final version check"
+        )
+    print(
+        "PASS: ledger reads for 0, 1 and 3 selected parts:",
+        costs,
+        "stale projection rejected.",
+    )
 
 
 def verify_cli(workspace):
@@ -296,6 +374,7 @@ def main():
     print(
         f"PASS: 1000 selections over {len(cards)} originals, {totals} matches, {checks} facet counts."
     )
+    verify_dispatch()
     with TemporaryDirectory() as folder:
         verify_cli(Path(folder) / "synthetic")
 
