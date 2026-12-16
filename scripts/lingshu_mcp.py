@@ -26,7 +26,7 @@ from shadow_runtime.host_session import HostReader, SessionDenied  # noqa: E402
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "lingshu-shadow-runtime"
-SERVER_VERSION = "1.0.5"   # product version; spec/core.json keeps its own 0.2.0 contract
+SERVER_VERSION = surface.product_version()
 
 TOOLS = [
     {

@@ -323,7 +323,7 @@ web profile 已登记同一服务（<DSH_HOME>/profiles/web/cordis.patch.yml 的
   `memory_status` 把该条记进 `broken_node_ids` 并从 `node_revisions` 里扣掉，按原始字节写回即可恢复。
 - `token` 是 1–128 字符，`content` 至少 1 字符且必须能编码成 UTF-8；越界回 `-32602` 并说明字段与边界。
 - 重试已提交的创建请求时保留原 token，省略 `at` 或传首次时间。显式改变生效时刻会产生冲突。
-- `memory_status` 的 `status_schema` 目前是 7；字段集换过两次，客户端应按它判断版本，`serverInfo.version` 与发布 tag 同名（门禁断言：HEAD 落在 tag 上时两者必须相等）；契约版本见 spec/core.json 的 0.2.0。
+- `memory_status` 的 `status_schema` 目前是 7；字段集换过两次，客户端应按它判断版本，`serverInfo.version` 取自当前源码的 `pyproject.toml`，与工作台安装包使用同一个版本定义。每次测试都检查初始化响应。当前提交带有版本标签时，还会核对去掉 `v` 前缀的标签。存储契约版本仍见 `spec/core.json` 的 0.2.0。
 - 损坏规模看 `broken_count`（本租户坏条总数），`broken_node_ids` 只给 10 个样本；`store_wide` 明确标 `scope: all-tenants`，里面的计数不按租户过滤。
 
 - 单帧 JSON 嵌套上限 64 层；更深一律 -32700 并在消息里点名上限（先做括号扫描，不进 json.loads）。

@@ -564,11 +564,13 @@ class McpProtocolRegressionTests(unittest.TestCase):
         damaged.cleanup()
 
     def test_server_version_tracks_the_product(self):
-        """When HEAD carries a release tag, the advertised version must be that tag."""
+        """Every build matches the package, and tagged builds also match their tag."""
         server = self.mcp.Server(self.root, "local", "alice", 2, "mcp")
         hello = self.mcp.handle(server, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
                                           "params": {}})
         advertised = hello["result"]["serverInfo"]["version"]
+        with (ROOT / "pyproject.toml").open("rb") as metadata:
+            self.assertEqual(advertised, tomllib.load(metadata)["project"]["version"])
         described = subprocess.run(["git", "describe", "--tags", "--exact-match", "HEAD"], cwd=ROOT,
                                    capture_output=True, text=True)
         if described.returncode != 0:
