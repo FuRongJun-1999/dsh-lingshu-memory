@@ -75,7 +75,7 @@
 
 以下能力没有单独入口文件，实现在依赖模块中；这是结构选择，不是缺口，但发布说明不得把它当作独立 API。
 
-- `policy.read`：framework/model.py, framework/security.py
+- `policy.read`：framework/model.py, framework/scalars.py, framework/security.py
 - `condition.time`：framework/conditions.py, framework/contracts.py, framework/migration.py
 - `snapshot.body`：framework/read_get.py, shadow_runtime/store.py
 - `transaction.storage`：shadow_runtime/audit.py, shadow_runtime/durability.py, shadow_runtime/store.py

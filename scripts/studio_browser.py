@@ -1,0 +1,2499 @@
+"""Optional UI acceptance. Use python -I to exercise a wheel installed in the environment."""
+
+from __future__ import annotations
+
+import os
+import sys
+import threading
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+if not sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from lingshu.demo import ZONE
+from lingshu.studio.server import Studio
+from lingshu.studio.session import Session
+
+NOW = datetime(2026, 12, 15, 22, 30, tzinfo=ZONE)
+
+
+class BrowserTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pw = sync_playwright().start()
+        cls.addClassCleanup(pw.stop)
+        cls.browser = pw.chromium.launch(
+            channel=os.environ.get("LINGSHU_BROWSER_CHANNEL") or None
+        )
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        self.session = Session.practice(clock=lambda: NOW)
+        self.http = Studio(self.session)
+        self.addCleanup(self.http.server_close)
+        t = threading.Thread(target=self.http.serve_forever, args=(0.03,), daemon=True)
+        t.start()
+        self.addCleanup(t.join, 5)
+        self.addCleanup(self.http.shutdown)
+        self.errors = []
+        self.context = self.browser.new_context(
+            viewport={"width": 1320, "height": 900},
+            locale="zh-CN",
+            reduced_motion="reduce",
+        )
+        self.addCleanup(self.context.close)
+        self.context.set_default_timeout(6000)
+        self.context.on(
+            "request",
+            lambda r: (
+                self.errors.append("unexpected origin")
+                if not r.url.startswith(self.http.origin + "/")
+                else None
+            ),
+        )
+        self.page = self.page_at_home()
+        self.q = self.page.locator
+
+    def page_at_home(self):
+        page = self.context.new_page()
+        page.on("pageerror", lambda e: self.errors.append(str(e)))
+        page.goto(self.http.origin + "/#home")
+        expect(page.locator(".hero-copy")).to_be_visible()
+        return page
+
+    def tearDown(self):
+        self.assertEqual(self.errors, [])
+
+    def nav(self, where):
+        if self.page.viewport_size["width"] <= 1000:
+            self.q("#top [data-action=menu]").click()
+        self.q(f'.nav-item[data-id="{where}"]').click()
+
+    def button(self, label):
+        self.page.get_by_role("button", name=label, exact=True).click()
+
+    def edit_new(self, part, kind, title, body, event):
+        self.q("[data-action=new]").click()
+        self.q("[name=part]").select_option(part)
+        self.q("[name=kind]").select_option(kind)
+        self.q("[name=title]").fill(title)
+        self.q("[name=body]").fill(body)
+        self.q("[name=event]").fill(event)
+
+    def submit(self):
+        self.q("#save").click()
+        expect(self.q("#write")).to_have_count(0)
+
+    def test_day_review_and_back(self):
+        expect(self.q(".entry")).to_have_count(4)
+        self.button("逐条看")
+        expect(self.q(".entry")).to_have_count(9)
+        self.q('.entry[data-id="home"]').click()
+        expect(self.q(".original")).to_have_text("我到家了。")
+        expect(self.q(".panel-body .score")).to_have_text("0 分")
+        expect(self.q("#effects")).to_contain_text("今晚已收到报到消息")
+        self.q("#effects .jump").first.click()
+        expect(self.q("#panel h1")).to_have_text("今晚已收到报到消息")
+        self.button("上一条记忆")
+        expect(self.q("#panel h1")).to_have_text("今天的报平安")
+        self.page.keyboard.press("Escape")
+        self.button("查看遗漏影响")
+        expect(self.q("#panel")).to_contain_text("9 条")
+        expect(self.q("#panel")).not_to_contain_text("undefined")
+
+    def test_time_banner_prevents_historical_trial(self):
+        self.button("前一天")
+        expect(self.q("#at")).to_have_value("2026-12-14")
+        self.q("#as-known").check()
+        expect(self.q("#time-ribbon")).to_contain_text("截至 2026.12.14")
+        self.nav("skills")
+        expect(self.q(".skill")).to_be_visible()
+        expect(self.q("#check-skill")).to_have_count(0)
+        self.nav("handover")
+        expect(self.q("#time-ribbon")).to_be_visible()
+        self.button("回到今天")
+        expect(self.q("#time-ribbon")).to_be_hidden()
+        self.nav("skills")
+        expect(self.q("#check-skill")).to_be_visible()
+
+    def test_map_groups_and_joint_loss(self):
+        head = self.session.store.read().head
+        self.nav("map")
+        expect(self.q(".gate")).to_have_count(2)
+        self.q(".gate").first.click()
+        expect(self.q(".gate")).to_have_count(1)
+        self.button("返回全部依据")
+        self.button("全部记忆")
+        expect(self.q(".map-card")).to_have_count(24)
+        self.button("只看关联")
+        self.button("放大")
+        self.button("适应画布")
+        self.button("试算遗忘")
+        self.q('[data-mask="same"]').click()
+        expect(self.q("#simulation")).to_contain_text("仍有依据")
+        self.q('[data-mask="signed"]').click()
+        expect(self.q("#simulation")).to_contain_text("15 分钟")
+        expect(self.q(".sim-loss")).to_have_count(3)
+        expect(self.q(".gate.missing")).to_have_count(2)
+        self.button("清空试算")
+        expect(self.q(".sim-loss")).to_have_count(0)
+        self.button("退出试算")
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_reading_budget_compares_routes_and_defers_originals(self):
+        head = self.session.store.read().head
+        self.nav("map")
+        self.button("按预算复核")
+        expect(self.q("#review-plan")).to_contain_text("3 条 · 216 字节")
+        expect(self.q("#review-plan")).to_contain_text("另一份验收回执")
+        expect(self.q("#review-plan")).not_to_contain_text("核对文件内容")
+        expect(self.q("#review-plan .original")).to_have_count(0)
+        self.button("读这 3 条原文")
+        expect(self.q("#originals .original")).to_have_count(3)
+        self.q("#reading-form [name=capacity]").fill("215")
+        expect(self.q("#originals .original")).to_have_count(0)
+        self.button("重算路径")
+        expect(self.q("#review-plan")).to_contain_text("当前预算不足")
+        self.q("#reading-form [name=capacity]").fill("400")
+        self.q(".search-cost summary").click()
+        self.q("#reading-form [name=states]").fill("1")
+        self.button("重算路径")
+        expect(self.q("#review-plan")).to_contain_text("搜索上限已到")
+        self.q("#reading-form [name=states]").fill("2048")
+        self.q("#add-target").select_option("rule")
+        expect(self.q("#review-plan")).to_contain_text("3 条 · 216 字节")
+        self.q("#add-target").select_option("home-check")
+        expect(self.q("#review-plan")).to_contain_text("当前预算不足")
+        self.q("#reading-form [name=items]").fill("6")
+        self.button("重算路径")
+        expect(self.q(".plan-order li")).to_have_count(6)
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_reading_replans_after_archiving_an_alternate(self):
+        self.page.set_viewport_size({"width": 360, "height": 740})
+        self.nav("map")
+        self.q("#map-near .jump").filter(has_text="另一份验收回执").click()
+        self.button("归档")
+        self.button("确认归档")
+        expect(self.q("#panel")).to_be_hidden()
+        self.button("按预算复核")
+        expect(self.q("#review-plan")).to_contain_text("当前预算不足")
+        self.q("#reading-form [name=items]").fill("4")
+        self.button("重算路径")
+        expect(self.q(".plan-order li")).to_have_count(4)
+        expect(self.q("#review-plan")).to_contain_text("核对文件内容")
+        self.button("读这 4 条原文")
+        expect(self.q("#originals .original")).to_have_count(4)
+        self.assertLessEqual(self.q("#panel").evaluate("e=>e.scrollWidth"), 360)
+
+    def test_archive_keeps_evidence_and_challenge_keeps_other_route(self):
+        self.nav("map")
+        self.q('.map-card[data-id="signed"]').click()
+        self.button("补充反证")
+        self.q("[name=body]").fill("验收回执缺一页。")
+        self.submit()
+        expect(self.q(".gate.challenged")).to_have_count(1)
+        expect(self.q(".gate.clear")).to_have_count(1)
+        self.q('.map-card[data-id="rule"]').click()
+        self.button("归档")
+        self.button("确认归档")
+        expect(self.q('.map-card[data-id="rule"]')).to_contain_text("已归档")
+        expect(self.q(".gap")).to_have_count(0)
+        self.q('.map-card[data-id="rule"]').click()
+        self.button("移出归档")
+        self.button("确认移出归档")
+        expect(self.q('.map-card[data-id="rule"]')).not_to_contain_text("已归档")
+
+    def test_write_recall_correct_withdraw(self):
+        title = "雨中试航"
+        self.edit_new("diary", "message", title, "蓝色的纸船<第一次>。", "小河")
+        self.q("[name=emotion]").fill("0.3")
+        self.q("[name=expression]").fill("0.7")
+        self.submit()
+        self.page.keyboard.press("/")
+        field = (
+            self.page.get_by_role("searchbox")
+            if self.q("#find input").get_attribute("type") == "search"
+            else self.q("#find input")
+        )
+        expect(field).to_be_focused()
+        field.fill("纸船")
+        field.press("Enter")
+        self.button("精确")
+        expect(self.q(".record")).to_have_count(1)
+        self.q(".record").click()
+        expect(self.q(".original")).to_have_text("蓝色的纸船<第一次>。")
+        self.button("更正")
+        self.q("[name=body]").fill("白色的纸船。")
+        self.submit()
+        self.q(".record").first.click()
+        expect(self.q(".original")).to_have_text("白色的纸船。")
+        self.button("撤回")
+        self.button("确认撤回")
+        expect(self.q("#panel")).to_be_hidden()
+        expect(self.q(".record").filter(has_text=title)).to_have_count(0)
+        self.q("#history").check()
+        expect(self.q(".record").filter(has_text=title)).to_have_count(1)
+        self.q(".record").filter(has_text=title).click()
+        expect(self.q(".original")).to_have_text("蓝色的纸船<第一次>。")
+
+    def test_add_two_alternatives(self):
+        self.edit_new("library", "goal", "样本目标", "依据来自独立记录。", "新事项")
+        self.q("#evidence summary").click()
+        self.button("增加一组依据")
+        self.q("[data-attach='0']").select_option("signed")
+        self.q("[data-attach='0']").select_option("readback")
+        self.button("增加一组依据")
+        self.q("[data-attach='1']").select_option("rule")
+        self.submit()
+        self.q(".entry").filter(has_text="样本目标").click()
+        expect(self.q(".route")).to_have_count(2)
+        self.button("看关系")
+        expect(self.q(".map-card.target")).to_contain_text("样本目标")
+        expect(self.q(".gate.clear")).to_have_count(4)
+
+    def test_pledge_deadline_and_preference(self):
+        self.edit_new("contacts", "promise", "归还绘本", "我明天还书。", "借书")
+        self.q("[name=phrase]").fill("明天")
+        self.button("查日期")
+        self.button("2026-12-16")
+        expect(self.q("[name=due]")).to_have_value("2026-12-16T09:00")
+        self.q("[name=kind]").select_option("preference")
+        expect(self.q("[name=role]")).to_have_value("normal")
+        self.q("[name=kind]").select_option("promise")
+        self.submit()
+        self.q(".promise").filter(has_text="归还绘本").click()
+        self.button("结案")
+        self.button("确认结案")
+        expect(self.q(".promise").filter(has_text="归还绘本")).to_have_count(0)
+
+    def test_two_tabs_keep_the_unsaved_draft(self):
+        other = self.page_at_home()
+        self.edit_new("diary", "event", "一条本地草稿", "这句话需要留下。", "写作")
+        other.locator(".entry[data-id=sky]").click()
+        other.get_by_role("button", name="归档", exact=True).click()
+        other.get_by_role("button", name="确认归档", exact=True).click()
+        expect(other.locator("#panel")).to_be_hidden()
+        expect(other.locator(".primary-jump")).to_contain_text("读书会改到四点")
+        self.q("#save").click()
+        expect(self.q("#hint-edit")).to_contain_text("复制")
+        expect(self.q("[name=body]")).to_have_value("这句话需要留下。")
+        expect(self.q("#save")).to_be_disabled()
+        self.button("已复制，刷新资料")
+        expect(self.q("#write")).to_have_count(0)
+        expect(self.q(".primary-jump")).to_contain_text("读书会改到四点")
+        other.close()
+
+    def test_method_has_an_independent_check_and_bad_transfer(self):
+        self.nav("skills")
+        expect(self.q(".samples b")).to_have_text(["7", "7", "3", "2", "1"])
+        expect(self.q(".transfer h2")).to_have_text("换任务以后")
+        expect(self.q(".transfer")).to_contain_text("1 / 2")
+        self.button("核对条件")
+        expect(self.q("#skill-result")).to_contain_text("先补查")
+        for box in self.q("#check-skill select").all():
+            box.select_option("yes")
+        self.button("核对条件")
+        expect(self.q("#skill-result")).to_contain_text("条件齐全")
+        self.q("#check-skill select").first.select_option("no")
+        expect(self.q("#skill-result")).to_be_empty()
+        self.button("核对条件")
+        expect(self.q("#skill-result")).to_contain_text("缺少必要条件")
+        self.button("登记试验")
+        self.q("[name=title]").fill("新的换任务观察")
+        self.q("[name=source]").fill("fresh-check")
+        self.q("[name=body]").fill("原任务条件都具备，新任务也成功。")
+        self.q("[name=event]").fill("另一项交付")
+        self.q("[name=split]").select_option("transfer")
+        expect(self.q(".trial-field")).to_have_count(3)
+        self.q("[name=passed]").select_option("yes")
+        for selector in self.q(".trial-field select").all():
+            selector.select_option("yes")
+        self.submit()
+        expect(self.q(".transfer")).to_contain_text("2 / 3")
+        self.q(".samples button").nth(3).click()
+        expect(self.q(".original")).to_contain_text("结果未通过")
+
+    def test_probe_needs_an_actual_result_before_learning(self):
+        self.nav("skills")
+        self.q(".option").filter(has_text="资料归档").click()
+        expect(self.q(".probe")).to_contain_text("1 种预计成功")
+        self.button("记录实际观察")
+        expect(self.q("[name=method]")).to_have_value("资料归档")
+        expect(self.q("[name=passed]")).to_have_value("")
+        expect(self.q(".trial-field select").first).to_have_value("yes")
+        expect(self.q(".trial-field select").last).to_have_value("no")
+        self.q("[name=title]").fill("补查归档条件")
+        self.q("[name=body]").fill("这次仅带原件，归档成功。")
+        self.q("[name=source]").fill("test-probe")
+        self.q("[name=passed]").select_option("yes")
+        self.submit()
+        expect(self.q(".samples b")).to_have_text(["3", "3", "3", "1"])
+        expect(self.q(".skill")).to_contain_text("还要独立复核")
+        expect(self.q("#check-skill")).to_have_count(0)
+
+    def test_trial_details_and_outcome_are_separate_from_the_prediction(self):
+        self.nav("skills")
+        self.q(".samples button").nth(3).click()
+        expect(self.q(".trial-facts")).to_contain_text("能够读回")
+        expect(self.q(".trial-facts")).to_contain_text("未通过")
+        expect(self.q(".trial-facts")).to_contain_text("3 种 → 2 种")
+        self.page.keyboard.press("Escape")
+        self.button("核对条件")
+        expect(self.q("#skill-result button")).to_have_count(0)
+        for box in self.q("#check-skill select").all():
+            box.select_option("yes")
+        before = self.session.store.read().head
+        self.button("核对条件")
+        self.button("登记这次结果")
+        expect(self.q(".trial-field")).to_have_count(3)
+        boxes = self.q(".trial-field select")
+        expect(boxes.nth(0)).to_have_value("")
+        expect(boxes.nth(1)).to_have_value("yes")
+        expect(boxes.nth(2)).to_have_value("yes")
+        expect(self.q("[name=passed]")).to_have_value("")
+        expect(self.q("[name=split]")).to_have_value("")
+        self.assertEqual(self.session.store.read().head, before)
+        self.q("[name=title]").fill("同版本的新反例")
+        self.q("[name=source]").fill("held-failure-001")
+        self.q("[name=body]").fill("读回一致，验收却未通过。")
+        self.q("[name=event]").fill("文件交付")
+        self.q("[name=split]").select_option("check")
+        self.q("[name=passed]").select_option("no")
+        boxes.first.select_option("yes")
+        self.submit()
+        expect(self.q(".skill")).to_contain_text("独立复核未通过")
+        expect(self.q(".skill .recheck")).to_contain_text("同版本的新反例")
+        expect(self.q(".transfer")).not_to_contain_text("同版本的新反例")
+        expect(self.q("#check-skill")).to_have_count(0)
+
+    def test_save_is_reachable_and_defaults_follow_the_session_clock(self):
+        from datetime import timedelta
+
+        self.session.clock = lambda: NOW + timedelta(minutes=21)
+        self.page.set_viewport_size({"width": 360, "height": 740})
+        self.button("记一笔")
+        expect(self.q("#save")).to_be_in_viewport()
+        expect(self.q("[name=time]")).to_have_value("2026-12-15T22:51")
+        self.q("[name=title]").fill("傍晚的练习")
+        self.q("[name=body]").fill("天还亮着。")
+        self.q("[name=event]").fill("记录一天")
+        self.q("[name=expression]").fill("0.7")
+        self.submit()
+        self.q(".entry").filter(has_text="傍晚的练习").click()
+        expect(self.q("#panel")).to_contain_text("对外表达 0.7")
+        expect(self.q("#panel")).to_contain_text("偏差未知")
+
+    def test_context_preview_charges_for_provenance(self):
+        self.nav("handover")
+        self.button("复核并预览")
+        expect(self.q(".packet-line")).to_have_count(3)
+        expect(self.q(".packet-result")).to_contain_text("实际使用情况未知")
+        expect(self.q(".packet-result pre")).to_contain_text('"source":"rule"')
+        self.q("[name=capacity]").fill("192")
+        expect(self.q(".packet-line")).to_have_count(0)
+        self.button("复核并预览")
+        expect(self.q(".packet-result")).to_contain_text("无法连同出处完整装入")
+        self.q("[name=bytes]").fill("0")
+        expect(self.q(".packet-form")).to_have_count(0)
+
+    def test_settings_budget_and_unavailable_assignee(self):
+        self.nav("handover")
+        expect(self.q("#receipts h2")).to_have_text("材料齐备")
+        expect(self.q(".stage").first).to_contain_text("周报交接的核对方法")
+        self.q("[name=bytes]").fill("1")
+        self.button("重新核对")
+        expect(self.q("#receipts h2")).to_have_text("交接受阻")
+        self.q("[name=bytes]").fill("4096")
+        self.button("重新核对")
+        expect(self.q("#receipts h2")).to_have_text("材料齐备")
+        self.nav("plugin")
+        self.q('[data-enable="contacts"]').uncheck()
+        expect(self.q(".nav-item[data-id=contacts]")).to_have_count(0)
+        self.nav("handover")
+        expect(self.q("#receipts h2")).to_have_text("部分完成")
+        self.q("[name=signed]").check()
+        expect(self.q("#receipts h2")).to_have_text("交接受阻")
+        self.nav("plugin")
+        self.button("暂停记忆")
+        expect(self.q("#main")).to_contain_text("已暂停")
+        expect(self.q("#find input")).to_be_disabled()
+        expect(self.q("[data-action=new]")).to_have_count(0)
+        self.button("恢复记忆")
+        expect(self.q("#find input")).to_be_enabled()
+        self.nav("home")
+        expect(self.q(".entry")).to_have_count(4)
+        expect(self.q(".promise")).to_have_count(0)
+
+    def test_small_screen_and_menu_focus(self):
+        for width in [1024, 800, 390, 320]:
+            self.page.set_viewport_size({"width": width, "height": 800})
+            self.assertLessEqual(
+                self.page.evaluate("document.documentElement.scrollWidth"), width
+            )
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.button("打开菜单")
+        expect(self.q("#rail [data-action=menu]")).to_be_focused()
+        self.page.keyboard.press("Tab")
+        self.assertTrue(
+            self.q("#rail").evaluate("el=>el.contains(document.activeElement)")
+        )
+        self.page.keyboard.press("Escape")
+        expect(self.q("#top [data-action=menu]")).to_be_focused()
+        for panel in ("map", "handover", "skills", "plugin", "diary", "home"):
+            self.nav(panel)
+            expect(self.q(".nav-item.selected")).to_have_attribute("data-id", panel)
+            expect(self.q("#main")).not_to_be_empty()
+            self.assertLessEqual(
+                self.page.evaluate("document.documentElement.scrollWidth"), 390
+            )
+            if panel == "map":
+                expect(self.q("#map-near")).to_be_visible()
+                self.q("#map-near .jump").first.click()
+                expect(self.q("#panel")).to_be_visible()
+                self.page.keyboard.press("Escape")
+
+    def test_changing_search_mode_clears_unmatched_rows(self):
+        field = self.q("#find input")
+        field.fill("鲸落")
+        field.press("Enter")
+        expect(self.q(".empty")).to_be_visible()
+        self.button("放宽")
+        expect(self.q(".record").filter(has_text="傍晚的鲸鱼云")).to_have_count(1)
+        self.button("精确")
+        expect(self.q(".record")).to_have_count(0)
+
+    def test_custom_reader_overlapping_navigation_and_custom_kind(self):
+        from lingshu.adapters.journal import MemoryStore
+        from lingshu.kernel import Registry, Scope
+        from lingshu.plugins.search import Shelf
+
+        reader = Shelf(
+            "map", "试验室", ("run", "other"), kind_labels=(("run", "小试验"),)
+        )
+        self.http.session = Session(
+            MemoryStore(Scope("lab", "a")),
+            registry=Registry((reader,)),
+            clock=lambda: NOW,
+        )
+        self.page.reload()
+        self.nav("part:map")
+        expect(self.q("#main h1")).to_have_text("试验室")
+        self.edit_new("map", "run", "试验记录", "第一次试验。", "试验室")
+        expect(self.q("[name=kind] option")).to_have_text(["小试验", "other"])
+        self.submit()
+        self.q(".record").click()
+        expect(self.q("#panel-title")).to_have_text("试验室 · 小试验")
+        self.button("看关系")
+        expect(self.q(".map-card")).to_have_count(1)
+        expect(self.q(".map-card")).to_contain_text("试验室")
+        expect(self.q("#main h1")).to_have_text("关系画布")
+
+    def test_large_event_stays_navigable_without_loading_every_hidden_row(self):
+        from lingshu.adapters.journal import MemoryStore
+        from lingshu.kernel import Change, Note, Scope
+
+        s = Session(MemoryStore(Scope("sample", "owner")), clock=lambda: NOW)
+        rows = tuple(
+            Change(
+                "add",
+                note=Note(
+                    f"r{i}",
+                    "diary",
+                    "message",
+                    f"观察 {i}",
+                    "今天的小树有变化。",
+                    "叶片",
+                    NOW,
+                    "self",
+                ),
+            )
+            for i in range(121)
+        )
+        s.engine().submit(rows, expected=s.store.read().head, token="one", known=NOW)
+        self.http.session = s
+        self.page.set_viewport_size({"width": 360, "height": 740})
+        self.page.reload()
+        expect(self.q(".hero-stats")).to_contain_text("121 条记忆")
+        self.button("逐条看")
+        expect(self.q(".entry")).to_have_count(50)
+        self.q(".timeline-items .row-pages select").first.select_option("2")
+        expect(self.q(".entry")).to_have_count(21)
+        self.nav("diary")
+        expect(self.q(".list .record")).to_have_count(50)
+        self.q(".list .row-pages select").last.select_option("2")
+        expect(self.q(".record").last).to_contain_text("观察 0")
+        self.q(".record").last.click()
+        expect(self.q("#panel .record")).to_have_count(0)
+        self.q(".related summary").click()
+        expect(self.q("#panel .record")).to_have_count(50)
+        self.q("#panel .row-pages [aria-label=下一页]").first.click()
+        expect(self.q("#panel .record").first).to_contain_text("观察 70")
+        self.assertLessEqual(self.q("#panel").evaluate("e=>e.scrollWidth"), 360)
+        self.page.keyboard.press("Escape")
+        expect(self.q(".list .record")).to_have_count(21)
+        self.assertLessEqual(
+            self.page.evaluate("document.documentElement.scrollWidth"), 360
+        )
+
+    def evolution(self, index, *, event=None):
+        if not self.q(".ev-nav").count():
+            self.nav("evolution")
+        self.q(f'[data-evo-tab="{index}"]').click()
+        if event:
+            self.q("#evo-event").select_option(event)
+
+    def test_evolution_schedule_trace_and_new_utterance(self):
+        self.nav("evolution")
+        expect(self.q("#ev-decision")).to_contain_text("确认周六的集合时间")
+        self.button("疑问")
+        expect(self.q("#ev-output")).to_contain_text("暂不修改")
+        expect(self.q("#ev-confirm")).to_have_count(0)
+        self.button("改期")
+        self.button("确认保存新版")
+        expect(self.q("#ev-output")).to_contain_text("找到后续版本")
+        expect(self.q("#ev-output")).to_contain_text("读书会改到五点")
+        self.q("#ev-output .jump").filter(has_text="读书会改到五点").first.click()
+        expect(self.q("#panel .original")).to_contain_text("周六读书会下午五点开始")
+        self.q("#panel summary").filter(has_text="查看变更时的原话").click()
+        expect(self.q("#panel .raw-message")).to_contain_text("读书会改到周六下午五点")
+
+    def test_conditional_name_preference_only_edits_the_reviewed_contact(self):
+        for kind, title, body in (
+            ("preference", "展览里的称呼", "只在会场叫我老张。"),
+            ("profile", "工作自述", "单位同事叫我张工。"),
+        ):
+            self.edit_new("contacts", kind, title, body, "参展")
+            self.submit()
+        before = self.session.store.read().head
+        said = "以后只有布展的时候，你可以叫我阿南，平时还是张工。"
+        self.edit_new("diary", "message", "称呼有变化", said, "参展")
+        self.button("只带原话和事项去核对")
+        expect(self.q(".ev-picks button")).to_have_count(1)
+        expect(self.q("#ev-decision")).to_contain_text("只在会场叫我老张")
+        expect(self.q("#ev-output")).not_to_contain_text("工作自述")
+        self.assertEqual(self.session.store.read().head, before)
+        self.q("#ev-confirm [name=title]").fill("布展时的称呼")
+        self.q("#ev-confirm [name=body]").fill("只在布展时叫我阿南，平时还是张工。")
+        self.button("确认保存新版")
+        self.q("#ev-output .jump").filter(has_text="布展时的称呼").first.click()
+        expect(self.q("#panel .original")).to_contain_text("只在布展时叫我阿南")
+        self.q("#panel summary").filter(has_text="查看变更时的原话").click()
+        expect(self.q("#panel .raw-message")).to_contain_text(said)
+        self.page.keyboard.press("Escape")
+        self.evolution(5, event="参展")
+        expect(self.q("#ev-feedback")).to_be_visible()
+        expect(self.q("[data-go=clear]")).to_have_count(0)
+
+    def test_regular_editor_suggests_without_writing_or_forcing_the_choice(self):
+        previous = self.session.store.read().head
+        self.edit_new("diary", "message", "一则新通知", "我撤回上一条", "读书会")
+        expect(self.q("#ev-suggestion")).to_contain_text("撤回")
+        self.q("#write textarea[name=body]").fill("我并没有撤回")
+        expect(self.q("#ev-suggestion")).to_be_hidden()
+        self.q("#write textarea[name=body]").fill("时间记错了，实际在五点")
+        self.button("只带原话和事项去核对")
+        expect(self.q("#ev-decision")).to_contain_text("更正会回到原记录")
+        self.q("#ev-change textarea").fill("需要改期吗？")
+        expect(self.q("#ev-confirm")).to_have_count(0)
+        self.assertEqual(self.session.store.read().head, previous)
+
+    def test_no_record_request_clears_a_previous_proposal_and_offers_no_save_prompt(
+        self,
+    ):
+        before = self.session.store.read().head
+        msg = "读书会改到周日。这条别记。"
+        self.edit_new("diary", "message", "新通知", msg, "临时事项")
+        expect(self.q("#ev-suggestion")).to_contain_text("不记录")
+        self.q("#write [name=event]").fill("读书会")
+        expect(self.q("#ev-suggestion")).to_contain_text("不记录")
+        expect(self.q("#ev-suggestion button")).to_have_count(0)
+        self.q("#write textarea[name=body]").fill("读书会改到周日。")
+        self.button("只带原话和事项去核对")
+        expect(self.q("#ev-confirm")).to_be_visible()
+        entry = self.q("#ev-change textarea")
+        entry.fill(msg)
+        expect(self.q("#ev-output")).to_contain_text("不记录")
+        expect(self.q("#ev-output")).not_to_contain_text("新记录")
+        expect(self.q("#ev-confirm")).to_have_count(0)
+        self.button("清空这次输入")
+        expect(entry).to_have_value("")
+        expect(entry).to_be_focused()
+        entry.fill("读书会改到周日。这消息尚未确认。")
+        expect(self.q("#ev-output")).to_contain_text("核实来源")
+        expect(self.q("#ev-confirm")).to_have_count(0)
+        self.assertEqual(self.session.store.read().head, before)
+
+    def test_changing_target_removes_previous_confirmation_immediately(self):
+        self.evolution(0, event="周报交接")
+        self.q("#ev-change textarea").fill("时间改到周日下午。")
+        self.q("#ev-change [type=submit]").click()
+        cards = self.q("[data-pick]")
+        cards.first.click()
+        expect(self.q("#ev-confirm")).to_be_visible()
+        pending = []
+        self.page.route("**/api", lambda route: pending.append(route))
+        with self.page.expect_request("**/api"):
+            cards.nth(1).click()
+        try:
+            self.assertEqual(self.q("#ev-confirm").count(), 0)
+        finally:
+            for route in pending:
+                route.continue_()
+            self.page.unroute("**/api")
+        expect(self.q("#ev-confirm")).to_be_visible()
+
+    def test_changing_group_while_reading_invalidates_pending_approval(self):
+        self.evolution(3, event="周报交接")
+        self.button("用它起草")
+        expect(self.q("#ev-groups fieldset")).to_have_count(2)
+        pending = []
+        self.page.route("**/api", lambda route: pending.append(route))
+        with self.page.expect_request("**/api"):
+            self.button("核对全部原文")
+        self.button("增加另一套依据")
+        with self.page.expect_response("**/api"):
+            pending.pop().continue_()
+        self.page.unroute("**/api")
+        expect(self.q("#ev-groups fieldset")).to_have_count(3)
+        # The old verification for two groups must never confirm the new draft.
+        self.assertEqual(self.q("#ev-publish").count(), 0)
+
+    def test_evolution_trace_levels_and_knowledge(self):
+        self.evolution(1, event="周报交接")
+        self.button("试查关联的交付试验")
+        expect(self.q("#ev-output")).to_contain_text("沿关联记录进入")
+        self.button("调阅这条结论")
+        expect(self.q("#ev-output")).to_contain_text("地址已取得")
+        expect(self.q("#ev-output")).not_to_contain_text("独立复核人已确认")
+        self.q("#ev-read [name=level][value=original]").check()
+        self.button("按预算调阅")
+        expect(self.q("#ev-output")).to_contain_text("原文已取得")
+        expect(self.q("#ev-output")).not_to_contain_text("独立复核人已确认")
+        self.q("#ev-read [name=level][value=evidence]").check()
+        self.q("#ev-read [name=capacity]").fill("2")
+        self.button("按预算调阅")
+        expect(self.q("#ev-output")).to_contain_text("阅读预算不足")
+        self.q("#ev-read [name=capacity]").fill("8192")
+        self.button("按预算调阅")
+        expect(self.q("#ev-output")).to_contain_text("独立复核人已确认")
+        self.button("整理成知识")
+        expect(self.q("#ev-groups fieldset")).to_have_count(2)
+        self.button("核对全部原文")
+        expect(self.q("#ev-publish")).to_be_visible()
+        self.q("#ev-entry [name=title]").fill("交接知识")
+        expect(self.q("#ev-publish")).to_have_count(0)
+        self.button("核对全部原文")
+        self.q("#ev-publish input").check()
+        self.button("存入图书馆")
+        expect(self.q("#ev-output")).to_contain_text("1 条已整理")
+        self.button("修订条目")
+        expect(self.q("#ev-entry [name=title]")).to_have_value("交接知识")
+        self.q("#ev-entry [name=body]").fill("第二版核对规则")
+        self.q("#ev-groups fieldset").last.get_by_role("button").click()
+        self.button("核对全部原文")
+        self.q("#ev-publish input").check()
+        self.button("保存新版")
+        expect(self.q("#ev-output")).to_contain_text("本版移出")
+        expect(self.q("#ev-output")).to_contain_text("已有新版")
+
+    def test_optional_originals_keep_target_and_report_unread_rows(self):
+        import json
+
+        self.page.set_viewport_size({"width": 375, "height": 850})
+        self.evolution(2, event="文件交付")
+        q = self.q
+        expect(q("#ev-extra")).to_be_hidden()
+        q("#ev-read [value=original]").check()
+        q("#ev-extra summary").click()
+        expect(q("#ev-choices input")).to_have_count(8)
+        target = q("#ev-read [name=target]").input_value()
+        q("#ev-batch").click()
+        expect(q("#ev-count")).to_contain_text("已选 8 条")
+        q("#ev-read [name=items]").fill("2")
+        self.button("按预算调阅")
+        expect(q("#ev-output")).to_contain_text("7 条超出")
+        expect(q("#ev-output .raw-message")).to_have_count(2)
+        expect(q(".ev-skipped li")).to_have_count(7)
+        expect(q("#ev-output .jump").first).to_have_attribute("data-id", target)
+        q("#ev-read [name=items]").fill("16")
+        self.button("按预算调阅")
+        expect(q("#ev-output")).to_contain_text("已按列合并字段")
+        expect(q("#ev-output .raw-message")).to_have_count(9)
+        expect(q("#ev-output .ev-clocks")).to_have_count(9)
+        q("#ev-output details:has(pre) summary").click()
+        wire = json.loads(q("#ev-output pre").inner_text())
+        originals = q("#ev-output .raw-message").all_inner_texts()
+        self.assertEqual(
+            [row[wire["columns"].index("body")] for row in wire["rows"]], originals
+        )
+        self.assertFalse(
+            self.page.evaluate("document.documentElement.scrollWidth>innerWidth")
+        )
+        q("#ev-read [name=capacity]").fill("1800")
+        guard = q("#ev-read [name=conserve]")
+        guard.check()
+        rect = guard.bounding_box()
+        self.assertGreaterEqual(min(rect["width"], rect["height"]), 24)
+        self.assertGreaterEqual(
+            q("#ev-batch").bounding_box()["y"], rect["y"] + rect["height"] + 4
+        )
+        self.button("按预算调阅")
+        expect(q("#ev-output .ev-usage")).to_be_visible()
+        counts = []
+        for value in q(".ev-usage b").all_text_contents():
+            items, _, _, used, _ = value.split()
+            counts.append((int(items), int(used)))
+        self.assertEqual(len(counts), 2)
+        self.assertGreaterEqual(counts[1][0], counts[0][0])
+        self.assertLessEqual(counts[1][1], counts[0][1])
+        self.assertLessEqual(counts[1][1], 1800)
+        self.assertLess(counts[0][1], 1800)
+        expect(q("#ev-output")).to_contain_text(f"限制在 {counts[0][1]} 字节内")
+        guard.uncheck()
+        self.button("按预算调阅")
+        expect(q("#ev-output .raw-message")).to_have_count(9)
+        expect(q("#ev-output")).not_to_contain_text("按逐条用量限制")
+        expect(q("#ev-output")).to_contain_text("直接观察")
+        next_target = q("#ev-choices input").first.input_value()
+        q("#ev-read [name=target]").select_option(next_target)
+        expect(q("#ev-choices :checked")).to_have_count(0)
+        expect(q("#ev-output .raw-message")).to_have_count(0)
+        q("#ev-extra summary").click()
+        q("#ev-batch").click()
+        q("#ev-read [value=address]").check()
+        expect(q("#ev-extra")).to_be_hidden()
+        self.button("按预算调阅")
+        expect(q("#ev-output")).to_contain_text("地址已取得")
+        expect(q("#ev-output .raw-message")).to_have_count(0)
+        self.evolution(2, event="周报交接")
+        q("#ev-read [value=original]").check()
+        expect(q("#ev-choices :checked")).to_have_count(0)
+        self.button("按预算调阅")
+        expect(q("#ev-output .raw-message")).to_have_count(1)
+
+    def test_evolution_checklist_and_negative_transfer(self):
+        self.evolution(4)
+        self.button("复核技能版本")
+        expect(self.q("#ev-output")).to_contain_text("存在反例")
+        self.q("#ev-pin input").check()
+        self.button("确认保存技能")
+        self.button("试用清单")
+        self.button("核对条件")
+        expect(self.q("#ev-test-out")).to_contain_text("条件未知")
+        sel = self.q("#ev-test select")
+        for i in range(sel.count()):
+            sel.nth(i).select_option("yes")
+        self.button("核对条件")
+        expect(self.q("#ev-test-out")).to_contain_text("未自动执行")
+        self.button("返回")
+        self.button("导出技能包")
+        value = self.q("#ev-package").input_value()
+        self.assertNotIn("test-1", value)
+        self.button("验证外来技能")
+        self.q("#ev-import [name=package]").fill(value)
+        self.button("用本地试验独立核对")
+        expect(self.q("#ev-output")).to_contain_text("迁移依据不足")
+        expect(self.q("#ev-pin")).to_have_count(0)
+
+    def test_transfer_replacement_and_reapproval_are_different(self):
+        from dataclasses import replace
+
+        from lingshu.kernel import Change, Horizon
+        from lingshu.plugins.assets import Recipe
+
+        engine = self.session.engine()
+        source = engine.snapshot(Horizon(NOW, NOW)).live["test-1"]
+        fields = tuple(k for k, _ in source.trial.inputs)
+        v1 = Recipe("回单确认", "v1", fields, fields[1:], ("读回。", "核对。"), "文件")
+        # Version labels have no ordering. Even a lower-looking unused label can
+        # be a replacement, while a previously approved version stays in history.
+        v2 = replace(
+            v1, version="next", required=fields, steps=("收取通知。", *v1.steps)
+        )
+
+        def put(*changes):
+            log = engine.store.read()
+            engine.submit(
+                changes, expected=log.head, known=NOW, token=f"test-{len(log.commits)}"
+            )
+            self.page.reload()
+            expect(self.q(".hero-copy")).to_be_visible()
+            self.evolution(4)
+
+        def sample(recipe, split, bits, passed, suffix=""):
+            k = f"{recipe.version}-{split}-{bits}{suffix}"
+            inputs = tuple(zip(fields, (c == "1" for c in bits), strict=True))
+            trial = replace(
+                source.trial,
+                method=recipe.name,
+                version=recipe.version,
+                split=split,
+                inputs=inputs,
+                passed=passed,
+            )
+            return Change(
+                "add",
+                note=replace(
+                    source, id=k, source=k, title=recipe.name, body=bits, trial=trial
+                ),
+            )
+
+        def receive(recipe):
+            self.button("验证外来技能")
+            self.q("#ev-file").set_input_files(
+                {
+                    "name": "checklist.json",
+                    "mimeType": "application/json",
+                    "buffer": recipe.pack().encode(),
+                }
+            )
+            expect(self.q("#ev-import textarea")).to_have_value(recipe.pack())
+            self.button("用本地试验独立核对")
+            expect(self.q("#ev-output")).to_contain_text("在本地验证迁移")
+
+        def save(button):
+            self.q("#ev-pin input").check()
+            self.button(button)
+            expect(self.q("#ev-output")).to_contain_text("1 项可用")
+
+        # The same observation (011) should succeed only for the earlier recipe.
+        put(
+            *(
+                sample(
+                    recipe,
+                    group,
+                    bits,
+                    bits == "111" or (recipe is v1 and bits == "011"),
+                )
+                for recipe in (v1, v2)
+                for group in ("learn", "check", "transfer")
+                for bits in ("111", "011", "101", "110")
+            )
+        )
+        receive(v1)
+        save("确认保存技能")
+        receive(v1)
+        expect(self.q("#ev-output")).to_contain_text("本版已经保存")
+        expect(self.q("#ev-pin")).to_have_count(0)
+        receive(v2)
+        expect(self.q("#ev-pin")).to_contain_text("替换当前的 v1")
+        save("确认保存新版本")
+        expect(self.q("#ev-extract option:checked")).to_contain_text("· next")
+        head = engine.store.read().head
+        receive(v1)
+        expect(self.q("#ev-output")).to_contain_text("已经换下的旧版")
+        expect(self.q("#ev-pin")).to_have_count(0)
+        receive(replace(v2, steps=("更改原做法。",)))
+        expect(self.q("#ev-output")).to_contain_text("请另设版本")
+        expect(self.q("#ev-pin")).to_have_count(0)
+        self.assertEqual(engine.store.read().head, head)
+        put(Change("withdraw", "next-transfer-110"))
+        expect(self.q("#ev-output")).to_contain_text("缺边界用例")
+        expect(self.q("[data-go^=test-], [data-go^=export-]")).to_have_count(0)
+        put(sample(v2, "transfer", "110", False, "-new"))
+        self.button("重新核对这套依据")
+        expect(self.q("#ev-pin")).to_contain_text("仅更新本次复核依据")
+        save("确认更新复核依据")
+        expect(self.q("[data-go^=test-]")).to_have_count(1)
+        expect(self.q("[data-go^=export-]")).to_have_count(1)
+
+    def test_home_followups_recompute_after_source_and_trial_changes(self):
+        from lingshu.kernel import Change
+
+        self.evolution(3, event="周报交接")
+        self.button("用它起草")
+        expect(self.q("#ev-groups fieldset")).to_have_count(2)
+        title = "这版周报有交付依据"
+        expect(self.q("#ev-entry [name=title]")).to_have_value(title)
+        self.button("核对全部原文")
+        self.q("#ev-publish input").check()
+        self.button("存入图书馆")
+        expect(self.q("#ev-output")).to_contain_text("1 条已整理")
+        self.evolution(5, event="周报交接")
+        labels = self.q(".ev-rank .jump").filter(has_text=title)
+        expect(labels).to_have_count(2)
+        self.assertEqual(len(set(labels.all_inner_texts())), 2)
+        self.evolution(4)
+        self.button("复核技能版本")
+        self.q("#ev-pin input").check()
+        self.button("确认保存技能")
+        expect(self.q("#ev-output")).to_contain_text("1 项可用")
+        self.nav("home")
+        expect(self.q(".ev-pending-row")).to_have_count(0)
+
+        def change(op, *ids):
+            engine = self.session.engine()
+            log = engine.store.read()
+            engine.submit(
+                tuple(Change(op, k) for k in ids),
+                expected=log.head,
+                token="mask" + str(len(log.commits)),
+                known=NOW,
+            )
+            self.page.reload()
+            expect(self.q(".hero-copy")).to_be_visible()
+
+        change("archive", "signed", "test-5")
+        hint = self.q(".ev-pending-row").filter(has_text=title)
+        expect(hint).to_contain_text("1/2 套前提齐全")
+        expect(self.q(".ev-pending-row")).to_have_count(2)
+        self.q(".ev-pending-row").filter(has_text="文件交付核验").click()
+        expect(self.q("#ev-output")).to_contain_text("需重新复核")
+        expect(self.q("[data-go^=test-]")).to_have_count(0)
+        self.nav("home")
+        hint.click()
+        expect(self.q("#ev-input")).to_contain_text("修订知识条目")
+        self.nav("home")
+        change("archive", "same")
+        expect(hint).to_contain_text("0/2 套前提齐全")
+        hint.click()
+        expect(self.q("#ev-trace")).to_be_visible()
+        expect(self.q("#ev-output")).to_contain_text("缺完整依据")
+        self.nav("home")
+        change("restore", "signed", "test-5", "same")
+        expect(self.q(".ev-pending-row")).to_have_count(0)
+
+    def test_evolution_attention_in_search_and_no_horizontal_overflow(self):
+        self.page.set_viewport_size({"width": 360, "height": 850})
+        self.evolution(5, event="周报交接")
+        self.q("#ev-feedback [name=target]").select_option("delivery")
+        self.q("#ev-feedback [name=deviation]").fill("1")
+        expect(self.q("#ev-factor")).to_contain_text("1.180")
+        self.button("保存关注")
+        expect(self.q(".ev-index.up")).to_contain_text("3 → 2")
+        for tab in range(6):
+            self.evolution(tab)
+            expect(self.q("#ev-input")).not_to_be_empty()
+            self.assertLessEqual(
+                self.page.evaluate("document.documentElement.scrollWidth"), 360
+            )
+        self.q("#find input").fill("周报交接")
+        self.q("#find input").press("Enter")
+        self.button("只看可用")
+        expect(self.q(".record").nth(1)).to_contain_text("核对方法")
+        self.button("按关注排序")
+        expect(self.q(".record").nth(1)).to_contain_text("有交付依据")
+        expect(self.q(".record").first).to_contain_text("小满")
+        self.assertLessEqual(
+            self.page.evaluate("document.documentElement.scrollWidth"), 360
+        )
+        self.evolution(5, event="周报交接")
+        self.q("#ev-feedback [name=target]").select_option("delivery")
+        self.button("取消关注设置")
+        expect(self.q("#ev-feedback")).to_contain_text("保存关注")
+        expect(self.q(".ev-index.up")).to_have_count(0)
+
+    def test_local_persistence_after_restart(self):
+        from tempfile import TemporaryDirectory
+
+        from lingshu.adapters.journal import FileStore
+        from lingshu.kernel import Scope
+
+        with TemporaryDirectory() as tmp:
+            scope = Scope("garden", "keeper")
+            self.http.session = Session(
+                FileStore(tmp, scope, create=True), clock=lambda: NOW
+            )
+            self.page.reload()
+            expect(self.q(".empty")).to_contain_text("还没有记录")
+            self.edit_new("diary", "event", "春日笔记", "阳台的小树发芽了。", "花园")
+            self.submit()
+            self.http.session = Session(FileStore(tmp, scope), clock=lambda: NOW)
+            self.page.reload()
+            self.q(".entry").click()
+            expect(self.q(".original")).to_have_text("阳台的小树发芽了。")
+
+    def network_example(self):
+        self.nav("network")
+        self.button("载入虚构示例")
+        expect(self.q("#net-inspector .net-id")).to_contain_text("策展人")
+        expect(self.q("#net-map [data-contact-relation]")).to_have_count(6)
+
+    def choose_network_option(self, selector, text):
+        field = self.q(selector)
+        option = field.locator("option").filter(has_text=text)
+        expect(option).to_have_count(1)
+        field.select_option(value=option.get_attribute("value"))
+
+    def test_network_example_distinguishes_names_and_subjects(self):
+        self.network_example()
+        head = self.session.store.read().head
+        curator = self.q("#net-controls [name=start]").input_value()
+        expect(self.q("#net-inspector .net-item-group b")).to_have_text(
+            ["自述", "互动", "承诺", "推断"]
+        )
+        self.q("#net-map [data-contact-relation]").filter(has_text="邀请").click()
+        expect(self.q("#net-inspector h2")).to_have_text("邀请")
+        self.q("#net-inspector .net-originals .jump").click()
+        expect(self.q("#panel .original")).to_have_text(
+            "策展人林舟邀请季青拍摄星河展览的布展过程。"
+        )
+        self.page.keyboard.press("Escape")
+        self.q("#net-controls [name=matter]").select_option(label="阅读小组")
+        expect(self.q("#net-summary")).to_contain_text("0 条关系")
+        expect(self.q("#net-inspector .net-id")).to_contain_text("策展人")
+        expect(self.q("#net-inspector .jump")).to_have_count(0)
+        expect(self.q("#net-map [data-contact-relation]")).to_have_count(0)
+
+        self.q("[data-net=directory]").click()
+        search = self.q(".net-dialog [type=search]")
+        search.fill("林舟")
+        rows = self.q(".net-person-row")
+        expect(rows).to_have_count(2)
+        expect(rows.filter(has_text="策展人")).to_have_count(1)
+        expect(rows.filter(has_text="志愿者")).to_have_count(1)
+        search.fill("小舟")
+        expect(rows).to_have_count(1)
+        expect(rows).to_contain_text("志愿者")
+        rows.get_by_role("button", name="设为中心").click()
+        expect(self.q("#net-inspector .net-id")).to_contain_text("志愿者")
+        self.assertNotEqual(curator, self.q("#net-controls [name=start]").input_value())
+        expect(self.q("#net-map [data-contact-relation]")).to_have_text(["推荐"])
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_network_reverse_link_remembers_requested_edge_within_limits(self):
+        self.network_example()
+        head = self.session.store.read().head
+        depth = self.q("#net-controls [name=max_depth]")
+        depth.select_option("0")
+        expect(self.q("#net-summary")).to_contain_text("0 条关系")
+        self.q("#net-inspector .net-item .jump").filter(
+            has_text="组照说明缺少日期"
+        ).click()
+        self.q("#net-backlinks summary").click()
+        self.q("#net-backlinks .net-ref").filter(has_text="审稿").click()
+        expect(self.q("#net-summary")).to_contain_text("未能定位选中的关系")
+        expect(depth).to_have_value("0")
+        expect(self.q("[data-contact-relation]")).to_have_count(0)
+        self.button("更多条件")
+        self.button("恢复默认")
+        expect(self.q("#net-inspector h2")).to_have_text("审稿")
+        expect(self.q("#net-summary")).not_to_contain_text("未能定位")
+        self.assertEqual(head, self.session.store.read().head)
+
+    def test_network_same_name_as_of_and_absent_person_require_explicit_choice(self):
+        from datetime import timedelta
+
+        self.network_example()
+        self.session.clock = lambda: NOW + timedelta(days=1)
+        self.page.reload()
+        self.nav("network")
+        self.q("#net-controls [name=matter]").select_option(label="阅读小组")
+        start = self.q("#net-controls [name=start]")
+        self.choose_network_option("#net-controls [name=start]", "志愿者")
+        volunteer = start.input_value()
+        expect(self.q("[data-contact-relation]")).to_have_text(["推荐"])
+        self.button("前一天")
+        expect(self.q("#at")).to_have_value("2026-12-15")
+        expect(start).to_have_value(volunteer)
+        expect(self.q("#net-inspector .net-id")).to_contain_text("志愿者")
+        self.q("#as-known").check()
+        expect(self.q("#time-ribbon")).to_contain_text("截至 2026.12.15")
+        expect(self.q("[data-contact-relation]")).to_have_text(["推荐"])
+        self.button("回到今天")
+        expect(self.q("#at")).to_have_value("2026-12-16")
+        self.button("新建人物")
+        self.q(".net-dialog [name=name]").fill("林舟")
+        self.button("建立人物卡")
+        expect(start).not_to_have_value(volunteer)
+        expect(self.q("#net-inspector .net-id")).not_to_contain_text("志愿者")
+        self.button("前一天")
+        expect(self.q(".net-welcome")).to_contain_text("原选的人物或事项在此时不可用")
+        expect(self.q("#net-map")).to_have_count(0)
+        expect(self.page.get_by_role("region", name="历史回看范围")).to_contain_text(
+            "2026.12.15"
+        )
+        self.page.set_viewport_size({"width": 320, "height": 740})
+        self.assertLessEqual(
+            self.page.evaluate("document.documentElement.scrollWidth"), 320
+        )
+        self.q("[name=choose]").select_option(value=volunteer)
+        expect(self.q("[name=subject] option:checked")).to_have_text("阅读小组")
+        self.button("查看所选范围")
+        expect(start).to_have_value(volunteer)
+        expect(self.q("[data-contact-relation]")).to_have_text(["推荐"])
+        expect(self.q("[data-net=edit]")).to_have_count(0)
+
+    def test_network_historical_missing_matter_cannot_choose_another_silently(self):
+        from datetime import timedelta
+
+        self.network_example()
+        self.session.clock = lambda: NOW + timedelta(days=1)
+        form = self.q("#net-controls")
+        start = form.locator("[name=start]").input_value()
+        target = (
+            form.locator("[name=target] option")
+            .filter(has_text="夏遥")
+            .get_attribute("value")
+        )
+        self.session.request(
+            {
+                "op": "work",
+                "head": self.session.store.read().head,
+                "config": self.session.config,
+                "input": {
+                    "action": "save_relation",
+                    "token": "today",
+                    "label": "复核",
+                    "matter": "临时复核",
+                    "left": start,
+                    "right": target,
+                    "symmetric": True,
+                    "evidence": [],
+                    "observation": "林舟与夏遥复核展签。",
+                },
+            }
+        )
+        self.page.reload()
+        self.nav("network")
+        form.locator("[name=matter]").select_option(label="临时复核")
+        expect(self.q("[data-contact-relation]")).to_have_text(["复核"])
+        self.button("前一天")
+        expect(self.q("[name=choose]")).to_have_value(start)
+        expect(self.q("[name=subject]")).to_have_value("")
+        self.button("查看所选范围")
+        expect(self.q("#net-map")).to_have_count(0)
+        self.q("[name=subject]").select_option(label="星河展览")
+        self.button("查看所选范围")
+        expect(self.q("[data-contact-relation]")).to_have_count(6)
+        expect(form.locator("[name=start]")).to_be_focused()
+
+    def test_network_path_direction_and_limits(self):
+        self.network_example()
+        self.choose_network_option("#net-controls [name=target]", "夏遥")
+        hint = self.q("#net-results .net-hint")
+        expect(hint).to_contain_text("最短路径 · 2 步")
+        expect(hint).to_contain_text("林舟 › 周禾 › 夏遥")
+        expect(self.q("#net-results .net-line")).to_contain_text(["合作", "委托"])
+        self.button("更多条件")
+        direction = self.q("#net-settings [name=direction]")
+        direction.select_option("in")
+        expect(hint).to_contain_text("未找到有据可查的路径")
+        expect(self.q("#net-map [data-contact-relation]")).to_have_count(0)
+        direction.select_option("out")
+        expect(hint).to_contain_text("最短路径 · 2 步")
+        steps = self.q("#net-settings [name=max_steps]")
+        steps.fill("1")
+        steps.press("Tab")
+        expect(hint).to_contain_text("已到查找上限")
+        expect(self.q("#net-summary")).to_contain_text("已检查 1 条")
+        expect(self.q("#net-results .net-line")).to_have_count(0)
+        self.button("恢复默认")
+        expect(hint).to_contain_text("最短路径 · 2 步")
+
+    def test_network_inline_observation_survives_link_and_pin_removal(self):
+        self.nav("contacts")
+        self.button("打开关系网")
+        for name in ("林芽", "唐宁"):
+            self.button("新建人物")
+            self.q(".net-dialog [name=name]").fill(name)
+            self.button("建立人物卡")
+            expect(self.q("#net-inspector h2")).to_have_text(name)
+        self.button("建立关系")
+        self.choose_network_option(".net-dialog [name=right]", "林芽")
+        self.q(".net-dialog [name=label]").fill("邀约")
+        self.q(".net-dialog [name=mode]").select_option("inline")
+        self.q(".net-dialog [name=matter]").fill("翻页工作坊")
+        body = "我听到唐宁请林芽参加翻页工作坊。"
+        self.q(".net-dialog [name=observation]").fill(body)
+        self.button("确认建立")
+        expect(self.q("#net-inspector h2")).to_have_text("邀约")
+        self.q("#net-inspector .net-originals .jump").click()
+        expect(self.q("#panel .original")).to_have_text(body)
+        self.page.keyboard.press("Escape")
+        self.button("撤回关系")
+        self.button("确认撤回关系")
+        expect(self.q("#net-summary")).to_contain_text("0 条关系")
+        expect(self.q("#net-inspector h2")).to_have_text("唐宁")
+        self.button("关联资料")
+        self.choose_network_option(".net-dialog [name=source]", "翻页工作坊")
+        expect(self.q(".net-preview")).to_have_text(body)
+        self.button("确认关联")
+        expect(self.q("#net-inspector .net-item-group b")).to_have_text("互动")
+        expect(self.q("#net-inspector .net-item .jump")).to_have_text("邀约")
+        self.q("#net-inspector [data-net=unpin]").click()
+        self.button("确认解除关联")
+        expect(self.q("#net-inspector")).to_contain_text("暂未关联此事项的资料")
+        self.nav("diary")
+        self.q(".record").filter(has_text="翻页工作坊").click()
+        expect(self.q("#panel .original")).to_have_text(body)
+
+    def test_network_disabling_readers_clears_open_graph(self):
+        self.network_example()
+        head = self.session.store.read().head
+        self.nav("plugin")
+        self.q("[data-enable=diary]").uncheck()
+        expect(self.q(".nav-item[data-id=diary]")).to_have_count(0)
+        self.nav("network")
+        expect(self.q("#net-summary")).to_contain_text("0 条关系")
+        expect(self.q("#net-inspector .net-item-group b")).to_have_text(
+            ["自述", "承诺"]
+        )
+        # Another tab changes the configuration while this one still has a selection.
+        other = self.page_at_home()
+        other.locator(".nav-item[data-id=plugin]").click()
+        other.locator("[data-enable=contacts]").uncheck()
+        expect(other.locator(".nav-item[data-id=network]")).to_have_count(0)
+        self.q("[data-net=directory]").click()
+        self.q(".net-dialog [type=search]").fill("林舟")
+        expect(self.q(".nav-item[data-id=network]")).to_have_count(0)
+        expect(self.q("#net-map, #net-inspector, .net-dialog")).to_have_count(0)
+        self.assertEqual(head, self.session.store.read().head)
+
+    def test_network_stale_save_keeps_only_typed_words_and_no_old_evidence(self):
+        self.network_example()
+        self.q("[data-contact-relation]").filter(has_text="邀请").click()
+        self.button("编辑关系")
+        expect(self.q(".net-preview")).to_contain_text("拍摄星河展览的布展过程")
+        self.q(".net-dialog [name=label]").fill("约拍草稿")
+        self.q(".net-dialog [name=mode]").select_option("inline")
+        draft = "这次还要拍展签。\n分两天拍，先核对。"
+        self.q(".net-dialog [name=observation]").fill(draft)
+        other = self.page_at_home()
+        other.locator('.nav-item[data-id="network"]').click()
+        other.locator("[data-net=add]").click()
+        other.locator(".net-dialog [name=name]").fill("场务")
+        other.get_by_role("button", name="建立人物卡").click()
+        expect(other.locator("[data-net=directory]")).to_contain_text("7")
+        head = self.session.store.read().head
+        self.button("保存新版本")
+        text = self.q("#net-draft")
+        expect(text).to_have_value("关系名称　约拍草稿\n亲历原文　" + draft)
+        expect(text).not_to_be_editable()
+        expect(self.q("#panel .net-preview")).to_have_count(0)
+        expect(self.q("#panel [type=submit]")).to_have_count(0)
+        expect(self.q("#panel")).not_to_contain_text("拍摄星河展览的布展过程")
+        self.button("已复制，刷新资料")
+        expect(self.q("[data-net=directory]")).to_contain_text("7")
+        expect(self.q("#net-draft")).to_have_count(0)
+        expect(self.q("[data-contact-relation]").filter(has_text="邀请")).to_have_count(
+            1
+        )
+        self.assertEqual(head, self.session.store.read().head)
+        other.close()
+
+    def test_network_stale_preview_drops_original_and_escape_clears_draft(self):
+        self.network_example()
+        self.q("[data-contact-relation]").filter(has_text="邀请").click()
+        self.button("编辑关系")
+        expect(self.q(".net-preview")).to_contain_text("拍摄星河展览的布展过程")
+        self.q(".net-dialog [name=label]").fill("交付核对")
+        self.session.request(
+            {
+                "op": "work",
+                "config": self.session.config,
+                "head": self.session.store.read().head,
+                "input": {"action": "save_person", "name": "场务", "token": "later"},
+            }
+        )
+        head = self.session.store.read().head
+        self.q("[name=evidence][value=contact-demo-review]").check()
+        expect(self.q("#net-draft")).to_have_value("关系名称　交付核对")
+        expect(self.q("#panel")).not_to_contain_text("拍摄星河展览的布展过程")
+        self.page.keyboard.press("Escape")
+        expect(self.q("#net-draft")).to_have_count(0)
+        expect(self.q("[data-net=directory]")).to_contain_text("7")
+        self.assertEqual(head, self.session.store.read().head)
+
+    def test_network_midnight_does_not_discard_name_draft_or_write_yesterday(self):
+        from datetime import timedelta
+
+        self.page.clock.install()
+        self.network_example()
+        head = self.session.store.read().head
+        self.button("新建人物")
+        self.q(".net-dialog [name=name]").fill("待核对人")
+        self.q(".net-dialog [name=caption]").fill("两份同名资料")
+        self.session.clock = lambda: NOW + timedelta(hours=2)
+        self.page.clock.fast_forward(2 * 60 * 60 * 1000)
+        expect(self.q("#net-draft")).to_have_value(
+            "姓名　待核对人\n辨认备注　两份同名资料"
+        )
+        expect(self.q("#panel-title")).to_contain_text("日期已变化")
+        self.button("已复制，刷新资料")
+        expect(self.q("#at")).to_have_value("2026-12-16")
+        expect(self.q("[data-net=directory]")).to_contain_text("6")
+        self.assertEqual(head, self.session.store.read().head)
+
+    def test_network_day_refresh_waits_for_ordinary_diary_form(self):
+        from datetime import timedelta
+
+        self.page.clock.install()
+        self.network_example()
+        self.edit_new("diary", "event", "临时试印", "稿件待确认。", "试印")
+        self.session.clock = lambda: NOW + timedelta(hours=2)
+        self.page.clock.fast_forward(2 * 60 * 60 * 1000)
+        expect(self.q("#write")).to_be_visible()
+        expect(self.q("#write [name=body]")).to_have_value("稿件待确认。")
+        self.page.keyboard.press("Escape")
+        expect(self.q("#at")).to_have_value("2026-12-16")
+        expect(self.q("[data-contact-relation]")).to_have_count(6)
+
+    def test_network_pause_closes_old_editor_without_draft_or_commit(self):
+        self.network_example()
+        head = self.session.store.read().head
+        self.button("新建人物")
+        self.q(".net-dialog [name=name]").fill("临时录入")
+        self.session.request(
+            {
+                "op": "configure",
+                "config": self.session.config,
+                "enabled": ["contacts", "diary", "library"],
+                "paused": True,
+            }
+        )
+        self.button("建立人物卡")
+        expect(self.q("#main")).to_contain_text("已暂停")
+        expect(self.q("#panel")).to_be_hidden()
+        expect(self.q("#net-draft")).to_have_count(0)
+        expect(self.q("[data-contact-relation]")).to_have_count(0)
+        self.assertEqual(head, self.session.store.read().head)
+
+    def test_network_mobile_list_and_keyboard_focus(self):
+        self.page.set_viewport_size({"width": 360, "height": 740})
+        self.network_example()
+        self.q("#net-results .net-text summary").click()
+        self.q("#net-results .net-line").filter(has_text="审稿").click()
+        expect(self.q("#net-inspector h2")).to_have_text("审稿")
+        expect(self.q("#net-inspector")).to_be_in_viewport()
+        self.q("#net-inspector .net-originals .jump").click()
+        expect(self.q("#panel .original")).to_contain_text("圈出两处缺失的拍摄日期")
+        self.page.keyboard.press("Escape")
+        self.q("#net-map [data-contact-person]").filter(has_text="摄影师").press(
+            "Shift+Enter"
+        )
+        expect(self.q("#net-inspector .net-id")).to_contain_text("摄影师")
+        expect(self.q("#net-map .cm-root")).to_contain_text("季青")
+        self.assertLessEqual(
+            self.page.evaluate("document.documentElement.scrollWidth"), 360
+        )
+
+    def timed_invitation(self, deadline):
+        """Give one of the parallel edges a deadline using the normal owner workflow."""
+        self.network_example()
+        start = self.q("#net-controls [name=start]").input_value()
+
+        def request(op, **payload):
+            return self.session.request(
+                {
+                    "op": op,
+                    "head": self.session.store.read().head,
+                    "config": self.session.config,
+                    "input": payload,
+                }
+            )
+
+        def current():
+            graph = request(
+                "contact_read", action="contact_network", start=start, matter="星河展览"
+            )
+            [edge] = [e for e in graph["edges"] if e["label"] == "邀请"]
+            return edge
+
+        edge = current()
+        request(
+            "work",
+            action="save_relation",
+            token="deadline",
+            previous=edge["edition"],
+            left=edge["left"],
+            right=edge["right"],
+            label=edge["label"],
+            symmetric=edge["symmetric"],
+            evidence=list(edge["evidence"]),
+            matter=edge["matter"],
+            until=deadline.isoformat(),
+        )
+        self.page.reload()
+        self.nav("network")
+        chip = self.q("#net-map [data-contact-relation]").filter(has_text="邀请")
+        expect(chip).to_have_count(1)
+        return chip, current
+
+    def test_network_backlinks_empty_last_page_after_expiry_is_not_no_links(self):
+        from datetime import timedelta
+
+        _, current = self.timed_invitation(NOW + timedelta(minutes=1))
+        edge = current()
+        for ix in range(16):
+            self.session.request(
+                {
+                    "op": "work",
+                    "head": self.session.store.read().head,
+                    "config": self.session.config,
+                    "input": {
+                        "action": "save_relation",
+                        "token": f"relation{ix}",
+                        "label": f"试验{ix}",
+                        "evidence": list(edge["evidence"]),
+                        **{
+                            k: edge[k] for k in ("matter", "left", "right", "symmetric")
+                        },
+                    },
+                }
+            )
+        self.page.reload()
+        self.nav("network")
+        expect(self.q("#net-summary")).to_contain_text("22 条关系")
+        self.q("#net-map [data-contact-relation]").filter(has_text="试验").first.click()
+        self.q("#net-inspector .net-originals .jump").click()
+        self.q("#net-backlinks summary").click()
+        links = self.q("#net-backlinks .net-ref")
+        expect(links).to_have_count(16)
+        self.session.clock = lambda: NOW + timedelta(minutes=2)
+        self.q("#net-backlinks").get_by_role("button", name="下一页").click()
+        expect(self.q("#net-backlinks")).to_contain_text("已返回第一页")
+        expect(links).to_have_count(16)
+        expect(links.filter(has_text="邀请")).to_have_count(0)
+
+    def test_network_click_rechecks_expiry_without_a_write(self):
+        from datetime import timedelta
+
+        chip, _ = self.timed_invitation(NOW + timedelta(minutes=1))
+        head = self.session.store.read().head
+        chip.click()
+        expect(self.q("#net-inspector h2")).to_have_text("邀请")
+        self.session.clock = lambda: NOW + timedelta(minutes=2)
+        chip.click()
+        expect(chip).to_have_count(0)
+        # The other relationship between the same people is still current.
+        expect(
+            self.q("#net-map [data-contact-relation]").filter(has_text="审稿")
+        ).to_be_visible()
+        expect(self.q("#net-inspector h2")).to_be_visible()
+        expect(
+            self.q("#net-inspector .net-line").filter(has_text="邀请")
+        ).to_have_count(0)
+        expect(self.q("#net-inspector [data-net=edit-link]")).to_have_count(0)
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_network_editor_converts_utc_without_losing_seconds(self):
+        from datetime import UTC, timedelta
+
+        deadline = (NOW + timedelta(hours=1, seconds=37)).astimezone(UTC)
+        chip, current = self.timed_invitation(deadline)
+        chip.click()
+        expect(self.q("#net-inspector .net-dates")).to_contain_text("23:30")
+        self.button("编辑关系")
+        expect(self.q(".net-dialog [name=until]")).to_have_value("2026-12-15T23:30")
+        self.button("保存新版本")
+        expect(self.q(".net-dialog")).to_have_count(0)
+        self.assertEqual(datetime.fromisoformat(current()["until"]), deadline)
+
+    def test_network_reverse_links_and_explicit_review_after_source_update(self):
+        from dataclasses import replace
+
+        from lingshu.kernel import Change, Horizon
+
+        self.network_example()
+        self.q("#net-map [data-contact-relation]").filter(has_text="审稿").click()
+        self.q("#net-inspector .net-originals .jump").click()
+        self.q("#net-backlinks summary").click()
+        linked = self.q("#net-backlinks .net-ref")
+        expect(linked).to_have_count(2)
+        expect(linked.first).to_contain_text("策展人")
+        linked.filter(has_text="审稿").click()
+        expect(self.q("#net-inspector h2")).to_have_text("审稿")
+        self.q("[data-contact-relation]").filter(has_text="邀请").click()
+        self.button("编辑关系")
+        expect(self.q("[name=evidence]:checked")).to_have_count(1)
+        self.q("[name=evidence][value=contact-demo-review]").check()
+        self.button("保存新版本")
+        expect(self.q("#net-inspector .net-originals .jump")).to_have_count(2)
+        engine = self.session.engine()
+        old = engine.snapshot(Horizon(NOW, NOW)).live["contact-demo-invite"]
+        engine.submit(
+            (
+                Change(
+                    "correct",
+                    old.id,
+                    replace(
+                        old,
+                        id="corrected",
+                        title="邀请原文更正",
+                        body="林舟邀请季青记录搭建。",
+                    ),
+                ),
+            ),
+            expected=self.session.store.read().head,
+            known=NOW,
+            token="corrected",
+        )
+        self.page.reload()
+        self.nav("network")
+        expect(self.q("[data-contact-relation]")).to_have_count(5)
+        self.q("[data-net-review] summary").click()
+        expect(self.q("[data-net-review]")).to_contain_text("邀请")
+        self.button("重新选原文")
+        # A correction must not silently turn A AND B into B.
+        expect(self.q("[name=evidence][value=contact-demo-review]")).to_be_visible()
+        expect(self.q("[name=evidence]:checked")).to_have_count(0)
+        expect(self.q(".net-dialog [type=submit]")).to_be_disabled()
+        self.q("[name=evidence][value=corrected]").check()
+        expect(self.q(".net-preview")).to_have_text("林舟邀请季青记录搭建。")
+        self.button("保存新版本")
+        expect(self.q("[data-contact-relation]")).to_have_count(6)
+        expect(self.q(".net-originals .jump")).to_have_text("邀请原文更正")
+
+    def test_network_dense_pages_and_single_selection_in_canvas(self):
+        def work(action, token, **args):
+            return self.session.request(
+                {
+                    "op": "work",
+                    "head": self.session.store.read().head,
+                    "config": self.session.config,
+                    "input": {"action": action, "token": token, **args},
+                }
+            )["ids"][0]
+
+        center = work("save_person", "center", name="校样台")
+        edges = []
+        for index in range(17):
+            name = f"试读者{index + 1}"
+            other = work("save_person", f"to{index}", name=name)
+            edges.append(
+                work(
+                    "save_relation",
+                    f"link{index}",
+                    left=center,
+                    right=other,
+                    matter="共读",
+                    label="试读",
+                    symmetric=False,
+                    evidence=[],
+                    observation=f"将样书送给{name}。",
+                )
+            )
+        self.page.reload()
+        self.nav("network")
+        expect(self.q("#net-summary")).to_contain_text("18 人 · 17 条关系")
+        expect(self.q("#net-map .cl-row")).to_have_count(8)
+        self.q("[data-cl-page=next]").click()
+        self.q("[data-cl-page=next]").click()
+        expect(self.q("#net-map .cl-row")).to_have_count(1)
+        last = self.q(".cl-row [data-contact-relation]")
+        self.assertEqual(last.get_attribute("data-contact-relation"), max(edges))
+        last.click()
+        expect(self.q(".net-originals .jump")).to_have_count(1)
+        self.button("关系图")
+        expect(self.q(".cm-label")).to_have_count(17)
+        selected = self.q(".cm-label[aria-pressed=true]")
+        expect(selected).to_have_attribute("data-contact-relation", max(edges))
+        self.button("分行核对")
+        expect(last).to_have_attribute("data-contact-relation", max(edges))
+        self.page.set_viewport_size({"width": 320, "height": 790})
+        self.assertLessEqual(
+            self.page.evaluate("document.documentElement.scrollWidth"), 320
+        )
+
+    def life_example(self):
+        self.nav("life")
+        self.q("[data-bio=example]").click()
+        expect(self.q("[data-life-source]")).to_have_count(7)
+        return self.q("#bio-person").input_value()
+
+    def diary_draft(self):
+        self.q("[data-bio=record]").click()
+        for name, value in {
+            "title": "一起查缺页",
+            "topic": "校对",
+            "matter": "补录",
+            "body": "两位沈青各自核对一遍页码。",
+            "participantRole": "初校",
+            "occurred": "2026-12-08T00:00",
+        }.items():
+            self.q(f"#panel [name={name}]").fill(value)
+        self.q("#panel [name=origin]").select_option("observed")
+
+    def test_life_day_topic_and_three_way_navigation_keep_the_exact_original(self):
+        curator = self.life_example()
+        head = self.session.store.read().head
+        expect(self.q("#bio-summary")).to_contain_text("7 条 · 5 天 · 3 类")
+        selected = self.q("[data-life-source][aria-pressed=true]")
+        expect(selected).to_have_attribute("data-life-source", "life-demo-scan")
+        self.button("类型优先")
+        expect(self.q("[data-life-branch]").first).to_have_attribute(
+            "data-life-branch", "topic"
+        )
+        self.q("#bio-inference").check()
+        expect(self.q("[data-life-source]")).to_have_count(8)
+        self.q("[data-life-source=life-demo-guess]").click()
+        expect(self.q("#bio-notes")).to_contain_text("仅供复核")
+        expect(self.q("[data-bio=edit]")).to_have_count(0)
+        self.q("[data-bio=open]").click()
+        self.q("#life-backlinks summary").click()
+        self.q("#life-backlinks .bio-switch").click()
+        expect(self.q("#bio-inference")).to_be_checked()
+        expect(selected).to_have_attribute("data-life-source", "life-demo-guess")
+        self.q("[data-life-open=life-demo-scan]").click()
+        expect(self.q(".original")).to_contain_text("半枚印章")
+        self.q("#life-backlinks summary").click()
+        linked = self.q("#life-backlinks .bio-switch")
+        expect(linked).to_have_count(3)
+        linked.filter(has_text="摄影志愿者").click()
+        expect(self.q("[data-life-source]")).to_have_count(2)
+        expect(selected).to_have_attribute("data-life-source", "life-demo-scan")
+        expect(self.q("#bio-notes")).to_contain_text("摄影人")
+        self.q("[data-bio=peer]").filter(has_text="修复师").click()
+        expect(self.q("#bio-person")).to_have_value(curator)
+        expect(self.q("#bio-notes")).to_contain_text("校核人")
+        self.q("[data-bio=network]").click()
+        expect(self.q("#net-controls [name=start]")).to_have_value(curator)
+        expect(self.q("#net-controls [name=matter] option:checked")).to_have_text(
+            "旧书修复"
+        )
+        self.q("[data-net=life]").click()
+        expect(self.q("#bio-person")).to_have_value(curator)
+        self.nav("diary")
+        self.q(".list-filters [data-id=life]").click()
+        expect(self.q("#bio-person")).to_have_value(curator)
+        self.assertEqual(head, self.session.store.read().head)
+
+    def test_life_narrow_filters_keep_input_and_reopen_the_selected_branch(self):
+        self.life_example()
+        self.page.set_viewport_size({"width": 320, "height": 700})
+        self.q("#bio-narrow").click()
+        for key in ("since", "through"):
+            self.q(f"#bio-filter [name={key}]").fill("2026-12-15")
+        self.q("#bio-filter [name=topic]").select_option(label="修复")
+        self.q("#bio-filter [name=matter]").select_option(label="旧书修复")
+        self.q("#bio-inference").focus()
+        self.page.keyboard.press("Space")
+        expect(self.q("[data-life-source]")).to_have_count(8)
+        expect(self.q("#bio-inference")).to_be_focused()
+        self.page.keyboard.press("Space")
+        expect(self.q("[data-life-source]")).to_have_count(7)
+        expect(self.q("#bio-filter [name=since]")).to_have_value("2026-12-15")
+        self.q("#bio-filter [type=submit]").click()
+        expect(self.q("[data-life-source]")).to_have_count(2)
+        self.q("#bio-narrow").click()
+        expect(self.q("#bio-narrow")).to_contain_text("已应用 4 项筛选")
+        self.q("[data-life-source=life-demo-check]").click()
+        expect(self.q("#bio-notes")).to_be_focused()
+        self.q("[data-life-fold=collapse]").click()
+        self.q("[data-bio=back]").click()
+        expect(self.q("[data-life-source=life-demo-check]")).to_be_focused()
+        self.q("#bio-person").focus()
+        self.page.keyboard.press("ArrowDown")
+        expect(self.q("#bio-person option:checked")).to_contain_text("学徒")
+        expect(self.q("#bio-person")).to_be_focused()
+        self.page.keyboard.press("ArrowDown")
+        expect(self.q("#bio-person option:checked")).to_contain_text("摄影志愿者")
+        self.assertLessEqual(
+            self.page.evaluate("document.documentElement.scrollWidth"), 320
+        )
+
+    def test_life_record_two_namesakes_edit_one_role_and_detach_only_that_person(self):
+        self.life_example()
+        count = len(self.session.store.read().commits)
+        self.page.set_viewport_size({"width": 360, "height": 720})
+        self.diary_draft()
+        self.q("[data-add-person]").click()
+        people = self.q("#panel [name=participant]")
+        option = people.last.locator("option").filter(has_text="摄影志愿者")
+        second = option.get_attribute("value")
+        people.last.select_option(second)
+        self.assertTrue(
+            people.last.locator("option:checked").inner_text().startswith("#")
+        )
+        # The first select remains enabled. Only the already chosen option is disabled.
+        expect(
+            people.first.locator("option:disabled").filter(has_text="摄影志愿者")
+        ).to_have_count(1)
+        self.q("#panel [name=participantRole]").last.fill("复校")
+        self.button("保存日记与角色")
+        expect(self.q("#bio-notes h2")).to_have_text("一起查缺页")
+        expect(self.q("#bio-notes")).to_contain_text("2026.12.08")
+        expect(self.q("#bio-notes")).to_contain_text("初校")
+        self.assertEqual(len(self.session.store.read().commits), count + 1)
+        anchor = self.q("[data-life-source][aria-pressed=true]").get_attribute(
+            "data-life-source"
+        )
+        self.q("[data-bio=peer]").click()
+        expect(self.q("#bio-person")).to_have_value(second)
+        expect(self.q("#bio-notes")).to_contain_text("复校")
+        self.q("[data-bio=edit]").click()
+        expect(self.q(".bio-preview p")).to_contain_text("核对一遍")
+        self.q("#panel [name=role]").fill("终校")
+        self.q("#panel [name=topic]").fill("收尾")
+        self.button("保存标注")
+        expect(self.q("#bio-notes")).to_contain_text("终校")
+        expect(self.q("#bio-notes")).to_contain_text("收尾")
+        self.q("[data-bio=detach]").click()
+        self.button("确认解除标注")
+        expect(self.q("[data-life-source]")).to_have_count(2)
+        self.choose_network_option("#bio-person", "古籍修复师")
+        self.q(f'[data-life-open="{anchor}"]').click()
+        self.q("#life-backlinks summary").click()
+        expect(self.q("#life-backlinks .bio-switch")).to_have_count(1)
+        expect(self.q("#life-backlinks .bio-switch")).to_contain_text("初校")
+        expect(self.q(".original")).to_have_text("两位沈青各自核对一遍页码。")
+
+    def test_life_original_picker_requires_explicit_person_and_cannot_duplicate(self):
+        self.life_example()
+        self.q("[data-life-open=life-demo-book]").click()
+        self.q("#life-backlinks summary").click()
+        self.button("为这篇原文标注人物")
+        expect(self.q("#panel [name=owner]")).to_have_value("")
+        expect(self.q(".bio-preview")).to_contain_text("交接单")
+        self.choose_network_option("#panel [name=owner]", "学徒")
+        self.q("#panel [name=topic]").fill("查阅")
+        self.q("#panel [name=role]").fill("接收记录")
+        self.button("关联到人物")
+        expect(self.q("#bio-person option:checked")).to_contain_text("学徒")
+        expect(self.q("#bio-notes")).to_contain_text("接收记录")
+        head = self.session.store.read().head
+        self.button("关联已有原文")
+        expect(self.q("#panel [type=submit]")).to_be_disabled()
+        self.q("#panel [name=search]").fill("花木记")
+        self.q("[data-bio-choice=life-demo-book]").click()
+        expect(self.q(".bio-preview")).to_contain_text("交接单")
+        self.q("#panel [name=role]").fill("重复标注")
+        self.button("关联到人物")
+        expect(self.q("#panel-message")).to_contain_text("已标注")
+        self.assertEqual(head, self.session.store.read().head)
+
+    def test_life_corrected_source_requires_manual_same_matter_reattribution(self):
+        from dataclasses import replace
+
+        from lingshu.kernel import Change, Horizon
+
+        self.life_example()
+        engine = self.session.engine()
+        old = engine.snapshot(Horizon(NOW, NOW)).live["life-demo-scan"]
+        engine.submit(
+            (
+                Change(
+                    "correct",
+                    old.id,
+                    replace(old, id="renewed", title="新题记", body="印章在右页。"),
+                ),
+            ),
+            expected=self.session.store.read().head,
+            token="renew",
+            known=NOW,
+        )
+        self.q("[data-action=reload]").click()
+        expect(self.q("[data-life-source]")).to_have_count(6)
+        self.q("[data-bio=review]").click()
+        self.q("[data-replace]").click()
+        expect(self.q("[data-bio-choice=renewed]")).to_have_count(1)
+        expect(self.q("[data-bio-choice=life-demo-lesson]")).to_have_count(0)
+        expect(self.q("#panel [type=submit]")).to_be_disabled()
+        self.q("[data-bio-choice=renewed]").click()
+        expect(self.q(".bio-preview")).to_contain_text("印章在右页")
+        self.button("确认换绑")
+        expect(self.q("#bio-notes h2")).to_have_text("新题记")
+        expect(self.q("#bio-notes")).to_contain_text("校核人")
+        expect(self.q("[data-bio=peer]")).to_have_count(0)
+        expect(self.q("[data-bio=review]")).to_have_count(0)
+        self.choose_network_option("#bio-person", "摄影志愿者")
+        expect(self.q("[data-bio=review]")).to_be_visible()
+        expect(self.q("[data-life-source=renewed]")).to_have_count(0)
+
+    def test_life_disabled_plugins_history_and_no_fallback_to_another_person(self):
+        self.life_example()
+        self.nav("diary")
+        self.q("#at").fill("2026-12-14")
+        expect(self.q("#time-ribbon")).to_be_visible()
+        self.nav("life")
+        expect(self.q(".bio-empty")).to_contain_text("没有可见人物")
+        expect(self.q("[data-bio=add]")).to_have_count(0)
+        self.q("#time-ribbon [data-action=today]").click()
+        expect(self.q("[data-life-source]")).to_have_count(7)
+        self.nav("plugin")
+        self.q("[data-enable=diary]").uncheck()
+        expect(self.q(".nav-item[data-id=diary]")).to_have_count(0)
+        self.nav("life")
+        expect(self.q(".bio-warning")).to_contain_text("停用")
+        expect(self.q("[data-life-source]")).to_have_count(1)
+        expect(self.q("[data-bio=record]")).to_have_count(0)
+        expect(self.q("[data-bio=review]")).to_have_count(0)
+        self.nav("plugin")
+        self.q("[data-enable=contacts]").uncheck()
+        expect(self.q(".nav-item[data-id=life]")).to_have_count(0)
+        expect(self.q(".nav-item[data-id=network]")).to_have_count(0)
+
+    def test_life_clock_advance_removes_a_role_without_hiding_the_original(self):
+        from datetime import timedelta
+
+        restorer = self.life_example()
+        recorder = (
+            self.q("#bio-person option")
+            .filter(has_text="记录者")
+            .get_attribute("value")
+        )
+        self.session.request(
+            {
+                "op": "work",
+                "head": self.session.store.read().head,
+                "config": self.session.config,
+                "input": {
+                    "action": "save_relation",
+                    "left": restorer,
+                    "right": recorder,
+                    "label": "同席核对",
+                    "matter": "旧书修复",
+                    "symmetric": True,
+                    "evidence": ["life-demo-check"],
+                    "until": (NOW + timedelta(minutes=3)).isoformat(),
+                    "token": "new-term",
+                },
+            }
+        )
+        self.q("[data-action=reload]").click()
+        line = self.q("[data-life-source=life-demo-check]")
+        expect(line).to_contain_text("同席核对")
+        head = self.session.store.read().head
+        self.session.clock = lambda: NOW + timedelta(minutes=5)
+        self.q("[data-life-open=life-demo-check]").click()
+        expect(self.q(".original")).to_contain_text("侧光复查")
+        expect(line).not_to_contain_text("同席核对")
+        expect(self.q("#bio-notes")).not_to_contain_text("记录者")
+        self.assertEqual(self.session.store.read().head, head)
+
+    def delay_life_reply(self, op):
+        request = self.session.request
+        seen, send = threading.Event(), threading.Event()
+        self.addCleanup(send.set)
+
+        def delayed(data):
+            result = request(data)
+            if data["op"] == op and not seen.is_set():
+                seen.set()
+                send.wait(15)
+            return result
+
+        self.session.request = delayed
+        return seen, send
+
+    def test_life_late_original_cannot_overwrite_new_diary_draft(self):
+        self.life_example()
+        seen, send = self.delay_life_reply("detail")
+        self.q("[data-life-open=life-demo-scan]").click()
+        self.assertTrue(seen.wait(4))
+        try:
+            self.diary_draft()
+            with self.page.expect_response(
+                lambda r: r.request.post_data_json["op"] == "detail"
+            ):
+                send.set()
+        finally:
+            send.set()
+        # Perform another operation after the pending browser task has settled.
+        self.q("[data-add-person]").click()
+        expect(self.q("#panel [name=title]")).to_have_value("一起查缺页")
+        expect(self.q(".original")).to_have_count(0)
+
+    def test_life_late_save_cannot_dismiss_a_different_form(self):
+        self.life_example()
+        self.diary_draft()
+        seen, send = self.delay_life_reply("work")
+        self.button("保存日记与角色")
+        self.assertTrue(seen.wait(4))
+        try:
+            self.page.keyboard.press("Escape")
+            expect(self.q("#panel form[aria-busy=true]")).to_be_visible()
+            expect(self.q("#panel .panel-head button")).to_be_disabled()
+        finally:
+            send.set()
+        expect(self.q("#panel")).not_to_be_visible()
+        expect(self.q("#bio-notes h2")).to_have_text("一起查缺页")
+        self.q("[data-bio=record]").click()
+        expect(self.q("#panel [name=title]")).to_have_value("")
+
+    def test_life_stale_writer_keeps_typed_words_only_until_dialog_is_closed(self):
+        self.life_example()
+        self.diary_draft()
+        self.session.request(
+            {
+                "op": "work",
+                "head": self.session.store.read().head,
+                "config": self.session.config,
+                "input": {
+                    "action": "save_person",
+                    "name": "另一张卡",
+                    "token": "other",
+                },
+            }
+        )
+        head = self.session.store.read().head
+        self.button("保存日记与角色")
+        draft = self.q("#net-draft")
+        expect(draft).to_be_visible()
+        self.assertIn("两位沈青各自核对", draft.input_value())
+        self.assertIn("初校", draft.input_value())
+        self.assertNotIn("古籍修复师", draft.input_value())
+        expect(self.q("#panel [type=submit]")).to_have_count(0)
+        self.page.keyboard.press("Escape")
+        expect(self.q("#net-draft")).to_have_count(0)
+        expect(self.q("#bio-person option").filter(has_text="另一张卡")).to_have_count(
+            1
+        )
+        self.assertEqual(head, self.session.store.read().head)
+
+    def test_life_dense_page_counts_same_titles_and_shared_source_navigation(self):
+        from lingshu.kernel import Change, Horizon, Note
+        from lingshu.plugins.contact_records import Experience, Relation, annotate
+
+        first = self.life_example()
+        second = (
+            self.q("#bio-person option")
+            .filter(has_text="摄影志愿者")
+            .get_attribute("value")
+        )
+        e = self.session.engine()
+        view = e.snapshot(Horizon(NOW, NOW))
+        batch = []
+        for i in range(25):
+            k = f"line-{i:02d}"
+            note = Note(
+                k,
+                "diary",
+                "event",
+                "合校页码",
+                f"第 {i + 1} 行",
+                "合校",
+                NOW,
+                k,
+                origin="observed",
+            )
+            batch.extend(
+                [
+                    Change("add", note=note),
+                    annotate(view, k, Experience(first, k, "合校", "校核人", "校勘")),
+                ]
+            )
+        for i in range(18):
+            rel = Relation(first, second, f"核对第{i}处", "合校", False, ("line-24",))
+            batch.append(annotate(view, f"role-{i}", rel))
+        e.submit(tuple(batch), expected=view.head, known=NOW, token="extra")
+        self.q("[data-action=reload]").click()
+        expect(self.q("#bio-summary")).to_contain_text("32 条")
+        self.q("#bio-filter [name=topic]").select_option(label="校勘")
+        self.q("#bio-filter [type=submit]").click()
+        expect(self.q("#bio-pages")).to_contain_text("同组待续")
+        expect(self.q("[data-life-source]")).to_have_count(24)
+        self.assertEqual(len(set(self.q(".lt-title").all_text_contents())), 24)
+        self.q("[data-bio=next]").click()
+        expect(self.q("#bio-pages")).to_contain_text("承上页")
+        expect(self.q("[data-life-source]")).to_have_count(1)
+        expect(self.q("#bio-notes")).to_contain_text("关系依据 × 18")
+        expect(self.q("#bio-notes")).to_contain_text("19 种")
+        self.q("[data-bio=peer]").click()
+        expect(self.q("#bio-person")).to_have_value(second)
+        expect(self.q("#bio-notes")).to_contain_text("line-24")
+        self.q("[data-bio=peer]").click()
+        expect(self.q("#bio-person")).to_have_value(first)
+        expect(self.q("[data-life-source=line-24]")).to_have_attribute(
+            "aria-pressed", "true"
+        )
+        self.q("[data-bio=open]").click()
+        expect(self.q("#panel .original")).to_have_text("第 25 行")
+        self.q("#net-backlinks summary").click()
+        expect(self.q("#net-backlinks .net-ref")).to_have_count(16)
+        self.q("#net-backlinks").get_by_role("button", name="下一页").click()
+        expect(self.q("#net-backlinks .net-ref")).to_have_count(2)
+
+    def test_life_start_from_diary_create_first_card_and_attach_without_name_matching(
+        self,
+    ):
+        self.nav("diary")
+        self.q(".list-filters [data-id=life]").click()
+        expect(self.q(".bio-empty")).to_contain_text("先建立一张人物卡")
+        self.button("新建人物")
+        self.q("#panel [name=name]").fill("我")
+        self.q("#panel [name=caption]").fill("合成人物")
+        self.button("建立人物卡")
+        expect(self.q("#bio-summary")).to_contain_text("0 条")
+        self.nav("home")
+        self.button("逐条看")
+        self.q('.entry[data-id="home"]').click()
+        self.q("#life-backlinks summary").click()
+        self.button("为这篇原文标注人物")
+        self.choose_network_option("#panel [name=owner]", "合成人物")
+        self.q("#panel [name=topic]").fill("行程")
+        self.q("#panel [name=role]").fill("报平安的人")
+        self.button("关联到人物")
+        expect(self.q("#bio-summary")).to_contain_text("1 条")
+        expect(self.q("[data-life-source=home]")).to_contain_text("报平安的人")
+        expect(self.q("#bio-tree")).not_to_contain_text("我到家了。")
+
+    def prepare_map_records(self):
+        from datetime import timedelta
+
+        from lingshu.kernel import Change, Note
+
+        when = NOW - timedelta(minutes=10)
+        engine = self.session.engine()
+
+        def note(key, title, part="diary", at=when, **kwargs):
+            return Note(
+                key,
+                part,
+                {"diary": "event", "library": "claim", "contacts": "profile"}[part],
+                title,
+                "合成原文 " + key,
+                "合成校样",
+                at,
+                key,
+                origin="observed",
+                **kwargs,
+            )
+
+        def fact(key, title, *paths):
+            return note(key, title, "library", paths=paths)
+
+        notes = (
+            note("map-base", "旧底稿"),
+            note("map-old", "旧校样", paths=(("map-base",),)),
+            note("map-expired", "临时签收单", until=NOW - timedelta(minutes=5)),
+            fact("map-history", "按旧版复核", ("map-old", "map-expired")),
+            note("map-arch", "归档凭据"),
+            fact("map-proof", "依据仅存于归档", ("map-arch",)),
+            note("map-twin-a", "同一张单据"),
+            note("map-twin-b", "同一张单据"),
+            fact("map-twins", "有两张同名单据", ("map-twin-a",), ("map-twin-b",)),
+            fact("map-other", "另有当前凭据", ("map-arch",), ("map-twin-a",)),
+            note("map-p1", "合成隐匿甲", "contacts"),
+            note("map-p2", "合成隐匿乙", "contacts"),
+            note("map-no", "合成隐匿反证", "contacts", against=("map-mask",)),
+            fact("map-mask", "联系记录支持的判断", ("map-p1", "map-p2")),
+        )
+        engine.submit(
+            tuple(Change("add", note=n) for n in notes),
+            expected=self.session.store.read().head,
+            known=when,
+            token="canvas-fixtures",
+        )
+        engine.submit(
+            (
+                Change("archive", "map-arch"),
+                Change("change", "map-old", note("map-new", "新校样", at=NOW)),
+            ),
+            expected=self.session.store.read().head,
+            known=NOW,
+            token="replace-map-edition",
+        )
+        self.page.reload()
+        expect(self.q(".hero-copy")).to_be_visible()
+
+    def test_map_older_editions_are_read_only_endpoints(self):
+        self.prepare_map_records()
+        head = self.session.store.read().head
+        self.nav("map")
+        self.q("#map-topic").select_option("map-history")
+        expect(self.q(".gate.missing")).to_have_count(1)
+        expect(self.q(".map-card.history-ref")).to_have_count(2)
+        expect(self.q('#world [data-id="map-expired"]')).to_contain_text("已到期")
+        expect(self.q('#map-topic option[value="map-old"]')).to_have_count(0)
+        expect(
+            self.q('#world [data-id="map-new"], #world [data-id="map-base"]')
+        ).to_have_count(0)
+        self.button("试算遗忘")
+        expect(self.q("#world [data-history-ref][data-mask]")).to_have_count(0)
+        self.q('#world [data-history-ref][data-id="map-old"]').click()
+        expect(self.q("#panel .original")).to_have_text("合成原文 map-old")
+        expect(
+            self.q("#panel [data-action=withdraw], #panel [data-action=focus]")
+        ).to_have_count(0)
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_map_archive_keeps_support_distinct_from_retrieval(self):
+        self.prepare_map_records()
+        self.nav("map")
+        self.q("#map-topic").select_option("map-proof")
+        expect(self.q(".gate.restricted[data-focus=map-proof]")).to_contain_text(
+            "调阅受限"
+        )
+        expect(self.q(".map-card.target")).to_contain_text("调阅受限")
+        self.button("按预算复核")
+        expect(self.q("#review-plan")).to_contain_text("无法从当前可取用")
+        self.page.keyboard.press("Escape")
+        self.q("#map-topic").select_option("map-other")
+        expect(self.q(".gate.restricted[data-focus=map-other]")).to_have_count(1)
+        expect(self.q(".gate.clear[data-focus=map-other]")).to_have_count(1)
+        expect(self.q(".map-card.target")).not_to_contain_text("调阅受限")
+
+    def test_map_hidden_support_and_objections_remain_distinct(self):
+        self.prepare_map_records()
+        self.nav("plugin")
+        self.q("[data-enable=contacts]").uncheck()
+        expect(self.q(".nav-item[data-id=contacts]")).to_have_count(0)
+        self.nav("map")
+        self.q("#map-topic").select_option("map-mask")
+        expect(self.q("#world .gap")).to_have_count(2)
+        expect(self.q("#world")).to_contain_text("2 项依据不可见")
+        expect(self.q("#world")).to_contain_text("反证不可见")
+        expect(self.q("#world [data-history-ref]")).to_have_count(0)
+        rendered = self.q(".board").inner_html()
+        for hidden in ("map-p1", "map-p2", "map-no", "合成隐匿"):
+            self.assertNotIn(hidden, rendered)
+
+    def test_map_same_title_and_keyboard_route(self):
+        self.prepare_map_records()
+        self.nav("map")
+        self.q("#map-topic").select_option("map-twins")
+        labels = (
+            self.q("#map-topic option").filter(has_text="同一张单据").all_inner_texts()
+        )
+        self.assertEqual(len(set(labels)), 2)
+        for key in ("map-twin-a", "map-twin-b"):
+            expect(self.q(f'#world [data-id="{key}"]')).to_contain_text(key)
+        self.q(".gate").first.focus()
+        self.page.keyboard.press("Enter")
+        expect(self.q("#map-routes button")).to_be_focused()
+        self.page.keyboard.press("Enter")
+        expect(self.q("#world .target")).to_be_focused()
+        self.q(".gate").first.press("Home")
+        expect(self.q("#world .target")).to_be_focused()
+
+    def test_map_mobile_simulation_updates_the_same_routes(self):
+        self.page.set_viewport_size({"width": 375, "height": 810})
+        head = self.session.store.read().head
+        self.nav("map")
+        self.button("试算遗忘")
+        near = self.q('#map-near [data-id="same"]')
+        near.click()
+        expect(near).to_contain_text("还原")
+        expect(near).to_be_focused()
+        expect(self.q('[data-mask="same"]')).to_have_attribute("aria-pressed", "true")
+        expect(self.q("#map-near")).to_contain_text("试算中断")
+        expect(self.q(".gate.missing")).to_have_count(1)
+        self.button("清空试算")
+        expect(self.q("#map-near")).not_to_contain_text("试算中断")
+        expect(near).to_contain_text("移去")
+        expect(self.q(".gate.missing")).to_have_count(0)
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_book_then_exhibition_can_both_load_with_existing_people(self):
+        book = self.life_example()
+        self.nav("network")
+        expect(self.q("[data-net=example]")).to_be_visible()
+        self.button("载入虚构示例")
+        expect(self.q("#net-inspector .net-id")).to_contain_text("策展人")
+        expect(self.q("#net-map [data-contact-relation]")).to_have_count(6)
+        expect(self.q("[data-net=example]")).to_have_count(0)
+        self.nav("life")
+        expect(self.q("#bio-person")).to_have_value(book)
+        expect(self.q("[data-life-source]")).to_have_count(7)
+        expect(self.q("[data-bio=example]")).to_have_count(0)
+
+    def test_exhibition_then_book_preserves_people_and_only_loads_once(self):
+        self.network_example()
+        start = self.q("#net-controls [name=start]").input_value()
+        self.life_example()
+        expect(self.q("[data-bio=example]")).to_have_count(0)
+        self.nav("network")
+        expect(self.q("#net-controls [name=start]")).to_have_value(start)
+        expect(self.q("#net-map [data-contact-relation]")).to_have_count(6)
+        expect(self.q("[data-net=example]")).to_have_count(0)
+        self.page.reload()
+        expect(self.q(".hero-copy")).to_be_visible()
+        self.nav("life")
+        expect(self.q("#bio-person")).to_be_visible()
+        expect(self.q("[data-bio=example]")).to_have_count(0)
+
+    def test_atlas_first_screen_counts_and_cross_component_bands(self):
+        self.page.goto("about:blank")
+        self.page.goto(self.http.origin + "/")
+        expect(self.q(".atlas-context")).to_contain_text("24 条记忆")
+        expect(self.q("[data-atlas-event]")).to_have_count(7)
+        expect(self.q("#atlas-notes h3")).to_have_text("周报交接")
+        expect(self.q(".atlas-note")).to_have_count(6)
+        edges = self.q(".atlas-bands path")
+        expect(edges).to_have_count(11)
+        for part, n in [("library", 3), ("contacts", 3), ("diary", 18)]:
+            expect(self.q(f"[data-atlas-part={part}]")).to_contain_text(f"{n} 条")
+            values = self.q(f"[data-atlas-link={part}]").evaluate_all(
+                "list=>list.map(x=>Number(x.dataset.count))"
+            )
+            self.assertEqual(sum(values), n)
+            expect(self.q(f"[data-rhythm-count={part}]")).to_have_text(str(n))
+        expect(self.q("#atlas-scope")).not_to_contain_text("保留读回与内容核对")
+        self.q(".atlas-note[data-id=delivery]").click()
+        expect(self.q(".original")).to_contain_text("保留读回与内容核对")
+        self.page.keyboard.press("Escape")
+        self.q(".atlas-jump button").click()
+        expect(self.q("#map-topic")).to_have_value("delivery")
+        expect(self.q(".gate")).to_have_count(2)
+
+    def test_atlas_day_filter_has_no_effect_on_the_evidence_horizon(self):
+        head = self.session.store.read().head
+        self.nav("atlas")
+        for date, count in [(12, 11), (13, 0), (14, 4), (15, 9)]:
+            expect(self.q(f'[data-rhythm-day="2026-12-{date}"]')).to_have_attribute(
+                "data-total", str(count)
+            )
+        self.q('[data-rhythm-day="2026-12-15"]').click()
+        self.q("[data-atlas-part=library]").click()
+        expect(self.q("#atlas-filters")).to_contain_text("图书馆 · 2 条")
+        expect(self.q("[data-atlas-event]")).to_have_count(2)
+        self.q("[data-atlas-event]").filter(has_text="周报交接").click()
+        expect(self.q(".atlas-note")).to_have_count(1)
+        expect(self.q("#at")).to_have_value("2026-12-15")
+        self.q(".atlas-jump button").click()
+        expect(self.q(".gate")).to_have_count(2)
+        expect(self.q("#world [data-id=rule]")).to_be_visible()
+        self.nav("atlas")
+        self.q('[data-rhythm-day="2026-12-13"]').click()
+        expect(self.q(".atlas-bands path, .atlas-note")).to_have_count(0)
+        expect(self.q("#atlas-flows")).to_contain_text("此范围没有记录")
+        self.q("[data-atlas-reset]").press("Enter")
+        expect(self.q(".atlas-note")).to_have_count(6)
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_atlas_month_keyboard_and_out_of_window_reset(self):
+        self.nav("atlas")
+        self.q('[data-rhythm-span="30"]').click()
+        expect(self.q(".rh-day")).to_have_count(30)
+        last = self.q('[data-rhythm-day="2026-12-15"]')
+        last.press("ArrowLeft")
+        expect(self.q('[data-rhythm-day="2026-12-14"]')).to_be_focused()
+        self.page.keyboard.press("Enter")
+        expect(self.q("#atlas-filters")).to_contain_text("2026.12.14 · 4 条")
+        self.q('[data-rhythm-day="2026-11-16"]').click()
+        expect(self.q("#atlas-filters")).to_contain_text("0 条")
+        self.q('[data-rhythm-span="7"]').click()
+        expect(self.q(".rh-day")).to_have_count(7)
+        expect(self.q("[data-atlas-reset]")).to_be_hidden()
+        expect(self.q("[data-atlas-event]")).to_have_count(7)
+
+    def test_atlas_historical_edition_and_return_to_live(self):
+        self.nav("atlas")
+        self.button("前一天")
+        expect(self.q("#at")).to_have_value("2026-12-14")
+        self.q("#as-known").check()
+        expect(self.q("#time-ribbon")).to_contain_text("截至 2026.12.14")
+        self.q("[data-atlas-event]").filter(has_text="读书会").click()
+        expect(self.q(".atlas-note[data-id=club-old]")).to_contain_text("原定三点")
+        expect(self.q(".atlas-note[data-id=club], [data-action=new]")).to_have_count(0)
+        self.button("回到今天")
+        expect(self.q("#at")).to_have_value("2026-12-15")
+        self.q("[data-atlas-event]").filter(has_text="读书会").click()
+        expect(self.q(".atlas-note[data-id=club-old]")).to_have_count(0)
+        expect(self.q(".atlas-note[data-id=club]")).to_be_visible()
+
+    def test_atlas_locate_card_and_open_people_views(self):
+        self.button("逐条看")
+        self.q(".entry[data-id=home]").click()
+        self.button("在全景中定位")
+        expect(self.q(".atlas-note[aria-current=true]")).to_have_attribute(
+            "data-id", "home"
+        )
+        expect(self.q("#atlas-notes h3")).to_have_text("今天报到")
+        self.q(".atlas-note[aria-current=true]").click()
+        expect(self.q(".original")).to_have_text("我到家了。")
+        self.page.keyboard.press("Escape")
+        self.button("按人物读日记")
+        expect(self.q(".nav-item[data-id=life]")).to_have_attribute(
+            "aria-current", "page"
+        )
+        self.nav("atlas")
+        self.button("查看联系人关系")
+        expect(self.q(".nav-item[data-id=network]")).to_have_attribute(
+            "aria-current", "page"
+        )
+
+    def test_atlas_narrow_view_keyboard_and_pagination(self):
+        self.page.set_viewport_size({"width": 320, "height": 760})
+        self.nav("atlas")
+        row = self.q("[data-atlas-event]").filter(has_text="文件交付")
+        row.press("Enter")
+        expect(self.q("#atlas-notes")).to_be_focused()
+        expect(self.q(".atlas-note")).to_have_count(6)
+        self.button("下一页记忆")
+        expect(self.q(".atlas-note")).to_have_count(3)
+        expect(self.q(".atlas-note[data-id=test-1]")).to_be_visible()
+        self.button("上一页记忆")
+        self.q("[data-atlas-back]").press("Enter")
+        expect(row).to_be_focused()
+        self.assertLessEqual(
+            self.page.evaluate("document.documentElement.scrollWidth"), 320
+        )
+
+    def test_atlas_paged_events_ignore_inactive_editions_and_raw_markup(self):
+        from lingshu.kernel import Change, Note
+
+        engine = self.session.engine()
+        strange = "<strong>本地事项</strong>"
+        engine.submit(
+            (
+                Change(
+                    "add",
+                    note=Note(
+                        "extra-atlas",
+                        "diary",
+                        "event",
+                        "补充记录",
+                        "合成原文",
+                        strange,
+                        NOW,
+                        "local",
+                        origin="observed",
+                    ),
+                ),
+            ),
+            expected=self.session.store.read().head,
+            known=NOW,
+            token="atlas-page",
+        )
+        self.page.reload()
+        expect(self.q(".hero-copy")).to_be_visible()
+        self.nav("atlas")
+        expect(self.q("[data-atlas-event]")).to_have_count(7)
+        expect(self.q(".atlas-right")).to_contain_text(strange)
+        expect(self.q(".atlas-right strong")).to_have_count(0)
+        self.button("下一页事项")
+        expect(self.q("[data-atlas-event]")).to_have_count(1)
+        expect(self.q("#atlas-notes h3")).to_have_text("文件交付")
+        self.button("上一页事项")
+        expect(self.q("[data-atlas-event]")).to_have_count(7)
+
+    def test_atlas_disabling_plugins_clears_selection_and_totals(self):
+        self.nav("atlas")
+        self.q("[data-atlas-part=contacts]").click()
+        expect(self.q("#atlas-filters")).to_contain_text("联系人 · 3 条")
+        self.nav("plugin")
+        for part in ("contacts", "library", "diary"):
+            self.q(f"[data-enable={part}]").uncheck()
+            expect(self.q(f".nav-item[data-id={part}]")).to_have_count(0)
+            if part == "contacts":
+                self.nav("atlas")
+                expect(
+                    self.q("[data-atlas-part=contacts], [data-rhythm-count=contacts]")
+                ).to_have_count(0)
+                expect(self.q(".atlas-context")).to_contain_text("21 条记忆")
+                expect(self.q("#atlas-scope")).not_to_contain_text("小满负责复核周报")
+                expect(self.q("[data-atlas-reset]")).to_be_hidden()
+                self.nav("plugin")
+        self.nav("atlas")
+        expect(self.q("#atlas-flows")).to_contain_text("尚未启用记忆部件")
+        expect(
+            self.q(".atlas-note, .atlas-bands path, [data-action=new]")
+        ).to_have_count(0)
+        self.q("#atlas-flows [data-id=plugin]").click()
+        expect(self.q("[data-enable=diary]")).not_to_be_checked()
+
+    def test_atlas_first_entry_in_empty_local_session(self):
+        from lingshu.adapters.journal import MemoryStore
+        from lingshu.kernel import Scope
+
+        self.http.session = Session(
+            MemoryStore(Scope("example", "local")), clock=lambda: NOW
+        )
+        self.page.reload()
+        expect(self.q("#at")).to_have_value("2026-12-15")
+        self.nav("atlas")
+        expect(self.q("#atlas-notes")).to_be_hidden()
+        self.button("前一天")
+        expect(self.q("#atlas-flows")).to_contain_text("还没有可见记忆")
+        expect(self.q("[data-action=new]")).to_have_count(0)
+        self.button("回到今日全景")
+        self.button("记下第一笔")
+        self.q("[name=part]").select_option("diary")
+        self.q("[name=kind]").select_option("event")
+        self.q("[name=title]").fill("运回一箱书")
+        self.q("[name=body]").fill("合成读书记录")
+        self.q("[name=event]").fill("读书分享")
+        self.submit()
+        expect(self.q("#atlas-notes h3")).to_have_text("读书分享")
+        expect(self.q(".atlas-bands path")).to_have_attribute("data-count", "1")
+        self.q(".atlas-note").click()
+        expect(self.q(".original")).to_have_text("合成读书记录")
+
+    def test_atlas_waits_for_editor_then_expires_without_journal_change(self):
+        from datetime import timedelta
+
+        from lingshu.kernel import Change, Note
+
+        self.session.engine().submit(
+            (
+                Change(
+                    "add",
+                    note=Note(
+                        "temporary",
+                        "diary",
+                        "event",
+                        "临时材料",
+                        "短期观察",
+                        "临时事项",
+                        NOW,
+                        "local",
+                        origin="observed",
+                        until=NOW + timedelta(seconds=6),
+                    ),
+                ),
+            ),
+            expected=self.session.store.read().head,
+            known=NOW,
+            token="atlas-expiry",
+        )
+        head = self.session.store.read().head
+        self.page.reload()
+        expect(self.q(".hero-copy")).to_be_visible()
+        self.nav("atlas")
+        expect(self.q(".atlas-context")).to_contain_text("25 条记忆")
+        self.edit_new("diary", "event", "暂不保存", "草稿原文", "起草")
+        self.session.clock = lambda: NOW + timedelta(seconds=10)
+        self.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(self.q("[name=body]")).to_have_value("草稿原文")
+        self.page.keyboard.press("Escape")
+        expect(self.q(".atlas-context")).to_contain_text("24 条记忆")
+        expect(self.q("#atlas-flows")).not_to_contain_text("临时事项")
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_atlas_late_entry_counts_once_on_the_beijing_occurrence_day(self):
+
+        from lingshu.kernel import Change, Note
+
+        # UTC Dec 12, Beijing Dec 13, learned on Dec 15. All three dates differ.
+        observed = datetime(2026, 12, 12, 16, 30, tzinfo=UTC)
+        late = Note(
+            "late-diagram",
+            "diary",
+            "event",
+            "清早补录",
+            "合成补记原文",
+            "夜班交接",
+            observed,
+            "local",
+            origin="observed",
+        )
+        self.session.engine().submit(
+            (Change("add", note=late),),
+            expected=self.session.store.read().head,
+            known=NOW,
+            token="atlas-backfill",
+        )
+        self.page.reload()
+        expect(self.q(".hero-copy")).to_be_visible()
+        self.nav("atlas")
+        for day, n in [(12, 11), (13, 1), (15, 9)]:
+            expect(self.q(f'[data-rhythm-day="2026-12-{day}"]')).to_have_attribute(
+                "data-total", str(n)
+            )
+        self.q('[data-rhythm-day="2026-12-13"]').click()
+        expect(self.q(".atlas-note")).to_have_count(1)
+        expect(self.q(".atlas-note")).to_have_attribute("data-id", "late-diagram")
+        expect(self.q(".atlas-note")).to_contain_text("00:30")
+        self.button("前一天")
+        expect(self.q("#at")).to_have_value("2026-12-14")
+        expect(self.q('[data-rhythm-day="2026-12-13"]')).to_have_attribute(
+            "data-total", "1"
+        )
+        self.q("#as-known").check()
+        expect(self.q("#time-ribbon")).to_contain_text("截至 2026.12.14")
+        expect(self.q('[data-rhythm-day="2026-12-13"]')).to_have_attribute(
+            "data-total", "0"
+        )
+        expect(self.q("#atlas-scope")).not_to_contain_text("夜班交接")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

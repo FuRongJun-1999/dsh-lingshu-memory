@@ -1,0 +1,167 @@
+"""Owner requests shared by the CLI and local studio. Only explicit decisions write."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+
+from .kernel import Horizon, Rejected
+from .kernel.ledger import sequence
+from .kernel.model import check, parse_time
+from .plugins import (
+    assets,
+    attention,
+    changes,
+    contact_actions,
+    inquiry,
+    knowledge,
+    levels,
+)
+
+
+def _fields(data, required=(), optional=()):
+    check(set(required) <= data.keys() <= set(required) | set(optional), "fields")
+    return data
+
+
+def _followups(view, *, learned=None):
+    # Summary only. Never publish, perform or restore anything as a side effect.
+    return {
+        "entries": [asdict(item) for item in knowledge.pending(view)],
+        "skills": assets.pending(view, learned=learned),
+    }
+
+
+def run(engine, request, *, expected, now):
+    """Use the host's current scope and clock. Historical contact views are read-only. No implicit writes."""
+    check(type(request) is dict and type(request.get("action")) is str, "request")
+    args = dict(request)
+    action = args.pop("action")
+    if action in contact_actions.READ or action in contact_actions.WRITE:
+        return contact_actions.run(engine, action, args, expected=expected, now=now)
+    if action in ("set_attention", "clear_attention"):
+        if action == "set_attention":
+            _fields(
+                args,
+                ("target", "preference", "deviation", "days", "token"),
+                ("previous",),
+            )
+            return asdict(attention.record(engine, expected=expected, now=now, **args))
+        _fields(args, ("id", "token"))
+        return asdict(attention.clear(engine, expected=expected, now=now, **args))
+    if action == "pin_skill":
+        _fields(args, ("package", "mode", "fingerprint", "token", "previous"))
+        recipe = assets.unpack(args.pop("package"))
+        return asdict(assets.pin(engine, recipe, expected=expected, now=now, **args))
+    if action == "confirm_change":
+        _fields(
+            args,
+            ("event", "message", "target", "fingerprint", "token"),
+            ("title", "body", "due"),
+        )
+        if args.get("due") is not None:
+            args["due"] = parse_time(args["due"])
+        return asdict(changes.confirm(engine, expected=expected, now=now, **args))
+    if action in ("preview_entry", "publish_entry"):
+        extra = ("token", "fingerprint") if action == "publish_entry" else ()
+        _fields(
+            args, ("event", "title", "body", "paths", *extra), ("previous", "max_bytes")
+        )
+        options = {k: args.pop(k) for k in extra}
+        args["paths"] = tuple(sequence(p) for p in sequence(args["paths"]))
+        draft = knowledge.Draft(**args)
+        if action == "publish_entry":
+            return asdict(
+                knowledge.publish(engine, draft, expected=expected, now=now, **options)
+            )
+    view = engine.snapshot(Horizon(now, now))
+    check(view.head == expected, "stale_snapshot")
+    if action == "suggest":
+        _fields(args, ("event", "message"), ("focus", "limit"))
+        result = asdict(changes.suggest(view, **args))
+    elif action == "followups":
+        _fields(args)
+        result = _followups(view)
+    elif action == "attention":
+        _fields(args)
+        result = {"signals": [asdict(s) for s in attention.active(view)]}
+    elif action == "compare_attention":
+        _fields(args, ("phrase",), ("limit", "max_bytes"))
+        result = attention.compare(engine, view, **args)
+    elif action == "catalog":
+        _fields(args)
+        result = {"assets": [asdict(row) for row in assets.catalog(view)]}
+    elif action in ("extract_skill", "review_transfer", "reevaluate_skill"):
+        report = None
+        if action == "extract_skill":
+            _fields(args, ("name", "version", "steps", "boundary"))
+            args["steps"] = sequence(args["steps"])
+            recipe = assets.extract(view, **args)
+            mode = "local"
+        elif action == "review_transfer":
+            _fields(args, ("package",))
+            recipe = assets.unpack(args["package"])
+            mode = "transfer"
+        else:
+            _fields(args, ("id",))
+            selected = assets.edition(view, args["id"])
+            check(selected.status == "recheck", "recheck")
+            recipe, mode, report = selected.recipe, selected.mode, selected.audit
+        if report is None:
+            report = assets.audit(view, recipe, mode=mode)
+        placement = assets.placement(view, recipe, report, mode=mode)
+        result = {
+            "package": recipe.pack(),
+            "mode": mode,
+            "audit": asdict(report),
+            "placement": asdict(placement) if placement else None,
+        }
+    elif action == "export_skill":
+        _fields(args, ("id",))
+        result = {"package": assets.active(view, args["id"]).recipe.pack()}
+    elif action == "use_skill":
+        _fields(args, ("id", "version", "values"))
+        result = assets.inspect(view, **args)
+    elif action == "page":
+        _fields(args, ("event",))
+        result = {"entries": [asdict(row) for row in knowledge.page(view, **args)]}
+    elif action == "preview_entry":
+        result = asdict(knowledge.preview(view, draft))
+    elif action == "collect":
+        _fields(
+            args,
+            ("event", "targets", "level"),
+            (
+                "max_bytes",
+                "max_items",
+                "max_states",
+                "max_tokens",
+                "optional",
+                "packing",
+            ),
+        )
+        args["targets"] = sequence(args["targets"])
+        args["optional"] = sequence(args.get("optional", []))
+        result = asdict(levels.collect(view, levels.Request(**args)))
+    elif action == "trace":
+        _fields(
+            args,
+            ("event",),
+            ("targets", "conditions", "related", "max_steps", "max_depth", "max_hits"),
+        )
+        for name in ("targets", "related"):
+            if name in args:
+                args[name] = sequence(args[name])
+        conditions = sequence(args.get("conditions", []))
+        check(
+            len(conditions) <= 16 and all(type(c) is dict for c in conditions),
+            "condition",
+        )
+        args["conditions"] = tuple(
+            inquiry.Condition(**_fields(c, ("term",), ("part", "kind", "origin")))
+            for c in conditions
+        )
+        result = asdict(inquiry.trace(view, inquiry.Request(**args)))
+    else:
+        raise Rejected("action")
+    engine.validate(view)
+    return result
