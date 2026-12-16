@@ -121,6 +121,273 @@ class BrowserTests(unittest.TestCase):
         row.locator(f'[data-term="{side}"]').click()
         expect(self.q(".cat-chip").filter(has_text=text)).to_have_count(1)
 
+    def _book_session(self):
+        self.nav("search")
+        self.button("载入书坊示例")
+        self._facet("session", "day2")
+        self.button("续接会话")
+        expect(self.q(".nb-log li")).to_have_count(2)
+
+    def _book_clip(self, target, memo, *, short=False):
+        self.q(f'.nb-log [data-note=detail][data-ref="{target}"]').click()
+        if short:
+            self.q(".original").evaluate("""el=>{
+                const text=el.firstChild;
+                window.getSelection().setBaseAndExtent(text,0,text,text.data.indexOf('，'));
+            }""")
+        self.button("加入笔记")
+        self.q("#note-editor [name=remark]").fill(memo)
+        self.button("保存笔记")
+        expect(self.q("#note-tools")).to_contain_text("查看笔记")
+        self.page.keyboard.press("Escape")
+
+    def test_notebook_exact_quote_and_source_highlight_after_reopen(self):
+        from lingshu.kernel import Note
+
+        self._recall_store(
+            Note(
+                "proof",
+                "diary",
+                "message",
+                "原稿",
+                "开卷📘\r\n同一句\n同一句",
+                "核对",
+                NOW,
+                "original",
+            )
+        )
+        self.nav("diary")
+        self.q(".record").first.click()
+        self.q(".original").evaluate("""el=>{
+            const n=el.firstChild;
+            window.getSelection().setBaseAndExtent(n, n.data.length-3, n, n.data.length);
+        }""")
+        self.button("加入笔记")
+        expect(self.q(".nb-citation blockquote")).to_have_text("同一句")
+        self.q("#note-editor [name=session]").select_option("+")
+        self.q("#note-editor [name=newSession]").fill("第一卷")
+        self.q("#note-editor [name=locator]").fill("第七页")
+        self.q("#note-editor [name=follow]").fill("对照朱批")
+        self.button("保存笔记")
+        self.button("查看笔记 · 1")
+        expect(self.q(".nb-sheet")).to_have_count(1)
+        self.page.reload()
+        self.nav("notebook")
+        expect(self.q(".nb-sheet")).to_contain_text("第七页")
+        expect(self.q(".nb-sheet")).to_contain_text("对照朱批")
+        expect(self.q(".nb-cite")).to_contain_text("第 3 行")
+        self.q(".nb-cite").click()
+        expect(self.q(".original mark")).to_have_text("同一句")
+        self.assertEqual(
+            self.q(".original mark").evaluate("el=>el.previousSibling.data"),
+            "开卷📘\r\n同一句\n",
+        )
+        self.q(".original mark").evaluate("""el=>{
+            window.getSelection().selectAllChildren(el);
+        }""")
+        self.button("加入笔记")
+        self.button("保存笔记")
+        expect(self.q(".nb-error")).to_contain_text("已保存同一选段")
+        self.button("查看笔记 · 1")
+        expect(self.q(".nb-sheet")).to_have_count(1)
+
+    def test_notebook_bookmark_survives_reload_and_native_continuation_uses_correct_session(
+        self,
+    ):
+        self._book_session()
+        self.q(".nb-log [data-note=mark]").first.click()
+        expect(self.q(".nb-position")).to_contain_text("后面还有 1 条")
+        self.button("在本会话记一笔")
+        expect(self.q("#write")).to_contain_text("demo-day2")
+        self.q("#write [name=title]").fill("交接后续")
+        self.q("#write [name=body]").fill("今天收到修复照片。")
+        self.submit()
+        expect(self.q(".original")).to_contain_text("收到修复照片")
+        expect(self.q(".cat-metadata")).to_contain_text("demo-day2")
+        self.page.keyboard.press("Escape")
+        self.page.reload()
+        self.nav("notebook")
+        self.q(".nb-groups button").filter(has_text="demo-day1").click()
+        expect(self.q(".nb-log li")).to_have_count(4)
+        expect(self.q(".nb-log")).not_to_contain_text("交接后续")
+        self.q(".nb-groups button").filter(has_text="demo-day2").click()
+        expect(self.q(".nb-position")).to_contain_text("后面还有 2 条")
+        self.button("接着读")
+        expect(self.q(".nb-log")).to_contain_text("交接后续")
+        self.button("清除停留位置")
+        expect(self.q(".nb-position")).to_have_count(0)
+        self._search("收到修复照片")
+        expect(self.q(".cat-chip")).to_contain_text("demo-day2")
+
+    def test_notebook_explicit_selection_filter_and_download_preserve_boundaries(self):
+        self._book_session()
+        self._book_clip("life-demo-check", "接缝批注", short=True)
+        self._book_clip("life-demo-scan", "影像批注")
+        self.q(".nb-tabs [data-note=clips]").click()
+        expect(self.q(".nb-sheet")).to_have_count(2)
+        sheets = self.q(".nb-sheet").filter(has_text="接缝批注")
+        sheets.locator("[name=nb-select]").check()
+        self.button("生成续接单")
+        expect(self.q(".nb-report")).to_contain_text("1 / 1")
+        text = self.q("#nb-document").input_value()
+        self.assertIn("沈师傅用侧光复查", text)
+        self.assertNotIn("许禾", text)
+        self.assertNotIn("影像", text)
+        self.assertIn("life-demo-check", text)
+        with self.page.expect_download() as dl:
+            self.button("下载 Markdown")
+        self.assertEqual(dl.value.path().read_bytes(), text.encode("utf8"))
+        self.page.keyboard.press("Escape")
+        self.button("取消勾选")
+        self.q("#note-find input").fill("影像批注")
+        self.q("#note-find input").press("Enter")
+        expect(self.q(".nb-sheet")).to_have_count(1)
+        self.button("生成续接单")
+        expect(self.q(".nb-report")).to_contain_text("1 / 1")
+        self.assertNotIn("接缝批注", self.q("#nb-document").input_value())
+        self.assertIn("影像批注", self.q("#nb-document").input_value())
+        self.page.keyboard.press("Escape")
+        self.button("清空筛选")
+        self.button("生成续接单")
+        expect(self.q(".nb-report")).to_contain_text("2 / 2")
+        self.q("#nb-limit").select_option("1024")
+        expect(self.q(".nb-report")).to_contain_text("超出预算")
+
+    def test_notebook_manual_paste_is_literal_and_later_assignment_is_explicit(self):
+        self._recall_store()
+        self.nav("notebook")
+        self.button("摘录外部内容")
+        form = self.q("#note-editor")
+        form.locator("[name=title]").fill("资料名 <甲>")
+        form.locator("[name=body]").fill('记得核对 <img src="file">')
+        self.button("保存笔记")
+        expect(form.locator("[name=locator]")).to_be_focused()
+        form.locator("[name=locator]").fill("第二册·页十二")
+        form.locator("[name=remark]").fill("这是引文")
+        self.button("保存笔记")
+        expect(self.q(".nb-sheet")).to_contain_text("转述待核")
+        expect(self.q(".nb-sheet img")).to_have_count(0)
+        self.q(".nb-sheet [data-note=edit]").click()
+        form.locator("[name=session]").select_option("+")
+        form.locator("[name=newSession]").fill("原稿补录")
+        self.button("保存笔记")
+        expect(self.q(".nb-session")).to_contain_text("原稿补录")
+        self.button("生成续接单")
+        expect(self.q(".nb-report")).to_contain_text("0 / 1")
+        expect(self.q("[data-note=copy]")).to_be_disabled()
+        self.q("#nb-retold").check()
+        expect(self.q(".nb-report")).to_contain_text("1 / 1")
+        self.assertIn("手动转述，尚未核实", self.q("#nb-document").input_value())
+        self.page.keyboard.press("Escape")
+        self.button("标为已处理")
+        expect(self.q(".nb-sheet [data-note=done]")).to_have_text("恢复跟进")
+        self.button("生成续接单")
+        expect(self.q(".nb-report")).to_contain_text("已处理 1")
+        self.page.keyboard.press("Escape")
+        self.q(".nb-sheet [data-note=forget]").click()
+        self.button("确认移除")
+        expect(self.q(".nb-sheet")).to_have_count(0)
+        self.nav("diary")
+        expect(self.q(".record")).to_have_count(1)
+        expect(self.q(".record")).to_contain_text("资料名 <甲>")
+
+    def test_notebook_withdrawal_after_preview_blocks_copy_and_reload_removes_content(
+        self,
+    ):
+        from lingshu.kernel import Change
+
+        self._book_session()
+        self._book_clip("life-demo-check", "失效的批注")
+        self.q(".nb-tabs [data-note=clips]").click()
+        self.button("生成续接单")
+        expect(self.q(".nb-report")).to_contain_text("1 / 1")
+        self.page.evaluate("""() => {
+            window.copied = false;
+            Object.defineProperty(navigator, 'clipboard', {value:{writeText:async () => {window.copied=true}}});
+        }""")
+        self.session.engine().submit(
+            (Change("withdraw", "life-demo-check"),),
+            expected=self.session.store.read().head,
+            known=self.session.now(),
+            token="hide",
+        )
+        self.button("复制续接单")
+        expect(self.q("#panel")).not_to_be_visible()
+        expect(self.q(".nb-sheet")).to_have_count(0)
+        self.assertFalse(self.page.evaluate("window.copied"))
+        self.assertNotIn("失效的批注", self.q("body").text_content())
+
+    def test_notebook_draft_preserved_on_racing_change_without_retrying_new_source(
+        self,
+    ):
+        from lingshu.kernel import Change
+
+        self._book_session()
+        self.q(".nb-log [data-note=detail]").first.click()
+        self.button("加入笔记")
+        self.q("#note-editor [name=remark]").fill("先保留自己的想法")
+        self.session.engine().submit(
+            (Change("withdraw", "life-demo-check"),),
+            expected=self.session.store.read().head,
+            known=self.session.now(),
+            token="remove",
+        )
+        self.button("保存笔记")
+        expect(self.q(".nb-error")).to_contain_text("资料已变化")
+        expect(self.q(".nb-citation")).to_have_count(0)
+        expect(self.q("#note-editor [name=remark]")).to_have_value("先保留自己的想法")
+        expect(self.q("#note-editor [type=submit]")).to_be_disabled()
+
+    def test_notebook_compact_layout_and_shelf_toggle(self):
+        self.page.set_viewport_size({"width": 320, "height": 800})
+        self._book_session()
+        self._book_clip("life-demo-scan", "明天核对")
+        self.q(".nb-tabs [data-note=clips]").click()
+        expect(self.q(".nb-sheet")).to_contain_text("明天核对")
+        self.button("生成续接单")
+        expect(self.q(".nb-report")).to_contain_text("1 / 1")
+        self.assertTrue(
+            self.page.evaluate("""() =>
+            [document.documentElement,document.querySelector('#panel'),document.querySelector('.nb-work')]
+            .every(el=>el.scrollWidth<=el.clientWidth)""")
+        )
+        self.page.keyboard.press("Escape")
+        self.nav("plugin")
+        self.q('input[data-enable="library"]').uncheck()
+        expect(self.q(".nav-item[data-id=notebook]")).to_have_count(0)
+        self.q('input[data-enable="library"]').check()
+        self.nav("notebook")
+        expect(self.q(".nb-sheet")).to_contain_text("明天核对")
+
+    def test_notebook_long_selection_without_scrolling_and_hidden_history(self):
+        from lingshu.kernel import Note
+
+        body = "卷首提要\n" + "资料段落。\n" * 1200
+        self._recall_store(
+            Note("long", "diary", "message", "长文", body, "核对", NOW, "source")
+        )
+        self.page.set_viewport_size({"width": 390, "height": 710})
+        self.nav("diary")
+        self.q(".record").first.click()
+        self.q(".original").evaluate("""el=>{
+            const n=el.firstChild;
+            window.getSelection().setBaseAndExtent(n,0,n,4);
+        }""")
+        expect(self.q("#note-tools [data-note=clip]")).to_be_in_viewport()
+        self.button("加入笔记")
+        expect(self.q(".nb-citation blockquote")).to_have_text("卷首提要")
+        self.button("保存笔记")
+        expect(self.q("#note-tools")).to_contain_text("查看笔记")
+        self.page.keyboard.press("Escape")
+        self.nav("home")
+        self.q("#at").fill("2026-12-14")
+        expect(self.q("#time-ribbon")).to_be_visible()
+        self.nav("notebook")
+        expect(self.q("#main")).to_contain_text("请回到今天")
+        expect(self.q(".nb-sheet")).to_have_count(0)
+        self.q("#main [data-action=today]").click()
+        expect(self.q(".nb-sheet")).to_contain_text("卷首提要")
+
     def test_catalog_explicit_life_scope_survives_keyword_and_saved_search(self):
         self.life_example()
         for k in ("since", "through"):
@@ -466,7 +733,12 @@ class BrowserTests(unittest.TestCase):
                 "terms extraTags savedEdit loading again bind moreInfo clearKeyword clearDate "
                 "choosePeople"
             ),
+            "notebook": (
+                "clip save view resume paste append make mark key goal constraint progress "
+                "question next all memo why locator loose original records done review"
+            ),
             "errors": (
+                "annotation quote duplicate_excerpt session_missing session_mismatch "
                 "filters heading heading_conflict filing filing_unchanged search_name empty_search "
                 "duplicate_experience participants role topic date stale_target "
                 "duplicate_relation duplicate_item person aliases link observation "
@@ -481,7 +753,7 @@ class BrowserTests(unittest.TestCase):
             ),
             "views": (
                 "atlas home map evolution skills handover plugin diary library "
-                "contacts network life search all"
+                "contacts network life search all notebook"
             ),
             "labels": (
                 "message event feeling trial feedback claim goal method hypothesis "
