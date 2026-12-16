@@ -51,7 +51,10 @@ class LifeExampleTests(unittest.TestCase):
         before = self.app.store.read()
         result = self.load()
         self.assertEqual(result["revision"], len(before.commits) + 1)
-        self.assertEqual(len(result["ids"]), 4 + 9 + 15 + 3 + 2)
+        # Catalog slips share the same commit but are not new originals.
+        slips = [k for k in result["ids"] if k.startswith("filing-")]
+        self.assertEqual(len(slips), 7)
+        self.assertEqual(len(result["ids"]) - len(slips), 4 + 9 + 15 + 3 + 2)
         self.assertEqual(result["ids"].count(SCAN), 1)
         directory = self.read("contact_directory")["people"]
         self.assertEqual([p["name"] for p in directory], ["沈青", "许禾", "沈青", "我"])

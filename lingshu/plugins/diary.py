@@ -2,4 +2,6 @@
 
 from .search import Shelf
 
-DIARY = Shelf("diary", "日记", ("message", "event", "feeling", "trial", "feedback"))
+DIARY = Shelf(
+    "diary", "日记", ("message", "event", "feeling", "trial", "feedback", "filing")
+)

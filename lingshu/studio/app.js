@@ -6,6 +6,8 @@ import { drawMap } from './map.js';
 import { openReading } from './reading.js';
 import { mountForm, confirmAction } from './forms.js';
 import { bindLimits, exceptionLabel, summary as recallSummary } from './recall.js';
+import { activeFilters, inherited, mountCatalog, upgradeNote } from './catalog.js';
+import { filingLabel, mountFiling } from './filing.js';
 
 const $ = (s) => document.querySelector(s),
   main = $('#main'),
@@ -29,7 +31,7 @@ const api = async (op, params = {}) => {
 let data = null,
   records = [],
   byId = new Map(),
-  page = ['#network', '#life', '#home', '#map'].includes(location.hash)
+  page = ['#network', '#life', '#home', '#map', '#search'].includes(location.hash)
     ? location.hash.slice(1)
     : 'atlas',
   at = '',
@@ -42,6 +44,8 @@ let data = null,
   order = 'all',
   recallLimits = { limit: 50, bytes: 262144 },
   recallResult = null,
+  filters = {},
+  directory = {},
   activeSkill = 0,
   signed = false,
   reads = 3,
@@ -59,6 +63,8 @@ let revision = 0,
   timer,
   detailSerial = 0;
 const context = () => ({ head: data.head, at: data.at, known: data.known });
+const catalogEdit = (input) =>
+  api('catalog_edit', { ...context(), input, token: crypto.randomUUID() });
 const readContext = () => ({
   ...context(),
   ...(page === 'search' && recallResult?.subject ? { subject: recallResult.subject } : {}),
@@ -85,7 +91,7 @@ const stateTag = (r) => {
 };
 const navKey = (id) => (['diary', 'library', 'contacts'].includes(id) ? id : 'part:' + id);
 const activePart = () => data.plugins.find((p) => navKey(p.id) === page);
-const pageName = () => activePart()?.label || views[page] || '我的记忆';
+const pageName = () => page === 'search' && !phrase ? ui.catalog.title : activePart()?.label || views[page] || '我的记忆';
 const kindLabel = (id, kind) => {
   const map = data.plugins.find((p) => p.id === id)?.labels || {};
   return Object.hasOwn(map, kind) ? map[kind] : Object.hasOwn(labels, kind) ? labels[kind] : kind;
@@ -234,7 +240,7 @@ function renderRail() {
     `<button data-action="view" data-id="${k}" class="nav-item ${page === k ? 'selected' : ''}" ${page === k ? 'aria-current="page"' : ''}>${i(k, 19)}${h(label)}<span>${count}</span></button>`;
   $('#rail').innerHTML =
     `<div class="brand">${logo}<div><b>灵枢</b><small>1.0 试行版</small></div>${mini('menu', 'close', '收起菜单')}</div>
-   <nav><p class="eyebrow">工作台</p>${['atlas', 'home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
+   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${nav('search', ui.catalog.title)}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
    <p class="eyebrow">我的记忆</p>${data.plugins
      .filter((p) => p.enabled)
      .map((p) =>
@@ -250,7 +256,8 @@ function renderRail() {
    <div class="rail-foot">${nav('plugin')}<div class="workspace">${tile('local', data.demo ? 'spark' : 'lock')}<div><b>${h(data.demo ? '示例空间' : data.scope.project)}</b><small>${data.paused ? '记忆已暂停' : data.demo ? '合成数据 · 仅本次' : '本地文件 · ' + h(data.scope.owner)}</small></div></div></div>`;
   $('#top').innerHTML =
     `<div class="crumb">${mini('menu', 'menu', '打开菜单')}<span>工作台</span>${i('right', 14)}<strong>${h(pageName())}</strong></div>
-   <div class="top-actions"><form id="find" role="search">${i('search', 17)}<input aria-label="搜索记忆" placeholder="搜索原话、事项或标签" maxlength="256" value="${h(page === 'search' ? phrase : '')}" ${data.paused ? 'disabled' : ''}><kbd>/</kbd></form>
+   <div class="top-actions"><form id="find" role="search">${i('search', 17)}<input aria-label="搜索记忆" placeholder="搜索原话、事项或标签" maxlength="256" value="${h(page === 'search' ? phrase : '')}" ${data.paused ? 'disabled' : ''}><kbd>/</kbd>
+    <button type="submit" title="${h(ui.catalog.narrow)}" aria-label="${h(ui.catalog.narrow)}" ${data.paused ? 'disabled' : ''}>${i('filter', 16)}</button></form>
    ${mini('reload', 'refresh', '重新核对当前资料')}${!data.paused && !isPast() && data.plugins.some((p) => p.enabled) ? btn('new', '记一笔', 'plus', 'primary') : ''}</div>`;
   const ribbon = $('#time-ribbon');
   ribbon.hidden = data.paused || !isPast();
@@ -259,13 +266,25 @@ function renderRail() {
     : `<div>${i('clock', 16)} 回看 ${pretty(data.at)}　·　依据截至 ${pretty(data.known)} 已知的材料</div>${btn('today', '回到今天', 'undo')}`;
   $('#find').onsubmit = (e) => {
     e.preventDefault();
-    phrase = e.target.querySelector('input').value.trim();
-    if (phrase) navigate('search');
+    openCatalog(e.target.querySelector('input').value.trim());
   };
+  if ((page === 'search' && activeFilters(filters)) || ['life', 'network'].includes(page) || activePart())
+    $('#find input').placeholder = ui.catalog.narrow;
+}
+function openCatalog(term) {
+  if (page !== 'search') {
+    filters = inherited(page, { life, atlas, network, active: activePart()?.id, data });
+    directory = {};
+    order = 'all';
+    if (!activePart() && page !== 'all') history = false;
+  }
+  if (term && window.matchMedia('(max-width: 800px)').matches) directory.open = false;
+  phrase = term;
+  navigate('search');
 }
 function navigate(next) {
   menu(false, false);
-  history = false;
+  if (next !== 'search') history = false;
   if (page !== next) window.scrollTo(0, 0);
   page = next;
   dismiss();
@@ -280,6 +299,11 @@ async function load() {
     if (serial !== revision) return;
     if (d.config !== data?.config || d.at !== data?.at || d.known !== data?.known || d.paused)
       atlas = {};
+    if (d.config !== data?.config || d.paused) {
+      directory = {};
+      filters = {};
+      recallResult = null;
+    }
     snapshotTime = started;
     data = d;
     records = d.records || [];
@@ -477,10 +501,13 @@ async function list(serial) {
   if (page === 'search') {
     if (history || isPast() || (order === 'attention' && !on('contacts'))) order = 'all';
     main.innerHTML = `<section class="paper recall-review" role="status">${h(ui.recall.checking)}</section>`;
-    const result = await api('find', { ...context(), phrase, history, mode, order, ...recallLimits })
+    const browse = !phrase && order === 'all';
+    const base = { ...context(), history, filters };
+    const result = await (browse ? api('catalog', base) :
+      api('find', { ...base, phrase, mode, order, ...recallLimits }))
       .catch((error) => {
         if (serial === revision) {
-          main.innerHTML = '';
+          main.innerHTML = empty(ui.catalog.none, error.message, btn('view', ui.catalog.clear, 'undo', '', 'search'));
           fail(error);
         }
       });
@@ -493,7 +520,7 @@ async function list(serial) {
       exact: '仅查标题、事项、标签或原话中的连续片段。',
       broad: '单字重合也可进入候选，请核对原文。',
     };
-    if (data.match_modes.length > 1)
+    if (phrase && data.match_modes.length > 1)
       extra = `<div class="search-modes"><div class="toggle">${data.match_modes.map((m) => `<button data-action="match" data-id="${m}" aria-pressed="${mode === m}">${names[m]}</button>`).join('')}</div><span>${desc[mode]}</span></div>`;
     if (!history && !isPast()) {
       const sorts = { all: '全部可见', verified: '只看可用', attention: '按关注排序' };
@@ -507,8 +534,11 @@ async function list(serial) {
           '',
         )}</div><span>${order === 'all' ? '含待复核的材料。' : '只看有可读依据的记录。关注设置只改变顺序。'}</span></div>`;
     }
-    extra += recallSummary(result, recallLimits);
-    if (result.failed.length) extra += '<p class="caution">有插件未完成检索。</p>';
+    if (browse) extra += `<p class="cat-browse">${ui.catalog.browse}</p>`;
+    else extra += recallSummary(result, recallLimits);
+    if (result.review_outside && (browse || activeFilters(filters)))
+      extra += `<p class="caution" role="status">${ui.catalog.outside}</p>`;
+    if (result.failed?.length) extra += '<p class="caution">有插件未完成检索。</p>';
   }
   const desc = {
     diary: '经历、原话、感受和试验结果，按获知顺序排列。',
@@ -516,19 +546,48 @@ async function list(serial) {
     contacts: '自述、约定、偏好与尚未结案的承诺。',
   };
   const withheld = page === 'search' &&
-    (recallResult.matched || recallResult.ambiguous || recallResult.failed.length);
+    (recallResult.matched || recallResult.ambiguous || recallResult.failed?.length);
   const output = shown.length
     ? '<section class="paper list"></section>'
     : withheld
       ? ''
-      : `<section class="paper list">${empty('没有找到匹配的记录', '检查日期、归档范围和启用的插件。', btn('view', '查看插件', 'plugin', '', 'plugin'))}</section>`;
+      : `<section class="paper list">${page === 'search' && activeFilters(filters) ?
+        empty(ui.catalog.none, ui.catalog.resetHint) :
+        empty('没有找到匹配的记录', '检查日期、归档范围和启用的插件。', btn('view', '查看插件', 'plugin', '', 'plugin'))}</section>`;
+  const content = `<div class="list-filters">${['contacts', 'diary'].includes(page) && data.life ? btn('view', '人物经历树', 'life', '', 'life') : ''}${page === 'contacts' && data.network ? btn('view', '打开关系网', 'network', '', 'network') : ''}<b>${shown.length} 条记录</b>${archive()}${timeChoice()}</div>${extra}${output}`;
   main.innerHTML =
     heading(
-      page === 'search' ? '“' + phrase + '”' : pageName(),
-      desc[page] || '仅展示当前插件和所选时间范围内可查的记忆。',
+      page === 'search' && phrase ? '“' + phrase + '”' : pageName(),
+      page === 'search' ? ui.catalog.subtitle : desc[page] || '仅展示当前插件和所选时间范围内可查的记忆。',
       dates(),
     ) +
-    `<div class="list-filters">${['contacts', 'diary'].includes(page) && data.life ? btn('view', '人物经历树', 'life', '', 'life') : ''}${page === 'contacts' && data.network ? btn('view', '打开关系网', 'network', '', 'network') : ''}<b>${shown.length} 条记录</b>${archive()}${timeChoice()}</div>${extra}${output}`;
+    (page === 'search' ? '<div id="directory"></div>' : content);
+  if (page === 'search') mountCatalog($('#directory'), content, {
+    filters, phrase, data, result: recallResult, state: directory, load, notice,
+    recipe: { filters, phrase, mode, order, history },
+    edit: catalogEdit,
+    sample: async () => {
+      const serial = revision;
+      try {
+        await api('life_example', { head: data.head, token: crypto.randomUUID() });
+        if (serial !== revision) return;
+        directory = {open:true, field:'collection'};
+        await load();
+      } catch (error) {
+        if (serial === revision) fail(error);
+      }
+    },
+    change(next, query = phrase) {
+      filters = next;
+      phrase = query;
+      render();
+    },
+    restore(saved) {
+      ({ filters, phrase, mode, order, history } = saved);
+      directory = {open: !window.matchMedia('(max-width: 800px)').matches};
+      render();
+    },
+  });
   bindLimits($('#recall-limits'), (limits) => {
     recallLimits = limits;
     render();
@@ -604,6 +663,9 @@ async function detail(id, back = false, stillCurrent = () => true) {
  ${d.utterance ? `<details class="block"><summary>查看变更时的原话</summary><p class="raw-message">${h(d.utterance)}</p></details>` : ''}
  ${offerTools && writable ? `<div class="cluster">${btn('evolve', '追查依据', 'evolution', '', id)}${canEdit ? btn('change-review', '识别变化', 'edit', '', id) : ''}${r.role !== 'duty' && r.readable && on('contacts') ? btn('prefer', '调整关注', 'heart', '', id) : ''}</div>` : ''}
  <div class="cluster">${r.tags.map((t) => tag(t)).join('')}</div>
+ ${filingLabel(d.filing)}
+ ${offerTools && writable && data.plugins.some(p => p.id === r.part && p.filing)
+    ? `<details class="block" id="refile"><summary>${h(ui.catalog.edit)}</summary>${upgradeNote(data)}<div class="file-inputs"></div></details>` : ''}
  <dl class="meta"><dt>发生</dt><dd>${pretty(r.time)} ${clock(r.time)}</dd><dt>获知</dt><dd>${pretty(r.known)} ${clock(r.known)}</dd>
  <dt>出处</dt><dd>${h(r.source)}</dd>${r.due ? `<dt>期限</dt><dd>${pretty(r.due)} ${clock(r.due)}</dd>` : ''}
  ${r.until ? `<dt>有效至</dt><dd>${pretty(r.until)} ${clock(r.until)} 前</dd>` : ''}</dl>
@@ -649,6 +711,19 @@ async function detail(id, back = false, stillCurrent = () => true) {
  }
  </div>`,
   );
+  const refile = panel.querySelector('#refile');
+  if (refile) {
+    const target = context();
+    mountFiling(refile, () => api('catalog', target), d.filing, async (filing) => {
+      await api('catalog_edit', {
+        ...target, input: {action:'refile', id, filing}, token:crypto.randomUUID(),
+      });
+      if (!refile.isConnected || serial !== detailSerial) return;
+      dismiss();
+      await load();
+      notice(ui.catalog.savedEdit);
+    });
+  }
   const lives = panel.querySelector('#life-backlinks');
   if (lives) {
     const query = context();
@@ -1168,6 +1243,11 @@ async function configure(enabled, paused) {
   const r = await api('configure', { paused, enabled });
   data.config = r.config;
   atlas = {};
+  filters = {};
+  directory = {};
+  recallResult = null;
+  network = {};
+  life = {};
   dismiss();
   if (paused) {
     records = [];
@@ -1182,13 +1262,15 @@ async function configure(enabled, paused) {
   }
   await load();
 }
-async function save(change, token = crypto.randomUUID()) {
-  const result = await api('write', { expected: data.head, token, change });
+async function save(change, token = crypto.randomUUID(), filing = undefined) {
+  const result = await api('write', { expected: data.head, token, change, filing });
   dismiss();
   at = '';
   asKnown = '';
-  phrase = '';
-  if (page === 'search') page = 'all';
+  if (page !== 'search' || !activeFilters(filters)) {
+    phrase = '';
+    if (page === 'search') page = 'all';
+  }
   await load();
   notice(
     result.duplicate
@@ -1214,7 +1296,16 @@ async function action(a, id) {
     return load();
   }
   if (!data) return;
-  if (a === 'view') return navigate(id);
+  if (a === 'view') {
+    if (id === 'search') {
+      phrase = '';
+      filters = {};
+      directory = {};
+      order = 'all';
+      history = false;
+    }
+    return navigate(id);
+  }
   if (a === 'locate') {
     const row = byId.get(id);
     if (!row || !current(row)) return;

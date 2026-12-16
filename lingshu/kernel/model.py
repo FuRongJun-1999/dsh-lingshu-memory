@@ -11,6 +11,10 @@ from math import isfinite
 # Controls have no evidentiary weight. Keep the owner-only kinds local to
 # their shelf so that unrelated third-party readers can still use those names.
 def control_kind(part, kind):
+    if kind == "filing" and part in ("diary", "contacts", "library"):
+        return True
+    if (part, kind) == ("library", "saved_search"):
+        return True
     return kind in ("asset", "attention") or (
         part == "contacts"
         and kind in ("person", "relation", "contact_item", "experience")

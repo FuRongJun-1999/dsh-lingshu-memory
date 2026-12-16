@@ -1,4 +1,7 @@
 const paths = {
+  box: 'M3 7 12 2l9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5',
+  message: 'M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9l-6 4V5a2 2 0 0 1 1-2Z M7 8h10M7 13h6',
+  label: 'M3 3h9l10 10-9 9L3 12z M7 7h2v2H7z',
   atlas: 'M3 3h6v7H3zM3 14h6v7H3zM15 6h6v12h-6zM9 6.5c3 0 3 3 6 3m-6 8c3 0 3-3 6-3',
   home: 'M3 10 12 3l9 7v10H3z M9 20V13h6v7',
   diary: 'M6 3h14v18H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Z M3 18a3 3 0 0 1 3-3h14 M9 8h6',

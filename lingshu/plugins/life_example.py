@@ -2,8 +2,9 @@
 
 from datetime import datetime, time, timedelta, timezone
 
-from ..kernel import Change, Horizon, Note, Rejected
+from ..kernel import Change, Horizon, Note, Rejected, View
 from ..kernel.model import check
+from .catalog_records import Filing, Heading, check_headings, file_change
 from .contact_records import KINDS, Experience, Item, Person, Relation, annotate
 
 _BOOK = "旧书修复"
@@ -18,10 +19,43 @@ _REQUIRED = {
 _ZONE = timezone(timedelta(hours=8))
 
 
+def _slips(view, token, changes, log):
+    """Two equally named sessions, one item indexed by several collections."""
+    book = Heading("demo-book", "《花木记》")
+    film = Heading("demo-film", "卷二底片")
+    paper = Heading("demo-paper", "补纸样片")
+    meeting = Heading("demo-day1", "修复例会")
+    review = Heading("demo-day2", "修复例会")
+    class_ = Heading("demo-class", "书坊义课")
+    studio = "书坊/古籍修复"
+    photo = "书坊/影像资料"
+    teaching = "教学/修复示范"
+    bindings = {
+        "book": Filing(meeting, (book,), ("交接",), (studio,)),
+        "negative": Filing(meeting, (film,), ("溯源",), (photo,)),
+        "paper": Filing(meeting, (paper,), ("教学",), (studio, teaching)),
+        "lesson": Filing(class_, (book,), ("教学",), (teaching,)),
+        "sample": Filing(meeting, (paper,), ("试验",), (studio,)),
+        "check": Filing(review, (paper,), ("验收",), (studio,), ("接缝",)),
+        "scan": Filing(
+            review, (book, film), ("验收", "溯源"), (studio, photo), ("印章",)
+        ),
+    }
+    if ("diary", "filing") not in view.enabled:
+        return
+    check_headings(log, *bindings.values())
+    for change in changes:
+        n = change.note
+        slip = bindings.get(n.id.removeprefix(_PREFIX))
+        if slip and (n.part, "filing") in view.enabled:
+            yield file_change(view.scope, token, n, slip)
+
+
 def load_example(engine, *, expected, token, now):
     """One immutable original per episode. All labels are known only at import."""
     check(_REQUIRED <= engine.registry.enabled, "unavailable")
-    view = engine.snapshot(Horizon(now, now))
+    log = engine._load()
+    view = View(log, Horizon(now, now), engine.registry.enabled)
     changes = []
     local = now.astimezone(_ZONE)
     # Anchor to the last completed scene even when loaded before mid-afternoon.
@@ -148,6 +182,7 @@ def load_example(engine, *, expected, token, now):
     mark("scan-c", me, image, "记录", "记录人")
     label("pair", Relation(restorer, photographer, "合作", _BOOK, True, (image,)))
     label("scan-card", Item(restorer, image, _BOOK))
+    changes.extend(_slips(view, token, tuple(changes), log))
     try:
         return engine.submit(tuple(changes), expected=expected, token=token, known=now)
     except Rejected as error:

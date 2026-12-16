@@ -1,0 +1,488 @@
+/* A directory of headings beside the owner's existing results list. */
+#find button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  margin-right: -5px;
+  color: var(--green);
+  border-radius: 7px;
+}
+#find button:hover {
+  background: var(--mint);
+}
+#directory,
+.cat-results,
+.cat-rail,
+.file-row,
+.file-inputs {
+  min-width: 0;
+}
+.cat-bar {
+  padding: 14px 18px;
+  margin-bottom: 18px;
+}
+.cat-top,
+.cat-tools,
+.cat-chips,
+.cat-stats,
+.cat-saved-row,
+#cat-save,
+.cat-option,
+.cat-heading,
+.cat-option > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cat-top,
+.cat-tools,
+.cat-chips,
+.cat-stats,
+.cat-saved-row,
+#cat-save {
+  flex-wrap: wrap;
+}
+.cat-top {
+  gap: 12px 20px;
+}
+.cat-tools {
+  margin-left: auto;
+}
+.cat-tools:empty,
+.cat-bar [hidden],
+.cat-rail[hidden],
+.file-inputs [hidden] {
+  display: none;
+}
+.cat-stats {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  gap: 0;
+  color: var(--soft);
+  font-size: 13px;
+}
+.cat-stats li {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+.cat-stats li + li::before {
+  content: '›';
+  color: #80988e;
+  margin: 0 7px;
+}
+.cat-stats b {
+  color: var(--green);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.cat-stats li:last-child b {
+  color: var(--plum);
+}
+.cat-chips,
+#cat-saved {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+}
+.cat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  background: var(--foam);
+  border: 1px solid #cfe4da;
+  color: var(--evergreen);
+  padding: 4px 9px;
+  font-size: 13px;
+  border-radius: 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.cat-chip.minus,
+.cat-option.minus {
+  color: #8e391e;
+  background: #fff2e9;
+  border-color: #f2d3bb;
+}
+.cat-chip:hover {
+  border-color: currentColor;
+}
+.cat-chips .btn {
+  min-height: 30px;
+  padding: 2px 8px;
+}
+#cat-saved {
+  max-height: 255px;
+  overflow: auto;
+}
+#cat-save {
+  align-items: end;
+  margin-bottom: 4px;
+}
+#cat-save label {
+  flex: 1 1 190px;
+  min-width: 0;
+}
+#cat-save input {
+  width: 100%;
+}
+.cat-saved-row + .cat-saved-row {
+  border-top: 1px solid var(--line);
+}
+.cat-saved-row > button:first-child {
+  flex: 1;
+  justify-content: start;
+  text-align: left;
+  min-width: 140px;
+}
+#cat-msg:not(:empty) {
+  margin-top: 9px;
+  color: var(--red);
+}
+.cat-pane.has-rail {
+  display: grid;
+  grid-template-columns: minmax(244px, 26%) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.cat-browse {
+  color: var(--soft);
+  font-size: 13px;
+  margin: -5px 0 12px;
+}
+.cat-results .list-filters {
+  padding: 4px 0 12px;
+}
+.cat-results .record .grow {
+  min-width: 0;
+}
+.cat-results .record strong,
+.cat-results .record small {
+  overflow-wrap: anywhere;
+}
+.cat-results .search-modes {
+  margin-bottom: 12px;
+}
+.cat-rail {
+  padding: 10px;
+}
+.cat-caption {
+  display: grid;
+  gap: 4px;
+  padding: 6px 7px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.cat-caption small,
+.cat-note {
+  color: var(--soft);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.cat-heading {
+  width: 100%;
+  min-height: 40px;
+  padding: 7px 10px;
+  margin-top: 2px;
+  border-radius: 8px;
+  font-size: 14px;
+  color: var(--ink);
+  text-align: left;
+}
+.cat-heading > span {
+  flex: 1;
+}
+.cat-heading > b {
+  color: var(--evergreen);
+  font-size: 12px;
+}
+.cat-heading:hover,
+.cat-option button:hover {
+  background: var(--foam);
+  color: var(--evergreen);
+}
+.cat-heading[aria-expanded='true'] {
+  background: var(--mint);
+  color: var(--evergreen);
+  font-weight: 600;
+}
+.cat-heading.more {
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  margin-top: 6px;
+}
+.cat-content {
+  padding: 8px 2px;
+}
+.cat-content .check {
+  margin: 6px 4px;
+  font-size: 13px;
+}
+#cat-text,
+#cat-dates input,
+.file-row select,
+.file-row input,
+.file-inputs input {
+  display: block;
+  min-width: 0;
+  width: 100%;
+}
+#cat-text {
+  font-size: 13px;
+  min-height: 34px;
+  padding: 5px 9px;
+}
+#cat-text,
+#cat-save input,
+#cat-dates input,
+.file-inputs input {
+  background: white;
+  border: 1px solid #cfdbd3;
+  border-radius: 8px;
+  padding: 6px 9px;
+  color: var(--ink);
+  max-width: 100%;
+  min-height: 37px;
+}
+#cat-list {
+  margin-top: 6px;
+  max-height: 248px;
+  overflow: auto;
+  padding: 3px;
+}
+.cat-option {
+  justify-content: space-between;
+  gap: 3px;
+  border-radius: 7px;
+}
+.cat-option button {
+  font-size: 13px;
+  min-height: 35px;
+  border-radius: 7px;
+  color: inherit;
+}
+.cat-option button:first-child {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  padding: 5px;
+}
+.cat-option bdi {
+  overflow-wrap: anywhere;
+  flex: 1;
+}
+.cat-option.plus {
+  background: var(--foam);
+  color: var(--evergreen);
+  font-weight: 600;
+}
+.cat-option button span {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--soft);
+}
+.cat-option button:last-child {
+  justify-content: center;
+  width: 31px;
+  color: var(--soft);
+}
+.cat-option button:last-child:hover,
+.cat-option.minus button:last-child {
+  color: #973419;
+  background: #fce4d3;
+}
+.cat-note {
+  margin: 6px 5px;
+}
+#cat-dates {
+  display: grid;
+  gap: 8px;
+  padding: 10px 6px;
+}
+#cat-dates label,
+.file-inputs label {
+  min-width: 0;
+}
+#cat-dates input {
+  min-height: 38px;
+  margin-top: 4px;
+}
+.file-inputs {
+  padding: 10px 0;
+  display: grid;
+  gap: 10px;
+}
+.file-inputs :is(p, label, small) {
+  margin: 0;
+}
+.file-inputs > .btn {
+  justify-self: start;
+}
+.file-row {
+  display: flex;
+  gap: 8px;
+  align-items: end;
+}
+.file-row + .file-row {
+  margin-top: 9px;
+}
+.file-row label {
+  flex: 1;
+}
+.file-row :is(input, select) {
+  margin-top: 4px;
+}
+.file-row .ib {
+  flex: none;
+}
+.file-inputs .file-error:empty,
+.file-objects:empty {
+  display: none;
+}
+.file-inputs .file-objects,
+.file-session {
+  min-width: 0;
+}
+.file-inputs > small {
+  font-size: 12px;
+  color: var(--soft);
+}
+.cat-metadata dd {
+  color: var(--evergreen);
+}
+@media (max-width: 1100px) {
+  .cat-pane.has-rail {
+    gap: 14px;
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+  .cat-top {
+    gap: 10px;
+  }
+  .cat-stats li + li::before {
+    margin: 0 3px;
+  }
+  .cat-stats li {
+    gap: 4px;
+  }
+}
+@media (max-width: 800px) {
+  .cat-pane.has-rail {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .cat-rail,
+  .cat-bar {
+    padding: 12px;
+  }
+  .cat-caption {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    padding-bottom: 8px;
+  }
+  .cat-rail {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .cat-caption,
+  #cat-dates,
+  .cat-content {
+    flex: 0 0 100%;
+    min-width: 0;
+  }
+  .cat-heading {
+    gap: 4px;
+    padding: 6px 8px;
+    width: auto;
+    min-height: 36px;
+    background: var(--canvas);
+  }
+  .cat-heading.more {
+    margin-top: 2px;
+    border: 0;
+    border-radius: 8px;
+  }
+  .cat-heading > svg:last-child {
+    display: none;
+  }
+  .cat-content {
+    order: 1;
+  }
+  #cat-dates {
+    order: 1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #cat-dates small {
+    grid-column: 1/-1;
+  }
+  #cat-list {
+    max-height: 198px;
+  }
+  .cat-option button {
+    min-height: 40px;
+  }
+  .cat-option button:last-child {
+    width: 42px;
+  }
+  .cat-stats {
+    flex: 0 0 100%;
+    order: 1;
+    justify-content: flex-start;
+  }
+  .cat-stats b {
+    font-size: 16px;
+  }
+  .cat-top .btn,
+  .cat-chips .btn {
+    padding: 5px 7px;
+    font-size: 13px;
+  }
+  .cat-tools {
+    gap: 4px;
+  }
+}
+@media (max-width: 450px) {
+  .cat-stats {
+    justify-content: space-between;
+    align-items: flex-start;
+  }
+  .cat-stats li {
+    flex-direction: column;
+    gap: 0;
+    font-size: 12px;
+  }
+  .cat-stats li + li::before {
+    display: none;
+  }
+  .file-row {
+    flex-wrap: wrap;
+  }
+  .file-row label {
+    flex: 1 1 135px;
+  }
+  .cat-results .recall-review {
+    padding: 12px 10px;
+  }
+  .cat-results .list-filters {
+    gap: 9px;
+  }
+  .cat-results .recall-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .cat-results .recall-metrics > div {
+    padding: 6px;
+  }
+  .cat-results .recall-metrics dt {
+    font-size: 11px;
+  }
+  .cat-results .recall-metrics dd {
+    font-size: 17px;
+  }
+}

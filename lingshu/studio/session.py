@@ -14,7 +14,9 @@ from ..demo import ZONE, seed
 from ..kernel import Engine, Horizon, Query, Scope
 from ..kernel.ledger import change_from, sequence
 from ..kernel.model import check, control_kind, key
-from ..plugins import reading
+from ..plugins import catalog_actions, reading
+from ..plugins.catalog import Catalog, CatalogIndex, checked
+from ..plugins.catalog_records import Files, Filing, check_headings, file_change
 from ..plugins.contact_records import NETWORK_KINDS as CONTACT_KINDS
 from ..plugins.context import Request as ContextRequest
 from ..plugins.context import prepare
@@ -121,6 +123,7 @@ class Session:
         self.clock = clock if clock is not None else lambda: datetime.now(ZONE)
         self._lock = RLock()
         self._contacts = ContactIndex()
+        self._directory_index = CatalogIndex()
         self.paused = False
         self.enabled = tuple(self.catalog.readers)
         self.config = uuid4().hex
@@ -178,6 +181,7 @@ class Session:
                     ),
                     "labels": dict(getattr(v, "kind_labels", ())),
                     "enabled": k in self.enabled,
+                    "filing": "filing" in v.kinds,
                 }
                 for k, v in self.catalog.readers.items()
             ],
@@ -202,10 +206,13 @@ class Session:
                 "write",
                 "contact_example",
                 "life_example",
+                "catalog_edit",
                 "work",
                 "state",
             ):
                 self._contacts.clear()
+                if op != "state":
+                    self._directory_index.clear()
             if op == "configure":
                 check(
                     set(args) == {"op", "config", "enabled", "paused"}
@@ -235,23 +242,32 @@ class Session:
             e = self.engine(args.get("mode", "related") if op == "find" else "related")
             if op == "write":
                 check(
-                    set(args) == {"op", "config", "expected", "token", "change"},
+                    set(args) - {"filing"}
+                    == {"op", "config", "expected", "token", "change"},
                     "request",
                 )
                 c = change_from(args["change"])
                 check(not c.note or c.note.role != "control", "control")
+                changes = (c,)
+                if "filing" in args:
+                    check(c.note is not None, "filing")
+                    filing = Filing.from_data(args["filing"])
+                    changes += (file_change(e.scope, args["token"], c.note, filing),)
                 # The only local actor is the operator of this session.
                 # Never rebind unseen references across disabled shelves.
                 log = e._load()
                 if log.head == args["expected"]:
                     now = self.now()
-                    allowed = {r.note.id for r in e.snapshot(Horizon(now, now)).history}
+                    view = e.snapshot(Horizon(now, now))
+                    if "filing" in args:
+                        check_headings(log, filing)
+                    allowed = view.editions.keys()
                     check(c.target is None or c.target in allowed, "missing_target")
                     if c.note:
                         check(c.note.references <= allowed, "missing_reference")
                         check(c.note.occurred <= now, "future_observation")
                 result = e.submit(
-                    (c,),
+                    changes,
                     expected=args["expected"],
                     token=args["token"],
                     known=self.now(),
@@ -259,6 +275,20 @@ class Session:
                 return asdict(result)
             now = self.now()
             horizon = self._horizon(args, now)
+            if op == "catalog_edit":
+                check(horizon == Horizon(now, now), "historical")
+                check(
+                    set(args) - {"known", "at"}
+                    == {"op", "config", "head", "token", "input"},
+                    "request",
+                )
+                return catalog_actions.edit(
+                    e,
+                    token=args["token"],
+                    data=args["input"],
+                    now=now,
+                    expected=args["head"],
+                )
             if op in ("contact_example", "life_example"):
                 if op == "contact_example":
                     from ..plugins.contact_example import load_example
@@ -373,6 +403,23 @@ class Session:
             return result
 
     def _inspect(self, args, op, e, view, horizon, now):
+        if op == "catalog":
+            check(
+                set(args)
+                <= {"op", "config", "at", "known", "head", "history", "filters"},
+                "request",
+            )
+            filters = args.get("filters", {})
+            catalog = Catalog(
+                view,
+                history=args.get("history", False),
+                index=self._contacts,
+                cache=self._directory_index,
+            )
+            return {
+                **catalog.browse(filters),
+                "catalog": self._directory(catalog, filters, horizon, now),
+            }
         if op == "contact_read":
             from ..plugins.contact_actions import read
 
@@ -396,6 +443,28 @@ class Session:
             )
             return {"status": status, "gaps": gaps}
         if op == "find":
+            check(
+                set(args)
+                <= {
+                    "op",
+                    "head",
+                    "config",
+                    "at",
+                    "known",
+                    "subject",
+                    "mode",
+                    "order",
+                    "phrase",
+                    "history",
+                    "limit",
+                    "bytes",
+                    "filters",
+                },
+                "request",
+            )
+            filters = args.get("filters")
+            if "filters" in args:
+                checked(filters)
             order = args.get("order", "all")
             check(order in ("all", "verified", "attention"), "query")
             query = Query(
@@ -408,13 +477,31 @@ class Session:
             scoped = (
                 e.focus(view, query.phrase) if query.limit and query.max_bytes else view
             )
+            catalog = (
+                Catalog(
+                    scoped or view,
+                    history=query.history,
+                    index=self._contacts,
+                    cache=self._directory_index,
+                )
+                if filters is not None
+                else None
+            )
+            directory = (
+                {"catalog": self._directory(catalog, filters, horizon, now)}
+                if catalog
+                else {}
+            )
             if scoped is None:
                 return {
+                    **directory,
+                    "ranked": 0,
                     "ids": [],
                     "omitted": 0,
                     "failed": [],
                     "ambiguous": True,
                     "review_limited": False,
+                    "review_outside": False,
                     "matched": 0,
                     "weak": 0,
                     "duplicates": 0,
@@ -424,7 +511,10 @@ class Session:
                     "flags": {},
                 }
             view = scoped
-            results = [(p, e.in_view(p, query, view)) for p in self.enabled]
+            selection = catalog.select(filters) if catalog else None
+            results = [
+                (p, e.in_view(p, query, view, within=selection)) for p in self.enabled
+            ]
             hits = [h for p, r in results for h in r.hits]
             hits.sort(key=lambda h: (h.use == "candidate", -h.score))
             # Rank a disputed set by its best match and keep the visible
@@ -448,6 +538,8 @@ class Session:
             readable = view.readable()
             return {
                 "ids": ids,
+                **directory,
+                "ranked": sum(r.ranked for _, r in results),
                 "flags": {
                     h.document.id: {
                         "use": h.use,
@@ -465,6 +557,7 @@ class Session:
                 "duplicates": sum(r.duplicates for p, r in results),
                 "disputed": any(r.disputes for p, r in results),
                 "review_limited": any(r.review_limited for p, r in results),
+                "review_outside": any(r.review_outside for _, r in results),
                 "evidence_count": len(
                     view.direct_sources(h.document.id for h in hits if h.use == "ready")
                 ),
@@ -480,6 +573,7 @@ class Session:
             return {
                 "head": view.head,
                 "card": _card(row, view, review, view.readable()),
+                "filing": asdict(Files(view, only=k).items.get(k, Filing())),
                 "body": n.body,
                 "utterance": row.utterance,
                 "cost": asdict(n.cost),
@@ -531,4 +625,16 @@ class Session:
             "skills": [asdict(s) for s in learned],
             "followups": followups,
             "day": _wire(review.day(horizon.valid_at.date())),
+        }
+
+    @staticmethod
+    def _directory(catalog, filters, horizon, now):
+        can_save = (
+            horizon == Horizon(now, now, horizon.subject)
+            and ("library", "saved_search") in catalog.view.enabled
+        )
+        return {
+            **catalog.describe(filters),
+            "can_save": can_save,
+            "saved": catalog_actions.saved(catalog.view) if can_save else [],
         }

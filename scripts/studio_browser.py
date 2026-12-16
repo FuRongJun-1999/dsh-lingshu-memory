@@ -112,6 +112,192 @@ class BrowserTests(unittest.TestCase):
         expect(self.q(".recall-review")).to_be_visible()
         expect(self.q("#main h1")).to_contain_text(phrase)
 
+    def _facet(self, key, text, exclude=False):
+        field = self.q(f'[data-field="{key}"]')
+        if field.get_attribute("aria-expanded") != "true":
+            field.click()
+        side = "exclude" if exclude else "include"
+        row = self.q(".cat-option").filter(has_text=text)
+        row.locator(f'[data-term="{side}"]').click()
+        expect(self.q(".cat-chip").filter(has_text=text)).to_have_count(1)
+
+    def test_catalog_explicit_life_scope_survives_keyword_and_saved_search(self):
+        self.life_example()
+        for k in ("since", "through"):
+            self.q(f'#bio-filter [name="{k}"]').fill("2026-12-15")
+        self.q("#bio-filter [name=topic]").select_option(label="修复")
+        self.q("#bio-filter [name=matter]").select_option(label="旧书修复")
+        self.q("#bio-filter [type=submit]").click()
+        expect(self.q("[data-life-source]")).to_have_count(2)
+        self._search("旧书修复")
+        expect(self.q(".cat-chips")).to_contain_text("古籍修复师")
+        expect(self.q(".cat-stats b")).to_have_text(["33", "2", "2", "2"])
+        expect(self.q(".record")).to_have_count(2)
+        self.q("#cat-text").fill("沈师傅")
+        expect(self.q(".cat-option")).to_have_count(1)
+        self.button("保存检索")
+        expect(self.q("#cat-saved .cat-upgrade")).to_have_count(0)
+        self.q("#cat-save input").fill("当天的修复")
+        self.q("#cat-save [type=submit]").click()
+        expect(self.q("[data-cat=saved]")).to_be_visible()
+        self.button("清空条件")
+        expect(self.q(".record")).to_have_count(7)
+        self.page.reload()
+        self.nav("search")
+        self.q("[data-cat=saved]").click()
+        self.q("[data-recall]").click()
+        expect(self.q(".record")).to_have_count(2)
+        expect(self.q("#find input")).to_have_value("旧书修复")
+        self.q("[data-cat=saved]").click()
+        self.q("[data-forget]").click()
+        self.button("确认移除")
+        expect(self.q("[data-cat=saved]")).to_have_count(0)
+        expect(self.q(".record")).to_have_count(2)
+        self.button("清除关键词")
+        expect(self.q(".recall-metrics")).to_have_count(0)
+        expect(self.q(".record")).to_have_count(2)
+
+    def test_catalog_atlas_day_shelf_and_explicit_event_only(self):
+        self.nav("atlas")
+        self._search("周报交接")
+        expect(self.q(".cat-chip")).to_have_count(0)
+        self.nav("atlas")
+        self.q('[data-rhythm-day="2026-12-15"]').click()
+        self.q('[data-atlas-part="library"]').click()
+        self.q("[data-atlas-event]").filter(has_text="周报交接").click()
+        self._search("周报")
+        expect(self.q(".cat-chip")).to_have_count(3)
+        expect(self.q(".cat-stats b")).to_have_text(["24", "1", "1", "1"])
+        expect(self.q(".record")).to_have_attribute("data-id", "delivery")
+        self.q(".record").click()
+        expect(self.q("#panel")).to_contain_text("周报交接的核对方法")
+
+    def test_catalog_dates_folders_and_exact_exclusion_on_narrow_screen(self):
+        self.page.set_viewport_size({"width": 360, "height": 780})
+        self.nav("search")
+        self.button("载入书坊示例")
+        expect(self.q(".record")).to_have_count(33)
+        self.button("包含 书坊")
+        expect(self.q(".record")).to_have_count(6)
+        self._facet("object", "卷二底片", exclude=True)
+        expect(self.q(".record")).to_have_count(4)
+        self.q("[data-field=date]").click()
+        self.q("#cat-dates [name=since]").fill("2026-12-15")
+        self.q("#cat-dates [name=through]").fill("2026-12-15")
+        self.button("限定日期")
+        expect(self.q(".record")).to_have_attribute("data-id", "life-demo-check")
+        self.assertLessEqual(
+            self.page.evaluate("document.documentElement.scrollWidth"), 360
+        )
+        self.q(".cat-chip.minus").click()
+        expect(self.q(".record")).to_have_count(2)
+        self._search("旧书修复")
+        expect(self.q("#cat-rail")).to_be_hidden()
+        expect(self.q(".record")).to_have_count(2)
+        self.assertLessEqual(
+            self.page.evaluate("document.documentElement.scrollWidth"), 360
+        )
+
+    def test_catalog_homonyms_or_and_and_no_keyword_fallback(self):
+        self.nav("search")
+        self.button("载入书坊示例")
+        self._facet("session", "day2")
+        expect(self.q(".record")).to_have_count(2)
+        self._facet("object", "卷二底片")
+        expect(self.q(".record")).to_have_attribute("data-id", "life-demo-scan")
+        self._facet("object", "补纸样片")
+        expect(self.q(".record")).to_have_count(2)
+        self.q("#cat-every").check()
+        expect(self.q(".record")).to_have_count(0)
+        expect(self.q(".cat-stats b")).to_have_text(["33", "0", "0"])
+        self._search("旧书修复")
+        expect(self.q(".record")).to_have_count(0)
+        expect(self.q(".cat-stats b")).to_have_text(["33", "0", "0", "0"])
+
+    def test_catalog_write_reuse_refile_without_replacing_original(self):
+        self._recall_store()
+        self.edit_new("diary", "event", "藏品入库", "核对编号与原件。", "库房")
+        self.q("#write-filing summary").click()
+        expect(self.q("#write-filing .cat-upgrade")).to_contain_text("备份")
+        self.q(".file-session select").select_option("+")
+        self.q(".file-session input").fill("周会")
+        self.q(".file-add").click()
+        self.q(".file-objects input").fill("书册 <甲>")
+        self.q("[name=cat-collections]").fill("图书/旧藏，整理/待核")
+        self.q("[name=cat-purposes]").fill("验收，教学")
+        self.submit()
+        self.nav("search")
+        self._facet("object", "书册 <甲>")
+        expect(self.q(".record")).to_have_count(1)
+        k = self.q(".record").get_attribute("data-id")
+        self.q(".record").click()
+        expect(self.q(".cat-metadata")).to_contain_text("图书/旧藏")
+        self.q("#refile summary").click()
+        expect(self.q("#refile .cat-upgrade")).to_be_visible()
+        self.q("[name=cat-collections]").fill("图书/新藏")
+        self.q("[name=cat-tags]").fill(r"蓝标，作者\,译者")
+        self.q(".file-apply").click()
+        expect(self.q("#panel")).not_to_be_visible()
+        expect(self.q(".record")).to_have_attribute("data-id", k)
+        self.edit_new("diary", "message", "第二次入库", "记录蓝标。", "库房")
+        self.q("#write-filing summary").click()
+        self.q(".file-session select").select_option(index=2)
+        self.q(".file-add").click()
+        self.q(".file-objects select").select_option(index=2)
+        self.submit()
+        self.nav("search")
+        self._facet("session", "周会")
+        expect(self.q(".record")).to_have_count(2)
+        self._facet("object", "书册 <甲>")
+        expect(self.q(".record")).to_have_count(2)
+        self._facet("tag", "蓝标")
+        expect(self.q(".record")).to_have_attribute("data-id", k)
+        self.q(".record").click()
+        expect(self.q(".original")).to_have_text("核对编号与原件。")
+        expect(self.q(".cat-metadata")).to_contain_text("图书/新藏")
+        expect(self.q(".cat-metadata")).not_to_contain_text("图书/旧藏")
+        expect(self.q(".cat-metadata")).to_contain_text("作者,译者")
+        self.q("#refile summary").click()
+        expect(self.q("[name=cat-tags]")).to_have_value(r"蓝标，作者\,译者")
+
+    def test_catalog_hidden_dispute_remains_a_warning_in_browse_and_search(self):
+        from lingshu.kernel import Note
+
+        self._recall_store(
+            Note(
+                "a",
+                "diary",
+                "event",
+                "修复成功",
+                "核对完毕",
+                "装订",
+                NOW,
+                "a",
+                tags=("入库",),
+            ),
+            Note(
+                "b",
+                "diary",
+                "event",
+                "缺页",
+                "第二册未到",
+                "装订",
+                NOW,
+                "b",
+                against=("a",),
+            ),
+        )
+        self.nav("search")
+        self._facet("tag", "入库")
+        expect(self.q(".record")).to_have_count(1)
+        expect(self.q(".record")).to_contain_text("复核")
+        expect(self.q(".cat-results")).to_contain_text("争议材料在当前范围外")
+        self._search("修复成功")
+        self.button("只看可用")
+        expect(self.q(".record")).to_have_count(0)
+        expect(self.q(".cat-results")).to_contain_text("争议材料在当前范围外")
+        expect(self.q(".cat-results")).not_to_contain_text("第二册未到")
+
     def test_recall_temporary_preference_expires_and_replays(self):
         from datetime import timedelta
 
@@ -268,7 +454,20 @@ class BrowserTests(unittest.TestCase):
                     )
         # These are the 1.0 surfaces in scope, independent of the shipped translations.
         required = {
+            "catalog": (
+                "example "
+                "title subtitle narrow collection part session person event object purpose tag "
+                "topic kind origin status role source filed yes no ready pending disputed "
+                "archived historical normal since through date dateHint apply remove clear all "
+                "any include exclude filters more moreRows find empty none resetHint unlink "
+                "pool selected ranked results browse matchHint outside save saved name forget "
+                "upgrade confirm cancel store savedHint saveDone forgetDone open close help edit "
+                "editHint new skip add itemName conversation collections examples purposeHint "
+                "terms extraTags savedEdit loading again bind moreInfo clearKeyword clearDate "
+                "choosePeople"
+            ),
             "errors": (
+                "filters heading heading_conflict filing filing_unchanged search_name empty_search "
                 "duplicate_experience participants role topic date stale_target "
                 "duplicate_relation duplicate_item person aliases link observation "
                 "example_loaded wrong_lineage matter no_effect unreviewed need_check "
