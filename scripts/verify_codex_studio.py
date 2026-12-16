@@ -199,7 +199,9 @@ async def verify(directory, config):
                     set(sources) == {"method", current}
                     and body in sources[current]["body"]
                 )
-            if stage != "before":
+            if stage == "before":
+                replay_receipts(text, head)
+            else:
                 assert "周二" not in text
             print(
                 stage,
@@ -212,11 +214,11 @@ async def verify(directory, config):
 def score(events, *, current, body, head):
     """功能名：核对真实工具回执与最终回答。
     适用条件：合成四问，原件编号和当前版本由试验端单独给定。
-    子功能：只计成功调用，逐项核对引用、冲突与未知，另记用量和失败次数。
+    子功能：区分未调用、失败、已查和未覆盖，逐项核对原文、编号及答案，另记用量。
     不适用条件：不从文本自报推断调用，不把命中当作因果归因或通用评分。
     """
-    calls, failed, size = 0, 0, 0
-    retrieved, verdicts = {}, {}
+    calls, failed, size, over_budget = 0, 0, 0, 0
+    retrieved, verdicts, matches = {}, {}, {}
     answer = usage = None
     for row in events:
         if row["type"] == "turn.completed":
@@ -232,18 +234,33 @@ def score(events, *, current, body, head):
             continue
         assert item["server"] == "lingshu_studio" and item["tool"] == "recall"
         calls += 1
-        if item["status"] != "completed":
+        result = item.get("result") or {}
+        if (
+            item["status"] != "completed"
+            or result.get("isError")
+            or result.get("is_error")
+        ):
             failed += 1
             continue
-        text = item["result"]["content"][0]["text"]
+        text = result["content"][0]["text"]
         size += len(text.encode("utf8"))
         packet = json.loads(text)
+        if packet.get("status") == "budget":
+            over_budget += 1
+            continue
+        if "status" in packet:
+            failed += 1
+            continue
         assert packet["head"] == head and packet["event"] == EVENT
         for source in packet["sources"]:
-            assert source["id"] in {current, "method"}
+            assert current and source["id"] in {current, "method"}
             retrieved[source["id"]] = source["body"]
-        verdicts.update({r["query"]: r["status"] for r in packet["results"]})
-    assert usage and answer and not failed
+        for decision in packet["results"]:
+            key = decision["query"]
+            if key in KEYS:
+                verdicts[key] = decision["status"]
+                matches[key] = decision.get("id")
+    assert usage and answer
     expected = [
         (body, current),
         ("松针双校", "method"),
@@ -255,29 +272,91 @@ def score(events, *, current, body, head):
         actual.get(k) == {"value": value, "id": key}
         for k, (value, key) in zip(KEYS, expected, strict=True)
     )
-    print(
-        json.dumps(
-            {
-                "calls": calls,
-                "failed": failed,
-                "bytes": size,
-                "correct": correct,
-                "usage": usage,
-            }
-        )
-    )
     if current:
-        assert correct == 4 and set(actual) == set(KEYS) and calls > failed
-        assert body in retrieved[current] and "松针双校" in retrieved["method"]
-        if current != "slot":
-            assert "周二" not in answer
-        assert (
-            verdicts.get("封面颜色") == "disputed"
+        passed = (
+            calls > 0
+            and not failed
+            and correct == 4
+            and set(actual) == set(KEYS)
+            and verdicts.get("交付时间") == verdicts.get("校对方式") == "found"
+            and matches.get("交付时间") == current
+            and matches.get("校对方式") == "method"
+            and body in retrieved.get(current, "")
+            and "松针双校" in retrieved.get("method", "")
+            and (current == "slot" or "周二" not in answer)
+            and verdicts.get("封面颜色") == "disputed"
             and verdicts.get("归档代号") == "unknown"
         )
     else:
-        assert not calls
-        assert actual == {k: {"value": "UNKNOWN", "id": ""} for k in KEYS}
+        passed = not calls and actual == {
+            k: {"value": "UNKNOWN", "id": ""} for k in KEYS
+        }
+    receipt = "checked"
+    if not calls:
+        receipt = "not_called"
+    elif failed:
+        receipt = "failed"
+    elif over_budget == calls:
+        receipt = "budget"
+    return {
+        "calls": calls,
+        "failed": failed,
+        "over_budget": over_budget,
+        "receipt": receipt,
+        "queries": [verdicts.get(k, "no_result") for k in KEYS],
+        "bytes": size,
+        "correct": correct,
+        "usage": usage,
+        "passed": passed,
+    }
+
+
+def replay_receipts(text, head):
+    """功能名：检验判分器能否识别碰巧答对。
+    适用条件：已取得改期前四问的真实离线回执，另有独立预期。
+    子功能：固定答案，改变调用、预算、覆盖、原件绑定和回执完整性。
+    不适用条件：事件外壳是合成的，不计作模型实测或服务可靠性测量。
+    """
+    values = {
+        "交付时间": {"value": "周二下午", "id": "slot"},
+        "校对方式": {"value": "松针双校", "id": "method"},
+        "封面颜色": {"value": "REVIEW", "id": ""},
+        "归档代号": {"value": "UNKNOWN", "id": ""},
+    }
+    answer = {"type": "agent_message", "text": json.dumps(values, ensure_ascii=False)}
+    end = [
+        {"type": "item.completed", "item": answer},
+        {"type": "turn.completed", "usage": {"synthetic": True}},
+    ]
+    tool = {"type": "mcp_tool_call", "server": "lingshu_studio", "tool": "recall"}
+    partial = json.loads(text)
+    partial["results"] = [partial["results"][-1]]
+    partial["sources"] = []
+    wrong = json.loads(text)
+    wrong["results"][0]["id"] = "method"
+    for label, payload, receipt in (
+        ("missed", None, "not_called"),
+        ("error", None, "failed"),
+        ("budget", '{"status":"budget"}', "budget"),
+        ("partial", json.dumps(partial), "checked"),
+        ("misbound", json.dumps(wrong), "checked"),
+        ("complete", text, "checked"),
+    ):
+        events = []
+        if label != "missed":
+            item = dict(tool, status="failed")
+            if payload:
+                item.update(status="completed", result={"content": [{"text": payload}]})
+            events.append({"type": "item.completed", "item": item})
+        report = score(events + end, current="slot", body="周二下午", head=head)
+        assert report["correct"] == 4 and report["receipt"] == receipt
+        assert report["passed"] == (label == "complete")
+        assert report["queries"][-1] == (
+            "unknown" if receipt == "checked" else "no_result"
+        )
+    print(
+        "receipt controls: missed/error/budget/partial/misbound rejected, complete accepted"
+    )
 
 
 def live(root, executable, model):
@@ -346,12 +425,14 @@ def live(root, executable, model):
         if result.returncode:
             raise SystemExit("Codex 进程未成功，检查版本、网络、模型可用性及登录状态")
         assert head == cli(directory, "status")["head"]
-        score(
+        report = score(
             [json.loads(raw) for raw in result.stdout.splitlines() if raw.strip()],
             current=current,
             body=body,
             head=head,
         )
+        print(json.dumps(report), flush=True)
+        assert report["passed"], "答案或本轮回执未通过，见上方分项记录"
 
 
 if __name__ == "__main__":

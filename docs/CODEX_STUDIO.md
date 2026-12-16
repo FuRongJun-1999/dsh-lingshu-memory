@@ -71,6 +71,12 @@ python -I -X utf8 -B -m lingshu.codex_mcp --workspace DEMO_DIR --event "书坊�
 
 参考 [Codex 的 MCP 配置](https://developers.openai.com/codex/mcp/)、[非交互式执行](https://developers.openai.com/codex/noninteractive/)与 [Python SDK](https://py.sdk.modelcontextprotocol.io/v2/)。
 
+**当前决定需要新证据。** 在上述试验项目中，可以给 Codex 一句明确的约定。项目规则没有写入你的日常配置。
+
+> 回答当前项目决定前，用 lingshu_studio 的 recall 合并查询本轮所需的原件。只引用本轮核对过的版本。如未能查询，说明未核查。查过但没有可用依据时保留未知，遇到反证时保留争议。
+
+要求严格时，宿主还要核对实际工具事件和来源。服务已连接只说明有工具可用。未发起调用、发起后出错、成功查询但未命中，需要分别处理。[追加实测](CODEX_STUDIO_TESTS.md)记录过一次无调用就给出未知的情况。
+
 ## 五　怎样节约调阅成本
 
 **知道原题时直接查。** 工具只有 `recall`。一次提供 1 至 6 个不重复的短词，每个不超过 64 字符。按连续文字检索标题、标签、事项和正文。相同原件在一份回执中只出现一次。
