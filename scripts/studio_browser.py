@@ -6,7 +6,7 @@ import os
 import sys
 import threading
 import unittest
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -2418,6 +2418,52 @@ class BrowserTests(unittest.TestCase):
         expect(self.q(".atlas-context")).to_contain_text("24 条记忆")
         expect(self.q("#atlas-flows")).not_to_contain_text("临时事项")
         self.assertEqual(self.session.store.read().head, head)
+
+    def test_atlas_late_entry_counts_once_on_the_beijing_occurrence_day(self):
+
+        from lingshu.kernel import Change, Note
+
+        # UTC Dec 12, Beijing Dec 13, learned on Dec 15. All three dates differ.
+        observed = datetime(2026, 12, 12, 16, 30, tzinfo=UTC)
+        late = Note(
+            "late-diagram",
+            "diary",
+            "event",
+            "清早补录",
+            "合成补记原文",
+            "夜班交接",
+            observed,
+            "local",
+            origin="observed",
+        )
+        self.session.engine().submit(
+            (Change("add", note=late),),
+            expected=self.session.store.read().head,
+            known=NOW,
+            token="atlas-backfill",
+        )
+        self.page.reload()
+        expect(self.q(".hero-copy")).to_be_visible()
+        self.nav("atlas")
+        for day, n in [(12, 11), (13, 1), (15, 9)]:
+            expect(self.q(f'[data-rhythm-day="2026-12-{day}"]')).to_have_attribute(
+                "data-total", str(n)
+            )
+        self.q('[data-rhythm-day="2026-12-13"]').click()
+        expect(self.q(".atlas-note")).to_have_count(1)
+        expect(self.q(".atlas-note")).to_have_attribute("data-id", "late-diagram")
+        expect(self.q(".atlas-note")).to_contain_text("00:30")
+        self.button("前一天")
+        expect(self.q("#at")).to_have_value("2026-12-14")
+        expect(self.q('[data-rhythm-day="2026-12-13"]')).to_have_attribute(
+            "data-total", "1"
+        )
+        self.q("#as-known").check()
+        expect(self.q("#time-ribbon")).to_contain_text("截至 2026.12.14")
+        expect(self.q('[data-rhythm-day="2026-12-13"]')).to_have_attribute(
+            "data-total", "0"
+        )
+        expect(self.q("#atlas-scope")).not_to_contain_text("夜班交接")
 
 
 if __name__ == "__main__":
