@@ -1,6 +1,6 @@
 # 联系人关系网 · 接口、适用条件与复跑
 
-[跟随虚构案例操作](CONTACT_NETWORK.md) · [内核和插件](KERNEL_PLUGINS.md) · [完整命令行试验](../scripts/verify_contacts.py)
+[跟随虚构案例操作](CONTACT_NETWORK.md) · [日记与人物的双向索引](PERSON_LIFE_API.md) · [内核和插件](KERNEL_PLUGINS.md) · [完整命令行试验](../scripts/verify_contacts.py)
 
 ## 一　先让两个陌生的进程认出同一张卡片
 

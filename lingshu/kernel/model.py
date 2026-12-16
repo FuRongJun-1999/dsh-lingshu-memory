@@ -12,7 +12,8 @@ from math import isfinite
 # their shelf so that unrelated third-party readers can still use those names.
 def control_kind(part, kind):
     return kind in ("asset", "attention") or (
-        part == "contacts" and kind in ("person", "relation", "contact_item")
+        part == "contacts"
+        and kind in ("person", "relation", "contact_item", "experience")
     )
 
 

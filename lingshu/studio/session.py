@@ -15,7 +15,7 @@ from ..kernel import Engine, Horizon, Query, Scope
 from ..kernel.ledger import change_from, sequence
 from ..kernel.model import check, control_kind, key
 from ..plugins import reading
-from ..plugins.contact_records import KINDS as CONTACT_KINDS
+from ..plugins.contact_records import NETWORK_KINDS as CONTACT_KINDS
 from ..plugins.context import Request as ContextRequest
 from ..plugins.context import prepare
 from ..plugins.handover import handover
@@ -143,6 +143,12 @@ class Session:
             "network": not self.paused
             and "contacts" in self.enabled
             and all(k in self.catalog.readers["contacts"].kinds for k in CONTACT_KINDS),
+            "life": not self.paused
+            and "contacts" in self.enabled
+            and all(
+                k in self.catalog.readers["contacts"].kinds
+                for k in (*CONTACT_KINDS, "experience")
+            ),
             "now": self.now().isoformat(),
             "scope": asdict(self.store.scope),
             "match_modes": tuple(self.searches),
@@ -169,7 +175,14 @@ class Session:
         with self._lock:
             check(type(args) is dict and type(args.get("op")) is str, "request")
             op = args["op"]
-            if op in ("configure", "write", "contact_example", "work", "state"):
+            if op in (
+                "configure",
+                "write",
+                "contact_example",
+                "life_example",
+                "work",
+                "state",
+            ):
                 self._contacts.clear()
             if op == "configure":
                 check(
@@ -224,8 +237,11 @@ class Session:
                 return asdict(result)
             now = self.now()
             horizon = self._horizon(args, now)
-            if op == "contact_example":
-                from ..plugins.contact_example import load_example
+            if op in ("contact_example", "life_example"):
+                if op == "contact_example":
+                    from ..plugins.contact_example import load_example
+                else:
+                    from ..plugins.life_example import load_example
 
                 check(
                     self.demo and set(args) == {"op", "config", "head", "token"},

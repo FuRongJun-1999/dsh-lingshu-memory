@@ -1,6 +1,6 @@
 # 灵枢本地内核与插件接口
 
-[先看操作教程](<MEMORY_STUDIO.md>) · [记忆演化接口](MEMORY_EVOLUTION_API.md) · [联系人关系网接口](CONTACT_NETWORK_API.md) · [功能对照](<STUDIO_COVERAGE.md>) · [验证记录](<STUDIO_EVIDENCE.md>)
+[先看操作教程](<MEMORY_STUDIO.md>) · [记忆演化接口](MEMORY_EVOLUTION_API.md) · [联系人关系网接口](CONTACT_NETWORK_API.md) · [人物经历树接口](PERSON_LIFE_API.md) · [功能对照](<STUDIO_COVERAGE.md>) · [验证记录](<STUDIO_EVIDENCE.md>)
 
 ## 一　由什么负责哪件事
 

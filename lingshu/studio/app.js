@@ -9,6 +9,12 @@ const $ = (s) => document.querySelector(s),
   panel = $('#panel');
 const secret = $('meta[name="lingshu-session"]').content;
 const errors = {
+  duplicate_experience: '这位人物已标注过这条原文。请在经历树里修改现有标注。',
+  participants: '同一篇日记请选 1 到 16 位不同的人。',
+  role: '请为每位人物填写简短的角色，最多 24 字。',
+  topic: '请填写 32 字以内的类型。“待核推断”由系统单独归类。',
+  date: '请核对起止日期。',
+  stale_target: '这份标注或人物卡已变化，请重新核对。',
   duplicate_relation: '同一关系已经使用这组原文。可选择该关系编辑依据。',
   duplicate_item: '这份原文已经关联。请核对人物和事项。',
   person: '请填写姓名，备注最多 64 字。姓名和备注请保持在一行。',
@@ -16,7 +22,7 @@ const errors = {
   link: '请选择两个不同的人并填写关系，关系最多 32 字。',
   observation: '请填写亲自观察到的经过，最多 4000 字。',
   example_loaded: '这个空间已经载入过人物示例。',
-  wrong_lineage: '修改关系时请保留原来的双方和事项。',
+  wrong_lineage: '修订时请保留原来的人物和事项。',
   matter: '请填写这条关系所属的事项。',
   no_effect: '请选一种偏好，或填入大于零的本人情绪偏差。',
   unreviewed: '条件已经变化，请重看原文和复核结果。',
@@ -52,7 +58,6 @@ const errors = {
   trial: '请核对试验来源、名称、版本和条件。',
   journal_limit: '账本已到容量上限，无法继续写入。请保留原始文件，另建资料库。',
   missing_target: '找不到当前版本，请重新选择',
-  stale_target: '这条记忆已经更新',
   future_observation: '发生时间不能晚于当前时刻',
   due: '约定期限不能早于发生时间',
   protected: '未结责任需要先核对',
@@ -76,6 +81,7 @@ const views = {
   library: '图书馆',
   contacts: '联系人',
   network: '联系人关系网',
+  life: '人物经历树',
   search: '检索结果',
   all: '全部记忆',
 };
@@ -95,7 +101,7 @@ const labels = {
   preference: '偏好',
 };
 const origins = {
-  stated: '本人陈述',
+  stated: '陈述记录',
   observed: '直接观察',
   inferred: '推断',
   retold: '转述',
@@ -141,7 +147,7 @@ const api = async (op, params = {}) => {
 let data = null,
   records = [],
   byId = new Map(),
-  page = location.hash === '#network' ? 'network' : 'home',
+  page = ['#network', '#life'].includes(location.hash) ? location.hash.slice(1) : 'home',
   at = '',
   asKnown = '',
   phrase = '',
@@ -157,7 +163,8 @@ let data = null,
   topic = '',
   mapAll = false;
 let evolution = {},
-  network = {};
+  network = {},
+  life = {};
 let trail = [];
 let revision = 0,
   unmount = () => {},
@@ -334,7 +341,9 @@ function renderRail() {
          data.paused ? '' : records.filter((r) => r.part === p.id && current(r)).length,
        ),
      )
-     .join('')}${data.network ? nav('network', '联系人关系网') : ''}</nav>
+     .join(
+       '',
+     )}${data.life ? nav('life') : ''}${data.network ? nav('network', '联系人关系网') : ''}</nav>
    <div class="rail-foot">${nav('plugin')}<div class="workspace">${tile('local', data.demo ? 'spark' : 'lock')}<div><b>${h(data.demo ? '示例空间' : data.scope.project)}</b><small>${data.paused ? '记忆已暂停' : data.demo ? '合成数据 · 仅本次' : '本地文件 · ' + h(data.scope.owner)}</small></div></div></div>`;
   $('#top').innerHTML =
     `<div class="crumb">${mini('menu', 'menu', '打开菜单')}<span>工作台</span>${i('right', 14)}<strong>${h(pageName())}</strong></div>
@@ -372,6 +381,8 @@ async function load() {
     // Retain the requested IDs across dates, never across plugin settings.
     // Each read rebuilds the directory, graph and inspector at the new horizon.
     if (!data.network || network.scope !== data.config) network = { scope: data.config };
+    if (!data.life || life.scope !== data.config) life = { scope: data.config };
+    if (!data.life && page === 'life') page = 'home';
     const day = [data.at, data.known].join('/');
     if (network.day && network.day !== day) network.changedDay = true;
     network.day = day;
@@ -596,7 +607,7 @@ async function list(serial) {
       desc[page] || '仅展示当前插件和所选时间范围内可查的记忆。',
       dates(),
     ) +
-    `<div class="list-filters">${page === 'contacts' && data.network ? btn('view', '打开关系网', 'network', '', 'network') : ''}<b>${shown.length} 条记录</b>${archive()}${timeChoice()}</div>${extra}
+    `<div class="list-filters">${['contacts', 'diary'].includes(page) && data.life ? btn('view', '人物经历树', 'life', '', 'life') : ''}${page === 'contacts' && data.network ? btn('view', '打开关系网', 'network', '', 'network') : ''}<b>${shown.length} 条记录</b>${archive()}${timeChoice()}</div>${extra}
  <section class="paper list">${shown.length ? '' : empty('没有找到匹配的记录', '检查日期、归档范围和启用的插件。', btn('view', '查看插件', 'plugin', '', 'plugin'))}</section>`;
   pageRows($('.paper.list'), shown, row);
 }
@@ -621,11 +632,14 @@ function trialFacts(r, t) {
   </section>`;
 }
 
-async function detail(id, back = false) {
+async function detail(id, back = false, stillCurrent = () => true) {
   if (!byId.has(id)) return;
   const serial = ++detailSerial;
-  const d = await api('detail', { ...context(), id });
-  if (serial !== detailSerial) return;
+  const d = await api('detail', { ...context(), id }).catch((err) => {
+    if (serial === detailSerial && stillCurrent()) throw err;
+    return null;
+  });
+  if (!d || serial !== detailSerial || !stillCurrent()) return;
   const r = d.card,
     s = r.score,
     live = r.state === 'live';
@@ -682,6 +696,7 @@ async function detail(id, back = false) {
  ${supporting.length ? `<p>依赖这条记录的结论</p>${references(supporting.map((x) => x.id))}` : ''}
  </section>
  ${d.impact ? `<section class="block"><h2 class="detail-heading">如果拿掉</h2>${toggles}<div id="effects">${impacts(d.impact.impact)}</div></section>` : ''}
+ ${data.life && available ? '<details class="block" id="life-backlinks"><summary>在人物经历树中查看</summary><div></div></details>' : ''}
  ${data.network && available ? '<details class="block" id="net-backlinks"><summary>此条关联的人物与关系</summary><div></div></details>' : ''}
  <details class="block"><summary>五维评价与已知费用</summary>
  <p>信息量 · ${d.trial ? '方法页按学习样本列出候选规则数量和变化。' : '未指定备选解释，无法按比特计量。文字新颖度单列。'}</p>
@@ -703,6 +718,27 @@ async function detail(id, back = false) {
  }
  </div>`,
   );
+  const lives = panel.querySelector('#life-backlinks');
+  if (lives) {
+    const query = context();
+    lives.ontoggle = async () => {
+      if (!lives.open) return;
+      try {
+        const { backlinks } = await import('./life.js');
+        if (serial !== detailSerial || !lives.open) return;
+        await backlinks(lives, {
+          read: (input) => api('contact_read', { ...query, input }),
+          source: id,
+          writable,
+          fail,
+          openLife,
+          active: () => serial === detailSerial && lives.open && panel.open,
+        });
+      } catch (e) {
+        if (serial === detailSerial) fail(e);
+      }
+    };
+  }
   const related = panel.querySelector('#net-backlinks');
   if (related) {
     related.ontoggle = async () => {
@@ -999,6 +1035,14 @@ function plugins() {
  <hr><p class="tiny">${data.demo ? '当前是内存示例，关闭本机服务后清空。' : '数据写入本地资料库，停用插件后原始资料仍保存在磁盘。'}本机单用户模式，不向他人发送内容。</p></section></div>`;
 }
 
+function openLife(start, source, inference = false, annotate = false) {
+  life = { scope: data.config, start, source, inference, annotate };
+  navigate('life');
+}
+function openNetwork(start, matter) {
+  network = { scope: data.config, start, matter, direction: 'both' };
+  navigate('network');
+}
 function render() {
   revision++;
   unmount();
@@ -1008,7 +1052,46 @@ function render() {
   main.className = page === 'map' ? 'map-main' : '';
   if (data.paused || page === 'plugin') plugins();
   else if (page === 'home') home();
-  else if (page === 'network' && data.network) {
+  else if (page === 'life' && data.life) {
+    const query = context();
+    const serial = revision;
+    main.innerHTML = '<p class="muted">正在按人物核对经历…</p>';
+    import('./life.js')
+      .then(({ mountLife }) => {
+        if (serial !== revision || page !== 'life') return;
+        unmount = mountLife({
+          main,
+          data,
+          byId,
+          heading,
+          tag,
+          jump,
+          btn,
+          panel,
+          panelHead,
+          showPanel,
+          dismiss,
+          notice,
+          fail,
+          caption,
+          kindLabel,
+          openNetwork,
+          selection: life,
+          past: isPast(),
+          reload: load,
+          detail: (id, guard) => detail(id, false, guard),
+          read: (input) => api('contact_read', { ...query, input }),
+          original: (id) => api('detail', { ...query, id }),
+          ask: (input) => api('work', { ...query, input }),
+          example: () => api('life_example', { head: query.head, token: crypto.randomUUID() }),
+          clock: () => api('clock'),
+        });
+      })
+      .catch(() => {
+        if (serial === revision)
+          main.innerHTML = empty('无法打开人物经历树', '请刷新本机页面后重试。');
+      });
+  } else if (page === 'network' && data.network) {
     const query = context();
     const serial = revision;
     main.innerHTML = '<p class="muted">正在打开联系人关系网…</p>';
@@ -1033,6 +1116,7 @@ function render() {
           fail,
           caption,
           kindLabel,
+          openLife,
           selection: network,
           past: isPast(),
           read: (input) => api('contact_read', { ...query, input }),
@@ -1328,6 +1412,9 @@ document.addEventListener('keydown', (ev) => {
     ev.preventDefault();
     $('#find input').focus();
   }
+});
+panel.addEventListener('close', () => {
+  if (!panel.open) panel.replaceChildren();
 });
 panel.addEventListener('cancel', () => {
   trail = [];

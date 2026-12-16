@@ -3,8 +3,17 @@ import { esc as h } from './icons.js';
 const option = (v, label, chosen) =>
   `<option value="${h(v)}" ${chosen === v ? 'selected' : ''}>${h(label)}</option>`;
 export const personLabel = (p) => [p.name, p.caption, '#' + p.code].filter(Boolean).join(' · ');
-export const peopleOptions = (people, selected) =>
-  people.map((p) => option(p.id, personLabel(p), selected)).join('');
+// In a narrow picker the unique code must survive even a very long shared prefix.
+export const peopleOptions = (people, selected, compact = false) =>
+  people
+    .map((p) =>
+      option(
+        p.id,
+        compact ? ['#' + p.code, p.name, p.caption].filter(Boolean).join(' · ') : personLabel(p),
+        selected,
+      ),
+    )
+    .join('');
 export const groupName = {
   profile: '自述',
   interaction: '互动',
@@ -54,12 +63,20 @@ export function editor(ctx, { people, state, focus, save, active }) {
       label: '关系名称',
       matter: '事项',
       observation: '亲历原文',
+      title: '标题',
+      body: '日记',
+      topic: '类型',
+      role: '角色',
+      occurred: '发生时间',
       until: '失效时刻',
     };
     for (const [key, label] of Object.entries(fields)) {
       const field = el.elements.namedItem(key);
       if (field && !field.readOnly && field.value && field.value !== field.defaultValue)
         lines.push(label + '　' + field.value);
+    }
+    for (const field of el.querySelectorAll('[name=participantRole]')) {
+      if (field.value && field.value !== field.defaultValue) lines.push('角色　' + field.value);
     }
     if (!lines.length) return false;
     const midnight = code === 'historical';
@@ -97,19 +114,32 @@ export function editor(ctx, { people, state, focus, save, active }) {
       ev.preventDefault();
       const button = el.querySelector('[type=submit]');
       if (button.disabled || !active()) return;
+      const values = new FormData(el);
+      // A pending write may already have committed on the host. Do not let
+      // its delayed receipt close a different person's new draft.
+      const hold = (e) => e.preventDefault();
+      const close = panel.querySelector('.panel-head [data-action=dismiss]');
+      panel.addEventListener('cancel', hold);
+      if (close) close.disabled = true;
       button.disabled = true;
+      el.setAttribute('aria-busy', 'true');
+      el.inert = true;
       try {
-        await handler(new FormData(el));
+        await handler(values);
       } catch (err) {
         editorFailure(el, err);
       } finally {
+        panel.removeEventListener('cancel', hold);
+        if (close) close.disabled = false;
+        el.removeAttribute('aria-busy');
+        el.inert = false;
         button.disabled = false;
       }
     };
     el.querySelector(danger ? '[data-action=dismiss]' : 'input:not([type=hidden]),select')?.focus();
     return el;
   }
-  function directory() {
+  function directory(onePerson = false) {
     const box = show(
       '人物名录',
       `<div class="panel-body net-dialog">
@@ -129,8 +159,8 @@ export function editor(ctx, { people, state, focus, save, active }) {
         item.className = 'net-person-row';
         item.innerHTML = `<div class="grow"><b>${h(p.name)} ${p.caption ? ' · ' + h(p.caption) : ''}</b>
         <small>#${h(p.code)} ${h(p.aliases.join('、'))}</small></div>
-        <button class="btn" type="button">设为中心</button>
-        <button class="btn" type="button" ${p.id === state.start ? 'disabled' : ''}>查到此人</button>`;
+        <button class="btn" type="button">${onePerson ? '查看经历' : '设为中心'}</button>
+        <button class="btn" type="button" ${onePerson ? 'hidden' : ''} ${p.id === state.start ? 'disabled' : ''}>查到此人</button>`;
         item.querySelector('button').onclick = () => {
           dismiss();
           focus(p.id);
@@ -433,5 +463,5 @@ export function editor(ctx, { people, state, focus, save, active }) {
       true,
     );
   }
-  return { directory, person, pin, relation, remove, keepDraft };
+  return { directory, person, pin, relation, remove, keepDraft, form, editorFailure };
 }

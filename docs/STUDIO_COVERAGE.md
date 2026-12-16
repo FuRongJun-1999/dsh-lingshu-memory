@@ -44,7 +44,7 @@
 | M34 | 到期与提醒 | 有限。中文日期建议、期限和结案。未接定时投递及重试 |
 | M35 | 过去与今日分开 | 有限。双时间回放及按当前规则复算，未封存每个历史算法运行环境 |
 | M36 | 不主动提及 | 可用。无主动外发。页面仍会向本人显示当前材料 |
-| M37 | 时间线与关系图 | 可用。按事项或逐条查看、依赖分组、放大和遗忘试算。一次最多绘制 180 条记忆，范围以计数为准。人物之间的联系另见 [I16 关系网](CONTACT_NETWORK.md) |
+| M37 | 时间线与关系图 | 可用。按事项或逐条查看、依赖分组、放大和遗忘试算。一次最多绘制 180 条记忆，范围以计数为准。人物之间的联系见 [I16 关系网](CONTACT_NETWORK.md)，个人的经历可按[日期和类型](PERSON_LIFE.md)双向整理 |
 | M38 | 四时点模型联测 | 独立。已有合成人物的时间切片召回验证，生成答案仍需另测 |
 | M39 | 规模、延迟与费用 | 有限。见同一负载上的时延、字节和分词记录。没有服务等级承诺 |
 
@@ -82,7 +82,7 @@
 | I12、I26 | `ledger.compare` 和 `--checkpoint` | 恢复与多份历史的只读预检。没有自动合并 |
 | I13、I14 | `Skill.inspect / context.confirm` | 条件核验和草案复查。外部执行决策由宿主承担 |
 | I15 | `handover / Engine.search` | 同事项交接材料和未结承诺 |
-| I16 | [`contact_view / contact_network / contact_references`](CONTACT_NETWORK_API.md) | 按人和事项区分有记录、有分歧和暂无确证，逐步回看依据。路径不证明信任和授权 |
+| I16 | [`contact_view / contact_network / contact_references`](CONTACT_NETWORK_API.md) | 按人和事项区分有记录、有分歧和暂无确证，逐步回看依据。路径不证明信任和授权。配合 [人物经历读写](PERSON_LIFE_API.md) 可一篇日记关联多人，按人物回查并分别修订角色 |
 | I17–I19 | `Note.due` 仅记录期限 | 提醒调度、团队合并和信任抽查待接 |
 | I20 | `learning.learn` | `learning.learn` 维护候选，`assets.audit / replay` 核对独立样本和迁移边界 |
 | I21、I25 | `studio.session.Session` 和表单 | 本人阅读与明确操作。通用受众翻译和意图解析待接 |

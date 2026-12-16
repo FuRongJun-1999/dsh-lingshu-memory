@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from ..kernel.model import check, key, text
-from .contact_records import Person, Relation, records
+from .contact_records import Experience, Person, Relation, records
 from .network_paths import Link, walk
 from .search import clean
 
@@ -119,6 +119,7 @@ class Network:
         self.review = defaultdict(list)
         self.taken = {}
         self.pins = set()
+        self.experiences = {}
         rows = (
             index.rows(view)
             if index is not None
@@ -153,6 +154,12 @@ class Network:
                 or view.editions[k].note.event != matter
                 for k in refs
             ):
+                continue
+            if isinstance(data, Experience):
+                # Personal annotations are candidates for the diary only.
+                # They cannot add a relationship, grant access or prove a fact.
+                self.experiences[row.note.id] = data
+                self.editions[row.note.id] = (row.note, data, chain)
                 continue
             valid = (
                 all(source_ok(view, k, matter) for k in refs)

@@ -1590,6 +1590,439 @@ class BrowserTests(unittest.TestCase):
             self.page.evaluate("document.documentElement.scrollWidth"), 320
         )
 
+    def life_example(self):
+        self.nav("life")
+        self.q("[data-bio=example]").click()
+        expect(self.q("[data-life-source]")).to_have_count(7)
+        return self.q("#bio-person").input_value()
+
+    def diary_draft(self):
+        self.q("[data-bio=record]").click()
+        for name, value in {
+            "title": "一起查缺页",
+            "topic": "校对",
+            "matter": "补录",
+            "body": "两位沈青各自核对一遍页码。",
+            "participantRole": "初校",
+            "occurred": "2026-12-08T00:00",
+        }.items():
+            self.q(f"#panel [name={name}]").fill(value)
+        self.q("#panel [name=origin]").select_option("observed")
+
+    def test_life_day_topic_and_three_way_navigation_keep_the_exact_original(self):
+        curator = self.life_example()
+        head = self.session.store.read().head
+        expect(self.q("#bio-summary")).to_contain_text("7 条 · 5 天 · 3 类")
+        selected = self.q("[data-life-source][aria-pressed=true]")
+        expect(selected).to_have_attribute("data-life-source", "life-demo-scan")
+        self.button("类型优先")
+        expect(self.q("[data-life-branch]").first).to_have_attribute(
+            "data-life-branch", "topic"
+        )
+        self.q("#bio-inference").check()
+        expect(self.q("[data-life-source]")).to_have_count(8)
+        self.q("[data-life-source=life-demo-guess]").click()
+        expect(self.q("#bio-notes")).to_contain_text("仅供复核")
+        expect(self.q("[data-bio=edit]")).to_have_count(0)
+        self.q("[data-bio=open]").click()
+        self.q("#life-backlinks summary").click()
+        self.q("#life-backlinks .bio-switch").click()
+        expect(self.q("#bio-inference")).to_be_checked()
+        expect(selected).to_have_attribute("data-life-source", "life-demo-guess")
+        self.q("[data-life-open=life-demo-scan]").click()
+        expect(self.q(".original")).to_contain_text("半枚印章")
+        self.q("#life-backlinks summary").click()
+        linked = self.q("#life-backlinks .bio-switch")
+        expect(linked).to_have_count(3)
+        linked.filter(has_text="摄影志愿者").click()
+        expect(self.q("[data-life-source]")).to_have_count(2)
+        expect(selected).to_have_attribute("data-life-source", "life-demo-scan")
+        expect(self.q("#bio-notes")).to_contain_text("摄影人")
+        self.q("[data-bio=peer]").filter(has_text="修复师").click()
+        expect(self.q("#bio-person")).to_have_value(curator)
+        expect(self.q("#bio-notes")).to_contain_text("校核人")
+        self.q("[data-bio=network]").click()
+        expect(self.q("#net-controls [name=start]")).to_have_value(curator)
+        expect(self.q("#net-controls [name=matter] option:checked")).to_have_text(
+            "旧书修复"
+        )
+        self.q("[data-net=life]").click()
+        expect(self.q("#bio-person")).to_have_value(curator)
+        self.nav("diary")
+        self.q(".list-filters [data-id=life]").click()
+        expect(self.q("#bio-person")).to_have_value(curator)
+        self.assertEqual(head, self.session.store.read().head)
+
+    def test_life_narrow_filters_keep_input_and_reopen_the_selected_branch(self):
+        self.life_example()
+        self.page.set_viewport_size({"width": 320, "height": 700})
+        self.q("#bio-narrow").click()
+        for key in ("since", "through"):
+            self.q(f"#bio-filter [name={key}]").fill("2026-12-15")
+        self.q("#bio-filter [name=topic]").select_option(label="修复")
+        self.q("#bio-filter [name=matter]").select_option(label="旧书修复")
+        self.q("#bio-inference").focus()
+        self.page.keyboard.press("Space")
+        expect(self.q("[data-life-source]")).to_have_count(8)
+        expect(self.q("#bio-inference")).to_be_focused()
+        self.page.keyboard.press("Space")
+        expect(self.q("[data-life-source]")).to_have_count(7)
+        expect(self.q("#bio-filter [name=since]")).to_have_value("2026-12-15")
+        self.q("#bio-filter [type=submit]").click()
+        expect(self.q("[data-life-source]")).to_have_count(2)
+        self.q("#bio-narrow").click()
+        expect(self.q("#bio-narrow")).to_contain_text("已应用 4 项筛选")
+        self.q("[data-life-source=life-demo-check]").click()
+        expect(self.q("#bio-notes")).to_be_focused()
+        self.q("[data-life-fold=collapse]").click()
+        self.q("[data-bio=back]").click()
+        expect(self.q("[data-life-source=life-demo-check]")).to_be_focused()
+        self.q("#bio-person").focus()
+        self.page.keyboard.press("ArrowDown")
+        expect(self.q("#bio-person option:checked")).to_contain_text("学徒")
+        expect(self.q("#bio-person")).to_be_focused()
+        self.page.keyboard.press("ArrowDown")
+        expect(self.q("#bio-person option:checked")).to_contain_text("摄影志愿者")
+        self.assertLessEqual(
+            self.page.evaluate("document.documentElement.scrollWidth"), 320
+        )
+
+    def test_life_record_two_namesakes_edit_one_role_and_detach_only_that_person(self):
+        self.life_example()
+        count = len(self.session.store.read().commits)
+        self.page.set_viewport_size({"width": 360, "height": 720})
+        self.diary_draft()
+        self.q("[data-add-person]").click()
+        people = self.q("#panel [name=participant]")
+        option = people.last.locator("option").filter(has_text="摄影志愿者")
+        second = option.get_attribute("value")
+        people.last.select_option(second)
+        self.assertTrue(
+            people.last.locator("option:checked").inner_text().startswith("#")
+        )
+        # The first select remains enabled. Only the already chosen option is disabled.
+        expect(
+            people.first.locator("option:disabled").filter(has_text="摄影志愿者")
+        ).to_have_count(1)
+        self.q("#panel [name=participantRole]").last.fill("复校")
+        self.button("保存日记与角色")
+        expect(self.q("#bio-notes h2")).to_have_text("一起查缺页")
+        expect(self.q("#bio-notes")).to_contain_text("2026.12.08")
+        expect(self.q("#bio-notes")).to_contain_text("初校")
+        self.assertEqual(len(self.session.store.read().commits), count + 1)
+        anchor = self.q("[data-life-source][aria-pressed=true]").get_attribute(
+            "data-life-source"
+        )
+        self.q("[data-bio=peer]").click()
+        expect(self.q("#bio-person")).to_have_value(second)
+        expect(self.q("#bio-notes")).to_contain_text("复校")
+        self.q("[data-bio=edit]").click()
+        expect(self.q(".bio-preview p")).to_contain_text("核对一遍")
+        self.q("#panel [name=role]").fill("终校")
+        self.q("#panel [name=topic]").fill("收尾")
+        self.button("保存标注")
+        expect(self.q("#bio-notes")).to_contain_text("终校")
+        expect(self.q("#bio-notes")).to_contain_text("收尾")
+        self.q("[data-bio=detach]").click()
+        self.button("确认解除标注")
+        expect(self.q("[data-life-source]")).to_have_count(2)
+        self.choose_network_option("#bio-person", "古籍修复师")
+        self.q(f'[data-life-open="{anchor}"]').click()
+        self.q("#life-backlinks summary").click()
+        expect(self.q("#life-backlinks .bio-switch")).to_have_count(1)
+        expect(self.q("#life-backlinks .bio-switch")).to_contain_text("初校")
+        expect(self.q(".original")).to_have_text("两位沈青各自核对一遍页码。")
+
+    def test_life_original_picker_requires_explicit_person_and_cannot_duplicate(self):
+        self.life_example()
+        self.q("[data-life-open=life-demo-book]").click()
+        self.q("#life-backlinks summary").click()
+        self.button("为这篇原文标注人物")
+        expect(self.q("#panel [name=owner]")).to_have_value("")
+        expect(self.q(".bio-preview")).to_contain_text("交接单")
+        self.choose_network_option("#panel [name=owner]", "学徒")
+        self.q("#panel [name=topic]").fill("查阅")
+        self.q("#panel [name=role]").fill("接收记录")
+        self.button("关联到人物")
+        expect(self.q("#bio-person option:checked")).to_contain_text("学徒")
+        expect(self.q("#bio-notes")).to_contain_text("接收记录")
+        head = self.session.store.read().head
+        self.button("关联已有原文")
+        expect(self.q("#panel [type=submit]")).to_be_disabled()
+        self.q("#panel [name=search]").fill("花木记")
+        self.q("[data-bio-choice=life-demo-book]").click()
+        expect(self.q(".bio-preview")).to_contain_text("交接单")
+        self.q("#panel [name=role]").fill("重复标注")
+        self.button("关联到人物")
+        expect(self.q("#panel-message")).to_contain_text("已标注")
+        self.assertEqual(head, self.session.store.read().head)
+
+    def test_life_corrected_source_requires_manual_same_matter_reattribution(self):
+        from dataclasses import replace
+
+        from lingshu.kernel import Change, Horizon
+
+        self.life_example()
+        engine = self.session.engine()
+        old = engine.snapshot(Horizon(NOW, NOW)).live["life-demo-scan"]
+        engine.submit(
+            (
+                Change(
+                    "correct",
+                    old.id,
+                    replace(old, id="renewed", title="新题记", body="印章在右页。"),
+                ),
+            ),
+            expected=self.session.store.read().head,
+            token="renew",
+            known=NOW,
+        )
+        self.q("[data-action=reload]").click()
+        expect(self.q("[data-life-source]")).to_have_count(6)
+        self.q("[data-bio=review]").click()
+        self.q("[data-replace]").click()
+        expect(self.q("[data-bio-choice=renewed]")).to_have_count(1)
+        expect(self.q("[data-bio-choice=life-demo-lesson]")).to_have_count(0)
+        expect(self.q("#panel [type=submit]")).to_be_disabled()
+        self.q("[data-bio-choice=renewed]").click()
+        expect(self.q(".bio-preview")).to_contain_text("印章在右页")
+        self.button("确认换绑")
+        expect(self.q("#bio-notes h2")).to_have_text("新题记")
+        expect(self.q("#bio-notes")).to_contain_text("校核人")
+        expect(self.q("[data-bio=peer]")).to_have_count(0)
+        expect(self.q("[data-bio=review]")).to_have_count(0)
+        self.choose_network_option("#bio-person", "摄影志愿者")
+        expect(self.q("[data-bio=review]")).to_be_visible()
+        expect(self.q("[data-life-source=renewed]")).to_have_count(0)
+
+    def test_life_disabled_plugins_history_and_no_fallback_to_another_person(self):
+        self.life_example()
+        self.nav("diary")
+        self.q("#at").fill("2026-12-14")
+        expect(self.q("#time-ribbon")).to_be_visible()
+        self.nav("life")
+        expect(self.q(".bio-empty")).to_contain_text("没有可见人物")
+        expect(self.q("[data-bio=add]")).to_have_count(0)
+        self.q("#time-ribbon [data-action=today]").click()
+        expect(self.q("[data-life-source]")).to_have_count(7)
+        self.nav("plugin")
+        self.q("[data-enable=diary]").uncheck()
+        expect(self.q(".nav-item[data-id=diary]")).to_have_count(0)
+        self.nav("life")
+        expect(self.q(".bio-warning")).to_contain_text("停用")
+        expect(self.q("[data-life-source]")).to_have_count(1)
+        expect(self.q("[data-bio=record]")).to_have_count(0)
+        expect(self.q("[data-bio=review]")).to_have_count(0)
+        self.nav("plugin")
+        self.q("[data-enable=contacts]").uncheck()
+        expect(self.q(".nav-item[data-id=life]")).to_have_count(0)
+        expect(self.q(".nav-item[data-id=network]")).to_have_count(0)
+
+    def test_life_clock_advance_removes_a_role_without_hiding_the_original(self):
+        from datetime import timedelta
+
+        restorer = self.life_example()
+        recorder = (
+            self.q("#bio-person option")
+            .filter(has_text="记录者")
+            .get_attribute("value")
+        )
+        self.session.request(
+            {
+                "op": "work",
+                "head": self.session.store.read().head,
+                "config": self.session.config,
+                "input": {
+                    "action": "save_relation",
+                    "left": restorer,
+                    "right": recorder,
+                    "label": "同席核对",
+                    "matter": "旧书修复",
+                    "symmetric": True,
+                    "evidence": ["life-demo-check"],
+                    "until": (NOW + timedelta(minutes=3)).isoformat(),
+                    "token": "new-term",
+                },
+            }
+        )
+        self.q("[data-action=reload]").click()
+        line = self.q("[data-life-source=life-demo-check]")
+        expect(line).to_contain_text("同席核对")
+        head = self.session.store.read().head
+        self.session.clock = lambda: NOW + timedelta(minutes=5)
+        self.q("[data-life-open=life-demo-check]").click()
+        expect(self.q(".original")).to_contain_text("侧光复查")
+        expect(line).not_to_contain_text("同席核对")
+        expect(self.q("#bio-notes")).not_to_contain_text("记录者")
+        self.assertEqual(self.session.store.read().head, head)
+
+    def delay_life_reply(self, op):
+        request = self.session.request
+        seen, send = threading.Event(), threading.Event()
+        self.addCleanup(send.set)
+
+        def delayed(data):
+            result = request(data)
+            if data["op"] == op and not seen.is_set():
+                seen.set()
+                send.wait(15)
+            return result
+
+        self.session.request = delayed
+        return seen, send
+
+    def test_life_late_original_cannot_overwrite_new_diary_draft(self):
+        self.life_example()
+        seen, send = self.delay_life_reply("detail")
+        self.q("[data-life-open=life-demo-scan]").click()
+        self.assertTrue(seen.wait(4))
+        try:
+            self.diary_draft()
+            with self.page.expect_response(
+                lambda r: r.request.post_data_json["op"] == "detail"
+            ):
+                send.set()
+        finally:
+            send.set()
+        # Perform another operation after the pending browser task has settled.
+        self.q("[data-add-person]").click()
+        expect(self.q("#panel [name=title]")).to_have_value("一起查缺页")
+        expect(self.q(".original")).to_have_count(0)
+
+    def test_life_late_save_cannot_dismiss_a_different_form(self):
+        self.life_example()
+        self.diary_draft()
+        seen, send = self.delay_life_reply("work")
+        self.button("保存日记与角色")
+        self.assertTrue(seen.wait(4))
+        try:
+            self.page.keyboard.press("Escape")
+            expect(self.q("#panel form[aria-busy=true]")).to_be_visible()
+            expect(self.q("#panel .panel-head button")).to_be_disabled()
+        finally:
+            send.set()
+        expect(self.q("#panel")).not_to_be_visible()
+        expect(self.q("#bio-notes h2")).to_have_text("一起查缺页")
+        self.q("[data-bio=record]").click()
+        expect(self.q("#panel [name=title]")).to_have_value("")
+
+    def test_life_stale_writer_keeps_typed_words_only_until_dialog_is_closed(self):
+        self.life_example()
+        self.diary_draft()
+        self.session.request(
+            {
+                "op": "work",
+                "head": self.session.store.read().head,
+                "config": self.session.config,
+                "input": {
+                    "action": "save_person",
+                    "name": "另一张卡",
+                    "token": "other",
+                },
+            }
+        )
+        head = self.session.store.read().head
+        self.button("保存日记与角色")
+        draft = self.q("#net-draft")
+        expect(draft).to_be_visible()
+        self.assertIn("两位沈青各自核对", draft.input_value())
+        self.assertIn("初校", draft.input_value())
+        self.assertNotIn("古籍修复师", draft.input_value())
+        expect(self.q("#panel [type=submit]")).to_have_count(0)
+        self.page.keyboard.press("Escape")
+        expect(self.q("#net-draft")).to_have_count(0)
+        expect(self.q("#bio-person option").filter(has_text="另一张卡")).to_have_count(
+            1
+        )
+        self.assertEqual(head, self.session.store.read().head)
+
+    def test_life_dense_page_counts_same_titles_and_shared_source_navigation(self):
+        from lingshu.kernel import Change, Horizon, Note
+        from lingshu.plugins.contact_records import Experience, Relation, annotate
+
+        first = self.life_example()
+        second = (
+            self.q("#bio-person option")
+            .filter(has_text="摄影志愿者")
+            .get_attribute("value")
+        )
+        e = self.session.engine()
+        view = e.snapshot(Horizon(NOW, NOW))
+        batch = []
+        for i in range(25):
+            k = f"line-{i:02d}"
+            note = Note(
+                k,
+                "diary",
+                "event",
+                "合校页码",
+                f"第 {i + 1} 行",
+                "合校",
+                NOW,
+                k,
+                origin="observed",
+            )
+            batch.extend(
+                [
+                    Change("add", note=note),
+                    annotate(view, k, Experience(first, k, "合校", "校核人", "校勘")),
+                ]
+            )
+        for i in range(18):
+            rel = Relation(first, second, f"核对第{i}处", "合校", False, ("line-24",))
+            batch.append(annotate(view, f"role-{i}", rel))
+        e.submit(tuple(batch), expected=view.head, known=NOW, token="extra")
+        self.q("[data-action=reload]").click()
+        expect(self.q("#bio-summary")).to_contain_text("32 条")
+        self.q("#bio-filter [name=topic]").select_option(label="校勘")
+        self.q("#bio-filter [type=submit]").click()
+        expect(self.q("#bio-pages")).to_contain_text("同组待续")
+        expect(self.q("[data-life-source]")).to_have_count(24)
+        self.assertEqual(len(set(self.q(".lt-title").all_text_contents())), 24)
+        self.q("[data-bio=next]").click()
+        expect(self.q("#bio-pages")).to_contain_text("承上页")
+        expect(self.q("[data-life-source]")).to_have_count(1)
+        expect(self.q("#bio-notes")).to_contain_text("关系依据 × 18")
+        expect(self.q("#bio-notes")).to_contain_text("19 种")
+        self.q("[data-bio=peer]").click()
+        expect(self.q("#bio-person")).to_have_value(second)
+        expect(self.q("#bio-notes")).to_contain_text("line-24")
+        self.q("[data-bio=peer]").click()
+        expect(self.q("#bio-person")).to_have_value(first)
+        expect(self.q("[data-life-source=line-24]")).to_have_attribute(
+            "aria-pressed", "true"
+        )
+        self.q("[data-bio=open]").click()
+        expect(self.q("#panel .original")).to_have_text("第 25 行")
+        self.q("#net-backlinks summary").click()
+        expect(self.q("#net-backlinks .net-ref")).to_have_count(16)
+        self.q("#net-backlinks").get_by_role("button", name="下一页").click()
+        expect(self.q("#net-backlinks .net-ref")).to_have_count(2)
+
+    def test_life_start_from_diary_create_first_card_and_attach_without_name_matching(
+        self,
+    ):
+        self.nav("diary")
+        self.q(".list-filters [data-id=life]").click()
+        expect(self.q(".bio-empty")).to_contain_text("先建立一张人物卡")
+        self.button("新建人物")
+        self.q("#panel [name=name]").fill("我")
+        self.q("#panel [name=caption]").fill("合成人物")
+        self.button("建立人物卡")
+        expect(self.q("#bio-summary")).to_contain_text("0 条")
+        self.nav("home")
+        self.button("逐条看")
+        self.q('.entry[data-id="home"]').click()
+        self.q("#life-backlinks summary").click()
+        self.button("为这篇原文标注人物")
+        self.choose_network_option("#panel [name=owner]", "合成人物")
+        self.q("#panel [name=topic]").fill("行程")
+        self.q("#panel [name=role]").fill("报平安的人")
+        self.button("关联到人物")
+        expect(self.q("#bio-summary")).to_contain_text("1 条")
+        expect(self.q("[data-life-source=home]")).to_contain_text("报平安的人")
+        expect(self.q("#bio-tree")).not_to_contain_text("我到家了。")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

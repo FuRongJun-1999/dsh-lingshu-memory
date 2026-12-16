@@ -17,7 +17,7 @@ PRIVACY_DENY = [("private_drive", r"[A-Za-z]:[\\/](?:Users|program|dsh-home|ไปฃ็
 
 # Only these source assets are packaged. They receive all text and privacy checks below.
 STUDIO_FILES = frozenset("lingshu/studio/" + name for name in
-    ("index.html", "theme.css", "evolution.css", "evolution.js", "network.css", "network.js", "network-editor.js", "contact-map.css", "contact-map.js", "contact-list.css", "contact-list.js", "practices.js", "app.js", "map.js", "reading.js", "forms.js", "icons.js"))
+    ("index.html", "theme.css", "evolution.css", "evolution.js", "network.css", "network.js", "network-editor.js", "life.css", "life-tree.css", "life-tree.js", "life-editor.js", "life.js", "contact-map.css", "contact-map.js", "contact-list.css", "contact-list.js", "practices.js", "app.js", "map.js", "reading.js", "forms.js", "icons.js"))
 
 
 def public_files():
