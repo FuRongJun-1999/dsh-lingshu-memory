@@ -184,3 +184,70 @@ python -X utf8 -B scripts/studio_browser.py -k test_catalog
 [独立扫描](../scripts/verify_catalog.py)比较 128 条合成原文的 1,000 组选择及 1,200 个分类计数。[单元测试](../tests/test_lingshu_catalog.py)还观察排序器实际收到的记录。浏览器测试需已有 Playwright 和 Chromium，普通使用不需要。
 
 借鉴了 [Zotero 的资料夹与标签](https://www.zotero.org/support/collections_and_tags)和[保存检索](https://www.zotero.org/support/searching)，以及[美国国会图书馆的名称规范记录](https://ask.loc.gov/catalog-feedback/faq/428155)所用的身份区分思路。灵枢在本地为同名者和同名物品分配不同编号，支持人物别名。没有接入外部目录，也不宣称符合完整的图书编目交换标准。
+
+## 七　让脚本也先查目录
+
+设想要让助手在一间装满交接簿的屋子里只查验收用的记录。先请它看目录上有哪些分类和各有多少页。确定用途后，再把同一份条件交给检索命令。目录只给编号、分类和复核提示，检索结果才可能包含原文。
+
+```mermaid
+flowchart LR
+  A[填写分类条件] --> B[浏览目录和计数]
+  B --> C{还有候选吗}
+  C -->|没有| D[停下或请本人调整条件]
+  C -->|有| E[带原条件检索指定部件]
+  E --> F[核对命中与待复核材料]
+  style A fill:#dbeafe
+  style B fill:#dcfce7
+  style C fill:#fef3c7
+  style D fill:#ffedd5
+  style E fill:#dcfce7
+  style F fill:#ede9fe
+```
+
+在已安装灵枢的环境里，用 `python -m lingshu catalog --workspace 资料库目录` 查找可用编号。练习空间只存在于内存中。以下函数用于默认项目和使用者的本机资料库，假定已经有标为「验收」的日记。两次调用分别读取当时的状态，期间若有人写入，第二次会重新筛选。需要严格使用同一视图时，用上一节的内核接口。
+
+```python
+import json
+import subprocess
+import sys
+
+
+def find_acceptance(workspace):
+    filters = {"include": {"purpose": ["验收"]}}
+
+    def ask(command, *args):
+        result = subprocess.run(
+            [sys.executable, "-X", "utf8", "-B", "-m", "lingshu", command,
+             "--workspace", str(workspace), "--filters-stdin", *args],
+            input=json.dumps(filters).encode("utf-8"),
+            stdout=subprocess.PIPE, check=True, timeout=30,
+        )
+        return json.loads(result.stdout)
+
+    directory = ask("catalog")
+    if not directory["ids"]:
+        return directory, None
+    return directory, ask("find", "清单", "--part", "diary", "--limit", "2")
+```
+
+`catalog` 和 `find` 都可以用 `--filters-stdin` 从标准输入读取一份筛选对象，输入上限为 1 兆字节。未找到匹配项时保持空结果。条件拼错时命令会报错。`catalog --history` 可以查归档与旧版，`catalog --saved` 才会额外列出常用检索和其中的关键词，仅限当前视图。`find` 沿用原有部件、匹配模式和预算。`--inspect` 仅供本人浏览待复核材料。
+
+需要为已有记录编目时，用 `python -m lingshu work --workspace 资料库目录 --expected 账本摘要`，将以下结构从标准输入传入。请把摘要换成刚读取的 `head`，把原文编号换成实际值，并为每次新操作分配不同的 `token`。重试同一操作才重用原摘要和原标记。
+
+```json
+{
+  "action": "catalog_edit",
+  "token": "file-example-1",
+  "input": {
+    "action": "refile",
+    "id": "diary-example",
+    "filing": {
+      "session": {"id": "meeting-2", "name": "修复例会"},
+      "collections": ["书坊/古籍修复"],
+      "purposes": ["验收"]
+    }
+  }
+}
+```
+
+`refile` 替换整张目录卡。未填的分类会被移除，`filing` 为空对象时清空已有编目。`submit` 不接受直接写入、撤销或覆盖目录控制记录。`scripts/verify_catalog.py` 还用独立进程复核命令行的筛选、重试、历史、预算和拒绝路径。

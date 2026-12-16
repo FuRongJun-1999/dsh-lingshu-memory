@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import random
+import subprocess
 import sys
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 if not sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -107,6 +110,157 @@ def conditions(seed):
     return spec
 
 
+def verify_cli(workspace):
+    """Exercise the public bridge in fresh processes without importing its handler."""
+    root = (
+        workspace.parent if sys.flags.isolated else Path(__file__).resolve().parents[1]
+    )
+    base = [sys.executable] + (["-I"] if sys.flags.isolated else [])
+    base.extend(["-B", "-X", "utf8", "-m", "lingshu"])
+    count = 0
+
+    def call(op, *args, data=None, error=None):
+        nonlocal count
+        count += 1
+        payload = (
+            data
+            if isinstance(data, bytes)
+            else json.dumps(data, ensure_ascii=False).encode()
+        )
+        step = subprocess.run(
+            [*base, op, "--workspace", str(workspace), *args],
+            input=payload,
+            cwd=root,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        if error:
+            if (
+                step.returncode != 2
+                or step.stdout
+                or json.loads(step.stderr) != {"error": error}
+            ):
+                raise AssertionError((op, error, step.returncode, step.stderr))
+            return None
+        if step.returncode or step.stderr:
+            raise AssertionError((op, step.returncode, step.stderr))
+        return json.loads(step.stdout)
+
+    head = call("init")["head"]
+    batch = [
+        {
+            "op": "add",
+            "note": {
+                "id": key,
+                "source": key,
+                "part": "diary",
+                "kind": "event",
+                "event": "装订",
+                "title": "清单",
+                "body": "仅供阅读的正文" + key,
+                "occurred": f"2020-04-0{day}T09:00:00+08:00",
+            },
+        }
+        for day, key in enumerate(("first", "later"), 1)
+    ]
+    head = call("submit", "--expected", head, "--token", "add", data=batch)["digest"]
+    slip = {"session": {"id": "room-1", "name": "例会"}, "collections": ["书坊/古籍"]}
+    command = {
+        "action": "catalog_edit",
+        "token": "slip",
+        "input": {"action": "refile", "id": "first", "filing": slip},
+    }
+    receipt = call("work", "--expected", head, data=command)
+    if not call("work", "--expected", head, data=command)["duplicate"]:
+        raise AssertionError("retry")
+    head = receipt["digest"]
+    rules = {"include": {"session": ["room-1"], "collection": ["书坊"]}}
+    opts = ("--filters-stdin",)
+    listing = call("catalog", *opts, data=rules)
+    if (
+        listing["head"] != head
+        or listing["ids"] != ["first"]
+        or "仅供阅读的正文" in str(listing)
+        or "saved" in listing["catalog"]
+    ):
+        raise AssertionError("unexpected disclosure or scope")
+    if call("catalog", "--parts", "library")["ids"]:
+        raise AssertionError("disabled shelf")
+    if call("catalog", "--known-by", "2020-04-07T09:00:00+08:00")["ids"]:
+        raise AssertionError("future knowledge")
+    args = ("清单", "--part", "diary", "--match", "exact", "--limit", "1", *opts)
+    selected = call("find", *args, data=rules)
+    if (
+        selected["ranked"] != 1
+        or len(selected["hits"]) != 1
+        or selected["hits"][0]["document"]["id"] != "first"
+    ):
+        raise AssertionError("ranked before filtering")
+    absent = call("find", *args, data={"include": {"session": ["missing"]}})
+    if absent["ranked"] or absent["hits"]:
+        raise AssertionError("empty set widened")
+    if call("find", *args, "--bytes", "0", data=rules)["status"] != "budget":
+        raise AssertionError("read cap")
+    call("find", *args, data={"include": {"typo": ["x"]}}, error="filters")
+    call("catalog", *opts, data=b'{"include":{},"include":{}}', error="json")
+    call("catalog", *opts, data=b" " * 1048577, error="size")
+    recipe = {
+        "filters": rules,
+        "phrase": "清单",
+        "mode": "exact",
+        "order": "all",
+        "history": False,
+    }
+    record = {
+        "action": "catalog_edit",
+        "token": "query",
+        "input": {"action": "remember", "name": "验收清单", "recipe": recipe},
+    }
+    query = call("work", "--expected", head, data=record)
+    head = query["digest"]
+    if call("catalog", "--saved")["catalog"]["saved"][0]["name"] != "验收清单":
+        raise AssertionError("missing named query")
+    call(
+        "catalog",
+        "--saved",
+        "--valid-at",
+        "2020-04-07T09:00:00+08:00",
+        error="historical",
+    )
+    for entry in (receipt, query):
+        call(
+            "submit",
+            "--expected",
+            head,
+            "--token",
+            "raw",
+            data=[{"op": "withdraw", "target": entry["ids"][0]}],
+            error="control",
+        )
+    raw = {
+        **batch[0]["note"],
+        "id": "raw",
+        "kind": "filing",
+        "role": "control",
+        "complete": False,
+    }
+    call(
+        "submit",
+        "--expected",
+        head,
+        "--token",
+        "raw",
+        data=[{"op": "add", "note": raw}],
+        error="control",
+    )
+    if call("status")["head"] != head:
+        raise AssertionError("denied request changed the ledger")
+    print(
+        f"PASS: {count} owner CLI processes, including scoped lookup, replay and control boundaries."
+    )
+
+
 def main():
     cards, index = example()
     totals = checks = 0
@@ -142,6 +296,8 @@ def main():
     print(
         f"PASS: 1000 selections over {len(cards)} originals, {totals} matches, {checks} facet counts."
     )
+    with TemporaryDirectory() as folder:
+        verify_cli(Path(folder) / "synthetic")
 
 
 if __name__ == "__main__":

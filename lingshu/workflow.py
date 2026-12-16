@@ -10,6 +10,7 @@ from .kernel.model import check, parse_time
 from .plugins import (
     assets,
     attention,
+    catalog_actions,
     changes,
     contact_actions,
     inquiry,
@@ -36,6 +37,11 @@ def run(engine, request, *, expected, now):
     check(type(request) is dict and type(request.get("action")) is str, "request")
     args = dict(request)
     action = args.pop("action")
+    if action == "catalog_edit":
+        _fields(args, ("input", "token"))
+        return catalog_actions.edit(
+            engine, token=args["token"], data=args["input"], expected=expected, now=now
+        )
     if action in contact_actions.READ or action in contact_actions.WRITE:
         return contact_actions.run(engine, action, args, expected=expected, now=now)
     if action in ("set_attention", "clear_attention"):
