@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "91edd12e62fe16433ce4bfc15c9d9bf0f2e569b212bd4e73fa4f1d21b12283f9",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "7c3f47014bbb834bb6c4020bfce966a080a471932741d5285c7796190f79a128",
+    "context_acceptance.json": "03ddbb1ec0d5342789f942a1564ee8cb5c1a35265d186297d1b612468fe01cf8",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -22,6 +22,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "e8d4a668002a54ed97a03873c9ab3a588c1e47b8d0743beefb4c7af0b574b643",
-  "reason": "Exercise the worktree and archive publication inventory in a real temporary Git index. Bind only the new candidate-selection tests. The 22 isolated checks and three demos are unchanged."
+  "previous_sha256": "625f1c6e05dd160dcecf2f14c4fb2d1381156cf930518f2e1eb2984acbf6c6cb",
+  "reason": "Bind the new dependency-direction and cross-version index replay tests. All existing acceptance cases, demos and source digests remain unchanged."
 }

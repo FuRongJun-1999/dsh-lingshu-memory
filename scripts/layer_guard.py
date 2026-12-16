@@ -1,0 +1,266 @@
+"""Check 1.0 Python import boundaries without importing the scanned application."""
+
+from __future__ import annotations
+
+import argparse
+import ast
+from importlib.util import resolve_name
+from pathlib import Path
+
+if __package__:
+    from .public_candidates import candidates
+else:
+    from public_candidates import candidates
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGES = ("framework", "shadow_runtime", "sandbox_runtime", "lingshu", "scripts")
+
+# Application modules cannot depend on tools or tests. Only composition roots
+# assemble the journal, readers and UI. Transports have narrower permissions.
+ALLOWED = {
+    "namespace": set(),
+    "shared": {"shared"},
+    "logic": {"logic", "shared"},
+    "kernel": {"kernel", "shared"},
+    "plugin": {"plugin", "kernel", "shared"},
+    "workflow": {"workflow", "kernel", "plugin", "shared"},
+    "disk": set(),
+    "journal": {"journal", "kernel", "disk"},
+    "session": {"kernel", "plugin", "workflow", "journal", "shared"},
+    "http": set(),
+    "launcher": {"session", "http", "kernel", "plugin", "workflow", "journal", "shared"},
+    "shortcut": {"launcher"},
+    "index": {"index", "disk", "logic", "shared"},
+    "engine": {"engine", "index", "disk", "logic", "shared"},
+    "surface": {"engine", "index", "disk", "logic"},
+    "port": {"port", "surface", "engine", "index", "disk", "logic", "shared"},
+    "host": {"host", "surface", "logic"},
+    "config": {"wire"},
+    "wire": {"surface", "host"},
+    "sandbox": {"sandbox", "logic", "shared"},
+}
+EXACT = {
+    "打开灵枢": "shortcut",
+    "lingshu": "namespace",
+    "lingshu.plugins": "namespace",
+    "lingshu.adapters": "namespace",
+    "framework": "namespace",
+    "sandbox_runtime": "namespace",
+    "sandbox_runtime.acceptance": "tool",
+    "shadow_runtime": "namespace",
+    "lingshu.desktop": "launcher",
+    "lingshu.__main__": "launcher",
+    "lingshu.demo": "workflow",
+    "lingshu.workflow": "workflow",
+    "lingshu.studio": "namespace",
+    "lingshu.studio.server": "http",
+    "lingshu.studio.session": "session",
+    "framework.scalars": "shared",
+    "framework.date_hint": "shared",
+    "framework.review_bundle": "shared",
+    "shadow_runtime.durability": "disk",
+    "shadow_runtime.audit": "index",
+    "shadow_runtime.writer_status": "index",
+    "shadow_runtime.bucket_index": "index",
+    "shadow_runtime.word_boundary": "index",
+    "shadow_runtime.surface": "surface",
+    "shadow_runtime.host_credentials": "host",
+    "shadow_runtime.host_profile": "host",
+    "shadow_runtime.host_session": "host",
+    "shadow_runtime.shared_host": "host",
+    "scripts.codex_config": "config",
+    "scripts.lingshu_cli": "wire",
+    "scripts.lingshu_mcp": "wire",
+}
+# Importer, module, symbol. File accesses use the exact normalized expression.
+# A new call or import is a new edge even if its spelling duplicates another.
+# Every listed edge must be needed exactly once. Delete it with its last use.
+EXCEPTIONS = (
+    ("shadow_runtime.recall_port", "sandbox_runtime.controller", "AlertSink"),
+    ("shadow_runtime.recall_port", "sandbox_runtime.controller", "Controller"),
+    ("shadow_runtime.recall_port", "sandbox_runtime.controller", "RecallPorts"),
+    ("shadow_runtime.recall_port", "sandbox_runtime.store", "Probe"),
+    ("lingshu.studio.server", "lingshu.kernel.ledger", "canonical"),
+    ("lingshu.studio.server", "lingshu.kernel.ledger", "loads"),
+    ("lingshu.studio.server", "lingshu.kernel.model", "Rejected"),
+    ("scripts.lingshu_mcp", "framework.spec", "parse"),
+    ("lingshu.studio.server", "importlib.resources", "files"),
+    ("framework.api", "pathlib", ""),
+    ("framework.contracts", "pathlib", ""),
+    ("framework.spec", "pathlib", ""),
+    ("framework.spec", "sys", ""),
+    ("framework.api", "<file>", "path.read_text(encoding='utf-8')"),
+    ("framework.contracts", "<file>", "p.read_text(encoding='utf-8')"),
+    ("framework.migration", "<file>", "(ROOT / 'spec/compatibility.json').read_text(encoding='utf-8')"),
+    ("framework.responses", "<file>", "p.read_text(encoding='utf-8')"),
+    ("framework.spec", "<file>", "pathlib.Path(path or spec_dir() / 'core.json').read_text(encoding='utf-8')"),
+    ("scripts.lingshu_mcp", "<file>", "open(os.devnull, 'w', encoding='utf-8')"),
+    ("lingshu.studio.server", "<file>", "files('lingshu.studio').joinpath(name).read_bytes()"),
+)
+# Governance takes context as an argument. No implicit account, process, device
+# or environment discovery in the policy, kernel or ranking paths.
+TRANSPORT = {"http", "wire", "config"}
+STORE_TYPES = {"ShadowMarkdownStore", "FileStore", "MemoryStore"}
+PURE = {"namespace", "logic", "shared", "kernel", "plugin", "workflow"}
+LIBRARIES = frozenset(
+    [
+        "__future__",
+        "ast",
+        "base64",
+        "calendar",
+        "collections",
+        "copy",
+        "dataclasses",
+        "datetime",
+        "fractions",
+        "functools",
+        "hashlib",
+        "heapq",
+        "itertools",
+        "json",
+        "math",
+        "operator",
+        "re",
+        "types",
+        "typing",
+        "unicodedata",
+    ]
+)
+
+
+def layer(name):
+    if name in EXACT:
+        return EXACT[name]
+    root, _, rest = name.partition(".")
+    if root == "lingshu":
+        return {"kernel": "kernel", "plugins": "plugin", "adapters": "journal"}.get(rest.split(".")[0])
+    if root == "shadow_runtime":
+        return "port" if name.endswith("_port") else "engine"
+    return {"framework": "logic", "sandbox_runtime": "sandbox", "scripts": "tool"}.get(root)
+
+
+def sources(root):
+    """Scan source roots only. A missing or unreadable source tree is an error."""
+
+    files = {}
+    missing = {*PACKAGES, "打开灵枢.py"}
+    for path in candidates(root):
+        rel = path.relative_to(root)
+        if rel.suffix != ".py" or (len(rel.parts) > 1 and rel.parts[0] not in PACKAGES):
+            continue
+        missing.discard(rel.parts[0])
+        files[rel.as_posix()] = path.read_text(encoding="utf8")
+    if missing:
+        raise ValueError(f"missing Python sources: {sorted(missing)}")
+    return files
+
+
+def dependencies(tree, package, modules, owner):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield node.lineno, alias.name, ""
+        elif isinstance(node, ast.ImportFrom):
+            parent = resolve_name("." * node.level + (node.module or ""), package)
+            for alias in node.names:
+                child = parent + "." + alias.name
+                if child in modules:
+                    yield node.lineno, child, ""
+                else:
+                    yield node.lineno, parent, alias.name
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            if node.id in {"__import__", "eval", "exec"}:
+                yield node.lineno, "<builtin>", node.id
+        elif isinstance(node, ast.Attribute) and owner in TRANSPORT and node.attr in STORE_TYPES:
+            yield node.lineno, "<store>", node.attr
+        elif isinstance(node, ast.Call) and owner in PURE | TRANSPORT:
+            func = node.func
+            method = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+            if method in {"open", "read_text", "read_bytes", "write_text", "write_bytes", "unlink", "touch"}:
+                yield node.lineno, "<file>", ast.unparse(node)
+
+
+def violation(modules, source, target, symbol):
+    owner = layer(source)
+    if owner == "tool":
+        return None
+    if target == "<file>":
+        return "direct file operation"
+    if target == "<builtin>":
+        return "forbidden builtin"
+    if target == "<store>":
+        return "transport store reference"
+    top = target.split(".")[0]
+    if target in modules:
+        if symbol == "*":
+            return "wildcard project import"
+        if layer(target) not in ALLOWED[owner]:
+            return f"forbidden {owner} -> {layer(target)}"
+        if owner in TRANSPORT and symbol in STORE_TYPES:
+            return "transport store reference"
+    elif top in (*PACKAGES, "tests"):
+        return "unresolved project import"
+    elif owner in PURE and top not in LIBRARIES:
+        return "outside the policy library set"
+    elif top == "importlib":
+        return "dynamic loader outside verification"
+    return None
+
+
+def scan(files, exceptions=EXCEPTIONS):
+    modules = {}
+    for path in files:
+        name = path[:-3].replace("/", ".").removesuffix(".__init__")
+        if name in modules or not layer(name):
+            raise ValueError(f"unmapped or duplicate module: {path}")
+        modules[name] = path
+
+    errors, edges, unused = [], [], set(exceptions)
+    if len(unused) != len(exceptions):
+        raise ValueError("duplicate layer exception")
+    for name, path in sorted(modules.items()):
+        owner = layer(name)
+        package = name if path.endswith("/__init__.py") else name.rpartition(".")[0]
+        tree = ast.parse(files[path], filename=path)
+        for line, target, symbol in dependencies(tree, package, modules, owner):
+            if target not in modules and "scripts." + target in modules:
+                target = "scripts." + target
+            edge = (name, target, symbol)
+            if target in modules or edge in exceptions:
+                edges.append(edge)
+            reason = violation(modules, *edge)
+            if reason and edge in unused:
+                unused.remove(edge)
+            elif reason:
+                where = f"{path}:{line} {target}" + (f".{symbol}" if symbol and target != "<file>" else "")
+                errors.append(f"{where} {reason}")
+    errors.extend("stale layer exception: " + " ".join(edge) for edge in sorted(unused))
+    return modules, edges, errors
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--list", action="store_true", help="show layers, project imports and reviewed exceptions"
+    )
+    args = parser.parse_args()
+    try:
+        modules, edges, errors = scan(sources(ROOT))
+    except (ValueError, OSError, SyntaxError, ImportError) as exc:
+        print("LAYER CHECK: FAIL", exc)
+        return 1
+    if args.list:
+        for name in sorted(modules):
+            print(layer(name), name)
+        for src, dst, symbol in sorted(edges):
+            tag = " [exception]" if (src, dst, symbol) in EXCEPTIONS else ""
+            print(src, "->", dst + (("." + symbol) if symbol else "") + tag)
+    for error in errors:
+        print("FAIL:", error)
+    if not errors:
+        print(f"LAYER CHECK: PASS ({len(modules)} modules, {len(edges)} edges, {len(EXCEPTIONS)} exceptions)")
+    return int(bool(errors))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

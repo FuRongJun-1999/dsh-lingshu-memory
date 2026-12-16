@@ -26,8 +26,7 @@ from framework.spec import canonical, parse
 from framework.verification import issue_proof, proof_applies
 from framework.read_search import read_search
 from framework.write_token import WriteDecision, decide_write
-from sandbox_runtime.store import wordset
-from framework.ranking import early_intent, bucket_query_terms
+from framework.ranking import early_intent, bucket_query_terms, wordset
 from shadow_runtime.audit import PayloadFreeAuditLog, inspect_audit
 from shadow_runtime.durability import (ExclusiveFileLock, LockBusyError, atomic_write_text,
                                         check_directory, ensure_dir_durable, probe_platform_durability)
