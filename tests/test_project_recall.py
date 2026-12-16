@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from lingshu.adapters.journal import MemoryStore
+from lingshu.codex_mcp import _Batch, _read_batch
 from lingshu.kernel import Change, Engine, Note, Rejected, Scope
 from lingshu.kernel.ledger import canonical
 from lingshu.plugins.project_recall import recall
@@ -214,6 +215,73 @@ class ProjectRecallTests(unittest.TestCase):
             len(canonical(ask(many, show_titles=True, max_bytes=256)).encode("utf8")),
             256,
         )
+
+    def test_pinned_batch_matches_live_and_refuses_write(self):
+        """功能名：比较逐次复核与批量复核。
+        适用条件：内置读取器、不同预算、标题与争议查询。
+        子功能：检查完整返回文本相同、外部账本只读两次、快照拒绝写入。
+        不适用条件：不以此担保第三方读者或网络存储。
+        """
+        e = fixture(
+            entry("x", "时间", "周二"),
+            entry("y", "方法", "一校", part="library", paths=(("x",),)),
+            entry("old", "颜色", "甲", part="contacts"),
+            entry("nay", "反证", "乙", against=("old",)),
+        )
+        for queries in ([], ["时间", "方法", "颜色", "缺项"], ["方法"]):
+            for n in (256, 800, 8192):
+                opts = {
+                    "event": EVENT,
+                    "queries": queries,
+                    "now": NOW,
+                    "max_bytes": n,
+                    "show_titles": True,
+                }
+                expected = canonical(recall(e, **opts))
+                with patch.object(e.store, "read", wraps=e.store.read) as reads:
+                    self.assertEqual(_read_batch(e.store, e.registry, **opts), expected)
+                    self.assertEqual(reads.call_count, 2)
+        batch = _Batch(e.scope, e.store.read())
+        with self.assertRaisesRegex(Rejected, "read_only"):
+            batch.write(
+                (Change("withdraw", "x"),),
+                expected=batch.ledger.head,
+                token="deny",
+                known=NOW,
+            )
+
+    def test_batch_rechecks_before_delivery(self):
+        """功能名：防止批量优化后交出已撤回的结论。
+        适用条件：最终封包后、交付前，外部持有人撤回原文。
+        子功能：模拟一次改账，要求整批拒绝，重查应只剩另一条原文。
+        不适用条件：不模拟外部服务在交付后撤销。
+        """
+        e = fixture(entry("a", "时间", "周二"), entry("b", "方法", "一校"))
+
+        def revoke(packet):
+            """功能名：在最终序列化时插入一次撤回。
+            适用条件：已取得两份原件。
+            子功能：先核编号再更改真实账本，返回旧序列化文本供拦截。
+            不适用条件：仅用于模拟读取竞态。
+            """
+            self.assertEqual({s["id"] for s in packet["sources"]}, {"a", "b"})
+            e.submit(
+                (Change("withdraw", "a"),),
+                expected=packet["head"],
+                known=NOW,
+                token="withdraw",
+            )
+            return canonical(packet)
+
+        args = {"event": EVENT, "queries": ["时间", "方法"], "now": NOW}
+        with (
+            patch("lingshu.codex_mcp.canonical", side_effect=revoke),
+            self.assertRaisesRegex(Rejected, "stale_snapshot"),
+        ):
+            _read_batch(e.store, e.registry, **args)
+        current = _read_batch(e.store, e.registry, **args)
+        self.assertNotIn("周二", current)
+        self.assertIn("一校", current)
 
     def test_cards_have_evidence_rows(self):
         """功能名：核对新函数有没有说明及配对的实测入口。

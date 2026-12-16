@@ -3,17 +3,65 @@
 import argparse
 import asyncio
 import sys
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 
 from .adapters.journal import FileStore
-from .kernel import Engine, Rejected, Scope
+from .kernel import Engine, Ledger, Rejected, Scope
 from .kernel.ledger import canonical
 from .kernel.model import check, text
 from .plugins.project_recall import MAX_KEY_LENGTH, MAX_KEYS, recall
 from .plugins.search import builtins
 from .studio.mcp import TOOL, serve
+
+
+@dataclass(frozen=True)
+class _Batch:
+    """只保留本次调用的不可变版本，不持有文件端口。"""
+
+    scope: Scope
+    ledger: Ledger
+
+    def read(self):
+        """功能名：批内复用已核对的账本。
+        适用条件：同一查询内的内置本地检索器，所有材料仍在进程内。
+        子功能：每个部件按同一份不可变账本计算，继续执行内核范围检查。
+        不适用条件：不能跨请求缓存，不能代替交付前对文件库的再次核对。
+        """
+        return self.ledger
+
+    def write(self, changes, *, expected, token, known):
+        """功能名：拒绝批内写入。
+        适用条件：任何试图向查询快照写入的操作。
+        子功能：在触及持久库前返回只读拒绝。
+        不适用条件：不提供临时写入、确认或重试。
+        """
+        raise Rejected("read_only")
+
+
+def _read_batch(
+    store, registry, *, event, queries, now, max_bytes=8192, show_titles=False
+):
+    """功能名：按一次调用核对两次文件账本。
+    适用条件：单人启动器已绑定内置纯检索器，批内无外发或写入。
+    子功能：从当前版本取材，组装完整结果，交付前再读账本。变化时整批作废。
+    不适用条件：不用于远程排序、流式交付或跨轮缓存，不能撤销已发出的材料。
+    """
+    log = store.read()
+    engine = Engine(_Batch(log.scope, log), store.scope, registry)
+    packet = recall(
+        engine,
+        event=event,
+        queries=queries,
+        now=now,
+        max_bytes=max_bytes,
+        show_titles=show_titles,
+    )
+    output = canonical(packet)
+    check(store.read().head == log.head, "stale_snapshot")
+    return output
 
 
 def config(args, checkpoint):
@@ -100,29 +148,29 @@ def main():
         scope = Scope(args.project, args.owner)
         registry = builtins("exact").subset(tuple(args.parts))
         store = FileStore(args.workspace, scope, checkpoint=args.checkpoint)
-        engine = Engine(store, scope, registry)
         if args.print_config:
             print(config(args, store.read().head))
             return 0
     except (ValueError, OSError, RuntimeError):
         parser.error("请检查现有工作台资料库、范围、历史锚点及预算")
 
-    def read(queries):
+    def respond(queries):
         """功能名：按启动时绑定的条件取得当前结果。
         适用条件：本机工具传入至多六个不同的关键词。
         子功能：使用当前时间读取，区分无效输入、快照变化与运行时不可用。
         不适用条件：不把异常当成没找到，不传输原始异常文本或部分结果。
         """
         try:
-            packet = recall(
-                engine,
+            output = _read_batch(
+                store,
+                registry,
                 event=args.event,
                 queries=queries,
                 now=datetime.now(UTC),
                 max_bytes=args.bytes,
                 show_titles=args.show_titles,
             )
-            return canonical(packet), False
+            return output, False
         except Rejected as exc:
             status = {"queries": "invalid_request", "stale_snapshot": "retry"}.get(
                 str(exc), "unavailable"
@@ -134,7 +182,7 @@ def main():
     try:
         asyncio.run(
             serve(
-                read,
+                respond,
                 product_version,
                 MAX_KEYS,
                 MAX_KEY_LENGTH,
