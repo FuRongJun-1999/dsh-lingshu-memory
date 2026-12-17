@@ -42,7 +42,7 @@ python -X utf8 -B -m lingshu studio --open
 
 [从一句话到可复用的方法](docs/MEMORY_STUDIO.md) · **[人物经历树图解](docs/PERSON_LIFE.md)** · [经历树接口](docs/PERSON_LIFE_API.md) · **[联系人关系网图解](docs/CONTACT_NETWORK.md)** · [关系网接口](docs/CONTACT_NETWORK_API.md) · **[六步记忆演化图解](docs/MEMORY_EVOLUTION.md)** · [演化接口](docs/MEMORY_EVOLUTION_API.md) · [内核与插件接口](docs/KERNEL_PLUGINS.md) · [逐项功能对照](docs/STUDIO_COVERAGE.md) · [实验与复跑](docs/STUDIO_EVIDENCE.md)
 
-在独立环境运行 `python -m pip install .` 后，可用 `lingshu-desktop` 打开选择窗口，或用 `lingshu studio --open` 进入练习。当前源码为 `1.0.6.dev5` 开发试验，已发布的 `dev4` 便携包不含新 Codex 接口。请先关闭旧程序并备份资料库。`dev3` 和 `dev4` 使用相同的工作台格式。首次写入笔记或阅读位置后，`1.0.6.dev2` 无法解析新记录。
+在独立环境运行 `python -m pip install .` 后，可用 `lingshu-desktop` 打开选择窗口，或用 `lingshu studio --open` 进入练习。当前源码为 `1.0.6.dev6` 开发试验，已发布的 `dev4` 便携包不含新 Codex 接口。**请先关闭旧程序并备份资料库，在副本上试用。** 保存第一张[交接核对单](docs/CODEX_CHECKLIST.md)后，`dev5` 及更早版本无法读取新库。停用不会恢复旧格式。`dev3` 和 `dev4` 使用相同的工作台格式。首次写入笔记或阅读位置后，`1.0.6.dev2` 无法解析新记录。
 
 > **请先用示例**　关闭本机服务会清空示例。要保留本地数据，请按教程另建专用目录。工作台为单人本机明文预览，不接管旧影子库，不自动调用模型或外发消息。宿主身份核验、掉电恢复、多机同步和生产运行时均未验收。
 
@@ -98,7 +98,7 @@ python -X utf8 -B -m lingshu studio --open
 
 - [MCP stdio 适配器](<docs/MCP.md>)：介绍操作员的四个工具、宿主只读入口、可选凭据实验和共享设备换号。
 - [ZCode 核心 MCP 实测](<docs/ZCODE_COMPATIBILITY_TRIAL.md>)：瘦身后的四个记忆工具接入、边界与回归结果。
-- [工作台接入 Codex](docs/CODEX_STUDIO.md) · [调用实测](docs/CODEX_STUDIO_TESTS.md) · [六组代码交接对照](docs/CODEX_TRANSFER.md) · [六阶段计划](docs/ROADMAP.md)。使用本机单事项只读查询，日常工作台无需安装可选依赖。
+- [工作台接入 Codex](docs/CODEX_STUDIO.md) · [按条件交接与规则换版](docs/CODEX_CHECKLIST.md) · [调用实测](docs/CODEX_STUDIO_TESTS.md) · [六组代码交接对照](docs/CODEX_TRANSFER.md) · [六阶段计划](docs/ROADMAP.md)。使用本机单事项只读查询，日常工作台无需安装可选依赖。
 - [早期 Codex 对照实验](<docs/CODEX.md>)仅适用独立的影子库。
 
 </details>

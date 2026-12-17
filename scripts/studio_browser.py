@@ -1320,6 +1320,180 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("#panel")).to_contain_text("对外表达 0.7")
         expect(self.q("#panel")).to_contain_text("偏差未知")
 
+    def _checklist_draft(self):
+        """功能名：用两份原件从空单走到初次预览。
+        适用条件：使用本地合成账本和真实浏览器。
+        子功能：按完整事项开单，声明事实和规则，验证候选正文尚未调阅。
+        不适用条件：不替用户核准版本。
+        """
+        from lingshu.kernel import Note
+
+        self._recall_store(
+            Note("count", "diary", "message", "到件数", "13 件", "展柜", NOW, "arrival"),
+            Note("rule", "diary", "message", "余件约定", '进一匣 <b>原话</b>', "展柜", NOW, "policy"),
+        )
+        self.nav("handover")
+        self.button("Codex 核对单")
+        self.q("#ck-name").fill("盘点")
+        self.q("#ck-needs input").first.fill("到件数")
+        self.button("添加条件")
+        self.q("#ck-needs select").last.select_option("rule")
+        self.q("#ck-needs input").last.fill("余件约定")
+        self.button("核对材料")
+        expect(self.q(".ck-path")).to_contain_text("待核准")
+        expect(self.q(".ck-pack pre")).not_to_contain_text("进一匣")
+
+    def test_checklist_confirm_update_and_retire(self):
+        """功能名：核对用户确认、规则更正和停用的全流程。
+        适用条件：一个本机事项，两版原话和一张核对单。
+        子功能：验证原文转义、备份提示、单号换版和停止供稿。
+        不适用条件：不改动任何实际用户库或 Codex 配置。
+        """
+        from lingshu.kernel import Change, Note
+
+        self._checklist_draft()
+        before = self.session.store.read().head
+        self.button("查看本版原话")
+        expect(self.q(".ck-quote blockquote")).to_have_text("进一匣 <b>原话</b>")
+        expect(self.q(".ck-quote b")).to_have_count(0)
+        self.button("确认这个版本")
+        expect(self.q(".ck-summary")).to_contain_text("所列原件齐备")
+        self.button("保存核对单")
+        expect(self.q("#ck-confirm")).to_contain_text("请先备份")
+        self.assertEqual(self.session.store.read().head, before)
+        self.button("确认保存")
+        expect(self.q("#ck-id")).to_be_visible()
+        old = self.q("#ck-id").input_value()
+        self.assertTrue(old.startswith("checklist-"))
+        self.session.engine().submit(
+            (Change("correct", "rule",
+                    Note("next", "diary", "message", "余件约定", "只计整匣", "展柜", NOW, "policy-v2")),),
+            expected=self.session.store.read().head,
+            known=NOW,
+            token="new-rule",
+        )
+        self.page.reload()
+        self.nav("handover")
+        self.button("Codex 核对单")
+        expect(self.q(".ck-path")).to_contain_text("待核准")
+        expect(self.q(".ck-unpin")).to_contain_text("原确认已失效")
+        self.q("#ck-name").fill("新单")
+        self.button("核对材料")
+        expect(self.q(".ck-unpin")).to_contain_text("原确认已失效")
+        expect(self.q("#ck-save")).to_be_disabled()
+        expect(self.q(".ck-pack pre")).not_to_contain_text("只计整匣")
+        self.button("查看本版原话")
+        expect(self.q(".ck-quote")).to_contain_text("policy-v2")
+        self.button("确认这个版本")
+        expect(self.q(".ck-summary")).to_contain_text("所列原件齐备")
+        self.button("保存新版本")
+        expect(self.q("#ck-confirm")).to_contain_text("旧单号失效")
+        self.button("确认保存")
+        expect(self.q("#ck-id")).to_be_visible()
+        self.assertNotEqual(old, self.q("#ck-id").input_value())
+        self.button("停用此单")
+        self.button("确认停用")
+        expect(self.q("#ck-select option")).to_have_count(1)
+        expect(self.q("#ck-id")).to_have_count(0)
+        self.button("返回交接复核")
+        expect(self.q("#bundle")).to_be_visible()
+
+    def test_checklist_mobile_and_draft(self):
+        """功能名：在窄屏核对预算、草稿与重复题名。
+        适用条件：三百六十像素视口，使用真实原件和按钮。
+        子功能：检查展开原话、解除确认、预算不足、重复输入和六项上限。
+        不适用条件：预览不得写入账本。
+        """
+        self.page.set_viewport_size({"width": 360, "height": 780})
+        self._checklist_draft()
+        initial = self.session.store.read().head
+        self.button("查看本版原话")
+        self.button("确认这个版本")
+        expect(self.q(".ck-summary")).to_contain_text("所列原件齐备")
+        self.button("已指定版本 · 解除确认")
+        expect(self.q("#ck-save")).to_be_disabled()
+        self.q("#ck-bytes").fill("256")
+        self.button("核对材料")
+        expect(self.q("#ck-output")).to_contain_text("上限连条件清单都装不下")
+        self.q("#ck-bytes").fill("2048")
+        self.q("#ck-needs input").last.fill("到件数")
+        self.button("核对材料")
+        expect(self.q("#ck-output")).to_contain_text("条件不能重复")
+        for _ in range(4):
+            self.button("添加条件")
+        expect(self.q("#ck-add")).to_be_disabled()
+        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 360)
+        self.button("移除条件 6")
+        expect(self.q("#ck-add")).to_be_enabled()
+        self.assertEqual(initial, self.session.store.read().head)
+
+    def test_checklist_late_original_and_stale_save(self):
+        """功能名：确保迟到的原话与并发变更不能核准新草稿。
+        适用条件：浏览器在途请求遇到更名或另一位本地操作者更正原件。
+        子功能：放行旧请求后检查入口消失，过期提交后核对账本未写，重读提示新版本。
+        不适用条件：不模拟多人服务器权限。
+        """
+        from lingshu.kernel import Change, Note
+
+        self._checklist_draft()
+        pending = []
+        self.page.route("**/api", lambda route: pending.append(route))
+        with self.page.expect_request("**/api"):
+            self.button("查看本版原话")
+        self.q("#ck-needs input").last.fill("别的约定")
+        with self.page.expect_response("**/api"):
+            pending.pop().continue_()
+        self.page.unroute("**/api")
+        expect(self.q(".ck-quote")).to_have_count(0)
+        expect(self.q("#ck-save")).to_be_disabled()
+        self.q("#ck-needs input").last.fill("余件约定")
+        self.button("核对材料")
+        self.button("查看本版原话")
+        self.button("确认这个版本")
+        self.button("保存核对单")
+        self.session.engine().submit(
+            (Change("correct", "rule",
+                    Note("next", "diary", "message", "余件约定", "只计整匣", "展柜", NOW, "policy-v2")),),
+            expected=self.session.store.read().head,
+            known=NOW,
+            token="other-window",
+        )
+        changed = self.session.store.read().head
+        self.button("确认保存")
+        expect(self.q("#ck-commit")).to_have_count(0)
+        expect(self.q("#ck-name")).to_have_value("盘点")
+        expect(self.q("#ck-save")).to_be_disabled()
+        self.button("核对材料")
+        expect(self.q(".ck-path")).to_contain_text("待核准")
+        self.button("查看本版原话")
+        expect(self.q(".ck-quote")).to_contain_text("只计整匣")
+        self.assertEqual(changed, self.session.store.read().head)
+
+    def test_checklist_change_scope_or_cancel(self):
+        """功能名：阻止草稿跟着计划外的事项切换。
+        适用条件：现有核对单同时有尚未提交的题名编辑。
+        子功能：确认放弃前能恢复输入，换事项后不再保留原预览，能从原件入口读回正文。
+        不适用条件：关闭浏览器不保存草稿。
+        """
+        self._checklist_draft()
+        self.button("打开原件：到件数")
+        expect(self.q("#panel")).to_contain_text("13 件")
+        self.page.keyboard.press("Escape")
+        self.page.once("dialog", lambda dialog: dialog.dismiss())
+        self.q("#ck-event input").fill("别的事项")
+        self.button("打开事项")
+        expect(self.q("#ck-event input")).to_have_value("展柜")
+        expect(self.q("#ck-needs input").last).to_have_value("余件约定")
+        expect(self.q("#ck-save")).to_be_disabled()
+        self.page.once("dialog", lambda dialog: dialog.accept())
+        self.q("#ck-event input").fill("别的事项")
+        self.button("打开事项")
+        expect(self.q("#ck-name")).to_have_value("")
+        expect(self.q("#ck-needs input")).to_have_count(1)
+        expect(self.q("#ck-needs input").first).to_have_value("")
+        expect(self.q("#ck-titles option")).to_have_count(0)
+        expect(self.q("#ck-output")).not_to_contain_text("到件数")
+
     def test_context_preview_charges_for_provenance(self):
         self.nav("handover")
         self.button("复核并预览")

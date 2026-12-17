@@ -13,6 +13,7 @@ LIBRARY = Shelf(
         "asset",
         "filing",
         "saved_search",
+        "checklist",
         "excerpt",
         "bookmark",
     ),

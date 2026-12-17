@@ -1,0 +1,179 @@
+"""核对可信本机提供的一次 Codex CLI 事件流。不会执行或回显模型的回答。"""
+
+import re
+
+from ..kernel import Rejected
+from ..kernel.ledger import loads
+from ..kernel.model import check, key, text
+
+MAX_LOG_BYTES = 4 * 1024 * 1024
+
+
+def _turn(raw):
+    """功能名：从单轮事件流中提取工具结束事件和最终答复。
+    适用条件：可信宿主直接给出的有限 UTF-8 JSONL，单线程、单轮、一次调用。
+    子功能：核对工具起止、进度和顺序，计入已识别的重连提示，拒绝中途失败、截断和混合工具。
+    不适用条件：不接受拼接会话、日志摘要或模型转述，不为日志签名。
+    """
+    check(type(raw) is bytes and len(raw) <= MAX_LOG_BYTES, "invalid_log")
+    stream = raw.decode("utf-8-sig").split("\n")
+    check(len(stream) <= 4096, "invalid_log")
+    phase, call, answer = "start", None, None
+    active, warnings = None, 0
+    for line in stream:
+        if not line.strip():
+            continue
+        row = loads(line)
+        check(type(row) is dict and phase != "end", "invalid_log")
+        label = row.get("type")
+        if label == "thread.started" and phase == "start":
+            check(text(row.get("thread_id"), 256), "invalid_log")
+            phase = "thread"
+        elif label == "turn.started" and phase == "thread":
+            phase = "turn"
+        elif label == "turn.completed" and phase == "turn":
+            check(active is None, "invalid_log")
+            phase = "end"
+        elif label == "error" and phase == "turn":
+            message = row.get("message")
+            check(
+                type(message) is str
+                and re.match(r"Reconnecting\.\.\. [0-9]+/[0-9]+(?: |$)", message),
+                "invalid_log",
+            )
+            warnings += 1
+            answer = None
+        else:
+            check(
+                phase == "turn"
+                and label in ("item.started", "item.completed", "item.updated"),
+                "invalid_log",
+            )
+            item = row.get("item")
+            check(type(item) is dict, "invalid_log")
+            kind = item.get("type")
+            if kind == "reasoning":
+                continue
+            if kind == "error" and label == "item.completed":
+                message = item.get("message")
+                check(
+                    type(message) is str
+                    and message.startswith(
+                        "Falling back from WebSockets to HTTPS transport."
+                    ),
+                    "invalid_log",
+                )
+                warnings += 1
+                answer = None
+                continue
+            check(kind in ("agent_message", "mcp_tool_call"), "unexpected_tool")
+            if kind == "mcp_tool_call":
+                check(call is None, "multiple_calls")
+                if label != "item.completed":
+                    check(
+                        item.get("status") == "in_progress"
+                        and item.get("error") is None
+                        and item.get("result") is None,
+                        "failed",
+                    )
+                identity = tuple(
+                    item.get(k) for k in ("id", "server", "tool", "arguments")
+                )
+                if label == "item.started":
+                    check(active is None and text(item.get("id"), 256), "invalid_log")
+                    active = identity
+                else:
+                    check(identity == active, "invalid_log")
+                    if label == "item.completed":
+                        active, call, answer = None, item, None
+            elif label == "item.completed":
+                answer = item.get("text")
+    check(phase == "end", "invalid_log")
+    return call, answer, warnings
+
+
+def _receipt(call, tool):
+    """功能名：核对本轮是否真正取回了核对单。
+    适用条件：单轮已结束，工具名称由本机启动器提供。
+    子功能：区分未调用、错工具、工具失败，要求无参数且仅返回一个文本块。
+    不适用条件：不采纳模型自报的调用，不把错误或缺失当成空资料。
+    """
+    check(call is not None, "not_called")
+    check(
+        call.get("server") == "lingshu_studio"
+        and call.get("tool") == tool
+        and call.get("arguments") == {},
+        "unexpected_tool",
+    )
+    result = call.get("result")
+    check(
+        call.get("status") == "completed"
+        and call.get("error") is None
+        and type(result) is dict
+        and result.get("isError", False) is False
+        and result.get("is_error", False) is False,
+        "failed",
+    )
+    content = result.get("content")
+    check(
+        type(content) is list
+        and len(content) == 1
+        and type(content[0]) is dict
+        and content[0].get("type") == "text"
+        and type(content[0].get("text")) is str,
+        "failed",
+    )
+    return content[0]["text"]
+
+
+def verify(raw, expected, tool):
+    """功能名：把一次实际调用、当前完整回执和最终引用对在一起。
+    适用条件：持有人提供未经拼接的本轮日志，服务按当前账本、时间和预算重新取材。
+    子功能：逐字比对回执，区分失效、预算、缺项和引用错误，只输出判定及数量。
+    不适用条件：不评价答复语义，不防伪造或同版重放，不承诺模型因果使用，不批准执行。
+    """
+    report = {"status": "invalid_log", "matched": False, "cited": False}
+    try:
+        call, message, warnings = _turn(raw)
+        report["transport_warnings"] = warnings
+        actual = _receipt(call, tool)
+        packet = loads(expected)
+        if actual != expected:
+            other = loads(actual)
+            if (
+                isinstance(other, dict)
+                and other.get("head")
+                and other.get("head") != packet.get("head")
+            ):
+                report["status"] = "stale"
+            else:
+                report["status"] = "mismatch"
+            return report
+        report["matched"] = True
+        if packet["status"] == "budget":
+            return dict(report, status="budget")
+        rows = packet["results"]
+        ids = {row["id"] for row in rows if row["status"] == "found"}
+        report.update(required=len(rows), found=len(ids))
+        report["status"] = "bad_answer"
+        if not text(message, 131072):
+            return report
+        answer = loads(message)
+        if (
+            type(answer) is not dict
+            or set(answer) != {"answer", "sources"}
+            or not text(answer["answer"], 65536)
+            or type(answer["sources"]) is not list
+        ):
+            return report
+        refs = answer["sources"]
+        if len(refs) != len(ids) or not all(map(key, refs)) or set(refs) != ids:
+            return dict(report, status="wrong_citations")
+        report["cited"] = True
+        report["status"] = "checked" if packet["status"] == "complete" else "incomplete"
+    except Rejected as exc:
+        if str(exc) in ("not_called", "failed", "multiple_calls", "unexpected_tool"):
+            report["status"] = str(exc)
+    except UnicodeError:
+        pass
+    return report

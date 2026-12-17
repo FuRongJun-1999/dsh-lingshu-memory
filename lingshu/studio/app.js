@@ -1,5 +1,6 @@
 import { icon as i, esc as h, logo, landscape } from './icons.js';
 import { ui } from './locale.js';
+import { mountChecklist } from './checklist.js';
 import { mountNotebook } from './notebook.js';
 import { attachNotes, renderOriginal } from './notebook-editor.js';
 import { mountAtlas } from './atlas.js';
@@ -60,6 +61,7 @@ let snapshotTime = 0,
   network = {},
   life = {},
   notebook = {};
+let checklistView = null;
 let trail = [];
 let revision = 0,
   unmount = () => {},
@@ -295,6 +297,10 @@ function navigate(next) {
   render();
   main.focus({ preventScroll: true });
 }
+// 功能名：按最新账本和部件装入页面。
+// 适用条件：页面启动或提交后重读。
+// 子功能：只接收最后一次响应，切换配置、回看和暂停时清空核对草稿。
+// 不适用条件：不在重载时自动确认任何原件。
 async function load() {
   const serial = ++revision;
   const started = performance.now();
@@ -308,6 +314,8 @@ async function load() {
       filters = {};
       recallResult = null;
     }
+    if (d.paused || checklistView?.config !== d.config || d.at !== data?.at || d.known !== data?.known)
+      checklistView = null;
     if (!d.notebook || d.config !== data?.config || d.at !== data?.at || d.known !== data?.known)
       notebook = {};
     if (d.head !== data?.head) notebook.selected = new Set();
@@ -943,10 +951,29 @@ function skills() {
   };
 }
 
+// 功能名：并列提供按部件交接和按条件复核。
+// 适用条件：图书馆已启用且处于当前时点，才允许编辑核对单。
+// 子功能：新入口锁定配置、日期和摘要，返回时保留普通交接选项。
+// 不适用条件：不更改原三步预览的取材和计费规则。
 function handover() {
   if (!topic) topic = data.demo ? '周报交接' : records.find(current)?.event || '';
+  const allowed = data.checklist && !isPast();
+  if (allowed && checklistView) {
+    const scope = { ...context(), config: data.config };
+    mountChecklist({
+      main, heading, notice, fail, load,
+      records: records.filter(current),
+      state: checklistView,
+      demo: data.demo,
+      request: (input) => api('work', { ...scope, input }),
+      original: (id) => api('detail', { ...scope, id }),
+      back: () => { checklistView = null; render(); },
+    });
+    return;
+  }
   main.innerHTML =
-    heading('交接复核', '按完整事项名查找方法和直接观察。需要责任人时，必须找到未结承诺。') +
+    heading('交接复核', '按完整事项名查找方法和直接观察。需要责任人时，必须找到未结承诺。',
+      allowed ? `<button class="btn" id="open-checklist">${i('handover', 17)}Codex 核对单</button>` : '') +
     `<section class="paper handoff"><form id="bundle">
    <div class="fields"><label>要交接的事项<input required maxlength="96" name="topic" list="handover-events" value="${h(topic)}" placeholder="输入完整事项名"><datalist id="handover-events">${[...new Set(records.filter(current).map((r) => r.event))].map((x) => `<option value="${h(x)}"></option>`).join('')}</datalist></label>
    <label>读取次数 <output id="read-number">${reads} / 3</output><input name="reads" type="range" min="0" max="3" step="1" value="${reads}"></label>
@@ -954,6 +981,10 @@ function handover() {
    <div class="spread"><label class="check"><input name="signed" type="checkbox" ${signed ? 'checked' : ''}>必须有责任人</label>
    <button class="btn primary" type="submit">重新核对</button></div>
    </form><div id="receipts" aria-live="polite"></div></section>`;
+  if (allowed) $('#open-checklist').onclick = () => {
+    checklistView = { event: topic, config: data.config };
+    render();
+  };
   const form = $('#bundle'),
     report = $('#receipts');
   let seq = 0;
@@ -1190,6 +1221,10 @@ async function mountContacts(view, serial) {
     if (serial === revision) main.innerHTML = empty('无法打开' + title, '请刷新本机页面后重试。');
   }
 }
+// 功能名：切换当前页面并挂接时间检查。
+// 适用条件：已持有当前配置的工作台快照。
+// 子功能：卸载旧视图，交接核对单在有效期边界重读。
+// 不适用条件：不在后台刷新时提交草稿。
 function render() {
   revision++;
   unmount();
@@ -1269,7 +1304,8 @@ function render() {
       omit: (ids) => api('omit', { ...context(), ids }),
     });
   } else list(revision).catch(fail);
-  if (['atlas', 'map', 'home', 'contacts', 'all', 'search'].includes(page) && !data.paused) watchDates();
+  if (!data.paused && (['atlas', 'map', 'home', 'contacts', 'all', 'search'].includes(page)
+      || (page === 'handover' && checklistView))) watchDates();
   document.title = pageName() + ' · 灵枢 1.0 试行版';
 }
 

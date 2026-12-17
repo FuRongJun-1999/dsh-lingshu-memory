@@ -82,4 +82,5 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: "mcp>=2.3,<3"
           python -I -X utf8 -B scripts/verify_codex_studio.py
+          python -I -X utf8 -B scripts/verify_codex_checklist.py
           python -X utf8 -B -m scripts.verify_codex_transfer --mcp

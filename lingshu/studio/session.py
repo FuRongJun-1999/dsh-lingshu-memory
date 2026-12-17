@@ -156,9 +156,17 @@ class Session:
         )
 
     def summary(self, *, instant=None):
+        """功能名：列出当前工作台能使用的部件和管理入口。
+        适用条件：本机工作台持有经过选择的部件表。
+        子功能：分别确认图书馆能否记笔记或核对交接，过滤普通录入不能选择的控制种类。
+        不适用条件：不从同名部件推断功能齐全，不代表宿主正在读取。
+        """
         return {
             "config": self.config,
             "paused": self.paused,
+            "checklist": not self.paused
+            and "library" in self.enabled
+            and "checklist" in self.catalog.readers["library"].kinds,
             "notebook": not self.paused
             and "library" in self.enabled
             and "excerpt" in self.catalog.readers["library"].kinds,

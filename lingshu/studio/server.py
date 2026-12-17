@@ -37,6 +37,8 @@ ASSETS = {
     "network-editor.js": "text/javascript",
     "network.css": "text/css",
     "network.js": "text/javascript",
+    "checklist.css": "text/css",
+    "checklist.js": "text/javascript",
     "notebook.css": "text/css",
     "notebook.js": "text/javascript",
     "notebook-editor.js": "text/javascript",

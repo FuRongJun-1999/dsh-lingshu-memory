@@ -13,12 +13,12 @@ from math import isfinite
 def control_kind(part, kind):
     """功能名：辨认持有人管理用的记录。
     适用条件：已知所属部件和记录种类。
-    子功能：按部件区分摘录、编目、人物等管理数据，另识别资产和注意力设置。
+    子功能：按部件区分核对单、摘录、编目和人物等管理数据，另识别资产和注意力设置。
     不适用条件：不解析记录正文，也不把管理标记当作事实依据。
     """
     if kind == "filing" and part in ("diary", "contacts", "library"):
         return True
-    if part == "library" and kind in ("saved_search", "excerpt", "bookmark"):
+    if part == "library" and kind in ("saved_search", "excerpt", "bookmark", "checklist"):
         return True
     return kind in ("asset", "attention") or (
         part == "contacts"
