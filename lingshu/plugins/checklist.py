@@ -48,6 +48,19 @@ def _needs(rows):
     return rows
 
 
+def _bindings(view):
+    """功能名：保持旧核对单的部件与证据类型绑定。
+    适用条件：保存或回读本人交接核对单。
+    子功能：仅排除三个内置部件新增的日程管理类型，沿用旧版排序。
+    不适用条件：不放宽其他插件种类绑定，不允许日程充当证据。
+    """
+    return [
+        list(pair)
+        for pair in sorted(view.enabled)
+        if pair[1] != "schedule" or pair[0] not in ("library", "diary", "contacts")
+    ]
+
+
 def _sheets(view, event):
     """功能名：列出同一事项下可打开的当前核对单。
     适用条件：本机持有人启用了图书馆，已指定完整事项名。
@@ -55,7 +68,7 @@ def _sheets(view, event):
     不适用条件：不返回其他范围的清单，不把控制记录加入证据池。
     """
     check(KIND in view.enabled, "unavailable")
-    parts = [list(pair) for pair in sorted(view.enabled)]
+    parts = _bindings(view)
     for row in view.controls:
         n = row.note
         if (
@@ -270,7 +283,7 @@ def _edit(engine, action, args, expected, now):
             for need, decision in zip(needs, decisions, strict=True):
                 if "pin" in need:
                     check(decision == ("found", need["pin"]), "checklist_pin")
-        body = {"parts": [list(pair) for pair in sorted(view.enabled)], "needs": needs}
+        body = {"parts": _bindings(view), "needs": needs}
         edit = annotation(view.scope, token, *KIND, name, event, at, body, previous)
     return asdict(engine.submit((edit,), expected=expected, token=token, known=now))
 

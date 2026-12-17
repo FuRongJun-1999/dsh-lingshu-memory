@@ -27,6 +27,7 @@ const paths = {
   arrow: 'M3 12h17m-6-6 6 6-6 6',
   edit: 'm4 15 12-12 5 5L9 20l-6 1z M13 6l5 5',
   check: 'm4 13 5 5L21 6',
+  planner: 'M3 5h18v16H3zM7 3v4m10-4v4M3 10h18M8 15l3 3 5-5',
   calendar: 'M3 5h18v16H3zM7 3v4m10-4v4M3 10h18m-14 4h2m3 0h2m3 0h1M7 17h2m3 0h2',
   clock: 'M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18Zm0 4v5l4 2',
   spark: 'M10 3q0 9 8 10-8 0-8 9 0-9-8-9 8-1 8-10ZM19 2v6m-3-3h6',

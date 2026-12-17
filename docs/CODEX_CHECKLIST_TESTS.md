@@ -71,7 +71,7 @@ python -I -B -X utf8 scripts/verify_codex_checklist.py --codex "CODEX_EXE" --mod
 | `lingshu/workflow.py` | `run` | 对照五种本机动作和带额外字段的请求 | 按动作返回，未知字段拒绝 |
 | `lingshu/studio/session.py` | `summary` | 让同名图书馆去掉核对能力，比较入口和普通表单 | 无对应种类时不开放核对单，普通录入不显示管理种类 |
 | `lingshu/plugins/checklist.py` | `_needs` | 逐次改变项数、类型、标题、全半角、大小写和确认编号 | 重复与格式错误分别报告，事实不能携带确认编号 |
-| `lingshu/plugins/checklist.py` | `_sheets`、`_sheet` | 按旧单号、不同事项、停用部件、同名但异种类的阅读器重开 | 只有原范围中现用的指定版本可读 |
+| `lingshu/plugins/checklist.py` | `_bindings`、`_sheets`、`_sheet` | 按旧单号、不同事项、停用部件、同名但异种类的阅读器重开 | 只有原范围中现用的指定版本可读 |
 | `lingshu/plugins/checklist.py` | `_decide` | 放入两份同题、异事项反证、观察和未核准规则 | 分开返回多解、争议、缺明确陈述和待确认，不附不合格原文 |
 | `lingshu/plugins/checklist.py` | `_resolve` | 并列临时例外、跨事项同名、折叠大小写的对象名和一条替代证明 | 不拼两个对象，原名不符时停下，未核准的间接路径被挡，独立路径保留 |
 | `lingshu/plugins/checklist.py` | `_pack` | 用六项完整对象独立枚举 64 种组合，在长度及少一字节处比较 | 覆盖项数、同价顺序、共享原件去重及预览字节与枚举一致 |

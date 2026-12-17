@@ -18,6 +18,7 @@ from .plugins import (
     knowledge,
     levels,
     notebook_actions,
+    planner,
 )
 from .plugins.notebook import Notebook
 from .plugins.resume import resume
@@ -39,12 +40,14 @@ def _followups(view, *, learned=None):
 def run(engine, request, *, expected, now):
     """功能名：让命令行和本机页面共用持有人工作流。
     适用条件：调用者已经指定引擎、时间及核对过的版本。
-    子功能：区分只读预览和需显式提交的操作，按动作交给对应部件复核。
+    子功能：区分只读预览和需显式提交的操作，把日程、验收、核对单等动作交给对应部件复核。
     不适用条件：不让模型提交，不把预览、查询或历史视图当作写入许可。
     """
     check(type(request) is dict and type(request.get("action")) is str, "request")
     args = dict(request)
     action = args.pop("action")
+    if action in planner.ACTIONS:
+        return planner.run(engine, action, args, expected=expected, now=now)
     if action in checklist.ACTIONS:
         return checklist.run(engine, action, args, expected=expected, now=now)
     if action in ("catalog_edit", "notebook_edit"):

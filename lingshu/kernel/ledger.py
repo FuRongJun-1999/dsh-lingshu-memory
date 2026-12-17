@@ -569,6 +569,37 @@ class Edition:
     subject: str | None = None
 
 
+def scheduled(log: Ledger, now: datetime, enabled: frozenset[tuple[str, str]]):
+    """功能名：取得已登记、到生效时可见的未来常规版本。
+    适用条件：持有人给定当前时间和允许预览的种类。
+    子功能：按提交顺序复用换版和结案索引，排除撤回、归档、同刻替代和临时例外。
+    不适用条件：不预测新增变更，不把预告加入当前事实或可读依据。
+    """
+    index = _Index()
+    for commit in log.commits:
+        if commit.known <= now:
+            index.apply(commit.changes)
+        else:
+            # 与 project 一致，撤回和归档也约束回看。
+            index.apply(
+                tuple(
+                    c
+                    for c in commit.changes
+                    if c.op in ("archive", "restore", "withdraw")
+                )
+            )
+    return tuple(
+        n
+        for k, n in index.items.items()
+        if (n.part, n.kind) in enabled
+        and n.occurred > now
+        and k not in index.temporary
+        and k not in index.archived
+        and k not in index.withdrawn
+        and not index._ended(k, n.occurred)
+    )
+
+
 def project(log: Ledger, horizon: Horizon):
     """功能名：按生效与获知时间还原版本状态。
     适用条件：已有通过核验的提交历史和两个时间截点。

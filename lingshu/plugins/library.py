@@ -12,6 +12,7 @@ LIBRARY = Shelf(
         "hypothesis",
         "asset",
         "filing",
+        "schedule",
         "saved_search",
         "checklist",
         "excerpt",

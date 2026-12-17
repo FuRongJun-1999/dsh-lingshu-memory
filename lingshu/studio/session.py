@@ -158,12 +158,19 @@ class Session:
     def summary(self, *, instant=None):
         """功能名：列出当前工作台能使用的部件和管理入口。
         适用条件：本机工作台持有经过选择的部件表。
-        子功能：分别确认图书馆能否记笔记或核对交接，过滤普通录入不能选择的控制种类。
+        子功能：检查日程入口、笔记和交接核对能力，过滤普通录入不能选择的控制种类。
         不适用条件：不从同名部件推断功能齐全，不代表宿主正在读取。
         """
         return {
             "config": self.config,
             "paused": self.paused,
+            "planner": not self.paused and any(
+                k in ("library", "diary", "contacts") and "schedule" in self.catalog.readers[k].kinds
+                for k in self.enabled
+            ),
+            "planner_example": self.demo and not self.paused
+            and {"library", "diary", "contacts"} <= set(self.enabled)
+            and "planner_example" not in self._loaded_examples,
             "checklist": not self.paused
             and "library" in self.enabled
             and "checklist" in self.catalog.readers["library"].kinds,
@@ -209,6 +216,11 @@ class Session:
         return Horizon(valid, known, subject)
 
     def request(self, args):
+        """功能名：按会话设置和时点分派本机请求。
+        适用条件：已选择当前资料库和可用部件。
+        子功能：检查暂停、配置、历史视图与示例空间，将计划交给共用工作流。
+        不适用条件：不允许正式空间加载示例，也不允许回看时提交排期。
+        """
         with self._lock:
             check(type(args) is dict and type(args.get("op")) is str, "request")
             op = args["op"]
@@ -217,6 +229,7 @@ class Session:
                 "write",
                 "contact_example",
                 "life_example",
+                "planner_example",
                 "catalog_edit",
                 "work",
                 "state",
@@ -300,8 +313,10 @@ class Session:
                     now=now,
                     expected=args["head"],
                 )
-            if op in ("contact_example", "life_example"):
-                if op == "contact_example":
+            if op in ("contact_example", "life_example", "planner_example"):
+                if op == "planner_example":
+                    from ..plugins.planner_example import load_example
+                elif op == "contact_example":
                     from ..plugins.contact_example import load_example
                 else:
                     from ..plugins.life_example import load_example

@@ -16,6 +16,7 @@ CONTACTS = Shelf(
         "contact_item",
         "experience",
         "filing",
+        "schedule",
     ),
 )
 

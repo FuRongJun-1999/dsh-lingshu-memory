@@ -3600,6 +3600,370 @@ class BrowserTests(unittest.TestCase):
         )
         expect(self.q("#atlas-scope")).not_to_contain_text("夜班交接")
 
+    def _plan_example(self):
+        """功能名：在浏览器载入日程练习。
+        适用条件：合成空间，内置三部件已开启。
+        子功能：经菜单加载并等到原件可操作。
+        不适用条件：不替代新建空库流程。
+        """
+        self.nav("planner")
+        self.button("载入书展示例")
+        expect(self.q("[data-edit=book-proof]").first).to_be_visible()
+        expect(self.q("[data-example]")).to_have_count(0)
+
+    def test_planner_calendar_and_matrix(self):
+        """功能名：核对月历和四象限共用同一条记录。
+        适用条件：同一承诺有准备时间和单独期限。
+        子功能：检查周一开周、翻月、今天、选中日、象限分布及优先级筛选。
+        不适用条件：日期节点合计不能用作任务数。
+        """
+        self._plan_example()
+        expect(self.q(".pl-week").first).to_have_text("一")
+        expect(self.q(".pl-date").first).to_have_attribute("data-day", "2026-11-30")
+        self.button("下个月")
+        expect(self.q("#pl-month")).to_have_value("2027-01")
+        self.button("今天")
+        expect(self.q(".pl-date.is-today")).to_have_attribute("aria-pressed", "true")
+        self.q('[data-day="2026-12-16"]').click()
+        expect(self.q(".pl-day-list [data-edit=book-box]")).to_contain_text("计划")
+        self.q('[data-day="2026-12-18"]').click()
+        expect(self.q(".pl-day-list [data-edit=book-box]")).to_contain_text("截止")
+        self.q("[data-tab=matrix]").click()
+        expect(self.q(".pl-zone")).to_have_count(4)
+        expect(self.q("[data-edit=book-box]")).to_have_count(1)
+        for n, key in enumerate(("proof", "show", "print", "files"), 1):
+            expect(
+                self.q(f"[data-quadrant='{n}'] [data-edit=book-{key}]")
+            ).to_have_count(1)
+        self.q("[data-priority='1']").click()
+        expect(self.q("[data-edit=book-files]")).to_have_count(0)
+        self.button("清空筛选")
+        expect(self.q("[data-edit=book-files]")).to_have_count(1)
+
+    def test_planner_empty_new_and_clear(self):
+        """功能名：从空库创建并改期一条承诺。
+        适用条件：普通本机空间，期间刷新浏览器。
+        子功能：新建两种时间，改到截止后显示缺口，解除安排确认原件与期限仍在。
+        不适用条件：不会自动结案或借用示例。
+        """
+        self._recall_store()
+        self.nav("planner")
+        expect(self.q("[data-example]")).to_have_count(0)
+        self.q('[data-day="2026-12-17"]').click()
+        self.button("新建安排")
+        form = self.q("#plan-editor")
+        form.locator("[name=title]").fill("寄出 <样稿> & 清单")
+        form.locator("[name=event]").fill("年会")
+        form.locator("[name=kind]").select_option("promise")
+        form.locator("[name=due]").fill("2026-12-19T12:00")
+        form.locator("[name=owner]").fill("甲组")
+        expect(form.locator("[name=day]")).to_have_value("2026-12-17")
+        self.button("创建安排")
+        expect(self.q(".pl-day-list [data-edit]")).to_contain_text("寄出 <样稿> & 清单")
+        self.page.reload()
+        self.nav("planner")
+        self.q("[data-tab=agenda]").click()
+        expect(self.q(".pl-agenda .pl-entry")).to_have_count(2)
+        self.q(".pl-agenda .pl-entry").first.click()
+        form.locator("[name=day]").fill("2026-12-20")
+        expect(form.locator("#pl-order")).to_contain_text("晚于")
+        self.button("保存安排")
+        expect(form).to_have_count(0)
+        self.q("[data-tab=handoff]").click()
+        expect(self.q("[data-row]")).to_contain_text("计划晚于截止")
+        expect(self.q("[data-row]")).to_contain_text("2026-12-19 12:00")
+        self.q("[data-edit]").click()
+        self.button("解除安排")
+        expect(form.locator(".pl-confirm")).to_be_visible()
+        self.button("解除安排")
+        expect(self.q("[data-row]")).to_contain_text("缺计划日")
+        expect(self.q("[data-row]")).not_to_contain_text("2026-12-20")
+        expect(self.q("[data-row]")).to_contain_text("2026-12-19 12:00")
+
+    def test_planner_date_tree_and_handoff(self):
+        """功能名：在工作树和交接表复用时间和责任筛选。
+        适用条件：书展任务跨三层，时点由练习时钟提供。
+        子功能：逐步收起、筛选当天、搜索责任人、保留上级，切换七日与交接复核。
+        不适用条件：不能把筛选保留的祖先计入命中数。
+        """
+        self._plan_example()
+        self.q("#pl-event").select_option("山海书展")
+        self.q("[data-tab=tree]").click()
+        expect(
+            self.q('.pl-branch[data-level="2"] [data-edit=book-files]')
+        ).to_have_count(1)
+        self.q("[data-fold=book-show]").click()
+        expect(self.q("[data-edit=book-files]")).to_have_count(0)
+        self.q("[data-fold=book-show]").click()
+        self.q("#pl-from").fill("2026-12-17")
+        self.q("#pl-find").fill("明川")
+        expect(self.q("#pl-count")).to_contain_text("1 /")
+        expect(self.q("[data-edit=book-show]")).to_contain_text("上级任务")
+        expect(self.q("[data-edit=book-labels]")).to_have_count(1)
+        self.q("[data-tab=handoff]").click()
+        expect(self.q("[data-row]")).to_have_count(1)
+        self.q("#pl-period").select_option("week")
+        expect(self.q("[data-row]")).to_have_count(2)
+        self.q("[data-edit=book-labels]").click()
+        self.q("#pl-package").click()
+        expect(self.q("#bundle [name=topic]")).to_have_value("山海书展")
+        self.button("日程交接表")
+        expect(self.q(".pl-table")).to_be_visible()
+
+    def test_planner_independent_report(self):
+        """功能名：在页面验证结果的来源与单位。
+        适用条件：声明目标十二件，复核人需另填独立来源。
+        子功能：核对空读数、拒绝自验、同数异单位、真正符合与优先级变更。
+        不适用条件：不验证外部仪器或人名真假。
+        """
+        self._plan_example()
+        self.q("[data-tab=handoff]").click()
+        row = self.q("[data-row=book-proof]")
+        row.locator("[data-assess]").click()
+        form = self.q("#plan-result")
+        expect(form.locator("[name=value]")).to_have_value("")
+        expect(form.locator("[name=unit]")).to_have_value("")
+        form.locator("[name=value]").fill("12")
+        form.locator("[name=unit]").select_option("千克")
+        form.locator("[name=reviewer]").fill("小满")
+        form.locator("[name=source]").fill("scale-7")
+        self.button("保存实测")
+        expect(self.q("#panel-message")).to_contain_text("复核人不能")
+        form.locator("[name=reviewer]").fill("另组")
+        self.button("保存实测")
+        expect(row).to_contain_text("单位不符")
+        row.locator("[data-assess]").click()
+        form.locator("[name=value]").fill("12")
+        form.locator("[name=unit]").select_option("件")
+        form.locator("[name=reviewer]").fill("检查组")
+        form.locator("[name=source]").fill("counter-4")
+        self.button("保存实测")
+        expect(row).to_contain_text("数量符合")
+        row.locator("[data-edit]").click()
+        self.q("#plan-editor [name=handled]").check()
+        self.button("保存安排")
+        expect(row).to_contain_text("已处理")
+        expect(row).to_contain_text("数量符合")
+        row.locator("[data-edit]").click()
+        self.q("#plan-editor [name=owner]").fill("换班")
+        self.button("保存安排")
+        expect(self.q(".pl-confirm")).to_contain_text("须重新实测")
+        self.button("保存安排")
+        expect(row).to_contain_text("待实测")
+        expect(row).not_to_contain_text("检查组")
+
+    def test_planner_typed_entry_from_original(self):
+        """功能名：从原件分配上级并设置验收条件。
+        适用条件：另有相同题名、不同角色和事项的材料。
+        子功能：查看可选原件，选择精确版本后从原件再进排期。
+        不适用条件：不允许把规则放进现场实录列表。
+        """
+        self._plan_example()
+        self.button("新建安排")
+        form = self.q("#plan-editor")
+        form.locator("[name=title]").fill("复验数量")
+        form.locator("[name=event]").fill("山海书展")
+        form.locator("[name=owner]").fill("甲组")
+        form.locator("[name=parent]").select_option("book-show")
+        form.locator("[name=verify]").check()
+        expect(form.locator("[name=fact] option[value=book-rule]")).to_have_count(0)
+        expect(form.locator("[name=rule] option[value=book-count]")).to_have_count(0)
+        form.locator("[name=fact]").select_option("book-count")
+        form.locator("[name=rule]").select_option("book-rule")
+        form.locator("[name=unit]").select_option("件")
+        form.locator("[name=value]").fill("10")
+        self.button("创建安排")
+        self.q(".pl-day-list [data-edit]").filter(has_text="复验数量").click()
+        self.button("查看原件")
+        expect(self.q("#panel h1")).to_contain_text("复验数量")
+        self.button("安排日期")
+        expect(form.locator("[name=value]")).to_have_value("10")
+        expect(form.locator("[name=parent]")).to_have_value("book-show")
+
+    def test_planner_stale_and_paused(self):
+        """功能名：验证过期提交、停用与回看保护。
+        适用条件：持有人正在编辑时另一会话撤回该原件。
+        子功能：拒绝旧请求，不写残留，回看时不能编辑，暂停后无日历入口。
+        不适用条件：不模拟外网账户权限。
+        """
+        from lingshu.kernel import Change
+
+        self._plan_example()
+        self.q(".pl-day-list [data-edit=book-table]").click()
+        self.q("#plan-editor [name=owner]").fill("新负责人")
+        receipt = self.session.engine().submit(
+            (Change("withdraw", "book-table"),),
+            expected=self.session.store.read().head,
+            token="gone",
+            known=self.session.now(),
+        )
+        self.button("保存安排")
+        expect(self.q("#plan-editor")).to_have_count(0)
+        expect(self.q("[data-edit=book-proof]").first).to_be_visible()
+        expect(self.q("[data-edit=book-table]")).to_have_count(0)
+        self.assertEqual(self.session.store.read().head, receipt.digest)
+        self.nav("home")
+        self.button("前一天")
+        expect(self.q("#time-ribbon")).to_be_visible()
+        self.nav("planner")
+        expect(self.q("#main")).to_contain_text("退出历史回看")
+        self.q("#time-ribbon [data-action=today]").click()
+        expect(self.q("#pl-view")).to_be_visible()
+        self.nav("plugin")
+        self.q("[data-action=pause]").click()
+        expect(self.q(".nav-item[data-id=planner]")).to_have_count(0)
+
+    def test_planner_mobile_and_boundaries(self):
+        """功能名：核验窄屏和刷新边界。
+        适用条件：三百六十像素宽页面，宿主模拟跨日。
+        子功能：切换五视图，核对未溢出，打开表单时保留输入，关闭后刷新到新日期。
+        不适用条件：不要求后台系统通知。
+        """
+        from datetime import timedelta
+
+        self.page.set_viewport_size({"width": 360, "height": 800})
+        self._plan_example()
+        for mode in ("agenda", "matrix", "tree", "handoff", "month"):
+            self.q(f"[data-tab={mode}]").click()
+            self.assertTrue(
+                self.page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            )
+        self.button("新建安排")
+        self.q("#plan-editor [name=title]").fill("先不提交")
+        self.session.clock = lambda: NOW + timedelta(days=1)
+        self.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(self.q("#plan-editor [name=title]")).to_have_value("先不提交")
+        self.page.keyboard.press("Escape")
+        expect(self.q(".is-today")).to_have_attribute("data-day", "2026-12-16")
+
+    def test_planner_local_file_comparison(self):
+        """功能名：在浏览器独立核对同数错件。
+        适用条件：同一题名的排班文件只有场次顺序不同。
+        子功能：先存标准件，核对错误件、正确件以及实际请求中未传文件名或原文。
+        不适用条件：不代表内容的业务含义或提交身份已通过鉴定。
+        """
+        import hashlib
+
+        self._plan_example()
+        requests = []
+        self.page.on("request", lambda req: requests.append(req.post_data or ""))
+        self.q("[data-edit=book-proof]").first.click()
+        form = self.q("#plan-editor")
+        form.locator("[name=compare]").check()
+        gold = "2027-01-01,北场\n2027-01-02,南场\n".encode()
+        swapped = "2027-01-01,南场\n2027-01-02,北场\n".encode()
+        form.locator("[data-sample]").set_input_files(
+            {"name": "sample-1.csv", "mimeType": "text/csv", "buffer": gold}
+        )
+        expect(form.locator("[data-digest]")).to_have_text(
+            hashlib.sha256(gold).hexdigest()
+        )
+        self.button("保存安排")
+        expect(form).to_have_count(0)
+        self.q("[data-tab=handoff]").click()
+        row = self.q("[data-row=book-proof]")
+        for raw, status in ((swapped, "样件不符"), (gold, "数量与样件相符")):
+            row.locator("[data-assess]").click()
+            result = self.q("#plan-result")
+            result.locator("[name=reviewer]").fill("复核组")
+            result.locator("[name=source]").fill("export")
+            result.locator("[name=unit]").select_option("件")
+            result.locator("[name=value]").fill("12")
+            self.button("保存实测")
+            expect(result).to_be_visible()
+            result.locator("[data-sample]").set_input_files(
+                {"name": "private.csv", "mimeType": "text/csv", "buffer": raw}
+            )
+            expect(result.locator("[data-digest]")).to_have_text(
+                hashlib.sha256(raw).hexdigest()
+            )
+            self.button("保存实测")
+            expect(row).to_contain_text(status)
+        posted = "".join(requests)
+        self.assertIn(hashlib.sha256(swapped).hexdigest(), posted)
+        for value in ("sample-1.csv", "private.csv", "2027-01-01", "北场"):
+            self.assertNotIn(value, posted)
+
+    def test_planner_keyboard_and_single_part(self):
+        """功能名：用键盘跨年并单独启用日记。
+        适用条件：先有跨部件资料，再只看日记。
+        子功能：方向键、翻页和回到今天保持焦点，关闭另两个部件后还能安排日记事件。
+        不适用条件：不在只启用日记时创建额外类型的原件。
+        """
+        self._plan_example()
+        self.q('[data-day="2026-12-31"]').click()
+        self.page.keyboard.press("ArrowRight")
+        expect(self.q(".pl-date:focus")).to_have_attribute("data-day", "2027-01-01")
+        self.page.keyboard.press("PageDown")
+        expect(self.q(".pl-date:focus")).to_have_attribute("data-day", "2027-02-01")
+        self.page.keyboard.press("Home")
+        expect(self.q(".pl-date:focus")).to_have_attribute("data-day", "2026-12-15")
+        self.nav("plugin")
+        self.q("[data-enable=contacts]").uncheck()
+        expect(self.q(".nav-item[data-id=contacts]")).to_have_count(0)
+        self.q("[data-enable=library]").uncheck()
+        expect(self.q(".nav-item[data-id=library]")).to_have_count(0)
+        self.nav("planner")
+        expect(self.q("#planner [data-add]")).to_have_count(0)
+        self.q("[data-edit=book-count]").click()
+        self.q("#plan-editor [name=important]").select_option("important")
+        self.button("保存安排")
+        expect(self.q("#plan-editor")).to_have_count(0)
+        self.q("[data-tab=matrix]").click()
+        expect(self.q('[data-quadrant="2"] [data-edit=book-count]')).to_be_visible()
+        expect(self.q("[data-edit=book-table]")).to_have_count(0)
+
+    def test_planner_page_after_filter(self):
+        """功能名：在四种列表跨页核对同一批工作。
+        适用条件：八十五个没有日期的同事项任务，末页只有五条。
+        子功能：按实际页码读齐所有编号，末页搜索首页命中，检查总数及窄屏。
+        不适用条件：只验证浏览器分批绘制，不声称账本传输分页。
+        """
+        from lingshu.kernel import Note
+
+        items = [
+            Note(
+                f"item-{j:03}",
+                "library",
+                "goal",
+                f"交付第{j}组",
+                "抽查",
+                "进度",
+                NOW,
+                "fixture",
+            )
+            for j in range(85)
+        ]
+        self._recall_store(*items)
+        self.nav("planner")
+        self.page.set_viewport_size({"width": 375, "height": 780})
+        for tab in ("matrix", "agenda", "tree", "handoff"):
+            self.q(f"[data-tab={tab}]").click()
+            collected = []
+            while True:
+                keys = self.q("#pl-body [data-edit]").evaluate_all(
+                    "rows=>rows.map(r=>r.dataset.edit)"
+                )
+                self.assertLessEqual(len(keys), 40)
+                collected.extend(keys)
+                go = self.q("[data-step='1']")
+                if go.is_disabled():
+                    break
+                go.click()
+            self.assertEqual(collected, [n.id for n in items])
+            self.assertTrue(
+                self.page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            )
+        self.q("#pl-find").fill("交付第0组")
+        expect(self.q("#pl-count")).to_have_text("1 / 85 项")
+        expect(self.q("#pl-body [data-edit]")).to_have_attribute(
+            "data-edit", "item-000"
+        )
+        self.button("清空筛选")
+        self.q("[data-pager=handoff] input").fill("3")
+        self.page.keyboard.press("Tab")
+        expect(self.q("[data-row]")).to_have_count(5)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1,5 +1,6 @@
 import { icon as i, esc as h, logo, landscape } from './icons.js';
 import { ui } from './locale.js';
+import { mountPlanner } from './planner.js';
 import { mountChecklist } from './checklist.js';
 import { mountNotebook } from './notebook.js';
 import { attachNotes, renderOriginal } from './notebook-editor.js';
@@ -34,7 +35,7 @@ const api = async (op, params = {}) => {
 let data = null,
   records = [],
   byId = new Map(),
-  page = ['#network', '#life', '#home', '#map', '#search', '#notebook'].includes(location.hash)
+  page = ['#network', '#life', '#home', '#map', '#search', '#notebook', '#planner'].includes(location.hash)
     ? location.hash.slice(1)
     : 'atlas',
   at = '',
@@ -61,7 +62,7 @@ let snapshotTime = 0,
   network = {},
   life = {},
   notebook = {};
-let checklistView = null;
+let checklistView = null, planner = {};
 let trail = [];
 let revision = 0,
   unmount = () => {},
@@ -96,7 +97,11 @@ const stateTag = (r) => {
 };
 const navKey = (id) => (['diary', 'library', 'contacts'].includes(id) ? id : 'part:' + id);
 const activePart = () => data.plugins.find((p) => navKey(p.id) === page);
-const pageName = () => page === 'search' && !phrase ? ui.catalog.title : activePart()?.label || views[page] || '我的记忆';
+// 功能名：取得当前页面名称。
+// 适用条件：导航和部件已初始化。
+// 子功能：区分计划日历、分类总览和各部件。
+// 不适用条件：不以可见名称判断操作权限。
+const pageName = () => page === 'planner' ? '计划日历' : page === 'search' && !phrase ? ui.catalog.title : activePart()?.label || views[page] || '我的记忆';
 const kindLabel = (id, kind) => {
   const map = data.plugins.find((p) => p.id === id)?.labels || {};
   return Object.hasOwn(map, kind) ? map[kind] : Object.hasOwn(labels, kind) ? labels[kind] : kind;
@@ -240,12 +245,16 @@ function menu(open, refocus = true) {
 window.matchMedia('(min-width:1001px)').addEventListener('change', (e) => {
   if (e.matches) menu(false, false);
 });
+// 功能名：按可用部件渲染工作台导航。
+// 适用条件：已取得当前会话配置。
+// 子功能：挂接日历与其他入口，暂停或部件不支持时收起日历。
+// 不适用条件：不从导航推断任务数或验收进度。
 function renderRail() {
   const nav = (k, label = views[k], count = '') =>
     `<button data-action="view" data-id="${k}" class="nav-item ${page === k ? 'selected' : ''}" ${page === k ? 'aria-current="page"' : ''}>${i(k, 19)}${h(label)}<span>${count}</span></button>`;
   $('#rail').innerHTML =
     `<div class="brand">${logo}<div><b>灵枢</b><small>1.0 试行版</small></div>${mini('menu', 'close', '收起菜单')}</div>
-   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${nav('search', ui.catalog.title)}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
+   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${data.planner ? nav('planner','计划日历') : ''}${nav('search', ui.catalog.title)}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
    <p class="eyebrow">我的记忆</p>${data.plugins
      .filter((p) => p.enabled)
      .map((p) =>
@@ -299,7 +308,7 @@ function navigate(next) {
 }
 // 功能名：按最新账本和部件装入页面。
 // 适用条件：页面启动或提交后重读。
-// 子功能：只接收最后一次响应，切换配置、回看和暂停时清空核对草稿。
+// 子功能：只接收最后一次响应，切换配置时清除排期筛选，回看和暂停时清空核对草稿。
 // 不适用条件：不在重载时自动确认任何原件。
 async function load() {
   const serial = ++revision;
@@ -319,6 +328,9 @@ async function load() {
     if (!d.notebook || d.config !== data?.config || d.at !== data?.at || d.known !== data?.known)
       notebook = {};
     if (d.head !== data?.head) notebook.selected = new Set();
+    if (!d.planner || planner.config !== d.config || d.at !== d.known)
+      planner = { config: d.config };
+    if (page === 'planner' && !d.planner) page = 'home';
     if (page === 'notebook' && !d.notebook) page = 'home';
     snapshotTime = started;
     data = d;
@@ -651,6 +663,10 @@ function notebookContext() {
   };
 }
 
+// 功能名：打开一个可见版本的原件。
+// 适用条件：用户选定当前仍可读取的条目。
+// 子功能：列出原文、时间、依据和相关入口，允许在办的四类条目直接排期。
+// 不适用条件：不从回看或失效版本进入编辑。
 async function detail(id, back = false, stillCurrent = () => true, mark = null) {
   if (!byId.has(id)) return;
   const serial = ++detailSerial;
@@ -695,6 +711,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null) 
  <div class="cluster"><small>${h(r.event)}　·　第 ${r.revision} 批</small>${offerTools && page !== 'atlas' ? btn('locate', '在全景中定位', 'atlas', 'subtle', id) : ''}</div>
  ${exceptionLabel(r, jump, records)}
  ${candidate ? `<p class="caution">${h(ui.recall.weak)}</p>` : ''}
+ ${data.planner && writable && offerTools && ['goal','promise','agreement','event'].includes(r.kind) ? btn('plan-item','安排日期','planner','subtle',id) : ''}
  <div class="original"></div>
  ${data.notebook && writable && (offerTools || d.notes) ? '<div id="note-tools"></div>' : ''}
  ${d.utterance ? `<details class="block"><summary>查看变更时的原话</summary><p class="raw-message">${h(d.utterance)}</p></details>` : ''}
@@ -953,7 +970,7 @@ function skills() {
 
 // 功能名：并列提供按部件交接和按条件复核。
 // 适用条件：图书馆已启用且处于当前时点，才允许编辑核对单。
-// 子功能：新入口锁定配置、日期和摘要，返回时保留普通交接选项。
+// 子功能：连接日程交接表与核对单，核对单锁定配置、日期和摘要。
 // 不适用条件：不更改原三步预览的取材和计费规则。
 function handover() {
   if (!topic) topic = data.demo ? '周报交接' : records.find(current)?.event || '';
@@ -973,7 +990,8 @@ function handover() {
   }
   main.innerHTML =
     heading('交接复核', '按完整事项名查找方法和直接观察。需要责任人时，必须找到未结承诺。',
-      allowed ? `<button class="btn" id="open-checklist">${i('handover', 17)}Codex 核对单</button>` : '') +
+      `<div class="cluster">${data.planner && !isPast() ? '<button class="btn" id="open-plan-table">日程交接表</button>' : ''}
+       ${allowed ? `<button class="btn" id="open-checklist">${i('handover', 17)}Codex 核对单</button>` : ''}</div>`) +
     `<section class="paper handoff"><form id="bundle">
    <div class="fields"><label>要交接的事项<input required maxlength="96" name="topic" list="handover-events" value="${h(topic)}" placeholder="输入完整事项名"><datalist id="handover-events">${[...new Set(records.filter(current).map((r) => r.event))].map((x) => `<option value="${h(x)}"></option>`).join('')}</datalist></label>
    <label>读取次数 <output id="read-number">${reads} / 3</output><input name="reads" type="range" min="0" max="3" step="1" value="${reads}"></label>
@@ -981,6 +999,10 @@ function handover() {
    <div class="spread"><label class="check"><input name="signed" type="checkbox" ${signed ? 'checked' : ''}>必须有责任人</label>
    <button class="btn primary" type="submit">重新核对</button></div>
    </form><div id="receipts" aria-live="polite"></div></section>`;
+  if ($('#open-plan-table')) $('#open-plan-table').onclick = () => {
+    planner = { config: data.config, mode: 'handoff' };
+    navigate('planner');
+  };
   if (allowed) $('#open-checklist').onclick = () => {
     checklistView = { event: topic, config: data.config };
     render();
@@ -1114,9 +1136,14 @@ function openNetwork(start, matter) {
 // Validity can change even if the journal head is unchanged. Recheck the host
 // clock at the nearest visible boundary, never the browser's time zone. Keep
 // open forms in place, then refresh the graph when the dialog closes.
-function watchDates() {
+// 功能名：到达日期、紧急或有效期边界时刷新。
+// 适用条件：页面展示最新视图，没有提交中的表单。
+// 子功能：选择最近边界并核对宿主时间，表单关闭后再复查。
+// 不适用条件：不轮询历史视图，不主动关闭未保存的输入。
+function watchDates(next) {
   if (isPast()) return;
   let boundary = Date.parse(data.at + 'T00:00:00+08:00') + 86400000;
+  if (next) boundary = Math.min(boundary, Date.parse(next));
   const now = Date.parse(data.valid_at);
   for (const r of records) {
     if (!['live', 'conditional', 'overridden'].includes(r.state)) continue;
@@ -1223,7 +1250,7 @@ async function mountContacts(view, serial) {
 }
 // 功能名：切换当前页面并挂接时间检查。
 // 适用条件：已持有当前配置的工作台快照。
-// 子功能：卸载旧视图，交接核对单在有效期边界重读。
+// 子功能：卸载旧视图，计划日历与核对单在有效期边界重读。
 // 不适用条件：不在后台刷新时提交草稿。
 function render() {
   revision++;
@@ -1233,7 +1260,25 @@ function render() {
   main.innerHTML = '';
   main.className = page === 'map' ? 'map-main' : '';
   if (data.paused || page === 'plugin') plugins();
-  else if (page === 'notebook') {
+  else if (page === 'planner') {
+    if (isPast()) {
+      main.innerHTML = empty('日程按当前情况安排', '请先退出历史回看，再查看或调整日程。', btn('today', '回到今天', 'undo'));
+    } else {
+      const serial = revision, scope = { ...context(), config: data.config };
+      mountPlanner({
+        main, heading, panel, panelHead, showPanel, dismiss, notice, fail, load, jump,
+        state: planner, demo: data.planner_example, watch: watchDates,
+        active: () => revision === serial && page === 'planner' && scope.config === data.config,
+        request: input => api('work', { ...scope, input }),
+        example: token => api('planner_example', { config:scope.config, head:scope.head, token }),
+        handoff: event => { topic=event; checklistView=null; navigate('handover'); },
+      }).catch(error => {
+        if (revision !== serial) return;
+        main.innerHTML = empty('日程未能载入', error.message, btn('reload','重新核对','refresh'));
+        fail(error);
+      });
+    }
+  } else if (page === 'notebook') {
     const c = notebookContext();
     mountNotebook(c).catch(e => { if (c.active()) fail(e); });
   } else if (page === 'atlas') {
@@ -1309,6 +1354,10 @@ function render() {
   document.title = pageName() + ' · 灵枢 1.0 试行版';
 }
 
+// 功能名：切换部件或暂停工作台。
+// 适用条件：本人确认新配置。
+// 子功能：清除原有日程、人物、检索和笔记的选择状态，再读取新范围。
+// 不适用条件：不移除磁盘记录。
 async function configure(enabled, paused) {
   const r = await api('configure', { paused, enabled });
   data.config = r.config;
@@ -1318,6 +1367,7 @@ async function configure(enabled, paused) {
   recallResult = null;
   network = {};
   life = {};
+  planner = {};
   notebook = {};
   dismiss();
   if (paused) {
@@ -1352,6 +1402,10 @@ async function save(change, token = crypto.randomUUID(), filing = undefined) {
   );
   return result;
 }
+// 功能名：把工作台按钮交给对应页面。
+// 适用条件：点击带本机动作的按钮。
+// 子功能：按当前原件编号直达计划编辑，保留导航、回看和其他管理动作。
+// 不适用条件：不能从过期或归档条目发起排期。
 async function action(a, id, continuation) {
   if (a === 'menu') {
     menu(!document.body.classList.contains('menu-open'));
@@ -1378,6 +1432,10 @@ async function action(a, id, continuation) {
       history = false;
     }
     return navigate(id);
+  }
+  if (a === 'plan-item' && data.planner && !isPast() && byId.has(id) && current(byId.get(id))) {
+    planner = { config: data.config, edit: id };
+    return navigate('planner');
   }
   if (a === 'locate') {
     const row = byId.get(id);
