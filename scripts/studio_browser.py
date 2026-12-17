@@ -4222,6 +4222,9 @@ class BrowserTests(unittest.TestCase):
             expect(voice).to_contain_text(wanted)
             expect(voice).not_to_contain_text(absent)
             expect(voice).to_contain_text("有分歧")
+            spoken = voice.inner_text()
+            self.assertEqual(spoken.count("初测"), 1)
+            self.assertEqual(spoken.count("复测"), 1)
         self.q(".ep-preview summary").click()
         body = self.q(".ep-preview pre")
         expect(body).to_contain_text("repeat_fail")
@@ -4311,6 +4314,7 @@ class BrowserTests(unittest.TestCase):
         form.locator("[type=submit]").click()
         expect(self.q(".wm-why")).to_contain_text("让记录可以核对")
         expect(self.q(".wm-needs")).to_contain_text("复测有分歧")
+        expect(self.q(".wm-next")).to_contain_text("初测与复测有分歧，请核对两份原件")
         expect(self.q(".wm-next")).not_to_contain_text("交付刻度表")
         self.q(".wm-needs [data-episode]").click()
         expect(self.q(".ep-conflict")).to_be_visible()
@@ -4319,6 +4323,8 @@ class BrowserTests(unittest.TestCase):
         expect(self.q(".ep-detail")).to_contain_text("还没有")
         self.q("[data-ep=work]").click()
         expect(self.q(".wm-needs")).to_contain_text("原件待重选")
+        expect(self.q(".wm-next")).to_contain_text("原件待重选")
+        expect(self.q(".wm-next")).not_to_contain_text("复测有分歧")
         expect(self.q(".wm-why")).to_contain_text("让记录可以核对")
 
 

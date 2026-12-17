@@ -118,7 +118,7 @@ function timeline(c, links) {
 
 // 功能名：比较这份经历允许说到哪一步。
 // 适用条件：单项读取完整，姓名映射只保留在本机页面。
-// 子功能：并排标注进度、初测与复测，切换口吻时只翻译已支持的第一人称声明。
+// 子功能：并排标注进度、初测与复测，切换口吻时区分本人登记与另一次结果。
 // 不适用条件：不能把登记变成执行证明或自动授权。
 function summary(c, packet) {
   const different = packet.comparison === 'disagree';
@@ -129,13 +129,13 @@ function summary(c, packet) {
   const reviewer = c.people.get(names.repeat?.person);
   const pieces = packet.self_claims.filter((k) => k !== 'start' || packet.execution === 'start');
   const words = pieces.map((k) => claims[k]).join('。');
-  const conflict = different
-    ? '初测' +
-      (packet.trial.passed ? '通过' : '未通过') +
-      '，复测' +
-      (packet.repeat_passed ? '通过' : '未通过') +
-      '，两份记录有分歧。'
-    : '';
+  const contrast = [];
+  if (different) {
+    if (packet.actors.start !== 'same') contrast.push(packet.trial.passed ? '初测通过' : '初测未通过');
+    if (packet.actors.repeat !== 'same') contrast.push(packet.repeat_passed ? '复测通过' : '复测未通过');
+    contrast.push('两份记录有分歧');
+  }
+  const conflict = contrast.length ? contrast.join('，') + '。' : '';
   return `<div class="ep-metrics" aria-label="经历结果">
     <div><small>执行进度</small><strong>${execution[packet.execution]}</strong><small>${h(performer?.name || '人物未知')}</small></div>
     <div><small>初测记录</small>${outcome(packet.trial?.passed)}<small>${h(packet.trial ? performer?.name || '人物未知' : '无读数')}</small></div>

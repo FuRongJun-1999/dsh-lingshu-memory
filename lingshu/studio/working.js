@@ -24,6 +24,10 @@ const gaps = {
   handled: '已标记处理',
   need: '必要材料尚未齐备',
 };
+const reasons = {
+  upstream: '前项缺条件', unlinked: '分工待复核',
+  failed: '初测未通过', disagree: '复测有分歧', no_repeat: '缺复测', no_result: '缺初测',
+};
 const groups = { near: '未来七天及逾期', later: '后续计划', undated: '还没定日期', done: '已处理' };
 const positive = ['matched', 'passed'];
 const statuses = { met: '已核对', pending: '待验收', missing: '不可用' };
@@ -163,7 +167,6 @@ function agenda(c, phrase = '') {
 // 不适用条件：条件齐备不表示任务本身通过验收。
 function requirements(c, w) {
   if (!w.needs.length) return '<p class="wm-note">未登记前提。继续前请确认是否还需要核对材料。</p>';
-  const reasons = { upstream: '前项缺条件', unlinked: '分工待复核', failed: '初测未通过', disagree: '复测有分歧', no_repeat: '缺复测', no_result: '缺初测' };
   const cards = new Map(c.data.episodes.map(item => [item.id, item.title]));
   return `<ul class="wm-needs">${w.needs
     .map(
@@ -230,12 +233,19 @@ function crew(c, w) {
 
 // 功能名：按工作位置解释当前该先看什么。
 // 适用条件：有说明且系统已重查进度与必要条件。
-// 子功能：将等待、缺口、实际回报和本人进度放在原计划步骤之前。
+// 子功能：先报具体的分歧或缺项，区分等待、实际回报和本人进度。
 // 不适用条件：不把提醒文字用作自动执行指令。
 function guidance(w) {
   if (w.status === 'ready') return ['下一步', w.brief.next];
-  if (w.gaps.some(g => ['need', 'parent', 'changed'].includes(g)))
-    return ['先核对条件', w.gaps.map(k => gaps[k]).join(' · ')];
+  if (w.gaps.some(g => ['need', 'parent', 'changed'].includes(g))) {
+    const missing = w.needs.filter(n => n.state !== 'met').map(n => {
+      if (n.reason === 'disagree') return '初测与复测有分歧，请核对两份原件';
+      if (n.state === 'missing') return '原件待重选，请重新确认必要条件';
+      return reasons[n.reason] || gaps.need;
+    });
+    const issues = w.gaps.flatMap(k => k === 'need' && missing.length ? missing : [gaps[k]]);
+    return ['先核对条件', [...new Set(issues)].join(' · ')];
+  }
   if (w.status === 'waiting') return ['等到这个条件满足', w.brief.wait];
   if (w.status === 'handled') return ['处理进度', '已由本人标记处理，请另看独立验收。'];
   if (w.status === 'assigned')

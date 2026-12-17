@@ -55,13 +55,13 @@ python -I -X utf8 -B scripts/studio_browser.py -k episode
 | `lingshu/plugins/turn_receipt.py` | `_receipt`、`verify`、`_episode` | 固定回执，分别改引用、结果、人物、分歧及真假类型，另传入溢出指数 | 引用与限定判断分别计分，`1e999` 判为 `bad_answer`，旧核对单的引用语义不变 |
 | `lingshu/studio/app.js` | `pageName`、`renderRail`、`load`、`render`、`configure` | 在练习空间导航、重载、切换部件 | 当前范围提供核对入口，不复用旧人物选择 |
 | `lingshu/studio/app.js` | `list`、`detail`、`action` | 从日记及试验原件进入，沿来源返回 | 既有登记按版本打开，未登记试验只预选初测 |
-| `lingshu/studio/episodes.js` | `people`、`personName`、`summary` | 三人分别查看同一登记 | 各自的经历不同，分歧和两次结果仍在 |
+| `lingshu/studio/episodes.js` | `people`、`personName`、`summary` | 三人分别查看同一登记 | 各自能认领的内容不同，分歧保留，初测与复测各提一次 |
 | `lingshu/studio/episodes.js` | `outcome`、`timeline`、`label`、`detail` | 展开示例，点回第二份试验原件 | 七份材料可定位，进度和两次结果分开显示 |
 | `lingshu/studio/episodes.js` | `preview`、`select`、`draw`、`mountEpisodes` | 切换人物，展开与关闭输入，重新打开和清空事项 | 只有一个已登记事项时自动定位，人物与输入重置，明确清空后不回跳 |
 | `lingshu/studio/episodes.js` | `field`、`group`、`edit` | 同人复测后清空来源 | 拒绝同人复测，保留表单，清空旧人物 |
 | `lingshu/studio/episodes.js` | `retire`、`submit` | 版本替换，显式确认撤下 | 新编号生效，旧绑定暂停，原件仍可读 |
 | `lingshu/studio/work-editor.js` | `options`、`editBrief` | 填写目的并挑选双人复测 | 角色只给对应经历，目的和依据分开写入 |
-| `lingshu/studio/working.js` | `requirements`、`guidance`、`branch`、`act` | 从任务回查经历并撤下 | 页面先报分歧，后报缺原件，目的保留 |
+| `lingshu/studio/working.js` | `requirements`、`guidance`、`branch`、`act` | 从任务回查经历并撤下 | 步骤栏先报分歧并请核对两份原件，撤下后提示重选，长期目的保留 |
 | `scripts/verify_episodes.py` | `require`、`command`、`__init__`、`cli`、`write` | 独立进程建立两库后重新打开 | 各提交可回读，拒绝操作不改变摘要 |
 | `scripts/verify_episodes.py` | `adapter`、`acceptance` | 两个结果位乘四种说话视角 | 八题自述与试验标签均符合预写结果 |
 | `scripts/verify_episodes.py` | `config`、`transport` | 安装包启动两种只读传输 | 两个真实客户端的回执与预览匹配，撤下及时生效 |
