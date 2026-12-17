@@ -3,7 +3,7 @@
 import re
 
 from ..kernel import Rejected
-from ..kernel.ledger import loads
+from ..kernel.ledger import canonical, loads
 from ..kernel.model import check, key, text
 
 MAX_LOG_BYTES = 4 * 1024 * 1024
@@ -93,7 +93,7 @@ def _turn(raw):
 
 
 def _receipt(call, tool):
-    """功能名：核对本轮是否真正取回了核对单。
+    """功能名：核对本轮是否真正取回了绑定资料。
     适用条件：单轮已结束，工具名称由本机启动器提供。
     子功能：区分未调用、错工具、工具失败，要求无参数且仅返回一个文本块。
     不适用条件：不采纳模型自报的调用，不把错误或缺失当成空资料。
@@ -126,10 +126,43 @@ def _receipt(call, tool):
     return content[0]["text"]
 
 
-def verify(raw, expected, tool):
+def _episode(report, packet, message):
+    """功能名：核对一次经历答卷的有限字段。
+    适用条件：本轮唯一回执已与本机重读逐字相符。
+    子功能：核对登记版本、阶段、相对人物、可转述经历与两次结果，严格区分真假、数字和空值。
+    不适用条件：不接受附加自由文字，不评价任意自然语言，不证明登记内容为真。
+    """
+    if packet["status"] != "recorded":
+        return dict(report, status=packet["status"])
+    report["status"] = "bad_answer"
+    if not text(message, 8192):
+        return report
+    answer = loads(message)
+    fields = (
+        "episode",
+        "stages",
+        "actors",
+        "execution",
+        "self_claims",
+        "repeat_passed",
+        "comparison",
+    )
+    expected = {name: packet[name] for name in fields}
+    expected["passed"] = packet["trial"]["passed"] if packet["trial"] else None
+    if type(answer) is not dict or answer.keys() != expected.keys():
+        return report
+    if answer["episode"] != packet["episode"]:
+        return dict(report, status="wrong_citations")
+    report["cited"] = True
+    if canonical(answer) != canonical(expected):
+        return dict(report, status="claim_mismatch")
+    return dict(report, status="episode_checked")
+
+
+def verify(raw, expected, tool, *, episode=False):
     """功能名：把一次实际调用、当前完整回执和最终引用对在一起。
     适用条件：持有人提供未经拼接的本轮日志，服务按当前账本、时间和预算重新取材。
-    子功能：逐字比对回执，区分失效、预算、缺项和引用错误，只输出判定及数量。
+    子功能：逐字比对回执，区分缺项与引用错误，经历模式另核对限定字段，只输出判定及数量。
     不适用条件：不评价答复语义，不防伪造或同版重放，不承诺模型因果使用，不批准执行。
     """
     report = {"status": "invalid_log", "matched": False, "cited": False}
@@ -152,6 +185,8 @@ def verify(raw, expected, tool):
         report["matched"] = True
         if packet["status"] == "budget":
             return dict(report, status="budget")
+        if episode:
+            return _episode(report, packet, message)
         rows = packet["results"]
         ids = {row["id"] for row in rows if row["status"] == "found"}
         report.update(required=len(rows), found=len(ids))
@@ -174,6 +209,6 @@ def verify(raw, expected, tool):
     except Rejected as exc:
         if str(exc) in ("not_called", "failed", "multiple_calls", "unexpected_tool"):
             report["status"] = str(exc)
-    except UnicodeError:
+    except (UnicodeError, RecursionError):
         pass
     return report

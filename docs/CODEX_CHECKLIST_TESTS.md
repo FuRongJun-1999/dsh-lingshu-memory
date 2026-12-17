@@ -80,6 +80,7 @@ python -I -B -X utf8 scripts/verify_codex_checklist.py --codex "CODEX_EXE" --mod
 | `lingshu/plugins/checklist.py` | `run` | 对照预览、保存、列单、读取、停用，并送入旧快照 | 预览附本地候选，正式读取不附候选，过期提交失败 |
 | `lingshu/plugins/turn_receipt.py` | `_turn` | 对照单轮、重连、截断、拼接、工具多次调用及中途失败 | 识别传输提示，拒绝拼接、截断、多次调用和中途报错 |
 | `lingshu/plugins/turn_receipt.py` | `_receipt` | 换工具、加参数、不查、传两个文本块 | 分别报告工具不符、未调用和失败 |
+| `lingshu/plugins/turn_receipt.py` | `_episode` | 在同一经历回执下更换操作者、反转结果、用数字代替布尔值 | [经历核对](EPISODE_TESTS.md)要求限定字段一致，拒绝上述三类答卷 |
 | `lingshu/plugins/turn_receipt.py` | `verify` | 对照同版文本变动、历史包、重复引用及算错但引用齐全 | 文本有差异即拒，能识别陈旧版本和错引。错算 999 且引用正确仍为 `checked` |
 | `lingshu/codex_mcp.py` | `_read_batch`、`respond` | 在最终序列化时撤回一项，再用旧连接请求换版后的单 | 中途改账拒交，换单后旧连接报告单号不可用 |
 | `lingshu/codex_mcp.py` | `config`、`main` | 解析两种配置，透过独立解释器运行预览和标准输入复核 | 只启用一个工具，本人预览逐字一致，缺项与完整回执退出值不同 |

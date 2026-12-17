@@ -5,5 +5,5 @@ from .search import Shelf
 DIARY = Shelf(
     "diary",
     "日记",
-    ("message", "event", "feeling", "trial", "feedback", "filing", "schedule"),
+    ("message", "event", "feeling", "trial", "feedback", "filing", "schedule", "episode"),
 )

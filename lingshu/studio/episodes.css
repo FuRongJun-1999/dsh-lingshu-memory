@@ -1,0 +1,360 @@
+/* 阶段和人物沿用日记、图书馆的配色。结果和分歧始终配有文字。 */
+.ep-page {
+  container: episodes / inline-size;
+  overflow-wrap: anywhere;
+}
+.ep-actions,
+.ep-toolbar,
+.ep-toolbar label,
+.ep-row,
+.ep-card span,
+.ep-tag,
+.ep-mark,
+.ep-conflict,
+.ep-preview label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ep-actions,
+.ep-toolbar,
+.ep-row {
+  flex-wrap: wrap;
+}
+.ep-toolbar,
+.ep-row {
+  justify-content: space-between;
+}
+.ep-toolbar {
+  margin: 0 0 18px;
+}
+.ep-toolbar label {
+  font-weight: 600;
+  min-width: 0;
+  max-width: 100%;
+}
+.ep-page select {
+  min-width: 0;
+  width: min(360px, 68cqw);
+  max-width: 100%;
+}
+.ep-grid {
+  display: grid;
+  grid-template-columns: minmax(218px, 26%) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(14px, 2.1cqw, 32px);
+}
+.ep-page h2 {
+  font-size: 20px;
+  margin-top: 2px;
+  line-height: 1.4;
+}
+.ep-page h3 {
+  font-size: 16px;
+}
+.ep-page small,
+.ep-page time,
+.ep-page .ep-quiet {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ep-group,
+.ep-detail,
+.ep-step > *,
+.ep-field > *,
+.ep-voice > *,
+.ep-row > * {
+  min-width: 0;
+}
+.ep-group {
+  padding: 18px;
+}
+.ep-group h3 {
+  margin-bottom: 0;
+}
+.ep-group > p,
+.ep-guide p,
+.ep-preview p {
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--soft);
+  margin: 7px 0;
+}
+.ep-guide {
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.ep-card {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+  text-align: left;
+  padding: 12px;
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--canvas);
+}
+.ep-card:hover {
+  background: var(--foam);
+}
+.ep-card[aria-current] {
+  color: var(--evergreen);
+  background: var(--mint);
+}
+.ep-card span {
+  font-weight: 650;
+}
+.ep-card small {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.ep-detail {
+  padding: clamp(16px, 2.5cqw, 32px);
+}
+.ep-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 22px 0 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 0;
+}
+.ep-metrics > div {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: 0 clamp(10px, 2cqw, 24px);
+}
+.ep-metrics > div + div {
+  border-left: 1px solid var(--line);
+}
+.ep-metrics strong {
+  font-size: 16px;
+  color: var(--ink);
+}
+.ep-tag {
+  justify-self: start;
+  width: fit-content;
+  padding: 2px 10px;
+  border-radius: 15px;
+  font-size: 14px;
+  font-weight: 650;
+  gap: 5px;
+  white-space: nowrap;
+}
+.ep-yes {
+  background: #e2f3e9;
+  color: var(--evergreen);
+}
+.ep-no {
+  background: #fceaea;
+  color: var(--red);
+}
+.ep-conflict {
+  background: #ffefd9;
+  color: #844514;
+  margin-top: 10px;
+  padding: 9px 14px;
+  border-radius: 9px;
+  font-size: 14px;
+}
+.ep-voice {
+  margin: 18px 0 25px;
+  border-radius: 12px;
+  background: var(--foam);
+  padding: 16px 18px;
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 18px;
+}
+.ep-voice > label {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--evergreen);
+}
+.ep-voice p,
+.ep-voice small {
+  grid-column: 1/-1;
+}
+.ep-voice select {
+  justify-self: end;
+  width: min(100%, 360px);
+  font-size: 14px;
+}
+.ep-voice p {
+  line-height: 1.7;
+}
+.ep-sub {
+  padding-bottom: 8px;
+}
+.ep-line {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ep-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 30px minmax(125px, 23%) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+}
+.ep-step:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  height: 100%;
+  border-left: 2px solid var(--line);
+}
+.ep-mark {
+  justify-content: center;
+  position: relative;
+  z-index: 1;
+  width: 30px;
+  height: 30px;
+  background: var(--mint);
+  color: var(--evergreen);
+  border-radius: 50%;
+}
+.ep-paper .ep-mark,
+.ep-plan .ep-mark {
+  color: var(--plum);
+  background: #f1e8f6;
+}
+.ep-read .ep-mark,
+.ep-repeat .ep-mark {
+  color: var(--blue);
+  background: #e6f0fc;
+}
+.ep-abort .ep-mark {
+  color: var(--orange);
+  background: #ffefd9;
+}
+.ep-ref small,
+.ep-stage time {
+  display: block;
+  margin-top: 2px;
+}
+.ep-ref .jump {
+  max-width: 100%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ep-preview {
+  padding-top: 15px;
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.ep-preview summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--evergreen);
+}
+.ep-preview summary small {
+  display: inline;
+  margin-left: 8px;
+  font-weight: 400;
+}
+.ep-preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 14px;
+  border-radius: 9px;
+  font-size: 13px;
+  max-height: 28em;
+  overflow-y: auto;
+  background: var(--canvas);
+}
+.ep-form fieldset {
+  padding: 12px 0 0;
+  border: none;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+  margin: 0;
+}
+.ep-form legend {
+  color: var(--evergreen);
+  font-weight: 650;
+  padding: 0 12px 0 0;
+}
+.ep-field {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+}
+.ep-field + .ep-field {
+  margin-top: 12px;
+}
+.ep-field label:only-child {
+  grid-column: 1/-1;
+}
+.ep-field select {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+}
+.ep-field label {
+  min-width: 0;
+}
+@container episodes (max-width: 790px) {
+  .ep-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ep-group {
+    padding: 12px 16px;
+    max-height: 220px;
+    overflow-y: auto;
+  }
+  .ep-group > .ep-guide {
+    display: none;
+  }
+}
+@container episodes (max-width: 550px) {
+  .ep-step {
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    gap: 5px 10px;
+  }
+  .ep-step .ep-mark {
+    grid-row: 1/3;
+  }
+  .ep-step .ep-ref {
+    grid-column: 2/-1;
+    grid-row: 2;
+  }
+  .ep-step .ep-tag {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .ep-stage time {
+    font-size: 12px;
+  }
+  .ep-metrics > div {
+    padding: 0 6px;
+  }
+  .ep-tag {
+    padding: 2px 6px;
+    font-size: 13px;
+  }
+  .ep-voice {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px;
+  }
+  .ep-voice select {
+    width: 100%;
+  }
+  .ep-metrics small {
+    font-size: 12px;
+  }
+}
+@media (max-width: 630px) {
+  .ep-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

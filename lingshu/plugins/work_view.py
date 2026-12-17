@@ -2,10 +2,12 @@
 
 from collections import defaultdict
 from datetime import timedelta
+from functools import cached_property
 
 from ..kernel.ledger import canonical, digest
 from ..kernel.model import check, key, text
 from . import planning_rules as rules
+from .episode_records import Register
 from .planner import Board
 from .work_records import KIND, Records
 
@@ -145,13 +147,24 @@ class Tree:
         plan = self.board.plans.get(k)
         return plan[2].note.id if plan else None
 
+    @cached_property
+    def episodes(self):
+        """功能名：按需打开当前事项的经历登记。
+        适用条件：任务指定了经历前提，或持有人正在选择前提。
+        子功能：每个工作树快照只核对一次登记和依赖。
+        不适用条件：普通续接不需要读取无关经历，不跨请求缓存。
+        """
+        return Register(self.board.view, self.event)
+
     def requirement(self, need):
         """功能名：重查一个必需的事实、方法或其他任务的独立读数。
         适用条件：持有人明确指定原件和要求的角色。
-        子功能：核对同事项、可见性、确切类型与当前验收结果，无法定位时隐去编号和名称。
+        子功能：核对同事项、可见性、确切类型、经历读数与当前验收结果，无法定位时隐去编号和名称。
         不适用条件：本人勾选、子任务归属和回报文字均不能替代验收，缺少的引用不按同名补齐。
         """
         k, role = need["id"], need["role"]
+        if role in ("trial", "repeat"):
+            return self.episodes.requirement(k, role)
         source = self.sources.get(k)
         visible = valid = False
         review = None
@@ -359,7 +372,7 @@ class Tree:
     def context(self, target, *, history=False):
         """功能名：形成一个可继续的当前分支。
         适用条件：选定任务仍可读，调用端明确是否需要本人的分工历史。
-        子功能：按先补缺口再看回报的顺序确定续接状态，保留根目标和当前任务。
+        子功能：按先补缺口再看回报的顺序确定续接状态，区分长期目的、旧说明和未声明的前提。
         不适用条件：结果只供阅读，不能替代工作流执行权限或原件证据。
         """
         state = self.inspect(target)
@@ -373,6 +386,8 @@ class Tree:
             status = "draft"
         elif "handled" in gaps:
             status = "handled"
+        elif "need" in gaps:
+            status = "blocked"
         elif "wait" in gaps:
             status = "waiting"
         elif gaps:
@@ -397,16 +412,31 @@ class Tree:
         }
         if len(ancestors) > len(shown):
             card["omitted_ancestors"] = len(ancestors) - len(shown)
+        brief = state["brief"]
+        uncertain = bool({"need", "changed", "parent"}.intersection(gaps))
+        card["needs_declared"] = bool(state["needs"])
+        card["purpose_state"] = (
+            "absent"
+            if not brief
+            else "declared"
+            if "purpose" in brief
+            else "withheld"
+            if uncertain or not card["needs_declared"]
+            else "legacy"
+        )
         if history:
-            card["brief"] = state["brief"]
+            card["brief"] = brief
             card["jobs"] = [
                 self.job_info(j, state)
                 for j in reversed(self.records.history.get(target, ()))
             ]
         else:
-            brief = state["brief"]
-            card["why"] = brief["why"]
-            card["wait"] = brief["wait"]
+            card["why"] = (
+                None
+                if card["purpose_state"] == "withheld"
+                else brief.get("purpose", brief.get("why"))
+            )
+            card["wait"] = None if uncertain else brief["wait"]
             card["next"] = brief["next"] if status == "ready" else None
             card["candidates"] = brief["candidates"] if status == "ready" else []
             card["job"] = (
@@ -474,7 +504,7 @@ class Tree:
 def work_tree(view, args, now):
     """功能名：为本机界面选择当前事项与正在查看的任务。
     适用条件：持有人可以查看本机任务，可以指定事项和临时浏览目标。
-    子功能：多固定项等待选择，区分预览和已固定，提供可选材料与同事项的计划摘要。
+    子功能：多固定项等待选择，区分预览和已固定，提供同事项的原件、经历候选与计划摘要。
     不适用条件：不因点击、未选择或查阅其他任务而移动位置。
     """
     board = Board(view)
@@ -497,6 +527,7 @@ def work_tree(view, args, now):
         "detail": None,
         "items": [],
         "sources": [],
+        "episodes": [],
     }
     if event is not None:
         tree = Tree(board, event, now)
@@ -507,6 +538,17 @@ def work_tree(view, args, now):
             pin=tree.pin.ident if tree.pin else None,
             active=tree.current,
             items=tree.milestones(),
+            episodes=[
+                {
+                    "id": k,
+                    "title": (
+                        tree.episodes.sources[links["result"]["id"]].title
+                        if "result" in links
+                        else "尚未登记初测"
+                    ),
+                }
+                for k, links in tree.episodes.cards.items()
+            ],
             detail=tree.context(target, history=True) if target else None,
             sources=[
                 {"id": k, "title": n.title, "role": rules.role(n)}
@@ -556,7 +598,7 @@ def packet(view, event, now, *, pin=None, max_bytes=8192):
 def order(view, event, job, now, *, max_bytes=8192):
     """功能名：只向接手方交付一张仍在执行期的任务单。
     适用条件：启动者绑定同一事项和确切单号，必要条件仍满足，尚未回报。
-    子功能：核对分工，给出预算、目标、理由、步骤、前提定位和交付要求，整单计费。
+    子功能：核对分工，给出预算、目标、目的来源、步骤、前提定位和交付要求，整单计费。
     不适用条件：不返回其他候选、实测答案、同事回报或无关分支，不签发执行权限。
     """
     check(type(max_bytes) is int and 256 <= max_bytes <= 65536, "budget")
@@ -589,7 +631,15 @@ def order(view, event, job, now, *, max_bytes=8192):
             "time": settings["time"],
             "owner": settings["owner"],
         },
-        "why": card["why"],
+        "why": card.get("purpose", card.get("why") if state["needs"] else None),
+        "purpose_state": (
+            "declared"
+            if "purpose" in card
+            else "legacy"
+            if state["needs"]
+            else "withheld"
+        ),
+        "needs_declared": bool(state["needs"]),
         "step": card["next"],
         "needs": state["needs"],
         "check": {

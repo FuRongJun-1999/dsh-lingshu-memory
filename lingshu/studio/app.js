@@ -2,6 +2,7 @@ import { icon as i, esc as h, logo, landscape } from './icons.js';
 import { ui } from './locale.js';
 import { mountPlanner } from './planner.js';
 import { mountWork } from './working.js';
+import { mountEpisodes } from './episodes.js';
 import { mountChecklist } from './checklist.js';
 import { mountNotebook } from './notebook.js';
 import { attachNotes, renderOriginal } from './notebook-editor.js';
@@ -36,7 +37,7 @@ const api = async (op, params = {}) => {
 let data = null,
   records = [],
   byId = new Map(),
-  page = ['#network', '#life', '#home', '#map', '#search', '#notebook', '#planner', '#working'].includes(location.hash)
+  page = ['#network', '#life', '#home', '#map', '#search', '#notebook', '#planner', '#working', '#episodes'].includes(location.hash)
     ? location.hash.slice(1)
     : 'atlas',
   at = '',
@@ -63,7 +64,7 @@ let snapshotTime = 0,
   network = {},
   life = {},
   notebook = {};
-let checklistView = null, planner = {}, working = {};
+let checklistView = null, planner = {}, working = {}, episodeView = {};
 let trail = [];
 let revision = 0,
   unmount = () => {},
@@ -100,9 +101,9 @@ const navKey = (id) => (['diary', 'library', 'contacts'].includes(id) ? id : 'pa
 const activePart = () => data.plugins.find((p) => navKey(p.id) === page);
 // 功能名：取得当前页面名称。
 // 适用条件：导航和部件已初始化。
-// 子功能：区分工作记忆、计划日历、分类总览和各部件。
+// 子功能：区分工作记忆、经历核对、计划日历、分类总览和各部件。
 // 不适用条件：不以可见名称判断操作权限。
-const pageName = () => page === 'working' ? '工作记忆' : page === 'planner' ? '计划日历' : page === 'search' && !phrase ? ui.catalog.title : activePart()?.label || views[page] || '我的记忆';
+const pageName = () => page === 'episodes' ? '经历核对' : page === 'working' ? '工作记忆' : page === 'planner' ? '计划日历' : page === 'search' && !phrase ? ui.catalog.title : activePart()?.label || views[page] || '我的记忆';
 const kindLabel = (id, kind) => {
   const map = data.plugins.find((p) => p.id === id)?.labels || {};
   return Object.hasOwn(map, kind) ? map[kind] : Object.hasOwn(labels, kind) ? labels[kind] : kind;
@@ -248,14 +249,14 @@ window.matchMedia('(min-width:1001px)').addEventListener('change', (e) => {
 });
 // 功能名：按可用部件渲染工作台导航。
 // 适用条件：已取得当前会话配置。
-// 子功能：按部件挂接工作记忆和日历，暂停时收起对应入口。
+// 子功能：按部件挂接工作记忆、经历核对和日历，暂停时收起对应入口。
 // 不适用条件：不从导航推断任务数或验收进度。
 function renderRail() {
   const nav = (k, label = views[k], count = '') =>
     `<button data-action="view" data-id="${k}" class="nav-item ${page === k ? 'selected' : ''}" ${page === k ? 'aria-current="page"' : ''}>${i(k, 19)}${h(label)}<span>${count}</span></button>`;
   $('#rail').innerHTML =
     `<div class="brand">${logo}<div><b>灵枢</b><small>1.0 试行版</small></div>${mini('menu', 'close', '收起菜单')}</div>
-   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${data.working ? nav('working', '工作记忆', data.has_work ? '●' : '') : ''}${data.planner ? nav('planner','计划日历') : ''}${nav('search', ui.catalog.title)}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
+   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${data.working ? nav('working', '工作记忆', data.has_work ? '●' : '') : ''}${data.planner ? nav('planner','计划日历') : ''}${data.episodes ? nav('episodes', '经历核对') : ''}${nav('search', ui.catalog.title)}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
    <p class="eyebrow">我的记忆</p>${data.plugins
      .filter((p) => p.enabled)
      .map((p) =>
@@ -334,6 +335,9 @@ async function load() {
     if (!data && !location.hash && d.working && d.has_work) page = 'working';
     if (!d.working || d.config !== data?.config || d.at !== data?.at || d.known !== data?.known)
       working = {};
+    if (!d.episodes || d.config !== data?.config || d.at !== data?.at || d.known !== data?.known)
+      episodeView = {};
+    if (page === 'episodes' && !d.episodes) page = 'home';
     if (page === 'working' && !d.working) page = 'home';
     if (page === 'planner' && !d.planner) page = 'home';
     if (page === 'notebook' && !d.notebook) page = 'home';
@@ -525,6 +529,10 @@ function home() {
   );
 }
 
+// 功能名：显示部件中的原件和可用工具。
+// 适用条件：用户选择一个已启用部件或全部记录。
+// 子功能：按当前筛选渲染列表，日记提供经历核对入口。
+// 不适用条件：列表本身不作为经历证明或隐含授权。
 async function list(serial) {
   const active = activePart()?.id;
   let shown = records.filter(
@@ -587,7 +595,7 @@ async function list(serial) {
       : `<section class="paper list">${page === 'search' && activeFilters(filters) ?
         empty(ui.catalog.none, ui.catalog.resetHint) :
         empty('没有找到匹配的记录', '检查日期、归档范围和启用的插件。', btn('view', '查看插件', 'plugin', '', 'plugin'))}</section>`;
-  const content = `<div class="list-filters">${['contacts', 'diary'].includes(page) && data.life ? btn('view', '人物经历树', 'life', '', 'life') : ''}${page === 'contacts' && data.network ? btn('view', '打开关系网', 'network', '', 'network') : ''}<b>${shown.length} 条记录</b>${archive()}${timeChoice()}</div>${extra}${output}`;
+  const content = `<div class="list-filters">${page === 'diary' && data.episodes && !isPast() ? btn('view', '经历核对', 'episodes', '', 'episodes') : ''}${['contacts', 'diary'].includes(page) && data.life ? btn('view', '人物经历树', 'life', '', 'life') : ''}${page === 'contacts' && data.network ? btn('view', '打开关系网', 'network', '', 'network') : ''}<b>${shown.length} 条记录</b>${archive()}${timeChoice()}</div>${extra}${output}`;
   main.innerHTML =
     heading(
       page === 'search' && phrase ? '“' + phrase + '”' : pageName(),
@@ -670,7 +678,7 @@ function notebookContext() {
 
 // 功能名：打开一个可见版本的原件。
 // 适用条件：用户选定当前仍可读取的条目。
-// 子功能：列出原文、时间和依据，提供工作记忆入口和四类在办条目的日程编辑。
+// 子功能：列出原文、时间和依据，提供经历核对、工作记忆和四类在办条目的日程编辑。
 // 不适用条件：不从回看或失效版本进入编辑。
 async function detail(id, back = false, stillCurrent = () => true, mark = null) {
   if (!byId.has(id)) return;
@@ -716,6 +724,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null) 
  <div class="cluster"><small>${h(r.event)}　·　第 ${r.revision} 批</small>${offerTools && page !== 'atlas' ? btn('locate', '在全景中定位', 'atlas', 'subtle', id) : ''}</div>
  ${exceptionLabel(r, jump, records)}
  ${candidate ? `<p class="caution">${h(ui.recall.weak)}</p>` : ''}
+ ${data.episodes && writable && offerTools && r.part === 'diary' && r.kind === 'trial' && r.readable ? btn('episode-item','经历核对','episodes','subtle',id) : ''}
  ${data.working && writable && offerTools && r.kind === 'goal' && r.readable ? btn('work-item','工作记忆','working','subtle',id) : ''}
  ${data.planner && writable && offerTools && ['goal','promise','agreement','event'].includes(r.kind) ? btn('plan-item','安排日期','planner','subtle',id) : ''}
  <div class="original"></div>
@@ -1256,7 +1265,7 @@ async function mountContacts(view, serial) {
 }
 // 功能名：切换当前页面并挂接时间检查。
 // 适用条件：已持有当前配置的工作台快照。
-// 子功能：卸载旧视图，工作记忆、计划日历与核对单在有效期边界重读。
+// 子功能：卸载旧视图，工作记忆、经历核对、计划日历与核对单在有效期边界重读。
 // 不适用条件：不在后台刷新时提交草稿。
 function render() {
   revision++;
@@ -1266,7 +1275,28 @@ function render() {
   main.innerHTML = '';
   main.className = page === 'map' ? 'map-main' : '';
   if (data.paused || page === 'plugin') plugins();
-  else if (page === 'working') {
+  else if (page === 'episodes') {
+    if (isPast()) {
+      main.innerHTML = empty('经历核对使用当前原件', '退出历史回看后再核对归属与结果。', btn('today', '回到今天', 'undo'));
+    } else {
+      const serial = revision, scope = { ...context(), config: data.config };
+      mountEpisodes({
+        main, heading, panel, panelHead, showPanel, dismiss, notice, fail, load, jump, caption, empty,
+        state: episodeView, example: data.episode_example, redraw: render, watch: watchDates,
+        active: () => revision === serial && page === 'episodes' && scope.config === data.config,
+        request: input => api('work', { ...scope, input }),
+        practice: token => api('episode_example', { config: scope.config, head: scope.head, token }),
+        work: data.working ? event => {
+          if (!episodeView.fromWork || working.event !== event) working = { event };
+          navigate('working');
+        } : null,
+      }).catch(error => {
+        if (revision !== serial) return;
+        main.innerHTML = empty('未能核对经历', error.message, btn('reload', '重新核对', 'refresh'));
+        fail(error);
+      });
+    }
+  } else if (page === 'working') {
     if (isPast()) {
       main.innerHTML = empty('工作记忆只看当前任务', '退出历史回看后再接着做。', btn('today', '回到今天', 'undo'));
     } else {
@@ -1274,6 +1304,10 @@ function render() {
       mountWork({
         main, heading, panel, panelHead, showPanel, dismiss, notice, fail, load, jump, caption, empty,
         state: working, demo: data.demo, example: data.planner_example,
+        episode: data.episodes ? (event, id) => {
+          episodeView = { event, id, fromWork: true };
+          navigate('episodes');
+        } : null,
         active: () => revision === serial && page === 'working' && scope.config === data.config,
         request: input => api('work', { ...scope, input }),
         practice: token => api('planner_example', { config: scope.config, head: scope.head, token }),
@@ -1382,7 +1416,7 @@ function render() {
 
 // 功能名：切换部件或暂停工作台。
 // 适用条件：本人确认新配置。
-// 子功能：清除原有工作位置、日程、人物、检索和笔记的选择状态，再读取新范围。
+// 子功能：清除原有工作位置、经历、日程、人物、检索和笔记的选择状态，再读取新范围。
 // 不适用条件：不移除磁盘记录。
 async function configure(enabled, paused) {
   const r = await api('configure', { paused, enabled });
@@ -1395,6 +1429,7 @@ async function configure(enabled, paused) {
   life = {};
   planner = {};
   working = {};
+  episodeView = {};
   notebook = {};
   dismiss();
   if (paused) {
@@ -1431,7 +1466,7 @@ async function save(change, token = crypto.randomUUID(), filing = undefined) {
 }
 // 功能名：把工作台按钮交给对应页面。
 // 适用条件：点击带本机动作的按钮。
-// 子功能：按当前原件编号直达工作记忆或计划编辑，保留导航、回看和其他管理动作。
+// 子功能：按当前原件编号直达经历核对、工作记忆或计划编辑，保留导航、回看和其他管理动作。
 // 不适用条件：不能从过期或归档条目发起排期。
 async function action(a, id, continuation) {
   if (a === 'menu') {
@@ -1449,12 +1484,17 @@ async function action(a, id, continuation) {
   }
   if (!data) return;
   if (a === 'resume') return openBook({session:id});
+  if (a === 'episode-item' && data.episodes && !isPast() && byId.get(id)?.kind === 'trial' && current(byId.get(id))) {
+    episodeView = { event: byId.get(id).event, source: id };
+    return navigate('episodes');
+  }
   if (a === 'work-item' && data.working && !isPast() && byId.get(id)?.kind === 'goal' && current(byId.get(id))) {
     working = { event: byId.get(id).event, target: id };
     return navigate('working');
   }
   if (a === 'view') {
     if (id === 'working') working = {};
+    if (id === 'episodes') episodeView = {};
     if (id === 'notebook') notebook = {};
     if (id === 'search') {
       phrase = '';

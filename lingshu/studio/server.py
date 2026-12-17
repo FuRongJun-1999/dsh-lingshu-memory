@@ -40,6 +40,8 @@ ASSETS = {
     "checklist.css": "text/css",
     "checklist.js": "text/javascript",
     "planner.js": "text/javascript",
+    "episodes.js": "text/javascript",
+    "episodes.css": "text/css",
     "working.js": "text/javascript",
     "work-editor.js": "text/javascript",
     "working.css": "text/css",

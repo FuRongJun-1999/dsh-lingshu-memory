@@ -18,19 +18,22 @@ TITLES = {
     "review": "分工复核",
 }
 ROLES = ("person", "program", "agent", "workflow")
-NEEDS = ("fact", "rule", "measure", "sample")
+NEEDS = ("fact", "rule", "measure", "sample", "trial", "repeat")
 
 
 def brief(data):
     """功能名：检查一项可以跨会话阅读的任务说明。
-    适用条件：目标版本已另行选择，持有人写明理由和下一步。
-    子功能：限制等待条件、最多八个有分工的候选、最多八个有类型且不重复的必要引用。
+    适用条件：目标版本已另行选择，持有人写明长期目的或旧版理由，以及下一步。
+    子功能：分开新旧说明，限制等待条件、最多八个有分工的候选、最多八个有类型且不重复的必要引用。
     不适用条件：不解析指令，不认证人名或程序，不从文字推测未声明的前提。
     """
     check(
         type(data) is dict
-        and set(data) == {"why", "next", "wait", "candidates", "needs"}
-        and label(data["why"], 320)
+        and set(data) in (
+            {"purpose", "next", "wait", "candidates", "needs"},
+            {"why", "next", "wait", "candidates", "needs"},
+        )
+        and label(data.get("purpose", data.get("why")), 320)
         and label(data["next"], 240)
         and (data["wait"] is None or label(data["wait"], 160))
         and type(data["needs"]) is list

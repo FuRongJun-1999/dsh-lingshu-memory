@@ -2,7 +2,7 @@ import { esc as h, icon as i } from './icons.js';
 import { editPlan, assess, sample, errors as planErrors } from './plan-editor.js';
 
 export const roles = { person: '协作者', program: '程序', agent: '子代理', workflow: '工作流' };
-export const needs = { fact: '现场实录', rule: '方法原件', measure: '数量验收', sample: '样件验收' };
+export const needs = { fact: '现场实录', rule: '方法原件', measure: '数量验收', sample: '样件验收', trial: '初测通过', repeat: '双人复测通过' };
 export const errors = {
   ...planErrors,
   work_event: '请选择一件事项。',
@@ -24,10 +24,11 @@ export const errors = {
 
 // 功能名：列出指定类型下可作为前提的原件。
 // 适用条件：已选本事项和任务。
-// 子功能：分开事实、方法、数量与样件，重名时引用批次。
+// 子功能：分开事实、方法、数量、样件与经历结果，重名时引用批次。
 // 不适用条件：不自动认领同名新版本。
 function options(c, role, id) {
-  const pool = ['fact', 'rule'].includes(role)
+  const episode = ['trial', 'repeat'].includes(role);
+  const pool = episode ? c.data.episodes : ['fact', 'rule'].includes(role)
     ? c.data.sources.filter((n) => n.role === role)
     : c.data.items.filter(
         (n) =>
@@ -40,7 +41,7 @@ function options(c, role, id) {
     `<option value="">${pool.length ? '请选择原件' : '暂无符合条件的条目'}</option>` +
     pool
       .map(
-        (n) => `<option value="${h(n.id)}" ${n.id === id ? 'selected' : ''}>${h(c.caption(n.id))}</option>`,
+        (n) => `<option value="${h(n.id)}" ${n.id === id ? 'selected' : ''}>${h(episode ? n.title + ' · ' + n.id.slice(-8) : c.caption(n.id))}</option>`,
       )
       .join('')
   );
@@ -107,9 +108,9 @@ function send(c, form, input, message) {
   });
 }
 
-// 功能名：编辑理由、下一步、等待条件和候选。
+// 功能名：编辑长期目的、下一步、等待条件和候选。
 // 适用条件：左侧已选可见任务，浏览位置不一定是固定位置。
-// 子功能：回填本人说明，显示空缺、改派影响和固定行为，保存时一并提交必要条件。
+// 子功能：保留旧说明供核对，提示将会变化的判断单独绑定，保存时一并提交必要条件。
 // 不适用条件：不从原件正文推断行动指令，不自动同意条件变更。
 export function editBrief(c) {
   const w = c.data.detail,
@@ -119,7 +120,7 @@ export function editBrief(c) {
     w.brief ||
     (example
       ? {
-          why: '分批到货，避免把包装重量当成样书件数',
+          purpose: '避免把包装重量当成样书件数',
           next: '按独立包装复点，并交回清点单',
           needs: [
             { role: 'fact', id: 'book-count' },
@@ -139,11 +140,12 @@ export function editBrief(c) {
     <div class="pl-summary"><small>${h(c.data.event)} · ${h(w.task.owner || '未定负责人')}</small>
     <h2>${h(c.caption(w.task.id))}</h2></div>
     ${w.gaps.includes('changed') ? '<p class="pl-warning">排期或上级条件已换版。核对当前分工后再保存。</p>' : ''}
-    <label>为什么做<input required name="why" maxlength="320" value="${h(brief.why)}" placeholder="保留这件事的目的或要避免的损失"></label>
+    ${brief.why ? `<p class="pl-warning">旧说明仅供核对 · ${h(brief.why)}<br>请另写长期目的，把会变化的判断列入必要条件。</p>` : ''}
+    <label>长期目的<input required name="why" maxlength="320" value="${h(brief.purpose)}" placeholder="即使当前判断改变，仍要达到什么目标"></label>
     <label>下一步<input required name="step" maxlength="240" value="${h(brief.next)}" placeholder="写一件下次打开就能确认的事"></label>
     <label>等什么再继续（可选）<input name="wait" maxlength="160" value="${h(brief.wait)}" placeholder="填写后暂停分工，确认条件已满足时再清空"></label>
     <section class="wm-box"><div><b>必要条件</b><button type="button" class="btn" data-add="need">${i('plus', 15)}加条件</button></div>
-    <p class="tiny">用原件或另一任务的验收作前提。缺一项就暂缓。</p><div data-lines="need"></div></section>
+    <p class="tiny">把会变化的判断绑定到原件、经历核对或任务验收。缺一项就暂缓。</p><div data-lines="need"></div></section>
     <section class="wm-box"><div><b>可以找谁</b><button type="button" class="btn" data-add="who">${i('plus', 15)}加候选</button></div>
     <p class="tiny">可选同一事项的负责人，也可以写程序、子代理或工作流。</p>
     <datalist id="wm-owners">${owners.map((v) => `<option value="${h(v)}"></option>`).join('')}</datalist>
@@ -161,7 +163,7 @@ export function editBrief(c) {
     e.preventDefault();
     const v = form.elements;
     const info = {
-      why: v.why.value.trim(),
+      purpose: v.why.value.trim(),
       next: v.step.value.trim(),
       wait: v.wait.value.trim() || null,
       needs: [...form.querySelectorAll('[data-lines=need] .wm-line')].map((el) => ({

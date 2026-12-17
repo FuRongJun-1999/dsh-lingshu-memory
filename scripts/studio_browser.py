@@ -4185,6 +4185,130 @@ class BrowserTests(unittest.TestCase):
         self.q("[data-layout=dates]").click()
         expect(self.q(".wm-group").first).to_be_visible()
 
+    def _episode_example(self):
+        """功能名：载入练习原件并明确确认登记。
+        适用条件：空白临时工作台，三个部件均启用。
+        子功能：确认计划、执行与复测来自不同人物，保存前没有经历。
+        不适用条件：不在个人库载入示例。
+        """
+        self.nav("episodes")
+        self.q("[data-ep=example]").click()
+        expect(self.q("#ep-form")).to_be_visible()
+        expect(self.q(".ep-card")).to_have_count(0)
+        for role, name in (("read", "乔安"), ("start", "苏桐"), ("repeat", "陈砚")):
+            expect(
+                self.q(f"#ep-form [name={role}_person] option:checked")
+            ).to_contain_text(name)
+        self.q("#ep-form [type=submit]").click()
+        expect(self.q(".ep-conflict")).to_contain_text("分歧")
+        expect(self.q(".ep-step")).to_have_count(7)
+
+    def test_episode_speakers_and_readback(self):
+        """功能名：按说话者逐项核对登记并回到原件。
+        适用条件：临时示例初测通过、复测未通过。
+        子功能：核实三次自述、未绑定、外发字段、输入开关和从试验原件返回。
+        不适用条件：不把页面预览当作已送达模型的回执。
+        """
+        self._episode_example()
+        voice = self.q(".ep-voice p")
+        expect(voice).to_contain_text("未指定人物")
+        head = self.session.store.read().head
+        for index, wanted, absent in (
+            (1, "我提出过计划", "我完成了"),
+            (2, "我的初测登记为通过", "我读过"),
+            (3, "我的复测登记为未通过", "我的初测"),
+        ):
+            self.q("#ep-speaker").select_option(index=index)
+            expect(voice).to_contain_text(wanted)
+            expect(voice).not_to_contain_text(absent)
+            expect(voice).to_contain_text("有分歧")
+        self.q(".ep-preview summary").click()
+        body = self.q(".ep-preview pre")
+        expect(body).to_contain_text("repeat_fail")
+        for value in ("苏桐", "陈砚", "乔安", "水平放置", "10.6", "gauge-"):
+            expect(body).not_to_contain_text(value)
+        self.q("#ep-inputs").check()
+        expect(body).to_contain_text("水平放置")
+        self.q(".ep-repeat .jump").click()
+        expect(self.q("#panel")).to_contain_text("10.6")
+        self.q("dialog [data-action=episode-item]").click()
+        expect(voice).to_contain_text("未指定人物")
+        expect(self.q("#ep-inputs")).not_to_be_checked()
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_episode_edit_retire_and_mobile(self):
+        """功能名：在窄屏上纠正人物冲突、换版并撤下。
+        适用条件：已打开一份有效登记，尝试重复使用同一人。
+        子功能：检查提示、保留草稿、版本变化、视口和从原件只登记初测。
+        不适用条件：不覆盖设备输入法或实际触摸精度。
+        """
+        self.page.set_viewport_size({"width": 375, "height": 780})
+        self._episode_example()
+        old = self.q(".ep-card").get_attribute("data-key")
+        for width in (320, 375, 768, 1024):
+            self.page.set_viewport_size({"width": width, "height": 820})
+            self.assertEqual(
+                self.page.evaluate("document.documentElement.scrollWidth"), width
+            )
+            self.assertTrue(
+                self.page.evaluate("""() => [...document.querySelectorAll(
+                '.ep-detail,.ep-toolbar,.ep-voice,.ep-metrics,.ep-step,.ep-group'
+            )].every(x=>x.scrollWidth<=x.clientWidth+1)""")
+            )
+        self.page.set_viewport_size({"width": 320, "height": 780})
+        self.q("[data-ep=edit]").click()
+        form = self.q("#ep-form")
+        self.assertTrue(form.evaluate("el => el.scrollWidth <= el.clientWidth + 1"))
+        form.locator("[name=repeat_person]").select_option(index=2)
+        form.locator("[type=submit]").click()
+        expect(self.q("#panel-message")).to_contain_text("两位不同的人")
+        form.locator("[name=repeat]").select_option(value="")
+        expect(form.locator("[name=repeat_person]")).to_be_disabled()
+        form.locator("[type=submit]").click()
+        expect(self.q(".ep-card")).not_to_have_attribute("data-key", old)
+        expect(self.q(".ep-conflict")).to_have_count(0)
+        expect(self.q(".ep-metrics")).to_contain_text("未登记")
+        self.q("[data-ep=retire]").click()
+        self.q("#ep-retire button").click()
+        expect(self.q(".ep-card")).to_have_count(0)
+        expect(self.q(".ep-detail")).to_contain_text("还没有")
+        self.nav("diary")
+        self.q("main [data-id=gauge-result][data-action=detail]").first.click()
+        self.q("dialog [data-action=episode-item]").click()
+        expect(form.locator("[name=result]")).to_have_value("gauge-result")
+        form.locator("[type=submit]").click()
+        expect(self.q(".ep-step")).to_have_count(1)
+        expect(self.q(".ep-metrics")).to_contain_text("人物未知")
+
+    def test_episode_work_roundtrip(self):
+        """功能名：从试验建立任务前提再回查原件。
+        适用条件：工作记忆有目标，双人登记结果相反。
+        子功能：复测分歧阻断，保留长期目的，换版后拒绝旧引用，允许返回原任务。
+        不适用条件：不点击真实执行工具或派单。
+        """
+        self._episode_example()
+        self.q("[data-ep=work]").click()
+        self.q("#wm-index [data-view=gauge-plan]").click()
+        self.q("[data-brief]").first.click()
+        form = self.q("#wm-brief")
+        form.locator("[name=why]").fill("让记录可以核对")
+        form.locator("[name=step]").fill("交付刻度表")
+        form.locator("[data-add=need]").click()
+        form.locator("[name=kind]").select_option("repeat")
+        form.locator("[name=ref]").select_option(index=1)
+        form.locator("[type=submit]").click()
+        expect(self.q(".wm-why")).to_contain_text("让记录可以核对")
+        expect(self.q(".wm-needs")).to_contain_text("复测有分歧")
+        expect(self.q(".wm-next")).not_to_contain_text("交付刻度表")
+        self.q(".wm-needs [data-episode]").click()
+        expect(self.q(".ep-conflict")).to_be_visible()
+        self.q("[data-ep=retire]").click()
+        self.q("#ep-retire button").click()
+        expect(self.q(".ep-detail")).to_contain_text("还没有")
+        self.q("[data-ep=work]").click()
+        expect(self.q(".wm-needs")).to_contain_text("原件待重选")
+        expect(self.q(".wm-why")).to_contain_text("让记录可以核对")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1,6 +1,6 @@
 # 工作记忆树实测手册
 
-适用于灵枢 1.0 开发试测版 `1.0.6.dev8`。[操作教程](WORKING.md)先介绍怎样固定一件事。本页写明哪些判断能用重复试验核对，哪些只在一次试用中观察到。
+本页保留灵枢 1.0 开发试测版 `1.0.6.dev8` 的原始读数。新版长期目的和经历前提另见[经历核对实测](EPISODE_TESTS.md)。[操作教程](WORKING.md)先介绍怎样固定一件事。本页写明哪些判断能用重复试验核对，哪些只在一次试用中观察到。
 
 ## 一　如何复验
 
@@ -63,6 +63,7 @@ python -I -X utf8 -B scripts/studio_browser.py -k working
 | `lingshu/plugins/work_view.py` | `_point`、`_goal`、`menu`、`work_tree` | 两个事项各固定同名目标，再撤回其中一个目标 | 等待人工选择，失效处提示重选，不泄露旧标题 |
 | `lingshu/plugins/work_view.py` | `__init__`、`row`、`path` | 对照日历读取同一编号，逐层查看 1050 项 | 本机顺序完整，缺上级时不跳过断口 |
 | `lingshu/plugins/work_view.py` | `_anchor`、`basis` | 改上级责任人再改回，另试只调整优先级 | 前者要求重核，后者保留依据 |
+| `lingshu/plugins/work_view.py` | `episodes` | 在同一任务绑定两次试验读数，依次换版和停用日记 | 同一快照复用目录，下次读取阻断失效的前提，见[经历实测](EPISODE_TESTS.md) |
 | `lingshu/plugins/work_view.py` | `requirement`、`validate_needs` | 把转述当实录，跨事项取规则，设相互等待或共同前项 | 拒绝前三类，允许多个任务依赖同一前项 |
 | `lingshu/plugins/work_view.py` | `inspect`、`_evaluate` | 三项前置链换一单，再从普通日历补测 | 逐级阻断，旧读数不能让新单通过 |
 | `lingshu/plugins/work_view.py` | `latest`、`current_job`、`job_info` | 相同人员再次接手，旧单迟交，另试显式收回 | 区分原单、新单、迟报和收回，日历读数不会复制成新单实测 |

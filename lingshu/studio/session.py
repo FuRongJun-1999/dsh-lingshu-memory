@@ -158,12 +158,15 @@ class Session:
     def summary(self, *, instant=None):
         """功能名：列出当前工作台能使用的部件和管理入口。
         适用条件：本机工作台持有经过选择的部件表。
-        子功能：检查工作现场、日程入口、笔记和交接核对能力，过滤普通录入不能选择的控制种类。
+        子功能：检查经历核对、工作现场、日程入口、笔记和交接核对能力，过滤普通录入不能选择的控制种类。
         不适用条件：不从同名部件推断功能齐全，不代表宿主正在读取。
         """
         return {
             "config": self.config,
             "paused": self.paused,
+            "episodes": not self.paused
+            and "diary" in self.enabled
+            and "episode" in self.catalog.readers["diary"].kinds,
             "working": not self.paused
             and "library" in self.enabled
             and {"workpoint", "schedule", "goal"} <= set(self.catalog.readers["library"].kinds),
@@ -171,6 +174,9 @@ class Session:
                 k in ("library", "diary", "contacts") and "schedule" in self.catalog.readers[k].kinds
                 for k in self.enabled
             ),
+            "episode_example": self.demo and not self.paused
+            and {"library", "diary", "contacts"} <= set(self.enabled)
+            and "episode_example" not in self._loaded_examples,
             "planner_example": self.demo and not self.paused
             and {"library", "diary", "contacts"} <= set(self.enabled)
             and "planner_example" not in self._loaded_examples,
@@ -221,7 +227,7 @@ class Session:
     def request(self, args):
         """功能名：按会话设置和时点分派本机请求。
         适用条件：已选择当前资料库和可用部件。
-        子功能：检查暂停、配置、历史视图与示例空间，将计划交给共用工作流。
+        子功能：检查暂停、配置、历史视图与示例空间，将计划和经历交给共用工作流。
         不适用条件：不允许正式空间加载示例，也不允许回看时提交排期。
         """
         with self._lock:
@@ -233,6 +239,7 @@ class Session:
                 "contact_example",
                 "life_example",
                 "planner_example",
+                "episode_example",
                 "catalog_edit",
                 "work",
                 "state",
@@ -316,6 +323,16 @@ class Session:
                     now=now,
                     expected=args["head"],
                 )
+            if op == "episode_example":
+                from ..plugins.episode_example import load_example
+
+                check(
+                    self.demo and set(args) == {"op", "config", "head", "token"},
+                    "request",
+                )
+                result = load_example(e, expected=args["head"], token=args["token"], now=now)
+                self._loaded_examples.add(op)
+                return result
             if op in ("contact_example", "life_example", "planner_example"):
                 if op == "planner_example":
                     from ..plugins.planner_example import load_example

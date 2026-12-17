@@ -159,15 +159,17 @@ function agenda(c, phrase = '') {
 
 // 功能名：展示任务的必要条件和来源入口。
 // 适用条件：已经按角色复核前置材料。
-// 子功能：标出待验收和不可用，原件可读时提供本机跳转。
+// 子功能：标出待验收、试验分歧和不可用，可读时提供本机跳转。
 // 不适用条件：条件齐备不表示任务本身通过验收。
 function requirements(c, w) {
-  if (!w.needs.length) return '<p class="wm-note">没有额外指定前提。</p>';
+  if (!w.needs.length) return '<p class="wm-note">未登记前提。继续前请确认是否还需要核对材料。</p>';
+  const reasons = { upstream: '前项缺条件', unlinked: '分工待复核', failed: '初测未通过', disagree: '复测有分歧', no_repeat: '缺复测', no_result: '缺初测' };
+  const cards = new Map(c.data.episodes.map(item => [item.id, item.title]));
   return `<ul class="wm-needs">${w.needs
     .map(
       (n) => `
-    <li><span>${needs[n.role]}</span>${n.id ? (['measure', 'sample'].includes(n.role) ? `<button class="wm-link" data-view="${n.id}">${i('working', 14)}${h(c.caption(n.id))}</button>` : c.jump(n.id)) : '<span>原件待重选</span>'}
-    <small class="${n.state === 'met' ? 'wm-ok' : 'wm-alert'}">${n.reason === 'upstream' ? '前项缺条件' : n.reason === 'unlinked' ? '分工待复核' : statuses[n.state]}</small></li>`,
+    <li><span>${needs[n.role]}</span>${n.id && cards.has(n.id) ? `<button class="wm-link" data-episode="${h(n.id)}">${i('episodes', 14)}${h(cards.get(n.id))} · ${h(n.id.slice(-8))}</button>` : n.id ? (['measure', 'sample'].includes(n.role) ? `<button class="wm-link" data-view="${n.id}">${i('working', 14)}${h(c.caption(n.id))}</button>` : c.jump(n.id)) : '<span>原件待重选</span>'}
+    <small class="${n.state === 'met' ? 'wm-ok' : 'wm-alert'}">${reasons[n.reason] || statuses[n.state]}</small></li>`,
     )
     .join('')}</ul>`;
 }
@@ -232,6 +234,8 @@ function crew(c, w) {
 // 不适用条件：不把提醒文字用作自动执行指令。
 function guidance(w) {
   if (w.status === 'ready') return ['下一步', w.brief.next];
+  if (w.gaps.some(g => ['need', 'parent', 'changed'].includes(g)))
+    return ['先核对条件', w.gaps.map(k => gaps[k]).join(' · ')];
   if (w.status === 'waiting') return ['等到这个条件满足', w.brief.wait];
   if (w.status === 'handled') return ['处理进度', '已由本人标记处理，请另看独立验收。'];
   if (w.status === 'assigned')
@@ -291,10 +295,10 @@ function branch(c, w) {
     ${path ? `<div class="wm-path" aria-label="上级目标">${path}<span>本项</span></div>` : ''}
     <div class="wm-title"><h2>${h(c.caption(t.id))}</h2><span class="wm-chip ${warn ? 'warn' : ''}">${labels[w.status]}</span></div>
     <p class="wm-meta">${i('calendar', 15)}${h([t.day || '待排日期', t.time || ''].join(' '))}　负责人 ${h(t.owner || '未定')}　·　日历 ${outcomes[t.assessment]}${separate ? '<span class="wm-alert">本次分工未获独立确认</span>' : ''}</p>
-    ${w.brief ? `<div class="wm-why"><b>为什么做</b><span>${h(w.brief.why)}</span></div>` : ''}
+    ${w.brief ? `<div class="wm-why"><b>${w.brief.purpose ? '长期目的' : '旧版说明'}</b><span>${w.purpose_state === 'withheld' ? '请在调整说明时重新确认长期目的。' : h(w.brief.purpose || w.brief.why)}</span></div>` : ''}
     <div class="wm-next ${warn ? 'warn' : ''}">
       <b>${i('arrow', 18)}${cue}</b><p>${h(action)}</p>
-      ${w.brief && w.status !== 'ready' ? `<small>原计划 · ${h(w.brief.next)}</small>` : ''}
+      ${w.brief && w.status !== 'ready' && !w.gaps.some(g => ['need', 'parent', 'changed'].includes(g)) ? `<small>原计划 · ${h(w.brief.next)}</small>` : ''}
     </div>
     <div class="wm-links">
       ${!active && w.brief ? '<button class="btn primary" data-pin>切换到这里</button>' : ''}
@@ -310,6 +314,7 @@ function branch(c, w) {
       <div><h3>必要条件 <small>${w.needs.filter((n) => n.state === 'met').length} / ${w.needs.length}</small></h3>
         <button class="wm-link" data-brief>调整条件</button></div>
       ${requirements(c, w)}
+      ${c.episode ? '<button class="wm-link" data-episode="">查看本事项的经历核对</button>' : ''}
       ${
         w.gaps.filter((k) => !['need', 'handled'].includes(k)).length
           ? `<p class="wm-alert">${h(
@@ -478,7 +483,7 @@ function select(c, event, target) {
 
 // 功能名：分派工作记忆中的显式操作。
 // 适用条件：当前页的按钮被触发，动作取自固定名称和当前可见编号。
-// 子功能：处理筛选、预览、分解任务、计划修改、分工、回报与独立验收。
+// 子功能：处理筛选、预览、经历回查、分解任务、计划修改、分工、回报与独立验收。
 // 不适用条件：按钮不会提交外部指令，用户文本不可指定调用接口。
 async function act(c, b) {
   const d = b.dataset,
@@ -487,6 +492,7 @@ async function act(c, b) {
   if ('topic' in d) return select(c, d.topic);
   if ('view' in d) return select(c, event, d.view);
   if ('calendar' in d) return c.calendar(event);
+  if ('episode' in d && c.episode) return c.episode(event, d.episode);
   if ('brief' in d) return editBrief(c);
   if ('plan' in d) return planning(c, { target: d.plan });
   if ('child' in d) return planning(c, { parent: d.child });

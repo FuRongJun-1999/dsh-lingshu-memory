@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lingshu-memory"
-version = "1.0.6.dev8"
+version = "1.0.6.dev9"
 description = "灵枢 1.0 试行版 · 本地记忆画布、日记、图书馆与联系人"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -47,6 +47,7 @@ py-modules = [
   "network.js", "notebook.css", "notebook.js", "notebook-editor.js", "practices.js",
   "planner.css", "planner.js", "plan-editor.js",
   "working.css", "working.js", "work-editor.js",
+  "episodes.js", "episodes.css",
   "reading.js", "recall.js", "rhythm.css", "rhythm.js",
   "theme.css",
 ]
