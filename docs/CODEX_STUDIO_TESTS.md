@@ -20,6 +20,8 @@
 | `lingshu/plugins/project_recall.py` | `_lookup` | 同名、多解、跨事项反证、停用反证部件 | 唯一当前值可读，多解待核对。停用反证部件后原题仍报争议，不交付双方正文 |
 | `lingshu/plugins/project_recall.py` | `_titles` | 标题开关、归档、异事项、争议和十二项样例 | 默认不交付，可选目录最多八个标题，未交付原文或来源编号 |
 | `lingshu/plugins/project_recall.py` | `recall` | 合并四问，注入读到一半的撤回，检查整包上限 | 四项共用快照，遇变更拒绝旧包，大项超额仍能读取小项 |
+| `lingshu/codex_mcp.py` | `guidance` | 逐一绑定工作位置和分工单，打印[续接约定](WORKING_TESTS.md)并检查文字 | 各自只提到对应工具，不含事项、资料库路径或单号，账本摘要未变 |
+| `lingshu/codex_mcp.py` | `_work_support` | 用同一开发源码分别配旧版与本版的隔离环境，另模拟启动失败、超时和近似参数 | 旧入口在生成配置前给出提示，本版可连接。试启动只读帮助，不传项目资料 |
 | `lingshu/codex_mcp.py` | `config` | 在含中文和空格的目录解析 TOML，再由客户端直接启动 | 唯一工具、当前解释器、绝对库路径、历史锚点均可复用，无预批准字段 |
 | `lingshu/codex_mcp.py` | `read`、`write`、`_read_batch` | 逐字比对原查询，核对文件端口读取次数，封包后撤回 | 只在批内复用，正式交付前重验，不允许快照写入，遇变化返回重查 |
 | `tests/test_project_recall.py` | `test_pinned_batch_matches_live_and_refuses_write`、`test_batch_rechecks_before_delivery`、`revoke` | 九组查询与预算组合，注入交付前变更 | 结果一致，每次访问原端口两次，撤回后整包作废，重查只留有效材料 |
