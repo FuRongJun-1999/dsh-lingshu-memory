@@ -52,12 +52,12 @@ python -I -X utf8 -B scripts/studio_browser.py -k episode
 | `lingshu/studio/mcp.py` | `serve` | 真实客户端查工具，尝试换人和写入 | 单个无参数只读工具，参数和写入均拒绝 |
 | `lingshu/codex_mcp.py` | `_read_batch`、`respond` | 切换人物、回读期间换版，混入其他模式 | 返回完整单项或拒绝，变更时不拼包 |
 | `lingshu/codex_mcp.py` | `config`、`main`、`guidance`、`_work_support` | 打印绑定配置与提示，在隔离环境打开唯一工具 | 固定事项、登记与可选人物，提示不含库路径和人物编号 |
-| `lingshu/plugins/turn_receipt.py` | `_receipt`、`verify`、`_episode` | 固定回执，分别改引用、结果、人物、分歧及真假类型 | 直接引用与限定判断分别计分，旧核对单的引用语义不变 |
+| `lingshu/plugins/turn_receipt.py` | `_receipt`、`verify`、`_episode` | 固定回执，分别改引用、结果、人物、分歧及真假类型，另传入溢出指数 | 引用与限定判断分别计分，`1e999` 判为 `bad_answer`，旧核对单的引用语义不变 |
 | `lingshu/studio/app.js` | `pageName`、`renderRail`、`load`、`render`、`configure` | 在练习空间导航、重载、切换部件 | 当前范围提供核对入口，不复用旧人物选择 |
 | `lingshu/studio/app.js` | `list`、`detail`、`action` | 从日记及试验原件进入，沿来源返回 | 既有登记按版本打开，未登记试验只预选初测 |
 | `lingshu/studio/episodes.js` | `people`、`personName`、`summary` | 三人分别查看同一登记 | 各自的经历不同，分歧和两次结果仍在 |
 | `lingshu/studio/episodes.js` | `outcome`、`timeline`、`label`、`detail` | 展开示例，点回第二份试验原件 | 七份材料可定位，进度和两次结果分开显示 |
-| `lingshu/studio/episodes.js` | `preview`、`select`、`draw`、`mountEpisodes` | 切换人物，展开与关闭输入，切回原件 | 输入默认隐藏，换项重置，同一快照不产生写入 |
+| `lingshu/studio/episodes.js` | `preview`、`select`、`draw`、`mountEpisodes` | 切换人物，展开与关闭输入，重新打开和清空事项 | 只有一个已登记事项时自动定位，人物与输入重置，明确清空后不回跳 |
 | `lingshu/studio/episodes.js` | `field`、`group`、`edit` | 同人复测后清空来源 | 拒绝同人复测，保留表单，清空旧人物 |
 | `lingshu/studio/episodes.js` | `retire`、`submit` | 版本替换，显式确认撤下 | 新编号生效，旧绑定暂停，原件仍可读 |
 | `lingshu/studio/work-editor.js` | `options`、`editBrief` | 填写目的并挑选双人复测 | 角色只给对应经历，目的和依据分开写入 |
@@ -65,14 +65,14 @@ python -I -X utf8 -B scripts/studio_browser.py -k episode
 | `scripts/verify_episodes.py` | `require`、`command`、`__init__`、`cli`、`write` | 独立进程建立两库后重新打开 | 各提交可回读，拒绝操作不改变摘要 |
 | `scripts/verify_episodes.py` | `adapter`、`acceptance` | 两个结果位乘四种说话视角 | 八题自述与试验标签均符合预写结果 |
 | `scripts/verify_episodes.py` | `config`、`transport` | 安装包启动两种只读传输 | 两个真实客户端的回执与预览匹配，撤下及时生效 |
-| `scripts/studio_browser.py` | `_episode_example`、`test_episode_speakers_and_readback` | 真实浏览器保存、换人、展开输入和查看原件 | 不更改原登记，人物编号和姓名不出现在只读包中 |
+| `scripts/studio_browser.py` | `_episode_example`、`test_episode_speakers_and_readback` | 真实浏览器保存、换人、展开输入、刷新和查看原件 | 不更改原登记，人物编号和姓名不出现在只读包中 |
 | `scripts/studio_browser.py` | `test_episode_edit_retire_and_mobile`、`test_episode_work_roundtrip` | 窄屏纠错，联动工作树，撤下并重开 | 视口宽 320 至 1024 的选定样本无横向溢出，旧任务条件失效 |
 | `tests/test_episodes.py` | `original`、`setUp`、`add`、`call`、`save` | 每题重建同名人物、同题原件和独立读数 | 原件、试验和管理编号分开，按输入重放 |
 | `tests/test_episodes.py` | `test_roles_and_change_of_speaker`、`test_partial_experience_never_implies_success`、`test_conflict_and_anonymous_trial` | 同名换人、未完成、匿名和复测分歧 | 明确归属前无第一人称，完成仍可未通过 |
 | `tests/test_episodes.py` | `test_schema_wrong_roles_and_missing_transitions`、`test_repeat_requires_matched_independent_labels`、`test_all_stage_subsets` | 反转角色、比较口径、枚举阶段 | 拒绝错配，允许集合与独立列举相等 |
 | `tests/test_episodes.py` | `test_stale_disabled_ambiguous_and_release`、`test_edition_change_archive_and_objection`、`test_expiry_disables_only_linked_records` | 分别停用、改正、归档、质疑和到期 | 失效登记停止交付，其他条目可读 |
 | `tests/test_episodes.py` | `test_retry_version_clock_and_malformed_control`、`test_budget_and_two_reads` | 原标记重试、错时、坏记录、限额和并发变化 | 重试结果稳定，失效和短预算均不发部分资料 |
-| `tests/test_episodes.py` | `transcript`、`test_structured_answer_checks_meaningful_fields` | 逐项改动合成模型答卷 | 正确材料配错误结论不能通过 |
+| `tests/test_episodes.py` | `transcript`、`test_structured_answer_checks_meaningful_fields` | 逐项改动合成模型答卷，令一项溢出 | 正确材料配错误结论不能通过，溢出时仍能报告引用是否一致 |
 | `tests/test_episodes.py` | `test_current_condition_separate_from_purpose`、`test_work_trial_gates`、`test_job_rechecks_every_bound_episode`、`test_trial_is_not_a_schedule` | 前提通过后换版，撤回，漏填日程信息 | 旧单失效，试验不能代替日期与负责人 |
 | `tests/test_episodes.py` | `test_generic_routes_and_old_bindings_unchanged`、`test_session_permissions_and_example` | 比较新旧部件集合、通用检索和不同会话 | 旧核对单未失效，管理信息未并入普通结果 |
 | `tests/test_episodes.py` | `test_episode_function_evidence` | 比较源代码和本表的文件、函数、四项说明及两列实测 | 漏列、多列、空值或重复项均不通过 |

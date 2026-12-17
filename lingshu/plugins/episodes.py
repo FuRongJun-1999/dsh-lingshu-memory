@@ -101,16 +101,20 @@ def packet(view, event, id, *, participant=None, include_inputs=False, max_bytes
 def _owner(view, event=None):
     """功能名：供本机持有人选择事项、原件和人物。
     适用条件：进入经历核对，或切换当前事项。
-    子功能：提供可用角色、日期、当前题名和稳定人物编号，失效卡片只留管理编号。
+    子功能：标记有登记的事项，提供可用角色、日期、当前题名和稳定人物编号，失效卡片只留管理编号。
     不适用条件：清单不交给外部模型，也不把不可用经历降格成无名经历。
     """
     events = {view.live[k].event for k in view.readable() if source_roles(view.live[k])}
-    events.update(
+    saved = {
         r.note.event
         for r in view.controls
         if (r.note.part, r.note.kind) == KIND and r.state == "live" and not r.archived
-    )
-    result = {"events": sorted(events), "head": view.head}
+    }
+    result = {
+        "events": sorted(events | saved),
+        "saved_events": sorted(saved),
+        "head": view.head,
+    }
     if event is None:
         return result
     book = Register(view, event)

@@ -4206,7 +4206,7 @@ class BrowserTests(unittest.TestCase):
     def test_episode_speakers_and_readback(self):
         """功能名：按说话者逐项核对登记并回到原件。
         适用条件：临时示例初测通过、复测未通过。
-        子功能：核实三次自述、未绑定、外发字段、输入开关和从试验原件返回。
+        子功能：核实三次自述、未绑定、外发字段、输入开关、重开定位和从试验原件返回。
         不适用条件：不把页面预览当作已送达模型的回执。
         """
         self._episode_example()
@@ -4229,6 +4229,17 @@ class BrowserTests(unittest.TestCase):
             expect(body).not_to_contain_text(value)
         self.q("#ep-inputs").check()
         expect(body).to_contain_text("水平放置")
+        self.page.goto(self.http.origin + "/#episodes")
+        self.page.reload()
+        expect(self.q(".ep-conflict")).to_be_visible()
+        expect(self.q("#ep-speaker")).to_have_value("")
+        expect(self.q("#ep-inputs")).not_to_be_checked()
+        expect(voice).to_contain_text("未指定人物")
+        self.q("#ep-event").select_option(value="")
+        expect(self.q(".ep-card")).to_have_count(0)
+        expect(self.q("#ep-event")).to_have_value("")
+        self.q("#ep-event").select_option(value="雨量杯校准")
+        expect(self.q(".ep-step")).to_have_count(7)
         self.q(".ep-repeat .jump").click()
         expect(self.q("#panel")).to_contain_text("10.6")
         self.q("dialog [data-action=episode-item]").click()
@@ -4272,6 +4283,7 @@ class BrowserTests(unittest.TestCase):
         self.q("#ep-retire button").click()
         expect(self.q(".ep-card")).to_have_count(0)
         expect(self.q(".ep-detail")).to_contain_text("还没有")
+        expect(self.q("[data-ep=new]")).to_have_count(1)
         self.nav("diary")
         self.q("main [data-id=gauge-result][data-action=detail]").first.click()
         self.q("dialog [data-action=episode-item]").click()

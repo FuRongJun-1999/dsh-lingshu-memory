@@ -129,7 +129,7 @@ def _receipt(call, tool):
 def _episode(report, packet, message):
     """功能名：核对一次经历答卷的有限字段。
     适用条件：本轮唯一回执已与本机重读逐字相符。
-    子功能：核对登记版本、阶段、相对人物、可转述经历与两次结果，严格区分真假、数字和空值。
+    子功能：核对登记版本、阶段、相对人物、可转述经历与两次结果，严格区分真假、数字和空值，拒绝溢出数值。
     不适用条件：不接受附加自由文字，不评价任意自然语言，不证明登记内容为真。
     """
     if packet["status"] != "recorded":
@@ -154,7 +154,12 @@ def _episode(report, packet, message):
     if answer["episode"] != packet["episode"]:
         return dict(report, status="wrong_citations")
     report["cited"] = True
-    if canonical(answer) != canonical(expected):
+    try:
+        encoded = canonical(answer)
+    except ValueError:
+        # A valid decimal exponent can overflow the JSON decoder's finite range.
+        return report
+    if encoded != canonical(expected):
         return dict(report, status="claim_mismatch")
     return dict(report, status="episode_checked")
 

@@ -366,8 +366,9 @@ function draw(c, card, packet) {
   const heading = c.heading(
     '经历核对',
     '从原件核对谁做过、做到了哪一步，以及两次结果是否一致。',
-    `<div class="ep-actions">${example}${create}</div>`,
+    `<div class="ep-actions">${example}${card || s.id ? create : ''}</div>`,
   );
+  const saved = new Set(data.saved_events);
   const list = data.cards
     ?.map(
       (
@@ -389,7 +390,10 @@ function draw(c, card, packet) {
     `<div class="ep-page">
     <div class="ep-toolbar">
       <label>事项<select id="ep-event"><option value="">选择事项</option>${data.events
-        .map((e) => `<option value="${h(e)}" ${e === data.event ? 'selected' : ''}>${h(e)}</option>`)
+        .map(
+          (e) =>
+            `<option value="${h(e)}" ${e === data.event ? 'selected' : ''}>${h(e)}${saved.has(e) ? ' · 已登记' : ''}</option>`,
+        )
         .join('')}</select></label>
       ${back}
     </div>
@@ -470,15 +474,16 @@ function draw(c, card, packet) {
 
 // 功能名：在当前快照挂接经历核对。
 // 适用条件：日记部件启用，使用今天的可见材料。
-// 子功能：按事项读取，定位已有试验，按需核对一次角色与试验输入，拦截迟到覆盖。
+// 子功能：初次优先定位唯一有登记的事项，定位已有试验，按需核对一次角色与试验输入，拦截迟到覆盖。
 // 不适用条件：失效的指定版本不能自动切换到另一份同名登记。
 export async function mountEpisodes(c) {
   const s = c.state;
   c.main.innerHTML = '<p class="muted">正在核对当前经历…</p>';
   c.data = await c.request({ action: 'episodes', ...(s.event ? { event: s.event } : {}) });
   if (!c.active()) return;
-  if (!s.event && c.data.events.length === 1) {
-    s.event = c.data.events[0];
+  const choices = c.data.saved_events.length ? c.data.saved_events : c.data.events;
+  if (!Object.hasOwn(s, 'event') && !s.id && choices.length === 1) {
+    s.event = choices[0];
     c.data = await c.request({ action: 'episodes', event: s.event });
     if (!c.active()) return;
   }

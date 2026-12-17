@@ -538,7 +538,7 @@ class EpisodeTests(unittest.TestCase):
     def test_structured_answer_checks_meaningful_fields(self):
         """功能名：在真实格式的合成回执上逐个反转结论字段。
         适用条件：调用的是固定经历工具，保持回执和引用不变。
-        子功能：区别错引用、错人物、错结果、真假与数字混淆、遗漏分歧和越界文字。
+        子功能：区别错引用、错人物、错结果、真假与数字混淆、数值溢出、遗漏分歧和越界文字。
         不适用条件：不把通过解释成验证了任意中文回答。
         """
         ident = self.save(self.links | {"repeat": {"id": "fail", "person": self.two}})
@@ -579,6 +579,13 @@ class EpisodeTests(unittest.TestCase):
                 )
                 self.assertTrue(report["matched"])
                 self.assertEqual(report["status"], status)
+        overflow = transcript(packet, answer | {"passed": "overflow"}).replace(
+            br'\"overflow\"', b"1e999"
+        )
+        self.assertIn(b"1e999", overflow)
+        invalid = verify(overflow, canonical(packet), "read_episode", episode=True)
+        self.assertEqual(invalid["status"], "bad_answer")
+        self.assertTrue(invalid["matched"] and invalid["cited"])
         raw = transcript(packet, answer)
         self.call("retire_episode", id=ident)
         current = self.call(id=ident)
