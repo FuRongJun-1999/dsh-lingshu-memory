@@ -4203,6 +4203,77 @@ class BrowserTests(unittest.TestCase):
         expect(self.q(".ep-conflict")).to_contain_text("分歧")
         expect(self.q(".ep-step")).to_have_count(7)
 
+    def test_episode_first_trial_from_empty_workspace(self):
+        """功能名：在空白工作台从初次试验到保存第一份经历。
+        适用条件：没有练习资料、人物、工作单或既有方法。
+        子功能：先取消草稿再回查，追加试验不自动署名或改版，换事项不搬用原方法，窄屏重开复核。
+        不适用条件：不在真实个人库写入，不用额外试验冒充已确认的复测。
+        """
+        self._recall_store()
+        self.page.set_viewport_size({"width": 320, "height": 780})
+        self.nav("episodes")
+        expect(self.q("main")).to_contain_text("从第一份原件开始")
+        expect(self.q("[data-ep=example]")).to_have_count(0)
+        self.assertEqual(
+            self.page.evaluate("document.documentElement.scrollWidth"), 320
+        )
+        form = self.q("#ep-form")
+        first, second = "室内检验", "独立测量"
+        version = ""
+        for index, event in enumerate((first, first, second)):
+            self.q(".ep-actions [data-action=trial]").click()
+            expect(self.q("#write [name=event]")).to_have_value(first if index else "")
+            expect(self.q("#write [name=method]")).to_have_value("")
+            expect(self.q("#write [name=passed]")).to_have_value("")
+            for key, value in (
+                ("title", f"样件读数{index}"),
+                ("source", f"batch-{index}"),
+                ("event", event),
+                ("body", "读数另列。"),
+                ("method", "比对刻度"),
+            ):
+                self.q(f"#write [name={key}]").fill(value)
+            self.q(".trial-field input").fill("水平")
+            self.q(".trial-field select").select_option("yes")
+            self.q("#write [name=passed]").select_option("yes" if index else "no")
+            self.submit()
+            expect(self.q("#ep-event")).to_have_value(event)
+            if index == 1:
+                expect(self.q(".ep-card")).to_have_count(1)
+                expect(self.q(".ep-card")).to_have_attribute("data-key", version)
+                expect(form).to_have_count(0)
+                expect(self.q(".ep-step")).to_have_count(1)
+                expect(self.q(".ep-step")).to_contain_text("样件读数0")
+                continue
+            expect(form.locator("[name=result] option:checked")).to_contain_text(
+                f"样件读数{index}"
+            )
+            expect(self.q(".ep-card")).to_have_count(0)
+            if not index:
+                self.page.keyboard.press("Escape")
+                expect(form).to_have_count(0)
+                self.assertEqual(len(self.session.store.read().commits), 1)
+                self.nav("diary")
+                self.q("main [data-action=detail]").filter(
+                    has_text="样件读数0"
+                ).first.click()
+                self.q("dialog [data-action=episode-item]").click()
+            form.locator("[type=submit]").click()
+            expect(self.q(".ep-metrics")).to_contain_text("人物未知")
+            expect(self.q(".ep-step")).to_have_count(1)
+            if not index:
+                expect(self.q(".ep-step")).to_contain_text("未通过")
+                version = self.q(".ep-card").get_attribute("data-key") or ""
+                self.assertTrue(version)
+        self.page.goto(self.http.origin + "/#episodes")
+        self.page.reload()
+        expect(self.q("#ep-event")).to_have_value("")
+        expect(self.q("#ep-event option")).to_have_count(3)
+        self.q("#ep-event").select_option(value=first)
+        expect(self.q(".ep-card")).to_have_attribute("data-key", version)
+        expect(self.q(".ep-step")).to_contain_text("未通过")
+        self.assertEqual(len(self.session.store.read().commits), 5)
+
     def test_episode_speakers_and_readback(self):
         """功能名：按说话者逐项核对登记并回到原件。
         适用条件：临时示例初测通过、复测未通过。

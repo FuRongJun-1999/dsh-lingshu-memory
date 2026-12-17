@@ -348,7 +348,7 @@ function select(c, event, id) {
 
 // 功能名：编排本机经历核对页。
 // 适用条件：持有人已选择当前有效事项，或尚未选择。
-// 子功能：列出登记和当前预览，按需装入临时示例，提供回到工作记忆的入口。
+// 子功能：引导空白库登记试验，列出已有经历和预览，按需装入临时示例并回到工作记忆。
 // 不适用条件：示例不会导入正式库，不自动委托模型。
 function draw(c, card, packet) {
   const s = c.state,
@@ -356,6 +356,7 @@ function draw(c, card, packet) {
   const example = c.example
     ? `<button class="btn" data-ep="example">${i('spark', 16)}试用雨量杯示例</button>`
     : '';
+  const trial = `<button class="btn ${data.events.length ? '' : 'primary'}" data-action="trial">${i('plus', 16)}登记试验</button>`;
   const create = data.sources?.length
     ? `<button class="btn primary" data-ep="new">${i('plus', 16)}登记经历</button>`
     : '';
@@ -366,7 +367,7 @@ function draw(c, card, packet) {
   const heading = c.heading(
     '经历核对',
     '从原件核对谁做过、做到了哪一步，以及两次结果是否一致。',
-    `<div class="ep-actions">${example}${card || s.id ? create : ''}</div>`,
+    `<div class="ep-actions">${example}${trial}${card || s.id ? create : ''}</div>`,
   );
   const saved = new Set(data.saved_events);
   const list = data.cards
@@ -384,7 +385,12 @@ function draw(c, card, packet) {
       ? c.empty('指定的登记已不可用', '这份登记可能已撤下或换版。请从登记簿明确选择可用的一版。')
       : data.event
         ? c.empty('这件事还没有可展示的登记', '先选已有原件。只有试验结果时，只登记初测即可。', create)
-        : c.empty('先选一件事', '从日记的现场观察和试验、图书馆的目标与陈述中选择。人物可以暂时留空。');
+        : data.events.length
+          ? c.empty('先选一件事', '从日记的现场观察和试验、图书馆的目标与陈述中选择。人物可以暂时留空。')
+          : c.empty(
+              '从第一份原件开始',
+              '点上方“登记试验”保存一次结果。也可以用“记一笔”写下现场观察或目标。有了原件，再确认经历归属。',
+            );
   c.main.innerHTML =
     heading +
     `<div class="ep-page">
@@ -474,7 +480,7 @@ function draw(c, card, packet) {
 
 // 功能名：在当前快照挂接经历核对。
 // 适用条件：日记部件启用，使用今天的可见材料。
-// 子功能：初次优先定位唯一有登记的事项，定位已有试验，按需核对一次角色与试验输入，拦截迟到覆盖。
+// 子功能：初次定位唯一有登记的事项，首份试验只开草稿，已有登记不自动追加，拦截迟到覆盖。
 // 不适用条件：失效的指定版本不能自动切换到另一份同名登记。
 export async function mountEpisodes(c) {
   const s = c.state;
@@ -489,6 +495,13 @@ export async function mountEpisodes(c) {
   }
   c.sources = new Map(c.data.sources?.map((item) => [item.id, item]));
   c.people = new Map(c.data.people?.map((item) => [item.id, item]));
+  if (s.created) {
+    const source = c.sources.get(s.created);
+    delete s.created;
+    if (!source?.trial) c.notice('试验已保存，当前不能用于经历。请核对原件。');
+    else if (c.data.cards.length) c.notice('试验已保存。请调整已有登记或另建一份经历。');
+    else s.draft = { result: { id: source.id } };
+  }
   if (s.source) {
     const match = c.data.cards?.find((row) =>
       [row.links?.result?.id, row.links?.repeat?.id].includes(s.source),

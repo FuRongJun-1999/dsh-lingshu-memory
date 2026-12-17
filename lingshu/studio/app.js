@@ -1466,7 +1466,7 @@ async function save(change, token = crypto.randomUUID(), filing = undefined) {
 }
 // 功能名：把工作台按钮交给对应页面。
 // 适用条件：点击带本机动作的按钮。
-// 子功能：按当前原件编号直达经历核对、工作记忆或计划编辑，保留导航、回看和其他管理动作。
+// 子功能：按原件打开经历与任务，登记试验时只预填当前事项，写入成功后按回执回到登记页。
 // 不适用条件：不能从过期或归档条目发起排期。
 async function action(a, id, continuation) {
   if (a === 'menu') {
@@ -1608,6 +1608,8 @@ async function action(a, id, continuation) {
     return;
   }
   if (['correct', 'change', 'override', 'new', 'challenge', 'trial', 'probe', 'outcome'].includes(a)) {
+    const episodeTrial = a === 'trial' && page === 'episodes';
+    if (episodeTrial && (!data.episodes || data.paused || isPast())) return;
     const application = a === 'outcome' ? checkedFields : null;
     if (a === 'outcome' && !application) return;
     const currentRevision = revision,
@@ -1635,16 +1637,24 @@ async function action(a, id, continuation) {
       prior,
       application,
       op: a === 'probe' || application ? 'trial' : a,
-      selectedMethod: skill,
+      selectedMethod: episodeTrial ? null : skill,
+      initialEvent: episodeTrial ? episodeView.event : undefined,
       probe: a === 'probe',
       records,
       kindLabel,
       origins,
       marks,
       api,
-      save: continuation ? async (change, token, filing) => {
+      save: episodeTrial || continuation ? async (change, token, filing) => {
         const result = await save(change, token, filing);
-        if (filing?.session?.id === continuation.id) {
+        if (episodeTrial) {
+          if (page === 'episodes' && data.episodes && !isPast() && data.head === result.digest) {
+            const event = change.note.event, same = event === episodeView.event;
+            episodeView = { event, created: change.note.id,
+              ...(same ? { id: episodeView.id, fromWork: episodeView.fromWork } : {}) };
+            navigate('episodes');
+          }
+        } else if (filing?.session?.id === continuation.id) {
           openBook({session:continuation.id,tab:'log'});
           await detail(change.note.id);
         }

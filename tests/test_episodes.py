@@ -950,6 +950,7 @@ class EpisodeTests(unittest.TestCase):
             "tests/test_episodes.py": None,
             "scripts/studio_browser.py": {
                 "_episode_example",
+                "test_episode_first_trial_from_empty_workspace",
                 "test_episode_speakers_and_readback",
                 "test_episode_edit_retire_and_mobile",
                 "test_episode_work_roundtrip",
@@ -988,6 +989,7 @@ class EpisodeTests(unittest.TestCase):
                     ).splitlines()
         for script, names in {
             "episodes": None,
+            "forms": {"mountForm"},
             "work-editor": {"options", "editBrief"},
             "working": {"requirements", "guidance", "branch", "act"},
             "app": {

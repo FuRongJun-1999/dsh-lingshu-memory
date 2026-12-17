@@ -54,7 +54,8 @@ python -I -X utf8 -B scripts/studio_browser.py -k episode
 | `lingshu/codex_mcp.py` | `config`、`main`、`guidance`、`_work_support` | 打印绑定配置与提示，在隔离环境打开唯一工具 | 固定事项、登记与可选人物，提示不含库路径和人物编号 |
 | `lingshu/plugins/turn_receipt.py` | `_receipt`、`verify`、`_episode` | 固定回执，分别改引用、结果、人物、分歧及真假类型，另传入溢出指数 | 引用与限定判断分别计分，`1e999` 判为 `bad_answer`，旧核对单的引用语义不变 |
 | `lingshu/studio/app.js` | `pageName`、`renderRail`、`load`、`render`、`configure` | 在练习空间导航、重载、切换部件 | 当前范围提供核对入口，不复用旧人物选择 |
-| `lingshu/studio/app.js` | `list`、`detail`、`action` | 从日记及试验原件进入，沿来源返回 | 既有登记按版本打开，未登记试验只预选初测 |
+| `lingshu/studio/app.js` | `list`、`detail`、`action` | 从日记和经历页分别登记并回查，沿来源返回 | 既有登记按版本打开，未登记试验只预选初测，新增原件不替换旧登记 |
+| `lingshu/studio/forms.js` | `mountForm` | 在空库登记试验，再追加一条并手动改填事项 | 只带入本页事项，不预设结果和其他方法，实际保存遵从使用者的修改 |
 | `lingshu/studio/episodes.js` | `people`、`personName`、`summary` | 三人分别查看同一登记 | 各自能认领的内容不同，分歧保留，初测与复测各提一次 |
 | `lingshu/studio/episodes.js` | `outcome`、`timeline`、`label`、`detail` | 展开示例，点回第二份试验原件 | 七份材料可定位，进度和两次结果分开显示 |
 | `lingshu/studio/episodes.js` | `preview`、`select`、`draw`、`mountEpisodes` | 切换人物，展开与关闭输入，重新打开和清空事项 | 只有一个已登记事项时自动定位，人物与输入重置，明确清空后不回跳 |
@@ -65,6 +66,7 @@ python -I -X utf8 -B scripts/studio_browser.py -k episode
 | `scripts/verify_episodes.py` | `require`、`command`、`__init__`、`cli`、`write` | 独立进程建立两库后重新打开 | 各提交可回读，拒绝操作不改变摘要 |
 | `scripts/verify_episodes.py` | `adapter`、`acceptance` | 两个结果位乘四种说话视角 | 八题自述与试验标签均符合预写结果 |
 | `scripts/verify_episodes.py` | `config`、`transport` | 安装包启动两种只读传输 | 两个真实客户端的回执与预览匹配，撤下及时生效 |
+| `scripts/studio_browser.py` | `test_episode_first_trial_from_empty_workspace` | 320 像素空库从首份试验开始，取消草稿、回查原件、再记两条并重开 | 三份试验、两份用户确认的登记，第一版编号未改变，两个事项由本人选择 |
 | `scripts/studio_browser.py` | `_episode_example`、`test_episode_speakers_and_readback` | 真实浏览器保存、换人、展开输入、刷新和查看原件 | 不更改原登记，人物编号和姓名不出现在只读包中 |
 | `scripts/studio_browser.py` | `test_episode_edit_retire_and_mobile`、`test_episode_work_roundtrip` | 窄屏纠错，联动工作树，撤下并重开 | 视口宽 320 至 1024 的选定样本无横向溢出，旧任务条件失效 |
 | `tests/test_episodes.py` | `original`、`setUp`、`add`、`call`、`save` | 每题重建同名人物、同题原件和独立读数 | 原件、试验和管理编号分开，按输入重放 |
