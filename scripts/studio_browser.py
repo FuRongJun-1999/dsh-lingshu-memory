@@ -3964,6 +3964,227 @@ class BrowserTests(unittest.TestCase):
         self.page.keyboard.press("Tab")
         expect(self.q("[data-row]")).to_have_count(5)
 
+    def _work_example(self):
+        """功能名：从可视入口固定一条有验收的任务。
+        适用条件：练习空间尚未载入书展资料。
+        子功能：浏览预览、手动保存说明并等待重新读取。
+        不适用条件：不在真实库生成任何人物与计划。
+        """
+        self.nav("working")
+        self.q("#wm [data-example]").first.click()
+        expect(self.q(".wm-title h2")).to_have_text("核对样书数量")
+        expect(self.q(".wm-active")).to_have_text("预览任务")
+        self.q("[data-brief]").first.click()
+        self.q("#wm-brief [type=submit]").click()
+        expect(self.q(".wm-active")).to_have_text("当前任务")
+        expect(self.q(".wm-next")).to_contain_text("独立包装")
+
+    def _work_send(self, index, number):
+        """功能名：在界面给一位候选登记分工。
+        适用条件：当前任务可用，候选名单含指定位置。
+        子功能：输入预算，核对新单序号。
+        不适用条件：不发出外部消息。
+        """
+        self.q(f"[data-assign='{index}']").click()
+        self.q("#wm-send [name=minutes]").fill("15")
+        self.q("#wm-send [type=submit]").click()
+        expect(self.q(".wm-job").first).to_have_attribute("data-number", str(number))
+
+    def test_working_open_reload_and_tree(self):
+        """功能名：验证打开当前分支、切换时间索引与完整树。
+        适用条件：已经明确固定子任务，期间预览另一目标。
+        子功能：折叠与过滤不改任务，跨标签页重新打开保持明确选择，预览只读资料。
+        不适用条件：不假设浏览器存有本地缓存。
+        """
+        self._work_example()
+        self.q("[data-collapse=book-show]").click()
+        expect(self.q(".wm-tree [data-view=book-proof]")).to_have_count(0)
+        self.q("#wm-index input").fill("核对样书")
+        expect(self.q(".wm-tree [data-view=book-show]")).to_be_visible()
+        expect(self.q(".wm-tree [data-view=book-proof]")).to_be_visible()
+        self.q("#wm-index input").fill("")
+        self.q("[data-layout=dates]").click()
+        expect(self.q("#wm-groups")).to_contain_text("后续计划")
+        self.q("#wm-index [data-view=book-show]").click()
+        expect(self.q(".wm-title h2")).to_have_text("完成书展布置")
+        expect(self.q(".wm-active")).to_have_text("预览任务")
+        self.page.goto(self.http.origin + "/")
+        self.page.reload()
+        expect(self.q(".wm-active")).to_have_text("当前任务")
+        expect(self.q(".wm-title h2")).to_have_text("核对样书数量")
+        self.q("[data-preview]").click()
+        text = self.q(".wm-preview textarea").input_value()
+        self.assertIn("book-proof", text)
+        self.assertNotIn("往届目录", text)
+        self.page.keyboard.press("Escape")
+        self.q("[data-unpin]").click()
+        self.q("#wm-clear").click()
+        expect(self.q(".wm-active")).to_have_count(0)
+        self.q("#wm-index [data-view=book-proof]").click()
+        self.q("[data-pin]").click()
+        expect(self.q(".wm-active")).to_have_text("当前任务")
+        expect(self.q(".wm-why")).to_contain_text("避免")
+
+    def test_working_reassign_late_and_independent(self):
+        """功能名：在浏览器独立检查迟到回报不能接替新单。
+        适用条件：第一个执行者和第二个执行者依次获得分工。
+        子功能：观察交付范围，登记迟报、再收当前单并独立验收，检查日历仍未勾选处理。
+        不适用条件：不评价真实协作者身份与劳动。
+        """
+        self._work_example()
+        self._work_send(0, 1)
+        self.q("[data-order]").click()
+        text = self.q(".wm-preview textarea").input_value()
+        self.assertIn("林青", text)
+        self.assertNotIn("核对助手", text)
+        self.assertNotIn('"value"', text)
+        self.page.keyboard.press("Escape")
+        self._work_send(1, 2)
+        self.q(".wm-content details summary").click()
+        for num in (1, 2):
+            self.q(f"[data-number='{num}'] [data-collect]").click()
+            self.q("#wm-return [name=summary]").fill(f"清点记录 {num}")
+            self.q("#wm-return [name=source]").fill(f"delivered-{num}")
+            self.q("#wm-return [type=submit]").click()
+            expect(self.q(f"[data-number='{num}']")).to_contain_text(f"清点记录 {num}")
+            if num == 1:
+                expect(self.q("[data-number='1']")).to_contain_text("迟报留档")
+                expect(self.q("[data-review]")).to_have_count(0)
+        self.q("[data-review]").click()
+        expect(self.q("#plan-result")).to_contain_text("第 2 单")
+        self.q("#plan-result [name=reviewer]").fill("明川")
+        self.q("#plan-result [name=source]").fill("check-sample")
+        self.q("#plan-result [name=value]").fill("12")
+        self.q("#plan-result [name=unit]").select_option("件")
+        self.q("#plan-result [type=submit]").click()
+        expect(self.q("[data-number='2']")).to_contain_text("数量符合")
+        self.q(".wm-focus [data-plan]").click()
+        expect(self.q("#plan-editor [name=handled]")).not_to_be_checked()
+        expect(self.q("#plan-editor")).to_contain_text("数量符合")
+
+    def test_working_follow_separate_from_calendar(self):
+        """功能名：追踪当前事项不同分支的最新分工。
+        适用条件：本次重新分工，日历上还有上一张单的实测。
+        子功能：检查受阻、实测不符、通过与改派提示，按接手人检索并核对事项选择。
+        不适用条件：不调阅其他事项的分工，不发起本机之外的操作。
+        """
+        self._work_example()
+        self._work_send(0, 1)
+        self.q("[data-layout=jobs]").click()
+        group = self.q("#wm-groups")
+        expect(group).to_contain_text("等回报")
+        self.q("#wm-index input").fill("核对助手")
+        expect(group).to_contain_text("没有符合条件的分工")
+        self.q("#wm-index input").fill("林青")
+        expect(group).to_contain_text("第 1 单 · 林青")
+        self.q("[data-collect]").click()
+        self.q("#wm-return [name=summary]").fill("交付清单")
+        self.q("#wm-return [name=source]").fill("ledger-list")
+        self.q("#wm-return [type=submit]").click()
+        expect(group).to_contain_text("待复核与受阻")
+        for value, outcome in (("11", "数值不符"), ("12", "数量符合")):
+            self.q("[data-review]").click()
+            self.q("#plan-result [name=reviewer]").fill("明川")
+            self.q("#plan-result [name=source]").fill("desk-" + value)
+            self.q("#plan-result [name=value]").fill(value)
+            self.q("#plan-result [name=unit]").select_option("件")
+            self.q("#plan-result [type=submit]").click()
+            expect(self.q(".wm-next")).to_contain_text(outcome)
+            expect(self.q(".wm-next.warn")).to_have_count(int(value == "11"))
+        expect(group).to_contain_text("已复核相符")
+        self._work_send(1, 2)
+        expect(self.q(".wm-meta")).to_contain_text("本次分工未获独立确认")
+        expect(group).to_contain_text("没有符合条件的分工")
+        self.q("#wm-index input").fill("")
+        expect(group).to_contain_text("第 2 单 · 核对助手")
+        expect(group).not_to_contain_text("已复核相符")
+        self.q("#wm-event").select_option("")
+        expect(self.q(".wm-welcome")).to_contain_text("要继续哪件事")
+        self.q("[data-topic='山海书展']").click()
+        expect(self.q(".wm-active")).to_have_text("当前任务")
+        expect(self.q(".wm-job").first).to_have_attribute("data-number", "2")
+
+    def test_working_create_and_edit_from_calendar(self):
+        """功能名：验证新建与日历的双向连接。
+        适用条件：本人在空工作位置创建任务，填写可见文本和候选。
+        子功能：子项自动预选父任务，当前项改派后必须显式复查，页面文字原样显示。
+        不适用条件：不把输入内容解释为脚本或外部动作。
+        """
+        self._work_example()
+        self.q("[data-child]").click()
+        form = self.q("#plan-editor")
+        expect(form.locator("[name=parent]")).to_have_value("book-proof")
+        form.locator("[name=title]").fill("核对附件")
+        form.locator("[name=owner]").fill("林青")
+        form.locator("[type=submit]").click()
+        expect(self.q(".wm-path")).to_contain_text("核对样书数量")
+        expect(self.q(".wm-title h2")).to_have_text("核对附件")
+        self.q("[data-brief]").first.click()
+        brief = self.q("#wm-brief")
+        brief.locator("[name=why]").fill("确保 <b>附件</b> 符合清单")
+        brief.locator("[name=step]").fill("检查附件")
+        brief.locator("[data-add=who]").click()
+        brief.locator("[name=kind]").select_option("workflow")
+        brief.locator("[name=person]").fill("质量组")
+        brief.locator("[name=skill]").fill("附件比对")
+        brief.locator("[data-add=need]").click()
+        brief.locator("[data-lines=need] [name=kind]").select_option("measure")
+        brief.locator("[name=ref]").select_option("book-proof")
+        brief.locator("[type=submit]").click()
+        expect(self.q(".wm-why")).to_contain_text("<b>附件</b>")
+        expect(self.q(".wm-why span b")).to_have_count(0)
+        expect(self.q(".wm-active")).to_have_text("当前任务")
+        expect(self.q(".wm-needs")).to_contain_text("待验收")
+        expect(self.q("[data-assign]")).to_have_count(0)
+        self.q(".wm-needs [data-view]").click()
+        expect(self.q(".wm-title h2")).to_have_text("核对样书数量")
+        self.q("[data-calendar]").first.click()
+        self.q("[data-edit=book-proof]").first.click()
+        self.q("[data-action=work-item]").click()
+        expect(self.q(".wm-active")).to_have_text("预览任务")
+        self.q("[data-pin]").click()
+        expect(self.q(".wm-active")).to_have_text("当前任务")
+        self.q(".wm-focus [data-plan]").click()
+        form.locator("[name=owner]").fill("新负责人")
+        form.locator("[type=submit]").click()
+        expect(self.q(".wm-chip")).to_have_text("需重新核对")
+        self.q("[data-brief]").first.click()
+        brief.locator("[type=submit]").click()
+        expect(self.q(".wm-chip")).to_have_text("可以继续")
+
+    def test_working_mobile_wait_and_cancel(self):
+        """功能名：检查窄屏交互、收回分工与等待条件。
+        适用条件：合成手机窗口，已有实际任务说明。
+        子功能：复查三种窄屏宽度、收回后关单、手动等待和日期切换。
+        不适用条件：不宣称通过真实手机或读屏软件验收。
+        """
+        self.page.set_viewport_size({"width": 375, "height": 780})
+        self._work_example()
+        self._work_send(1, 1)
+        self.q("[data-cancel]").click()
+        self.q("#wm-cancel [name=reason]").fill("排班重新安排")
+        self.q("#wm-cancel [type=submit]").click()
+        expect(self.q(".wm-job")).to_contain_text("已收回")
+        expect(self.q("[data-order]")).to_have_count(0)
+        self.q("[data-brief]").first.click()
+        self.q("#wm-brief [name=wait]").fill("等下一张排班表")
+        self.q("#wm-brief [type=submit]").click()
+        expect(self.q(".wm-next")).to_contain_text("等下一张排班表")
+        expect(self.q("[data-assign]")).to_have_count(0)
+        for width in (320, 375, 768):
+            self.page.set_viewport_size({"width": width, "height": 780})
+            self.assertEqual(
+                self.page.evaluate("document.documentElement.scrollWidth"), width
+            )
+            self.assertTrue(
+                self.page.evaluate("""() => [...document.querySelectorAll(
+                '.wm-focus,.wm-toolbar,.wm-box,.wm-index')].every(x=>x.scrollWidth<=x.clientWidth+1)""")
+            )
+        self.q("[data-index]").click()
+        expect(self.q("#wm-index input")).to_be_focused()
+        self.q("[data-layout=dates]").click()
+        expect(self.q(".wm-group").first).to_be_visible()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -65,7 +65,7 @@ function measures(data, spec, caption) {
 // 适用条件：本人显式勾选比对并选择本地文件。
 // 子功能：检查大小、按原始字节计算摘要，用当前选择隔离迟到的结果。
 // 不适用条件：不传文件名、路径或内容，不执行文件，不证明上传者身份。
-function sample(c, form, original = '') {
+export function sample(c, form, original = '') {
   const file = form.querySelector('[data-sample]');
   if (!file) return;
   const output = form.querySelector('[data-digest]');
@@ -241,7 +241,7 @@ function choices(c, form, row, first) {
 
 // 功能名：新建、改期或解除一条安排。
 // 适用条件：本机当前快照，新建时按选中日期起草，修改时按原版本回填。
-// 子功能：分别登记承诺期限、计划日、优先级、责任和验收条件，提供原件与复核入口。
+// 子功能：分别登记承诺期限、计划日、优先级、责任和验收条件，提供原件、工作位置与复核入口。
 // 不适用条件：不改变原记录的发生时间，不把未来预告当成在办任务。
 export function editPlan(c, row = null) {
   if (row?.status === 'upcoming' || !c.active()) return;
@@ -259,6 +259,7 @@ export function editPlan(c, row = null) {
       row
         ? `<div class="pl-summary"><small>${h(row.event)} · ${kinds[row.kind]}</small><h2>${h(row.title)}</h2>
       <div class="pl-refs"><button type="button" data-action="detail" data-id="${h(row.id)}">${i('link', 14)} 查看原件</button>
+      ${c.working && row.kind === 'goal' && !row.gaps.includes('target') ? `<button type="button" data-action="work-item" data-id="${h(row.id)}">${i('working', 14)} 工作记忆</button>` : ''}
       <button type="button" id="pl-package">${i('handover', 14)} 交接复核</button></div>
       ${due ? `<p>承诺截止 ${due.day} ${due.time} · 调整计划不改变期限</p>` : ''}
       ${row.gaps.length ? `<small class="pl-warning">${row.gaps.map((k) => gaps[k]).join(' · ')}</small>` : ''}
@@ -295,7 +296,7 @@ export function editPlan(c, row = null) {
             : ''
         }
       </fieldset></section>
-    <p class="tiny">日程仅供本机持有人查看。首次保存前请备份资料库，早期版本不支持新增日程。</p>
+    <p class="tiny">日程保存在本机，工作记忆续接资料会包含相关安排。首次保存前请备份，早期版本无法读取新记录。</p>
     <p hidden class="pl-confirm"></p>
     <div class="pl-actions">${row?.version ? '<button type="button" class="btn" id="pl-clear">解除安排</button>' : ''}
       <button type="submit" class="btn primary">${row ? '保存安排' : '创建安排'}</button></div>

@@ -1,4 +1,5 @@
 const paths = {
+  working: 'M5 7v7q0 3 3 3h6M5 7a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Zm0 4h9m1-4h6v8h-6zM14 17l3 3-3 2',
   box: 'M3 7 12 2l9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5',
   message: 'M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9l-6 4V5a2 2 0 0 1 1-2Z M7 8h10M7 13h6',
   label: 'M3 3h9l10 10-9 9L3 12z M7 7h2v2H7z',

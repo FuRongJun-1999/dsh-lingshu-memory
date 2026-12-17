@@ -166,3 +166,4 @@
 | stage-0.2-v102 | d64ee69412e5b90c588627b37c8018ce1e5ff0b6 | 1346 | I0 | NOT_RUN/BLOCK | 两轮六组 Codex 交接。Windows 三版各跳过 13 项，Linux 两版各执行全部用例。两平台各通过安装包浏览器 104 项。此后在回放中发现跨列连线遮挡，另补回归。未做生产验收 |
 | stage-0.2-v103 | ac19ffca8cdf26487369bae9d343589f53e1fe30 | 1346 | I0 | NOT_RUN/BLOCK | 复核前版交接与画布。Windows 三版各跳过 13 项，Linux 两版全跑，两个平台各通过 105 项安装后浏览器用例。远端五项通过，Windows 各跳过 5 项。未做生产验收 |
 | stage-0.2-v104 | 80b4a3b07d6f20489e5ed5c627c15ad1db47b49c | 1362 | I0 | NOT_RUN/BLOCK | 交接核对单与引用复核。Windows 三版各跳过 13 项，Linux 两版全跑，两个平台各通过 109 项安装后浏览器用例。远端五项通过，Windows 各跳过 5 项。未做生产验收 |
+| stage-0.2-v105 | 6de14f87125252aa3e7d6056e06d03645803f7a9 | 1385 | I0 | NOT_RUN/BLOCK | 计划日历、工作树和交接表。Windows 三版各跳过 13 项，Linux 两版全跑，两平台各通过 119 项安装后浏览器用例。远端五项通过，Windows 各跳过 5 项。未做生产验收 |

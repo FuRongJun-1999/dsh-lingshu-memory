@@ -1,6 +1,7 @@
 import { icon as i, esc as h, logo, landscape } from './icons.js';
 import { ui } from './locale.js';
 import { mountPlanner } from './planner.js';
+import { mountWork } from './working.js';
 import { mountChecklist } from './checklist.js';
 import { mountNotebook } from './notebook.js';
 import { attachNotes, renderOriginal } from './notebook-editor.js';
@@ -35,7 +36,7 @@ const api = async (op, params = {}) => {
 let data = null,
   records = [],
   byId = new Map(),
-  page = ['#network', '#life', '#home', '#map', '#search', '#notebook', '#planner'].includes(location.hash)
+  page = ['#network', '#life', '#home', '#map', '#search', '#notebook', '#planner', '#working'].includes(location.hash)
     ? location.hash.slice(1)
     : 'atlas',
   at = '',
@@ -62,7 +63,7 @@ let snapshotTime = 0,
   network = {},
   life = {},
   notebook = {};
-let checklistView = null, planner = {};
+let checklistView = null, planner = {}, working = {};
 let trail = [];
 let revision = 0,
   unmount = () => {},
@@ -99,9 +100,9 @@ const navKey = (id) => (['diary', 'library', 'contacts'].includes(id) ? id : 'pa
 const activePart = () => data.plugins.find((p) => navKey(p.id) === page);
 // 功能名：取得当前页面名称。
 // 适用条件：导航和部件已初始化。
-// 子功能：区分计划日历、分类总览和各部件。
+// 子功能：区分工作记忆、计划日历、分类总览和各部件。
 // 不适用条件：不以可见名称判断操作权限。
-const pageName = () => page === 'planner' ? '计划日历' : page === 'search' && !phrase ? ui.catalog.title : activePart()?.label || views[page] || '我的记忆';
+const pageName = () => page === 'working' ? '工作记忆' : page === 'planner' ? '计划日历' : page === 'search' && !phrase ? ui.catalog.title : activePart()?.label || views[page] || '我的记忆';
 const kindLabel = (id, kind) => {
   const map = data.plugins.find((p) => p.id === id)?.labels || {};
   return Object.hasOwn(map, kind) ? map[kind] : Object.hasOwn(labels, kind) ? labels[kind] : kind;
@@ -247,14 +248,14 @@ window.matchMedia('(min-width:1001px)').addEventListener('change', (e) => {
 });
 // 功能名：按可用部件渲染工作台导航。
 // 适用条件：已取得当前会话配置。
-// 子功能：挂接日历与其他入口，暂停或部件不支持时收起日历。
+// 子功能：按部件挂接工作记忆和日历，暂停时收起对应入口。
 // 不适用条件：不从导航推断任务数或验收进度。
 function renderRail() {
   const nav = (k, label = views[k], count = '') =>
     `<button data-action="view" data-id="${k}" class="nav-item ${page === k ? 'selected' : ''}" ${page === k ? 'aria-current="page"' : ''}>${i(k, 19)}${h(label)}<span>${count}</span></button>`;
   $('#rail').innerHTML =
     `<div class="brand">${logo}<div><b>灵枢</b><small>1.0 试行版</small></div>${mini('menu', 'close', '收起菜单')}</div>
-   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${data.planner ? nav('planner','计划日历') : ''}${nav('search', ui.catalog.title)}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
+   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${data.working ? nav('working', '工作记忆', data.has_work ? '●' : '') : ''}${data.planner ? nav('planner','计划日历') : ''}${nav('search', ui.catalog.title)}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
    <p class="eyebrow">我的记忆</p>${data.plugins
      .filter((p) => p.enabled)
      .map((p) =>
@@ -308,7 +309,7 @@ function navigate(next) {
 }
 // 功能名：按最新账本和部件装入页面。
 // 适用条件：页面启动或提交后重读。
-// 子功能：只接收最后一次响应，切换配置时清除排期筛选，回看和暂停时清空核对草稿。
+// 子功能：首次打开有固定任务的资料库时回到工作记忆，切换配置或回看时清除旧选择。
 // 不适用条件：不在重载时自动确认任何原件。
 async function load() {
   const serial = ++revision;
@@ -330,6 +331,10 @@ async function load() {
     if (d.head !== data?.head) notebook.selected = new Set();
     if (!d.planner || planner.config !== d.config || d.at !== d.known)
       planner = { config: d.config };
+    if (!data && !location.hash && d.working && d.has_work) page = 'working';
+    if (!d.working || d.config !== data?.config || d.at !== data?.at || d.known !== data?.known)
+      working = {};
+    if (page === 'working' && !d.working) page = 'home';
     if (page === 'planner' && !d.planner) page = 'home';
     if (page === 'notebook' && !d.notebook) page = 'home';
     snapshotTime = started;
@@ -665,7 +670,7 @@ function notebookContext() {
 
 // 功能名：打开一个可见版本的原件。
 // 适用条件：用户选定当前仍可读取的条目。
-// 子功能：列出原文、时间、依据和相关入口，允许在办的四类条目直接排期。
+// 子功能：列出原文、时间和依据，提供工作记忆入口和四类在办条目的日程编辑。
 // 不适用条件：不从回看或失效版本进入编辑。
 async function detail(id, back = false, stillCurrent = () => true, mark = null) {
   if (!byId.has(id)) return;
@@ -711,6 +716,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null) 
  <div class="cluster"><small>${h(r.event)}　·　第 ${r.revision} 批</small>${offerTools && page !== 'atlas' ? btn('locate', '在全景中定位', 'atlas', 'subtle', id) : ''}</div>
  ${exceptionLabel(r, jump, records)}
  ${candidate ? `<p class="caution">${h(ui.recall.weak)}</p>` : ''}
+ ${data.working && writable && offerTools && r.kind === 'goal' && r.readable ? btn('work-item','工作记忆','working','subtle',id) : ''}
  ${data.planner && writable && offerTools && ['goal','promise','agreement','event'].includes(r.kind) ? btn('plan-item','安排日期','planner','subtle',id) : ''}
  <div class="original"></div>
  ${data.notebook && writable && (offerTools || d.notes) ? '<div id="note-tools"></div>' : ''}
@@ -1250,7 +1256,7 @@ async function mountContacts(view, serial) {
 }
 // 功能名：切换当前页面并挂接时间检查。
 // 适用条件：已持有当前配置的工作台快照。
-// 子功能：卸载旧视图，计划日历与核对单在有效期边界重读。
+// 子功能：卸载旧视图，工作记忆、计划日历与核对单在有效期边界重读。
 // 不适用条件：不在后台刷新时提交草稿。
 function render() {
   revision++;
@@ -1260,14 +1266,34 @@ function render() {
   main.innerHTML = '';
   main.className = page === 'map' ? 'map-main' : '';
   if (data.paused || page === 'plugin') plugins();
-  else if (page === 'planner') {
+  else if (page === 'working') {
+    if (isPast()) {
+      main.innerHTML = empty('工作记忆只看当前任务', '退出历史回看后再接着做。', btn('today', '回到今天', 'undo'));
+    } else {
+      const serial = revision, scope = { ...context(), config: data.config };
+      mountWork({
+        main, heading, panel, panelHead, showPanel, dismiss, notice, fail, load, jump, caption, empty,
+        state: working, demo: data.demo, example: data.planner_example,
+        active: () => revision === serial && page === 'working' && scope.config === data.config,
+        request: input => api('work', { ...scope, input }),
+        practice: token => api('planner_example', { config: scope.config, head: scope.head, token }),
+        redraw: render, watch: watchDates,
+        handoff: event => { topic = event; checklistView = null; navigate('handover'); },
+        calendar: event => { planner = {config: data.config, mode: 'tree', event}; navigate('planner'); },
+      }).catch(error => {
+        if (revision !== serial) return;
+        main.innerHTML = empty('未能恢复工作位置', error.message, btn('reload', '重新核对', 'refresh'));
+        fail(error);
+      });
+    }
+  } else if (page === 'planner') {
     if (isPast()) {
       main.innerHTML = empty('日程按当前情况安排', '请先退出历史回看，再查看或调整日程。', btn('today', '回到今天', 'undo'));
     } else {
       const serial = revision, scope = { ...context(), config: data.config };
       mountPlanner({
         main, heading, panel, panelHead, showPanel, dismiss, notice, fail, load, jump,
-        state: planner, demo: data.planner_example, watch: watchDates,
+        state: planner, demo: data.planner_example, watch: watchDates, working: data.working,
         active: () => revision === serial && page === 'planner' && scope.config === data.config,
         request: input => api('work', { ...scope, input }),
         example: token => api('planner_example', { config:scope.config, head:scope.head, token }),
@@ -1356,7 +1382,7 @@ function render() {
 
 // 功能名：切换部件或暂停工作台。
 // 适用条件：本人确认新配置。
-// 子功能：清除原有日程、人物、检索和笔记的选择状态，再读取新范围。
+// 子功能：清除原有工作位置、日程、人物、检索和笔记的选择状态，再读取新范围。
 // 不适用条件：不移除磁盘记录。
 async function configure(enabled, paused) {
   const r = await api('configure', { paused, enabled });
@@ -1368,6 +1394,7 @@ async function configure(enabled, paused) {
   network = {};
   life = {};
   planner = {};
+  working = {};
   notebook = {};
   dismiss();
   if (paused) {
@@ -1404,7 +1431,7 @@ async function save(change, token = crypto.randomUUID(), filing = undefined) {
 }
 // 功能名：把工作台按钮交给对应页面。
 // 适用条件：点击带本机动作的按钮。
-// 子功能：按当前原件编号直达计划编辑，保留导航、回看和其他管理动作。
+// 子功能：按当前原件编号直达工作记忆或计划编辑，保留导航、回看和其他管理动作。
 // 不适用条件：不能从过期或归档条目发起排期。
 async function action(a, id, continuation) {
   if (a === 'menu') {
@@ -1422,7 +1449,12 @@ async function action(a, id, continuation) {
   }
   if (!data) return;
   if (a === 'resume') return openBook({session:id});
+  if (a === 'work-item' && data.working && !isPast() && byId.get(id)?.kind === 'goal' && current(byId.get(id))) {
+    working = { event: byId.get(id).event, target: id };
+    return navigate('working');
+  }
   if (a === 'view') {
+    if (id === 'working') working = {};
     if (id === 'notebook') notebook = {};
     if (id === 'search') {
       phrase = '';

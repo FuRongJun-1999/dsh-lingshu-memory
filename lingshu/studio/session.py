@@ -14,7 +14,7 @@ from ..demo import ZONE, seed
 from ..kernel import Engine, Horizon, Query, Scope
 from ..kernel.ledger import change_from, sequence
 from ..kernel.model import check, control_kind, key
-from ..plugins import catalog_actions, reading
+from ..plugins import catalog_actions, reading, work_records
 from ..plugins.catalog import Catalog, CatalogIndex, checked
 from ..plugins.catalog_records import Files, Filing, check_headings, file_change
 from ..plugins.contact_records import NETWORK_KINDS as CONTACT_KINDS
@@ -158,12 +158,15 @@ class Session:
     def summary(self, *, instant=None):
         """功能名：列出当前工作台能使用的部件和管理入口。
         适用条件：本机工作台持有经过选择的部件表。
-        子功能：检查日程入口、笔记和交接核对能力，过滤普通录入不能选择的控制种类。
+        子功能：检查工作现场、日程入口、笔记和交接核对能力，过滤普通录入不能选择的控制种类。
         不适用条件：不从同名部件推断功能齐全，不代表宿主正在读取。
         """
         return {
             "config": self.config,
             "paused": self.paused,
+            "working": not self.paused
+            and "library" in self.enabled
+            and {"workpoint", "schedule", "goal"} <= set(self.catalog.readers["library"].kinds),
             "planner": not self.paused and any(
                 k in ("library", "diary", "contacts") and "schedule" in self.catalog.readers[k].kinds
                 for k in self.enabled
@@ -429,6 +432,11 @@ class Session:
             return result
 
     def _inspect(self, args, op, e, view, horizon, now):
+        """功能名：把当前可见条目和功能状态交给本机页面。
+        适用条件：工作台已核对配置、快照与查看时点。
+        子功能：分派只读视图，仅在当前时点提示是否有固定工作位置，说明内容另按需调阅。
+        不适用条件：不能从入口提示推断任务仍适用，也不允许回看时续写当前任务。
+        """
         if op == "catalog":
             check(
                 set(args)
@@ -646,6 +654,12 @@ class Session:
             # A large view may finish after midnight. Its clock and horizon
             # must still describe the same read, including on the first page.
             **self.summary(instant=now),
+            "has_work": horizon == Horizon(now, now) and any(
+                (r.note.part, r.note.kind) == work_records.KIND
+                and r.state == "live" and not r.archived
+                and r.note.title == work_records.TITLES["pin"]
+                for r in view.controls
+            ),
             # Independent practice exercises can coexist. The directory may
             # already contain people, and a withdrawn sample cannot be reused.
             "examples": sorted(

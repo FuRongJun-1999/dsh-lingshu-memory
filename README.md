@@ -2,7 +2,7 @@
 
 **从一张图找回一件事。** 日记保存经历，图书馆整理方法和结论，联系人记录人物与约定。在全景里选「周报交接」，就能同时看到昨天的承诺、今天的回执和交付依据。
 
-**[1.0.6.dev4 试测版功能与升级说明](docs/RELEASE_NOTES_1.0.6.dev4.md)** · [看图上手](docs/MEMORY_ATLAS.md) · [计划日历](docs/PLANNER.md) · [分类目录](docs/MEMORY_CATALOG.md) · [笔记与续接](docs/MEMORY_NOTEBOOK.md) · [人物经历树](docs/PERSON_LIFE.md) · [联系人关系网](docs/CONTACT_NETWORK.md) · [架构与调用图](docs/ARCHITECTURE_1.0.md) · [复跑验证](docs/STUDIO_EVIDENCE.md)
+**[1.0.6.dev4 试测版功能与升级说明](docs/RELEASE_NOTES_1.0.6.dev4.md)** · [看图上手](docs/MEMORY_ATLAS.md) · [工作记忆树](docs/WORKING.md) · [计划日历](docs/PLANNER.md) · [分类目录](docs/MEMORY_CATALOG.md) · [笔记与续接](docs/MEMORY_NOTEBOOK.md) · [人物经历树](docs/PERSON_LIFE.md) · [联系人关系网](docs/CONTACT_NETWORK.md) · [架构与调用图](docs/ARCHITECTURE_1.0.md) · [复跑验证](docs/STUDIO_EVIDENCE.md)
 
 ![练习库的记忆全景。左列三个部件连到七件事，右列展开周报交接的六条记录，下方按发生日显示各类记忆。](<docs/memory-atlas.png>)
 
@@ -24,6 +24,7 @@ python -X utf8 -B -m lingshu studio --open
 
 | 试一试 | 可以看到什么 |
 |---|---|
+| [工作记忆](docs/WORKING.md) → 载入书展示例 → 填写并固定 | 重新打开从上次固定处继续。看长期目标和这周的安排，按接手人跟进分工，检查改派后谁能结案。见[逐项实测](docs/WORKING_TESTS.md) |
 | [计划日历](docs/PLANNER.md) → 载入书展示例 → 山海书展 | 选日期看约定和期限，按重要、紧急分四区。从工作树到交接表，试试为什么十二千克不能交作十二件 |
 | [分类目录](docs/MEMORY_CATALOG.md) → 载入书坊示例 → 会话 → 第二场修复例会 | 两次会话同名。选短号末尾为 day2 的那场，再排除「卷二底片」，只留下「晨检补纸接缝」 |
 | [笔记与续接](docs/MEMORY_NOTEBOOK.md) → 打开晨检记录 → 划选「沈师傅用侧光复查」 → 加入笔记 | 写下下一步，点「回到原文」核对高亮。选定会话后可保存阅读位置、接着记或导出续接单 |
@@ -43,7 +44,7 @@ python -X utf8 -B -m lingshu studio --open
 
 [从一句话到可复用的方法](docs/MEMORY_STUDIO.md) · **[人物经历树图解](docs/PERSON_LIFE.md)** · [经历树接口](docs/PERSON_LIFE_API.md) · **[联系人关系网图解](docs/CONTACT_NETWORK.md)** · [关系网接口](docs/CONTACT_NETWORK_API.md) · **[六步记忆演化图解](docs/MEMORY_EVOLUTION.md)** · [演化接口](docs/MEMORY_EVOLUTION_API.md) · [内核与插件接口](docs/KERNEL_PLUGINS.md) · [逐项功能对照](docs/STUDIO_COVERAGE.md) · [实验与复跑](docs/STUDIO_EVIDENCE.md)
 
-在独立环境运行 `python -m pip install .` 后，可用 `lingshu-desktop` 打开选择窗口，或用 `lingshu studio --open` 进入练习。当前源码为 `1.0.6.dev7` 开发试验，已发布的 `dev4` 便携包不含日程和新 Codex 接口。**请先关闭旧程序并备份资料库，在副本上试用。** 首次写入日程后，`dev6` 及更早版本无法读取新库。保存第一张[交接核对单](docs/CODEX_CHECKLIST.md)后，`dev5` 及更早版本无法读取新库。停用不会恢复旧格式。`dev3` 和 `dev4` 使用相同的工作台格式。首次写入笔记或阅读位置后，`1.0.6.dev2` 无法解析新记录。
+在独立环境运行 `python -m pip install .` 后，可用 `lingshu-desktop` 打开选择窗口，或用 `lingshu studio --open` 进入练习。当前源码为 `1.0.6.dev8` 开发试验，已发布的 `dev4` 便携包不含工作记忆、日程和新 Codex 接口。**请先关闭旧程序并备份资料库，在副本上试用。** 首次固定工作位置后，`dev7` 及更早版本无法读取新库。首次写入日程后，`dev6` 及更早版本无法读取新库。保存第一张[交接核对单](docs/CODEX_CHECKLIST.md)后，`dev5` 及更早版本无法读取新库。停用不会恢复旧格式。`dev3` 和 `dev4` 使用相同的工作台格式。首次写入笔记或阅读位置后，`1.0.6.dev2` 无法解析新记录。
 
 > **请先用示例**　关闭本机服务会清空示例。要保留本地数据，请按教程另建专用目录。工作台为单人本机明文预览，不接管旧影子库，不自动调用模型或外发消息。宿主身份核验、掉电恢复、多机同步和生产运行时均未验收。
 

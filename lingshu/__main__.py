@@ -190,7 +190,7 @@ def run(a):
         def annotation(n):
             """功能名：识别必须走本人专用入口的记录。
             适用条件：普通提交请求中的新条目或已存在的操作目标。
-            子功能：按所属部件及管理种类区分日程、核对单、人物和个人编目等条目。
+            子功能：按所属部件及管理种类区分工作现场、日程、核对单、人物和个人编目等条目。
             不适用条件：不验证管理正文，也不作为事实可读性判断。
             """
             return (
@@ -199,7 +199,7 @@ def run(a):
                 and (
                     (n.part == "contacts" and n.kind in KINDS)
                     or n.kind in (
-                        "filing", "saved_search", "excerpt", "bookmark", "checklist", "schedule"
+                        "filing", "saved_search", "excerpt", "bookmark", "checklist", "schedule", "workpoint"
                     )
                 )
             )

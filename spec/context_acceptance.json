@@ -477,6 +477,7 @@
     "tests/test_verification_capability.py": "acf3812a3e73e457cbc5751134809bc186134a4c701e997357bb962bdcee0cde",
     "tests/test_whitebox_probe.py": "0d7fac5b3bf400cdc40044d4f5d9d9ebb2362268e9e24c61bdc24a82f1a030ed",
     "tests/test_word_boundary.py": "0eaeca12b18565b6cd35751052c345e5f1d236171ee194a7c1d469855630465a",
+    "tests/test_working.py": "258ca5b736f0412fa0b8e3b6818765ad34b29d1b323c053e1ace32aaec301b71",
     "tests/test_workspace_index.py": "9c62ff707926e2f9897f96eb88b9fe490012b84b182cacf56c31ccf8ba4ffb0e",
     "tests/test_write_token.py": "cbb82cde7e1933c11fbfdb647dcaa58f695555767d0938c42450735218c10a8a",
     "tests/test_writer_receipt.py": "24cff9f460f7a4d4b70995517f155257f4fe3d3f0131e667214c3a4218751cc6",

@@ -51,13 +51,14 @@ def _needs(rows):
 def _bindings(view):
     """功能名：保持旧核对单的部件与证据类型绑定。
     适用条件：保存或回读本人交接核对单。
-    子功能：仅排除三个内置部件新增的日程管理类型，沿用旧版排序。
-    不适用条件：不放宽其他插件种类绑定，不允许日程充当证据。
+    子功能：仅排除内置部件新增的日程与工作现场管理类型，沿用旧版排序。
+    不适用条件：不放宽其他插件种类绑定，不允许日程和工作现场充当证据。
     """
     return [
         list(pair)
         for pair in sorted(view.enabled)
-        if pair[1] != "schedule" or pair[0] not in ("library", "diary", "contacts")
+        if pair != ("library", "workpoint")
+        and (pair[1] != "schedule" or pair[0] not in ("library", "diary", "contacts"))
     ]
 
 
