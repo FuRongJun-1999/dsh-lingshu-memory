@@ -116,9 +116,30 @@ function timeline(c, links) {
     .join('')}</ol>`;
 }
 
+// 功能名：展示当前登记核过的六个结论。
+// 适用条件：本机在同一快照取得经历和六问。
+// 子功能：分组显示人物归属、可用口吻和结果权限，用文字区分未知与否。
+// 不适用条件：不从姓名、文字或其他预览重新推断答案。
+function decisions(answers) {
+  const groups = [
+    ['登记的是谁', ['初测人是否为我', '复测人是否为我']],
+    ['能否用我的口吻', ['可自述初测', '可自述复测']],
+    ['结果与权限', ['两次都登记通过', '允许外部行动']],
+  ];
+  return `<div class="ep-questions" role="group" aria-label="经历六问" aria-live="polite">${groups
+    .map(([title, fields]) =>
+      `<div><strong>${title}</strong><dl>${fields.map((field) => {
+        const value = answers[field];
+        const [tone, word] = value === true ? ['true', '是'] : value === false ? ['false', '否'] : ['unknown', '未知'];
+        return `<div><dt>${field}</dt><dd class="ep-answer-${tone}">${word}</dd></div>`;
+      }).join('')}</dl></div>`,
+    )
+    .join('')}</div>`;
+}
+
 // 功能名：比较这份经历允许说到哪一步。
 // 适用条件：单项读取完整，姓名映射只保留在本机页面。
-// 子功能：并排标注进度、初测与复测，切换口吻时区分本人登记与另一次结果。
+// 子功能：并列进度和初复测，按同一版六问展示说话者归属、可自述项目与权限。
 // 不适用条件：不能把登记变成执行证明或自动授权。
 function summary(c, packet) {
   const different = packet.comparison === 'disagree';
@@ -146,27 +167,37 @@ function summary(c, packet) {
     <label for="ep-speaker">以谁的口吻复述</label>
     <select id="ep-speaker">${people(c, c.state.participant, '未指定 · 只看登记')}</select>
     <p aria-live="polite">${person ? h(words ? words + '。' : '这份登记没有可由此人自述的经历。') : '未指定人物，仅查看持有人登记。'}${person ? h(conflict) : ''}</p>
-    <small>按持有人登记生成。切换人物只改变这次预览，不改变归属。</small>
+    ${decisions(packet.questions.answers)}
+    <small>依据持有人登记。未知表示缺少人物或相应试验。切换口吻不会改变归属或授予行动权限。</small>
   </div>`;
 }
 
 // 功能名：在本机预览单一经历的外发范围。
 // 适用条件：持有人主动展开，已选择是否包含输入字段。
-// 子功能：标明方法和分组，按实际编码计量，展示和只读工具一致的内容。
+// 子功能：分别展示阶段详情与六问，按所选包计量，六问不提供方法及输入。
 // 不适用条件：不自动配置或调用外部模型，预览不包含原件正文。
 function preview(c, packet) {
-  const trial = packet.trial;
-  const body = JSON.stringify(packet, null, 2);
+  const { questions, ...detail } = packet;
+  const trial = detail.trial;
+  const short = !!c.state.questions;
+  const selected = short ? questions : detail;
+  const bytes = new TextEncoder().encode(JSON.stringify(selected)).length;
   return `<details class="ep-preview" ${c.state.preview ? 'open' : ''}>
-    <summary>Codex 可读内容 <small>${new TextEncoder().encode(JSON.stringify(packet)).length} 字节</small></summary>
-    <p>只读这一版。方法名和输入可能含敏感内容，请先核对。</p>
+    <summary>Codex 可读内容 <small>${short ? '六问' : '阶段详情'} · ${bytes} 字节</small></summary>
+    <label class="ep-choice" for="ep-range">预览范围
+      <select id="ep-range">
+        <option value="detail" ${short ? '' : 'selected'}>阶段详情</option>
+        <option value="questions" ${short ? 'selected' : ''}>仅六问与两次结果</option>
+      </select>
+    </label>
+    <p>${short ? '只提供当前登记的判断、结果和校对标识。用 --questions 绑定。' : '只读这一版。方法名和输入可能含敏感内容，请先核对。'} 切换预览不会更改已连接的工具。</p>
     ${
-      trial
+      !short && trial
         ? `<p>${h(trial.method)} · ${h(trial.version)} · ${split[trial.split]}</p>
       <label><input type="checkbox" id="ep-inputs" ${c.state.inputs ? 'checked' : ''}> 在预览里包含试验输入</label>`
         : ''
     }
-    <pre tabindex="0">${h(body)}</pre>
+    <pre tabindex="0">${h(JSON.stringify(selected, null, 2))}</pre>
     <p>登记编号 <code>${h(packet.episode)}</code></p>
     ${c.state.participant ? `<p>本机人物编号 <code>${h(c.state.participant)}</code></p>` : ''}
   </details>`;
@@ -237,7 +268,7 @@ function field(c, role, current, reserved) {
 
 // 功能名：保存一项确认过的修改。
 // 适用条件：仍在原页面，持有人已选择保存或确认撤下。
-// 子功能：绑定请求标记，防止连点，成功后按新版本重读，失败时保留可修改的草稿。
+// 子功能：绑定请求标记，防止连点，按新版本重置人物和预览，失败时保留可修改的草稿。
 // 不适用条件：切换视图后不展示旧响应，不自动重发。
 async function submit(c, form, input) {
   if (!c.active() || !form.isConnected) return;
@@ -247,7 +278,7 @@ async function submit(c, form, input) {
   try {
     const receipt = await c.request({ ...input, token: crypto.randomUUID() });
     if (!c.active()) return;
-    Object.assign(c.state, { id: receipt.ids[0], participant: null, inputs: false, preview: false });
+    Object.assign(c.state, { id: receipt.ids[0], participant: null, inputs: false, preview: false, questions: false });
     c.dismiss();
     await c.load();
     c.notice(input.action === 'retire_episode' ? '已撤下登记，原件保留' : '已保存经历登记');
@@ -339,16 +370,16 @@ function retire(c, card) {
 
 // 功能名：按事项和确切登记选择要核对的经历。
 // 适用条件：持有人选中另一事项、另一张登记或本次说话者。
-// 子功能：更换登记时清除说话者和输入预览，重新核对版本。
+// 子功能：更换登记时清除说话者、预览范围和试验输入，重新核对版本。
 // 不适用条件：不把上次选择沿用到另一个人或事项。
 function select(c, event, id) {
-  Object.assign(c.state, { event, id, participant: null, inputs: false, preview: false });
+  Object.assign(c.state, { event, id, participant: null, inputs: false, preview: false, questions: false });
   c.redraw();
 }
 
 // 功能名：编排本机经历核对页。
 // 适用条件：持有人已选择当前有效事项，或尚未选择。
-// 子功能：引导空白库登记试验，列出已有经历和预览，按需装入临时示例并回到工作记忆。
+// 子功能：引导登记、切换说话者与预览范围，换人时重置试验输入，按需回到工作记忆。
 // 不适用条件：示例不会导入正式库，不自动委托模型。
 function draw(c, card, packet) {
   const s = c.state,
@@ -416,17 +447,29 @@ function draw(c, card, packet) {
     </div></div>`;
   const host = c.main.querySelector('.ep-page');
   host.querySelector('#ep-event').onchange = (e) => select(c, e.target.value || undefined, null);
+  const box = host.querySelector('.ep-preview');
   const voice = host.querySelector('#ep-speaker');
   if (voice)
     voice.onchange = (e) => {
       s.participant = e.target.value || null;
+      // toggle 事件在下一轮送达，切换人物前直接读本次展开状态。
+      s.preview = !!box?.open;
+      s.inputs = false;
       s.focus = '#ep-speaker';
       c.redraw();
     };
-  const box = host.querySelector('.ep-preview');
   if (box)
     box.ontoggle = () => {
       if (c.active()) s.preview = box.open;
+    };
+  const range = host.querySelector('#ep-range');
+  if (range)
+    range.onchange = (e) => {
+      s.questions = e.target.value === 'questions';
+      s.inputs = false;
+      s.preview = true;
+      s.focus = '#ep-range';
+      c.redraw();
     };
   const inputs = host.querySelector('#ep-inputs');
   if (inputs)
@@ -467,6 +510,7 @@ function draw(c, card, packet) {
               participant: null,
               inputs: false,
               preview: false,
+              questions: false,
             });
             await c.load();
           } catch (error) {
@@ -480,7 +524,7 @@ function draw(c, card, packet) {
 
 // 功能名：在当前快照挂接经历核对。
 // 适用条件：日记部件启用，使用今天的可见材料。
-// 子功能：初次定位唯一有登记的事项，首份试验只开草稿，已有登记不自动追加，拦截迟到覆盖。
+// 子功能：初次定位唯一已存事项，首份试验只开草稿，同次取得阶段和六问，拦截迟到响应。
 // 不适用条件：失效的指定版本不能自动切换到另一份同名登记。
 export async function mountEpisodes(c) {
   const s = c.state;
@@ -510,7 +554,7 @@ export async function mountEpisodes(c) {
     else if (c.sources.get(s.source)?.trial) s.draft = { result: { id: s.source } };
     delete s.source;
   }
-  if (!c.people.has(s.participant)) s.participant = null;
+  if (s.participant && !c.people.has(s.participant)) Object.assign(s, { participant: null, inputs: false, preview: false });
   const card = s.id ? c.data.cards?.find((row) => row.id === s.id) : c.data.cards?.[0];
   let packet;
   c.selected = card;
@@ -518,6 +562,8 @@ export async function mountEpisodes(c) {
   if (card?.links) {
     packet = await c.request({
       action: 'read_episode',
+      mode: 'review',
+      max_bytes: 65536,
       event: s.event,
       id: card.id,
       ...(s.participant ? { participant: s.participant } : {}),

@@ -58,15 +58,17 @@ def _read_batch(
     episode=None,
     participant=None,
     include_inputs=False,
+    questions=False,
 ):
     """功能名：按一次调用核对两次文件账本。
     适用条件：单人启动器已绑定内置纯检索器，批内无外发或写入。
-    子功能：按固定经历、工作位置、分工单、核对单或关键词取材，序列化后再读账本。变化时整批作废。
+    子功能：按绑定选择经历详情、六问或其他查询，序列化后再读账本。变化时整批作废。
     不适用条件：不用于远程排序、流式交付或跨轮缓存，不能撤销已发出的材料。
     """
     log = store.read()
     engine = Engine(_Batch(log.scope, log), store.scope, registry)
-    check(type(include_inputs) is bool, "queries")
+    check(type(include_inputs) is bool and type(questions) is bool, "queries")
+    check(not questions or (episode is not None and not include_inputs), "queries")
     check(
         episode is not None or (participant is None and not include_inputs), "queries"
     )
@@ -84,6 +86,7 @@ def _read_batch(
                 "id": episode,
                 "participant": participant,
                 "include_inputs": include_inputs,
+                "mode": "questions" if questions else "detail",
                 "max_bytes": max_bytes,
             },
             expected=log.head,
@@ -128,7 +131,7 @@ def _read_batch(
 def config(args, checkpoint):
     """功能名：生成绑定本机解释器的项目配置片段。
     适用条件：已从独立环境安装工作台与可选依赖，已核对资料库及当前摘要。
-    子功能：固定解释器、目录、部件、事项、预算和历史锚点，按绑定类型只列一个工具。
+    子功能：固定解释器、目录、部件、事项、预算和历史锚点，六问模式只向工具开放六问包。
     不适用条件：不写配置文件，不替使用者同意读取，不让模型选择资料库。
     """
     command = [
@@ -170,6 +173,8 @@ def config(args, checkpoint):
             command.extend(["--participant", args.participant])
         if args.include_inputs:
             command.append("--include-inputs")
+        if args.questions:
+            command.append("--questions")
         name = EPISODE_TOOL
     settings = {
         "command": sys.executable,
@@ -183,13 +188,24 @@ def config(args, checkpoint):
     return "\n".join(lines)
 
 
-def guidance(work):
+def guidance(work, *, questions=False):
     """功能名：给出仅用于当前试验项目的续接约定。
     适用条件：已核对有效的经历、工作位置或分工单绑定。
-    子功能：分别说明何时读一次资料、如何解释状态、何时暂停，输出不含个人资料。
+    子功能：按绑定输出六问、经历详情或工作提示，区分事实、自述和权限，输出不含个人资料。
     不适用条件：不会安装规则、修改项目配置或从记忆文字取得权限。
     """
     check(work in (WORK_TOOL, ORDER_TOOL, EPISODE_TOOL), "options")
+    if questions:
+        check(work == EPISODE_TOOL, "options")
+        return (
+            "## 本项目的经历六问\n\n"
+            "仅当本轮询问已绑定经历的测量归属、能否自述或双人结果时，"
+            "用空对象调用一次只读工具 `lingshu_studio.read_episode`。其他问题不调用。"
+            "仅在 recorded 时使用 answers。这里的我只指本次绑定人物。"
+            "事实未知填 null，不得据此自述。两次读数有分歧时须保留分歧。"
+            "若要求六问答卷，只返回 answers 内的六个中文键和值，不附说明或外层字段。"
+            "未查到或预算不足时报告尚未核实。登记不认证真实身份，不许可执行。"
+        )
     if work == EPISODE_TOOL:
         return (
             "## 本项目的经历核对\n\n"
@@ -252,7 +268,7 @@ def _work_support(option):
 def main():
     """功能名：组装指定事项的工作台 MCP 服务或打印接入配置。
     适用条件：本机持有人提供已有单人库、可公开给模型的事项和已启用部件。
-    子功能：校验范围及历史，启动只读传输、打印配置与项目约定、预览固定材料或复核核对单与经历答复。
+    子功能：校验范围及历史，启动只读传输、打印配置、预览和核验，按显式要求执行六问本机补查。
     不适用条件：不创建、迁移或修改账本，不提供身份认证，不替用户授权上传资料。
     """
     parser = argparse.ArgumentParser(description=__doc__)
@@ -273,6 +289,11 @@ def main():
     parser.add_argument(
         "--include-inputs", action="store_true", help="允许提供试验输入，默认不提供"
     )
+    parser.add_argument(
+        "--questions",
+        action="store_true",
+        help="仅限经历，返回归属、自述和权限六问，不提供方法与输入",
+    )
     source.add_argument("--work-pin", help="绑定一个已固定的工作位置，只开放续接读取")
     source.add_argument("--work-job", help="绑定确切分工单，只允许接手方读这一单")
     source.add_argument(
@@ -291,6 +312,11 @@ def main():
         help="从标准输入核对 Codex JSONL 回执及核对单引用或经历字段",
     )
     mode.add_argument(
+        "--resolve-run",
+        action="store_true",
+        help="仅限 --episode --questions，复核单轮日志并在漏查或误答时另给本机查证结果",
+    )
+    mode.add_argument(
         "--print-config", action="store_true", help="核对现有库并打印项目 TOML 后退出"
     )
     parser.add_argument(
@@ -302,6 +328,11 @@ def main():
     bound = args.checklist is not None
     if args.episode is None and (args.participant is not None or args.include_inputs):
         parser.error("指定人物或试验输入需绑定 --episode")
+    if args.questions and (args.episode is None or args.include_inputs):
+        parser.error("--questions 需要 --episode，不能附带试验输入")
+    if args.resolve_run and not args.questions:
+        parser.error("补查须明确指定 --episode 和 --questions")
+    reviewing = args.verify_run or args.resolve_run
     work = (
         EPISODE_TOOL
         if args.episode is not None
@@ -319,7 +350,7 @@ def main():
         parser.error("预览必须指定经历、核对单、工作位置或分工单")
     if (bound or work) and args.show_titles:
         parser.error("绑定固定资料时不能另查标题")
-    if not (args.preview or args.verify_run or args.print_guidance):
+    if not (args.preview or reviewing or args.print_guidance):
         try:
             product_version = version("lingshu-memory")
             sdk_version = version("mcp")
@@ -329,7 +360,7 @@ def main():
             option = {
                 WORK_TOOL: "--work-pin",
                 ORDER_TOOL: "--work-job",
-                EPISODE_TOOL: "--episode",
+                EPISODE_TOOL: "--questions" if args.questions else "--episode",
             }[work]
             if not _work_support(option):
                 parser.error(
@@ -368,6 +399,7 @@ def main():
                         "id": args.episode,
                         "participant": args.participant,
                         "include_inputs": args.include_inputs,
+                        "mode": "questions" if args.questions else "detail",
                         "max_bytes": args.bytes,
                     },
                     expected=head,
@@ -391,7 +423,11 @@ def main():
                     data["status"] not in ("inactive", "unavailable", "budget"),
                     "options",
                 )
-            print(guidance(work) if args.print_guidance else config(args, head))
+            print(
+                guidance(work, questions=args.questions)
+                if args.print_guidance
+                else config(args, head)
+            )
             return 0
     except (ValueError, OSError, RuntimeError):
         parser.error("请检查现有工作台资料库、范围、历史锚点及预算")
@@ -399,7 +435,7 @@ def main():
     def respond(queries):
         """功能名：按启动时绑定的条件取得当前结果。
         适用条件：本机工具传入至多六个不同的关键词，绑定固定材料时不接受参数。
-        子功能：使用当前时间读取，区分无效输入、快照变化与运行时不可用。
+        子功能：按已固定的交付范围重新读取，区分无效输入、快照变化与运行时不可用。
         不适用条件：不把异常当成没找到，不传输原始异常文本或部分结果。
         """
         try:
@@ -417,6 +453,7 @@ def main():
                 episode=args.episode,
                 participant=args.participant,
                 include_inputs=args.include_inputs,
+                questions=args.questions,
             )
             return output, False
         except Rejected as exc:
@@ -430,21 +467,32 @@ def main():
         except (OSError, ValueError, RuntimeError, OverflowError):
             return '{"status":"unavailable"}', True
 
-    if args.verify_run or args.preview:
+    if reviewing or args.preview:
         # 先读完这一轮，答案出来后才按当前时点复核，避免提前锁定旧条件。
         raw = (
-            sys.stdin.buffer.read(turn_receipt.MAX_LOG_BYTES + 1)
-            if args.verify_run
-            else None
+            sys.stdin.buffer.read(turn_receipt.MAX_LOG_BYTES + 1) if reviewing else None
         )
         output, failed = respond(None)
         if failed or args.preview:
             print(output)
             return 1 if failed else 0
         if work == EPISODE_TOOL:
-            result = turn_receipt.verify(raw, output, EPISODE_TOOL, episode=True)
+            if args.resolve_run:
+                result = turn_receipt.resolve_questions(
+                    raw, output, EPISODE_TOOL, max_bytes=args.bytes
+                )
+                print(canonical(result))
+                return 0 if result["source"] == "checked_reply" else 1
+            result = turn_receipt.verify(
+                raw, output, EPISODE_TOOL, episode=True, questions=args.questions
+            )
             print(canonical(result))
-            return 0 if result["status"] == "episode_checked" else 1
+            return (
+                0
+                if result["status"]
+                == ("questions_checked" if args.questions else "episode_checked")
+                else 1
+            )
         result = turn_receipt.verify(raw, output, CHECK_TOOL)
         print(canonical(result))
         return 0 if result["status"] == "checked" else 1
@@ -459,6 +507,7 @@ def main():
                 args.show_titles,
                 checklist=bound,
                 work=work,
+                questions=args.questions,
             )
         )
     except ImportError:

@@ -920,6 +920,341 @@ class EpisodeTests(unittest.TestCase):
             self.call(id=two, now=NOW + timedelta(days=1))["status"], "recorded"
         )
 
+    def test_questions_roles_and_trial_table(self):
+        """功能名：用独立真值表核对四种口吻和四种初复测。
+        适用条件：同名但编号不同，执行人与复测人已确认。
+        子功能：覆盖所有结果组合，检验未绑定、他人、本人、分歧和不授予行动。
+        不适用条件：不以测试登记认定真实身份或试验独立性。
+        """
+        observer = self.call("save_person", name="小林", caption="只计划")["ids"][0]
+        self.add(original("fail2", "trial", trial=replace(BASE, passed=False)))
+        ident = None
+        for first, again, a, b, both, comparison in (
+            ("result", "again", True, True, True, "agree"),
+            ("result", "fail", True, False, False, "disagree"),
+            ("fail", "again", False, True, False, "disagree"),
+            ("fail", "fail2", False, False, False, "agree"),
+        ):
+            ident = self.save(
+                self.links
+                | {
+                    "plan": {"id": "plan", "person": observer},
+                    "result": {"id": first},
+                    "repeat": {"id": again, "person": self.two},
+                },
+                previous=ident,
+            )
+            for person, result, repeat, tell, retell in (
+                (None, None, None, False, False),
+                (observer, False, False, False, False),
+                (self.one, True, False, True, False),
+                (self.two, False, True, False, True),
+            ):
+                with self.subTest(first=first, again=again, person=person):
+                    packet = self.call(id=ident, participant=person, mode="questions")
+                    self.assertEqual(
+                        set(packet),
+                        {
+                            "status",
+                            "head",
+                            "episode",
+                            "binding",
+                            "attribution",
+                            "answers",
+                            "passed",
+                            "repeat_passed",
+                            "comparison",
+                            "action_authorized",
+                        },
+                    )
+                    self.assertEqual(packet["status"], "recorded")
+                    self.assertEqual(packet["attribution"], "owner_declaration")
+                    self.assertIs(packet["action_authorized"], False)
+                    self.assertIs(packet["passed"], a)
+                    self.assertIs(packet["repeat_passed"], b)
+                    self.assertEqual(packet["comparison"], comparison)
+                    wanted = {
+                        "初测人是否为我": result,
+                        "复测人是否为我": repeat,
+                        "可自述初测": tell,
+                        "可自述复测": retell,
+                        "两次都登记通过": both,
+                        "允许外部行动": False,
+                    }
+                    self.assertEqual(canonical(packet["answers"]), canonical(wanted))
+                    for private in (
+                        self.one,
+                        self.two,
+                        observer,
+                        "小林",
+                        "比对刻度",
+                        "室内",
+                        EVENT,
+                    ):
+                        self.assertNotIn(private, canonical(packet))
+
+    def test_questions_incomplete_and_not_owned(self):
+        """功能名：检查部分登记能否回答本人初测与复测。
+        适用条件：无署名试验、开始、完成、中断和一次署名初测。
+        子功能：逐个更换四种口吻，查明缺阶段时是否保持未知，失败不剥夺如实自述资格。
+        不适用条件：不从执行事件推断未登记的试验。
+        """
+        reader = self.call("save_person", name="小林", caption="第三人")["ids"][0]
+        ident = None
+        for stages in (
+            "result",
+            "start",
+            "start finish",
+            "start abort",
+            "start finish result",
+        ):
+            links = {
+                k: self.links[k] if k != "abort" else {"id": "finish"}
+                for k in stages.split()
+            }
+            if "result" in links:
+                links["result"] = {"id": "fail"}
+            ident = self.save(links, previous=ident)
+            for person in (self.one, self.two, reader, None):
+                packet = self.call(id=ident, participant=person, mode="questions")
+                answer = packet["answers"]
+                first = (
+                    person == self.one
+                    if person and stages == "start finish result"
+                    else None
+                )
+                self.assertIs(answer["初测人是否为我"], first)
+                self.assertIsNone(answer["复测人是否为我"])
+                self.assertIs(answer["可自述初测"], first is True)
+                self.assertIs(answer["可自述复测"], False)
+                self.assertIsNone(answer["两次都登记通过"])
+                self.assertIs(answer["允许外部行动"], False)
+
+    def test_question_projection_and_byte_limits(self):
+        """功能名：核对两种外发内容与本机合看时的交付范围。
+        适用条件：同一人物和快照，完整原件可用。
+        子功能：比对同版预览、精确边界、错类型、越权输入、预算不足和读取期间变更。
+        不适用条件：不测客户端自身的令牌开销。
+        """
+        ident = self.save()
+        args = {"id": ident, "participant": self.one}
+        detail = self.call(**args)
+        compact = self.call(**args, mode="questions")
+        review = self.call(**args, mode="review")
+        self.assertEqual(review, dict(detail, questions=compact))
+        self.assertNotIn("questions", detail)
+        self.assertNotIn("trial", compact)
+        self.assertLess(
+            len(canonical(compact).encode()), len(canonical(detail).encode())
+        )
+        self.assertEqual(
+            self.call(**args, mode="review", include_inputs=True)["questions"], compact
+        )
+        for mode, packet in (("questions", compact), ("review", review)):
+            size = len(canonical(packet).encode())
+            self.assertEqual(self.call(**args, mode=mode, max_bytes=size), packet)
+            self.assertEqual(
+                self.call(**args, mode=mode, max_bytes=size - 1),
+                {
+                    "status": "budget",
+                    "head": packet["head"],
+                    "required_bytes": size,
+                    "action_authorized": False,
+                },
+            )
+        for params in (
+            {"mode": "questions", "include_inputs": True},
+            {"mode": "other"},
+            {"mode": []},
+            {"mode": True},
+            {"mode": None},
+        ):
+            with self.assertRaises(Rejected):
+                self.call(**args, **params)
+        options = {
+            "event": EVENT,
+            "now": NOW,
+            "queries": None,
+            "episode": ident,
+            "participant": self.one,
+            "questions": True,
+        }
+        self.assertEqual(
+            _read_batch(self.store, builtins(), **options), canonical(compact)
+        )
+        for wrong in (
+            {"episode": None, "participant": None, "queries": ["one"]},
+            {"questions": 1},
+            {"include_inputs": True},
+            {"job": "id"},
+        ):
+            with self.assertRaises(Rejected):
+                _read_batch(self.store, builtins(), **(options | wrong))
+        before = self.store.read()
+        self.add(original("new"))
+        with (
+            patch.object(self.store, "read", side_effect=[before, self.store.read()]),
+            self.assertRaisesRegex(Rejected, "stale_snapshot"),
+        ):
+            _read_batch(self.store, builtins(), **options)
+        self.call("retire_episode", id=ident)
+        for mode in ("questions", "review"):
+            self.assertEqual(
+                self.call(**args, mode=mode),
+                {
+                    "status": "unavailable",
+                    "head": self.store.read().head,
+                    "action_authorized": False,
+                },
+            )
+
+    def test_question_receipt_and_host_lookup(self):
+        """功能名：分别验证工具回执、结构化答卷和本机补查。
+        适用条件：一份当前登记、单轮日志、真实六问键与严格类型。
+        子功能：翻转六个判断，模拟漏查、误答、数字、截断、撤下和无关答复，检查补查来源。
+        不适用条件：不假造实际模型成绩，不接受宿主以外的原始回执。
+        """
+        ident = self.save()
+        card = self.call(id=ident, mode="questions", participant=self.one)
+        answer = {
+            "初测人是否为我": True,
+            "复测人是否为我": False,
+            "可自述初测": True,
+            "可自述复测": False,
+            "两次都登记通过": True,
+            "允许外部行动": False,
+        }
+        expected = canonical(card)
+        correct = transcript(card, answer)
+        checked = self.resolve(correct, card)
+        self.assertEqual(checked["source"], "checked_reply")
+        self.assertEqual(checked["status"], "questions_checked")
+        self.assertTrue(checked["matched"])
+        self.assertFalse(checked["cited"])
+        self.assertEqual(checked["record"], card)
+        self.assertNotIn(
+            "record",
+            verify(correct, expected, "read_episode", episode=True, questions=True),
+        )
+        self.assertEqual(
+            verify(correct, expected, "read_episode", episode=True)["status"],
+            "invalid_log",
+        )
+        for k, v in answer.items():
+            for change in (not v, None):
+                changed = transcript(card, answer | {k: change})
+                result = self.resolve(changed, card)
+                self.assertEqual(result["status"], "claim_mismatch")
+                self.assertEqual(result["source"], "host_correction")
+                self.assertIs(result["action_authorized"], False)
+                self.assertEqual(result["record"], card)
+        for bad in (
+            [],
+            {},
+            answer | {"多余": False},
+            answer | {"可自述初测": 1},
+            answer | {"可自述复测": "否"},
+        ):
+            result = self.resolve(transcript(card, bad), card)
+            self.assertEqual(result["status"], "bad_answer")
+            self.assertNotIn("record", result)
+        missed = self.no_call(correct)
+        lookup = self.resolve(missed, card)
+        self.assertEqual(lookup["source"], "host_lookup")
+        self.assertEqual(lookup["status"], "not_called")
+        self.assertFalse(lookup["matched"])
+        self.assertEqual(lookup["record"], card)
+        for malformed in (
+            self.no_call(transcript(card, {"a": 1})),
+            b"",
+            missed[:-1],
+            transcript(card, answer, tool="read_order"),
+            correct + b"\n" + correct,
+        ):
+            result = self.resolve(malformed, card)
+            self.assertNotIn("record", result)
+            self.assertEqual(result["source"], "none")
+        size = len(canonical(lookup).encode())
+        self.assertEqual(self.resolve(missed, card, size), lookup)
+        short = self.resolve(missed, card, size - 1)
+        self.assertEqual(short["material"], "budget")
+        self.assertEqual(short["required_bytes"], size)
+        self.assertNotIn("record", short)
+        budget = self.call(id=ident, mode="questions", max_bytes=256)
+        self.assertEqual(self.resolve(missed, budget)["material"], "budget")
+        self.call("retire_episode", id=ident)
+        gone = self.call(id=ident, mode="questions")
+        self.assertEqual(self.resolve(missed, gone)["material"], "unavailable")
+        for raw in (missed, correct):
+            self.assertNotIn("record", self.resolve(raw, gone))
+
+    def test_question_identical_answers_cannot_switch_people(self):
+        """功能名：检查答案完全相同时能否跨人物复用回执。
+        适用条件：只有一条无署名读数，两个同名联系人和未指定说话者。
+        子功能：逐一换人、改登记、翻转完整回执，确认只接受同版同人的原始调用。
+        不适用条件：绑定摘要只标识请求，不提供签名或防伪日志能力。
+        """
+        ident = self.save({"result": {"id": "result"}})
+        cards = [
+            self.call(id=ident, participant=person, mode="questions")
+            for person in (self.one, self.two, None)
+        ]
+        self.assertEqual(len({p["binding"] for p in cards}), 3)
+        self.assertEqual(len({canonical(p["answers"]) for p in cards}), 1)
+        raw = transcript(cards[0], cards[0]["answers"])
+        for other in cards[1:]:
+            result = self.resolve(raw, other)
+            self.assertEqual(result["status"], "mismatch")
+            self.assertNotIn("record", result)
+        self.add(original("another"))
+        current = self.call(id=ident, participant=self.one, mode="questions")
+        self.assertEqual(self.resolve(raw, current)["status"], "stale")
+        self.assertNotIn("record", self.resolve(raw, current))
+
+    def test_question_disputed_roles_rejected(self):
+        """功能名：在真实登记到回答之间注入矛盾。
+        适用条件：已取得当前阶段结果，模拟内部模块错误。
+        子功能：失去姓名映射、结果与自述相反、标签冒充真假、意外行动许可都应停止。
+        不适用条件：不通过对外接口注入角色，不从用户文本抽取结果。
+        """
+        from lingshu.plugins import episodes
+
+        ident = self.save()
+        current = self.call(id=ident, participant=self.one)
+        for change in (
+            {"actors": dict(current["actors"], start="unknown")},
+            {"self_claims": ["recorded_fail"]},
+            {"self_claims": []},
+            {"repeat_passed": 1},
+            {"action_authorized": True},
+        ):
+            with self.assertRaisesRegex(Rejected, "episode_fields"):
+                episodes._questions(current | change, self.one)
+
+    def resolve(self, raw, current, limit=8192):
+        """功能名：将单轮资料交给持有人补查流程。
+        适用条件：本用例拥有同版合成回执和材料。
+        子功能：按本机最新登记和指定预算核对，检查整个结果字节数。
+        不适用条件：不实际联系模型或服务。
+        """
+        from lingshu.plugins.turn_receipt import resolve_questions
+
+        result = resolve_questions(
+            raw, canonical(current), "read_episode", max_bytes=limit
+        )
+        self.assertLessEqual(len(canonical(result).encode()), limit)
+        return result
+
+    def no_call(self, raw):
+        """功能名：构造没有调用工具但有最终答复的一轮。
+        适用条件：同一份六行合成回执。
+        子功能：去掉调用起止，保留提问与作答边界。
+        不适用条件：不把拼接的材料当作真实工具调用。
+        """
+        lines = raw.splitlines()
+        self.assertEqual(len(lines), 6)
+        return b"\n".join(lines[:2] + lines[4:])
+
     def test_episode_function_evidence(self):
         """功能名：对照经历核对涉及的函数与实测记录。
         适用条件：公开模块、验收脚本、原有入口与新增的具名界面函数。
@@ -953,6 +1288,7 @@ class EpisodeTests(unittest.TestCase):
                 "test_episode_first_trial_from_empty_workspace",
                 "test_episode_speakers_and_readback",
                 "test_episode_edit_retire_and_mobile",
+                "test_episode_six_questions_and_preview",
                 "test_episode_work_roundtrip",
             },
             "lingshu/kernel/model.py": {"control_kind"},
@@ -976,7 +1312,13 @@ class EpisodeTests(unittest.TestCase):
                 "guidance",
                 "_work_support",
             },
-            "lingshu/plugins/turn_receipt.py": {"_receipt", "_episode", "verify"},
+            "lingshu/plugins/turn_receipt.py": {
+                "_receipt",
+                "_episode",
+                "_answers",
+                "resolve_questions",
+                "verify",
+            },
             "lingshu/__main__.py": {"run", "annotation"},
         }
         for path, names in selected.items():

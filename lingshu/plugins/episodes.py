@@ -3,14 +3,17 @@
 from dataclasses import asdict
 
 from ..kernel import Change, Horizon, Ledger, View
-from ..kernel.ledger import canonical
+from ..kernel.ledger import canonical, digest
 from ..kernel.model import check, key
 from .catalog_records import annotation
 from .episode_records import ACTORS, KIND, ROLES, Register, source_roles
 
 READ = {
     "episodes": (set(), {"event"}),
-    "read_episode": ({"event", "id"}, {"participant", "include_inputs", "max_bytes"}),
+    "read_episode": (
+        {"event", "id"},
+        {"participant", "include_inputs", "max_bytes", "mode"},
+    ),
 }
 WRITE = {
     "save_episode": ({"event", "links", "token", "previous"}, set()),
@@ -72,15 +75,79 @@ def _facts(book, links, participant, include_inputs):
     }
 
 
-def packet(view, event, id, *, participant=None, include_inputs=False, max_bytes=4096):
+def _questions(data, participant):
+    """功能名：把当前登记转为六项可核对的判断。
+    适用条件：持有人已固定版本和可选人物，原件都可读，阶段关系已验证。
+    子功能：从试验和相对角色定归属，另核自述与结果，保留两次标签和绑定摘要。
+    不适用条件：不推测缺失结果，不认证身份，不把可转述变成行动许可。
+    """
+    first = data["trial"]["passed"] if data["trial"] else None
+    second = data["repeat_passed"]
+    facts, permissions = [], []
+    for role, stage, prefix, result in (
+        ("start", "result", "recorded_", first),
+        ("repeat", "repeat", "repeat_", second),
+    ):
+        actor = data["actors"][role]
+        check(
+            (stage in data["stages"]) == (result is not None)
+            and (result is None or type(result) is bool)
+            and actor in ("same", "other", "unknown", "unbound"),
+            "episode_fields",
+        )
+        same = None
+        if result is not None and actor in ("same", "other"):
+            same = actor == "same"
+        tags = [value for value in data["self_claims"] if value.startswith(prefix)]
+        expected = [prefix + ("pass" if result else "fail")] if same is True else []
+        check(tags == expected, "episode_fields")
+        facts.append(same)
+        permissions.append(bool(tags))
+    check(data["action_authorized"] is False, "episode_fields")
+    return {
+        "head": data["head"],
+        "episode": data["episode"],
+        "status": "recorded",
+        "attribution": data["attribution"],
+        # 同一份匿名试验换人时六项判断可能完全相同。摘要只用于区分绑定。
+        "binding": digest(["questions-v1", data["head"], data["episode"], participant])[
+            :32
+        ],
+        "passed": first,
+        "repeat_passed": second,
+        "comparison": data["comparison"],
+        "action_authorized": False,
+        "answers": {
+            "初测人是否为我": facts[0],
+            "复测人是否为我": facts[1],
+            "可自述初测": permissions[0],
+            "可自述复测": permissions[1],
+            "两次都登记通过": None if second is None else first and second,
+            "允许外部行动": False,
+        },
+    }
+
+
+def packet(
+    view,
+    event,
+    id,
+    *,
+    participant=None,
+    include_inputs=False,
+    max_bytes=4096,
+    mode="detail",
+):
     """功能名：交付一张指定经历的有限答复。
     适用条件：宿主固定事项、登记版本和可选人物，使用本次快照。
-    子功能：核对所有引用与开关，按规范编码整体计费，隐去姓名、正文、来源号和其他经历。
+    子功能：按需交出原有阶段、六问或两者同版预览，按整体编码计费，隐去姓名、正文与来源号。
     不适用条件：不做身份认证，不从不完整登记中摘取局部结论，不授予行动权限。
     """
     check(key(id) and (participant is None or key(participant)), "episode_unavailable")
     check(type(max_bytes) is int and 256 <= max_bytes <= 65536, "budget")
     check(type(include_inputs) is bool, "fields")
+    check(type(mode) is str and mode in ("detail", "questions", "review"), "fields")
+    check(not include_inputs or mode != "questions", "fields")
     book = Register(view, event)
     links = book.cards.get(id)
     base = {"head": view.head, "action_authorized": False}
@@ -92,6 +159,9 @@ def packet(view, event, id, *, participant=None, include_inputs=False, max_bytes
         "status": "recorded",
         **_facts(book, links, participant, include_inputs),
     }
+    if mode != "detail":
+        short = _questions(data, participant)
+        data = short if mode == "questions" else dict(data, questions=short)
     size = len(canonical(data).encode("utf-8"))
     if size > max_bytes:
         return {**base, "status": "budget", "required_bytes": size}

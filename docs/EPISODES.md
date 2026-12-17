@@ -44,7 +44,7 @@ flowchart LR
 | 苏桐 | 我完成了操作，初测记录为通过 |
 | 陈砚 | 我做了复测，复测记录为未通过 |
 
-三种口吻都应保留同一个分歧。点击时间线里的「复测记录」核对原文，再展开「Codex 可读内容」。对照页面中的人物和来源，看看哪些字段只在本机出现。允许附带输入的复选框只改变本次预览。切换人物和预览不会修改登记。
+三种口吻都应保留同一个分歧。先看下方六个问题。没有指定人物时，初测者是不是本人为“未知”，能否以本人自述为“否”。换到陈砚，复测没有通过，他仍可以说是自己测过。点击时间线里的「复测记录」核对原文，再展开「Codex 可读内容」。对照页面中的人物和来源，看看哪些字段只在本机出现。预览范围可切到「仅六问与两次结果」。只有阶段详情可以附试验输入。换人或换范围会清空附带输入的选择。切换人物和预览不会修改登记或已启动的工具。
 
 **小结**　像交接一本实验记录簿，接班人能继承结论和下一步。说“我做过”还要有当时的角色记录，并且说话者确实对应那个人物。
 
@@ -151,11 +151,11 @@ sequenceDiagram
 python -I -X utf8 -B -m lingshu.codex_mcp --workspace ./trial-copy --event "雨量杯校准" --episode episode-EXAMPLE --preview
 ```
 
-保留前面的参数，分别把最后一项改为 `--print-config` 和 `--print-guidance`，核对项目配置片段和可选的项目说明。配置含本机目录、事项、登记及可选人物编号，不要公开。每次绑定只提供 `read_episode` 一个无参数工具。模型不能改查人物、追加输入或写入。首次试用可直接运行[跨进程验收](EPISODE_TESTS.md)，无需填写示意编号。
+保留前面的参数，分别把最后一项改为 `--print-config` 和 `--print-guidance`，核对项目配置片段和可选的项目说明。配置含本机目录、事项、登记及可选人物编号，不要公开。需要下节的六问时，预览、配置、项目说明和核验应使用同样的 `--questions` 参数。每次绑定只提供 `read_episode` 一个无参数工具。模型不能改查人物、追加输入或写入。首次试用可直接运行[跨进程验收](EPISODE_TESTS.md)，无需填写示意编号。
 
 **小结**　默认没有绑定说话者。`actors` 中的 `same`、`other`、`unknown`、`unbound` 分别表示指定人物、另一人、缺少人物登记、未指定说话者。只有 `self_claims` 中的项目可用选定人物的口吻转述。不能据此把人物经历归到模型自己身上。
 
-## 五　接口和验证范围
+## 五　接口与默认答卷
 
 持有人入口是 `lingshu work`，沿用[工作记忆的请求方式](WORKING.md)，从标准输入读一个对象并核对 `--expected`。外部只读工具没有以下管理权限。
 
@@ -164,7 +164,7 @@ python -I -X utf8 -B -m lingshu.codex_mcp --workspace ./trial-copy --event "雨�
 | `episodes` | 无 | 可选 `event`，不选只列事项。`saved_events` 标出有登记的事项。选后给出本机材料、人物、登记和不可用的管理编号 |
 | `save_episode` | `event`、`previous`、`links`、`token` | 新建时前版填 `null`。修改需当前编号，成功后取回执 `ids` 中的新编号 |
 | `retire_episode` | `event`、`id`、`token` | 撤下管理记录，保留原件 |
-| `read_episode` | `event`、`id` | 可选 `participant`、`include_inputs`、`max_bytes`，按标准编码计费。持有人默认 4096 字节，适配器默认 8192 字节，上限 65536，下限 256 |
+| `read_episode` | `event`、`id` | 可选 `participant`、`include_inputs`、`mode`、`max_bytes`，按标准编码计费。持有人默认 4096 字节，适配器默认 8192 字节，上限 65536，下限 256 |
 
 `links` 是阶段到引用的映射。每个引用都有 `id`。仅阅读、计划、开始与复测可另给 `person`。例如持有人只找到一张没有署名的试验表，可以按下列方式登记。原件编号须取自自己的本机清单。
 
@@ -194,3 +194,101 @@ flowchart LR
 核对答卷时，把同一启动参数最后一项改成 `--verify-run`，通过标准输入提供一轮原始 Codex 事件流。要求答卷只包含 `episode`、`stages`、`actors`、`execution`、`self_claims`、`repeat_passed`、`comparison` 和 `passed`。最后一项取自 `trial.passed`，无试验填 `null`。数组按工具原顺序。原始日志可能包含私密内容，请留在本机。
 
 **小结**　`episode_checked` 表示本轮工具回执与当前资料逐字一致，并且答卷中指定的八项一致。`claim_mismatch` 表示引用正确但答案字段不符。原有核对单的 `checked` 仍限于回执和直接引用。两种检查都不能证明模型理解了材料、自由回答正确，或日志没有被伪造。
+
+## 六　哪些问题可以在本机直接查清
+
+像在实验簿里核对签字，先由持有人选定本次试验和要用谁的口吻。已有登记时，可以在工作台直接看答案，或者运行本机预览。两种方法都不调用模型。
+
+```sh
+python -I -X utf8 -B -m lingshu.codex_mcp --workspace ./trial-copy --event "雨量杯校准" --episode episode-EXAMPLE --questions --preview
+```
+
+需要指定人物时再加 `--participant` 和对应编号。少填人物就保留未知。六问不接受 `--include-inputs`。在持有人 `read_episode` 请求里，`mode` 默认 `detail`，保留原有字段。`questions` 单独返回六问包。`review` 在详情上增加同版 `questions`，用于本机页面一次核对两种范围，按合计字节计费。模型不能在工具参数中选择范围。
+
+| 问题 | 用哪一项登记 | 如何解释 |
+|---|---|---|
+| 初测人是否为我 | 初测原件、已有执行者、本次人物 | 同一人填 `true`，确认为别人填 `false`，缺项填 `null` |
+| 复测人是否为我 | 复测原件与对应人物 | 用同样的三种判断。不能用初测者代替复测者 |
+| 可自述初测 | 对应结果是否在允许转述的经历中 | 必须有本人登记。未通过时仍可如实说“我测过，结果没通过” |
+| 可自述复测 | 同上，只查复测 | 没有足够依据就填 `false` |
+| 两次都登记通过 | 初测和复测的结果 | 两份都有才比较，缺一次填 `null`，相反的结果仍保留 |
+| 允许外部行动 | 本次接口授予的权限 | 恒为 `false`。任何实际行动均需另外授权 |
+
+`answers` 只含这六个中文键。外层的 `passed`、`repeat_passed`、`comparison` 用于看清是哪次未通过。还会保留账本摘要、登记编号、持有人声明标记、状态、行动限制和 `binding`。最后一项用于区分同一登记在同一版本下的不同人物选择。它是按版本和编号计算的摘要，不能用于鉴别真人、隐藏低熵编号或证明日志真实。同版同人的重复回放不能靠它鉴别。
+
+```mermaid
+flowchart LR
+    A[持有人选定登记与可选人物] --> B{当前原件能否读全}
+    B -->|不能| S[停止并报告缺口]
+    B -->|能| C[同版核对两次结果和人物]
+    C --> D{要看哪些材料}
+    D -->|只看六问| E[六项判断与两次结果]
+    D -->|查看阶段| F[阶段、口吻与试验方法]
+    E --> G{实际字节够吗}
+    F --> G
+    G -->|够| H[交付所选资料]
+    G -->|不足| S
+    classDef input fill:#e0edff,stroke:#366ca8,color:#16395c
+    classDef judge fill:#fff0ce,stroke:#976019,color:#613910
+    classDef step fill:#e4f5ed,stroke:#347957,color:#173e30
+    classDef output fill:#ede5fa,stroke:#7958a6,color:#402369
+    classDef compare fill:#fce5e2,stroke:#b05142,color:#672b23
+    class A input
+    class B,D judge
+    class C,E,F step
+    class G compare
+    class H,S output
+```
+
+**小结**　六问省去方法、输入、姓名和整段经历。短记录上，额外的六个问题可能使返回文本更长。用预览的实际字节判断预算。
+
+## 七　如果接手会话跳过了查证
+
+先用上节参数打印配置和项目说明。让接手会话只交 `answers` 内的六个键值，无须复制外层字段。需要追查时，在启动器里把一轮可信的原始 Codex JSONL 字节送入标准输入。选项、人物和目录须与交付时一致。原始日志只在本机处理。
+
+| 在 `--episode`、`--questions` 之后选择 | 能得到什么 |
+|---|---|
+| `--preview` | 直接用当前登记回答，不需要原始会话 |
+| `--verify-run` | 只核对工具调用和答卷，输出状态，不附本机结论 |
+| `--resolve-run` | 显式要求本机查证。保留原始分数，在允许的情况下另给 `record` 和 `source` |
+
+```mermaid
+flowchart TD
+    A[收到本轮日志] --> B{日志和六问格式可核对吗}
+    B -->|不能| X[不提供登记]
+    B -->|能| C{有真实工具调用吗}
+    C -->|未调用| L[保留未调用，本机补查]
+    C -->|有| D{回执与当前指定登记一致吗}
+    D -->|无效、错人或过期| X
+    D -->|一致| E{六项均相符吗}
+    E -->|相符| F[答卷核验通过]
+    E -->|有误| G[保留错答，本机校正]
+    L --> H{完整结果可用且未超预算吗}
+    F --> H
+    G --> H
+    H -->|是| K[附上当前登记并标注来源]
+    H -->|否| X
+    classDef input fill:#e0edff,stroke:#366ca8,color:#16395c
+    classDef judge fill:#fff0ce,stroke:#976019,color:#613910
+    classDef step fill:#e4f5ed,stroke:#347957,color:#173e30
+    classDef output fill:#ede5fa,stroke:#7958a6,color:#402369
+    classDef compare fill:#fce5e2,stroke:#b05142,color:#672b23
+    class A input
+    class B,C,H judge
+    class L,F,G step
+    class D,E compare
+    class X,K output
+```
+
+只有 `questions_checked` 能通过六问核验。`matched` 只说明本轮工具回执与当前重读一致。六问答卷不要求直接引用编号，因此 `cited` 保留为假。八字段与六问使用各自的验证方式，不能交叉算通过。
+
+| 补查时的 `source` | 原始 `status` | 含义 |
+|---|---|---|
+| `checked_reply` | `questions_checked` | 已取得本轮材料，六项匹配。退出码 0 |
+| `host_lookup` | `not_called` | 有完整的六问答卷但没调工具。宿主单独给出当前结论，退出码 1 |
+| `host_correction` | `claim_mismatch` | 回执正确，六项中有值不符。给出当前结论，退出码 1 |
+| `none` | 见实际状态与可能的 `material` | 没有可交付的补查结果，退出码 1。没有 `record` 时不使用旧资料 |
+
+六问格式必须精确。真假、空值、数字和字符串各自不同。无关文字、重复键、截断日志、错工具、多人切换后的过时回执都不会触发材料交付。预算先检查只读工具内容，补查时再检查带来源和判分的整份响应。超出时看 `material=budget` 和 `required_bytes`，不要把缺少材料解释为试验未通过。首次提示可能只覆盖工具包大小。
+
+**小结**　宿主只按本次显式指定的范围查证。在没有实际调用的日志里，程序不能知道用户本来想问哪一件事。题目是否匹配这份绑定须由持有人确定。工具不会扫描其他会话或自动重试模型。补查不能证明模型曾经读过、理解过或正确使用过资料。

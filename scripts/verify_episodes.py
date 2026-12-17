@@ -164,13 +164,15 @@ class Lab:
             **kw,
         )
 
-    def config(self, speaker=None, *, inputs=False):
+    def config(self, speaker=None, *, inputs=False, questions=False):
         """功能名：检查安装包打印的配置、提示与预览。
         适用条件：本次临时库有有效登记，隔离环境安装了可选依赖。
-        子功能：检查唯一工具、当前锚点、人物选择、输入授权和项目说明隐私。
+        子功能：检查唯一工具、当前锚点、人物、六问开关、输入授权和项目说明隐私。
         不适用条件：不安装到用户的项目配置。
         """
         flags = ["--include-inputs"] if inputs else []
+        if questions:
+            flags.append("--questions")
         plain = self.adapter("--print-config", *flags, speaker=speaker)
         cfg = tomllib.loads(plain)["mcp_servers"]["lingshu_studio"]
         require(
@@ -180,6 +182,7 @@ class Lab:
             "config",
         )
         require(("--include-inputs" in cfg["args"]) == inputs, "inputs switch")
+        require(("--questions" in cfg["args"]) == questions, "questions switch")
         require(
             ("--participant" in cfg["args"]) == (speaker is not None),
             "participant switch",
@@ -187,6 +190,7 @@ class Lab:
         guide = self.adapter("--print-guidance", *flags, speaker=speaker)
         require(
             "lingshu_studio." + TOOL in guide
+            and ("answers" in guide) == questions
             and EVENT not in guide
             and self.ident not in guide,
             "guide",
@@ -194,14 +198,124 @@ class Lab:
         return cfg, self.adapter("--preview", *flags, speaker=speaker)
 
 
+def question_check(lab):
+    """功能名：在独立解释器中复算六问并验证漏查与误答。
+    适用条件：已知初测通过、复测未通过的合成库和一位已绑定初测者。
+    子功能：检查预览、字节上限、答卷真值、无调用、本机补查及错绑定拒绝。
+    不适用条件：只使用合成日志，不将独立进程当成真实模型实测。
+    """
+    flags = ["--questions"]
+    raw = lab.adapter("--preview", *flags, speaker=1)
+    packet = json.loads(raw)
+    wanted = {
+        "初测人是否为我": True,
+        "复测人是否为我": False,
+        "可自述初测": True,
+        "可自述复测": False,
+        "两次都登记通过": False,
+        "允许外部行动": False,
+    }
+    require(
+        set(packet["answers"]) == set(wanted)
+        and all(packet["answers"][k] is v for k, v in wanted.items()),
+        "questions",
+    )
+    require(
+        packet["comparison"] == "disagree" and packet["head"] == lab.head, "outcomes"
+    )
+    require(
+        not any(x in raw for x in (PRIVATE, INPUT, "测量刻度", "同名者", *lab.actors)),
+        "limits",
+    )
+    size = len(raw.encode())
+    short = json.loads(
+        lab.adapter("--preview", *flags, "--bytes", str(size - 1), speaker=1)
+    )
+    require(
+        short["status"] == "budget"
+        and short["required_bytes"] == size
+        and "answers" not in short,
+        "cap",
+    )
+    lab.adapter("--preview", "--questions", "--include-inputs", status=2)
+    lab.adapter("--resolve-run", status=2)
+    call = {
+        "type": "mcp_tool_call",
+        "id": "example",
+        "server": "lingshu_studio",
+        "tool": TOOL,
+        "arguments": {},
+        "status": "in_progress",
+    }
+    returned = dict(
+        call, status="completed", result={"content": [{"type": "text", "text": raw}]}
+    )
+    for invoked, truth, expected, origin in (
+        (True, True, "questions_checked", "checked_reply"),
+        (False, True, "not_called", "host_lookup"),
+        (True, False, "claim_mismatch", "host_correction"),
+    ):
+        events = [
+            {"type": "thread.started", "thread_id": "example"},
+            {"type": "turn.started"},
+        ]
+        if invoked:
+            events.extend(
+                [
+                    {"type": "item.started", "item": call},
+                    {"type": "item.completed", "item": returned},
+                ]
+            )
+        reply = wanted if truth else wanted | {"初测人是否为我": None}
+        message = {
+            "type": "agent_message",
+            "id": "answer",
+            "text": json.dumps(reply, ensure_ascii=False),
+        }
+        events.extend(
+            [{"type": "item.completed", "item": message}, {"type": "turn.completed"}]
+        )
+        trace = "\n".join(
+            json.dumps(row, ensure_ascii=False) for row in events
+        ).encode()
+        code = 0 if truth and invoked else 1
+        report = json.loads(
+            lab.adapter("--verify-run", *flags, speaker=1, raw=trace, status=code)
+        )
+        require(
+            report["status"] == expected
+            and report["matched"] is invoked
+            and "record" not in report,
+            "strict",
+        )
+        result = json.loads(
+            lab.adapter("--resolve-run", *flags, speaker=1, raw=trace, status=code)
+        )
+        require(
+            result["status"] == expected
+            and result["source"] == origin
+            and result["record"] == packet,
+            "origin",
+        )
+        if invoked:
+            other = json.loads(
+                lab.adapter("--resolve-run", *flags, speaker=0, raw=trace, status=1)
+            )
+            require(other["status"] == "mismatch" and "record" not in other, "other")
+    require(lab.cli("status")["head"] == lab.head, "read only")
+    print("questions: checked, missed, corrected, speaker switch and byte cap PASS")
+
+
 def acceptance(path):
     """功能名：比较同文异果、换人和受限调阅。
     适用条件：两个新目录中的试验仅改变初测结果，回复按固定字段独立判分。
-    子功能：逐人检查自述、相反结果、输入开关、最小响应、管理保护、预算与重启。
+    子功能：逐人检查自述、相反结果、六问答卷来源、输入开关、最小响应、管理保护和预算。
     不适用条件：不把标签当成事实证明，不评价实际模型。
     """
     for passed in (False, True):
         lab = Lab(path / str(passed), passed=passed)
+        if passed:
+            question_check(lab)
         expected = (
             ["read", "plan"],
             ["start", "finish", "recorded_pass" if passed else "recorded_fail"],
@@ -258,21 +372,25 @@ def acceptance(path):
 async def transport(path):
     """功能名：复核实际只读传输和同一连接中的变更。
     适用条件：隔离解释器安装了待验包和可选传输依赖。
-    子功能：核对工具面、配置和逐字预览，拒绝换人、扩权和写入，撤下后不再交付旧资料。
+    子功能：分别核对阶段和六问的工具描述及预览，拒绝换人、改范围或写入，撤下后停止交付。
     不适用条件：不发起模型请求，不接入真实用户库。
     """
     from mcp.client.session import ClientSession
     from mcp.client.stdio import StdioServerParameters, stdio_client
 
-    for actor in (None, 1):
-        lab = Lab(path / str(actor))
-        cfg, preview = lab.config(actor, inputs=actor is not None)
+    for actor, questions in ((None, False), (1, False), (None, True), (1, True)):
+        lab = Lab(path / f"{actor}-{questions}")
+        cfg, preview = lab.config(
+            actor, inputs=actor is not None and not questions, questions=questions
+        )
         params = StdioServerParameters(command=cfg["command"], args=cfg["args"])
         async with stdio_client(params) as streams, ClientSession(*streams) as client:
             await client.initialize()
             (only,) = (await client.list_tools()).tools
             require(only.name == TOOL and only.annotations.read_only_hint, "tool list")
+            require(("answers" in only.description) == questions, "tool description")
             for name, args in (
+                (TOOL, {"mode": "detail" if questions else "questions"}),
                 (TOOL, {"participant": lab.actors[0]}),
                 (TOOL, {"include_inputs": True}),
                 (TOOL, {"id": lab.ident}),
@@ -300,7 +418,7 @@ async def transport(path):
                 },
                 "withdrawal",
             )
-    print("episodes MCP: 2 exact previews, 10 rejections, 2 live retirements PASS")
+    print("episodes MCP: 4 exact previews, 24 rejections, 4 live retirements PASS")
 
 
 if __name__ == "__main__":

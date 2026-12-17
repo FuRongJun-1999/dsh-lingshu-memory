@@ -164,18 +164,76 @@ def _episode(report, packet, message):
     return dict(report, status="episode_checked")
 
 
-def verify(raw, expected, tool, *, episode=False):
+def _answers(message, wanted):
+    """功能名：识别六问答卷的精确字段和类型。
+    适用条件：本机已经固定六个问题，只检查整轮最后一份答卷。
+    子功能：要求唯一键、真假或空值，分开判定语义不符和答卷格式错误。
+    不适用条件：不从自由文字中猜答案，不把数值当作真假。
+    """
+    if not text(message, 8192):
+        return None
+    try:
+        answer = loads(message)
+    except (Rejected, RecursionError):
+        return None
+    if type(answer) is not dict or answer.keys() != wanted.keys():
+        return None
+    if any(v is not None and type(v) is not bool for v in answer.values()):
+        return None
+    return answer
+
+
+def resolve_questions(raw, expected, tool, *, max_bytes):
+    """功能名：宿主按指定经历复核一份六问答卷，并在限定情况下返回当前登记。
+    适用条件：持有人明确要求补查，当前回执由本机重读，答卷来自可信单轮日志。
+    子功能：分开标记核验相符、漏查后补读和误答后校正，超预算时撤下整份资料。
+    不适用条件：不重试模型，不修补错版、错人、无关问题或不完整日志，不提升原成绩。
+    """
+    check(type(max_bytes) is int and 256 <= max_bytes <= 65536, "budget")
+    report = verify(raw, expected, tool, episode=True, questions=True)
+    packet = loads(expected)
+    result = dict(report, source="none", action_authorized=False)
+    if packet["status"] != "recorded":
+        result["material"] = packet["status"]
+        if packet["status"] == "budget":
+            result["required_bytes"] = packet["required_bytes"]
+        return result
+    source = {
+        "questions_checked": "checked_reply",
+        "claim_mismatch": "host_correction",
+        "not_called": "host_lookup",
+    }.get(report["status"])
+    if not source or not report.get("answer_form"):
+        return result
+    resolved = dict(result, source=source, record=packet)
+    size = len(canonical(resolved).encode("utf8"))
+    if size > max_bytes:
+        return dict(result, material="budget", required_bytes=size)
+    return resolved
+
+
+def verify(raw, expected, tool, *, episode=False, questions=False):
     """功能名：把一次实际调用、当前完整回执和最终引用对在一起。
     适用条件：持有人提供未经拼接的本轮日志，服务按当前账本、时间和预算重新取材。
-    子功能：逐字比对回执，区分缺项与引用错误，经历模式另核对限定字段，只输出判定及数量。
+    子功能：逐字比对回执，明确区分经历八项与六问，未调用时仍记录是否符合六问格式。
     不适用条件：不评价答复语义，不防伪造或同版重放，不承诺模型因果使用，不批准执行。
     """
     report = {"status": "invalid_log", "matched": False, "cited": False}
     try:
         call, message, warnings = _turn(raw)
         report["transport_warnings"] = warnings
-        actual = _receipt(call, tool)
         packet = loads(expected)
+        answer = None
+        if questions:
+            check(episode, "invalid_log")
+            if packet["status"] == "recorded":
+                wanted = packet.get("answers")
+                check(type(wanted) is dict and len(wanted) == 6, "invalid_log")
+                answer = _answers(message, wanted)
+                report["answer_form"] = answer is not None
+        elif "answers" in packet:
+            return report
+        actual = _receipt(call, tool)
         if actual != expected:
             other = loads(actual)
             if (
@@ -190,6 +248,14 @@ def verify(raw, expected, tool, *, episode=False):
         report["matched"] = True
         if packet["status"] == "budget":
             return dict(report, status="budget")
+        if questions:
+            if packet["status"] != "recorded":
+                return dict(report, status=packet["status"])
+            if answer is None:
+                return dict(report, status="bad_answer")
+            if any(answer[k] is not v for k, v in wanted.items()):
+                return dict(report, status="claim_mismatch")
+            return dict(report, status="questions_checked")
         if episode:
             return _episode(report, packet, message)
         rows = packet["results"]

@@ -4321,6 +4321,91 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("#ep-inputs")).not_to_be_checked()
         self.assertEqual(self.session.store.read().head, head)
 
+    def test_episode_six_questions_and_preview(self):
+        """功能名：按真实页面核对六问的归属、权限和交付量。
+        适用条件：雨量杯练习含一对相反标签，同时存在阅读、执行和复测角色。
+        子功能：逐人逐格比较，核对预览字节与绑定、换人清空输入、缩小窗口和撤下。
+        不适用条件：不把切换预览当成远端配置已经生效。
+        """
+        import json
+
+        self._episode_example()
+        head = self.session.store.read().head
+        answers = self.q(".ep-questions dd")
+        expect(answers).to_have_text(["未知", "未知", "否", "否", "否", "否"])
+        # 同一事件循环切换，不能依赖稍后送达的 toggle 通知。
+        for opened, index in ((True, 1), (False, 2)):
+            self.page.evaluate(
+                """([show, index])=>{
+                document.querySelector('.ep-preview').open=show;
+                const voice=document.querySelector('#ep-speaker');
+                voice.selectedIndex=index;
+                voice.dispatchEvent(new Event('change'));
+            }""",
+                [opened, index],
+            )
+            expect(self.q(".ep-voice p")).to_contain_text(
+                "我提出过计划" if opened else "我的初测"
+            )
+            self.assertIs(self.q(".ep-preview").evaluate("el=>el.open"), opened)
+        self.q(".ep-preview summary").click()
+        self.q("#ep-inputs").check()
+        body = self.q(".ep-preview pre")
+        expect(body).to_contain_text("水平放置")
+        self.q("#ep-range").select_option("questions")
+        expect(self.q("#ep-inputs")).to_have_count(0)
+        seen = set()
+        for index, labels in (
+            (0, ["未知", "未知", "否", "否", "否", "否"]),
+            (1, ["否", "否", "否", "否", "否", "否"]),
+            (2, ["是", "否", "是", "否", "否", "否"]),
+            (3, ["否", "是", "否", "是", "否", "否"]),
+        ):
+            self.q("#ep-speaker").select_option(index=index)
+            expect(answers).to_have_text(labels)
+            expect(body).to_contain_text('"answers"')
+            packet = json.loads(body.inner_text())
+            seen.add(packet["binding"])
+            self.assertEqual(packet["head"], head)
+            self.assertEqual(packet["comparison"], "disagree")
+            self.assertIs(packet["passed"], True)
+            self.assertIs(packet["repeat_passed"], False)
+            self.assertNotIn("trial", packet)
+            self.assertIs(packet["action_authorized"], False)
+            wanted = {"是": True, "否": False, "未知": None}
+            fields = self.q(".ep-questions dt").all_text_contents()
+            for key, label in zip(fields, labels, strict=True):
+                self.assertIs(packet["answers"][key], wanted[label])
+            byte_count = len(
+                json.dumps(packet, ensure_ascii=False, separators=(",", ":")).encode()
+            )
+            expect(self.q(".ep-preview summary")).to_contain_text(
+                str(byte_count) + " 字节"
+            )
+            for name in ("水平放置", "苏桐", "乔安", "陈砚", "10.6", "gauge-"):
+                expect(body).not_to_contain_text(name)
+        self.assertEqual(len(seen), 4)
+        for width in (320, 375, 768, 920, 1320):
+            self.page.set_viewport_size({"width": width, "height": 850})
+            self.assertTrue(
+                self.page.evaluate("""() => [...document.querySelectorAll(
+                '.ep-detail,.ep-questions,.ep-questions dl>div,.ep-choice,.ep-voice'
+            )].every(x=>x.scrollWidth<=x.clientWidth+1)""")
+            )
+        self.q("#ep-range").select_option("detail")
+        expect(self.q("#ep-inputs")).not_to_be_checked()
+        self.q("#ep-inputs").check()
+        expect(body).to_contain_text("水平放置")
+        self.q("#ep-speaker").select_option(index=1)
+        expect(answers).to_have_text(["否"] * 6)
+        expect(self.q("#ep-inputs")).not_to_be_checked()
+        expect(body).not_to_contain_text("水平放置")
+        self.assertEqual(self.session.store.read().head, head)
+        self.q("[data-ep=retire]").click()
+        self.q("#ep-retire button").click()
+        expect(answers).to_have_count(0)
+        expect(body).to_have_count(0)
+
     def test_episode_edit_retire_and_mobile(self):
         """功能名：在窄屏上纠正人物冲突、换版并撤下。
         适用条件：已打开一份有效登记，尝试重复使用同一人。

@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "91edd12e62fe16433ce4bfc15c9d9bf0f2e569b212bd4e73fa4f1d21b12283f9",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "31e7dd2e793dbe144e45f1782d95f406b04a8e22e65592f5d35e3f62f67ae17e",
+    "context_acceptance.json": "8b38b03d8fb4a91ed52d85c37e0742cf18c99e7617331d2662e4128b48d69ff1",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "ed0d23750dc70e6df2d0233977ac4cc12b89720a962f3489ac488508ce0b5b6f",
-  "reason": "Update the tests/test_episodes.py fingerprint for the first-trial UI coverage and function index after replaying 22 isolated checks and three demos. All other source hashes, checks, demos and verdicts are unchanged."
+  "previous_sha256": "74e740ec01b3e85f805346a0dd143378b12afbf9fc25124858890d86bbbd427b",
+  "reason": "Refresh the tests/test_episodes.py fingerprint for six-question answers, operator lookup and UI scope checks. Replayed all 22 isolated checks and three demos. All other source hashes and verdicts are unchanged."
 }
