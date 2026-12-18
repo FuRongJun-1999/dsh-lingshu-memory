@@ -2,6 +2,31 @@
 
 [记忆全景](<MEMORY_ATLAS.md>) · [先看操作教程](<MEMORY_STUDIO.md>) · [记忆演化接口](MEMORY_EVOLUTION_API.md) · [联系人关系网接口](CONTACT_NETWORK_API.md) · [人物经历树接口](PERSON_LIFE_API.md) · [功能对照](<STUDIO_COVERAGE.md>) · [验证记录](<STUDIO_EVIDENCE.md>)
 
+## 显式追问的可选核对提示
+
+宿主已选好可向当前读者展示的同一段对话时，可以用 [answer_review.prepare](../lingshu/plugins/answer_review.py) 把原文和核对提示分开。提示会提醒回答者检查对象、事件日、数量、更正和未知信息。此插件独立调用，工作台和主动提醒默认路径保持原样。[验证记录与限制](STUDIO_EVIDENCE.md)
+
+```python
+from datetime import datetime
+from lingshu.plugins.answer_review import Turn, prepare
+
+history = (
+    Turn(5, "2026-01-07T11:00:00+08:00", "展览预算改成45元。"),
+    Turn(2, "2026-01-05T09:30:00+08:00", "展览预算38元。"),
+)
+packet = prepare("展览预算原来多少？", history,
+                 now=datetime.fromisoformat("2026-01-08T00:00:00Z"),
+                 max_chars=600)
+if packet.status == "ready":
+    slot = packet.evidence + packet.guidance
+```
+
+历史 `ranked` 按相关性给至多 20 轮，近期 `recent` 按时间正序给至多 6 轮，二者不重叠。轮号为原会话的正整数。每轮需要带时区的时间、用户原话，可附助手原话。原文按时间展示。从排名靠前的历史和最近原话中合计查看前 8 轮，按问题双字重合及数字、变更线索挑至多 3 句，每轮至多一句。提示中的片段可能缺少上下文，须回看对应原轮。
+
+`max_chars` 是为这两段预留的字符总数，范围 0 至 3200。无材料返回 `empty`，空间不足返回 `budget`，均不含正文。缺时区、未来发言、空问题、重复或错序轮号、保留的结构标记等非法输入抛出 `ValueError`。宿主仍须按实际消息计量词元。仅限读者获准看到原轮编号的场景，模型可能在回答中复述编号。不要把原文或含引文的提示提升为系统指令。
+
+插件无法识别授权、版本、撤回或同名人物。宿主先限定同一读者、会话和双时间可见范围，交付前重验，变化时丢弃整包。仅供明确追问时试用，不代替来源验证、自动触发或执行授权。
+
 ## 一　由什么负责哪件事
 
 [来源笔记与续接接口](MEMORY_NOTEBOOK.md)将原文位置、个人批注和阅读进度分开。由 [笔记插件](../lingshu/plugins/notebook.py) 按当前视图重建卡片，[写入接口](../lingshu/plugins/notebook_actions.py) 核对逐字引文，[续接单](../lingshu/plugins/resume.py) 按 UTF-8 字节预算生成。内核把图书馆的摘录和书签视为个人操作记录，不让它们参与证明。
