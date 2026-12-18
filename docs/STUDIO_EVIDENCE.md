@@ -2,6 +2,12 @@
 
 [上手教程](MEMORY_STUDIO.md) · [内核和插件](KERNEL_PLUGINS.md) · [功能边界](STUDIO_COVERAGE.md) · [联系人关系网的复跑命令与预期结果](CONTACT_NETWORK_API.md) · [人物经历树的复跑方法](PERSON_LIFE_API.md)
 
+## 关联与宽泛检索的等价提速
+
+**验证方式**　在相同可见范围内，用 `python -X utf8 -B -m unittest discover -s tests -p test_term_search.py` 核对 `lingshu.plugins.term_search` 的 `terms`、`_count_field`、`_rank`、`anchored` 和 `distinctive`。按需累计词频仍须计入未命中词的长度。跨字段拼词、漏算名称双倍权重、把不合格文档计入关联分母都会使预期分值不符。可在基线 `6355837` 和本版分别执行 `python -X utf8 -B -m scripts.measure_studio --sizes 4096 --samples 7`，对照 `lookup` 及命中条数。
+
+**运行表现**　Windows、Python 3.12.10，在同一已打开的合成账本上交错执行上述查询 32 对，`Engine.search` 中位数从 158.2 降至 84.2 毫秒，均取 10 条、660 字节。另测无匹配查询 12 对，约 42 毫秒，未见明显改善。本机用 Ornn8 2.2 的可见前缀离线回放 2,993 个直接问题、631 个自然首轮及 43 个续轮，匹配分值、次序、交付原轮和提示文本逐项相同。未重新生成回答。仍需扫描本次可读候选，未测生产负载。
+
 ## 1.0 试行版的全景与桌面入口
 
 候选 `b08bc6d` 在本机 Windows、Python 3.12.10 上完成十步检查，发现 1,216 项，1,203 项通过。跳过的 13 项分别涉及符号链接 8 项、文件或目录权限 4 项、文件状态时间 1 项。这里没有生产验收结果。

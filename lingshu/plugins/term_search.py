@@ -9,24 +9,55 @@ from ..kernel.parts import Match
 from .search import clean, names_of
 
 
-def terms(s):
-    # Keep phrase positions within the same run. Do not bridge a field boundary.
-    stream = clean(s)
-    out = Counter()
+def _count_field(value, counts, wanted=None, weight=1):
+    """功能名：统计字段的完整长度和所需词频。
+    适用条件：规范化后每个字母或数字计一项，相邻两个再计一项。
+    子功能：保留全部词项的长度，只累计查询需要的词频。名称权重同时作用于两者。
+    不适用条件：不跨标点或字段拼词。筛选词表须包含双字里的单字。
+    """
     previous = ""
-    for c in stream:
+    size = 0
+    for c in value:
         if not c.isalnum():
             previous = ""
             continue
-        out[c] += 1
-        if previous:
-            out[previous + c] += 1
+        size += 2 if previous else 1
+        if wanted is None or c in wanted:
+            counts[c] = counts.get(c, 0) + weight
+            if previous:
+                pair = previous + c
+                if wanted is None or pair in wanted:
+                    counts[pair] = counts.get(pair, 0) + weight
         previous = c
+    return size * weight
+
+
+def terms(s):
+    """功能名：生成完整查询词表。
+    适用条件：字面与相邻双字检索。
+    子功能：保留首次出现顺序和重叠双字的次数。
+    不适用条件：不做分词或跨字段推断。
+    """
+    out = Counter()
+    _count_field(clean(s), out)
     return out
 
 
 def distinctive(phrase, docs, at):
-    """An experimental, interchangeable ranker. Exact phrases and rarer pairs matter most."""
+    """功能名：按词频排列可读文档。
+    适用条件：宽泛匹配允许单字命中。
+    子功能：计算全文归一化分值，保留精确名称优先级。
+    不适用条件：不筛掉只含单字线索的文档。
+    """
+    return _rank(phrase, docs, at)
+
+
+def _rank(phrase, docs, at, pairs=()):
+    """功能名：在本次可用的文档内筛选和评分。
+    适用条件：关联匹配要求至少一个相邻双字，宽泛匹配不传双字限制。
+    子功能：每份原件只规范化一次，先筛选再按完整长度归一化，按查询词序累加。
+    不适用条件：不跨权限或版本复用正文与词频，分值不代表可信度。
+    """
     q = clean(phrase)
     wanted = terms(phrase)
     if not wanted:
@@ -36,36 +67,40 @@ def distinctive(phrase, docs, at):
     rows = []
     seen = Counter()
     for doc in docs:
-        counts = terms(doc.body)
-        for value in names_of(doc):
-            extra = terms(value)
-            counts.update(extra)
-            counts.update(extra)
+        names = [clean(value) for value in names_of(doc)]
+        body = clean(doc.body)
+        if pairs and not any(t in field for field in (*names, body) for t in pairs):
+            continue
+
+        counts = {}
+        size = _count_field(body, counts, wanted)
+        for value in names:
+            if value:
+                size += _count_field(value, counts, wanted, weight=2)
         tf = {t: counts[t] for t in wanted if t in counts}
         seen.update(tf.keys())
-        rows.append((doc, tf, counts.total()))
-    mean = sum(size for _, _, size in rows) / max(1, len(rows)) or 1.0
+        exact = q == names[0]
+        bonus = 0
+        if q in names[1:]:
+            bonus = 8
+        elif q in body or any(q in value for value in names):
+            bonus = 4
+        rows.append((doc.id, tf, size, exact, bonus))
+
+    mean = sum(row[2] for row in rows) / max(1, len(rows)) or 1.0
     weights = {
         t: (1 if len(t) == 2 else 0.2) * log1p((len(rows) - n + 0.5) / (n + 0.5))
         for t, n in seen.items()
     }
     scored = []
-    for doc, tf, size in rows:
+    for doc_id, tf, size, exact, bonus in rows:
         if not tf:
             continue
         norm = 0.4 + 0.6 * size / mean
         strength = sum(
             weights[t] * 2.2 * freq / (freq + 1.2 * norm) for t, freq in tf.items()
         )
-        # A direct title lookup is independent of corpus frequency. Keep the
-        # arbitrary ranking units out of any importance or confidence display.
-        if q == clean(doc.title):
-            strength = 1000000
-        elif q in tuple(clean(x) for x in names_of(doc)[1:]):
-            strength += 8
-        elif any(q in clean(x) for x in (*names_of(doc), doc.body)):
-            strength += 4
-        scored.append(Match(doc.id, strength))
+        scored.append(Match(doc_id, 1000000 if exact else strength + bonus))
     return tuple(scored)
 
 
@@ -85,16 +120,13 @@ def literal(phrase, docs, at):
 
 
 def anchored(phrase, docs, at):
-    """Related material needs at least one consecutive pair or an exact short match."""
+    """功能名：按相邻双字筛选关联原文。
+    适用条件：已限定本次可见范围。
+    子功能：仅在至少含一组双字的原件内计算统计量，短词沿用连续匹配。
+    不适用条件：不同字段或标点两边的字不能凑成双字。
+    """
     q = clean(phrase)
     pairs = {t for t in terms(q) if len(t) == 2}
     if not pairs:
         return literal(phrase, docs, at)
-    eligible = tuple(
-        d
-        for d in docs
-        if any(
-            t in field for field in map(clean, (*names_of(d), d.body)) for t in pairs
-        )
-    )
-    return distinctive(q, eligible, at)
+    return _rank(q, docs, at, pairs)
