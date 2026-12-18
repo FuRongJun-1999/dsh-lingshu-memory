@@ -591,6 +591,46 @@ class TurnTests(unittest.TestCase):
             json.loads(x.payload)["detail"]["at"], "2026-10-10T23:40:00+00:00"
         )
 
+    def test_rezone_is_not_reschedule(self):
+        """功能名：区分改时区、真正改期和独立准备日。
+        适用条件：同一约定用不同偏移显示，显示日也随之变化。
+        子功能：新旧入口都抑制重复，真实改期可立即提示，过期后按新时区显示。
+        不适用条件：不靠本地时钟字符串推断两个事项是否相同。
+        """
+        e = start(msg(), msg("res", "改到这周日上午九点见面"))
+        original = agree(e)
+        session = bind(e)
+        east = AT.replace(hour=6)
+        west = east.astimezone(timezone(timedelta(hours=-5)))
+        self.assertNotEqual(east.date(), west.date())
+        first = session.turn("早安", now=east)
+        self.assertTrue(session.feedback(first.marker, "adopted", now=east))
+        self.assertEqual(session.turn("早安", now=west).status, "duplicate")
+        prior = ask(e, now=east)
+        self.assertEqual(ask(e, now=west, seen=(prior.marker,)).status, "duplicate")
+        replacement = agree(e, "res", replace_id=original)
+        second = session.turn("早安", now=west)
+        self.assertEqual(second.status, "suggest")
+        value = json.loads(second.payload)
+        self.assertEqual(value["evidence"]["targets"], [replacement])
+        self.assertEqual(value["detail"]["at"], "2026-10-10T20:00:00-05:00")
+        self.assertEqual(session.turn("早安", now=east).status, "duplicate")
+        third = session.turn("早安", now=east + 10 * MIN)
+        self.assertEqual(
+            json.loads(third.payload)["detail"]["at"], "2026-10-11T09:00:00+08:00"
+        )
+        owner(
+            e,
+            "save_plan",
+            target=replacement,
+            previous=None,
+            settings={"day": "2026-10-11", "time": "08:40"},
+            token="prepare",
+        )
+        preparation = session.turn("早安", now=east + 11 * MIN)
+        self.assertEqual(json.loads(preparation.payload)["detail"]["kind"], "plan")
+        self.assertEqual(session.turn("早安", now=west + 11 * MIN).status, "duplicate")
+
     def test_calendar_date_index(self):
         """功能名：核对日历重复查询的候选读取范围。
         适用条件：相同版本含今天和明天两项任务，使用者可切换显示时区。

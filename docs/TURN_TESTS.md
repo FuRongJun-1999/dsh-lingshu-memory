@@ -55,6 +55,7 @@ python -X utf8 -B scripts/check_all.py
 | `TopicIndex.__init__`、`choose` | `test_scope_and_explicit_allowlist`、`test_two_hops_and_permissions`、`test_late_objection_and_tag` | 有连接才跨事项，指定话题后不扩展，多解不选，后到反证可阻止旧建议 |
 | `turn_routes.Routes.__init__`、`select`、`_work`、`_associate` | `test_activation_choice`、`test_activation.test_work`、`test_activation.test_associate` | 空日历可以退回联想，缺证、拒绝与已提醒不改道。工作等待时不提供可执行步骤 |
 | `_Calendar.__init__`、`choose`、`turn_routes.marker` | `test_calendar_date_index`、`test_calendar_and_work_feedback` | 再次查询只取当天尚未过去的时段，跨日、换显示时区与改期后重选。两个约定可依次展示 |
+| `turn_routes.marker` 的时区复核 | `test_rezone_is_not_reschedule`，改显示时区、真正改期、登记单独的准备项 | 首测换区后重复交付。修订后同一建议跨显示日仍抑制，新约定和准备项可以分别出现。冷却到期按新的当地时刻显示 |
 | `activation.Cue.__post_init__`、`route`、`_preview` | `test_rolling_seen`、`test_denial_and_invalid_session`、`test_activation.test_budget` | 长列表保留近期记录，整包超额、出包前撤权均无正文 |
 | `_Router.__init__`、`clear`、`run`、`_read` | `test_zero_read_and_reindex`、`test_warm_permission_and_change` | 连续三十轮无关消息不访问账本，追加与撤回生效，版本变化不能沿用原文 |
 | `turns.Cooldown.__post_init__`、`TurnSession.__init__`、`_advance`、`turn`、`feedback`、`close` | `test_display_feedback_and_expiry`、`test_rolling_seen`，切换说法、反馈、会话、午夜及 135 条不同建议 | 展示十分钟、采用一天后可再次出现，迟到回执不能压住新展示，重复反馈不续期，已关闭或倒退的时钟拒绝处理 |
@@ -71,6 +72,8 @@ python -X utf8 -B scripts/check_all.py
 ## 五、本次环境与未覆盖范围
 
 首轮实现 `42277a6` 的 Windows 完整门禁检测到 1,539 项，1,523 项通过，16 项跳过，单元测试用时 281.970 秒，12 步门禁通过。跳过涉及文件权限、目录权限、所有权、时间戳、符号链接、缺图形桌面或时区数据。另以本机隐藏窗口复跑启动器，9 项通过。Linux 的非管理员容器装入离线可选依赖后，1,539 项中通过 1,538 项，仅隐藏窗口跳过。首轮新增的 24 项均通过，包括夏令时的不存在时刻和重复时刻。隔离安装包另跑 137 项浏览器测试，全部通过。追加姓名与天气的独立测试后，专项用例共 25 项。
+
+第二次提交 `7bdd50d` 按固定版本分别检出。Windows 3.12 和 3.13、Linux 3.11 各发现 1,540 项，分别跳过 16、15 和 1 项，其余通过。Linux 只跳过图形窗口，Windows 3.13 已覆盖该项。隔离安装包的 137 项浏览器回归通过。以上读数早于换时区重复提醒的修正。追加改显示时区与实际改期对照后，专项用例共 26 项。
 
 第一次总门禁曾因新练习入口没有登记而失败。补齐入口、把随机回执放到会话层、登记二分查找计算库后，单独复跑 8 项分层测试并重跑完整门禁，没有增加特殊依赖例外。规格报告只新增和更新专项测试文件摘要，22 项隔离判据和 3 个演示结果不变。
 

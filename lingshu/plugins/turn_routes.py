@@ -29,11 +29,15 @@ def _work(view, cue, now, board):
 
 
 def marker(cue, channel, target, details):
-    """功能名：区分同一天不同提醒。
+    """功能名：区分提醒对象、真实改期与显示时区。
     适用条件：建议已对应具体事项、版本和触发种类。
-    子功能：隔离持有人和对象，排除读表时钟，改期后生成新标识。
+    子功能：隔离持有人和对象，日历按原件、准备版本及种类去重，排除展示时间和象限变化。
     不适用条件：不作为授权或已读证明。
     """
+    if channel == "calendar":
+        # Dates and UTC offsets are display choices. A replacement has its
+        # own target ID and a rescheduled preparation its own plan version.
+        details = (details["kind"], details["plan"])
     return digest(
         [
             cue.scope.project,
