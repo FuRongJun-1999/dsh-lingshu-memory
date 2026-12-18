@@ -199,7 +199,7 @@ def run(a):
                 and (
                     (n.part == "contacts" and n.kind in KINDS)
                     or n.kind in (
-                        "filing", "saved_search", "excerpt", "bookmark", "checklist", "schedule", "workpoint", "episode"
+                        "filing", "saved_search", "excerpt", "bookmark", "checklist", "schedule", "workpoint", "episode", "event_link"
                     )
                 )
             )

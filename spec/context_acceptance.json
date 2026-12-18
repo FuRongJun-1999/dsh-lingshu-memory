@@ -361,6 +361,7 @@
     "tests/test_durability_errors.py": "28ccdc001dda9153182ade61ee0dee873a573f79b572fba16476158dbfb12a90",
     "tests/test_ed25519.py": "2aec959e63b4207e8650624cc8b52edd369cd115e7cfdfb7929a4f8d1d943739",
     "tests/test_episodes.py": "01bd7d1254ceb1aebf1d5f53e5c45a05d3cd50c71b866b07ffedbb249cf68e3e",
+    "tests/test_event_tree.py": "3327aa77f0c506cef6f7cfdbc1133a8d06a5c313b17d731eb81f74bea3ca1d77",
     "tests/test_evidence_audit.py": "0e07b58f7e0b372dbaa15a0dc4ebb5f3d4d266390691302004313382bb492908",
     "tests/test_evidence_pack.py": "f9b1d521439dac7c1eb8529904adba77eab2cffd7fbe20dd3b42bca60a321548",
     "tests/test_evidence_review.py": "fac7d8eb7f08f88f3208c07a4221764f3475a6b15dac50584b45528ba5fc1990",

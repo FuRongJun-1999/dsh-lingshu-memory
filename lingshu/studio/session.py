@@ -20,6 +20,7 @@ from ..plugins.catalog_records import Files, Filing, check_headings, file_change
 from ..plugins.contact_records import NETWORK_KINDS as CONTACT_KINDS
 from ..plugins.context import Request as ContextRequest
 from ..plugins.context import prepare
+from ..plugins.event_example import PHASES
 from ..plugins.handover import handover
 from ..plugins.importance import Review
 from ..plugins.learning import learn
@@ -161,23 +162,45 @@ class Session:
         子功能：检查经历核对、工作现场、日程入口、笔记和交接核对能力，过滤普通录入不能选择的控制种类。
         不适用条件：不从同名部件推断功能齐全，不代表宿主正在读取。
         """
+        events = (
+            not self.paused
+            and "diary" in self.enabled
+            and {"event_link", "message"} <= set(self.catalog.readers["diary"].kinds)
+        )
+        example = (
+            events
+            and self.demo
+            and "library" in self.enabled
+            and "goal" in self.catalog.readers["library"].kinds
+        )
         return {
             "config": self.config,
+            "events": events,
+            "event_example": next(
+                (p for p in PHASES if "event_" + p not in self._loaded_examples), None
+            )
+            if example
+            else None,
             "paused": self.paused,
             "episodes": not self.paused
             and "diary" in self.enabled
             and "episode" in self.catalog.readers["diary"].kinds,
             "working": not self.paused
             and "library" in self.enabled
-            and {"workpoint", "schedule", "goal"} <= set(self.catalog.readers["library"].kinds),
-            "planner": not self.paused and any(
-                k in ("library", "diary", "contacts") and "schedule" in self.catalog.readers[k].kinds
+            and {"workpoint", "schedule", "goal"}
+            <= set(self.catalog.readers["library"].kinds),
+            "planner": not self.paused
+            and any(
+                k in ("library", "diary", "contacts")
+                and "schedule" in self.catalog.readers[k].kinds
                 for k in self.enabled
             ),
-            "episode_example": self.demo and not self.paused
+            "episode_example": self.demo
+            and not self.paused
             and {"library", "diary", "contacts"} <= set(self.enabled)
             and "episode_example" not in self._loaded_examples,
-            "planner_example": self.demo and not self.paused
+            "planner_example": self.demo
+            and not self.paused
             and {"library", "diary", "contacts"} <= set(self.enabled)
             and "planner_example" not in self._loaded_examples,
             "checklist": not self.paused
@@ -239,6 +262,7 @@ class Session:
                 "contact_example",
                 "life_example",
                 "planner_example",
+                "event_example",
                 "episode_example",
                 "catalog_edit",
                 "work",
@@ -323,6 +347,26 @@ class Session:
                     now=now,
                     expected=args["head"],
                 )
+            if op == "event_example":
+                from ..plugins.event_example import load_example
+
+                check(
+                    self.demo
+                    and horizon == Horizon(now, now)
+                    and set(args) == {"op", "config", "head", "phase", "token"}
+                    and args["phase"] in PHASES
+                    and self.summary()["event_example"] == args["phase"],
+                    "request",
+                )
+                result = load_example(
+                    e,
+                    expected=args["head"],
+                    token=args["token"],
+                    now=now,
+                    phase=args["phase"],
+                )
+                self._loaded_examples.add("event_" + args["phase"])
+                return asdict(result)
             if op == "episode_example":
                 from ..plugins.episode_example import load_example
 

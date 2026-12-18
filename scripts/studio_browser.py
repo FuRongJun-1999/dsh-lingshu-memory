@@ -4483,6 +4483,156 @@ class BrowserTests(unittest.TestCase):
         expect(self.q(".wm-next")).not_to_contain_text("复测有分歧")
         expect(self.q(".wm-why")).to_contain_text("让记录可以核对")
 
+    def test_event_tree_evidence_calendar(self):
+        """功能名：在浏览器复演出行的原话与日历。
+        适用条件：当前练习库中刚载入合成出行。
+        子功能：核对归属、分支选材、日历分步确认、改期、结案及独立票务。
+        不适用条件：不连接外部日历或票务服务。
+        """
+        self.nav("events")
+        self.button("载入出行示例")
+        q = self.q
+        expect(q(".ev-core")).to_contain_text("植物展")
+        expect(q(".ev-core")).to_contain_text("09:00")
+        expect(q(".ev-pending")).to_contain_text("三十元")
+        expect(q(".ev-graph")).not_to_contain_text("六十元")
+        expect(q(".ev-field").filter(has_text="票价")).to_contain_text("未提取到")
+        expect(q(".ev-field").filter(has_text="购票进度")).to_contain_text("已购票")
+        self.button("归入这件事")
+        expect(q(".ev-pending")).to_have_count(0)
+        expect(q(".ev-field").filter(has_text="是否带上")).to_contain_text("不带 团子")
+        self.button("确认并登记日历")
+        expect(q("#ev-evidence")).to_contain_text("日历已登记")
+        box = q("#ev-ask input")
+        box.fill("门票价格是多少")
+        self.button("查找相关分支")
+        expect(q(".ev-arm")).to_have_count(1)
+        expect(q("#ev-evidence")).to_contain_text("三十元")
+        expect(q("#ev-evidence")).to_contain_text("已确认归属")
+        expect(q("#ev-content")).not_to_contain_text("团子")
+        expect(q(".ev-links")).to_have_count(0)
+        box.fill("外套在哪里")
+        box.press("Enter")
+        expect(q("#ev-content")).to_contain_text("暂时没有可展示的关系")
+        self.button("全图")
+        expect(q(".ev-arm")).to_have_count(3)
+        self.button("模拟改期")
+        expect(q(".ev-core")).to_contain_text("10:00")
+        expect(q(".ev-field").filter(has_text="购票进度")).to_contain_text("需重查")
+        self.button("确认更新日历")
+        expect(q("#ev-evidence")).to_contain_text("日历已登记")
+        self.button("模拟取消")
+        expect(q(".ev-core")).to_contain_text("取消")
+        expect(q(".ev-field").filter(has_text="购票进度")).to_contain_text(
+            "需核对是否退票"
+        )
+        self.button("确认结案")
+        expect(q("#ev-evidence")).to_contain_text("日历已经结案")
+        expect(q(".ev-review")).to_have_count(0)
+        q(".ev-field").filter(has_text="购票进度").click()
+        expect(q("#ev-evidence")).to_contain_text("植物展门票已经买好了")
+        expect(q("#ev-evidence")).to_contain_text("获知")
+        q("#ev-evidence .jump").click()
+        expect(q("#panel")).to_contain_text("植物展门票已经买好了")
+        q("#panel [data-action=event-item]").click()
+        expect(q("#ev-anchor")).to_have_value("outing-ticket")
+
+    def test_event_tree_links_mobile(self):
+        """功能名：核对窄屏事件关系编辑。
+        适用条件：练习空间有两层关系和一条待核原话。
+        子功能：验证排除、直接改为包含、撤下、上下级导航、窄屏无横向溢出。
+        不适用条件：不代表真实移动设备测试。
+        """
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.nav("events")
+        self.button("载入出行示例")
+        q = self.q
+        expect(q(".ev-edge")).to_have_count(2)
+        expect(q(".ev-edge").nth(1)).to_contain_text("第 2 层")
+        self.button("排除这条")
+        expect(q(".ev-pending")).to_have_count(0)
+        expect(q(".ev-edge")).to_have_count(3)
+        expect(q(".ev-field").filter(has_text="票价")).to_contain_text("未提取到")
+        q("#ev-link [name=target]").select_option("outing-price")
+        expect(q("#ev-link [name=relation]")).to_have_value("exclude")
+        q("#ev-link [name=relation]").select_option("contains")
+        self.button("更新关系")
+        expect(q(".ev-field").filter(has_text="票价")).to_contain_text("三十元")
+        changed = q(".ev-edge").filter(has_text="聊到门票和团子")
+        changed.get_by_role("button", name="解除", exact=True).click()
+        expect(changed).to_contain_text("确认解除")
+        self.button("确认解除")
+        expect(q(".ev-pending")).to_have_count(1)
+        q(".ev-paths summary").press("Enter")
+        expect(q(".ev-path .ev-path")).to_contain_text("核对预约编号")
+        for width in (320, 390, 760, 1024, 1320):
+            self.page.set_viewport_size({"width": width, "height": 860})
+            self.assertLessEqual(
+                self.page.evaluate("document.documentElement.scrollWidth"), width
+            )
+        q(".ev-edge").first.get_by_role("button", name="展开").click()
+        expect(q("#ev-anchor")).to_have_value("outing-print")
+        expect(q(".ev-links")).to_contain_text("属于")
+        expect(q(".ev-links")).to_contain_text("核对预约编号")
+        expect(q(".ev-arm")).to_have_count(0)
+        q("#ev-link [name=target]").select_option("outing-fare")
+        q("#ev-link [name=relation]").select_option("related")
+        self.button("登记关系")
+        expect(q(".ev-edge").filter(has_text="怎么分车费")).to_contain_text("相关")
+        q('.ev-path [data-key="outing-code"]').click()
+        expect(q("#ev-anchor")).to_have_value("outing-code")
+        expect(q(".ev-paths")).to_contain_text("被需要")
+
+    def test_event_tree_budget_retry(self):
+        """功能名：完整查阅超出预算时让持有人选择。
+        适用条件：多条长原话支持同一说法，日程主件仍完整。
+        子功能：确认原预算不展示片段，改用较大预算可取整份，按问题查找不继承较大预算。
+        不适用条件：不增加自动注入限额。
+        """
+        from datetime import timedelta
+
+        from lingshu.kernel import Change, Note
+
+        self.nav("events")
+        self.button("载入出行示例")
+        expect(self.q(".ev-pending")).to_have_count(1)
+        e = self.session.engine()
+        text = "植物展门票三十元一张" + "甲" * 900
+        lines = tuple(
+            Change(
+                "add",
+                note=Note(
+                    f"quote-{k}",
+                    "diary",
+                    "message",
+                    f"报价{k}",
+                    text,
+                    "周末看展",
+                    NOW - timedelta(seconds=k + 1),
+                    f"source-{k}",
+                ),
+            )
+            for k in range(13)
+        )
+        e.submit(lines, expected=e.store.read().head, known=NOW, token="more")
+        self.page.reload()
+        self.nav("events")
+        q = self.q
+        q("#ev-matter").select_option("周末看展")
+        q("#ev-anchor").select_option("outing-meet")
+        expect(q("#ev-content")).to_contain_text("超过了整包预算")
+        expect(q(".ev-core")).to_have_count(0)
+        self.button("本次改用 256 KiB 重查")
+        expect(q(".ev-field").filter(has_text="票价")).to_contain_text("三十元")
+        q("#ev-ask input").fill("票价")
+        self.button("查找相关分支")
+        expect(q("#ev-content")).to_contain_text("超过了整包预算")
+        q("#ev-ask input").fill("怎么去")
+        self.button("查找相关分支")
+        expect(q(".ev-arm")).to_have_count(1)
+        expect(q(".ev-field").filter(has_text="拼车")).to_contain_text("约好拼车")
+        expect(q("#ev-content")).not_to_contain_text("三十元")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

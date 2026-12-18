@@ -17,6 +17,8 @@ from .plugins import (
     checklist,
     contact_actions,
     episodes,
+    event_links,
+    event_tree,
     inquiry,
     knowledge,
     levels,
@@ -51,6 +53,10 @@ def run(engine, request, *, expected, now):
     check(type(request) is dict and type(request.get("action")) is str, "request")
     args = dict(request)
     action = args.pop("action")
+    if action in event_links.ACTIONS:
+        return event_links.run(engine, action, args, expected=expected, now=now)
+    if action == "event_tree":
+        return event_tree.run(engine, args, expected=expected, now=now)
     if action in reconstruction.ACTIONS:
         return reconstruction.run(engine, action, args, expected=expected, now=now)
     if action == "preview_turn":

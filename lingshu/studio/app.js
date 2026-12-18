@@ -2,6 +2,7 @@ import { icon as i, esc as h, logo, landscape } from './icons.js';
 import { ui } from './locale.js';
 import { mountPlanner } from './planner.js';
 import { mountWork } from './working.js';
+import { mountEvents } from './event-tree.js';
 import { mountEpisodes } from './episodes.js';
 import { mountChecklist } from './checklist.js';
 import { mountNotebook } from './notebook.js';
@@ -37,7 +38,7 @@ const api = async (op, params = {}) => {
 let data = null,
   records = [],
   byId = new Map(),
-  page = ['#network', '#life', '#home', '#map', '#search', '#notebook', '#planner', '#working', '#episodes'].includes(location.hash)
+  page = ['#network', '#life', '#home', '#map', '#search', '#notebook', '#planner', '#working', '#episodes', '#events'].includes(location.hash)
     ? location.hash.slice(1)
     : 'atlas',
   at = '',
@@ -64,7 +65,7 @@ let snapshotTime = 0,
   network = {},
   life = {},
   notebook = {};
-let checklistView = null, planner = {}, working = {}, episodeView = {};
+let checklistView = null, planner = {}, working = {}, episodeView = {}, eventView = {};
 let trail = [];
 let revision = 0,
   unmount = () => {},
@@ -103,7 +104,7 @@ const activePart = () => data.plugins.find((p) => navKey(p.id) === page);
 // 适用条件：导航和部件已初始化。
 // 子功能：区分工作记忆、经历核对、计划日历、分类总览和各部件。
 // 不适用条件：不以可见名称判断操作权限。
-const pageName = () => page === 'episodes' ? '经历核对' : page === 'working' ? '工作记忆' : page === 'planner' ? '计划日历' : page === 'search' && !phrase ? ui.catalog.title : activePart()?.label || views[page] || '我的记忆';
+const pageName = () => page === 'events' ? '事件关系' : page === 'episodes' ? '经历核对' : page === 'working' ? '工作记忆' : page === 'planner' ? '计划日历' : page === 'search' && !phrase ? ui.catalog.title : activePart()?.label || views[page] || '我的记忆';
 const kindLabel = (id, kind) => {
   const map = data.plugins.find((p) => p.id === id)?.labels || {};
   return Object.hasOwn(map, kind) ? map[kind] : Object.hasOwn(labels, kind) ? labels[kind] : kind;
@@ -256,7 +257,7 @@ function renderRail() {
     `<button data-action="view" data-id="${k}" class="nav-item ${page === k ? 'selected' : ''}" ${page === k ? 'aria-current="page"' : ''}>${i(k, 19)}${h(label)}<span>${count}</span></button>`;
   $('#rail').innerHTML =
     `<div class="brand">${logo}<div><b>灵枢</b><small>1.0 试行版</small></div>${mini('menu', 'close', '收起菜单')}</div>
-   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${data.working ? nav('working', '工作记忆', data.has_work ? '●' : '') : ''}${data.planner ? nav('planner','计划日历') : ''}${data.episodes ? nav('episodes', '经历核对') : ''}${nav('search', ui.catalog.title)}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
+   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${data.working ? nav('working', '工作记忆', data.has_work ? '●' : '') : ''}${data.planner ? nav('planner','计划日历') : ''}${data.events ? nav('events', '事件关系') : ''}${data.episodes ? nav('episodes', '经历核对') : ''}${nav('search', ui.catalog.title)}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
    <p class="eyebrow">我的记忆</p>${data.plugins
      .filter((p) => p.enabled)
      .map((p) =>
@@ -337,6 +338,9 @@ async function load() {
       working = {};
     if (!d.episodes || d.config !== data?.config || d.at !== data?.at || d.known !== data?.known)
       episodeView = {};
+    if (!d.events || d.config !== data?.config || d.at !== data?.at || d.known !== data?.known)
+      eventView = {};
+    if (page === 'events' && !d.events) page = 'home';
     if (page === 'episodes' && !d.episodes) page = 'home';
     if (page === 'working' && !d.working) page = 'home';
     if (page === 'planner' && !d.planner) page = 'home';
@@ -724,6 +728,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null) 
  <div class="cluster"><small>${h(r.event)}　·　第 ${r.revision} 批</small>${offerTools && page !== 'atlas' ? btn('locate', '在全景中定位', 'atlas', 'subtle', id) : ''}</div>
  ${exceptionLabel(r, jump, records)}
  ${candidate ? `<p class="caution">${h(ui.recall.weak)}</p>` : ''}
+ ${data.events && writable && offerTools && r.readable && ['event','message','goal','promise','agreement','claim'].includes(r.kind) ? btn('event-item','事件关系','events','subtle',id) : ''}
  ${data.episodes && writable && offerTools && r.part === 'diary' && r.kind === 'trial' && r.readable ? btn('episode-item','经历核对','episodes','subtle',id) : ''}
  ${data.working && writable && offerTools && r.kind === 'goal' && r.readable ? btn('work-item','工作记忆','working','subtle',id) : ''}
  ${data.planner && writable && offerTools && ['goal','promise','agreement','event'].includes(r.kind) ? btn('plan-item','安排日期','planner','subtle',id) : ''}
@@ -1275,7 +1280,24 @@ function render() {
   main.innerHTML = '';
   main.className = page === 'map' ? 'map-main' : '';
   if (data.paused || page === 'plugin') plugins();
-  else if (page === 'episodes') {
+  else if (page === 'events') {
+    if (isPast()) {
+      main.innerHTML = empty('事件关系使用当前原件', '退出历史回看后再核对安排。', btn('today', '回到今天', 'undo'));
+    } else {
+      const serial = revision, scope = { ...context(), config: data.config };
+      mountEvents({
+        main, heading, jump, notice, fail, load, empty, records, caption, state: eventView,
+        phase: data.event_example, redraw: render,
+        active: () => revision === serial && page === 'events' && scope.config === data.config,
+        request: input => api('work', { ...scope, input }),
+        example: (phase, token) => api('event_example', { config: scope.config, head: scope.head, token, phase }),
+      }).catch(error => {
+        if (revision !== serial) return;
+        main.innerHTML = empty('未能读取事件关系', error.message, btn('reload', '重新核对', 'refresh'));
+        fail(error);
+      });
+    }
+  } else if (page === 'episodes') {
     if (isPast()) {
       main.innerHTML = empty('经历核对使用当前原件', '退出历史回看后再核对归属与结果。', btn('today', '回到今天', 'undo'));
     } else {
@@ -1484,6 +1506,11 @@ async function action(a, id, continuation) {
   }
   if (!data) return;
   if (a === 'resume') return openBook({session:id});
+  if (a === 'event-item' && data.events && !isPast() && byId.get(id)?.readable && current(byId.get(id))) {
+    const selected = byId.get(id);
+    eventView = { event: selected.event, anchor: id };
+    return navigate('events');
+  }
   if (a === 'episode-item' && data.episodes && !isPast() && byId.get(id)?.kind === 'trial' && current(byId.get(id))) {
     episodeView = { event: byId.get(id).event, source: id };
     return navigate('episodes');
