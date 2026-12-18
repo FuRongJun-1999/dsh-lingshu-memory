@@ -15,6 +15,9 @@ from .search import clean
 # rewrites never change facts, create event links or supply a missing premise.
 _GROUPS = {
     "雨天": (
+        "下雨天",
+        "大雨天",
+        "暴雨天",
         "下雨",
         "下大雨",
         "下小雨",
@@ -24,7 +27,11 @@ _GROUPS = {
         "雨天",
         "大雨",
         "暴雨",
-        "小雨",
+        # 小雨本身也可能是姓名。保留孤立称谓，天气表达连同上下文一起归并。
+        "下着小雨",
+        "下起了雨",
+        "雨下得",
+        "有降水",
         "有雨",
     ),
     "停电": ("停电", "断电", "断了电", "供电中断"),
@@ -49,30 +56,46 @@ _SWITCH = re.compile(
     r"不(?:再|想|用|要|必|需|许|准)?(?:说|聊|提及|提起|提这|提那|谈|继续|提醒|通知|打扰)"
 )
 _OPT_OUT = re.compile(
-    r"(?:(?<!特)别|勿|不要|不用|不必|不许|禁止|不想|停止|暂停|无需|不准|不再|先不|请勿)"
+    r"(?:(?<![特分识区级类告])别|勿|不要|不用|不必|不许|禁止|不想|不希望|停止|暂停|无需|不准|不再|先不|请勿)"
     r"[^,。!?;]{0,40}?"
-    r"(?:提(?!交|前|供|取|高|炼|升|示词)|说|讲|问|聊|记|打扰|通知|推送|推了|再发|联想|回忆|安排|继续|发消息|给我[^,。!?;]*消息)"
+    r"(?:提(?!交|前|供|取|高|炼|升|示词)|听到|听见|说|讲|问|聊|记|打扰|通知|推送|推了|再发|联想|回忆|安排|继续|发消息|给我[^,。!?;]*消息)"
 )
 _POSITIVE = re.compile(
     r"(?:别|不要|千万别)忘(?:记|了)?(?=[^,。!?;]{0,12}提醒)|"
     r"(?:不要|别|不是要)取消(?=(?:我的)?提醒)|要不要(?=提醒)"
 )
-_WORK = re.compile(
-    r"(?:^|[,。!?;])(?:好(?:的|吧)?|那就?|我们|我想|请|现在|可以|麻烦你){0,4}"
-    r"(?:继续|接着)(?:吧|呀|啊|一下|进行)?(?:$|[,。!?;]|工作|上次|之前|项目|任务|做|干|推进|处理|完善|开发|实现|测试|验证|研究)|"
+_RESUME = re.compile(
+    r"^(?:好(?:的|吧)?|那就?|我们|我想|请|现在|可以|麻烦你|先){0,5}"
+    r"(?:继续|接着)"
+    # A bare continuation or a named work object. Do not take 做饭 as 做.
+    r"(?:(?:进行|下去|来|干|干活|做|做下去)?(?:一下)?(?:吧|呀|啊|呢|啦)?$|"
+    r"(?:进行|做|干)?(?:我们|之前的|原来的)?(?:上次|上回|之前|工作|项目|任务|推进|处理|完善|开发|实现|测试|验证|研究))"
+)
+_PROGRESS = re.compile(
     r"进度(?!条)|下一步|(?:上次|上回)(?:说|谈|聊|做)?到哪|做到哪|进展|卡在哪|接下来(?:呢|做|怎么|该|$)"
 )
 _CALENDAR = re.compile(
-    r"早安|早上好(?!不好)|早啊|起床|刚醒|出门|出发|动身|行程|约定|日程|提醒|待办|"
+    r"早安|早上好(?!不好)|早啊|起床|刚醒|出门|出发|动身|行程|约定|日程|提醒(?!机制|模块|算法|逻辑|功能|文案|界面|的设计)|待办|"
     r"安排(?:$|呢|吗|在|了|如何|是什么|有变|一下|时间|会议)|(?:今天|明天|本周|近期|出行|工作)的?安排|"
-    r"今天(?:还)?(?:有没有|有|要)(?:(?:什么|啥|哪些|几件)(?:要做|事|要忙|计划|$)|做什么|干嘛|约吗|事吗)|今天该做什么"
+    r"今天(?:还)?(?:有没有|有|要)(?:(?:什么|啥|哪些|几件)(?:要做|事|要忙|计划|$)|做什么|干什么|干嘛|忙什么|约吗|事吗)|今天该做什么"
 )
 _NEGATED = re.compile(
-    r"(?:没有|不会|不再|没|不|无|并非|不是|不用|无需|不需要)(?:会|要|再|继续)?$"
+    r"(?:没有|不会|不再|不想|不必|不打算|没|不|无|并非|不是|不用|无需|不需要|没必要)"
+    r"(?:会|要|再|继续|什么|任何)?$"
 )
 _QUESTION = re.compile(r"(?:会不会|有没有|要不要|是不是|需不需要|能不能)$")
-_SPLIT = re.compile(r"[,。!?;、:…]+")
+_SPLIT = re.compile(r"[,。!?;、:…]+|(?<![0-9a-z])\.+(?![0-9a-z])")
 _MAX_LABELS = 16384
+# 小雨 can be a contact. Keep both labels distinct in the index and use
+# only the immediate clause to decide which label can be queried.
+_LIGHT_RAIN = re.compile(r"(下起了?|下着|下|飘着|飘起了?|转|有|蒙蒙|阵阵)?小雨")
+_PERSON_BEFORE = re.compile(
+    r"(?:同事|朋友|联系|找|向|给|问|叫|通知|让|告诉|和|请|陪|帮|群里有?|名单里有?)$"
+)
+_PERSON_AFTER = re.compile(
+    r"^(?:今天|明天|昨天|可能|也|会|要|一起){0,3}(?:参加|发言|来|去|在吗|说|回复|报名|负责|是|的消息|的电话|的联系方式|同学|老师|姐姐|和|等人)"
+)
+_RAIN_AFTER = re.compile(r"^(?:转|天|绵绵|淅沥|蒙蒙|一直下|还在下|时断时续)")
 
 
 @dataclass(frozen=True)
@@ -118,7 +141,12 @@ def interpret(message: str) -> Signals:
         for piece in _SPLIT.split(guarded)
         for match in _CALENDAR.finditer(piece)
     )
-    return Signals(False, bool(_WORK.search(value)), calendar, phrases)
+    work = any(
+        _RESUME.match(piece)
+        or any(not _negated(piece, m.start()) for m in _PROGRESS.finditer(piece))
+        for piece in phrases
+    )
+    return Signals(False, work, calendar, phrases)
 
 
 class Lexicon:
@@ -163,16 +191,31 @@ class Lexicon:
         return self.pattern.sub(lambda match: self.names[match[0]], _phrase(phrase))
 
 
+def _person_context(phrase: str, start: int, end: int) -> bool:
+    """功能名：检查同名词左右的人物线索。
+    适用条件：查询遇到已知既可作天气又可作人名的词。
+    子功能：在短窗口内查找称呼、联系动作或参与谓语，供消歧和短名称复核共用。
+    不适用条件：这些线索不认证身份，不代替精确的人物编号。
+    """
+    return bool(
+        _PERSON_BEFORE.search(phrase[max(0, start - 6) : start])
+        or _PERSON_AFTER.match(phrase[end : end + 14])
+    )
+
+
 def _matches(label: str, phrase: str) -> bool:
     """功能名：核对完整名称或局部相隔的双字段。
     适用条件：词表已归一，候选来自同一句话。
-    子功能：拒绝紧邻的否定，长词允许在两个完整片段之间插入最多八个字。
+    子功能：核对易混的短名称，长词允许插入最多八个字，两段各自检查否定。
     不适用条件：不以单字相同、跨句碎片或任意乱序词作为命中。
     """
     if len(label) < 2:
         return False
     start = phrase.find(label[:2])
     while start != -1:
+        if label == "小雨" and not _person_context(phrase, start, start + len(label)):
+            start = phrase.find(label, start + 1)
+            continue
         prefix = phrase[start - 1] if start else ""
         if not _negated(phrase, start) and not (
             prefix.isascii()
@@ -193,10 +236,37 @@ def _matches(label: str, phrase: str) -> bool:
                     if not phrase.startswith(label[:cut], start):
                         break
                     pos = start + cut
-                    if phrase.find(label[cut:], pos, start + len(label) + 8) >= 0:
+                    # The gap can contain a negation aimed at the second half.
+                    end = start + len(label) + 8
+                    offset = phrase.find(label[cut:], pos, end)
+                    if offset >= 0 and not _negated(phrase, offset):
                         return True
         start = phrase.find(label[:2], start + 1)
     return False
+
+
+def _rain_sense(match: re.Match) -> str:
+    """功能名：区分天气词与同名联系人。
+    适用条件：检索副本里出现可能是人名的“小雨”。
+    子功能：明确的降雨语境查天气，人际动词和未明语境保留原字面供完整名称匹配。
+    不适用条件：不修改索引原文，不推定任意姓名或证明现实天气。
+    """
+    if _person_context(match.string, match.end() - 2, match.end()):
+        return match[0]
+    if match[1] or _RAIN_AFTER.match(match.string[match.end() : match.end() + 6]):
+        return "雨天"
+    return match[0]
+
+
+def _query_phrases(lexicon: Lexicon, signals: Signals) -> tuple[str, ...]:
+    """功能名：生成经过词义筛选的查找片段。
+    适用条件：自动联想与明确话题都须处理同名歧义。
+    子功能：先检查短词的人物与天气语境，再对各个分句作受限词表替换。
+    不适用条件：不允许跨分句拼接文字，不把猜测写成事实。
+    """
+    return tuple(
+        lexicon.fold(_LIGHT_RAIN.sub(_rain_sense, phrase)) for phrase in signals.phrases
+    )
 
 
 def explicit_topics(
@@ -207,7 +277,7 @@ def explicit_topics(
     子功能：只改写检索副本，返回原话题供现有补证路径复查。
     不适用条件：不添加宿主名单外的话题。
     """
-    phrases = tuple(lexicon.fold(p) for p in signals.phrases)
+    phrases = _query_phrases(lexicon, signals)
     return tuple(
         t for t in topics if any(_matches(lexicon.fold(t), p) for p in phrases)
     )
@@ -270,7 +340,7 @@ class TopicIndex:
         """
         if self.truncated:
             return "limit", None
-        phrases = tuple(lexicon.fold(p) for p in signals.phrases)
+        phrases = _query_phrases(lexicon, signals)
         heads = dict.fromkeys(p[i : i + 2] for p in phrases for i in range(len(p) - 1))
         hit = None
         for head in heads:

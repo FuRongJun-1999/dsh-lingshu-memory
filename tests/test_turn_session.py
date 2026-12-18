@@ -834,7 +834,7 @@ class TurnTests(unittest.TestCase):
         from scripts.verify_turns import controls, first_turns
 
         self.assertEqual(controls(), 50)
-        self.assertEqual(first_turns(), [46, 40])
+        self.assertEqual(first_turns(), [46, 40, 49])
         e = start(RAIN, BILL, replace(RAIN, id="format", title="JSON", source="format"))
         for q in ("brain", "jsonl", "出差。报销", "报销出差", "没有下雨"):
             self.assertFalse(
@@ -846,6 +846,59 @@ class TurnTests(unittest.TestCase):
                 "suggest",
                 q,
             )
+
+    def test_weather_and_person_are_not_interchangeable(self):
+        """功能名：防止天气和同名人物互相触发。
+        适用条件：同一事项有雨天知识、名为小雨与李小雨的两份独立人物记录。
+        子功能：验证称呼、联系动作、天气表达、完整人名及混合问题，分别断言原件和静默。
+        不适用条件：不按人名推断现实身份，不假设所有同名词都可以自动消歧。
+        """
+        friend = Note(
+            "friend", "contacts", "profile", "小雨", "负责美术", EVENT, MON, "person"
+        )
+        artist = replace(
+            friend, id="artist", title="李小雨", body="负责排版", source="artist-src"
+        )
+        e = start(RAIN, friend, artist, BILL)
+        s = bind(e, cooldown=Cooldown(shown=timedelta()))
+        for target, queries in (
+            (
+                friend,
+                (
+                    "给小雨发个消息",
+                    "小雨是我的同事",
+                    "如果有小雨参加",
+                    "小雨今天要来吗",
+                ),
+            ),
+            (artist, ("联系李小雨", "李小雨")),
+            (
+                RAIN,
+                (
+                    "明天有小雨",
+                    "今天下小雨",
+                    "小雨转多云",
+                    "窗外飘着小雨",
+                    "会下小雨吗",
+                ),
+            ),
+            (BILL, ("这次出差需不需要报销", "出差要不要报销")),
+        ):
+            for phrase in queries:
+                with self.subTest(phrase=phrase):
+                    result = s.turn(phrase, now=AT)
+                    self.assertEqual(result.status, "suggest")
+                    evidence = json.loads(result.payload)["evidence"]
+                    self.assertEqual(evidence["targets"], [target.id])
+                    self.assertEqual(
+                        [row["body"] for row in evidence["sources"]], [target.body]
+                    )
+        for phrase in ("雨天联系小雨", "先问小雨会不会下雨"):
+            self.assertEqual(s.turn(phrase, now=AT).status, "ambiguous")
+        for phrase in ("小雨呢", "没有下小雨", "出差暂时不打算报销"):
+            self.assertEqual(s.turn(phrase, now=AT).status, "no_match")
+        explicit = bind(e, topics=("小雨",))
+        self.assertFalse(explicit.turn("小雨转多云", now=AT).payload)
 
     def test_cached_vs_fresh(self):
         """功能名：在多条竞争记录与变更交错时复核全量和窗口结果。
