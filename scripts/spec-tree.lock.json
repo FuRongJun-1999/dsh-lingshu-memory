@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "91edd12e62fe16433ce4bfc15c9d9bf0f2e569b212bd4e73fa4f1d21b12283f9",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "dcd6f68f2dbb6180c715ca87de3374f4341024fcbb2c96b0db565d5598504909",
+    "context_acceptance.json": "7954f58a244e7fb31715f4af22e33afe3759b6003bb2d6986fd454272b82a285",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "bde7149c49af73154c3e3e28cba9c792a4f4e25f19cb3732f492e6dcb9057032",
-  "reason": "Register tests/test_activation.py after replaying 22 isolated checks and three demos. All earlier source hashes, check results and verdicts remain unchanged."
+  "previous_sha256": "284244bcd2ff6d2d44075b8ea3d3faa099d863b50163ffe26281574b3de96337",
+  "reason": "Register tests/test_reconstruction.py after replaying 22 isolated checks and three demos. All earlier source hashes, check results and verdicts remain unchanged."
 }

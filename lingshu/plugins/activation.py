@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from ..kernel import Horizon, Scope
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check, instant, keys, text
-from . import inquiry, planning_rules, verification
+from . import inquiry, planning_rules, reconstruction, verification
 from .planner import Board
 from .search import clean
 from .work_view import Tree
@@ -133,7 +133,12 @@ def _calendar(view, cue, now):
             choices.append(
                 (at, row["quadrant"], ident, kind, row["version"], settings["time"])
             )
+    skipped = "no_match"
     for at, quad, ident, kind, version, clock in sorted(choices):
+        note = board.notes[ident]
+        if note.kind == "promise" and not reconstruction.current(view, note):
+            skipped = "blocked"
+            continue
         details = {
             "kind": kind,
             "day": str(today),
@@ -143,7 +148,9 @@ def _calendar(view, cue, now):
         }
         if _marker(cue, "calendar", ident, details) not in cue.seen:
             return ident, details
-    return ("duplicate" if choices else "no_match"), None
+        if skipped != "blocked":
+            skipped = "duplicate"
+    return skipped, None
 
 
 def _associate(view, cue, topic):

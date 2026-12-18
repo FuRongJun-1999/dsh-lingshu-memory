@@ -22,6 +22,7 @@ from .plugins import (
     levels,
     notebook_actions,
     planner,
+    reconstruction,
     working,
 )
 from .plugins.notebook import Notebook
@@ -50,6 +51,8 @@ def run(engine, request, *, expected, now):
     check(type(request) is dict and type(request.get("action")) is str, "request")
     args = dict(request)
     action = args.pop("action")
+    if action in reconstruction.ACTIONS:
+        return reconstruction.run(engine, action, args, expected=expected, now=now)
     if action == "preview_turn":
         _fields(
             args,

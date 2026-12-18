@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 from framework.date_hint import date_hint
 
@@ -59,31 +59,30 @@ class Proposal:
     due: datetime
 
 
-def _time(body, occurred):
-    """功能名：把明确的相对日和钟点还原为候选时间。
-    适用条件：单条原话中恰有一个日期和一个明确的钟点，按东八区解释。
-    子功能：以发言日调用日期规则，区分上午下午，检查跨周和分钟边界。
-    不适用条件：不跨消息补全日期，不接受含混时段、多个选择或已过去的钟点。
+def calendar_day(label, occurred):
+    """功能名：将相对日还原成公历日期。
+    适用条件：已定位唯一日期原话并知道发言时刻。
+    子功能：以发言地东八区日期为基准，只采纳唯一候选。
+    不适用条件：不借用另一条消息的发言时间。
     """
-    days = list(_DAY.finditer(body))
-    clocks = list(_TIME.finditer(body))
-    if len(days) != 1 or len(clocks) != 1:
-        return None
-    day, clock = days[0], clocks[0]
-    if day.end() > clock.start() or body[day.end() : clock.start()].strip(" ,，"):
-        return None
-    label = day.group()
     origin = occurred.astimezone(ZONE).date()
     if label == "今天":
-        on = origin
-    else:
-        try:
-            hint = date_hint(label, origin)
-        except OverflowError:
-            return None
-        if hint.status != "candidate" or len(hint.options) != 1:
-            return None
-        on = hint.options[0].on
+        return origin
+    try:
+        hint = date_hint(label, origin)
+    except (OverflowError, ValueError):
+        return None
+    if hint.status != "candidate" or len(hint.options) != 1:
+        return None
+    return hint.options[0].on
+
+
+def clock_time(clock, label=""):
+    """功能名：换算一个钟点。
+    适用条件：已按单条发言定位时间表达式。
+    子功能：检查半点、时段和二十四小时格式。
+    不适用条件：不为单独的八点猜测上午或晚上。
+    """
     h = clock["hour"]
     hour = int(h) if h.isascii() else _HOURS.get(h, -1)
     minute = clock["minute"]
@@ -111,7 +110,27 @@ def _time(body, occurred):
         return None
     if not 0 <= hour <= 23 or mins > 59:
         return None
-    due = datetime(on.year, on.month, on.day, hour, mins, tzinfo=ZONE)
+    return time(hour, mins)
+
+
+def _time(body, occurred):
+    """功能名：把明确的相对日和钟点还原为候选时间。
+    适用条件：单条原话中恰有一个日期和一个明确的钟点，按东八区解释。
+    子功能：以发言日调用日期规则，区分上午下午，检查跨周和分钟边界。
+    不适用条件：不跨消息补全日期，不接受含混时段、多个选择或已过去的钟点。
+    """
+    days = list(_DAY.finditer(body))
+    clocks = list(_TIME.finditer(body))
+    if len(days) != 1 or len(clocks) != 1:
+        return None
+    day, clock = days[0], clocks[0]
+    if day.end() > clock.start() or body[day.end() : clock.start()].strip(" ,，"):
+        return None
+    on = calendar_day(day.group(), occurred)
+    at = clock_time(clock, day.group())
+    if on is None or at is None:
+        return None
+    due = datetime.combine(on, at, ZONE)
     if due <= occurred or due - occurred > timedelta(days=14):
         return None
     return body[day.start() : clock.end()], due
