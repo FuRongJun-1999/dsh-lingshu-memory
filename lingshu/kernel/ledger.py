@@ -498,10 +498,10 @@ class Ledger:
         )
 
     @classmethod
-    def load(cls, blob, scope):
+    def load(cls, blob, scope, *, max_changes=None):
         """功能名：从存档复算完整历史。
         适用条件：宿主已提供预期范围和完整文本。
-        子功能：核对格式、范围、令牌、获知顺序、每批变更和摘要，最后逐字复核规范文本。
+        子功能：在重放前核对可选变更上限，再校验范围、顺序、每批变更、摘要与规范文本。
         不适用条件：不能跳过损坏批次继续读取，不判断提供范围的宿主是谁。
         """
         data = loads(blob)
@@ -513,6 +513,18 @@ class Ledger:
             "format",
         )
         check(data["scope"] == asdict(scope), "scope")
+        if max_changes is not None:
+            check(type(max_changes) is int and max_changes >= 0, "budget")
+            events = data["commits"]
+            check(type(events) is list, "format")
+            check(len(events) <= max_changes, "input_budget")
+            remaining = max_changes
+            for entry in events:
+                check(
+                    type(entry) is dict and type(entry.get("changes")) is list, "commit"
+                )
+                remaining -= len(entry["changes"])
+                check(remaining >= 0, "input_budget")
         head = cls(scope).head
         index = _Index()
         commits = []

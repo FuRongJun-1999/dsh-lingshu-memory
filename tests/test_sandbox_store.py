@@ -1,4 +1,3 @@
-import copy
 import hashlib
 import unittest
 from sandbox_runtime.store import SyntheticStore, Probe

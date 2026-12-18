@@ -1,0 +1,432 @@
+/* 使用记录与事实分开。实线 / 柱形表示已发生，虚线表示不再使用的估算。 */
+.usage-board {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+  margin-bottom: 28px;
+}
+.usage-board :is(h2, p, ul, figure) {
+  margin: 0;
+  padding: 0;
+}
+.usage-board ul {
+  list-style: none;
+}
+.usage-board h2 {
+  font-size: 18px;
+  font-weight: 650;
+}
+.usage-console,
+.usage-summary,
+.usage-actions,
+.usage-confirm,
+.usage-active h2,
+.usage-tabs,
+.usage-entry,
+.usage-run,
+.usage-controls,
+.usage-feedback,
+.usage-memhead,
+.usage-place {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.usage-console,
+.usage-actions,
+.usage-confirm,
+.usage-controls,
+.usage-feedback {
+  flex-wrap: wrap;
+}
+.usage-console {
+  padding: 21px 24px;
+  border-radius: 16px;
+  border: 1px solid #dce4e0;
+  background: #f1f4f2;
+  gap: 14px;
+}
+.usage-console.on {
+  background: #e8f4ec;
+  border-color: #cfe5d9;
+}
+.usage-summary {
+  flex: 1 1 400px;
+  min-width: 0;
+  gap: 16px;
+}
+.usage-summary h2 {
+  color: var(--evergreen);
+  font-size: 17px;
+}
+.usage-summary p,
+.usage-board .usage-tip,
+.usage-guide p,
+.usage-charts small,
+.usage-memory p,
+.usage-memory small,
+.usage-controls > span,
+#heat-actions small,
+.usage-entry small,
+.usage-blank p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.usage-emblem {
+  display: grid;
+  place-items: center;
+  color: var(--evergreen);
+  border-radius: 50%;
+  background: white;
+  width: 46px;
+  height: 46px;
+  flex: none;
+}
+.usage-console.on .usage-emblem {
+  color: white;
+  background: var(--evergreen);
+}
+.usage-confirm {
+  flex: 1 0 100%;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.usage-confirm[hidden],
+.usage-message:empty {
+  display: none;
+}
+.usage-confirm p {
+  font-size: 14px;
+  flex: 1 1 260px;
+}
+.usage-message,
+#usage-confirm,
+.usage-entry b.need {
+  color: var(--red);
+}
+.usage-message {
+  flex-basis: 100%;
+  font-size: 14px;
+}
+.usage-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(294px, 1fr);
+  gap: 20px;
+  align-items: start;
+  min-width: 0;
+}
+.usage-grid .paper {
+  margin: 0;
+  min-width: 0;
+  padding: 22px 24px 8px;
+  overflow: hidden;
+}
+.usage-tabs {
+  gap: 20px;
+}
+.usage-tabs button {
+  border-bottom: 2px solid transparent;
+  font-size: 16px;
+  padding: 0 0 7px;
+  font-weight: 550;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.usage-tabs button[aria-pressed='true'] {
+  color: var(--evergreen);
+  border-bottom-color: var(--evergreen);
+  font-weight: 650;
+}
+.usage-tabs span {
+  display: inline-block;
+  padding: 0 7px;
+  font-size: 12px;
+  margin-left: 6px;
+  line-height: 1.65;
+  background: var(--foam);
+  border-radius: 12px;
+  vertical-align: 2px;
+}
+.usage-tabs button[aria-pressed='true'] span {
+  background: var(--mint);
+}
+.usage-board .usage-tip {
+  padding: 10px 0 17px;
+}
+.usage-entry,
+.usage-memory {
+  border-top: 1px solid var(--line);
+}
+.usage-entry {
+  gap: 2px;
+}
+.usage-run {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+  padding: 14px 0;
+  color: var(--soft);
+  gap: 12px;
+}
+.usage-run > span {
+  flex: 1;
+  min-width: 0;
+}
+.usage-entry b,
+.usage-layer,
+.usage-place {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--evergreen);
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: var(--foam);
+  flex: none;
+}
+.usage-entry .ico {
+  flex: none;
+}
+.usage-entry strong,
+.usage-title {
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.6;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.usage-entry strong {
+  display: block;
+  white-space: pre-wrap;
+}
+.usage-entry small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.usage-forget {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  width: 30px;
+  flex: none;
+  border-radius: 8px;
+  color: var(--soft);
+}
+.usage-forget:hover {
+  color: var(--red);
+  background: #faedeb;
+}
+.usage-run:hover strong,
+.usage-title:hover,
+.usage-tabs button:hover {
+  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.usage-active h2 .ico,
+.usage-memhead b {
+  color: var(--evergreen);
+}
+.usage-memory {
+  padding: 15px 0;
+}
+.usage-title {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.usage-layer.hot {
+  background: #ffeed9;
+  color: #8e4b19;
+}
+.usage-layer.warm {
+  background: var(--mint);
+}
+.usage-layer.cool {
+  background: #eef2f8;
+  color: var(--blue);
+}
+.usage-memory progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  border: 0;
+  appearance: none;
+  margin: 11px 0 8px;
+  background: var(--foam);
+  color: var(--green);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.usage-memory progress::-webkit-progress-bar {
+  background: var(--foam);
+}
+.usage-memory progress::-webkit-progress-value {
+  background: var(--green);
+  border-radius: 8px;
+}
+.usage-memory progress::-moz-progress-bar {
+  background: var(--green);
+}
+.usage-memory summary,
+.usage-guide summary {
+  color: var(--green);
+  font-weight: 550;
+  cursor: pointer;
+  font-size: 13px;
+  padding: 5px 0;
+}
+.usage-charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 17px;
+  margin: 6px 0;
+}
+.usage-charts svg {
+  width: 100%;
+  display: block;
+}
+.usage-charts figcaption,
+.usage-charts small {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.usage-charts figure + figure figcaption {
+  color: #83521a;
+}
+.usage-guide {
+  padding: 0 4px;
+}
+.usage-guide p {
+  max-width: 70em;
+  margin: 7px 0;
+}
+.usage-blank {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  min-height: 216px;
+  justify-content: center;
+  border-top: 1px solid var(--line);
+  padding: 18px 8px;
+}
+.usage-blank .ico {
+  color: var(--green);
+}
+.usage-blank p {
+  max-width: 24em;
+}
+.usage-controls {
+  padding: 9px 0;
+  gap: 9px 14px;
+  margin: 0 0 8px;
+}
+.usage-controls .toggle {
+  flex: none;
+}
+.usage-controls .btn,
+.usage-feedback .btn {
+  min-height: 32px;
+  padding: 6px 11px;
+  font-size: 13px;
+}
+.usage-controls #usage-response:empty {
+  display: none;
+}
+.usage-place {
+  gap: 4px;
+  background: var(--mint);
+}
+.usage-place.down {
+  color: var(--orange);
+  background: #fff2e4;
+}
+#heat-actions {
+  margin: 12px 0 16px;
+}
+.usage-feedback {
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.usage-feedback button[aria-pressed='true'] {
+  background: var(--mint);
+  color: var(--evergreen);
+  border-color: #afd3c3;
+}
+@media (max-width: 1060px) {
+  .usage-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .usage-grid .paper {
+    padding: 18px 17px 6px;
+  }
+  .usage-charts {
+    max-width: 420px;
+  }
+  .usage-blank {
+    min-height: 166px;
+  }
+}
+@media (max-width: 600px) {
+  .usage-console {
+    padding: 15px;
+    gap: 13px;
+  }
+  .usage-summary {
+    align-items: flex-start;
+    gap: 9px;
+  }
+  .usage-board {
+    gap: 13px;
+  }
+  .usage-grid {
+    gap: 13px;
+  }
+  .usage-tabs {
+    justify-content: space-between;
+    gap: 3px;
+  }
+  .usage-tabs button {
+    font-size: 14px;
+  }
+  .usage-tabs span {
+    margin-left: 4px;
+    padding: 0 5px;
+    font-size: 11px;
+  }
+  .usage-run {
+    gap: 7px;
+  }
+  .usage-run > .ico {
+    display: none;
+  }
+  .usage-entry b {
+    font-size: 11px;
+    padding: 3px 4px;
+  }
+  .usage-emblem {
+    height: 34px;
+    width: 34px;
+  }
+  .usage-forget {
+    width: 26px;
+  }
+  .usage-place {
+    padding: 2px 4px;
+    font-size: 11px;
+  }
+  .usage-place .ico {
+    display: none;
+  }
+  .usage-actions .btn {
+    padding: 8px 11px;
+  }
+  .usage-grid .paper {
+    padding: 14px 12px 4px;
+  }
+}

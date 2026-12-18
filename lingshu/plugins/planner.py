@@ -106,13 +106,14 @@ def _ancestry(notes, parents, ready):
 class Board:
     """只持续到本次请求结束，不缓存跨版本结论。"""
 
-    def __init__(self, view):
+    def __init__(self, view, *, plan_zone=rules.ZONE):
         """功能名：按当前事项组成工作清单和可选依据。
-        适用条件：本次请求已固定账本和启用部件。
+        适用条件：本次请求已固定账本、启用部件以及无偏移排期的归属时区。
         子功能：保留须复查的任务，原件另按事项重算可读性，校验排期归属与上级关系。
         不适用条件：不能把其他事项、归档、反证冲突或停用部件当作可用条件。
         """
         self.view = view
+        self.plan_zone = plan_zone
         self.plans, self.reports = _entries(view)
         self.notes, self.sources, self.parents = {}, {}, {}
         self.ready = set()
@@ -136,7 +137,7 @@ class Board:
     def item(self, note, now, *, future=False):
         """功能名：生成各视图共用的单条日程与缺口。
         适用条件：原件在当前工作清单内或已标成未来预告。
-        子功能：分别输出日期、象限、本人进度、责任、依据和验收读数，屏蔽失效引用。
+        子功能：按计划归属时区核对日期与象限，输出进度、责任、依据和验收读数，屏蔽失效引用。
         不适用条件：不泄露隐藏上级和原件编号，不把复核结果当作结案。
         """
         k = note.id
@@ -158,7 +159,9 @@ class Board:
                 "plan_result",
             )
         announced = future or self.view.editions[k].known < note.occurred
-        times, boundaries = rules.priority(note, p, now, announced=announced)
+        times, boundaries = rules.priority(
+            note, p, now, announced=announced, zone=self.plan_zone
+        )
         gaps = []
         safe = dict(p)
         if future:
@@ -179,10 +182,10 @@ class Board:
             if not p["owner"]:
                 gaps.append("owner")
         if note.due and p["day"] and not p["handled"]:
-            due_day = str(note.due.astimezone(rules.ZONE).date())
+            due_day = str(note.due.astimezone(self.plan_zone).date())
             if p["day"] == due_day and not p["time"]:
                 gaps.append("clock")
-            elif rules.moment(p["day"], p["time"]) > note.due:
+            elif rules.moment(p["day"], p["time"], zone=self.plan_zone) > note.due:
                 gaps.append("order")
         if not self.branches.get(k, True):
             gaps.append("parent")
@@ -210,7 +213,7 @@ class Board:
             "assessment": outcome,
             "result": report,
             "review_id": evidence.note.id if evidence else None,
-            "review_at": evidence.known.astimezone(rules.ZONE).isoformat()
+            "review_at": evidence.known.astimezone(self.plan_zone).isoformat()
             if evidence
             else None,
             **times,
@@ -219,11 +222,11 @@ class Board:
     def read(self, log, now):
         """功能名：取得完整日程目录与下次换挡时刻。
         适用条件：本机持有人读取当前快照。
-        子功能：每个版本只发一行，按最近日期、优先级、编号排序，计算跨日与紧急边界。
+        子功能：按计划时区计算跨日与紧急边界，每个版本只发一行，按日期、优先级、编号排序。
         不适用条件：不发正文，不依靠浏览器时区，也不发布日程给模型。
         """
-        today = now.astimezone(rules.ZONE).date()
-        refresh = datetime.combine(today + rules.DAY, time.min, tzinfo=rules.ZONE)
+        today = now.astimezone(self.plan_zone).date()
+        refresh = datetime.combine(today + rules.DAY, time.min, tzinfo=self.plan_zone)
         items = []
         eligible = self.view.enabled & {
             ("contacts", "promise"),
@@ -262,7 +265,7 @@ class Board:
         return {
             "head": self.view.head,
             "today": str(today),
-            "now": now.astimezone(rules.ZONE).isoformat(),
+            "now": now.astimezone(self.plan_zone).isoformat(),
             "refresh": refresh.isoformat(),
             "items": items,
             "create": [

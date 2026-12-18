@@ -1,0 +1,45 @@
+# 灵枢 1.0 试测包的下载核对与本机构建
+
+## 下载后，先核对再运行
+
+[dev10 发布页](https://github.com/FuRongJun-1999/dsh-lingshu-memory/releases/tag/v1.0.6.dev10) 已附 SHA256SUMS.txt。下表只适用于这次发布的附件。Windows 包没有代码签名。若 SmartScreen 提醒，请先停下核对来源和摘要，有疑问就不要运行。相同摘要只说明文件与参照一致，无法独立证明作者身份或构建过程。
+
+只下载了一个文件时，可在 PowerShell 用 `Get-FileHash -Algorithm SHA256 -LiteralPath .\lingshu-1.0.6.dev10-windows-x64.zip`，将完整结果与下表逐位比较，忽略字母大小写。请从可信提交或独立可信渠道取得参照，勿用同一份待核下载生成参照。
+
+```text
+38270b0626ee7c46f3627df4131053ac14c14fc86f5c835450960b1c85ff073a  SHA256SUMS.txt
+c7469f9b04f2ea31673c444f8cfe9a41b5fde31b5a3a9cf253f26283a617d084  lingshu-1.0.6.dev10-guide-zh-CN.html
+02ad38ad2fc790d70991cf01d54c1d2ed59baa05630a0318a2b18af46c924b52  lingshu-1.0.6.dev10-windows-x64.zip
+800b8cba0fc93da902d4680495dabb6b7bcf303601de9fb365fca3484fa814dd  lingshu_memory-1.0.6.dev10-py3-none-any.whl
+6ac131260c1bc626a1a5462a23c4ce875a9c34819ad30d28d9ece57c9583a5cf  lingshu_memory-1.0.6.dev10.tar.gz
+```
+
+下载齐全时，把以上五个文件单独放到相邻的 dev10-download 目录。在含本脚本的可信源码目录执行下列命令。不要混入 GitHub 自动生成的源码压缩包，也不要把解压结果放在一起。
+
+```sh
+python -I -X utf8 -B scripts/trial_release.py verify ../dev10-download --manifest-sha256 38270b0626ee7c46f3627df4131053ac14c14fc86f5c835450960b1c85ff073a
+```
+
+## 从当前提交构建新包
+
+使用干净的 Git 检出和独立 Python 环境。下面两种构建选一种，指定仓库外尚不存在的输出目录。基础构建需要 Python 3.11 或更新版本及 setuptools。Windows 便携包另需 x64 Python、Tk 和 PyInstaller。以下是本轮 Windows 实测环境。
+
+```sh
+python -m pip install setuptools==84.2.1
+python -I -X utf8 -B scripts/trial_release.py build ../trial-python
+```
+
+```powershell
+python -m pip install setuptools==84.2.1 pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.11
+python -I -X utf8 -B scripts/trial_release.py build ../trial-windows --windows
+```
+
+脚本从 Git 提交提取打包输入，输出源码包、wheel、build.json 和 SHA256SUMS.txt，打印本次清单摘要。Windows 模式还从同次 wheel 打包，运行程序自检后生成 zip。将本次摘要另行留存，核对新包时换用新目录和新摘要。构建不生成历史中文指南，不上传，不签名，不保证逐字节复现历史程序。请结合 build.json 中的提交号辨别版本号相同的试测构建。
+
+## 验证方式与运行表现
+
+- 发布资产。用本地已下载的五份文件逐一核对 GitHub 发布资产摘要，再用上面的 verify 核对清单内四项，均相符。历史 wheel 中 112 份项目文件与提交 `599e774` 对照一致。未据此推断历史 exe 的来源。
+- 本机构建。Windows x64、Python 3.12.10 在干净副本中完成两种 Python 产物及便携包构建，程序自检和输出目录复核通过。未使用个人资料库。
+- 回归。运行 `python -X utf8 -B -m unittest discover -s tests -p test_trial_safeguards.py`。Windows 通过四项，POSIX 权限项跳过。覆盖修改文件、替换清单、漏项、额外项、路径及重名，检查忽略规则与关闭断言时的退出状态。POSIX 用实际目录、文件权限检查警告与权限保持。
+- 界面。在安装 Playwright 和 Chromium 的环境运行 `python -X utf8 -B scripts/studio_browser.py -k workspace_privacy`。练习库不显示提示，模拟提示中的标签按原文显示，浏览器检查通过。Windows 需自行核对文件夹访问账户和云同步范围。POSIX 提示只检查打开时的最终目录和已有明文文件，不替用户改权限。
+- 持续集成。工作流固定外部动作提交，约束直接依赖版本，在安装后的 wheel 上检查读取链路。尚未对全部传递依赖锁定哈希，也未提供构建来源签证。

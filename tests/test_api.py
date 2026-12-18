@@ -1,5 +1,4 @@
 """Independent API proposal examples: inputs and expected outcomes are hand-written."""
-import copy
 import json
 import unittest
 from unittest.mock import patch

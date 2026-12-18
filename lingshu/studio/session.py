@@ -10,16 +10,18 @@ from uuid import uuid4
 from framework.date_hint import date_hint
 from framework.review_bundle import Budget
 
+from ..adapters.activity import ActivityStore
 from ..demo import ZONE, seed
 from ..kernel import Engine, Horizon, Query, Scope
 from ..kernel.ledger import change_from, sequence
-from ..kernel.model import check, control_kind, key
-from ..plugins import catalog_actions, reading, work_records
+from ..kernel.model import Rejected, check, control_kind, key, parse_time
+from ..plugins import catalog_actions, heat, heat_actions, reading, work_records
 from ..plugins.catalog import Catalog, CatalogIndex, checked
 from ..plugins.catalog_records import Files, Filing, check_headings, file_change
 from ..plugins.contact_records import NETWORK_KINDS as CONTACT_KINDS
 from ..plugins.context import Request as ContextRequest
 from ..plugins.context import prepare
+from ..plugins.event_example import PHASES
 from ..plugins.handover import handover
 from ..plugins.importance import Review
 from ..plugins.learning import learn
@@ -124,6 +126,8 @@ class Session:
         self._lock = RLock()
         self._contacts = ContactIndex()
         self._directory_index = CatalogIndex()
+        self._activity_store = ActivityStore(store)
+        self._tickets = {}
         self.paused = False
         self.enabled = tuple(self.catalog.readers)
         self.config = uuid4().hex
@@ -161,23 +165,46 @@ class Session:
         子功能：检查经历核对、工作现场、日程入口、笔记和交接核对能力，过滤普通录入不能选择的控制种类。
         不适用条件：不从同名部件推断功能齐全，不代表宿主正在读取。
         """
+        events = (
+            not self.paused
+            and "diary" in self.enabled
+            and {"event_link", "message"} <= set(self.catalog.readers["diary"].kinds)
+        )
+        example = (
+            events
+            and self.demo
+            and "library" in self.enabled
+            and "goal" in self.catalog.readers["library"].kinds
+        )
         return {
             "config": self.config,
+            "privacy_notice": getattr(self.store, "privacy_notice", ""),
+            "events": events,
+            "event_example": next(
+                (p for p in PHASES if "event_" + p not in self._loaded_examples), None
+            )
+            if example
+            else None,
             "paused": self.paused,
             "episodes": not self.paused
             and "diary" in self.enabled
             and "episode" in self.catalog.readers["diary"].kinds,
             "working": not self.paused
             and "library" in self.enabled
-            and {"workpoint", "schedule", "goal"} <= set(self.catalog.readers["library"].kinds),
-            "planner": not self.paused and any(
-                k in ("library", "diary", "contacts") and "schedule" in self.catalog.readers[k].kinds
+            and {"workpoint", "schedule", "goal"}
+            <= set(self.catalog.readers["library"].kinds),
+            "planner": not self.paused
+            and any(
+                k in ("library", "diary", "contacts")
+                and "schedule" in self.catalog.readers[k].kinds
                 for k in self.enabled
             ),
-            "episode_example": self.demo and not self.paused
+            "episode_example": self.demo
+            and not self.paused
             and {"library", "diary", "contacts"} <= set(self.enabled)
             and "episode_example" not in self._loaded_examples,
-            "planner_example": self.demo and not self.paused
+            "planner_example": self.demo
+            and not self.paused
             and {"library", "diary", "contacts"} <= set(self.enabled)
             and "planner_example" not in self._loaded_examples,
             "checklist": not self.paused
@@ -239,6 +266,7 @@ class Session:
                 "contact_example",
                 "life_example",
                 "planner_example",
+                "event_example",
                 "episode_example",
                 "catalog_edit",
                 "work",
@@ -323,6 +351,26 @@ class Session:
                     now=now,
                     expected=args["head"],
                 )
+            if op == "event_example":
+                from ..plugins.event_example import load_example
+
+                check(
+                    self.demo
+                    and horizon == Horizon(now, now)
+                    and set(args) == {"op", "config", "head", "phase", "token"}
+                    and args["phase"] in PHASES
+                    and self.summary()["event_example"] == args["phase"],
+                    "request",
+                )
+                result = load_example(
+                    e,
+                    expected=args["head"],
+                    token=args["token"],
+                    now=now,
+                    phase=args["phase"],
+                )
+                self._loaded_examples.add("event_" + args["phase"])
+                return asdict(result)
             if op == "episode_example":
                 from ..plugins.episode_example import load_example
 
@@ -330,7 +378,9 @@ class Session:
                     self.demo and set(args) == {"op", "config", "head", "token"},
                     "request",
                 )
-                result = load_example(e, expected=args["head"], token=args["token"], now=now)
+                result = load_example(
+                    e, expected=args["head"], token=args["token"], now=now
+                )
                 self._loaded_examples.add(op)
                 return result
             if op in ("contact_example", "life_example", "planner_example"):
@@ -444,11 +494,134 @@ class Session:
             view = e.snapshot(horizon)
             if op != "state":
                 check(view.head == args.get("head"), "stale_snapshot")
-            result = self._inspect(args, op, e, view, horizon, now)
+            if op == "heat":
+                result = self._heat(args, view, horizon, now)
+            else:
+                result = self._inspect(args, op, e, view, horizon, now)
             e.validate(view)
             return result
 
-    def _inspect(self, args, op, e, view, horizon, now):
+    def _activity(self, view):
+        """功能名：打开本次工作台可用的搜索记录。
+        适用条件：宿主已绑定当前时点和资料库。
+        子功能：读取独立版本、校验结构，损坏时让热层单独退出。
+        不适用条件：不允许把错误解释成一份可以覆盖的空历史。
+        """
+        try:
+            state, version = self._activity_store.read(view.head)
+            heat_actions.validate(state)
+            return state, version
+        except (
+            ValueError,
+            OSError,
+            TypeError,
+            KeyError,
+            RuntimeError,
+            OverflowError,
+        ) as exc:
+            if isinstance(exc, Rejected) and str(exc) == "stale_snapshot":
+                raise
+            raise Rejected("heat_data") from exc
+
+    def _heat_status(self, view, state=None):
+        """功能名：提供开关状态。
+        适用条件：当前视图需要判断能否记录或按使用调序。
+        子功能：返回开关版本和存储类型，异常时允许基础检索独立工作。
+        不适用条件：不向普通首页附带查询词或原件使用情况。
+        """
+        persistent = self._activity_store.path is not None
+        if state is None:
+            try:
+                state, _ = self._activity(view)
+            except Rejected as exc:
+                if str(exc) != "heat_data":
+                    raise
+                return {"available": False, "enabled": False, "persistent": persistent}
+        return {
+            "available": True,
+            "enabled": state["enabled"],
+            "epoch": state["epoch"],
+            "persistent": persistent,
+        }
+
+    def _heat(self, args, view, horizon, now):
+        """功能名：把搜索和使用反馈接到独立热层。
+        适用条件：当前工作台处于今日，身份、部件组合和账本版本已经核对。
+        子功能：区分明确提交与页面重绘，以短期回执约束反馈，保存前校验双版本。
+        不适用条件：不改变普通搜索、历史查询、宿主查证或事实账本的行为。
+        """
+        check(horizon == Horizon(now, now), "historical")
+        check(
+            set(args) <= {"op", "config", "head", "at", "known", "input"},
+            "heat_request",
+        )
+        inp = args.get("input")
+        state, version = self._activity(view)
+        action = heat_actions.request(state, inp)
+        rows = heat.visible(view, state["rows"], now)
+        if action == "inspect":
+            return {**self._heat_status(view, state), **heat.report(view, rows, now)}
+        response = None
+        pending = None
+        changed = True
+        state["rows"] = heat_actions.recent(state["rows"], now)
+        if action in heat_actions.MANAGE:
+            heat_actions.manage(state, inp, rows, uuid4().hex)
+        elif action == "touch":
+            changed = heat_actions.touch(state, view, now, inp)
+        elif action == "search":
+            q = heat.recipe(inp["query"])
+            engine = self.engine(q["mode"])
+            response = self._inspect(
+                {**q, "history": False},
+                "find",
+                engine,
+                view,
+                horizon,
+                now,
+                heat_options=(rows, q) if inp["warm"] else None,
+            )
+            engine.validate(view)
+            token = inp["token"]
+            response.update(ticket=token, outcome=heat.classify(response, q, view))
+            if token is None:
+                return response
+            prior = next((r for r in state["rows"] if r["id"] == token), None)
+            if prior:
+                receipt = self._tickets.get(token)
+                check(
+                    receipt
+                    and receipt[:3] == (view.head, self.config, state["epoch"])
+                    and prior["query"] == q
+                    and prior in rows
+                    and now - parse_time(prior["at"]) < heat_actions.LIFETIME,
+                    "token_conflict",
+                )
+                return response
+            eligible = heat_actions.search(state, view, now, token, q, response)
+            pending = (token, (view.head, self.config, state["epoch"], eligible))
+        else:
+            receipt = self._tickets.get(inp["ticket"])
+            check(
+                receipt and receipt[:3] == (view.head, self.config, state["epoch"]),
+                "heat_ticket",
+            )
+            heat_actions.feedback(view, now, inp, rows, receipt[3])
+            if action == "feedback":
+                row = next(r for r in rows if r["id"] == inp["ticket"])
+                response = {"kept": row["marks"][inp["target"]]["kind"]}
+        if changed:
+            heat_actions.validate(state)
+            self._activity_store.write(state, head=view.head, expected=version)
+        if pending:
+            if len(self._tickets) >= 32:
+                self._tickets.pop(next(iter(self._tickets)))
+            self._tickets[pending[0]] = pending[1]
+        elif action in heat_actions.MANAGE:
+            self._tickets.clear()
+        return response if response is not None else self._heat_status(view, state)
+
+    def _inspect(self, args, op, e, view, horizon, now, *, heat_options=None):
         """功能名：把当前可见条目和功能状态交给本机页面。
         适用条件：工作台已核对配置、快照与查看时点。
         子功能：分派只读视图，仅在当前时点提示是否有固定工作位置，说明内容另按需调阅。
@@ -590,6 +763,10 @@ class Session:
                 from ..plugins.attention import order as rerank
 
                 ids = [p.id for p in rerank(view, query.phrase, hits)]
+            if heat_options:
+                rows, demand = heat_options
+                ids, boost = heat.rank(view, rows, demand, ids, hits, now)
+                directory["boost"] = boost
             readable = view.readable()
             return {
                 "ids": ids,
@@ -671,9 +848,12 @@ class Session:
             # A large view may finish after midnight. Its clock and horizon
             # must still describe the same read, including on the first page.
             **self.summary(instant=now),
-            "has_work": horizon == Horizon(now, now) and any(
+            "heat": self._heat_status(view) if horizon == Horizon(now, now) else None,
+            "has_work": horizon == Horizon(now, now)
+            and any(
                 (r.note.part, r.note.kind) == work_records.KIND
-                and r.state == "live" and not r.archived
+                and r.state == "live"
+                and not r.archived
                 and r.note.title == work_records.TITLES["pin"]
                 for r in view.controls
             ),

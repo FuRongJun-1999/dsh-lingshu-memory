@@ -1,6 +1,6 @@
 # Codex 工作台实测记录
 
-[适用条件与接入](CODEX_STUDIO.md) · [六阶段路线](ROADMAP.md) · [复跑程序](../scripts/verify_codex_studio.py) · [独立反例](../tests/test_project_recall.py) · [工作台查询路径的 70 个原有函数](CODEX_QUERY_CCG.md)
+[适用条件与接入](CODEX_STUDIO.md) · [六阶段路线](ROADMAP.md) · [复跑程序](../scripts/verify_codex_studio.py) · [独立反例](../tests/test_project_recall.py) · [工作台查询路径的 71 个依赖函数](CODEX_QUERY_CCG.md)
 
 **第五批另记**　[交接核对单与单轮回执实测](CODEX_CHECKLIST_TESTS.md)将旧查询和按条件交接放在同一道展柜题里，检验“换了数量”和“换了约定”的区别。下文保留此前的判断范围和当时的读数。
 

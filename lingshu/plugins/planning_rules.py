@@ -58,10 +58,27 @@ def label(value, size):
     )
 
 
-def moment(day, clock):
-    """功能名：解释东八区的计划日期与可选分钟。
-    适用条件：标准公历日期，可附二十四小时制时分。
-    子功能：校验月长和闰年，全天安排用当天最后一刻判断逾期。
+def offset(value: str) -> timezone:
+    """功能名：解析显式时区偏移。
+    适用条件：本地命令指定 UTC、Z 或带符号的小时与分钟。
+    子功能：限制到正负十四小时，校验分钟，不依赖系统默认时区。
+    不适用条件：固定偏移不提供夏令时规则，命名时区由可信宿主另行解析。
+    """
+    if value in ("Z", "UTC"):
+        return timezone.utc
+    check(
+        type(value) is str and re.fullmatch(r"[+-][0-9]{2}:[0-5][0-9]", value),
+        "timezone",
+    )
+    minutes = int(value[1:3]) * 60 + int(value[4:])
+    check(minutes <= 14 * 60, "timezone")
+    return timezone(timedelta(minutes=minutes if value[0] == "+" else -minutes))
+
+
+def moment(day, clock, *, zone=ZONE):
+    """功能名：按照计划归属时区解释日期与可选分钟。
+    适用条件：标准公历日期，可附二十四小时制时分，未指定时保留旧版东八区口径。
+    子功能：校验日期，拒绝跳时或重叠时刻，全天安排用当天最后一刻判断逾期。
     不适用条件：不猜测时区、相对日期或缺日的钟点。
     """
     if day is None:
@@ -83,7 +100,14 @@ def moment(day, clock):
     except ValueError:
         raise Rejected("plan_date") from None
     check(1900 <= d.year <= 2199, "plan_date")
-    return datetime.combine(d, at, tzinfo=ZONE)
+    value = datetime.combine(d, at, tzinfo=zone)
+    check(
+        value.utcoffset() is not None
+        and value.utcoffset() == value.replace(fold=1).utcoffset()
+        and value.astimezone(timezone.utc).astimezone(zone) == value,
+        "plan_time_zone",
+    )
+    return value
 
 
 def measurement(data):
@@ -228,15 +252,15 @@ def judge(note, p, sources, report):
     return "passed" if report.get("sha256") == spec["sha256"] else "content"
 
 
-def priority(note, p, now, *, announced=False):
+def priority(note, p, now, *, announced=False, zone=ZONE):
     """功能名：把同一条记忆映射到日期节点和唯一象限。
     适用条件：已明确当前时间、有效记忆和排期设置。
-    子功能：按实际时差计算二十四小时边界，分开发生、预告、计划、期限和超期。
+    子功能：按计划时区定位日期，以实际时差计算二十四小时边界，分开计划、期限和超期。
     不适用条件：不把历史事件自动变成拖欠，不让已处理标记结清承诺。
     """
     slots, times = [], []
     if note.kind == "event" or announced:
-        at = note.occurred.astimezone(ZONE)
+        at = note.occurred.astimezone(zone)
         slots.append(
             {
                 "kind": "starts" if announced else "occurred",
@@ -249,9 +273,9 @@ def priority(note, p, now, *, announced=False):
     if p["day"]:
         slots.append({"kind": "plan", "day": p["day"], "time": p["time"]})
         if not p["handled"]:
-            times.append(("plan", moment(p["day"], p["time"])))
+            times.append(("plan", moment(p["day"], p["time"], zone=zone)))
     if note.due is not None:
-        due = note.due.astimezone(ZONE)
+        due = note.due.astimezone(zone)
         times.append(("due", due))
         slots.append(
             {"kind": "due", "day": str(due.date()), "time": due.strftime("%H:%M")}

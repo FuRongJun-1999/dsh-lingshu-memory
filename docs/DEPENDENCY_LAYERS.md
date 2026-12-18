@@ -38,10 +38,10 @@ flowchart LR
 | 目录或模块 | 层与责任 | 可以导入 |
 |---|---|---|
 | `打开灵枢.py` | `shortcut` 启动按钮 | launcher |
-| `lingshu.desktop`、`lingshu.__main__`、`lingshu.codex_mcp` | `launcher` 组装入口 | session、http、studio_wire、kernel、plugin、workflow、journal、shared |
+| `lingshu.desktop`、`lingshu.__main__`、`lingshu.codex_mcp`、`lingshu.try_turns` | `launcher` 组装入口 | session、http、studio_wire、kernel、plugin、workflow、journal、shared |
 | `lingshu.studio.mcp` | `studio_wire` 本机只读标准输入输出传输 | 不导入其他项目模块，只调用启动器注入的读取函数 |
 | `lingshu.studio.server` | `http` 浏览器协议 | 仅下文的指定接口 |
-| `lingshu.studio.session` | `session` 组装会话、派发请求 | kernel、plugin、workflow、journal、shared |
+| `lingshu.studio.session`、`lingshu.turns` | `session` 组装会话、派发请求 | kernel、plugin、workflow、journal、shared |
 | `lingshu.workflow`、`lingshu.demo` | `workflow` 业务步骤和练习 | 自身、kernel、plugin、shared |
 | `lingshu.plugins.*` | `plugin` 按任务分析材料 | 自身、kernel、shared |
 | `lingshu.kernel` 及子模块 | `kernel` 值对象、账本协议、依据核对 | 自身、shared |
@@ -59,6 +59,8 @@ flowchart LR
 | `scripts.codex_config` | `config` 输出配置 | wire |
 | 其余 `scripts.*` 和 `sandbox_runtime.acceptance` | `tool` 离线复核与生成 | 可跨层检查。上述业务层都不得回引这些工具 |
 | 各包的空 `__init__.py`，内核公开接口除外 | `namespace` 仅声明包 | 无 |
+
+[连续想起](ACTIVATION.md)的练习入口只创建虚构资料。会话层保存短期回执并为每次展示生成独立标识。插件不取随机数，使用标准库 `bisect` 在排好的日程中定位尚未过去的时刻。
 
 新入口须登记实际职责。根目录和 `lingshu` 中不认识的 Python 位置会报错。测试、浏览器脚本、样例、规格数据、文章和生成物不承担这份 Python 分层契约。浏览器本身另跑交互测试，多语言见 [#4](https://github.com/FuRongJun-1999/dsh-lingshu-memory/issues/4)。
 

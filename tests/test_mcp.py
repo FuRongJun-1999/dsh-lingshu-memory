@@ -242,7 +242,6 @@ class McpProtocolRegressionTests(unittest.TestCase):
                          {"limit_chars": 65536, "limit_bytes": 131072, "limit_scope": "content"})
 
     def test_body_preview_declares_length_and_truncation(self):
-        import importlib.util
         preview = self.surface.body_preview("文" * 401, 400)
         self.assertEqual(preview["body"], "文" * 400)
         self.assertEqual(preview["body_length"], 401)

@@ -12,6 +12,7 @@ from framework.review_bundle import Budget, Node, read_bundle
 from .ledger import Store, check_batch, original_key
 from .model import Horizon, Scope, check, key, keys, number, text
 from .proof import View
+from .turn_reads import ProjectionWindow, ReadBudget
 
 
 @dataclass(frozen=True)
@@ -268,24 +269,46 @@ class Engine:
         self.store = store
         self.paused = paused
 
-    def _load(self):
+    def _load(self, *, budget: ReadBudget | None = None):
         """功能名：按当前范围加载账本。
         适用条件：引擎需要生成视图或复查既有视图。
-        子功能：先确认没有暂停，再从端口读取并复核账本范围。
+        子功能：先确认没有暂停，按要求使用限额端口，复核账本范围。
         不适用条件：暂停时不读取，错误范围不能作为空库继续执行。
         """
         check(not self.paused, "paused")
-        log = self.store.read()
+        if budget is None:
+            log = self.store.read()
+        else:
+            read = getattr(self.store, "read_bounded", None)
+            check(callable(read), "input_unavailable")
+            budget.reads += 1
+            log = read(budget)
         check(log.scope == self.scope, "scope")
         return log
 
-    def snapshot(self, horizon):
+    def snapshot(
+        self,
+        horizon,
+        *,
+        budget: ReadBudget | None = None,
+        window: ProjectionWindow | None = None,
+    ):
         """功能名：把一份账本固定到指定时点和部件。
         适用条件：调用者提供已经校验过的双时间截点。
-        子功能：加载同一范围账本，按已启用的记录种类生成查询视图。
+        子功能：加载同一范围账本，限额即时查询可在核验后复用投影，其他查询重新生成。
         不适用条件：视图不保证之后仍新鲜，交付前需要重新核对。
         """
         check(type(horizon) is Horizon, "horizon")
+        if budget is not None:
+            check(
+                type(budget) is ReadBudget
+                and (window is None or type(window) is ProjectionWindow),
+                "budget",
+            )
+            return (window or ProjectionWindow()).snapshot(
+                self._load(budget=budget), horizon, self.registry.enabled, budget
+            )
+        check(window is None, "budget")
         return View(self._load(), horizon, self.registry.enabled)
 
     def submit(self, changes, *, expected, token, known):
@@ -327,17 +350,17 @@ class Engine:
             return Result("unavailable")
         return self.in_view(part, query, self.snapshot(horizon))
 
-    def validate(self, view):
+    def validate(self, view, *, budget: ReadBudget | None = None):
         """功能名：复核查询前后的版本与范围。
         适用条件：排序或组装过程中保留了一份原始视图。
-        子功能：检查范围和启用种类，再比对存储端的最新摘要。
+        子功能：检查范围和启用种类，再比对存储端的最新摘要，指定额度时与首读共用。
         不适用条件：不能让已经送达宿主的旧材料自动消失。
         """
         check(
             view.scope == self.scope and view.enabled == self.registry.enabled,
             "scope",
         )
-        check(self._load().head == view.head, "stale_snapshot")
+        check(self._load(budget=budget).head == view.head, "stale_snapshot")
 
     def focus(self, view, phrase):
         """功能名：从查询文字确定临时例外的适用对象。

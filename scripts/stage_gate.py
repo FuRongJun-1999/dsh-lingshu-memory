@@ -11,7 +11,6 @@ import os
 import pathlib
 import re
 import subprocess
-import sys
 
 LEVELS = {'I0': 0, 'I1': 1, 'I2': 2, 'I3': 3, 'I4': 4}
 SCOPES = ('isolated', 'production')

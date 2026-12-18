@@ -228,7 +228,7 @@ class BucketIndexTests(unittest.TestCase):
         import json
         import pathlib
         import tempfile
-        from test_shadow_runtime import ShadowRuntimeR01ToR09Tests, write_req, ctx, cspace, Q
+        from test_shadow_runtime import write_req, ctx, cspace, Q
         from shadow_runtime.store import ShadowMarkdownStore
         with tempfile.TemporaryDirectory() as tmp:
             store = ShadowMarkdownStore(tmp, synthetic=True)
@@ -254,13 +254,11 @@ class BucketIndexTests(unittest.TestCase):
             self.assertEqual(store.execute(request, ctx(), 12, trusted_session_id="sid-a")["outcome"], "ok")
 
     def test_rehashed_forged_sidecar_membership_is_ignored(self):
-        import hashlib
         import json
         import pathlib
         import tempfile
         from test_shadow_runtime import write_req, ctx
         from shadow_runtime.store import ShadowMarkdownStore, _sha_obj
-        from framework.spec import canonical
         with tempfile.TemporaryDirectory() as tmp:
             store = ShadowMarkdownStore(tmp, synthetic=True)
             self.assertEqual(store.execute(write_req("real", "blue real"), ctx(), 10, trusted_session_id="sid")["outcome"], "ok")
