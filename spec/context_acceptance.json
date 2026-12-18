@@ -323,6 +323,7 @@
     "spec/replay_demo.json": "d9dd642665baad152d5a3de2a23d26cee20dc1a06413459aa0c7af08fb916443",
     "tests/test_acceptance.py": "ef811909731a6245c96ed2b775cf8fe75fee172b40d6d786308814027bb659b0",
     "tests/test_acceptance_mutations.py": "ec99e1c043cb154462ee9c191f74768b2d3b494825a1091a6d51d4fc808f97d5",
+    "tests/test_activation.py": "4f5b62a66af742f97006f5b6bd9a0384750a6e89f1de3ba9be4044a271563685",
     "tests/test_api.py": "4afd601b172c59f7431b4acbad84c4260eab017301d61251644bef4d56ceaac9",
     "tests/test_api_mutations.py": "c96f2c5eef42bcc8a42df05680fcf268532acf48cb2972ee94fb6761c9059df9",
     "tests/test_audit_content_gate.py": "467fc67b3cfe8c07ccf8b2bdfd71b7fb679c097ba77099495d08b4290f7645a7",
