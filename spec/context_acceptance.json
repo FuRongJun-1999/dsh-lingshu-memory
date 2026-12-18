@@ -363,6 +363,7 @@
     "tests/test_evidence_audit.py": "0e07b58f7e0b372dbaa15a0dc4ebb5f3d4d266390691302004313382bb492908",
     "tests/test_evidence_pack.py": "f9b1d521439dac7c1eb8529904adba77eab2cffd7fbe20dd3b42bca60a321548",
     "tests/test_evidence_review.py": "fac7d8eb7f08f88f3208c07a4221764f3475a6b15dac50584b45528ba5fc1990",
+    "tests/test_explicit_verification.py": "c88cc9510bd6a54c226d29e973e240bd50d403a9f88d82a1be4cdd3feca8ef97",
     "tests/test_export_locators.py": "8882e4eb7ee21f55ebf3105a9eab2bf07762cd6721d7f73a655b263e475fc4a3",
     "tests/test_file_recall.py": "e5ee440d8fdc95a20a825ea34f2ac498f06648acbce9b6bcb2dff02c92ab052f",
     "tests/test_goal_list.py": "e4d824f99f1a9c502e4ae58efdf31d397f5a90af5cd1f5da53b641dee585c1aa",
