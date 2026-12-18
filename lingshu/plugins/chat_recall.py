@@ -59,8 +59,10 @@ def _hints(ix: Index, q: Query, items: list[Due]) -> str:
             if _ACK.search(t.assistant)
             else ""
         )
+        # Windows 的部分区域设置不能把中文格式串传给 strftime。
+        said = ix.time[i]
         hints.append(
-            f"{ix.time[i]:%m月%d日}说“{raw}”{reply}。其中“{m.phrase}”可能对应{choice}（{m.on:%Y-%m-%d}）。"
+            f"{said.month:02d}月{said.day:02d}日说“{raw}”{reply}。其中“{m.phrase}”可能对应{choice}（{m.on:%Y-%m-%d}）。"
         )
     if not hints:
         return ""
