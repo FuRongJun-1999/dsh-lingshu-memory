@@ -89,7 +89,11 @@ def _supports(doc, wanted, polarity):
 
 
 def assess(phrase, docs, proposed, *, expand):
-    """Keep raw ranking for inspection and gate only this explicit query class."""
+    """功能名：把不符合明确饮食偏好的匹配降为候选。
+    适用条件：查询同时出现糖和可识别饮食对象，已有一组匹配提议。
+    子功能：核对对象和偏好方向，不符时标为候选，只有允许扩展时才补入受支持的匹配。
+    不适用条件：普通查询保留原排序，不借此判断无关的偏好、情绪或授权。
+    """
     q = clean(phrase).replace(" ", "")
     if "糖" not in q or not _objects(q):
         return proposed

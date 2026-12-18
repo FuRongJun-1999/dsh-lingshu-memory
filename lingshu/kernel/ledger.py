@@ -28,11 +28,22 @@ from .model import (
 
 
 def unique(items):
+    """功能名：拒绝同一对象重复的字段名。
+    适用条件：解码器按书写顺序传入尚未合并的键值对。
+    子功能：比较原项数和转换为字典后的键数，重复时报告 duplicate_field。
+    不适用条件：已变成字典的输入无法还原被覆盖的字段。
+    """
     check(len(dict(items)) == len(items), "duplicate_field")
     return dict(items)
 
 
 def loads(blob):
+    """功能名：读取严格的账本数据。
+    适用条件：输入是一份待解析的结构化文本。
+    子功能：逐层查重，拒绝非标准数值，把解码和递归错误统一为 json。
+    不适用条件：不验证版本链或字段是否符合某个业务对象。
+    """
+
     def reject_constant(_):
         raise Rejected("number")
 
@@ -45,7 +56,18 @@ def loads(blob):
 
 
 def canonical(obj):
+    """功能名：按固定格式写出可比较的文本。
+    适用条件：数据由可序列化的值和日期时间组成。
+    子功能：排序字段名、压紧分隔符、保留中文，并使用指定的日期时间编码。
+    不适用条件：不接受非有限数值，不能代替结构或权限检查。
+    """
+
     def encode(o):
+        """功能名：补充日期时间的标准写法。
+        适用条件：标准编码器遇到不能直接处理的对象。
+        子功能：只把日期时间转换为带原偏移的标准字符串。
+        不适用条件：不把任意对象的显示文本混入账本。
+        """
         if type(o) is datetime:
             return o.isoformat()
         raise Rejected("value")
@@ -61,15 +83,30 @@ def canonical(obj):
 
 
 def digest(obj):
+    """功能名：计算结构化材料的内容摘要。
+    适用条件：同一套规范编码用于生成和复查材料。
+    子功能：把规范文本转成 UTF-8 字节并计算 SHA-256 十六进制摘要。
+    不适用条件：没有签名，不能证明作者或排除整份材料被重建。
+    """
     return hashlib.sha256(canonical(obj).encode("utf-8")).hexdigest()
 
 
 def sequence(raw):
+    """功能名：把外部数组固定为内部序列。
+    适用条件：解析到需要保留顺序的列表字段。
+    子功能：仅接收列表，按原有顺序返回元组。
+    不适用条件：不把文本拆成字符序列，不深入校验元素类型。
+    """
     check(type(raw) is list, "sequence")
     return tuple(raw)
 
 
 def note_from(raw):
+    """功能名：从存档复原一个版本。
+    适用条件：记录已解码为字典，外部列表和日期仍需还原。
+    子功能：复制字段，复原日期、标签、依据组、情绪、成本及可选试验，再交由记录类型核对。
+    不适用条件：不追查来源真实性，缺字段或字段类型不符时拒绝。
+    """
     check(type(raw) is dict, "note")
     values = dict(raw)
     for name in ("occurred", "until", "due"):
@@ -94,6 +131,11 @@ def note_from(raw):
 
 
 def change_from(data):
+    """功能名：把外部变更还原为内部动作。
+    适用条件：对象含动作名和允许的目标、原件、原话或对象范围。
+    子功能：拒绝额外字段，复原可选原件，再核对动作所需字段。
+    不适用条件：不接受自定义操作参数，不直接写入账本。
+    """
     check(
         type(data) is dict
         and "op" in data
@@ -111,6 +153,11 @@ def change_from(data):
 
 
 def check_batch(changes):
+    """功能名：检查一批变更的基本组成。
+    适用条件：准备追加或重放一次不可拆开的提交。
+    子功能：要求元组内有一至 4096 个已构造的变更。
+    不适用条件：不在此处检查目标之间的冲突和顺序。
+    """
     check(
         type(changes) is tuple
         and 1 <= len(changes) <= 4096
@@ -153,6 +200,11 @@ class _Index:
     """Rebuilt during verified replay. Never persisted or trusted separately."""
 
     def __init__(self):
+        """功能名：为本次重放建立临时索引。
+        适用条件：已确定要从头重建一份历史。
+        子功能：初始化版本、后继、例外、状态集合与试验来源分配表。
+        不适用条件：不从磁盘载入独立索引，也不在不同账本间共用。
+        """
         self.items = {}
         self.successor = {}
         self.temporary = set()
@@ -164,6 +216,11 @@ class _Index:
         self.assignments = {}
 
     def apply(self, changes):
+        """功能名：把已验证的一批变更记入临时索引。
+        适用条件：前置校验已经通过，按提交顺序逐批重放。
+        子功能：登记条目和换版关系，更新例外区间、试验分配及结案、撤回、归档状态。
+        不适用条件：不能在校验前先应用，也不负责持久化。
+        """
         for c in changes:
             if c.note:
                 n = c.note
@@ -199,6 +256,11 @@ class _Index:
         )
 
     def validate(self, changes, known):
+        """功能名：结合已有历史检查整批动作。
+        适用条件：当前索引只含先前已确认的提交。
+        子功能：检查编号、引用、时钟、来源分组、继承关系、例外冲突和操作前提。
+        不适用条件：不自动补齐缺失依赖，不写入索引或裁决正文真假。
+        """
         additions = {c.note.id for c in changes if c.note}
         check(
             len(additions) == sum(c.note is not None for c in changes)
@@ -317,6 +379,11 @@ class _Index:
 
 def _change_data(change):
     # Keep the canonical bytes of earlier entries, including their hash chain.
+    """功能名：保持旧版变更的字段写法。
+    适用条件：把变更转换为计算摘要或保存账本的字典。
+    子功能：导出数据字段，省略未填写的原话和适用对象。
+    不适用条件：不删除已经填写的原话，不给旧记录补造新字段。
+    """
     raw = asdict(change)
     if change.utterance is None:
         del raw["utterance"]
@@ -326,6 +393,11 @@ def _change_data(change):
 
 
 def _commit_data(commit):
+    """功能名：组合一次提交的存档结构。
+    适用条件：已有提交令牌、获知时间、变更与摘要。
+    子功能：保持变更顺序，逐项转成存档字典并附上这一批的摘要。
+    不适用条件：不在导出时重新解释动作或调整发生时间。
+    """
     return {
         "token": commit.token,
         "known": commit.known,
@@ -335,6 +407,11 @@ def _commit_data(commit):
 
 
 def _stamp(head, token, known, changes):
+    """功能名：把一批变更接到前一版摘要。
+    适用条件：已有前一摘要、本批令牌、获知时间及有序变更。
+    子功能：按固定顺序整体编码后取内容摘要。
+    不适用条件：不能代替密钥签名，也不检查令牌是否重复。
+    """
     return digest([head, token, known, [_change_data(c) for c in changes]])
 
 
@@ -345,6 +422,11 @@ class Ledger:
 
     @property
     def head(self):
+        """功能名：取当前账本末端摘要。
+        适用条件：手头已有指定范围的账本对象。
+        子功能：有提交就取最后一批的摘要，空账本用格式标识和范围计算起点。
+        不适用条件：不重新验算所有提交，不凭此值判断两份历史谁更可信。
+        """
         return (
             self.commits[-1].digest
             if self.commits
@@ -352,6 +434,11 @@ class Ledger:
         )
 
     def includes(self, checkpoint):
+        """功能名：核对眼前历史是否包含已知锚点。
+        适用条件：持有人保留了空账本或某次提交的摘要。
+        子功能：先比对相同范围的起点，再顺序比对各提交。
+        不适用条件：不能把时间较新的陌生分支自动接入。
+        """
         return checkpoint == Ledger(self.scope).head or any(
             c.digest == checkpoint for c in self.commits
         )
@@ -393,6 +480,11 @@ class Ledger:
         )
 
     def dump(self):
+        """功能名：把整份账本导出为规范存档。
+        适用条件：账本内容已在内存中，调用者需要落盘或逐字复验。
+        子功能：输出格式标识、范围、末端摘要和全部提交，以换行结束。
+        不适用条件：不负责落盘、加密或清除已撤回的历史内容。
+        """
         return (
             canonical(
                 {
@@ -407,6 +499,11 @@ class Ledger:
 
     @classmethod
     def load(cls, blob, scope):
+        """功能名：从存档复算完整历史。
+        适用条件：宿主已提供预期范围和完整文本。
+        子功能：核对格式、范围、令牌、获知顺序、每批变更和摘要，最后逐字复核规范文本。
+        不适用条件：不能跳过损坏批次继续读取，不判断提供范围的宿主是谁。
+        """
         data = loads(blob)
         check(
             type(scope) is Scope
@@ -472,8 +569,43 @@ class Edition:
     subject: str | None = None
 
 
+def scheduled(log: Ledger, now: datetime, enabled: frozenset[tuple[str, str]]):
+    """功能名：取得已登记、到生效时可见的未来常规版本。
+    适用条件：持有人给定当前时间和允许预览的种类。
+    子功能：按提交顺序复用换版和结案索引，排除撤回、归档、同刻替代和临时例外。
+    不适用条件：不预测新增变更，不把预告加入当前事实或可读依据。
+    """
+    index = _Index()
+    for commit in log.commits:
+        if commit.known <= now:
+            index.apply(commit.changes)
+        else:
+            # 与 project 一致，撤回和归档也约束回看。
+            index.apply(
+                tuple(
+                    c
+                    for c in commit.changes
+                    if c.op in ("archive", "restore", "withdraw")
+                )
+            )
+    return tuple(
+        n
+        for k, n in index.items.items()
+        if (n.part, n.kind) in enabled
+        and n.occurred > now
+        and k not in index.temporary
+        and k not in index.archived
+        and k not in index.withdrawn
+        and not index._ended(k, n.occurred)
+    )
+
+
 def project(log: Ledger, horizon: Horizon):
-    """Current withdrawal is retroactive. Archive affects navigation, not evidence."""
+    """功能名：按生效与获知时间还原版本状态。
+    适用条件：已有通过核验的提交历史和两个时间截点。
+    子功能：逐批区分换版、结案、到期和临时例外，遇撤回追溯隐藏，归档单独标注。
+    不适用条件：归档不等于反证，旧编号不会自动引用新版的正文。
+    """
     hidden = set()
     archived = set()
     replaced = set()

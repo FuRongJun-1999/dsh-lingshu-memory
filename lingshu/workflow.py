@@ -12,11 +12,15 @@ from .plugins import (
     attention,
     catalog_actions,
     changes,
+    checklist,
     contact_actions,
+    episodes,
     inquiry,
     knowledge,
     levels,
     notebook_actions,
+    planner,
+    working,
 )
 from .plugins.notebook import Notebook
 from .plugins.resume import resume
@@ -36,10 +40,22 @@ def _followups(view, *, learned=None):
 
 
 def run(engine, request, *, expected, now):
-    """Use the host's current scope and clock. Historical contact views are read-only. No implicit writes."""
+    """功能名：让命令行和本机页面共用持有人工作流。
+    适用条件：调用者已经指定引擎、时间及核对过的版本。
+    子功能：区分只读预览和需显式提交的操作，把经历核对、工作现场、日程、验收、核对单等动作交给对应部件复核。
+    不适用条件：不让模型提交，不把预览、查询或历史视图当作写入许可。
+    """
     check(type(request) is dict and type(request.get("action")) is str, "request")
     args = dict(request)
     action = args.pop("action")
+    if action in episodes.ACTIONS:
+        return episodes.run(engine, action, args, expected=expected, now=now)
+    if action in working.ACTIONS:
+        return working.run(engine, action, args, expected=expected, now=now)
+    if action in planner.ACTIONS:
+        return planner.run(engine, action, args, expected=expected, now=now)
+    if action in checklist.ACTIONS:
+        return checklist.run(engine, action, args, expected=expected, now=now)
     if action in ("catalog_edit", "notebook_edit"):
         _fields(args, ("input", "token"))
         owner = catalog_actions if action == "catalog_edit" else notebook_actions

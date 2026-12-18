@@ -11,9 +11,16 @@ from math import isfinite
 # Controls have no evidentiary weight. Keep the owner-only kinds local to
 # their shelf so that unrelated third-party readers can still use those names.
 def control_kind(part, kind):
-    if kind == "filing" and part in ("diary", "contacts", "library"):
+    """功能名：辨认持有人管理用的记录。
+    适用条件：已知所属部件和记录种类。
+    子功能：按部件区分经历核对、工作现场、日程、核对单、摘录、编目和人物等管理数据，另识别资产和注意力设置。
+    不适用条件：不解析记录正文，也不把管理标记当作事实依据。
+    """
+    if kind in ("filing", "schedule") and part in ("diary", "contacts", "library"):
         return True
-    if part == "library" and kind in ("saved_search", "excerpt", "bookmark"):
+    if part == "diary" and kind == "episode":
+        return True
+    if part == "library" and kind in ("saved_search", "excerpt", "bookmark", "checklist", "workpoint"):
         return True
     return kind in ("asset", "attention") or (
         part == "contacts"
@@ -26,11 +33,21 @@ class Rejected(ValueError):
 
 
 def check(ok, reason):
+    """功能名：按约定原因拒绝不满足条件的输入。
+    适用条件：调用者已经得到判断结果和固定原因码。
+    子功能：条件不成立时抛出 Rejected，由上层决定如何报告。
+    不适用条件：不翻译异常，不负责撤销调用前已经发生的写入。
+    """
     if not ok:
         raise Rejected(reason)
 
 
 def text(value, limit=128):
+    """功能名：确认文本非空且没有禁用字符。
+    适用条件：输入应为字符串，长度上限按字符计算。
+    子功能：核对长度、非空白内容、低位控制字符及代理码位，保留制表符、回车和换行。
+    不适用条件：不计算传输字节，不修剪或改写原文。
+    """
     return (
         type(value) is str
         and 0 < len(value) <= limit
@@ -43,6 +60,11 @@ def text(value, limit=128):
 
 
 def key(value):
+    """功能名：检查本地标识符的写法。
+    适用条件：项目、持有人、来源或条目需要一个稳定的短编号。
+    子功能：要求首位为英文字母或数字，其后也可用点、短横线和下划线，总长至多 96。
+    不适用条件：不保证编号唯一，也不证明编号属于某人。
+    """
     return (
         type(value) is str
         and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}", value) is not None
@@ -50,10 +72,20 @@ def key(value):
 
 
 def number(value, limit=10_000_000):
+    """功能名：限定非负数值的范围。
+    适用条件：字段接受整数或浮点数，已有闭区间上界。
+    子功能：先核对精确类型，再检查上下界和有限性。
+    不适用条件：不接受布尔值、数字字符串或非有限数。
+    """
     return type(value) in (float, int) and 0 <= value <= limit and isfinite(value)
 
 
 def instant(value):
+    """功能名：核对带时区的时间点。
+    适用条件：输入已解析为日期时间。
+    子功能：要求明确的时区偏移，年份在 1900 到 2199 之间。
+    不适用条件：不为无时区读数猜测本地时区。
+    """
     return (
         type(value) is datetime
         and value.utcoffset() is not None
@@ -62,6 +94,11 @@ def instant(value):
 
 
 def parse_time(value):
+    """功能名：把账本的时间文本还原为时间点。
+    适用条件：读入带偏移的标准日期时间字符串。
+    子功能：解析文本，再核对年份和时区，解析错误统一报告 time。
+    不适用条件：不解析“下周五”等相对时间。
+    """
     check(type(value) is str, "time")
     try:
         parsed = datetime.fromisoformat(value)
@@ -72,6 +109,11 @@ def parse_time(value):
 
 
 def keys(items, limit=32):
+    """功能名：检查一组引用编号。
+    适用条件：调用者用元组提交一列有上限的编号。
+    子功能：检查总数、逐项格式和组内唯一性。
+    不适用条件：不查每个编号是否存在，也不判定依赖是否成环。
+    """
     return (
         type(items) is tuple
         and len(items) <= limit
@@ -86,6 +128,11 @@ class Scope:
     owner: str
 
     def __post_init__(self):
+        """功能名：绑定项目和持有人。
+        适用条件：宿主已经选定两项身份范围标识。
+        子功能：分别检查两个编号，任一格式错误都拒绝构造。
+        不适用条件：不验证凭据或授权来源。
+        """
         check(key(self.project) and key(self.owner), "scope")
 
 
@@ -97,6 +144,11 @@ class Feeling:
     expression: float | None = None
 
     def __post_init__(self):
+        """功能名：分别记录内在偏差与外在表达。
+        适用条件：两项均可缺失，有读数时已经归一化。
+        子功能：独立检查两项是否落在零至一之间。
+        不适用条件：不从表达反推内在感受，不处理情绪预测。
+        """
         check(
             all(v is None or number(v, 1) for v in (self.deviation, self.expression)),
             "feeling",
@@ -134,6 +186,11 @@ class Cost:
     maintenance: float = 0
 
     def __post_init__(self):
+        """功能名：确认记忆成本与重用概率的量纲范围。
+        适用条件：各项成本已折合成可比较的分钟数，概率以零至一表示。
+        子功能：核对取得、重建、核验、维护成本及概率，保留可选项的缺测状态。
+        不适用条件：不把未知成本写成零，不计算收益或采纳资格。
+        """
         check(
             all(
                 x is None or number(x)
@@ -206,6 +263,11 @@ class Note:
     trial: Trial | None = None
 
     def __post_init__(self):
+        """功能名：核定一条记忆版本的字段与内部约束。
+        适用条件：构造不可变记录，种类、正文、时间和引用已传入。
+        子功能：检查编号、来源、有效期、路径与反证，并核对承诺、试验和管理记录的附加要求。
+        不适用条件：不检查其他记录是否已入库，也不凭字段齐全认定内容为真。
+        """
         check(all(map(key, (self.id, self.part, self.kind, self.source))), "identifier")
         check(
             text(self.title, 96) and text(self.body, 16000) and text(self.event, 96),
@@ -288,11 +350,21 @@ class Note:
 
     @property
     def references(self):
+        """功能名：列出此版本直接引用的所有编号。
+        适用条件：需要检查自引或缺失的引用目标。
+        子功能：合并所有依据组及反证目标，按编号去重。
+        不适用条件：不展开间接依赖。合并结果不能替代原来的与或关系。
+        """
         return frozenset(self.against).union(*self.paths)
 
     @property
     def root(self):
         # A possible explanation is not a verified observation.
+        """功能名：判断一条记录能否成为推导起点。
+        适用条件：检查一条未展开的记录，尚未决定能否交付。
+        子功能：排除管理记录、带前提的结论和假设，仅保留陈述或观察来源。
+        不适用条件：不能据此跳过时效、完整性和争议检查。
+        """
         return (
             self.role != "control"
             and not self.paths
@@ -312,6 +384,11 @@ class Change:
     subject: str | None = None
 
     def __post_init__(self):
+        """功能名：核对一次变更所需的字段组合。
+        适用条件：提交新增、换版、撤回、结案、归档、恢复或临时例外。
+        子功能：核对动作名、目标、新版本、可选原话与对象，对临时例外追加限制。
+        不适用条件：不决定目标是否仍然有效，交给账本结合历史检查。
+        """
         check(
             self.op
             in (
@@ -392,5 +469,10 @@ class Horizon:
     subject: str | None = None
 
     def __post_init__(self):
+        """功能名：明确事实与已知信息的两个时间截点。
+        适用条件：宿主指定要查看的生效时间和获知截止时间。
+        子功能：分别验证时间格式及可选的例外对象。
+        不适用条件：不读取系统时钟，也不要求两个时间相同。
+        """
         check(instant(self.valid_at) and instant(self.known_by), "time")
         check(self.subject is None or valid_subject(self.subject), "subject")

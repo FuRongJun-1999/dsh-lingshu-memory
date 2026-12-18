@@ -1,5 +1,9 @@
 import { icon as i, esc as h, logo, landscape } from './icons.js';
 import { ui } from './locale.js';
+import { mountPlanner } from './planner.js';
+import { mountWork } from './working.js';
+import { mountEpisodes } from './episodes.js';
+import { mountChecklist } from './checklist.js';
 import { mountNotebook } from './notebook.js';
 import { attachNotes, renderOriginal } from './notebook-editor.js';
 import { mountAtlas } from './atlas.js';
@@ -33,7 +37,7 @@ const api = async (op, params = {}) => {
 let data = null,
   records = [],
   byId = new Map(),
-  page = ['#network', '#life', '#home', '#map', '#search', '#notebook'].includes(location.hash)
+  page = ['#network', '#life', '#home', '#map', '#search', '#notebook', '#planner', '#working', '#episodes'].includes(location.hash)
     ? location.hash.slice(1)
     : 'atlas',
   at = '',
@@ -60,6 +64,7 @@ let snapshotTime = 0,
   network = {},
   life = {},
   notebook = {};
+let checklistView = null, planner = {}, working = {}, episodeView = {};
 let trail = [];
 let revision = 0,
   unmount = () => {},
@@ -94,7 +99,11 @@ const stateTag = (r) => {
 };
 const navKey = (id) => (['diary', 'library', 'contacts'].includes(id) ? id : 'part:' + id);
 const activePart = () => data.plugins.find((p) => navKey(p.id) === page);
-const pageName = () => page === 'search' && !phrase ? ui.catalog.title : activePart()?.label || views[page] || '我的记忆';
+// 功能名：取得当前页面名称。
+// 适用条件：导航和部件已初始化。
+// 子功能：区分工作记忆、经历核对、计划日历、分类总览和各部件。
+// 不适用条件：不以可见名称判断操作权限。
+const pageName = () => page === 'episodes' ? '经历核对' : page === 'working' ? '工作记忆' : page === 'planner' ? '计划日历' : page === 'search' && !phrase ? ui.catalog.title : activePart()?.label || views[page] || '我的记忆';
 const kindLabel = (id, kind) => {
   const map = data.plugins.find((p) => p.id === id)?.labels || {};
   return Object.hasOwn(map, kind) ? map[kind] : Object.hasOwn(labels, kind) ? labels[kind] : kind;
@@ -238,12 +247,16 @@ function menu(open, refocus = true) {
 window.matchMedia('(min-width:1001px)').addEventListener('change', (e) => {
   if (e.matches) menu(false, false);
 });
+// 功能名：按可用部件渲染工作台导航。
+// 适用条件：已取得当前会话配置。
+// 子功能：按部件挂接工作记忆、经历核对和日历，暂停时收起对应入口。
+// 不适用条件：不从导航推断任务数或验收进度。
 function renderRail() {
   const nav = (k, label = views[k], count = '') =>
     `<button data-action="view" data-id="${k}" class="nav-item ${page === k ? 'selected' : ''}" ${page === k ? 'aria-current="page"' : ''}>${i(k, 19)}${h(label)}<span>${count}</span></button>`;
   $('#rail').innerHTML =
     `<div class="brand">${logo}<div><b>灵枢</b><small>1.0 试行版</small></div>${mini('menu', 'close', '收起菜单')}</div>
-   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${nav('search', ui.catalog.title)}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
+   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${data.working ? nav('working', '工作记忆', data.has_work ? '●' : '') : ''}${data.planner ? nav('planner','计划日历') : ''}${data.episodes ? nav('episodes', '经历核对') : ''}${nav('search', ui.catalog.title)}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
    <p class="eyebrow">我的记忆</p>${data.plugins
      .filter((p) => p.enabled)
      .map((p) =>
@@ -295,6 +308,10 @@ function navigate(next) {
   render();
   main.focus({ preventScroll: true });
 }
+// 功能名：按最新账本和部件装入页面。
+// 适用条件：页面启动或提交后重读。
+// 子功能：首次打开有固定任务的资料库时回到工作记忆，切换配置或回看时清除旧选择。
+// 不适用条件：不在重载时自动确认任何原件。
 async function load() {
   const serial = ++revision;
   const started = performance.now();
@@ -308,9 +325,21 @@ async function load() {
       filters = {};
       recallResult = null;
     }
+    if (d.paused || checklistView?.config !== d.config || d.at !== data?.at || d.known !== data?.known)
+      checklistView = null;
     if (!d.notebook || d.config !== data?.config || d.at !== data?.at || d.known !== data?.known)
       notebook = {};
     if (d.head !== data?.head) notebook.selected = new Set();
+    if (!d.planner || planner.config !== d.config || d.at !== d.known)
+      planner = { config: d.config };
+    if (!data && !location.hash && d.working && d.has_work) page = 'working';
+    if (!d.working || d.config !== data?.config || d.at !== data?.at || d.known !== data?.known)
+      working = {};
+    if (!d.episodes || d.config !== data?.config || d.at !== data?.at || d.known !== data?.known)
+      episodeView = {};
+    if (page === 'episodes' && !d.episodes) page = 'home';
+    if (page === 'working' && !d.working) page = 'home';
+    if (page === 'planner' && !d.planner) page = 'home';
     if (page === 'notebook' && !d.notebook) page = 'home';
     snapshotTime = started;
     data = d;
@@ -500,6 +529,10 @@ function home() {
   );
 }
 
+// 功能名：显示部件中的原件和可用工具。
+// 适用条件：用户选择一个已启用部件或全部记录。
+// 子功能：按当前筛选渲染列表，日记提供经历核对入口。
+// 不适用条件：列表本身不作为经历证明或隐含授权。
 async function list(serial) {
   const active = activePart()?.id;
   let shown = records.filter(
@@ -562,7 +595,7 @@ async function list(serial) {
       : `<section class="paper list">${page === 'search' && activeFilters(filters) ?
         empty(ui.catalog.none, ui.catalog.resetHint) :
         empty('没有找到匹配的记录', '检查日期、归档范围和启用的插件。', btn('view', '查看插件', 'plugin', '', 'plugin'))}</section>`;
-  const content = `<div class="list-filters">${['contacts', 'diary'].includes(page) && data.life ? btn('view', '人物经历树', 'life', '', 'life') : ''}${page === 'contacts' && data.network ? btn('view', '打开关系网', 'network', '', 'network') : ''}<b>${shown.length} 条记录</b>${archive()}${timeChoice()}</div>${extra}${output}`;
+  const content = `<div class="list-filters">${page === 'diary' && data.episodes && !isPast() ? btn('view', '经历核对', 'episodes', '', 'episodes') : ''}${['contacts', 'diary'].includes(page) && data.life ? btn('view', '人物经历树', 'life', '', 'life') : ''}${page === 'contacts' && data.network ? btn('view', '打开关系网', 'network', '', 'network') : ''}<b>${shown.length} 条记录</b>${archive()}${timeChoice()}</div>${extra}${output}`;
   main.innerHTML =
     heading(
       page === 'search' && phrase ? '“' + phrase + '”' : pageName(),
@@ -643,6 +676,10 @@ function notebookContext() {
   };
 }
 
+// 功能名：打开一个可见版本的原件。
+// 适用条件：用户选定当前仍可读取的条目。
+// 子功能：列出原文、时间和依据，提供经历核对、工作记忆和四类在办条目的日程编辑。
+// 不适用条件：不从回看或失效版本进入编辑。
 async function detail(id, back = false, stillCurrent = () => true, mark = null) {
   if (!byId.has(id)) return;
   const serial = ++detailSerial;
@@ -687,6 +724,9 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null) 
  <div class="cluster"><small>${h(r.event)}　·　第 ${r.revision} 批</small>${offerTools && page !== 'atlas' ? btn('locate', '在全景中定位', 'atlas', 'subtle', id) : ''}</div>
  ${exceptionLabel(r, jump, records)}
  ${candidate ? `<p class="caution">${h(ui.recall.weak)}</p>` : ''}
+ ${data.episodes && writable && offerTools && r.part === 'diary' && r.kind === 'trial' && r.readable ? btn('episode-item','经历核对','episodes','subtle',id) : ''}
+ ${data.working && writable && offerTools && r.kind === 'goal' && r.readable ? btn('work-item','工作记忆','working','subtle',id) : ''}
+ ${data.planner && writable && offerTools && ['goal','promise','agreement','event'].includes(r.kind) ? btn('plan-item','安排日期','planner','subtle',id) : ''}
  <div class="original"></div>
  ${data.notebook && writable && (offerTools || d.notes) ? '<div id="note-tools"></div>' : ''}
  ${d.utterance ? `<details class="block"><summary>查看变更时的原话</summary><p class="raw-message">${h(d.utterance)}</p></details>` : ''}
@@ -943,10 +983,30 @@ function skills() {
   };
 }
 
+// 功能名：并列提供按部件交接和按条件复核。
+// 适用条件：图书馆已启用且处于当前时点，才允许编辑核对单。
+// 子功能：连接日程交接表与核对单，核对单锁定配置、日期和摘要。
+// 不适用条件：不更改原三步预览的取材和计费规则。
 function handover() {
   if (!topic) topic = data.demo ? '周报交接' : records.find(current)?.event || '';
+  const allowed = data.checklist && !isPast();
+  if (allowed && checklistView) {
+    const scope = { ...context(), config: data.config };
+    mountChecklist({
+      main, heading, notice, fail, load,
+      records: records.filter(current),
+      state: checklistView,
+      demo: data.demo,
+      request: (input) => api('work', { ...scope, input }),
+      original: (id) => api('detail', { ...scope, id }),
+      back: () => { checklistView = null; render(); },
+    });
+    return;
+  }
   main.innerHTML =
-    heading('交接复核', '按完整事项名查找方法和直接观察。需要责任人时，必须找到未结承诺。') +
+    heading('交接复核', '按完整事项名查找方法和直接观察。需要责任人时，必须找到未结承诺。',
+      `<div class="cluster">${data.planner && !isPast() ? '<button class="btn" id="open-plan-table">日程交接表</button>' : ''}
+       ${allowed ? `<button class="btn" id="open-checklist">${i('handover', 17)}Codex 核对单</button>` : ''}</div>`) +
     `<section class="paper handoff"><form id="bundle">
    <div class="fields"><label>要交接的事项<input required maxlength="96" name="topic" list="handover-events" value="${h(topic)}" placeholder="输入完整事项名"><datalist id="handover-events">${[...new Set(records.filter(current).map((r) => r.event))].map((x) => `<option value="${h(x)}"></option>`).join('')}</datalist></label>
    <label>读取次数 <output id="read-number">${reads} / 3</output><input name="reads" type="range" min="0" max="3" step="1" value="${reads}"></label>
@@ -954,6 +1014,14 @@ function handover() {
    <div class="spread"><label class="check"><input name="signed" type="checkbox" ${signed ? 'checked' : ''}>必须有责任人</label>
    <button class="btn primary" type="submit">重新核对</button></div>
    </form><div id="receipts" aria-live="polite"></div></section>`;
+  if ($('#open-plan-table')) $('#open-plan-table').onclick = () => {
+    planner = { config: data.config, mode: 'handoff' };
+    navigate('planner');
+  };
+  if (allowed) $('#open-checklist').onclick = () => {
+    checklistView = { event: topic, config: data.config };
+    render();
+  };
   const form = $('#bundle'),
     report = $('#receipts');
   let seq = 0;
@@ -1083,9 +1151,14 @@ function openNetwork(start, matter) {
 // Validity can change even if the journal head is unchanged. Recheck the host
 // clock at the nearest visible boundary, never the browser's time zone. Keep
 // open forms in place, then refresh the graph when the dialog closes.
-function watchDates() {
+// 功能名：到达日期、紧急或有效期边界时刷新。
+// 适用条件：页面展示最新视图，没有提交中的表单。
+// 子功能：选择最近边界并核对宿主时间，表单关闭后再复查。
+// 不适用条件：不轮询历史视图，不主动关闭未保存的输入。
+function watchDates(next) {
   if (isPast()) return;
   let boundary = Date.parse(data.at + 'T00:00:00+08:00') + 86400000;
+  if (next) boundary = Math.min(boundary, Date.parse(next));
   const now = Date.parse(data.valid_at);
   for (const r of records) {
     if (!['live', 'conditional', 'overridden'].includes(r.state)) continue;
@@ -1190,6 +1263,10 @@ async function mountContacts(view, serial) {
     if (serial === revision) main.innerHTML = empty('无法打开' + title, '请刷新本机页面后重试。');
   }
 }
+// 功能名：切换当前页面并挂接时间检查。
+// 适用条件：已持有当前配置的工作台快照。
+// 子功能：卸载旧视图，工作记忆、经历核对、计划日历与核对单在有效期边界重读。
+// 不适用条件：不在后台刷新时提交草稿。
 function render() {
   revision++;
   unmount();
@@ -1198,7 +1275,70 @@ function render() {
   main.innerHTML = '';
   main.className = page === 'map' ? 'map-main' : '';
   if (data.paused || page === 'plugin') plugins();
-  else if (page === 'notebook') {
+  else if (page === 'episodes') {
+    if (isPast()) {
+      main.innerHTML = empty('经历核对使用当前原件', '退出历史回看后再核对归属与结果。', btn('today', '回到今天', 'undo'));
+    } else {
+      const serial = revision, scope = { ...context(), config: data.config };
+      mountEpisodes({
+        main, heading, panel, panelHead, showPanel, dismiss, notice, fail, load, jump, caption, empty,
+        state: episodeView, example: data.episode_example, redraw: render, watch: watchDates,
+        active: () => revision === serial && page === 'episodes' && scope.config === data.config,
+        request: input => api('work', { ...scope, input }),
+        practice: token => api('episode_example', { config: scope.config, head: scope.head, token }),
+        work: data.working ? event => {
+          if (!episodeView.fromWork || working.event !== event) working = { event };
+          navigate('working');
+        } : null,
+      }).catch(error => {
+        if (revision !== serial) return;
+        main.innerHTML = empty('未能核对经历', error.message, btn('reload', '重新核对', 'refresh'));
+        fail(error);
+      });
+    }
+  } else if (page === 'working') {
+    if (isPast()) {
+      main.innerHTML = empty('工作记忆只看当前任务', '退出历史回看后再接着做。', btn('today', '回到今天', 'undo'));
+    } else {
+      const serial = revision, scope = { ...context(), config: data.config };
+      mountWork({
+        main, heading, panel, panelHead, showPanel, dismiss, notice, fail, load, jump, caption, empty,
+        state: working, demo: data.demo, example: data.planner_example,
+        episode: data.episodes ? (event, id) => {
+          episodeView = { event, id, fromWork: true };
+          navigate('episodes');
+        } : null,
+        active: () => revision === serial && page === 'working' && scope.config === data.config,
+        request: input => api('work', { ...scope, input }),
+        practice: token => api('planner_example', { config: scope.config, head: scope.head, token }),
+        redraw: render, watch: watchDates,
+        handoff: event => { topic = event; checklistView = null; navigate('handover'); },
+        calendar: event => { planner = {config: data.config, mode: 'tree', event}; navigate('planner'); },
+      }).catch(error => {
+        if (revision !== serial) return;
+        main.innerHTML = empty('未能恢复工作位置', error.message, btn('reload', '重新核对', 'refresh'));
+        fail(error);
+      });
+    }
+  } else if (page === 'planner') {
+    if (isPast()) {
+      main.innerHTML = empty('日程按当前情况安排', '请先退出历史回看，再查看或调整日程。', btn('today', '回到今天', 'undo'));
+    } else {
+      const serial = revision, scope = { ...context(), config: data.config };
+      mountPlanner({
+        main, heading, panel, panelHead, showPanel, dismiss, notice, fail, load, jump,
+        state: planner, demo: data.planner_example, watch: watchDates, working: data.working,
+        active: () => revision === serial && page === 'planner' && scope.config === data.config,
+        request: input => api('work', { ...scope, input }),
+        example: token => api('planner_example', { config:scope.config, head:scope.head, token }),
+        handoff: event => { topic=event; checklistView=null; navigate('handover'); },
+      }).catch(error => {
+        if (revision !== serial) return;
+        main.innerHTML = empty('日程未能载入', error.message, btn('reload','重新核对','refresh'));
+        fail(error);
+      });
+    }
+  } else if (page === 'notebook') {
     const c = notebookContext();
     mountNotebook(c).catch(e => { if (c.active()) fail(e); });
   } else if (page === 'atlas') {
@@ -1269,10 +1409,15 @@ function render() {
       omit: (ids) => api('omit', { ...context(), ids }),
     });
   } else list(revision).catch(fail);
-  if (['atlas', 'map', 'home', 'contacts', 'all', 'search'].includes(page) && !data.paused) watchDates();
+  if (!data.paused && (['atlas', 'map', 'home', 'contacts', 'all', 'search'].includes(page)
+      || (page === 'handover' && checklistView))) watchDates();
   document.title = pageName() + ' · 灵枢 1.0 试行版';
 }
 
+// 功能名：切换部件或暂停工作台。
+// 适用条件：本人确认新配置。
+// 子功能：清除原有工作位置、经历、日程、人物、检索和笔记的选择状态，再读取新范围。
+// 不适用条件：不移除磁盘记录。
 async function configure(enabled, paused) {
   const r = await api('configure', { paused, enabled });
   data.config = r.config;
@@ -1282,6 +1427,9 @@ async function configure(enabled, paused) {
   recallResult = null;
   network = {};
   life = {};
+  planner = {};
+  working = {};
+  episodeView = {};
   notebook = {};
   dismiss();
   if (paused) {
@@ -1316,6 +1464,10 @@ async function save(change, token = crypto.randomUUID(), filing = undefined) {
   );
   return result;
 }
+// 功能名：把工作台按钮交给对应页面。
+// 适用条件：点击带本机动作的按钮。
+// 子功能：按原件打开经历与任务，登记试验时只预填当前事项，写入成功后按回执回到登记页。
+// 不适用条件：不能从过期或归档条目发起排期。
 async function action(a, id, continuation) {
   if (a === 'menu') {
     menu(!document.body.classList.contains('menu-open'));
@@ -1332,7 +1484,17 @@ async function action(a, id, continuation) {
   }
   if (!data) return;
   if (a === 'resume') return openBook({session:id});
+  if (a === 'episode-item' && data.episodes && !isPast() && byId.get(id)?.kind === 'trial' && current(byId.get(id))) {
+    episodeView = { event: byId.get(id).event, source: id };
+    return navigate('episodes');
+  }
+  if (a === 'work-item' && data.working && !isPast() && byId.get(id)?.kind === 'goal' && current(byId.get(id))) {
+    working = { event: byId.get(id).event, target: id };
+    return navigate('working');
+  }
   if (a === 'view') {
+    if (id === 'working') working = {};
+    if (id === 'episodes') episodeView = {};
     if (id === 'notebook') notebook = {};
     if (id === 'search') {
       phrase = '';
@@ -1342,6 +1504,10 @@ async function action(a, id, continuation) {
       history = false;
     }
     return navigate(id);
+  }
+  if (a === 'plan-item' && data.planner && !isPast() && byId.has(id) && current(byId.get(id))) {
+    planner = { config: data.config, edit: id };
+    return navigate('planner');
   }
   if (a === 'locate') {
     const row = byId.get(id);
@@ -1442,6 +1608,8 @@ async function action(a, id, continuation) {
     return;
   }
   if (['correct', 'change', 'override', 'new', 'challenge', 'trial', 'probe', 'outcome'].includes(a)) {
+    const episodeTrial = a === 'trial' && page === 'episodes';
+    if (episodeTrial && (!data.episodes || data.paused || isPast())) return;
     const application = a === 'outcome' ? checkedFields : null;
     if (a === 'outcome' && !application) return;
     const currentRevision = revision,
@@ -1469,16 +1637,24 @@ async function action(a, id, continuation) {
       prior,
       application,
       op: a === 'probe' || application ? 'trial' : a,
-      selectedMethod: skill,
+      selectedMethod: episodeTrial ? null : skill,
+      initialEvent: episodeTrial ? episodeView.event : undefined,
       probe: a === 'probe',
       records,
       kindLabel,
       origins,
       marks,
       api,
-      save: continuation ? async (change, token, filing) => {
+      save: episodeTrial || continuation ? async (change, token, filing) => {
         const result = await save(change, token, filing);
-        if (filing?.session?.id === continuation.id) {
+        if (episodeTrial) {
+          if (page === 'episodes' && data.episodes && !isPast() && data.head === result.digest) {
+            const event = change.note.event, same = event === episodeView.event;
+            episodeView = { event, created: change.note.id,
+              ...(same ? { id: episodeView.id, fromWork: episodeView.fromWork } : {}) };
+            navigate('episodes');
+          }
+        } else if (filing?.session?.id === continuation.id) {
           openBook({session:continuation.id,tab:'log'});
           await detail(change.note.id);
         }

@@ -1,0 +1,151 @@
+/* Exact titles stay visible on narrow screens. Lines join requirements in declaration order. */
+.ck {
+  --ck-pad: clamp(18px, 2vw, 28px);
+  display: grid;
+  gap: 18px;
+  overflow-wrap: anywhere;
+}
+.ck :is(h2, h3, p) { line-height: 1.55; }
+.ck h2 { font-size: 18px; }
+.ck h3 { font-size: 16px; }
+.ck p { color: var(--soft); font-size: 13px; margin-top: 5px; }
+.ck label {
+  display: grid;
+  gap: 6px;
+  color: var(--soft);
+  font-size: 13px;
+  font-weight: 550;
+  min-width: 0;
+}
+.ck input {
+  background: white;
+  border: 1px solid #cfdbd3;
+  min-width: 0;
+  min-height: 39px;
+  width: 100%;
+  padding: 8px 11px;
+  color: var(--ink);
+  line-height: 1.4;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  border-radius: 9px;
+}
+.ck select { font-weight: 400; }
+.ck-toolbar, #ck-work {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+.ck-toolbar { padding: 16px var(--ck-pad); align-items: end; gap: calc(2 * var(--ck-pad) + 18px); }
+#ck-event { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; }
+#ck-work > section { padding: var(--ck-pad); }
+.ck-row, .ck-add, .ck-unpin { display: flex; align-items: center; gap: 8px; }
+.ck-row { justify-content: space-between; flex-wrap: wrap; }
+.ck-need {
+  display: grid;
+  grid-template-columns: 19px 79px minmax(0, 1fr) 30px;
+  align-items: center;
+  gap: 7px;
+  margin-top: 11px;
+}
+.ck-no { font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.ck-need .ib { width: 30px; height: 34px; }
+.ck-need select { padding: 8px; }
+.ck-need input { padding-inline: 9px; }
+#ck-needs { margin: 17px 0 9px; }
+#ck-editor { margin: 18px 0 0; }
+.ck-add, .ck-unpin {
+  color: var(--green);
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 8px;
+  padding: 7px 0;
+}
+.ck-add:hover, .ck-unpin:hover { text-decoration: underline; }
+.ck-unpin { grid-column: 2 / 4; font-size: 12px; padding: 0; color: var(--plum); }
+.ck-unpin.obsolete { color: var(--orange); }
+.ck-limit, .ck-controls, #ck-binding {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.ck-limit { align-items: end; }
+.ck-limit input { max-width: 145px; }
+.ck-controls #ck-save { margin-left: auto; }
+.ck button:disabled { cursor: default; opacity: .52; text-decoration: none; }
+#ck-id { background: var(--foam); font: 12px/1.5 Consolas, monospace; }
+#ck-output { margin-top: 18px; }
+.ck-empty, .ck-tip {
+  text-align: center;
+  background: var(--canvas);
+  border-radius: 12px;
+  padding: 40px 22px;
+  color: var(--soft);
+}
+.ck-empty h3 { margin-top: 8px; }
+.ck-summary {
+  display: flex;
+  gap: 17px;
+  align-items: center;
+  padding: 14px 16px;
+  color: var(--orange);
+  background: #fff6e8;
+  border-radius: 12px;
+}
+.ck-summary p { margin-top: 1px; }
+.ck-summary.is-ready { color: var(--green); background: var(--foam); }
+.ck-meter { font-size: 30px; font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ck-meter small { display: inline; color: inherit; font-size: 16px; }
+.ck-path { list-style: none; padding: 0; margin: 22px 0; }
+.ck-path li { position: relative; padding: 0 0 18px 35px; }
+.ck-path li:last-child { padding-bottom: 0; }
+.ck-path li:not(:last-child)::before {
+  content: ''; position: absolute; top: 23px; bottom: 0; left: 11px;
+  border-left: 1px dashed #c1cec4;
+}
+.ck-path .ck-point {
+  position: absolute; top: 0; left: 0; display: grid; place-items: center;
+  width: 24px; height: 24px; color: var(--orange); background: #fcf0dc; border-radius: 50%;
+}
+.ck-path .is-ready .ck-point { color: var(--green); background: var(--mint); }
+.ck-path .ck-row { font-size: 14px; }
+.ck-path .ck-excerpt {
+  color: var(--ink);
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ck-source {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 6px;
+  font-size: 12px; color: var(--soft);
+}
+.ck-source .jump { white-space: normal; }
+.ck-candidate { margin-top: 9px; }
+.ck-alert, .ck-quote { padding: 13px 16px; border-radius: 10px; background: #fff6e8; font-size: 14px; }
+.ck-alert { margin-top: 12px; color: var(--orange); }
+.ck-alert .ck-row { margin-top: 14px; }
+.ck-quote { background: var(--foam); }
+.ck-quote blockquote { margin: 12px 0; border-left: 2px solid var(--green); padding-left: 12px; }
+.ck-pack { font-size: 13px; color: var(--soft); }
+.ck-pack summary { cursor: pointer; color: var(--green); }
+.ck-pack pre, .ck-quote blockquote { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; }
+.ck-pack pre { padding: 12px; background: var(--canvas); font-size: 12px; }
+@media (max-width: 820px), (min-width: 1001px) and (max-width: 1130px) {
+  .ck-toolbar, #ck-work { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+}
+@media (max-width: 520px) {
+  .ck { --ck-pad: 15px; gap: 13px; }
+  .ck-need { grid-template-columns: 70px minmax(0, 1fr) 27px; gap: 5px; }
+  .ck-no { display: none; }
+  .ck-need select { padding: 6px 4px; }
+  .ck-unpin { grid-column: 1 / 3; }
+  .ck-path li { padding-left: 30px; }
+  .ck-limit input { max-width: 118px; }
+  .ck-quote { padding: 11px; }
+  .ck-summary { gap: 12px; padding: 11px; }
+  .ck-summary h3 { font-size: 15px; }
+}

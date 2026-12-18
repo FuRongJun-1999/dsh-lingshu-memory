@@ -25,6 +25,10 @@ export function confirmAction(action, card, language) {
   );
 }
 
+// 功能名：在本机登记原件、试验或更正。
+// 适用条件：使用者选择已启用的部件，正在填写一份材料。
+// 子功能：区分已有原件、会话续接与经历页的事项建议，按来源填写条件，确认后提交。
+// 不适用条件：不推断执行人或试验结果，不自动把新试验绑定到任何经历。
 export function mountForm({
   panel,
   showPanel,
@@ -32,6 +36,7 @@ export function mountForm({
   data,
   prior,
   op,
+  initialEvent,
   selectedMethod,
   probe,
   application,
@@ -116,7 +121,7 @@ export function mountForm({
   </div>
   <label>标题<input name="title" maxlength="96" value="${h(sampleTitle.slice(0, 96))}" placeholder="${trial ? '例如，第 1 次交付测试' : '一句话概括这件事'}" required autofocus></label>
   <label>${trial ? '本次观察和实际结果' : '原话或观察'}<textarea name="body" maxlength="16000" rows="4" required placeholder="保留可回查的原文">${h(previous?.body)}</textarea></label>
-  <div class="fields pair"><label>所属事项<input name="event" maxlength="96" list="events" value="${h(old?.event || continuation?.name || '')}" required placeholder="例如，周报交接" ${editing ? 'readonly' : ''}></label>
+  <div class="fields pair"><label>所属事项<input name="event" maxlength="96" list="events" value="${h(old?.event || continuation?.name || initialEvent || '')}" required placeholder="例如，周报交接" ${editing ? 'readonly' : ''}></label>
   <datalist id="events">${[...new Set(records.map((r) => r.event))].map((x) => option(x, x)).join('')}</datalist>
   <label>发生时间（东八区）<input type="datetime-local" name="time" max="${now.slice(0, 16)}" value="${op === 'correct' ? old.time.slice(0, 16) : now.slice(0, 16)}" required ${op === 'correct' ? 'readonly' : ''}></label></div>
   <div class="fields pair"><label>来源编号<input name="source" pattern="[a-zA-Z0-9][a-zA-Z0-9_.\\-]{0,95}" maxlength="96" value="${h(source)}" placeholder="${trial ? '填写独立试验编号' : '不填则使用本人的来源标记'}" ${trial ? 'required' : ''}></label>

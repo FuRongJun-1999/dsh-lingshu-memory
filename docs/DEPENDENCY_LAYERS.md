@@ -38,7 +38,8 @@ flowchart LR
 | 目录或模块 | 层与责任 | 可以导入 |
 |---|---|---|
 | `打开灵枢.py` | `shortcut` 启动按钮 | launcher |
-| `lingshu.desktop`、`lingshu.__main__` | `launcher` 组装入口 | session、http、kernel、plugin、workflow、journal、shared |
+| `lingshu.desktop`、`lingshu.__main__`、`lingshu.codex_mcp` | `launcher` 组装入口 | session、http、studio_wire、kernel、plugin、workflow、journal、shared |
+| `lingshu.studio.mcp` | `studio_wire` 本机只读标准输入输出传输 | 不导入其他项目模块，只调用启动器注入的读取函数 |
 | `lingshu.studio.server` | `http` 浏览器协议 | 仅下文的指定接口 |
 | `lingshu.studio.session` | `session` 组装会话、派发请求 | kernel、plugin、workflow、journal、shared |
 | `lingshu.workflow`、`lingshu.demo` | `workflow` 业务步骤和练习 | 自身、kernel、plugin、shared |
@@ -60,6 +61,8 @@ flowchart LR
 | 各包的空 `__init__.py`，内核公开接口除外 | `namespace` 仅声明包 | 无 |
 
 新入口须登记实际职责。根目录和 `lingshu` 中不认识的 Python 位置会报错。测试、浏览器脚本、样例、规格数据、文章和生成物不承担这份 Python 分层契约。浏览器本身另跑交互测试，多语言见 [#4](https://github.com/FuRongJun-1999/dsh-lingshu-memory/issues/4)。
+
+Codex 入口只有启动器能创建本机账本和绑定查询条件。它通过 `importlib.metadata.version` 核对已安装的工作台和可选 SDK 版本，这一处导入单独登记。传输层只拿到查询回调，不能选择路径或切换操作者。检索与整组证据预算仍由插件完成。
 
 ## 二　怎样阻止例外越放越宽
 

@@ -28,7 +28,8 @@ ALLOWED = {
     "journal": {"journal", "kernel", "disk"},
     "session": {"kernel", "plugin", "workflow", "journal", "shared"},
     "http": set(),
-    "launcher": {"session", "http", "kernel", "plugin", "workflow", "journal", "shared"},
+    "studio_wire": set(),
+    "launcher": {"session", "http", "studio_wire", "kernel", "plugin", "workflow", "journal", "shared"},
     "shortcut": {"launcher"},
     "index": {"index", "disk", "logic", "shared"},
     "engine": {"engine", "index", "disk", "logic", "shared"},
@@ -49,11 +50,13 @@ EXACT = {
     "sandbox_runtime.acceptance": "tool",
     "shadow_runtime": "namespace",
     "lingshu.desktop": "launcher",
+    "lingshu.codex_mcp": "launcher",
     "lingshu.__main__": "launcher",
     "lingshu.demo": "workflow",
     "lingshu.workflow": "workflow",
     "lingshu.studio": "namespace",
     "lingshu.studio.server": "http",
+    "lingshu.studio.mcp": "studio_wire",
     "lingshu.studio.session": "session",
     "framework.scalars": "shared",
     "framework.date_hint": "shared",
@@ -85,6 +88,7 @@ EXCEPTIONS = (
     ("lingshu.studio.server", "lingshu.kernel.model", "Rejected"),
     ("scripts.lingshu_mcp", "framework.spec", "parse"),
     ("lingshu.studio.server", "importlib.resources", "files"),
+    ("lingshu.codex_mcp", "importlib.metadata", "version"),
     ("framework.api", "pathlib", ""),
     ("framework.contracts", "pathlib", ""),
     ("framework.spec", "pathlib", ""),
@@ -99,7 +103,7 @@ EXCEPTIONS = (
 )
 # Governance takes context as an argument. No implicit account, process, device
 # or environment discovery in the policy, kernel or ranking paths.
-TRANSPORT = {"http", "wire", "config"}
+TRANSPORT = {"http", "wire", "studio_wire", "config"}
 STORE_TYPES = {"ShadowMarkdownStore", "FileStore", "MemoryStore"}
 PURE = {"namespace", "logic", "shared", "kernel", "plugin", "workflow"}
 LIBRARIES = frozenset(

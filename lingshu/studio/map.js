@@ -16,6 +16,10 @@ const words = {
   closed: '已结案',
 };
 
+// 功能名：把已授权的记忆和共同依据排成关系画布。
+// 适用条件：工作台已经给出可见记录和当前聚焦项。
+// 子功能：分列放置原件与判断框，保留列宽，跨列线需要绕行时在上下留出通道。
+// 不适用条件：不计算授权或证据效力，不把集合外的原件补进图里。
 function graph(records, rows, focus, whole, selected) {
   const near = new Map(records.map((r) => [r.id, new Set()]));
   const root = rows.get(focus);
@@ -114,6 +118,8 @@ function graph(records, rows, focus, whole, selected) {
     if (!cols.has(p.rank)) cols.set(p.rank, []);
     cols.get(p.rank).push(p);
   }
+  const columns = [];
+  const inset = edges.some(({ a, b }) => b.rank > a.rank + 1) ? 20 : 0;
   let w = 0,
     height = 0;
   for (const col of cols.values()) height = Math.max(height, col.length * 132 - 38);
@@ -122,11 +128,14 @@ function graph(records, rows, focus, whole, selected) {
     const mean = (p) => (p.to.length ? p.to.reduce((s, e) => s + (e.path?.k ?? 0), 0) / p.to.length : 0);
     col.sort((a, b) => mean(a) - mean(b));
     col.forEach((p, n) => {
+      p.column = columns.length;
       p.x = w + (width - p.w) / 2;
-      p.y = height / 2 + ((n + 0.5) / col.length - 0.5) * (height + 38) - p.h / 2;
+      p.y = inset + height / 2 + ((n + 0.5) / col.length - 0.5) * (height + 38) - p.h / 2;
     });
+    columns.push({ left: w, right: w + width, cards: col });
     w += width + gap;
   }
+  height += inset * 2;
   w -= gap;
   if (isolated.length) {
     const perLine = Math.max(3, Math.round((w + 32) / 244));
@@ -139,12 +148,53 @@ function graph(records, rows, focus, whole, selected) {
     height = isolated.at(-1).y + 94;
   }
   // Use one focus and one focused route even if the same evidence serves other goals.
-  return { root, paths, shown, points, edges, w, height, historyCount, omitted: ids.size - shown.size };
+  return { root, paths, shown, points, edges, columns, w, height, historyCount, omitted: ids.size - shown.size };
 }
 
 function disrupted(p, lost) {
   return p.kind === 'gate' && p.path.state === 'clear' && p.path.refs.some((k) => lost.has(k));
 }
+
+// 功能名：让跨列的正向连线避开沿途的卡片。
+// 适用条件：连线从左向右，至少跨过一个中间列，上下各有 20 像素空白。
+// 子功能：合并中间卡片占用的高度，在最近的空隙直行，最多在首尾各转一次弯。
+// 不适用条件：不改动节点位置和端点，不解决回边或不同连线之间的交叉。
+function acrossColumns(columns, a, b) {
+  const startY = a.y + a.h / 2;
+  const endY = b.y + b.h / 2;
+  const obstacles = columns
+    .slice(a.column + 1, b.column)
+    .flatMap((col) => col.cards)
+    .sort((p, q) => p.y - q.y);
+  // 合并各列卡片占用的高度区间，只需要找到包含起点高度的那一段。
+  let top = -Infinity,
+    bottom = -Infinity;
+  for (const card of obstacles) {
+    const entry = card.y - 14;
+    if (entry >= bottom) {
+      if (entry >= startY) break;
+      top = entry;
+    }
+    bottom = Math.max(bottom, card.y + card.h + 14);
+  }
+  const lane = bottom <= startY ? startY : startY - top < bottom - startY ? top : bottom;
+  let path = `M${a.x + a.w} ${startY}`;
+  if (lane !== startY) {
+    const x = columns[a.column].right;
+    const next = columns[a.column + 1].left;
+    const mid = (x + next) / 2;
+    path += ` H${x} C${mid} ${startY} ${mid} ${lane} ${next} ${lane}`;
+  }
+  const x = columns[b.column - 1].right;
+  const left = columns[b.column].left;
+  const mid = (x + left) / 2;
+  return path + ` H${x} C${mid} ${lane} ${mid} ${endY} ${left - 8} ${endY} H${b.x - 4}`;
+}
+
+// 功能名：依据实际依赖生成连线及箭头。
+// 适用条件：图中已放置原件和判断框，试算移除集合可为空。
+// 子功能：按状态选择线型和颜色，跨列时避开沿途卡片，保留原有的箭头方向。
+// 不适用条件：只表示本次投影，不据此写入或改变事实。
 function wires(g, lost) {
   const names = {
     clear: '#458876',
@@ -159,6 +209,10 @@ function wires(g, lost) {
         `<marker id="tip-${k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="${color}"/></marker>`,
     )
     .join('');
+  // 功能名：绘制一条指向依赖方的线。
+  // 适用条件：起点和终点都已排入画布。
+  // 子功能：区分跨列、相邻列与回边，按试算结果更新缺失样式。
+  // 不适用条件：不把路过的卡片当成新的依赖。
   const line = ({ a, b, type }) => {
     if ((type === 'clear' || type === 'restricted') && (lost.has(a.id) || disrupted(a, lost))) type = 'missing';
     const x = a.x + a.w,
@@ -167,9 +221,11 @@ function wires(g, lost) {
       y2 = b.y + b.h / 2;
     const mid = (x + x2) / 2;
     const d =
-      x2 > x
-        ? `M${x} ${y} C${mid} ${y} ${mid} ${y2} ${x2} ${y2}`
-        : `M${x} ${y} C${x + 70} ${y} ${x + 70} ${y - 62} ${x} ${y - 62} L${x2} ${y - 62} Q${x2 - 64} ${y - 62} ${x2 - 36} ${y2} H${x2}`;
+      b.column > a.column + 1
+        ? acrossColumns(g.columns, a, b)
+        : x2 > x
+          ? `M${x} ${y} C${mid} ${y} ${mid} ${y2} ${x2} ${y2}`
+          : `M${x} ${y} C${x + 70} ${y} ${x + 70} ${y - 62} ${x} ${y - 62} L${x2} ${y - 62} Q${x2 - 64} ${y - 62} ${x2 - 36} ${y2} H${x2}`;
     return `<path class="edge ${type}" d="${d}" fill="none" stroke="${names[type]}" ${type === 'restricted' ? 'stroke-dasharray="3 5"' : ''} stroke-width="2" marker-end="url(#tip-${type})"/>`;
   };
   return `<svg class="wires" aria-hidden="true" width="${g.w}" height="${g.height}"><defs>${defs}</defs>${g.edges.map(line).join('')}</svg>`;

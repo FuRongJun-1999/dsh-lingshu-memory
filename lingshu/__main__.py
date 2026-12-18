@@ -133,6 +133,11 @@ def _input():
 
 
 def run(a):
+    """功能名：为本人分派本机工作台命令。
+    适用条件：参数由本机命令行解析，所有数据命令均有指定目录和身份。
+    子功能：核对范围和快照，分开工作流与普通提交，拒绝绕过专用管理操作。
+    不适用条件：不为外部模型开放写入，不代替生产身份校验。
+    """
     if a.op == "studio":
         from .studio.server import serve
         from .studio.session import Session
@@ -183,12 +188,19 @@ def run(a):
         from .plugins.contact_records import KINDS
 
         def annotation(n):
+            """功能名：识别必须走本人专用入口的记录。
+            适用条件：普通提交请求中的新条目或已存在的操作目标。
+            子功能：按所属部件及管理种类区分经历核对、工作现场、日程、核对单、人物和个人编目等条目。
+            不适用条件：不验证管理正文，也不作为事实可读性判断。
+            """
             return (
                 n
                 and n.role == "control"
                 and (
                     (n.part == "contacts" and n.kind in KINDS)
-                    or n.kind in ("filing", "saved_search", "excerpt", "bookmark")
+                    or n.kind in (
+                        "filing", "saved_search", "excerpt", "bookmark", "checklist", "schedule", "workpoint", "episode"
+                    )
                 )
             )
 

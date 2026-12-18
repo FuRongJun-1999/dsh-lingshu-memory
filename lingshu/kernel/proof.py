@@ -33,7 +33,11 @@ class Proof:
 
 
 def closure(notes, blocked=frozenset(), seeds=(), *, witnesses=None):
-    """Least fixed point, not a recursive walk. Each supported id is published at most once."""
+    """功能名：从有根的依据推导可达结论。
+    适用条件：已知记录集合，可选禁用项、初始已知项和路径记录表。
+    子功能：逐组累计已满足条件，任一组齐备即可继续推导，按首次完成次序保存一条有根路径。
+    不适用条件：不会让无根循环自证，不保证找到开销最小的路径。
+    """
     pending = defaultdict(list)
     missing = {}
     queue = deque(seeds)
@@ -65,7 +69,11 @@ def closure(notes, blocked=frozenset(), seeds=(), *, witnesses=None):
 
 
 def _disputes(objections, live, rows):
-    """Connected sets of current, grounded counterclaims, in either direction."""
+    """功能名：把当前相互关联的反证分为复核组。
+    适用条件：已筛出有根据的反证及其目标，并保留当前有效记录。
+    子功能：连接双方，把完全等价的原件副本纳入同一组，再按连通范围建立映射。
+    不适用条件：不将同一来源的不同解释当成同一票，不自动判谁为真。
+    """
     links = defaultdict(set)
     for target, challengers in objections.items():
         if target in live:
@@ -110,6 +118,11 @@ class View:
     def __init__(
         self, ledger: Ledger, horizon: Horizon, enabled: frozenset[tuple[str, str]]
     ):
+        """功能名：建立区分支持、反证与可用性的查询视图。
+        适用条件：给定已复核账本、双时间截点和允许的部件种类。
+        子功能：拆出管理记录，计算正向支持与当前反证，再判定用途、候选路径和反向依赖。
+        不适用条件：完整视图留在持有人侧，不把另一部件的反证内容直接交给排序器。
+        """
         self.scope = ledger.scope
         self.horizon = horizon
         self.head = ledger.head
@@ -192,6 +205,11 @@ class View:
 
     @cached_property
     def _eligible(self):
+        """功能名：选出未归档的可用原件和结论。
+        适用条件：同一视图已算出可用集合与归档标记。
+        子功能：只保留当前有效、具备依据且未归档的条目。
+        不适用条件：单项合格仍不保证其全部前提能在任务内读到。
+        """
         return MappingProxyType(
             {
                 k: n
@@ -204,6 +222,11 @@ class View:
     def _events(self):
         # One owner view has a fixed horizon. Index it once so a review of
         # many unrelated events does not rescan the entire journal per event.
+        """功能名：按事项组织可调阅记录。
+        适用条件：视图时间、范围和可用集合已固定。
+        子功能：第一次需要时按事项名分组，保存只读映射供本视图后续查询。
+        不适用条件：同名标题不能把其他事项的记录带入当前组。
+        """
         groups = defaultdict(dict)
         for k, n in self._eligible.items():
             groups[n.event][k] = n
@@ -213,16 +236,20 @@ class View:
 
     @cached_property
     def _retrievable(self):
+        """功能名：求出在当前归档状态下仍能取齐依据的集合。
+        适用条件：任务未指定单一事项，不需要逐条返回依据路径。
+        子功能：全部可用项都能读到时直接复用，否则从未归档的集合重新推导。
+        不适用条件：可证明的历史结论不一定能交给下一场会话。
+        """
         if len(self._eligible) == len(self.ready):
             return self.ready
         return closure(self._eligible)
 
     def readable(self, event=None, *, witnesses=None):
-        """Ground complete routes again using only retrievable originals.
-
-        An archive does not refute a claim. The owner's full proof can still
-        stand while a task has no route it may take into the next session.
-        Retain global objections and ledger order even when narrowing the task.
+        """功能名：在当前事项内重查依据是否齐备。
+        适用条件：可选指定事项，可选要求记录一套有根依据。
+        子功能：没有额外要求时复用可读集合，否则在所选记录中重新计算推导并保留全局争议限制。
+        不适用条件：不得借用事项外的原件补足缺口，也不把归档当作反证。
         """
         if event is None and witnesses is None:
             return self._retrievable
@@ -230,7 +257,11 @@ class View:
         return closure(pool, witnesses=witnesses)
 
     def direct_sources(self, ids):
-        """Count distinct declared originals in this delivery, never extra votes from views."""
+        """功能名：按来源去重计算直接原件数。
+        适用条件：一批编号已经通过当前视图选择。
+        子功能：只数可读且可作起点的记录，按所声明的来源编号去重。
+        不适用条件：派生结论不增票，不用计数推断事实可靠程度。
+        """
         readable = self.readable()
         return frozenset(
             self.live[k].source for k in ids if k in readable and self.live[k].root

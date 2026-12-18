@@ -1,4 +1,6 @@
 const paths = {
+  episodes: 'M6 7v10M10 5h10M10 18h4M16 15l2 2 4-5M8.5 5A2.5 2.5 0 1 1 3.5 5a2.5 2.5 0 1 1 5 0M8.5 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
+  working: 'M5 7v7q0 3 3 3h6M5 7a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Zm0 4h9m1-4h6v8h-6zM14 17l3 3-3 2',
   box: 'M3 7 12 2l9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5',
   message: 'M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9l-6 4V5a2 2 0 0 1 1-2Z M7 8h10M7 13h6',
   label: 'M3 3h9l10 10-9 9L3 12z M7 7h2v2H7z',
@@ -27,6 +29,7 @@ const paths = {
   arrow: 'M3 12h17m-6-6 6 6-6 6',
   edit: 'm4 15 12-12 5 5L9 20l-6 1z M13 6l5 5',
   check: 'm4 13 5 5L21 6',
+  planner: 'M3 5h18v16H3zM7 3v4m10-4v4M3 10h18M8 15l3 3 5-5',
   calendar: 'M3 5h18v16H3zM7 3v4m10-4v4M3 10h18m-14 4h2m3 0h2m3 0h1M7 17h2m3 0h2',
   clock: 'M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18Zm0 4v5l4 2',
   spark: 'M10 3q0 9 8 10-8 0-8 9 0-9-8-9 8-1 8-10ZM19 2v6m-3-3h6',
