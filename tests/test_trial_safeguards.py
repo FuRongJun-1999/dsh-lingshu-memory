@@ -169,6 +169,7 @@ class Safeguards(unittest.TestCase):
                     [
                         sys.executable,
                         "-B",
+                        "-S",  # 未安装可选 SDK 时也必须先明确拒绝验收
                         "-X",
                         "utf8",
                         "-O",

@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "91edd12e62fe16433ce4bfc15c9d9bf0f2e569b212bd4e73fa4f1d21b12283f9",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "1175b547dbbedfd02effea90de85a2ca8265d9c24b50cece65bcc2c9627888c5",
+    "context_acceptance.json": "5f6bc4c50c63c3ade5ca0034e0701e1781ccf0976a62c21e9f56125153a77e88",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "e4e6ceea9f4d61e3ea6f585b318d995bf041a5b0f70e75f308465b9cdb98f08e",
-  "reason": "Register trial safeguards and updated digests for eight test files after unused import cleanup. Replayed 22 isolated checks and three demos with unchanged results."
+  "previous_sha256": "204e3f4f5c1733b8930b2aa7f82090596374177af9c25ff8a1803a08e25cefa3",
+  "reason": "Exercise verification without optional SDKs in test_trial_safeguards.py. Replayed 22 isolated checks and three demos with unchanged results."
 }
