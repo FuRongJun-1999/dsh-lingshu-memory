@@ -254,6 +254,11 @@ class Launcher:
         )
 
     def choose(self, mode):
+        """功能名：选择练习或本机文件库。
+        适用条件：在桌面启动窗口选择资料范围。
+        子功能：确认明文存储、访问权限及同步风险，再委托工作台打开。
+        不适用条件：不修改文件夹访问控制列表。
+        """
         from tkinter import filedialog, messagebox
 
         folder = None
@@ -270,7 +275,7 @@ class Launcher:
                 return
             if create and not messagebox.askokcancel(
                 "新建资料库",
-                "在以下文件夹中创建明文资料库？",
+                "请先核对文件夹权限、共享账户和云同步范围。确定在此创建明文资料库？",
                 detail=folder,
                 parent=self.root,
             ):

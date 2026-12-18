@@ -2,7 +2,7 @@
 from __future__ import annotations
 import re
 from sandbox_runtime.store import SyntheticStore
-from framework.ranking import bm25_rank_visible, doc_terms
+from framework.ranking import bm25_rank_visible
 
 
 class PrivateBM25Store:

@@ -5,9 +5,11 @@ from __future__ import annotations
 from dataclasses import asdict
 
 from .kernel import Horizon, Rejected
-from .kernel.ledger import sequence
+from .kernel.ledger import digest, sequence
 from .kernel.model import check, parse_time
 from .plugins import (
+    activation,
+    appointment,
     assets,
     attention,
     catalog_actions,
@@ -15,11 +17,15 @@ from .plugins import (
     checklist,
     contact_actions,
     episodes,
+    event_links,
+    event_tree,
     inquiry,
     knowledge,
     levels,
     notebook_actions,
     planner,
+    planning_rules,
+    reconstruction,
     working,
 )
 from .plugins.notebook import Notebook
@@ -42,12 +48,111 @@ def _followups(view, *, learned=None):
 def run(engine, request, *, expected, now):
     """功能名：让命令行和本机页面共用持有人工作流。
     适用条件：调用者已经指定引擎、时间及核对过的版本。
-    子功能：区分只读预览和需显式提交的操作，把经历核对、工作现场、日程、验收、核对单等动作交给对应部件复核。
+    子功能：区分只读预览和需显式提交的操作，校验预览的输入限额与时区，将各动作交给对应部件复核。
     不适用条件：不让模型提交，不把预览、查询或历史视图当作写入许可。
     """
     check(type(request) is dict and type(request.get("action")) is str, "request")
     args = dict(request)
     action = args.pop("action")
+    if action in event_links.ACTIONS:
+        return event_links.run(engine, action, args, expected=expected, now=now)
+    if action == "event_tree":
+        return event_tree.run(engine, args, expected=expected, now=now)
+    if action in reconstruction.ACTIONS:
+        return reconstruction.run(engine, action, args, expected=expected, now=now)
+    if action == "preview_turn":
+        _fields(
+            args,
+            ("event", "message", "channels"),
+            (
+                "topics",
+                "related",
+                "seen",
+                "silent",
+                "subject",
+                "discover",
+                "aliases",
+                "zone",
+                "plan_zone",
+                "max_bytes",
+                "max_input_bytes",
+                "max_changes",
+                "max_candidates",
+            ),
+        )
+        for name in ("channels", "topics", "related", "seen"):
+            if name in args:
+                args[name] = sequence(args[name])
+        if "aliases" in args:
+            args["aliases"] = tuple(
+                sequence(pair) for pair in sequence(args["aliases"])
+            )
+        for name in ("zone", "plan_zone"):
+            if name in args:
+                args[name] = planning_rules.offset(args[name])
+        limits = {
+            name: args.pop(name)
+            for name in (
+                "max_bytes",
+                "max_input_bytes",
+                "max_changes",
+                "max_candidates",
+            )
+            if name in args
+        }
+        cue = activation.Cue(engine.scope, **args)
+        check(type(expected) is str, "stale_snapshot")
+        # Local owner preview only. External hosts must supply their own policies.
+        return asdict(
+            activation.route(
+                engine,
+                cue,
+                now=now,
+                expected=expected,
+                **limits,
+                authorize=lambda c, parts: (
+                    c.scope == engine.scope and parts == engine.registry.enabled
+                ),
+                permit=lambda c, channel, refs: channel in c.channels and bool(refs),
+            )
+        )
+    if action in ("propose_appointment", "confirm_appointment"):
+        writing = action == "confirm_appointment"
+        extra = ("fingerprint", "token") if writing else ()
+        _fields(args, ("event", "message_id", "title", *extra), ("replace_id",))
+        view = engine.snapshot(Horizon(now, now))
+        check(view.head == expected, "stale_snapshot")
+        candidate = appointment.propose(
+            view, event=args["event"], message_id=args["message_id"]
+        )
+        engine.validate(view)
+        if candidate is None:
+            check(not writing, "proposal")
+            return {"status": "unknown"}
+        title = args["title"]
+        prior = args.get("replace_id")
+        fingerprint = digest([asdict(candidate), title, prior])
+        if not writing:
+            return {
+                "status": "candidate",
+                "title": title,
+                "replace_id": prior,
+                "phrase": candidate.phrase,
+                "due": candidate.due.isoformat(),
+                "message_id": candidate.message_id,
+                "fingerprint": fingerprint,
+            }
+        check(args["fingerprint"] == fingerprint, "proposal")
+        return asdict(
+            appointment.confirm(
+                engine,
+                candidate,
+                title=title,
+                token=args["token"],
+                now=now,
+                replace_id=prior,
+            )
+        )
     if action in episodes.ACTIONS:
         return episodes.run(engine, action, args, expected=expected, now=now)
     if action in working.ACTIONS:

@@ -120,13 +120,13 @@ def _links(view, allowed, readable):
     return tuple(sorted(edges.items()))
 
 
-def trace(view, request):
-    """An address-level review. A step expands one reference or one indexed event query.
-
-    The limit does not meter storage replay or CPU time. Related events are a
-    caller-supplied allowlist. Their leads cannot close a same-event obligation.
+def trace(view, request, *, all_routes=False):
+    """功能名：按事项查找缺口和线索。
+    适用条件：宿主给定可访问事项，每步展开一条引用或检查一个事项上的条件。
+    子功能：默认找到线索即满足查询，联想预览可继续查找其他可达事项以排除歧义。
+    不适用条件：步数不计账本重放和处理时间，关联线索不能补足本事项的依据。
     """
-    check(type(request) is Request, "request")
+    check(type(request) is Request and type(all_routes) is bool, "request")
     req = request
     addresses, gaps, searches = [], [], []
     steps = 0
@@ -236,7 +236,7 @@ def trace(view, request):
             searches.append(
                 Search(condition, event, via, found, len(matches) - len(found))
             )
-            if found:
+            if found and not all_routes:
                 pending.remove(condition)
         if pending and permitted - seen:
             bridges = eligible

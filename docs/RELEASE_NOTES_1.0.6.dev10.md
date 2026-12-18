@@ -6,7 +6,9 @@
 
 [下载本版文件](https://github.com/FuRongJun-1999/dsh-lingshu-memory/releases/tag/v1.0.6.dev10) · [回到首页](../README.md)
 
-- **Windows 64 位**　下载 `lingshu-1.0.6.dev10-windows-x64.zip` 并完整解压，双击「灵枢.exe」，选择「进入练习」。保留启动窗口和随附文件。此包未签名，无需另装 Python。
+- **Windows 64 位**　下载 `lingshu-1.0.6.dev10-windows-x64.zip` 并完整解压，双击「灵枢.exe」，选择「进入练习」。保留启动窗口和随附文件。此包未签名，无需另装 Python。运行前请按[下载核对步骤](TRIAL_BUILD.md)检查随附的 `SHA256SUMS.txt` 和资产摘要。如遇 SmartScreen，先停下核对来源，无法确认时不要运行。
+
+文件库适合小型单人工作集。账本上限为 32 MiB，每次提交会重写整本账，不承诺断电恢复。请检查目录权限及同步范围。当前自动验收覆盖 Windows 与 Linux，未验收 macOS 桌面启动。
 - **源码**　在装有 Python 3.11 或更高版本的电脑上解压源码，在包含 `打开灵枢.py` 的目录运行 `python -X utf8 -B -m lingshu studio --open`。浏览器练习只用标准库。
 - **Python 安装包**　在新的虚拟环境里下载并安装下列 wheel。带 Tk 的 Python 还可用 `lingshu-desktop` 打开桌面选择窗口。
 
