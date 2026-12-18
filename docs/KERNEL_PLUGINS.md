@@ -2,6 +2,10 @@
 
 [记忆全景](<MEMORY_ATLAS.md>) · [先看操作教程](<MEMORY_STUDIO.md>) · [记忆演化接口](MEMORY_EVOLUTION_API.md) · [联系人关系网接口](CONTACT_NETWORK_API.md) · [人物经历树接口](PERSON_LIFE_API.md) · [功能对照](<STUDIO_COVERAGE.md>) · [验证记录](<STUDIO_EVIDENCE.md>)
 
+## 自然对话的可选记忆窗口
+
+[什么时候值得想起一段对话](CHAT_RECALL.md) 给出可直接运行的问候、撤销与现场回退示例。`Conversation` 只在宿主核准的前缀里查日期和原话。宿主可只接入到期核对，也可同时使用话题检索。
+
 ## 显式追问的可选核对提示
 
 宿主已选好可向当前读者展示的同一段对话时，可以用 [answer_review.prepare](../lingshu/plugins/answer_review.py) 把原文和核对提示分开。提示会提醒回答者检查对象、事件日、数量、更正和未知信息。此插件独立调用，工作台和主动提醒默认路径保持原样。[验证记录与限制](STUDIO_EVIDENCE.md)
