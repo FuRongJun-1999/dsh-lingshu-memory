@@ -9,6 +9,7 @@ import unittest
 from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
+from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -140,6 +141,21 @@ class BrowserTests(unittest.TestCase):
         self.button("保存笔记")
         expect(self.q("#note-tools")).to_contain_text("查看笔记")
         self.page.keyboard.press("Escape")
+
+    def test_workspace_privacy_notice_is_literal(self):
+        """功能名：资料库提示按纯文本呈现。
+        适用条件：工作台接到宿主的目录提示。
+        子功能：核对练习库隐藏提示，刷新后逐字显示提示且不生成子标签。
+        不适用条件：不判断操作系统权限。
+        """
+        banner = self.q("#workspace-privacy")
+        expect(banner).to_be_hidden()
+        notice = "明文资料库，请检查<em>共享</em>设置。"
+        with patch.object(self.session.store, "privacy_notice", notice, create=True):
+            self.page.reload()
+            expect(banner).to_be_visible()
+            expect(banner).to_have_text(notice)
+            expect(banner.locator("em")).to_have_count(0)
 
     def test_notebook_exact_quote_and_source_highlight_after_reopen(self):
         from lingshu.kernel import Note

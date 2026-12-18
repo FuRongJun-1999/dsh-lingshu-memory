@@ -1,5 +1,7 @@
 # 灵枢记忆 · 1.0 试行版
 
+[下载核对、离线构建与未签名提示](docs/TRIAL_BUILD.md) · 当前验收覆盖 Windows 和 Linux，macOS 桌面入口未验收。
+
 **从一张图找回一件事。** 日记保存经历，图书馆整理方法和结论，联系人记录人物与约定。在全景里选「周报交接」，就能同时看到昨天的承诺、今天的回执和交付依据。
 
 **[下载 1.0.6.dev10 试测版](https://github.com/FuRongJun-1999/dsh-lingshu-memory/releases/tag/v1.0.6.dev10)** · [安装、升级和回退](docs/RELEASE_NOTES_1.0.6.dev10.md)

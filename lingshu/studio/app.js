@@ -286,6 +286,9 @@ function renderRail() {
    <div class="top-actions"><form id="find" role="search">${i('search', 17)}<input aria-label="搜索记忆" placeholder="搜索原话、事项或标签" maxlength="256" value="${h(page === 'search' ? phrase : '')}" ${data.paused ? 'disabled' : ''}><kbd>/</kbd>
     <button type="submit" title="${h(ui.catalog.narrow)}" aria-label="${h(ui.catalog.narrow)}" ${data.paused ? 'disabled' : ''}>${i('filter', 16)}</button></form>
    ${mini('reload', 'refresh', '重新核对当前资料')}${!data.paused && !isPast() && data.plugins.some((p) => p.enabled) ? btn('new', '记一笔', 'plus', 'primary') : ''}</div>`;
+  const privacy = $('#workspace-privacy');
+  privacy.hidden = !data.privacy_notice;
+  privacy.textContent = data.privacy_notice || '';
   const ribbon = $('#time-ribbon');
   ribbon.hidden = data.paused || !isPast();
   ribbon.innerHTML = ribbon.hidden

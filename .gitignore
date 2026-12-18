@@ -9,3 +9,11 @@ state/
 /.zcode/
 .env
 .env.*
+!.env.example
+
+# Local owner data and same-directory atomic write remnants, at any depth.
+journal.json
+journal.lock
+search-activity.json
+journal.json.*.tmp
+search-activity.json.*.tmp

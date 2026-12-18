@@ -9,6 +9,9 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+if __name__ == "__main__" and not __debug__:
+    raise SystemExit("验收须启用断言")
+
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
@@ -433,8 +436,6 @@ def paired(root, executable, model):
 
 
 if __name__ == "__main__":
-    if not __debug__:
-        raise SystemExit("验收须启用断言")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--codex",

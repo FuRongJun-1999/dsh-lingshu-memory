@@ -1,5 +1,4 @@
 """Independent expected tests for LifecycleSandbox, EpochDecisionCache, and private BM25."""
-import hashlib
 import unittest
 from framework.model import Edge, EpochDecisionCache, Model, Node, can_read_with_epoch_cache
 from sandbox_runtime.lifecycle import LifecycleSandbox
