@@ -2,6 +2,16 @@
 
 [上手教程](MEMORY_STUDIO.md) · [内核和插件](KERNEL_PLUGINS.md) · [功能边界](STUDIO_COVERAGE.md) · [联系人关系网的复跑命令与预期结果](CONTACT_NETWORK_API.md) · [人物经历树的复跑方法](PERSON_LIFE_API.md)
 
+## 显式追问的核对提示
+
+**验证方式**　在主线 `8c6546f` 基础上，运行 `python -X utf8 -B -m unittest discover -s tests -p test_answer_review.py`。覆盖 [answer_review](../lingshu/plugins/answer_review.py) 的 `Turn.render`、`_instant`、`_pairs`、`_focus_notes`、`_guide` 和 `prepare`。更正排前时原文仍按时间展示，助手猜测不得进入用户引文。未来一秒、重复轮号和少一字符分别检验拒绝与整包停发。
+
+**运行表现**　在 Windows 本机用 Ornn8 2.2 公开合成直接问答做配对测试。固定 204 问、117 个事实组，按人物与日常、长期分层抽取 184 个计分单元。两组用同一实验选材、相同原文、角色前缀和 DeepSeek Flash 答题判分。唯一变化是附上核对提示。通过单元从 61 增至 93，严重单元从 9 增至 16（共 37）。按人物平均的原始 A 从 31.79 升至 49.52，按事实组配对重抽 5000 次，差值的 95% 区间为 +10.79 至 +24.90。另选 25 个未答长期单元做主线与组合对照，13 对 14，样本不足以确认独立增益。
+
+提示有代价。记忆词元估计增加 6.6%，仍低于该批主线。回答词元从 21619 增至 52930，答题与判分按题库计价合计从约 0.92 元增至 1.16 元。9 个原本通过的单元退步，断言未知的题从 7 增至 10。带提示时 99 / 204 份回答显示了形如「〔数字」的编号，直接作答为 0。一次回答用完输出配额，按原判保留。两组均无截点泄漏或判分格式错误。插件在本机按相同宿主前缀重建了 231 份带提示的实测输入，逐字一致。批量材料与付费脚本留在本机。
+
+公开的是[可选提示接口](KERNEL_PLUGINS.md)，未更改选材或默认入口。上述结果只覆盖特定选材、模型、提示和公开样本，未验证其他排序、真实用户、主动多轮或生产授权。插件本身不调用模型。
+
 ## 关联与宽泛检索的等价提速
 
 **验证方式**　在相同可见范围内，用 `python -X utf8 -B -m unittest discover -s tests -p test_term_search.py` 核对 `lingshu.plugins.term_search` 的 `terms`、`_count_field`、`_rank`、`anchored` 和 `distinctive`。按需累计词频仍须计入未命中词的长度。跨字段拼词、漏算名称双倍权重、把不合格文档计入关联分母都会使预期分值不符。可在基线 `6355837` 和本版分别执行 `python -X utf8 -B -m scripts.measure_studio --sizes 4096 --samples 7`，对照 `lookup` 及命中条数。
