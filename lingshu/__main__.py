@@ -6,7 +6,7 @@ import argparse
 import json
 import sys
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 
 from framework.review_bundle import Budget
@@ -17,6 +17,7 @@ from .kernel import Engine, Horizon, Query, Rejected, Scope
 from .kernel.ledger import canonical, change_from, compare, loads, sequence
 from .kernel.model import check, parse_time
 from .kernel.parts import Result
+from .kernel.turn_reads import ReadBudget
 from .plugins import reading
 from .plugins.catalog import Catalog, checked
 from .plugins.catalog_actions import saved
@@ -28,6 +29,11 @@ from .plugins.search import MATCH_MODES, builtins
 
 
 def parser():
+    """功能名：列出本地持有人可选择的命令与固定策略。
+    适用条件：宿主从可信命令行配置资料库、事项和允许通道。
+    子功能：分开逐轮输入与持久配置，登记只读会话、限额和时区选项。
+    不适用条件：命令行参数不提供远程身份认证。
+    """
     p = argparse.ArgumentParser(
         prog="lingshu", description="灵枢 1.0 试行版 · 本地记忆工作台"
     )
@@ -40,6 +46,7 @@ def parser():
         "lookup": "按原操作标记核对写入回执",
         "context": "按完整版本与预算准备本人上下文",
         "work": "从标准输入复核记忆，变更需明确确认",
+        "turns": "一次绑定允许范围，逐行读取 JSON 消息，只返回建议，不执行",
         "submit": "从标准输入提交一批修改",
         "catalog": "浏览本机分类、计数和版本编号，不输出正文",
         "find": "检索当前有依据的材料",
@@ -76,10 +83,38 @@ def parser():
         if cmd == "studio":
             a.add_argument("--open", action="store_true")
             a.add_argument("--port", type=int, default=0)
-        if cmd == "work":
-            a.add_argument("--expected", required=True, help="上次核对的 head")
+        if cmd in ("work", "turns"):
             a.add_argument(
                 "--parts", nargs="+", default=["diary", "contacts", "library"]
+            )
+        if cmd == "work":
+            a.add_argument("--expected", required=True, help="上次核对的 head")
+        if cmd == "turns":
+            a.add_argument("--event", required=True)
+            a.add_argument(
+                "--channels",
+                nargs="+",
+                required=True,
+                choices=("calendar", "work", "association"),
+                help="允许联想且未限制话题时，在可读题名和标签中自动发现",
+            )
+            a.add_argument("--related", action="append", default=[])
+            a.add_argument("--topic", action="append", default=[])
+            a.add_argument(
+                "--alias",
+                action="append",
+                nargs=2,
+                default=[],
+                metavar=("别称", "题名"),
+            )
+            a.add_argument("--subject")
+            a.add_argument("--zone", help="当天与展示时区，默认取本机当前偏移")
+            a.add_argument("--plan-zone", default="+08:00", help="无时区排期的原始时区")
+            a.add_argument("--max-input-bytes", type=int, default=8 * 1024 * 1024)
+            a.add_argument("--max-changes", type=int, default=8192)
+            a.add_argument("--max-candidates", type=int, default=128)
+            a.add_argument(
+                "--bytes", type=int, default=8192, help="每轮最大输出正文 UTF-8 字节"
             )
         if cmd == "submit":
             a.add_argument("--expected", required=True, help="上次读取的 head")
@@ -132,10 +167,73 @@ def _input():
     return loads(raw.decode("utf-8-sig"))
 
 
+def _zone(value: str) -> tzinfo:
+    """功能名：从本机配置取得显示或排期时区。
+    适用条件：持有人给出固定偏移、UTC 或本机时区库中的名称。
+    子功能：固定偏移不读取外部数据，命名时区缺少数据库时明确拒绝。
+    不适用条件：不从对话猜测地理位置或静默回退到其他时区。
+    """
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    from .plugins.planning_rules import offset
+
+    if value in ("UTC", "Z") or value.startswith(("+", "-")):
+        return offset(value)
+    try:
+        return ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        raise Rejected("timezone") from None
+
+
+def _turns(a, engine: Engine) -> None:
+    """功能名：让本地持有人按行测试多轮提示与反馈。
+    适用条件：本机私有输入输出流，同一持有人、事项和用途，启动时明确授予通道。
+    子功能：一次创建会话，逐行接收消息或回执，返回独立 JSON 和读取计数，结束时释放。
+    不适用条件：不把正文当命令，不允许输入流改身份、部件、授权、时钟或预算。
+    """
+    from .turns import TurnSession
+
+    session = TurnSession(
+        engine,
+        event=a.event,
+        channels=tuple(a.channels),
+        related=tuple(a.related),
+        topics=tuple(a.topic),
+        subject=a.subject,
+        aliases=tuple(map(tuple, a.alias)),
+        zone=_zone(a.zone) if a.zone is not None else None,
+        plan_zone=_zone(a.plan_zone),
+        max_input_bytes=a.max_input_bytes,
+        max_changes=a.max_changes,
+        max_candidates=a.max_candidates,
+        max_bytes=a.bytes,
+        authorize=lambda cue, enabled: (
+            cue.scope == engine.scope and enabled == engine.registry.enabled
+        ),
+        permit=lambda cue, channel, refs: channel in cue.channels and bool(refs),
+    )
+    try:
+        while line := sys.stdin.buffer.readline(65537):
+            check(len(line) <= 65536, "size")
+            data = loads(line.decode("utf-8-sig"))
+            check(type(data) is dict, "request")
+            now = datetime.now(timezone.utc).astimezone()
+            if set(data) == {"marker", "feedback"}:
+                accepted = session.feedback(data["marker"], data["feedback"], now=now)
+                response = {"status": "recorded" if accepted else "unknown_marker"}
+            else:
+                check(set(data) in ({"message"}, {"message", "silent"}), "fields")
+                response = asdict(session.turn(now=now, **data))
+                response["cost"] = asdict(session.last_cost)
+            sys.stdout.buffer.write((canonical(response) + "\n").encode("utf8"))
+            sys.stdout.buffer.flush()
+    finally:
+        session.close()
+
+
 def run(a):
     """功能名：为本人分派本机工作台命令。
     适用条件：参数由本机命令行解析，所有数据命令均有指定目录和身份。
-    子功能：核对范围和快照，分开工作流与普通提交，拒绝绕过专用管理操作。
+    子功能：核对范围和快照，分开限额会话、工作流与普通提交，拒绝绕过专用管理操作。
     不适用条件：不为外部模型开放写入，不代替生产身份校验。
     """
     if a.op == "studio":
@@ -160,11 +258,19 @@ def run(a):
         request = reading.Request(tuple(a.ids), a.items, a.bytes, a.states)
         if early := reading.preflight(request):
             return asdict(early)
+    request = _input() if a.op == "work" else None
+    opening = ReadBudget(a.max_input_bytes, a.max_changes) if a.op == "turns" else None
+    if type(request) is dict and request.get("action") == "preview_turn":
+        opening = ReadBudget(
+            request.get("max_input_bytes", 8 * 1024 * 1024),
+            request.get("max_changes", 8192),
+        )
     store = FileStore(
         a.workspace,
         scope,
         create=a.op == "init",
         checkpoint=getattr(a, "checkpoint", None),
+        opening_budget=opening,
     )
     registry = builtins(getattr(a, "match", "related"))
     if a.op == "lookup":
@@ -180,7 +286,7 @@ def run(a):
             "status": "verified_local_chain",
             "scope": asdict(scope),
         }
-    now = datetime.now(ZONE)
+    now = datetime.now(timezone.utc).astimezone() if opening else datetime.now(ZONE)
     if a.op == "submit":
         raw = sys.stdin.buffer.read(2**23 + 1)
         check(len(raw) <= 2**23, "size")
@@ -198,8 +304,17 @@ def run(a):
                 and n.role == "control"
                 and (
                     (n.part == "contacts" and n.kind in KINDS)
-                    or n.kind in (
-                        "filing", "saved_search", "excerpt", "bookmark", "checklist", "schedule", "workpoint", "episode", "event_link"
+                    or n.kind
+                    in (
+                        "filing",
+                        "saved_search",
+                        "excerpt",
+                        "bookmark",
+                        "checklist",
+                        "schedule",
+                        "workpoint",
+                        "episode",
+                        "event_link",
                     )
                 )
             )
@@ -220,10 +335,12 @@ def run(a):
         e = Engine(store, scope, registry)
         return asdict(e.submit(ops, expected=a.expected, token=a.token, known=now))
     e = Engine(store, scope, registry.subset(tuple(a.parts)))
+    if a.op == "turns":
+        return _turns(a, e)
     if a.op == "work":
         from .workflow import run as workflow
 
-        return workflow(e, _input(), expected=a.expected, now=now)
+        return workflow(e, request, expected=a.expected, now=now)
     if a.op == "context":
         body = sys.stdin.buffer.read(262145) if a.present_stdin else b""
         check(len(body) <= 262144, "size")

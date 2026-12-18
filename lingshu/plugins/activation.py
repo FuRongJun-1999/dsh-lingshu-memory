@@ -1,25 +1,20 @@
-"""单轮、只读的想起建议。宿主绑定范围、选择通道并在真正采用后记下回执。"""
+"""按需想起。保留独立预览和绑定一次授权策略的会话入口。"""
 
-import re
-from dataclasses import dataclass
+from __future__ import annotations
 
-from ..kernel import Horizon, Scope
-from ..kernel.ledger import canonical, digest, loads
-from ..kernel.model import check, instant, keys, text
-from . import inquiry, planning_rules, reconstruction, verification
-from .planner import Board
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from datetime import timezone, tzinfo
+
+from ..kernel import Horizon, Rejected, Scope
+from ..kernel.ledger import canonical, loads
+from ..kernel.model import check, instant, key, keys, text, valid_subject
+from ..kernel.turn_reads import ProjectionWindow, ReadBudget
+from . import planning_rules, verification
 from .search import clean
-from .work_view import Tree
+from .turn_signals import Lexicon, TopicIndex, explicit_topics, interpret
+from .turn_routes import Routes, marker as _marker
 
-_SILENT = re.compile(
-    r"取消|撤回|改期|改到|延期|推迟|作废|已完成|不去了|静默|闭嘴|翻旧账|"
-    r"(?:(?<!特)别|勿|不要|不用|不必|不许|禁止|不想|停止|暂停|无需|不准|不再).{0,20}"
-    r"(?:提(?!交|前|供|取|高)|说|讲|问|聊|记|打扰|通知|推送|再发|联想|回忆|安排|继续)"
-)
-_WORK = re.compile(r"继续|接着|进度|下一步|上次做到|做到哪|进展|卡在哪|接下来")
-_CALENDAR = re.compile(
-    r"早安|早上好|早啊|起床|刚醒|出门|出发|动身|行程|安排|约定|日程|提醒|待办|今天有|今天要"
-)
 _CHANNELS = {"work", "calendar", "association"}
 
 
@@ -34,17 +29,28 @@ class Cue:
     seen: tuple[str, ...] = ()
     silent: bool = False
     subject: str | None = None
+    discover: bool = False
+    aliases: tuple[tuple[str, str], ...] = ()
+    zone: tzinfo | None = None
+    plan_zone: tzinfo = planning_rules.ZONE
 
     def __post_init__(self):
         """功能名：固定单轮宿主策略和触发线索。
-        适用条件：事项、许可通道、可跨入的事项和可联想话题由宿主指定。
-        子功能：限制文字、范围、话题及已采用标识的数量，默认关闭所有通道。
+        适用条件：宿主指定许可通道、可跨入事项、话题或自动发现许可，时区取宿主时钟或显式设置。
+        子功能：核对文字、范围、话题与时区，只取最近一百二十八个有效标识，默认关闭所有通道。
         不适用条件：不得把模型生成的许可、角色或事项直接当作可信配置。
         """
         check(type(self.scope) is Scope and text(self.event, 96), "scope")
         check(text(self.message, 4000) and type(self.silent) is bool, "cue")
         check(keys(self.channels, 3) and set(self.channels) <= _CHANNELS, "channels")
-        check(keys(self.seen, 128), "seen")
+        check(type(self.seen) is tuple, "seen")
+        recent = self.seen[-128:]
+        check(all(map(key, recent)), "seen")
+        object.__setattr__(self, "seen", tuple(dict.fromkeys(recent)))
+        check(type(self.discover) is bool, "selection")
+        check(self.zone is None or isinstance(self.zone, tzinfo), "timezone")
+        check(isinstance(self.plan_zone, tzinfo), "timezone")
+        check(self.subject is None or valid_subject(self.subject), "subject")
         for group in (self.topics, self.related):
             check(
                 type(group) is tuple
@@ -70,154 +76,43 @@ class Preview:
     tokens_used: int | None = None
 
 
-def _work(view, cue, now):
-    """功能名：从工作树恢复当前任务。
-    适用条件：询问进度或续接，当前事项已固定，图书馆工作部件启用。
-    子功能：复算前提、等待、结案和版本，只在既有工作树允许时显示下一步。
-    不适用条件：不传其他分支、候选人或回报原文，不授予执行权限。
-    """
-    if not {("library", k) for k in ("workpoint", "goal", "schedule")} <= view.enabled:
-        return "unavailable", None
-    tree = Tree(Board(view), cue.event, now)
-    if not tree.current:
-        return ("blocked" if tree.pin else "unbound"), None
-    context = tree.context(tree.current)
-    details = {k: context[k] for k in ("status", "gaps", "next", "wait", "version")}
-    details["pin"] = tree.pin.ident
-    return tree.current, details
+@dataclass(frozen=True)
+class _Delivery:
+    """本轮宿主提供的许可和预算。不会存入目录、提示词或回执。"""
+
+    authorize: Callable
+    permit: Callable
+    max_bytes: int
+    max_tokens: int | None
+    count_tokens: Callable | None
+    max_candidates: int
 
 
-def _marker(cue, channel, target, details):
-    """功能名：区分同一天不同提醒。
-    适用条件：建议已对应具体事项、版本和触发种类。
-    子功能：隔离持有人和对象，排除读表时钟，改期后生成新标识。
-    不适用条件：不作为授权或已读证明。
-    """
-    return digest(
-        [
-            cue.scope.project,
-            cue.scope.owner,
-            cue.event,
-            channel,
-            cue.subject,
-            target,
-            details,
-        ]
-    )
-
-
-def _calendar(view, cue, now):
-    """功能名：按当天时间和四象限选择已登记的安排。
-    适用条件：宿主允许检查日历，消息具有问候、出发或日程线索。
-    子功能：分开准备日和承诺期限，只选今天未过时的有效节点，先看紧迫时刻再看象限。
-    不适用条件：不把日记发生日当作任务，不发过期、未生效、处理完的准备项或缺证约定。
-    """
-    board = Board(view)
-    today = now.astimezone(planning_rules.ZONE).date()
-    choices = []
-    for ident, n in board.notes.items():
-        if n.event != cue.event or ident not in board.ready:
-            continue
-        row, _ = board.item(n, now)
-        if row["status"] != "pending" or "parent" in row["gaps"]:
-            continue
-        settings = row["settings"]
-        slots = [("due", n.due)]
-        if settings["day"] and not settings["handled"]:
-            slots.append(
-                ("plan", planning_rules.moment(settings["day"], settings["time"]))
-            )
-        for kind, at in slots:
-            if not at or at < now or at.astimezone(planning_rules.ZONE).date() != today:
-                continue
-            choices.append(
-                (at, row["quadrant"], ident, kind, row["version"], settings["time"])
-            )
-    skipped = "no_match"
-    for at, quad, ident, kind, version, clock in sorted(choices):
-        note = board.notes[ident]
-        if note.kind == "promise" and not reconstruction.current(view, note):
-            skipped = "blocked"
-            continue
-        details = {
-            "kind": kind,
-            "day": str(today),
-            "at": at if kind == "due" or clock else None,
-            "quadrant": quad,
-            "plan": version if kind == "plan" else None,
-        }
-        if _marker(cue, "calendar", ident, details) not in cue.seen:
-            return ident, details
-        if skipped != "blocked":
-            skipped = "duplicate"
-    return skipped, None
-
-
-def _associate(view, cue, topic):
-    """功能名：沿显式关系追查话题。
-    适用条件：本轮命中一个已获准话题，宿主指定允许走到的事项。
-    子功能：复用主动补证，最多两跳，检查连接与条目，排除同名、多解和截断。
-    不适用条件：不以关联线索替代原事项前提，不通过原聊天绕过已取消的日程。
-    """
-    request = inquiry.Request(
-        cue.event,
-        conditions=(inquiry.Condition(topic),),
-        related=cue.related,
-        max_depth=2,
-        max_steps=16,
-        max_hits=8,
-    )
-    trail = inquiry.trace(view, request, all_routes=True)
-    if trail.truncated:
-        return "limit", None
-    matches = [(k, s) for s in trail.searches for k in s.leads]
-    if not matches:
-        return "no_match", None
-    if len(matches) != 1:
-        return "ambiguous", None
-    ident, search = matches[0]
-    n = view.live[ident]
-    if (n.part, n.kind) not in {
-        ("library", "claim"),
-        ("library", "method"),
-        ("contacts", "preference"),
-        ("contacts", "profile"),
-    }:
-        return "blocked", None
-    return ident, {"topic": topic, "via": search.via, "lead_only": True}
-
-
-def _select(view, cue, now, message):
-    """功能名：按问题选择一条读取路线。
-    适用条件：本轮通过静默与授权检查。
-    子功能：先处理明确的工作续接，其次查当天日历，再检查有许可的主题。
-    不适用条件：已触发路线缺证时不拿无关材料替补，不对通道以外的内容搜索。
-    """
-    if "work" in cue.channels and _WORK.search(message):
-        return "work", *_work(view, cue, now)
-    if "calendar" in cue.channels and _CALENDAR.search(message):
-        return "calendar", *_calendar(view, cue, now)
-    if "association" in cue.channels:
-        topics = [t for t in cue.topics if clean(t) in message]
-        if len(topics) > 1:
-            return "association", "ambiguous", None
-        if topics:
-            return "association", *_associate(view, cue, topics[0])
-    return None, "no_match", None
-
-
-def _preview(view, cue, choice, permit, max_bytes, max_tokens, count_tokens):
+def _preview(
+    view,
+    cue,
+    choice,
+    delivery,
+    *,
+    paths,
+    session=False,
+):
     """功能名：只给宿主一份有来源的预览。
-    适用条件：已有本轮选择，宿主复核该组版本的提及资格。
-    子功能：同一视图展开整组依据，核对连接与版本许可，整包计量，按本轮采用记录去重。
-    不适用条件：不截断原文，未采用不消耗提醒，已给过建议不等于已经执行。
+    适用条件：已按本轮版本和时间窗口核过路径，宿主复核该组版本的提及资格。
+    子功能：同一视图展开整组依据，核对连接与版本许可，整包计量，按当前回执去重。
+    不适用条件：不截断原文，预览不确认已执行，长期静默由宿主决定。
     """
+    permit, max_bytes = delivery.permit, delivery.max_bytes
+    count_tokens, max_tokens = delivery.count_tokens, delivery.max_tokens
     channel, target, details = choice
     if details is None:
         return Preview(target, channel)
     n = view.live[target]
-    witnesses = {}
-    if target not in view.readable(n.event, witnesses=witnesses):
+    if n.event not in paths:
+        witnesses = {}
+        paths[n.event] = (view.readable(n.event, witnesses=witnesses), witnesses)
+    readable, witnesses = paths[n.event]
+    if target not in readable:
         return Preview("blocked", channel)
     req = verification.Request(
         cue.scope, n.event, n.title.strip(), view.horizon, pin=target
@@ -232,8 +127,13 @@ def _preview(view, cue, choice, permit, max_bytes, max_tokens, count_tokens):
     refs = tuple(dict.fromkeys(ids))
     if permit(cue, channel, refs) is not True:
         return Preview("denied")
-    marker = _marker(cue, channel, target, details)
-    if channel != "work" and marker in cue.seen:
+    identity = details
+    if channel == "association":
+        # The same record may be reached via several aliases. Legacy stateless
+        # markers roll daily, whereas session reminders expire by elapsed time.
+        identity = {} if session else {"day": str(view.horizon.valid_at.date())}
+    marker = _marker(cue, channel, target, identity)
+    if marker in cue.seen:
         return Preview("duplicate", channel)
     body = canonical(
         {
@@ -257,6 +157,171 @@ def _preview(view, cue, choice, permit, max_bytes, max_tokens, count_tokens):
     return Preview("suggest", channel, body, marker, size, tokens)
 
 
+class _Router:
+    """仅在绑定参数不变的会话内部复用，逐轮重验通道、时钟和版本。"""
+
+    def __init__(self, cue: Cue, *, session=False):
+        """功能名：建立隔离的路由状态。
+        适用条件：已固定会话范围、可达事项和词表。
+        子功能：准备词表和空白时间窗口，延迟到第一次授权读取才建目录。
+        不适用条件：不得将同一个路由器共享给不同会话或持有人。
+        """
+        self.session = session
+        self.lexicon = Lexicon(cue.aliases)
+        self.clear()
+
+    def clear(self) -> None:
+        """功能名：丢弃上一轮投影和目录。
+        适用条件：新建、关闭、撤权、时窗失效或读取失败。
+        子功能：同时清除文件变化提示、候选目录和投影引用。
+        不适用条件：不修改资料库、宿主许可或用户的持久数据。
+        """
+        self.window = ProjectionWindow()
+        self.paths = {}
+        self.routes = Routes()
+        self.index = None
+        self.hint = None
+
+    def run(
+        self,
+        engine,
+        cue,
+        *,
+        now,
+        authorize,
+        permit,
+        budget,
+        expected=None,
+        max_bytes=8192,
+        max_tokens=None,
+        count_tokens=None,
+        max_candidates=128,
+    ):
+        """功能名：在本轮给出一份预算内的可复查建议。
+        适用条件：可信宿主给出当前时钟、事项授权和逐组提及许可，每轮都要复查。
+        子功能：先判静默与消息信号，按需读取，明确区分输入超支、输出超支、歧义和拒绝。
+        不适用条件：不靠文件时间放行，不监听系统时钟或越过许可，也不自动执行。
+        """
+        check(type(cue) is Cue and cue.scope == engine.scope, "scope")
+        check(instant(now), "time")
+        check(callable(authorize) and callable(permit), "authorization")
+        check(type(max_bytes) is int and 0 <= max_bytes <= 262144, "budget")
+        check(type(max_candidates) is int and 0 <= max_candidates <= 4096, "budget")
+        check(
+            max_tokens is None or type(max_tokens) is int and 0 <= max_tokens <= 262144,
+            "budget",
+        )
+        check(count_tokens is None or callable(count_tokens), "meter")
+        if cue.silent or not cue.channels:
+            return Preview("quiet")
+        signals = interpret(cue.message)
+        if signals.quiet:
+            return Preview("quiet")
+        if cue.zone is None:
+            cue = replace(cue, zone=now.tzinfo)
+        enabled = engine.registry.enabled
+        if authorize(cue, enabled) is not True:
+            self.clear()
+            return Preview("denied")
+        check(not engine.paused, "paused")
+        check(engine.store.scope == cue.scope, "scope")
+        if max_tokens is not None and count_tokens is None:
+            return Preview("meter_unavailable")
+        if max_bytes == 0:
+            return Preview("budget")
+        if max_candidates == 0:
+            return Preview("limit")
+        try:
+            delivery = _Delivery(
+                authorize, permit, max_bytes, max_tokens, count_tokens, max_candidates
+            )
+            return self._read(
+                engine, cue, now, delivery, budget, expected, signals, enabled
+            )
+        except Rejected as exc:
+            self.clear()
+            if str(exc) in ("input_budget", "input_unavailable", "plan_time_zone"):
+                return Preview(str(exc))
+            raise
+
+    def _read(self, engine, cue, now, delivery, budget, expected, signals, enabled):
+        """功能名：按线索打开快照并验证交付。
+        适用条件：已确认本轮范围，输入预算从零开始。
+        子功能：复用负向筛选索引，所有正向命中重新取账本、核时窗、复查授权、版本和原件。
+        不适用条件：带指定版本的查询不走免读捷径，元数据不能用来推断正文仍有效。
+        """
+        max_candidates = delivery.max_candidates
+        zone = cue.zone or now.tzinfo
+        # Use a fixed offset at this instant even during a repeated local hour.
+        now = now.astimezone(timezone.utc).astimezone(zone)
+        now = now.replace(tzinfo=timezone(now.utcoffset()))
+        horizon = Horizon(now, now, cue.subject)
+        association = "association" in cue.channels
+        topics = (
+            explicit_topics(self.lexicon, cue.topics, signals) if association else ()
+        )
+        auto = association and cue.discover and not cue.topics
+        direct = (
+            signals.work
+            and "work" in cue.channels
+            or signals.calendar
+            and "calendar" in cue.channels
+            or topics
+        )
+        hint = None
+        predicted = None
+        if auto:
+            revision_hint = getattr(engine.store, "revision_hint", None)
+            hint = revision_hint() if callable(revision_hint) else None
+        if expected is None and not direct:
+            if not auto or not signals.phrases:
+                return Preview("no_match")
+            if (
+                self.index is not None
+                and hint is not None
+                and hint == self.hint
+                and self.window.covers(horizon, enabled)
+            ):
+                predicted = self.index.choose(self.lexicon, signals, max_candidates)
+                if predicted == ("no_match", None):
+                    return Preview("no_match")
+        view = engine.snapshot(horizon, budget=budget, window=self.window)
+        check(view.scope == cue.scope and view.enabled == enabled, "scope")
+        check(expected is None or expected == view.head, "stale_snapshot")
+        if not budget.reused:
+            self.paths.clear()
+            self.routes = Routes()
+            predicted = None
+        if auto:
+            if not budget.reused or self.index is None:
+                self.index = TopicIndex(view, cue.event, cue.related, self.lexicon)
+            self.hint = hint
+        choice = self.routes.select(
+            view,
+            cue,
+            now,
+            signals,
+            topics,
+            max_candidates,
+            predicted,
+            self.index,
+            self.lexicon,
+        )
+        result = _preview(
+            view,
+            cue,
+            choice,
+            delivery,
+            session=self.session,
+            paths=self.paths,
+        )
+        if delivery.authorize(cue, enabled) is not True or result.status == "denied":
+            self.clear()
+            return Preview("denied")
+        engine.validate(view, budget=budget)
+        return result
+
+
 def route(
     engine,
     cue,
@@ -268,42 +333,26 @@ def route(
     max_bytes=8192,
     max_tokens=None,
     count_tokens=None,
-):
-    """功能名：在一次会话轮次中按条件想起材料。
-    适用条件：可信宿主提供当前时钟、事项授权与逐组提及许可，两项均需明确允许。
-    子功能：静默优先，固定双时间和启用范围，按需调用现有部件，交付前复查授权及账本。
-    不适用条件：不监听系统时钟，不自动发消息、登记采用或执行任务。没有跨会话默认许可。
+    max_input_bytes=8 * 1024 * 1024,
+    max_changes=8192,
+    max_candidates=128,
+) -> Preview:
+    """功能名：无状态地预览单轮消息。
+    适用条件：本机工作流或希望自行保存回执的宿主，显式选择允许的通道。
+    子功能：创建独立的限额与路由器，按工作、日历和授权联想复查原件。
+    不适用条件：不会保留上轮回执或目录，需要自动去重和热目录时使用 TurnSession。
     """
-    check(type(cue) is Cue and cue.scope == engine.scope, "scope")
-    check(instant(now), "time")
-    check(callable(authorize) and callable(permit), "authorization")
-    check(type(max_bytes) is int and 0 <= max_bytes <= 262144, "budget")
-    check(
-        max_tokens is None or type(max_tokens) is int and 0 <= max_tokens <= 262144,
-        "budget",
-    )
-    check(count_tokens is None or callable(count_tokens), "meter")
-    message = clean(cue.message)
-    if cue.silent or not cue.channels or _SILENT.search(message):
-        return Preview("quiet")
-    enabled = engine.registry.enabled
-    if authorize(cue, enabled) is not True:
-        return Preview("denied")
-    if max_tokens is not None and count_tokens is None:
-        return Preview("meter_unavailable")
-    view = engine.snapshot(Horizon(now, now, cue.subject))
-    check(view.scope == cue.scope and view.enabled == enabled, "scope")
-    check(expected is None or expected == view.head, "stale_snapshot")
-    result = _preview(
-        view,
+    check(type(cue) is Cue, "scope")
+    return _Router(cue).run(
+        engine,
         cue,
-        _select(view, cue, now, message),
-        permit,
-        max_bytes,
-        max_tokens,
-        count_tokens,
+        now=now,
+        authorize=authorize,
+        permit=permit,
+        expected=expected,
+        budget=ReadBudget(max_input_bytes, max_changes),
+        max_candidates=max_candidates,
+        max_bytes=max_bytes,
+        max_tokens=max_tokens,
+        count_tokens=count_tokens,
     )
-    if authorize(cue, enabled) is not True:
-        return Preview("denied")
-    engine.validate(view)
-    return result

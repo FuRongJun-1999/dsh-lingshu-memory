@@ -24,6 +24,7 @@ from .plugins import (
     levels,
     notebook_actions,
     planner,
+    planning_rules,
     reconstruction,
     working,
 )
@@ -47,7 +48,7 @@ def _followups(view, *, learned=None):
 def run(engine, request, *, expected, now):
     """功能名：让命令行和本机页面共用持有人工作流。
     适用条件：调用者已经指定引擎、时间及核对过的版本。
-    子功能：区分只读预览和需显式提交的操作，把经历核对、工作现场、日程、验收、核对单等动作交给对应部件复核。
+    子功能：区分只读预览和需显式提交的操作，校验预览的输入限额与时区，将各动作交给对应部件复核。
     不适用条件：不让模型提交，不把预览、查询或历史视图当作写入许可。
     """
     check(type(request) is dict and type(request.get("action")) is str, "request")
@@ -63,12 +64,42 @@ def run(engine, request, *, expected, now):
         _fields(
             args,
             ("event", "message", "channels"),
-            ("topics", "related", "seen", "silent", "subject", "max_bytes"),
+            (
+                "topics",
+                "related",
+                "seen",
+                "silent",
+                "subject",
+                "discover",
+                "aliases",
+                "zone",
+                "plan_zone",
+                "max_bytes",
+                "max_input_bytes",
+                "max_changes",
+                "max_candidates",
+            ),
         )
         for name in ("channels", "topics", "related", "seen"):
             if name in args:
                 args[name] = sequence(args[name])
-        limit = args.pop("max_bytes", 8192)
+        if "aliases" in args:
+            args["aliases"] = tuple(
+                sequence(pair) for pair in sequence(args["aliases"])
+            )
+        for name in ("zone", "plan_zone"):
+            if name in args:
+                args[name] = planning_rules.offset(args[name])
+        limits = {
+            name: args.pop(name)
+            for name in (
+                "max_bytes",
+                "max_input_bytes",
+                "max_changes",
+                "max_candidates",
+            )
+            if name in args
+        }
         cue = activation.Cue(engine.scope, **args)
         check(type(expected) is str, "stale_snapshot")
         # Local owner preview only. External hosts must supply their own policies.
@@ -78,7 +109,7 @@ def run(engine, request, *, expected, now):
                 cue,
                 now=now,
                 expected=expected,
-                max_bytes=limit,
+                **limits,
                 authorize=lambda c, parts: (
                     c.scope == engine.scope and parts == engine.registry.enabled
                 ),

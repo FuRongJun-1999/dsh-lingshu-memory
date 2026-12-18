@@ -16,6 +16,7 @@ from shadow_runtime.durability import (
 
 from ..kernel.ledger import Ledger
 from ..kernel.model import Rejected, Scope, check
+from ..kernel.turn_reads import ReadBudget
 
 
 class MemoryStore:
@@ -28,6 +29,23 @@ class MemoryStore:
     def read(self):
         with self._lock:
             return self._log
+
+    def read_bounded(self, budget: ReadBudget) -> Ledger:
+        """功能名：取内存端口的不可变版本。
+        适用条件：即时查询规定了输入额度。
+        子功能：常量时间返回账本，变更数由投影前置检查限制。
+        不适用条件：无文件读取，不收取磁盘字节费用。
+        """
+        return self.read()
+
+    def revision_hint(self) -> str:
+        """功能名：读取内存账本末端提示。
+        适用条件：会话准备判断能否跳过无关消息。
+        子功能：在锁内读取摘要，变更后令旧话题索引失效。
+        不适用条件：不代替交付前的正式版本复查。
+        """
+        with self._lock:
+            return self._log.head
 
     def write(self, changes, *, expected, token, known):
         with self._lock:
@@ -67,23 +85,34 @@ def workspace_notice(directory: Path) -> str:
     return ""
 
 
-def _decode(path, scope, cached=None):
+def _decode(path, scope, cached=None, *, budget: ReadBudget | None = None):
     """功能名：读取并核对本机账本文件。
     适用条件：给定当前范围、文件位置及可选的上次原始字节。
-    子功能：核对文件、限制长度，全文相同才复用旧结果，否则解码并重放历史。
+    子功能：核对文件、按需先扣输入额度，全文相同才复用旧结果，否则限量重放历史。
     不适用条件：不凭文件长度或修改时间跳过核验，不能自动修复损坏数据。
     """
     check_local_file(path)
     check(path.is_file(), "missing_journal")
     with path.open("rb") as f:
-        blob = f.read(MAX_BYTES + 1)
+        if budget is None:
+            blob = f.read(MAX_BYTES + 1)
+        else:
+            size = os.fstat(f.fileno()).st_size
+            check(size <= MAX_BYTES, "journal_limit")
+            budget.reserve(size)
+            blob = f.read(size)
+            check(len(blob) == size == os.fstat(f.fileno()).st_size, "integrity")
     check(len(blob) <= MAX_BYTES, "journal_limit")
     if cached is not None and blob == cached[0]:
         return cached
     try:
-        log = Ledger.load(blob.decode("utf8"), scope)
+        log = Ledger.load(
+            blob.decode("utf8"),
+            scope,
+            max_changes=budget.max_changes if budget else None,
+        )
     except (ValueError, TypeError, OverflowError, RecursionError) as exc:
-        if isinstance(exc, Rejected) and str(exc) == "scope":
+        if isinstance(exc, Rejected) and str(exc) in ("scope", "input_budget"):
             raise
         raise Rejected("integrity") from exc
     return blob, log
@@ -97,10 +126,18 @@ def inspect_head(directory, scope):
 class FileStore:
     """Small trusted local directories only. No server authentication or power-loss promise."""
 
-    def __init__(self, directory, scope, *, create=False, checkpoint=None):
+    def __init__(
+        self,
+        directory,
+        scope,
+        *,
+        create=False,
+        checkpoint=None,
+        opening_budget: ReadBudget | None = None,
+    ):
         """功能名：在既定范围下开启一份工作台文件库。
         适用条件：宿主指定专用目录，明确新建还是打开，可为旧库指定历史锚点。
-        子功能：核对参数、最终目录及明文权限，加锁后按需创建空账本，再读取当前文件。
+        子功能：核对参数、最终目录及明文权限，加锁后按需创建空账本，打开时可预先限制读入规模。
         不适用条件：不覆盖已有资料库，不把锚点当作登录凭证。
         """
         check(
@@ -111,6 +148,11 @@ class FileStore:
             "checkpoint",
         )
         self._checkpoint = checkpoint
+        check(
+            opening_budget is None
+            or (type(opening_budget) is ReadBudget and not create),
+            "budget",
+        )
         check(type(scope) is Scope, "scope")
         self.scope = scope
         root = Path(directory).absolute()
@@ -128,15 +170,15 @@ class FileStore:
             if create:
                 check(not self.path.exists(), "already_initialized")
                 self._save(Ledger(scope))
-            self._read()
+            self._read(budget=opening_budget)
 
-    def _read(self):
+    def _read(self, *, budget: ReadBudget | None = None):
         """功能名：检查新读入的历史是否延续已知版本。
         适用条件：调用方已持有文件锁，可使用先前摘要或首次启动锚点。
-        子功能：完整字节相同则复用，否则确认包含已知摘要，再替换进程内缓存。
+        子功能：按指定限额读取，完整字节相同则复用，否则确认包含已知摘要，再替换进程内缓存。
         不适用条件：发现回退或换支时不能私自接受新的历史。
         """
-        pair = _decode(self.path, self.scope, self._cached)
+        pair = _decode(self.path, self.scope, self._cached, budget=budget)
         if pair is self._cached:
             return pair[1]
         blob, log = pair
@@ -161,6 +203,30 @@ class FileStore:
         """
         with self.lock:
             return self._read()
+
+    def read_bounded(self, budget: ReadBudget) -> Ledger:
+        """功能名：在共用额度内读取完整文件。
+        适用条件：文件库已打开，给定本轮剩余额度。
+        子功能：沿用同一把锁、完整内容比对和历史延续检查。
+        不适用条件：不允许读取文件前缀后宣称没有结果。
+        """
+        with self.lock:
+            return self._read(budget=budget)
+
+    def revision_hint(self) -> tuple[int, ...]:
+        """功能名：为无关消息提供低成本文件变化提示。
+        适用条件：工作台按原子替换约定写入，索引只用于排除无触发词的消息。
+        子功能：侦测文件替换、长度和时间变化，提示下一轮应重建索引。
+        不适用条件：元数据不能证明内容未变，绝不作为取出或交付正文的凭据。
+        """
+        info = self.path.lstat()
+        return (
+            info.st_dev,
+            info.st_ino,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
 
     def write(self, changes, *, expected, token, known):
         with self.lock:

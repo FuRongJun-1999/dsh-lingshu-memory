@@ -49,7 +49,7 @@ flowchart LR
 
 **取消需要复核对象**。“书展未取消”“书展取消了吗”“取消书展的闹钟”和“旧书展取消”都不能给书展结案。含有相互竞争的明确取消与改期时保留歧义。未点名的“改到十点”不会擅自修改任一活动。
 
-**日期与证据都随视图变化**。相对日按每条消息自己的发言时刻换算，以东八区为准。只使用已知且适用的本人陈述，排除派生说明、未解决的争议、转述、被撤回、归档和停用的材料。原件必须在同一个事项内可读。所有采用的消息放在承诺的同一条联合依据路径里，任何一条失效都能暂停提醒。改期后的当前日期只指向新句，时间线保留旧句以便核对。
+**日期与证据都随视图变化**。相对日按每条消息保存的发言时刻与原始偏移换算。拼接的日期和钟点来自不同偏移时先请人核对。单一偏移无法预测未来的夏令时。只使用已知且适用的本人陈述，排除派生说明、未解决的争议、转述、被撤回、归档和停用的材料。原件必须在同一个事项内可读。所有采用的消息放在承诺的同一条联合依据路径里，任何一条失效都能暂停提醒。改期后的当前日期只指向新句，时间线保留旧句以便核对。
 
 ## 三、怎样使用
 
@@ -86,7 +86,7 @@ flowchart LR
 | appointment.calendar_day、clock_time，event_clues._names、_direct、read | test_split、test_not_cancelled 核对相对日、半点、短标题、否定和取消对象。单条约定入口的旧用例继续通过 |
 | _eligible、_compatible、_timeline、_merge | test_unnamed、test_late、test_ambiguity、test_visibility 覆盖未点名、迟到、同场多解和原件失效 |
 | reconstruct、_binding、_summary、run、workflow.run | test_binding、test_limit 核对摘要、版本、目标、单条长度、原件数量、精确字节边界 |
-| current、activation._calendar | test_time_line 在改期和取消确认前检查旧建议已暂停，随后核对新版本和结案 |
+| current、turn_routes._Calendar.choose | test_time_line 在改期和取消确认前检查旧建议已暂停，随后核对新版本和结案 |
 | 验收辅助 line、append、start、review、agree、wake | 用独立时钟构造原件、写账、核对只读、模拟确认与逐组许可 |
 | 演示 main、invoke、morning | 源码和隔离安装包都复演了第 4、6、8 版的三次确认，9 项新测试通过 |
 

@@ -1,13 +1,12 @@
 """从同一事项的可读原话复原一个待持有人核对的约定。"""
 
 from dataclasses import asdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from ..kernel import Change, Horizon, Note
 from ..kernel.ledger import canonical, digest, sequence
 from ..kernel.model import check, key, text
 from . import event_clues
-from .planning_rules import ZONE
 from .search import clean
 
 ACTIONS = ("reconstruct_event", "confirm_event")
@@ -73,7 +72,7 @@ def _timeline(view, rows):
 def _merge(view, anchor, rows, name):
     """功能名：根据各自的来源合并约定。
     适用条件：题名已唯一确定，当前事项内的直接原件已经按发生时间排列。
-    子功能：发现相互矛盾的字段，按明确改期替换时间，保留旧依据，取消压住旧提醒。
+    子功能：核对日期与钟点来源偏移，按明确改期替换时间，保留旧依据，取消压住旧提醒。
     不适用条件：不猜同刻先后，不把另一场同名活动当改期，不用未说明日期的改期覆盖原话。
     """
     values = {"person": None, "place": None, "day": None, "clock": None}
@@ -130,7 +129,14 @@ def _merge(view, anchor, rows, name):
         or not any(r.commit or r.meeting for r in used if not r.change)
     ):
         return {"status": "incomplete", "reason": "appointment"}
-    due = datetime.combine(values["day"], values["clock"], ZONE)
+    offsets = {
+        r.note.occurred.utcoffset()
+        for r in used
+        if r.note.id in sources["day"] or r.note.id in sources["clock"]
+    }
+    if len(offsets) != 1:
+        return {"status": "ambiguous", "reason": "timezone"}
+    due = datetime.combine(values["day"], values["clock"], timezone(offsets.pop()))
     if state != "cancelled" and due <= max(
         view.horizon.known_by, view.horizon.valid_at
     ):

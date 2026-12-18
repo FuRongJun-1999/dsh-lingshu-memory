@@ -47,6 +47,7 @@ python -X utf8 -B -m scripts.verify_planner
 | `lingshu/plugins/checklist.py` | `_bindings`、`_sheets`、`_edit` | 用不含日程的三部件保存旧核对单，再换新阅读器和单部件读取 | 新版按旧编号可读，缺部件仍不能打开 |
 | `lingshu/studio/session.py` | `summary`、`request` | 空库、练习库、暂停、历史截点分别试用 | 练习库才可载入书展，暂停与回看均拦截操作 |
 | `lingshu/plugins/planner_example.py` | `load_example` | 同标记载入两次并核对父子编号、优先区 | 第二次为原回执，四区与三层分工均存在 |
+| `lingshu/plugins/planning_rules.py` | `offset` | 运行 test_turn_session 的跨日与偏移边界用例 | UTC 与固定偏移按本地日期筛选，越界偏移被拒 |
 | `lingshu/plugins/planning_rules.py` | `label`、`moment` | 输入空名称、换行、非闰日、周序日和无日期的时刻 | 拒绝无效值，合法闰日和跨月生效 |
 | `lingshu/plugins/planning_rules.py` | `measurement`、`settings`、`result` | 逐字段缺省、浮点和布尔冒充整数、加入通过标志、损坏摘要 | 非法输入被拒，声明与实测的摘要要求一致 |
 | `lingshu/plugins/planning_rules.py` | `normalize`、`role`、`conditions` | 两个独立同角色原件互代，混用来源大小写与人员空格 | 角色、范围、重复来源分别可检出，自验被拒 |

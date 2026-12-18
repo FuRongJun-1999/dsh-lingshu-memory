@@ -88,12 +88,12 @@ class Tree:
     def __init__(self, board, event, now):
         """功能名：在一个版本内对齐日历、工作树和交接记录。
         适用条件：事项按完整名称指定，时间由本机提供。
-        子功能：核对固定位置，汇集可见原件和同一事项的有效分工。
+        子功能：按工作清单归属时区确定当天，核对固定位置、可见原件和同一事项的有效分工。
         不适用条件：不沿同名任务或题名向另一事项取材。
         """
         check(text(event, 96), "work_event")
         self.board, self.event, self.now = board, event, now
-        self.today = now.astimezone(rules.ZONE).date()
+        self.today = now.astimezone(board.plan_zone).date()
         self.records = Records(board.view, event)
         self.pin = self.records.pin
         self.notes = {

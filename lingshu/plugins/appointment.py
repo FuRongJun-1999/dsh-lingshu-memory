@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import datetime, time, timedelta, timezone
 
 from framework.date_hint import date_hint
 
@@ -10,7 +10,7 @@ from ..kernel import Change, Horizon, Note, Scope
 from ..kernel.ledger import digest
 from ..kernel.model import check, key, text
 from .changes import _OPT_OUT, _TENTATIVE
-from .planning_rules import ZONE
+from .planning_rules import ZONE as ZONE  # 供旧样本复算使用，提取时取原话的偏移。
 from .search import clean
 
 _DAY = re.compile(
@@ -62,10 +62,10 @@ class Proposal:
 def calendar_day(label, occurred):
     """功能名：将相对日还原成公历日期。
     适用条件：已定位唯一日期原话并知道发言时刻。
-    子功能：以发言地东八区日期为基准，只采纳唯一候选。
+    子功能：以原话记录的当地日期为基准，只采纳唯一候选。
     不适用条件：不借用另一条消息的发言时间。
     """
-    origin = occurred.astimezone(ZONE).date()
+    origin = occurred.date()
     if label == "今天":
         return origin
     try:
@@ -115,8 +115,8 @@ def clock_time(clock, label=""):
 
 def _time(body, occurred):
     """功能名：把明确的相对日和钟点还原为候选时间。
-    适用条件：单条原话中恰有一个日期和一个明确的钟点，按东八区解释。
-    子功能：以发言日调用日期规则，区分上午下午，检查跨周和分钟边界。
+    适用条件：单条原话中恰有一个日期和一个明确的钟点，采用原话保存的偏移。
+    子功能：以发言日调用日期规则，固定发言偏移，区分上午下午，检查跨周和分钟边界。
     不适用条件：不跨消息补全日期，不接受含混时段、多个选择或已过去的钟点。
     """
     days = list(_DAY.finditer(body))
@@ -130,7 +130,7 @@ def _time(body, occurred):
     at = clock_time(clock, day.group())
     if on is None or at is None:
         return None
-    due = datetime.combine(on, at, ZONE)
+    due = datetime.combine(on, at, timezone(occurred.utcoffset()))
     if due <= occurred or due - occurred > timedelta(days=14):
         return None
     return body[day.start() : clock.end()], due
