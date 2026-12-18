@@ -3,23 +3,20 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import os
 import pathlib
 import re
-import time
 import uuid
 from datetime import datetime
 from shadow_runtime.writer_status import WriterStatus, _name
 from shadow_runtime.bucket_index import build_bucket_maps, candidate_ids, explicit_query_dates, local_day, _tenant_bucket_key
-from dataclasses import replace
-from framework.api import cursor_valid, receipt_scope_allowed
+from framework.api import receipt_scope_allowed
 from framework.govern import decide_govern
 from framework.recovery_plan import decide_recovery
 from framework.conditions import bitemporal_match, condition_match
 from framework.contracts import build_untrusted_record, extract_condition_space, validate_full_response, validate_v2_request
 from framework.migration import time_bundle
-from framework.model import Edge, EpochDecisionCache, Model, Node, RecoveryEvidence, can_read_with_epoch_cache, recover, request_fingerprint
-from framework.responses import absence_basis, cancellation
+from framework.model import Edge, EpochDecisionCache, Model, Node, can_read_with_epoch_cache, request_fingerprint
+from framework.responses import absence_basis
 from framework.read_get import ReadSnapshot, read_get
 from framework.security import binding_shape, context_shape, emit_allowed
 from framework.spec import canonical, parse
@@ -304,7 +301,6 @@ def validated_manifest(root):
     Shared by the loader and by the store guard so that the two cannot disagree
     about what counts as an initialised store.
     """
-    import json
     import pathlib
     path = pathlib.Path(root) / "manifest.json"
     if not path.is_file():

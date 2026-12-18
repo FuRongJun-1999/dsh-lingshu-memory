@@ -117,4 +117,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("验收需要启用断言，请关闭 -O、-OO 和 PYTHONOPTIMIZE")
     main()

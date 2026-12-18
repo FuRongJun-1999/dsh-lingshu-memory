@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import threading
+import warnings
 from pathlib import Path
 
 from shadow_runtime.durability import (
@@ -38,6 +40,33 @@ class MemoryStore:
 MAX_BYTES = 32 * 1024 * 1024
 
 
+def workspace_notice(directory: Path) -> str:
+    """功能名：提示明文资料库的共享风险。
+    适用条件：新建或打开本机文件库，目录已经通过类型检查。
+    子功能：检查实际目录与已有明文文件的所有者、组及其他权限，Windows 提醒核对访问控制。
+    不适用条件：不替用户改权限，不推断父目录、备份、同步或完整访问控制列表。
+    """
+    if os.name != "posix":
+        return "明文资料库。请在文件夹属性的「安全」和「共享」中核对可访问账户，并检查云同步范围。"
+    try:
+        for path in (
+            directory,
+            directory / "journal.json",
+            directory / "search-activity.json",
+        ):
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                if path == directory:
+                    raise
+                continue
+            if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                return "明文资料库的目录或文件所有者不同，或组及其他账户有权限。请核对权限和同步范围，建议使用个人专用目录。"
+    except OSError:
+        return "无法核对明文资料库权限。请先检查目录、文件和同步范围。"
+    return ""
+
+
 def _decode(path, scope, cached=None):
     """功能名：读取并核对本机账本文件。
     适用条件：给定当前范围、文件位置及可选的上次原始字节。
@@ -71,7 +100,7 @@ class FileStore:
     def __init__(self, directory, scope, *, create=False, checkpoint=None):
         """功能名：在既定范围下开启一份工作台文件库。
         适用条件：宿主指定专用目录，明确新建还是打开，可为旧库指定历史锚点。
-        子功能：核对参数和目录，加锁后按需创建空账本，再读取当前文件。
+        子功能：核对参数、最终目录及明文权限，加锁后按需创建空账本，再读取当前文件。
         不适用条件：不覆盖已有资料库，不把锚点当作登录凭证。
         """
         check(
@@ -88,6 +117,9 @@ class FileStore:
         if create:
             root.mkdir(parents=True, exist_ok=True, mode=0o700)
         check_directory(root)
+        self.privacy_notice = workspace_notice(root)
+        if self.privacy_notice and os.name == "posix":
+            warnings.warn(self.privacy_notice, UserWarning, stacklevel=2)
         self.path = root / "journal.json"
         self.lock = ExclusiveFileLock(root / "journal.lock")
         self._cached = None

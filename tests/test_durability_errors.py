@@ -4,11 +4,9 @@ The evaluator measured durability.py at 69% coverage with the uncovered lines
 concentrated in failure paths, so these cases are exercised directly instead of
 being inferred from the happy path.
 """
-import os
 import pathlib
 import tempfile
 import threading
-import time
 import unittest
 from unittest import mock
 

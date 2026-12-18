@@ -178,6 +178,7 @@ class Session:
         )
         return {
             "config": self.config,
+            "privacy_notice": getattr(self.store, "privacy_notice", ""),
             "events": events,
             "event_example": next(
                 (p for p in PHASES if "event_" + p not in self._loaded_examples), None
