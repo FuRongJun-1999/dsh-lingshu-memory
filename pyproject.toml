@@ -49,6 +49,7 @@ py-modules = [
   "working.css", "working.js", "work-editor.js",
   "episodes.js", "episodes.css",
   "event-tree.js", "event-tree.css",
+  "heat.js", "heat.css",
   "reading.js", "recall.js", "rhythm.css", "rhythm.js",
   "theme.css",
 ]

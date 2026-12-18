@@ -2,6 +2,7 @@ import { icon as i, esc as h, logo, landscape } from './icons.js';
 import { ui } from './locale.js';
 import { mountPlanner } from './planner.js';
 import { mountWork } from './working.js';
+import { mountHeat, mountSignals, rankTag, searchTools, findWithHeat, bindSearch } from './heat.js';
 import { mountEvents } from './event-tree.js';
 import { mountEpisodes } from './episodes.js';
 import { mountChecklist } from './checklist.js';
@@ -38,7 +39,7 @@ const api = async (op, params = {}) => {
 let data = null,
   records = [],
   byId = new Map(),
-  page = ['#network', '#life', '#home', '#map', '#search', '#notebook', '#planner', '#working', '#episodes', '#events'].includes(location.hash)
+  page = ['#network', '#life', '#home', '#map', '#search', '#notebook', '#planner', '#working', '#episodes', '#events', '#heat'].includes(location.hash)
     ? location.hash.slice(1)
     : 'atlas',
   at = '',
@@ -66,12 +67,21 @@ let snapshotTime = 0,
   life = {},
   notebook = {};
 let checklistView = null, planner = {}, working = {}, episodeView = {}, eventView = {};
+let searchIntent=null, useHeat=true, usageView={};
 let trail = [];
 let revision = 0,
   unmount = () => {},
   timer,
   detailSerial = 0;
 const context = () => ({ head: data.head, at: data.at, known: data.known });
+// 功能名：绑定热层操作的当前范围。
+// 适用条件：当前资料库和开关版本均已核对。
+// 子功能：固定日期、部件与记录开关，避免旧页面跨版本写回。
+// 不适用条件：不允许从历史回看页新增使用。
+function heatPort() {
+  const scope={...context(), config:data.config}, epoch=data.heat?.epoch;
+  return input=>api('heat',{...scope,input:{...input,epoch}});
+}
 const catalogEdit = (input) =>
   api('catalog_edit', { ...context(), input, token: crypto.randomUUID() });
 const readContext = () => ({
@@ -104,7 +114,7 @@ const activePart = () => data.plugins.find((p) => navKey(p.id) === page);
 // 适用条件：导航和部件已初始化。
 // 子功能：区分工作记忆、经历核对、计划日历、分类总览和各部件。
 // 不适用条件：不以可见名称判断操作权限。
-const pageName = () => page === 'events' ? '事件关系' : page === 'episodes' ? '经历核对' : page === 'working' ? '工作记忆' : page === 'planner' ? '计划日历' : page === 'search' && !phrase ? ui.catalog.title : activePart()?.label || views[page] || '我的记忆';
+const pageName = () => page === 'heat' ? '常用与最近' : page === 'events' ? '事件关系' : page === 'episodes' ? '经历核对' : page === 'working' ? '工作记忆' : page === 'planner' ? '计划日历' : page === 'search' && !phrase ? ui.catalog.title : activePart()?.label || views[page] || '我的记忆';
 const kindLabel = (id, kind) => {
   const map = data.plugins.find((p) => p.id === id)?.labels || {};
   return Object.hasOwn(map, kind) ? map[kind] : Object.hasOwn(labels, kind) ? labels[kind] : kind;
@@ -144,7 +154,7 @@ const row = (
   sub = '',
 ) => `<button class="record" data-action="detail" data-id="${h(r.id)}">${tile(r.part, r.role === 'personal' ? 'heart' : r.kind === 'promise' ? 'duty' : r.part)}
   <span class="grow"><strong>${h(r.title)}</strong><small>${h(sub || [partName(r), r.event, pretty(r.time) + ' ' + clock(r.time)].join(' · '))}</small></span>
-  ${r.readable && marks[r.role] ? tag(marks[r.role], r.role === 'duty' ? 'amber' : 'violet') : stateTag(r)}${i('right', 15)}</button>`;
+  ${rankTag(r.usage)}${r.readable && marks[r.role] ? tag(marks[r.role], r.role === 'duty' ? 'amber' : 'violet') : stateTag(r)}${i('right', 15)}</button>`;
 
 // Render only a page of rows. The surrounding counts still describe the full set.
 function pageRows(host, entries, draw, size = 50) {
@@ -257,7 +267,7 @@ function renderRail() {
     `<button data-action="view" data-id="${k}" class="nav-item ${page === k ? 'selected' : ''}" ${page === k ? 'aria-current="page"' : ''}>${i(k, 19)}${h(label)}<span>${count}</span></button>`;
   $('#rail').innerHTML =
     `<div class="brand">${logo}<div><b>灵枢</b><small>1.0 试行版</small></div>${mini('menu', 'close', '收起菜单')}</div>
-   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${data.working ? nav('working', '工作记忆', data.has_work ? '●' : '') : ''}${data.planner ? nav('planner','计划日历') : ''}${data.events ? nav('events', '事件关系') : ''}${data.episodes ? nav('episodes', '经历核对') : ''}${nav('search', ui.catalog.title)}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
+   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${data.working ? nav('working', '工作记忆', data.has_work ? '●' : '') : ''}${data.planner ? nav('planner','计划日历') : ''}${data.events ? nav('events', '事件关系') : ''}${data.episodes ? nav('episodes', '经历核对') : ''}${nav('search', ui.catalog.title)}${nav('heat','常用与最近')}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
    <p class="eyebrow">我的记忆</p>${data.plugins
      .filter((p) => p.enabled)
      .map((p) =>
@@ -297,6 +307,7 @@ function openCatalog(term) {
     if (!activePart() && page !== 'all') history = false;
   }
   if (term && window.matchMedia('(max-width: 800px)').matches) directory.open = false;
+  searchIntent = data.heat?.enabled && term && !isPast() && !history ? crypto.randomUUID() : null;
   phrase = term;
   navigate('search');
 }
@@ -548,8 +559,12 @@ async function list(serial) {
     main.innerHTML = `<section class="paper recall-review" role="status">${h(ui.recall.checking)}</section>`;
     const browse = !phrase && order === 'all';
     const base = { ...context(), history, filters };
+    const plain=()=>api('find', { ...base, phrase, mode, order, ...recallLimits });
+    const token=searchIntent;
+    searchIntent=null;
+    const useLedger=data.heat?.enabled && phrase && !history && !isPast();
     const result = await (browse ? api('catalog', base) :
-      api('find', { ...base, phrase, mode, order, ...recallLimits }))
+      useLedger ? findWithHeat(heatPort(),plain,{filters,phrase,mode,order,...recallLimits},token,useHeat) : plain())
       .catch((error) => {
         if (serial === revision) {
           main.innerHTML = empty(ui.catalog.none, error.message, btn('view', ui.catalog.clear, 'undo', '', 'search'));
@@ -558,7 +573,7 @@ async function list(serial) {
       });
     if (!result || serial !== revision) return;
     recallResult = result;
-    shown = result.ids.filter((k) => byId.has(k)).map((k) => ({ ...byId.get(k), ...result.flags[k] }));
+    shown = result.ids.filter((k) => byId.has(k)).map((k) => ({ ...byId.get(k), ...result.flags[k], usage:result.boost?.[k] }));
     const names = { related: '关联', exact: '精确', broad: '放宽' };
     const desc = {
       related: ui.recall.stage,
@@ -579,6 +594,7 @@ async function list(serial) {
           '',
         )}</div><span>${order === 'all' ? '含待复核的材料。' : '只看有可读依据的记录。关注设置只改变顺序。'}</span></div>`;
     }
+    if (!history && !isPast()) extra += searchTools(data.heat,result,useHeat,order,phrase);
     if (browse) extra += `<p class="cat-browse">${ui.catalog.browse}</p>`;
     else extra += recallSummary(result, recallLimits);
     if (result.review_outside && (browse || activeFilters(filters)))
@@ -629,12 +645,18 @@ async function list(serial) {
     },
     restore(saved) {
       ({ filters, phrase, mode, order, history } = saved);
+      searchIntent=data.heat?.enabled && phrase && !isPast() && !history ? crypto.randomUUID() : null;
       directory = {open: !window.matchMedia('(max-width: 800px)').matches};
       render();
     },
   });
   bindLimits($('#recall-limits'), (limits) => {
     recallLimits = limits;
+    render();
+  });
+  if (page==='search') bindSearch(main,recallResult,heatPort(),(enabled,submit=false)=>{
+    if (!submit) useHeat=enabled;
+    searchIntent=submit ? crypto.randomUUID() : recallResult.ticket || null;
     render();
   });
   pageRows($('.paper.list'), shown, row);
@@ -733,6 +755,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null) 
  ${data.working && writable && offerTools && r.kind === 'goal' && r.readable ? btn('work-item','工作记忆','working','subtle',id) : ''}
  ${data.planner && writable && offerTools && ['goal','promise','agreement','event'].includes(r.kind) ? btn('plan-item','安排日期','planner','subtle',id) : ''}
  <div class="original"></div>
+ ${data.heat?.enabled && writable && !history && offerTools && r.readable && !candidate ? '<div id="heat-actions"></div>' : ''}
  ${data.notebook && writable && (offerTools || d.notes) ? '<div id="note-tools"></div>' : ''}
  ${d.utterance ? `<details class="block"><summary>查看变更时的原话</summary><p class="raw-message">${h(d.utterance)}</p></details>` : ''}
  ${offerTools && writable ? `<div class="cluster">${btn('evolve', '追查依据', 'evolution', '', id)}${canEdit ? btn('change-review', '识别变化', 'edit', '', id) : ''}${r.role !== 'duty' && r.readable && on('contacts') ? btn('prefer', '调整关注', 'heart', '', id) : ''}</div>` : ''}
@@ -786,6 +809,14 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null) 
  </div>`,
   );
   renderOriginal(panel.querySelector('.original'), d.body, mark);
+  const tools=panel.querySelector('#heat-actions');
+  if (tools) {
+    const match=page==='search' && recallResult?.flags?.[id];
+    const ticket=match?.readable && !match.dispute ? recallResult.ticket : null;
+    mountSignals(tools,heatPort(),id,ticket,!back && !mark,()=>{
+      if (page==='heat' && serial===detailSerial) render();
+    });
+  }
   if (panel.querySelector('#note-tools')) attachNotes(notebookContext(), d, offerTools);
   const refile = panel.querySelector('#refile');
   if (refile) {
@@ -1280,7 +1311,35 @@ function render() {
   main.innerHTML = '';
   main.className = page === 'map' ? 'map-main' : '';
   if (data.paused || page === 'plugin') plugins();
-  else if (page === 'events') {
+  else if (page === 'heat') {
+    if (isPast()) {
+      main.innerHTML = empty('搜索历史只在今天查看', '回看时不记录、不显示也不使用当前热度。', btn('today','回到今天','undo'));
+    } else if (!data.heat?.available) {
+      main.innerHTML = empty('暂时无法核对使用记录','历史保留原样。你仍可使用基础搜索。', btn('view','回到搜索','search','','search'));
+    } else {
+      const serial = revision, scope = { ...context(), config:data.config };
+      mountHeat({
+        main, heading, state:usageView, caption, notice, demo:data.demo, redraw:render,
+        impacts, omit:id=>api('omit',{...scope,ids:[id]}),
+        active:()=>revision===serial && page==='heat' && data.config===scope.config,
+        request:input=>api('heat',{...scope,input}),
+        sync:({available,enabled,persistent,epoch})=>{ data.heat={available,enabled,persistent,epoch}; },
+        reset:()=>{ phrase=''; filters={}; directory={}; recallResult=null; searchIntent=null; useHeat=true; },
+        replay:q=>{
+          ({filters,phrase,mode,order}=q);
+          recallLimits={limit:q.limit,bytes:q.bytes};
+          history=false;
+          directory={open:!window.matchMedia('(max-width: 800px)').matches};
+          searchIntent=data.heat.enabled ? crypto.randomUUID() : null;
+          navigate('search');
+        },
+      }).catch(error=>{
+        if (revision!==serial) return;
+        main.innerHTML=empty('暂时无法查看搜索记录',error.message,btn('reload','重新核对','refresh'));
+        fail(error);
+      });
+    }
+  } else if (page === 'events') {
     if (isPast()) {
       main.innerHTML = empty('事件关系使用当前原件', '退出历史回看后再核对安排。', btn('today', '回到今天', 'undo'));
     } else {

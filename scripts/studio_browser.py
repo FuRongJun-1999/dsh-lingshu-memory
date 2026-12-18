@@ -4633,6 +4633,198 @@ class BrowserTests(unittest.TestCase):
         expect(q(".ev-field").filter(has_text="拼车")).to_contain_text("约好拼车")
         expect(q("#ev-content")).not_to_contain_text("三十元")
 
+    def _heat_start(self):
+        """功能名：从导航栏进入使用记录。
+        适用条件：全新浏览器演练库。
+        子功能：验证初始关闭并主动开启。
+        不适用条件：不替用户开启文件库记录。
+        """
+        self.nav("heat")
+        expect(self.q("#usage-toggle")).to_have_text("开启记录")
+        self.button("开启记录")
+        expect(self.q("#usage-toggle")).to_have_text("暂停记录")
+
+    def _heat_search(self, word):
+        """功能名：模拟一次真实搜索。
+        适用条件：演练库已开启使用记录。
+        子功能：使用顶部输入框与键盘提交，等待本次结果。
+        不适用条件：不伪造服务响应。
+        """
+        q = self.q
+        q("#find input").fill(word)
+        with self.page.expect_response(
+            lambda res: (
+                res.url.endswith("/api")
+                and res.request.post_data_json.get("input", {}).get("action")
+                == "search"
+            )
+        ):
+            q("#find input").press("Enter")
+        expect(q(".usage-controls")).to_contain_text("已记入最近搜索")
+
+    def test_heat_compare_replay_and_clear(self):
+        """功能名：演练反馈、对照、回放和清空。
+        适用条件：刚启动的本机工作台。
+        子功能：核对同一对候选的名次、计数、试算和清空后的原件。
+        不适用条件：不替代文件库重开验证。
+        """
+        self._heat_start()
+        q = self.q
+        self.button("试搜“资料”")
+        expect(q(".record").first).to_have_attribute("data-id", "shelf-2")
+        q('.record[data-id="shelf-1"]').click()
+        expect(q("#heat-actions small")).to_contain_text("已记下打开")
+        self.button("这次用上了")
+        expect(q("#heat-actions small")).to_contain_text("这次用上了")
+        self.page.keyboard.press("Escape")
+        self._heat_search("资料")
+        expect(q(".usage-place")).to_contain_text("2 → 1")
+        self.button("原始顺序")
+        expect(q(".record").first).to_have_attribute("data-id", "shelf-2")
+        self.button("结合热度")
+        expect(q(".record").first).to_have_attribute("data-id", "shelf-1")
+        self.nav("heat")
+        expect(q(".usage-entry")).to_have_count(2)
+        expect(q(".usage-memory")).to_have_count(1)
+        expect(q(".usage-memory")).to_contain_text("共 1 次")
+        expect(q(".usage-charts svg")).to_have_count(2)
+        self.button("试算遗忘影响")
+        expect(q(".usage-impact")).to_contain_text("仅作试算")
+        q('[data-usage-tab="frequent"]').click()
+        expect(q(".usage-entry")).to_have_count(1)
+        expect(q(".usage-entry")).to_contain_text("2 次")
+        q(".usage-run").click()
+        expect(q(".usage-place")).to_contain_text("2 → 1")
+        self.nav("heat")
+        expect(q(".usage-entry")).to_contain_text("3 次")
+        q('[data-usage-tab="recent"]').click()
+        expect(q(".usage-entry")).to_have_count(3)
+        q(".usage-forget").first.click()
+        expect(q(".usage-entry")).to_have_count(2)
+        self.button("暂停记录")
+        expect(q("#usage-toggle")).to_have_text("开启记录")
+        q(".usage-run").first.click()
+        expect(q(".record").first).to_have_attribute("data-id", "shelf-2")
+        expect(q("#usage-sort")).to_have_count(0)
+        self.nav("heat")
+        expect(q(".usage-entry")).to_have_count(2)
+        self.button("清空记录")
+        q("#usage-cancel").click()
+        expect(q(".usage-entry")).to_have_count(2)
+        self.button("清空记录")
+        self.button("确认清空")
+        expect(q(".usage-entry")).to_have_count(0)
+        expect(q(".usage-memory")).to_have_count(0)
+        expect(q("#usage-toggle")).to_have_text("开启记录")
+        self.button("开启记录")
+        self.button("试搜“资料”")
+        expect(q(".record")).to_have_count(2)
+        expect(q(".record").first).to_have_attribute("data-id", "shelf-2")
+
+    def test_heat_gaps_escape_and_mobile(self):
+        """功能名：核对窄屏上的缺口与输入显示。
+        适用条件：同题重复未命中，或查询含特殊字符。
+        子功能：使用窄屏菜单，验证文字转义、无横向溢出及重开后的分类。
+        不适用条件：不加载远端资源。
+        """
+        self.page.set_viewport_size({"width": 320, "height": 760})
+        self._heat_start()
+        q = self.q
+        self._heat_search("山谷风车")
+        self._heat_search("山谷风车")
+        word = "<b>山谷</b>" + "甲" * 120
+        self._heat_search(word)
+        self.nav("heat")
+        expect(q(".usage-entry")).to_have_count(3)
+        expect(q(".usage-run strong").first).to_have_text(word)
+        expect(q(".usage-run strong b")).to_have_count(0)
+        self.assertTrue(
+            self.page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        )
+        self.page.reload()
+        self.nav("heat")
+        q('[data-usage-tab="gaps"]').click()
+        expect(q(".usage-entry")).to_have_count(1)
+        expect(q(".usage-entry")).to_contain_text("2 次未解")
+        q(".usage-run").click()
+        expect(q("#find input")).to_have_value("山谷风车")
+        expect(q(".usage-controls")).to_contain_text("已记入最近搜索")
+        self.assertTrue(
+            self.page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        )
+
+    def test_heat_unsolved_association_and_negative(self):
+        """功能名：核对未解决、主动联想与错配的入口。
+        适用条件：同一词有多个当前可读候选。
+        子功能：重复反馈产生缺口，关联不对可纠正，采用消除缺口。
+        不适用条件：不把误点打开当成采用。
+        """
+        self._heat_start()
+        q = self.q
+        for _ in range(2):
+            self._heat_search("资料")
+            self.button("这次没解决")
+            expect(q("#usage-response")).to_contain_text("已记下")
+        self.nav("heat")
+        q('[data-usage-tab="gaps"]').click()
+        expect(q(".usage-entry")).to_contain_text("2 次未解")
+        q(".usage-run").click()
+        q(".record").first.click()
+        self.button("由此联想")
+        expect(q("#heat-actions small")).to_contain_text("产生联想")
+        self.button("关联不对")
+        expect(q("#heat-actions small")).to_contain_text("同查询条件")
+        self.page.keyboard.press("Escape")
+        self._heat_search("资料")
+        expect(q(".usage-place.down")).to_contain_text("1 → 2")
+        q(".record").last.click()
+        self.button("这次用上了")
+        expect(q("#heat-actions small")).to_contain_text("这次用上了")
+        self.page.keyboard.press("Escape")
+        self.nav("heat")
+        q('[data-usage-tab="gaps"]').click()
+        expect(q(".usage-blank").first).to_contain_text("当前没有反复")
+        expect(q(".usage-memory")).to_contain_text("共 1 次")
+
+    def test_heat_filters_share_only_on_explicit_save(self):
+        """功能名：按用户最终选定的条件保存与重查。
+        适用条件：提交关键词后缩小到一件事。
+        子功能：重绘不多记，手动记下后精确回放，非搜索入口可标提及。
+        不适用条件：不把联想作为答题依据。
+        """
+        self._heat_start()
+        q = self.q
+        self._heat_search("周报")
+        if q("#cat-toggle").get_attribute("aria-expanded") == "false":
+            q("#cat-toggle").click()
+        self._facet("event", "周报交接")
+        expect(q("#usage-log")).to_be_visible()
+        self.button("记下这次搜索")
+        expect(q(".usage-controls")).to_contain_text("已记入最近搜索")
+        count = q(".record").count()
+        self.nav("heat")
+        expect(q(".usage-entry")).to_have_count(2)
+        expect(q(".usage-run").first).to_contain_text("事项 周报交接")
+        self.assertNotIn("事项", q(".usage-run").last.inner_text())
+        q(".usage-run").first.click()
+        expect(q(".cat-chip")).to_have_count(1)
+        expect(q(".record")).to_have_count(count)
+        q('.record[data-id="rule"]').click()
+        expect(q("#heat-actions small")).to_contain_text("已记下打开")
+        self.page.keyboard.press("Escape")
+        self.nav("heat")
+        q(".usage-title").click()
+        expect(q("#heat-actions [data-usage]")).to_have_count(2)
+        self.button("提到这条")
+        expect(q("#heat-actions small")).to_contain_text("主动提及")
+        self.page.keyboard.press("Escape")
+        expect(q(".usage-memory")).to_contain_text("主动提及")
+        expect(q(".usage-entry")).to_have_count(3)
+        q(".usage-reset summary").click()
+        self.button("确认重置")
+        expect(q(".usage-memory")).to_have_count(0)
+        expect(q(".usage-entry")).to_have_count(3)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -44,6 +44,8 @@ ASSETS = {
     "episodes.css": "text/css",
     "event-tree.js": "text/javascript",
     "event-tree.css": "text/css",
+    "heat.js": "text/javascript",
+    "heat.css": "text/css",
     "working.js": "text/javascript",
     "work-editor.js": "text/javascript",
     "working.css": "text/css",
