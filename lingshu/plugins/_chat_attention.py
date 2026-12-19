@@ -2,8 +2,9 @@
 
 import re
 
+from ._chat_association import checking, restricted
 from ._chat_index import Due, Index, Query
-from ._chat_terms import _ASK, _STOP, terms
+from ._chat_terms import _ASK, _KEEP, _STOP, terms
 from .chat_dates import _ACK, _BIND, _DOUBT, _IMPORTANT, _NOTIFY, _VOID
 
 _CLOSE = re.compile(
@@ -35,6 +36,9 @@ _EXPLICIT = re.compile(
 )
 _REQUEST = re.compile(
     "想|打算|准备|要[给去带来做]|约|来[吃看玩]|晚[饭上]|见面|请客|做[饭菜]|带什么|选|帮|推荐|答应|还记得|上次|那[个次件]|要不要|问|聊聊|你说|写|哪|几个|给.{1,6}发|过来|继续|约|记得|说要"
+)
+_DIRECT = re.compile(
+    r"你觉得|你说|麻烦你|推荐|安排一下|帮忙|帮我|给.{0,4}建议|继续.{0,6}(?:写|编|讲)|接着|起个头|续写|往下编|接下来呢|该[不怎]|怎么样|对不对|记不清|还记得"
 )
 _PEOPLE = re.compile(
     "朋友|同事|家人|客人|领导|父母|家里|短信|群里|发给|别忘|相片|图片|微信|消息|说啥|聊点|见面|吃饭|爸|妈|爷|奶|哥|妹|姐|弟|聚餐|做客|推荐|吃啥|选|怎么|哪张"
@@ -149,21 +153,34 @@ def plan(ix: Index, q: Query, limit: int):
         + " "
         + q.text
     )
-    asking = bool(q.asked or q.past or _REQUEST.search(thread))
+    decision = bool(re.search("我是不是(?:还|也|就)?(?:要|得|应该|该|需要)", q.text))
+    asking = bool(
+        q.asked or checking(q) or decision or _REQUEST.search(_KEEP.sub("", thread))
+    )
     simple = (
         not asking
         and (len(q.text) <= 35 or bool(_HELLO.search(q.text)))
         and not _PEOPLE.search(q.text)
     )
-    active = asking or _PEOPLE.search(thread) or _EXPLICIT.search(thread)
-    quiet = q.blocked or bool(_IGNORE.search(q.text)) or (not q.calm and not q.asked)
-    if not active and (not _pause(ix, q) or not ix.calendar.get(q.at.date())):
-        quiet = True
+    quiet = (
+        q.blocked
+        or bool(_IGNORE.search(q.text))
+        or (not q.calm and not q.asked and not decision)
+    )
+    # 普通陈述也找候选。没有明确请求时，须另行复核原话是否适合此刻提及。
     if not _EXPLICIT.search(q.text) and any(
         _STOP.search(ix.rows[i].user) for i in range(max(q.cut + 1, n - 1), n + 1)
     ):
         quiet = True
-    items = [] if quiet or not _pause(ix, q) else due_now(ix, q)
+    items = (
+        []
+        if quiet or not _pause(ix, q)
+        else [d for d in due_now(ix, q) if not restricted(ix, d.pos)]
+    )
+    # “我想”“约我”等会影响阅读配额，不能据此把普通陈述当成查阅请求。
+    automatic = not (
+        q.asked or checking(q) or decision or _DIRECT.search(q.text) or items
+    )
     if quiet:
         limit = min(limit, 960)
     elif simple and not items:
@@ -174,7 +191,7 @@ def plan(ix: Index, q: Query, limit: int):
         limit = min(limit, 1850)
     elif not items:
         limit = min(limit, 2700)
-    return thread, asking, simple, quiet, items, limit
+    return thread, asking, simple, quiet, items, limit, automatic
 
 
 _TASK = re.compile(

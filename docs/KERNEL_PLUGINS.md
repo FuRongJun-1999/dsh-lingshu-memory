@@ -2,9 +2,19 @@
 
 [记忆全景](<MEMORY_ATLAS.md>) · [先看操作教程](<MEMORY_STUDIO.md>) · [记忆演化接口](MEMORY_EVOLUTION_API.md) · [联系人关系网接口](CONTACT_NETWORK_API.md) · [人物经历树接口](PERSON_LIFE_API.md) · [功能对照](<STUDIO_COVERAGE.md>) · [验证记录](<STUDIO_EVIDENCE.md>)
 
-## 自然对话的可选记忆窗口
+## 查证原话与自然对话
 
-[什么时候值得想起一段对话](CHAT_RECALL.md) 给出可直接运行的问候、撤销与现场回退示例。`Conversation` 只在宿主核准的前缀里查日期和原话。宿主可只接入到期核对，也可同时使用话题检索。
+宿主把同一版本的可读历史交给 `Conversation.extend` 一次。[查证与问候示例](CHAT_RECALL.md) 演示怎样从同一个窗口走三条路。
+
+| 宿主意图 | 入口 | 交付边界 |
+| --- | --- | --- |
+| 用户明确要查记录，尚未选材 | `lookup(binding, question, now=...)` | 核对日期线索或按词项检索整轮，带有去重后的来源轮号 |
+| 正在聊天，每轮自动找线索 | `review(binding, question, now=..., recent=...)` | 分开原话、待核候选、相反说法和日期，临时现场结束后回退 |
+| 宿主已有检索器，只需日期线索 | `review(binding, question, now=..., dates_only=True)` | 不接收现场，叫停时不得自动切换入口 |
+
+三者共用字符上限与返回状态。交付前仍由宿主核对权限、修订、冲突、缺失证据和是否允许外发。
+
+宿主已掌握用户原轮与日记版本的对应关系时，用 [review_diary](../lingshu/plugins/diary_recall.py) 在同一快照中核验后调用自然对话入口，结果附上实际使用的版本。独立的 [TurnSession](ACTIVATION.md) 继续管理工作、日程和资料题名的提示与冷却。两个入口不会彼此授予读权限。
 
 ## 显式追问的可选核对提示
 

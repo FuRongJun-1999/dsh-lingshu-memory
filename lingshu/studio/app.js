@@ -1163,9 +1163,31 @@ function handover() {
   compute();
 }
 
+// 功能名：选择对话档位。适用条件：当前工作台会话。
+// 子功能：按事项试读、显示实际字符数。不适用条件：不改变搜索字节数或授权。
+function chatBudget() {
+  const events = [...new Set(records.filter(r => r.part === 'diary' && r.kind === 'message' &&
+    r.origin === 'stated' && r.role === 'normal' && current(r) && r.readable && r.event).map(r => r.event))];
+  const names = { low: '低 · 日常', medium: '中 · 回顾', high: '高 · 深查' };
+  return `<section class="paper config chat-budget"><h2>对话记忆</h2>
+    <p class="tiny">每次联想的材料上限，包含原话、日期和提示。按需取用，默认低档。仅当前服务会话有效。</p>
+    <div class="chat-levels" role="group" aria-label="材料预算">${Object.keys(names).map(key =>
+      `<button type="button" data-level="${key}" aria-pressed="${data.chat_level === key}" ${data.paused ? 'disabled' : ''}>
+       <b>${names[key]}</b><span>${data.chat_limits[key].toLocaleString('zh-CN')} 字符</span></button>`).join('')}</div>
+    ${events.length && !data.paused && !isPast() && on('diary') ?
+      `<form id="chat-preview">
+      <label>日记事项<select name="event">${events.map(e => `<option>${h(e)}</option>`).join('')}</select></label>
+      <label>当前话题<input name="question" maxlength="3200" placeholder="例如：上次是怎么约的？" required></label>
+      <button class="btn" type="submit">预览材料</button></form>
+      <div id="chat-output" role="status"></div>` :
+      '<p class="tiny">回到当前时间，启用日记并记录本人原话后可预览。</p>'}
+    </section>`;
+}
+
 function plugins() {
   main.innerHTML =
     heading('插件管理', '停用后不再从该部件取材。已知的撤回和反证仍然有效。') +
+    chatBudget() +
     `<div class="two-col"><div class="paper config"><h2>长期记忆</h2>${data.plugins
       .map(
         (p) => `<label class="setting">${tile(p.id)}
@@ -1177,6 +1199,47 @@ function plugins() {
  </div><section class="paper config"><h2>${i('lock')}工作台状态</h2><p>${data.paused ? '已暂停。当前页面不读取、不写入，也不会追补。' : '当前允许本人查看与记录。'}</p>
  ${btn('pause', data.paused ? '恢复记忆' : '暂停记忆', data.paused ? 'refresh' : 'lock', data.paused ? 'primary' : '')}
  <hr><p class="tiny">${data.demo ? '当前是内存示例，关闭本机服务后清空。' : '数据写入本地资料库，停用插件后原始资料仍保存在磁盘。'}本机单用户模式，不向他人发送内容。</p></section></div>`;
+  const form = $('#chat-preview');
+  const output = $('#chat-output');
+  let serial = 0;
+  for (const button of main.querySelectorAll('[data-level]')) {
+    button.onclick = async () => {
+      const level = button.dataset.level;
+      if (level === data.chat_level) return;
+      const buttons = main.querySelectorAll('[data-level]');
+      buttons.forEach(b => b.disabled = true);
+      ++serial;
+      if (output) output.textContent = '';
+      try {
+        const r = await api('configure', { enabled:data.plugins.filter(p=>p.enabled).map(p=>p.id),
+          paused:data.paused, chat_level:level });
+        if (!button.isConnected) { await load(); return; }
+        data.config = r.config;
+        data.chat_level = r.chat_level;
+        buttons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.level === r.chat_level)));
+        notice('材料上限已设为 ' + r.chat_limits[r.chat_level].toLocaleString('zh-CN') + ' 字符');
+      } catch (error) { fail(error); await load(); }
+      finally { buttons.forEach(b => b.disabled = false); }
+    };
+  }
+  if (!form) return;
+  form.oninput = () => { ++serial; output.textContent = ''; };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const request = ++serial;
+    output.textContent = '正在核对日记原话…';
+    try {
+      const result = await api('chat_preview', {head:data.head, event:form.elements.event.value,
+        question:form.elements.question.value.trim()});
+      if (!form.isConnected || request !== serial) return;
+      output.textContent = `已用 ${result.used} / ${result.limit} 字符 · ${result.sources.length} 条原话`;
+      const body = document.createElement('pre');
+      body.textContent = result.prompt || (result.status === 'budget' ? '原件超过上限，可提高档位。' : '没有适合带入的原话。');
+      output.append(body);
+    } catch (error) {
+      if (request === serial) output.textContent = error.message;
+    }
+  };
 }
 
 function openLife(start, source, inference = false, annotate = false) {
