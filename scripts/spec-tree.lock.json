@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "91edd12e62fe16433ce4bfc15c9d9bf0f2e569b212bd4e73fa4f1d21b12283f9",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "1f6a6fe9d5df2e69914dce081c8b3ecd33fddb0a58a5c05f603802c7f34be2fb",
+    "context_acceptance.json": "710bec6a2c0ce6c439d8b741b4fa85187e2933f8e85004b423f64ecf50177994",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "db3e7f7db1babcd47ce588a0408fecda14b7f8fa594cb82c2cb9a87984183d71",
-  "reason": "Add tests/test_chat_lookup.py and tests/test_chat_budget.py for scoped source lookup, calendar routing, quiet requests, diary versions, session budgets and rollback. Prior acceptance checks and source hashes remain unchanged."
+  "previous_sha256": "ca41ca88a0e3f7dde77bd5d5ad6463925fb886bc4aa8116478cb8e946d3c39b7",
+  "reason": "Record the test_turn_session.py regressions for opt-outs, equivalent explicit topics, independent wording order, duplicate leads and distinct entries in PR 114."
 }
