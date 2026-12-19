@@ -1,5 +1,7 @@
 # MCP adapter（stdio）
 
+> 此页记录旧版实验。新接入请停用旧的 `--root` 配置，参见[统一账本与旧库导入](SINGLE_JOURNAL.md)。
+
 `scripts/lingshu_mcp.py` 把隔离影子运行时暴露成 MCP server：**stdio + 换行分隔的 JSON-RPC 2.0**，纯标准库。
 
 ## 受信宿主的只读入口（#72 B1）

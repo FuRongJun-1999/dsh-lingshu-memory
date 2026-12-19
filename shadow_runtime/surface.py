@@ -202,6 +202,8 @@ def marker_symlinked(root):
 
 
 def store_ready(root):
+    if any(os.path.lexists(pathlib.Path(root) / name) for name in ("journal.json", "journal.lock")):
+        return False
     if marker_symlinked(root):
         return False
     return marker_present(root) or legacy_store(root)

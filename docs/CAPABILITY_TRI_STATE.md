@@ -78,7 +78,7 @@
 - `policy.read`：framework/model.py, framework/scalars.py, framework/security.py
 - `condition.time`：framework/conditions.py, framework/contracts.py, framework/migration.py
 - `snapshot.body`：framework/read_get.py, shadow_runtime/store.py
-- `transaction.storage`：shadow_runtime/audit.py, shadow_runtime/durability.py, shadow_runtime/store.py
+- `transaction.storage`：lingshu/adapters/durability.py, shadow_runtime/audit.py, shadow_runtime/store.py
 - `context.synthetic_port`：sandbox_runtime/store.py
 - `source.snapshot`：framework/source_snapshot.py
 

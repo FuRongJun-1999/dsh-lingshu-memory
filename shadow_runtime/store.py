@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import pathlib
 import re
 import uuid
@@ -362,6 +363,8 @@ class ShadowMarkdownStore:
         if type(evidence_with_content) is not bool:
             raise ValueError("INVALID_EVIDENCE_CONTENT_MODE")
         self.root = pathlib.Path(root_dir).resolve()
+        if any(os.path.lexists(self.root / name) for name in ("journal.json", "journal.lock")):
+            raise ValueError("WORKSPACE_REQUIRES_LINGSHU")
         self.synthetic = True
         self.evidence_with_content = evidence_with_content
         self._hosted_search = hosted_search

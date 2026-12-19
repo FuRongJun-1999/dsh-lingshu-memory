@@ -1,5 +1,7 @@
 # 用 Codex 接着做一件事
 
+> 请和工作台选用同一目录，参见[统一账本与旧库导入](SINGLE_JOURNAL.md)。
+
 [路线与验收](ROADMAP.md) · [实测记录](CODEX_STUDIO_TESTS.md) · [工作台](MEMORY_STUDIO.md) · [旧影子库](CODEX.md)
 
 本页适用于含 `lingshu.codex_mcp` 的 1.0 试行版源码。已发布的 dev4 便携包不包含它。试验使用 Codex CLI 和本机 Python，桌面端未验收。

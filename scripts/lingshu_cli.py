@@ -11,6 +11,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+# 功能名：旧脚本直达统一工作台。适用条件：明确指定 --workspace。
+# 子功能：在载入旧运行时前转发完整参数。不适用条件：不转换旧凭据或猜测目录。
+if __name__ == "__main__" and any(
+    arg == "--workspace" or arg.startswith("--workspace=") for arg in sys.argv[1:]
+):
+    from lingshu.__main__ import main as workspace_main
+    raise SystemExit(workspace_main())
+
+
 from shadow_runtime import surface  # noqa: E402
 
 
@@ -121,6 +130,7 @@ def command_status(args):
 
 def build_parser():
     parser = JsonArgumentParser(prog="lingshu_cli", description=(
+        "Deprecated --root laboratory. For the shared journal use --workspace with the current Lingshu commands. "
         "Isolated shadow runtime CLI for trusted operators only. Identity flags are "
         "unauthenticated. Do not expose this command to shared-host users."))
     subparsers = parser.add_subparsers(dest="command", required=True, parser_class=JsonArgumentParser)

@@ -48,7 +48,8 @@ flowchart LR
 | `lingshu.adapters.*` | `journal` 账本适配器 | 自身、kernel、disk |
 | `framework.scalars`、`review_bundle`、`date_hint` | `shared` 安装包共享的计数、阅读与日期判据 | 自身 |
 | 其余 `framework.*` | `logic` 参考模型、契约、治理、排序 | 自身、shared |
-| `shadow_runtime.durability` | `disk` 本地文件操作 | 无 |
+| `lingshu.adapters.durability` | `disk` 本地文件操作 | 无 |
+| `shadow_runtime.durability` | `disk` 旧模块别名 | 仅转交工作台同一锁模块 |
 | `shadow_runtime.audit`、`writer_status`、`bucket_index`、`word_boundary` | `index` 审计、状态、索引和分词 | 自身、disk、logic、shared |
 | `shadow_runtime.surface` | `surface` 请求构造与检查 | engine、index、disk、logic |
 | `shadow_runtime.host_credentials`、`host_profile`、`host_session`、`shared_host` | `host` 绑定合成身份与连接 | 自身、surface、logic |

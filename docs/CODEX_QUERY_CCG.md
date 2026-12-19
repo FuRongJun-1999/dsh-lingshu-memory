@@ -32,7 +32,7 @@ flowchart LR
 
 **计数方法**　在 Windows、Python 3.12 中，从构造范围、重开文件到组装完本次回执，按模块、类和嵌套函数的完整名称去重。只计工作台 Python 源码的函数进入事件。排除生成的构造器、匿名表达式、其他线程、协议和模型内部。先取样，再单独运行反例，反例不会扩大取样范围。已有函数的四项说明见定义处，另两项见下表。出现同名方法时按所属类型区分。
 
-**运行表现**　同一查询进入 71 个依赖定义（含新增的资料库权限提示），另有 5 个新查询定义在[入口表](CODEX_STUDIO_TESTS.md)复核。新目标引用验证办法和路线，九个编号、每组直接依据、来源、正文与目标批次均命中预先写定的值。完整结果 2,516 个字节，预算仅 2,515 个字节时没有交付残缺正文。这里是可公开复跑的小样本，和实际研发试用库的原文字节数不同。
+**运行表现**　同一查询进入 79 个依赖定义（含新增的资料库权限提示），另有 5 个新查询定义在[入口表](CODEX_STUDIO_TESTS.md)复核。新目标引用验证办法和路线，九个编号、每组直接依据、来源、正文与目标批次均命中预先写定的值。完整结果 2,516 个字节，预算仅 2,515 个字节时没有交付残缺正文。这里是可公开复跑的小样本，和实际研发试用库的原文字节数不同。
 
 **怎样读表**　“进入”只表示本例经过该定义。涉及完整回放的行报告共同的可观察结果，并未单独证明每个内部步骤的充分性。其他边界分别由脚本内的输入检查、读取器检查及上列单元测试覆盖。脚本会对照实测经过的函数名与表中名单，检查四项注释和两列记录，不替代人工复核或签章。
 
@@ -145,6 +145,14 @@ flowchart LR
 | 完整函数名 | 验证方式 | 运行表现 |
 |---|---|---|
 | `lingshu.adapters.journal.workspace_notice` | 运行 test_trial_safeguards 的本机目录用例，重新打开临时资料库并读取工作台状态 | Windows 返回共享及同步提示，练习库无提示，查询仍交付九份原文 |
+| `lingshu.adapters.durability.ExclusiveFileLock.__exit__` | 退出后重新打开同一账本 | 后续读取完成 |
+| `lingshu.adapters.durability.ExclusiveFileLock.__enter__` | 受锁读取并核对当前版本 | 读到预期九份材料 |
+| `lingshu.adapters.durability.ExclusiveFileLock.__init__` | 构造文件库 | 初始深度为零 |
+| `lingshu.adapters.durability._open_local` | 通过工作台读取取得锁 | 可用文件描述符进入系统加锁 |
+| `lingshu.adapters.durability.check_local_file` | 打开和再次读取账本 | 单链接文件通过 |
+| `lingshu.adapters.durability.check_directory` | 核对已建临时目录 | 实际目录可用 |
+| `lingshu.adapters.durability._thread_lock_for` | 同进程重复打开 | 同一路径复用互斥对象 |
+| `lingshu.adapters.journal.check_layout` | 检查新旧目录互斥 | 旧目录拒绝初始化，新账本读入成功 |
 | `lingshu.adapters.journal._decode` | 运行等长改写并恢复修改时间的存储用例 | 仍能检出文件变化，损坏内容未被当作旧快照 |
 | `lingshu.adapters.journal.FileStore.__init__` | 用首批摘要重新打开第三批库，再传入错误的项目范围 | 正确范围能读到新版，错误项目报 scope |
 | `lingshu.adapters.journal.FileStore._read` | 以错误锚点重开，并运行回退到撤回前备份的用例 | 均拒绝改接无法延续的版本 |

@@ -4,7 +4,16 @@ import json
 from pathlib import Path
 import sys
 
-from lingshu_mcp import READ_ONLY_TOOLS, surface
+if __name__ == "__main__" and any(
+    arg == "--workspace" or arg.startswith("--workspace=") for arg in sys.argv[1:]
+):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from lingshu.codex_mcp import main as workspace_main
+
+    sys.argv.append("--print-config")
+    raise SystemExit(workspace_main())
+
+from lingshu_mcp import READ_ONLY_TOOLS, surface  # noqa: E402
 
 
 def main():
