@@ -16,6 +16,8 @@ from ..kernel import Engine, Horizon, Query, Scope
 from ..kernel.ledger import change_from, sequence
 from ..kernel.model import Rejected, check, control_kind, key, parse_time
 from ..plugins import catalog_actions, heat, heat_actions, reading, work_records
+from ..plugins._chat_budget import BUDGETS
+from ..plugins.diary_recall import review_diary
 from ..plugins.catalog import Catalog, CatalogIndex, checked
 from ..plugins.catalog_records import Files, Filing, check_headings, file_change
 from ..plugins.contact_records import NETWORK_KINDS as CONTACT_KINDS
@@ -129,6 +131,7 @@ class Session:
         self._activity_store = ActivityStore(store)
         self._tickets = {}
         self.paused = False
+        self.chat_level = "low"
         self.enabled = tuple(self.catalog.readers)
         self.config = uuid4().hex
         self._loaded_examples: set[str] = set()
@@ -186,6 +189,8 @@ class Session:
             if example
             else None,
             "paused": self.paused,
+            "chat_level": self.chat_level,
+            "chat_limits": dict(BUDGETS),
             "episodes": not self.paused
             and "diary" in self.enabled
             and "episode" in self.catalog.readers["diary"].kinds,
@@ -277,13 +282,16 @@ class Session:
                     self._directory_index.clear()
             if op == "configure":
                 check(
-                    set(args) == {"op", "config", "enabled", "paused"}
+                    set(args) - {"chat_level"} == {"op", "config", "enabled", "paused"}
                     and self.config == args["config"],
                     "stale_settings",
                 )
                 names = sequence(args["enabled"])
                 self.catalog.subset(names)
                 check(type(args["paused"]) is bool, "paused")
+                level = args.get("chat_level", self.chat_level)
+                check(type(level) is str and level in BUDGETS, "budget")
+                self.chat_level = level
                 self.enabled = names
                 self.paused = args["paused"]
                 self.config = uuid4().hex
@@ -337,6 +345,48 @@ class Session:
                 return asdict(result)
             now = self.now()
             horizon = self._horizon(args, now)
+            if op == "chat_preview":
+                check(
+                    set(args) == {"op", "head", "config", "event", "question"},
+                    "request",
+                )
+                check("diary" in self.enabled, "disabled")
+                event = args["event"]
+                check(type(event) is str and 0 < len(event) <= 96, "request")
+                view = e.snapshot(horizon)
+                check(view.head == args["head"], "stale")
+                notes = sorted(
+                    (
+                        view.live[k]
+                        for k in view.readable(event)
+                        if k in view.live
+                        and view.live[k].event == event
+                        and view.live[k].part == "diary"
+                        and view.live[k].kind == "message"
+                    ),
+                    key=lambda n: (n.occurred, n.id),
+                )
+                cap = BUDGETS[self.chat_level]
+                try:
+                    result = review_diary(
+                        e,
+                        e.scope,
+                        event,
+                        tuple(enumerate((n.id for n in notes), 1)),
+                        args["question"],
+                        horizon=horizon,
+                        max_chars=cap,
+                    )
+                except ValueError as error:
+                    raise Rejected("request") from error
+                check(result.head == view.head, "stale")
+                return {
+                    "status": result.packet.status,
+                    "prompt": result.packet.prompt,
+                    "used": len(result.packet.prompt),
+                    "limit": cap,
+                    "sources": result.sources,
+                }
             if op == "catalog_edit":
                 check(horizon == Horizon(now, now), "historical")
                 check(

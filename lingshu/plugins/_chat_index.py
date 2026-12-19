@@ -9,6 +9,7 @@ from math import log, sqrt
 from ._chat_terms import (
     _ASK,
     _FOLLOW,
+    _KEEP,
     _LOW,
     _RETRO,
     _RICH,
@@ -26,8 +27,22 @@ from .chat_dates import Mention
 from .turn_signals import Lexicon, explicit_topics, interpret
 
 
-_LEXICON = Lexicon()
+_LEXICON = Lexicon(
+    tuple(
+        (word, "雨天")
+        for word in ("有阵雨", "飘雨", "有雷雨", "毛毛细雨", "掉雨点", "下起了小雨")
+    )
+)
 _TOPICS = tuple(dict.fromkeys(_LEXICON.names.values()))
+
+
+def equivalent_terms(key: str) -> tuple[str, ...]:
+    """功能名：沿用检索别名检查后文。适用条件：原话已命中。子功能：同组词一起检查更正、撤回和反证。不适用条件：不把同主题的词都当同义词。"""
+    if key not in _LEXICON.names:
+        return (key,)
+    return tuple(
+        t for t, group in _LEXICON.names.items() if group == _LEXICON.names[key]
+    )
 
 
 @dataclass(frozen=True)
@@ -84,6 +99,8 @@ class Index:
         self.dates = [()]
         self.calendar = defaultdict(list)
         self.size = 0
+        self.lengths = [0]
+        self.total_terms = 0
 
     def __len__(self):
         """功能名：定位前缀。适用条件：同一索引。子功能：扣除占位位置。不适用条件：不作全库统计。"""
@@ -100,8 +117,11 @@ class Index:
         self.topics.append(themes(row.user))
         self.weight.append(salience(row.user))
         self.size += len(row.user)
+        length = u.total() + a.total()
+        self.lengths.append(length)
+        self.total_terms += length
         for term in u.keys() | a.keys():
-            self.posts[term].append((pos, min(4, u[term]), min(3, a[term])))
+            self.posts[term].append((pos, u[term], a[term]))
         self.dates.append(dates)
         for d in dates:
             self.calendar[d.on].append((pos, d))
@@ -123,6 +143,7 @@ class Index:
             self.topics.pop()
             self.weight.pop()
             self.size -= len(row.user)
+            self.total_terms -= self.lengths.pop()
 
     def related(self, pos: int, keys: frozenset[str], limit: int) -> tuple[int, ...]:
         """功能名：联查补充原话。适用条件：原轮有可区分的共词。子功能：取最多十五个低频入口、按间隔及词权排序。不适用条件：不把重词当作同一件事。"""
@@ -220,6 +241,8 @@ class Index:
             for i, u, a in entries:
                 if i > q.cut:
                     break
+                # 自然联想沿用分角色的词频上限。显式查证使用同一倒排表的整轮频次。
+                u, a = min(4, u), min(3, a)
                 norm = 0.55 + 0.45 * len(self.rows[i].user) / max(10, avg)
                 value = weight * (
                     1.85 * u / (u + 0.85 * norm)
@@ -249,25 +272,23 @@ class Index:
 
         return sorted(likely, key=rank, reverse=True)
 
-    def _fallback(self, q: Query) -> list[int]:
-        """功能名：词面落空时复用既有联想词表。适用条件：无直接候选且有明确请求。子功能：只看每个别称末尾二十个位置，回查完整用户原词。不适用条件：不据单字猜同义，不扩展否定话题。"""
-        if not q.asked:
-            return []
-        topics = explicit_topics(_LEXICON, _TOPICS, interpret(q.text))
+    def aliases(self, q: Query) -> dict[int, str]:
+        """功能名：按同义线索另找候选。适用条件：可读的历史前缀。子功能：每个别称只查末尾二十个位置并核对用户原词。不适用条件：不扩展否定话题，不把同词当作事实。"""
+        topics = explicit_topics(_LEXICON, _TOPICS, interpret(_KEEP.sub("", q.text)))
         if not topics:
-            return []
-        related = set()
+            return {}
+        related = {}
         for alias, topic in _LEXICON.names.items():
             if topic not in topics:
                 continue
             for pos, user, _ in self.posts.get(alias[:2], ())[-20:]:
                 if user and pos <= q.cut and alias in self.rows[pos].user:
-                    related.add(pos)
-        return sorted(related, reverse=True)[:6]
+                    related[pos] = alias
+        return {pos: related[pos] for pos in sorted(related, reverse=True)[:6]}
 
     def rank(self, q: Query, dates: list[Due]) -> list[int]:
         """功能名：为同一场景里的近况、补充和旧约留位。适用条件：需要查旧话。子功能：按各路名次择优、只返回截止前位置。不适用条件：不改变原话和日期。"""
-        base = self.matches(q) or self._fallback(q)
+        base = self.matches(q) or (list(self.aliases(q)) if q.asked else [])
         scores = {i: 1 / (6 + k) for k, i in enumerate(base)}
         short = self.size / len(self) <= 60
 

@@ -142,6 +142,26 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("#note-tools")).to_contain_text("查看笔记")
         self.page.keyboard.press("Escape")
 
+    def test_chat_levels(self):
+        self.nav("plugin")
+        expect(self.q(".chat-levels b")).to_have_text(["低 · 日常", "中 · 回顾", "高 · 深查"])
+        expect(self.q("[data-level=low]")).to_have_attribute("aria-pressed", "true")
+        for level, cap in [("medium", 16000), ("high", 32000), ("low", 3200)]:
+            button = self.q(f"[data-level={level}]")
+            button.click()
+            expect(button).to_have_attribute("aria-pressed", "true")
+            self.q("#chat-preview select").select_option(label="读书会")
+            self.q("#chat-preview input").fill("之前读书会约在哪？")
+            self.q("#chat-preview button").click()
+            expect(self.q("#chat-output")).to_contain_text(f"/ {cap} 字符")
+            expect(self.q("#chat-output")).to_contain_text("老书店")
+            if level == "medium":
+                self.page.reload()
+                self.nav("plugin")
+                expect(button).to_have_attribute("aria-pressed", "true")
+                self.page.set_viewport_size({"width": 375, "height": 800})
+                self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
     def test_workspace_privacy_notice_is_literal(self):
         """功能名：资料库提示按纯文本呈现。
         适用条件：工作台接到宿主的目录提示。

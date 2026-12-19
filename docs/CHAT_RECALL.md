@@ -1,5 +1,13 @@
 # 什么时候值得想起一段对话
 
+## 在工作台选择材料上限
+
+打开「插件管理 → 对话记忆」，点选低（默认 3,200 字符）、中（16,000）或高（32,000）。选一个日记事项、输入话题，点「预览材料」核对原话及实际用量。仅使用当前可读、本人陈述的普通原始消息。切换立即生效，同一个本机服务内刷新保留，重启服务恢复低档。不会自动发送给模型。
+
+档位限制整个对话材料包，包含提示和日期。中高档沿话题和相邻经历补证，把补充记录放在前面。静默、证据不足和争议仍可减少交付。单轮原话输入限制、目录搜索字节预算和显式查证不变。独立 Python 宿主通过 `Conversation.review(..., max_chars=16000)` 选择档位，工作台不会更改其他进程。
+
+用 `python -m unittest discover -s tests -p "test_chat_budget.py"` 核对边界。同一组 160 条带间隔轮号的合成记录，低、中、高分别交付 2,385、15,989、31,980 字符。该检查不衡量答题质量。
+
 [内核与插件](KERNEL_PLUGINS.md) · [核对原话](../lingshu/plugins/answer_review.py) · [窗口实现](../lingshu/plugins/chat_recall.py) · [边界测试](../tests/test_chat_recall.py)
 
 这是灵枢 1.0 的可选 Python 读插件。把日历想成夹在日记里的书签。说“早安”时按日翻到今天的约定，追问“当时说了什么”时回到原文，听到“换个话题”时收起历史。插件给出材料，宿主决定是否提及。工作台和 MCP 不会自动导入聊天或设置提醒。
@@ -9,15 +17,20 @@ flowchart LR
   A[宿主交付已核准的原轮] --> B[原话与日期分开建索引]
   B --> C{这一轮能提旧事吗}
   C -->|不合适| D[只留现场]
-  C -->|适合| E[按话题找原话]
+  C -->|适合| E[按原词、别称和现场找多条原话]
   C -->|有空隙| F[按日找约定]
   F --> G{已改期或取消吗}
   G -->|需核对| H[带来源和时标]
   G -->|已取消| I[不建议提醒]
-  E --> J[整条装入预算]
+  E --> L{本人原话、对象和条件都对得上吗}
+  L -->|不明或已撤销| M[跳过此条，继续核对其余候选]
+  L -->|存在分歧| N[追问时成组展示，放不下就暂缓]
+  L -->|通过| J[整条装入预算]
   H --> J
   D --> K[宿主复核后决定]
   J --> K
+  M --> K
+  N --> K
   classDef input fill:#dbeafe,stroke:#2563eb,color:#172554
   classDef judge fill:#fef3c7,stroke:#b45309,color:#451a03
   classDef process fill:#ede9fe,stroke:#7c3aed,color:#2e1065
@@ -26,9 +39,106 @@ flowchart LR
   class A input
   class C judge
   class B,E,F,J process
-  class G compare
+  class G,L compare
+  class M,N process
   class D,H,I,K output
 ```
+
+## 没有提问也能想起
+
+出门前只说了一句“外面有降水”。“下雨”和“雨天”可以带出几条备忘。防水袋的约定已经取消，穿短靴和带伞仍可核对。宿主把每条消息交给 `review`，无需预先猜出记忆的名字。若助手刚提醒了蓝伞，下一轮只把短靴列为待提及的线索。
+
+```python
+from datetime import datetime
+from lingshu.plugins.answer_review import Turn
+from lingshu.plugins.chat_recall import Conversation
+
+now = datetime.fromisoformat("2026-03-02T11:00:00+05:30")
+key = "reader-a/v3"
+chat = Conversation(key)
+chat.extend(key, tuple(Turn(i, now.isoformat(), text) for i, text in enumerate((
+    "雨天我必须穿短靴。", "雨天我必须带蓝伞。",
+    "下雨还要记得带防水袋。", "只取消防水袋的约定。",
+), 1)))
+first = chat.review(key, "外面有降水。", now=now)
+assert {cue.turn for cue in first.associations} == {1, 2}
+tail = (Turn(5, now.isoformat(), "外面有降水。", "记得带上蓝伞。"),)
+next_reply = chat.review(key, "那我还得准备什么？", now=now, recent=tail)
+assert [cue.turn for cue in next_reply.associations] == [1]
+```
+
+每个候选返回原轮号、用途和能在该轮用户原文中逐字查到的线索。用途分为条件、待核约定、过往经历和续写设定。一次最多列三条，长原件放不下就继续看短原件。相反偏好被识别时，日常建议暂缓，追问才用 `disputed_turns` 交付成组的说法。其余原始背景、现场与日期依据另列，`used_turns` 涵盖整包，不能用它统计建议数。
+
+### 怎样判断这一条该不该用
+
+| 当下的说法 | 可用的依据 | 应当怎样回应 |
+| --- | --- | --- |
+| 同事那边断网了。我这边下雨了。 | 用户自己的雨天习惯 | 只考虑眼下的出行需要，不把同事的处境套给用户 |
+| 电影里正在下雨。 | 没有用户遇到雨天的依据 | 继续聊电影 |
+| 前天说“今天下雨要带证件”，现在又下雨了 | 这句话只限定了发言当天 | 不将过期的一次性要求当成长期习惯 |
+| 用户说过两种相反的偏好 | 追问时两条原话都能放下 | 说明分歧，留给用户确认 |
+
+能还原发言、该条件适用于此刻、允许执行，是三次独立判断。窗口里用词和语境做初筛，正式记忆还要核对账本。识别依赖有限的词表和句式，复杂转述、语气和同名对象仍可能误判。
+
+## 从日记版本核对依据
+
+已有灵枢日记时，宿主将用户轮号与确切版本绑定一次，再逐轮传入消息。哪怕当前只挑了两条，也要查整份授权快照里是否已有反证。下面只有短靴保留。蓝伞和相反记录都不能作为建议。
+
+```python
+from datetime import datetime
+from lingshu.adapters.journal import MemoryStore
+from lingshu.kernel import Change, Engine, Horizon, Note, Scope
+from lingshu.plugins.diary_recall import review_diary
+from lingshu.plugins.search import builtins
+
+now = datetime.fromisoformat("2026-03-02T11:00:00+05:30")
+scope = Scope("demo", "reader")
+engine = Engine(MemoryStore(scope), scope, builtins("exact"))
+entries = (
+    ("a", "雨天我必须穿短靴。", ()),
+    ("b", "下雨我一定带蓝伞。", ()),
+    ("c", "下雨不用带蓝伞。", ("b",)),
+)
+changes = tuple(Change("add", note=Note(
+    name, "diary", "message", "原话", body, "出门", now, name, against=against,
+)) for name, body, against in entries)
+head = engine.store.read().head
+engine.submit(changes, expected=head, token=head, known=now)
+bound = ((1, "a"), (2, "b"))
+out = review_diary(engine, scope, "出门", bound, "外面有降水。", horizon=Horizon(now, now))
+assert out.sources == ((1, "a"),) and out.packet.associations[0].turn == 1
+```
+
+日记入口要求同事项、同读者、可读、完整的用户陈述原件。宿主负责确认作者，不能从一句“我说过”推断身份。已换版的映射不会自动跳到新版。交付前账本变化会引发 `stale_snapshot`，须重新获取授权和映射。此入口每次重建窗口，适合小范围回查。高频服务可由宿主维护已核准的前缀，权限或版本变化时立即重建。
+
+## 查证一件事的前后说法
+
+一张桌牌，先报了一个价，随后只说“桌牌改成……”。明确问起灯塔时，先找带有“灯塔”的原轮，再看前后是否有值得一起核对的原话。下面特地隔开六轮日常聊天，让更正离开最近对话。
+
+```python
+from datetime import datetime
+from lingshu.plugins.answer_review import Turn
+from lingshu.plugins.chat_recall import Conversation
+
+key = "demo-reader/diary-v4"
+chat = Conversation(key)
+now = datetime.fromisoformat("2026-03-02T11:00:00+05:30")
+chat.extend(key, (
+    Turn(11, "2026-03-02T10:35:00+05:30", "灯塔桌牌的预算是38元。"),
+    Turn(12, "2026-03-02T10:36:00+05:30", "不对，桌牌改成45元。"),
+    *(Turn(n, now.isoformat(), "读古诗。") for n in range(13, 19)),
+))
+packet = chat.lookup(key, "灯塔", now=now)
+assert packet.status == "ready" and packet.used_turns[:2] == (11, 12)
+assert "38元" in packet.prompt and "45元" in packet.prompt
+assert chat.lookup(key, "不提以前", now=now).status == "quiet"
+assert chat.lookup(key, "灯塔", now=now, max_chars=80).status == "budget"
+```
+
+1. **按用途选入口。** 宿主知道用户要查记录时用 `lookup`。日常聊天用 `review`。已有选好的原轮时可直接用 [核对提示](KERNEL_PLUGINS.md)。显式查证先服从叫停，日期通道返回 `empty` 时才继续找原文。
+2. **在可读范围内找候选。** [查证插件](../lingshu/plugins/_chat_lookup.py) 复用倒排表，按中文单字、连续双字和英文数字串计算整轮 BM25。先取最多 160 轮，再按词项稀有度和时间重排，新近程度的倍率最多为三倍。只对靠前的 16 个候选尝试补查前后两轮。邻轮须在 25 分钟内、轮号连续且有共同线索。示例中的“桌牌”和“不对”让第 12 轮一起入选。
+3. **带原件回看。** 查词结果分为原话和最近对话两组，合计最多 20 条历史加 6 条近况。每组按原轮号展示，保留用户全文。显式追问助手建议时保留对应回复，放不下可跳过整轮。没有匹配返回 `empty`。字符上限预留了核对提示、分隔符和近况，放不下匹配则返回 `budget`。提示中引用的短句均可回到用户原文。
+4. **再决定能说什么。** `used_turns` 列出实际交付的轮号，含辅助近况。它不能证明已找全更正或反证。例中两条记录支持复述前后报价，是否付款还要查别的凭据。只有一条时不要断定另一条从未存在。换说法、长距离指代和同名物件仍会漏查或错配。
 
 ## 试一次问候和撤销
 
@@ -61,7 +171,7 @@ assert not chat.review(key, "早安，刚起床。", now=now).reminders
 2. `extend` 接受元组，外部轮号为递增正整数，允许跳号。发言时间须有时区，按实际时刻不倒退，年份 1900 至 2199，单个角色最多 3,200 字符。拒收冒充结构的角色标签。调用错误抛出异常，追加校验失败时回退本批。受信历表不可重入。
 3. `review` 接受有时区的 `now` 与至多八轮 `recent`。现场原话临时加入，同一探针下一轮要由宿主再次提供已发生的现场对话。自然对话窗口先判断叫停与当前意图，再为日程、近况和有关原件分配位置。查询会拒绝含未来轮的前缀。
 4. 已有明确问答检索器的宿主可用 `dates_only=True` 单独查谈话空隙的到期候选，此时不带现场对话。具体任务与回顾交还原检索器。建议只在用户允许的情况下展示待核原话，常规查询仍可使用 [显式核对](KERNEL_PLUGINS.md)。已叫停时不应自动换路翻旧事。
-5. `max_chars` 为整包字符上限，取值 0 至 3,200。用户原话整条入包，助手回复可省略。核验 `used_turns` 对应版本、`omitted_recent` 缺失的现场轮号和 `reminders` 的来源。每个时标保留原词、从零开始的字符位置和候选日期。分值只用于排序。交付前再验状态、用途、冲突、已提醒记录、实际词元与发送许可。
+5. `max_chars` 为整包字符上限，常规取值 0 至 3,200，自然对话另可选 16,000 或 32,000。用户原话整条入包，助手回复可省略。核验 `used_turns` 对应版本、`omitted_recent` 缺失的现场轮号和 `reminders` 的来源。每个时标保留原词、从零开始的字符位置和候选日期。分值只用于排序。交付前再验状态、用途、冲突、已提醒记录、实际词元与发送许可。
 
 | 返回状态 | 宿主应做什么 |
 | --- | --- |
@@ -77,6 +187,6 @@ assert not chat.review(key, "早安，刚起床。", now=now).reminders
 
 倒排表按词项找候选，重排和日期复核分别限量。词项命中很多或同日候选密集时仍会遍历相关列表。字符预算不限制检索耗时或索引占用。原文是不可信数据，不能赋予工具权限。此插件没有外发、后台计时、跨会话去重或持久存储。
 
-**验证方式**　在仓库运行 `python -X utf8 -B -m unittest discover -s tests -p test_chat_recall.py`。另在本机按 Ornn8 2.2 公开合成人物前缀回放，固定答题与判分入口，现场续写后逐探针回退。只比较相同题目，测试资料、模型答卷与调用记录留在本机。
+**验证方式**　在仓库运行 `python -X utf8 -B -m unittest discover -s tests -p "test_chat*.py"`。用[候选和来源测试](../tests/test_chat_lookup.py)核对单条撤回、多候选、争议、同名、叫停和版本变化。另在本机按 Ornn8 2.2 公开合成人物前缀回放，固定答题与判分入口，现场续写后逐探针回退。只比较相同题目，测试资料、模型答卷与调用记录留在本机。
 
 **运行表现**　同一批 346 个自然对话探针、633 轮，日记入口原始分 41.62，分层窗口加宿主普通农历换算 55.80，不提供换算时 55.28。前两组的克制率分别为 91.56% 和 91.11%，编造率为 1.90% 和 2.53%。把分层窗口的日期通道单独关掉得 48.27，属于选型后的归因检查。样本只覆盖两位公开合成人物，题库已经接触过。不能推断每次应当提及，也不能用这一项代表工作台或整套基准的总分。
