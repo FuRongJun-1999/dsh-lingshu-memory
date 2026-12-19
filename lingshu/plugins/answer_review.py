@@ -106,6 +106,16 @@ def _guide(q: str, refs: tuple[Turn, ...]) -> str:
     )
 
 
+# 查证时让相似原话只出现一次，避免重复引文把旁支话题带入回答。
+_FOCUSED = (
+    "【核对】仅在心里核对：谁对谁说，谁欠谁，是否已发生，时间、场合、对象、限制和例外。助手猜测、转述、计划不算确认。"
+    "明确纠错按更正。前后矛盾而没有明确改口时，必须并列原话，说明原因和真相未明，请对方确认，不能擅定后一条正确。"
+    "相对日期从原话当天推算，没问日期别写。缺项说不确定，不否认发生。"
+    "作答时，只输出能直接说给现场的人听的最短自然答复。逐项答全所问的具体细节，纠正错误前提。"
+    "保密要求默默遵守，连原因也别暗示。不要补充旁枝、背景、推测、轮号或没问的建议。答完即停。"
+)
+
+
 _MARKER = re.compile(
     r"〔\d|【(?:核对|原话|最近对话|现在)】|(?:^|\n)[^\S\n]*(?:用户|助手)：|[\x00-\x08\x0b-\x1f\x7f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]"
 )
@@ -147,14 +157,16 @@ def prepare(
     *,
     now: datetime,
     max_chars: int = 3200,
+    focused: bool = False,
 ) -> Review:
     """功能名：为显式追问组装原文与核对提示。
     适用条件：宿主已核对同一会话的角色、时点、授权和可读版本。历史按相关性，近期按时间正序。
-    子功能：验证两组原件，按时间展示，按排名和问题选提示。超出剩余字符数时整包留空。
+    子功能：验证两组原件，按时间展示，按排名和问题选提示，聚焦模式仅提示作答边界。超出剩余字符数时整包留空。
     不适用条件：不选材、不自动注入，不替代授权复核、词元计量或事实判断。
     """
     if (
-        type(question) is not str
+        type(focused) is not bool
+        or type(question) is not str
         or not question.strip()
         or len(question) > 3200
         or type(ranked) is not tuple
@@ -188,7 +200,7 @@ def prepare(
         raise ValueError("order")
     evidence = "【原话】\n" + "\n".join(row.render() for row in ordered)
     evidence += "\n【最近对话】\n" + "\n".join(row.render() for row in recent)
-    guidance = "\n" + _guide(question, ranked + recent[::-1])
+    guidance = "\n" + (_FOCUSED if focused else _guide(question, ranked + recent[::-1]))
     if len(evidence) + len(guidance) > max_chars:
         return Review("budget")
     return Review("ready", evidence, guidance)

@@ -75,6 +75,40 @@ class ChatLookup(unittest.TestCase):
                 for row in (ORIGINAL, CHANGE, *RECENT):
                     self.assertEqual(row.render() in r.prompt, row.turn in r.used_turns)
 
+    def test_separate_questions_and_stop(self):
+        """功能名：区分列举和叫停。适用条件：显式查证。子功能：回复归属、原话去重和叫停优先。不适用条件：不替用户同意。"""
+        source = line(3, "灯塔修缮的备选方案" * 5, "我会寄图纸。")
+        chat = window(source, *RECENT)
+        query = "分别说说灯塔方案和你上回讲的承诺。"
+        packet = chat.lookup(KEY, query, now=NOW)
+        self.assertEqual(packet.prompt.count(source.render()), 1)
+        self.assertEqual(packet.prompt.count(source.user), 1)
+        self.assertIn("保密", packet.prompt)
+        self.assertEqual(chat.lookup(KEY, query + "别说了", now=NOW), Recall("quiet"))
+
+    def test_lookup_cue_is_not_a_claim(self):
+        """功能名：关联查证。适用条件：无直接词面命中。子功能：仅调出原话。不适用条件：不从眼镜推断视力。"""
+        source = line(1, "眼镜借给同事了。")
+        packet = window(source, *RECENT).lookup(KEY, "视力", now=NOW)
+        self.assertIn(source.render(), packet.prompt)
+        self.assertNotIn("近视", packet.prompt)
+
+    def test_lookup_short_reply(self):
+        """功能名：补查紧邻回应。适用条件：同一时段。子功能：引入省略主语的后续。不适用条件：不能确认是否同一事项。"""
+        chat = window(line(1, "画展退票"), line(2, "已办妥"), *RECENT)
+        packet = chat.lookup(KEY, "画展", now=NOW)
+        self.assertIn(2, packet.used_turns)
+
+    def test_lookup_across_days(self):
+        """功能名：跨日复查。适用条件：进展追问。子功能：沿共同线索补查更正。不适用条件：不自动消解矛盾。"""
+        source = line(2, "石桥修缮，青松工坊，尚未签收。", ago=86400)
+        correction = line(8, "青松工坊已签收。")
+        chat = window(source, correction, *RECENT)
+        self.assertNotIn(8, chat.lookup(KEY, "石桥", now=NOW).used_turns)
+        packet = chat.lookup(KEY, "石桥进展", now=NOW)
+        self.assertIn(correction.render(), packet.prompt)
+        self.assertIn("矛盾", packet.prompt)
+
     def test_roles_are_separate(self):
         """功能名：区分谁说的。适用条件：较长原话与建议并存。子功能：只有明确询问回复时才保留这条建议。不适用条件：不说明建议已执行。"""
         user = "我在灯塔旁边的文具店看到了很多款桌牌，等下次去那边再看看有没有更合适的颜色。"
