@@ -20,10 +20,12 @@ MUTANTS = [
 
 class MutationTests(unittest.TestCase):
     def test_independent_suite_kills_model_mutants(self):
-        original = pathlib.Path(model.__file__).read_text(encoding="utf-8")
+        from framework import attestation
         with tempfile.TemporaryDirectory() as tmp:
             for index, (name, old, new) in enumerate(MUTANTS):
                 with self.subTest(name=name):
+                    subject = attestation if name == "identity_self_proof" else model
+                    original = pathlib.Path(subject.__file__).read_text(encoding="utf-8")
                     self.assertIn(old, original, "mutation anchor missing")
                     mutated = original.replace(old, new)
                     self.assertNotEqual(original, mutated)
@@ -39,7 +41,8 @@ class MutationTests(unittest.TestCase):
                     test_module = importlib.util.module_from_spec(test_spec)
                     test_spec.loader.exec_module(test_module)
                     for attr in ("Model", "Node", "Edge", "RecoveryEvidence", "recover", "TokenHistory", "request_fingerprint", "verification_eligible"):
-                        setattr(test_module, attr, getattr(module, attr))
+                        if subject is model or attr == "verification_eligible":
+                            setattr(test_module, attr, getattr(module, attr))
                     suite = unittest.defaultTestLoader.loadTestsFromModule(test_module)
                     result = unittest.TextTestRunner(stream=io.StringIO()).run(suite)
                     self.assertGreater(result.testsRun, 20)

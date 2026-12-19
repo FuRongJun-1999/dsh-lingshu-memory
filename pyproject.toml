@@ -32,13 +32,13 @@ lingshu = "lingshu.__main__:main"
 lingshu-desktop = "lingshu.desktop:main"
 
 [tool.setuptools]
-# Only the studio, its readers and the three shared modules used by the trial.
+# Only the studio, its readers and the four shared modules used by the trial.
 # The historical experiments and specification suites run from the checkout.
 include-package-data = false
 packages = ["lingshu", "lingshu.kernel", "lingshu.plugins", "lingshu.adapters", "lingshu.studio"]
 py-modules = [
   "framework.review_bundle", "framework.date_hint",
-  "framework.scalars",
+  "framework.scalars", "framework.attestation",
 ]
 
 [tool.setuptools.package-data]

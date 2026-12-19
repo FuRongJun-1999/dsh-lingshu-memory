@@ -46,7 +46,7 @@ flowchart LR
 | `lingshu.plugins.*` | `plugin` 按任务分析材料 | 自身、kernel、shared |
 | `lingshu.kernel` 及子模块 | `kernel` 值对象、账本协议、依据核对 | 自身、shared |
 | `lingshu.adapters.*` | `journal` 账本适配器 | 自身、kernel、disk |
-| `framework.scalars`、`review_bundle`、`date_hint` | `shared` 安装包共享的计数、阅读与日期判据 | 自身 |
+| `framework.scalars`、`review_bundle`、`date_hint`、`attestation` | `shared` 安装包共享的计数、阅读与日期判据 | 自身 |
 | 其余 `framework.*` | `logic` 参考模型、契约、治理、排序 | 自身、shared |
 | `lingshu.adapters.durability` | `disk` 本地文件操作 | 无 |
 | `shadow_runtime.durability` | `disk` 旧模块别名 | 仅转交工作台同一锁模块 |

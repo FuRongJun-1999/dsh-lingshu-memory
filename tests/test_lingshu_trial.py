@@ -105,6 +105,7 @@ class TrialTests(unittest.TestCase):
                 "framework.review_bundle",
                 "framework.date_hint",
                 "framework.scalars",
+                "framework.attestation",
             },
         )
         self.assertNotIn("data-files", dist)
