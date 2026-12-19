@@ -392,6 +392,7 @@
     "tests/test_insight_rate.py": "c48bf03607ac0d8597e70d51eb8db1e24446e700d4aa0ba60743a034a33e4a36",
     "tests/test_isolated_memory_flow.py": "8b90ece93280efb048e2e830dfcad2c13fec797135d02be2715a7f00255f3ee6",
     "tests/test_layer_guard.py": "d125a6409067417ac3df45ed58c41d10676157e44020a3fe5e1c261b2efb23d5",
+    "tests/test_legacy_preview.py": "0be5a950289c7560e24c8de763e4ad0dcce3d48effc0120b1bfc03529a93dfd7",
     "tests/test_lifecycle.py": "c53e2d3a1b1e8614f58ff1c0de10c7245d2cea97b0b7d73f7eda62c2f5aa13e7",
     "tests/test_lifecycle_mutations.py": "850c2f995c4e95b80366c47d46aac1943a60ec86848cfb01d7b38c5603b3a9ea",
     "tests/test_lingshu_assets.py": "d6a49665a5948ea76a5465dc8b282bf3cfecd4f99e1ed7abddf872c8be890dbc",
