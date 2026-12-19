@@ -179,6 +179,27 @@ class SingleJournal(unittest.TestCase):
             transfer(self.src, self.dst, confirm=plan)
         self.assertEqual(before, self.files(self.dst))
 
+    def test_extra_files_and_replay(self):
+        """功能名：旧库完整性。适用条件：首次导入或复跑。子功能：额外修订与确认码。不适用条件：不改写源库。"""
+        plan = transfer(self.src, self.dst)["plan"]
+        transfer(self.src, self.dst, confirm=plan)
+        before = self.files(self.dst)
+        with self.assertRaisesRegex(ValueError, "plan_changed"):
+            transfer(self.src, self.dst, confirm="0" * 64)
+        first = next(self.src.rglob("rev_000001.md"))
+        first.with_name("rev_000002.md").write_bytes(first.read_bytes())
+        with self.assertRaisesRegex(ValueError, "unexpected_revision|integrity"):
+            transfer(self.src, self.dst)
+        self.assertEqual(before, self.files(self.dst))
+
+    def test_unknown_node(self):
+        """功能名：无主修订。适用条件：源库混有未知目录。子功能：预检终止。不适用条件：不尝试恢复。"""
+        folder = self.src / "nodes" / "foreign"
+        folder.mkdir()
+        (folder / "rev_000001.md").write_bytes(b"unclaimed")
+        with self.assertRaises(ValueError):
+            transfer(self.src, self.dst)
+
     def test_no_partial_import(self):
         self.add("second", "--session", "private")
         before = self.files(self.dst)

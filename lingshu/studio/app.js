@@ -144,9 +144,9 @@ function caption(id) {
   const counts = titles.get(r.title);
   return counts.size > 1 || counts.get(r.revision) > 1 ? `${r.title} · ${batchLabel(r)}` : r.title;
 }
-const jump = (id) =>
+const jump = (id, inspect = false) =>
   byId.has(id)
-    ? `<button class="jump" data-action="detail" data-id="${h(id)}">${i('link', 14)}${h(caption(id))}</button>`
+    ? `<button class="jump" data-action="${inspect === true ? 'review-detail' : 'detail'}" data-id="${h(id)}">${i('link', 14)}${h(caption(id))}</button>`
     : tag('依据不可用', 'amber');
 const references = (ids) => ids.map(jump).join('');
 const row = (
@@ -730,7 +730,7 @@ function trustPanel(t) {
     <p>复核于 ${stamp(p.verified_at)}<br>有效至 ${stamp(p.expires_at)}</p></div>`).join('');
   return `<div class="trust-row"><b>本地调阅</b>${tag(local[t.local] || statuses[t.local] || '不可用', t.local === 'eligible' ? 'good' : 'amber')}</div>
     <div class="trust-row"><b>独立复核</b>${tag((reason[t.status] || '待核实') + count, t.status === 'verified' ? 'good' : canCheck && t.status !== 'idle' ? 'amber' : '')}</div>
-    ${t.stopped_at ? `<div class="cluster">核对停在 ${jump(t.stopped_at)}</div>` : ''}
+    ${t.stopped_at ? `<div class="cluster">核对停在 ${jump(t.stopped_at, true)}，点击重新核对此条</div>` : ''}
     ${passed ? `<details><summary>查看通过的复核记录</summary>${passed}</details>` : ''}
     ${t.checked_at ? `<small>核对时点 ${stamp(t.checked_at)}<br>仅供本次调阅，不授予执行权限。</small>` : ''}
     ${canCheck ? `<button type="button" class="btn subtle" data-review>${t.status === 'idle' ? '核对整条依据链' : '重新复核'}</button>` : ''}`;
@@ -740,10 +740,10 @@ function trustPanel(t) {
 // 适用条件：用户选定当前仍可读取的条目。
 // 子功能：列出原文、时间和依据，提供经历核对、工作记忆和四类在办条目的日程编辑。
 // 不适用条件：不从回看或失效版本进入编辑。
-async function detail(id, back = false, stillCurrent = () => true, mark = null) {
+async function detail(id, back = false, stillCurrent = () => true, mark = null, inspect = false) {
   if (!byId.has(id)) return;
   const serial = ++detailSerial;
-  const d = await api('detail', { ...readContext(), id }).catch((err) => {
+  const d = await api('detail', { ...readContext(), id, ...(inspect ? {inspect_review: true} : {}) }).catch((err) => {
     if (serial === detailSerial && stillCurrent()) throw err;
     return null;
   });
@@ -1281,6 +1281,7 @@ function plugins() {
         question:form.elements.question.value.trim()});
       if (!form.isConnected || request !== serial) return;
       output.textContent = `已用 ${result.used} / ${result.limit} 字符 · ${result.sources.length} 条原话`;
+      if (result.omitted_format) output.textContent += ' · 有 ' + result.omitted_format + ' 条长文或含保留标记的日记未参与预览';
       const body = document.createElement('pre');
       body.textContent = result.prompt || (result.status === 'budget' ? '原件超过上限，可提高档位。' : '没有适合带入的原话。');
       output.append(body);
@@ -1725,6 +1726,7 @@ async function action(a, id, continuation) {
     home();
     return;
   }
+  if (a === 'review-detail') return detail(id, false, () => true, null, true);
   if (a === 'detail') return detail(id);
   if (a === 'followup') {
     const skill = data.followups.skills.find((item) => item.id === id);

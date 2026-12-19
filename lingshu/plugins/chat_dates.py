@@ -28,10 +28,10 @@ _NUM = r"(?:[0-9]{1,2}|[十廿卅一二两三四五六七八九〇零]{1,3})"
 _DAY = r"[一二三四五六日天末]"
 _WHEN = re.compile(
     rf"(?P<iso>(?:\d{{4}}[-/.])\d{{1,2}}[-/.]\d{{1,2}})"
-    rf"|(?P<md>(?:(?P<year>\d{{4}})年)?(?P<mo>{_NUM}|这个|这|本|下个|下)月(?:份)?(?P<dd>{_NUM})(?:日|号)?)"
+    rf"|(?P<md>(?:(?P<year>\d{{4}}|明|后)年)?(?P<mo>{_NUM}|这个|这|本|下下个?|下个|下)月(?:份)?(?P<dd>{_NUM})(?:日|号)?)"
     rf"|(?P<days>(?:再过|还有|过)?(?P<n>{_NUM})(?:天|日)(?:后|之后|以后|就到|就是|就要))"
     rf"|(?P<dom>(?<![第\d]){_NUM}(?:号|日)(?!线|楼|口|窗口|门|车|桌|房|床|院|机|站|子|期|常|志|前|照))"
-    rf"|(?P<end>(?:这个|这|本|下个|下)?月(?:底|末|的?最后一天))"
+    rf"|(?P<end>(?:这个|这|本|下下个?|下个|下)?月(?:底|末|的?最后一天))"
     rf"|(?P<week>(?P<delta>下下个?|下个?|这个?|本|这礼拜)?(?:星期|礼拜|周)(?P<weekday>{_DAY}))"
     r"|(?P<tom>大后天|后天|明天|明早|明晚|明儿个?|明上午|明天下午|明晨|明后天)"
 )
@@ -56,20 +56,22 @@ def _number(text: str) -> int:
     return int("".join(str(_DIGITS.index(c)) for c in s))
 
 
-def _month(origin: date, next_month: bool) -> tuple[int, int]:
-    """功能名：确定日历月。适用条件：本月或下月。子功能：处理跨年。不适用条件：不替换农历。"""
-    return (
-        (origin.year + 1, 1)
-        if next_month and origin.month == 12
-        else (origin.year, origin.month + int(next_month))
-    )
+def _month(origin: date, offset: int) -> tuple[int, int]:
+    """功能名：确定日历月。适用条件：本月起三个月。子功能：处理跨年。不适用条件：不替换农历。"""
+    years, month = divmod(origin.month - 1 + offset, 12)
+    return origin.year + years, month + 1
 
 
 def _resolve(match: re.Match, origin: date) -> tuple[date, float] | None:
     """功能名：还原时标。适用条件：发言日已知。子功能：处理指定年月、月底、星期和相对天数。不适用条件：不计算未指定的节气与农历。"""
     s = match[0]
     # 与工作台共用常规的星期、月底、相对天数解释。
-    if match["week"] or match["end"] or match["days"] or match["tom"]:
+    if (
+        match["week"]
+        or (match["end"] and not s.startswith("下下"))
+        or match["days"]
+        or match["tom"]
+    ):
         hit = date_hint(s, origin)
         if len(hit.options) == 1:
             if match["week"]:
@@ -86,12 +88,16 @@ def _resolve(match: re.Match, origin: date) -> tuple[date, float] | None:
         return date(y, m, d), 3
     if match["md"]:
         m = match["mo"]
-        if m in {"这个", "这", "本", "下个", "下"}:
-            yy, mm = _month(origin, m.startswith("下"))
+        if m in {"这个", "这", "本", "下个", "下", "下下", "下下个"}:
+            if match["year"]:
+                return None
+            yy, mm = _month(origin, m.count("下"))
         else:
             mm = _number(m)
             yy = (
-                int(match["year"])
+                origin.year + (1 if match["year"] == "明" else 2)
+                if match["year"] in ("明", "后")
+                else int(match["year"])
                 if match["year"]
                 else origin.year + int(origin.month - mm > 6)
             )
@@ -99,7 +105,7 @@ def _resolve(match: re.Match, origin: date) -> tuple[date, float] | None:
     if match["dom"]:
         return origin.replace(day=_number(s[:-1])), 2.3
     if match["end"]:
-        y, m = _month(origin, s.startswith("下"))
+        y, m = _month(origin, s.count("下"))
         return date(y, m, monthrange(y, m)[1]), 1.9
     if match["week"]:
         n = "一二三四五六日".index(
@@ -139,6 +145,16 @@ _ACK = re.compile(
 )
 
 
+_MOVED = re.compile(r"(?:改到|改成|改在|推到|延到|挪到)\s*$")
+
+
+def cancelled(user: str, start: int) -> bool:
+    """功能名：核对原约取消。适用条件：日期已定位。子功能：明确改期后只核对新约。不适用条件：不猜测省略日期。"""
+    prefix = user[:start]
+    moved = _MOVED.search(prefix)
+    return bool(_VOID.search(user, moved.start() if moved else 0))
+
+
 def _mentions(user: str, origin: date, assistant: str = "") -> tuple[Mention, ...]:
     """功能名：为原话建立日历候选。
     适用条件：可读且仍符合用途的单轮对话。
@@ -155,24 +171,27 @@ def _mentions(user: str, origin: date, assistant: str = "") -> tuple[Mention, ..
             continue
         day, base = parsed
         gap = (day - origin).days
-        if not 0 < gap <= 367:
+        if not 0 < gap <= (1096 if m["year"] in ("明", "后") else 367):
             continue
         a = m.start()
         b = m.end()
         before = user[max(0, a - 14) : a]
         after = user[b : b + 12]
         if re.search(
-            r"农历|阴历|腊月|正月|去年|上个?$|上上个?$|每个?$|周前$|上星期|第$", before
+            r"农历|阴历|腊月|正月|去年|前年|上个?月(?:份)?$|上个?$|上上个?$|每个?$|周前$|上星期|第$",
+            before,
         ):
             continue
         if re.match("前[一二两三四五六七八九十0-9]|(之后|以后)才|[到至]", after):
             continue
-        if re.search(r"原本|本来|以为|原定|原先|记错|原来|从$", before) and re.search(
-            "其实|改|记错|不是|以为|才对", user
+        if (
+            not _MOVED.search(before)
+            and re.search(r"原本|本来|以为|原定|原先|记错|原来|从$", before)
+            and re.search("其实|改|记错|不是|以为|才对", user)
         ):
             continue
         chunk = user[max(0, a - 39) : b + 47]
-        if _VOID.search(chunk):
+        if cancelled(user, a):
             continue
         if re.search(r"改到|改成|改在|推到|延到", after):
             continue
@@ -316,7 +335,7 @@ def cues(
         ):
             continue
         local = user[max(0, a - 48) : m.end() + 48]
-        if _VOID.search(local) or _DOUBT.search(local):
+        if cancelled(user, a) or _DOUBT.search(local):
             continue
         if m[0].startswith("初") and not (
             spoken.month in (1, 2)

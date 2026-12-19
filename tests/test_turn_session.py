@@ -200,6 +200,15 @@ class TurnTests(unittest.TestCase):
         self.assertEqual((y.status, y.channel), ("suggest", "association"))
         self.assertIn("出门带伞", y.payload)
 
+    def test_many_aliases(self):
+        """功能名：多原词去重。适用条件：同一话题九个名称。子功能：同一编号只占一个命中名额。不适用条件：不放宽查找步数。"""
+        words = tuple("天气" + str(i) for i in range(9))
+        row = replace(RAIN, body="出门带伞 " + " ".join(words))
+        session = bind(
+            start(row), topics=words, aliases=tuple((w, "雨天") for w in words)
+        )
+        self.assertEqual(session.turn("雨天怎么办", now=AT).status, "suggest")
+
     def test_alias_order_and_competing_entries(self):
         """功能名：核对原词次序与多解。
         适用条件：同一折叠话题由两种原词表达。

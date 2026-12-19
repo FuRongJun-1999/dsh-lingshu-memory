@@ -490,6 +490,18 @@ class DiaryAssociation(unittest.TestCase):
             horizon=Horizon(at, known or at),
         )
 
+    def test_unrenderable_diary(self):
+        """功能名：单条隔离。适用条件：合法长日记与保留标记。子功能：仅计可读省略条数。不适用条件：不截断正文。"""
+        self.put(
+            note("a", "下雨我必须带红伞。"),
+            note("b", "长" * 3201),
+            note("c", "【原话】"),
+        )
+        got = self.ask("a", "b", "c", "unknown")
+        self.assertEqual(got.omitted_format, 2)
+        self.assertIn("红伞", got.packet.prompt)
+        self.assertEqual(got.sources, ((10, "a"),))
+
     def test_conflicting_records_are_not_a_vote(self):
         """功能名：争议与独立原件。适用条件：未选入的反证也在账本内。子功能：争议、转述、跨事项、缺前提、过期材料不进对话。不适用条件：不裁决哪一方为真。"""
         self.put(

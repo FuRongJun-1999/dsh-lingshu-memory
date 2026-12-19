@@ -5,7 +5,7 @@ import re
 from ._chat_association import checking, restricted
 from ._chat_index import Due, Index, Query
 from ._chat_terms import _ASK, _KEEP, _STOP, terms
-from .chat_dates import _ACK, _BIND, _DOUBT, _IMPORTANT, _NOTIFY, _VOID
+from .chat_dates import _ACK, _BIND, _DOUBT, _IMPORTANT, _NOTIFY, cancelled
 
 _CLOSE = re.compile(
     "(?:改到|改在|换到|改成|约到|推到|挪到)(?:下|明|大?后天|[周月星本0-9一二三四五六七八九十]|礼拜)|延期|推迟|(?:已经|临时|确定)?(?:改期|取消)|提前到|往后延|延后|不(?:再|用)?去了|不用.{0,4}提醒|不去啦|不需要了|不用去了|办完了|作废|不约了|搞定了|已(?:经)?.{0,5}(?:完成|去过|办好|取回|取了|弄好|结束)|(?:不要|别)(?:再)?(?:提|提醒|管)|忘掉|甭管|别再说|撤回|不办了|算了吧|已经缴清|提前.{0,6}(?:交完|办完|取了)"
@@ -52,7 +52,7 @@ def _changed(ix: Index, q: Query, d: Due) -> bool:
     """功能名：复查取消、改期、办完或刚提过。适用条件：已找到日期。子功能：核对相邻轮、关联原句和本次临时回复。不适用条件：不能保证找全远处的省略指代。"""
     i = d.pos
     keys = ix.tokens[i]
-    if not keys or _VOID.search(ix.rows[i].user):
+    if not keys or cancelled(ix.rows[i].user, d.hint.start):
         return True
     if _CLOSE.search(q.text) and q.keys & keys:
         return True
@@ -120,7 +120,7 @@ def due_now(ix: Index, q: Query) -> list[Due]:
         return []
     selected = []
     for d in ix.due(q):
-        if d.pos > q.cut:
+        if d.pos > q.cut or restricted(ix, d.pos):
             continue
         m = d.hint
         gap = (m.on - q.at.date()).days
@@ -172,11 +172,7 @@ def plan(ix: Index, q: Query, limit: int):
         _STOP.search(ix.rows[i].user) for i in range(max(q.cut + 1, n - 1), n + 1)
     ):
         quiet = True
-    items = (
-        []
-        if quiet or not _pause(ix, q)
-        else [d for d in due_now(ix, q) if not restricted(ix, d.pos)]
-    )
+    items = [] if quiet or not _pause(ix, q) else due_now(ix, q)
     # “我想”“约我”等会影响阅读配额，不能据此把普通陈述当成查阅请求。
     automatic = not (
         q.asked or checking(q) or decision or _DIRECT.search(q.text) or items
@@ -208,16 +204,11 @@ _HINT = re.compile(
 )
 
 
-def calendar_only(ix: Index, q: Query) -> list[Due]:
+def calendar_pause(q: Query) -> bool:
     """功能名：只在短暂空隙查独立日期线索。适用条件：宿主已有自己的常规检索。子功能：回顾、具体任务与已展开的问句让原渠道处理。不适用条件：不处理完整日程清单。"""
     text = q.text
-    if (
-        not ix.calendar.get(q.at.date())
-        or q.past
-        or _TASK.search(text)
-        or _PERSONAL.search(text)
-    ):
-        return []
+    if q.past or _TASK.search(text) or _PERSONAL.search(text):
+        return False
     if not (
         _REQUESTED.search(text)
         or _TRANSIT.search(text)
@@ -226,7 +217,7 @@ def calendar_only(ix: Index, q: Query) -> list[Due]:
             text,
         )
     ):
-        return []
+        return False
     if len(text) >= 64 or q.asked:
         stripped = re.sub(
             r"没[有]?(?:什么|啥)(?:事|干)?|不知道(?:干|做|说)点?(?:什么|啥)|最近怎么样|今天过得怎么样",
@@ -234,7 +225,12 @@ def calendar_only(ix: Index, q: Query) -> list[Due]:
             text.strip(),
         )
         if len(text) > 98 or _Q.search(stripped) or _ASK.search(stripped):
-            return []
+            return False
         if len(text) > 10 and not (_HINT.search(text) or _HELLO.search(text)):
-            return []
-    return due_now(ix, q)
+            return False
+    return True
+
+
+def calendar_only(ix: Index, q: Query) -> list[Due]:
+    """功能名：生成日期卡。适用条件：日常空隙。子功能：共用到期判断和保密过滤。不适用条件：不调阅私事。"""
+    return due_now(ix, q) if calendar_pause(q) else []

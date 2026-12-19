@@ -55,6 +55,7 @@ class Recall:
     omitted_recent: tuple[int, ...] = ()
     associations: tuple[Association, ...] = ()
     disputed_turns: tuple[int, ...] = ()
+    omitted_due: tuple[int, ...] = ()
 
 
 def _hints(ix: Index, q: Query, items: list[Due]) -> str:
@@ -105,7 +106,7 @@ class _Packet:
         self.lines = {}
         self.labels = {}
 
-    def add(self, i: int, kind: str, both: bool = False, reserve: int = 0):
+    def add(self, i: int, kind: str, both: bool = False):
         """功能名：加入一个来源。适用条件：原件在本次范围内。子功能：去重并检查剩余预算。不适用条件：不拆开用户原话。"""
         if i in self.lines:
             return
@@ -114,7 +115,7 @@ class _Packet:
         line = f"{self.ix.time[i]:%Y-%m-%d %H:%M} 用户：" + row.user
         if both and row.assistant:
             line += f"\n{self.role}：" + row.assistant
-        if len(line) + reserve <= self.left:
+        if len(line) <= self.left:
             self.lines[i] = line
             self.labels[i] = kind
             self.left -= len(line) + 1
@@ -157,9 +158,13 @@ def _calendar(ix: Index, q: Query, limit: int) -> Recall:
         return Recall("budget")
     recent = 3 if ix.size / len(ix) <= 60 else 1
     for j in range(len(ix), max(0, len(ix) - recent), -1):
+        if restricted(ix, j):
+            continue
         pack.add(j, "now", True)
         pack.add(j, "now")
     for j in sorted(ranked, key=lambda i: (-ranked[i], -i)):
+        if restricted(ix, j):
+            continue
         pack.add(j, "hint", len(ix.rows[j].user) < 25)
     chosen = [d for d in items if d.pos in pack.lines]
     text = pack.render(
@@ -173,6 +178,7 @@ def _calendar(ix: Index, q: Query, limit: int) -> Recall:
         text,
         used,
         tuple(Reminder(ix.rows[d.pos].turn, d.hint) for d in chosen),
+        omitted_due=tuple(ix.rows[d.pos].turn for d in items if d not in chosen),
     )
 
 
@@ -212,11 +218,11 @@ def _assemble(ix: Index, q: Query, max_chars: int) -> Recall:
     guide = _QUIET if quiet else _DISPUTE if disputed else _CHECK if checked else _NAT
     available = limit - len(_hints(ix, q, items)) - len(_HEADER) - len(guide) - 70
     pack = _Packet(ix, available)
-    for i in range(len(ix), q.cut, -1):
-        pack.add(i, "now", True, 200 if items else 0)
-        pack.add(i, "now")
     for d in items:
         pack.add(d.pos, "due")
+    for i in range(len(ix), q.cut, -1):
+        pack.add(i, "now", True)
+        pack.add(i, "now")
     for i in disputed:
         pack.add(i, "against")
         if i not in pack.lines:
@@ -281,6 +287,7 @@ def _assemble(ix: Index, q: Query, max_chars: int) -> Recall:
         missed,
         tuple(links),
         tuple(ix.rows[i].turn for i in disputed),
+        tuple(ix.rows[d.pos].turn for d in items if d not in selected),
     )
 
 

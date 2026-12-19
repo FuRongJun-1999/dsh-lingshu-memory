@@ -390,6 +390,7 @@ class Session:
                     "used": len(result.packet.prompt),
                     "limit": cap,
                     "sources": result.sources,
+                    "omitted_format": result.omitted_format,
                 }
             if op == "catalog_edit":
                 check(horizon == Horizon(now, now), "historical")
