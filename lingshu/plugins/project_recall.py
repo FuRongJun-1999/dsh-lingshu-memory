@@ -197,6 +197,12 @@ def recall(engine, *, event, queries, now, max_bytes=8192, show_titles=False, _r
             candidates.append((item, target, rows))
     # 先为每个问题保留状态。任何时候都不截断正文或拆散一条依据。
     if len(canonical(packet).encode("utf8")) > max_bytes:
+        engine.validate(view)
+        if _resolve is not None:
+            packet.update(status="budget", results=[])
+            if len(canonical(packet).encode("utf8")) > max_bytes:
+                packet["event"] = None
+            return packet
         return {"status": "budget"}
     included = set()
     for item, target, rows in candidates:

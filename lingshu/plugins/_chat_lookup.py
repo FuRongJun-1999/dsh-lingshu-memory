@@ -5,6 +5,8 @@ from heapq import nlargest
 from math import fsum, log, log1p
 import re
 
+from ._chat_association import restricted
+from ._chat_attention import calendar_pause
 from ._chat_index import Index, Query
 from ._chat_terms import atoms
 from .answer_review import Review, Turn, _pairs, prepare
@@ -133,7 +135,8 @@ def evidence(ix: Index, q: Query, limit: int) -> tuple[Review, tuple[int, ...]]:
     子功能：近期和命中分配独立位置，优先保留用户原文，按原轮去重并复核展示顺序。
     不适用条件：无匹配或放不下匹配时不单独交付无关近况，不把助手意见当作用户陈述。
     """
-    order = _rank(ix, q)
+    explicit = not calendar_pause(q)
+    order = [i for i in _rank(ix, q) if explicit or not restricted(ix, i)]
     if not order:
         return Review("empty"), ()
     # 留出标题、分隔符和核对提示。prepare 还会按实际渲染结果做最后一次核算。
@@ -146,7 +149,9 @@ def evidence(ix: Index, q: Query, limit: int) -> tuple[Review, tuple[int, ...]]:
     recent = []
     used = set()
     allowance = min(1150, room // 2)
-    for row in reversed(last[-6:] if short else last[-1:]):
+    for offset, row in enumerate(reversed(last[-6:] if short else last[-1:])):
+        if not explicit and restricted(ix, len(ix) - offset):
+            continue
         size = len(row.render()) + 1
         if size > allowance:
             break
@@ -159,7 +164,7 @@ def evidence(ix: Index, q: Query, limit: int) -> tuple[Review, tuple[int, ...]]:
     picked = []
     for i in ranked:
         row = ix.rows[i]
-        if row.turn in used:
+        if row.turn in used or (not explicit and restricted(ix, i)):
             continue
         if not both and len(row.user) > 35 and not wanted.isdisjoint(atoms(row.user)):
             row = Turn(row.turn, row.time, row.user)

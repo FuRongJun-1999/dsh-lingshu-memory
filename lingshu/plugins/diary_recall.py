@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from ..kernel import Engine, Horizon, Scope
 from ..kernel.model import check, key, text
-from .answer_review import Turn
+from .answer_review import Turn, _instant
 from .chat_recall import Conversation, Recall
 
 
@@ -15,6 +15,7 @@ class DiaryRecall:
     head: str
     packet: Recall
     sources: tuple[tuple[int, str], ...]
+    omitted_format: int = 0
 
 
 def review_diary(
@@ -50,6 +51,7 @@ def review_diary(
     readable = view.readable(event)
     rows = []
     refs = {}
+    omitted = 0
     for n, ident in originals:
         if ident not in readable:
             continue
@@ -61,7 +63,14 @@ def review_diary(
             or note.role != "normal"
         ):
             continue
-        rows.append(Turn(n, note.occurred.isoformat(), note.body))
+        row = Turn(n, note.occurred.isoformat(), note.body)
+        try:
+            _instant(row)
+        except ValueError:
+            # 不截断长文，避免把末尾的否定或更正丢掉。
+            omitted += 1
+            continue
+        rows.append(row)
         refs[n] = ident
     window = Conversation(view.head)
     window.extend(view.head, tuple(rows))
@@ -70,5 +79,5 @@ def review_diary(
     )
     engine.validate(view)
     return DiaryRecall(
-        view.head, result, tuple((n, refs[n]) for n in result.used_turns)
+        view.head, result, tuple((n, refs[n]) for n in result.used_turns), omitted
     )

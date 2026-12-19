@@ -23,7 +23,7 @@ from lingshu.kernel import Change, Note, Scope
 from lingshu.kernel.ledger import Ledger, canonical, loads
 from lingshu.kernel.model import Rejected, check, parse_time
 from shadow_runtime import surface
-from shadow_runtime.store import validated_manifest
+from shadow_runtime.store import node_directory, validated_manifest
 
 
 def copy_offline(source, target):
@@ -166,6 +166,8 @@ def transfer(source, workspace, *, confirm=None):
             status["integrity_state"] == "healthy"
             and not status["pending_transactions"]
             and not status["orphan_revisions"]
+            and status["store_wide"]["orphan_unattributed"] == 0
+            and status["store_wide"]["unreadable_revisions"] == 0
             and status["audit_state"] == "ok",
             "integrity",
         )
@@ -180,6 +182,13 @@ def transfer(source, workspace, *, confirm=None):
             ),
             "unsupported_history",
         )
+        expected = {
+            node_directory(copy, ident) / name
+            for ident in manifest["nodes"]
+            for name in ("rev_000001.md", "rev_000001.meta.json")
+        }
+        actual = {p for p in (copy / "nodes").rglob("*") if p.is_file()}
+        check(actual == expected, "unexpected_revision")
         store = surface.open_store(copy)
         changes = tuple(
             original(store, k, at, now, namespace) for k in sorted(manifest["nodes"])
@@ -203,7 +212,13 @@ def transfer(source, workspace, *, confirm=None):
             changes, expected=log.head, token=token, known=now
         )
         check(len(candidate.dump().encode()) <= MAX_BYTES, "journal_limit")
-        plan = sha256(canonical([token, log.head]).encode()).hexdigest()
+        # 重试必须匹配首次写入前的预检摘要，即使目标账本后来已有新提交。
+        anchor = log.head
+        if receipt.duplicate:
+            anchor = Ledger(scope, log.commits[: receipt.revision - 1]).head
+        plan = sha256(canonical([token, anchor]).encode()).hexdigest()
+        if confirm is not None:
+            check(confirm == plan, "plan_changed")
         result = {
             "count": len(changes),
             "head": log.head,
@@ -214,7 +229,6 @@ def transfer(source, workspace, *, confirm=None):
             return dict(result, status="already_imported", receipt=receipt.digest)
         if confirm is None:
             return result
-        check(confirm == plan, "plan_changed")
         target = FileStore(workspace, scope, checkpoint=log.head)
         written = target.write(changes, expected=log.head, token=token, known=now)
         check(

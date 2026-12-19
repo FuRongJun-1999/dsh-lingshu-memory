@@ -148,8 +148,22 @@ def trace(view, request, *, all_routes=False):
             if k in local or k in replacements:
                 replacements[row.predecessor] = replacements.get(k, k)
 
+    counted = set()
+
     def leads(ids):
         nonlocal remaining, truncated
+        if all_routes:
+            # 多条路径仍各保留来源，只在首次遇到该编号时计入命中额度。
+            selected = []
+            for ident in ids:
+                if ident not in counted:
+                    if not remaining:
+                        truncated = True
+                        continue
+                    counted.add(ident)
+                    remaining -= 1
+                selected.append(ident)
+            return tuple(selected)
         selected = tuple(ids[:remaining])
         remaining -= len(selected)
         truncated |= len(selected) < len(ids)

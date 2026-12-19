@@ -248,6 +248,35 @@ class IndependentReview(unittest.TestCase):
         self.assertEqual(ui.request(req)["trust"]["status"], "limit")
         self.assertFalse(seen)
 
+    def test_small_budget(self):
+        """功能名：极小复核包。适用条件：问题本身超限。子功能：保留用途并重验。不适用条件：不凭空补回问题。"""
+        queries = ["结论"] + [str(i) + "字" * 63 for i in range(5)]
+        r = self.ask(max_bytes=256, queries=queries)
+        self.assertEqual(
+            (r["status"], r["results"], r["sources"], r["review_scope"]),
+            ("budget", [], [], "recall"),
+        )
+        self.assertEqual(r["head"], self.engine.store.read().head)
+        self.assertEqual(r["event"], EVENT)
+        long = self.ask(max_bytes=256, event="事" * 96, queries=queries)
+        self.assertIsNone(long["event"])
+
+        def changed(s):
+            """功能名：模拟撤回。适用条件：解析时。子功能：使快照过期。不适用条件：不修改原文。"""
+            if s.ident == "a":
+                self.submit("withdraw", Change("withdraw", target="a"))
+            return self.proofs[s.ident]
+
+        with self.assertRaisesRegex(Rejected, "stale_snapshot"):
+            reviewed_recall(
+                self.engine,
+                resolve=changed,
+                event=EVENT,
+                now=NOW + D,
+                queries=queries,
+                max_bytes=1150,
+            )
+
     def test_change_during_resolution(self):
         def changed(s):
             if s.ident == "a":
