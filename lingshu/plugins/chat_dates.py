@@ -185,7 +185,7 @@ def _mentions(user: str, origin: date, assistant: str = "") -> tuple[Mention, ..
         if re.match("前[一二两三四五六七八九十0-9]|(之后|以后)才|[到至]", after):
             continue
         if (
-            not _MOVED.search(before)
+            not (_MOVED.search(before) and _VOID.search(before))
             and re.search(r"原本|本来|以为|原定|原先|记错|原来|从$", before)
             and re.search("其实|改|记错|不是|以为|才对", user)
         ):
