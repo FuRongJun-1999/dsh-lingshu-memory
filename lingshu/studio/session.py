@@ -14,6 +14,7 @@ from ..adapters.activity import ActivityStore
 from ..demo import ZONE, seed
 from ..kernel import Engine, Horizon, Query, Scope
 from ..kernel.ledger import change_from, sequence
+from ..plugins.trust import inspect_chain
 from ..kernel.model import Rejected, check, control_kind, key, parse_time
 from ..plugins import catalog_actions, heat, heat_actions, reading, work_records
 from ..plugins._chat_budget import BUDGETS
@@ -116,7 +117,9 @@ def _wire(x):
 class Session:
     """One app instance. Configuration is session-local; data commits go through the ledger."""
 
-    def __init__(self, store, *, demo=False, registry=None, clock=None):
+    def __init__(self, store, *, demo=False, registry=None, clock=None, review_resolver=None):
+        check(review_resolver is None or (not demo and callable(review_resolver)), "review_provider")
+        self._review_resolver = review_resolver
         self.store = store
         self.demo = demo
         self.searches = (
@@ -856,6 +859,8 @@ class Session:
             return {
                 "head": view.head,
                 "card": _card(row, view, review, view.readable()),
+                "trust": inspect_chain(view, k, now, self._review_resolver,
+                                       args.get("inspect_review") is True),
                 "notes": sum(
                     e.note.event == k
                     and e.note.kind == "excerpt"

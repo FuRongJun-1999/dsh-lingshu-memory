@@ -2735,3 +2735,26 @@ dialog.editor[open]:has(#write),
 #chat-output:not(:empty) { margin-top:15px; font-size:14px; }
 #chat-output pre { font:inherit; line-height:1.7; white-space:pre-wrap; overflow-wrap:anywhere; max-height:20rem; overflow:auto; }
 @media(max-width:650px){ #chat-preview { grid-template-columns:1fr; } .chat-levels { gap:5px; } }
+
+.trust-panel {
+  margin-bottom: 22px;
+  display: grid;
+  gap: 9px;
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--canvas);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.trust-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.trust-row .tag { white-space: normal; }
+.trust-proof { border-top: 1px solid var(--line); margin-top: 9px; padding-top: 9px; }
+.trust-panel small, .trust-proof p { color: var(--muted); font-size: 12px; margin: 3px 0; }
+.trust-panel summary { cursor: pointer; color: var(--green); }
