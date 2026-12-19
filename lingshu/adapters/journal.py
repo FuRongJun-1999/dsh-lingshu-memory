@@ -7,7 +7,7 @@ import threading
 import warnings
 from pathlib import Path
 
-from shadow_runtime.durability import (
+from .durability import (
     ExclusiveFileLock,
     atomic_write_text,
     check_directory,
@@ -91,6 +91,7 @@ def _decode(path, scope, cached=None, *, budget: ReadBudget | None = None):
     子功能：核对文件、按需先扣输入额度，全文相同才复用旧结果，否则限量重放历史。
     不适用条件：不凭文件长度或修改时间跳过核验，不能自动修复损坏数据。
     """
+    check_layout(path.parent)
     check_local_file(path)
     check(path.is_file(), "missing_journal")
     with path.open("rb") as f:
@@ -116,6 +117,20 @@ def _decode(path, scope, cached=None, *, budget: ReadBudget | None = None):
             raise
         raise Rejected("integrity") from exc
     return blob, log
+
+
+def check_layout(directory):
+    """功能名：识别独占目录。
+    适用条件：创建、打开与再次读账。
+    子功能：拒绝旧标记、旧清单或混合目录。
+    不适用条件：不猜测身份或自动迁移。
+    """
+    for marker in ("manifest.json", "store.json", "nodes", "locks"):
+        try:
+            (directory / marker).lstat()
+        except FileNotFoundError:
+            continue
+        raise Rejected("shadow_workspace")
 
 
 def inspect_head(directory, scope):
@@ -159,6 +174,7 @@ class FileStore:
         if create:
             root.mkdir(parents=True, exist_ok=True, mode=0o700)
         check_directory(root)
+        check_layout(root)
         self.privacy_notice = workspace_notice(root)
         if self.privacy_notice and os.name == "posix":
             warnings.warn(self.privacy_notice, UserWarning, stacklevel=2)
@@ -188,6 +204,7 @@ class FileStore:
         return log
 
     def _save(self, log):
+        check_layout(self.path.parent)
         data = log.dump()
         raw = data.encode("utf-8")
         check(len(raw) <= MAX_BYTES, "journal_limit")

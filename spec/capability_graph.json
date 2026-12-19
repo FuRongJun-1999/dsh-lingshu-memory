@@ -518,15 +518,15 @@
           "symbol": null
         },
         {
-          "path": "shadow_runtime/durability.py",
+          "path": "lingshu/adapters/durability.py",
           "symbol": "ExclusiveFileLock"
         },
         {
-          "path": "shadow_runtime/durability.py",
+          "path": "lingshu/adapters/durability.py",
           "symbol": "atomic_write_text"
         },
         {
-          "path": "shadow_runtime/durability.py",
+          "path": "lingshu/adapters/durability.py",
           "symbol": "append_line_durable"
         },
         {

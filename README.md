@@ -14,6 +14,16 @@
 
 *实际工作台截图，使用虚构的练习资料。下方柱高表示记录数量，线条表示归组。点「在画布核对依据」才会看到某条结论依赖什么。*
 
+## 一份资料库，三个入口
+
+当前源码的[统一账本与旧库导入](docs/SINGLE_JOURNAL.md)以工作台的 `journal.json` 为准。桌面打开同一目录，命令行和 Codex 指向它。第一次创建才运行第一行。最后一行需要安装当前源码的 Codex 可选依赖。
+
+```bash
+python -m lingshu init --workspace ./my-library
+python -m lingshu studio --workspace ./my-library --open
+python -m lingshu.codex_mcp --workspace ./my-library --event 周报交接 --print-config
+```
+
 ## 打开工作台
 
 想试试聊天时记忆会怎样出现，可以在源码根目录运行 `python -X utf8 -B -m lingshu.try_turns`。先说「今天要下雨，怎么办」，再说「继续」或「换个话题」。[连续想起教程](docs/ACTIVATION.md)说明如何接入自己的会话。练习只用虚构资料，已发布的 dev10 安装包不含此入口。
@@ -59,12 +69,12 @@ python -X utf8 -B -m lingshu studio --open
 
 在独立环境运行 `python -m pip install .` 后，可用 `lingshu-desktop` 打开选择窗口，或用 `lingshu studio --open` 进入练习。当前版本为 `1.0.6.dev10`，Windows 便携包无需另装 Python。**请先关闭旧程序并备份资料库，在副本上试用。** 首次保存[经历核对](docs/EPISODES.md)或新版工作说明后，请使用 `dev9` 及更新版本。首次固定工作位置后，`dev7` 及更早版本无法读取新库。首次写入日程后，`dev6` 及更早版本无法读取新库。保存第一张[交接核对单](docs/CODEX_CHECKLIST.md)后，`dev5` 及更早版本无法读取新库。停用不会恢复旧格式。`dev3` 和 `dev4` 使用相同的工作台格式。首次写入笔记或阅读位置后，`1.0.6.dev2` 无法解析新记录。
 
-> **请先用示例**　关闭本机服务会清空示例。要保留本地数据，请按教程另建专用目录。工作台为单人本机明文预览，不接管旧影子库，不自动调用模型或外发消息。宿主身份核验、掉电恢复、多机同步和生产运行时均未验收。
+> **请先用示例**　关闭本机服务会清空示例。要保留本地数据，请按教程另建专用目录。工作台为单人本机明文预览，仅按确认计划离线导入符合条件的旧库原件，不自动调用模型或外发消息。宿主身份核验、掉电恢复、多机同步和生产运行时均未验收。
 
 <details>
 <summary>查看 1.0 早期源码、独立实验与历史契约</summary>
 
-以下是已发布源码和早期研究的记录。旧版命令行、MCP 与影子库使用独立格式，仍可在源码检出目录复跑。新工作台的读写范围见[内核和插件](<docs/KERNEL_PLUGINS.md>)。
+以下是已发布源码和早期研究的记录。旧版 `--root` 入口已弃用，仅在源码中保留独立格式用于实验复跑。新工作台的读写范围见[内核和插件](<docs/KERNEL_PLUGINS.md>)。
 
 **情境记忆实验** · [从历史回答到有界联想](<docs/CONTEXT_MEMORY_REVIEW.md>)。运行 `python -X utf8 -B scripts/context_memory_demo.py`，对照当时与事后回答，检查感受、约定和主动提及条件。
 

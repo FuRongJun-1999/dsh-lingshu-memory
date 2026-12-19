@@ -20,6 +20,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+# 功能名：旧脚本直达统一工作台。适用条件：明确指定 --workspace。
+# 子功能：在载入旧运行时前转发完整参数。不适用条件：不转换旧凭据或猜测目录。
+if __name__ == "__main__" and any(
+    arg == "--workspace" or arg.startswith("--workspace=") for arg in sys.argv[1:]
+):
+    from lingshu.codex_mcp import main as workspace_main
+    raise SystemExit(workspace_main())
+
+
 from framework.spec import parse  # noqa: E402
 from shadow_runtime import surface  # noqa: E402
 from shadow_runtime.host_session import HostReader, SessionDenied  # noqa: E402
@@ -413,6 +422,7 @@ def too_deep(text):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="lingshu_mcp", description=(
+        "Deprecated --root laboratory. For the shared journal use --workspace with the current Lingshu commands. "
         "Trusted local shadow lab only. Operator flags are unauthenticated. "
         "Use serve_hosted on a private host connection for restricted reads."))
     parser.add_argument("--root", required=True, help="store directory")

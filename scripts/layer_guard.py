@@ -64,6 +64,7 @@ EXACT = {
     "framework.date_hint": "shared",
     "framework.review_bundle": "shared",
     "shadow_runtime.durability": "disk",
+    "lingshu.adapters.durability": "disk",
     "shadow_runtime.audit": "index",
     "shadow_runtime.writer_status": "index",
     "shadow_runtime.bucket_index": "index",
@@ -81,6 +82,10 @@ EXACT = {
 # A new call or import is a new edge even if its spelling duplicates another.
 # Every listed edge must be needed exactly once. Delete it with its last use.
 EXCEPTIONS = (
+    ("scripts.codex_config", "lingshu.codex_mcp", "main"),
+    ("shadow_runtime.durability", "lingshu.adapters.durability", ""),
+    ("scripts.lingshu_cli", "lingshu.__main__", "main"),
+    ("scripts.lingshu_mcp", "lingshu.codex_mcp", "main"),
     ("shadow_runtime.recall_port", "sandbox_runtime.controller", "AlertSink"),
     ("shadow_runtime.recall_port", "sandbox_runtime.controller", "Controller"),
     ("shadow_runtime.recall_port", "sandbox_runtime.controller", "RecallPorts"),

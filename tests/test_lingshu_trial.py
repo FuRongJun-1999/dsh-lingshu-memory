@@ -104,7 +104,6 @@ class TrialTests(unittest.TestCase):
             {
                 "framework.review_bundle",
                 "framework.date_hint",
-                "shadow_runtime.durability",
                 "framework.scalars",
             },
         )

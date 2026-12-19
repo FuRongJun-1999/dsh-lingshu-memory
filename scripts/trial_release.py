@@ -153,7 +153,6 @@ def build(destination: Path, windows: bool) -> str:
                 commit,
                 "lingshu",
                 "framework",
-                "shadow_runtime",
                 "pyproject.toml",
                 "LICENSE",
                 "README.md",

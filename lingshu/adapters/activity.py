@@ -3,7 +3,7 @@
 from dataclasses import asdict
 from threading import RLock
 
-from shadow_runtime.durability import atomic_write_text, check_local_file
+from .durability import atomic_write_text, check_local_file
 
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check
