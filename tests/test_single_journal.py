@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from lingshu.adapters import durability
 from lingshu.adapters.journal import FileStore
-from lingshu.kernel import Scope
+from lingshu.kernel import Change, Horizon, Note, Scope
 from lingshu.plugins.project_recall import recall
 from lingshu.studio.session import Session
 from scripts.import_shadow import transfer
@@ -78,8 +78,13 @@ class SingleJournal(unittest.TestCase):
             now=self.now,
         )
         self.assertEqual(pack["head"], head)
-        self.assertEqual(pack["sources"][0]["body"], "原件 first")
-        self.assertEqual(pack["sources"][0]["until"], "2030-01-01T00:00:00+00:00")
+        self.assertEqual(pack["sources"], [])
+        self.assertEqual(pack["results"][0]["status"], "review")
+        self.assertEqual(pack["results"][0]["excerpt"]["origin"], "archive_excerpt")
+        self.assertEqual(pack["results"][0]["excerpt"]["body"], "原件 first")
+        self.assertEqual(
+            pack["results"][0]["excerpt"]["until"], "2030-01-01T00:00:00+00:00"
+        )
         cli = subprocess.check_output(
             [
                 sys.executable,
@@ -93,6 +98,78 @@ class SingleJournal(unittest.TestCase):
             ]
         )
         self.assertEqual(json.loads(cli)["head"], head)
+
+    def test_excerpt_cannot_ground_claim_or_objection(self):
+        transfer(self.src, self.dst, confirm=transfer(self.src, self.dst)["plan"])
+        ui = Session(self.store, clock=lambda: self.now)
+        engine = ui.engine()
+        view = engine.snapshot(Horizon(self.now, self.now))
+        old = next(iter(view.live))
+        self.assertNotIn(old, view.positive)
+        self.assertNotIn(old, view.readable())
+        self.assertEqual(view.proofs[old].use, "review")
+        self.assertTrue(ui.request({"op": "state"})["records"][0]["archive_only"])
+
+        def add(key, paths=(), against=()):
+            return Change(
+                "add",
+                note=Note(
+                    key,
+                    "diary",
+                    "event",
+                    key,
+                    key,
+                    "旧库导入",
+                    self.now,
+                    key,
+                    paths=paths,
+                    against=against,
+                ),
+            )
+
+        engine.submit(
+            (
+                add("direct"),
+                add("unsupported", ((old,),)),
+                add("challenge", ((old,),), ("direct",)),
+                add("independent", ((old,), ("direct",))),
+            ),
+            expected=view.head,
+            token="trust",
+            known=self.now,
+        )
+        view = engine.snapshot(Horizon(self.now, self.now))
+        self.assertEqual(view.readable(), {"direct", "independent"})
+        self.assertEqual(view.witnesses["independent"], ("direct",))
+        self.assertFalse(view.disputes)
+
+    def test_excerpt_respects_limits_and_withdrawal(self):
+        transfer(self.src, self.dst, confirm=transfer(self.src, self.dst)["plan"])
+        engine = Session(self.store, clock=lambda: self.now).engine()
+        view = engine.snapshot(Horizon(self.now, self.now))
+        old = next(iter(view.live))
+        title = view.live[old].title
+
+        def query(event="旧库导入", phrase=title, at=self.now, limit=8192):
+            result = recall(
+                engine, event=event, queries=[phrase], now=at, max_bytes=limit
+            )
+            self.assertNotIn("原件 first", str(result))
+            return result
+
+        self.assertIn("budget", str(query(limit=256)))
+        query(event="其他")
+        query(phrase="旧库原件")
+        query(at=view.live[old].until)
+        for op in ("archive", "restore", "withdraw"):
+            engine.submit(
+                (Change(op, target=old),),
+                expected=self.store.read().head,
+                token=op,
+                known=self.now,
+            )
+            if op != "restore":
+                query()
 
     def test_stale_plan(self):
         plan = transfer(self.src, self.dst)["plan"]

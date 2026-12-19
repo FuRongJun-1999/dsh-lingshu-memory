@@ -358,6 +358,18 @@ class Note:
         return frozenset(self.against).union(*self.paths)
 
     @property
+    def archive_only(self):
+        """功能名：识别旧库摘录。
+        适用条件：导入器保留的来源摘要或原件编号，包括已写入的旧账。
+        子功能：按保留格式识别，不依赖可改动的标题或标签。
+        不适用条件：无法凭此认证任意外部来源或识别人工改写。
+        """
+        return bool(
+            re.fullmatch(r"legacy-[0-9a-f]{64}", self.source)
+            or re.fullmatch(r"legacy-[0-9a-f]{24}-node-[1-9][0-9]{0,15}", self.id)
+        )
+
+    @property
     def root(self):
         # A possible explanation is not a verified observation.
         """功能名：判断一条记录能否成为推导起点。
@@ -367,6 +379,7 @@ class Note:
         """
         return (
             self.role != "control"
+            and not self.archive_only
             and not self.paths
             and self.origin in ("observed", "stated")
             and self.kind != "hypothesis"

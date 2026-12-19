@@ -65,6 +65,7 @@ def _card(row, view, review, readable):
         "source": n.source,
         "role": n.role,
         "origin": n.origin,
+        "archive_only": n.archive_only,
         "tags": n.tags,
         "revision": row.revision,
         "due": stamp(n.due) if n.due else None,
