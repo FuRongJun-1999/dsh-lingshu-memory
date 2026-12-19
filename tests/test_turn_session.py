@@ -182,6 +182,43 @@ class TurnTests(unittest.TestCase):
         self.assertEqual(s.turn("继续下雨怎么办", now=AT).channel, "association")
         self.assertEqual(s.turn("换个话题", now=AT).status, "quiet")
 
+    def test_silent_corpus_and_explicit_alignment(self):
+        """功能名：核对静默语料与显式话题对齐。
+        适用条件：合成账本含一条日记原话和一条雨天线索，宿主允许三条通道。
+        子功能：第三人称、疑问和提醒他人不误静默，明确拒绝听取则静默；显式同义话题先折叠，日记命中不否决合格线索。
+        不适用条件：不把事件变更词的保守静默改成自动放行。
+        """
+        e = start(msg(body="雨天在东门见面"), RAIN)
+        for phrase in ("不想听", "别烦我", "别再提醒雨天"):
+            self.assertEqual(bind(e).turn(phrase, now=AT).status, "quiet", phrase)
+        for phrase in ("别人说继续吧", "要不要继续", "不要忘了跟他说见面"):
+            self.assertNotEqual(bind(e).turn(phrase, now=AT).status, "quiet", phrase)
+        x = bind(e, topics=("雨天", "下雨")).turn("下雨怎么办", now=AT)
+        self.assertEqual((x.status, x.channel), ("suggest", "association"))
+        self.assertIn("出门带伞", x.payload)
+        y = bind(e, topics=("雨天",)).turn("雨天怎么办", now=AT)
+        self.assertEqual((y.status, y.channel), ("suggest", "association"))
+        self.assertIn("出门带伞", y.payload)
+
+    def test_alias_order_and_competing_entries(self):
+        """功能名：核对原词次序与多解。
+        适用条件：同一折叠话题由两种原词表达。
+        子功能：单条可交付、同条去重、两条保留歧义、纯日记阻断。
+        不适用条件：不扩大宿主许可范围。
+        """
+        second = replace(RAIN, id="coat", title="下雨", body="穿雨衣", source="gear")
+        both = replace(RAIN, body="下雨出门带伞")
+        for topics in (("下雨", "雨天"), ("雨天", "下雨")):
+            for notes, status in (
+                ((RAIN,), "suggest"),
+                ((second,), "suggest"),
+                ((both,), "suggest"),
+                ((RAIN, second), "ambiguous"),
+                ((msg(body="雨天在东门见面"),), "blocked"),
+            ):
+                result = bind(start(*notes), topics=topics).turn("下雨怎么办", now=AT)
+                self.assertEqual(result.status, status, (topics, notes))
+
     def test_two_hops_and_permissions(self):
         """功能名：限制自动发现只能经过允许的可达连接。
         适用条件：题名相同、存在两跳连接及孤立的不可达事项。
