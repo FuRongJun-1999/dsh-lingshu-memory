@@ -748,7 +748,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null) 
       partName(r) + ' · ' + kindLabel(r.part, r.kind),
       trail.length > 1 ? mini('back', 'left', '上一条记忆') : '',
     ) +
-      `<div class="panel-body"><div class="cluster">${stateTag(candidate ? { ...r, use: 'candidate' } : r)}${tag(origins[r.origin])}${r.role !== 'normal' ? tag(marks[r.role], 'violet') : ''}</div>
+      `<div class="panel-body"><div class="cluster">${stateTag(candidate ? { ...r, use: 'candidate' } : r)}${tag(r.archive_only ? '旧库摘录 · 内容未核实' : origins[r.origin])}${r.role !== 'normal' ? tag(marks[r.role], 'violet') : ''}</div>
  <h1>${h(r.title)}</h1>
  <div class="cluster"><small>${h(r.event)}　·　第 ${r.revision} 批</small>${offerTools && page !== 'atlas' ? btn('locate', '在全景中定位', 'atlas', 'subtle', id) : ''}</div>
  ${exceptionLabel(r, jump, records)}

@@ -42,7 +42,7 @@ def closure(notes, blocked=frozenset(), seeds=(), *, witnesses=None):
     missing = {}
     queue = deque(seeds)
     for id, n in notes.items():
-        if id in blocked:
+        if id in blocked or n.archive_only:
             continue
         if n.root:
             queue.append(id)
@@ -160,7 +160,8 @@ class View:
         self.blocked = frozenset(self.disputes) | frozenset(
             k
             for k, n in live.items()
-            if not n.complete
+            if n.archive_only
+            or not n.complete
             or n.kind == "hypothesis"
             or n.origin in ("imagined", "retold", "inferred")
         )
@@ -187,7 +188,7 @@ class View:
                 use = "incomplete"
             elif id in ready:
                 use = "ready"
-            elif votes or supported:
+            elif n.archive_only or votes or supported:
                 use = "review"
             else:
                 use = "missing"
