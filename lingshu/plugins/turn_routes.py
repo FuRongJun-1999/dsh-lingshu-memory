@@ -10,6 +10,13 @@ from . import inquiry, planning_rules, reconstruction
 from .planner import Board
 from .work_view import Tree
 
+_LEADS = {
+    ("library", "claim"),
+    ("library", "method"),
+    ("contacts", "preference"),
+    ("contacts", "profile"),
+}
+
 
 def _work(view, cue, now, board):
     """功能名：从工作树恢复当前任务。
@@ -134,7 +141,7 @@ class _Calendar:
 def _associate(view, cue, topic, limit):
     """功能名：沿显式关系追查话题。
     适用条件：本轮命中一个已获准话题，宿主指定允许走到的事项。
-    子功能：复用主动补证，最多两跳，受本轮候选额限制，检查连接、同名、多解和截断。
+    子功能：复用主动补证，最多两跳，受本轮候选额限制；先按可交付种类过滤并按条目去重，再判多解。
     不适用条件：不以关联线索替代原事项前提，不通过原聊天绕过已取消的日程。
     """
     request = inquiry.Request(
@@ -151,17 +158,16 @@ def _associate(view, cue, topic, limit):
     matches = [(k, s) for s in trail.searches for k in s.leads]
     if not matches:
         return "no_match", None
-    if len(matches) != 1:
-        return "ambiguous", None
-    ident, search = matches[0]
-    n = view.live[ident]
-    if (n.part, n.kind) not in {
-        ("library", "claim"),
-        ("library", "method"),
-        ("contacts", "preference"),
-        ("contacts", "profile"),
-    }:
+    eligible = {}
+    for ident, search in matches:
+        note = view.live[ident]
+        if (note.part, note.kind) in _LEADS:
+            eligible.setdefault(ident, search)
+    if not eligible:
         return "blocked", None
+    if len(eligible) != 1:
+        return "ambiguous", None
+    ident, search = next(iter(eligible.items()))
     return ident, {"topic": topic, "via": search.via, "lead_only": True}
 
 
