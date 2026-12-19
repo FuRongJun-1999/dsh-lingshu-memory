@@ -84,30 +84,58 @@ def applies(target, receipt, now, purpose):
     子功能：检查时效、版本、来源主体、用途与方法，沿用影子库禁止自证的判据。
     不适用条件：不接受聊天文字作为凭据，不签名、不认证、不授权执行。
     """
+    return verdict(target, receipt, now, purpose) == "verified"
+
+
+def verdict(target, receipt, now, purpose):
+    """功能名：说明独立复核未通过的原因。
+    适用条件：当前可见的版本，宿主返回的记录与查询用途。
+    子功能：核对绑定、身份、用途、时间和凭据，输出固定原因码。
+    不适用条件：不展示不匹配记录中的身份，不授予执行权限。
+    """
+    if receipt is None:
+        return "missing"
     if (
         type(target) is not ReviewSubject
         or type(receipt) is not Receipt
         or type(receipt.subject) is not ReviewSubject
         or receipt.subject != target
-        or not all(key(v) for v in (receipt.author, receipt.verifier, receipt.method))
-        or receipt.verifier.casefold()
-        in (receipt.author.casefold(), target.source.casefold())
-        or purpose not in ("recall", "restore")
-        or receipt.purpose not in ("recall", "restore", "full")
-        or not all(
-            instant(t)
-            for t in (
-                target.known,
-                receipt.credential_at,
-                receipt.verified_at,
-                now,
-                receipt.expires_at,
-            )
-        )
-        or not target.known <= receipt.verified_at <= now < receipt.expires_at
+        or type(receipt.subject.revision) is not int
     ):
-        return False
-    return verification_eligible(
+        return "mismatch"
+    if not all(key(v) for v in (receipt.author, receipt.verifier, receipt.method)):
+        return "invalid"
+    if receipt.verifier.casefold() in (
+        receipt.author.casefold(),
+        target.source.casefold(),
+    ):
+        return "self_review"
+    if purpose not in ("recall", "restore") or receipt.purpose not in (purpose, "full"):
+        return "purpose"
+    if not all(
+        instant(t)
+        for t in (
+            target.known,
+            receipt.credential_at,
+            receipt.verified_at,
+            now,
+            receipt.expires_at,
+        )
+    ):
+        return "invalid"
+    if not (
+        receipt.credential_at < receipt.verified_at
+        and target.known <= receipt.verified_at <= now
+        and receipt.verified_at < receipt.expires_at
+    ):
+        return "time"
+    if now >= receipt.expires_at:
+        return "expired"
+    if receipt.credential_active is not True:
+        return "inactive"
+    if receipt.method_allowed is not True:
+        return "method"
+    eligible = verification_eligible(
         subject_revision=target.revision,
         subject_sha=target.content_sha,
         proof_revision=receipt.subject.revision,
@@ -120,3 +148,4 @@ def applies(target, receipt, now, purpose):
         credential_time=_ticks(receipt.credential_at),
         verified_at=_ticks(receipt.verified_at),
     )
+    return "verified" if eligible else "invalid"

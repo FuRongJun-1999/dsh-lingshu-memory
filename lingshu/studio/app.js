@@ -705,6 +705,37 @@ function notebookContext() {
   };
 }
 
+// 功能名：显示本条记忆的调阅门槛和独立复核快照。
+// 适用条件：已打开一个可见版本。
+// 子功能：区分缺证与未接入，按失败位置回查依据。
+// 不适用条件：不接受页面提交的证明。
+function trustPanel(t) {
+  const stamp = value => h(value.replace('T', ' ').replace(/([+-]\d\d:\d\d)$/, ' $1'));
+  const local = {
+    eligible: '本事项依据齐全', outside: '本事项内找不齐依据', basis: '缺少可调阅的依据',
+    disputed: '存在争议，暂停使用', excerpt: '旧库摘录，仅供查原话', indirect: '推测或转述，待核实',
+    archived: '已归档', incomplete: '记录不完整',
+  };
+  const reason = {
+    blocked: '暂不复核', historical: '回看时不使用当前凭据', offline: '宿主未接入', idle: '尚未查询',
+    limit: '依据超过 64 条，未复核', missing: '缺少复核记录', mismatch: '版本或范围不匹配',
+    self_review: '来源不能自证', purpose: '复核用途不符', time: '时间顺序不符', expired: '复核已到期',
+    inactive: '凭据已失效', method: '方法未获准', invalid: '复核记录无效', unavailable: '复核服务不可用',
+    verified: '本次调阅复核通过',
+  };
+  const canCheck = !['blocked','historical','offline','limit'].includes(t.status);
+  const count = t.total ? ` · ${t.passed.length}/${t.total}` : '';
+  const passed = (t.passed || []).map(p => `<div class="trust-proof">
+    ${jump(p.id)}<p>复核者 ${h(p.verifier)} · 方法 ${h(p.method)}</p>
+    <p>复核于 ${stamp(p.verified_at)}<br>有效至 ${stamp(p.expires_at)}</p></div>`).join('');
+  return `<div class="trust-row"><b>本地调阅</b>${tag(local[t.local] || statuses[t.local] || '不可用', t.local === 'eligible' ? 'good' : 'amber')}</div>
+    <div class="trust-row"><b>独立复核</b>${tag((reason[t.status] || '待核实') + count, t.status === 'verified' ? 'good' : canCheck && t.status !== 'idle' ? 'amber' : '')}</div>
+    ${t.stopped_at ? `<div class="cluster">核对停在 ${jump(t.stopped_at)}</div>` : ''}
+    ${passed ? `<details><summary>查看通过的复核记录</summary>${passed}</details>` : ''}
+    ${t.checked_at ? `<small>核对时点 ${stamp(t.checked_at)}<br>仅供本次调阅，不授予执行权限。</small>` : ''}
+    ${canCheck ? `<button type="button" class="btn subtle" data-review>${t.status === 'idle' ? '核对整条依据链' : '重新复核'}</button>` : ''}`;
+}
+
 // 功能名：打开一个可见版本的原件。
 // 适用条件：用户选定当前仍可读取的条目。
 // 子功能：列出原文、时间和依据，提供经历核对、工作记忆和四类在办条目的日程编辑。
@@ -758,6 +789,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null) 
  ${data.working && writable && offerTools && r.kind === 'goal' && r.readable ? btn('work-item','工作记忆','working','subtle',id) : ''}
  ${data.planner && writable && offerTools && ['goal','promise','agreement','event'].includes(r.kind) ? btn('plan-item','安排日期','planner','subtle',id) : ''}
  <div class="original"></div>
+ <section class="trust-panel" aria-label="记忆可信状态" aria-live="polite">${trustPanel(d.trust)}</section>
  ${data.heat?.enabled && writable && !history && offerTools && r.readable && !candidate ? '<div id="heat-actions"></div>' : ''}
  ${data.notebook && writable && (offerTools || d.notes) ? '<div id="note-tools"></div>' : ''}
  ${d.utterance ? `<details class="block"><summary>查看变更时的原话</summary><p class="raw-message">${h(d.utterance)}</p></details>` : ''}
@@ -812,6 +844,22 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null) 
  </div>`,
   );
   renderOriginal(panel.querySelector('.original'), d.body, mark);
+  const trust = panel.querySelector('.trust-panel');
+  trust.addEventListener('click', async (event) => {
+    if (!event.target.closest('[data-review]')) return;
+    trust.textContent = '正在核对当前版本与依据…';
+    try {
+      const updated = await api('detail', { ...readContext(), id, inspect_review: true });
+      if (serial === detailSerial && stillCurrent() && trust.isConnected) {
+        trust.innerHTML = trustPanel(updated.trust);
+      }
+    } catch (error) {
+      if (serial === detailSerial && trust.isConnected) {
+        trust.textContent = '复核未完成，请重新打开这条记忆。';
+        fail(error);
+      }
+    }
+  });
   const tools=panel.querySelector('#heat-actions');
   if (tools) {
     const match=page==='search' && recallResult?.flags?.[id];

@@ -148,6 +148,106 @@ class IndependentReview(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             reviewed_recall(self.engine, resolve=unavailable, **self.query)
 
+    def test_detail_requires_explicit_request_and_rechecks(self):
+        from lingshu.studio.session import Session
+
+        seen = []
+        clock = [NOW + D]
+
+        def resolve(bound):
+            seen.append(bound.ident)
+            return self.proofs.get(bound.ident)
+
+        ui = Session(self.engine.store, clock=lambda: clock[0], review_resolver=resolve)
+        state = ui.request({"op": "state"})
+        req = dict(op="detail", config=ui.config, head=state["head"], id="b")
+        self.assertEqual(ui.request(req)["trust"]["status"], "idle")
+        self.assertFalse(seen)
+        req["inspect_review"] = True
+        verified = ui.request(req)["trust"]
+        self.assertEqual(verified["status"], "verified")
+        self.assertEqual(seen, ["b", "a"])
+        self.assertEqual(verified["total"], 2)
+        self.assertNotIn("alice", str(verified))
+        self.assertNotIn("credential", str(verified))
+        original = self.proofs["a"]
+        for diff, expected in (
+            (dict(credential_active=False), "inactive"),
+            (dict(verifier="alice"), "self_review"),
+            (dict(method_allowed=False), "method"),
+            (dict(purpose="restore"), "purpose"),
+            (dict(subject=self.proofs["b"].subject), "mismatch"),
+            (dict(credential_at=NOW), "time"),
+        ):
+            self.proofs["a"] = replace(original, **diff)
+            result = ui.request(req)["trust"]
+            self.assertEqual((result["stopped_at"], result["status"]), ("a", expected))
+            self.assertEqual(len(result["passed"]), 1)
+        self.proofs["a"] = original
+        self.assertEqual(ui.request(req)["trust"]["status"], "verified")
+        clock[0] = NOW + 3 * D
+        self.assertEqual(ui.request(req)["trust"]["status"], "expired")
+        clock[0] = NOW + timedelta(days=1)
+        seen.clear()
+        self.assertEqual(
+            ui.request(dict(req, at="2026-03-01"))["trust"]["status"], "historical"
+        )
+        self.assertFalse(seen)
+        self.assertEqual(ui.store.read().head, state["head"])
+
+    def test_detail_disallows_stale_or_outside_evidence(self):
+        from lingshu.studio.session import Session
+
+        seen = []
+
+        def change(bound):
+            seen.append(bound.ident)
+            if bound.ident == "a":
+                self.submit("withdraw", Change("withdraw", target="a"))
+            return self.proofs.get(bound.ident)
+
+        ui = Session(self.engine.store, clock=lambda: NOW + D, review_resolver=change)
+        foreign = replace(self.claim, id="foreign", event="其他事项")
+        self.submit("foreign", Change("add", note=foreign))
+        req = dict(
+            op="detail",
+            config=ui.config,
+            head=ui.store.read().head,
+            inspect_review=True,
+        )
+        self.assertEqual(
+            ui.request(dict(req, id="foreign"))["trust"]["local"], "outside"
+        )
+        self.assertFalse(seen)
+        with self.assertRaisesRegex(Rejected, "stale_snapshot"):
+            ui.request(dict(req, id="b"))
+        req["head"] = ui.store.read().head
+        self.assertEqual(ui.request(dict(req, id="b"))["trust"]["local"], "basis")
+
+    def test_detail_stops_at_limit(self):
+        from lingshu.studio.session import Session
+
+        changes = []
+        last = "a"
+        for i in range(64):
+            note = replace(self.claim, id=f"n{i}", paths=((last,),))
+            changes.append(Change("add", note=note))
+            last = note.id
+        self.submit("long", *changes)
+        seen = []
+        ui = Session(
+            self.engine.store, clock=lambda: NOW + D, review_resolver=seen.append
+        )
+        req = dict(
+            op="detail",
+            config=ui.config,
+            head=ui.store.read().head,
+            id=last,
+            inspect_review=True,
+        )
+        self.assertEqual(ui.request(req)["trust"]["status"], "limit")
+        self.assertFalse(seen)
+
     def test_change_during_resolution(self):
         def changed(s):
             if s.ident == "a":

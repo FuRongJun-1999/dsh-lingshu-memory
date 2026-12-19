@@ -967,6 +967,63 @@ class BrowserTests(unittest.TestCase):
         self.button("重新核对当前资料")
         expect(self.q("#main")).to_contain_text("未能完成操作，请核对输入和当前版本")
 
+    def test_trust_panel(self):
+        from datetime import timedelta
+        from lingshu.kernel.review import Receipt, subjects
+        from lingshu.kernel import Horizon
+
+        self.button("逐条看")
+        self.q('.entry[data-id="home"]').click()
+        box = self.q(".trust-panel")
+        expect(box).to_contain_text("宿主未接入")
+        expect(box.locator("[data-review]")).to_have_count(0)
+        self.page.keyboard.press("Escape")
+        store = self.session.store
+        mode = ["ok"]
+        view = self.session.engine().snapshot(Horizon(NOW, NOW))
+        bound = subjects(view, ["home"], "今天报到")["home"]
+
+        def lookup(target):
+            if mode[0] == "error":
+                raise TimeoutError("private error")
+            return Receipt(
+                bound,
+                "author",
+                "reviewer1",
+                "recall",
+                "compare",
+                NOW - timedelta(days=1),
+                NOW,
+                NOW + timedelta(days=1),
+                True,
+                mode[0] == "ok",
+            )
+
+        self.session = self.http.session = Session(
+            store, clock=lambda: NOW, review_resolver=lookup
+        )
+        self.page.reload()
+        self.button("逐条看")
+        self.q('.entry[data-id="home"]').click()
+        expect(box).to_contain_text("尚未查询")
+        self.button("核对整条依据链")
+        expect(box).to_contain_text("本次调阅复核通过")
+        box.locator("summary").click()
+        expect(box.locator(".trust-proof")).to_contain_text("reviewer1")
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.assertTrue(box.evaluate("el => el.scrollWidth <= el.clientWidth + 1"))
+        for flag, label in (
+            ("revoked", "凭据已失效"),
+            ("error", "复核服务不可用"),
+            ("ok", "本次调阅复核通过"),
+        ):
+            mode[0] = flag
+            self.button("重新复核")
+            expect(box).to_contain_text(label)
+            expect(box).not_to_contain_text("private error")
+            if flag != "ok":
+                expect(box.locator(".trust-proof")).to_have_count(0)
+
     def test_day_review_and_back(self):
         expect(self.q(".entry")).to_have_count(4)
         self.button("逐条看")
