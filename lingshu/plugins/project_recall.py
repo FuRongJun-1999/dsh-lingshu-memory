@@ -5,6 +5,7 @@ import re
 
 from ..kernel import Horizon, Query, Selection
 from ..kernel.ledger import canonical, loads
+from ..kernel.review import applies, subjects
 from ..kernel.model import check, text
 from .context import line
 from .search import clean
@@ -36,7 +37,7 @@ def _evidence(view, target, witnesses, limit):
     return rows
 
 
-def _lookup(engine, snapshot, event, phrase, limit):
+def _lookup(engine, snapshot, event, phrase, limit, resolve):
     """功能名：在三个可用部件中核对一条项目关键词。
     适用条件：宿主绑定事项，内核按当前时点读取，读者使用连续字词匹配。
     子功能：确定临时例外，先限制可读范围再排序，保留反证影响，只为唯一命中取齐原件。
@@ -81,6 +82,10 @@ def _lookup(engine, snapshot, event, phrase, limit):
     rows = _evidence(view, target, witnesses, limit)
     if rows is None:
         return "budget", None, {}
+    if resolve is not None:
+        for bound in subjects(view, rows, event).values():
+            if not applies(bound, resolve(bound), view.horizon.known_by, "recall"):
+                return "review", None, {}
     return "found", target, rows
 
 
@@ -144,7 +149,18 @@ def _titles(view, event, packet, limit):
         del packet["title_hints"]
 
 
-def recall(engine, *, event, queries, now, max_bytes=8192, show_titles=False):
+def reviewed_recall(engine, *, event, queries, now, resolve, max_bytes=8192):
+    """功能名：仅交付逐条独立复核过的原件和结论。
+    适用条件：可信宿主按本次快照提供复核记录，使用当前时钟。
+    子功能：核对每项实际交付的版本，缺证整组待核，禁止退回摘录或标题。
+    不适用条件：不从模型参数取凭据，不切换普通查证，不授权行动。
+    """
+    check(callable(resolve), "review_provider")
+    return recall(engine, event=event, queries=queries, now=now, max_bytes=max_bytes,
+                  _resolve=resolve)
+
+
+def recall(engine, *, event, queries, now, max_bytes=8192, show_titles=False, _resolve=None):
     """功能名：一次向宿主交付同一事项的多项可引用记忆。
     适用条件：本机持有人指定事项、时钟、只读部件和单次字节预算，查询为不同的短词。
     子功能：固定快照，逐词查找，共享原件，按完整返回文本计费，发出前重验账本。
@@ -164,13 +180,16 @@ def recall(engine, *, event, queries, now, max_bytes=8192, show_titles=False):
     view = engine.snapshot(Horizon(now, now))
     results = [{"query": q, "status": "budget"} for q in queries]
     packet = {"event": event, "head": view.head, "results": results, "sources": []}
+    if _resolve is not None:
+        check(callable(_resolve) and not show_titles, "review_provider")
+        packet["review_scope"] = "recall"
     candidates = []
     excerpts = []
     for item in results:
-        status, target, rows = _lookup(engine, view, event, item["query"], max_bytes)
+        status, target, rows = _lookup(engine, view, event, item["query"], max_bytes, _resolve)
         if target is None:
             item["status"] = status
-            if status == "unknown":
+            if status == "unknown" and _resolve is None:
                 excerpt = _archive_excerpt(view, event, item["query"])
                 if excerpt is not None:
                     excerpts.append((item, excerpt))

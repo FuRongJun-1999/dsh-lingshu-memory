@@ -643,7 +643,7 @@
           "symbol": null
         },
         {
-          "path": "framework/model.py",
+          "path": "framework/attestation.py",
           "symbol": "verification_eligible"
         },
         {

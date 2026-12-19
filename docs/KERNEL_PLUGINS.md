@@ -384,4 +384,4 @@ flowchart LR
 
 [分布图](<../lingshu/studio/rhythm.js>)只画可见快照中最近 7 天或 30 天的记录。全景、关系画布、今日回顾会在最近到期时间或跨日时重新核对本机时间。打开的编辑对话框保留草稿，关闭后再核对。这不是多用户实时同步。其他窗口写入后可用「重新核对当前资料」刷新。
 
-**部署范围**　安装时只带工作台、内核、适配器、插件和三个共享模块。`framework.scalars` 保存整数范围，`framework.review_bundle` 处理读取预算，`framework.date_hint` 给出日期候选。文件与锁操作已移入 `lingshu.adapters.durability`，旧运行时从源码复用它。参见[统一账本](SINGLE_JOURNAL.md)。旧版命令脚本、影子库存储引擎、隔离实验和规格目录仍从完整源码复跑。
+**部署范围**　安装时只带工作台、内核、适配器、插件和四个共享模块。`framework.scalars` 保存整数范围，`framework.review_bundle` 处理读取预算，`framework.date_hint` 给出日期候选，`framework.attestation` 复用[独立复核资格判据](SINGLE_JOURNAL.md#独立复核接口)。文件与锁操作已移入 `lingshu.adapters.durability`，旧运行时从源码复用它。参见[统一账本](SINGLE_JOURNAL.md)。旧版命令脚本、影子库存储引擎、隔离实验和规格目录仍从完整源码复跑。

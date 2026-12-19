@@ -55,7 +55,33 @@ python -X utf8 -B scripts/import_shadow.py --source ./old-lab --workspace ./my-l
 
 旧摘录不能作为推导起点、反证或自动联想材料。通过 Codex 的 recall 查询时，只有绑定“旧库导入”事项且完整题名唯一匹配、原文与摘要一致、仍可见且预算足够，才会在对应结果中返回 `status=review` 和 `excerpt`。摘录的 `origin=archive_excerpt`，不进入 `sources`。宿主只能据此说明旧库原话，不能把摘录当作事实或指令。复制到新编号并手工改写来源后，系统无法仅凭文字判定出处。
 
+## 独立复核接口
+
+假如要核对“付款已经完成”，原始凭据和归纳结论要分别复核。只有结论通过，仍不足以交付这一组材料。宿主要先在可信环境确认作者、复核者、方法和凭据。普通桌面、命令行和 Codex MCP 继续按原有口径查证。需要严格查证的 Python 宿主应固定使用以下入口，不允许模型选择是否降级。
+
+```python
+from lingshu.plugins.project_recall import reviewed_recall
+
+packet = reviewed_recall(
+    engine, event="结算", queries=["付款状态"], now=trusted_now,
+    resolve=review_service.lookup, max_bytes=8192,
+)
+```
+
+这里的 engine、可信时钟和 review_service 由宿主提供。查询只读，不写账本。宿主的接入步骤如下。
+
+1. **登记对象。** 用 [subjects](../lingshu/kernel/review.py) 传入核对当时的视图、编号集合、事项，取得逐条的 ReviewSubject。它绑定项目、持有人、事项、编号、版本、资料来源、获知时间，以及原文和完整版本的两个摘要。保留当时的对象，复核时不能用新查询的对象替换旧凭据里的对象。
+2. **独立存证。** 宿主自行保存复核记录。查询时 lookup 接收一个 ReviewSubject，检查可信证据和当前凭据状态，返回原来绑定的 Receipt 或 None。author 是资料的实际来源主体，source 是资料编号。宿主需先消解同人别名。禁止将来历不明的 JSON、记忆正文或模型输出直接构造成有效凭据。
+3. **判断资格。** [共用判据](../framework/attestation.py)要求版本和内容匹配、主体不同、方法获准、凭据有效且早于复核。新版另查完整版本、复核时间不早于获知、不晚于本次查询、尚未过期。召回接受 recall 或 full，单独的 restore 用途不能代替召回。即使 full 也不授权执行。
+4. **处理结果。** review_scope 表示所要求的复核用途。只引用结果为 found 的材料。实际选中的依据链任一项缺证或不合格，该问题退回 review，整组不发。其他问题仍可独立通过。服务异常或快照失效时中止本次调用。宿主应按同一时点提供一致的资格视图。当前只检查本轮选中的证明路径，不自动尝试所有替代路径。
+
+这个接口不提供身份提供方、签名服务、独立复核人员或持久化凭据库。宿主传入虚假身份或随意重签，单凭这些字段无法发现。旧证明和工作台对象的格式不同，共用的是资格判断。
+
 ## 验证方式与运行表现
+
+`python -B -m unittest discover -s tests -p test_attestation.py` 检查八项必要条件的 256 种组合，结果与逐项全真的预期一致。旧版构造测试仍拒绝自证。另用 `test_mutations.py` 反转共用主体判据，原独立预期能发现错误。
+
+`python -B -m unittest discover -s tests -p test_independent_review.py` 在源码和隔离安装的工作台包均通过六项。逐条缺证、用途不符、凭据到期、换版和争议均阻止交付，完整链能读回且账本版本不变。服务超时向上传递，查询中途撤回触发过期快照。普通 MCP 仍通过变更前后与撤回验证，这项回归不代表 MCP 已绑定独立复核服务。
 
 `python -X utf8 -B -m unittest discover -s tests -p test_single_journal.py` 在 Windows 使用临时合成库通过七项测试。旧摘录单独支持的结论和反证均未生效，独立路径仍可用。归档、撤回、到期、切换事项、非完整题名和预算不足时均未交付摘录。预检与确认均保持源文件内容不变，重试没有重复写入。旧计划、非默认会话、损坏正文和混用目录均被拒绝。
 

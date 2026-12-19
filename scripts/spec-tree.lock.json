@@ -7,9 +7,9 @@
     "benchmark.lock.json": "8376fad5779d3404b8c3949d046586925c28ac458f855d79e885f0464789bba8",
     "benchmark_cases.json": "2a3ffb5ae34a08c0d8b85427d334ab0efcff005024c6bda57ab2a3fcd9f7c361",
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
-    "capability_graph.json": "a6e0ee31cd366988c912090df88abbd33b9d4055764ec88d8783340a30a79104",
+    "capability_graph.json": "22154fe2d8d5a73c371042e104deba47c50393c36e63844c65e40566eef7c18a",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "885ace4a60b507fef4b46a440aa5ce9306f7e95535e9cec698ac58c634c958b3",
+    "context_acceptance.json": "aac7eb8c27b9ad54ab458a81fc0ae283799251dca35bcd99d577a5ed51ec736c",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "23524ae891eb73022c60df0487bf748d7ceb303edf12c53347c58fe90278b537",
-  "reason": "Pin archival excerpt isolation, independent proof paths and withdrawal tests."
+  "previous_sha256": "1197f99a3001400e5e90d7c47a78f28b68ac8c4d114caeeb323909d1b14bfb0f",
+  "reason": "Share verification eligibility and cover independent evidence delivery, package and mutation checks."
 }
