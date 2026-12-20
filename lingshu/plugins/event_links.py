@@ -7,7 +7,7 @@ from ..kernel import Change, Horizon, Ledger, View
 from ..kernel.model import check, key, text
 from .catalog_records import annotation, decode
 from .changes import _OPT_OUT
-from .search import clean
+from .matching import clean
 
 KIND = ("diary", "event_link")
 ACTIONS = {"save_event_link", "remove_event_link"}

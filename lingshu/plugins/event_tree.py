@@ -11,7 +11,7 @@ from ..kernel.model import check, key, text
 from . import appointment as dates
 from . import event_clues, event_links, reconstruction, trip_clues
 from .planning_rules import ZONE
-from .search import clean
+from .matching import clean
 
 MAX_EVIDENCE = 64
 FOLLOW_UP = timedelta(minutes=2)

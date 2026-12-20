@@ -144,7 +144,7 @@ python -X utf8 -B scripts/check_all.py
 
 ## 四　桌面与 DSH 共用开库检查
 
-两条入口只共用 [`journal.local_store`](<../lingshu/adapters/journal.py>)。它检查本机目录，新建只接受空目录，打开时先预读历史，再在锁内确认历史延续。桌面 `session_for` 负责练习和工作台会话，DSH 的 `_open_engine` 直接装配内核和内置检索器。两边的 `local / owner` 表示本机账本范围。会话身份、共享范围、撤回和交付前复核仍由 DSH 通道负责。
+两条入口共用 [`journal.local_store`](<../lingshu/adapters/journal.py>) 的开库检查。它检查本机目录，新建只接受空目录，打开时先预读历史，再在锁内确认历史延续。桌面 `session_for` 负责练习和工作台会话，DSH 的 `_open_engine` 直接装配内核和内置检索器。两边的 `local / owner` 表示本机账本范围。会话身份、共享范围、撤回和交付前复核仍由 DSH 通道负责。
 
 **验证方式**　在仓库根目录运行下列命令。第一项在禁用桌面、工作台和浏览器模块的新进程里初始化临时库，写入后由只读通道和桌面分别回读。预读版本与历史不符时，两边都应拒绝打开并保留原账本。第二项只用合成库核对运行和停止、目录选择及失败收尾。
 
@@ -155,3 +155,26 @@ python -X utf8 -B scripts/layer_guard.py
 ```
 
 **运行表现**　在 Windows、Python 3.12.10 上，基线 `3cad7a5` 屏蔽桌面后 DSH 导入失败。改动后两项隔离检查通过，DSH 冷导入加载的 `lingshu.` 子模块从 65 个降到 41 个，删除一条启动器间的依赖例外。模块数受环境影响，不代表延迟或权限等级。未接入日常会话。
+
+## 五　基础读取器可以不装配整套检索
+
+```mermaid
+flowchart TD
+  A[检索装配 search] --> B[日记、图书馆、联系人]
+  A --> C[词频、偏好、编目联想]
+  B --> D[词面匹配与读取器 matching]
+  C --> D
+  A --> D
+  D --> E[内核匹配提议 Match]
+  style A fill:#dbeafe
+  style B fill:#d5f5e4
+  style C fill:#fff0be
+  style D fill:#ece6ff
+  style E fill:#dbeafe
+```
+
+过去 `search` 创建三类读取器，读取器又要回到 `search` 取 `Shelf`。同层互相导入可以通过层级表，却迫使单个部件依赖整套装配。现在基础部件直接取用 [词面判据与读取器](<../lingshu/plugins/matching.py>)，已有宿主仍可从 [检索入口](<../lingshu/plugins/search.py>) 导入原名称。`application_cycle` 检查 `lingshu.` 子模块间包括延迟导入在内的静态依赖，发现环就返回一条首尾相连的路径。旧运行时与动态回调不在这项检查范围。
+
+**验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_plugin_boundaries.py`。禁用装配入口后，分别加载三个读取器和词频插件。另用三个合成模块从单向链改为函数内回引，要求守卫只在闭环时拒绝。对 `hybrid` 用相反的两条饮品陈述检索，检查外部留空、忽略弱项、将弱项排首三种情况，以及重复或池外编号。
+
+**运行表现**　Windows、Python 3.12.10 上四项通过。原先九个插件互相依赖，现有工作台静态图无环。查询“拿铁不加糖”时，旧混合排序把“拿铁加糖”也作为普通结果交付，修订后三种次序均只交付前者，记录一项弱候选。默认检索与原版在三类部件、三种模式、两种编目条件、64 份候选子集和 18 个查询的 20,736 个组合中完全一致。只用了本地固定次序，没有测在线语义模型的相关性。

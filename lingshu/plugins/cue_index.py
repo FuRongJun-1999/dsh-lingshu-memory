@@ -1,7 +1,7 @@
 """可丢弃的双字倒排表。只给出待查编号，排序与交付仍逐条核对。"""
 
 from .recall_cues import _TECH, _TERMS, cue_fields
-from .search import clean
+from .matching import clean
 
 
 def _positions(data):

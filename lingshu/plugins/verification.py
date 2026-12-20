@@ -7,7 +7,7 @@ from ..kernel.ledger import canonical
 from ..kernel.model import check, instant, key, text
 from ..kernel.parts import document
 from ..kernel.proof import closure
-from .search import clean
+from .matching import clean
 from .term_search import literal
 
 

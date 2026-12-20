@@ -8,7 +8,7 @@ from ..kernel.model import check, key, text
 from ..kernel.proof import closure
 from .catalog_records import annotation, decode
 from .project_recall import MAX_KEYS, _evidence
-from .search import clean
+from .matching import clean
 
 ACTIONS = frozenset(
     {

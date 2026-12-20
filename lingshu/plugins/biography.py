@@ -11,7 +11,7 @@ from collections import defaultdict
 from ..kernel.model import check, key, text
 from .life_calendar import calendar_fields, page
 from .life_events import life_kind, require_life
-from .search import clean
+from .matching import clean
 
 TOPICS = {
     "message": "对话",

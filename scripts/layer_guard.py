@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from graphlib import CycleError, TopologicalSorter
 from importlib.util import resolve_name
 from pathlib import Path
 
@@ -147,6 +148,9 @@ LIBRARIES = frozenset(
 
 
 def layer(name):
+    """功能名：按模块名查职责层。适用条件：已将源码路径转换为包名。
+    子功能：先匹配特例再按包和端口后缀归类。不适用条件：未知位置返回空值，不推测权限。
+    """
     if name in EXACT:
         return EXACT[name]
     root, _, rest = name.partition(".")
@@ -158,7 +162,10 @@ def layer(name):
 
 
 def sources(root):
-    """Scan source roots only. A missing or unreadable source tree is an error."""
+    """功能名：读取待检查的 Python 源码。适用条件：给定当前仓库根目录。
+    子功能：复用公开候选清单，只读入口及登记源码目录，逐一核对必需位置。
+    不适用条件：不导入应用，缺目录或不可读时终止。
+    """
 
     files = {}
     missing = {*PACKAGES, "打开灵枢.py"}
@@ -174,6 +181,11 @@ def sources(root):
 
 
 def dependencies(tree, package, modules, owner):
+    """功能名：提取可定位的导入和受限操作。
+    适用条件：已有语法树、所在包、已知模块名和调用方层次。
+    子功能：解析相对及延迟导入，标出需复核的内置操作、存储引用与文件访问。
+    不适用条件：不能追踪任意反射、运行时赋值或回调。
+    """
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -199,6 +211,10 @@ def dependencies(tree, package, modules, owner):
 
 
 def violation(modules, source, target, symbol):
+    """功能名：判断单条依赖是否越层。适用条件：使用规范化的来源、目标和符号。
+    子功能：核对层方向、受限库和存储边界，返回原因或空值。
+    不适用条件：不在这里消耗例外名额，也不判断多条边形成的环。
+    """
     owner = layer(source)
     if owner == "tool":
         return None
@@ -225,7 +241,29 @@ def violation(modules, source, target, symbol):
     return None
 
 
+def application_cycle(edges: list[tuple[str, str, str]]) -> tuple[str, ...]:
+    """功能名：找出工作台内的一条循环导入路径。
+    适用条件：已收集所有静态导入，包括同层和函数内的依赖。
+    子功能：按导入方到依赖方连边，无环时返回空元组，有环时返回首尾相同的路径。
+    不适用条件：不把外部库、旧运行时或工具算作工作台模块，不穷举所有环。
+    """
+    graph = TopologicalSorter()
+    for source, target, _ in edges:
+        if source.startswith("lingshu.") and target.startswith("lingshu."):
+            graph.add(target, source)
+    try:
+        graph.prepare()
+    except CycleError as exc:
+        return tuple(exc.args[1])
+    return ()
+
+
 def scan(files, exceptions=EXCEPTIONS):
+    """功能名：复核源码分层、例外使用和工作台循环依赖。
+    适用条件：源码按仓库相对路径给出，例外只允许每个精确符号使用一次。
+    子功能：登记模块，逐边判定，检查冗余例外，最后核对工作台有向图。
+    不适用条件：例外不能豁免循环导入，静态通过也不证明调用者有读取资格。
+    """
     modules = {}
     for path in files:
         name = path[:-3].replace("/", ".").removesuffix(".__init__")
@@ -253,10 +291,17 @@ def scan(files, exceptions=EXCEPTIONS):
                 where = f"{path}:{line} {target}" + (f".{symbol}" if symbol and target != "<file>" else "")
                 errors.append(f"{where} {reason}")
     errors.extend("stale layer exception: " + " ".join(edge) for edge in sorted(unused))
+    cycle = application_cycle(edges)
+    if cycle:
+        errors.append("application import cycle: " + " -> ".join(cycle))
     return modules, edges, errors
 
 
 def main():
+    """功能名：从命令行检查依赖。适用条件：可读的源码检出。
+    子功能：按需打印边及例外，报告异常和层间问题，返回进程状态。
+    不适用条件：不修改层规则或自动登记例外。
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--list", action="store_true", help="show layers, project imports and reviewed exceptions"

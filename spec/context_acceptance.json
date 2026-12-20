@@ -436,6 +436,7 @@
     "tests/test_model.py": "21ffeb666d6448d31df30d72483dc8cf38690aefe57020babd7c18ed5262d266",
     "tests/test_mutations.py": "df1ef10b994f52cf813011f69e37728435c97cb7bffe61ea33aa965b3aa51476",
     "tests/test_planner.py": "9bdd109ee13b7c920bca7276d026e4cfd73648afe442ac1b685f9470e9b671b1",
+    "tests/test_plugin_boundaries.py": "5833019d299962da97624fb08b8860285e179249a4bd924936186cb63da374dc",
     "tests/test_prediction_stats.py": "0ea4fa7ff8e0587cb1e4f8537a0619455a9ec4d6220c90e40ba32eb2490306b7",
     "tests/test_production_gate_line.py": "7bee9a327726c440ce9703c53a09c13d086254f48af8474f2e0bed2a64595d0b",
     "tests/test_project_recall.py": "df7f73c306ef5eba5f62217b5952f923f0bcba647d4df0873aa4bd74e1b28004",

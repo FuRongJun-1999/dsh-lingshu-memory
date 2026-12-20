@@ -11,7 +11,7 @@ from ..kernel.ledger import digest
 from ..kernel.model import check, key, text
 from .changes import _OPT_OUT, _TENTATIVE
 from .planning_rules import ZONE as ZONE  # 供旧样本复算使用，提取时取原话的偏移。
-from .search import clean
+from .matching import clean
 
 _DAY = re.compile(
     r"今天|明天|后天|明早|明晚|(?:这|本|下个?)(?:周|星期|礼拜)[一二三四五六日天]"

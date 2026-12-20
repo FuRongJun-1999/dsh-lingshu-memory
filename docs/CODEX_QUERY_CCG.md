@@ -127,15 +127,15 @@ flowchart LR
 
 ## 五　怎样按原题寻找候选
 
-[打开本节源码](../lingshu/plugins/search.py)
+[词面判据与读取器](../lingshu/plugins/matching.py) · [装配入口](../lingshu/plugins/search.py)
 
 | 完整函数名 | 验证方式 | 运行表现 |
 |---|---|---|
-| `lingshu.plugins.search.clean` | 给全角大写字母前后和中间加多处空格 | 结果为小写 a b，中间只保留一个空格 |
-| `lingshu.plugins.search.tokens` | 分解“工坊交接” | 得到工坊、坊交、交接三个片段 |
-| `lingshu.plugins.search.names_of` | 为文档指定一个标签和一个对象 | 依次得到标题、事项、标签、对象四项 |
-| `lingshu.plugins.search.lexical` | 给相同时间的两项分别设置题名全中和仅正文含词 | 完整题名的得分更高，两项都保留原编号 |
-| `lingshu.plugins.search.Shelf.rank` | 调用内置图书馆读取器检索下一步 | 得到 new 的匹配提议，未加入同名的另一事项记录 |
+| `lingshu.plugins.matching.clean` | 给全角大写字母前后和中间加多处空格 | 结果为小写 a b，中间只保留一个空格 |
+| `lingshu.plugins.matching.tokens` | 分解“工坊交接” | 得到工坊、坊交、交接三个片段 |
+| `lingshu.plugins.matching.names_of` | 为文档指定一个标签和一个对象 | 依次得到标题、事项、标签、对象四项 |
+| `lingshu.plugins.matching.lexical` | 给相同时间的两项分别设置题名全中和仅正文含词 | 完整题名的得分更高，两项都保留原编号 |
+| `lingshu.plugins.matching.Shelf.rank` | 调用内置图书馆读取器检索下一步 | 得到 new 的匹配提议，未加入同名的另一事项记录 |
 | `lingshu.plugins.search.builtins` | 传入 exact 与未定义的模式名 | 前者产生三个读取器，后者报 match_mode |
 | `lingshu.plugins.search.builtins.score` | 用 exact 查普通标题及两条相反的饮食描述 | 普通结果保留，方向不一致的描述只能作为待核候选 |
 

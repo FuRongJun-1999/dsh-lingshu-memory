@@ -1,6 +1,6 @@
 """Statements, hypotheses, objectives and reusable methods."""
 
-from .search import Shelf
+from .matching import Shelf
 
 LIBRARY = Shelf(
     "library",

@@ -7,7 +7,7 @@ from datetime import date, time
 from ..kernel import Note
 from . import appointment
 from .changes import _MENTION, _OPT_OUT, _TENTATIVE
-from .search import clean
+from .matching import clean
 
 _START = r"(?:^|[ ,。!、]|参加|去|那个|这次|下次|还有|关于|周[一二三四五六日天]|今天|明天|后天|取消)"
 _ACTIVITY = re.compile(

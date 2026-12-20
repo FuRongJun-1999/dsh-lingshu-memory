@@ -17,7 +17,8 @@ from .catalog_records import (
     file_change,
 )
 from .contact_records import short
-from .search import MATCH_MODES, clean
+from .matching import clean
+from .search import MATCH_MODES
 
 
 def _recipe(raw):

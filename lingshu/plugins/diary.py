@@ -1,6 +1,6 @@
 """Dated first-person observations and labelled trials."""
 
-from .search import Shelf
+from .matching import Shelf
 
 DIARY = Shelf(
     "diary",

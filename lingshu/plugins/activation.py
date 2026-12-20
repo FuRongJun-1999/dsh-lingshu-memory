@@ -11,7 +11,7 @@ from ..kernel.ledger import canonical, loads
 from ..kernel.model import check, instant, key, keys, text, valid_subject
 from ..kernel.turn_reads import ProjectionWindow, ReadBudget
 from . import planning_rules, verification
-from .search import clean
+from .matching import clean
 from .turn_signals import Lexicon, TopicIndex, explicit_topics, interpret
 from .turn_routes import Routes, marker as _marker
 

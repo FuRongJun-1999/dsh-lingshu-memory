@@ -8,7 +8,7 @@ from ..kernel.ledger import canonical, loads
 from ..kernel.review import applies, subjects
 from ..kernel.model import check, text
 from .context import line
-from .search import clean
+from .matching import clean
 
 MAX_KEYS = 6
 MAX_KEY_LENGTH = 64

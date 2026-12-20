@@ -182,3 +182,4 @@
 | stage-0.2-v139 | eb35dc8335249e2f693ddd704426084af8d020bd | 1684 | I0 | NOT_RUN/BLOCK | #139 原件编目、同义候选与旧标签预览。Windows 本机跳过 26 项，十项检查通过。未做生产验收 |
 | stage-0.2-v141 | 622e7add38064124024f0844e3aadcd7c0322f86 | 1698 | I0 | NOT_RUN/BLOCK | #141 受管会话联想与知识原件只读预检。Windows 本机跳过 26 项，十项检查通过。未做生产验收 |
 | stage-0.2-v143 | 3f5be15bf712cc6996ebb6d33b418c1c2dbb8fec | 1706 | I0 | NOT_RUN/BLOCK | #143 双库原件与结构对照、亲属归属。Windows 本机跳过 26 项，十项检查通过。未做生产验收 |
+| stage-0.2-v144 | bf1bfa962a7104ac474bc5f84ee43193fe9e8422 | 1711 | I0 | NOT_RUN/BLOCK | #144 中文复合问句查证与原文定位。Windows 本机跳过 26 项，十项检查通过。未做生产验收 |

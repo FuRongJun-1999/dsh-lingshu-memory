@@ -6,7 +6,7 @@ from collections import Counter
 from math import log1p
 
 from ..kernel.parts import Match
-from .search import clean, names_of
+from .matching import clean, lexical, names_of
 
 
 def _count_field(value, counts, wanted=None, weight=1):
@@ -61,8 +61,6 @@ def _rank(phrase, docs, at, pairs=()):
     q = clean(phrase)
     wanted = terms(phrase)
     if not wanted:
-        from .search import lexical
-
         return lexical(phrase, docs, at)
     rows = []
     seen = Counter()
@@ -111,8 +109,6 @@ def literal(phrase, docs, at):
     不适用条件：不拼合不同字段，不自动替换近义词。
     """
     q = clean(phrase)
-    from .search import lexical
-
     eligible = tuple(
         d for d in docs if any(q in clean(t) for t in (*names_of(d), d.body))
     )

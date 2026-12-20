@@ -11,7 +11,7 @@ from collections import defaultdict
 from ..kernel.model import check, key, text
 from .contact_records import Experience, Person, Relation, records
 from .network_paths import Link, walk
-from .search import clean
+from .matching import clean
 
 SOURCE_KINDS = {
     ("contacts", "profile"),

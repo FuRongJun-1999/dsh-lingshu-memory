@@ -12,7 +12,7 @@ from unicodedata import category
 from ..kernel import Change, Note, Rejected
 from ..kernel.ledger import canonical, digest, loads, sequence
 from ..kernel.model import check, key, keys, text
-from .search import clean
+from .matching import clean
 
 NETWORK_KINDS = ("person", "relation", "contact_item")
 KINDS = (*NETWORK_KINDS, "experience")
