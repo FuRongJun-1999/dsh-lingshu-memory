@@ -1,5 +1,7 @@
 // Only built-in UI labels and help belong here. Never look up a memory, tag,
 // plugin label or free-form server message by its text.
+/** 功能名：装配界面语言表。适用条件：首个语言定义了分组和必需键。
+ * 子功能：逐个核对语言、键集合与非空文字，冻结各表，缺少指定语言时选默认项。不适用条件：不翻译用户原话或填补残缺词条。 */
 export function createLocales(entries) {
   if (!Array.isArray(entries) || !entries.length) throw new Error('Missing UI language');
   const byLanguage = new Map();

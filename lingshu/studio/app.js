@@ -1,3 +1,4 @@
+import { indexRecords, pageRows, onExpand } from './record-list.js';
 import { whileSaving } from './panel-write.js';
 import { prepareView, mountView } from './pages.js';
 import { icon as i, esc as h, logo, landscape } from './icons.js';
@@ -10,11 +11,14 @@ import { bindLimits, exceptionLabel, summary as recallSummary } from './recall.j
 import { activeFilters, inherited, mountCatalog, upgradeNote } from './catalog.js';
 import { filingLabel, mountFiling } from './filing.js';
 
+/** 功能名：选页面节点。适用条件：已有工作台文档。子功能：取首个匹配元素。不适用条件：不等待异步挂载。 */
 const $ = (s) => document.querySelector(s),
   main = $('#main'),
   panel = $('#panel');
 const secret = $('meta[name="lingshu-session"]').content;
 const { errors, views, labels, origins, statuses, marks } = ui;
+/** 功能名：向本机提交一次操作。适用条件：会话已取得页面标记。
+ * 子功能：发送配置和参数，读回结果或带错误码的提示。不适用条件：不重试写入，不代替服务端核验。 */
 const api = async (op, params = {}) => {
   const response = await fetch('/api', {
     method: 'POST',
@@ -31,7 +35,6 @@ const api = async (op, params = {}) => {
 };
 let data = null,
   records = [],
-  byId = new Map(),
   page = ['#network', '#life', '#home', '#map', '#search', '#notebook', '#planner', '#working', '#episodes', '#events', '#heat'].includes(location.hash)
     ? location.hash.slice(1)
     : 'atlas',
@@ -62,10 +65,11 @@ let snapshotTime = 0,
 let checklistView = null, planner = {}, working = {}, episodeView = {}, eventView = {};
 let searchIntent=null, useHeat=true, usageView={};
 let trail = [];
-let revision = 0,
-  unmount = () => {},
-  timer,
-  detailSerial = 0;
+let { byId, caption, batchLabel, clearIndex } = indexRecords(records);
+let revision = 0, timer, detailSerial = 0;
+/** 功能名：初始化卸载回调。适用条件：尚未挂载任何页面。子功能：允许首次切页走统一清理流程。不适用条件：实际页面需自行登记释放动作。 */
+let unmount = () => {};
+/** 功能名：取当前双时间与版本。适用条件：已有会话状态。子功能：带上账本头、适用日和获知日。不适用条件：不刷新页面或查权。 */
 const context = () => ({ head: data.head, at: data.at, known: data.known });
 // 功能名：绑定热层操作的当前范围。
 // 适用条件：当前资料库和开关版本均已核对。
@@ -75,73 +79,83 @@ function heatPort() {
   const scope={...context(), config:data.config}, epoch=data.heat?.epoch;
   return input=>api('heat',{...scope,input:{...input,epoch}});
 }
+/** 功能名：保存一次编目调整。适用条件：持有人已选定原件及改动。
+ * 子功能：附当前视图和新的操作令牌请求修改。不适用条件：不依据推荐词自动保存。 */
 const catalogEdit = (input) =>
   api('catalog_edit', { ...context(), input, token: crypto.randomUUID() });
+/** 功能名：补充检索范围。适用条件：准备查阅详情。子功能：只在搜索页带入本次查询主体。不适用条件：不沿用离开前一页的检索主体。 */
 const readContext = () => ({
   ...context(),
   ...(page === 'search' && recallResult?.subject ? { subject: recallResult.subject } : {}),
 });
+/** 功能名：显示日期。适用条件：已有标准日期文本。子功能：取年月日，以点分隔。不适用条件：不转换时区。 */
 const pretty = (s) => s?.slice(0, 10).replaceAll('-', '.') || '';
+/** 功能名：显示时分。适用条件：时间文本含日期。子功能：按位置取时分，缺值留空。不适用条件：不计算持续时间。 */
 const clock = (s) => s?.slice(11, 16) || '';
+/** 功能名：判断当前活动条目。适用条件：卡片来自本次视图。子功能：要求生效且未归档。不适用条件：不判断正文能否调阅。 */
 const current = (r) => r.state === 'live' && !r.archived;
+/** 功能名：判断普通列表资格。适用条件：已核对卡片状态。子功能：另列仍有条件且未归档的条目。不适用条件：不把有条件视为已证实。 */
 const listed = (r) => current(r) || (!r.archived && r.state === 'conditional');
+/** 功能名：取部件开关。适用条件：快照已有部件表。子功能：按编号查是否启用。不适用条件：找不到不推定已开启。 */
 const on = (id) => data.plugins.find((p) => p.id === id)?.enabled;
+/** 功能名：取工作台当前日期。适用条件：已载入服务端时间。子功能：只截取日期部分。不适用条件：不改用浏览器本地时钟。 */
 const today = () => data.now.slice(0, 10);
+/** 功能名：判断回看状态。适用条件：两个查询日期均已选定。子功能：任一偏离服务端当天就进入回看逻辑。不适用条件：不核验时间参数合法性。 */
 const isPast = () => data.at !== today() || data.known !== today();
+/** 功能名：简写数值。适用条件：输入为有限数字。子功能：保留至多两位小数。不适用条件：不用于判定阈值。 */
 const fmt = (n) => Number(n.toFixed(2));
+/** 功能名：展示评分或区间。适用条件：已有分数上下界。子功能：相等显示单值，否则并列两端。不适用条件：不以中点替代未知评分。 */
 const scoreLabel = (s) => (s.low === s.high ? String(fmt(s.low)) : fmt(s.low) + '–' + fmt(s.high));
+/** 功能名：生成文字按钮。适用条件：动作和样式由页面指定。子功能：转义提示和标识，按需插图标。不适用条件：不直接发起请求。 */
 const btn = (act, text, icon, cls = '', id = '') =>
   `<button type="button" class="btn ${cls}" data-action="${act}" data-id="${h(id)}">${icon ? i(icon, 16) : ''}${h(text)}</button>`;
+/** 功能名：生成紧凑图标按钮。适用条件：可见空间有限。子功能：为鼠标提示和辅助阅读提供同一文字。不适用条件：不省略动作名称。 */
 const mini = (act, icon, label, id = '') =>
   `<button type="button" class="ib" aria-label="${h(label)}" title="${h(label)}" data-action="${act}" data-id="${h(id)}">${i(icon)}</button>`;
+/** 功能名：生成状态标记。适用条件：类别样式由页面提供。子功能：将可见文字转义后包入标签。不适用条件：不接收正文中的样式声明。 */
 const tag = (text, cls = '') => `<span class="tag ${cls}">${h(text)}</span>`;
+/** 功能名：区分记录所处状态。适用条件：本次卡片含争议和读取口径。
+ * 子功能：依次提示争议、归档、用途限制和可读情况。不适用条件：仅有依据不代表可公开原文。 */
 const stateTag = (r) => {
   if (r.dispute) return tag(`${ui.recall.group} ${r.dispute}`, 'amber');
   if (r.archived) return tag('已归档');
   if (r.use !== 'ready') return tag(statuses[r.use] || r.use, 'amber');
   return r.readable ? tag(statuses[r.belief], 'good') : tag('有据 · 调阅受限', 'amber');
 };
+/** 功能名：生成部件的导航标识。适用条件：输入是登记的部件号。
+ * 子功能：三种基础部件保留原号，其他部件加前缀。不适用条件：不以显示文字作编号。 */
 const navKey = (id) => (['diary', 'library', 'contacts'].includes(id) ? id : 'part:' + id);
+/** 功能名：找出当前部件。适用条件：已有导航位置。子功能：在部件表中按导航标识查找。不适用条件：通用页面可以没有对应部件。 */
 const activePart = () => data.plugins.find((p) => navKey(p.id) === page);
 // 功能名：取得当前页面名称。
 // 适用条件：导航和部件已初始化。
 // 子功能：区分工作记忆、经历核对、计划日历、分类总览和各部件。
 // 不适用条件：不以可见名称判断操作权限。
 const pageName = () => page === 'heat' ? '常用与最近' : page === 'events' ? '事件关系' : page === 'episodes' ? '经历核对' : page === 'working' ? '工作记忆' : page === 'planner' ? '计划日历' : page === 'search' && !phrase ? ui.catalog.title : activePart()?.label || views[page] || '我的记忆';
+/** 功能名：显示记录类型。适用条件：已知部件和类型号。
+ * 子功能：先查部件自有名称，再查通用表，最后保留编号。不适用条件：不根据名称推断处理方式。 */
 const kindLabel = (id, kind) => {
   const map = data.plugins.find((p) => p.id === id)?.labels || {};
   return Object.hasOwn(map, kind) ? map[kind] : Object.hasOwn(labels, kind) ? labels[kind] : kind;
 };
+/** 功能名：显示所属部件。适用条件：当前卡片有部件号。子功能：优先使用登记名称，缺省保留原号。不适用条件：不因此启用部件。 */
 const partName = (r) => data.plugins.find((p) => p.id === r.part)?.label || r.part;
+/** 功能名：绘制条目标识。适用条件：样式由内置类型选定。子功能：显示指定或默认图标。不适用条件：不显示记录全文。 */
 const tile = (kind, ic = kind) => `<span class="tile ${kind}">${i(ic, 19)}</span>`;
+/** 功能名：解释空白区域。适用条件：已知标题、原因和可选操作。
+ * 子功能：转义标题及提示，追加页面生成的按钮。不适用条件：不从条数猜测空缺原因。 */
 const empty = (title, help, action = '') =>
   `<div class="empty">${i('folder', 30)}<h3>${h(title)}</h3><p>${h(help)}</p>${action}</div>`;
-// Same-titled material and its derived entry can both be visible. Only add
-// the identifier when the batch alone cannot distinguish two choices.
-const titles = new Map();
-function indexTitles() {
-  titles.clear();
-  for (const { title, revision } of records) {
-    if (!titles.has(title)) titles.set(title, new Map());
-    const counts = titles.get(title);
-    counts.set(revision, (counts.get(revision) || 0) + 1);
-  }
-}
-function batchLabel(r) {
-  const sameBatch = titles.get(r.title)?.get(r.revision) > 1;
-  return `第 ${r.revision} 批` + (sameBatch ? ` · ${r.id}` : '');
-}
-function caption(id) {
-  const r = byId.get(id);
-  if (!r) return '依据不可用';
-  const counts = titles.get(r.title);
-  return counts.size > 1 || counts.get(r.revision) > 1 ? `${r.title} · ${batchLabel(r)}` : r.title;
-}
+/** 功能名：生成原件跳转。适用条件：已按当前视图建表。
+ * 子功能：仅在明确要求时打开复核详情，找不到只显示状态。不适用条件：不因有编号就放行读取。 */
 const jump = (id, inspect = false) =>
   byId.has(id)
     ? `<button class="jump" data-action="${inspect === true ? 'review-detail' : 'detail'}" data-id="${h(id)}">${i('link', 14)}${h(caption(id))}</button>`
     : tag('依据不可用', 'amber');
+/** 功能名：排列依据入口。适用条件：已有按序引用。子功能：逐一生成跳转或缺件提示。不适用条件：不提前取回正文。 */
 const references = (ids) => ids.map(jump).join('');
+/** 功能名：绘制记录列表项。适用条件：卡片已进入本次列表。
+ * 子功能：合并类型、标题、时间与状态，可读时才显示角色标记。不适用条件：不在列表内自动展开全文。 */
 const row = (
   r,
   sub = '',
@@ -149,67 +163,7 @@ const row = (
   <span class="grow"><strong>${h(r.title)}</strong><small>${h(sub || [partName(r), r.event, pretty(r.time) + ' ' + clock(r.time)].join(' · '))}</small></span>
   ${rankTag(r.usage)}${r.readable && marks[r.role] ? tag(marks[r.role], r.role === 'duty' ? 'amber' : 'violet') : stateTag(r)}${i('right', 15)}</button>`;
 
-// Render only a page of rows. The surrounding counts still describe the full set.
-function pageRows(host, entries, draw, size = 50) {
-  if (!host || !entries.length) return;
-  if (entries.length <= size) {
-    host.innerHTML = entries.map((entry) => draw(entry)).join('');
-    return;
-  }
-  // A disputed set is contiguous. Extend a page by the remaining members.
-  const pages = [];
-  let start = 0;
-  while (start < entries.length) {
-    let end = Math.min(start + size, entries.length);
-    const group = entries[end - 1].dispute;
-    while (group && end < entries.length && entries[end].dispute === group) end++;
-    pages.push([start, end]);
-    start = end;
-  }
-  const count = pages.length;
-  const controls = `<div class="row-pages">
-    <button type="button" class="ib" aria-label="上一页">${i('left', 15)}</button>
-    <select aria-label="跳到记录范围">${pages.map(([from, to], index) => `<option value="${index}">第 ${from + 1}–${to} 条</option>`).join('')}</select>
-    <small>共 ${entries.length} 条</small>
-    <button type="button" class="ib" aria-label="下一页">${i('right', 15)}</button></div>`;
-  host.innerHTML = controls + '<div class="paged-body"></div>' + controls;
-  const bars = [...host.querySelectorAll('.row-pages')];
-  const body = host.querySelector('.paged-body');
-  let index = 0;
-  function show(idx, move = false) {
-    index = idx;
-    body.innerHTML = entries
-      .slice(...pages[index])
-      .map((entry) => draw(entry))
-      .join('');
-    for (const bar of bars) {
-      bar.querySelector('select').value = String(index);
-      bar.firstElementChild.disabled = index === 0;
-      bar.lastElementChild.disabled = index === count - 1;
-    }
-    if (move) {
-      bars[0].querySelector('select').focus({ preventScroll: true });
-      bars[0].scrollIntoView({ block: 'start' });
-    }
-  }
-  for (const bar of bars) {
-    bar.firstElementChild.onclick = () => show(index - 1, true);
-    bar.lastElementChild.onclick = () => show(index + 1, true);
-    bar.querySelector('select').onchange = (e) => show(Number(e.target.value), true);
-  }
-  show(0);
-}
-
-function onExpand(section, entries, draw = row) {
-  if (!section) return;
-  section.ontoggle = () => {
-    if (section.open) {
-      pageRows(section.lastElementChild, entries, draw);
-      section.ontoggle = null;
-    }
-  };
-}
-
+/** 功能名：展示短时提示。适用条件：当前页面或侧栏已有提示区。子功能：覆盖上一条文字并重设计时。不适用条件：不把文字解释成页面代码。 */
 function notice(text) {
   const node = panel.open ? $('#panel-message') : $('#notice');
   if (!node) return;
@@ -218,12 +172,15 @@ function notice(text) {
   clearTimeout(timer);
   timer = setTimeout(() => node.classList.remove('show'), 3600);
 }
+/** 功能名：关闭详情或编辑面板。适用条件：退出当前查看。子功能：递增请求序号，清空回退路径和面板。不适用条件：不撤销已提交操作。 */
 function dismiss() {
   detailSerial++;
   trail = [];
   if (panel.open) panel.close();
   panel.innerHTML = '';
 }
+/** 功能名：呈现操作失败。适用条件：本机请求返回错误。
+ * 子功能：快照或配置过期、已暂停时关面板并重读，再显示提示。不适用条件：不自动重做失败写入。 */
 function fail(error) {
   if (['stale_snapshot', 'stale_settings', 'paused'].includes(error.code)) {
     dismiss();
@@ -231,15 +188,19 @@ function fail(error) {
   }
   notice(error.message || '无法连接本机工作台');
 }
+/** 功能名：显示对话面板。适用条件：内容由页面组件构造。子功能：切换宽度，预留反馈区，回到面板开头。不适用条件：不直接接收未转义原文。 */
 function showPanel(html, wide = false) {
   panel.className = wide ? 'editor' : 'drawer';
   panel.innerHTML = html + '<div role="status" id="panel-message"></div>';
   if (!panel.open) panel.showModal();
   panel.scrollTop = 0;
 }
+/** 功能名：生成面板标题栏。适用条件：有标题和可选的返回按钮。子功能：转义标题并附关闭操作。不适用条件：不处理返回路径。 */
 const panelHead = (title, back = '') =>
   `<div class="panel-head">${back}<h2 id="panel-title">${h(title)}</h2>${mini('dismiss', 'close', '关闭')}</div>`;
 
+/** 功能名：开关窄屏侧栏。适用条件：页面已有主区与导航。
+ * 子功能：同步可访问状态，打开时停用背景，关闭可还原焦点。不适用条件：不改变选中的页面。 */
 function menu(open, refocus = true) {
   document.body.classList.toggle('menu-open', open);
   document.querySelector('.page').inert = open;
@@ -256,6 +217,7 @@ window.matchMedia('(min-width:1001px)').addEventListener('change', (e) => {
 // 子功能：按部件挂接工作记忆、经历核对和日历，暂停时收起对应入口。
 // 不适用条件：不从导航推断任务数或验收进度。
 function renderRail() {
+  /** 功能名：生成侧栏入口。适用条件：页面标识已登记。子功能：输出图标、名称、可选数量和当前页标记。不适用条件：不凭按钮允许读写。 */
   const nav = (k, label = views[k], count = '') =>
     `<button data-action="view" data-id="${k}" class="nav-item ${page === k ? 'selected' : ''}" ${page === k ? 'aria-current="page"' : ''}>${i(k, 19)}${h(label)}<span>${count}</span></button>`;
   $('#rail').innerHTML =
@@ -294,6 +256,8 @@ function renderRail() {
   if ((page === 'search' && activeFilters(filters)) || ['life', 'network'].includes(page) || activePart())
     $('#find input').placeholder = ui.catalog.narrow;
 }
+/** 功能名：从当前位置打开检索。适用条件：用户提交词句或进入目录。
+ * 子功能：继承人物、部件或会话条件，仅为允许记录的新查询生成标识。不适用条件：回看与查旧版本不增加使用热度。 */
 function openCatalog(term) {
   if (page !== 'search') {
     filters = inherited(page, { life, atlas, network, active: activePart()?.id, data });
@@ -307,6 +271,8 @@ function openCatalog(term) {
   phrase = term;
   navigate('search');
 }
+/** 功能名：切换工作台位置。适用条件：目标页面已经选定。
+ * 子功能：收起侧栏和面板，换页时回顶，重画后聚焦主区。不适用条件：离开检索时不沿用旧版本开关。 */
 function navigate(next) {
   menu(false, false);
   if (next !== 'search') history = false;
@@ -355,8 +321,8 @@ async function load() {
     snapshotTime = started;
     data = d;
     records = d.records || [];
-    byId = new Map(records.map((r) => [r.id, r]));
-    indexTitles();
+    clearIndex();
+    ({ byId, caption, batchLabel, clearIndex } = indexRecords(records));
     // 换日期时保留正在查看的编号，换部件配置时清空。目录、关系图和详情随读取时点重新核对。
     if (!data.network || network.scope !== data.config) network = { scope: data.config };
     if (!data.life || life.scope !== data.config) life = { scope: data.config };
@@ -374,8 +340,7 @@ async function load() {
     unmount();
     dismiss();
     records = [];
-    byId.clear();
-    titles.clear();
+    clearIndex();
     menu(false, false);
     $('#time-ribbon').hidden = true;
     $('#top').replaceChildren();
@@ -385,6 +350,7 @@ async function load() {
   }
 }
 
+/** 功能名：显示带星期的日期。适用条件：输入是年月日。子功能：以本地正午格式化中文日期和星期。不适用条件：不据此认定事件所属时区。 */
 const dayLabel = (d) =>
   new Intl.DateTimeFormat('zh-CN', {
     year: 'numeric',
@@ -392,19 +358,27 @@ const dayLabel = (d) =>
     day: 'numeric',
     weekday: 'long',
   }).format(new Date(d + 'T12:00:00'));
+/** 功能名：生成翻日栏。适用条件：已取得当前日期及可查看上限。
+ * 子功能：给出前一天、日期框和可用时的后一天。不适用条件：不提供未来日期选项。 */
 const dates = () => `<div class="date-tools">
  ${mini('prev', 'left', '前一天')}<label class="date-field">${i('calendar', 16)}<input type="date" id="at" aria-label="查看哪一天" min="1900-01-01" max="${today()}" value="${data.at}"></label>
  ${data.at < today() ? mini('next', 'right', '后一天') : ''}
  ${data.at !== today() ? btn('today', '今天', '', 'subtle') : ''}
  </div>`;
+/** 功能名：显示当时已知选项。适用条件：查看指定日期。子功能：反映获知日是否随查看日变化。不适用条件：不改变事实生效日。 */
 const timeChoice = () =>
   `<label class="check"><input type="checkbox" id="as-known" ${asKnown ? 'checked' : ''}>只用当日已知材料</label>`;
+/** 功能名：显示旧版本开关。适用条件：列表允许查看历史。子功能：复现当前选择。不适用条件：不在此处恢复归档条目。 */
 const archive = () =>
   `<label class="check"><input type="checkbox" id="history" ${history ? 'checked' : ''}>含归档与旧版本</label>`;
+/** 功能名：生成页面标题。适用条件：已备好标题与说明。子功能：转义两段文字，附上本页生成的工具。不适用条件：不接收正文作为控件。 */
 const heading = (title, desc, tools = '') =>
   `<div class="heading"><div><h1>${h(title)}</h1><p>${h(desc)}</p></div>${tools}</div>`;
 
+/** 功能名：展示材料缺失的影响。适用条件：工作台已有抽去材料的估算。
+ * 子功能：分开列出责任、纪念、待核与未计价项，标出已知净节省。不适用条件：不为感受或未知代价代填数值。 */
 function impacts(value) {
+  /** 功能名：列出一类受影响条目。适用条件：同类编号已归组。子功能：只显示有条目的组并给出原件入口。不适用条件：不补造缺少的引用。 */
   const each = (name, ids, cls) =>
     ids.length
       ? `<div class="impact-item ${cls}"><small>${name}</small><div class="cluster">${references(ids)}</div></div>`
@@ -423,6 +397,8 @@ function impacts(value) {
  <div class="money"><span>保留这些材料的已知净节省</span><b>${fmt(value.minutes)} 分钟</b></div>
  <p class="muted tiny">仅含已填的重复使用机会、重建、核验与维护费。责任和感受单列。</p>`;
 }
+/** 功能名：绘制待复核入口。适用条件：收到知识或技能的复核摘要。
+ * 子功能：区分试验变化、依据缺口和仍可用的替代路线。不适用条件：不凭一个失效前提否定全部路线。 */
 function pendingRow(item) {
   const skill = item.name !== undefined;
   const label = skill ? item.name : byId.get(item.id)?.title;
@@ -444,6 +420,8 @@ function pendingRow(item) {
     ${i('right', 15)}</button>`;
 }
 
+/** 功能名：整理选定日的回顾。适用条件：当天摘要与卡片来自同一快照。
+ * 子功能：列出复核项、经历、评分有重叠的候选和约定。不适用条件：不把评分上界当成实际影响。 */
 function home() {
   const pending = [
     ...data.followups.entries.filter((x) => x.status === 'review'),
@@ -473,6 +451,8 @@ function home() {
   const next = records
     .filter((r) => current(r) && r.kind === 'promise' && r.due)
     .sort((a, b) => Date.parse(a.due) - Date.parse(b.due));
+  /** 功能名：绘制回顾中的一组经历。适用条件：组中至少有一条当前记录。
+   * 子功能：优先选消息作为详情入口，标出组内需留意的使用状态。不适用条件：不把多条原件合并写回。 */
   const line = (group) => {
     const r = group.find((t) => t.kind === 'message') || group[0],
       warn = group.find((m) => m.use !== 'ready');
@@ -532,7 +512,7 @@ function home() {
     }
     </div>
   </div>`;
-  pageRows($('.timeline-items'), entries, line);
+  if (entries.length) pageRows($('.timeline-items'), entries, line);
   pageRows($('#ev-pending-list'), pending, pendingRow, 4);
   onExpand($('.more-candidates'), candidates.slice(1), (r) =>
     row(r, '印象 ' + scoreLabel(r.score)),
@@ -554,6 +534,7 @@ async function list(serial) {
     main.innerHTML = `<section class="paper recall-review" role="status">${h(ui.recall.checking)}</section>`;
     const browse = !phrase && order === 'all';
     const base = { ...context(), history, filters };
+    /** 功能名：请求基础搜索。适用条件：检索范围和预算已定。子功能：把本轮词句、模式、顺序及上限传给查询端。不适用条件：不附加热度操作。 */
     const plain=()=>api('find', { ...base, phrase, mode, order, ...recallLimits });
     const token=searchIntent;
     searchIntent=null;
@@ -633,11 +614,14 @@ async function list(serial) {
         if (serial === revision) fail(error);
       }
     },
+    /** 功能名：更新当前筛选。适用条件：目录返回新条件及可选词句。子功能：替换条件后重新显示。不适用条件：不自动保存为常用检索。 */
     change(next, query = phrase) {
       filters = next;
       phrase = query;
       render();
     },
+    /** 功能名：恢复已保存的检索。适用条件：目录已经核对条件格式。
+     * 子功能：复原顺序和历史选择，仅在当日且可记热度时登记新查询。不适用条件：不恢复旧查询的原件列表。 */
     restore(saved) {
       ({ filters, phrase, mode, order, history } = saved);
       searchIntent=data.heat?.enabled && phrase && !isPast() && !history ? crypto.randomUUID() : null;
@@ -654,9 +638,11 @@ async function list(serial) {
     searchIntent=submit ? crypto.randomUUID() : recallResult.ticket || null;
     render();
   });
-  pageRows($('.paper.list'), shown, row);
+  if (shown.length) pageRows($('.paper.list'), shown, row);
 }
 
+/** 功能名：展开一次试验的明细。适用条件：存在本条记录的试验材料。
+ * 子功能：展示分组、事前条件、实际结果和可对应的候选数变化。不适用条件：不为无对应学习步骤的记录推算信息量。 */
 function trialFacts(r, t) {
   if (!t) return '';
   const split = { learn: '学习', check: '独立复核', transfer: '换任务' }[t.split];
@@ -677,13 +663,17 @@ function trialFacts(r, t) {
   </section>`;
 }
 
+/** 功能名：切换到笔记。适用条件：已有本次笔记选择或需要清空。子功能：替换选择后进入笔记页。不适用条件：不创建新笔记。 */
 function openBook(choice = {}) {
   notebook = choice;
   navigate('notebook');
 }
+/** 功能名：装配笔记页所用接口。适用条件：当前快照可读。
+ * 子功能：固定配置、版本与双时间，提供查看、保存和会话目录操作。不适用条件：不允许迟到的结果更新新页面。 */
 function notebookContext() {
   const snapshot = { config: data.config, ...context() };
   const serial = revision;
+  /** 功能名：提交笔记页操作。适用条件：参数来自当前笔记视图。子功能：附固定快照交给工作台。不适用条件：不悄悄换到最新版本重试。 */
   const request = (input) => api('work', { ...snapshot, input });
   return {
     main, panel, data, byId, state: notebook, past:isPast(), request,
@@ -702,6 +692,7 @@ function notebookContext() {
 // 子功能：区分缺证与未接入，按失败位置回查依据。
 // 不适用条件：不接受页面提交的证明。
 function trustPanel(t) {
+  /** 功能名：呈现复核时间。适用条件：原时间字符串带日期。子功能：分隔日期、时间与偏移，转义显示。不适用条件：不转换原时区。 */
   const stamp = value => h(value.replace('T', ' ').replace(/([+-]\d\d:\d\d)$/, ' $1'));
   const local = {
     eligible: '本事项依据齐全', outside: '本事项内找不齐依据', basis: '缺少可调阅的依据',
@@ -921,7 +912,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
       }
     };
   }
-  onExpand(panel.querySelector('.related'), associated);
+  onExpand(panel.querySelector('.related'), associated, row);
   if (d.impact)
     panel.querySelectorAll('[data-scope]').forEach(
       (el) =>
@@ -948,6 +939,8 @@ const skillStatus = {
   schema: '条件定义不一致',
 };
 let checkedFields = null;
+/** 功能名：检阅方法和技能。适用条件：已取得各版本的试验摘要。
+ * 子功能：区分学习、独立核验和换任务试验，允许时逐项核对本次条件。不适用条件：不由条件齐全推定本次交付完成。 */
 function skills() {
   checkedFields = null;
   const group = data.skills;
@@ -977,6 +970,7 @@ function skills() {
         `<button class="option ${n === activeSkill ? 'chosen' : ''}" data-action="skill" data-id="${n}">${tile('library', 'skills')}<span class="grow"><b>${h(k.name)}</b><small>${h(k.version)} · ${h(skillStatus[k.status])}</small></span>${i('right', 16)}</button>`,
     )
     .join('');
+  /** 功能名：生成试验依据的折叠区。适用条件：已按试验用途分组。子功能：标出材料数并保留展开位置。不适用条件：不提前加载每条原文。 */
   const proof = (label, ids) =>
     `<details class="block trial-group"><summary>${label} · ${ids.length} 条</summary><div></div></details>`;
   main.innerHTML =
@@ -1026,6 +1020,7 @@ function skills() {
     );
   if (!tryNow) return;
   let token = 0;
+  /** 功能名：撤下上一次试用结果。适用条件：用户正在编辑技能条件。子功能：更新序号，清空已核条件与提示。不适用条件：不撤销原始试验。 */
   const clear = () => {
     token++;
     checkedFields = null;
@@ -1104,6 +1099,8 @@ function handover() {
   const form = $('#bundle'),
     report = $('#receipts');
   let seq = 0;
+  /** 功能名：重算交接材料。适用条件：交接表的主题和预算有效。
+   * 子功能：按本次参数取材，核对响应顺序，再按总容量预览附有出处的材料。不适用条件：不因预览成功将任务结案。 */
   const compute = async () => {
     const id = ++seq;
     if (!form.checkValidity() || !form.elements.topic.value.trim()) {
@@ -1224,6 +1221,8 @@ function chatBudget() {
     </section>`;
 }
 
+/** 功能名：管理本次工作台设置。适用条件：宿主已给出部件状态。
+ * 子功能：显示停启和材料档位，根据当前选择预览会话原话。不适用条件：不删除停用部件的账本。 */
 function plugins() {
   main.innerHTML =
     heading('插件管理', '停用后不再从该部件取材。已知的撤回和反证仍然有效。') +
@@ -1283,10 +1282,12 @@ function plugins() {
   };
 }
 
+/** 功能名：定位到人物经历。适用条件：已选起点或相关原件。子功能：带入当前配置、来源和查看方式。不适用条件：不自动确认参与关系。 */
 function openLife(start, source, inference = false, annotate = false) {
   life = { scope: data.config, start, source, inference, annotate };
   navigate('life');
 }
+/** 功能名：定位到人物关系。适用条件：已选人物或关联事项。子功能：用当前配置建立双向浏览起点。不适用条件：不把关联当成双方互认。 */
 function openNetwork(start, matter) {
   network = { scope: data.config, start, matter, direction: 'both' };
   navigate('network');
@@ -1316,6 +1317,8 @@ function watchDates(next) {
     checking = false,
     pending = false,
     active = true;
+  /** 功能名：核对下一次时间边界。适用条件：页面仍活动且未打开编辑面板。
+   * 子功能：合并并发请求，向服务端对时，到期后重新读取。不适用条件：不在后台替用户提交表单。 */
   async function recheck() {
     if (!active) return;
     if (document.hidden || document.querySelector('dialog[open]')) return;
@@ -1342,9 +1345,12 @@ function watchDates(next) {
       }
     }
   }
+  /** 功能名：恢复页面对时。适用条件：页面重新可见或面板已关闭。子功能：在前台触发一次边界核对。不适用条件：不在隐藏时轮询。 */
   function resume() {
     if (!document.hidden) recheck();
   }
+  /** 功能名：预约一次对时。适用条件：已估算下一次等待时长。
+   * 子功能：取消旧计时器，到时重核服务端时间。不适用条件：不以本地计时器认定到期。 */
   function schedule(wait) {
     clearTimeout(timer);
     timer = setTimeout(() => {
@@ -1365,6 +1371,8 @@ function watchDates(next) {
 }
 // Both contact views share one request scope, including the view's date,
 // config and head. Late imports may not paint another page.
+/** 功能名：打开人物专页。适用条件：已选择经历或关系页面。
+ * 子功能：装入对应脚本，复查导航序号后传入本次条件和操作接口。不适用条件：离开后不接管主区。 */
 async function mountContacts(view, serial) {
   const query = context();
   const personal = view === 'life';
@@ -1661,8 +1669,7 @@ async function configure(enabled, paused) {
   dismiss();
   if (paused) {
     records = [];
-    byId.clear();
-    titles.clear();
+    clearIndex();
     evolution = {};
     phrase = '';
     topic = '';

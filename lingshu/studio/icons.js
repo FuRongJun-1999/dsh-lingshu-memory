@@ -53,6 +53,8 @@ const paths = {
   refresh: 'M4 9a8 8 0 0 1 14-3l2 3m0-6v6h-6M20 15A8 8 0 0 1 6 18l-2-3m0 6v-6h6',
   addnote: 'M12 4H4v16h16v-8M9 15l1-4 9-9 3 3-9 9z',
 };
+/** 功能名：取本机图标。适用条件：调用方给出图标名和显示尺寸。
+ * 子功能：仅查内置路径，未登记时用纸张图标。不适用条件：不以图标替代按钮的文字说明。 */
 export const icon = (name, size = 18) =>
   '<svg class="ico" width="' +
   size +
@@ -61,6 +63,8 @@ export const icon = (name, size = 18) =>
   '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
   (Object.hasOwn(paths, name) ? paths[name] : paths.paper) +
   '"/></svg>';
+/** 功能名：转义界面文字。适用条件：文字将写入页面文本或有引号的属性。
+ * 子功能：空值显示为空，处理尖括号、引号和与号等字符。不适用条件：不处理网址、脚本或样式语法。 */
 export const esc = (v) =>
   String(v ?? '')
     .replaceAll('&', '&amp;')
@@ -72,7 +76,9 @@ export const logo =
   '<svg viewBox="0 0 44 44" width="38" height="38" fill="none" aria-hidden="true"><rect width="44" height="44" rx="13" fill="#196b58"/><path d="M9 31c5-1 8-5 9-11S23 9 32 9c-1 11-7 16-15 18M10 14c6 0 8 1 10 5m-3 9c5 3 10 1 16-4-2 8-10 14-17 8" stroke="#e9f4df" stroke-width="2.3" stroke-linecap="round"/><circle cx="31" cy="15" r="2.5" fill="#ffdb91"/></svg>';
 
 // A small landscape drawn entirely in local vector paths. No remote images or fonts.
+/** 功能名：生成回顾页风景。适用条件：当前页面需要内置插画。子功能：组合本地绘图路径与树木位置。不适用条件：不请求外部图像或字体。 */
 export function landscape() {
+  /** 功能名：排列松树。适用条件：已给定画面位置和颜色。子功能：按各点的位置与比例生成树形路径。不适用条件：不读记忆条目。 */
   const pines = (points, col) =>
     points
       .map(
