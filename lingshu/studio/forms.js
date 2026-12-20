@@ -4,13 +4,20 @@ import { exceptionFields } from './recall.js';
 import { mountFiling } from './filing.js';
 import { upgradeNote } from './catalog.js';
 
+/** 功能名：绘制一个可选项。适用条件：已有编号、可见名称与选中标记。
+ * 子功能：转义名称和编号后按标记选中。不适用条件：不把显示名称当作提交值。 */
 const option = (v, label, sel = false) =>
   `<option value="${h(v)}" ${sel ? 'selected' : ''}>${h(label)}</option>`;
+/** 功能名：绘制下拉选择。适用条件：选项与初值由表单指定。子功能：按给定顺序取名称，缺名称时保留原值。不适用条件：不添加未列出的值。 */
 const pick = (name, values, selected, labels) =>
   `<select name="${name}">${values.map((x) => option(x, labels[x] || x, x === selected)).join('')}</select>`;
+/** 功能名：生成可省略的估计值输入。适用条件：预估成本或机会有非负上界。
+ * 子功能：设定范围和任意小数步长，缺值留白。不适用条件：不把尚未估计填作零。 */
 const num = (name, label, val = '', max = 10000000) =>
   `<label>${label}<input type="number" name="${name}" value="${val ?? ''}" min="0" max="${max}" step="any" placeholder="未估计"></label>`;
 
+/** 功能名：核对即将生效的治理操作。适用条件：已取得当前卡片和动作。
+ * 子功能：显示本次对象和影响，只接受明确肯定的返回值。不适用条件：不在确认框内写账本。 */
 export function confirmAction(action, card, language) {
   const text = locales.select(language);
   const { questions, operations, buttons } = text;
@@ -70,6 +77,8 @@ export function mountForm({
     notice('补充反证需要先启用日记或图书馆');
     return;
   }
+  /** 功能名：列出普通登记类别。适用条件：已有本次启用的部件。
+   * 子功能：从登记类别排除专用的试验入口。不适用条件：不改变部件允许的底层类型。 */
   const kinds = (p) => p.kinds.filter((k) => k !== 'trial');
   const initialKind = editing
     ? old.kind
@@ -175,10 +184,13 @@ export function mountForm({
   );
   const form = panel.querySelector('#write'),
     f = form.elements;
+  /** 功能名：查找登记控件。适用条件：当前表单已挂载。子功能：只搜索本表单内首个匹配元素。不适用条件：不触及其他编辑器。 */
   const $ = (s) => form.querySelector(s);
   const readFiling = mountFiling($('#write-filing'), () => api('catalog', { head:data.head }),
     continuation ? {session:continuation, objects:[], collections:[], purposes:[], tags:[]} : undefined);
+  /** 功能名：读取可选估计。适用条件：字段允许空值。子功能：空值返回未估，零保留为零。不适用条件：不验证成本口径。 */
   const optional = (x) => (f[x]?.value ? Number(f[x].value) : null);
+  /** 功能名：展示表单问题。适用条件：输入需纠正或写入需重核。子功能：以纯文本提示并标记警示样式。不适用条件：不自动重试提交。 */
   const show = (s) => {
     $('#hint-edit').textContent = s;
     $('#hint-edit').className = 'danger-text';
@@ -240,9 +252,14 @@ export function mountForm({
       }, 320);
     });
   }
+  const hint = $('#hint');
+  let hintVersion = 0;
   let forced = false;
   let original = { role: f.role.value, origin: f.origin.value };
+  /** 功能名：联动类别与可填字段。适用条件：用户已选定记录类别。
+   * 子功能：撤销旧日期建议，切换期限、情绪、成本输入，出入约定模式时保存或还原角色与来源。不适用条件：不替用户决定约定日期。 */
   function typeChange() {
+    resetHints();
     const k = f.kind.value;
     $('#promise').hidden = k !== 'promise';
     $('#feeling').hidden = k !== 'message';
@@ -273,11 +290,25 @@ export function mountForm({
     typeChange();
   };
   f.kind.onchange = typeChange;
+  // 功能名：撤下旧的日期备选。
+  // 适用条件：用户修改期限说法、切换记录类别或重新查询。
+  // 子功能：推进请求序号，清空候选按钮和说明。
+  // 不适用条件：不改动已选定的期限。
+  function resetHints() {
+    hintVersion++;
+    hint.replaceChildren();
+  }
+  f.phrase.oninput = resetHints;
   $('#calc-day').onclick = async () => {
+    resetHints();
+    const version = hintVersion;
+    const phrase = f.phrase.value.trim();
+    /** 功能名：验收日期建议。适用条件：查询已有结果。子功能：比对表单、类别、序号和说法。不适用条件：不确认期限。 */
+    const active = () => form.isConnected && version === hintVersion &&
+      f.kind.value === 'promise' && f.phrase.value.trim() === phrase;
     try {
-      const r = await api('hint', { phrase: f.phrase.value.trim() });
-      if (!form.isConnected) return;
-      const hint = $('#hint');
+      const r = await api('hint', { phrase });
+      if (!active()) return;
       hint.textContent = r.options.length
         ? '候选日期，选择后仍需确认期限。'
         : '日期不明确，请直接填写。';
@@ -287,14 +318,16 @@ export function mountForm({
         b.className = 'btn';
         b.textContent = val;
         b.onclick = () => {
-          f.due.value = val + 'T' + (f.due.value.slice(11, 16) || '09:00');
+          if (active()) f.due.value = val + 'T' + (f.due.value.slice(11, 16) || '09:00');
         };
         hint.append(b);
       }
     } catch (e) {
-      fail(e);
+      if (active()) fail(e);
     }
   };
+  /** 功能名：编辑多组依据。适用条件：表单中已备有可选卡片和各组编号。
+   * 子功能：同组内去重并支持增减原件或整组。不适用条件：不判定该组已满足读取条件。 */
   function drawPaths() {
     $('#paths').innerHTML = ids
       .map(
@@ -348,6 +381,8 @@ export function mountForm({
       }
     };
   } else {
+    /** 功能名：添加一条试验条件。适用条件：当前正在登记试验。
+     * 子功能：最多八行，允许填写名称、观察值并单独移除。不适用条件：不代选未知条件。 */
     function addField(key = '', initial = '') {
       const root = $('#conditions');
       if (root.children.length >= 8) return;
@@ -402,6 +437,7 @@ export function mountForm({
   }
   form.onsubmit = async (event) => {
     event.preventDefault();
+    if (!form.isConnected || form.inert || $('#save').disabled) return;
     if (ids.some((p) => !p.size)) {
       show('每组至少选一条依据，或移除空组。');
       return;
@@ -412,6 +448,8 @@ export function mountForm({
         : f.time.value === now.slice(0, 16)
           ? now
           : f.time.value + ':00' + zone;
+    /** 功能名：读取单个文本控件。适用条件：表单已通过浏览器约束。
+     * 子功能：按字段名取值并去掉两端空白。不适用条件：不用于需要保留空白的原文。 */
     const value = (x) => f[x].value.trim();
     const k = f.kind.value;
     const n = {

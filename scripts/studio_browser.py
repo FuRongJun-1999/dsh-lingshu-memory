@@ -1387,6 +1387,102 @@ class BrowserTests(unittest.TestCase):
         expect(self.q(".map-card.target")).to_contain_text("样本目标")
         expect(self.q(".gate.clear")).to_have_count(4)
 
+    def test_write_waits_for_receipt_before_dismissal(self):
+        """功能名：在日记写入回执到达前保护当前表单。
+        适用条件：服务端已保存原件，浏览器尚未收到确认。
+        子功能：按退出键，检查重复提交和修改草稿的控件，核对回执到达后只新增一次。
+        不适用条件：不模拟持久化掉电或判断网络超时后的回收。
+        """
+        self.edit_new("diary", "event", "等回执", "这是刚才的那一页。", "交接")
+        seen, send = self.delay_reply("write")
+        self.q("#save").click()
+        self.assertTrue(seen.wait(4))
+        head = self.session.store.read().head
+        try:
+            self.page.keyboard.press("Escape")
+            expect(self.q("#write")).to_be_visible(timeout=1500)
+            expect(self.q("#write")).to_have_attribute("aria-busy", "true")
+            expect(self.q("#panel .panel-head button")).to_be_disabled()
+            self.assertTrue(self.q("#write").evaluate("form => form.inert"))
+            expect(self.q("#save")).to_be_disabled()
+        finally:
+            send.set()
+        expect(self.q("#write")).to_have_count(0)
+        expect(self.q(".entry").filter(has_text="等回执")).to_have_count(1)
+        self.assertEqual(head, self.session.store.read().head)
+        self.edit_new("diary", "event", "第二页", "这次可以退出。", "交接")
+        self.page.keyboard.press("Escape")
+        expect(self.q("#write")).to_have_count(0)
+
+    def test_newer_deadline_hint_takes_precedence(self):
+        """功能名：先后查询不同期限时只呈现最后一次的候选。
+        适用条件：先问明天，再问后天，第一份结果最后到达。
+        子功能：用同一表单接收两份回复，核对日期、手动选定的时间以及后续更改。
+        不适用条件：不让候选自行改写已经确认的期限。
+        """
+        self.edit_new("contacts", "promise", "还伞", "一起商量归还日期。", "天气")
+        seen, send = self.delay_reply("hint")
+        phrase = self.q("[name=phrase]")
+        phrase.fill("明天")
+        self.button("查日期")
+        self.assertTrue(seen.wait(4))
+        try:
+            phrase.fill("后天")
+            self.button("查日期")
+            self.button("2026-12-17")
+            with self.page.expect_response(
+                lambda r: r.url.endswith("/api") and r.request.post_data_json.get("op") == "hint"
+            ) as reply:
+                send.set()
+            self.assertEqual(reply.value.json()["options"], ["2026-12-16"])
+        finally:
+            send.set()
+        expect(self.q("[name=due]")).to_have_value("2026-12-17T09:00")
+        expect(self.q("#hint button")).to_have_text("2026-12-17")
+        phrase.fill("大后天")
+        expect(self.q("#hint")).to_be_empty(timeout=1500)
+        expect(self.q("[name=due]")).to_have_value("2026-12-17T09:00")
+
+    def test_deadline_hint_is_removed_when_kind_changes(self):
+        """功能名：撤下不适用于新类别的日期建议。
+        适用条件：约定表单已取回一个日期，随后切换类别并切回。
+        子功能：核对候选在切换时清空，未选择的期限保持空白。
+        不适用条件：不更改已经写入的约定。
+        """
+        self.edit_new("contacts", "promise", "归还", "帮忙带回。", "借阅")
+        self.q("[name=phrase]").fill("明天")
+        self.button("查日期")
+        expect(self.q("#hint button")).to_have_text("2026-12-16")
+        self.q("[name=kind]").select_option("preference")
+        self.q("[name=kind]").select_option("promise")
+        expect(self.q("#hint")).to_be_empty(timeout=1500)
+        expect(self.q("[name=due]")).to_have_value("")
+
+    def test_wait_for_archive_receipt_in_the_original_drawer(self):
+        """功能名：已确认的归档在原详情中等待回执。
+        适用条件：使用者已在二次确认对话框中同意归档。
+        子功能：核对回执未到时无法误退，完成后恢复日记新建和关闭。
+        不适用条件：不将退出键理解为撤销已提交的归档。
+        """
+        self.q(".entry[data-id=sky]").click()
+        self.button("归档")
+        seen, send = self.delay_reply("write")
+        self.button("确认归档")
+        self.assertTrue(seen.wait(4))
+        try:
+            self.page.keyboard.press("Escape")
+            expect(self.q("#panel")).to_be_visible(timeout=1500)
+            expect(self.q("#panel-message")).to_contain_text("回执")
+            expect(self.q("#panel .panel-body")).to_have_attribute("aria-busy", "true")
+        finally:
+            send.set()
+        expect(self.q("#panel")).to_be_hidden()
+        expect(self.q(".entry[data-id=sky]")).to_have_count(0)
+        self.q("[data-action=new]").click()
+        expect(self.q("#write")).to_be_visible()
+        self.page.keyboard.press("Escape")
+        expect(self.q("#panel")).to_be_hidden()
+
     def test_pledge_deadline_and_preference(self):
         self.edit_new("contacts", "promise", "归还绘本", "我明天还书。", "借书")
         self.q("[name=phrase]").fill("明天")
@@ -1403,6 +1499,11 @@ class BrowserTests(unittest.TestCase):
         expect(self.q(".promise").filter(has_text="归还绘本")).to_have_count(0)
 
     def test_two_tabs_keep_the_unsaved_draft(self):
+        """功能名：另一页面改动后保留本页尚未保存的草稿。
+        适用条件：两个窗口读同一账本，另一窗口先提交归档。
+        子功能：核对旧表单只允许复制或退出，主动刷新后读取新状态。
+        不适用条件：不自动将旧草稿套用到新版本。
+        """
         other = self.page_at_home()
         self.edit_new("diary", "event", "一条本地草稿", "这句话需要留下。", "写作")
         other.locator(".entry[data-id=sky]").click()
@@ -1414,6 +1515,8 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("#hint-edit")).to_contain_text("复制")
         expect(self.q("[name=body]")).to_have_value("这句话需要留下。")
         expect(self.q("#save")).to_be_disabled()
+        self.assertFalse(self.q("#write").evaluate("form => form.inert"))
+        expect(self.q("#panel .panel-head button")).to_be_enabled()
         self.button("已复制，刷新资料")
         expect(self.q("#write")).to_have_count(0)
         expect(self.q(".primary-jump")).to_contain_text("读书会改到四点")
@@ -3162,12 +3265,20 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("#bio-notes")).not_to_contain_text("记录者")
         self.assertEqual(self.session.store.read().head, head)
 
-    def delay_life_reply(self, op):
+    def delay_reply(self, op):
+        """功能名：暂停第一份指定操作的回执。
+        适用条件：当前测试有独立的合成会话。
+        子功能：待真实处理完成才挂起一次响应，返回到达和放行信号。
+        不适用条件：不阻塞后续请求，不改动结果。
+        """
         request = self.session.request
         seen, send = threading.Event(), threading.Event()
         self.addCleanup(send.set)
 
         def delayed(data):
+            """功能名：按类型延迟响应。适用条件：会话正在执行本轮合成请求。
+            子功能：先调用原处理器，只在第一次匹配后限时等待。不适用条件：不持有业务锁等待浏览器。
+            """
             result = request(data)
             if data["op"] == op and not seen.is_set():
                 seen.set()
@@ -3179,7 +3290,7 @@ class BrowserTests(unittest.TestCase):
 
     def test_life_late_original_cannot_overwrite_new_diary_draft(self):
         self.life_example()
-        seen, send = self.delay_life_reply("detail")
+        seen, send = self.delay_reply("detail")
         self.q("[data-life-open=life-demo-scan]").click()
         self.assertTrue(seen.wait(4))
         try:
@@ -3198,7 +3309,7 @@ class BrowserTests(unittest.TestCase):
     def test_life_late_save_cannot_dismiss_a_different_form(self):
         self.life_example()
         self.diary_draft()
-        seen, send = self.delay_life_reply("work")
+        seen, send = self.delay_reply("work")
         self.button("保存日记与角色")
         self.assertTrue(seen.wait(4))
         try:

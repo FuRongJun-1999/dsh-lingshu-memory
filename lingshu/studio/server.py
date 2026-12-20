@@ -14,6 +14,7 @@ MAX_BODY = 262_144
 ASSETS = {
     "app.js": "text/javascript",
     "pages.js": "text/javascript",
+    "panel-write.js": "text/javascript",
     "atlas.css": "text/css",
     "atlas.js": "text/javascript",
     "catalog.css": "text/css",
