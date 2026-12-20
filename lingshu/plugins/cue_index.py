@@ -52,6 +52,12 @@ class CueIndex:
         if len(query.core) < 2 or len(query.folded) < 2:
             return self.ids
         positions = set(self.scan)
+        if query.compound:
+            # 每条满足条件的原件必含这些双字。先看最短的倒排表，随后仍逐条复核。
+            rare = min(
+                (self.posts.get(k, ()) for k in query.compound.anchors()), key=len
+            )
+            positions.update(_positions(rare))
         for q in {query.core, query.folded}:
             first = self.posts.get(q[:2], ())
             last = self.posts.get(q[-2:], ())

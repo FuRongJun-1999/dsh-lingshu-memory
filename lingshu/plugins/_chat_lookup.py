@@ -5,7 +5,7 @@ from heapq import nlargest
 from math import fsum, log, log1p
 import re
 
-from ._chat_association import restricted
+from ._chat_association import _CORRECT, _WITHDRAW, restricted
 from ._chat_attention import calendar_pause
 from ._chat_index import Index, Query
 from ._chat_terms import atoms
@@ -129,13 +129,47 @@ def _events(ix: Index, q: Query, order: list[int]) -> list[int]:
     return sorted(scores, key=scores.get, reverse=True)
 
 
-def evidence(ix: Index, q: Query, limit: int) -> tuple[Review, tuple[int, ...]]:
+def evidence(
+    ix: Index, q: Query, limit: int, *, only: frozenset[int] | None = None
+) -> tuple[Review, tuple[int, ...]]:
     """功能名：在字符上限内交付可核对的原话。
     适用条件：宿主主动查证，时间和绑定已通过检查。
     子功能：近期和命中分配独立位置，优先保留用户原文，按原轮去重并复核展示顺序。
     不适用条件：无匹配或放不下匹配时不单独交付无关近况，不把助手意见当作用户陈述。
     """
     explicit = not calendar_pause(q)
+    if only is not None:
+        # 同一轮必须具备全部条件。先收窄，再分配预算，避免无关近况挤掉原件。
+        positions = [
+            i
+            for i in range(1, len(ix) + 1)
+            if ix.rows[i].turn in only and (explicit or not restricted(ix, i))
+        ]
+        if not positions:
+            return Review("empty"), ()
+        if len(positions) > 20 or limit <= len(_INTRO):
+            return Review("budget"), ()
+        # 相邻更正可能只说“改到周四”。不能因其缺少原问中的星期就单独交付旧说法。
+        for i in positions:
+            if i >= len(ix) or ix.rows[i + 1].turn != ix.rows[i].turn + 1:
+                continue
+            next_row = ix.rows[i + 1]
+            if (
+                next_row.turn in only
+                or (ix.time[i + 1] - ix.time[i]).total_seconds() > 1500
+            ):
+                continue
+            if _CORRECT.search(next_row.user) or _WITHDRAW.search(next_row.user):
+                return Review("incomplete"), ()
+        rows = tuple(ix.rows[i] for i in positions)
+        result = prepare(
+            q.text, rows, now=q.at, max_chars=limit - len(_INTRO), focused=True
+        )
+        if result.status != "ready":
+            return result, ()
+        return Review("ready", _INTRO + result.evidence, result.guidance), tuple(
+            row.turn for row in rows
+        )
     order = [i for i in _rank(ix, q) if explicit or not restricted(ix, i)]
     if not order:
         return Review("empty"), ()
