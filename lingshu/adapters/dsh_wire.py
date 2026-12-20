@@ -1,0 +1,155 @@
+"""DSH 标准流传输。宿主只注入本连接的工具能力与调用函数。"""
+
+import json
+from collections.abc import Callable
+
+Invoke = Callable[[str, dict], dict]
+
+
+def _properties(name: str, fields: list[str]) -> dict:
+    """功能名：声明各记忆工具的输入字段。
+    适用条件：通道已选定工具名称与必填的文本字段。
+    子功能：为复核补充原话与近期轮次，为写入补充可选用途、别名和功能名。
+    不适用条件：不让模型指定记录身份，字段声明不能代替运行时校验。
+    """
+    schema = {k: {"type": "string"} for k in fields}
+    if name == "memory_review":
+        schema.update(
+            originals={"type": "array", "maxItems": 512, "items": {"type": "string"}},
+            recent={"type": "integer", "minimum": 0, "maximum": 8},
+            mode={"enum": ["associate", "lookup"], "type": "string"},
+        )
+    if name == "memory_write":
+        schema["recall"] = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "function_name": {"type": "string", "maxLength": 64},
+                "purposes": {
+                    "type": "array",
+                    "maxItems": 16,
+                    "items": {"type": "string", "maxLength": 48},
+                },
+                "aliases": {
+                    "type": "array",
+                    "maxItems": 16,
+                    "items": {"type": "string", "minLength": 2, "maxLength": 48},
+                },
+            },
+        }
+    return schema
+
+
+def specifications(
+    *, indexed: bool, writable: bool, managed: bool, review: bool
+) -> dict[str, tuple[str, list[str]]]:
+    """功能名：列出本连接可用的工具及必填参数。
+    适用条件：启动器根据通道绑定给出四个明确的布尔值。
+    子功能：静态通道可选写入，受管通道开放历史和续页，另有复核范围时才开放原件复核。
+    不适用条件：受管通道不得声明写入，静态通道不得声明受管复核，不从工具参数推断权限。
+    """
+    if not all(type(flag) is bool for flag in (indexed, writable, managed, review)):
+        raise ValueError("capabilities")
+    if (managed and writable) or (review and not managed):
+        raise ValueError("capabilities")
+    specs = {
+        "memory_read": (
+            "按原文、功能名、用途、记录角色和别名找候选。以原文核对。"
+            if indexed
+            else "按原文片段查私有日记与授权发布库，最多五条。陈述不代表事实。",
+            ["query"],
+        ),
+        "memory_get": ("按编号核对当前授权可读的记录。", ["id"]),
+    }
+    if managed:
+        if review:
+            specs["memory_review"] = (
+                "仅宿主核对本事项的授权原件，不自动采信。",
+                ["matter", "query"],
+            )
+        specs["memory_next"] = ("按当前授权续读下一页。", ["cursor"])
+        specs["memory_history"] = (
+            "查当时和现在均可读的相同记录。",
+            ["query", "valid_at", "known_by"],
+        )
+    if writable:
+        specs["memory_write"] = (
+            "仅记录本会话陈述。可附 recall 编目，重试须沿用同一令牌、正文与编目。",
+            ["token", "content"],
+        )
+    return specs
+
+
+def respond(
+    invoke: Invoke, names: frozenset[str], name: str, arguments: dict | None
+) -> tuple[str, bool]:
+    """功能名：按本连接的工具表转交一次调用并生成文本回执。
+    适用条件：宿主已经绑定回调和本连接公布的工具名。
+    子功能：只把已公布的名字和参数对象送给通道，将结果编码为中文可读的文本。
+    不适用条件：不接管业务校验，拒绝或读写出错时只报不可用，不把错误当成空命中。
+    """
+    if type(name) is str and name in names and type(arguments) is dict:
+        try:
+            return json.dumps(invoke(name, arguments), ensure_ascii=False), False
+        except (OSError, ValueError, TypeError):
+            pass
+    return '{"status": "unavailable"}', True
+
+
+async def serve(
+    invoke: Invoke, *, indexed: bool, writable: bool, managed: bool, review: bool
+) -> None:
+    """功能名：在本地标准流上发布一组固定的 DSH 工具。
+    适用条件：宿主已绑定专用调用函数及通道能力，已安装 MCP 2。
+    子功能：从同一份声明生成工具列表和派发范围，服务本次连接直至流关闭。
+    不适用条件：不打开记忆库，不识别调用人，不在连接中途增补工具。
+    """
+    from mcp import types
+    from mcp.server.lowlevel import Server
+    from mcp.server.stdio import stdio_server
+
+    specs = specifications(
+        indexed=indexed, writable=writable, managed=managed, review=review
+    )
+    names = frozenset(specs)
+    tools = [
+        types.Tool(
+            name=name,
+            description=desc,
+            inputSchema={
+                "type": "object",
+                "properties": _properties(name, fields),
+                "required": fields,
+                "additionalProperties": False,
+            },
+            annotations=types.ToolAnnotations(
+                readOnlyHint=name != "memory_write",
+                destructiveHint=False,
+                openWorldHint=False,
+            ),
+        )
+        for name, (desc, fields) in specs.items()
+    ]
+
+    async def list_tools(context, params):
+        """功能名：列出本连接公布的记忆工具。
+        适用条件：宿主已按通道类型、复核范围和写入开关组装工具表。
+        子功能：按初始化时的名称、描述与输入约束返回可见工具。
+        不适用条件：不列出会话或授权库，不保证具体调用仍有资格。
+        """
+        return types.ListToolsResult(tools=tools)
+
+    async def call_tool(context, params):
+        """功能名：把通道处理结果交给本地调用方。
+        适用条件：标准流收到工具名和参数，宿主已绑定本连接。
+        子功能：将正常结果编码为中文可读的文本，把预期拒绝、读写和参数错误标记为不可用。
+        不适用条件：不把失败包装成空命中，不向调用者转交上述异常详情。
+        """
+        text, error = respond(invoke, names, params.name, params.arguments)
+        return types.CallToolResult(
+            content=[types.TextContent(text=text)], isError=error
+        )
+
+    server = Server("lingshu-dsh", on_list_tools=list_tools, on_call_tool=call_tool)
+    async with stdio_server() as streams:
+        await server.run(*streams, server.create_initialization_options())
