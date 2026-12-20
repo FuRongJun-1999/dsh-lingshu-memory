@@ -48,8 +48,8 @@ python -I -X utf8 -B scripts/studio_browser.py -k episode
 | `lingshu/plugins/episodes.py` | `_relation`、`_facts` | 换人、改名、只登记结果以及复测不一致 | 保留未知、他人和本人差异，不从标签推出亲历 |
 | `lingshu/plugins/episodes.py` | `packet` | 同一快照比较阶段、六问和合看，对照恰好足够、少一字节、停用与撤回 | 同版结果相符，超限只给预算提示，失效时无旧信息 |
 | `lingshu/plugins/episodes.py` | `_questions` | 从登记推导，并在阶段与结果之间注入错误自述、数值标签和意外授权 | 归属未定仍保留未知，错误的自述与真假类型被拒绝，不附方法、姓名或输入 |
-| `lingshu/plugins/episodes.py` | `_owner`、`_edit`、`run` | 经持有人入口保存、回读、重试、换版和撤下 | 目录不交付输入和正文，重试返回原编号，旧版不再交付 |
-| `lingshu/plugins/episode_example.py` | `load_example` | 临时库加载后重放同一请求，在正式空间再试 | 练习只准备材料和待确认草稿，正式空间拒绝 |
+| `lingshu/plugins/episodes.py` | `_owner`、`_edit`、`build_episode`、`run` | 经持有人入口保存、回读、重试、换版和撤下 | 目录不交付输入和正文，重试返回原编号，旧版不再交付 |
+| `lingshu/plugins/episode_example.py` | `load_example`、`_example_changes` | 临时库加载后重放同一请求，在正式空间再试 | 练习只准备材料和待确认草稿，正式空间拒绝 |
 | `lingshu/plugins/work_records.py` | `brief` | 新旧说明分别写入，再同时传入两个目的字段 | 旧格式可读，同时提供被拒绝 |
 | `lingshu/plugins/work_view.py` | `episodes`、`requirement`、`work_tree` | 选定同事项经历，切换部件后复查 | 可指定单次或双人通过，失效时只报缺口 |
 | `lingshu/plugins/work_view.py` | `context`、`order` | 改正依据、替换登记、再选新版 | 保留新目的，旧理由受限，原分工单停止交付 |

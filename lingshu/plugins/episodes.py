@@ -2,7 +2,7 @@
 
 from dataclasses import asdict
 
-from ..kernel import Change, Horizon, Ledger, View
+from ..kernel import Change, Horizon
 from ..kernel.ledger import canonical, digest
 from ..kernel.model import check, key
 from .catalog_records import annotation
@@ -254,21 +254,25 @@ def run(engine, action, args, *, expected, now):
     writing = action in WRITE
     required, optional = (WRITE if writing else READ)[action]
     check(required <= args.keys() <= required | optional, "fields")
-    log = engine._load()
     if writing:
-        receipt = log.lookup(args["token"])
-        if receipt["status"] == "committed":
-            index = receipt["revision"] - 1
-            now = log.commits[index].known
-            log = Ledger(log.scope, log.commits[:index])
-    check(expected == log.head, "stale_snapshot")
-    view = View(log, Horizon(now, now), engine.registry.enabled)
-    check(KIND in view.enabled, "unavailable")
-    if writing:
-        change = _edit(view, action, args, now)
+
+        def build_episode(base):
+            """功能名：复算一项经历登记。
+            适用条件：请求字段已核对，登记部件仍启用。
+            子功能：对照提交前的经历与原件，按原时点构造变更。
+            不适用条件：不交付历史正文或扩大读取资格。
+            """
+            check(KIND in base.view.enabled, "unavailable")
+            return (_edit(base.view, action, args, base.known),)
+
         return asdict(
-            engine.submit((change,), expected=expected, token=args["token"], known=now)
+            engine.submit_edit(
+                build_episode, expected=expected, token=args["token"], known=now
+            )
         )
+    view = engine.snapshot(Horizon(now, now))
+    check(expected == view.head, "stale_snapshot")
+    check(KIND in view.enabled, "unavailable")
     result = packet(view, **args) if action == "read_episode" else _owner(view, **args)
     engine.validate(view)
     return result

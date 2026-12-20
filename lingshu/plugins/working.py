@@ -2,7 +2,7 @@
 
 from dataclasses import asdict
 
-from ..kernel import Change, Horizon, Ledger, View
+from ..kernel import Change, Horizon
 from ..kernel.model import check, key
 from . import planner
 from . import planning_rules as rules
@@ -221,22 +221,26 @@ def run(engine, action, args, *, expected, now):
     if writing:
         required = required | {"event", "token"}
     check(required <= args.keys() <= required | optional, "fields")
-    log = engine._load()
     if writing:
-        receipt = log.lookup(args["token"])
-        if receipt["status"] == "committed":
-            index = receipt["revision"] - 1
-            now = log.commits[index].known
-            log = Ledger(log.scope, log.commits[:index])
-    check(expected == log.head, "stale_snapshot")
-    view = View(log, Horizon(now, now), engine.registry.enabled)
-    _enable(view)
-    if writing:
-        tree = Tree(planner.Board(view), args["event"], now)
-        edits = _changes(tree, action, args)
+
+        def build_work_changes(base):
+            """功能名：根据任务树当前分工重建变更。
+            适用条件：由内核提供本次操作的起始状态。
+            子功能：核对启用范围，在同一计划、事项和时点生成工作变更。
+            不适用条件：不调度执行者，不把历史快照用作查询结果。
+            """
+            _enable(base.view)
+            tree = Tree(planner.Board(base.view), args["event"], base.known)
+            return _changes(tree, action, args)
+
         return asdict(
-            engine.submit(edits, expected=expected, token=args["token"], known=now)
+            engine.submit_edit(
+                build_work_changes, expected=expected, token=args["token"], known=now
+            )
         )
+    view = engine.snapshot(Horizon(now, now))
+    check(expected == view.head, "stale_snapshot")
+    _enable(view)
     if action == "work_tree":
         output = work_tree(view, args, now)
     elif action == "read_order":

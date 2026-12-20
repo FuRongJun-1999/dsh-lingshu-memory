@@ -3,7 +3,7 @@
 from dataclasses import asdict
 from datetime import timedelta
 
-from ..kernel import Change, Horizon, Ledger, Note, Trial, View
+from ..kernel import Change, Note, Trial
 from ..kernel.ledger import digest
 from ..kernel.model import check, key
 from .contact_records import Person, annotate
@@ -18,15 +18,23 @@ def load_example(engine, *, expected, token, now):
     不适用条件：不导入个人库，不替使用者保存经历，也不声称执行过真实测量。
     """
     check(key(token) and engine.scope.project == "example", "request")
-    log = engine._load()
-    old = log.lookup(token)
-    if old["status"] == "committed":
-        index = old["revision"] - 1
-        now = log.commits[index].known
-        log = Ledger(log.scope, log.commits[:index])
-    check(expected == log.head, "stale_snapshot")
-    view = View(log, Horizon(now, now), engine.registry.enabled)
-    changes, people, links = [], {}, {}
+    links = {}
+    receipt = engine.submit_edit(
+        lambda base: _example_changes(base.view, base.known, token, links),
+        expected=expected,
+        token=token,
+        known=now,
+    )
+    return {**asdict(receipt), "event": EVENT, "links": links}
+
+
+def _example_changes(view, now, token, links):
+    """功能名：构造校准练习的原件和角色索引。
+    适用条件：练习空间已选定，内核提供提交前视图和首次登记时刻。
+    子功能：生成同批人物与记录，按角色填写调用者的草稿引用表。
+    不适用条件：不直接提交，不把草稿标成已确认的经历。
+    """
+    changes, people = [], {}
     for name, role, caption in (
         ("乔安", "read", "查阅规程"),
         ("苏桐", "start", "现场校准"),
@@ -92,5 +100,4 @@ def load_example(engine, *, expected, token, now):
         links[role] = {"id": ident}
         if role in people:
             links[role]["person"] = people[role]
-    receipt = engine.submit(tuple(changes), expected=expected, token=token, known=now)
-    return {**asdict(receipt), "event": EVENT, "links": links}
+    return tuple(changes)

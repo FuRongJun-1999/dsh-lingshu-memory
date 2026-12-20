@@ -51,7 +51,7 @@ python -I -X utf8 -B scripts/studio_browser.py -k working
 | `lingshu/plugins/work_records.py` | `brief`、`allocation` | 调换原件角色、重复候选、超数、预算输入布尔和边界值 | 非法结构被拒，确切候选可领取整数分钟预算 |
 | `lingshu/plugins/work_records.py` | `returned`、`fingerprint` | 对按样件验收的单子试交缺摘要或错误版本 | 缺必填摘要不能交付，真实交回的错件仍能记录并得到不符读数 |
 | `lingshu/plugins/work_records.py` | `__init__`、`_version`、`change` | 轮换位置、改派、恢复旧任务，另读一个格式不明的控制记录 | 说明分任务保存，单号递增，未知格式不被当作有效计划 |
-| `lingshu/plugins/working.py` | `_enable`、`run` | 停用图书馆、重复原请求、替换旧摘要和多给字段 | 缺部件或请求失配被拒，同一提交可找回原回执 |
+| `lingshu/plugins/working.py` | `_enable`、`build_work_changes`、`run` | 停用图书馆、重复原请求、替换旧摘要和多给字段 | 缺部件或请求失配被拒，同一提交可找回原回执 |
 | `lingshu/plugins/working.py` | `_pin`、`_changes` | 先看后存，取消固定、切回原任务、明确收回一张单 | 浏览无写入，取消位置保留派单，收回后停止交付 |
 | `lingshu/plugins/working.py` | `_dispatch`、`_receive` | 甲乙依次接手，甲迟交，乙重复交付 | 单号区分责任，甲可留档，乙无法覆盖首次回报 |
 | `lingshu/plugins/working.py` | `_review` | 用同人、同源、错摘要和独立结果分别复核 | 前三类不能冒充独立交付；合法实测与派单关联在同一提交，进度未自动勾选 |

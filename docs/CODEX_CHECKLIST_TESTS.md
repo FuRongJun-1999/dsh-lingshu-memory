@@ -76,7 +76,7 @@ python -I -B -X utf8 scripts/verify_codex_checklist.py --codex "CODEX_EXE" --mod
 | `lingshu/plugins/checklist.py` | `_resolve` | 并列临时例外、跨事项同名、折叠大小写的对象名和一条替代证明 | 不拼两个对象，原名不符时停下，未核准的间接路径被挡，独立路径保留 |
 | `lingshu/plugins/checklist.py` | `_pack` | 用六项完整对象独立枚举 64 种组合，在长度及少一字节处比较 | 覆盖项数、同价顺序、共享原件去重及预览字节与枚举一致 |
 | `lingshu/plugins/checklist.py` | `read` | 固定单号，更正数量、更换规则、撤回规则 | 数量跟随更正，未核准新版不外发，撤回后明确缺规则 |
-| `lingshu/plugins/checklist.py` | `_edit` | 先保存，换版后重放原请求，换同一标记的内容，再停用 | 重放返回旧回执，改请求被拒，停用后原件仍在 |
+| `lingshu/plugins/checklist.py` | `_edit`、`build_checklist` | 先保存，换版后重放原请求，换同一标记的内容，再停用 | 重放返回旧回执，改请求被拒，停用后原件仍在 |
 | `lingshu/plugins/checklist.py` | `run` | 对照预览、保存、列单、读取、停用，并送入旧快照 | 预览附本地候选，正式读取不附候选，过期提交失败 |
 | `lingshu/plugins/turn_receipt.py` | `_turn` | 对照单轮、重连、截断、拼接、工具多次调用及中途失败 | 识别传输提示，拒绝拼接、截断、多次调用和中途报错 |
 | `lingshu/plugins/turn_receipt.py` | `_receipt` | 换工具、加参数、不查、传两个文本块 | 分别报告工具不符、未调用和失败 |

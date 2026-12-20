@@ -5,12 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime
 from types import MappingProxyType
-from typing import Protocol
+from typing import Callable, Protocol
 
 from framework.review_bundle import Budget, Node, read_bundle
 
-from .ledger import Store, check_batch, original_key
-from .model import Horizon, Scope, check, key, keys, number, text
+from .ledger import Ledger, Store, check_batch, original_key
+from .model import Change, Horizon, Receipt, Scope, check, key, keys, number, text
 from .proof import View
 from .turn_reads import ProjectionWindow, ReadBudget
 
@@ -284,6 +284,16 @@ def document(n, subject=None):
     )
 
 
+@dataclass(frozen=True, repr=False)
+class EditBasis:
+    """供受信持有人命令重建一批变更。重试所用的历史不能作为当前读取结果。"""
+
+    ledger: Ledger
+    view: View
+    known: datetime
+    replay: bool
+
+
 class Engine:
     """Local owner operations. One already-bound scope per engine. No implicit output grants."""
 
@@ -341,6 +351,32 @@ class Engine:
             )
         check(window is None, "budget")
         return View(self._load(), horizon, self.registry.enabled)
+
+    def submit_edit(
+        self,
+        build: Callable[[EditBasis], tuple[Change, ...]],
+        *,
+        expected: str,
+        token: str,
+        known: datetime,
+    ) -> Receipt:
+        """功能名：在原提交前的状态上构造持有人变更并提交。
+        适用条件：可信本机命令以原版本和令牌重试，或以当前版本发起新操作。
+        子功能：核对范围与令牌，取首次登记时刻和提交前账本，按现有部件重建整批变更，交给提交端复核。
+        不适用条件：构造函数不能外发历史或执行其他操作，重试不授予读取旧原文的权限。
+        """
+        log = self._load()
+        prior = log.lookup(token)
+        replay = prior["status"] == "committed"
+        if replay:
+            index = prior["revision"] - 1
+            known = log.commits[index].known
+            log = Ledger(log.scope, log.commits[:index])
+        check(log.head == expected, "stale_snapshot")
+        view = View(log, Horizon(known, known), self.registry.enabled)
+        changes = build(EditBasis(log, view, known, replay))
+        # 即使命中原令牌，仍由存储端比较整批内容并决定是否可以交回原回执。
+        return self.submit(changes, expected=expected, token=token, known=known)
 
     def submit(self, changes, *, expected, token, known):
         """功能名：对当前部件提交一批记忆变动。
