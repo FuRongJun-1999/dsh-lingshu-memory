@@ -193,3 +193,4 @@
 | stage-0.2-v154 | cb5ef062f6e6a4f4b71e43ec1e090dd2723b991e | 1746 | I0 | NOT_RUN/BLOCK | #154 便携技能可独立重放，技能待办只按本次可读视图复核。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v155 | a0b4f8d84a650a599c1f83f15daf0ad072b200de | 1751 | I0 | NOT_RUN/BLOCK | #155 单条反馈只计算本次所需下界，复核外接评分和更正候选。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v156 | aaabe87caf9b1d91e83bb9b4c38f87a6c009844a | 1753 | I0 | NOT_RUN/BLOCK | #156 主包函数四项说明回归，核对 DSH 授权和检索语义。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
+| stage-0.2-v157 | 5f9d2353b714d6ceaac54a1ad69e740d96dde4fe | 1757 | I0 | NOT_RUN/BLOCK | #157 DSH 工具传输独立，工具表与写入开关一致。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |

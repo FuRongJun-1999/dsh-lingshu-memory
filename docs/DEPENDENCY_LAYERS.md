@@ -43,7 +43,7 @@ flowchart LR
 | `lingshu.studio.mcp` | `studio_wire` 本机只读标准输入输出传输 | 不导入其他项目模块，只调用启动器注入的读取函数 |
 | `lingshu.studio.server` | `http` 浏览器协议 | 不导入项目业务模块，只把完整消息交给绑定的会话 |
 | `lingshu.studio.session`、`lingshu.turns` | `session` 组装会话、派发请求 | kernel、plugin、workflow、journal、shared |
-| `lingshu.workflow`、`lingshu.demo` | `workflow` 业务步骤和练习 | 自身、kernel、plugin、shared |
+| `lingshu.workflow`、`lingshu.demo`、`lingshu.dsh_read` | `workflow` 业务步骤、练习及按绑定范围检索 | 自身、kernel、plugin、shared |
 | `lingshu.plugins.*` | `plugin` 按任务分析材料 | 自身、kernel、shared |
 | `lingshu.kernel` 及子模块 | `kernel` 值对象、账本协议、依据核对 | 自身、shared |
 | `lingshu.adapters.*` | `journal` 账本适配器 | 自身、kernel、disk |
@@ -181,6 +181,16 @@ flowchart LR
 **验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_dsh_wire.py`。分别核对十六种开关组合、空命中、通道拒绝、误填开关和四条禁止的反向导入。再运行 `python -X utf8 -B scripts/layer_guard.py`。
 
 **运行表现**　Windows、Python 3.12.10 下四项测试通过。十六种组合中八种允许，八种拒绝。单独导入传输层只需要适配器包和该模块本身。用 MCP 2.3.0 通过标准流对照十种合成配置，安装包的 34 项工具声明和 74 次调用结果与拆分前相同，比较时只排除每次随机生成的翻页句柄。另用临时库在 DSH 原生执行器上复核十次步骤、三次联想交付，账本版本未变。未接入用户会话。
+
+### 静态会话与受管只读通道如何共用查询
+
+`Channel` 与 `ManagedChannel` 分别装配。受管通道不再继承静态通道的私库写入分支。两边都把完整范围名、来源和引擎合成 `dsh_read.Source`，由各自持有的 `Reader.page` 查找。旧的静态入口仍要确认本地未启用动态授权表。受管连接须先由宿主绑定授权，按本次允许范围和可选的历史时点缩小原件集合，复验快照后再核对授权。检索部件不能自己开库或签发下一页。
+
+每条连接分别保留候选索引和最多十六个续页句柄。授权改变或暂时无法核对时，受管通道丢弃索引和待续的查询。六十秒到期的句柄在下次查权时清理，空闲期间没有后台计时器。清除引用不保证物理擦除。旧页的查找结果也不会自动从宿主已经取得的会话里消失。
+
+**验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p "test_dsh*.py"`。在关闭静态构造器后验证受管读完两页，在关闭复核、自动编目和倒排模块后验证基础私库可用。给两个续页设置不同签发时间，查询到期前后分别回读。用弱引用核对授权换版和暂不可用后旧索引可释放。
+
+**运行表现**　Windows、Python 3.12.10 下，`dsh_mcp` 冷导入的灵枢子模块由 42 个减为 16 个。预先规定两时点、五个合成会话与十二种选定范围，对照有无编目索引，共核对 2,304 次调用，含 198 次首屏清单。原件集合符合预期，排除随机句柄后内容和顺序与拆分前一致。未用真实账户测授权。
 
 ## 五　基础读取器可以不装配整套检索
 

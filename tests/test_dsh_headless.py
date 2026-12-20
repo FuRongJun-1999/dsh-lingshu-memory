@@ -17,14 +17,19 @@ class HeadlessBindingTests(unittest.TestCase):
     def test_dsh_reads_without_desktop_or_studio(self):
         """功能名：验证无界面进程可以独立创建、写入和重开会话库。
         适用条件：新解释器只看源码和标准库，宿主指定合成会话。
-        子功能：禁用界面包，交由命令行初始化，用只读连接核对原文，再由桌面回验。
+        子功能：禁用界面、自动编目、倒排、复核和标准流传输，交由命令行初始化，用只读连接核对原文，再由桌面回验。
         不适用条件：不启动图形服务，不使用个人目录或在线模型。
         """
         script = """
 import json, sys
 from pathlib import Path
 sys.path.insert(0, ".")
-for name in ("lingshu.desktop", "lingshu.studio", "webbrowser", "http.server"):
+for name in (
+    "lingshu.desktop", "lingshu.studio", "webbrowser", "http.server",
+    "lingshu.plugins.context_review", "lingshu.plugins.auto_filing",
+    "lingshu.plugins.cue_index", "lingshu.plugins.recall_cues",
+    "lingshu.adapters.dsh_wire",
+):
     sys.modules[name] = None
 from lingshu.dsh_mcp import Channel, main
 home = Path(sys.argv[1])
