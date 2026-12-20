@@ -4,9 +4,10 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { attach } from "../scripts/dsh_session.mjs";
+import { attach, connect } from "../scripts/dsh_session.mjs";
 
-// 模拟标准流的启动和响应时点。真实 DSH 另做本机联调。
+/** 功能名：搭建可控的会话分派现场。适用条件：使用合成会话、工具表和授权映射。
+ * 子功能：模拟启动、执行、撤下工具和释放连接的时点及错误。不适用条件：真实 DSH 另做本机联调。 */
 function fixture(options = {}) {
   const tools = new Map(), sessions = new Map(), grants = new Map();
   let disposed, unload, preStep, opened = 0, closed = 0, calls = 0;
@@ -23,19 +24,32 @@ function fixture(options = {}) {
       return () => {};
     },
     effect(fn) { unload = fn(); },
-    tools: { register(tool) {
-      tools.set(tool.name, tool);
-      return () => tools.delete(tool.name);
-    } },
+    tools: {
+      /** 功能名：登记测试工具。适用条件：宿主装配本次插件。
+       * 子功能：返回注销函数，模拟撤下工具后的异常。不适用条件：不向实际宿主注册。 */
+      register(tool) {
+        tools.set(tool.name, tool);
+        return () => {
+          tools.delete(tool.name);
+          return options.unregister?.(tool.name);
+        };
+      },
+    },
   };
   class Context {
+    /** 功能名：模拟传输插件。适用条件：测试传入临时连接参数。
+     * 子功能：统计启动次数，允许控制启动与释放。不适用条件：不启动标准流子进程。 */
     plugin(_, config) {
       if (!config) return { dispose() {} };
       ++opened;
       options.open?.(config.args);
       this.journal = config.args[config.args.indexOf("--session") + 1];
       const pending = Promise.resolve(options.start?.());
-      return Object.assign(pending, { dispose() { ++closed; } });
+      return Object.assign(pending, {
+        /** 功能名：回报连接关闭。适用条件：装配过的测试连接收到释放请求。
+         * 子功能：每次计数并返回模拟等待结果。不适用条件：不自行合并重复关闭。 */
+        dispose() { ++closed; return options.dispose?.(); },
+      });
     }
     tools = { execute: async ({ calls: [call] }) => {
       ++calls;
@@ -303,4 +317,144 @@ test("中途换证、改表或取消时不交付，宿主回调异常不影响�
     assert.equal(delivered, Number(change === "callback"));
     assert.deepEqual(warnings, ["lingshu: turn review unavailable"]);
   }
+});
+
+/** 功能名：逐项核对宿主开关。
+ * 适用条件：装配前传入错误类型的写入、受管、索引或自动编目开关。
+ * 子功能：同时验证宿主调度入口和直接连接入口在载入部件前拒绝。
+ * 不适用条件：不模拟账户凭据或真实会话。 */
+test("宿主开关必须使用明确的布尔值", async () => {
+  for (const key of ["write", "managed", "indexed", "autoFile"]) {
+    for (const value of [0, 1, "false", null]) {
+      const flags = { [key]: value };
+      assert.throws(() => fixture(flags), /invalid_access/);
+      await assert.rejects(connect({}, flags), /invalid_access/);
+    }
+  }
+  const f = fixture({ write: true });
+  const a = f.bind("A", "A");
+  f.grants.set(a, Object.freeze({ ...f.grants.get(a), write: "false" }));
+  await assert.rejects(f.read(a));
+  assert.deepEqual(f.stats(), [0, 0, 0]);
+  await f.unload();
+});
+
+/** 功能名：验证重复关闭共用一次逆序释放。
+ * 适用条件：最后装配的传输部件暂停退出，尚未轮到依赖项。
+ * 子功能：发起两次关闭，中途不再派发，传输完成后依次清理其余四项。
+ * 不适用条件：不启动真实插件或进程。 */
+test("直接连接并发关闭按逆序等待每个部件", { timeout: 2000 }, async () => {
+  const session = { id: "A" }, order = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  class Context {
+    /** 功能名：标记部件卸载次序。适用条件：传入模拟部件名称。
+     * 子功能：让最后装入的传输部件等待外部放行。不适用条件：不加载真实服务。 */
+    plugin(id) {
+      return {
+        /** 功能名：记录一次释放。适用条件：模拟部件已装配。
+         * 子功能：记录名称后按需等待。不适用条件：不改变会话。 */
+        dispose() {
+          order.push(id);
+          if (id === "mcp") return gate;
+          if (id === "tools") return link.close();
+        },
+      };
+    }
+  }
+  const link = await connect(
+    { Context, Session: "session", Prompt: "prompt", Tools: "tools", Native: "native", Mcp: "mcp" },
+    { bound: session, sessions: new Map([["A", session]]), authorize: () => true }
+  );
+  const first = link.close(), second = link.close();
+  try {
+    await assert.rejects(link.call(session, "read", {}), /session_denied/);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(order, ["mcp"]);
+  } finally {
+    release();
+    await Promise.all([first, second]);
+  }
+  assert.deepEqual(order, ["mcp", "native", "tools", "prompt", "session"]);
+});
+
+/** 功能名：核对卸载时的部分失败。
+ * 适用条件：撤下一个工具时同步出错，另一个异步出错，已打开的连接还在释放。
+ * 子功能：等所有连接和工具完成后汇总错误，重复卸载不重复释放。
+ * 不适用条件：释放失败只记录结果，不为外部插件重做清理。 */
+test("单个注销失败不阻断后续工具和连接回收", async () => {
+  const removed = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const f = fixture({
+    dispose: () => gate,
+    unregister: name => {
+      removed.push(name);
+      if (name === "lingshu_get") throw new Error("sync disposal");
+      return Promise.reject(new Error("async disposal"));
+    },
+  });
+  const a = f.bind("A", "A");
+  await f.read(a);
+  const pending = f.manager.close();
+  const finished = Promise.allSettled([pending, f.manager.close()]);
+  let done = false;
+  finished.then(() => { done = true; });
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(removed, ["lingshu_get", "lingshu_read"]);
+    assert.equal(f.tools.size, 0);
+    assert.equal(done, false);
+  } finally {
+    release();
+  }
+  for (const result of await finished) {
+    assert.equal(result.status, "rejected");
+    assert.ok(result.reason instanceof AggregateError);
+    assert.equal(result.reason.errors.length, 2);
+  }
+  assert.deepEqual(f.stats(), [1, 1, 1]);
+});
+/** 功能名：保留接入和回收两阶段的失败。
+ * 适用条件：最后一个模拟部件启动失败，前一个部件退出时也失败。
+ * 子功能：核对启动错误仍可辨别，逐项释放不因一次回收失败中断。
+ * 不适用条件：只向宿主返回原因，不把诊断写入记忆或模型消息。 */
+test("启动失败且清理出错时同时保留两层原因", async () => {
+  const session = { id: "A" }, removed = [];
+  const start = new Error("start"), release = new Error("release");
+  class Context {
+    /** 功能名：装配带故障的模拟部件。适用条件：测试传入序号。
+     * 子功能：区分加载失败和回收失败。不适用条件：不建立外部连接。 */
+    plugin(id) {
+      const pending = id === 5 ? Promise.reject(start) : Promise.resolve();
+      return Object.assign(pending, {
+        /** 功能名：记录回收尝试。适用条件：当前模拟部件需要退出。
+         * 子功能：记录序号并让第四项失败。不适用条件：不删除文件。 */
+        dispose() {
+          removed.push(id);
+          if (id === 4) throw release;
+        },
+      });
+    }
+  }
+  await assert.rejects(connect(
+    { Context, Session: 1, Prompt: 2, Tools: 3, Native: 4, Mcp: 5 },
+    { bound: session, sessions: new Map([["A", session]]), authorize: () => true }
+  ), error => error instanceof AggregateError && error.errors[0] === start &&
+              error.errors[1].errors[0] === release);
+  assert.deepEqual(removed, [5, 4, 3, 2, 1]);
+});
+
+/** 功能名：验证注销回调同步重入。适用条件：工具注册器在退出时交还同一份关闭任务。
+ * 子功能：检查每个工具只注销一次且外层能完成。不适用条件：不替第三方解除间接的循环等待。 */
+test("同步重入的注销回调不会等待自己的关闭任务", { timeout: 2000 }, async () => {
+  const removed = [];
+  const f = fixture({
+    unregister: name => {
+      removed.push(name);
+      return f.manager.close();
+    },
+  });
+  await f.manager.close();
+  assert.deepEqual(removed, ["lingshu_get", "lingshu_read"]);
 });

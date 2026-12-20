@@ -33,6 +33,16 @@ function publicationArgs({ scopeHome, domain, readScopes }) {
   return args;
 }
 
+/** 功能名：统一核对宿主接入开关。
+ * 适用条件：直接连接和会话管理器都已填好各自的默认值。
+ * 子功能：检查四项布尔值，限制只读和受管组合，自动编目时开启索引。
+ * 不适用条件：不将字符串、数字或空值转为权限，也不代替单个会话的授权。 */
+function useIndex(write, managed, indexed, autoFile) {
+  if (![write, managed, indexed, autoFile].every(flag => typeof flag === "boolean") ||
+      (managed && write) || (autoFile && !write)) throw new Error("invalid_access");
+  return indexed || autoFile;
+}
+
 /**
  * 功能名：为一份已注册的 DSH 会话开设私有工作台通道。
  * 适用条件：可信宿主提供 DSH 模块、独立账户目录、真实会话对象及同步授权函数。
@@ -44,13 +54,12 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
                                 scopeHome, domain, readScopes, managed = false, account, subject,
                                 indexed = false, autoFile = false, writerRole, reviewScope }) {
   const publications = publicationArgs({ scopeHome, domain, readScopes });
-  if (typeof indexed !== "boolean") throw new Error("invalid_access");
+  indexed = useIndex(write, managed, indexed, autoFile);
   const cues = indexed ? ["--indexed"] : [];
   if (reviewScope !== undefined) {
     if (!managed || typeof reviewScope !== "string" || !reviewScope) throw new Error("invalid_access");
     cues.push("--review-scope=" + reviewScope);
   }
-  if (typeof autoFile !== "boolean" || (autoFile && !write)) throw new Error("invalid_access");
   if (autoFile) cues.push("--auto-file");
   if (writerRole !== undefined) {
     if (!write || typeof writerRole !== "string" || !writerRole.trim() || writerRole.length > 48)
@@ -59,26 +68,37 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
   }
   const id = bound?.id;
   if (managed) {
-    if (write || publications.length || journal !== id ||
+    if (publications.length || journal !== id ||
         ![account, subject].every(v => typeof v === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(v)))
       throw new Error("invalid_access");
     publications.push("--account", account, "--subject", subject);
   }
   const fibers = [];
-  let closed = false;
+  let closed = false, shutdown;
+  /** 功能名：核对当前会话调用资格。适用条件：接入和每次请求的前后。
+   * 子功能：比对原对象、编号、注册项与宿主同步授权。不适用条件：关闭后拒绝全部调用，不接受同名替代。 */
   function check(session, operation) {
     if (closed || !id || session !== bound || bound.id !== id ||
         sessions.get(id) !== bound || authorize(bound, operation) !== true) {
       throw new Error("session_denied");
     }
   }
-  async function close() {
+  /** 功能名：逐项释放连接占用的部件。适用条件：启动中止或会话结束。
+   * 子功能：立即停用调用，逆序等待每个部件结束，重复关闭共用一次结果。
+   * 不适用条件：单项失败仍继续回收，最后汇总错误，不撤销已完成的写入。 */
+  function close() {
     closed = true;
-    const errors = [];
-    while (fibers.length) {
-      try { await fibers.pop().dispose(); } catch (error) { errors.push(error); }
-    }
-    if (errors.length) throw new AggregateError(errors, "dispose");
+    shutdown ??= Promise.resolve().then(async () => {
+      const errors = [];
+      while (fibers.length) {
+        try {
+          const result = fibers.pop().dispose();
+          if (result !== shutdown) await result;
+        } catch (error) { errors.push(error); }
+      }
+      if (errors.length) throw new AggregateError(errors, "dispose");
+    });
+    return shutdown;
   }
   check(bound, "connect");
   const inner = new Context();
@@ -101,6 +121,9 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
     let serial = 0;
     return {
       close,
+      /** 功能名：在绑定会话中调用一次工具。适用条件：操作符合连接模式且宿主仍授权。
+       * 子功能：核对调用现场，等待执行结束，复核会话及受管授权版本后再交付。
+       * 不适用条件：失败不降级到其他会话，受管授权摘要不进入返回正文。 */
       async call(session, operation, args) {
         const review = managed && reviewScope !== undefined && operation === "review";
         if ((!review && !(managed ? ["read", "get", "next", "history"] : ["read", "get", "write"]).includes(operation)) ||
@@ -124,7 +147,8 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
       },
     };
   } catch (error) {
-    await close();
+    try { await close(); }
+    catch (cleanup) { throw new AggregateError([error, cleanup], "connect"); }
     throw error;
   }
 }
@@ -173,15 +197,13 @@ function turnRequest(grant, input) {
 export function attach(ctx, modules, { python, resolve, write = false, limit = 8, managed = false,
                                        indexed = false, autoFile = false, onReview }) {
   if (onReview !== undefined && (!managed || typeof onReview !== "function")) throw new Error("invalid_access");
-  if (typeof autoFile !== "boolean" || (autoFile && !write)) throw new Error("invalid_access");
-  indexed = indexed || autoFile;
-  if (typeof managed !== "boolean" || (managed && write)) throw new Error("invalid_access");
+  indexed = useIndex(write, managed, indexed, autoFile);
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("invalid_limit");
   const active = new Map();
   const retired = new WeakSet();
   const closing = new Set();
   const off = [];
-  let stopped = false;
+  let stopped = false, shutdown;
 
   /** 功能名：断开通道。适用条件：已有登记。子功能：先移除再等启动结束。不适用条件：不撤销已提交的写入。 */
   function disconnect(agent, retire = true) {
@@ -206,10 +228,13 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
     return done;
   }
 
-  /** 功能名：检查授权。适用条件：宿主已确认归属。子功能：核对对象和日记编号。不适用条件：不验证账户凭据。 */
+  /** 功能名：确认本次分派仍可使用授权。适用条件：宿主已核实会话与账户归属。
+   * 子功能：核对冻结对象、写入标记、登记会话和日记编号，受管通道只读。
+   * 不适用条件：不验证账户凭据，旧对象注销后不因会话同名自动恢复。 */
   function valid(agent, grant) {
     return !stopped && grant && typeof grant === "object" &&
       Object.isFrozen(grant) && !retired.has(grant) &&
+      (grant.write === undefined || typeof grant.write === "boolean") &&
       grant.session && agent?.session === grant.session &&
       ctx.sessions.get(grant.session.id) === grant.session &&
       typeof grant.home === "string" && typeof grant.journal === "string" &&
@@ -298,14 +323,27 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
     return decision;
   }
 
-  /** 功能名：卸载。适用条件：结束分派。子功能：取消注册并等候回收。不适用条件：不移除账本。 */
-  async function close() {
-    if (!stopped) {
-      stopped = true;
-      for (const agent of active.keys()) void disconnect(agent);
-      for (const dispose of off.reverse()) dispose();
+  /** 功能名：停止分派并完整注销本次接入。
+   * 适用条件：宿主卸载、主动关闭或注册中途失败。
+   * 子功能：先禁止新调用，收回已开及正在关闭的连接，逆序注销全部工具和监听，再汇总失败项。
+   * 不适用条件：不删除账本，不替外部部件重试释放，重复关闭等待同一结果。 */
+  function close() {
+    if (shutdown) return shutdown;
+    stopped = true;
+    for (const agent of active.keys()) void disconnect(agent);
+    const tasks = [...closing];
+    // 注册器可能同步调用其他清理钩子，重入时也要看到同一个收尾任务。
+    shutdown = Promise.resolve().then(() => Promise.allSettled(tasks)).then(results => {
+      const errors = results.filter(r => r.status === "rejected").map(r => r.reason);
+      if (errors.length) throw new AggregateError(errors, "dispose");
+    });
+    for (const dispose of off.reverse()) {
+      try {
+        const result = dispose();
+        if (result !== shutdown) tasks.push(result);
+      } catch (error) { tasks.push(Promise.reject(error)); }
     }
-    await Promise.all([...closing]);
+    return shutdown;
   }
 
   const specs = [
@@ -343,6 +381,8 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
           schema: { type: "object" },
           render: (_, value) => [{ type: "text", text: JSON.stringify(value) }],
         },
+        /** 功能名：接收宿主工具请求。适用条件：工具已登记，调用上下文包含当前智能体。
+         * 子功能：按登记时的操作名分派并统一报告失败。不适用条件：不把内部异常细节作为模型输入。 */
         async execute(args, exec) {
           try {
             return await run(exec, operation, args);
@@ -372,7 +412,7 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
       },
     };
   } catch (error) {
-    void close();
+    void close().catch(() => ctx.logger.warn("lingshu: close failed"));
     throw error;
   }
 }
