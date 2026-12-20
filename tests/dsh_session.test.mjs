@@ -1,14 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { attach } from "../scripts/dsh_session.mjs";
 
 // 模拟标准流的启动和响应时点。真实 DSH 另做本机联调。
 function fixture(options = {}) {
   const tools = new Map(), sessions = new Map(), grants = new Map();
-  let disposed, unload, opened = 0, closed = 0, calls = 0;
+  let disposed, unload, preStep, opened = 0, closed = 0, calls = 0;
   const ctx = {
     sessions,
+    logger: { warn: message => options.warnings?.push(message) },
     on(name, fn) {
+      if (name === "agent/pre-step") {
+        preStep = fn;
+        return () => { preStep = undefined; };
+      }
       assert.equal(name, "session/disposed");
       disposed = fn;
       return () => {};
@@ -28,16 +37,17 @@ function fixture(options = {}) {
       const pending = Promise.resolve(options.start?.());
       return Object.assign(pending, { dispose() { ++closed; } });
     }
-    tools = { execute: async () => {
+    tools = { execute: async ({ calls: [call] }) => {
       ++calls;
-      await options.respond?.();
-      const value = { content: [{ text: JSON.stringify({ journal: this.journal }) }] };
+      await options.respond?.(call);
+      const value = { content: [{ text: JSON.stringify({ journal: this.journal, access_stamp: options.stamp }) }] };
       return { results: [{ result: { value } }] };
     } };
   }
   const manager = attach(ctx, { Context }, {
     resolve: agent => grants.get(agent), limit: options.limit ?? 8, python: "python",
     managed: options.managed, indexed: options.indexed, write: options.write, autoFile: options.autoFile,
+    onReview: options.onReview,
   });
   function bind(id, journal) {
     const session = { id };
@@ -48,6 +58,7 @@ function fixture(options = {}) {
   }
   return {
     bind, grants, manager, tools, disposed, unload,
+    get preStep() { return preStep; },
     read: agent => tools.get("lingshu_read").execute({ query: "青桥" }, { agent }),
     stats: () => [opened, calls, closed],
   };
@@ -188,4 +199,108 @@ test("发布库由冻结的宿主授权绑定，退出项目后重开更窄的�
     "--read-scope", "public"]);
   assert.equal(opened[1].includes("project:p"), false);
   await f.unload();
+});
+
+const human = (id, text = "做什么菜？") => ({
+  id, role: "user", source: { kind: "user" }, content: [{ type: "text", text }],
+});
+
+function turns(t, options = {}) {
+  const home = mkdtempSync(join(tmpdir(), "lingshu-t-"));
+  const access = join(home, "read-access.json");
+  writeFileSync(access, "{}");
+  const calls = [], results = [], warnings = [], rows = [];
+  const f = fixture({
+    managed: true, warnings, stamp: createHash("sha256").update("{}").digest("hex"),
+    respond: call => { calls.push(call); return options.respond?.(); },
+    onReview: options.onReview ?? (value => results.push(value)),
+  });
+  t.after(async () => { await f.unload(); rmSync(home, { recursive: true }); });
+  const agent = f.bind("A", "A"), { session } = agent;
+  session.isOwnSeq = seq => seq >= 2 && seq < 10;
+  const grant = Object.freeze({ session, home, journal: "A", account: "U", subject: "one",
+    reviewScope: "session", turnReview: Object.freeze({ matter: "周末", history: () => rows }) });
+  f.grants.set(agent, grant);
+  const send = async (messages, decision = { kind: "enter", messages }, signal = new AbortController().signal) => {
+    let count = 0;
+    const result = await f.preStep({ agent, messages, signal, turn: 7, step: 2 }, async () => {
+      ++count;
+      return decision;
+    });
+    assert.equal(count, 1);
+    assert.equal(result, decision);
+  };
+  return { f, agent, send, grant, results, calls, warnings, rows, access };
+}
+
+test("只随受管宿主订阅，按用户原件顺序联想，不改输入和工具表", async t => {
+  assert.throws(() => fixture({ onReview() {} }), /invalid_access/);
+  const disabled = fixture({ managed: true });
+  assert.equal(disabled.preStep, undefined);
+  await disabled.unload();
+  const { f, agent, send, rows, calls, results } = turns(t);
+  for (const seq of [2, 9]) rows.push({ session: agent.session, ref: "r" + seq,
+    event: { type: "user/message", seq, data: human("m" + seq, "私有原话") } });
+  const q = human("new", "给我爸");
+  q.content.push({ type: "text", text: "做什么菜？" });
+  const messages = [q, { ...human("notice"), source: { kind: "runtime-context" } }];
+  const before = structuredClone(messages);
+  await send([q], { kind: "enter", messages });
+  await send([q]);
+  assert.deepEqual(messages, before);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, "mcp__lingshu__memory_review");
+  assert.deepEqual(JSON.parse(calls[0].arguments), { matter: "周末", mode: "associate",
+    originals: ["r2", "r9"], recent: 0, query: "给我爸做什么菜？" });
+  assert.deepEqual(results, [{ agent, turn: 7, step: 2, messageId: "new", result: { journal: "A" } }]);
+  assert.equal(f.tools.has("lingshu_review"), false);
+  await f.manager.close();
+  assert.equal(f.preStep, undefined);
+});
+
+test("自动步骤、混合附件、歧义、拒绝或改写不触发，原有步骤异常照常传递", async t => {
+  const { f, send, agent } = turns(t);
+  const q = human("q");
+  for (const messages of [[], [q, human("other")], [human("blank", " ")], [human("long", "字".repeat(3201))],
+    [{ ...q, role: "assistant" }], [{ ...q, source: { kind: "goal" } }], [{ ...q, source: undefined }],
+    [{ ...q, content: [...q.content, { type: "image" }] }]]) await send(messages);
+  await send([q], { kind: "reject" });
+  await send([q], { kind: "enter", messages: [human(q.id, "替换")] });
+  await send([q], { kind: "enter", messages: [human("other")] });
+  await send([q], undefined, AbortSignal.abort());
+  await assert.rejects(f.preStep({ agent, messages: [q], signal: new AbortController().signal },
+    async () => { throw new Error("host"); }), /host/);
+  assert.deepEqual(f.stats(), [0, 0, 0]);
+});
+
+test("错会话、继承事件、当前消息、乱序、非用户来源都不能拼成原件清单", async t => {
+  const { agent, send, rows, calls } = turns(t);
+  const event = { type: "user/message", seq: 3, data: human("old") };
+  const row = { session: agent.session, event: { ...event, seq: 4 }, ref: "r" };
+  const invalid = [{ ...row, session: { ...agent.session } }, { ...row, event: { ...event, seq: 1 } },
+    { ...row, event: { ...event, data: human("q2") } }, { ...row, event: { ...event, seq: 2 } },
+    { ...row, event: { ...event, data: { ...event.data, source: { kind: "notice" } } } }];
+  for (const [i, bad] of invalid.entries()) {
+    rows.splice(0, rows.length, ...(i === 3 ? [row, bad] : [bad]));
+    await send([human("q" + i)]);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test("中途换证、改表或取消时不交付，宿主回调异常不影响步骤", async t => {
+  for (const change of ["grant", "table", "cancel", "callback"]) {
+    const control = new AbortController();
+    let delivered = 0;
+    const { f, agent, grant, access, send, warnings } = turns(t, {
+      respond() {
+        if (change === "grant") f.grants.set(agent, Object.freeze({ ...grant }));
+        if (change === "table") writeFileSync(access, "changed");
+        if (change === "cancel") control.abort();
+      },
+      onReview() { ++delivered; throw new Error("私密正文"); },
+    });
+    await send([human("q")], undefined, control.signal);
+    assert.equal(delivered, Number(change === "callback"));
+    assert.deepEqual(warnings, ["lingshu: turn review unavailable"]);
+  }
 });

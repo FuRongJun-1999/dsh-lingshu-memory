@@ -299,6 +299,38 @@ const result = await manager.review(agent, {
 
 旧卷 714 题按人物、截止轮和当时的时间回放，仅给宿主确认的用户原话。先冻结检索结果，再对照每题去重的标注末次提及轮。直接用整句查关键词没有找全任何题，原对话引擎显式查证找全 647 题，新受管入口找全 643 题，至少命中一条的有 672 题。710 题与原对话引擎返回的轮号及顺序一致，另 4 题来自同一条“不说了”的表达，宿主入口保持静默。新入口平均每题返回约 23 条，仍需研究如何减少无关材料。这里未计助手回复，未判答案，也未验证生产迁移。
 
+### P5.2 让 DSH 随本轮用户输入查找
+
+在 DSH 0.2.2-rc.5 的宿主插件里给 `attach` 增加 `onReview`，并在指定会话的冻结授权里配置 `turnReview`。两个开关缺一时，仍可照旧手动查询。无需另装检索器，也无需让模型先猜关键词。
+
+```js
+// base 是本会话已有的受管授权。每个会话、事项分别保存回执。
+const confirmed = []
+const grant = Object.freeze({
+  ...base, reviewScope: "session",
+  turnReview: Object.freeze({ matter: "周末", history: () => confirmed })
+})
+grants.set(agent, grant)
+
+// 每次确认一条原话时，由宿主关联一次 DSH 原始事件与灵枢原件的外部引用。
+// confirmed.push({ session: agent.session, event, ref })
+
+// 每个宿主只注册一次。将当前结果交给宿主自己的展示函数。
+const manager = attach(ctx, modules, {
+  python, managed: true, resolve: agent => grants.get(agent),
+  onReview: ({ agent, turn, step, messageId, result }) =>
+    showForMessage(agent, turn, step, messageId, result)
+})
+```
+
+- **输入**　`agent/pre-step` 等下游返回准入决定。收件箱和准入消息中必须有同一条用户直接输入，角色和来源均为 `user`，编号及原文未变。多个文字块按原序拼接，最多 3200 字符。运行时通知不参与查询。多条用户输入、混合附件、空步、拒绝或取消均不交付。
+- **历史**　`history()` 同步返回最多 512 条已确认回执。`event` 取自该会话自己的 `user/message`，按事件序号递增，排除父会话继承事件和本次消息。宿主负责确认事件与引用确实对应，换会话或恢复后重新绑定。适配器不扫描旧聊天猜测对应关系，也不把历史正文传给检索通道。省略 `history` 时只查事项话题和关系。可在 `turnReview` 内指定 `recent: 1` 把最后一条作为现场，或指定 `mode: "lookup"` 做显式查证。
+- **交付**　宿主按消息编号使用结果，未收到结果时不沿用上一轮。步骤会等待检索及回调，回调应尽快返回。查询失败或回调抛错时保留原步骤。关闭订阅可调用 `await manager.close()` 卸载整个适配器。不会自行写库、追加提示词或改变工具表。
+
+**复验**　运行 `node --test tests/dsh_session.test.mjs`。13 项通过。本机另用原生会话、`agentEvents` 分派和真实 MCP 在隔离目录模拟 10 次步骤。无需先查编号，订菜单命中父亲的偏好，改问母亲后切换，换话题返回静默。重复、通知、拒绝、取消、空步、撤权和卸载后均未交付，账本头未变。
+
+旧卷 714 题另用原生事件分派和本地测试桥转交给受管 Python 入口，固定题目时钟，使用 `lookup`。逐题候选轮号、顺序和状态与上节手动调用一致。该回放验证请求和结果传递，未跑模型作答或真实用户会话。
+
 ### 早期接入复验
 
 Windows、DSH 0.2.2-rc.5、Python MCP 2.3.0 的合成试接共 53 次原生工具调用。预先在四份发布库各放入一条含“青桥”的记录，内部编号都用 same，分布在图书馆、日记和联系人。A 私库再写一条。每行均用同一词搜索一次，并逐个回读 A 拿到的五个编号。各行搜索结果和可回读范围一致。

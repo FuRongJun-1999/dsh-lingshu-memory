@@ -129,13 +129,50 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
   }
 }
 
+/** 功能名：识别本次直接输入。适用条件：DSH 原生收件箱和准入消息。
+ * 子功能：跳过运行时通知，保留唯一一条纯文字原话。不适用条件：不猜测混合附件、多条输入或改写后的含义。 */
+function directInput(messages) {
+  const human = messages.filter(m => m?.role === "user" && m.source?.kind === "user");
+  if (human.length !== 1) return;
+  const { id, content } = human[0];
+  if (typeof id !== "string" || !id || !Array.isArray(content) || !content.length) return;
+  let query = "";
+  for (const block of content) {
+    if (block?.type !== "text" || typeof block.text !== "string" ||
+        query.length + block.text.length > 6400) return;
+    query += block.text;
+  }
+  if (query.trim() && [...query].length <= 3200) return { id, query };
+}
+
+/** 功能名：从宿主确认回执组装查找请求。适用条件：同一会话、同一事项，按事件顺序提供。
+ * 子功能：只发送本次问题和原件引用，不重传历史正文。不适用条件：不按文字猜编号，不自行截短或跳过失配回执。 */
+function turnRequest(grant, input) {
+  const { matter, mode = "associate", recent = 0, history } = grant.turnReview;
+  const rows = history === undefined ? [] : history();
+  if (!Array.isArray(rows) || rows.length > 512) throw new Error("invalid_history");
+  let last = -1;
+  const originals = rows.map(({ session, event, ref }) => {
+    if (session !== grant.session || event.type !== "user/message" ||
+        !Number.isSafeInteger(event.seq) || event.seq <= last || !session.isOwnSeq(event.seq) ||
+        event.data.role !== "user" || event.data.source?.kind !== "user" ||
+        typeof event.data.id !== "string" || !event.data.id || event.data.id === input.id)
+      throw new Error("invalid_history");
+    last = event.seq;
+    return ref;
+  });
+  return { matter, mode, recent, originals, query: input.query };
+}
+
 /**
  * 功能名：由 DSH 原生执行现场选择私有连接。
  * 适用条件：可信宿主同步返回冻结的授权对象，换账户、换权限、恢复均换对象。
  * 子功能：延迟连接，同一智能体复用，注销、撤权和卸载时回收。
  * 不适用条件：不从工具参数、标题、快照或最近使用的会话推断身份。
  */
-export function attach(ctx, modules, { python, resolve, write = false, limit = 8, managed = false, indexed = false, autoFile = false }) {
+export function attach(ctx, modules, { python, resolve, write = false, limit = 8, managed = false,
+                                       indexed = false, autoFile = false, onReview }) {
+  if (onReview !== undefined && (!managed || typeof onReview !== "function")) throw new Error("invalid_access");
   if (typeof autoFile !== "boolean" || (autoFile && !write)) throw new Error("invalid_access");
   indexed = indexed || autoFile;
   if (typeof managed !== "boolean" || (managed && write)) throw new Error("invalid_access");
@@ -197,7 +234,8 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
       void disconnect(agent);
       entry = undefined;
     }
-    if (!valid(agent, grant) || (operation === "write" && grant.write !== true))
+    if (!valid(agent, grant) || (exec.expectedGrant && exec.expectedGrant !== grant) ||
+        (operation === "write" && grant.write !== true))
       throw new Error("session_denied");
     if (!entry) {
       if (active.size + closing.size >= limit) throw new Error("session_capacity");
@@ -231,6 +269,35 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
     }
   }
 
+  const lastInput = new WeakMap();
+  /** 功能名：随 DSH 新输入自动联想。适用条件：受管宿主显式订阅，冻结授权配置了事项和库。
+   * 子功能：等下游准入，沿用已有复核通道，仅向宿主交付本轮结果。不适用条件：不改变步骤、不注入模型、不重试旧消息。 */
+  async function preStep({ agent, messages, turn, step, signal }, next) {
+    let grant, input;
+    try {
+      if (!signal.aborted) input = directInput(messages);
+      if (input) grant = resolve(agent);
+    } catch { /* 缺少宿主现场时仍让 DSH 正常运行。 */ }
+    const decision = await next();
+    try {
+      if (!input || decision.kind !== "enter" || signal.aborted || !valid(agent, grant) ||
+          !grant.reviewScope || !grant.turnReview || resolve(agent) !== grant) return decision;
+      const admitted = directInput(decision.messages);
+      if (admitted?.id !== input.id || admitted.query !== input.query ||
+          lastInput.get(agent) === input.id) return decision;
+      lastInput.set(agent, input.id);
+      const request = turnRequest(grant, input);
+      const result = await run({ agent, signal, expectedGrant: grant }, "review", request);
+      if (!signal.aborted && lastInput.get(agent) === input.id && valid(agent, grant) &&
+          resolve(agent) === grant) {
+        await onReview({ agent, turn, step, messageId: input.id, result });
+      }
+    } catch {
+      ctx.logger.warn("lingshu: turn review unavailable");
+    }
+    return decision;
+  }
+
   /** 功能名：卸载。适用条件：结束分派。子功能：取消注册并等候回收。不适用条件：不移除账本。 */
   async function close() {
     if (!stopped) {
@@ -251,6 +318,7 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
   );
   if (write === true) specs.push(["write", ["token", "content"], "保存工具陈述，可附 recall 的功能名、用途和别名。重试沿用令牌、原文和编目。"]);
   try {
+    if (onReview) off.push(ctx.on("agent/pre-step", preStep, { prepend: true }));
     off.push(ctx.on("session/disposed", session => {
       for (const [agent, entry] of active)
         if (entry.grant.session === session) void disconnect(agent);
