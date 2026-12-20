@@ -1,8 +1,4 @@
-"""Owner annotations, separated from evidence and from the authority to act.
-
-An entity keeps the ID of its first edition. Only an explicit revision of that
-card can rename it. References to evidence always address immutable editions.
-"""
+"""持有人标注与原件证据、行动授权分别管理。沿用首版编号，改名需要显式修订，引用只认对应版本。"""
 
 from __future__ import annotations
 
@@ -24,6 +20,11 @@ class Person:
     aliases: tuple[str, ...]
 
     def __post_init__(self):
+        """功能名：核对人物姓名、附注与别名。
+        适用条件：持有人新建或修订人物卡，或正在读回已有卡片。
+        子功能：限制各字段长度和别名数量，将姓名与别名规范化后检查重复。
+        不适用条件：不同卡片允许同名，不凭名字确认身份。
+        """
         check(
             short(self.name, 48) and (self.caption == "" or short(self.caption, 64)),
             "person",
@@ -48,6 +49,11 @@ class Relation:
     evidence: tuple[str, ...]
 
     def __post_init__(self):
+        """功能名：核对关系两端与依据清单。
+        适用条件：准备保存或读回一条显式关系。
+        子功能：检查两个不同编号、关系名、对称标记、事项和一至八个依据编号。
+        不适用条件：不检查人物和原件当前是否可见。
+        """
         check(key(self.left) and key(self.right) and self.left != self.right, "link")
         check(short(self.label, 32) and type(self.symmetric) is bool, "link")
         check(text(self.matter, 96), "matter")
@@ -55,6 +61,11 @@ class Relation:
 
     @property
     def identity(self):
+        """功能名：得出同一关系的判重条件。
+        适用条件：关系字段已通过格式检查。
+        子功能：对称关系排序端点，有向关系保留方向，加上事项、规范化名称和无序依据集合。
+        不适用条件：不按人物对合并不同事项或不同依据的关系。
+        """
         pair = (self.left, self.right)
         if self.symmetric:
             pair = tuple(sorted(pair))
@@ -74,12 +85,17 @@ class Item:
     matter: str
 
     def __post_init__(self):
+        """功能名：核对人物与单份资料的关联字段。
+        适用条件：持有人标记一份资料归属某人。
+        子功能：检查人物、来源编号和事项文本。
+        不适用条件：不判断原文是否仍可用，不建立人物之间的关系。
+        """
         check(key(self.person) and key(self.source) and text(self.matter, 96), "item")
 
 
 @dataclass(frozen=True)
 class Experience:
-    """An owner's attribution for one person and one exact source edition."""
+    """持有人给一个人与一版确切原件作出的经历标注。"""
 
     person: str
     source: str
@@ -88,18 +104,32 @@ class Experience:
     topic: str
 
     def __post_init__(self):
+        """功能名：核对人物经历的归属标注。
+        适用条件：已填写人物、原件、事项、角色和主题。
+        子功能：检查编号与文本边界，排除系统保留的待核推断主题。
+        不适用条件：不证明某人实际参与过该事件。
+        """
         check(key(self.person) and key(self.source) and text(self.matter, 96), "item")
         check(short(self.role, 24), "role")
         check(short(self.topic, 32) and clean(self.topic) != "待核推断", "topic")
 
 
 def identifier(view, token, kind):
+    """功能名：为这次标注生成版本编号。
+    适用条件：已选定视图和标注类别，并给出合法操作标记。
+    子功能：以当前账本版本、操作标记和类别共同计算带类别前缀的编号。
+    不适用条件：不能用来判断真实人物身份或跨账本去重。
+    """
     check(key(token), "stamp")
     return kind + "-" + digest([view.head, token, kind])[:32]
 
 
 def _seal(scope, note, previous):
-    """Detect accidental cross-scope reuse or misbound editions. Not authentication."""
+    """功能名：计算标注与版本链的绑定摘要。
+    适用条件：已知持有人范围、标注原件和直接前版。
+    子功能：把范围、版本、链首、前版、类别、名称、正文及时间范围一并计入摘要。
+    不适用条件：只检查内容绑定，不认证操作者或签发权限。
+    """
     return digest(
         [
             "contact/1",
@@ -117,6 +147,11 @@ def _seal(scope, note, previous):
 
 
 def annotate(view, token, data, *, previous=None, until=None, correct=False):
+    """功能名：生成一条联系人控制记录变更。
+    适用条件：已构造人物、关系、资料指针或经历对象，改版时提供原版。
+    子功能：按类型编码，更新链首与时间，绑定摘要，选择新增、换版或更正。
+    不适用条件：不直接写账本，不把标注当作可引用的事实。
+    """
     kind = {
         Person: "person",
         Relation: "relation",
@@ -143,6 +178,11 @@ def annotate(view, token, data, *, previous=None, until=None, correct=False):
 
 
 def _decode(row, scope):
+    """功能名：按类别还原一版联系人标注。
+    适用条件：输入是当前控制记录及其所属范围。
+    子功能：核对编号、链首、标题和摘要，转换依据或别名序列，再按类型检查字段。
+    不适用条件：不沿关系找人，不替调用者处理损坏的记录。
+    """
     n = row.note
     check(
         n.id.startswith(n.kind + "-") and key(n.event) and n.title == n.kind, "control"
@@ -163,11 +203,10 @@ def _decode(row, scope):
 
 
 def records(view, *, include_expired=False):
-    """Recheck lineage and schema even for data from a lower-level host.
-
-    An unrelated malformed record cannot make other cards disappear. A broken
-    lineage never falls back to a superseded version. Withdrawals are already
-    projected out of the view, including when reading an earlier horizon.
+    """功能名：逐链交还当前可用的标注版本。
+    适用条件：关系网的三类控制记录都已启用，可选择是否包含到期记录。
+    子功能：逐条复核类型、前版和归属，跳过异常记录，按链返回末版与历史编号。
+    不适用条件：不退回已被替代的旧版，不让单条错误影响无关人物，不恢复视图外的撤回内容。
     """
     check(all(("contacts", k) in view.enabled for k in NETWORK_KINDS), "unavailable")
     versions = {}

@@ -1,4 +1,4 @@
-"""Explicit diary attributions. Participation neither adds a social link nor changes a duty."""
+"""人物经历仅登记明确参与者，不凭参与关系建立社交连线或改变义务。"""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from ..kernel import Change, Note
 from ..kernel.ledger import digest, sequence
 from ..kernel.model import check, key, parse_time, short, text
 from .contact_records import KINDS, Experience, annotate, identifier
-from .network import category
+from .contact_sources import category
 
 TOPICS = {
     "message": "对话",
@@ -23,7 +23,11 @@ TOPICS = {
 
 
 def life_kind(view, source):
-    """Allow diary trials and feelings here without promoting them to link premises."""
+    """功能名：判定原件在人物经历中的用途。
+    适用条件：当前视图中指定一个来源编号。
+    子功能：为可读的日记试验和感受保留独立类别，其余交给同事项资料分类。
+    不适用条件：无法定位时不补造原件，感受和试验不能因此成为关系依据。
+    """
     n = view.live.get(source)
     if n is None:
         return None
@@ -38,10 +42,20 @@ def life_kind(view, source):
 
 
 def require_life(view):
+    """功能名：确认人物经历所需的标注均已启用。
+    适用条件：准备查询或维护人物经历。
+    子功能：逐项核对联系人部件所需类型，缺少任一项就报告不可用。
+    不适用条件：不验证某个具体人物或原文的读取资格。
+    """
     check(all(("contacts", k) in view.enabled for k in KINDS), "unavailable")
 
 
 def save_experience(net, token, *, person, source, role, topic, previous=None):
+    """功能名：为已有原件制作一条人物经历标注。
+    适用条件：人物已登记，原件可用且不属于待核推断。
+    子功能：核对来源、角色、主题和同人同事项前版，排除该人与同一来源的重复绑定。
+    不适用条件：不改写原件，不把参与经历推成社交关系。
+    """
     view = net.view
     require_life(view)
     check(key(person) and person in net.people, "missing_target")
@@ -69,7 +83,11 @@ def save_experience(net, token, *, person, source, role, topic, previous=None):
 def record_experience(
     net, token, *, title, body, matter, occurred, origin, topic, participants
 ):
-    """Commit one original and every participant, or none. Never backdate knowledge."""
+    """功能名：将一份日记原件与参与者标注组成同一批变更。
+    适用条件：给定一至十六名不同的已登记人物、明确角色及已发生的观察或转述。
+    子功能：核对时间和来源，创建日记原件，再按人生成引用同一原件的标注。
+    不适用条件：不回填获知时间，不单独提交某位参与者，不改变已有承诺。
+    """
     view = net.view
     require_life(view)
     check(("diary", "event") in view.enabled, "unavailable")

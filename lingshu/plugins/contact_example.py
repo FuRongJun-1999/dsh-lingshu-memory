@@ -1,4 +1,4 @@
-"""One explicit practice batch. Never import contacts from existing notes."""
+"""由持有人显式导入的虚构布展练习，不从现有资料提取联系人。"""
 
 from ..kernel import Change, Engine, Horizon, Note, Rejected
 from ..kernel.model import Receipt, check
@@ -16,17 +16,31 @@ _REQUIRED = {
 
 
 def load_example(engine: Engine, *, expected, token, now) -> Receipt:
-    """Host must allow this only in practice mode. No matching by display name."""
+    """功能名：导入一次虚构的布展联系人练习。
+    适用条件：宿主限定为练习环境，人物、关系和原件所需类型可用。
+    子功能：将不同身份的同名人物、事件、显式关系与推断同批提交，把重复示例编号报告为已加载。
+    不适用条件：不扫描现有日记自动添人，不允许撤回后复用原件编号。
+    """
     check(_REQUIRED <= engine.registry.enabled, "unavailable")
     view = engine.snapshot(Horizon(now, now))
     changes = []
 
     def record(tag, data):
+        """功能名：为练习人物或关系准备一条标注。
+        适用条件：已选定示例标签与结构化标注内容。
+        子功能：结合本次视图生成控制记录，加入待提交批次并返回版本编号。
+        不适用条件：不单独提交，不按显示名关联。
+        """
         change = annotate(view, _PREFIX + tag, data)
         changes.append(change)
         return change.note.id
 
     def source(tag, part, kind, title, body, *, matter=_SHOW, **fields):
+        """功能名：为布展示例准备一份原件。
+        适用条件：给定练习标签、部件、类别、文本和事项。
+        子功能：核对保留编号未占用，在当前时刻建立原件并加入同一批次。
+        不适用条件：不替换已有原件，不从真实工作区复制材料。
+        """
         edition = _PREFIX + tag
         check(edition not in view.editions, "example_loaded")
         note = Note(edition, part, kind, title, body, matter, now, edition, **fields)
@@ -34,6 +48,11 @@ def load_example(engine: Engine, *, expected, token, now) -> Receipt:
         return edition
 
     def connect(tag, left, right, label, title, body, *, symmetric=False, matter=_SHOW):
+        """功能名：为一条示例关系准备一次明确的现场记录。
+        适用条件：练习双方的编号已生成，事项和方向明确。
+        子功能：先创建观察事件，再将事件编号列为关系的唯一依据。
+        不适用条件：不把间接路径或推断当作这条关系的依据。
+        """
         proof = source(
             tag, "diary", "event", title, body, matter=matter, origin="observed"
         )
@@ -144,8 +163,7 @@ def load_example(engine: Engine, *, expected, token, now) -> Receipt:
     try:
         return engine.submit(tuple(changes), expected=expected, token=token, known=now)
     except Rejected as error:
-        # Withdrawn examples disappear from the view. Reserved edition IDs
-        # still cannot be reused, even if every example source was withdrawn.
+        # 即使练习原件全被撤回，保留的版本编号仍不能复用。
         if str(error) == "duplicate_id":
             raise Rejected("example_loaded") from None
         raise

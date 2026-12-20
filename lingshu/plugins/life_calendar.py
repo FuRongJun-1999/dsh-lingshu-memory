@@ -1,4 +1,4 @@
-"""Calendar slices over one owner's already visible, source-deduplicated rows."""
+"""从当前可见且按来源去重的经历中分组和分页。"""
 
 from __future__ import annotations
 
@@ -13,13 +13,22 @@ _BEIJING = timezone(timedelta(hours=8))
 
 
 def calendar_fields(occurred: datetime) -> dict:
-    """Use the event instant, independent of the host clock or local zone."""
+    """功能名：按北京时间给经历标记日期与时刻。
+    适用条件：提供带时区的事件发生时间。
+    子功能：换算为东八区，返回日期、分钟和完整时间戳。
+    不适用条件：不使用主机时区或登记时间，不解析自然语言日期。
+    """
     check(instant(occurred), "time")
     stamp = occurred.astimezone(_BEIJING).isoformat()
     return {"day": stamp[:10], "time": stamp[11:16], "occurred": stamp}
 
 
 def _check_date(value):
+    """功能名：检查可选的日期筛选条件。
+    适用条件：调用者提供起日或止日，也可省略。
+    子功能：限定十个字符，解析为公历日期并核对标准年月日写法。
+    不适用条件：不接受周日期或附带时刻的输入。
+    """
     if value is None:
         return
     check(type(value) is str and len(value) == 10, "date")
@@ -27,7 +36,7 @@ def _check_date(value):
         parsed = date.fromisoformat(value)
     except ValueError:
         raise Rejected("date") from None
-    # fromisoformat also accepts week dates.
+    # 标准库也接受周日期，回写比对可限定为常规年月日。
     check(parsed.isoformat() == value, "date")
 
 
@@ -44,12 +53,10 @@ def page(
     limit=40,
     locate=None,
 ) -> dict:
-    """Filter before paging. Each (day, topic) block stays contiguous.
-
-    Dates and instants follow order. Topic names and tied source IDs always
-    ascend in Unicode order. Facets describe the input. Counts and partial
-    blocks describe only matches, including the matches beyond this page.
-    A source anchor selects its aligned page only if it survives filtering.
+    """功能名：筛选并分页展示已去重的人物经历。
+    适用条件：调用方已限定可见原件，并为每项生成同一时区的日期和来源编号。
+    子功能：先按日期、主题和事项筛选，再按组、时间和编号排序，定位来源页，统计匹配与跨页分组，移除正文和原话字段。
+    不适用条件：不复核授权，不把未命中的定位请求视为可越过筛选的指令。
     """
     check(type(rows) is list, "selection")
     check(type(group) is str and group in ("day", "topic"), "group")
@@ -76,8 +83,7 @@ def page(
         and (topic is None or r["topic"] == topic)
         and (matter is None or r["matter"] == matter)
     ]
-    # Stable sorts from least to most significant. Full ISO instants share
-    # +08:00, whose '+' sorts before '.' for a fractional second.
+    # 从次要到主要条件稳定排序。时间戳统一为东八区，整秒排在同秒的小数时刻之前。
     descending = order == "desc"
     matches.sort(key=itemgetter("source"))
     matches.sort(key=itemgetter("occurred"), reverse=descending)
@@ -99,6 +105,11 @@ def page(
     stop = offset + limit
 
     def split_at(index):
+        """功能名：判断页边界是否切开同日同主题的一组记录。
+        适用条件：当前筛选结果已排好顺序。
+        子功能：检查边界是否在结果内部，再比较相邻记录的日期和主题。
+        不适用条件：列表首尾或超出范围的偏移不算拆组。
+        """
         return (
             0 < index < total
             and matches[index - 1]["day"] == matches[index]["day"]
