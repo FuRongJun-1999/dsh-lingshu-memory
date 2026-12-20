@@ -9,7 +9,7 @@ from typing import Callable, Protocol
 
 from framework.review_bundle import Budget, Node, read_bundle
 
-from .ledger import Ledger, Store, check_batch, original_key
+from .ledger import Ledger, Store, check_batch, original_key, scheduled
 from .model import Change, Horizon, Receipt, Scope, check, key, keys, number, text
 from .proof import View
 from .turn_reads import ProjectionWindow, ReadBudget
@@ -284,6 +284,19 @@ def document(n, subject=None):
     )
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class Upcoming:
+    """只给日程预览的未生效条目。没有正文、来源、标签或依据。"""
+
+    id: str
+    kind: str
+    title: str
+    event: str
+    occurred: datetime
+    due: datetime | None
+    until: datetime | None
+
+
 @dataclass(frozen=True, repr=False)
 class EditBasis:
     """供受信持有人命令重建一批变更。重试所用的历史不能作为当前读取结果。"""
@@ -351,6 +364,26 @@ class Engine:
             )
         check(window is None, "budget")
         return View(self._load(), horizon, self.registry.enabled)
+
+    def schedule_view(
+        self, *, expected: str, now: datetime
+    ) -> tuple[View, tuple[Upcoming, ...]]:
+        """功能名：从同一版本取得当前视图和到时可能生效的预告。
+        适用条件：本机持有人按当前时刻读取日程，指定提交版本。
+        子功能：只预览启用日程的联系人约定与承诺，取出名称、时间及识别字段，保留原视图。
+        不适用条件：预告不作当前证据，不包含未来正文，交付结果前仍需复核版本。
+        """
+        log = self._load()
+        check(log.head == expected, "stale_snapshot")
+        view = View(log, Horizon(now, now), self.registry.enabled)
+        enabled = view.enabled
+        eligible = enabled & {("contacts", "promise"), ("contacts", "agreement")}
+        if ("contacts", "schedule") not in enabled or not eligible:
+            return view, ()
+        return view, tuple(
+            Upcoming(n.id, n.kind, n.title, n.event, n.occurred, n.due, n.until)
+            for n in scheduled(log, now, eligible)
+        )
 
     def submit_edit(
         self,

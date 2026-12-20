@@ -3,7 +3,7 @@
 import ast
 import re
 import unittest
-from dataclasses import replace
+from dataclasses import fields, replace
 from datetime import UTC, datetime, timedelta
 from itertools import product
 from pathlib import Path
@@ -372,6 +372,84 @@ class PlannerTests(unittest.TestCase):
         ):
             self.work(expected=before.head)
         self.assertNotIn(k, self.rows())
+
+    def test_schedule_shares_current_view_but_projects_only_announcement_fields(self):
+        """功能名：把当前日程和预告按同一版本分开。
+        适用条件：联系人同时有生效和待生效的承诺、约定。
+        子功能：核对一次读取、预告的七个字段、当前证据和重新取时的变化。
+        不适用条件：不把预告当成已经发生的事项。
+        """
+        self.submit(
+            note("now", "promise"),
+            note("tomorrow", "agreement", occurred=NOW + DAY, tags=("待核",)),
+            note("later", "promise", occurred=NOW + 2 * DAY, due=NOW + 4 * DAY),
+        )
+        head = self.store.read().head
+        with patch.object(self.store, "read", wraps=self.store.read) as read:
+            view, upcoming = self.e.schedule_view(expected=head, now=NOW)
+            read.assert_called_once_with()
+        self.assertEqual(view.head, head)
+        self.assertEqual(set(view.editions), {"now"})
+        self.assertEqual([n.id for n in upcoming], ["tomorrow", "later"])
+        self.assertEqual(upcoming[1].due, NOW + 4 * DAY)
+        for entry in upcoming:
+            self.assertEqual(
+                {f.name for f in fields(entry)},
+                {"id", "kind", "title", "event", "occurred", "due", "until"},
+            )
+            self.assertFalse(hasattr(entry, "__dict__"))
+        view, upcoming = self.e.schedule_view(expected=head, now=NOW + DAY)
+        self.assertEqual(set(view.editions), {"now", "tomorrow"})
+        self.assertEqual([n.id for n in upcoming], ["later"])
+
+    def test_schedule_respects_kind_and_schedule_switches(self):
+        """功能名：日程预告分别核对联系人种类和日程开关。
+        适用条件：用精简的联系人读取器查看同一版本。
+        子功能：按四种登记组合核对缺失日程、缺失原件种类和正常预告。
+        不适用条件：不以工作台是否显示某个按钮判断后端资格。
+        """
+        self.submit(
+            note("a", "promise", occurred=NOW + DAY),
+            note("b", "agreement", occurred=NOW + DAY),
+        )
+        head = self.store.read().head
+        registry = self.e.registry
+        for kinds, expected in (
+            (("promise", "agreement"), set()),
+            (("schedule",), set()),
+            (("schedule", "agreement"), {"b"}),
+            (("promise", "schedule"), {"a"}),
+        ):
+            with self.subTest(kinds=kinds):
+                reader = replace(
+                    registry.readers["contacts"], kinds=kinds, kind_labels=()
+                )
+                engine = Engine(self.store, self.store.scope, registry.replace(reader))
+                _, rows = engine.schedule_view(expected=head, now=NOW)
+                self.assertEqual({row.id for row in rows}, expected)
+
+    def test_planner_rejects_unrecognized_input_before_read(self):
+        """功能名：日程直接入口在读取前拒绝未定义的请求。
+        适用条件：本机宿主直调插件，动作或参数类型不合约定。
+        子功能：复核错误类别和账本零读取。
+        不适用条件：不替代工作流入口对整份请求的校验。
+        """
+        from lingshu.plugins import planner
+
+        head = self.store.read().head
+        with patch.object(self.store, "read", wraps=self.store.read) as read:
+            for action, args, error in (
+                ("other", {}, "action"),
+                ([], {}, "action"),
+                ("planner", None, "fields"),
+                ("planner", {"token": "write"}, "fields"),
+            ):
+                with (
+                    self.subTest(action=action),
+                    self.assertRaisesRegex(Rejected, error),
+                ):
+                    planner.run(self.e, action, args, expected=head, now=NOW)
+            read.assert_not_called()
 
     def test_upcoming_changes_and_closure(self):
         """功能名：用逐时点全量投影复核未来预告。
@@ -1002,6 +1080,7 @@ class PlannerTests(unittest.TestCase):
         for file, names in {
             "lingshu/kernel/model.py": {"control_kind"},
             "lingshu/kernel/ledger.py": {"scheduled"},
+            "lingshu/kernel/parts.py": {"schedule_view"},
             "lingshu/__main__.py": {"run", "annotation"},
             "lingshu/workflow.py": {"run"},
             "lingshu/plugins/planner.py": None,

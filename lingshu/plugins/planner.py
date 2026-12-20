@@ -3,13 +3,20 @@
 from dataclasses import asdict
 from datetime import datetime, time, timedelta
 
-from ..kernel import Change, Horizon, Note, View
-from ..kernel.ledger import digest, scheduled
+from ..kernel import Change, Note
+from ..kernel.ledger import digest
 from ..kernel.model import check, key
 from . import planning_rules as rules
 from .catalog_records import annotation, decode
 
-ACTIONS = frozenset({"planner", "new_plan", "save_plan", "clear_plan", "assess_plan"})
+_FIELDS = {
+    "planner": (set(), set()),
+    "new_plan": ({"kind", "event", "title", "settings", "token"}, {"due", "body"}),
+    "save_plan": ({"target", "previous", "settings", "token"}, set()),
+    "clear_plan": ({"target", "previous", "token"}, set()),
+    "assess_plan": ({"target", "version", "previous", "result", "token"}, set()),
+}
+ACTIONS = frozenset(_FIELDS)
 KIND = "schedule"
 
 
@@ -219,24 +226,15 @@ class Board:
             **times,
         }, boundaries
 
-    def read(self, log, now):
+    def read(self, *, upcoming, now):
         """功能名：取得完整日程目录与下次换挡时刻。
-        适用条件：本机持有人读取当前快照。
+        适用条件：当前视图和无正文预告来自同一次日程读取。
         子功能：按计划时区计算跨日与紧急边界，每个版本只发一行，按日期、优先级、编号排序。
         不适用条件：不发正文，不依靠浏览器时区，也不发布日程给模型。
         """
         today = now.astimezone(self.plan_zone).date()
         refresh = datetime.combine(today + rules.DAY, time.min, tzinfo=self.plan_zone)
         items = []
-        eligible = self.view.enabled & {
-            ("contacts", "promise"),
-            ("contacts", "agreement"),
-        }
-        upcoming = (
-            scheduled(log, now, eligible)
-            if ("contacts", KIND) in self.view.enabled
-            else ()
-        )
         for note in (*self.notes.values(), *upcoming):
             row, dates = self.item(note, now, future=note.id not in self.notes)
             for at in dates:
@@ -393,22 +391,17 @@ def _write(board, action, args, now):
 def run(engine, action, args, *, expected, now):
     """功能名：受理本机命令行与工作台的日程请求。
     适用条件：当前快照，写入时另需唯一操作标记。
-    子功能：严格分配字段，按原批次恢复重试上下文，读取交付前复查，整批提交。
+    子功能：按动作核对字段，分开当前与预告并在交付前复查，写入按原批次恢复重试条件。
     不适用条件：不从读取产生记录，不改历史视图，不接受自填结论。
     """
-    required, optional = {
-        "planner": (set(), set()),
-        "new_plan": ({"kind", "event", "title", "settings", "token"}, {"due", "body"}),
-        "save_plan": ({"target", "previous", "settings", "token"}, set()),
-        "clear_plan": ({"target", "previous", "token"}, set()),
-        "assess_plan": ({"target", "version", "previous", "result", "token"}, set()),
-    }[action]
-    check(required <= args.keys() <= required | optional, "fields")
+    check(type(action) is str and action in ACTIONS, "action")
+    required, optional = _FIELDS[action]
+    check(
+        type(args) is dict and required <= args.keys() <= required | optional, "fields"
+    )
     if action == "planner":
-        log = engine._load()
-        check(log.head == expected, "stale_snapshot")
-        view = View(log, Horizon(now, now), engine.registry.enabled)
-        result = Board(view).read(log, now)
+        view, upcoming = engine.schedule_view(expected=expected, now=now)
+        result = Board(view).read(upcoming=upcoming, now=now)
         engine.validate(view)
         return result
     return asdict(

@@ -34,6 +34,8 @@ python -X utf8 -B -m scripts.verify_planner
 - 补充规模试验用固定种子 317，每四项依次为事件、约定、承诺、任务。64、512、4,096 项分别有 96、768、6,144 个日期节点，逐项对照独立的时差和象限表，未见差异。最大组四区为 1,065、1,016、1,030、985 项。六次完整读取的本机一次中位数约 112 毫秒，工作流序列化为 2,222,493 字节，未含初始工作台快照。
 - 在同一 4,096 项样本上以浏览器切换视图并读取布局高度。按页绘制前后，工作树内容区元素从 48,745 个到 486 个，交接表从 47,112 个到 461 个。此处只测浏览器元素和合成读取。尚未实现服务器按页读取、系统通知、跨时区协作或生产负载验收。
 
+`1.0.6.dev11` 的补测用 48 份临时账本，组合九个读取时刻和八种部件开关。对每个未来日期单独生成“到时生效、当前已知”的视图，再核对日历预告。在 3,456 次读取的 8,416 行日程中，3,100 条预告逐项一致。换用内核的预告接口后，日程返回内容与修改前一致，预告结构只含七项元数据。标题和事项名本身仍可能含有私人信息，不能据此转交给其他人。
+
 ## 三　按文件和函数查六要素的后两项
 
 前四项见定义处。日程模块、日程测试、改动的原有入口和页面具名函数列在下面。内联列表映射与表单回调归入所属函数。
@@ -42,6 +44,7 @@ python -X utf8 -B -m scripts.verify_planner
 |---|---|---|---|
 | `lingshu/kernel/model.py` | `control_kind` | 把排期当普通记忆构造，另从会话读取录入种类 | 非管理角色被拒，三个部件的录入菜单都不含日程控制种类 |
 | `lingshu/kernel/ledger.py` | `scheduled` | 对三条改期链逐日用全量投影比较，含同刻纠正、撤回及结案 | 连续 17 个未来时点的版本集合一致，关闭的承诺无预告 |
+| `lingshu/kernel/parts.py` | `schedule_view` | 同次取得当前视图和预告，切换联系人种类及日程开关 | 准备只读一份账本，预告只含编号、种类、标题、事项和三个时间字段 |
 | `lingshu/__main__.py` | `run`、`annotation` | 用独立进程新建、重读，再用普通提交尝试撤回计划 | 同库可重放，普通操作被 `control` 拒绝 |
 | `lingshu/workflow.py` | `run` | 分别调用五个动作并插入越界字段 | 读写共用同一派发，越界字段被拒 |
 | `lingshu/plugins/checklist.py` | `_bindings`、`_sheets`、`_edit` | 用不含日程的三部件保存旧核对单，再换新阅读器和单部件读取 | 新版按旧编号可读，缺部件仍不能打开 |
@@ -79,6 +82,9 @@ python -X utf8 -B -m scripts.verify_planner
 | `tests/test_planner.py` | `note`、`setUp`、`submit`、`work`、`rows`、`seed`、`measure` | 隔离每个同名试题，用独立的时间、提交和期望 | 原件、计划、报告分批完成，编号无重复 |
 | `tests/test_planner.py` | `test_priority_truth_table`、`test_day_clock_and_rollover`、`test_no_fabricated_date`、`test_important_diary_without_action` | 交叉 72 例再加入时刻边界与重要往事 | 精确到期未算拖欠，过去发生未自动建立待办 |
 | `tests/test_planner.py` | `test_deadline_order_and_close`、`test_upcoming_changes_and_closure` | 期限同日缺钟点、已晚于期限和未来承诺链 | 区分未知与已知迟交，结案移除预告 |
+| `tests/test_planner.py` | `test_schedule_shares_current_view_but_projects_only_announcement_fields` | 核对预告字段并把时钟向前推进一天 | 约定到时进入当前视图，预告只剩尚未生效的承诺 |
+| `tests/test_planner.py` | `test_schedule_respects_kind_and_schedule_switches` | 分别关闭日程、原件类别、承诺和约定 | 两组预告为空，另两组只显示已启用的类别 |
+| `tests/test_planner.py` | `test_planner_rejects_unrecognized_input_before_read` | 直接传递未知动作、列表、空参数或多余令牌 | 四种请求各自按动作或字段拒绝，均未读取账本 |
 | `tests/test_planner.py` | `test_malformed_plans_atomic`、`test_replay_versions_and_race` | 非法输入和版本竞争 | 无半笔提交，过期读写被拒 |
 | `tests/test_planner.py` | `test_forest_and_cycles`、`test_long_forest`、`test_one_shelf_at_a_time` | 上级失效、长链成环和单部件读写 | 保留可见子项，缺口与拒绝码符合预期 |
 | `tests/test_planner.py` | `test_mandatory_roles`、`test_reports_not_self_approval`、`test_sample_requirement_cannot_disappear` | 漏条件、同角色互代、自验、同数错件 | 类型和来源分别受检，不能省略事前要求 |

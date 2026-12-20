@@ -91,7 +91,9 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    A[本机页面或命令行] --> B[按账本版本取可见原件]
+    A[本机页面或命令行] --> B[按账本版本取当前视图]
+    B --> I[同版本取得无正文的约定与承诺预告]
+    I --> D
     B --> C[检查角色、上级、日期和实测]
     C --> D[同一份日程目录]
     D --> E[月历与日程表按日期节点列出]
@@ -99,7 +101,17 @@ flowchart LR
     A --> G[持有人明确保存]
     G --> H[排期或报告追加到原部件]
     H --> B
+    classDef input fill:#dbeafe,stroke:#1d4ed8,color:#172554
+    classDef check fill:#fef3c7,stroke:#b45309,color:#451a03
+    classDef work fill:#ede9fe,stroke:#6d28d9,color:#2e1065
+    classDef output fill:#dcfce7,stroke:#15803d,color:#052e16
+    class A input
+    class C,G check
+    class B,H,I work
+    class D,E,F output
 ```
+
+比如周一登记周五生效的约定，周二可以在日历上看到预告。内核 `Engine.schedule_view` 同时交给日历一份当前视图和一张未来清单。预告只有编号、种类、标题、事项、生效时刻、期限和结束时刻，不能当成周二的事实依据。关闭日程或相应的联系人种类后，清单也会排除该约定。日历交付前再复核版本，遇到中途撤回会要求重读。
 
 本机命令行先用 `python -m lingshu status --workspace <资料库>` 取得当前 `head`，再给 `python -m lingshu work --workspace <资料库> --expected <head>` 的标准输入传入一份 JSON。读取示例为 `{"action":"planner"}`。每次新写入须使用新的 `token`，重试沿用原请求及原版本。以下操作仅用于持有人入口，模型无日历操作工具。绑定工作位置后可以读取相应任务的日程摘要。原件仍按既有权限提供。
 
