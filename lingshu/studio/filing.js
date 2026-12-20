@@ -25,7 +25,7 @@ function split(value) {
 }
 const empty = { session: null, objects: [], collections: [], purposes: [], tags: [] };
 export const hasFiling = (v) =>
-  !!(v?.session || ['objects', 'collections', 'purposes', 'tags'].some((k) => v?.[k]?.length));
+  !!(v?.session || ['objects', 'collections', 'purposes', 'tags', 'function_name', 'identity', 'aliases'].some((k) => v?.[k]?.length));
 
 export function filingLabel(value) {
   if (!hasFiling(value)) return '';
@@ -34,6 +34,9 @@ export function filingLabel(value) {
     [t.object, value.objects],
     [t.collection, value.collections],
     [t.purpose, value.purposes],
+    [t.functionName, value.function_name ? [value.function_name] : []],
+    [t.writerRole, value.identity ? [value.identity] : []],
+    [t.aliases, value.aliases ?? []],
     [t.extraTags, value.tags],
   ];
   return `<dl class="meta cat-metadata">${rows
@@ -61,6 +64,10 @@ export function mountFiling(details, options, value = empty, submit = null) {
       ${input('collections', t.collections, t.examples)}
       <small>${t.terms}</small>
       ${input('purposes', t.purpose, t.purposeHint)}
+      <label>${t.functionName}<input name="cat-function" maxlength="64" value="${h(original.function_name ?? '')}"></label>
+      <label>${t.writerRole}<input name="cat-identity" maxlength="48" value="${h(original.identity ?? '')}"></label>
+      <label>${t.aliases}<input name="cat-aliases" maxlength="1600" value="${h((original.aliases ?? []).map(encode).join('，'))}"></label>
+      <small>${t.aliasHint}</small>
       ${submit ? input('tags', t.extraTags) : ''}
       <small>${t.bind}</small>
       ${submit ? `<div class="actions"><button type="button" class="btn primary file-apply">${t.store}</button></div>` : ''}
@@ -131,6 +138,9 @@ export function mountFiling(details, options, value = empty, submit = null) {
       return {
         session: conversation.heading(),
         objects,
+        function_name: q('[name=cat-function]').value.trim(),
+        identity: q('[name=cat-identity]').value.trim(),
+        aliases: split(q('[name=cat-aliases]').value),
         purposes: split(q('[name=cat-purposes]').value),
         collections: split(q('[name=cat-collections]').value),
         tags: submit ? split(q('[name=cat-tags]').value) : [],

@@ -50,6 +50,9 @@ class Filing:
     purposes: tuple[str, ...] = ()
     collections: tuple[str, ...] = ()
     tags: tuple[str, ...] = ()
+    function_name: str = ""
+    identity: str = ""
+    aliases: tuple[str, ...] = ()
 
     def __post_init__(self):
         check(self.session is None or type(self.session) is Heading, "heading")
@@ -62,6 +65,10 @@ class Filing:
         )
         check(
             _terms(self.purposes, 48)
+            and (self.function_name == "" or short(self.function_name, 64))
+            and (self.identity == "" or short(self.identity, 48))
+            and _terms(self.aliases, 48)
+            and all(len(s) >= 2 for s in self.aliases)
             and _terms(self.tags, 48)
             and _terms(self.collections, 144)
             and all(path_ok(p) for p in self.collections),
@@ -72,7 +79,17 @@ class Filing:
     def from_data(cls, raw):
         check(
             type(raw) is dict
-            and set(raw) <= {"session", "objects", "purposes", "collections", "tags"},
+            and set(raw)
+            <= {
+                "session",
+                "objects",
+                "purposes",
+                "collections",
+                "tags",
+                "function_name",
+                "identity",
+                "aliases",
+            },
             "filing",
         )
         return cls(
@@ -83,6 +100,9 @@ class Filing:
             sequence(raw.get("purposes", [])),
             sequence(raw.get("collections", [])),
             sequence(raw.get("tags", [])),
+            raw.get("function_name", ""),
+            raw.get("identity", ""),
+            sequence(raw.get("aliases", [])),
         )
 
     def headings(self):
@@ -140,9 +160,17 @@ def decode(scope, row):
 
 
 def file_change(scope, token, note, filing, *, prior=None):
-    """A correction replaces a label, never the source or its lineage."""
+    """功能名：编排原件的检索线索。适用条件：绑定明确版本。
+    子功能：追加或更正编目，省略未用扩展字段以保持旧令牌重试一致。
+    不适用条件：不改写原件、来源或可见范围。
+    """
     check(type(filing) is Filing and note.role != "control", "filing")
     check(prior is not None or filing != Filing(), "filing")
+    data = asdict(filing)
+    # 不给未使用新字段的旧编目增加空值，保持同令牌重放的原始字节。
+    for name in ("identity", "function_name", "aliases"):
+        if not data[name]:
+            del data[name]
     return annotation(
         scope,
         token,
@@ -151,7 +179,7 @@ def file_change(scope, token, note, filing, *, prior=None):
         "filing",
         note.id,
         note.occurred,
-        asdict(filing),
+        data,
         prior,
     )
 
@@ -185,7 +213,10 @@ def check_headings(ledger, *filings):
 class Files:
     """Join visible annotations to the same shelf, edition and instant only."""
 
-    def __init__(self, view, *, only=None):
+    def __init__(self, view, *, only=None, allowed=None):
+        """功能名：取本版编目。适用条件：已有读取视图。
+        子功能：先限制目标，再验证版本和分类。不适用条件：不能用标签扩大读取范围。
+        """
         self.items = {}
         self.previous = {}
         self.names = {}
@@ -194,6 +225,8 @@ class Files:
             if n.kind != "filing" or row.state != "live" or row.archived:
                 continue
             if only is not None and n.event != only:
+                continue
+            if allowed is not None and n.event not in allowed:
                 continue
             target = view.editions.get(n.event)
             if not target:

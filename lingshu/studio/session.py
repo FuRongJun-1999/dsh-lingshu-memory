@@ -122,6 +122,7 @@ class Session:
         self._review_resolver = review_resolver
         self.store = store
         self.demo = demo
+        self._builtin_search = registry is None
         self.searches = (
             {mode: builtins(mode) for mode in MATCH_MODES}
             if registry is None
@@ -157,12 +158,18 @@ class Session:
             return max(now, end + (now - self._start))
         return now
 
-    def engine(self, mode="related"):
+    def engine(self, mode="related", *, filings=None):
+        """功能名：按查询装配检索器。适用条件：模式已启用。
+        子功能：仅在本次内置关联查询中绑定可读编目。不适用条件：不替换外部检索器。
+        """
         check(type(mode) is str and mode in self.searches, "match_mode")
+        registry = self.searches[mode]
+        if self._builtin_search and filings:
+            registry = builtins(mode, filings=filings)
         return Engine(
             self.store,
             self.store.scope,
-            self.searches[mode].subset(self.enabled),
+            registry.subset(self.enabled),
             paused=self.paused,
         )
 
@@ -797,6 +804,22 @@ class Session:
             if selection is not None:
                 present = {view.editions[k].note.part for k in selection.ids}
                 parts = tuple(p for p in self.enabled if p in present)
+            if (
+                self._builtin_search
+                and args.get("mode", "related") == "related"
+                and order == "all"
+                and query.phrase
+                and not query.history
+                and query.limit
+                and query.max_bytes
+                and view.controls
+            ):
+                allowed = view.readable()
+                if selection is not None:
+                    allowed = allowed.intersection(selection.ids)
+                filings = Files(view, allowed=allowed).items
+                if filings:
+                    e = self.engine(filings=filings)
             results = [(p, e.in_view(p, query, view, within=selection)) for p in parts]
             hits = [h for p, r in results for h in r.hits]
             hits.sort(key=lambda h: (h.use == "candidate", -h.score))

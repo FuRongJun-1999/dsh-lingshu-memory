@@ -37,7 +37,7 @@ function fixture(options = {}) {
   }
   const manager = attach(ctx, { Context }, {
     resolve: agent => grants.get(agent), limit: options.limit ?? 8, python: "python",
-    managed: options.managed,
+    managed: options.managed, indexed: options.indexed, write: options.write,
   });
   function bind(id, journal) {
     const session = { id };
@@ -52,6 +52,20 @@ function fixture(options = {}) {
     stats: () => [opened, calls, closed],
   };
 }
+
+test("写入可附编目，角色仅由授权端提供", async () => {
+  let args;
+  const f = fixture({ write: true, indexed: true, open: a => { args = a; } });
+  const agent = f.bind("A", "A");
+  f.grants.set(agent, Object.freeze({ ...f.grants.get(agent), write: true, writerRole: "复核员" }));
+  const schema = f.tools.get("lingshu_write").parameters;
+  assert.deepEqual(schema.required, ["token", "content"]);
+  assert.deepEqual(Object.keys(schema.properties.recall.properties).sort(), ["aliases", "function_name", "purposes"]);
+  await f.read(agent);
+  assert.ok(args.includes("--indexed"));
+  assert.ok(args.includes("--writer-role=复核员"));
+  await f.unload();
+});
 
 test("动态接入不降级为静态私库，不借用其他会话编号", async () => {
   const f = fixture({ managed: true });

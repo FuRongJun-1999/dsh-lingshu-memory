@@ -8,6 +8,43 @@ from time import perf_counter_ns
 from lingshu.adapters.dsh_access import current
 from lingshu.dsh_mcp import ManagedChannel
 from lingshu.kernel.model import check, key, Rejected
+from lingshu.plugins.catalog_records import Filing
+
+
+def preview_filing(item):
+    """功能名：预览旧库原件的检索编目。适用条件：宿主已隔离可查原件。
+    子功能：只读显式标签、别名和独占一行的功能名，冲突或超限交回核对。
+    不适用条件：不认定身份，不把整组标签、会话或未审原件自动写入工作台。
+    """
+    check(
+        type(item) is dict
+        and type(item.get("frontmatter")) is dict
+        and type(item.get("content")) is str,
+        "filing",
+    )
+    meta = item["frontmatter"]
+    tags = meta.get("tags", [])
+    check(type(tags) is list and all(type(t) is str for t in tags), "filing")
+    values = {"用途": [], "身份": [], "功能名": []}
+    for tag in tags:
+        match = re.fullmatch(r"(用途|身份|功能名)[:：](.*)", tag)
+        if match:
+            values[match[1]].append(match[2].strip())
+    for line in item["content"].splitlines():
+        match = re.fullmatch(r"#{0,6}\s*功能名\s*[:：](.*)", line.strip())
+        if match:
+            values["功能名"].append(match[1].strip())
+    for group in values.values():
+        check(all(group), "filing")
+    check(len(set(values["身份"])) <= 1 and len(set(values["功能名"])) <= 1, "filing")
+    return Filing.from_data(
+        {
+            "purposes": list(dict.fromkeys(values["用途"])),
+            "identity": next(iter(values["身份"]), ""),
+            "function_name": next(iter(values["功能名"]), ""),
+            "aliases": meta.get("aliases", []),
+        }
+    )
 
 
 @dataclass(frozen=True)
@@ -37,6 +74,7 @@ class Case:
     critical: frozenset[str]
     k: int = 5
     legacy_min_results: int = 1
+    indexed: bool = False
 
 
 def _plan(case, rows, grant):
@@ -54,6 +92,7 @@ def _plan(case, rows, grant):
         and type(case.k) is int
         and 1 <= case.k <= 128
         and type(case.legacy_min_results) is int
+        and type(case.indexed) is bool
         and case.legacy_min_results in (0, 1)
         and type(case.expected) is frozenset
         and type(case.critical) is frozenset
@@ -173,7 +212,12 @@ def _shadow(home, case, pool, stamp):
     for row in pool.values():
         selection.setdefault(row.scope, set()).add(row.target)
     reader = ManagedChannel(
-        home, case.session, case.account, case.subject, selection=selection
+        home,
+        case.session,
+        case.account,
+        case.subject,
+        selection=selection,
+        indexed=case.indexed,
     )
     check(reader.access.stamp == stamp, "stale_access")
     name, args = "memory_read", {"query": case.query}
@@ -242,6 +286,7 @@ def _report(case, excluded, legacy, shadow):
         session=case.session,
         revision=case.revision,
         legacy_min_results=case.legacy_min_results,
+        indexed=case.indexed,
         expected=sorted(expected),
         critical=sorted(case.critical),
         k=case.k,
