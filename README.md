@@ -104,6 +104,7 @@ python -X utf8 -B -m lingshu studio --open
 
 - Docker Linux 隔离实测：[进程强停](<docs/DOCKER_PROCESS_LAB.md>)、[MCP 与官方 DSH 工具链](<docs/DOCKER_MCP_LAB.md>)。
 - [DSH 迁移与五种记忆范围](docs/DSH_MIGRATION.md)（源码试验入口，宿主按智能体授权，默认只读私库，可另读项目、指定共享、域内公开与自我记忆）。
+- [旧认知图只读核对](docs/GRAPH_REVIEW.md)（检查旧导出、跨库关系和读取权限变化，不执行迁移）。
 
 - [记忆能力图与迁移判据](<docs/CAPABILITY_GRAPH.md>)。
 

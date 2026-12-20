@@ -54,6 +54,7 @@ EXACT = {
     "lingshu.dsh_mcp": "launcher",
     "lingshu.__main__": "launcher",
     "lingshu.legacy": "launcher",
+    "lingshu.graph_review": "launcher",
     "lingshu.try_turns": "launcher",
     "lingshu.turns": "session",
     "lingshu.demo": "workflow",
