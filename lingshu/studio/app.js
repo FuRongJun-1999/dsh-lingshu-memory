@@ -680,7 +680,13 @@ function notebookContext() {
     showPanel, panelHead, heading, btn, notice, fail, dismiss, load, openBook,
     active: () => serial === revision,
     choose: (next) => { notebook = next; },
-    write: (input, token) => request({action:'notebook_edit', token, input}),
+    // 功能名：按发起位置保存笔记。适用条件：输入和提交编号已固定。
+    // 子功能：面板操作在原面板等待回执。不适用条件：列表操作没有面板可锁。
+    write: (input, token, owner) => {
+      /** 功能名：递交笔记变更。适用条件：处于这次保存。子功能：复用快照与编号。不适用条件：不自动重试。 */
+      const send = () => request({ action: 'notebook_edit', token, input });
+      return owner ? whileSaving(panel, owner, send) : send();
+    },
     record: (session) => action('new', '', session),
     detail: (k, mark) => detail(k, false, () => true, mark),
     headings: async () => (await api('catalog', snapshot)).catalog.options.session,
@@ -855,11 +861,13 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
   const refile = panel.querySelector('#refile');
   if (refile) {
     const target = context();
+    const token = crypto.randomUUID();
     mountFiling(refile, () => api('catalog', target), d.filing, async (filing) => {
-      await api('catalog_edit', {
-        ...target, input: {action:'refile', id, filing}, token:crypto.randomUUID(),
-      });
-      if (!refile.isConnected || serial !== detailSerial) return;
+      const owner = refile.closest('.panel-body');
+      const saved = await whileSaving(panel, owner, () => api('catalog_edit', {
+        ...target, input: {action:'refile', id, filing}, token,
+      }));
+      if (!saved || !panel.open || !panel.contains(refile) || serial !== detailSerial) return;
       dismiss();
       await load();
       notice(ui.catalog.savedEdit);

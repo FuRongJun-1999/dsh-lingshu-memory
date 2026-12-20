@@ -5,15 +5,20 @@ import { ui } from './locale.js';
 
 const t = ui.notebook;
 export const categories = ['key', 'goal', 'constraint', 'progress', 'question', 'next'];
+/** 功能名：生成笔记选项。适用条件：值与名称已分开。子功能：转义并标明默认选择。不适用条件：不校验归属。 */
 export const option = (v, label, yes) =>
   `<option value="${h(v)}" ${yes ? 'selected' : ''}>${h(label)}</option>`;
+/** 功能名：生成笔记操作按钮。适用条件：操作和附加属性由页面提供。子功能：附图标并转义标题。不适用条件：不接收外部原始属性。 */
 export const button = (key, text, image, cls = '', extra = '') =>
   `<button type="button" class="btn ${cls}" data-note="${key}" ${extra}>${image ? icon(image, 16) : ''}${h(text)}</button>`;
+/** 功能名：提醒笔记格式变化。适用条件：首次保存前可展示备份提示。子功能：在个人库提示旧版读取限制。不适用条件：不执行迁移。 */
 export const upgrade = (data) =>
   data.demo
     ? ''
     : '<p class="caution nb-upgrade">首次保存笔记或阅读位置前请备份资料库，旧版不能打开写入新记录的资料库。</p>';
 
+/** 功能名：定位本次摘录。适用条件：已知原件节点及精确正文。
+ * 子功能：无划选时取全文，有划选时核对两端和正文，按字符数计算起点。不适用条件：拒绝跨原件和纯空白选区。 */
 function selection(node, body) {
   const selected = window.getSelection();
   if (!selected?.rangeCount || selected.isCollapsed) return { start: 0, quote: body };
@@ -27,6 +32,8 @@ function selection(node, body) {
   return { start: [...prefix.toString()].length, quote };
 }
 
+/** 功能名：呈现原文及引文位置。适用条件：已有正文与可选的原始字符区间。
+ * 子功能：按文字展示，区间和引文都相符时才标记并滚动到该处。不适用条件：不凭相同文字寻找其他位置。 */
 export function renderOriginal(node, body, mark) {
   // textContent preserves CRLF. HTML parsing would change offsets after the first break.
   node.textContent = body;
@@ -46,6 +53,8 @@ export function renderOriginal(node, body, mark) {
 }
 
 // One document listener, no stored text or detached drawer references.
+/** 功能名：更新划选工具位置。适用条件：窗口、滚动或选区发生变化。
+ * 子功能：只通知当前已打开的原件面板。不适用条件：不读取其他面板的选区。 */
 function syncClip() {
   document.querySelector('#panel[open] #note-tools')?.syncClip?.();
 }
@@ -59,6 +68,8 @@ document.addEventListener(
 );
 window.addEventListener('resize', syncClip);
 
+/** 功能名：为原件挂接笔记操作。适用条件：详情已展示，已知这版原文和会话归属。
+ * 子功能：按可写状态提供划选与续接入口，指针按下时保留选区，显示已有笔记入口。不适用条件：不在划选时自动保存。 */
 export function attachNotes(c, info, writable) {
   const { panel, openBook, notice } = c;
   const row = info.card;
@@ -106,6 +117,8 @@ export function attachNotes(c, info, writable) {
 
 // A typed comment is separate from the edition and its exact range.
 // Edits cannot silently change the session, the source or the quote.
+/** 功能名：编辑笔记或录入转述。适用条件：从原件划选、粘贴外部内容或修改既有笔记。
+ * 子功能：固定引文和提交编号，核对会话选项，等待回执后再关闭，版本变化时允许复制自己的草稿。不适用条件：不把粘贴当成已核实原件，不自动重试。 */
 export function editor(c, { info, range, item, session } = {}) {
   const { panel, panelHead, showPanel, data, dismiss, notice } = c;
   const paste = !item && !info;
@@ -223,8 +236,8 @@ export function editor(c, { info, range, item, session } = {}) {
     submit.disabled = true;
     error.textContent = '';
     try {
-      await c.write(input, token);
-      if (!form.isConnected) return;
+      const saved = await c.write(input, token, form);
+      if (!saved || !panel.open || !panel.contains(form)) return;
       dismiss();
       if (paste || (item && input.session)) c.choose({ session: input.session?.id });
       await c.load();

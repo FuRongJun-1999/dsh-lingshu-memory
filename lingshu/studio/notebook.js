@@ -6,6 +6,8 @@ import { button, categories, editor, option, upgrade } from './notebook-editor.j
 
 const t = ui.notebook;
 const limit = 12;
+/** 功能名：解释笔记状态。适用条件：已有复核结果或省略原因。
+ * 子功能：先查笔记状态，再查通用名称，未知值提示复核。不适用条件：不据此授权导出。 */
 const status = (s) =>
   ({
     current: '原文可查',
@@ -20,12 +22,18 @@ const status = (s) =>
   ui.statuses[s] ||
   t.review;
 // The studio uses a fixed UTC+08:00 calendar, also for CLI-written records.
+/** 功能名：标出笔记时间。适用条件：收到可解析的时间戳。子功能：按工作台东八区显示到分钟。不适用条件：不按浏览器时区推测日期。 */
 const stamp = (value) =>
   new Date(Date.parse(value) + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+/** 功能名：标出原文行号。适用条件：已给定引文起止行。子功能：合并同一行或展示区间。不适用条件：不从引文反查位置。 */
 const range = ([a, b]) => (a === b ? `第 ${a} 行` : `第 ${a}–${b} 行`);
+/** 功能名：携带关联编号。适用条件：编号来自本次结果。子功能：转义后写入按钮属性。不适用条件：不是操作口令。 */
 const attr = (id) => `data-ref="${h(id)}"`;
+/** 功能名：整理会话选项。适用条件：会话有编号和名称。子功能：转为名称及原值。不适用条件：不截断编号。 */
 const sid = (row) => ({ name: row.name, value: row.id });
 
+/** 功能名：打开续接预览。适用条件：当前会话及本页或显式勾选的范围已确定。
+ * 子功能：列出带入数量、字节上限、转述开关和手动导出入口。不适用条件：不自动发送给模型。 */
 async function preview(c, session, selected, explicit) {
   const { showPanel, panelHead, panel, request, notice } = c;
   showPanel(
@@ -49,7 +57,10 @@ async function preview(c, session, selected, explicit) {
   const buttons = box.querySelectorAll('[data-note]');
   let serial = 0;
   let last;
+  /** 功能名：切换导出操作。适用条件：当前预览已挂载。子功能：同步复制和下载的禁用状态。不适用条件：不改变选择。 */
   const toggle = (v) => buttons.forEach((b) => (b.disabled = v));
+  /** 功能名：重取续接内容。适用条件：预览条件更改或请求导出。
+   * 子功能：按会话和字节上限重读，列出遗漏原因，只处理最后一次结果，导出时核对内容和入选编号。不适用条件：不把旧预览当作长期读取许可。 */
   async function refresh(exportAs) {
     const n = ++serial;
     const input = {
@@ -113,6 +124,8 @@ async function preview(c, session, selected, explicit) {
   await refresh();
 }
 
+/** 功能名：展示一则笔记。适用条件：已读取当前可见笔记及来源状态。
+ * 子功能：分列原话、出处和批注，按状态开放勾选与改归属。不适用条件：不把个人批注列为原话。 */
 function sheet(x, sessionTitle, selected, session, canBind) {
   const v = x.comment;
   const s = x.status;
@@ -147,6 +160,8 @@ function sheet(x, sessionTitle, selected, session, canBind) {
     </div></article>`;
 }
 
+/** 功能名：展示会话记录与停留位置。适用条件：已取得一个会话的当前版本分页。
+ * 子功能：按入库顺序标序号、阅读位置与后续条数。不适用条件：阅读位置不表示已完成。 */
 function timeline(tl, data) {
   const { start, total, index, newer, position, rows } = tl;
   return `<section class="nb-log paper">
@@ -173,6 +188,8 @@ function timeline(tl, data) {
   </section>`;
 }
 
+/** 功能名：装配笔记与会话页。适用条件：宿主传入当前快照、筛选条件与操作接口。
+ * 子功能：分页列出笔记和原件，绑定勾选、编辑、阅读及续接操作，丢弃过时响应。不适用条件：回看时或会话不可见时不改查其他会话。 */
 export async function mountNotebook(c) {
   const { main, heading, data, state, request, notice, openBook, active, byId } = c;
   if (c.past) {
@@ -346,6 +363,7 @@ export async function mountNotebook(c) {
     if (r.left < box.left || r.right > box.right) groupList.scrollLeft += r.left - box.left;
     if (r.top < box.top || r.bottom > box.bottom) groupList.scrollTop += r.top - box.top;
   }
+  /** 功能名：带条件重绘笔记页。适用条件：当前筛选仍适用。子功能：合并本次变化并重新请求。不适用条件：不写账本。 */
   const redraw = (params) => openBook({ ...state, ...params });
   const selectedBar = board.querySelector('.nb-results span');
   board.querySelectorAll('input[name=nb-select]').forEach((b) => {
@@ -361,16 +379,28 @@ export async function mountNotebook(c) {
         '共 ' + out.total + ' 条笔记' + (selected.size ? ' · 已选 ' + selected.size + ' 条' : '');
     };
   });
-  async function apply(input, msg) {
-    await c.write(input, crypto.randomUUID());
-    if (!active()) return;
+  /** 功能名：处理笔记操作的回执。适用条件：动作已选定，确认框操作还须指明原面板。
+   * 子功能：提交后核对归属，重置选择并更新列表，列表回执遇到新草稿则等它关闭。不适用条件：不代替新草稿提交或取消。 */
+  async function apply(input, msg, owner, token = crypto.randomUUID()) {
+    let saved;
+    try {
+      saved = await c.write(input, token, owner);
+    } finally {
+      // 列表回执可能迟于新草稿。等草稿自行关闭后再刷新，错误提示也留给原页面。
+      while (!owner && active() && c.panel.open) {
+        await new Promise(resolve => c.panel.addEventListener('close', resolve, { once: true }));
+      }
+    }
+    if (!saved || !active() || (owner && (!c.panel.open || !c.panel.contains(owner)))) return;
     state.selected = new Set();
     if (['mark', 'unmark'].includes(input.action)) state.start = undefined;
     if (out.entries.length === 1 && offset) state.offset = offset - limit;
-    c.dismiss();
+    if (owner) c.dismiss();
     await c.load();
-    notice(msg);
+    if (!c.panel.open) notice(msg);
   }
+  /** 功能名：执行笔记页选定操作。适用条件：已取得页面按钮和本轮记录。
+   * 子功能：按操作切换会话、翻页、编辑、查看原件或确认变更。不适用条件：移除和改归属须再次确认，笔记处理状态不代表原事项结案。 */
   async function act(b) {
     const { note: k, ref } = b.dataset;
     const id = b.closest('[data-entry]')?.dataset.entry;
@@ -420,11 +450,17 @@ export async function mountNotebook(c) {
           button('confirm', remove ? '确认移除' : '确认新归属', '', remove ? 'danger' : 'primary')
         }</div></div>`,
       );
-      c.panel.querySelector('[data-note=confirm]').onclick = async (e) => {
-        e.currentTarget.disabled = true;
+      const owner = c.panel.querySelector('.panel-body');
+      const confirm = owner.querySelector('[data-note=confirm]');
+      const token = crypto.randomUUID();
+      confirm.onclick = async () => {
+        if (confirm.disabled || !active()) return;
+        confirm.disabled = true;
         try {
-          await apply({ action: k, id }, remove ? '笔记已移除，原文仍在' : '已更新归属');
+          await apply({ action: k, id }, remove ? '笔记已移除，原文仍在' : '已更新归属', owner, token);
         } catch (err) {
+          if (!c.panel.open || !c.panel.contains(owner)) return;
+          confirm.disabled = false;
           c.fail(err);
         }
       };
