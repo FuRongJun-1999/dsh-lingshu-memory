@@ -51,6 +51,7 @@ EXACT = {
     "shadow_runtime": "namespace",
     "lingshu.desktop": "launcher",
     "lingshu.codex_mcp": "launcher",
+    "lingshu.dsh_mcp": "launcher",
     "lingshu.__main__": "launcher",
     "lingshu.legacy": "launcher",
     "lingshu.try_turns": "launcher",
@@ -84,6 +85,7 @@ EXACT = {
 # A new call or import is a new edge even if its spelling duplicates another.
 # Every listed edge must be needed exactly once. Delete it with its last use.
 EXCEPTIONS = (
+    ("lingshu.dsh_mcp", "lingshu.desktop", "session_for"),
     ("scripts.codex_config", "lingshu.codex_mcp", "main"),
     ("shadow_runtime.durability", "lingshu.adapters.durability", ""),
     ("scripts.lingshu_cli", "lingshu.__main__", "main"),
