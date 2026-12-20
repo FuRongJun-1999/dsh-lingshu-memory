@@ -7,7 +7,6 @@ from dataclasses import asdict, dataclass, replace
 from ..kernel import Horizon
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check, keys, text
-from . import context, reading
 
 # 独立限制证据路径的整包计量次数。达到上限只表示本次停止，未排除其他路径。
 MAX_PACKAGES = 64
@@ -35,6 +34,8 @@ class Request:
             text(self.event, 96) and self.level in ("address", "original", "evidence"),
             "level",
         )
+        from . import reading
+
         reading.Request(
             self.targets, self.max_items, self.max_bytes, self.max_states, self.event
         )
@@ -254,6 +255,8 @@ def collect(view, request, *, count_tokens=None):
     子功能：地址只作定位，原文先保必需项，依据按可行路径逐包核对，计入来源和依据后再检查能否逐字还原。
     不适用条件：不把地址当作可引用原文，不用残缺依据代替完整证据，不授予外部访问权。
     """
+    from . import context, reading
+
     check(type(request) is Request, "request")
     q = request
     signature = digest([asdict(view.scope), sorted(view.enabled), asdict(q)])

@@ -1,11 +1,10 @@
 """按指定日期生成本机演示数据，只有明确初始化才写入空工作区。"""
 
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 
 from .kernel import Change, Cost, Feeling, Note, Trial
 from .kernel.model import check
-
-ZONE = timezone(timedelta(hours=8))
+from .plugins.planning_rules import ZONE as ZONE
 
 
 def examples(day: date):

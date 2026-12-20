@@ -5,8 +5,8 @@ import json
 from datetime import datetime, timedelta
 
 from .adapters.journal import MemoryStore
-from .demo import ZONE
 from .kernel import Change, Engine, Note, Rejected, Scope
+from .plugins.planning_rules import ZONE
 from .turns import TurnSession
 from .plugins.search import builtins
 from .workflow import run

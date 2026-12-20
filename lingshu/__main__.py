@@ -12,7 +12,6 @@ from pathlib import Path
 from framework.review_bundle import Budget
 
 from .adapters.journal import FileStore
-from .demo import ZONE
 from .kernel import Engine, Horizon, Query, Rejected, Scope
 from .kernel.ledger import canonical, change_from, compare, loads, sequence
 from .kernel.model import check, parse_time
@@ -25,6 +24,7 @@ from .plugins.context import Request, prepare
 from .plugins.handover import handover
 from .plugins.importance import Review
 from .plugins.learning import learn
+from .plugins.planning_rules import ZONE
 from .plugins.search import MATCH_MODES, builtins
 
 

@@ -234,3 +234,11 @@ python -X utf8 -B scripts/studio_browser.py BrowserTests.test_write_waits_for_re
 **验证方式**　运行 `python -X utf8 -B scripts/studio_browser.py`。其中 `test_record_indices_are_bound_to_one_snapshot` 用相同编号建立两份表，换版和清空后分别检查。`test_record_paging_prevents_half_a_dispute_and_old_rows` 检查分页、同组和清空。`test_empty_days_and_search_keep_their_specific_guidance` 区分空白日期和检索没有匹配。`app.js` 的导航、技能、交接、时间复核与配置，`icons.js` 的文字转义和 `locale.createLocales` 的词表核对仍走整套页面回归。
 
 **运行表现**　1.0.6.dev11，Windows、Python 3.12.10、Chromium 156。第一版清理旧行时误清了空白页的操作提示，完整回归发现后改由调用页判断有无行。修订后十项定向测试通过，共 4.021 秒。另在 Node.js 24 上，按先组成连续单元再装页的独立算法，比对长度 0 到 10、三种分组取值及八种页长，共 708,584 项。用逐行计数比对 324,726 个同名及批次标记，均一致。分组不连续时仍需要上游整理，不以列表是否为空推断读取权限。
+
+## 十一　日常工作台需要练习脚本吗
+
+**适用范围**　1.0.6.dev11 的 `studio.session.Session`。构造时核对练习标记和内存存储，`practice` 只建立空的专用内存库。`summary` 仅在练习开启时查看演示进度。`request` 先检查会话和日期，`_example` 通过动作与阶段检查才装入对应样例。普通工作台与练习共用日历偏移。对话预览、自动编目、交接和分层调阅在实际用到时才加载相关代码。换配置后清理反馈凭条，已获准保留的搜索历史仍可查。
+
+**验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_studio_wiring.py` 和 `python -X utf8 -B -m unittest discover -s tests -p test_heat.py`。临时创建同名空文件库并比对前后字节。另在独立进程中屏蔽示例、对话预览、自动编目和交接相关模块，检查记日记、查看和搜索。分别提交错误设置与有效的暂停设置，核对反馈资格和已记录历史。
+
+**运行表现**　Windows、Python 3.12.10。修订前直接传递非空字符串会启动练习，空文件库也能被初始化。修订后在写入前拒绝这些组合。屏蔽上述模块后，日常流程由导入失败变为写入和搜索成功。用 `python -I -S` 在隔离进程计数，首次取时钟时已导入的灵枢子模块从 55 个降至 43 个，查状态并搜索后从 60 个降至 48 个。三个时点、部件开关组合、暂停与五类练习共 831 次调用，排除随机配置标记后返回内容与改动前相同。这里只核对内置存储和声明的功能，不涉及用户实际目录。

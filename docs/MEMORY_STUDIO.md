@@ -28,6 +28,8 @@ python -X utf8 -B -m lingshu studio --open
 
 程序会打印本机网址并尝试打开浏览器。若浏览器没有自动打开，复制终端里这一行网址。刷新网页不会清空示例，在终端按 `Ctrl+C` 结束服务才会清空。示例日期按东八区计算，为方便观察整天的事件，示例时钟从当天 22:05 或实际的更晚时刻起走。练习数据由程序生成。
 
+**给嵌入工作台的开发者**　练习用 `Session.practice()`。直接构造 `Session(store, demo=True)` 时只接受项目名为 `example` 的专用 `MemoryStore`，并要求初始账本为空。日常文件库用 `Session(store)`。开关只接受布尔值，配置文件里的字符串 `"false"` 需由宿主先按自身格式解析。即使给文件库取名 `example`，也不能用它初始化练习。
+
 ```mermaid
 flowchart LR
   A[启动工作台] --> B{指定了资料库吗}
