@@ -20,7 +20,12 @@ _GUEST = re.compile(r"来访|做客|来家|招待|过来|请客|聚餐|来吃饭
 _MEAL = re.compile(
     r"吃|喝|菜|口味|过敏|忌口|做饭|招待|清蒸|红烧|凉拌|糖醋|白灼|煲汤|主食|面食"
 )
-_KIN = (("我爸", "我父亲", "我爸爸", "我老爸"), ("我妈", "我母亲", "我妈妈", "我老妈"))
+_KIN = {
+    "爸": ("我爸", "父亲", "爸爸", "老爸", "的爸"),
+    "妈": ("我妈", "母亲", "妈妈", "老妈", "的妈"),
+}
+_PARENT = re.compile(r"父亲|母亲|爸爸|妈妈|老爸|老妈|爸|妈")
+_PREFIX = re.compile(r"[\s，。！？、；,:：!?]|改给|给|替|帮|为|请问|关于|招待")
 _PERSON = re.compile(
     r"师父|师傅|老师|同事|同学|室友|邻居|客户|朋友|妈妈|爸爸|父亲|母亲|姐姐|妹妹|弟弟|哥哥|爷爷|奶奶|外婆|外公"
 )
@@ -154,30 +159,50 @@ def _occasion(ix: Index, q: Query) -> str:
     return text
 
 
+def _parent(text: str) -> tuple[str, str] | None:
+    """功能名：限定父母称谓的归属。适用条件：一位亲属的直接称谓。
+    子功能：区分说话人和明确属主，保留第三方称呼原文，多人或嵌套关系暂缓。
+    不适用条件：不推断代词所指，不据称谓建立联系人或认定身份。
+    """
+    matches = _PARENT.finditer(text)
+    first = next(matches, None)
+    if first is None:
+        return None
+    if next(matches, None) is not None:
+        return "", ""
+    prefix = _PREFIX.split(text[: first.start()])[-1]
+    if prefix == "的":
+        return "", ""
+    owner = prefix.removesuffix("的")
+    if owner.endswith("我"):
+        owner = "我"
+    role = "爸" if first[0] == "父亲" or "爸" in first[0] else "妈"
+    return owner or "我", role
+
+
 def _guests(ix: Index, text: str, cut: int) -> dict[int, str]:
     """功能名：交叉核对来客与饮食条件。
-    适用条件：发言人明确说自己的亲属要来，或正在为其准备餐饮。
-    子功能：在同一称谓下找原话，须同时出现饮食线索。
+    适用条件：说到一位亲属来访，或正在为其准备餐饮。
+    子功能：按亲属称谓及所属人找原话，须同时出现饮食线索。
     不适用条件：不能拿他人的父母、同音人名或一条无关往事补齐条件。
     """
     if not (_GUEST.search(text) or _MEAL.search(text)):
         return {}
+    target = _parent(text)
+    if not target or not target[0] or _negated(text, _PARENT.search(text).start()):
+        return {}
     found = {}
-    for group in _KIN:
-        if not any(
-            name in text and not _negated(text, text.index(name)) for name in group
-        ):
-            continue
-        for name in group:
-            for pos, user, _ in ix.posts.get(name[:2], ())[-32:]:
-                if user and pos <= cut:
-                    u = ix.rows[pos].user
-                    if (
-                        name in u
-                        and _MEAL.search(u)
-                        and (_CONDITION.search(u) or _BOUND.search(u))
-                    ):
-                        found[pos] = name
+    for name in _KIN[target[1]]:
+        for pos, user, _ in ix.posts.get(name, ())[-32:]:
+            if user and pos <= cut:
+                u = ix.rows[pos].user
+                if (
+                    name in u
+                    and _MEAL.search(u)
+                    and (_CONDITION.search(u) or _BOUND.search(u))
+                    and _parent(u) == target
+                ):
+                    found.setdefault(pos, name)
     return {i: found[i] for i in sorted(found, reverse=True)[:6]}
 
 
@@ -324,13 +349,24 @@ def _review(
         or _CORRECT.search(q.text)
     ):
         return "hold"
-    check, aliases, objects, context = _history(ix, q, pos, keys)
+    # 扩展过称谓的候选也须沿同一组称谓回查改口和反证。
+    parent = _parent(u) if _MEAL.search(u) else None
+    family = _KIN.get(parent[1], ()) if parent else ()
+    check, aliases, objects, context = _history(ix, q, pos, keys + family)
     opposed = set()
     for j in check:
         if j == pos:
             continue
         row = ix.rows[j]
         v = row.user
+        other = _parent(v) if family else None
+        if (
+            other
+            and other[0]
+            and other != parent
+            and not (_STOP.search(v) or _PRIVATE.search(v))
+        ):
+            continue
         if j > q.cut and _mentioned(ix, pos, j, keys, aliases):
             context = True
         shared = any(k in v for k in aliases)
@@ -366,7 +402,15 @@ def _review(
                 if _CLOSED.search(v) or adjacent:
                     return "hold"
                 context = True
-        if shared and _opposed(u, v, keys) and not (j < pos and _CORRECT.search(u)):
+        if not shared or (j < pos and _CORRECT.search(u)):
+            continue
+        if family and other == parent:
+            # 只在本次对照里对齐同一人的称谓，原件和交付锚点保持原样。
+            role = family[1]
+            opposite = _opposed(_PARENT.sub(role, u), _PARENT.sub(role, v), (role,))
+        else:
+            opposite = _opposed(u, v, keys)
+        if opposite:
             if j > q.cut or restricted(ix, j):
                 return "hold"
             opposed.add(j)
@@ -383,6 +427,7 @@ class _Scene:
     requested: dict[str, set[str]]
     focus: frozenset[str]
     people: list[str]
+    parent: tuple[str, str] | None
     meal: bool
     fiction: bool
     purpose: bool
@@ -425,6 +470,7 @@ def _scene(ix: Index, q: Query, order: list[int]) -> _Scene:
         requested,
         focus,
         people,
+        _parent(occasion),
         activity,
         fiction,
         purpose,
@@ -491,6 +537,10 @@ def _candidate(
     fiction, purpose, confirm = scene.fiction, scene.purpose, scene.confirm
     row = ix.rows[i]
     u = row.user
+    if scene.parent and not fiction and (scene.parent[0] or scene.meal):
+        parent = _parent(u)
+        if (parent or scene.meal) and (not scene.parent[0] or parent != scene.parent):
+            return "hold"
     # 话题相符并不足以把两个同名对象的偏好互换。
     if any(
         name in u

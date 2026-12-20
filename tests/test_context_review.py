@@ -69,6 +69,40 @@ class ContextReview(unittest.TestCase):
         self.assertFalse(self.ask("帮我订一份菜单。")["hits"])
         self.assertEqual(self.engine.store.read().head, head)
 
+    def test_parent_belongs_to_the_right_person(self):
+        """功能名：核对同一亲属的不同称谓。适用条件：已确认用户原话。
+        子功能：自己和两位他人分别匹配，未提及或嵌套称谓暂缓。不适用条件：不猜测联系人身份。
+        """
+        dad = self.add("dad", "我爸只吃素。", ago=3600)
+        lin = self.add("lin", "小林的父亲只喝茶。", ago=3500)
+        chen = self.add("chen", "小陈的爸爸只吃鱼。", ago=3400)
+        for question, expected in (
+            ("父亲吃什么？", [dad]),
+            ("我的爸爸吃什么？", [dad]),
+            ("给小林的爸爸做什么菜？", [lin]),
+            ("小陈的父亲有什么忌口？", [chen]),
+            ("小杨的父亲吃什么？", []),
+            ("我爸爸的父亲吃什么？", []),
+        ):
+            r = self.ask(question, dad, lin, chen)
+            self.assertEqual([h["id"] for h in r["hits"]], expected, question)
+            self.assertEqual(r["use"], "reference_only")
+        self.assertFalse(self.ask("我父亲吃什么？", lin)["hits"])
+        self.assertFalse(self.ask("小林的父亲吃什么？", dad)["hits"])
+
+    def test_family_aliases_do_not_bypass_disputes_or_withdrawals(self):
+        """功能名：复查称谓改写后的冲突。适用条件：原件和后续发言均已确认。
+        子功能：换称谓仍要查撤回，其他人的相反说法不算反证。不适用条件：不替用户裁决矛盾。
+        """
+        dad = self.add("dad", "父亲只吃素。", ago=3600)
+        other = self.add("other", "小林的父亲不吃素。", ago=3500)
+        against = self.add("against", "我爸不吃素。", ago=3400)
+        cancel = self.add("cancel", "之前我爸爸那条撤回。", ago=3300)
+        q = "我父亲吃什么？"
+        self.assertEqual([h["id"] for h in self.ask(q, dad, other)["hits"]], [dad])
+        self.assertEqual(self.ask(q, dad, against)["status"], "conflict")
+        self.assertFalse(self.ask(q, dad, cancel)["hits"])
+
     def test_people_weather_and_stop(self):
         a = self.add("a1", "同事小林不喝酒。")
         b = self.add("a2", "朋友小林只喝果汁。")
