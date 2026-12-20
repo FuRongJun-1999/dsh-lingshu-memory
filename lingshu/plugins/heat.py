@@ -8,8 +8,7 @@ from ..kernel.ledger import canonical, digest
 from ..kernel.model import check, control_kind, key, parse_time
 from .catalog import checked
 from .importance import Review
-from .matching import clean
-from .search import MATCH_MODES
+from .matching import MATCH_MODES, clean
 
 CAPACITY = 256
 KEEP = timedelta(days=90)

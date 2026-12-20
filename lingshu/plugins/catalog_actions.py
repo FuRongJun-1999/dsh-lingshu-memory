@@ -6,7 +6,7 @@ from dataclasses import asdict
 
 from ..kernel import Change, Query
 from ..kernel.ledger import canonical, sequence
-from ..kernel.model import check, key, keys
+from ..kernel.model import check, key, keys, short
 from .catalog import checked
 from .catalog_records import (
     Files,
@@ -16,9 +16,7 @@ from .catalog_records import (
     decode,
     file_change,
 )
-from .contact_records import short
-from .matching import clean
-from .search import MATCH_MODES
+from .matching import MATCH_MODES, clean
 
 
 def _recipe(raw):

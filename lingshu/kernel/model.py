@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from math import isfinite
+from unicodedata import category
 
 
 # Controls have no evidentiary weight. Keep the owner-only kinds local to
@@ -54,6 +55,26 @@ def text(value, limit=128):
         and bool(value.strip())
         and not any(
             ord(c) < 32 and c not in "\n\t\r" or 0xD800 <= ord(c) <= 0xDFFF
+            for c in value
+        )
+    )
+
+
+def short(value, limit):
+    """功能名：核对供显示的单行短文本。
+    适用条件：名称、出处、用途或别名等字段有明确字符上限。
+    子功能：排除首尾空白和指定的控制、换行与方向标记，至少包含一个字母、数字、标点或符号。
+    不适用条件：不用于多行原文，不保证名称唯一，不认证人物身份。
+    """
+    return (
+        text(value, limit)
+        and value == value.strip()
+        and any(category(c)[0] in "LNPS" for c in value)
+        and "\u200b" not in value
+        and "\ufeff" not in value
+        and all(
+            category(c) not in ("Cc", "Zl", "Zp")
+            and c not in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
             for c in value
         )
     )

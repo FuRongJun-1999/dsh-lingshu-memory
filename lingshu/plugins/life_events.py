@@ -4,9 +4,22 @@ from __future__ import annotations
 
 from ..kernel import Change, Note
 from ..kernel.ledger import digest, sequence
-from ..kernel.model import check, key, parse_time, text
-from .contact_records import KINDS, Experience, annotate, identifier, short
+from ..kernel.model import check, key, parse_time, short, text
+from .contact_records import KINDS, Experience, annotate, identifier
 from .network import category
+
+TOPICS = {
+    "message": "对话",
+    "event": "事件",
+    "feedback": "反馈",
+    "feeling": "感受",
+    "trial": "试验",
+    "promise": "承诺",
+    "preference": "偏好",
+    "profile": "个人资料",
+    "agreement": "约定",
+    "claim": "知识",
+}
 
 
 def life_kind(view, source):

@@ -1,4 +1,4 @@
-"""Owner filing slips, addressed to exact editions. Never evidence or preferences."""
+"""编目卡绑定原件的确切版本，只供持有人分类，不提供证据或偏好。"""
 
 from __future__ import annotations
 
@@ -6,27 +6,41 @@ from dataclasses import asdict, dataclass, replace
 
 from ..kernel import Change, Note
 from ..kernel.ledger import canonical, digest, loads, sequence
-from ..kernel.model import check, key
-from .contact_records import short
+from ..kernel.model import check, key, short
 
 
 @dataclass(frozen=True)
 class Heading:
-    """Names are display text. A code distinguishes homonyms within a facet."""
+    """名称供显示，同一维度下用编号区分重名。"""
 
     id: str
     name: str
 
     def __post_init__(self):
+        """功能名：核对分类项编号和显示名称。
+        适用条件：会话或物品分类已明确提供这两个值。
+        子功能：按编号规则和单行名称长度检查，拒绝空白或超长名称。
+        不适用条件：不以同名断定同一对象，不检查其他版本。
+        """
         check(key(self.id) and short(self.name, 64), "heading")
 
     @classmethod
     def from_data(cls, raw):
+        """功能名：从原始字段建立分类项。
+        适用条件：收到会话或物品的编号及名称。
+        子功能：只接收这两个字段，再交给分类项自身校验。
+        不适用条件：不从名称猜编号，也不保留其他输入字段。
+        """
         check(type(raw) is dict and set(raw) == {"id", "name"}, "heading")
         return cls(**raw)
 
 
 def _terms(values, size):
+    """功能名：检查一组短词。
+    适用条件：编目已将标签、别名、用途或目录路径收成元组。
+    子功能：检查数量、每项长度和单行要求，排除完全相同的重复项。
+    不适用条件：不归并同义词，不替用户增删术语。
+    """
     return (
         type(values) is tuple
         and len(values) <= 16
@@ -36,6 +50,11 @@ def _terms(values, size):
 
 
 def path_ok(path):
+    """功能名：核对分类目录层级。
+    适用条件：目录采用斜线逐级分隔。
+    子功能：检查路径总长、最多六级和每一段的长度及非空性。
+    不适用条件：只适用于分类名，不能据此访问文件系统。
+    """
     return (
         short(path, 144)
         and len(path.split("/")) <= 6
@@ -55,6 +74,11 @@ class Filing:
     aliases: tuple[str, ...] = ()
 
     def __post_init__(self):
+        """功能名：核对一份原件的完整编目。
+        适用条件：可提供会话、物品、用途、分类、标签和检索线索。
+        子功能：逐组核对类型、数量、物品编号唯一性、分类层级和别名最小长度。
+        不适用条件：不把身份线索当作认证凭据，不判定线索与原文是否相符。
+        """
         check(self.session is None or type(self.session) is Heading, "heading")
         check(
             type(self.objects) is tuple
@@ -77,6 +101,11 @@ class Filing:
 
     @classmethod
     def from_data(cls, raw):
+        """功能名：将已知编目字段还原成不可变记录。
+        适用条件：输入为一份编目映射，旧记录可以缺少扩展字段。
+        子功能：按字段白名单读取会话和物品分类，序列转为元组，遗漏项取相应空值。
+        不适用条件：不静默接受未知字段，不在恢复时增添自动推断。
+        """
         check(
             type(raw) is dict
             and set(raw)
@@ -106,6 +135,11 @@ class Filing:
         )
 
     def headings(self):
+        """功能名：逐项列出有编号的分类名称。
+        适用条件：需要核对会话和物品的名称绑定。
+        子功能：如有会话先给出会话，再按原顺序给出各物品，保留分类维度。
+        不适用条件：不把自由标签、用途或人物名称当作有编号的分类项。
+        """
         if self.session:
             yield "session", self.session
         for item in self.objects:
@@ -113,6 +147,11 @@ class Filing:
 
 
 def _seal(scope, note, prior):
+    """功能名：计算控制记录的来源摘要。
+    适用条件：已有持有人范围、编目或笔记记录及其前版编号。
+    子功能：将版本标记、所属部件、标识、标题、事项、时间、正文和前版一并取摘要。
+    不适用条件：不认证操作者，不替代账本核验或外部签章。
+    """
     return digest(
         [
             "catalog/1",
@@ -130,6 +169,11 @@ def _seal(scope, note, prior):
 
 
 def annotation(scope, token, part, kind, title, event, when, body, prior=None):
+    """功能名：构造本机持有人的一条管理变更。
+    适用条件：已明确部件、动作令牌、记录类型、事项和登记内容。
+    子功能：生成稳定编号，绑定范围与前版，标记为不参与证明的管理记录，按有无前版选择新增或更正。
+    不适用条件：不直接提交，不把管理字段作为原件证据。
+    """
     check(key(token), "stamp")
     ident = kind + "-" + digest([asdict(scope), token, kind, event])[:32]
     n = Note(
@@ -149,6 +193,11 @@ def annotation(scope, token, part, kind, title, event, when, body, prior=None):
 
 
 def decode(scope, row):
+    """功能名：复核并读取管理记录。
+    适用条件：持有人在指定范围内取得一版管理记录。
+    子功能：核对编号前缀、无失效时间和包含前版的来源摘要，严格解码正文。
+    不适用条件：不代替调用者检查具体业务字段和可见状态。
+    """
     n = row.note
     check(
         n.id.startswith(n.kind + "-")
@@ -185,11 +234,10 @@ def file_change(scope, token, note, filing, *, prior=None):
 
 
 def check_headings(ledger, *filings):
-    """Reserve the meaning of a code for saved queries across the owner's ledger.
-
-    An unavailable or withdrawn original must not reassign its codes to a
-    different entity. Only check assignments on writes. Never return hidden
-    headings, addresses or counts to the current catalog.
+    """功能名：在写入前核对分类编号的既有含义。
+    适用条件：准备新增或改动一份或多份编目。
+    子功能：先查本批同维度编号是否冲突，再对照历次编目，已撤回来源的编号仍不能改指其他名称。
+    不适用条件：不向当前目录交付不可见的旧名称、编号或数量，不用于浏览。
     """
     wanted = {}
     for filing in filings:
@@ -211,7 +259,7 @@ def check_headings(ledger, *filings):
 
 
 class Files:
-    """Join visible annotations to the same shelf, edition and instant only."""
+    """在同一次观察中，按部件和原件版本关联可见的编目卡。"""
 
     def __init__(self, view, *, only=None, allowed=None):
         """功能名：取本版编目。适用条件：已有读取视图。
@@ -246,6 +294,11 @@ class Files:
             self.previous[n.event] = n.id
 
     def verify(self, filing):
+        """功能名：核对本次视图内的分类命名。
+        适用条件：已有可见的名称映射和待加入的编目。
+        子功能：按分类维度与编号逐项比较名称，有冲突立即停止。
+        不适用条件：不检查未投影的旧编目，写入时仍须核对全账本。
+        """
         for field, heading in filing.headings():
             check(
                 self.names.get((field, heading.id), heading.name) == heading.name,

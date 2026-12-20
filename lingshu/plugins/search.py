@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from ..kernel.model import check
 from ..kernel.parts import Match, Registry
-from .matching import Shelf, clean, lexical, names_of, tokens
+from .matching import MATCH_MODES, Shelf, clean, lexical, names_of, tokens
 
 # 保留宿主已经使用的导入位置，基础插件直接依赖 matching。
 __all__ = [
@@ -19,8 +19,6 @@ __all__ = [
     "names_of",
     "tokens",
 ]
-
-MATCH_MODES = ("related", "exact", "broad")
 
 
 def builtins(mode="related", *, filings=None):
