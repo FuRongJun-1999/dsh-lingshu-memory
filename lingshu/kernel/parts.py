@@ -73,6 +73,11 @@ class Slot:
     same_event: bool = False
 
     def __post_init__(self):
+        """功能名：核对任务需要的材料槽。
+        适用条件：给定槽名、所属部件、允许的种类和来源。
+        子功能：拒绝保留名和非法标识，检查事项限制为布尔值。
+        不适用条件：不核对对应部件当前是否启用。
+        """
         check(
             key(self.key)
             and self.key != "group"
@@ -85,6 +90,11 @@ class Slot:
         )
 
     def accepts(self, n, phrase):
+        """功能名：判断材料能否填入指定槽。
+        适用条件：已按槽所属部件选择候选。
+        子功能：逐项检查种类、来源，按需要求事项与查询完全相同。
+        不适用条件：不做近义扩展，也不代替权限或证据核对。
+        """
         return (
             (not self.kinds or n.kind in self.kinds)
             and (not self.origins or n.origin in self.origins)
@@ -98,6 +108,11 @@ class Plan:
     slots: tuple[Slot, ...]
 
     def __post_init__(self):
+        """功能名：核对阅读计划中的槽表。
+        适用条件：任务提供一组有名称的材料要求。
+        子功能：确认槽类型、名称合法且互不重复。
+        不适用条件：不展开节点或判断现有预算够不够。
+        """
         check(
             type(self.slots) is tuple
             and all(type(s) is Slot for s in self.slots)
@@ -129,7 +144,13 @@ class Reader(Protocol):
 
     def rank(
         self, phrase: str, candidates: tuple[Document, ...], at: datetime
-    ) -> tuple[Match, ...]: ...
+    ) -> tuple[Match, ...]:
+        """功能名：约定部件排序入口。
+        适用条件：内核只传递当前候选文档、查询和生效时点。
+        子功能：读取器按自身规则返回编号、分值与候选限制。
+        不适用条件：不能自行加载其他资料，匹配也不授予执行许可。
+        """
+        ...
 
 
 @dataclass(frozen=True)
@@ -220,12 +241,22 @@ class Registry:
         self.enabled = frozenset((r.part, k) for r in readers for k in r.kinds)
 
     def replace(self, reader):
+        """功能名：在新注册表替换一个读取器。
+        适用条件：部件名称已在原表登记。
+        子功能：保留其他读取器及顺序，重建时统一核对接口。
+        不适用条件：不能借替换添加未登记部件或修改旧注册表。
+        """
         check(reader.part in self.readers, "unknown_part")
         return Registry(
             tuple(reader if k == reader.part else r for k, r in self.readers.items())
         )
 
     def subset(self, names):
+        """功能名：按指定顺序启用部分读取器。
+        适用条件：给出已登记且不重复的部件名元组。
+        子功能：核对名称后创建仅含所选部件的注册表。
+        不适用条件：不自动补入缺失部件，也不放宽使用者范围。
+        """
         check(
             type(names) is tuple and keys(names) and set(names) <= self.readers.keys(),
             "unknown_part",
@@ -312,6 +343,11 @@ class Engine:
         return View(self._load(), horizon, self.registry.enabled)
 
     def submit(self, changes, *, expected, token, known):
+        """功能名：对当前部件提交一批记忆变动。
+        适用条件：引擎未暂停，存储范围与引擎一致。
+        子功能：检查新记录种类、已存在目标和批外依赖所属部件，再交给存储端口复核版本与令牌。
+        不适用条件：不能间接更新停用部件，格式检查不能代替存储层原子提交。
+        """
         check(not self.paused, "paused")
         check(self.store.scope == self.scope, "scope")
         check_batch(changes)
@@ -341,6 +377,11 @@ class Engine:
         return self.store.write(changes, expected=expected, token=token, known=known)
 
     def search(self, part, query, horizon):
+        """功能名：在单个部件内检索。
+        适用条件：已给出部件名、查询和双时间条件。
+        子功能：按暂停、预算、部件可用性依次判断，再获取视图进行匹配。
+        不适用条件：前置条件不满足不能解释为原件不存在。
+        """
         check(key(part) and type(query) is Query and type(horizon) is Horizon, "query")
         if self.paused:
             return Result("paused")
@@ -469,6 +510,11 @@ class Engine:
         *,
         expected=None,
     ):
+        """功能名：在同一视图内按计划组装材料。
+        适用条件：使用普通查询，可指定预期版本及各槽需要的材料类型。
+        子功能：按节点访问槽，共用条数和正文额度，记录每步回执，取件后重新检查视图。
+        不适用条件：不接受持有人检查模式，不自动改变调用方预算。
+        """
         check(type(query) is Query and not query.inspect, "owner_only")
         if type(nodes) is Plan:
             slots = {s.key: s for s in nodes.slots}
@@ -481,6 +527,11 @@ class Engine:
         remaining = query.limit
 
         def visit(slot_id):
+            """功能名：为一个计划槽读取至多一条命中。
+            适用条件：槽已登记，使用本轮剩余额度。
+            子功能：首次可查时建立视图并比对预期版本，逐槽记账，再向计划器报告结果及命中。
+            不适用条件：不把暂停、无额度或待复核当作没有记忆。
+            """
             nonlocal view, left, remaining
             slot = slots[slot_id]
             unit = slot.part

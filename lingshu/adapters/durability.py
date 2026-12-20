@@ -9,6 +9,7 @@ import stat
 import tempfile
 import threading
 import time
+from weakref import WeakValueDictionary
 
 if os.name == "nt":
     import ctypes.wintypes as wt
@@ -17,7 +18,7 @@ else:
     import fcntl
 
 _PROCESS_LOCKS_GUARD = threading.Lock()
-_PROCESS_LOCKS: dict[str, threading.RLock] = {}
+_PROCESS_LOCKS: WeakValueDictionary[str, threading.RLock] = WeakValueDictionary()
 
 
 class LockBusyError(RuntimeError):
@@ -31,7 +32,7 @@ class DurabilityUnsupportedError(RuntimeError):
 def _thread_lock_for(path_str: str) -> threading.RLock:
     """功能名：复用进程内路径锁。
     适用条件：同一路径由多个调用者打开。
-    子功能：在保护锁内查找或创建可重入锁。
+    子功能：在保护锁内查找或创建可重入锁，由各实例持有强引用，最后一个实例释放后允许回收。
     不适用条件：不代替系统文件锁。
     """
     with _PROCESS_LOCKS_GUARD:
@@ -93,6 +94,20 @@ def _open_local(path, flags):
         raise
 
 
+def _write_all(fd: int, data: bytes) -> None:
+    """功能名：向指定文件完整写入缓冲区。
+    适用条件：调用方持有可写描述符并负责排除并发写入。
+    子功能：按每次实际写入的字节数推进，写入没有进展时报告错误。
+    不适用条件：不重新写入已完成部分，不负责同步、回滚或关闭描述符。
+    """
+    remaining = memoryview(data)
+    while remaining:
+        written = os.write(fd, remaining)
+        if written <= 0:
+            raise OSError("incomplete local write")
+        remaining = remaining[written:]
+
+
 class ExclusiveFileLock:
     """Persistent non-deleted lock file guarded by both in-process RLock and OS file lock."""
 
@@ -134,7 +149,7 @@ class ExclusiveFileLock:
                     os.lseek(fd, 0, os.SEEK_SET)
                     # Ensure at least 1 byte exists for msvcrt.locking without truncating existing file
                     if os.fstat(fd).st_size == 0:
-                        os.write(fd, b"0")
+                        _write_all(fd, b"0")
                         os.lseek(fd, 0, os.SEEK_SET)
                     msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
                 else:
@@ -172,7 +187,11 @@ class ExclusiveFileLock:
 
 
 def fsync_dir(dir_path: pathlib.Path) -> None:
-    """Flush directory metadata to disk; raises OSError if unsupported or denied."""
+    """功能名：请求同步目录元数据。
+    适用条件：给定已存在的目录，当前平台支持相应操作。
+    子功能：Windows 以目录句柄刷新，其他平台通过文件描述符同步，结束时释放资源。
+    不适用条件：系统拒绝或不支持时抛出错误，不保证硬件已经持久保存。
+    """
     d = pathlib.Path(dir_path)
     if not d.is_dir():
         raise OSError("not a directory: " + str(d))
@@ -212,6 +231,11 @@ def fsync_dir(dir_path: pathlib.Path) -> None:
 
 
 def _check_drive_fixed(dir_path: pathlib.Path) -> tuple[bool, str]:
+    """功能名：查询 Windows 目标卷类型。
+    适用条件：耐久性试验已选定目录。
+    子功能：定位卷并核对固定磁盘类型，其他平台交给后续实测试验。
+    不适用条件：非 Windows 返回的标记不代表已检查设备类型。
+    """
     if os.name != "nt":
         return True, "posix"
     DRIVE_FIXED = 3
@@ -230,6 +254,11 @@ def _check_drive_fixed(dir_path: pathlib.Path) -> tuple[bool, str]:
 
 
 def ensure_dir_durable(dir_path: pathlib.Path, *, durable: bool) -> None:
+    """功能名：准备写入目录。
+    适用条件：宿主指定路径并决定是否要求同步。
+    子功能：按需创建和核对目录，要求同步时刷新当前目录及新目录的直接父级。
+    不适用条件：不递归同步全部新建祖先。
+    """
     d = pathlib.Path(dir_path)
     created = not d.exists()
     d.mkdir(parents=True, exist_ok=True)
@@ -241,7 +270,11 @@ def ensure_dir_durable(dir_path: pathlib.Path, *, durable: bool) -> None:
 
 
 def atomic_write_text(path: pathlib.Path, content: str, *, durable: bool, fault_hook=None, stage_prefix: str = "write") -> None:
-    """Write UTF-8 text via same-directory temp file -> flush/fsync -> os.replace -> fsync dir."""
+    """功能名：在同一目录替换文本文件。
+    适用条件：写入者已决定内容、目标和同步要求。
+    子功能：先写临时文件并按需同步，遇权限占用有限重试，替换后按需同步目录，收尾时尝试清理临时文件。
+    不适用条件：替换后的报错并不表明旧文件仍在，不保证多文件事务。
+    """
     target = pathlib.Path(path)
     ensure_dir_durable(target.parent, durable=durable)
     fd, tmp_name = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp", dir=str(target.parent))
@@ -277,6 +310,11 @@ def atomic_write_text(path: pathlib.Path, content: str, *, durable: bool, fault_
 
 
 def append_line_durable(path: pathlib.Path, line: str, *, durable: bool, fault_hook=None) -> None:
+    """功能名：追加一段审计文本。
+    适用条件：调用者负责串行写入并提供完整文本及所需换行。
+    子功能：逐段补齐未写字节，关闭描述符，按要求同步文件和目录。
+    不适用条件：中断会向上报告，不能撤销已经写入的前缀或自行重放整行。
+    """
     target = pathlib.Path(path)
     ensure_dir_durable(target.parent, durable=durable)
     data = line.encode("utf-8")
@@ -284,7 +322,7 @@ def append_line_durable(path: pathlib.Path, line: str, *, durable: bool, fault_h
         fault_hook("audit:before_append", target)
     fd = _open_local(target, os.O_CREAT | os.O_WRONLY | os.O_APPEND)
     try:
-        os.write(fd, data)
+        _write_all(fd, data)
         if durable:
             os.fsync(fd)
     finally:
@@ -294,7 +332,11 @@ def append_line_durable(path: pathlib.Path, line: str, *, durable: bool, fault_h
 
 
 def probe_platform_durability(root_dir: pathlib.Path, *, dir_sync_fn=fsync_dir, drive_check_fn=_check_drive_fixed) -> dict:
-    """Run an active durability sequence on the exact target root/volume; never cache across restarts."""
+    """功能名：判断当前目录能否完成指定同步试验。
+    适用条件：明确选择本地试验目录，允许创建锁和临时子目录。
+    子功能：先核对卷，再加锁运行独立读写试验，失败报告原因类别。
+    不适用条件：结果不能跨启动复用，未测试真实掉电。
+    """
     try:
         root = pathlib.Path(root_dir).resolve()
         root.mkdir(parents=True, exist_ok=True)
@@ -312,6 +354,11 @@ def probe_platform_durability(root_dir: pathlib.Path, *, dir_sync_fn=fsync_dir, 
 
 
 def _probe_durability_body(root: pathlib.Path, probe_dir: pathlib.Path, volume_id: str, dir_sync_fn) -> dict:
+    """功能名：试验替换和追加后的实际读回。
+    适用条件：持有试验锁，给定专属临时目录和目录同步函数。
+    子功能：顺序写入、同步、替换、追加和再读，两行均相同才返回支持。
+    不适用条件：不检查其他路径、设备或未执行的故障场景。
+    """
     try:
         dir_sync_fn(root)
         dir_sync_fn(probe_dir)
@@ -320,7 +367,7 @@ def _probe_durability_body(root: pathlib.Path, probe_dir: pathlib.Path, volume_i
         payload = "probe-line-1\n"
         fd = _open_local(tmp, os.O_CREAT | os.O_WRONLY | os.O_EXCL)
         try:
-            os.write(fd, payload.encode("utf-8"))
+            _write_all(fd, payload.encode("utf-8"))
             os.fsync(fd)
         finally:
             os.close(fd)
@@ -328,7 +375,7 @@ def _probe_durability_body(root: pathlib.Path, probe_dir: pathlib.Path, volume_i
         dir_sync_fn(probe_dir)
         fd2 = _open_local(final, os.O_WRONLY | os.O_APPEND)
         try:
-            os.write(fd2, b"probe-line-2\n")
+            _write_all(fd2, b"probe-line-2\n")
             os.fsync(fd2)
         finally:
             os.close(fd2)

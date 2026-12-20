@@ -205,6 +205,14 @@ python -m lingshu context --workspace ../my-notes --event 周报交接 --require
 
 `FileStore` 使用专用目录下的 `journal.json` 和 `journal.lock`。每次更改都重写整份规范文本，大小上限 32 MiB。读取时核对规范字节、范围、提交次序和摘要链。进程内记住见过的头，跨次启动可指定在别处妥善保存的 `--checkpoint`。没有外部可信记录时，仅靠文件自身无法识别整份回退或重新计算的整条历史。`compare` 给出相同、较旧、延伸或分叉，以及双方单独提交、重名操作标记和撤回差异的数量。两次读取之间仍可能有变更。请在资料库停写时核对备份，保持两份原件独立。
 
+### 存储回执怎样复查
+
+工作台 `FileStore` 通过同目录文件替换保存账本。旧影子库的审计使用 [`append_line_durable`](../lingshu/adapters/durability.py) 追加行，两者共用本机锁。写入者持锁时，系统一次只写入部分字节就继续写剩余内容。没有写入进展时必须停止并报告异常。部分字节可能已经到达磁盘，先核对历史，不能把失败解释成未写入。旧库的 [`PayloadFreeAuditLog.append`](../shadow_runtime/audit.py) 逐行复核历史并查重。发现相同交易还要继续核对后面的记录，历史完整且本次字段符合读回约定，才能复用回执或追加。只保留当前行、状态和首个匹配，仍需扫描全文件，单行本身的大小也会影响内存消耗。进程内的路径索引只保留有实例持有的锁，磁盘上的锁文件仍然保留。
+
+**验证方式**　从源码根目录运行 `python -X utf8 -B -m unittest discover -s tests -p test_storage_contract.py`。以临时账本验证短写、无进展、重复提交、无效字段、锁回收和 `View.lost`。另运行 `python -X utf8 -B -m unittest discover -s tests -p test_lingshu_kernel.py` 核对 `Ledger.append`、`Engine.submit`、`search` 和 `bundle` 的版本、条件与预算边界。
+
+**运行表现**　Windows、Python 3.12.10 上，五项存储契约测试通过。短写后的审计回读完整，重试仍为一条。原回执之后遇到截断行，重试会报告历史不完整。无写入进展会报错，错误字段不会新增记录。12 个线程在临时目录交替使用两个入口，768 条记录完整，临界区同时进入者最多一人。另在 128 张合成依赖图上将局部失效计算与全量重算对照，分别按可用和可读状态核对 22,496 组移除集合，结果一致。不涉及真实掉电、多机互斥或生产认证。
+
 ## 四　把“有根据”和“这次能用”分开
 
 ```mermaid

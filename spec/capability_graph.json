@@ -530,6 +530,10 @@
           "symbol": "append_line_durable"
         },
         {
+          "path": "lingshu/adapters/durability.py",
+          "symbol": "_write_all"
+        },
+        {
           "path": "shadow_runtime/store.py",
           "symbol": "_seal_meta"
         },
