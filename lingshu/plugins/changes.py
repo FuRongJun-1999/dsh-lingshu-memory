@@ -1,4 +1,4 @@
-"""Conservative Chinese cues for *review*. Only a separate owner action can write."""
+"""从中文陈述中提取供人复核的变化线索，只有另行确认才写入。"""
 
 from __future__ import annotations
 
@@ -10,8 +10,7 @@ from ..kernel.ledger import digest
 from ..kernel.model import check, key, text
 from .matching import clean, tokens
 
-# Abstain on questions, hypotheticals, negations and reports of someone else's words.
-# A missed suggestion can still be entered through the ordinary manual editor.
+# 遇到疑问、假设、否定或转述时保留不确定性。漏掉的变更仍可手动登记。
 _TENTATIVE = re.compile(
     r"""[?？“”‘’「」『』"']|吗|是否|是不是|要不要|怎么办|怎么|怎样|几点|哪天|能否|为什么|好不好|可不可以|"""
     r"如果|假如|假设|假若|倘若|(?:^|[,，])(?:万一|若(?!干))|要是|比如|举例|以为|一旦|打算|考虑|听说|据说|转述|引用|"
@@ -20,8 +19,7 @@ _TENTATIVE = re.compile(
     r"谁说|开玩笑|(?:他|她|对方|朋友|有人|同事|老[\u4e00-\u9fff]|小[\u4e00-\u9fff])说|"
     r"(?:吧|呢)[。!！\s]*$"
 )
-# Mentioning an operation, its failed attempt or a search for counterexamples
-# does not assert the operation or supply the missing evidence.
+# 谈到某项操作、未完成的尝试或寻找反例，不代表操作已经完成或已有反证。
 _MENTION = re.compile(
     r"回想|回忆|记得那次|(?:那天|当时|上次|那回|那时)[^,，。]{0,8}(?:定下|决定|早就)|"
     r"(?:还没|没|不)(?:弄明白|清楚|知道|确定)[^,，。]{0,8}(?:哪|谁)|"
@@ -43,9 +41,7 @@ _NEGATED = re.compile(
     r"(?:不|未|没|别|勿|无|禁止|取消|拒绝|否认|无需|并非|不能|不用|不要|没有|从未|并未|并没)"
     r"[^，。；,;!\n]{0,9}(?:改|延|提前|推迟|纠正|更正|(?:弄|写|抄|记|说|填|标|算|搞|录)(?:错|混|串|反|岔)|撤|取消|作废|收回|反证|反例|相反|矛盾|推翻)"
 )
-# For a new form of address or topic boundary, require a matching old
-# convention, not just a nearby event, a profile, or an obligation. A change
-# to the wording of a preference never edits a search signal or grants rights.
+# 称呼和话题变更需对应已有的约定或偏好，不能仅凭同事项修改资料或义务，更改偏好也不授予权利。
 _NAMING = re.compile(
     r"(?:以后|往后|今后|从现在起)[^。；]{0,45}?"
     r"(?:(?:叫|喊|称呼)[我你](?!来|去|做|把|拿|回|起|帮|一下|提醒|开门|赶紧)|别(?:再)?叫(?![我你]))"
@@ -60,8 +56,7 @@ _UNDERTAKING = re.compile(
 )
 _NAME_NOTE = re.compile(r"称呼|称谓|昵称|外号|代称|[叫喊][我你]|称作")
 _TOPIC_NOTE = re.compile(r"话题|提起|提及|谈论|聊天|聊到|主动提|别聊")
-# A direct request not to keep this message applies across its sentences.
-# Keep the bare verbs narrow: "别记错了" does not ask us to suppress a change.
+# 明确要求不留存整条消息时，约束覆盖所有分句。“别记错了”仍允许提出复核建议。
 _OPT_OUT = re.compile(
     r"(?:不要|不用|不必|无需|(?<![分区])别|请勿|禁止|不许)(?:再)?\s*"
     r"(?:(?:把|将)(?:这|那|刚才|上面|以上|它)[^。!?！？,，；;\n]{0,12}?)?"
@@ -69,9 +64,7 @@ _OPT_OUT = re.compile(
     r"(?:写|存|放|记|留)(?:进|入|到|在)(?:我的|你的)?(?:长期|个人)?(?:记忆|日记|笔记|档案|备忘录|资料库)|"
     r"(?:记|存)(?=(?:这|那|刚才|以上)|[啊呀了吧啦]?(?:$|[\s。，,;；!！?？])))"
 )
-# A qualifier can occur either before or after a declaration. Only explicit
-# references to the message (or a stand-alone disclaimer) span sentences.
-# An unrelated "车票还没确认" has no bearing on a confirmed change to meeting time.
+# 只有明确指向整段话或独立成句的免责声明才跨句生效。车票未确认不妨碍会议改期已确认。
 _REFERENCE = (
     r"(?:[这那](?:一|几)?(?:条|件|段|则|个|句|次)?"
     r"(?:消息|信息|通知|说法|变更|安排|话|事|内容)|"
@@ -91,18 +84,27 @@ _DISCLAIMER = re.compile(
 
 
 def _contact_rules(s):
+    """功能名：识别联系人约定相关的变化线索。
+    适用条件：输入是已规范化的语句。
+    子功能：分别检查称谓、话题边界和承诺，返回每类首个匹配。
+    不适用条件：不靠线索认定某条约定已经改变。
+    """
     return [
         match for cue in (_NAMING, _TOPIC, _UNDERTAKING) if (match := cue.search(s))
     ]
 
 
 def _contact_target(n, match):
+    """功能名：判断旧联系人记录是否与当前变化相关。
+    适用条件：已匹配一种联系人规则，待选原件仍在本事项。
+    子功能：承诺要匹配具体任务词，称谓或话题需有相应约定或偏好，并排除义务。
+    不适用条件：不能仅因同名、近邻或泛指就改动无关资料。
+    """
     if n.part != "contacts":
         return False
     original = clean(n.title + " " + n.body)
     if match.re is _UNDERTAKING:
-        # A casual cancellation must name something in the earlier promise.
-        # Generic words like “答应” and “这件事” aren't evidence of which one.
+        # 口语取消须能对应旧承诺的具体内容，只有“这件事”不足以确定任务。
         if n.kind != "promise":
             return False
         task = re.sub(
@@ -203,7 +205,7 @@ class Review:
     omitted: int = 0
 
 
-# Keep a change of plan separate from describing how long editing took.
+# 区分改变计划与描述编辑工作耗时。
 _NIGHT = re.compile(r"^(?:凌晨|深夜|半夜|后半夜|前半夜|天亮|天黑|傍晚)")
 _SCHEDULE = re.compile(
     r"时间|安排|改期|议程|出发|开[场会]|集合|航班|开车|发车|值班|会议|预约|演[出唱]|活动|班次|交稿|截止"
@@ -211,8 +213,7 @@ _SCHEDULE = re.compile(
 _EDITING = re.compile(
     r"(?:修改|一直改|稿[件子]?[^,，。]{0,9}改|作业[^,，。]{0,9}改|改了[^,，。]{0,4}页)"
 )
-# A historical hedge or a denied cancellation can coexist with an explicit new fact.
-# Never strip a question, a conditional or a request from the statement.
+# 旧的犹豫或否认取消可与新事实并存，问句、条件和请求仍须保留。
 _PAST_HEDGE = re.compile(
     r"^(?:想起)?(?:上回|之前|前两天|上次|刚才)[^,，。?？]{0,24}(?:好像|似乎)[^,，。?？]{1,16}[,，]"
 )
@@ -221,8 +222,7 @@ _NO_CANCEL = re.compile(
 )
 
 
-# The replacement field outranks incidental tokens (an address ending in
-# “号”, a cafe named after a weekday, or a person's name containing “周一”).
+# 优先判断改的是哪个字段，避免把门牌号、店名和人名中的时间字样当作改期。
 _NON_TIME = re.compile(
     r"(?:地点|地址|门牌|场地|会场|房间|入口|号码|电话|费用|金额|票价|单价|姓名|"
     r"收件人|联系人|负责人|称呼|昵称)(?:已|临时|正式)?$"
@@ -236,13 +236,22 @@ _UNCHANGED = re.compile(r"(?:照常|如期|按原计划)[^。；]{0,24}取消")
 
 
 def _replacement_time(before, after):
+    """功能名：判断替换后的文字是否明确指向时间。
+    适用条件：已划分变更词前后的短语。
+    子功能：先排除地点、金额、姓名等字段，再检查新短语前二十个字符中的时间线索并排除门牌。
+    不适用条件：不把地址号码当日程，不计算实际期限。
+    """
     if _NON_TIME.search(before.rstrip()):
         return False
     return bool(_TIME.search(_STREET.sub("", after[:20])))
 
 
 def _arrival(s):
-    """An early arrival is not itself a new schedule. Check what follows 到."""
+    """功能名：区分提前到场与日程提前。
+    适用条件：语句含可能表示提前的动作。
+    子功能：检查动词和紧随的时长或时刻，判断是否更像到场描述。
+    不适用条件：只用于保守筛选，不凭一次早到认定改期。
+    """
     verb = _EARLY.search(s)
     if not verb:
         return False
@@ -253,6 +262,11 @@ def _arrival(s):
 
 
 def _clause(s):
+    """功能名：在一条陈述内判定变化类别。
+    适用条件：已取出规范化后的非引述片段。
+    子功能：排除不确定和否定表达，合并或区分更正、换值、改期、撤回、取消及挑战，混合时停止。
+    不适用条件：不消解多个并行修改，不直接改账本。
+    """
     if re.search(r"(?:记|说|写|抄|填)(?:岔|错)了", s):
         s = _PAST_HEDGE.sub("", s)
     if re.search(r"延期|推迟|往后挪|挪到|延到|改到|改期", s):
@@ -303,9 +317,12 @@ def _clause(s):
 
 
 def _recognize(message):
-    # Split statements before normalizing whitespace. An unrelated question
-    # cannot cancel a definite correction in the previous sentence. Keep the
-    # original excerpt for the operator; never put just that excerpt on file.
+    # 保留原句供核对，后续无关的提问不能抹掉前面的明确更正。登记时仍用整条消息。
+    """功能名：从整条消息定位唯一明确的变更陈述。
+    适用条件：已提供本次消息的完整文字。
+    子功能：先看拒绝记录与演示声明，按原标点分句，保留明确片段和线索，处理跨句引号及事后澄清。
+    不适用条件：多处变更不能压成一项，引用与疑问不能单独触发操作。
+    """
     if _OPT_OUT.search(message):
         return "opt_out", "", ""
     if re.search(r"开玩笑|只是举例|举个例|说着玩|仅作示例|假设如下|先别当真", message):
@@ -360,8 +377,12 @@ _FIELDS = (
 
 
 def _priority(note, phrase, query, fields):
-    # Similarity orders possible targets. It never resolves ambiguity on its own.
-    # Remove the event label shared by all candidates before comparing fields.
+    # 比较字段前去掉公共事项名，相似度只能排次。
+    """功能名：为可能的修改目标排列核对次序。
+    适用条件：候选均来自同一事项，已取得问题的词项和字段提示。
+    子功能：排除公共事项名称，结合题名命中、字段、重合量、时间和编号排序，给出首要原因。
+    不适用条件：相似度只供排次，不替持有人选择目标。
+    """
     title = clean(note.title)
     content = clean(note.title + " " + note.body).replace(clean(note.event), "")
     overlap = len(query & tokens(content))
@@ -386,7 +407,11 @@ def _priority(note, phrase, query, fields):
 
 
 def suggest(view, event, message, *, focus=None, limit=8):
-    """Inspect the active exact event only. No lookups in withdrawn/archived history."""
+    """功能名：为一条明确的变化请求列出候选与影响。
+    适用条件：已知本次持有人视图和事项，可限定目标及候选数量。
+    子功能：筛掉不适用记录，按线索排序，分别计算失去支撑和失去可读性的范围，将选择绑定到完整消息与当前版本。
+    不适用条件：不从撤回或归档历史选目标，不因只展示一项就消除原有歧义。
+    """
     check(text(event, 96) and text(message, 4000), "message")
     check(focus is None or key(focus), "target")
     check(type(limit) is int and 1 <= limit <= 32, "budget")
@@ -416,8 +441,7 @@ def suggest(view, event, message, *, focus=None, limit=8):
         return Review("unavailable")
     focus_text = phrase.replace(clean(event), "")
     query = tokens(focus_text)
-    # Incidental details in a schedule change (such as an unchanged venue)
-    # must not promote a place-only note over the actual schedule.
+    # 改期时不能让附带提及的场地盖过原日程。
     fields = (
         {"time"}
         if kind == "reschedule"
@@ -427,8 +451,7 @@ def suggest(view, event, message, *, focus=None, limit=8):
     items.sort(key=lambda n: ranks[n.id][0], reverse=True)
     choices = []
     for n in items[:limit]:
-        # Ending a commitment preserves past use. Cancelling a scheduled
-        # event changes its current description. Neither erases the old words.
+        # 结束承诺保留过去的有效状态，取消活动会改变当前说明。两者都保留历史原话。
         relation = kind
         if kind == "cancel":
             relation = "close" if n.kind == "promise" else "cancel"
@@ -486,16 +509,32 @@ def confirm(
     body=None,
     due=None,
 ):
-    """Recompute on the current owner view. An explicit, complete restatement is required.
-
-    The caller supplies no operation, origin, source lineage, paths or permissions.
-    For an uncertain write, use the ledger receipt by token before proposing again.
+    """功能名：在当前视图确认一次明确的变化。
+    适用条件：提交事项目标、完整消息、选择指纹、操作标记和当前版本，需替换时还应提交完整新陈述。
+    子功能：只针对指定版本重做建议并核对指纹，区分撤回、结束、反证、追溯更正与当前变化，保留必要的期限和义务。
+    不适用条件：不接受调用者自报的变更类别，不把旧情绪和旧标签当作新证据，不自动执行建议。
     """
     check(key(target) and key(token), "target")
     view = engine.snapshot(Horizon(now, now))
     check(view.head == expected, "stale_snapshot")
     choices = suggest(view, event, message, focus=target).candidates
-    check(len(choices) == 1 and choices[0].fingerprint == fingerprint, "selection")
+    check(
+        len(choices) == 1
+        and type(choices[0]) is Suggestion
+        and choices[0].target == target
+        and choices[0].fingerprint == fingerprint
+        and choices[0].relation
+        in (
+            "withdraw",
+            "close",
+            "challenge",
+            "correct",
+            "reschedule",
+            "update",
+            "cancel",
+        ),
+        "selection",
+    )
     relation = choices[0].relation
     old = view.live[target]
     if relation in ("withdraw", "close"):
@@ -504,8 +543,7 @@ def confirm(
     else:
         check(text(title, 96) and text(body, 16000), "restatement")
         id = "review-" + digest([token, fingerprint])[:32]
-        # New records have distinct ids, but a single owner restating two
-        # facts must not appear as two independent sources on a knowledge page.
+        # 同一持有人对两件事的复述分别编号，知识页仍只计一处来源。
         if relation == "challenge":
             check(due is None, "due")
             part, kind = (
@@ -522,8 +560,7 @@ def confirm(
             check(old.due is None or due is not None, "due")
             op = "correct" if relation == "correct" else "change"
             when = old.occurred if op == "correct" else now
-            # Keep the old expiry and obligations. Old observations, costs, emotions
-            # and tags (which can contain obsolete values) are not new evidence.
+            # 保留失效时间和职责，旧观察、旧费用、情绪和可能过时的标签不带入新版。
             n = Note(
                 id,
                 old.part,

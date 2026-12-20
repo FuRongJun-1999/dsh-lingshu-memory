@@ -20,6 +20,7 @@ from lingshu.demo import ZONE
 from lingshu.kernel import Change, Engine, Horizon, Note, Query, Scope
 from lingshu.kernel.ledger import canonical
 from lingshu.kernel.model import check
+from lingshu.plugins import heat
 from lingshu.plugins.context import Request, prepare
 from lingshu.plugins.importance import Review
 from lingshu.plugins.search import builtins
@@ -29,6 +30,11 @@ NOW = datetime(2026, 12, 15, 22, 50, tzinfo=ZONE)
 
 
 def message(i):
+    """功能名：构造合成日记消息。
+    适用条件：索引表示距离当前时刻的三分钟间隔数。
+    子功能：生成独立编号、可重复分组和已知格式的文字。
+    不适用条件：不读取用户消息，不模拟自然语言分布。
+    """
     event = f"观察第{i % 40:02d}组"
     when = NOW - timedelta(minutes=3 * i)
     item = Note(
@@ -45,6 +51,11 @@ def message(i):
 
 
 def latency(call, n):
+    """功能名：记录同一操作的耗时分位数。
+    适用条件：提供可以重复执行的调用和正样本数。
+    子功能：用单调时钟逐次计时，返回最后一次结果及按近秩法计算的毫秒数。
+    不适用条件：不消除机器负载、缓存预热或进程切换造成的波动。
+    """
     costs = []
     for _ in range(n):
         start = perf_counter_ns()
@@ -58,6 +69,11 @@ def latency(call, n):
 
 
 def measure(size, samples):
+    """功能名：在临时工作台比较整库读取、回顾和单条热度计算。
+    适用条件：规模一至四千零九十六条，采样一至一百次。
+    子功能：核对同一快照上的整库与单条分数，分别记录开库、查询和首页输出成本。
+    不适用条件：不计真实网络、用户操作和模型调用，不能推算生产吞吐。
+    """
     check(1 <= size <= 4096 and 1 <= samples <= 100, "range")
     with tempfile.TemporaryDirectory() as temp:
         scope = Scope("measure", "synthetic")
@@ -82,6 +98,15 @@ def measure(size, samples):
         view, results["project"] = latency(lambda: engine.snapshot(h), samples)
         report, results["impressions"] = latency(lambda: Review(view), samples)
         check(len(report.scores) == size, "messages")
+        for label, pos in (("first", size - 1), ("middle", size // 2), ("last", 0)):
+            target = f"item-{pos}"
+            signal, results[f"heat_{label}"] = latency(
+                lambda k=target: heat.signal(view, k, "mention", NOW), samples
+            )
+            check(
+                signal["importance"] == round(report.scores[target].low / 100, 5),
+                "score",
+            )
         found, results["lookup"] = latency(
             lambda: engine.search("diary", query, h), samples
         )
@@ -104,11 +129,21 @@ def measure(size, samples):
 
 
 def token_check():
+    """功能名：核对可选分词器的材料用量。
+    适用条件：明确选择词元测试，且分词器及其编码可用。
+    子功能：遍历不同上限，对照实际交付文本的编码长度与报告值。
+    不适用条件：不代表其他模型的计数方式，不参与默认离线性能对照。
+    """
     import tiktoken
 
     enc = tiktoken.get_encoding("o200k_base")
 
     def count(raw):
+        """功能名：取得整段材料的词元个数。
+        适用条件：使用本次选定的普通文本编码。
+        子功能：编码完整字符串后计数，与交付材料对照。
+        不适用条件：不包括对话封装的额外开销。
+        """
         return len(enc.encode_ordinary(raw))
 
     e = Session.practice(clock=lambda: NOW).engine()
@@ -139,6 +174,11 @@ def token_check():
 
 
 def main():
+    """功能名：按指定规模输出实测记录。
+    适用条件：从命令行运行，使用临时合成库。
+    子功能：记录环境并逐个执行规模测量，按选项附加词元核对。
+    不适用条件：不改写用户账本，不把单机读数当成通过门槛。
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sizes", nargs="*", type=int, default=[128, 512, 2048])
     parser.add_argument("--samples", type=int, default=7)

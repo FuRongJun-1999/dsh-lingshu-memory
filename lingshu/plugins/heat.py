@@ -7,7 +7,7 @@ from ..kernel import Query
 from ..kernel.ledger import canonical, digest
 from ..kernel.model import check, control_kind, key, parse_time
 from .catalog import checked
-from .importance import Review
+from .importance import message_floor
 from .matching import MATCH_MODES, clean
 
 CAPACITY = 256
@@ -180,7 +180,7 @@ def classify(result, query, view):
 def signal(view, target, kind, now):
     """功能名：记录一项真实使用行为。
     适用条件：入口已验证目标和使用来源，目标仍可读。
-    子功能：用印象下界和可估的重建净成本延长正向热度的半衰期。
+    子功能：只为目标消息计算印象下界，再结合可估的重建净成本调整正向热度的半衰期。
     不适用条件：不把缺失情绪视为强烈情绪，不把自报复用升级为独立验证。
     """
     check(
@@ -191,11 +191,8 @@ def signal(view, target, kind, now):
         "heat_target",
     )
     n = view.live[target]
-    importance = None
-    if n.part == "diary" and n.kind == "message" and n.origin == "stated":
-        score = Review(view).scores.get(target)
-        if score:
-            importance = score.low / 100
+    floor = message_floor(view, target)
+    importance = None if floor is None else floor / 100
     c = n.cost
     if None not in (c.rebuild, c.verify, c.chance):
         minutes = max(0, c.chance * (c.rebuild - c.verify) - c.maintenance)
