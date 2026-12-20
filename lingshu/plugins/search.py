@@ -95,7 +95,7 @@ class Shelf:
 MATCH_MODES = ("related", "exact", "broad")
 
 
-def builtins(mode="related"):
+def builtins(mode="related", *, filings=None):
     """功能名：为三类记忆装配内置检索器。
     适用条件：使用关联、连续匹配或宽泛匹配模式之一。
     子功能：按模式选定排序办法，为日记、图书馆和联系人登记普通及复核入口。
@@ -113,10 +113,22 @@ def builtins(mode="related"):
     def score(phrase, docs, at):
         """功能名：为当前检索模式核对偏好候选。
         适用条件：候选已经按具体模式匹配，可能涉及明确的饮食偏好。
-        子功能：在既有结果上检查目标和偏好方向，连续匹配模式不扩充候选。
+        子功能：检查目标和偏好方向，关联模式按本次编目补待查候选。
         不适用条件：不因偏好改变事实依据，也不绕过部件范围。
         """
-        return assess(phrase, docs, ranker(phrase, docs, at), expand=mode != "exact")
+        matches = assess(phrase, docs, ranker(phrase, docs, at), expand=mode != "exact")
+        if not filings or mode != "related" or not phrase:
+            return matches
+        from .recall_cues import CueQuery
+
+        query = CueQuery(phrase)
+        seen = {m.id for m in matches}
+        return tuple(matches) + tuple(
+            Match(doc.id, score, candidate_only=True)
+            for doc in docs
+            if doc.id not in seen and doc.id in filings
+            if (score := query.score("", filings[doc.id]))
+        )
 
     return Registry(
         tuple(

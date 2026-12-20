@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import hashlib
+import heapq
 import json
 import secrets
 from time import monotonic
@@ -14,6 +15,8 @@ from .adapters.dsh_access import current
 from .desktop import session_for
 from .kernel import Change, Horizon, Note, Rejected
 from .kernel.model import check, key, parse_time
+from .plugins.catalog_records import Files, Filing, file_change
+from .plugins.recall_cues import CueQuery
 
 
 def directory(home, session):
@@ -48,7 +51,18 @@ def scope_directory(home, domain, scope):
     return home / ("scope-" + digest)
 
 
-def _matches(view, label, namespace, term, exact, *, allowed=None, account=None):
+def _matches(
+    view,
+    label,
+    namespace,
+    term,
+    exact,
+    *,
+    allowed=None,
+    account=None,
+    query=None,
+    filings=None,
+):
     """功能名：从一份工作台挑出可交付的原文。
     适用条件：已有当前双时间视图和绑定范围。
     子功能：复用可读集合，发布库引用按范围隔离，私库沿用原有编号。
@@ -59,11 +73,20 @@ def _matches(view, label, namespace, term, exact, *, allowed=None, account=None)
     needle = term if exact else term.casefold()
     for id, row in reversed(view.editions.items()):
         n = row.note
-        if id not in allowed or (not exact and needle not in n.body.casefold()):
+        if id not in allowed:
+            continue
+        if label == "session" and (n.source, n.part, n.kind) != (
+            namespace,
+            "diary",
+            "message",
+        ):
+            continue
+        if n.role == "control":
+            continue
+        score = query.score(n.body, filings.get(id)) if query else 0
+        if not exact and (not score if query else needle not in n.body.casefold()):
             continue
         if label == "session":
-            if (n.source, n.part, n.kind) != (namespace, "diary", "message"):
-                continue
             ref = id
             source = namespace
             if account:
@@ -78,8 +101,6 @@ def _matches(view, label, namespace, term, exact, *, allowed=None, account=None)
                     ).hexdigest()
                 )
         else:
-            if n.role == "control":
-                continue
             source = (
                 "src-" + hashlib.sha256(f"{namespace}:{n.source}".encode()).hexdigest()
             )
@@ -87,15 +108,18 @@ def _matches(view, label, namespace, term, exact, *, allowed=None, account=None)
             stamp = f"{source}:{id}:{row.known.isoformat()}:{n.body}"
             ref = "pub-" + hashlib.sha256(stamp.encode()).hexdigest()
         if not exact or ref == term:
-            yield {
-                "id": ref,
-                "content": n.body,
-                "origin": n.origin,
-                "source": source,
-                "scope": label,
-                "part": n.part,
-                "kind": n.kind,
-            }
+            yield (
+                score,
+                {
+                    "id": ref,
+                    "content": n.body,
+                    "origin": n.origin,
+                    "source": source,
+                    "scope": label,
+                    "part": n.part,
+                    "kind": n.kind,
+                },
+            )
 
 
 def _interleave(streams):
@@ -104,9 +128,33 @@ def _interleave(streams):
         yield from (item for item in row if item is not None)
 
 
+def _filings(view, allowed, historical, denied):
+    """功能名：只调阅可用原件的编目。适用条件：权限和依赖已核对。
+    子功能：回看时只接受两时点同一版编目，排除撤回的编目。
+    不适用条件：不能沿旧别名恢复已替换的编目。
+    """
+    files = Files(view, allowed=allowed)
+    past = Files(historical, allowed=allowed).previous if historical else None
+    return {
+        id: entry
+        for id, entry in files.items.items()
+        if files.previous[id] not in denied
+        and (past is None or past.get(id) == files.previous[id])
+    }
+
+
 class Channel:
     def __init__(
-        self, home, session, *, writable=False, scope_home=None, domain=None, scopes=()
+        self,
+        home,
+        session,
+        *,
+        writable=False,
+        scope_home=None,
+        domain=None,
+        scopes=(),
+        indexed=False,
+        writer_role="",
     ):
         """功能名：绑定一份私库和显式授权的发布库。
         适用条件：所有工作台均已初始化，范围由可信宿主选定。
@@ -123,6 +171,9 @@ class Channel:
             self._static_only()
         self.engine = session_for("open", folder).engine()
         self.writable = writable
+        check(type(indexed) is bool and (not writer_role or writable), "binding")
+        self.indexed = indexed
+        self.writer_role = Filing(identity=writer_role).identity
         self.source = "dsh-" + folder.name
         self.publications = tuple(
             (s.partition(":")[0], p.name, session_for("open", p).engine())
@@ -151,7 +202,7 @@ class Channel:
         if name == "memory_write":
             check(
                 self.writable
-                and set(args) == {"token", "content"}
+                and set(args) - {"recall"} == {"token", "content"}
                 and key(args["token"]),
                 "write",
             )
@@ -173,8 +224,18 @@ class Channel:
                 stamp,
                 self.source,
             )
+            raw = args.get("recall", {})
+            check(
+                type(raw) is dict
+                and set(raw) <= {"function_name", "purposes", "aliases"},
+                "filing",
+            )
+            filing = Filing.from_data(dict(raw, identity=self.writer_role))
+            changes = (Change("add", note=note),)
+            if filing != Filing():
+                changes += (file_change(view.scope, token, note, filing),)
             receipt = self.engine.submit(
-                (Change("add", note=note),), expected=view.head, token=token, known=now
+                changes, expected=view.head, token=token, known=now
             )
             return {
                 "id": token,
@@ -209,6 +270,7 @@ class Channel:
             "term",
         )
         snapshots = []
+        query = CueQuery(term) if self.indexed and not exact else None
         groups = {}
         scopes = [
             ("session", self.source, self.engine),
@@ -219,6 +281,8 @@ class Channel:
             other = engine.snapshot(view.horizon) if i else view
             snapshots.append((engine, other))
             allowed = other.readable()
+            historical = None
+            denied = frozenset()
             if access:
                 scope = access.scopes[i - 1] if i else "session:" + self.session
                 denied = access.withdrawn.get(scope, frozenset())
@@ -229,7 +293,9 @@ class Channel:
                     check(historical.head == other.head, "stale_snapshot")
                     allowed = allowed.intersection(historical.readable())
                 allowed = _permitted(other, allowed, denied)
-                heads.append((other.head, tuple(sorted(allowed))))
+            filings = _filings(other, allowed, historical, denied) if query else {}
+            if access:
+                heads.append((other.head, tuple(sorted(allowed)), sorted(filings)))
             groups.setdefault(label, []).append(
                 _matches(
                     other,
@@ -239,6 +305,8 @@ class Channel:
                     exact,
                     allowed=allowed,
                     account=self.account if access else None,
+                    query=query,
+                    filings=filings,
                 )
             )
         ordered = [
@@ -246,7 +314,10 @@ class Channel:
             for label in ("session", "shared", "project", "public", "self")
             if label in groups
         ]
-        hits = list(islice(_interleave(ordered), offset, offset + 6))
+        stream = _interleave(ordered)
+        if query:
+            stream = heapq.nlargest(offset + 6, stream, key=lambda hit: hit[0])
+        hits = [item for _, item in islice(stream, offset, offset + 6)]
         for engine, snapshot in snapshots:
             engine.validate(snapshot)
         result = {"hits": hits[:5], "truncated": len(hits) > 5}
@@ -281,7 +352,9 @@ def _permitted(view, allowed, denied):
 
 
 class ManagedChannel(Channel):
-    def __init__(self, home, session, account, subject, *, selection=None):
+    def __init__(
+        self, home, session, account, subject, *, selection=None, indexed=False
+    ):
         """功能名：绑定动态只读通道。
         适用条件：一账户一目录一会话一连接。
         子功能：核对身份，可由本地对照程序在匹配前进一步收窄候选。
@@ -299,7 +372,7 @@ class ManagedChannel(Channel):
             if selection is None
             else {scope: frozenset(ids) for scope, ids in selection.items()}
         )
-        super().__init__(home, session)
+        super().__init__(home, session, indexed=indexed)
         self.pages = {}
 
     def _refresh(self):
@@ -376,6 +449,30 @@ class ManagedChannel(Channel):
         return result
 
 
+def _properties(name, fields):
+    """功能名：声明工具字段。适用条件：已选定通道。子功能：写入可附检索编目。不适用条件：模型不能声明记录身份。"""
+    schema = {k: {"type": "string"} for k in fields}
+    if name == "memory_write":
+        schema["recall"] = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "function_name": {"type": "string", "maxLength": 64},
+                "purposes": {
+                    "type": "array",
+                    "maxItems": 16,
+                    "items": {"type": "string", "maxLength": 48},
+                },
+                "aliases": {
+                    "type": "array",
+                    "maxItems": 16,
+                    "items": {"type": "string", "minLength": 2, "maxLength": 48},
+                },
+            },
+        }
+    return schema
+
+
 async def serve(channel):
     """功能名：发布本地会话工具。
     适用条件：已绑定专用标准流及 MCP 2。
@@ -388,7 +485,9 @@ async def serve(channel):
 
     specs = {
         "memory_read": (
-            "按原文片段查私有日记与授权发布库，最多五条。陈述不代表事实。",
+            "按原文、功能名、用途、记录角色和别名找候选。以原文核对。"
+            if channel.indexed
+            else "按原文片段查私有日记与授权发布库，最多五条。陈述不代表事实。",
             ["query"],
         ),
         "memory_get": ("按编号核对当前授权可读的记录。", ["id"]),
@@ -401,7 +500,7 @@ async def serve(channel):
         )
     if channel.writable:
         specs["memory_write"] = (
-            "仅记录本会话工具陈述。重试须沿用同一令牌和正文。",
+            "仅记录本会话陈述。可附 recall 编目，重试须沿用同一令牌、正文与编目。",
             ["token", "content"],
         )
     tools = [
@@ -410,7 +509,7 @@ async def serve(channel):
             description=desc,
             inputSchema={
                 "type": "object",
-                "properties": {k: {"type": "string"} for k in fields},
+                "properties": _properties(name, fields),
                 "required": fields,
                 "additionalProperties": False,
             },
@@ -453,6 +552,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--home", type=Path, required=True)
     p.add_argument("--session")
+    p.add_argument("--indexed", action="store_true", help="启用原文与编目联合检索")
+    p.add_argument("--writer-role", default="", help="宿主提供的记录角色，只用于检索")
     p.add_argument("--account")
     p.add_argument("--subject")
     p.add_argument("--domain")
@@ -463,6 +564,8 @@ def main():
     group.add_argument("--init-scope")
     group.add_argument("--write", action="store_true")
     a = p.parse_args()
+    if a.writer_role and not a.write:
+        p.error("记录角色仅适用于可写通道")
     if a.account is not None or a.subject is not None:
         if (
             not a.account
@@ -476,7 +579,9 @@ def main():
         ):
             p.error("动态读取必须独立绑定账户、主体和会话")
         try:
-            channel = ManagedChannel(a.home, a.session, a.account, a.subject)
+            channel = ManagedChannel(
+                a.home, a.session, a.account, a.subject, indexed=a.indexed
+            )
         except (OSError, ValueError, TypeError):
             p.error("当前身份或读取资格不可核对，已暂停接入")
         asyncio.run(serve(channel))
@@ -504,6 +609,8 @@ def main():
                 a.home,
                 a.session,
                 writable=a.write,
+                indexed=a.indexed,
+                writer_role=a.writer_role,
                 scope_home=a.scope_home,
                 domain=a.domain,
                 scopes=tuple(a.read_scope),

@@ -528,6 +528,9 @@ class BrowserTests(unittest.TestCase):
         self.q(".file-objects input").fill("书册 <甲>")
         self.q("[name=cat-collections]").fill("图书/旧藏，整理/待核")
         self.q("[name=cat-purposes]").fill("验收，教学")
+        self.q("[name=cat-function]").fill("入库核验")
+        self.q("[name=cat-identity]").fill("管理员")
+        self.q("[name=cat-aliases]").fill("藏品清点，书册核验")
         self.submit()
         self.nav("search")
         self._facet("object", "书册 <甲>")
@@ -537,6 +540,9 @@ class BrowserTests(unittest.TestCase):
         expect(self.q(".cat-metadata")).to_contain_text("图书/旧藏")
         self.q("#refile summary").click()
         expect(self.q("#refile .cat-upgrade")).to_be_visible()
+        expect(self.q("[name=cat-function]")).to_have_value("入库核验")
+        expect(self.q("[name=cat-identity]")).to_have_value("管理员")
+        expect(self.q("[name=cat-aliases]")).to_have_value("藏品清点，书册核验")
         self.q("[name=cat-collections]").fill("图书/新藏")
         self.q("[name=cat-tags]").fill(r"蓝标，作者\,译者")
         self.q(".file-apply").click()
@@ -785,6 +791,7 @@ class BrowserTests(unittest.TestCase):
                 "pool selected ranked results browse matchHint outside save saved name forget "
                 "upgrade confirm cancel store savedHint saveDone forgetDone open close help edit "
                 "editHint new skip add itemName conversation collections examples purposeHint "
+                "functionName writerRole aliases aliasHint "
                 "terms extraTags savedEdit loading again bind moreInfo clearKeyword clearDate "
                 "choosePeople"
             ),

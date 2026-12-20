@@ -41,8 +41,16 @@ function publicationArgs({ scopeHome, domain, readScopes }) {
  */
 export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
                               { sessions, bound, authorize, python, home, journal, write = false,
-                                scopeHome, domain, readScopes, managed = false, account, subject }) {
+                                scopeHome, domain, readScopes, managed = false, account, subject,
+                                indexed = false, writerRole }) {
   const publications = publicationArgs({ scopeHome, domain, readScopes });
+  if (typeof indexed !== "boolean") throw new Error("invalid_access");
+  const cues = indexed ? ["--indexed"] : [];
+  if (writerRole !== undefined) {
+    if (!write || typeof writerRole !== "string" || !writerRole.trim() || writerRole.length > 48)
+      throw new Error("invalid_access");
+    cues.push("--writer-role=" + writerRole);
+  }
   const id = bound?.id;
   if (managed) {
     if (write || publications.length || journal !== id ||
@@ -77,7 +85,7 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
     const connection = inner.plugin(Mcp, {
       transport: "stdio", serverName: "lingshu", command: python,
       args: ["-I", "-B", "-m", "lingshu.dsh_mcp", "--home", home,
-             "--session", journal ?? id, ...publications, ...(write === true ? ["--write"] : [])],
+             "--session", journal ?? id, ...publications, ...cues, ...(write === true ? ["--write"] : [])],
       startupTimeoutMs: 15000, toolCallTimeoutMs: 10000,
       closeTimeoutMs: 4000, failOnStartupError: true,
     });
@@ -120,7 +128,7 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
  * 子功能：延迟连接，同一智能体复用，注销、撤权和卸载时回收。
  * 不适用条件：不从工具参数、标题、快照或最近使用的会话推断身份。
  */
-export function attach(ctx, modules, { python, resolve, write = false, limit = 8, managed = false }) {
+export function attach(ctx, modules, { python, resolve, write = false, limit = 8, managed = false, indexed = false }) {
   if (typeof managed !== "boolean" || (managed && write)) throw new Error("invalid_access");
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("invalid_limit");
   const active = new Map();
@@ -189,6 +197,7 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
       entry.ready = connect(modules, {
         sessions: ctx.sessions, bound: grant.session, python, home: grant.home,
         managed, account: grant.account, subject: grant.subject,
+        indexed, writerRole: write && grant.write === true ? grant.writerRole : undefined,
         journal: grant.journal, write: write === true && grant.write === true,
         scopeHome: grant.scopeHome, domain: grant.domain, readScopes: grant.readScopes,
         authorize: () => active.get(agent) === entry &&
@@ -222,14 +231,14 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
   }
 
   const specs = [
-    ["read", ["query"], "按原文片段查私有日记和授权发布库，按 scope 区分来源。命中仅供核对。"],
+    ["read", ["query"], indexed ? "按原文、功能名、用途、记录角色和别名找候选。以原文核对。" : "按原文片段查私有日记和授权发布库，按 scope 区分来源。命中仅供核对。"],
     ["get", ["id"], "按编号读取当前授权可读原文。"],
   ];
   if (managed) specs.push(
     ["next", ["cursor"], "按当前授权续读，不沿用过期授权。"],
     ["history", ["query", "valid_at", "known_by"], "查过去与当前均可读的相同记录。"],
   );
-  if (write === true) specs.push(["write", ["token", "content"], "获准后保存工具陈述。重试沿用令牌和原文。"]);
+  if (write === true) specs.push(["write", ["token", "content"], "保存工具陈述，可附 recall 的功能名、用途和别名。重试沿用令牌、原文和编目。"]);
   try {
     off.push(ctx.on("session/disposed", session => {
       for (const [agent, entry] of active)
@@ -240,7 +249,16 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
         name: "lingshu_" + operation, description,
         parameters: {
           type: "object", required: fields, additionalProperties: false,
-          properties: Object.fromEntries(fields.map(k => [k, { type: "string" }])),
+          properties: {
+            ...Object.fromEntries(fields.map(k => [k, { type: "string" }])),
+            ...(operation === "write" ? { recall: {
+              type: "object", additionalProperties: false, properties: {
+                function_name: { type: "string", maxLength: 64 },
+                purposes: { type: "array", maxItems: 16, items: { type: "string", maxLength: 48 } },
+                aliases: { type: "array", maxItems: 16, items: { type: "string", minLength: 2, maxLength: 48 } },
+              },
+            } } : {}),
+          },
         },
         output: {
           schema: { type: "object" },
