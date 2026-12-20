@@ -123,6 +123,37 @@ flowchart TD
 
 只有前三种可以显示确认框。`pin_skill` 不接收客户端自报的 `placement`，会重新计算。预览基于当前可见记录，账本在提交时还会核对摘要和编号唯一性，撤回隐藏的记录也不能复用原编号。
 
+### 为什么没改账本也可能多出复核待办
+
+比如核验归档技能的一份反例在中午到期。即使账本的版本号没变，下午也不能再借用上午的通过记录。[复核清单](../lingshu/plugins/followups.py)让本机首页的候选和待办共用本次的一轮试验判定。回看过去只列当时的候选。直接调用 `assets.pending(view, learned=...)` 时旧参数仍可传入，核对只采用当前视图。
+
+```mermaid
+flowchart LR
+    A[本次可见的试验] --> B[按方法与版本核对]
+    B --> C[当前候选]
+    B --> D{依据仍齐全且与登记时一致}
+    D -->|否| E[列入复核待办]
+    D -->|是| F[按当前版本核对条件]
+    G[接收方自己的用例] --> H[单独重放清单]
+    H --> I[报告缺例或反例及覆盖情况]
+    classDef source fill:#dbeafe,stroke:#1d4ed8,color:#172554
+    classDef action fill:#ede9fe,stroke:#6d28d9,color:#2e1065
+    classDef check fill:#fef3c7,stroke:#b45309,color:#451a03
+    classDef result fill:#dcfce7,stroke:#15803d,color:#052e16
+    classDef gap fill:#ffe4e6,stroke:#be123c,color:#4c0519
+    class A,G source
+    class B,F,H action
+    class C,I result
+    class D check
+    class E gap
+```
+
+[清单格式和独立重放](../lingshu/plugins/skill_package.py)只需要清单文本及接收方的布尔用例。原 `assets.unpack` 和 `assets.replay` 入口继续可用。覆盖通过只说明这些用例符合清单。实际保存仍需本机独立核对，使用步骤仍由持有人决定。
+
+**验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_lingshu_assets.py`。分别让检查材料过期、归档、恢复、撤回或停用所属部件，比较新旧视图。禁用写入工作流后打开首页，在独立进程关掉学习和宿主模块后读包回放。
+
+**运行表现**　Windows、Python 3.12.10 上 12 项通过。此前错误传入过时评估会漏报归档待办，撤回或停用时还可能读取不存在的编号。修订后与独立重算一致。一个方法和版本的首页请求只评估一次。安装包另经 `scripts/verify_evolution.py` 核对 400 张图、800 次移除和 24 组部件配置。未验证真实业务技能是否能跨场景成功。
+
 ## 三　边界、反例与停止条件
 
 ```mermaid
