@@ -10,21 +10,9 @@ from collections import defaultdict
 
 from ..kernel.model import check, key, text
 from .life_calendar import calendar_fields, page
-from .life_events import life_kind, require_life
+from .life_events import TOPICS, life_kind, require_life
 from .matching import clean
 
-TOPICS = {
-    "message": "对话",
-    "event": "事件",
-    "feedback": "反馈",
-    "feeling": "感受",
-    "trial": "试验",
-    "promise": "承诺",
-    "preference": "偏好",
-    "profile": "个人资料",
-    "agreement": "约定",
-    "claim": "知识",
-}
 PIN_ROLES = {
     "profile": "自述关联人",
     "promise": "承诺关联人",

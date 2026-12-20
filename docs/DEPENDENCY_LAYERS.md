@@ -237,3 +237,32 @@ flowchart LR
 **验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p "test_graph*.py"`。其中 `test_graph_boundaries.py` 在新解释器中分别禁用另一条命令和检索装配，核对行号、未定位关系、计划状态与原件字节。另在临时目录缩小读取上限，核对刚好到限、超过上限和输入合计超过上限。
 
 **运行表现**　Windows、Python 3.12.10 上 30 项通过。拆分前，移除复核命令会阻止试迁启动，移除检索装配会阻止普通核对。拆分后两者分别返回预期计划和核对表。成对回放仍依赖内置部件的登记，不推断未提供的访问资格。
+
+## 八　没有联系人，能否保存一次查询
+
+日记里只有一条送件记录，也可以按事件筛选、保存这个条件、摘录签收原话并生成会话续接单。目录只在启用联系人后才检查人物标注，资料齐备才展示人物选项。浏览目录仍然使用本次视图。
+
+```mermaid
+flowchart LR
+    A[当前视图] --> B{启用联系人}
+    B -->|否| C[人物选项留空]
+    B -->|是| D[核对所需人物标注]
+    C --> E[按事件查目录]
+    D --> E
+    E --> F[保存条件]
+    E --> G[按版本摘录与续接]
+    classDef input fill:#dbeafe,stroke:#1d4ed8,color:#172554
+    classDef check fill:#fef3c7,stroke:#b45309,color:#451a03
+    classDef work fill:#ede9fe,stroke:#6d28d9,color:#2e1065
+    classDef output fill:#dcfce7,stroke:#15803d,color:#052e16
+    class A input
+    class B check
+    class C,D,E work
+    class F,G output
+```
+
+单行名称和别名由 `kernel.model.short` 检查。自动编目不需要导入关系网。检索条件依赖 `plugins.matching` 中的模式定义，真正排序时才需要装配检索器。旧导入位置继续可用。
+
+**验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_catalog_boundaries.py`。三个独立进程分别屏蔽人物投影、联系人记录或排序装配，实际写入合成日记，核对筛选、保存、摘录、续接或热度条件。再运行 `scripts/verify_catalog.py` 和 `scripts/verify_notebook.py` 交叉核对分类与摘录。
+
+**运行表现**　Windows、Python 3.12.10 上三组操作从导入失败恢复为通过。安装包复核 1,000 次选择、1,200 个分面计数、1,024 个精确区间及等量的改动摘录。这里只验证按需装配，不保证删除任意模块后整套工作台仍能启动。

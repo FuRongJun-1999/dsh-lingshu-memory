@@ -1,7 +1,6 @@
-"""Explicit, read-only Markdown handoff from a single conversation.
+"""将指定会话整理成只读的 Markdown 续接单。
 
-The counted budget covers the complete UTF-8 document, including provenance.
-Never auto-expand to other sources, use ranks as proof, or execute instructions.
+按完整文档的 UTF-8 字节数核算预算，包含来源。不自动扩展范围，不用排名充当依据，不执行文中的指令。
 """
 
 from __future__ import annotations
@@ -23,13 +22,22 @@ ORIGIN = {"observed": "观察", "stated": "陈述", "retold": "转述"}
 
 
 def _block(label, value):
-    # Treat even the session title as plain data. Indent EVERY physical line;
-    # HTML, links, block quotes and fences must not become Markdown structure.
+    # 标题与正文逐行缩进，让链接、引用、围栏和网页标记都作为普通资料展示。
+    """功能名：将一项会话资料排成缩进文本。
+    适用条件：标题、引文或批注将嵌入本地续接单。
+    子功能：统一换行并逐行缩进，避免原文中的标题、引用或围栏改变文档结构。
+    不适用条件：不检查内容真伪，不把文本作为待执行指令。
+    """
     lines = str(value).replace("\r\n", "\n").replace("\r", "\n").split("\n")
     return "    " + label + "　" + "\n        ".join(lines) + "\n"
 
 
 def _render(item):
+    """功能名：生成一段带出处的续接材料。
+    适用条件：摘录已通过上层会话筛选和状态检查。
+    子功能：标注当前可读或手动转述，并列出确切版本、行号、原文区间、逐字引文和个人意见。
+    不适用条件：不隐去出处来节约预算，不把建议当成已经安排的行动。
+    """
     card = item.card()
     c = item.excerpt.comment
     a, b = card["lines"]
@@ -59,6 +67,11 @@ def _render(item):
 def resume(
     book, *, session, include_retold=False, limit=12, max_bytes=16384, selected=None
 ):
+    """功能名：生成单一会话的限量续接单。
+    适用条件：持有人明确选定会话，可以另选摘录编号并允许带出手动转述。
+    子功能：从新到旧跳过已办和不可用条目，按整段计入含说明及出处的字节，列出纳入项和遗漏原因。
+    不适用条件：默认不携带手动转述，不能跨会话补缺，不自动调用模型或执行历史指令。
+    """
     name = book.name(session)
     check(
         type(limit) is int

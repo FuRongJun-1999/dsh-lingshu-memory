@@ -6,9 +6,8 @@ from dataclasses import asdict, replace
 
 from ..kernel import Change, Note
 from ..kernel.ledger import digest
-from ..kernel.model import check, key
+from ..kernel.model import check, key, short
 from .catalog_records import Filing, Heading, annotation, check_headings, file_change
-from .contact_records import short
 from .notebook import Anchor, Comment, Excerpt, Notebook
 
 

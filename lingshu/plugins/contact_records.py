@@ -7,30 +7,14 @@ card can rename it. References to evidence always address immutable editions.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
-from unicodedata import category
 
 from ..kernel import Change, Note, Rejected
 from ..kernel.ledger import canonical, digest, loads, sequence
-from ..kernel.model import check, key, keys, text
+from ..kernel.model import check, key, keys, short, text
 from .matching import clean
 
 NETWORK_KINDS = ("person", "relation", "contact_item")
 KINDS = (*NETWORK_KINDS, "experience")
-
-
-def short(value, limit):
-    return (
-        text(value, limit)
-        and value == value.strip()
-        and any(category(c)[0] in "LNPS" for c in value)
-        and "\u200b" not in value
-        and "\ufeff" not in value
-        and all(
-            category(c) not in ("Cc", "Zl", "Zp")
-            and c not in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
-            for c in value
-        )
-    )
 
 
 @dataclass(frozen=True)

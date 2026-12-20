@@ -7,6 +7,8 @@ from unicodedata import normalize
 
 from ..kernel.parts import Match
 
+MATCH_MODES = ("related", "exact", "broad")
+
 
 def clean(s):
     """功能名：统一检索时的写法。

@@ -3,7 +3,7 @@
 from dataclasses import replace
 import re
 
-from .contact_records import short
+from ..kernel.model import short
 
 # 每条规则包含触发词、用途、同一主题下可能使用的其他问法。
 _TOPICS = (
