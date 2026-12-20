@@ -6,6 +6,7 @@ import hashlib
 import heapq
 import json
 import secrets
+from dataclasses import asdict
 from time import monotonic
 from datetime import datetime, timezone
 from itertools import islice, zip_longest
@@ -14,6 +15,7 @@ from pathlib import Path
 from .adapters.dsh_access import current
 from .desktop import session_for
 from .kernel import Change, Horizon, Note, Rejected
+from .kernel.ledger import digest
 from .kernel.model import check, key, parse_time, text
 from .plugins import context_review
 from .plugins.auto_filing import complete_filing
@@ -297,6 +299,7 @@ class Channel:
         horizon=None,
         offset=0,
         previous=None,
+        inventory=False,
     ):
         """功能名：统一读链路。适用条件：通道已绑定。子功能：先核范围与版本再分页。不适用条件：不把命中用作事实或决策凭证。"""
         check(set(args) == ({"id"} if exact else {"query"}), "arguments")
@@ -315,6 +318,7 @@ class Channel:
             *(self.publications if publications is None else publications),
         ]
         heads = []
+        originals = {}
         for i, (label, namespace, engine) in enumerate(scopes):
             other = engine.snapshot(view.horizon) if i else view
             snapshots.append((engine, other))
@@ -331,6 +335,17 @@ class Channel:
                     check(historical.head == other.head, "stale_snapshot")
                     allowed = allowed.intersection(historical.readable())
                 allowed = _permitted(other, allowed, denied)
+                if inventory:
+                    # 与首屏共用已收窄的视图。按范围和迁移编号核对，不能只比引用集合。
+                    for target in allowed:
+                        row = other.editions[target]
+                        if _eligible(row.note, label, namespace):
+                            item = _payload(label, namespace, self.account, target, row)
+                            originals[scope, target] = (
+                                item["id"],
+                                hashlib.sha256(item["content"].encode()).hexdigest(),
+                                digest(asdict(row)),
+                            )
             filings = _filings(other, allowed, historical, denied) if query else {}
             if access:
                 heads.append((other.head, tuple(sorted(allowed)), sorted(filings)))
@@ -364,6 +379,8 @@ class Channel:
         for engine, snapshot in snapshots:
             engine.validate(snapshot)
         result = {"hits": hits[:5], "truncated": len(hits) > 5}
+        if inventory:
+            result["inventory"] = originals
         if access:
             state = hashlib.sha256(json.dumps(heads).encode()).hexdigest()
             check(previous is None or state == previous, "stale_cursor")
@@ -550,12 +567,16 @@ class ManagedChannel(Channel):
         self.pages[token] = (monotonic() + 60, stamp, term, horizon, offset, state)
         return token
 
-    def call(self, name, args):
+    def call(self, name, args, *, inventory=False):
         """功能名：按实时授权交付资料。
         适用条件：宿主已固定本连接的身份和会话。
-        子功能：逐次重查权限、复验续页、回看时取交集、交付前再次查权。
+        子功能：逐次重查权限、复验续页、回看时取交集，限域对照可在首屏附清单，交付前再次查权。
         不适用条件：不恢复当年的权限，不对已发出的资料追溯收回。
         """
+        check(
+            not inventory or (self.selection is not None and name == "memory_read"),
+            "binding",
+        )
         check(
             type(args) is dict
             and name
@@ -608,6 +629,7 @@ class ManagedChannel(Channel):
             horizon=horizon,
             offset=offset,
             previous=previous,
+            inventory=inventory,
         )
         check(self._refresh().stamp == access.stamp, "stale_access")
         result["access_stamp"] = access.stamp

@@ -7,6 +7,7 @@ from time import perf_counter_ns
 
 from lingshu.adapters.dsh_access import current
 from lingshu.dsh_mcp import ManagedChannel
+from lingshu.kernel.ledger import digest
 from lingshu.kernel.model import check, key, Rejected
 from lingshu.plugins.catalog_records import Filing
 
@@ -58,6 +59,8 @@ class Mapping:
     reference: str | None
     body_sha256: str
     status: str
+    legacy_sha256: str | None = None
+    edition_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -75,6 +78,7 @@ class Case:
     k: int = 5
     legacy_min_results: int = 1
     indexed: bool = False
+    verify_structure: bool = False
 
 
 def _plan(case, rows, grant):
@@ -93,6 +97,7 @@ def _plan(case, rows, grant):
         and 1 <= case.k <= 128
         and type(case.legacy_min_results) is int
         and type(case.indexed) is bool
+        and type(case.verify_structure) is bool
         and case.legacy_min_results in (0, 1)
         and type(case.expected) is frozenset
         and type(case.critical) is frozenset
@@ -139,6 +144,18 @@ def _plan(case, rows, grant):
         elif row.target is None or row.reference is None:
             excluded[alias] = "MAPPING_MISSING"
         else:
+            if case.verify_structure:
+                check(
+                    all(
+                        type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value)
+                        for value in (row.legacy_sha256, row.edition_sha256)
+                    ),
+                    "missing_baseline",
+                )
+            else:
+                check(
+                    row.legacy_sha256 is row.edition_sha256 is None, "unused_baseline"
+                )
             pool[alias] = row
     check(case.expected <= (pool.keys() | excluded.keys()), "unknown_expected")
     return pool, excluded
@@ -163,7 +180,35 @@ def _measure(hits, index, k):
     )
 
 
-def _legacy(reader, case, pool):
+def _inventory(pool, contents, *, legacy):
+    """功能名：核对整批授权原件。适用条件：已冻结的映射和逐条回读结果。
+    子功能：逐项区分缺件、正文变化和外部引用错配，返回合成别名。
+    不适用条件：不判断旧知识资格，不担保映射之外的记录。
+    """
+    missing, changed, mismatched, drift = [], [], [], []
+    for alias, row in sorted(pool.items()):
+        item = contents.get(alias if legacy else (row.scope, row.target))
+        if item is None:
+            missing.append(alias)
+            continue
+        ref, body, structure = item
+        if ref != (alias if legacy else row.reference):
+            mismatched.append(alias)
+        if body != row.body_sha256:
+            changed.append(alias)
+        expected = row.legacy_sha256 if legacy else row.edition_sha256
+        if expected is not None and expected != structure:
+            drift.append(alias)
+    return dict(
+        checked=len(pool) - len(missing),
+        missing=missing,
+        changed=changed,
+        reference_mismatch=mismatched,
+        structure_changed=drift,
+    )
+
+
+def _legacy(reader, case, pool, recheck):
     """功能名：旧侧检索。适用条件：可信宿主提供已隔离、冻结、只读的合成旧库。
     子功能：先检查身份及整个分片的编号上界，禁用查询记录和模型裁决。
     不适用条件：拒绝含额外候选的库，禁止在用户工作库上运行。
@@ -177,10 +222,25 @@ def _legacy(reader, case, pool):
     )
     nodes = frozenset(reader.index["nodes"])
     check(nodes <= pool.keys(), "legacy_scope")
+    contents = {}
+    for alias in sorted(nodes):
+        item = reader.get(alias)
+        recheck()
+        check(nodes == reader.index["nodes"].keys(), "legacy_scope")
+        if item is not None:
+            check(item["id"] == alias, "legacy_incomplete")
+            if case.verify_structure:
+                check(type(item.get("frontmatter")) is dict, "legacy_incomplete")
+            contents[alias] = (
+                alias,
+                hashlib.sha256(item["content"].encode()).hexdigest(),
+                digest(item["frontmatter"]) if case.verify_structure else None,
+            )
+    inventory = _inventory(pool, contents, legacy=True)
     if not nodes:
         return dict(
             _measure((), pool, case.k), elapsed_ns=0, pages=0, unmapped=sorted(pool)
-        )
+        ), inventory
     start = perf_counter_ns()
     hits, meta = reader.search(
         case.query,
@@ -203,7 +263,7 @@ def _legacy(reader, case, pool):
     )
     return dict(
         result, elapsed_ns=elapsed, pages=1, unmapped=sorted(pool.keys() - nodes)
-    )
+    ), inventory
 
 
 def _shadow(home, case, pool, stamp):
@@ -225,11 +285,20 @@ def _shadow(home, case, pool, stamp):
     hits = []
     start = perf_counter_ns()
     while True:
-        page = reader.call(name, args)
+        page = reader.call(name, args, inventory=pages == 0)
         check(
             page["access_stamp"] == stamp and page["use"] == "reference_only",
             "stale_access",
         )
+        if pages == 0:
+            originals = page["inventory"]
+            inventory = _inventory(pool, originals, legacy=False)
+            index = {}
+            for row in pool.values():
+                item = originals.get((row.scope, row.target))
+                if item is not None:
+                    check(item[0] not in index, "duplicate")
+                    index[item[0]] = row
         pages += 1
         hits.extend((item["id"], item["content"]) for item in page["hits"])
         if not page["truncated"]:
@@ -237,19 +306,25 @@ def _shadow(home, case, pool, stamp):
         check(len(page["hits"]) == 5 and len(hits) < len(pool), "pagination")
         name, args = "memory_next", {"cursor": page["cursor"]}
     elapsed = perf_counter_ns() - start
-    result = _measure(hits, {row.reference: row for row in pool.values()}, case.k)
-    return dict(result, elapsed_ns=elapsed, pages=pages)
+    result = _measure(hits, index, case.k)
+    return dict(result, elapsed_ns=elapsed, pages=pages), inventory
 
 
-def _report(case, excluded, legacy, shadow):
+def _report(case, excluded, legacy, shadow, old_inventory, new_inventory):
     """功能名：独立三方对照。适用条件：两边完整检索结束。
     子功能：先看集合与原件，再查首屏遗漏。两边同错也要保留。
     不适用条件：不将名次差异解释成记忆丢失。
     """
     expected = case.expected
-    blocked = (
-        bool(expected.intersection(excluded)) or "MAPPING_MISSING" in excluded.values()
+    incomplete = "MAPPING_MISSING" in excluded.values() or any(
+        side["missing"] or side["changed"] or side["reference_mismatch"]
+        for side in (old_inventory, new_inventory)
     )
+    structure = "NOT_CHECKED"
+    if case.verify_structure:
+        drift = old_inventory["structure_changed"] or new_inventory["structure_changed"]
+        structure = "HOLD" if incomplete or drift else "MATCH"
+    blocked = bool(expected.intersection(excluded))
     for side in (legacy, shadow):
         full = set(side["order"])
         side["missing"] = sorted(expected - full)
@@ -294,7 +369,14 @@ def _report(case, excluded, legacy, shadow):
         shadow=shadow,
         differences=reasons,
         rank_changes=sorted(i for i in set(a) & set(b) if a.index(i) != b.index(i)),
-        verdict="HOLD" if blocked or legacy["unmapped"] else "MATCH",
+        inventory=dict(
+            legacy=old_inventory,
+            shadow=new_inventory,
+            verdict="HOLD" if incomplete else "MATCH",
+        ),
+        query_verdict="HOLD" if blocked else "MATCH",
+        structure_verdict=structure,
+        verdict="HOLD" if blocked or incomplete or structure == "HOLD" else "MATCH",
     )
 
 
@@ -308,16 +390,20 @@ def compare(home, case, rows, open_legacy):
         """功能名：重查资格。适用条件：同一任务。子功能：只取当前表。不适用条件：不回退旧授权。"""
         return current(home, case.account, case.subject, case.session)
 
+    def recheck():
+        """功能名：核权。适用条件：同轮对照。子功能：授权变化即停止。不适用条件：不跨轮延用。"""
+        check(grant().stamp == access.stamp, "stale_access")
+
     access = grant()
     pool, excluded = _plan(case, rows, access)
     try:
         reader = open_legacy(frozenset(pool))
-        check(grant().stamp == access.stamp, "stale_access")
-        legacy = _legacy(reader, case, pool)
-        check(grant().stamp == access.stamp, "stale_access")
-        shadow = _shadow(home, case, pool, access.stamp)
-        report = _report(case, excluded, legacy, shadow)
-        check(grant().stamp == access.stamp, "stale_access")
+        recheck()
+        legacy, old_inventory = _legacy(reader, case, pool, recheck)
+        recheck()
+        shadow, new_inventory = _shadow(home, case, pool, access.stamp)
+        report = _report(case, excluded, legacy, shadow, old_inventory, new_inventory)
+        recheck()
         return report
     except Exception as exc:
         reason = (
