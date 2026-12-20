@@ -365,6 +365,7 @@
     "tests/test_degrade_guard.py": "b448ccf12d8e96351442a4ba87ed9463d55c9972a975bf8cdfb7ecb71cb51bca",
     "tests/test_document_sections.py": "52be34ad48d2ff2ca4ffe210e808d823f8c4dfd4402dbb07b9a9c640a6092cc9",
     "tests/test_dsh_mcp.py": "ff0bc0043d44bbc5863ba69fb5962da69f2cebdbbcad9d83cec8abb6f5c8c19f",
+    "tests/test_dsh_shadow.py": "8ebd2913e5a7885b80a01d32d3663103d18d35f4598c6d5b36adfe64193bdfe1",
     "tests/test_durability_errors.py": "69f45c2d2dce7d3de7d4245e89d30a46b40888ba1543163ad93e94e03390767c",
     "tests/test_ed25519.py": "2aec959e63b4207e8650624cc8b52edd369cd115e7cfdfb7929a4f8d1d943739",
     "tests/test_episodes.py": "01bd7d1254ceb1aebf1d5f53e5c45a05d3cd50c71b866b07ffedbb249cf68e3e",
