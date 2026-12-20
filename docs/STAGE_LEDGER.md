@@ -194,3 +194,4 @@
 | stage-0.2-v155 | a0b4f8d84a650a599c1f83f15daf0ad072b200de | 1751 | I0 | NOT_RUN/BLOCK | #155 单条反馈只计算本次所需下界，复核外接评分和更正候选。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v156 | aaabe87caf9b1d91e83bb9b4c38f87a6c009844a | 1753 | I0 | NOT_RUN/BLOCK | #156 主包函数四项说明回归，核对 DSH 授权和检索语义。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v157 | 5f9d2353b714d6ceaac54a1ad69e740d96dde4fe | 1757 | I0 | NOT_RUN/BLOCK | #157 DSH 工具传输独立，工具表与写入开关一致。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
+| stage-0.2-v158 | 7e13279d739c1460b6dd1e5b7be76f35b5826dc3 | 1757 | I0 | NOT_RUN/BLOCK | #158 DSH 会话关闭只执行一次，装配失败时归还已取得的资源。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |

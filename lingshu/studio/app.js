@@ -1,16 +1,8 @@
+import { prepareView, mountView } from './pages.js';
 import { icon as i, esc as h, logo, landscape } from './icons.js';
 import { ui } from './locale.js';
-import { mountPlanner } from './planner.js';
-import { mountWork } from './working.js';
 import { mountHeat, mountSignals, rankTag, searchTools, findWithHeat, bindSearch } from './heat.js';
-import { mountEvents } from './event-tree.js';
-import { mountEpisodes } from './episodes.js';
-import { mountChecklist } from './checklist.js';
-import { mountNotebook } from './notebook.js';
 import { attachNotes, renderOriginal } from './notebook-editor.js';
-import { mountAtlas } from './atlas.js';
-import { mountEvolution } from './evolution.js';
-import { drawMap } from './map.js';
 import { openReading } from './reading.js';
 import { mountForm, confirmAction } from './forms.js';
 import { bindLimits, exceptionLabel, summary as recallSummary } from './recall.js';
@@ -364,8 +356,7 @@ async function load() {
     records = d.records || [];
     byId = new Map(records.map((r) => [r.id, r]));
     indexTitles();
-    // Retain the requested IDs across dates, never across plugin settings.
-    // Each read rebuilds the directory, graph and inspector at the new horizon.
+    // 换日期时保留正在查看的编号，换部件配置时清空。目录、关系图和详情随读取时点重新核对。
     if (!data.network || network.scope !== data.config) network = { scope: data.config };
     if (!data.life || life.scope !== data.config) life = { scope: data.config };
     if (!data.life && page === 'life') page = 'home';
@@ -1079,7 +1070,7 @@ function handover() {
   const allowed = data.checklist && !isPast();
   if (allowed && checklistView) {
     const scope = { ...context(), config: data.config };
-    mountChecklist({
+    mountView('handover', {
       main, heading, notice, fail, load,
       records: records.filter(current),
       state: checklistView,
@@ -1424,6 +1415,27 @@ async function mountContacts(view, serial) {
     if (serial === revision) main.innerHTML = empty('无法打开' + title, '请刷新本机页面后重试。');
   }
 }
+// 功能名：等待本次导航选中的页面。
+// 适用条件：旧页面已卸载，当前快照和导航状态可用。
+// 子功能：只在需要时装入页面，成功或失败都先核对本次显示序号，再决定是否更新主区。
+// 不适用条件：已暂停、只显示历史提示或尚未展开核对单时不启动对应页面。
+function waitingForView() {
+  if (data.paused ||
+      (page === 'handover' && !(data.checklist && !isPast() && checklistView)) ||
+      (isPast() && ['planner', 'working', 'episodes', 'events'].includes(page))) return false;
+  const pending = prepareView(page);
+  if (!pending) return false;
+  const serial = revision, target = page;
+  /** 功能名：核对导航。适用条件：页面装入已结束。子功能：比对序号和目标。不适用条件：旧任务不能更新当前页。 */
+  const active = () => serial === revision && target === page;
+  main.innerHTML = '<p role="status">正在载入页面…</p>';
+  pending.then(() => {
+    if (active()) renderMain();
+  }, () => {
+    if (active()) main.innerHTML = empty('无法载入页面', '请刷新本机页面后重试，其他页面仍可从侧栏打开。');
+  });
+  return true;
+}
 // 功能名：切换当前页面并挂接时间检查。
 // 适用条件：已持有当前配置的工作台快照。
 // 子功能：卸载旧视图，工作记忆、经历核对、计划日历与核对单在有效期边界重读。
@@ -1433,8 +1445,17 @@ function render() {
   unmount();
   unmount = () => {};
   renderRail();
-  main.innerHTML = '';
   main.className = page === 'map' ? 'map-main' : '';
+  document.title = pageName() + ' · 灵枢 1.0 试行版';
+  if (!waitingForView()) renderMain();
+}
+
+// 功能名：挂载当前页面主区。
+// 适用条件：当前页面已准备好，或只需要显示状态提示。
+// 子功能：依照本次快照装入页面、登记卸载和到期检查。
+// 不适用条件：不重画导航栏，保留用户在等待期间输入的搜索词。
+function renderMain() {
+  main.innerHTML = '';
   if (data.paused || page === 'plugin') plugins();
   else if (page === 'heat') {
     if (isPast()) {
@@ -1469,7 +1490,7 @@ function render() {
       main.innerHTML = empty('事件关系使用当前原件', '退出历史回看后再核对安排。', btn('today', '回到今天', 'undo'));
     } else {
       const serial = revision, scope = { ...context(), config: data.config };
-      mountEvents({
+      mountView('events', {
         main, heading, jump, notice, fail, load, empty, records, caption, state: eventView,
         phase: data.event_example, redraw: render,
         active: () => revision === serial && page === 'events' && scope.config === data.config,
@@ -1486,7 +1507,7 @@ function render() {
       main.innerHTML = empty('经历核对使用当前原件', '退出历史回看后再核对归属与结果。', btn('today', '回到今天', 'undo'));
     } else {
       const serial = revision, scope = { ...context(), config: data.config };
-      mountEpisodes({
+      mountView('episodes', {
         main, heading, panel, panelHead, showPanel, dismiss, notice, fail, load, jump, caption, empty,
         state: episodeView, example: data.episode_example, redraw: render, watch: watchDates,
         active: () => revision === serial && page === 'episodes' && scope.config === data.config,
@@ -1507,7 +1528,7 @@ function render() {
       main.innerHTML = empty('工作记忆只看当前任务', '退出历史回看后再接着做。', btn('today', '回到今天', 'undo'));
     } else {
       const serial = revision, scope = { ...context(), config: data.config };
-      mountWork({
+      mountView('working', {
         main, heading, panel, panelHead, showPanel, dismiss, notice, fail, load, jump, caption, empty,
         state: working, demo: data.demo, example: data.planner_example,
         episode: data.episodes ? (event, id) => {
@@ -1531,7 +1552,7 @@ function render() {
       main.innerHTML = empty('日程按当前情况安排', '请先退出历史回看，再查看或调整日程。', btn('today', '回到今天', 'undo'));
     } else {
       const serial = revision, scope = { ...context(), config: data.config };
-      mountPlanner({
+      mountView('planner', {
         main, heading, panel, panelHead, showPanel, dismiss, notice, fail, load, jump,
         state: planner, demo: data.planner_example, watch: watchDates, working: data.working,
         active: () => revision === serial && page === 'planner' && scope.config === data.config,
@@ -1546,9 +1567,9 @@ function render() {
     }
   } else if (page === 'notebook') {
     const c = notebookContext();
-    mountNotebook(c).catch(e => { if (c.active()) fail(e); });
+    mountView('notebook', c).catch(e => { if (c.active()) fail(e); });
   } else if (page === 'atlas') {
-    unmount = mountAtlas({
+    unmount = mountView('atlas', {
       main,
       data,
       records: records.filter(current),
@@ -1566,7 +1587,7 @@ function render() {
   else if ((page === 'life' && data.life) || (page === 'network' && data.network)) {
     mountContacts(page, revision);
   } else if (page === 'evolution') {
-    unmount = mountEvolution({
+    unmount = mountView('evolution', {
       main,
       origins,
       data,
@@ -1592,7 +1613,7 @@ function render() {
   } else if (page === 'skills') skills();
   else if (page === 'handover') handover();
   else if (page === 'map') {
-    unmount = drawMap({
+    unmount = mountView('map', {
       main,
       partName,
       byId,
@@ -1617,7 +1638,6 @@ function render() {
   } else list(revision).catch(fail);
   if (!data.paused && (['atlas', 'map', 'home', 'contacts', 'all', 'search'].includes(page)
       || (page === 'handover' && checklistView))) watchDates();
-  document.title = pageName() + ' · 灵枢 1.0 试行版';
 }
 
 // 功能名：切换部件或暂停工作台。

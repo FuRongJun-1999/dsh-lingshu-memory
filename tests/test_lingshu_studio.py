@@ -287,6 +287,21 @@ class ServiceTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_unavailable_asset_does_not_interrupt_other_pages(self):
+        """功能名：检验单个页面脚本缺失或不可读取。
+        适用条件：工作台已启动，临时模拟包内资源读取失败。
+        子功能：核对明确的状态码和固定错误，恢复后另一个脚本仍能正常取得。
+        不适用条件：不删除实际文件，不把包装错误当作记忆库损坏。
+        """
+        for failure, status in ((FileNotFoundError, 404), (PermissionError, 503)):
+            with self.subTest(failure=failure), patch("lingshu.studio.server.files") as files:
+                asset = files.return_value.joinpath.return_value
+                asset.read_bytes.side_effect = failure("不应进入响应的本机信息")
+                code, kind, raw = self.send("GET", "/planner.js")
+                self.assertEqual((code, kind), (status, "application/json"))
+                self.assertEqual(json.loads(raw), {"error": "asset_unavailable"})
+            self.assertEqual(self.send("GET", "/app.js")[:2], (200, "text/javascript"))
+
     def test_studio_assets(self):
         self.assertEqual(self.http.server_address[0], "127.0.0.1")
         for name, mime in ASSETS.items():

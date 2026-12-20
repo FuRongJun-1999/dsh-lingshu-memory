@@ -60,6 +60,70 @@ class BrowserTests(unittest.TestCase):
         self.page = self.page_at_home()
         self.q = self.page.locator
 
+    def test_inactive_page_modules_and_late_navigation(self):
+        """功能名：核对首页的脚本范围和切页期间的迟到回调。
+        适用条件：合成工作台首次打开首页，日历脚本被暂时延迟。
+        子功能：检查未使用的页面尚未装入，切回首页后放行脚本，再次进入时只用已取得的模块。
+        不适用条件：只测脚本请求及当前页面，不以单机耗时决定是否通过。
+        """
+        scripts = set(self.page.evaluate(
+            """() => performance.getEntriesByType('resource')
+               .map(r => new URL(r.name).pathname).filter(p => p.endsWith('.js'))"""
+        ))
+        self.assertIn("/app.js", scripts)
+        self.assertFalse(scripts & {
+            "/planner.js", "/working.js", "/atlas.js", "/episodes.js",
+            "/event-tree.js", "/map.js", "/evolution.js", "/notebook.js",
+            "/checklist.js", "/work-editor.js", "/plan-editor.js",
+        })
+        pending = []
+        self.page.route("**/planner.js", lambda route: pending.append(route))
+        with self.page.expect_request("**/planner.js"):
+            self.nav("planner")
+        expect(self.q("#main [role=status]")).to_be_visible()
+        self.nav("home")
+        expect(self.q(".hero-copy")).to_be_visible()
+        with self.page.expect_response("**/planner.js"):
+            pending.pop().continue_()
+        self.page.evaluate("() => import('./planner.js').then(() => undefined)")
+        expect(self.q(".hero-copy")).to_be_visible()
+        self.nav("planner")
+        expect(self.q("[data-example]")).to_be_visible()
+        self.assertEqual(pending, [])
+
+    def test_one_missing_page_leaves_navigation_available(self):
+        """功能名：隔离单个页面的装入失败。
+        适用条件：本机合成工作台中的知识演化脚本暂不可用。
+        子功能：显示该页错误，仍能进入日程和首页，再核对账本未变。
+        不适用条件：不模拟主程序、样式或整个工作台服务同时丢失。
+        """
+        head = self.session.store.read().head
+        self.page.route("**/evolution.js", lambda route: route.abort())
+        self.nav("evolution")
+        expect(self.q("#main")).to_contain_text("无法载入页面")
+        self.nav("planner")
+        expect(self.q("[data-example]")).to_be_visible()
+        self.nav("home")
+        expect(self.q(".hero-copy")).to_be_visible()
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_pending_page_preserves_new_search_input(self):
+        """功能名：保留等待页面时刚输入的搜索词。
+        适用条件：用户已导航到日程，脚本仍在装入，搜索框可用。
+        子功能：在等待时填写但不提交查询，页面到达后检查文字与焦点。
+        不适用条件：不跨用户主动发起的另一次导航保存草稿。
+        """
+        pending = []
+        self.page.route("**/planner.js", lambda route: pending.append(route))
+        with self.page.expect_request("**/planner.js"):
+            self.nav("planner")
+        search = self.q("#find input")
+        search.fill("刚想到的会场")
+        pending.pop().continue_()
+        expect(self.q("[data-example]")).to_be_visible()
+        self.assertEqual(search.input_value(), "刚想到的会场")
+        expect(search).to_be_focused()
+
     def page_at_home(self):
         page = self.context.new_page()
         page.on("pageerror", lambda e: self.errors.append(str(e)))
