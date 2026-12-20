@@ -60,6 +60,77 @@ class BrowserTests(unittest.TestCase):
         self.page = self.page_at_home()
         self.q = self.page.locator
 
+    def test_record_indices_are_bound_to_one_snapshot(self):
+        """功能名：逐一核对同题名、换版、换范围后的引用。
+        适用条件：独立装入列表部件，给两份合成视图共用一组编号。
+        子功能：检查同批和异批显示差异，各自清空后旧引用不可用且不影响新表。
+        不适用条件：不以题名代替原件授权。
+        """
+        result = self.page.evaluate("""async () => {
+          const { indexRecords } = await import('./record-list.js');
+          const a = {id:'a',title:'到访',revision:2};
+          const b = {...a,id:'b'};
+          const c = {...a,id:'c',revision:3};
+          const d = {...a,id:'d',title:'离开'};
+          const old = indexRecords([a,b,c,d]);
+          const next = indexRecords([{...a,title:'改期',revision:4}]);
+          const captions = [a,b,c,d].map(row => old.caption(row.id));
+          const mismatch = next.batchLabel(a);
+          old.clearIndex();
+          return { captions, mismatch, revoked:[old.caption('d'),old.batchLabel(a)],
+                   sizes:[old.byId.size,next.byId.size], fresh:next.caption('a') };
+        }""")
+        self.assertEqual(result, {
+            "captions": ["到访 · 第 2 批 · a", "到访 · 第 2 批 · b", "到访 · 第 3 批", "离开"],
+            "mismatch": "依据不可用",
+            "revoked": ["依据不可用", "依据不可用"],
+            "sizes": [0, 1],
+            "fresh": "改期",
+        })
+
+    def test_record_paging_prevents_half_a_dispute_and_old_rows(self):
+        """功能名：逐页显示争议组，并在列表清空时撤下原有条目。
+        适用条件：一组争议跨过建议页长，新列表仍沿用原来的显示区域。
+        子功能：核对分页区间、首尾控件、不可用的页长和空列表。
+        不适用条件：不负责重排已经散开的组或为候选补齐依据。
+        """
+        result = self.page.evaluate("""async () => {
+          const { pageRanges, pageRows } = await import('./record-list.js');
+          const rows = [null,1,1,1,2,2,null].map((dispute,i) => ({dispute,i}));
+          const host = document.createElement('div');
+          const draw = row => '<b>' + row.i + '</b>';
+          pageRows(host, rows, draw, 2);
+          const displayed = () => [...host.querySelectorAll('b')].map(node => node.textContent);
+          const first = displayed();
+          host.querySelector('.row-pages:last-child button:last-child').click();
+          const second = displayed();
+          const positions = [...host.querySelectorAll('select')].map(el => el.value);
+          pageRows(host, [], draw, 2);
+          const invalid = [0,-1,1.5,NaN].every(step => {
+            try { pageRanges(rows,step); return false; }
+            catch (e) { return e instanceof RangeError; }
+          });
+          return {first, second, positions, ranges:pageRanges(rows,2), left:host.childElementCount,invalid};
+        }""")
+        self.assertEqual(result, {
+            "first": ["0", "1", "2", "3"], "second": ["4", "5"], "positions": ["1", "1"],
+            "ranges": [[0, 4], [4, 6], [6, 7]], "left": 0, "invalid": True,
+        })
+
+    def test_empty_days_and_search_keep_their_specific_guidance(self):
+        """功能名：保留空白日期和空白检索各自的原因及入口。
+        适用条件：空的合成资料库，查看当日并查找一条未登记的记录。
+        子功能：核对日记和检索各自给出的下一步，确认列表内没有旧行。
+        不适用条件：不把已命中但无法调阅解释为没有匹配。
+        """
+        self._recall_store()
+        expect(self.q(".timeline-items .empty")).to_contain_text("这一天还没有记录")
+        expect(self.q(".timeline-items .empty button")).to_have_text("全部记忆")
+        self._search("冬日的白帆")
+        expect(self.q(".paper.list .empty")).to_contain_text("没有找到匹配的记录")
+        expect(self.q(".paper.list .empty button")).to_have_text("查看插件")
+        expect(self.q(".paper.list .record")).to_have_count(0)
+
     def test_inactive_page_modules_and_late_navigation(self):
         """功能名：核对首页的脚本范围和切页期间的迟到回调。
         适用条件：合成工作台首次打开首页，日历脚本被暂时延迟。

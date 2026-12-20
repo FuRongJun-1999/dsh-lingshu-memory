@@ -226,3 +226,11 @@ python -X utf8 -B scripts/studio_browser.py BrowserTests.test_write_waits_for_re
 ```
 
 **运行表现**　Windows、Python 3.12.10、Chromium 156。改动前普通登记等待回执时可以退出，迟到的 16 日建议会替换 17 日，切换类别后仍能看到旧建议。修改后五项各跑五遍，25 次全部通过，共 11.059 秒。确认数据只留在本机合成空间。此处只核对已送达或明确失败的请求。关闭浏览器、服务无响应、掉电后的结果另行核对。
+
+## 十　列表换页与同名记录
+
+`record-list.indexRecords` 为一份快照生成编号表、`caption` 和 `batchLabel`。同名时用批次区分，同批仍重名再加编号。`app.load` 替换快照时先调用 `clearIndex`，旧函数不再读取新表里的同号标题。`pageRanges` 把相邻争议组留在同一页。`pageRows` 处理列表内的旧行，查询和日记各自负责解释空结果。`onExpand` 在折叠区首次打开时取出本组。
+
+**验证方式**　运行 `python -X utf8 -B scripts/studio_browser.py`。其中 `test_record_indices_are_bound_to_one_snapshot` 用相同编号建立两份表，换版和清空后分别检查。`test_record_paging_prevents_half_a_dispute_and_old_rows` 检查分页、同组和清空。`test_empty_days_and_search_keep_their_specific_guidance` 区分空白日期和检索没有匹配。`app.js` 的导航、技能、交接、时间复核与配置，`icons.js` 的文字转义和 `locale.createLocales` 的词表核对仍走整套页面回归。
+
+**运行表现**　1.0.6.dev11，Windows、Python 3.12.10、Chromium 156。第一版清理旧行时误清了空白页的操作提示，完整回归发现后改由调用页判断有无行。修订后十项定向测试通过，共 4.021 秒。另在 Node.js 24 上，按先组成连续单元再装页的独立算法，比对长度 0 到 10、三种分组取值及八种页长，共 708,584 项。用逐行计数比对 324,726 个同名及批次标记，均一致。分组不连续时仍需要上游整理，不以列表是否为空推断读取权限。
