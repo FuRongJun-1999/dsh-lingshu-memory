@@ -1322,10 +1322,16 @@ function watchDates(next) {
   const teardown = unmount;
   let timer,
     checking = false,
+    pending = false,
     active = true;
   async function recheck() {
-    if (!active || checking) return;
+    if (!active) return;
     if (document.hidden || document.querySelector('dialog[open]')) return;
+    // A resume can cross a deadline while the previous clock reply is in flight.
+    if (checking) {
+      pending = true;
+      return;
+    }
     checking = true;
     try {
       const clock = await api('clock');
@@ -1338,6 +1344,10 @@ function watchDates(next) {
       if (active) fail(e);
     } finally {
       checking = false;
+      if (pending && active) {
+        pending = false;
+        void recheck();
+      }
     }
   }
   function resume() {
