@@ -55,6 +55,7 @@ EXACT = {
     "lingshu.__main__": "launcher",
     "lingshu.legacy": "launcher",
     "lingshu.graph_review": "launcher",
+    "lingshu.graph_stage": "launcher",
     "lingshu.try_turns": "launcher",
     "lingshu.turns": "session",
     "lingshu.demo": "workflow",
@@ -86,6 +87,7 @@ EXACT = {
 # A new call or import is a new edge even if its spelling duplicates another.
 # Every listed edge must be needed exactly once. Delete it with its last use.
 EXCEPTIONS = (
+    ("lingshu.graph_stage", "lingshu.graph_review", ""),
     ("lingshu.dsh_mcp", "lingshu.desktop", "session_for"),
     ("scripts.codex_config", "lingshu.codex_mcp", "main"),
     ("shadow_runtime.durability", "lingshu.adapters.durability", ""),
