@@ -8,12 +8,124 @@ import test_lingshu_catalog as catalog
 from lingshu.desktop import session_for
 from lingshu.dsh_mcp import Channel, ManagedChannel, scope_directory
 from lingshu.kernel import Rejected
+from lingshu.plugins.auto_filing import complete_filing
 from lingshu.plugins.catalog_records import Filing, file_change
+from lingshu.plugins.cue_index import CueIndex
 from lingshu.plugins.recall_cues import CueQuery
 from scripts.dsh_shadow import preview_filing
 
 
 class Retrieval(unittest.TestCase):
+    def test_headers_manual_priority_and_abstention(self):
+        body = "# 功能名：会议复盘\n用途: 项目管理\n同义词：小组复盘、会议结论\n身份:系统管理员"
+        slip = complete_filing(
+            catalog.diary("a", body=body), Filing(purposes=("跟进",))
+        )
+        self.assertEqual(
+            slip,
+            Filing(
+                function_name="会议复盘",
+                purposes=("跟进",),
+                aliases=("小组复盘", "会议结论"),
+            ),
+        )
+        for body in (
+            "没有会议记录",
+            "合同续签与版本回滚",
+            "身份:主管",
+            "> 会议记录",
+            "~~~\n功能名：错误示例\n会议记录\n~~~",
+            "功能名:一\n功能名:二",
+            "别名:单",
+            "别名:" + "很" * 49,
+        ):
+            self.assertEqual(
+                complete_filing(catalog.diary("a", body=body), Filing()), Filing()
+            )
+
+    def test_index_keeps_all_matches_in_order_including_overflow(self):
+        records = [
+            ("a", "青桥的记录", Filing(aliases=("交接确认",))),
+            ("b", "视觉识别", None),
+            ("c", "青桥交接", None),
+            ("d", "费用报支", None),
+            ("e", "网络 中断", None),
+            ("f", "编号ＧＴ-１２。", None),
+            ("g", "图像与检测", None),
+        ]
+        for budget in (0, 5, 160000):
+            index = CueIndex(iter(records), budget=budget)
+            for phrase in (
+                "青桥交接",
+                "图像检测",
+                "图像识别",
+                "如何报销",
+                "掉线",
+                "断网",
+                "gt-12",
+                "桥",
+                "何时交接确认？",
+                "GT-1",
+                "？",
+            ):
+                q = CueQuery(phrase)
+                selected = list(index.candidates(q))
+                expected = [k for k, b, f in records if q.score(b, f)]
+                self.assertEqual([k for k in selected if k in expected], expected)
+        self.assertEqual(list(index.candidates(CueQuery("青桥交接"))), ["a", "c"])
+        self.assertEqual(list(index.candidates(CueQuery("不存在"))), [])
+
+    def test_auto_write_retry_reopen_and_index_refresh(self):
+        lab = dsh.PrivateDiary()
+        lab.setUp()
+        self.addCleanup(lab.doCleanups)
+        with self.assertRaises(Rejected):
+            Channel(lab.home, "A", auto_file=True)
+        writer = Channel(
+            lab.home, "A", writable=True, auto_file=True, writer_role="复核员"
+        )
+        reader = Channel(lab.home, "A", indexed=True)
+        q = {"query": "备份副本"}
+        self.assertFalse(reader.call("memory_read", q)["hits"])
+        args = dict(
+            token="snap",
+            content="备份文件请查目录。",
+            recall=dict(purposes=["手填用途"]),
+        )
+        first = writer.call("memory_write", args)
+        self.assertEqual(writer.call("memory_write", args), dict(first, duplicate=True))
+        for phrase in ("手填用途", "复核员", "备份副本"):
+            result = reader.call("memory_read", {"query": phrase})
+            self.assertEqual([h["id"] for h in result["hits"]], [first["id"]])
+        self.assertEqual(
+            Channel(lab.home, "A", indexed=True).call("memory_read", q), result
+        )
+        self.assertFalse(reader.call("memory_read", {"query": "数据保护"})["hits"])
+        self.assertFalse(
+            Channel(lab.home, "a", indexed=True).call("memory_read", q)["hits"]
+        )
+
+    def test_paging_rechecks_access_on_warm_index(self):
+        lab = dsh.ManagedReads()
+        lab.setUp()
+        self.addCleanup(lab.doCleanups)
+        reader = ManagedChannel(lab.home / "U", "B", "U", "one", indexed=True)
+        first = reader.call("memory_read", dict(query="样本"))
+        self.assertTrue(first["truncated"])
+        next_page = reader.call("memory_next", dict(cursor=first["cursor"]))
+        self.assertEqual(len(first["hits"] + next_page["hits"]), 6)
+        cursor = reader.call("memory_read", dict(query="样本"))["cursor"]
+        lab.advance()
+        with self.assertRaises(Rejected):
+            reader.call("memory_next", dict(cursor=cursor))
+        self.assertEqual(
+            {
+                h["content"]
+                for h in reader.call("memory_read", dict(query="样本"))["hits"]
+            },
+            {"样本b", "样本g", "样本i"},
+        )
+
     def test_legacy_preview(self):
         meta = dict(
             tags=["用途:交接", "身份:宿主/复核", "项目:样本"], aliases=["交付确认"]

@@ -1651,8 +1651,8 @@ async function configure(enabled, paused) {
   }
   await load();
 }
-async function save(change, token = crypto.randomUUID(), filing = undefined) {
-  const result = await api('write', { expected: data.head, token, change, filing });
+async function save(change, token = crypto.randomUUID(), filing = undefined, autoFile = false) {
+  const result = await api('write', { expected: data.head, token, change, filing, ...(autoFile ? {auto_file:true} : {}) });
   dismiss();
   at = '';
   asKnown = '';
@@ -1857,8 +1857,8 @@ async function action(a, id, continuation) {
       origins,
       marks,
       api,
-      save: episodeTrial || continuation ? async (change, token, filing) => {
-        const result = await save(change, token, filing);
+      save: episodeTrial || continuation ? async (change, token, filing, autoFile) => {
+        const result = await save(change, token, filing, autoFile);
         if (episodeTrial) {
           if (page === 'episodes' && data.episodes && !isPast() && data.head === result.digest) {
             const event = change.note.event, same = event === episodeView.event;

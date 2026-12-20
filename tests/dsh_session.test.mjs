@@ -37,7 +37,7 @@ function fixture(options = {}) {
   }
   const manager = attach(ctx, { Context }, {
     resolve: agent => grants.get(agent), limit: options.limit ?? 8, python: "python",
-    managed: options.managed, indexed: options.indexed, write: options.write,
+    managed: options.managed, indexed: options.indexed, write: options.write, autoFile: options.autoFile,
   });
   function bind(id, journal) {
     const session = { id };
@@ -64,6 +64,19 @@ test("写入可附编目，角色仅由授权端提供", async () => {
   await f.read(agent);
   assert.ok(args.includes("--indexed"));
   assert.ok(args.includes("--writer-role=复核员"));
+  await f.unload();
+});
+
+test("自动编目只传给有写资格的会话", async () => {
+  assert.throws(() => fixture({autoFile:true, managed:true}), /invalid_access/);
+  const calls = [];
+  const f = fixture({write:true, autoFile:true, open: args => calls.push(args)});
+  const a = f.bind("A", "A"), b = f.bind("B", "B");
+  f.grants.set(a, Object.freeze({...f.grants.get(a), write:true}));
+  await f.read(a);
+  await f.read(b);
+  assert.deepEqual(calls.map(args => args.includes("--auto-file")), [true, false]);
+  assert.ok(calls.every(args => args.includes("--indexed")));
   await f.unload();
 });
 

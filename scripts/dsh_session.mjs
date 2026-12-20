@@ -42,10 +42,12 @@ function publicationArgs({ scopeHome, domain, readScopes }) {
 export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
                               { sessions, bound, authorize, python, home, journal, write = false,
                                 scopeHome, domain, readScopes, managed = false, account, subject,
-                                indexed = false, writerRole }) {
+                                indexed = false, autoFile = false, writerRole }) {
   const publications = publicationArgs({ scopeHome, domain, readScopes });
   if (typeof indexed !== "boolean") throw new Error("invalid_access");
   const cues = indexed ? ["--indexed"] : [];
+  if (typeof autoFile !== "boolean" || (autoFile && !write)) throw new Error("invalid_access");
+  if (autoFile) cues.push("--auto-file");
   if (writerRole !== undefined) {
     if (!write || typeof writerRole !== "string" || !writerRole.trim() || writerRole.length > 48)
       throw new Error("invalid_access");
@@ -128,7 +130,9 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
  * 子功能：延迟连接，同一智能体复用，注销、撤权和卸载时回收。
  * 不适用条件：不从工具参数、标题、快照或最近使用的会话推断身份。
  */
-export function attach(ctx, modules, { python, resolve, write = false, limit = 8, managed = false, indexed = false }) {
+export function attach(ctx, modules, { python, resolve, write = false, limit = 8, managed = false, indexed = false, autoFile = false }) {
+  if (typeof autoFile !== "boolean" || (autoFile && !write)) throw new Error("invalid_access");
+  indexed = indexed || autoFile;
   if (typeof managed !== "boolean" || (managed && write)) throw new Error("invalid_access");
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("invalid_limit");
   const active = new Map();
@@ -197,7 +201,8 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
       entry.ready = connect(modules, {
         sessions: ctx.sessions, bound: grant.session, python, home: grant.home,
         managed, account: grant.account, subject: grant.subject,
-        indexed, writerRole: write && grant.write === true ? grant.writerRole : undefined,
+        indexed, autoFile: autoFile && grant.write === true,
+        writerRole: write && grant.write === true ? grant.writerRole : undefined,
         journal: grant.journal, write: write === true && grant.write === true,
         scopeHome: grant.scopeHome, domain: grant.domain, readScopes: grant.readScopes,
         authorize: () => active.get(agent) === entry &&
