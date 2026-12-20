@@ -8,43 +8,44 @@ import webbrowser
 from pathlib import Path
 from threading import Thread
 
-from .adapters.journal import FileStore, check_directory, inspect_head
-from .kernel import Rejected, Scope
+from .adapters.journal import LOCAL_SCOPE, local_store
+from .kernel import Rejected
 from .kernel.model import check
 from .studio.server import Studio
 from .studio.session import Session
 
 TITLE = "灵枢 1.0 试行版"
-SCOPE = Scope("local", "owner")
+SCOPE = LOCAL_SCOPE
 FALLBACK = "未能启动图形窗口。可在终端运行 python -m lingshu studio --open 进入练习。"
 
 
-def session_for(mode, folder=None):
+def session_for(mode: str, folder: str | Path | None = None) -> Session:
+    """功能名：为桌面选择练习会话或文件会话。
+    适用条件：练习不带路径，打开和新建需要用户明确选择目录。
+    子功能：练习在内存初始化，其余交给本机账本适配器后装配工作台。
+    不适用条件：不启动浏览器或监听端口，不为宿主工具授予读取资格。
+    """
     if mode == "practice" and folder is None:
         return Session.practice()
-    check(mode in ("create", "open") and folder, "selection")
-    directory = Path(folder)
-    check(
-        directory.is_absolute() and not directory.anchor.startswith(("//", "\\\\")),
-        "selection",
-    )
-    check_directory(directory)
-    if mode == "create":
-        # Check only the selected directory for emptiness. Never recurse.
-        with os.scandir(directory) as entries:
-            check(next(entries, None) is None, "not_empty")
-        return Session(FileStore(directory, SCOPE, create=True))
-    return Session(FileStore(directory, SCOPE, checkpoint=inspect_head(directory, SCOPE)))
+    check(mode in ("create", "open") and folder is not None, "selection")
+    return Session(local_store(folder, create=mode == "create"))
 
 
 class LocalStudio:
     """Keep one server alive across browser tabs, independently from the GUI."""
 
     def __init__(self):
+        """功能名：准备独立服务槽位。适用条件：一个启动窗口。
+        子功能：将服务和线程置空。不适用条件：不占用端口或打开资料库。
+        """
         self.server = None
         self.thread = None
 
     def start(self, mode, folder=None):
+        """功能名：启动一份本机工作台。适用条件：旧服务已结束，资料范围已选定。
+        子功能：先开会话再监听，线程启动后返回首页地址，失败时关闭已分配的监听器。
+        不适用条件：启动失败不回滚已创建的资料库，不能直接重试新建。
+        """
         check(self.server is None, "running")
         session = session_for(mode, folder)
         server = None
@@ -60,6 +61,9 @@ class LocalStudio:
         return server.origin + "/"
 
     def stop(self):
+        """功能名：停止后台服务。适用条件：从监听线程以外发起。
+        子功能：停止接收、关闭端口并等待线程，重复调用无操作。不适用条件：不清除文件库。
+        """
         if self.server is not None:
             self.server.shutdown()
             self.server.server_close()
@@ -68,6 +72,10 @@ class LocalStudio:
 
 
 def _message(error):
+    """功能名：给出可操作的开库提示。适用条件：桌面启动遇到预期失败。
+    子功能：区分选择、校验、占用和监听问题，对未知原因给通用提示。
+    不适用条件：不直接展示内部异常、原件或系统路径。
+    """
     if isinstance(error, Rejected):
         return {
             "selection": "请选择本机上的文件夹。",
@@ -96,7 +104,9 @@ RED = "#a03537"
 
 
 def _logo(tk, parent):
-    """Use the same leaf and amber seed as the studio's navigation rail."""
+    """功能名：画启动标志。适用条件：父容器已创建。
+    子功能：用画布绘制叶片和种子并返回控件。不适用条件：不读取外部图片或指示服务状态。
+    """
     icon = tk.Canvas(parent, bg=CANVAS, width=44, height=44, highlightthickness=0)
     icon.create_polygon(
         0,
@@ -132,6 +142,10 @@ def _logo(tk, parent):
 
 class Launcher:
     def __init__(self, root):
+        """功能名：建立本机启动窗口。适用条件：主线程已初始化 Tk。
+        子功能：选择可用字体，绑定关闭动作，构建菜单和提示栏。
+        不适用条件：显示菜单不打开最近的库，也不启动后台监听。
+        """
         import tkinter as tk
         from tkinter import font
 
@@ -171,6 +185,9 @@ class Launcher:
         self.notice.configure(wraplength=self.area.winfo_reqwidth())
 
     def label(self, parent, text, size=11, *, bold=False, color=INK, **kw):
+        """功能名：生成启动器文字。适用条件：已有父控件和选定字体。
+        子功能：合并背景、字号及样式，返回标签。不适用条件：由调用方决定摆放位置。
+        """
         bg = kw.pop("bg", parent["bg"])
         return self.tk.Label(
             parent,
@@ -182,6 +199,9 @@ class Launcher:
         )
 
     def button(self, parent, text, command, *, primary=False):
+        """功能名：构造操作按钮。适用条件：已绑定一个可调用动作。
+        子功能：区分主次样式，将回车键交给同一动作。不适用条件：不在构造时执行动作。
+        """
         button = self.tk.Button(
             parent,
             text=text,
@@ -204,6 +224,9 @@ class Launcher:
         return button
 
     def panel(self):
+        """功能名：增加内容面板。适用条件：启动窗口有内容区。
+        子功能：创建并排放白底容器。不适用条件：不替换已有面板。
+        """
         box = self.tk.Frame(
             self.area,
             bg="white",
@@ -216,10 +239,17 @@ class Launcher:
         return box
 
     def clear(self):
+        """功能名：清空当前页面控件。适用条件：切换菜单和运行页。
+        子功能：销毁内容区的子控件。不适用条件：不关闭服务或根窗口。
+        """
         for child in self.area.winfo_children():
             child.destroy()
 
     def menu(self):
+        """功能名：列出三种本机入口。适用条件：尚无运行中服务。
+        子功能：将练习、新建和打开各自绑定到选择动作，说明默认范围。
+        不适用条件：菜单不选择其他项目或持有人。
+        """
         self.clear()
         for mode, name, hint, action in (
             (
@@ -292,6 +322,10 @@ class Launcher:
         self.browse()
 
     def running(self, folder):
+        """功能名：显示当前服务和结束入口。适用条件：已取得本机首页地址。
+        子功能：按练习或文件库说明留存方式，显示目录、地址和操作按钮。
+        不适用条件：不把浏览器打开结果当作服务状态。
+        """
         self.clear()
         box = self.panel()
         title = "练习已启动" if self.practice else "本机资料库已打开"
@@ -319,6 +353,9 @@ class Launcher:
         self.button(actions, "结束服务", self.stop).pack(side="right")
 
     def field(self, box, value):
+        """功能名：显示可选中的路径或地址。适用条件：值来自当前启动结果。
+        子功能：写入只读文本框并显示末尾。不适用条件：不接受编辑或切换目录。
+        """
         field = self.tk.Entry(
             box,
             width=28,
@@ -333,6 +370,9 @@ class Launcher:
         field.xview_moveto(1)
 
     def browse(self):
+        """功能名：请求浏览器打开首页。适用条件：服务已启动且持有本机地址。
+        子功能：尝试打开并提示失败时如何手动访问。不适用条件：不确认页面加载或停止服务。
+        """
         try:
             opened = webbrowser.open(self.url, new=2)
         except (OSError, webbrowser.Error):
@@ -347,6 +387,9 @@ class Launcher:
             )
 
     def copy(self):
+        """功能名：复制工作台地址。适用条件：用户在运行页选择复制。
+        子功能：替换剪贴板文字，操作失败时提示手动复制。不适用条件：不复制目录或原文。
+        """
         try:
             self.root.clipboard_clear()
             self.root.clipboard_append(self.url)
@@ -355,16 +398,26 @@ class Launcher:
             self.notice.configure(text="剪贴板不可用。可选中上方地址手动复制。", fg=RED)
 
     def stop(self):
+        """功能名：结束本次工作并返回菜单。适用条件：保留启动窗口。
+        子功能：停服后清空地址并重画菜单。不适用条件：不销毁窗口或删除资料。
+        """
         self.service.stop()
         self.url = ""
         self.menu()
 
     def close(self):
+        """功能名：退出启动窗口。适用条件：收到关闭事件。
+        子功能：先停止服务，再销毁主窗口。不适用条件：不控制已打开的浏览器标签。
+        """
         self.service.stop()
         self.root.destroy()
 
 
 def _no_display():
+    """功能名：提示无图形环境的替代入口。适用条件：无法加载 Tk 或创建窗口。
+    子功能：先选标准错误流，在无终端的 Windows 上使用提示框并返回失败码。
+    不适用条件：不自动启动命令行或演示库。
+    """
     if sys.stderr:
         print(FALLBACK, file=sys.stderr)
     elif os.name == "nt":
@@ -376,6 +429,10 @@ def _no_display():
 
 
 def main():
+    """功能名：运行图形启动器。适用条件：用户显式选择桌面入口。
+    子功能：按需加载 Tk，运行窗口事件，退出循环时收尾，返回进程状态。
+    不适用条件：缺少图形环境时只引导用户选择命令行。
+    """
     try:
         import tkinter as tk
     except ImportError:

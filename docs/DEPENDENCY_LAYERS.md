@@ -38,7 +38,7 @@ flowchart LR
 | 目录或模块 | 层与责任 | 可以导入 |
 |---|---|---|
 | `打开灵枢.py` | `shortcut` 启动按钮 | launcher |
-| `lingshu.desktop`、`lingshu.__main__`、`lingshu.codex_mcp`、`lingshu.try_turns` | `launcher` 组装入口 | session、http、studio_wire、kernel、plugin、workflow、journal、shared |
+| `lingshu.desktop`、`lingshu.__main__`、`lingshu.codex_mcp`、`lingshu.dsh_mcp`、`lingshu.try_turns`、`lingshu.legacy`、`lingshu.graph_review`、`lingshu.graph_stage` | `launcher` 组装入口 | session、http、studio_wire、kernel、plugin、workflow、journal、shared |
 | `lingshu.studio.mcp` | `studio_wire` 本机只读标准输入输出传输 | 不导入其他项目模块，只调用启动器注入的读取函数 |
 | `lingshu.studio.server` | `http` 浏览器协议 | 仅下文的指定接口 |
 | `lingshu.studio.session`、`lingshu.turns` | `session` 组装会话、派发请求 | kernel、plugin、workflow、journal、shared |
@@ -94,6 +94,10 @@ flowchart LR
 
 | 登记位置 | 为什么需要 | 何时删除 |
 |---|---|---|
+| `graph_stage` | 试迁复用 `graph_review` 对旧图的检查 | 共用检查下移到独立模块后删除 |
+| `scripts.codex_config`、旧 CLI 和 MCP | 保留旧命令到工作台入口的显式转交 | 移除对应兼容入口后删除 |
+| `codex_mcp` | 通过安装元数据检查版本 | 版本核对移出启动器时删除 |
+| `shadow_runtime.durability` | 旧入口和工作台使用同一套文件锁 | 旧导入名退出后删除 |
 | 影子库的 `recall_port` | 合成回放要借用控制器的 `AlertSink`、`Controller`、`RecallPorts` 与观察器 `Probe` | 回放改由外部组装并传入这些能力后逐项删 |
 | 本机浏览器服务 | 只借用 `canonical`、`loads` 与 `Rejected`，并读取安装包内置网页 | 编解码、错误和资源交付改由宿主提供后删对应项 |
 | 影子库协议入口 | 共用严格的 `parse`，关闭管道时可将标准输出改到空设备 | 解析或管道收尾移出该入口时删 |
@@ -136,4 +140,18 @@ python -X utf8 -B -m unittest discover -s tests -p test_index_replay.py -v
 python -X utf8 -B scripts/check_all.py
 ```
 
-现行总门禁共 11 步。依赖守卫在公开内容检查后、全部单元测试前执行。四组平台与解释器组合都运行这份清单。查看对应提交的自动检查日志时，依赖检查通过、回放通过和主机条件跳过要分别记录。这里的回放只覆盖合成资料和指定索引操作。异常掉电、多机共享、生产宿主认证均未运行，`runtime_released` 仍为 `false`。
+依赖守卫在公开内容检查后、全部单元测试前执行。四组平台与解释器组合都运行这份清单。查看对应提交的自动检查日志时，依赖检查通过、回放通过和主机条件跳过要分别记录。这里的回放只覆盖合成资料和指定索引操作。异常掉电、多机共享、生产宿主认证均未运行，`runtime_released` 仍为 `false`。
+
+## 四　桌面与 DSH 共用开库检查
+
+两条入口只共用 [`journal.local_store`](<../lingshu/adapters/journal.py>)。它检查本机目录，新建只接受空目录，打开时先预读历史，再在锁内确认历史延续。桌面 `session_for` 负责练习和工作台会话，DSH 的 `_open_engine` 直接装配内核和内置检索器。两边的 `local / owner` 表示本机账本范围。会话身份、共享范围、撤回和交付前复核仍由 DSH 通道负责。
+
+**验证方式**　在仓库根目录运行下列命令。第一项在禁用桌面、工作台和浏览器模块的新进程里初始化临时库，写入后由只读通道和桌面分别回读。预读版本与历史不符时，两边都应拒绝打开并保留原账本。第二项只用合成库核对运行和停止、目录选择及失败收尾。
+
+```bash
+python -X utf8 -B -m unittest discover -s tests -p test_dsh_headless.py
+python -X utf8 -B -m unittest discover -s tests -p test_lingshu_desktop.py
+python -X utf8 -B scripts/layer_guard.py
+```
+
+**运行表现**　在 Windows、Python 3.12.10 上，基线 `3cad7a5` 屏蔽桌面后 DSH 导入失败。改动后两项隔离检查通过，DSH 冷导入加载的 `lingshu.` 子模块从 65 个降到 41 个，删除一条启动器间的依赖例外。模块数受环境影响，不代表延迟或权限等级。未接入日常会话。
