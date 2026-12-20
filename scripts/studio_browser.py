@@ -632,10 +632,29 @@ class BrowserTests(unittest.TestCase):
         self.q(".recall-link .jump").click()
         expect(self.q(".original")).to_have_text("咖啡不加糖")
         expect(self.q(".recall-link")).to_contain_text("今天点单")
+        # Hold the pre-midnight clock response triggered by closing the panel.
+        # A resume arriving during that request must still check the new clock.
+        self.page.evaluate("""() => {
+          const original = window.fetch;
+          window.fetch = async (...args) => {
+            if (!args[1]?.body || JSON.parse(args[1].body).op !== 'clock') return original(...args);
+            window.fetch = original;
+            const response = await original(...args);
+            await new Promise(resolve => {
+              window.releaseOldClock = resolve;
+              document.body.dataset.clockHeld = 'yes';
+            });
+            return response;
+          };
+        }""")
         self.page.keyboard.press("Escape")
+        expect(self.q("body")).to_have_attribute("data-clock-held", "yes")
         head = self.session.store.read().head
         self.session.clock = lambda: NOW + timedelta(hours=2)
-        self.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        self.page.evaluate("""() => {
+          document.dispatchEvent(new Event('visibilitychange'));
+          window.releaseOldClock();
+        }""")
         expect(self.q(".record")).to_have_count(0)
         self._search("无糖拿铁")
         expect(self.q(".record")).to_contain_text("默认点单")
