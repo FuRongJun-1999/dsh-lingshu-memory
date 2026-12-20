@@ -36,6 +36,7 @@ ASSETS = {
     "life.css": "text/css",
     "life.js": "text/javascript",
     "locale.js": "text/javascript",
+    "evidence-graph.js": "text/javascript",
     "map.js": "text/javascript",
     "network-editor.js": "text/javascript",
     "network.css": "text/css",

@@ -134,7 +134,7 @@ class BrowserTests(unittest.TestCase):
     def test_inactive_page_modules_and_late_navigation(self):
         """功能名：核对首页的脚本范围和切页期间的迟到回调。
         适用条件：合成工作台首次打开首页，日历脚本被暂时延迟。
-        子功能：检查未使用的页面尚未装入，切回首页后放行脚本，再次进入时只用已取得的模块。
+        子功能：核对未使用的页面与布局模块未装入，切回首页后放行脚本，再次进入时复用。
         不适用条件：只测脚本请求及当前页面，不以单机耗时决定是否通过。
         """
         scripts = set(self.page.evaluate(
@@ -145,7 +145,7 @@ class BrowserTests(unittest.TestCase):
         self.assertFalse(scripts & {
             "/planner.js", "/working.js", "/atlas.js", "/episodes.js",
             "/event-tree.js", "/map.js", "/evolution.js", "/notebook.js",
-            "/checklist.js", "/work-editor.js", "/plan-editor.js",
+            "/checklist.js", "/work-editor.js", "/plan-editor.js", "/evidence-graph.js",
         })
         pending = []
         self.page.route("**/planner.js", lambda route: pending.append(route))
@@ -1232,6 +1232,56 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("#time-ribbon")).to_be_hidden()
         self.nav("skills")
         expect(self.q("#check-skill")).to_be_visible()
+
+    def test_map_layout_respects_projection_without_opening_map(self):
+        """功能名：脱离画布界面核对投影、历史与上限。
+        适用条件：首页已打开，给布局模块一份只有编号和关系的合成资料。
+        子功能：核对不同依据组、受限引用、历史终点、试算移去和超限缺口。
+        不适用条件：不从布局反推授权，不对未知关联作结论。
+        """
+        result = self.page.evaluate(
+            """async () => {
+              const {graph, disrupted} = await import('./evidence-graph.js');
+              const path = (...refs) => ({state: 'clear', readable: true, refs});
+              const row = (id, paths = []) => ({id, paths, state: 'live', objections: []});
+              const old = {...row('old', [path('old-source')]), state: 'superseded'};
+              const root = {...row('result', [
+                path('a', 'b', 'old'), {...path('c'), readable: false},
+              ]), objections: ['unknown']};
+              const rows = [root, row('a'), row('b'), row('c')];
+              const all = new Map([...rows, old].map(r => [r.id, r]));
+              const before = JSON.stringify([...all]);
+              const first = graph(rows, all, 'result', false, 0);
+              const second = graph(rows, all, 'result', false, 1);
+              const gates = g => Array.from(g.points.values()).filter(p => p.kind === 'gate');
+              const hidden = [...first.points.values()].find(p => p.kind === 'gap');
+              const chain = Array.from({length: 183}, (_, j) =>
+                row('p' + j, j ? [path('p' + (j - 1))] : []));
+              const big = graph(chain, new Map(chain.map(r => [r.id, r])), 'p182', false, -1);
+              return {
+                first: [...first.shown].sort(), second: [...second.shown].sort(),
+                old: first.points.get('old').kind,
+                unseen: first.points.has('old-source') || first.points.has('unknown'),
+                hidden: [hidden.why, hidden.count, hidden.row],
+                masks: [first, second].map(g => disrupted(gates(g)[0], new Set(['a']))),
+                restricted: gates(second)[0].restricted,
+                capacity: [big.shown.size, big.omitted, big.shown.has('p182')],
+                limit: [...big.points.values()].find(p => p.kind === 'gap').why,
+                untouched: before === JSON.stringify([...all]),
+              };
+            }"""
+        )
+        self.assertEqual(result["first"], ["a", "b", "result"])
+        self.assertEqual(result["second"], ["c", "result"])
+        self.assertEqual(result["old"], "history")
+        self.assertFalse(result["unseen"])
+        self.assertEqual(result["hidden"], ["反证不可见", 1, None])
+        self.assertEqual(result["masks"], [True, False])
+        self.assertTrue(result["restricted"])
+        self.assertEqual(result["capacity"], [180, 3, True])
+        self.assertEqual(result["limit"], "超出显示上限")
+        self.assertTrue(result["untouched"])
+        expect(self.q(".hero-copy")).to_be_visible()
 
     def test_map_long_forward_edges_clear_cards(self):
         """功能名：核对交接图中跨列的依据线不被中途的卡片遮住。

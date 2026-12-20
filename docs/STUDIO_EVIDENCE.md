@@ -242,3 +242,31 @@ python -X utf8 -B scripts/studio_browser.py BrowserTests.test_write_waits_for_re
 **验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_studio_wiring.py` 和 `python -X utf8 -B -m unittest discover -s tests -p test_heat.py`。临时创建同名空文件库并比对前后字节。另在独立进程中屏蔽示例、对话预览、自动编目和交接相关模块，检查记日记、查看和搜索。分别提交错误设置与有效的暂停设置，核对反馈资格和已记录历史。
 
 **运行表现**　Windows、Python 3.12.10。修订前直接传递非空字符串会启动练习，空文件库也能被初始化。修订后在写入前拒绝这些组合。屏蔽上述模块后，日常流程由导入失败变为写入和搜索成功。用 `python -I -S` 在隔离进程计数，首次取时钟时已导入的灵枢子模块从 55 个降至 43 个，查状态并搜索后从 60 个降至 48 个。三个时点、部件开关组合、暂停与五类练习共 831 次调用，排除随机配置标记后返回内容与改动前相同。这里只核对内置存储和声明的功能，不涉及用户实际目录。
+
+## 十二　关系画布能否单独核对
+
+`evidence-graph.js` 只接收已投影的记录及关系，不导入页面或账本。它负责保留当前焦点、把同组条件放到一个判断框、把不同依据组分开，并为跨列连线选通道。旧原件只能作为回查终点。显示上限和当前不可见分别提示。`map.js` 负责卡片、线型、键盘、缩放和遗忘试算的交互。是否仍有独立依据由内核核对。
+
+```mermaid
+flowchart LR
+    A[可见条目和关系] --> B{该引用可见吗}
+    B -->|否| C[只标缺口和数量]
+    B -->|已获准回查的旧版| D[列为只读终点]
+    B -->|当前版本| E[分开条件组并排列节点]
+    E --> F[为跨列连线选择通道]
+    C --> G[画布显示]
+    D --> G
+    F --> G
+    classDef input fill:#dbeafe,stroke:#1d4ed8,color:#172554
+    classDef check fill:#fef3c7,stroke:#b45309,color:#451a03
+    classDef work fill:#ede9fe,stroke:#6d28d9,color:#2e1065
+    classDef output fill:#dcfce7,stroke:#15803d,color:#052e16
+    class A input
+    class B check
+    class C,D,E,F work
+    class G output
+```
+
+**验证方式**　运行 `python -X utf8 -B scripts/studio_browser.py -k map_ -k atlas_ -k reading_ -k inactive_page`。首页先核对按需加载，再单独导入布局函数，提供两套依据、一份旧版、不可见反证和 183 条的链。全景另查跨天补录、键盘和分页。阅读面板先规划再调原文，核对预算和归档后的重算。
+
+**运行表现**　Windows 的 Node 24 在没有页面的进程里对照拆分前后 522 组输入，覆盖 62,640 个节点、57,809 条边、5,264 条跨列连线。节点位置、组号、缺口、连线和试算标记逐组一致。另用集合扩展独立核对关联范围，60 组超出显示上限。边界比较容许十万分之一像素的浮点误差。180 条限制针对当前记录和可回查的历史记录，判断框和缺口另计。这里不保证所有环路都不交叉，也不把颜色或位置视作可信度。
