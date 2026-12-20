@@ -6,11 +6,12 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from . import graph_review as review
-from .adapters.graph_stage import LIMIT, member, publish, read_copy
+from .adapters.graph_copy import LIMIT, read_copy
+from .adapters.graph_stage import member, publish
 from .kernel import Change, Ledger, Note, Scope
 from .kernel.ledger import canonical
 from .kernel.model import check, key, parse_time, text
+from .plugins import graph_format
 
 WITHDRAWAL = {"forget", "withdraw", "delete", "revoke", "restore"}
 
@@ -34,7 +35,7 @@ def _node(raw, id):
     for line in head.split("\n"):
         name, colon, value = line.partition(":")
         check(colon and key(name) and name not in fm, "field")
-        fm[name] = review._load(value)
+        fm[name] = graph_format.decode(value)
     check(fm.get("id") == id, "node")
     return fm, body
 
@@ -52,20 +53,22 @@ def _events(plan, read):
             for number, line in enumerate(read(ref).decode("utf-8-sig").split("\n"), 1):
                 if not line.strip():
                     continue
-                e = review._load(line)
-                check(type(e) is dict and review._number(e.get("t")), "time")
+                e = graph_format.decode(line)
+                check(
+                    type(e) is dict and graph_format.finite_number(e.get("t")), "time"
+                )
                 id = e.get("node_id" if group == "snapshots" else "id")
                 op = {
                     "deletions": "forget",
                     "snapshots": e.get("action"),
                     "audits": e.get("op"),
                 }[group]
-                check(review._text(id) and review._text(op), "event")
+                check(graph_format.nonblank(id) and graph_format.nonblank(op), "event")
                 if group == "snapshots":
                     path = e.get("snapshot")
                     if path:
                         check(
-                            review._text(path)
+                            graph_format.nonblank(path)
                             and path.startswith(f"_protected_history/{id}/"),
                             "snapshot",
                         )
@@ -240,7 +243,7 @@ def _build(plan, rows, events, read):
             skipped[str(line)] = reason or "scope"
             continue
         evidence = _evidence(row, spec, events[id], read)
-        flags, _ = review._structure(row, rows, {})
+        flags, _ = graph_format.structure(row, rows, {})
         if evidence["unexamined_snapshots"]:
             flags.append("snapshot_review")
         ref = _ref(plan["domain"], id)
@@ -328,8 +331,7 @@ def _prepare(manifest):
     """
     manifest = manifest.absolute()
     data = read_copy(manifest)
-    check(len(data) <= LIMIT, "size")
-    plan = review._load(data.decode("utf-8-sig"))
+    plan = graph_format.decode(data.decode("utf-8-sig"))
     check(
         type(plan) is dict
         and set(plan)
@@ -365,7 +367,11 @@ def _prepare(manifest):
         check(total <= LIMIT and _sha(blob) == ref["sha256"], "snapshot")
         return blob
 
-    rows = review._rows(read(plan["catalog"])) if plan["catalog"] is not None else {}
+    rows = (
+        graph_format.index_rows(read(plan["catalog"]))
+        if plan["catalog"] is not None
+        else {}
+    )
     check(len(rows) <= 4096, "count")
     events = _events(plan, read)
     files, summary = _build(plan, rows, events, read)
@@ -420,12 +426,12 @@ def run(manifest, action="plan", vault=None, join=()):
             """功能名：逐批联合核对。适用条件：同仓锁内复验。子功能：只累计编号并统计跨批边。不适用条件：不传递读取权。"""
             if not join:
                 return
-            index = review._load(output["index.json"])
+            index = graph_format.decode(output["index.json"])
             targets = set(index["entries"])
             for other in join:
                 name, files, _ = _prepare(other)
                 yield name, files
-                found = review._load(files["index.json"])["entries"]
+                found = graph_format.decode(files["index.json"])["entries"]
                 check(not targets.intersection(found), "duplicate_node")
                 targets.update(found)
             summary["linked_elsewhere"] = sum(

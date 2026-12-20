@@ -3,157 +3,27 @@
 import argparse
 import hashlib
 import json
-import math
 from collections import Counter
 from pathlib import Path
 
+from .adapters.graph_copy import read_copy
 from .kernel import Horizon, Ledger, Scope, View
 from .kernel.model import check, key, parse_time
-from .plugins.search import builtins
+from .plugins import graph_format
 
-LIMIT = 32 * 1024 * 1024
-FIELDS = set(
-    "id layer path tags importance confidence condition_space non_applicable_conditions verification_basis created_at edges protected sensitivity content".split()
-)
-SLOTS = (
-    "observation_position",
-    "time_window",
-    "observation_tool",
-    "existence_constraint",
-)
-RELATIONS = {
-    "generalizes",
-    "instance_of",
-    "reference",
-    "depends_on",
-    "derived_from",
-    "collaborator",
-    "tension",
-}
 CONTEXT = {"domain", "reader", "session", "scope", "valid_at", "known_by"}
 
 
 def _read(path):
-    """功能名：限量读取。适用条件：显式本机副本。子功能：拒绝链接与超限。不适用条件：不打开节点路径。"""
-    check(path.is_file() and not path.is_symlink(), "file")
-    with path.open("rb") as stream:
-        data = stream.read(LIMIT + 1)
-    check(0 < len(data) <= LIMIT, "size")
-    return data
-
-
-def _object(pairs):
-    """功能名：检查对象。适用条件：JSON 键值对。子功能：拒绝重名。不适用条件：不判定来源。"""
-    obj = dict(pairs)
-    check(len(obj) == len(pairs), "duplicate")
-    return obj
-
-
-def _load(raw):
-    """功能名：解析副本。适用条件：单个 JSON 值。子功能：拒绝非法数字和孤立代理码。不适用条件：不执行正文。"""
-    obj = json.loads(raw, object_pairs_hook=_object)
-    json.dumps(obj, ensure_ascii=False, allow_nan=False).encode()
-    return obj
+    """功能名：取得核对副本。适用条件：显式选定本机文件。
+    子功能：复用限量读取且要求非空。不适用条件：不把空总图当成省略参数，不按节点路径取件。
+    """
+    return read_copy(path, allow_empty=False)
 
 
 def _digest(data):
     """功能名：定位快照。适用条件：原始字节。子功能：计算摘要。不适用条件：不能认证授权者。"""
     return hashlib.sha256(data).hexdigest()
-
-
-def _text(s):
-    """功能名：检查填写情况。适用条件：文本字段。子功能：排除空白。不适用条件：不判语义。"""
-    return type(s) is str and bool(s.strip())
-
-
-def _rows(data):
-    """功能名：按旧编号建立只读索引。适用条件：每行一个节点。子功能：拒绝重复编号。不适用条件：不猜测多版本顺序。"""
-    rows = {}
-    for line, raw in enumerate(data.decode("utf-8-sig").split("\n"), 1):
-        if not raw.strip():
-            continue
-        row = _load(raw)
-        check(
-            type(row) is dict and _text(row.get("id")) and row["id"] not in rows, "row"
-        )
-        rows[row["id"]] = (line, row)
-    check(rows, "empty")
-    return rows
-
-
-def _number(x):
-    """功能名：检查数值。适用条件：时间或权重。子功能：排除布尔值和非有限数。不适用条件：不判断时区。"""
-    return type(x) in (float, int) and math.isfinite(x)
-
-
-def _structure(row, rows, catalog):
-    """功能名：核对节点结构。
-    适用条件：旧版导出记录和同一副本索引。
-    子功能：分开列出条件四槽、排除条件、保护、来源线索及每条边的目标行。
-    不适用条件：缺边不等于不存在，关系名称不自动变成证明或否定。
-    """
-    flags = []
-    if set(row) - FIELDS:
-        flags.append("extra_fields")
-    for name in ("path", "layer", "content", "verification_basis"):
-        if not _text(row.get(name)):
-            flags.append("missing_" + name)
-    for name in ("tags", "non_applicable_conditions"):
-        value = row.get(name)
-        if type(value) is not list or not all(map(_text, value)):
-            flags.append("invalid_" + name)
-        elif not value and name != "tags":
-            flags.append("empty_exclusions")
-    if not _number(row.get("created_at")):
-        flags.append("missing_created_at")
-    if row.get("protected") is not False:
-        flags.append("protected_or_unknown")
-    if row.get("sensitivity") not in (
-        "public",
-        "internal",
-        "restricted",
-        "private",
-        "secret",
-    ):
-        flags.append("unknown_sensitivity")
-    elif row["sensitivity"] != "public":
-        flags.append("review_access")
-    cs = row.get("condition_space")
-    if type(cs) is not dict:
-        cs = {}
-    if set(cs) - set(SLOTS):
-        flags.append("extra_conditions")
-    for slot in SLOTS:
-        v = cs.get(slot)
-        ok = (
-            (type(v) is list and len(v) == 2 and all(map(_number, v)) and v[0] <= v[1])
-            if slot == "time_window"
-            else _text(v)
-        )
-        if not ok:
-            flags.append("review_" + slot)
-    edges = []
-    if type(row.get("edges")) is not list:
-        flags.append("invalid_edges")
-    else:
-        for edge in row["edges"]:
-            check(type(edge) is dict and _text(edge.get("target")), "edge")
-            target = rows.get(edge["target"])
-            rel = edge.get("relation_type")
-            check(rel is None or type(rel) is str, "relation")
-            outer = catalog.get(edge["target"]) if not target else None
-            if not target:
-                flags.append("external_target" if outer else "unresolved_target")
-            if rel not in RELATIONS:
-                flags.append("unknown_relation" if rel else "unlabeled_relation")
-            edges.append(
-                {
-                    "to_line": target[0] if target else None,
-                    "external_line": outer[0] if outer else None,
-                    "relation": rel if rel in RELATIONS else "unclassified",
-                }
-            )
-    return sorted(set(flags)), edges
 
 
 def _lineage(receipt, edition, withdrawal, mapping):
@@ -167,7 +37,11 @@ def _lineage(receipt, edition, withdrawal, mapping):
         "lineage",
     )
     previous = old["previous"]
-    check(_text(old["source"]) and (previous is None or _text(previous)), "lineage")
+    check(
+        graph_format.nonblank(old["source"])
+        and (previous is None or graph_format.nonblank(previous)),
+        "lineage",
+    )
     occurred = parse_time(old["occurred"])
     known = parse_time(old["known"])
     withdrawn = (
@@ -220,7 +94,10 @@ def _compare(case, blob, rows, report):
         and set(new) == CONTEXT | {"mapping", "granted", "journal_sha256"},
         "case",
     )
-    check(all(_text(old[k]) and old[k] == new[k] for k in CONTEXT), "context")
+    check(
+        all(graph_format.nonblank(old[k]) and old[k] == new[k] for k in CONTEXT),
+        "context",
+    )
     horizon = Horizon(parse_time(old["valid_at"]), parse_time(old["known_by"]))
     check(
         new["journal_sha256"] == _digest(blob) and type(new["granted"]) is bool,
@@ -234,6 +111,9 @@ def _compare(case, blob, rows, report):
                 editions[change.note.id] = (change, commit.known)
             if change.op == "withdraw":
                 withdrawals[change.target] = commit.known
+    # 只有成对回放才需要取得内置部件的可读范围。
+    from .plugins.search import builtins
+
     view = View(log, horizon, builtins().enabled)
     visible = view.readable() if new["granted"] else set()
     mapping = new["mapping"]
@@ -265,7 +145,7 @@ def _compare(case, blob, rows, report):
         )
         if state == "readable":
             check(
-                _text(row.get("content"))
+                graph_format.nonblank(row.get("content"))
                 and receipt["body_sha256"] == _digest(row["content"].encode()),
                 "body",
             )
@@ -307,10 +187,10 @@ def inspect(path, *, retained=None, case=None, journal=None, catalog=None):
     """
     check((case is None) == (journal is None), "pair")
     data = _read(path)
-    rows = _rows(data)
+    rows = graph_format.index_rows(data)
     full = _read(catalog) if catalog else None
-    graph = _rows(full) if full else {}
-    copy = _rows(_read(retained)) if retained else None
+    graph = graph_format.index_rows(full) if full else {}
+    copy = graph_format.index_rows(_read(retained)) if retained else None
     report = {
         "migration": "blocked",
         "export_sha256": _digest(data),
@@ -334,7 +214,7 @@ def inspect(path, *, retained=None, case=None, journal=None, catalog=None):
                 == json.dumps(row, sort_keys=True),
                 "catalog",
             )
-        flags, edges = _structure(row, rows, graph)
+        flags, edges = graph_format.structure(row, rows, graph)
         item = {"line": line, "review": flags, "edges": edges}
         if copy is not None:
             if id not in copy:
@@ -349,14 +229,19 @@ def inspect(path, *, retained=None, case=None, journal=None, catalog=None):
                     or json.dumps(row[k], sort_keys=True)
                     != json.dumps(other[k], sort_keys=True)
                 }
-                item["differences"] = sorted(diff & FIELDS) + (
-                    ["extra_fields"] if diff - FIELDS else []
+                item["differences"] = sorted(diff & graph_format.FIELDS) + (
+                    ["extra_fields"] if diff - graph_format.FIELDS else []
                 )
         report["nodes"].append(item)
     if copy is not None:
         report["added_nodes"] = len(copy.keys() - rows.keys())
     if case is not None:
-        _compare(_load(_read(case).decode("utf-8-sig")), _read(journal), rows, report)
+        _compare(
+            graph_format.decode(_read(case).decode("utf-8-sig")),
+            _read(journal),
+            rows,
+            report,
+        )
     return report
 
 

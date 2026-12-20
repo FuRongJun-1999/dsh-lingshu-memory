@@ -6,6 +6,8 @@
 
 旧版 md_cg 的 graph 或 nodes 导出每行一个 JSON 节点。持有人应保留原文件，并单独记录导出回执中的 written 和 skipped_unreadable。只在受信任本机使用脱敏副本。单个输入上限 32 MiB。超过时按权限和批次拆分，不得因拆分而扩大授权。保留副本及核对清单可能含私人信息，不要公开上传。
 
+提供的每个输入都须为非空普通文件。请准备独立副本，直接父目录和文件本身不能是链接或重定向，文件不能有多个硬链接。与试迁共用[副本读取和旧图检查](DEPENDENCY_LAYERS.md)，调用方仍须确认上级目录可信。
+
 ```bash
 python -B -m lingshu.graph_review graph.jsonl
 python -B -m lingshu.graph_review graph.jsonl --retained retained.jsonl
