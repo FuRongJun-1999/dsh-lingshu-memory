@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from secrets import compare_digest, token_hex
 from time import monotonic
 from webbrowser import open as open_browser
 
-from ..kernel.ledger import canonical, loads
-from ..kernel.model import Rejected
+MAX_BODY = 262_144
 
 ASSETS = {
     "app.js": "text/javascript",
@@ -65,22 +65,31 @@ ASSETS = {
 
 class StudioHandler(BaseHTTPRequestHandler):
     def log_message(self, *args):
-        # No request-body or URL logging.
-        pass
+        """功能名：关闭默认访问日志。适用条件：标准库尝试记录本机请求。
+        子功能：丢弃日志参数。不适用条件：不控制宿主、浏览器或系统日志。
+        """
 
     def handle(self):
-        # A tab can disappear mid-response. Do not log the request or attempt a
-        # second HTTP response. A retry uses the original write token.
+        """功能名：处理一次浏览器连接。适用条件：本机服务已接收连接。
+        子功能：委托标准处理，页面断开或超时就结束。不适用条件：不重发响应或重放写操作。
+        """
         try:
             super().handle()
         except (ConnectionError, TimeoutError):
             return
 
     def setup(self):
+        """功能名：准备连接。适用条件：套接字已建立。
+        子功能：初始化输入输出并设置八秒超时。不适用条件：不限制整个业务操作的执行时间。
+        """
         super().setup()
         self.connection.settimeout(8)
 
     def send_bytes(self, status, mime, payload):
+        """功能名：发送工作台响应。适用条件：已知状态、媒体类型和完整结果字节。
+        子功能：声明实际字节数，限制缓存、引用来源和页面可加载资源，再写入正文。
+        不适用条件：不根据请求路径从任意位置读取文件。
+        """
         self.send_response(status)
         self.send_header("Content-Type", mime + "; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))
@@ -96,33 +105,58 @@ class StudioHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    def respond(self, status, payload):
-        self.send_bytes(status, "application/json", canonical(payload).encode("utf8"))
+    def reject(self, status: int, reason: str) -> None:
+        """功能名：返回单一错误码。适用条件：传输或会话已判定拒绝原因。
+        子功能：只编码错误字段并复用响应头。不适用条件：不附加输入、异常详情或部分结果。
+        """
+        error = json.dumps({"error": reason}, separators=(",", ":"))
+        self.send_bytes(status, "application/json", error.encode("utf8"))
 
     def allowed_host(self):
+        """功能名：核对服务地址。适用条件：本机已绑定监听端口。
+        子功能：要求唯一的主机头与绑定地址及端口相同。不适用条件：不能替代会话核验。
+        """
         return self.headers.get_all("Host", []) == [self.server.authority]
 
     def do_GET(self):
+        """功能名：提供安装包内的工作台页面。适用条件：当前主机和预置资源名匹配。
+        子功能：将根地址映射到首页，只给首页注入本次会话标记。
+        不适用条件：不提供目录列表、个人账本或任意磁盘文件。
+        """
         if not self.allowed_host():
-            return self.respond(403, {"error": "host"})
+            return self.reject(403, "host")
         name = "index.html" if self.path == "/" else self.path[1:]
         if name not in ASSETS:
-            return self.respond(404, {"error": "unknown"})
+            return self.reject(404, "unknown")
         data = files("lingshu.studio").joinpath(name).read_bytes()
         if name == "index.html":
             data = data.replace(b"__SESSION_KEY__", self.server.secret.encode("ascii"))
         self.send_bytes(200, ASSETS[name], data)
 
-    def reject_post(self, status, reason):
-        # Closing with unread bytes can reset a local Windows connection before
-        # the caller receives the reason. Respond first, then discard a bounded
-        # remainder without decoding it or handing it to the owner session.
-        self.close_connection = True
-        self.respond(status, {"error": reason})
+    def declared_size(self) -> int | None:
+        """功能名：取得唯一的正文长度。适用条件：工作台使用固定长度的消息。
+        子功能：只认单个十进制字节数，拒绝混用传输编码或无法解析的声明。
+        不适用条件：长度声明不能证明已收到完整内容。
+        """
+        values = self.headers.get_all("Content-Length", [])
+        if len(values) != 1 or "Transfer-Encoding" in self.headers:
+            return None
+        size = values[0].strip(" \t")
+        if not size.isascii() or not size.isdecimal():
+            return None
         try:
-            remaining = min(int(self.headers.get("Content-Length", "0")), 1048576)
+            return int(size)
         except ValueError:
-            return
+            return None
+
+    def reject_post(self, status, reason):
+        """功能名：拒绝请求并结束连接。适用条件：正文尚未交给会话。
+        子功能：先回错误，再限时丢弃至多一兆字节，减少 Windows 提前断开造成的提示丢失。
+        不适用条件：长度不明时不继续读，不解码或执行丢弃的内容。
+        """
+        self.close_connection = True
+        self.reject(status, reason)
+        remaining = min(self.declared_size() or 0, 1_048_576)
         deadline = monotonic() + 0.25
         while remaining > 0:
             left = deadline - monotonic()
@@ -135,42 +169,42 @@ class StudioHandler(BaseHTTPRequestHandler):
             remaining -= len(chunk)
 
     def do_POST(self):
-        key = self.headers.get("X-Lingshu", "")
+        """功能名：向已绑定的工作台交付一条完整请求。
+        适用条件：本机地址、同源、媒体类型和会话标记均唯一且匹配。
+        子功能：验证正文长度及实收字节，调用会话一次，再将业务原因映射为响应状态。
+        不适用条件：不解析账本、不接受分块传输、重复的关键头或不完整正文。
+        """
+        keys = self.headers.get_all("X-Lingshu", [])
         if (
             not self.allowed_host()
             or self.path != "/api"
             or self.headers.get_all("Origin", []) != [self.server.origin]
+            or len(self.headers.get_all("Content-Type", [])) != 1
             or self.headers.get_content_type() != "application/json"
-            or not key.isascii()
-            or not compare_digest(key, self.server.secret)
+            or len(keys) != 1
+            or not keys[0].isascii()
+            or not compare_digest(keys[0], self.server.secret)
         ):
             return self.reject_post(403, "session")
+        size = self.declared_size()
+        if size is None or not 1 <= size <= MAX_BODY:
+            return self.reject_post(413, "size")
         try:
-            size = int(self.headers.get("Content-Length", "-1"))
-            if not 1 <= size <= 262144:
-                return self.reject_post(413, "size")
-            command = loads(self.rfile.read(size).decode("utf-8"))
-            result = self.server.session.request(command)
-        except Rejected as exc:
-            code = str(exc)
-            status = (
-                409
-                if code in ("stale_settings", "stale_snapshot", "token_conflict")
-                else 400
-            )
-            return self.respond(status, {"error": code})
-        except (
-            TypeError,
-            ValueError,
-            KeyError,
-            IndexError,
-            OverflowError,
-            RecursionError,
-        ):
-            return self.respond(400, {"error": "invalid"})
-        except (OSError, RuntimeError):
-            return self.respond(503, {"error": "unavailable"})
-        return self.respond(200, result)
+            body = self.rfile.read(size)
+        except OSError:
+            self.close_connection = True
+            return self.reject(503, "unavailable")
+        if len(body) != size:
+            self.close_connection = True
+            return self.reject(400, "invalid")
+        reason, data = self.server.session.request_json(body)
+        if reason is None:
+            return self.send_bytes(200, "application/json", data)
+        if reason == "unavailable":
+            return self.reject(503, reason)
+        if reason in ("stale_settings", "stale_snapshot", "token_conflict"):
+            return self.reject(409, reason)
+        return self.reject(400, reason)
 
 
 class Studio(ThreadingHTTPServer):
@@ -179,6 +213,10 @@ class Studio(ThreadingHTTPServer):
     request_queue_size = 32
 
     def __init__(self, session, port=0):
+        """功能名：绑定本机工作台。适用条件：宿主已提供处理完整消息的会话。
+        子功能：仅监听 IPv4 回环，为本次服务生成随机标记并固定同源地址。
+        不适用条件：不能充当多用户登录服务或公网入口。
+        """
         super().__init__(("127.0.0.1", port), StudioHandler)
         self.session = session
         self.secret = token_hex(32)
@@ -187,6 +225,10 @@ class Studio(ThreadingHTTPServer):
 
 
 def serve(session, port=0, launch=False):
+    """功能名：在前台运行工作台。适用条件：启动者选择了会话和端口。
+    子功能：报告首页地址，按需打开浏览器，响应中断后关闭服务。
+    不适用条件：不选择资料库或变更目录权限。
+    """
     with Studio(session, port) as server:
         print(server.origin + "/", flush=True)
         if launch:

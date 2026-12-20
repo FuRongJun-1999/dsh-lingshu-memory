@@ -40,7 +40,7 @@ flowchart LR
 | `打开灵枢.py` | `shortcut` 启动按钮 | launcher |
 | `lingshu.desktop`、`lingshu.__main__`、`lingshu.codex_mcp`、`lingshu.dsh_mcp`、`lingshu.try_turns`、`lingshu.legacy`、`lingshu.graph_review`、`lingshu.graph_stage` | `launcher` 组装入口 | session、http、studio_wire、kernel、plugin、workflow、journal、shared |
 | `lingshu.studio.mcp` | `studio_wire` 本机只读标准输入输出传输 | 不导入其他项目模块，只调用启动器注入的读取函数 |
-| `lingshu.studio.server` | `http` 浏览器协议 | 仅下文的指定接口 |
+| `lingshu.studio.server` | `http` 浏览器协议 | 不导入项目业务模块，只把完整消息交给绑定的会话 |
 | `lingshu.studio.session`、`lingshu.turns` | `session` 组装会话、派发请求 | kernel、plugin、workflow、journal、shared |
 | `lingshu.workflow`、`lingshu.demo` | `workflow` 业务步骤和练习 | 自身、kernel、plugin、shared |
 | `lingshu.plugins.*` | `plugin` 按任务分析材料 | 自身、kernel、shared |
@@ -99,7 +99,7 @@ flowchart LR
 | `codex_mcp` | 通过安装元数据检查版本 | 版本核对移出启动器时删除 |
 | `shadow_runtime.durability` | 旧入口和工作台使用同一套文件锁 | 旧导入名退出后删除 |
 | 影子库的 `recall_port` | 合成回放要借用控制器的 `AlertSink`、`Controller`、`RecallPorts` 与观察器 `Probe` | 回放改由外部组装并传入这些能力后逐项删 |
-| 本机浏览器服务 | 只借用 `canonical`、`loads` 与 `Rejected`，并读取安装包内置网页 | 编解码、错误和资源交付改由宿主提供后删对应项 |
+| 本机浏览器服务 | 读取安装包内置网页，只允许指定资源接口和读取表达式 | 资源改由宿主提供后删除 |
 | 影子库协议入口 | 共用严格的 `parse`，关闭管道时可将标准输出改到空设备 | 解析或管道收尾移出该入口时删 |
 | 规格读取 | `api`、`contracts`、`spec`、`migration`、`responses` 读取固定词表和契约，`spec` 还查找安装前缀 | 规格完全由调用方注入后删相应导入和读取表达式 |
 
@@ -178,3 +178,32 @@ flowchart TD
 **验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_plugin_boundaries.py`。禁用装配入口后，分别加载三个读取器和词频插件。另用三个合成模块从单向链改为函数内回引，要求守卫只在闭环时拒绝。对 `hybrid` 用相反的两条饮品陈述检索，检查外部留空、忽略弱项、将弱项排首三种情况，以及重复或池外编号。
 
 **运行表现**　Windows、Python 3.12.10 上四项通过。原先九个插件互相依赖，现有工作台静态图无环。查询“拿铁不加糖”时，旧混合排序把“拿铁加糖”也作为普通结果交付，修订后三种次序均只交付前者，记录一项弱候选。默认检索与原版在三类部件、三种模式、两种编目条件、64 份候选子集和 18 个查询的 20,736 个组合中完全一致。只用了本地固定次序，没有测在线语义模型的相关性。
+
+## 六　工作台在何时接收消息
+
+```mermaid
+flowchart LR
+  A[本机页面] --> B{来源与会话唯一且匹配}
+  B -->|是| C{长度合规且收齐正文}
+  B -->|否| X[拒绝并结束连接]
+  C -->|否| X
+  C -->|是| D[会话严格解码]
+  D -->|有效| E[分派一次并编码]
+  D -->|无效| F[返回原因码]
+  E -->|成功| G[返回完整结果]
+  E -->|拒绝| F
+  style A fill:#dbeafe
+  style B fill:#fff0be
+  style C fill:#fff0be
+  style D fill:#d5f5e4
+  style E fill:#d5f5e4
+  style F fill:#ece6ff
+  style G fill:#ece6ff
+  style X fill:#ffe3dd
+```
+
+[网页服务](<../lingshu/studio/server.py>) 的 `StudioHandler.do_POST` 只接受本机工作台使用的固定长度 JSON 消息。请求上限为 262,144 字节。[会话](<../lingshu/studio/session.py>) 的 `Session.request_json` 接收完整字节，复用内核的编解码规则。成功交给网页一份结果，拒绝只交给网页原因码。未收到响应不能推断写入未发生，重试仍须使用原写入令牌。
+
+**验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_studio_boundary.py`，用内存流分别核对正常中文、上限、缺项或重复、未收齐、读取中断、编解码及会话错误。运行 `python -X utf8 -B scripts/studio_browser.py` 核对本地页面的实际读写，需安装项目测试使用的 Playwright 和 Chromium。
+
+**运行表现**　Windows、Python 3.12.10 上六项边界测试通过，正常请求只分派一次，格式或长度不合约定时不分派，系统异常文本未进入响应。浏览器 140 项通过。去掉三条网页服务到内核的依赖例外。试验范围限单人本机，不涵盖远程接入、主机账户隔离或生产认证。
