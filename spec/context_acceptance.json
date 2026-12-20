@@ -414,6 +414,7 @@
     "tests/test_lingshu_contact_history.py": "b4d2686b7876ac5a2b5cfcb356e97a9c70fe3afb896b78597fd315bf5270f766",
     "tests/test_lingshu_context.py": "2e447fe807465c74183a8a1991bc9c4475df8c03c882c9cfd6894c5cc1fc59a7",
     "tests/test_lingshu_desktop.py": "779ef02db99a8d2acea21beb553eecfb8f8e53be57348d0ea43eb2c1272dd336",
+    "tests/test_lingshu_docs.py": "f8c859614f49d1c3130d2828092797ab83a1094a631eeccbed3f7925faba57ff",
     "tests/test_lingshu_inquiry.py": "721b486f7362fc7a685be4995a191d340ff16dabe870829034ea2e33b3d1cf57",
     "tests/test_lingshu_kernel.py": "bcaedd58749eb561d6bb39594e5a4bb92eb9481f75c0054625a4ee151896a62c",
     "tests/test_lingshu_knowledge.py": "137b75e6575943f8ec99102aa259c941e3fb0b990eaf3a0be9039137c2e72689",
