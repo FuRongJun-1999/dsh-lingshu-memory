@@ -259,6 +259,26 @@ class HeatTests(unittest.TestCase):
             with self.assertRaisesRegex(Rejected, "heat_target"):
                 d.mark("a", target=k)
 
+    def test_replace_configuration_releases_only_superseded_tickets(self):
+        """功能名：换配置后撤下已过期的内存反馈凭条。
+        适用条件：本人允许记搜索历史，当前会话刚收到一次可反馈的查询结果。
+        子功能：无效设置不占用新代际，成功暂停即清空凭条，恢复后保留已批准的搜索历史。
+        不适用条件：不把释放临时凭条当成擦除历史。
+        """
+        d = self.d
+        d.search("before")
+        settings = {"op": "configure", "config": d.s.config, "enabled": list(d.s.enabled)}
+        with self.assertRaisesRegex(Rejected, "paused"):
+            d.s.request({**settings, "paused": 1})
+        self.assertIn("before", d.s._tickets)
+        d.mark("before", target="m2")
+        d.s.request({**settings, "paused": True})
+        self.assertEqual(d.s._tickets, {})
+        d.s.request({**settings, "config": d.s.config, "paused": False})
+        with self.assertRaisesRegex(Rejected, "heat_ticket"):
+            d.mark("before", target="m2")
+        self.assertEqual(d.run("inspect")["recent"][0]["id"], "before")
+
     def test_ticket_and_authority(self):
         """功能名：检查反馈属于本次搜索。
         适用条件：结果只允许反馈窗口内的当前原件。

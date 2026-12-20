@@ -7,30 +7,24 @@ from datetime import date, datetime, time
 from threading import RLock
 from uuid import uuid4
 
-from framework.date_hint import date_hint
-from framework.review_bundle import Budget
-
 from ..adapters.activity import ActivityStore
-from ..demo import ZONE, seed
 from ..kernel import Engine, Horizon, Query, Scope
 from ..kernel.ledger import canonical, change_from, loads, sequence
-from ..plugins.trust import inspect_chain
 from ..kernel.model import Rejected, check, control_kind, key, parse_time
-from ..plugins import catalog_actions, heat, heat_actions, reading, work_records
+from ..plugins import catalog_actions, heat, heat_actions, work_records
 from ..plugins._chat_budget import BUDGETS
-from ..plugins.diary_recall import review_diary
 from ..plugins.catalog import Catalog, CatalogIndex, checked
-from ..plugins.auto_filing import complete_filing
 from ..plugins.catalog_records import Files, Filing, check_headings, file_change
 from ..plugins.contact_records import NETWORK_KINDS as CONTACT_KINDS
-from ..plugins.context import Request as ContextRequest
-from ..plugins.context import prepare
-from ..plugins.event_example import PHASES
-from ..plugins.handover import handover
 from ..plugins.importance import Review
 from ..plugins.learning import learn
 from ..plugins.network import ContactIndex
+from ..plugins.planning_rules import ZONE
 from ..plugins.search import MATCH_MODES, builtins
+
+_EXAMPLES = (
+    "contact_example", "life_example", "planner_example", "event_example", "episode_example",
+)
 
 
 def public_id(id, visible):
@@ -133,14 +127,19 @@ def _wire(x):
 
 
 class Session:
-    """One app instance. Configuration is session-local; data commits go through the ledger."""
+    """配置仅在当前工作台内生效，材料变更统一交账本提交。"""
 
     def __init__(self, store, *, demo=False, registry=None, clock=None, review_resolver=None):
         """功能名：在已选存储上建立独立的工作台会话。
         适用条件：宿主先绑定账本，可选传入检索器、时钟和复核来源。
-        子功能：建立部件表、实例锁、索引、配置和回执，只有练习模式装入示例。
+        子功能：建立部件表、实例锁、索引、配置和回执，只为专用内存练习库装入示例。
         不适用条件：练习不接收正式复核来源，创建会话本身不认证使用者。
         """
+        check(type(demo) is bool, "configuration")
+        if demo:
+            from ..adapters.journal import MemoryStore
+
+            check(type(store) is MemoryStore and store.scope.project == "example", "practice_store")
         check(review_resolver is None or (not demo and callable(review_resolver)), "review_provider")
         self._review_resolver = review_resolver
         self.store = store
@@ -165,6 +164,8 @@ class Session:
         self._loaded_examples: set[str] = set()
         self._start = self.clock()
         if demo:
+            from ..demo import seed
+
             seed(self.engine(), self._start.date())
 
     @classmethod
@@ -183,7 +184,7 @@ class Session:
         """
         now = self.clock()
         if self.demo:
-            # The practice day includes the 22:00 report. Never backdate owner data.
+            # 练习包含当晚十点的报告，日常材料沿用宿主时钟。
             end = datetime.combine(self._start.date(), time(22, 5), tzinfo=ZONE)
             return max(now, end + (now - self._start))
         return now
@@ -220,15 +221,18 @@ class Session:
             and "library" in self.enabled
             and "goal" in self.catalog.readers["library"].kinds
         )
+        next_phase = None
+        if example:
+            from ..plugins.event_example import PHASES
+
+            next_phase = next(
+                (p for p in PHASES if "event_" + p not in self._loaded_examples), None
+            )
         return {
             "config": self.config,
             "privacy_notice": getattr(self.store, "privacy_notice", ""),
             "events": events,
-            "event_example": next(
-                (p for p in PHASES if "event_" + p not in self._loaded_examples), None
-            )
-            if example
-            else None,
+            "event_example": next_phase,
             "paused": self.paused,
             "chat_level": self.chat_level,
             "chat_limits": dict(BUDGETS),
@@ -321,7 +325,7 @@ class Session:
     def request(self, args):
         """功能名：按会话设置和时点分派本机请求。
         适用条件：已选择当前资料库和可用部件。
-        子功能：检查暂停、配置、历史视图与示例空间，将计划和经历交给共用工作流。
+        子功能：检查暂停、配置与时间，换配置时清理旧搜索回执，按动作装入相应部件。
         不适用条件：不允许正式空间加载示例，也不允许回看时提交排期。
         """
         with self._lock:
@@ -330,11 +334,7 @@ class Session:
             if op in (
                 "configure",
                 "write",
-                "contact_example",
-                "life_example",
-                "planner_example",
-                "event_example",
-                "episode_example",
+                *_EXAMPLES,
                 "catalog_edit",
                 "work",
                 "state",
@@ -357,6 +357,7 @@ class Session:
                 self.enabled = names
                 self.paused = args["paused"]
                 self.config = uuid4().hex
+                self._tickets.clear()
                 return self.summary()
             if op == "state" and self.paused:
                 return self.summary()
@@ -366,6 +367,8 @@ class Session:
             if op == "clock":
                 return {"now": self.now().isoformat()}
             if op == "hint":
+                from framework.date_hint import date_hint
+
                 what = date_hint(args["phrase"], self.now().date())
                 return {
                     "status": what.status,
@@ -387,11 +390,12 @@ class Session:
                     check(c.note is not None, "filing")
                     filing = Filing.from_data(args.get("filing", {}))
                     if auto:
+                        from ..plugins.auto_filing import complete_filing
+
                         filing = complete_filing(c.note, filing)
                     if filing != Filing() or "filing" in args:
                         changes += (file_change(e.scope, args["token"], c.note, filing),)
-                # The only local actor is the operator of this session.
-                # Never rebind unseen references across disabled shelves.
+                # 本机持有人只能引用当前启用部件内的可见版本。
                 log = e._load()
                 if log.head == args["expected"]:
                     now = self.now()
@@ -433,6 +437,8 @@ class Session:
                     ),
                     key=lambda n: (n.occurred, n.id),
                 )
+                from ..plugins.diary_recall import review_diary
+
                 cap = BUDGETS[self.chat_level]
                 try:
                     result = review_diary(
@@ -469,55 +475,9 @@ class Session:
                     now=now,
                     expected=args["head"],
                 )
-            if op == "event_example":
-                from ..plugins.event_example import load_example
-
-                check(
-                    self.demo
-                    and horizon == Horizon(now, now)
-                    and set(args) == {"op", "config", "head", "phase", "token"}
-                    and args["phase"] in PHASES
-                    and self.summary()["event_example"] == args["phase"],
-                    "request",
-                )
-                result = load_example(
-                    e,
-                    expected=args["head"],
-                    token=args["token"],
-                    now=now,
-                    phase=args["phase"],
-                )
-                self._loaded_examples.add("event_" + args["phase"])
-                return asdict(result)
-            if op == "episode_example":
-                from ..plugins.episode_example import load_example
-
-                check(
-                    self.demo and set(args) == {"op", "config", "head", "token"},
-                    "request",
-                )
-                result = load_example(
-                    e, expected=args["head"], token=args["token"], now=now
-                )
-                self._loaded_examples.add(op)
-                return result
-            if op in ("contact_example", "life_example", "planner_example"):
-                if op == "planner_example":
-                    from ..plugins.planner_example import load_example
-                elif op == "contact_example":
-                    from ..plugins.contact_example import load_example
-                else:
-                    from ..plugins.life_example import load_example
-
-                check(
-                    self.demo and set(args) == {"op", "config", "head", "token"},
-                    "request",
-                )
-                receipt = load_example(
-                    e, expected=args["head"], token=args["token"], now=now
-                )
-                self._loaded_examples.add(op)
-                return asdict(receipt)
+            if op in _EXAMPLES:
+                check(horizon == Horizon(now, now), "request")
+                return self._example(args, e, now)
             if op == "work":
                 from ..workflow import run
 
@@ -532,6 +492,8 @@ class Session:
             if op in ("skill", "packet"):
                 check(horizon == Horizon(now, now), "historical")
             if op == "reading":
+                from ..plugins import reading
+
                 request = reading.Request(
                     sequence(args["targets"]),
                     args["items"],
@@ -561,6 +523,9 @@ class Session:
                 reads = args["reads"]
                 check(type(reads) is int and 0 <= reads <= 3, "budget")
                 phrase = args["phrase"]
+                from framework.review_bundle import Budget
+                from ..plugins.handover import handover
+
                 nodes, leaves = e.bundle(
                     handover(signed=args["signed"]),
                     Budget(reads, 4, 1, 2),
@@ -580,6 +545,8 @@ class Session:
                         return {"status": "blocked", **source}
                     check(picked == sequence(args["picked"]), "selection")
                     # A separate, requested read. Never use a previous delivery flag as presence.
+                    from ..plugins.context import Request as ContextRequest, prepare
+
                     req = ContextRequest(
                         e.scope, phrase, picked, max_bytes=args["capacity"]
                     )
@@ -618,6 +585,43 @@ class Session:
                 result = self._inspect(args, op, e, view, horizon, now)
             e.validate(view)
             return result
+
+    def _example(self, args, engine, now):
+        """功能名：按用户选择加载一组练习材料。
+        适用条件：已核对当前配置和查阅时点，且确为内存练习会话。
+        子功能：核对动作、参数和事件进度后再加载对应脚本，成功后才登记练习步骤。
+        不适用条件：正式会话不装入示例，不从输入拼接导入位置。
+        """
+        op = args["op"]
+        check(self.demo and op in _EXAMPLES, "request")
+        fields = {"op", "config", "head", "token"}
+        check(set(args) == (fields | {"phase"} if op == "event_example" else fields), "request")
+        options = {"expected": args["head"], "token": args["token"], "now": now}
+        marker = op
+        if op == "event_example":
+            phase = args.get("phase")
+            check(
+                type(phase) is str
+                and self.summary(instant=now)["event_example"] == phase,
+                "request",
+            )
+            from ..plugins.event_example import load_example
+
+            options["phase"] = phase
+            marker = "event_" + phase
+        elif op == "episode_example":
+            from ..plugins.episode_example import load_example
+        elif op == "planner_example":
+            from ..plugins.planner_example import load_example
+        elif op == "contact_example":
+            from ..plugins.contact_example import load_example
+        elif op == "life_example":
+            from ..plugins.life_example import load_example
+        else:
+            raise Rejected("request")
+        result = load_example(engine, **options)
+        self._loaded_examples.add(marker)
+        return result if op == "episode_example" else asdict(result)
 
     def _activity(self, view):
         """功能名：打开本次工作台可用的搜索记录。
@@ -932,6 +936,8 @@ class Session:
             }
         review = Review(view)
         if op == "detail":
+            from ..plugins.trust import inspect_chain
+
             k = args["id"]
             check(key(k) and k in view.editions, "missing_target")
             row = view.editions[k]
