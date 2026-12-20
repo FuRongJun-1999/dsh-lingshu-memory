@@ -23,6 +23,7 @@ function fixture(options = {}) {
     plugin(_, config) {
       if (!config) return { dispose() {} };
       ++opened;
+      options.open?.(config.args);
       this.journal = config.args[config.args.indexOf("--session") + 1];
       const pending = Promise.resolve(options.start?.());
       return Object.assign(pending, { dispose() { ++closed; } });
@@ -121,4 +122,26 @@ test("换账户时扣留旧响应，复查新授权", async () => {
   assert.equal((await f.read(a)).journal, "B");
   await f.unload();
   assert.deepEqual(f.stats(), [2, 2, 2]);
+});
+
+test("发布库由冻结的宿主授权绑定，退出项目后重开更窄的连接", async () => {
+  const opened = [];
+  const f = fixture({ open: args => opened.push(args) });
+  const a = f.bind("one", "A");
+  const grant = { ...f.grants.get(a), scopeHome: "/pub", domain: "team" };
+  for (const readScopes of [["public"], Object.freeze(["session:B"]), Object.freeze(["public", "public"])]) {
+    f.grants.set(a, Object.freeze({ ...grant, readScopes }));
+    await assert.rejects(f.read(a));
+  }
+  assert.equal(opened.length, 0);
+  f.grants.set(a, Object.freeze({ ...grant, readScopes: Object.freeze(["project:p", "public"]) }));
+  await f.read(a);
+  f.grants.set(a, Object.freeze({ ...grant, readScopes: Object.freeze(["public"]) }));
+  await f.read(a);
+  assert.deepEqual(opened[0].slice(-8), ["--scope-home", "/pub", "--domain", "team",
+    "--read-scope", "project:p", "--read-scope", "public"]);
+  assert.deepEqual(opened[1].slice(-6), ["--scope-home", "/pub", "--domain", "team",
+    "--read-scope", "public"]);
+  assert.equal(opened[1].includes("project:p"), false);
+  await f.unload();
 });
