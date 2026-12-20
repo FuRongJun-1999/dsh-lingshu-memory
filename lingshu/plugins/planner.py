@@ -3,7 +3,7 @@
 from dataclasses import asdict
 from datetime import datetime, time, timedelta
 
-from ..kernel import Change, Horizon, Ledger, Note, View
+from ..kernel import Change, Horizon, Note, View
 from ..kernel.ledger import digest, scheduled
 from ..kernel.model import check, key
 from . import planning_rules as rules
@@ -404,21 +404,18 @@ def run(engine, action, args, *, expected, now):
         "assess_plan": ({"target", "version", "previous", "result", "token"}, set()),
     }[action]
     check(required <= args.keys() <= required | optional, "fields")
-    log = engine._load()
-    if action != "planner":
-        receipt = log.lookup(args["token"])
-        if receipt["status"] == "committed":
-            index = receipt["revision"] - 1
-            now = log.commits[index].known
-            log = Ledger(log.scope, log.commits[:index])
-    check(log.head == expected, "stale_snapshot")
-    view = View(log, Horizon(now, now), engine.registry.enabled)
-    board = Board(view)
     if action == "planner":
-        result = board.read(log, now)
+        log = engine._load()
+        check(log.head == expected, "stale_snapshot")
+        view = View(log, Horizon(now, now), engine.registry.enabled)
+        result = Board(view).read(log, now)
         engine.validate(view)
         return result
-    changes = _write(board, action, args, now)
     return asdict(
-        engine.submit(changes, expected=expected, token=args["token"], known=now)
+        engine.submit_edit(
+            lambda base: _write(Board(base.view), action, args, base.known),
+            expected=expected,
+            token=args["token"],
+            known=now,
+        )
     )

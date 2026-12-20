@@ -3,7 +3,7 @@
 from collections import defaultdict, deque
 from dataclasses import asdict, dataclass
 
-from ..kernel import Change, Horizon, Ledger, View
+from ..kernel import Change
 from ..kernel.model import check, key, text
 from .catalog_records import annotation, decode
 from .changes import _OPT_OUT
@@ -227,15 +227,18 @@ def run(engine, action, args, *, expected, now):
         else {"source", "target", "relation", "previous"}
     )
     check(set(args) == fields and key(args["token"]), "fields")
-    log = engine._load()
-    receipt = log.lookup(args["token"])
-    if receipt["status"] == "committed":
-        index = receipt["revision"] - 1
-        now = log.commits[index].known
-        log = Ledger(log.scope, log.commits[:index])
-    check(expected == log.head, "stale_snapshot")
-    view = View(log, Horizon(now, now), engine.registry.enabled)
-    change = Register(view, args["event"]).edit(view, action, args, now)
+
+    def build_link(base):
+        """功能名：在同一版本核对关系的两端。
+        适用条件：已确认要登记、更正或撤销的事项关系。
+        子功能：用提交前的登记表和首次登记时刻重建变更。
+        不适用条件：不借关系取得其他事项的资料。
+        """
+        book = Register(base.view, args["event"])
+        return (book.edit(base.view, action, args, base.known),)
+
     return asdict(
-        engine.submit((change,), expected=expected, token=args["token"], known=now)
+        engine.submit_edit(
+            build_link, expected=expected, token=args["token"], known=now
+        )
     )

@@ -2,7 +2,7 @@
 
 from dataclasses import asdict, replace
 
-from ..kernel import Change, Horizon, Ledger, View
+from ..kernel import Change, Horizon
 from ..kernel.ledger import canonical
 from ..kernel.model import check, key, text
 from ..kernel.proof import closure
@@ -252,41 +252,44 @@ def _edit(engine, action, args, expected, now):
     不适用条件：不自动核准候选，不把旧单指向新规则，不把操作标记当成权限。
     """
     event, token = args["event"], args["token"]
-    log = engine._load()
-    receipt = log.lookup(token)
-    replay = receipt["status"] == "committed"
-    if replay:
-        i = receipt["revision"] - 1
-        now = log.commits[i].known
-        log = Ledger(log.scope, log.commits[:i])
-    check(log.head == expected, "stale_snapshot")
-    view = View(log, Horizon(now, now), engine.registry.enabled)
-    check(KIND in view.enabled, "unavailable")
-    if action == "retire_checklist":
-        _sheet(view, event, args["id"])
-        edit = Change("withdraw", args["id"])
-    else:
-        name, needs = args["name"], _needs(args["needs"])
-        check(text(name, 48) and name.strip() == name, "checklist_fields")
-        previous, at = args.get("previous"), now
-        if previous is not None:
-            row, _ = _sheet(view, event, previous)
-            at = row.note.occurred
-        check(
-            all(
-                row.note.id == previous or clean(row.note.title) != clean(name)
-                for row, _ in _sheets(view, event)
-            ),
-            "checklist_name",
-        )
-        if not replay:
-            _, decisions, _ = _resolve(engine, view, event, needs)
-            for need, decision in zip(needs, decisions, strict=True):
-                if "pin" in need:
-                    check(decision == ("found", need["pin"]), "checklist_pin")
-        body = {"parts": _bindings(view), "needs": needs}
-        edit = annotation(view.scope, token, *KIND, name, event, at, body, previous)
-    return asdict(engine.submit((edit,), expected=expected, token=token, known=now))
+
+    def build_checklist(base):
+        """功能名：重建核对单的控制记录。
+        适用条件：内核已核对原版和提交令牌。
+        子功能：按原版核对名称和前版，首次提交还要检查指定证据。
+        不适用条件：复算历史回执不能证明指定证据今天仍然可读。
+        """
+        view = base.view
+        check(KIND in view.enabled, "unavailable")
+        if action == "retire_checklist":
+            _sheet(view, event, args["id"])
+            edit = Change("withdraw", args["id"])
+        else:
+            name, needs = args["name"], _needs(args["needs"])
+            check(text(name, 48) and name.strip() == name, "checklist_fields")
+            previous, at = args.get("previous"), base.known
+            if previous is not None:
+                row, _ = _sheet(view, event, previous)
+                at = row.note.occurred
+            check(
+                all(
+                    row.note.id == previous or clean(row.note.title) != clean(name)
+                    for row, _ in _sheets(view, event)
+                ),
+                "checklist_name",
+            )
+            if not base.replay:
+                _, decisions, _ = _resolve(engine, view, event, needs)
+                for need, decision in zip(needs, decisions, strict=True):
+                    if "pin" in need:
+                        check(decision == ("found", need["pin"]), "checklist_pin")
+            body = {"parts": _bindings(view), "needs": needs}
+            edit = annotation(view.scope, token, *KIND, name, event, at, body, previous)
+        return (edit,)
+
+    return asdict(
+        engine.submit_edit(build_checklist, expected=expected, token=token, known=now)
+    )
 
 
 def run(engine, action, args, *, expected, now):

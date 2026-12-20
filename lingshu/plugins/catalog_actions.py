@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 
-from ..kernel import Change, Horizon, Ledger, Query, View
+from ..kernel import Change, Query
 from ..kernel.ledger import canonical, sequence
 from ..kernel.model import check, key, keys
 from .catalog import checked
@@ -22,6 +22,11 @@ from .search import MATCH_MODES
 
 
 def _recipe(raw):
+    """功能名：核对可保存的检索条件。
+    适用条件：持有人同时提供过滤条件、词句、模式、次序和历史开关。
+    子功能：按查询与目录规则校验，拒绝全空搜索，检查规范化结果的字符上限。
+    不适用条件：不执行检索，不能把未知的模式换成默认值。
+    """
     check(
         type(raw) is dict
         and set(raw) == {"filters", "phrase", "mode", "order", "history"}
@@ -45,7 +50,11 @@ def _recipe(raw):
 
 
 def saved(view):
-    """Explicitly saved words belong to the owner. Don't revive disabled scopes."""
+    """功能名：列出当前可复用的常用搜索。
+    适用条件：给定持有人视图和本次启用的部件。
+    子功能：从未归档的有效控制记录还原语句，只保留部件集合与本次相同的保存项。
+    不适用条件：不恢复停用范围，不表示旧结果今天仍然可读。
+    """
     current = {p for p, _ in view.enabled}
     result = []
     for row in view.controls:
@@ -66,6 +75,11 @@ def saved(view):
 
 
 def _edit(view, token, data, log):
+    """功能名：依持有人指令生成一项目录变更。
+    适用条件：已有提交前视图、原账本、操作令牌和明确动作。
+    子功能：重编时核对原件及分类编号，保存搜索时检查名称和范围，撤下时只处理可见的保存项。
+    不适用条件：不自行提交，不修改原件，不把移除搜索解释为撤回其中的记忆。
+    """
     check(type(data) is dict and "action" in data, "request")
     action = data["action"]
     if action == "refile":
@@ -114,14 +128,16 @@ def _edit(view, token, data, log):
 
 
 def edit(engine, *, token, data, now, expected):
-    """Recreate the exact batch on retry. The ledger still compares every field."""
-    log = engine._load()
-    status = log.lookup(token)
-    if status["status"] == "committed":
-        i = status["revision"] - 1
-        now = log.commits[i].known
-        log = Ledger(log.scope, log.commits[:i])
-    check(log.head == expected, "stale_snapshot")
-    view = View(log, Horizon(now, now), engine.registry.enabled)
-    change = _edit(view, token, data, log)
-    return asdict(engine.submit((change,), expected=expected, token=token, known=now))
+    """功能名：原子提交编目或常用搜索变更。
+    适用条件：持有人提供预期账本版本、令牌、请求和登记时间。
+    子功能：由内核复原提交前状态，重建变更，再由存储端核对整批内容并交付回执。
+    不适用条件：不把同一令牌视为相同意图，不向查询者返回重试用的历史。
+    """
+    return asdict(
+        engine.submit_edit(
+            lambda base: (_edit(base.view, token, data, base.ledger),),
+            expected=expected,
+            token=token,
+            known=now,
+        )
+    )
