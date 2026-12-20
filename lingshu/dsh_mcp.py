@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import json
 from datetime import datetime, timezone
+from itertools import islice, zip_longest
 from pathlib import Path
 
 from .desktop import session_for
@@ -22,22 +23,99 @@ def directory(home, session):
     return home / hashlib.sha256(session.encode()).hexdigest()
 
 
+def scope_directory(home, domain, scope):
+    """功能名：定位独立发布库。
+    适用条件：宿主指定域、发布根目录和一个已授权范围。
+    子功能：区分域、范围类型及对象，目录与任何私有会话分开。
+    不适用条件：编号不能证明成员资格，也不从域名推断公开权限。
+    """
+    check(
+        isinstance(home, Path)
+        and home.is_absolute()
+        and key(domain)
+        and type(scope) is str,
+        "binding",
+    )
+    kind, _, subject = scope.partition(":")
+    check(
+        scope == "public" or (kind in ("shared", "project", "self") and key(subject)),
+        "binding",
+    )
+    digest = hashlib.sha256(f"{domain}:{scope}".encode()).hexdigest()
+    return home / ("scope-" + digest)
+
+
+def _matches(view, label, namespace, term, exact):
+    """功能名：从一份工作台挑出可交付的原文。
+    适用条件：已有当前双时间视图和绑定范围。
+    子功能：复用可读集合，发布库引用按范围隔离，私库沿用原有编号。
+    不适用条件：不向外提供发布目录、原始内部编号或管理记录。
+    """
+    allowed = view.readable()
+    needle = term if exact else term.casefold()
+    for id, row in reversed(view.editions.items()):
+        n = row.note
+        if id not in allowed or (not exact and needle not in n.body.casefold()):
+            continue
+        if label == "session":
+            if (n.source, n.part, n.kind) != (namespace, "diary", "message"):
+                continue
+            ref = id
+            source = namespace
+        else:
+            if n.role == "control":
+                continue
+            source = (
+                "src-" + hashlib.sha256(f"{namespace}:{n.source}".encode()).hexdigest()
+            )
+            # 同名发布库重建后，旧引用不能悄悄指向同号的新正文。
+            stamp = f"{source}:{id}:{row.known.isoformat()}:{n.body}"
+            ref = "pub-" + hashlib.sha256(stamp.encode()).hexdigest()
+        if not exact or ref == term:
+            yield {
+                "id": ref,
+                "content": n.body,
+                "origin": n.origin,
+                "source": source,
+                "scope": label,
+                "part": n.part,
+                "kind": n.kind,
+            }
+
+
+def _interleave(streams):
+    """功能名：轮流选取命中项。适用条件：每路可迭代。子功能：跳过空路。不适用条件：不裁定真假。"""
+    for row in zip_longest(*streams):
+        yield from (item for item in row if item is not None)
+
+
 class Channel:
-    def __init__(self, home, session, *, writable=False):
-        """功能名：绑定私有日记。
-        适用条件：宿主已初始化当前会话。
-        子功能：打开现有账本，限定来源和写入开关。
-        不适用条件：不得从缺失账本回退到默认库。
+    def __init__(
+        self, home, session, *, writable=False, scope_home=None, domain=None, scopes=()
+    ):
+        """功能名：绑定一份私库和显式授权的发布库。
+        适用条件：所有工作台均已初始化，范围由可信宿主选定。
+        子功能：限定私库写入，拒绝重复、超额或不完整范围。
+        不适用条件：任一库缺失时不回退，不改变其他库的内容。
         """
-        self.engine = session_for("open", directory(home, session)).engine()
+        check(type(scopes) is tuple and len(scopes) <= 8, "binding")
+        check(scopes or (scope_home is None and domain is None), "binding")
+        paths = [scope_directory(scope_home, domain, s) for s in scopes]
+        check(len(set(paths)) == len(paths), "binding")
+        folder = directory(home, session)
+        self.engine = session_for("open", folder).engine()
         self.writable = writable
-        self.source = "dsh-" + directory(home, session).name
+        self.source = "dsh-" + folder.name
+        self.publications = tuple(
+            (s.partition(":")[0], p.name, session_for("open", p).engine())
+            for s, p in zip(scopes, paths)
+        )
 
     def call(self, name, args):
         """功能名：记录工具陈述或查阅当前会话。
-        适用条件：只处理当前连接的日记消息。
+        适用条件：私库限本通道日记，发布库限已授权范围。
         子功能：按令牌重放，读取前过滤可用原件，交付前核对版本。
-        不适用条件：不证明陈述属实，不发送归档、撤回或其他来源的记录。
+        不适用条件：不证明陈述属实，不发送归档、撤回或未授权记录。
         """
         check(type(args) is dict, "arguments")
         now = datetime.now(timezone.utc)
@@ -85,28 +163,22 @@ class Channel:
             else type(term) is str and term.strip() and len(term) <= 128,
             "term",
         )
-        allowed = view.readable()
-        hits = []
-        for id, row in reversed(view.editions.items()):
-            n = row.note
-            if id not in allowed or (n.source, n.part, n.kind) != (
-                self.source,
-                "diary",
-                "message",
-            ):
-                continue
-            if id == term if exact else term.casefold() in n.body.casefold():
-                hits.append(
-                    {
-                        "id": id,
-                        "content": n.body,
-                        "origin": n.origin,
-                        "source": n.source,
-                    }
-                )
-                if len(hits) > 5:
-                    break
-        self.engine.validate(view)
+        snapshots = [(self.engine, view)]
+        groups = {"session": [_matches(view, "session", self.source, term, exact)]}
+        for label, namespace, engine in self.publications:
+            other = engine.snapshot(view.horizon)
+            snapshots.append((engine, other))
+            groups.setdefault(label, []).append(
+                _matches(other, label, namespace, term, exact)
+            )
+        ordered = [
+            _interleave(groups[label])
+            for label in ("session", "shared", "project", "public", "self")
+            if label in groups
+        ]
+        hits = list(islice(_interleave(ordered), 6))
+        for engine, snapshot in snapshots:
+            engine.validate(snapshot)
         return {"hits": hits[:5], "truncated": len(hits) > 5}
 
 
@@ -122,10 +194,10 @@ async def serve(channel):
 
     specs = {
         "memory_read": (
-            "按原文片段查本会话工具陈述，最多五条。陈述不代表事实。",
+            "按原文片段查私有日记与授权发布库，最多五条。陈述不代表事实。",
             ["query"],
         ),
-        "memory_get": ("按编号核对本会话当前可读的工具陈述。", ["id"]),
+        "memory_get": ("按编号核对当前授权可读的记录。", ["id"]),
     }
     if channel.writable:
         specs["memory_write"] = (
@@ -173,25 +245,51 @@ async def serve(channel):
 
 
 def main():
-    """功能名：准备或启动私有通道。
+    """功能名：初始化工作台或启动授权通道。
     适用条件：可信宿主提供本地根目录和会话。
     子功能：单独初始化，正常启动只打开已有库。
     不适用条件：不接管旧库，不接受运行中切换会话。
     """
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--home", type=Path, required=True)
-    p.add_argument("--session", required=True)
+    p.add_argument("--session")
+    p.add_argument("--domain")
+    p.add_argument("--scope-home", type=Path)
+    p.add_argument("--read-scope", action="append", default=[])
     group = p.add_mutually_exclusive_group()
     group.add_argument("--init", action="store_true")
+    group.add_argument("--init-scope")
     group.add_argument("--write", action="store_true")
     a = p.parse_args()
-    if a.init:
-        folder = directory(a.home, a.session)
+    if a.init or a.init_scope is not None:
+        if (
+            a.read_scope
+            or a.scope_home is not None
+            or (a.init and a.domain is not None)
+            or (not a.init and a.session is not None)
+        ):
+            p.error("初始化只能选择一个目标库")
+        folder = (
+            directory(a.home, a.session)
+            if a.init
+            else scope_directory(a.home, a.domain, a.init_scope)
+        )
         folder.mkdir(mode=0o700)
         session_for("create", folder)
         print(folder)
         return
-    asyncio.run(serve(Channel(a.home, a.session, writable=a.write)))
+    asyncio.run(
+        serve(
+            Channel(
+                a.home,
+                a.session,
+                writable=a.write,
+                scope_home=a.scope_home,
+                domain=a.domain,
+                scopes=tuple(a.read_scope),
+            )
+        )
+    )
 
 
 if __name__ == "__main__":

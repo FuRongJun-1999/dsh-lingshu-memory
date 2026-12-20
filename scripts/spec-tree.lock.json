@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "22154fe2d8d5a73c371042e104deba47c50393c36e63844c65e40566eef7c18a",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "c6a45f9e25bfb5263c3fcfbcba0294d95030128355bab2ed9dc432bd26a90405",
+    "context_acceptance.json": "fb946c432ac2ee3168cb55fa57556c6ff639dd6e4938b9f90732c3dedbd84dab",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "b80977c8787e119e23bf9ba0347dd446a12fe46881486290758484da96de0c70",
-  "reason": "Pin DSH host session regression tests."
+  "previous_sha256": "2dc91e8603ee4773bf256e0af911747c20e698d13503c90f5adf5cea98afe861",
+  "reason": "Pin DSH publication scope and private session tests."
 }

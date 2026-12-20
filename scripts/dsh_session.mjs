@@ -1,11 +1,37 @@
 /**
+ * 功能名：翻译宿主的发布库授权。
+ * 适用条件：授权由宿主冻结，范围只在启动时指定。
+ * 子功能：限制域、标识、个数和重复项，缺省只接私库。
+ * 不适用条件：不能据此推断读者身份、项目资格或自我归属。
+ */
+function publicationArgs({ scopeHome, domain, readScopes }) {
+  if (scopeHome === undefined && domain === undefined && readScopes === undefined) return [];
+  const key = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/;
+  if (typeof scopeHome !== "string" || !scopeHome ||
+      typeof domain !== "string" || !key.test(domain) ||
+      !Array.isArray(readScopes) || !Object.isFrozen(readScopes) ||
+      !readScopes.length || readScopes.length > 8 ||
+      new Set(readScopes).size !== readScopes.length) throw new Error("invalid_scopes");
+  const args = ["--scope-home", scopeHome, "--domain", domain];
+  for (const scope of readScopes) {
+    if (typeof scope !== "string" ||
+        !/^(public|(self|shared|project):[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95})$/.test(scope))
+      throw new Error("invalid_scopes");
+    args.push("--read-scope", scope);
+  }
+  return args;
+}
+
+/**
  * 功能名：为一份已注册的 DSH 会话开设私有工作台通道。
  * 适用条件：可信宿主提供 DSH 模块、独立账户目录、真实会话对象及同步授权函数。
  * 子功能：私有执行器、逐次核对会话及授权、交付前复查、断开时释放插件。
  * 不适用条件：不向全局工具表注册，不接受模型提供的身份，不撤销已经提交的写入。
  */
 export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
-                              { sessions, bound, authorize, python, home, journal, write = false }) {
+                              { sessions, bound, authorize, python, home, journal, write = false,
+                                scopeHome, domain, readScopes }) {
+  const publications = publicationArgs({ scopeHome, domain, readScopes });
   const id = bound?.id;
   const fibers = [];
   let closed = false;
@@ -34,7 +60,7 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
     const connection = inner.plugin(Mcp, {
       transport: "stdio", serverName: "lingshu", command: python,
       args: ["-I", "-B", "-m", "lingshu.dsh_mcp", "--home", home,
-             "--session", journal ?? id, ...(write === true ? ["--write"] : [])],
+             "--session", journal ?? id, ...publications, ...(write === true ? ["--write"] : [])],
       startupTimeoutMs: 15000, toolCallTimeoutMs: 10000,
       closeTimeoutMs: 4000, failOnStartupError: true,
     });
@@ -138,6 +164,7 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
       entry.ready = connect(modules, {
         sessions: ctx.sessions, bound: grant.session, python, home: grant.home,
         journal: grant.journal, write: write === true && grant.write === true,
+        scopeHome: grant.scopeHome, domain: grant.domain, readScopes: grant.readScopes,
         authorize: () => active.get(agent) === entry &&
           valid(agent, grant) && resolve(agent) === grant,
       });
@@ -167,8 +194,8 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
   }
 
   const specs = [
-    ["read", ["query"], "按原文片段查本会话日记，工具陈述仅供核对。"],
-    ["get", ["id"], "按编号读取当前会话可读原文。"],
+    ["read", ["query"], "按原文片段查私有日记和授权发布库，按 scope 区分来源。命中仅供核对。"],
+    ["get", ["id"], "按编号读取当前授权可读原文。"],
   ];
   if (write === true) specs.push(["write", ["token", "content"], "获准后保存工具陈述。重试沿用令牌和原文。"]);
   try {
