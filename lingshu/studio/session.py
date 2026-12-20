@@ -20,6 +20,7 @@ from ..plugins import catalog_actions, heat, heat_actions, reading, work_records
 from ..plugins._chat_budget import BUDGETS
 from ..plugins.diary_recall import review_diary
 from ..plugins.catalog import Catalog, CatalogIndex, checked
+from ..plugins.auto_filing import complete_filing
 from ..plugins.catalog_records import Files, Filing, check_headings, file_change
 from ..plugins.contact_records import NETWORK_KINDS as CONTACT_KINDS
 from ..plugins.context import Request as ContextRequest
@@ -323,17 +324,22 @@ class Session:
             e = self.engine(args.get("mode", "related") if op == "find" else "related")
             if op == "write":
                 check(
-                    set(args) - {"filing"}
+                    set(args) - {"filing", "auto_file"}
                     == {"op", "config", "expected", "token", "change"},
                     "request",
                 )
                 c = change_from(args["change"])
                 check(not c.note or c.note.role != "control", "control")
                 changes = (c,)
-                if "filing" in args:
+                auto = args.get("auto_file", False)
+                check(type(auto) is bool, "request")
+                if "filing" in args or auto:
                     check(c.note is not None, "filing")
-                    filing = Filing.from_data(args["filing"])
-                    changes += (file_change(e.scope, args["token"], c.note, filing),)
+                    filing = Filing.from_data(args.get("filing", {}))
+                    if auto:
+                        filing = complete_filing(c.note, filing)
+                    if filing != Filing() or "filing" in args:
+                        changes += (file_change(e.scope, args["token"], c.note, filing),)
                 # The only local actor is the operator of this session.
                 # Never rebind unseen references across disabled shelves.
                 log = e._load()

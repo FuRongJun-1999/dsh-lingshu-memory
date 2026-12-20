@@ -15,7 +15,9 @@ from .adapters.dsh_access import current
 from .desktop import session_for
 from .kernel import Change, Horizon, Note, Rejected
 from .kernel.model import check, key, parse_time
+from .plugins.auto_filing import complete_filing
 from .plugins.catalog_records import Files, Filing, file_change
+from .plugins.cue_index import CueIndex
 from .plugins.recall_cues import CueQuery
 
 
@@ -51,6 +53,16 @@ def scope_directory(home, domain, scope):
     return home / ("scope-" + digest)
 
 
+def _eligible(note, label, namespace):
+    """功能名：限定可检索原件。适用条件：范围已绑定。
+    子功能：建表和交付都限制私库的来源和类型。不适用条件：管理记录不进入检索。
+    """
+    return note.role != "control" and (
+        label != "session"
+        or (note.source, note.part, note.kind) == (namespace, "diary", "message")
+    )
+
+
 def _matches(
     view,
     label,
@@ -62,6 +74,7 @@ def _matches(
     account=None,
     query=None,
     filings=None,
+    candidates=None,
 ):
     """功能名：从一份工作台挑出可交付的原文。
     适用条件：已有当前双时间视图和绑定范围。
@@ -71,17 +84,12 @@ def _matches(
     if allowed is None:
         allowed = view.readable()
     needle = term if exact else term.casefold()
-    for id, row in reversed(view.editions.items()):
-        n = row.note
+    for id in reversed(view.editions) if candidates is None else candidates:
         if id not in allowed:
             continue
-        if label == "session" and (n.source, n.part, n.kind) != (
-            namespace,
-            "diary",
-            "message",
-        ):
-            continue
-        if n.role == "control":
+        row = view.editions[id]
+        n = row.note
+        if not _eligible(n, label, namespace):
             continue
         score = query.score(n.body, filings.get(id)) if query else 0
         if not exact and (not score if query else needle not in n.body.casefold()):
@@ -154,6 +162,7 @@ class Channel:
         domain=None,
         scopes=(),
         indexed=False,
+        auto_file=False,
         writer_role="",
     ):
         """功能名：绑定一份私库和显式授权的发布库。
@@ -172,7 +181,10 @@ class Channel:
         self.engine = session_for("open", folder).engine()
         self.writable = writable
         check(type(indexed) is bool and (not writer_role or writable), "binding")
-        self.indexed = indexed
+        check(type(auto_file) is bool and (not auto_file or writable), "binding")
+        self.auto_file = auto_file
+        self.indexed = indexed or auto_file
+        self._indexes = {}
         self.writer_role = Filing(identity=writer_role).identity
         self.source = "dsh-" + folder.name
         self.publications = tuple(
@@ -231,6 +243,8 @@ class Channel:
                 "filing",
             )
             filing = Filing.from_data(dict(raw, identity=self.writer_role))
+            if self.auto_file:
+                filing = complete_filing(note, filing)
             changes = (Change("add", note=note),)
             if filing != Filing():
                 changes += (file_change(view.scope, token, note, filing),)
@@ -247,6 +261,26 @@ class Channel:
         result = self._query(view, exact, args)
         self._static_only()
         return result
+
+    def _candidates(self, view, label, namespace, allowed, filings, query):
+        """功能名：按库复用本连接的倒排表。适用条件：已求出可读原件及编目交集。
+        子功能：按账本版本、读取集合及有效编目替换旧表，连接关闭即可丢弃。
+        不适用条件：不能跳过本轮查权、版本复核或用于编号回读。
+        """
+        slot = (label, namespace)
+        state = (view.head, frozenset(allowed), frozenset(filings.items()))
+        previous = self._indexes.get(slot)
+        if previous is None or previous[0] != state:
+            self._indexes.pop(slot, None)
+            index = CueIndex(
+                (key, row.note.body, filings.get(key))
+                for key, row in reversed(view.editions.items())
+                if key in allowed and _eligible(row.note, label, namespace)
+            )
+            self._indexes[slot] = (state, index)
+        else:
+            index = previous[1]
+        return index.candidates(query)
 
     def _query(
         self,
@@ -307,6 +341,11 @@ class Channel:
                     account=self.account if access else None,
                     query=query,
                     filings=filings,
+                    candidates=self._candidates(
+                        other, label, namespace, allowed, filings, query
+                    )
+                    if query
+                    else None,
                 )
             )
         ordered = [
@@ -382,6 +421,8 @@ class ManagedChannel(Channel):
             access.revision > self.access.revision or access.stamp == self.access.stamp,
             "stale_access",
         )
+        if self.access.stamp != access.stamp:
+            self._indexes.clear()
         self.access = access
         return access
 
@@ -553,6 +594,9 @@ def main():
     p.add_argument("--home", type=Path, required=True)
     p.add_argument("--session")
     p.add_argument("--indexed", action="store_true", help="启用原文与编目联合检索")
+    p.add_argument(
+        "--auto-file", action="store_true", help="可写私库自动补编目并开启联合检索"
+    )
     p.add_argument("--writer-role", default="", help="宿主提供的记录角色，只用于检索")
     p.add_argument("--account")
     p.add_argument("--subject")
@@ -564,6 +608,8 @@ def main():
     group.add_argument("--init-scope")
     group.add_argument("--write", action="store_true")
     a = p.parse_args()
+    if a.auto_file and not a.write:
+        p.error("自动编目仅适用于可写通道")
     if a.writer_role and not a.write:
         p.error("记录角色仅适用于可写通道")
     if a.account is not None or a.subject is not None:
@@ -609,6 +655,7 @@ def main():
                 a.home,
                 a.session,
                 writable=a.write,
+                auto_file=a.auto_file,
                 indexed=a.indexed,
                 writer_role=a.writer_role,
                 scope_home=a.scope_home,

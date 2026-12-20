@@ -58,6 +58,24 @@ def _covered(q, fields):
     return len(q) in ends
 
 
+def cue_fields(filing):
+    """功能名：列出检索字段。适用条件：可读版本的编目。
+    子功能：索引和逐条核对使用同一份字段清单。不适用条件：不读取授权标签或审计信息。
+    """
+    if filing is None:
+        return ()
+    return tuple(
+        clean(s)
+        for s in (
+            filing.function_name,
+            filing.identity,
+            *filing.purposes,
+            *filing.aliases,
+        )
+        if s
+    )
+
+
 class CueQuery:
     def __init__(self, phrase):
         """功能名：准备候选问法。适用条件：本轮主动查证。子功能：保留原问、精简问法和一次词表对齐。不适用条件：不改原文或递归扩词。"""
@@ -77,20 +95,7 @@ class CueQuery:
         body = clean(body)
         if _contains(self.raw, body):
             return 5
-        cues = (
-            ()
-            if filing is None
-            else tuple(
-                clean(s)
-                for s in (
-                    filing.function_name,
-                    filing.identity,
-                    *filing.purposes,
-                    *filing.aliases,
-                )
-                if s
-            )
-        )
+        cues = cue_fields(filing)
         if any(_contains(self.raw, s) for s in cues):
             return 4
         fields = (body, *cues)

@@ -517,6 +517,22 @@ class BrowserTests(unittest.TestCase):
         expect(self.q(".record")).to_have_count(0)
         expect(self.q(".cat-stats b")).to_have_text(["33", "0", "0", "0"])
 
+    def test_auto_filing_on_save(self):
+        self._recall_store()
+        self.edit_new("diary", "event", "服务通知", "阅览室周一闭馆。", "公告")
+        self.q("#write-filing summary").click()
+        self.q("[name=auto_file]").check()
+        self.q("[name=cat-purposes]").fill("手工归档")
+        self.submit()
+        self.nav("search")
+        self._search("不开门")
+        expect(self.q(".record")).to_have_count(1)
+        self.q(".record").click()
+        expect(self.q(".cat-metadata")).to_contain_text("手工归档")
+        expect(self.q(".cat-metadata")).to_contain_text("不开门")
+        self.q("#refile summary").click()
+        expect(self.q("[name=cat-identity]")).to_have_value("")
+
     def test_catalog_write_reuse_refile_without_replacing_original(self):
         self._recall_store()
         self.edit_new("diary", "event", "藏品入库", "核对编号与原件。", "库房")
@@ -791,7 +807,7 @@ class BrowserTests(unittest.TestCase):
                 "pool selected ranked results browse matchHint outside save saved name forget "
                 "upgrade confirm cancel store savedHint saveDone forgetDone open close help edit "
                 "editHint new skip add itemName conversation collections examples purposeHint "
-                "functionName writerRole aliases aliasHint "
+                "functionName writerRole aliases aliasHint autoFile autoFileHint "
                 "terms extraTags savedEdit loading again bind moreInfo clearKeyword clearDate "
                 "choosePeople"
             ),

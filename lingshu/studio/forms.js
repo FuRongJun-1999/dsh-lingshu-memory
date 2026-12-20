@@ -155,6 +155,8 @@ export function mountForm({
   <details id="write-filing" class="block" ${part.filing ? '' : 'hidden'}>
     <summary>${h(help.catalog.edit)} · ${h(help.catalog.moreInfo)}</summary>
     ${upgradeNote(data, help.catalog)}
+    <label class="check"><input type="checkbox" name="auto_file">${h(help.catalog.autoFile)}</label>
+    <small>${h(help.catalog.autoFileHint)}</small>
     <div class="file-inputs"></div>
   </details>
   <details class="block"><summary>有效时限与成本估计</summary>
@@ -485,6 +487,7 @@ export function mountForm({
         },
         identifier,
         $('#write-filing').hidden ? undefined : readFiling(),
+        !$('#write-filing').hidden && f.auto_file.checked,
       );
     } catch (e) {
       if (!form.isConnected) return;
