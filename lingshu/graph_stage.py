@@ -49,7 +49,7 @@ def _events(plan, read):
     for group in ("audits", "deletions", "snapshots"):
         check(type(plan[group]) is list, "logs")
         for ref in plan[group]:
-            for line in read(ref).decode("utf-8-sig").split("\n"):
+            for number, line in enumerate(read(ref).decode("utf-8-sig").split("\n"), 1):
                 if not line.strip():
                     continue
                 e = review._load(line)
@@ -61,6 +61,20 @@ def _events(plan, read):
                     "audits": e.get("op"),
                 }[group]
                 check(review._text(id) and review._text(op), "event")
+                if group == "snapshots":
+                    path = e.get("snapshot")
+                    if path:
+                        check(
+                            review._text(path)
+                            and path.startswith(f"_protected_history/{id}/"),
+                            "snapshot",
+                        )
+                    e = {
+                        "t": e["t"],
+                        "snapshot": path,
+                        "event_sha256": _sha(canonical(e).encode()),
+                        "source": {**ref, "line": number},
+                    }
                 events[id].append((e["t"], op, group, e))
     for history in events.values():
         history.sort(key=lambda r: r[0])
@@ -83,6 +97,49 @@ def _eligible(row, events):
     if not any(group == "audits" and op == "add" for _, op, group, _ in events):
         return "no_add"
     return None
+
+
+def _versions(id, refs, history, read):
+    """功能名：逐路径复核前像资格。
+    适用条件：同一节点的保护审计分片和获准的历史文件。
+    子功能：相同事件合并出处，分歧保留各方，不合格动作不授时。
+    不适用条件：不证明历史文件在当时的内容，不恢复旧知识资格。
+    """
+    paths = defaultdict(dict)
+    for stamp, op, group, event in history:
+        if group != "snapshots" or not event["snapshot"]:
+            continue
+        digest = event["event_sha256"]
+        claim = paths[event["snapshot"]].setdefault(
+            digest, {"event_sha256": digest, "action": op, "at": stamp, "sources": []}
+        )
+        claim["sources"].append(event["source"])
+    versions = []
+    seen = set()
+    for ref in refs:
+        prev, old = _node(read(ref), id)
+        name = "/".join(ref["file"].split("/")[-3:])
+        check(name in paths, "snapshot")
+        check(name not in seen, "duplicate_version")
+        seen.add(name)
+        claims = list(paths[name].values())
+        status = (
+            "conflict"
+            if len(claims) > 1
+            else ("preimage" if claims[0]["action"] == "preimage" else "ineligible")
+        )
+        versions.append(
+            {
+                "path": name,
+                "events": claims,
+                "status": status,
+                "at": claims[0]["at"] if status == "preimage" else None,
+                "file_sha256": ref["sha256"],
+                "body_sha256": _sha(old.encode()),
+                "sensitivity": prev.get("sensitivity"),
+            }
+        )
+    return versions, len(paths) - sum(v["status"] == "preimage" for v in versions)
 
 
 def _evidence(row, spec, history, read):
@@ -119,29 +176,7 @@ def _evidence(row, spec, history, read):
         body.strip().encode(), usedforsecurity=False
     ).hexdigest()[:12]
     check(evidence[-1]["payload_hash"] == fingerprint, "audit_body")
-    snapshots = {
-        e.get("snapshot"): t
-        for t, _, g, e in history
-        if g == "snapshots" and e.get("snapshot")
-    }
-    versions = []
-    for ref in spec["versions"]:
-        prev, old = _node(read(ref), id)
-        name = "/".join(ref["file"].split("/")[-3:])
-        check(name.startswith("_protected_history/") and name in snapshots, "snapshot")
-        versions.append(
-            {
-                "at": snapshots[name],
-                "file_sha256": ref["sha256"],
-                "body_sha256": _sha(old.encode()),
-                "sensitivity": prev.get("sensitivity"),
-            }
-        )
-    check(
-        len({"/".join(v["file"].split("/")[-3:]) for v in spec["versions"]})
-        == len(versions),
-        "duplicate_version",
-    )
+    versions, pending = _versions(id, spec["versions"], history, read)
     return {
         "original_sha256": spec["node"]["sha256"],
         "legacy_evidence": {
@@ -158,7 +193,7 @@ def _evidence(row, spec, history, read):
         },
         "adds": evidence,
         "snapshots": versions,
-        "unexamined_snapshots": len(snapshots) - len(versions),
+        "unexamined_snapshots": pending,
     }
 
 
@@ -206,6 +241,8 @@ def _build(plan, rows, events, read):
             continue
         evidence = _evidence(row, spec, events[id], read)
         flags, _ = review._structure(row, rows, {})
+        if evidence["unexamined_snapshots"]:
+            flags.append("snapshot_review")
         ref = _ref(plan["domain"], id)
         body = row["content"]
         note = Note(
@@ -276,10 +313,10 @@ def _build(plan, rows, events, read):
         "held": dict(held),
         "scopes": len(groups),
         "edges": dict(Counter(e["state"] for e in edges)),
-        "withdrawal_ids": sum(
-            any(op in WITHDRAWAL for _, op, _, _ in h) for h in events.values()
-        ),
     }
+    pending = sum(item["evidence"]["unexamined_snapshots"] for item in entries.values())
+    if pending:
+        summary["snapshot_review"] = pending
     return files, summary
 
 
@@ -328,10 +365,19 @@ def _prepare(manifest):
         check(total <= LIMIT and _sha(blob) == ref["sha256"], "snapshot")
         return blob
 
-    rows = review._rows(read(plan["catalog"]))
+    rows = review._rows(read(plan["catalog"])) if plan["catalog"] is not None else {}
     check(len(rows) <= 4096, "count")
     events = _events(plan, read)
     files, summary = _build(plan, rows, events, read)
+    withdrawn = {
+        _ref(plan["domain"], id)
+        for id, h in events.items()
+        if any(op in WITHDRAWAL for _, op, _, _ in h)
+    }
+    check(rows or withdrawn, "empty")
+    summary["withdrawal_ids"] = len(withdrawn)
+    if withdrawn:
+        files["withdrawals.json"] = canonical(sorted(withdrawn))
     batch = _sha(canonical([plan["domain"], plan["batch"]]).encode())
     receipt = {
         "batch": batch,
@@ -345,12 +391,7 @@ def _prepare(manifest):
         "receipt.json": canonical(receipt),
     }
     check(all(len(v.encode()) <= LIMIT for v in output.values()), "size")
-    withdrawn = {
-        _ref(plan["domain"], id)
-        for id, h in events.items()
-        if any(op in WITHDRAWAL for _, op, _, _ in h)
-    }
-    return batch, output, summary, withdrawn
+    return batch, output, summary
 
 
 def run(manifest, action="plan", vault=None, join=()):
@@ -360,10 +401,13 @@ def run(manifest, action="plan", vault=None, join=()):
     不适用条件：不把结构可达性当作访问许可，不修改其他批次。
     """
     check(not join or (action == "verify" and len(join) <= 15), "join")
-    batch, output, summary, withdrawn = _prepare(manifest)
+    batch, output, summary = _prepare(manifest)
     state = "plan"
     if action != "plan":
-        check(vault is not None and summary["archived"] > 0, "destination")
+        check(
+            vault is not None and (summary["archived"] or summary["withdrawal_ids"]),
+            "destination",
+        )
         vault = vault.absolute()
         origin = manifest.parent.resolve()
         check(
@@ -371,22 +415,25 @@ def run(manifest, action="plan", vault=None, join=()):
             and not origin.is_relative_to(vault.resolve()),
             "overlap",
         )
-        state = publish(vault, batch, output, action)
-    if join:
-        index = review._load(output["index.json"])
-        targets = set(index["entries"])
-        for other in join:
-            related, files, _, denied = _prepare(other)
-            publish(vault, related, files, "verify")
-            found = review._load(files["index.json"])["entries"]
-            check(not targets.intersection(found), "duplicate_node")
-            targets.update(found)
-            withdrawn.update(denied)
-        check(not targets.intersection(withdrawn), "withdrawal_conflict")
-        summary["linked_elsewhere"] = sum(
-            edge["state"] == "unresolved" and edge["to"] in targets
-            for edge in index["edges"]
-        )
+
+        def related():
+            """功能名：逐批联合核对。适用条件：同仓锁内复验。子功能：只累计编号并统计跨批边。不适用条件：不传递读取权。"""
+            if not join:
+                return
+            index = review._load(output["index.json"])
+            targets = set(index["entries"])
+            for other in join:
+                name, files, _ = _prepare(other)
+                yield name, files
+                found = review._load(files["index.json"])["entries"]
+                check(not targets.intersection(found), "duplicate_node")
+                targets.update(found)
+            summary["linked_elsewhere"] = sum(
+                edge["state"] == "unresolved" and edge["to"] in targets
+                for edge in index["edges"]
+            )
+
+        state = publish(vault, batch, output, action, related())
     return {
         "state": state,
         "batch": batch,
@@ -415,7 +462,11 @@ def main():
         OverflowError,
         RecursionError,
         RuntimeError,
-    ):
+    ) as exc:
+        if str(exc) == "withdrawal_conflict":
+            p.error("同一试迁仓已有撤回凭据，旧批次含失效记录。请暂缓使用并复核。")
+        if str(exc) == "withdrawal_evidence_missing":
+            p.error("撤回凭据缺失。请核对原始材料和程序版本，勿跳过撤回批次。")
         p.error("无法核对输入或批次状态，请保留原件和暂存目录。未切换工作台。")
 
 

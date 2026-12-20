@@ -4,6 +4,7 @@ import hashlib
 import re
 from pathlib import Path
 
+from ..kernel.ledger import loads
 from ..kernel.model import check
 from .durability import (
     ExclusiveFileLock,
@@ -55,7 +56,47 @@ def _ensure(root, path, content, create):
     check(read_copy(path) == raw, "changed")
 
 
-def publish(root: Path, batch, files, action):
+def _withdrawals(root):
+    """功能名：汇集同仓已发布的撤回凭据。
+    适用条件：持有试迁仓排他锁。
+    子功能：核对批号、清单摘要、计数和引用，回退档案仍保留撤回效力。
+    不适用条件：不读取半成品，不防整仓被替换或删除。
+    """
+    denied = set()
+    for folder in root.iterdir():
+        if folder.suffix not in (".ready", ".retired"):
+            continue
+        check_directory(folder)
+        receipt = loads(read_copy(folder / "receipt.json"))
+        check(receipt["batch"] == folder.stem.removeprefix("trial-"), "batch")
+        count = receipt["summary"]["withdrawal_ids"]
+        check(type(count) is int and count >= 0, "withdrawals")
+        name = "withdrawals.json"
+        path = folder / name
+        check_local_file(path)
+        if not count:
+            check(name not in receipt["files"] and not path.exists(), "withdrawals")
+            continue
+        check(
+            name in receipt["files"] and path.is_file(), "withdrawal_evidence_missing"
+        )
+        raw = read_copy(path)
+        check(hashlib.sha256(raw).hexdigest() == receipt["files"][name], "withdrawals")
+        refs = loads(raw)
+        check(
+            type(refs) is list
+            and len(refs) == count
+            and all(
+                type(r) is str and re.fullmatch(r"cg-[a-f0-9]{64}", r) for r in refs
+            )
+            and refs == sorted(set(refs)),
+            "withdrawals",
+        )
+        denied.update(refs)
+    return denied
+
+
+def publish(root: Path, batch, files, action, related=()):
     """功能名：发布或撤回整批离线副本。
     适用条件：持有人提供独立目录，文件表由本机试迁器生成。
     子功能：排他锁、补齐中断批次、核实回执、同目录改名、保留撤回副本。
@@ -73,47 +114,61 @@ def publish(root: Path, batch, files, action):
         ),
         "vault",
     )
+    with ExclusiveFileLock(root / "graph-stage.lock"):
+        denied = _withdrawals(root) if action != "rollback" else set()
+        state = _publish_locked(root, batch, files, action, denied)
+        for other, contents in related:
+            _publish_locked(root, other, contents, "verify", denied)
+        return state
+
+
+def _publish_locked(root, batch, files, action, denied):
+    """功能名：核验单批。适用条件：同仓同锁。子功能：先排除已撤回编号，再校验文件。不适用条件：不单独调用。"""
     check(len(batch) == 64 and all(c in "0123456789abcdef" for c in batch), "batch")
+    if denied:
+        check(
+            not denied.intersection(loads(files["index.json"])["entries"]),
+            "withdrawal_conflict",
+        )
     prefix = "trial-" + batch
     pending, ready, retired = (
         root / (prefix + s) for s in (".partial", ".ready", ".retired")
     )
-    with ExclusiveFileLock(root / "graph-stage.lock"):
-        for path in (pending, ready, retired):
-            check_directory(path, missing_ok=True)
-        check(sum(p.exists() for p in (pending, ready, retired)) <= 1, "ambiguous")
-        if retired.exists():
-            check(action == "rollback", "retired")
-            folder = retired
-        elif ready.exists():
-            folder = ready
+    for path in (pending, ready, retired):
+        check_directory(path, missing_ok=True)
+    check(sum(p.exists() for p in (pending, ready, retired)) <= 1, "ambiguous")
+    if retired.exists():
+        check(action == "rollback", "retired")
+        folder = retired
+    elif ready.exists():
+        folder = ready
+    else:
+        check(action == "stage", "not_ready")
+        folder = pending
+        folder.mkdir(mode=0o700, exist_ok=True)
+    create = folder == pending
+    expected = set()
+    for name, content in files.items():
+        path = folder / name
+        check(path.is_relative_to(folder) and ".." not in path.parts, "output")
+        if path.parent != folder:
+            if create:
+                path.parent.mkdir(mode=0o700, exist_ok=True)
+            check_directory(path.parent)
+            expected.add(path.parent.name)
+            check(
+                all(
+                    p.name in ("journal.json", "journal.lock")
+                    for p in path.parent.iterdir()
+                ),
+                "unexpected",
+            )
         else:
-            check(action == "stage", "not_ready")
-            folder = pending
-            folder.mkdir(mode=0o700, exist_ok=True)
-        create = folder == pending
-        expected = set()
-        for name, content in files.items():
-            path = folder / name
-            check(path.is_relative_to(folder) and ".." not in path.parts, "output")
-            if path.parent != folder:
-                if create:
-                    path.parent.mkdir(mode=0o700, exist_ok=True)
-                check_directory(path.parent)
-                expected.add(path.parent.name)
-                check(
-                    all(
-                        p.name in ("journal.json", "journal.lock")
-                        for p in path.parent.iterdir()
-                    ),
-                    "unexpected",
-                )
-            else:
-                expected.add(name)
-            _ensure(root, path, content, create)
-        check({p.name for p in folder.iterdir()} == expected, "unexpected")
-        if create:
-            folder.rename(ready)
-        elif action == "rollback" and folder == ready:
-            folder.rename(retired)
-        return "retired" if action == "rollback" else "ready"
+            expected.add(name)
+        _ensure(root, path, content, create)
+    check({p.name for p in folder.iterdir()} == expected, "unexpected")
+    if create:
+        folder.rename(ready)
+    elif action == "rollback" and folder == ready:
+        folder.rename(retired)
+    return "retired" if action == "rollback" else "ready"
