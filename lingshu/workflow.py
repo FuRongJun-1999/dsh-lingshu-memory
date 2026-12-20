@@ -1,4 +1,4 @@
-"""Owner requests shared by the CLI and local studio. Only explicit decisions write."""
+"""命令行与本机工作台共用的持有人操作，写入须由持有人明确决定。"""
 
 from __future__ import annotations
 
@@ -33,12 +33,21 @@ from .plugins.resume import resume
 
 
 def _fields(data, required=(), optional=()):
+    """功能名：核对工作流请求的字段集合。
+    适用条件：已知该动作需要的字段和允许省略的字段。
+    子功能：同时检查必需项无遗漏且没有额外字段，返回原映射。
+    不适用条件：不校验值的类型及动作权限。
+    """
     check(set(required) <= data.keys() <= set(required) | set(optional), "fields")
     return data
 
 
 def _followups(view, *, learned=None):
-    # Summary only. Never publish, perform or restore anything as a side effect.
+    """功能名：列出待复核的知识与技能。
+    适用条件：已确定当前视图，可复用相同视图下已计算的试验结果。
+    子功能：分别汇总知识待办和技能待办，供持有人继续复核。
+    不适用条件：不发布条目、不执行技能、不自动恢复旧决定。
+    """
     return {
         "entries": [asdict(item) for item in knowledge.pending(view)],
         "skills": assets.pending(view, learned=learned),
@@ -102,7 +111,7 @@ def run(engine, request, *, expected, now):
         }
         cue = activation.Cue(engine.scope, **args)
         check(type(expected) is str, "stale_snapshot")
-        # Local owner preview only. External hosts must supply their own policies.
+        # 此处只供本机持有人预览，外部宿主另行提供自己的授权策略。
         return asdict(
             activation.route(
                 engine,

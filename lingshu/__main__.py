@@ -1,4 +1,4 @@
-"""Owner CLI. JSON on stdout for scripts, with no implicit access to a live store."""
+"""持有人命令行。显式选择工作区，通过标准输出向脚本传递 JSON 结果。"""
 
 from __future__ import annotations
 
@@ -162,6 +162,11 @@ def parser():
 
 
 def _input():
+    """功能名：读取命令行标准输入中的单份请求。
+    适用条件：通过管道提交带或不带字节顺序标记的 UTF-8 文本。
+    子功能：多读一个字节检测是否超过 1 MiB，再按严格的 JSON 规则解析。
+    不适用条件：不接受多份拼接的请求，不判断业务字段或读取资格。
+    """
     raw = sys.stdin.buffer.read(1048577)
     check(len(raw) <= 1048576, "size")
     return loads(raw.decode("utf-8-sig"))
@@ -322,8 +327,7 @@ def run(a):
         check(not any(annotation(c.note) for c in ops), "control")
         targets = {c.target for c in ops if c.target}
         if targets:
-            # Use the owner's typed commands for contacts, filing and saved
-            # queries, including changes that only name a previous version.
+            # 联系人、编目和保存查询都用各自的持有人命令处理，包括只指定前一版本的变更。
             check(
                 not any(
                     annotation(c.note) and c.note.id in targets
@@ -403,6 +407,11 @@ def run(a):
 
 
 def main():
+    """功能名：执行工作台命令并返回进程退出码。
+    适用条件：用户已选定子命令，输出端可接收 UTF-8。
+    子功能：解析参数、执行命令，有结果时按规范输出，处理已知错误并向错误流写原因码。
+    不适用条件：不把系统异常原文交给调用者，不将空输出解释为查无记忆。
+    """
     args = parser().parse_args()
     try:
         result = run(args)
