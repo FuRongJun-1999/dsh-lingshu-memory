@@ -45,6 +45,11 @@ def loads(blob):
     """
 
     def reject_constant(_):
+        """功能名：拒绝非标准数值常量。
+        适用条件：严格解码器遇到常量标记。
+        子功能：立即停止解析，由外层统一报告格式错误。
+        不适用条件：不把异常数值换成零或缺失值。
+        """
         raise Rejected("number")
 
     try:
@@ -168,6 +173,11 @@ def check_batch(changes):
 
 def _descendants(target, successor):
     # Edges point to new editions only. The graph is acyclic by construction.
+    """功能名：逐版列出某个版本及其后继。
+    适用条件：索引中的每次换版只指向新编号。
+    子功能：从目标开始顺着后继逐条产生编号，直到链尾。
+    不适用条件：不用于可能成环的任意关系图。
+    """
     while target is not None:
         yield target
         target = successor.get(target)
@@ -179,10 +189,20 @@ _VIEW_FIELDS = tuple(f.name for f in fields(Note) if f.name != "id")
 
 
 def _original(note, prior, utterance):
+    """功能名：比较原件内容和沿革。
+    适用条件：两条记录允许编号不同，仍须核对来源和版本。
+    子功能：保留前身、原话和除编号外的记录字段。
+    不适用条件：不按标题相似度或正文相同认定同源。
+    """
     return prior, utterance, tuple(getattr(note, key) for key in _VIEW_FIELDS)
 
 
 def original_key(row):
+    """功能名：生成交付去重的原件比较值。
+    适用条件：给定可比较的版本行。
+    子功能：在原件信息外加入覆盖目标和适用对象。
+    不适用条件：不可跨对象合并临时例外，也不作为读取凭证。
+    """
     return (
         row.override_of,
         row.subject,
@@ -191,6 +211,11 @@ def original_key(row):
 
 
 def _preference_key(note, prior, utterance):
+    """功能名：确定偏好例外适用的默认项。
+    适用条件：建立或回放特定时间的偏好窗口。
+    子功能：无前身的联系人偏好按相同原件分组，其他记录按自身编号区分。
+    不适用条件：新版本不会自动继承旧窗口。
+    """
     if note.part == "contacts" and note.kind == "preference" and prior is None:
         return _original(note, prior, utterance)
     return note.id
@@ -250,6 +275,11 @@ class _Index:
                 self.archived.remove(c.target)
 
     def _ended(self, name, known):
+        """功能名：判断常规版本在指定时点是否已结束。
+        适用条件：索引已应用相关提交，提供要比较的时点。
+        子功能：核对结案标记和下一版本的生效时间。
+        不适用条件：不单独判定归档、撤回或读取资格。
+        """
         successor = self.successor.get(name)
         return name in self.closed or (
             successor is not None and self.items[successor].occurred <= known
@@ -444,7 +474,11 @@ class Ledger:
         )
 
     def lookup(self, token):
-        """A prior storage acknowledgement never proves an action used the record."""
+        """功能名：由写入令牌找回提交回执。
+        适用条件：持有人提供格式合规的令牌。
+        子功能：命中时返回当次提交版本和摘要，否则报告未知。
+        不适用条件：回执不能证明外部行动已经执行或原件仍可读。
+        """
         check(key(token), "stamp")
         for i, c in enumerate(self.commits, 1):
             if token == c.token:
@@ -452,6 +486,11 @@ class Ledger:
         return {"status": "unknown"}
 
     def append(self, changes, *, expected, token, known):
+        """功能名：核对并追加一批变动。
+        适用条件：在给定账本上提交非空变动、预期版本、令牌和获知时间。
+        子功能：先核对同令牌重试，首次提交才检查账本头与时间顺序，重建索引验证整批并生成新账本和回执。
+        不适用条件：同令牌不同内容会被拒绝，返回对象不代表已经写到磁盘。
+        """
         check(key(token) and instant(known), "stamp")
         check_batch(changes)
         for i, old in enumerate(self.commits, 1):
@@ -562,10 +601,22 @@ class Ledger:
 class Store(Protocol):
     scope: Scope
 
-    def read(self) -> Ledger: ...
+    def read(self) -> Ledger:
+        """功能名：约定存储端口读取结果。
+        适用条件：调用方持有已绑定范围的存储端口。
+        子功能：实现方返回完整、不可变的账本版本。
+        不适用条件：不保证下次读取仍是同一版本。
+        """
+        ...
     def write(
         self, changes: tuple[Change, ...], *, expected: str, token: str, known: datetime
-    ) -> Receipt: ...
+    ) -> Receipt:
+        """功能名：约定端口批量提交。
+        适用条件：给定变更、预期版本、写入令牌和获知时间。
+        子功能：实现方在同一提交边界核对重试和版本并返回回执。
+        不适用条件：不能将部分完成当成整批成功，也不承诺跨机持久化。
+        """
+        ...
 
 
 @dataclass(frozen=True)
@@ -717,7 +768,11 @@ class Comparison:
 
 
 def compare(current: Ledger, candidate: Ledger):
-    """Read-only prefix and fork diagnostics. Never join histories by a timestamp."""
+    """功能名：比较同一范围内的两份历史。
+    适用条件：当前账本和候选账本均已核对。
+    子功能：逐项比较公共前缀，报告相同、较旧、延伸或分叉，以及尾部令牌和撤回差别。
+    不适用条件：不按时间拼接历史，不写入任何版本。
+    """
     check(
         type(current) is Ledger
         and type(candidate) is Ledger
@@ -741,6 +796,11 @@ def compare(current: Ledger, candidate: Ledger):
         relation = "same"
 
     def withdrawals(commits):
+        """功能名：收集某段历史中的撤回对象。
+        适用条件：两份账本已确定公共前缀。
+        子功能：从后续变动提取不重复的撤回编号。
+        不适用条件：不计归档、结案或一般换版。
+        """
         return {
             c.target for entry in commits for c in entry.changes if c.op == "withdraw"
         }

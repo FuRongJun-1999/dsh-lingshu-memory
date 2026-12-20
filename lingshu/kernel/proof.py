@@ -19,6 +19,11 @@ class Route:
 
     @property
     def state(self):
+        """功能名：说明一条论证路线的状态。
+        适用条件：已算出缺失项与受质疑项。
+        子功能：先报告缺项，再报告质疑，两者皆无才标明畅通。
+        不适用条件：只描述这一路线，不能代替结论的可用性判断。
+        """
         return (
             "missing" if self.missing else "challenged" if self.challenged else "clear"
         )
@@ -269,7 +274,11 @@ class View:
         )
 
     def lost(self, removed: frozenset[str], *, require_readable=False):
-        """Fixed policy, fixed objections. Removing evidence cannot restore a blocked assertion."""
+        """功能名：估算移除一组原件会失去哪部分成果。
+        适用条件：固定当前视图、反证和治理规则，移除集合只含当前有效编号。
+        子功能：按要求选择具备使用资格或可调阅的集合，沿反向引用定位影响区，保留外部支撑后重算替代路线。
+        不适用条件：不修改账本，不能用撤去反证来推测受阻的结论会自动恢复。
+        """
         check(
             type(removed) is frozenset and removed <= self.live.keys(), "outside_view"
         )

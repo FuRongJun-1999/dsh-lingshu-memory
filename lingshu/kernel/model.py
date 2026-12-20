@@ -158,6 +158,11 @@ class Feeling:
     def predicted(
         cls, *, forecast_at, seen_at, expected, observed, scale=1, expression=None
     ):
+        """功能名：由事前预期和观察值估计偏差。
+        适用条件：预期早于观察，尺度为正，读数在约定范围内。
+        子功能：按尺度归一化绝对差并封顶为一，缺任一读数则保留未知，表达单列。
+        不适用条件：不把事后预测当事前信息，不以表达填补观察。
+        """
         check(
             instant(forecast_at) and instant(seen_at) and forecast_at < seen_at,
             "late_forecast",
@@ -213,6 +218,11 @@ class Trial:
     passed: bool
 
     def __post_init__(self):
+        """功能名：核对试验记录的字段。
+        适用条件：宿主已分配方法、版本、用途和检验结果。
+        子功能：检查学习、检查或迁移分组，一至八个条件名互异且判断均为布尔值。
+        不适用条件：不检验分组是否真正独立，也不证明试验有效。
+        """
         check(
             text(self.method, 80)
             and key(self.version)
@@ -452,6 +462,11 @@ class Change:
 
 
 def valid_subject(value):
+    """功能名：判断适用对象名称能否登记。
+    适用条件：收到待登记的对象标签。
+    子功能：核对长度、首尾空白及控制字符。
+    不适用条件：名称格式合格不代表人物身份已核准。
+    """
     return (
         text(value, 48)
         and value == value.strip()

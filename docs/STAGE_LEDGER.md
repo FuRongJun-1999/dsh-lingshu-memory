@@ -184,3 +184,4 @@
 | stage-0.2-v143 | 3f5be15bf712cc6996ebb6d33b418c1c2dbb8fec | 1706 | I0 | NOT_RUN/BLOCK | #143 双库原件与结构对照、亲属归属。Windows 本机跳过 26 项，十项检查通过。未做生产验收 |
 | stage-0.2-v144 | bf1bfa962a7104ac474bc5f84ee43193fe9e8422 | 1711 | I0 | NOT_RUN/BLOCK | #144 中文复合问句查证与原文定位。Windows 本机跳过 26 项，十项检查通过。未做生产验收 |
 | stage-0.2-v145 | 6a4cee71bdf28d5c4e84ebfc64d5bd876db26b81 | 1713 | I0 | NOT_RUN/BLOCK | #145 DSH 独立开库与桌面历史连续性核对。Windows 本机跳过 26 项，十项检查通过。未做生产验收 |
+| stage-0.2-v147 | f786fbe409b9e5eb0ae999442bf18715afc07228 | 1723 | I0 | NOT_RUN/BLOCK | #147 本机消息完整性与会话交付，另有 140 项浏览器用例通过。Windows 本机跳过 26 项，十项检查通过。未做生产验收 |

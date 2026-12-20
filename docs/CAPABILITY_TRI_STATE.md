@@ -25,7 +25,7 @@
 | `write.token` | isolated | `framework/write_token.py` | 是 | 4 | 是 |
 | `govern.recovery` | isolated | `framework/govern.py` | 是 | 3 | 否 |
 | `context.recall` | isolated | `framework/context_recall.py` | 是 | 5 | 是 |
-| `transaction.storage` | dependency | （无） | 否 | 25 | 否 |
+| `transaction.storage` | dependency | （无） | 否 | 26 | 否 |
 | `recovery.plan` | isolated | `framework/recovery_plan.py` | 是 | 6 | 否 |
 | `context.synthetic_port` | dependency | （无） | 否 | 1 | 否 |
 | `verify.proof` | isolated | `framework/verification.py` | 是 | 4 | 是 |
