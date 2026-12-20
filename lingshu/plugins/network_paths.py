@@ -1,8 +1,4 @@
-"""Bounded traversal of a caller's already authorized, current contact graph.
-
-An edge ID points back to its original statement. Walking against its arrow
-doesn't reverse that statement. A path asserts neither acquaintance nor trust.
-"""
+"""在当前已授权的关系图内有界遍历。逆向寻路保留原陈述的方向，间接路径不代表相识或信任。"""
 
 from __future__ import annotations
 
@@ -14,7 +10,7 @@ from ..kernel.model import check, key, keys
 
 @dataclass(frozen=True)
 class Link:
-    """One distinct relationship, left -> right unless symmetric."""
+    """单条显式关系。除对称关系外，方向均从左端指向右端。"""
 
     id: str
     left: str
@@ -22,6 +18,11 @@ class Link:
     symmetric: bool = False
 
     def __post_init__(self):
+        """功能名：校验单条可遍历的关系。
+        适用条件：调用方已选定可用关系。
+        子功能：核对边和两端编号，拒绝自连和非布尔对称标记。
+        不适用条件：不负责核实来源或方向含义。
+        """
         check(
             key(self.id)
             and key(self.left)
@@ -43,6 +44,11 @@ class Walk:
 
 
 def _index(nodes, links, direction):
+    """功能名：建立按方向可达的邻接表。
+    适用条件：输入只含允许查询的节点和经过筛选的边，方向已检查。
+    子功能：跳过端点不在集合中的边，检查编号唯一，按方向或对称性建表并排序。
+    不适用条件：不计算路径，不在这里扣除遍历步数。
+    """
     check(type(links) is tuple, "link")
     adjacent = {node: [] for node in nodes}
     ids = set()
@@ -62,6 +68,11 @@ def _index(nodes, links, direction):
 
 
 def _path(parents, target, steps):
+    """功能名：从目标沿前驱还原原始关系编号。
+    适用条件：已找到目标且每个前驱只对应一次首次访问。
+    子功能：逆推到起点，再按正序返回节点、边、累计步数和深度。
+    不适用条件：不把反向经过的原关系改成一条新的事实。
+    """
     nodes = [target]
     edges = []
     while nodes[-1] in parents:
@@ -90,17 +101,10 @@ def walk(
     max_edges: int = 64,
     max_steps: int = 256,
 ) -> Walk:
-    """Visit by hop count, breaking ties by the sequence of relationship IDs.
-
-    max_nodes includes the start and explored side branches. max_edges caps the
-    returned neighborhood edges or path length. Each distinct eligible edge
-    examined costs one step, including cycle closures and depth checks. Input
-    validation, indexing and sorting are outside this traversal budget.
-
-    A neighborhood includes parallel edges and links between reached nodes even
-    on the last layer. An actual omission sets truncated. A target search only
-    reports disconnection after exhausting its reachable component. On a limit
-    or a miss it returns the start alone, never an unverified partial path.
+    """功能名：在指定限额内查邻域或最短关系路径。
+    适用条件：节点和连线已由上层核定可见性，起点和可选目标都在图中。
+    子功能：按跳数和关系编号顺序遍历，每条不同的合格边检查一次，保留平行边和末层内部连线。目标查询区分找到、耗尽可达分量与遇限。
+    不适用条件：建表和排序不计入步数。起点和旁支占节点额度，目标未命中时只返回起点，不把截断当成不连通。
     """
     check(type(nodes) is tuple and keys(nodes, len(nodes)), "selection")
     check(key(start) and (target is None or key(target)), "selection")

@@ -144,6 +144,7 @@ flowchart LR
 ```bash
 python -X utf8 -B -m unittest discover -s tests -p "test_lingshu_contact*.py"
 python -X utf8 -B -m unittest discover -s tests -p "test_lingshu_network*.py"
+python -X utf8 -B -m unittest discover -s tests -p test_contact_boundaries.py
 python -X utf8 -B scripts/verify_contacts.py
 python -X utf8 -B scripts/studio_browser.py -k network
 ```
@@ -156,5 +157,9 @@ python -X utf8 -B scripts/studio_browser.py -k network
 | 改变期限、同名人物切换回看日期、从原文返回一个超出预算的关系 | 不依赖一次新写入才重验。按编号找同一人，超出范围时说明尚未定位 |
 | 另一处修改账本后，旧窗口提交或重新预览原文 | 拒绝旧读写。只允许复制本次已改动的文字，不保留旧原文或可提交的选项 |
 | 关系拥挤、窄屏或键盘使用 | 可逐行看两端、方向与标签，也可点开原文。关系图仍可能有交叉 |
+
+**验证方式**　[拆装与动作检查](../tests/test_contact_boundaries.py)单独关掉人物经历、关系网或寻路，分别用 `contact_actions.run` 查询联系人与关系、列出可标注的原件、登记并查看一条经历。[原件资格](../lingshu/plugins/contact_sources.py)供关系和经历共用，感受与试验只在经历中放行。另在测试中给动作表加上同形的新名称，验证只有字段说明时不能触发人物详情或撤回。
+
+**运行表现**　Windows、Python 3.12.10 上，拆分前三组操作均因导入其他模块中断。拆分后三组完成，未实现的两个测试动作都明确拒绝，账本版本和传入参数不变。联系人、经历、目录及其拆装测试共 96 项通过。安装包独立执行 `verify_contacts.py`，59 个进程完成核对，共 16 次提交。
 
 **小结**　这些检查使用合成人物和本机单人资料库。没有测试真实身份、多人共享权限、物理擦除或断电恢复。多窗口同时编辑时，请刷新并核对新版本。本机明文资料库和练习空间的边界见[使用教程](MEMORY_STUDIO.md)。

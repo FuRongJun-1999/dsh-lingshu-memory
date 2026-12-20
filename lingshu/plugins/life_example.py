@@ -1,4 +1,4 @@
-"""A fictional conservation workshop. Only the practice host may import this batch."""
+"""虚构的旧书修复练习，只由练习宿主显式导入。"""
 
 from datetime import datetime, time, timedelta, timezone
 
@@ -20,7 +20,11 @@ _ZONE = timezone(timedelta(hours=8))
 
 
 def _slips(view, token, changes, log):
-    """Two equally named sessions, one item indexed by several collections."""
+    """功能名：为旧书修复练习配套编目。
+    适用条件：允许给日记编目，准备提交的原件和当前账本已确定。
+    子功能：区分同名会话，检查物品与会话的编号含义，按部件为指定原件生成分类卡。
+    不适用条件：不为停用的编目类型或未列明的原件生成卡片。
+    """
     book = Heading("demo-book", "《花木记》")
     film = Heading("demo-film", "卷二底片")
     paper = Heading("demo-paper", "补纸样片")
@@ -52,21 +56,35 @@ def _slips(view, token, changes, log):
 
 
 def load_example(engine, *, expected, token, now):
-    """One immutable original per episode. All labels are known only at import."""
+    """功能名：导入一组可以按人和按日复核的修复经历。
+    适用条件：由练习宿主显式发起，所需部件已启用。
+    子功能：确定最近完整场景的日期，一次提交原件、角色标注、人物关系与可用编目，重复编号报告为已加载。
+    不适用条件：不把原件发生时间当成登记时间，不导入日常会话。
+    """
     check(_REQUIRED <= engine.registry.enabled, "unavailable")
     log = engine._load()
     view = View(log, Horizon(now, now), engine.registry.enabled)
     changes = []
     local = now.astimezone(_ZONE)
-    # Anchor to the last completed scene even when loaded before mid-afternoon.
+    # 下午三点半前导入，则以上一天作为最近完整场景的日期。
     today = local.date() - timedelta(days=int(local.time() < time(15, 30)))
 
     def label(tag, record):
+        """功能名：把一条修复练习标注加入当前批次。
+        适用条件：给定练习专用标签与结构化记录。
+        子功能：用本次视图生成标注并返回编号，供后续记录引用。
+        不适用条件：不立即落盘，不独立确认事实。
+        """
         change = annotate(view, _PREFIX + tag, record)
         changes.append(change)
         return change.note.id
 
     def source(tag, days, hour, title, body, *, matter=_BOOK, kind="event", **kw):
+        """功能名：按场景时间准备修复练习原件。
+        适用条件：类别为事件、承诺或推断，已给出相对日期和时刻。
+        子功能：检查专用编号，将类别映射到部件与来源，按北京时间生成对应半点的原件。
+        不适用条件：不接受未定义类别，不覆盖已存在的示例材料。
+        """
         edition = _PREFIX + tag
         check(edition not in view.editions, "example_loaded")
         part, origin = {
@@ -82,6 +100,11 @@ def load_example(engine, *, expected, token, now):
         return edition
 
     def mark(tag, person, edition, topic, role, matter=_BOOK):
+        """功能名：记录练习人物在某份原件中的角色。
+        适用条件：人物与原件已有编号，事项、主题和角色已指定。
+        子功能：构造经历标注，加入同一批次。
+        不适用条件：不自动建立人物关系，不据此签发承诺。
+        """
         label(tag, Experience(person, edition, matter, role, topic))
 
     restorer = label("restorer", Person("沈青", "古籍修复师", ("沈师傅",)))
