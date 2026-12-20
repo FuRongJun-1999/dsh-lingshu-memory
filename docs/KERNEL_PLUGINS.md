@@ -356,6 +356,21 @@ flowchart TD
 
 **与上下文接口的区别**　复核清单允许本人阅读适用于多个问题的原文。`context.prepare` 对同一事项内指定的确切条目计入封装、出处和已在场的内容。两者不能交换使用预算。复核清单没有向模型或外部人员提供消息的权力。
 
+### 地址、原文和完整依据怎样分别验收
+
+以一份有两套依据的放映记录为例。甲场有场地和影片两条原件，乙场也有一份说明。只查甲场时，可以定位结论的编号。取原文时只拿指定的版本。取完整依据时还须把甲场的两条原件一起交付。若两条原件中有一条已撤回，不能用乙场那份较短的说明顶替。
+
+| 问题 | 负责复核的入口 | 不能推出的结论 |
+|---|---|---|
+| 地址能否定位 | [levels.collect](../lingshu/plugins/levels.py) 的地址层 | 地址可见就一定有资格引用原文 |
+| 本轮输入里实际有什么 | [context.prepare 与 confirm](../lingshu/plugins/context.py) | 过去发送过的内容本轮仍在场，或已被采用 |
+| 依据能否在本事项内读齐 | [reading.routes](../lingshu/plugins/reading.py) 和 `levels.collect` 的依据层 | 搜索触顶或整包太大就说明证据不存在 |
+| 是否仍可用同一批材料 | [levels.verify](../lingshu/plugins/levels.py) | 旧回执可以替代当前版本与输入核对 |
+
+**验证方式**　运行 `python -X utf8 -B -m scripts.verify_reading`，用独立枚举复核搜索结果和成本下界。另运行 `python -X utf8 -B -m unittest discover -s tests -p "test_lingshu_levels.py"` 和 `python -X utf8 -B -m unittest discover -s tests -p "test_lingshu_context.py"`，核对三个层级、原文还原、在场材料和重验。
+
+**运行表现**　Windows、Python 3.12.10 上 2,850 张合成图共 34,200 次规划检查通过。其中 10,031 次齐备、18,162 次受阻、3,335 次超预算、2,672 次触及搜索限制。零条数、零字节或零搜索额度时，命令行在打开账本前停止。统计范围是本地阅读规划，未测模型答题或外部授权。
+
 ## 七　同一份视图怎样画成三种图
 
 ```mermaid

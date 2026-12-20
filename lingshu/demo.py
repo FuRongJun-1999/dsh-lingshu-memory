@@ -1,4 +1,4 @@
-"""Deterministic locally generated examples. The live workspace is never implicitly seeded."""
+"""按指定日期生成本机演示数据，只有明确初始化才写入空工作区。"""
 
 from datetime import date, datetime, time, timedelta, timezone
 
@@ -9,12 +9,27 @@ ZONE = timezone(timedelta(hours=8))
 
 
 def examples(day: date):
+    """功能名：按指定演示日生成多批合成记忆。
+    适用条件：需要可重复演示图书馆、日记和联系人间的证据与更正关系。
+    子功能：按登记时刻依次给出变更批次，保留各条的发生时刻、来源和引用。
+    不适用条件：不读取个人会话，不向工作区写入数据。
+    """
     def stamp(offset, hm):
+        """功能名：定位演示事件的发生时刻。
+        适用条件：给定相对演示日的整数天数和本地钟点。
+        子功能：合并日期、钟点和演示用东八区偏移。
+        不适用条件：不读取宿主时区，不计算当地夏令时。
+        """
         return datetime.combine(
             day + timedelta(days=offset), time.fromisoformat(hm), tzinfo=ZONE
         )
 
     def add(id, part, kind, title, body, event, at, *, op="add", replaces=None, **opts):
+        """功能名：生成一项合成变更。
+        适用条件：演示用例指定编号、部件、事项、正文和时刻。
+        子功能：组装条目和变更，默认用编号作来源，允许提供独立来源及被替代版本。
+        不适用条件：不向账本提交，不能把合成内容当作真实证据。
+        """
         return Change(
             op,
             replaces,
@@ -25,8 +40,7 @@ def examples(day: date):
 
     fields = ("收到入队通知", "能够读回", "内容一致")
     trials = []
-    # A complete training split and independent positive + one-condition-out checks.
-    # The last separate transfer task deliberately has a different acceptance condition.
+    # 学习、独立复核和换任务分别取样。复核包含逐项缺失的反例，换任务会改变验收条件。
     rows = (
         ("learn", "111", True),
         ("learn", "011", True),
@@ -56,7 +70,7 @@ def examples(day: date):
             )
         )
     for value in (False, True):
-        # These two outcomes leave three rules alive. Neither alone picks the next answer.
+        # 两种结果仍与三条规则相容，尚不能唯一确定下一次结果。
         i = int(value) + 1
         trials.append(
             add(
@@ -267,6 +281,11 @@ def examples(day: date):
 
 
 def seed(engine, day):
+    """功能名：将演示批次写入空工作区。
+    适用条件：宿主明确选择初始化且账本没有提交。
+    子功能：逐批读取最新版本并按固定顺序和令牌提交演示变更。
+    不适用条件：不覆盖已有工作区，某批失败不自动撤销前面已经提交的批次。
+    """
     check(not engine.store.read().commits, "not_empty")
     for i, (known, ops) in enumerate(examples(day)):
         engine.submit(

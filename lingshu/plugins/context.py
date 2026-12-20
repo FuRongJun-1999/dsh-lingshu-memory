@@ -1,8 +1,4 @@
-"""Owner-only context assembly from a named task and exact editions.
-
-The host must supply the material actually present in this task's memory slot,
-never a list of once-sent ids. No delivery, model call or external permission.
-"""
+"""只在持有人指定的事项内组装确切版本。宿主应提供本次实际在场的材料，旧发送记录不能替代。"""
 
 from __future__ import annotations
 
@@ -25,6 +21,11 @@ class Request:
     max_tokens: int | None = None
 
     def __post_init__(self):
+        """功能名：核对上下文材料清单。
+        适用条件：一次请求只涉及一个读者范围和一个事项。
+        子功能：检查必需编号非空、可选编号无重复且两组互斥，核对字节和令牌上限。
+        不适用条件：不读取账本，不保证清单中的条目当前可见。
+        """
         check(type(self.scope) is Scope and text(self.event, 96), "scope")
         check(
             keys(self.required)
@@ -53,7 +54,7 @@ class Packet:
     bytes_used: int = 0
     tokens_used: int | None = None
     append: str = ""
-    # Seeing an item in the input cannot establish that a person or model used it.
+    # 即使进入本次输入，也不能认定人或模型实际使用了这份材料。
     used: None = None
     request_digest: str | None = None
 
@@ -99,7 +100,11 @@ def prepare(
     count_tokens: Callable[[str], int] | None = None,
     expected: str | None = None,
 ) -> Packet:
-    """Meter the complete serialized memory slot. Include required cards or return no payload."""
+    """功能名：组装同一事项可补入的原文。
+    适用条件：持有人指定必需和可选版本，宿主提供当前实际在场的完整材料。
+    子功能：在当前快照逐行比对已有材料，合计全部序列化开销，先装齐必需项，再按序尝试可选项，交付前复核快照。
+    不适用条件：材料过时需重建，必需项受阻或超限时不交付部分正文，不声称模型实际使用。
+    """
     check(type(request) is Request and request.scope == engine.scope, "scope")
     check(type(present) is str and len(present.encode("utf8")) <= 262144, "present")
     if engine.paused:
@@ -111,13 +116,12 @@ def prepare(
     view = engine.snapshot(Horizon(now, now))
     check(expected is None or expected == view.head, "stale_snapshot")
     order = request.required + request.optional
-    # A global certificate may use an archived edition, a foreign event,
-    # or alternate roots outside the task. Select a locally grounded route.
+    # 整体成立的依据可能已经归档或来自别的事项。这里重新选择本事项内可读的那条路径。
     witnesses = {}
     eligible = view.readable(request.event, witnesses=witnesses)
     lines = {k: line(view, k, witnesses.get(k, ())) for k in order if k in eligible}
     excluded = tuple(k for k in order if k not in lines)
-    # A stale or foreign line cannot be undone by sending a fresh line underneath it.
+    # 若在场内容过期或属于别的事项，追加新行无法消除原来的影响。
     by_text = {line: k for k, line in lines.items()}
     prior = []
     if present:
@@ -132,6 +136,11 @@ def prepare(
         return Packet("blocked", head=view.head, excluded=excluded)
 
     def measure(payload):
+        """功能名：计量整段候选材料。
+        适用条件：已有在场材料和准备增加的完整文本。
+        子功能：先核对 UTF-8 字节，再按需调用宿主计量器并检查非负整数和令牌上限。
+        不适用条件：不能把各行令牌数相加代替全文计量，不估算回答开销。
+        """
         size = len(payload.encode("utf8"))
         if size > request.max_bytes:
             return None
@@ -146,7 +155,7 @@ def prepare(
     new = []
     skipped = []
     complete = present
-    # Check the mandatory portion as a whole. Token counts need not be additive.
+    # 令牌数未必可加，必须把在场材料和新增必需项一起计量。
     for k in request.required:
         if k not in prior:
             complete += lines[k]
@@ -180,7 +189,11 @@ def prepare(
 
 
 def confirm(engine, request, draft, *, now, present="", count_tokens=None):
-    """Rebuild against current material and actual input before using an owner draft."""
+    """功能名：在使用草稿前复核当前可追加文本。
+    适用条件：草稿已齐备或仅略去可选项，宿主能重新提供实际在场内容和相同计量条件。
+    子功能：按当前时间、请求和视图重建材料，整个结果一致才返回追加部分。
+    不适用条件：不使用过期回执推断内容仍在场，不替代对外发送授权。
+    """
     if type(draft) is not Packet or draft.status not in ("ready", "partial"):
         return None
     current = prepare(
