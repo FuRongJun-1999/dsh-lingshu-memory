@@ -1,9 +1,12 @@
 """Packaging cannot carry an actor, a local success label, or authority across owners."""
 
 import json
+import subprocess
+import sys
 import unittest
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 from lingshu.adapters.journal import MemoryStore
 from lingshu.kernel import (
@@ -17,9 +20,11 @@ from lingshu.kernel import (
     Scope,
     Trial,
 )
-from lingshu.plugins import assets
+from lingshu.plugins import assets, learning
 from lingshu.plugins.search import builtins
+from lingshu.studio.session import Session
 from lingshu.workflow import run
+from scripts.layer_guard import ROOT
 
 T = datetime(2026, 4, 2, tzinfo=UTC)
 H = Horizon(T, T)
@@ -308,6 +313,103 @@ class AssetTests(unittest.TestCase):
         )
         commit(self.e, Change("restore", "v1-4"))
         self.assertFalse(inspect_queue())
+
+    def test_pending_rechecks_old_fits_on_archive_withdrawal_and_switch(self):
+        """功能名：前一次学习结果不能消除本次需要的复核。
+        适用条件：已有正式技能，读者的可用材料或部件已经变化。
+        子功能：对比归档、撤回、停用与还原，复用旧结果的请求须与本次独立计算一致。
+        不适用条件：不以没有待办推断技能已获执行许可。
+        """
+        pin(self.e, self.r)
+        old = learning.learn(self.e.snapshot(H))
+        subset = Engine(self.e.store, self.e.scope, builtins().subset(("library",)))
+        reduced = subset.snapshot(H)
+        self.assertEqual(reduced.head, self.e.store.read().head)
+        with self.subTest(case="switch"):
+            self.assertTrue(assets.pending(reduced))
+            self.assertEqual(
+                assets.pending(reduced, learned=old), assets.pending(reduced)
+            )
+        for operation in ("archive", "restore", "withdraw"):
+            commit(self.e, Change(operation, "v1-4"))
+            current = self.e.snapshot(H)
+            with self.subTest(case=operation):
+                expected = assets.pending(current)
+                self.assertEqual(bool(expected), operation != "restore")
+                self.assertEqual(assets.pending(current, learned=old), expected)
+                self.assertEqual(assets.pending(current, learned=()), expected)
+
+    def test_new_horizon_alone_can_reopen_review(self):
+        """功能名：账本未新增记录时，到期也要出现技能复核。
+        适用条件：曾经通过的一项独立检查依据具有明确的到期时间。
+        子功能：比较到期前和恰好到期时的同版视图，核对独立接口与首页都重新列出缺口。
+        不适用条件：不把到期当作反证，不自动续期。
+        """
+        end = T + timedelta(minutes=2)
+        current = self.e.snapshot(H).live["v1-4"]
+        revised = replace(current, id="short-check", until=end)
+        commit(self.e, Change("correct", current.id, revised))
+        pin(self.e, build(self.e))
+        first = self.e.snapshot(H)
+        previous = learning.learn(first)
+        self.assertFalse(assets.pending(first))
+        at_end = self.e.snapshot(Horizon(end, end))
+        self.assertEqual(first.head, at_end.head)
+        reopened = assets.pending(at_end, learned=previous)
+        self.assertEqual([row["reason"] for row in reopened], ["need_check"])
+        page = Session(self.e.store, clock=lambda: end).request({"op": "state"})
+        self.assertEqual(page["followups"]["skills"], reopened)
+        with self.assertRaisesRegex(Rejected, "selection"):
+            assets.review(at_end, include_candidates=1)
+
+    def test_home_uses_one_assessment_without_write_workflow(self):
+        """功能名：首页同时列出当前候选和复核待办。
+        适用条件：本次读取已限定持有人和时点，写入流程不可用。
+        子功能：归档一份检查依据，核对待办与单独读取一致，记录试验判定的实际调用次数。
+        不适用条件：不通过首页重试写入，不跨请求缓存学习结论。
+        """
+        pin(self.e, self.r)
+        commit(self.e, Change("archive", "v1-4"))
+        app = Session(self.e.store, clock=lambda: T)
+        expected = assets.pending(self.e.snapshot(H))
+        with (
+            patch.dict(sys.modules, {"lingshu.workflow": None}),
+            patch.object(learning, "_assess", wraps=learning._assess) as assess,
+        ):
+            result = app.request({"op": "state"})
+        self.assertEqual(assess.call_count, 1)
+        self.assertEqual(result["followups"]["skills"], expected)
+        self.assertEqual(result["skills"][0]["status"], "disputed")
+
+    def test_portable_replay_does_not_require_training_or_host(self):
+        """功能名：用独立解释器读回技能包并在接收端重放。
+        适用条件：只有包文本和接收者自己的标注用例。
+        子功能：禁用学习、存储和工作流模块，复核版本、原格式往返及独立正反例覆盖。
+        不适用条件：不安装技能，不继承发送者的确认，不运行说明文字。
+        """
+        program = """
+import sys
+sys.path.insert(0, ".")
+for m in ("plugins.learning", "workflow", "adapters.journal", "studio.session"):
+    sys.modules["lingshu." + m] = None
+from lingshu.plugins import assets, skill_package
+blob = sys.stdin.buffer.read().decode("utf-8")
+data = skill_package.unpack(blob)
+assert assets.Recipe is type(data) and data.pack() == blob
+cases = []
+for i, excluded in enumerate((None, *data.required)):
+    cases.append((f"r{i}", {k: k != excluded for k in data.fields}, excluded is None))
+assert assets.replay(data, tuple(cases[:-1])).status == "need_cases"
+assert skill_package.replay(data, tuple(cases)).status == "covered"
+"""
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", "-X", "utf8", "-c", program],
+            cwd=ROOT,
+            input=self.r.pack().encode("utf8"),
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf8"))
 
     def test_same_evidence_can_be_revisited_without_reusing_an_approval(self):
         current = pin(self.e, self.r).ids[0]

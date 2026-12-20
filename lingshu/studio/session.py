@@ -971,21 +971,30 @@ class Session:
             check(len(selected) <= 4096 and all(key(k) for k in selected), "selection")
             return _wire(review.segment(selected))
         check(op == "state", "request")
-        from ..workflow import _followups
+        return self._home(review, now)
 
+    def _home(self, review: Review, now: datetime) -> dict:
+        """功能名：在一次读取内组装工作台首页。
+        适用条件：持有人视图已生成，当前时刻与请求最初获取的时刻一致。
+        子功能：当前页共用一次技能判定，历史页只读当时可见的候选，统一返回目录、日期和回顾。
+        不适用条件：不加载写入工作流，不把历史投影当成当前待办或当前授权。
+        """
+        view = review.view
+        horizon = view.horizon
+        current = horizon == Horizon(now, now)
         readable = view.readable()
-        learned = learn(view)
-        followups = (
-            _followups(view, learned=learned)
-            if horizon == Horizon(now, now)
-            else {"entries": [], "skills": []}
-        )
+        if current:
+            from ..plugins.followups import collect
+
+            learned, followups = collect(view, include_candidates=True)
+        else:
+            learned = learn(view)
+            followups = {"entries": [], "skills": []}
         return {
-            # A large view may finish after midnight. Its clock and horizon
-            # must still describe the same read, including on the first page.
+            # 即使生成首页期间跨过午夜，页面时钟与快照仍使用同一次取时。
             **self.summary(instant=now),
-            "heat": self._heat_status(view) if horizon == Horizon(now, now) else None,
-            "has_work": horizon == Horizon(now, now)
+            "heat": self._heat_status(view) if current else None,
+            "has_work": current
             and any(
                 (r.note.part, r.note.kind) == work_records.KIND
                 and r.state == "live"
@@ -993,13 +1002,12 @@ class Session:
                 and r.note.title == work_records.TITLES["pin"]
                 for r in view.controls
             ),
-            # Independent practice exercises can coexist. The directory may
-            # already contain people, and a withdrawn sample cannot be reused.
+            # 两种练习可同时存在，已撤回的示例仍不能重新导入。
             "examples": sorted(
                 {"life_example", "contact_example"} - self._loaded_examples
             )
             if self.demo
-            and horizon == Horizon(now, now)
+            and current
             and {"library", "diary", "contacts"} <= set(self.enabled)
             else [],
             "head": view.head,

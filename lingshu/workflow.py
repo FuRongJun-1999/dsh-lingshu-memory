@@ -19,6 +19,7 @@ from .plugins import (
     episodes,
     event_links,
     event_tree,
+    followups,
     inquiry,
     knowledge,
     levels,
@@ -40,18 +41,6 @@ def _fields(data, required=(), optional=()):
     """
     check(set(required) <= data.keys() <= set(required) | set(optional), "fields")
     return data
-
-
-def _followups(view, *, learned=None):
-    """功能名：列出待复核的知识与技能。
-    适用条件：已确定当前视图，可复用相同视图下已计算的试验结果。
-    子功能：分别汇总知识待办和技能待办，供持有人继续复核。
-    不适用条件：不发布条目、不执行技能、不自动恢复旧决定。
-    """
-    return {
-        "entries": [asdict(item) for item in knowledge.pending(view)],
-        "skills": assets.pending(view, learned=learned),
-    }
 
 
 def run(engine, request, *, expected, now):
@@ -241,7 +230,7 @@ def run(engine, request, *, expected, now):
         result = asdict(changes.suggest(view, **args))
     elif action == "followups":
         _fields(args)
-        result = _followups(view)
+        _, result = followups.collect(view)
     elif action == "attention":
         _fields(args)
         result = {"signals": [asdict(s) for s in attention.active(view)]}

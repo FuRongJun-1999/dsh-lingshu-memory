@@ -1,4 +1,4 @@
-"""Conservative skill candidates from labelled trials. No execution or model calls."""
+"""根据已标注试验推导技能候选，不执行步骤，也不调用模型。"""
 
 from __future__ import annotations
 
@@ -18,8 +18,12 @@ class Probe:
 
 
 def _probe(fields, rules):
-    """Minimize the worst remaining count. These are possible inputs, not observations."""
-    # Count the surviving conjunctions contained in each input in d*2**d steps.
+    """功能名：寻找最能区分现有候选的一组布尔输入。
+    适用条件：已有同字段的正条件合取规则。
+    子功能：统计各输入能满足的规则数，使较大一组尽量少，并列时优先条件较少再按掩码选择。
+    不适用条件：只建议观察，不把预测结果记为已发生事实。
+    """
+    # 对每个条件遍历输入子集，累加该输入能满足的候选数量。
     bits = {field: 1 << i for i, field in enumerate(fields)}
     counts = [0] * (1 << len(fields))
     for rule in rules:
@@ -58,7 +62,11 @@ class Skill:
     split_results: tuple[str, ...]
 
     def inspect(self, values, *, version, engine, view, now):
-        """Re-check the exact sources and horizon against the current local view."""
+        """功能名：在当前本机视图复查一条候选的适用条件。
+        适用条件：提供候选版本、输入、引擎、视图和当前时刻。
+        子功能：先核对账本与时点，重新学习确认候选还存在，判断输入后再核对版本。
+        不适用条件：不允许把历史候选当作当前技能，不预测执行一定成功。
+        """
         engine.validate(view)
         if view.horizon != Horizon(now, now) or self not in learn(view):
             return "review", ()
@@ -67,7 +75,11 @@ class Skill:
         return result
 
     def _compare(self, values, version):
-        """Current same-version checklist only. A passing precondition is not an outcome."""
+        """功能名：对同版候选逐项判断所需条件。
+        适用条件：候选状态可用，填写的是必需字段及其布尔值或未知值。
+        子功能：版本不符先要求复核，优先报告明确缺失项，再列仍未知项，全部满足才返回条件具备。
+        不适用条件：不评估未声明的额外变量，不执行技能。
+        """
         if self.status != "candidate" or self.version != version:
             return "review", ()
         check(
@@ -86,13 +98,17 @@ class Skill:
 
 
 def learn(view):
-    """Small positive conjunctions only. The withheld split never selects a candidate."""
+    """功能名：在给定视图内按方法与版本评估试验。
+    适用条件：有标记为学习、检查或迁移的试验记录。
+    子功能：按历史记录核对来源归属，将现行版本分组，并依据当前可读性逐组评估。
+    不适用条件：同一来源换版不能充当独立留出样本，其他视图的结论不能直接沿用。
+    """
     groups = defaultdict(list)
     roots = defaultdict(set)
     for row in view.history:
         n = row.note
         if n.trial:
-            # A revision cannot turn an old learning observation into independent holdout data.
+            # 不能把同一观察改版后当作新的独立留出样本。
             roots[n.source].add((n.trial.method, n.trial.version, n.trial.split))
             if row.state == "live":
                 groups[n.trial.method, n.trial.version].append(n)
@@ -104,6 +120,11 @@ def learn(view):
 
 
 def _assess(name, version, group, roots, ready):
+    """功能名：核定当前同名同版的一组试验还支持哪些规则。
+    适用条件：试验、来源归组和可读集合来自同一次视图。
+    子功能：先用学习组排除不符的非空合取式，再用检查组验正例与逐项反例，另列迁移命中和失败。
+    不适用条件：不靠验证组挑选规则，不把字段不明、来源重复或无可用依据当作成功。
+    """
     splits = {
         k: tuple(n for n in group if n.trial.split == k)
         for k in ("learn", "check", "transfer")
@@ -115,6 +136,11 @@ def _assess(name, version, group, roots, ready):
     split_results = ()
 
     def result(status, *, conditions=(), errors=(), gaps=(), hits=0, unverified=()):
+        """功能名：封装一次评估到目前阶段的结果。
+        适用条件：已经知道本阶段状态，可以附上条件、反例、缺口和迁移记录。
+        子功能：保留三组编号、候选数量变化及建议观察，仅在剩余候选非零时计算减少的比特数。
+        不适用条件：不跨规则空间比较信息量，不把建议观察写成证据。
+        """
         ids = [tuple(n.id for n in rows) for rows in splits.values()]
         return Skill(
             name,
@@ -149,13 +175,22 @@ def _assess(name, version, group, roots, ready):
         return result("schema")
 
     def predict(n, rule):
+        """功能名：判断一个试验输入是否满足所选合取式。
+        适用条件：试验含有规则所需的全部布尔字段。
+        子功能：检查所有要求的输入是否为真。
+        不适用条件：不解释因果，不处理缺失字段。
+        """
         return all(inputs[n.id][k] for k in rule)
 
     def errors(rows, rule):
+        """功能名：定位与候选预测不一致的试验。
+        适用条件：试验输入已经核对，规则已固定。
+        子功能：逐条比较合取式的输出与实际标注，保留不一致的原件编号。
+        不适用条件：不根据这些反例重新挑选同一轮的候选。
+        """
         return tuple(n.id for n in rows if predict(n, rule) != n.trial.passed)
 
-    # Measure reduction inside the declared, noiseless finite class only. Keep all
-    # survivors for the count, even when the shortest rule has no short competitor.
+    # 只衡量已声明的无噪声规则集合，即使最短规则唯一也保留其他符合观察的规则数量。
     viable = [
         r for size in range(1, len(fields) + 1) for r in combinations(fields, size)
     ]
@@ -166,7 +201,7 @@ def _assess(name, version, group, roots, ready):
         ]
         counts.append(len(viable))
     if not viable:
-        # Prefer a same-observation/different-outcome pair when one actually exists.
+        # 有相同输入而结果不同的用例时，保留第一对供复核。
         by_input = {}
         for n in train:
             mask = tuple(inputs[n.id][k] for k in fields)
@@ -201,7 +236,7 @@ def _assess(name, version, group, roots, ready):
         return result("failed_check", conditions=rule, errors=bad, gaps=gaps)
     if gaps:
         return result("need_check", conditions=rule, gaps=gaps)
-    # Transfer evidence cannot select, disqualify or silently expand a same-task rule.
+    # 迁移组独立报告，不能用来选择或扩充已确定的同任务规则。
     sources = Counter(n.source for n in extra)
     unverified = tuple(
         n.id

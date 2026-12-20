@@ -404,7 +404,7 @@
     "tests/test_legacy_preview.py": "0be5a950289c7560e24c8de763e4ad0dcce3d48effc0120b1bfc03529a93dfd7",
     "tests/test_lifecycle.py": "c53e2d3a1b1e8614f58ff1c0de10c7245d2cea97b0b7d73f7eda62c2f5aa13e7",
     "tests/test_lifecycle_mutations.py": "850c2f995c4e95b80366c47d46aac1943a60ec86848cfb01d7b38c5603b3a9ea",
-    "tests/test_lingshu_assets.py": "d6a49665a5948ea76a5465dc8b282bf3cfecd4f99e1ed7abddf872c8be890dbc",
+    "tests/test_lingshu_assets.py": "51a0ee5a679a46bcec8b8c2c431c34b4547dbf9dbfffb05b3801fde06c02bcdf",
     "tests/test_lingshu_attention.py": "e6820efea8c6238f3fe4c891d1f1ca87dbe8e9a78310413cd6624fb9c2773bd1",
     "tests/test_lingshu_biography.py": "7ffc802a3e45e2e7392eadff5a575b1b72786eca8d6566bd1781c1ebd3535f22",
     "tests/test_lingshu_catalog.py": "8d33427ca3e25663cbc148ba225cd229ef069a6dbfa7da1ba30c0a89871bd26a",

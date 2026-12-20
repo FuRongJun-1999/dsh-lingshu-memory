@@ -1,129 +1,18 @@
-"""Portable checklist data, independent replay and immutable local skill editions.
-
-No scripts, model calls or callbacks are loaded from a recipe. A recipient must
-supply its own labelled trials. Checksums identify bytes, not authors.
-"""
+"""本机技能版次与确认记录。外部清单只携带说明，接收方必须在自己的视图内核对试验。"""
 
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from typing import TYPE_CHECKING
 
-from ..kernel import Change, Horizon, Note, Rejected
-from ..kernel.ledger import canonical, digest, loads, sequence
-from ..kernel.model import check, key, text
-from .learning import learn
+from ..kernel import Change, Horizon, Note, Rejected, View
+from ..kernel.ledger import canonical, digest, loads
+from ..kernel.model import check, key
+from .skill_package import FORMAT as FORMAT
+from .skill_package import Recipe, Replay, replay, unpack
 
-FORMAT = "lingshu/checklist-1"
-
-
-@dataclass(frozen=True)
-class Recipe:
-    name: str
-    version: str
-    fields: tuple[str, ...]
-    required: tuple[str, ...]
-    steps: tuple[str, ...]
-    boundary: str
-
-    def __post_init__(self):
-        check(
-            text(self.name, 80) and key(self.version) and text(self.boundary, 480),
-            "recipe",
-        )
-        for items, n, size in (
-            (self.fields, 8, 48),
-            (self.required, 8, 48),
-            (self.steps, 12, 240),
-        ):
-            check(
-                type(items) is tuple
-                and 1 <= len(items) <= n
-                and all(text(x, size) for x in items)
-                and len(set(items)) == len(items),
-                "recipe",
-            )
-        check(set(self.required) <= set(self.fields), "schema")
-
-    @property
-    def id(self):
-        # The journal also reserves old ids after a withdrawal.
-        return "asset-" + digest([self.name, self.version])[:32]
-
-    def pack(self):
-        fields = asdict(self)
-        return canonical(
-            {"format": FORMAT, "recipe": fields, "checksum": digest([FORMAT, fields])}
-        )
-
-
-def unpack(blob):
-    """Strict, non-executable import. Never import a source's validation or permissions."""
-    check(text(blob, 16000), "recipe")
-    data = loads(blob)
-    check(
-        type(data) is dict
-        and set(data) == {"format", "recipe", "checksum"}
-        and data["format"] == FORMAT,
-        "format",
-    )
-    info = data["recipe"]
-    check(
-        type(info) is dict
-        and set(info) == {"name", "version", "fields", "required", "steps", "boundary"},
-        "recipe",
-    )
-    # Validate the declared field types and text before serializing them.
-    recipe = Recipe(
-        info["name"],
-        info["version"],
-        sequence(info["fields"]),
-        sequence(info["required"]),
-        sequence(info["steps"]),
-        info["boundary"],
-    )
-    check(data["checksum"] == digest([FORMAT, info]), "checksum")
-    return recipe
-
-
-@dataclass(frozen=True)
-class Replay:
-    status: str
-    passed: int
-    failures: tuple[str, ...]
-    missing: tuple[str, ...]
-
-
-def replay(recipe, cases):
-    """Independent Boolean replay. Each Case is (source, complete inputs, expected outcome)."""
-    check(type(recipe) is Recipe and type(cases) is tuple, "cases")
-    seen = set()
-    failed = []
-    eliminated = set()
-    positive = False
-    for row in cases:
-        check(type(row) is tuple and len(row) == 3, "cases")
-        source, values, outcome = row
-        check(key(source) and source not in seen, "same_source")
-        seen.add(source)
-        check(
-            type(outcome) is bool
-            and type(values) is dict
-            and set(values) == set(recipe.fields)
-            and all(type(v) is bool for v in values.values()),
-            "schema",
-        )
-        off = [c for c in recipe.required if not values[c]]
-        if outcome != (not off):
-            failed.append(source)
-        elif not off:
-            positive = True
-        elif len(off) == 1:
-            eliminated.add(off[0])
-    gaps = [c for c in recipe.required if c not in eliminated]
-    if not positive:
-        gaps.append("全部条件具备的成功例")
-    status = "counterexample" if failed else "need_cases" if gaps else "covered"
-    return Replay(status, len(cases) - len(failed), tuple(failed), tuple(gaps))
+if TYPE_CHECKING:
+    from .learning import Skill
 
 
 @dataclass(frozen=True)
@@ -136,13 +25,24 @@ class Audit:
 
 
 def _skill(view, name, version):
+    """功能名：在本次试验结果中找指定名称与版本。
+    适用条件：调用者提供持有人视图及技能标识。
+    子功能：重新评估该视图的试验后精确匹配，没有相符项则返回空。
+    不适用条件：不取相邻版本代替，不使用以前的学习结果。
+    """
+    from .learning import learn
+
     return next(
         (s for s in learn(view) if s.name == name and s.version == version), None
     )
 
 
 def extract(view, *, name, version, steps, boundary):
-    """Only learned, held-out candidates can seed a local checklist."""
+    """功能名：根据已通过独立检查的候选整理清单。
+    适用条件：名称和版本对应一项候选，持有人已给出步骤与边界。
+    子功能：提取训练字段和已获支持的必需条件，构造可携带的数据。
+    不适用条件：不把尚未通过检查的规则输出为已确认技能，不写入账本。
+    """
     skill = _skill(view, name, version)
     check(skill and skill.status == "candidate", "need_check")
     fields = tuple(k for k, _ in view.live[skill.training[0]].trial.inputs)
@@ -150,7 +50,11 @@ def extract(view, *, name, version, steps, boundary):
 
 
 def audit(view, recipe, *, mode):
-    """A transfer requires a second, locally recorded split with full boundary coverage."""
+    """功能名：核对本机是否已有足够试验证据。
+    适用条件：清单通过结构校验，使用方式为本地或迁移。
+    子功能：先核对图书馆技能功能，再找同名同版的本地候选并重放。
+    不适用条件：不接收发送者的审批，不用本地成功替代迁移验证。
+    """
     check(type(recipe) is Recipe and mode in ("local", "transfer"), "recipe")
     if ("library", "asset") not in view.enabled:
         return Audit("unavailable")
@@ -158,6 +62,11 @@ def audit(view, recipe, *, mode):
 
 
 def _audit(view, recipe, mode, s):
+    """功能名：判断一份清单能否交给持有人复核。
+    适用条件：使用同一份视图产生的候选、清单和明确的使用方式。
+    子功能：核对条件与字段，重放留出组和迁移组，按模式验证覆盖并绑定依据和预览。
+    不适用条件：不可验证的迁移记录不能支持迁移，也不因此否定已通过的本地结果。
+    """
     if not s or s.status != "candidate":
         return Audit(s.status if s else "need_examples")
     fields = dict(view.live[s.training[0]].trial.inputs)
@@ -165,6 +74,11 @@ def _audit(view, recipe, mode, s):
         return Audit("rule_changed")
 
     def run(ids):
+        """功能名：将一组当前试验交给独立回放。
+        适用条件：输入是本次候选列出的一个验证组。
+        子功能：按版本取出来源、布尔输入和结果，按组交给清单核对器。
+        不适用条件：不混入学习用例，不更换试验原件。
+        """
         return replay(
             recipe,
             tuple(
@@ -202,13 +116,21 @@ class Asset:
 
 
 def _approval_id(recipe, basis, source):
-    # The same trial set can recur after a withdrawal. Keep each approval
-    # distinct by including its pre-decision head, even with an identical basis.
+    # 即使撤回后恢复了相同依据，再次确认也要绑定确认前的账本版本。
+    """功能名：为同版清单的再次确认生成独立编号。
+    适用条件：已有清单、证据摘要和确认前账本版本。
+    子功能：保留清单编号前缀，加入依据与确认前版本的联合摘要。
+    不适用条件：即使依据恢复为从前的组合，也不重用之前的确认编号。
+    """
     return recipe.id + "." + digest([basis, source])[:24]
 
 
 def _stored(n):
-    """Read one approved checklist without fitting the trial set a second time."""
+    """功能名：还原一条已登记的清单。
+    适用条件：输入是本机账本里的技能控制记录。
+    子功能：核对正文结构、包内容、依据、版本编号、所属技能和使用模式。
+    不适用条件：不自行重算试验，不据此决定能否使用。
+    """
     data = loads(n.body)
     check(type(data) is dict and set(data) == {"recipe", "basis", "mode"}, "format")
     recipe = unpack(data["recipe"])
@@ -223,6 +145,11 @@ def _stored(n):
 
 
 def _open(view, row, *, skills=None):
+    """功能名：判定一个确切的技能版本当前处境。
+    适用条件：输入是本次视图的技能记录，可以附上本次评估索引。
+    子功能：损坏记录单列无效，到期或归档保留状态，在用记录需核对本机验证和登记时的依据。
+    不适用条件：不把读回清单当作执行许可，不用新试验结果悄悄替换旧依据。
+    """
     n = row.note
     previous = row.predecessor
     try:
@@ -254,42 +181,74 @@ def _open(view, row, *, skills=None):
     )
 
 
-def _catalog(view, *, current_only=False, learned=None):
+def _catalog(view, *, current_only=False, include_candidates=False):
+    """功能名：按当前视图构建技能目录并按需返回候选。
+    适用条件：已确定是否只需要当前项、是否同时列出学习结果。
+    子功能：逆序筛选控制记录，在本次调用中评估试验一次，再按名称和版本核对各项。
+    不适用条件：不接受外部提供的预计算候选。没有记录且不需要候选时不启动学习。
+    """
     rows = [
         row
         for row in reversed(view.controls)
         if (row.note.part, row.note.kind) == ("library", "asset")
         and (not current_only or (row.state == "live" and not row.archived))
     ]
-    if not rows:
-        return ()
-    # Fit the current trials once, not again for every saved skill.
-    trials = learn(view) if learned is None else learned
+    if not rows and not include_candidates:
+        return (), ()
+    from .learning import learn
+
+    # 在同一视图内只评估一次。先前的结论可能已过期，或来自其他部件组合。
+    trials = learn(view)
     index = {(s.name, s.version): s for s in trials}
-    return tuple(_open(view, row, skills=index) for row in rows)
+    items = tuple(_open(view, row, skills=index) for row in rows)
+    return trials if include_candidates else (), items
 
 
 def catalog(view):
-    return _catalog(view)
+    """功能名：列出可见的已登记技能版本。
+    适用条件：持有人需要查询当前项和可见历史。
+    子功能：按版本逆序返回每项的清单、状态与适用的核验结果。
+    不适用条件：不交还未登记候选，不以历史验证承诺当前可用。
+    """
+    return _catalog(view)[1]
 
 
 def pending(view, *, learned=None):
-    """Status summaries only. Used by the shared owner workflow."""
-    return [
+    """功能名：查询本次仍须复核的技能。
+    适用条件：持有人需要清单摘要，旧调用方可以继续传入 learned 参数。
+    子功能：只按当前视图重算并返回待办，不采用旧参数中的学习结果。
+    不适用条件：不返回步骤，不允许过期、跨部件或撤回前的候选消除当前待办。
+    """
+    return review(view, include_candidates=False)[1]
+
+
+def review(
+    view: View, *, include_candidates: bool
+) -> tuple[tuple[Skill, ...], list[dict[str, str]]]:
+    """功能名：在同一视图内核对技能并按需列出候选。
+    适用条件：提供经过核对的视图和是否请求候选的布尔开关。
+    子功能：从一次目录评估取出候选及未通过复核的当前技能，后者只返回标识和原因。
+    不适用条件：不接受其他请求的试验判断，不把历史版本列入当前待办。
+    """
+    check(type(include_candidates) is bool, "selection")
+    trials, items = _catalog(
+        view, current_only=True, include_candidates=include_candidates
+    )
+    return trials, [
         {
             "id": item.id,
             "name": item.name,
             "version": item.version,
             "reason": item.audit.status if item.audit else item.status,
         }
-        for item in _catalog(view, current_only=True, learned=learned)
+        for item in items
         if item.status != "ready"
     ]
 
 
 @dataclass(frozen=True)
 class Placement:
-    """What a reviewed recipe would do to the visible edition history."""
+    """核对后的清单对可见版本历史可能产生的影响。"""
 
     action: str
     previous: str | None = None
@@ -297,7 +256,11 @@ class Placement:
 
 
 def placement(view, recipe, report, *, mode):
-    """Separate passing trials from eligibility to publish. Pin checks both again."""
+    """功能名：判断清单确认后会怎样影响本地版本。
+    适用条件：清单已经重放，持有人准备查看登记方案。
+    子功能：核对可用部件、在用记录和曾用版本，区分新建、换版、复核更新、已保存与不可用。
+    不适用条件：预览不代替提交，不根据版本名称排序，不因旧版本还能通过试验就回退。
+    """
     check(type(recipe) is Recipe and mode in ("local", "transfer"), "recipe")
     check(type(report) is Audit, "unreviewed")
     if report.status != "review":
@@ -314,8 +277,7 @@ def placement(view, recipe, report, *, mode):
     active = [row for row in rows if row.state == "live"]
     if len(active) > 1 or (active and active[0].archived):
         return Placement("unavailable")
-    # Version names are opaque. A past approved edition never becomes a new
-    # replacement just because its checklist still passes the local trials.
+    # 版本名只作标识。旧清单能通过当天的试验，也不能据此覆盖现行版本。
     key_id = recipe.id
     used = any(
         row.note.id == key_id or row.note.id.startswith(key_id + ".") for row in rows
@@ -339,7 +301,11 @@ def placement(view, recipe, report, *, mode):
 
 
 def pin(engine, recipe, *, mode, previous, fingerprint, expected, token, now):
-    """Create or replace a reviewed edition. No published asset follows new trials silently."""
+    """功能名：保存已确认的技能新版本或同版新依据。
+    适用条件：持有人提供清单、使用模式、当前版、复核指纹、操作标记与预期账本版本。
+    子功能：重新核对视图、证据和登记方案，在确需变更时提交控制记录。
+    不适用条件：不接受调用者自报的登记结论，不在原版本内修改步骤或模式。
+    """
     view = engine.snapshot(Horizon(now, now))
     check(view.head == expected, "stale_snapshot")
     report = audit(view, recipe, mode=mode)
@@ -370,6 +336,11 @@ def pin(engine, recipe, *, mode, previous, fingerprint, expected, token, now):
 
 
 def edition(view, id):
+    """功能名：按编号读回一个确切的技能版本。
+    适用条件：指定合法编号并具备本次可见的控制记录。
+    子功能：按编号、部件和类别定位记录，重查可用状态。
+    不适用条件：不按名称回退到别的版本。
+    """
     check(key(id), "target")
     row = next(
         (
@@ -386,13 +357,22 @@ def edition(view, id):
 
 
 def active(view, id):
+    """功能名：选出已经核对且当前可用的技能。
+    适用条件：持有人明确指定某版技能。
+    子功能：读回记录并要求状态为就绪，其他情况要求再次复核。
+    不适用条件：不从已归档、失效或待核记录中取步骤。
+    """
     item = edition(view, id)
     check(item.status == "ready", "recheck")
     return item
 
 
 def inspect(view, id, *, version, values):
-    """Returns a checklist, never an action or an outcome."""
+    """功能名：给出技能所缺条件与可见的文字步骤。
+    适用条件：当前确切版本已通过复核，输入仅含已声明的布尔字段或未知值。
+    子功能：分别列出明确缺失与仍未知的必需项，全部满足才附上步骤。
+    不适用条件：不执行任何步骤，不据此宣告工作完成。
+    """
     selected = active(view, id)
     recipe = selected.recipe
     check(version == recipe.version, "version")
