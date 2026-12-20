@@ -37,6 +37,7 @@ function fixture(options = {}) {
   }
   const manager = attach(ctx, { Context }, {
     resolve: agent => grants.get(agent), limit: options.limit ?? 8, python: "python",
+    managed: options.managed,
   });
   function bind(id, journal) {
     const session = { id };
@@ -51,6 +52,20 @@ function fixture(options = {}) {
     stats: () => [opened, calls, closed],
   };
 }
+
+test("动态接入不降级为静态私库，不借用其他会话编号", async () => {
+  const f = fixture({ managed: true });
+  const a = f.bind("A", "A");
+  await assert.rejects(f.read(a));
+  const grant = { ...f.grants.get(a), account: "U", subject: "one" };
+  f.grants.set(a, Object.freeze({ ...grant, journal: "B" }));
+  await assert.rejects(f.read(a));
+  f.grants.set(a, Object.freeze({ ...grant, write: true }));
+  await assert.rejects(f.read(a));
+  assert.deepEqual(f.stats(), [0, 0, 0]);
+  assert.deepEqual([...f.tools.keys()], ["lingshu_read", "lingshu_get", "lingshu_next", "lingshu_history"]);
+  await f.unload();
+});
 
 test("并发首读复用连接，满额拒绝，无身份不启用", async () => {
   const f = fixture({ limit: 1 });

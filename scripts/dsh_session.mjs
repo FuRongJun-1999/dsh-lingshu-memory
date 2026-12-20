@@ -1,3 +1,14 @@
+import { createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+
+/** 功能名：核对交付时授权。适用条件：账户专用本地目录。子功能：绑定当前表摘要。不适用条件：不能认证宿主。 */
+function revision(home) {
+  const file = join(home, "read-access.json");
+  if (statSync(file).size > 65536) throw new Error("access_unavailable");
+  return createHash("sha256").update(readFileSync(file)).digest("hex");
+}
+
 /**
  * 功能名：翻译宿主的发布库授权。
  * 适用条件：授权由宿主冻结，范围只在启动时指定。
@@ -30,9 +41,15 @@ function publicationArgs({ scopeHome, domain, readScopes }) {
  */
 export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
                               { sessions, bound, authorize, python, home, journal, write = false,
-                                scopeHome, domain, readScopes }) {
+                                scopeHome, domain, readScopes, managed = false, account, subject }) {
   const publications = publicationArgs({ scopeHome, domain, readScopes });
   const id = bound?.id;
+  if (managed) {
+    if (write || publications.length || journal !== id ||
+        ![account, subject].every(v => typeof v === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(v)))
+      throw new Error("invalid_access");
+    publications.push("--account", account, "--subject", subject);
+  }
   const fibers = [];
   let closed = false;
   function check(session, operation) {
@@ -71,7 +88,7 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
     return {
       close,
       async call(session, operation, args) {
-        if (!["read", "get", "write"].includes(operation) ||
+        if (!(managed ? ["read", "get", "next", "history"] : ["read", "get", "write"]).includes(operation) ||
             (operation === "write" && write !== true)) throw new Error("operation_denied");
         const request = JSON.stringify(args);
         check(session, operation);
@@ -83,7 +100,12 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
         check(session, operation);
         const result = batch.results[0].result;
         if (result.isError) throw new Error("memory_unavailable");
-        return JSON.parse(result.value.content[0].text);
+        const payload = JSON.parse(result.value.content[0].text);
+        if (managed) {
+          if (payload.access_stamp !== revision(home)) throw new Error("memory_unavailable");
+          delete payload.access_stamp;
+        }
+        return payload;
       },
     };
   } catch (error) {
@@ -98,7 +120,8 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
  * 子功能：延迟连接，同一智能体复用，注销、撤权和卸载时回收。
  * 不适用条件：不从工具参数、标题、快照或最近使用的会话推断身份。
  */
-export function attach(ctx, modules, { python, resolve, write = false, limit = 8 }) {
+export function attach(ctx, modules, { python, resolve, write = false, limit = 8, managed = false }) {
+  if (typeof managed !== "boolean" || (managed && write)) throw new Error("invalid_access");
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("invalid_limit");
   const active = new Map();
   const retired = new WeakSet();
@@ -136,6 +159,8 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
       grant.session && agent?.session === grant.session &&
       ctx.sessions.get(grant.session.id) === grant.session &&
       typeof grant.home === "string" && typeof grant.journal === "string" &&
+      (!managed || (grant.journal === grant.session.id && grant.write !== true &&
+        typeof grant.account === "string" && typeof grant.subject === "string")) &&
       /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(grant.journal);
   }
 
@@ -163,6 +188,7 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
       active.set(agent, entry);
       entry.ready = connect(modules, {
         sessions: ctx.sessions, bound: grant.session, python, home: grant.home,
+        managed, account: grant.account, subject: grant.subject,
         journal: grant.journal, write: write === true && grant.write === true,
         scopeHome: grant.scopeHome, domain: grant.domain, readScopes: grant.readScopes,
         authorize: () => active.get(agent) === entry &&
@@ -172,9 +198,11 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
     try {
       const link = await entry.ready;
       if (exec.signal?.aborted) throw new Error("cancelled");
+      const stamp = managed && revision(grant.home);
       const result = await link.call(grant.session, operation, args);
       if (exec.signal?.aborted || active.get(agent) !== entry ||
           !valid(agent, grant) || resolve(agent) !== grant) throw new Error("session_denied");
+      if (managed && stamp !== revision(grant.home)) throw new Error("memory_unavailable");
       return result;
     } catch (error) {
       if (active.get(agent) === entry && error?.message !== "memory_unavailable" &&
@@ -197,6 +225,10 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
     ["read", ["query"], "按原文片段查私有日记和授权发布库，按 scope 区分来源。命中仅供核对。"],
     ["get", ["id"], "按编号读取当前授权可读原文。"],
   ];
+  if (managed) specs.push(
+    ["next", ["cursor"], "按当前授权续读，不沿用过期授权。"],
+    ["history", ["query", "valid_at", "known_by"], "查过去与当前均可读的相同记录。"],
+  );
   if (write === true) specs.push(["write", ["token", "content"], "获准后保存工具陈述。重试沿用令牌和原文。"]);
   try {
     off.push(ctx.on("session/disposed", session => {
@@ -224,7 +256,21 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
       }));
     }
     ctx.effect(() => close, "lingshu.dispatch");
-    return { revoke, close };
+    if (!managed) return { revoke, close };
+    return {
+      revoke, close,
+      /** 功能名：自动召回。适用条件：宿主已有话题。子功能：复用实时读取。不适用条件：不直接采信。 */
+      recall: (agent, query) => run({ agent }, "read", { query }),
+      /** 功能名：预加载。适用条件：绑定同一授权对象。子功能：预热连接，交付时重新读取。不适用条件：不缓存正文。 */
+      async preload(agent, query) {
+        const grant = resolve(agent);
+        await run({ agent }, "read", { query });
+        return () => {
+          if (resolve(agent) !== grant) throw new Error("session_denied");
+          return run({ agent }, "read", { query });
+        };
+      },
+    };
   } catch (error) {
     void close();
     throw error;

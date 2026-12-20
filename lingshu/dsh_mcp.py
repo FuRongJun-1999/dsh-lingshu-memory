@@ -4,13 +4,16 @@ import argparse
 import asyncio
 import hashlib
 import json
+import secrets
+from time import monotonic
 from datetime import datetime, timezone
 from itertools import islice, zip_longest
 from pathlib import Path
 
+from .adapters.dsh_access import current
 from .desktop import session_for
 from .kernel import Change, Horizon, Note, Rejected
-from .kernel.model import check, key
+from .kernel.model import check, key, parse_time
 
 
 def directory(home, session):
@@ -45,13 +48,14 @@ def scope_directory(home, domain, scope):
     return home / ("scope-" + digest)
 
 
-def _matches(view, label, namespace, term, exact):
+def _matches(view, label, namespace, term, exact, *, allowed=None, account=None):
     """功能名：从一份工作台挑出可交付的原文。
     适用条件：已有当前双时间视图和绑定范围。
     子功能：复用可读集合，发布库引用按范围隔离，私库沿用原有编号。
     不适用条件：不向外提供发布目录、原始内部编号或管理记录。
     """
-    allowed = view.readable()
+    if allowed is None:
+        allowed = view.readable()
     needle = term if exact else term.casefold()
     for id, row in reversed(view.editions.items()):
         n = row.note
@@ -62,6 +66,17 @@ def _matches(view, label, namespace, term, exact):
                 continue
             ref = id
             source = namespace
+            if account:
+                source = (
+                    "src-"
+                    + hashlib.sha256(f"{account}:{namespace}".encode()).hexdigest()
+                )
+                ref = (
+                    "prv-"
+                    + hashlib.sha256(
+                        f"{source}:{id}:{row.known.isoformat()}:{n.body}".encode()
+                    ).hexdigest()
+                )
         else:
             if n.role == "control":
                 continue
@@ -103,6 +118,9 @@ class Channel:
         paths = [scope_directory(scope_home, domain, s) for s in scopes]
         check(len(set(paths)) == len(paths), "binding")
         folder = directory(home, session)
+        self.roots = (home, scope_home) if scopes else (home,)
+        if not isinstance(self, ManagedChannel):
+            self._static_only()
         self.engine = session_for("open", folder).engine()
         self.writable = writable
         self.source = "dsh-" + folder.name
@@ -111,6 +129,15 @@ class Channel:
             for s, p in zip(scopes, paths)
         )
 
+    def _static_only(self):
+        """功能名：限制旧静态入口。适用条件：未启用动态表的目录。子功能：发现授权表就停用静态读取。不适用条件：不能防止本机持有人移走文件。"""
+        for root in self.roots:
+            try:
+                (root / "read-access.json").lstat()
+            except FileNotFoundError:
+                continue
+            raise Rejected("managed_access_required")
+
     def call(self, name, args):
         """功能名：记录工具陈述或查阅当前会话。
         适用条件：私库限本通道日记，发布库限已授权范围。
@@ -118,6 +145,7 @@ class Channel:
         不适用条件：不证明陈述属实，不发送归档、撤回或未授权记录。
         """
         check(type(args) is dict, "arguments")
+        self._static_only()
         now = datetime.now(timezone.utc)
         view = self.engine.snapshot(Horizon(now, now))
         if name == "memory_write":
@@ -155,6 +183,23 @@ class Channel:
             }
         exact = name == "memory_get"
         check(exact or name == "memory_read", "tool")
+        result = self._query(view, exact, args)
+        self._static_only()
+        return result
+
+    def _query(
+        self,
+        view,
+        exact,
+        args,
+        *,
+        access=None,
+        publications=None,
+        horizon=None,
+        offset=0,
+        previous=None,
+    ):
+        """功能名：统一读链路。适用条件：通道已绑定。子功能：先核范围与版本再分页。不适用条件：不把命中用作事实或决策凭证。"""
         check(set(args) == ({"id"} if exact else {"query"}), "arguments")
         term = args["id" if exact else "query"]
         check(
@@ -163,23 +208,161 @@ class Channel:
             else type(term) is str and term.strip() and len(term) <= 128,
             "term",
         )
-        snapshots = [(self.engine, view)]
-        groups = {"session": [_matches(view, "session", self.source, term, exact)]}
-        for label, namespace, engine in self.publications:
-            other = engine.snapshot(view.horizon)
+        snapshots = []
+        groups = {}
+        scopes = [
+            ("session", self.source, self.engine),
+            *(self.publications if publications is None else publications),
+        ]
+        heads = []
+        for i, (label, namespace, engine) in enumerate(scopes):
+            other = engine.snapshot(view.horizon) if i else view
             snapshots.append((engine, other))
+            allowed = other.readable()
+            if access:
+                scope = access.scopes[i - 1] if i else "session:" + self.session
+                denied = access.withdrawn.get(scope, frozenset())
+                if horizon:
+                    historical = engine.snapshot(horizon)
+                    check(historical.head == other.head, "stale_snapshot")
+                    allowed = allowed.intersection(historical.readable())
+                allowed = _permitted(other, allowed, denied)
+                heads.append((other.head, tuple(sorted(allowed))))
             groups.setdefault(label, []).append(
-                _matches(other, label, namespace, term, exact)
+                _matches(
+                    other,
+                    label,
+                    namespace,
+                    term,
+                    exact,
+                    allowed=allowed,
+                    account=self.account if access else None,
+                )
             )
         ordered = [
             _interleave(groups[label])
             for label in ("session", "shared", "project", "public", "self")
             if label in groups
         ]
-        hits = list(islice(_interleave(ordered), 6))
+        hits = list(islice(_interleave(ordered), offset, offset + 6))
         for engine, snapshot in snapshots:
             engine.validate(snapshot)
-        return {"hits": hits[:5], "truncated": len(hits) > 5}
+        result = {"hits": hits[:5], "truncated": len(hits) > 5}
+        if access:
+            state = hashlib.sha256(json.dumps(heads).encode()).hexdigest()
+            check(previous is None or state == previous, "stale_cursor")
+            if result["truncated"]:
+                result["cursor"] = self._remember(
+                    access.stamp, term, horizon, offset + 5, state
+                )
+        return result
+
+
+def _permitted(view, allowed, denied):
+    """功能名：收紧可读集合。适用条件：当前和历史视图已经取交集。子功能：剔除撤回及引用缺件的结果。不适用条件：不重新激活历史版本。"""
+    if not denied and allowed == view.readable():
+        return allowed
+    pool = set(allowed) - denied
+    reverse = {}
+    missing = []
+    for id in pool:
+        for ref in view.editions[id].note.references:
+            reverse.setdefault(ref, []).append(id)
+            if ref not in pool:
+                missing.append(id)
+    while missing:
+        id = missing.pop()
+        if id in pool:
+            pool.remove(id)
+            missing.extend(reverse.get(id, ()))
+    return pool
+
+
+class ManagedChannel(Channel):
+    def __init__(self, home, session, account, subject):
+        """功能名：绑定动态只读通道。适用条件：一账户一目录一会话一连接。子功能：检查身份映射。不适用条件：不允许静态回退或写入。"""
+        self.home, self.session, self.account, self.subject = (
+            home,
+            session,
+            account,
+            subject,
+        )
+        self.access = current(home, account, subject, session)
+        super().__init__(home, session)
+        self.pages = {}
+
+    def _refresh(self):
+        """功能名：更新当前授权。适用条件：单连接串行调用。子功能：拒绝版本倒退或同版变更。不适用条件：跨进程版本保序由宿主保证。"""
+        access = current(self.home, self.account, self.subject, self.session)
+        check(
+            access.revision > self.access.revision or access.stamp == self.access.stamp,
+            "stale_access",
+        )
+        self.access = access
+        return access
+
+    def _remember(self, stamp, term, horizon, offset, state):
+        """功能名：签发续页句柄。适用条件：本连接有下一页。子功能：短期只留查询和版本摘要。不适用条件：不缓存命中正文。"""
+        if len(self.pages) >= 16:
+            self.pages.pop(next(iter(self.pages)))
+        token = secrets.token_hex(24)
+        self.pages[token] = (monotonic() + 60, stamp, term, horizon, offset, state)
+        return token
+
+    def call(self, name, args):
+        """功能名：按实时授权交付资料。
+        适用条件：宿主已固定本连接的身份和会话。
+        子功能：逐次重查权限、复验续页、回看时取交集、交付前再次查权。
+        不适用条件：不恢复当年的权限，不对已发出的资料追溯收回。
+        """
+        check(
+            type(args) is dict
+            and name in ("memory_read", "memory_get", "memory_history", "memory_next"),
+            "arguments",
+        )
+        access = self._refresh()
+        now = datetime.now(timezone.utc)
+        horizon = previous = None
+        offset = 0
+        if name == "memory_next":
+            check(
+                set(args) == {"cursor"}
+                and key(args["cursor"])
+                and args["cursor"] in self.pages,
+                "cursor",
+            )
+            deadline, stamp, term, horizon, offset, previous = self.pages.pop(
+                args["cursor"]
+            )
+            check(monotonic() < deadline and access.stamp == stamp, "stale_cursor")
+            args = {"query": term}
+        elif name == "memory_history":
+            check(set(args) == {"query", "valid_at", "known_by"}, "arguments")
+            horizon = Horizon(
+                parse_time(args["valid_at"]), parse_time(args["known_by"])
+            )
+            check(max(horizon.valid_at, horizon.known_by) <= now, "future")
+            args = {"query": args["query"]}
+        paths = [scope_directory(self.home, self.account, s) for s in access.scopes]
+        publications = tuple(
+            (s.partition(":")[0], p.name, session_for("open", p).engine())
+            for s, p in zip(access.scopes, paths)
+        )
+        view = self.engine.snapshot(Horizon(now, now))
+        result = self._query(
+            view,
+            name == "memory_get",
+            args,
+            access=access,
+            publications=publications,
+            horizon=horizon,
+            offset=offset,
+            previous=previous,
+        )
+        check(self._refresh().stamp == access.stamp, "stale_access")
+        result["access_stamp"] = access.stamp
+        result["use"] = "reference_only"
+        return result
 
 
 async def serve(channel):
@@ -199,6 +382,12 @@ async def serve(channel):
         ),
         "memory_get": ("按编号核对当前授权可读的记录。", ["id"]),
     }
+    if isinstance(channel, ManagedChannel):
+        specs["memory_next"] = ("按当前授权续读下一页。", ["cursor"])
+        specs["memory_history"] = (
+            "查当时和现在均可读的相同记录。",
+            ["query", "valid_at", "known_by"],
+        )
     if channel.writable:
         specs["memory_write"] = (
             "仅记录本会话工具陈述。重试须沿用同一令牌和正文。",
@@ -253,6 +442,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--home", type=Path, required=True)
     p.add_argument("--session")
+    p.add_argument("--account")
+    p.add_argument("--subject")
     p.add_argument("--domain")
     p.add_argument("--scope-home", type=Path)
     p.add_argument("--read-scope", action="append", default=[])
@@ -261,6 +452,24 @@ def main():
     group.add_argument("--init-scope")
     group.add_argument("--write", action="store_true")
     a = p.parse_args()
+    if a.account is not None or a.subject is not None:
+        if (
+            not a.account
+            or not a.subject
+            or a.write
+            or a.init
+            or a.init_scope is not None
+            or a.domain is not None
+            or a.scope_home is not None
+            or a.read_scope
+        ):
+            p.error("动态读取必须独立绑定账户、主体和会话")
+        try:
+            channel = ManagedChannel(a.home, a.session, a.account, a.subject)
+        except (OSError, ValueError, TypeError):
+            p.error("当前身份或读取资格不可核对，已暂停接入")
+        asyncio.run(serve(channel))
+        return
     if a.init or a.init_scope is not None:
         if (
             a.read_scope
