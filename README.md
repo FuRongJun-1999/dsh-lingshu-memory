@@ -103,7 +103,7 @@ python -X utf8 -B -m lingshu studio --open
 - [代码功能接口说明（给 AI 与开发者）](<docs/CODE_INTERFACE_SPEC_ZH.md>)、[使用教程 v0.1（中文）](<docs/使用教程_v0.1.md>)、[多智能体派发实测](<docs/MULTIAGENT_DISPATCH_TRIAL.md>)
 
 - Docker Linux 隔离实测：[进程强停](<docs/DOCKER_PROCESS_LAB.md>)、[MCP 与官方 DSH 工具链](<docs/DOCKER_MCP_LAB.md>)。
-- [DSH 迁移计划与私有会话试接](docs/DSH_MIGRATION.md)（源码试验入口，默认只读，需宿主显式接线）。
+- [DSH 迁移计划与私有会话试接](docs/DSH_MIGRATION.md)（源码试验入口，宿主登记授权后按当前智能体自动分派，默认只读）。
 
 - [记忆能力图与迁移判据](<docs/CAPABILITY_GRAPH.md>)。
 

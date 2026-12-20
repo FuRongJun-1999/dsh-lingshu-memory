@@ -5,7 +5,7 @@
  * 不适用条件：不向全局工具表注册，不接受模型提供的身份，不撤销已经提交的写入。
  */
 export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
-                              { sessions, bound, authorize, python, home, write = false }) {
+                              { sessions, bound, authorize, python, home, journal, write = false }) {
   const id = bound?.id;
   const fibers = [];
   let closed = false;
@@ -34,7 +34,7 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
     const connection = inner.plugin(Mcp, {
       transport: "stdio", serverName: "lingshu", command: python,
       args: ["-I", "-B", "-m", "lingshu.dsh_mcp", "--home", home,
-             "--session", id, ...(write === true ? ["--write"] : [])],
+             "--session", journal ?? id, ...(write === true ? ["--write"] : [])],
       startupTimeoutMs: 15000, toolCallTimeoutMs: 10000,
       closeTimeoutMs: 4000, failOnStartupError: true,
     });
@@ -62,6 +62,144 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
     };
   } catch (error) {
     await close();
+    throw error;
+  }
+}
+
+/**
+ * 功能名：由 DSH 原生执行现场选择私有连接。
+ * 适用条件：可信宿主同步返回冻结的授权对象，换账户、换权限、恢复均换对象。
+ * 子功能：延迟连接，同一智能体复用，注销、撤权和卸载时回收。
+ * 不适用条件：不从工具参数、标题、快照或最近使用的会话推断身份。
+ */
+export function attach(ctx, modules, { python, resolve, write = false, limit = 8 }) {
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("invalid_limit");
+  const active = new Map();
+  const retired = new WeakSet();
+  const closing = new Set();
+  const off = [];
+  let stopped = false;
+
+  /** 功能名：断开通道。适用条件：已有登记。子功能：先移除再等启动结束。不适用条件：不撤销已提交的写入。 */
+  function disconnect(agent, retire = true) {
+    const entry = active.get(agent);
+    if (!entry) return Promise.resolve();
+    active.delete(agent);
+    if (retire) retired.add(entry.grant);
+    const done = entry.ready.then(link => link.close(), () => {});
+    closing.add(done);
+    done.then(() => closing.delete(done), () => {
+      closing.delete(done);
+      ctx.logger.warn("lingshu: close failed");
+    });
+    return done;
+  }
+
+  /** 功能名：撤权。适用条件：可信宿主注销。子功能：同时作废尚未首用的授权。不适用条件：不能阻止宿主重新发证。 */
+  function revoke(agent) {
+    const done = disconnect(agent);
+    const grant = resolve(agent);
+    if (grant && typeof grant === "object") retired.add(grant);
+    return done;
+  }
+
+  /** 功能名：检查授权。适用条件：宿主已确认归属。子功能：核对对象和日记编号。不适用条件：不验证账户凭据。 */
+  function valid(agent, grant) {
+    return !stopped && grant && typeof grant === "object" &&
+      Object.isFrozen(grant) && !retired.has(grant) &&
+      grant.session && agent?.session === grant.session &&
+      ctx.sessions.get(grant.session.id) === grant.session &&
+      typeof grant.home === "string" && typeof grant.journal === "string" &&
+      /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(grant.journal);
+  }
+
+  /** 功能名：选择通道。适用条件：原生工具现场。子功能：共享启动任务，重验交付。不适用条件：没有身份时禁止猜测。 */
+  async function run(exec, operation, args) {
+    const agent = exec.agent;
+    if (stopped || !agent || exec.signal?.aborted) throw new Error("session_denied");
+    let grant;
+    try {
+      grant = resolve(agent);
+    } catch {
+      void disconnect(agent);
+      throw new Error("session_denied");
+    }
+    let entry = active.get(agent);
+    if (entry && (entry.grant !== grant || !valid(agent, grant))) {
+      void disconnect(agent);
+      entry = undefined;
+    }
+    if (!valid(agent, grant) || (operation === "write" && grant.write !== true))
+      throw new Error("session_denied");
+    if (!entry) {
+      if (active.size + closing.size >= limit) throw new Error("session_capacity");
+      entry = { grant };
+      active.set(agent, entry);
+      entry.ready = connect(modules, {
+        sessions: ctx.sessions, bound: grant.session, python, home: grant.home,
+        journal: grant.journal, write: write === true && grant.write === true,
+        authorize: () => active.get(agent) === entry &&
+          valid(agent, grant) && resolve(agent) === grant,
+      });
+    }
+    try {
+      const link = await entry.ready;
+      if (exec.signal?.aborted) throw new Error("cancelled");
+      const result = await link.call(grant.session, operation, args);
+      if (exec.signal?.aborted || active.get(agent) !== entry ||
+          !valid(agent, grant) || resolve(agent) !== grant) throw new Error("session_denied");
+      return result;
+    } catch (error) {
+      if (active.get(agent) === entry && error?.message !== "memory_unavailable" &&
+          error?.message !== "cancelled") void disconnect(agent, error?.message === "session_denied");
+      throw error;
+    }
+  }
+
+  /** 功能名：卸载。适用条件：结束分派。子功能：取消注册并等候回收。不适用条件：不移除账本。 */
+  async function close() {
+    if (!stopped) {
+      stopped = true;
+      for (const agent of active.keys()) void disconnect(agent);
+      for (const dispose of off.reverse()) dispose();
+    }
+    await Promise.all([...closing]);
+  }
+
+  const specs = [
+    ["read", ["query"], "按原文片段查本会话日记，工具陈述仅供核对。"],
+    ["get", ["id"], "按编号读取当前会话可读原文。"],
+  ];
+  if (write === true) specs.push(["write", ["token", "content"], "获准后保存工具陈述。重试沿用令牌和原文。"]);
+  try {
+    off.push(ctx.on("session/disposed", session => {
+      for (const [agent, entry] of active)
+        if (entry.grant.session === session) void disconnect(agent);
+    }));
+    for (const [operation, fields, description] of specs) {
+      off.push(ctx.tools.register({
+        name: "lingshu_" + operation, description,
+        parameters: {
+          type: "object", required: fields, additionalProperties: false,
+          properties: Object.fromEntries(fields.map(k => [k, { type: "string" }])),
+        },
+        output: {
+          schema: { type: "object" },
+          render: (_, value) => [{ type: "text", text: JSON.stringify(value) }],
+        },
+        async execute(args, exec) {
+          try {
+            return await run(exec, operation, args);
+          } catch {
+            throw new Error("memory_unavailable");
+          }
+        },
+      }));
+    }
+    ctx.effect(() => close, "lingshu.dispatch");
+    return { revoke, close };
+  } catch (error) {
+    void close();
     throw error;
   }
 }
