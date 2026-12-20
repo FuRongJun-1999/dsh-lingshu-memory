@@ -249,6 +249,60 @@ class ContextReview(unittest.TestCase):
         self.lab.clock.now.return_value = self.now + timedelta(seconds=3)
         self.assertFalse(self.ask(q)["hits"])
 
+    def test_compound_lookup_narrows_before_budget_and_rechecks_rights(self):
+        """功能名：多条件查证。适用条件：已授权用户原话。子功能：排除同题干扰，换版撤权后拒绝旧引用。不适用条件：不开放未提供的历史。"""
+        a = self.add("a1", "周五由苏年主持灯塔项目的评审。", ago=100)
+        b = self.add("b1", "周五由吴雨主持灯塔评审。" + "乙" * 2400, ago=90)
+        c = self.add("c1", "苏年周四主持灯塔评审。" + "丙" * 2400, ago=80)
+        q = "苏年星期五主持的灯塔评审在哪里？"
+        head = self.engine.store.read().head
+        packet = self.ask(q, a, b, c, mode="lookup")
+        self.assertEqual([h["id"] for h in packet["hits"]], [a])
+        self.assertEqual(packet["hits"][0]["via"], ["lookup"])
+        self.assertEqual(packet["use"], "reference_only")
+        self.assertEqual(self.ask(q, b, c, mode="lookup")["status"], "empty")
+        self.assertEqual(
+            self.ask("换个话题，" + q, a, b, c, mode="lookup")["status"], "quiet"
+        )
+        self.assertEqual(self.engine.store.read().head, head)
+        self.lab.table.update(revision=2, withdrawn={"public": ["a1"]})
+        self.lab.publish()
+        with self.assertRaises(Rejected):
+            self.ask(q, a, b, c, mode="lookup")
+
+    def test_compound_does_not_drop_adjacent_correction_or_oversized_original(self):
+        """功能名：交付缺口。适用条件：更正仅出现于后续原话。子功能：孤立旧说法或原件太大时暂缓。不适用条件：不自动裁决改期。"""
+        q = "周五苏年主持的灯塔评审在哪里？"
+        a = self.add("a1", "周五苏年主持灯塔评审。", ago=90)
+        b = self.add("b1", "改到周四了。", ago=80)
+        big = self.add("c1", "周五苏年主持灯塔评审，需要准备".ljust(3200, "甲"))
+        for refs in [(a, b), (big,)]:
+            result = self.ask(q, *refs, mode="lookup")
+            self.assertEqual(result["status"], "incomplete")
+            self.assertFalse(result["hits"])
+
+    def test_compound_topic_disambiguation_keeps_the_complete_proof(self):
+        """功能名：同题名知识查证。适用条件：明确查证同事项。子功能：按附加条件选取唯一条目，保留原始依据。不适用条件：不凭同名解除争议。"""
+        source = self.add("proof", "评审签字单。")
+        for k, day in [("old", "周一"), ("new", "周三")]:
+            item = self.add(
+                k,
+                day + "由何宁主持，地点为西楼。",
+                part="library",
+                kind="claim",
+                title="海棠评审",
+                role="review",
+                paths=(("proof",),),
+            )
+        q = "何宁星期三主持的海棠评审在哪里？"
+        result = self.ask(q, mode="lookup")
+        self.assertEqual(result["checks"], [dict(claim=item, paths=[[source]])])
+        self.assertEqual({h["id"] for h in result["hits"]}, {item, source})
+        self.assertEqual(self.ask(q)["status"], "ambiguous")
+        self.lab.table.update(revision=2, withdrawn={"public": ["proof"]})
+        self.lab.publish()
+        self.assertFalse(self.ask(q, mode="lookup")["hits"])
+
     def test_lookup_accepts_full_existing_window(self):
         refs = [self.add(f"m{i}", f"银杏车票编号 {i}。") for i in range(28)]
         result = self.ask("银杏车票编号有哪些？", *refs, mode="lookup")

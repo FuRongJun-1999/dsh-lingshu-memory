@@ -348,7 +348,7 @@ class TopicIndex:
                     queue.append((other, (*via, bridge)))
 
     def choose(
-        self, lexicon: Lexicon, signals: Signals, limit: int
+        self, lexicon: Lexicon, signals: Signals, limit: int, *, condition=None
     ) -> tuple[str, dict | None]:
         """功能名：在消息涉及的索引桶中找唯一候选。
         适用条件：缓存仅用于跳过无关轮次，交付前仍核对版本、时窗、桥梁及原件权限。
@@ -366,6 +366,8 @@ class TopicIndex:
                 if limit < 0:
                     return "limit", None
                 if not any(_matches(label, phrase) for phrase in phrases):
+                    continue
+                if condition and not condition(ident):
                     continue
                 if hit is not None and hit[0] != ident:
                     return "ambiguous", None

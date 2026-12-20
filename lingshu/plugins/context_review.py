@@ -5,6 +5,7 @@ from .answer_review import Turn
 from .chat_recall import Conversation
 from .contact_records import Person, Relation, records
 from .network import Network
+from .recall_cues import CueQuery
 from .search import clean
 from .turn_signals import Lexicon, TopicIndex, _matches, explicit_topics, interpret
 
@@ -79,7 +80,7 @@ def _relations(view, matter, allowed, denied, signals):
     return None, tuple(k for edge in edges for k in edge["evidence"])
 
 
-def _dialog(view, ids, recent, query, lookup):
+def _dialog(view, ids, recent, query, lookup, matches):
     """功能名：复用对话联想与显式查证。适用条件：宿主确认的同会话用户原话按时间给出。
     子功能：临时附加最近轮，映射回原件，对反证、争议与预算不足暂缓。
     不适用条件：不把普通搜索补位、助手猜测或近期原话当成主动联想。
@@ -93,7 +94,14 @@ def _dialog(view, ids, recent, query, lookup):
     try:
         window.extend(view.head, rows[:cut])
         if lookup:
-            result = window.lookup(view.head, query, now=view.horizon.valid_at)
+            only = (
+                frozenset(i for i, k in enumerate(ids, 1) if matches(k))
+                if matches
+                else None
+            )
+            result = window.lookup(
+                view.head, query, now=view.horizon.valid_at, only=only
+            )
             selected = result.used_turns
         else:
             result = window.review(
@@ -107,7 +115,7 @@ def _dialog(view, ids, recent, query, lookup):
     if result.disputed_turns:
         return "conflict", ()
     if (
-        result.status in ("budget", "stale")
+        result.status in ("budget", "stale", "incomplete")
         or result.omitted_due
         or result.omitted_recent
     ):
@@ -126,12 +134,25 @@ def review(view, matter, allowed, denied, query, ids, recent, lookup, filings):
     reason, links = _relations(view, matter, allowed, denied, signals)
     if reason:
         return reason, {}, {}
+    cue = CueQuery(query) if lookup else None
+
+    def matches(k):
+        """功能名：按原件核对复合问句。适用条件：明确查证。子功能：绑定同版编目。不适用条件：不扩大原件集合。"""
+        note = view.live[k]
+        labels = (
+            (note.title, *note.tags) if note.part in ("library", "contacts") else ()
+        )
+        return cue.score(note.body, filings.get(k), labels=labels) > 0
+
+    condition = matches if cue and cue.compound else None
     topic, detail = TopicIndex(
         view, matter, (), _LEXICON, within=allowed, filings=filings
-    ).choose(_LEXICON, signals, 128)
+    ).choose(_LEXICON, signals, 128, condition=condition)
     if detail is None and topic != "no_match":
         return topic, {}, {}
-    reason, dialogue = _dialog(view, ids, recent, query, lookup) if ids else (None, ())
+    reason, dialogue = (
+        _dialog(view, ids, recent, query, lookup, condition) if ids else (None, ())
+    )
     if reason:
         return reason, {}, {}
     via = {}

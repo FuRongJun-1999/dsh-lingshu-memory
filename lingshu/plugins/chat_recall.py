@@ -373,14 +373,27 @@ class Conversation:
         )
 
     def lookup(
-        self, binding: str, question: str, *, now: datetime, max_chars: int = 3200
+        self,
+        binding: str,
+        question: str,
+        *,
+        now: datetime,
+        max_chars: int = 3200,
+        only: frozenset[int] | None = None,
     ) -> Recall:
         """功能名：为主动查证检索可定位的原文。
         适用条件：宿主已授权本次历史查询，并提供当前读者和版本的绑定。
-        子功能：先核对当日请求，未出日期卡时查找整轮和相邻条件，保留原件编号。
+        子功能：先核对当日请求，未出日期卡时可按已核对的原轮集合收窄材料。
         不适用条件：不在日常闲聊时自动调用，不把材料当结论，不发起通知。
         """
-        return self._read(binding, question, now=now, max_chars=max_chars, lookup=True)
+        if only is not None and (
+            type(only) is not frozenset
+            or not all(type(t) is int and t > 0 for t in only)
+        ):
+            raise ValueError("only")
+        return self._read(
+            binding, question, now=now, max_chars=max_chars, lookup=True, only=only
+        )
 
     def _read(
         self,
@@ -392,6 +405,7 @@ class Conversation:
         recent: tuple[Turn, ...] = (),
         dates_only: bool = False,
         lookup: bool = False,
+        only: frozenset[int] | None = None,
     ) -> Recall:
         """功能名：统一读取边界。适用条件：已选入口。子功能：校验绑定、时序与预算，撤销临时轮。不适用条件：不跨会话共享。"""
         if _binding(binding) != self._binding:
@@ -428,9 +442,12 @@ class Conversation:
             query = Query.parse(question, now, cut)
             if lookup or dates_only:
                 card = _calendar(ix, query, max_chars)
+                if only is not None and not only.issuperset(card.used_turns):
+                    # 不从日程卡拆走关联的改期或取消依据。
+                    return Recall("incomplete")
                 if dates_only or card.status != "empty":
                     return card
-                found, ids = evidence(ix, query, max_chars)
+                found, ids = evidence(ix, query, max_chars, only=only)
                 return Recall(found.status, found.evidence + found.guidance, ids)
             result = _assemble(ix, query, max_chars)
             if max_chars > BUDGETS["low"]:

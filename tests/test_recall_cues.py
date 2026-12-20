@@ -16,6 +16,56 @@ from scripts.dsh_shadow import preview_filing
 
 
 class Retrieval(unittest.TestCase):
+    def test_compound_actor_day_and_event_share_one_clause(self):
+        """功能名：复核复合问句。适用条件：执行者与星期明确。子功能：交换主体、日期和动作，阻止跨句拼接。不适用条件：不推断事件结果。"""
+        records = [
+            ("a", "周三由小林负责青桥项目的验收。", None),
+            ("b", "小林礼拜三负责青桥的验收。", None),
+            ("c", "周三小林参加青桥验收，小陈负责签到。", None),
+            ("d", "周三由小陈负责青桥验收。", Filing(identity="小林")),
+            ("e", "下周三由小林负责青桥验收。", None),
+            ("f", "小林负责青桥验收。周三去河湾。", None),
+            ("g", "周三小林负责河湾项目\n其他人参加青桥验收。", None),
+            ("h", "周三青桥验收不是由小林负责。", None),
+        ]
+        for question in (
+            "帮我查一下小林周三负责的青桥验收",
+            "请问青桥的验收星期三是小林负责的吗？",
+            "小林负责的青桥验收周三在哪里？",
+            "请问小林周三负责的青桥验收去哪找？",
+        ):
+            cue = CueQuery(question)
+            expected = ["a", "b"]
+            self.assertEqual([k for k, b, f in records if cue.score(b, f)], expected)
+            for budget in (0, 700, 50000):
+                index = CueIndex(iter(records), budget=budget)
+                chosen = list(index.candidates(cue))
+                self.assertEqual([k for k in chosen if k in expected], expected)
+        week = CueQuery("这周五韩梅主持的松林读书会在哪？")
+        self.assertTrue(week.score("本周五由韩梅主持松林读书会。", None))
+        self.assertFalse(week.score("下周五由韩梅主持松林读书会。", None))
+
+    def test_compound_id_and_purpose_do_not_borrow_alias_or_identity(self):
+        """功能名：核对编号和用途。适用条件：显式查找。子功能：检查全角、前缀和用途归属。不适用条件：不证明资料仍可报销。"""
+        cue = CueQuery("请问用于差旅报销的海棠凭证 GT-12 在哪里？")
+        slip = Filing(purposes=("差旅报销",))
+        self.assertTrue(cue.score("海棠的凭证编号ＧＴ-１２。", slip))
+        self.assertTrue(cue.score("海棠凭证 GT-12 用于差旅报销。", None))
+        for body in (
+            "海棠凭证 GT-123。",
+            "海棠凭证 GT-12-A。",
+            "海棠凭证。另一份 GT-12。",
+        ):
+            self.assertFalse(cue.score(body, slip))
+        for wrong in [None, Filing(aliases=("差旅报销",)), Filing(identity="差旅报销")]:
+            self.assertFalse(cue.score("海棠凭证 GT-12 不用于差旅报销。", wrong))
+        for phrase in (
+            "周三还是周四提交的海棠收据在哪里",
+            "上次约定的下周二是几号？",
+            "别提周三小林负责的验收",
+        ):
+            self.assertIsNone(CueQuery(phrase).compound)
+
     def test_headers_manual_priority_and_abstention(self):
         body = "# 功能名：会议复盘\n用途: 项目管理\n同义词：小组复盘、会议结论\n身份:系统管理员"
         slip = complete_filing(
