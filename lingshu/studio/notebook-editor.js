@@ -1,6 +1,6 @@
 // Never determine a citation by looking up the first occurrence of a string.
 import { esc as h, icon } from './icons.js';
-import { codeLabels } from './catalog.js';
+import { codeLabels } from './record-list.js';
 import { ui } from './locale.js';
 
 const t = ui.notebook;

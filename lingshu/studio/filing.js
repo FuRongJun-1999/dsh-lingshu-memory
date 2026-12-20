@@ -2,13 +2,17 @@
 // typing the same name into a new heading deliberately creates a different ID.
 import { esc as h, icon } from './icons.js';
 import { ui } from './locale.js';
-import { codeLabels, shortCode } from './catalog.js';
+import { codeLabels } from './record-list.js';
 
 const t = ui.catalog;
+/** 功能名：生成编目选项。适用条件：值和显示名称已分开。子功能：转义并标明选中状态。不适用条件：不解析名称。 */
 const option = (value, label, selected) =>
   `<option value="${h(value)}" ${selected ? 'selected' : ''}>${h(label)}</option>`;
 // Store whole terms even if a title from a programmatic client includes a comma.
+/** 功能名：转写单个分类词。适用条件：词中可能含分隔符。子功能：保护反斜线和中英文逗号。不适用条件：不合并多个词。 */
 const encode = (word) => word.replace(/[\\,，]/g, '\\$&');
+/** 功能名：还原分类词列表。适用条件：输入采用编目分隔规则。
+ * 子功能：识别转义，按中英文逗号分隔，去空并按原顺序去重。不适用条件：不拆分层级路径。 */
 function split(value) {
   const words = new Set();
   let word = '';
@@ -24,9 +28,12 @@ function split(value) {
   return [...words];
 }
 const empty = { session: null, objects: [], collections: [], purposes: [], tags: [] };
+/** 功能名：判断是否有编目信息。适用条件：新旧版本字段均可缺省。子功能：查会话与物品、分类及检索线索。不适用条件：不验证编号归属。 */
 export const hasFiling = (v) =>
   !!(v?.session || ['objects', 'collections', 'purposes', 'tags', 'function_name', 'identity', 'aliases'].some((k) => v?.[k]?.length));
 
+/** 功能名：展示某一版的编目。适用条件：详情只有这条记录的编目。
+ * 子功能：隐藏空行，转义文字并列出完整会话和物品编号。不适用条件：不假定尾号能排除其他同名记录。 */
 export function filingLabel(value) {
   if (!hasFiling(value)) return '';
   const rows = [
@@ -43,16 +50,21 @@ export function filingLabel(value) {
     .filter(([, vs]) => vs.length)
     .map(
       ([key, vs]) =>
-        `<dt>${key}</dt><dd>${vs.map((v) => h(typeof v === 'string' ? v : v.name + ' · #' + shortCode(v.id))).join('、')}</dd>`,
+        `<dt>${key}</dt><dd>${vs.map((v) => h(typeof v === 'string' ? v : v.name + ' · #' + v.id)).join('、')}</dd>`,
     )
     .join('')}</dl>`;
 }
 
+/** 功能名：准备编目表单。适用条件：已有折叠区和获取可选条目的方法。
+ * 子功能：展开时加载，返回读取当前选择的函数，可单独提交改编。不适用条件：不在展开时写入。 */
 export function mountFiling(details, options, value = empty, submit = null) {
   let read,
     pending = false;
   const original = value || empty;
+  /** 功能名：装入编目输入项。适用条件：已取得当前分类表。
+   * 子功能：填回原值，构建会话与物品行，绑定读取和可选的改编提交。不适用条件：不重新生成既有编号。 */
   function fields(headings) {
+    /** 功能名：生成多值输入框。适用条件：字段及对应的候选表已知。子功能：转写旧词和选项，关联输入提示。不适用条件：不据提示补填正文。 */
     const input = (field, text, hint = '') =>
       `<label>${text}<input name="cat-${field}" maxlength="9300" list="choices-${field}" value="${h(original[field].map(encode).join('，'))}" placeholder="${h(hint)}"></label>
       <datalist id="choices-${field}">${headings[{ purposes: 'purpose', collections: 'collection', tags: 'tag' }[field]].map((v) => option(encode(v.value), v.value, false)).join('')}</datalist>`;
@@ -72,8 +84,11 @@ export function mountFiling(details, options, value = empty, submit = null) {
       <small>${t.bind}</small>
       ${submit ? `<div class="actions"><button type="button" class="btn primary file-apply">${t.store}</button></div>` : ''}
       <p class="file-error danger-text" role="alert"></p>`;
+    /** 功能名：定位编目控件。适用条件：已绘制字段区。子功能：在本区选取首项。不适用条件：不跨表单查找。 */
     const q = (s) => box.querySelector(s);
     const add = q('.file-add');
+    /** 功能名：添加会话或物品一行。适用条件：有分类表和可选的既有选择。
+     * 子功能：保留已选编号，为新建项分配本行编号，读取时核对非空名称。不适用条件：不按同名自动合并。 */
     function field(key, selected, container) {
       const item = key === 'object';
       const items = headings[key].slice();
@@ -92,6 +107,8 @@ export function mountFiling(details, options, value = empty, submit = null) {
       const select = el.querySelector('select');
       const name = el.querySelector('input');
       const fresh = crypto.randomUUID();
+      /** 功能名：切换新建名称框。适用条件：当前行已选跳过、已有项或新建。
+       * 子功能：切换可见及禁用状态，清除停用框的报错。不适用条件：不改其他行。 */
       const update = () => {
         name.parentElement.hidden = select.value !== '+';
         name.disabled = select.value !== '+';
@@ -159,6 +176,8 @@ export function mountFiling(details, options, value = empty, submit = null) {
         }
       };
   }
+  /** 功能名：首次读取可选编目。适用条件：已展开且尚未初始化。
+   * 子功能：阻止重入，成功后装入字段，失败提供重试。不适用条件：不向已离开的面板填充结果。 */
   const load = async () => {
     if (read || pending || !details.open) return;
     pending = true;

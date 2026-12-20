@@ -668,6 +668,60 @@ class BrowserTests(unittest.TestCase):
         self.q("#refile summary").click()
         expect(self.q("[name=cat-identity]")).to_have_value("")
 
+    def test_catalog_distinguishes_same_name_and_suffix_in_detail_and_edit(self):
+        """功能名：核对同名同尾号的物品与会话。
+        适用条件：详情只有本条编目，目录还含另一条会话。
+        子功能：选定物品，检查窄屏详情、改编选项及编号归属。
+        不适用条件：不从名称推断不同编号指向同一物品。
+        """
+        self._recall_store()
+        codes = ["first-archive-123456", "z" * 90 + "123456"]
+        sessions = ["review-one-654321", "review-two-654321"]
+        for i, session in enumerate(sessions):
+            note = {
+                "id": f"archive-{i}",
+                "part": "diary",
+                "kind": "event",
+                "title": "书册登记",
+                "body": "核对装订。",
+                "event": "验收",
+                "source": "me",
+                "occurred": NOW.isoformat(),
+            }
+            self.session.request(
+                {
+                    "op": "write",
+                    "expected": self.session.store.read().head,
+                    "config": self.session.config,
+                    "token": f"register-{i}",
+                    "change": {"op": "add", "note": note},
+                    "filing": {
+                        "session": {"id": session, "name": "周会"},
+                        "objects": [{"id": code, "name": "书册 <b>"} for code in codes[i:]],
+                    },
+                }
+            )
+        head = self.session.store.read().head
+        self.page.reload()
+        self.nav("search")
+        self._facet("object", codes[0])
+        expect(self.q(".record")).to_have_attribute("data-id", "archive-0")
+        self.page.set_viewport_size({"width": 360, "height": 780})
+        self.q(".record").click()
+        label = self.q(".cat-metadata")
+        for code in codes:
+            expect(label).to_contain_text("书册 <b> · #" + code)
+        expect(label).to_contain_text("周会 · #" + sessions[0])
+        expect(label).not_to_contain_text(sessions[1])
+        self.assertTrue(label.evaluate("(el) => el.scrollWidth <= el.clientWidth"))
+        self.q("#refile summary").click()
+        for key, labels in (("object", codes), ("session", sessions)):
+            select = self.q(f"#refile select.file-{key}").first
+            expect(select).to_have_value(labels[0])
+            for code in labels:
+                expect(select.locator(f'option[value="{code}"]')).to_contain_text("#" + code)
+        self.assertEqual(self.session.store.read().head, head)
+
     def test_catalog_write_reuse_refile_without_replacing_original(self):
         self._recall_store()
         self.edit_new("diary", "event", "藏品入库", "核对编号与原件。", "库房")
