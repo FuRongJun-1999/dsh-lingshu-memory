@@ -330,3 +330,34 @@ flowchart LR
 **验证方式**　运行 `python -X utf8 -B scripts/studio_browser.py`，检查「今日回顾」请求、延迟切页、加载途中输入和单页缺件。再用 `python -X utf8 -B -m unittest discover -s tests -p test_lingshu_studio.py -k unavailable_asset` 模拟资源缺失与暂时不可读，分别核对 404 和 503、固定错误正文及其余资源的可用性。
 
 **运行表现**　Windows 的 Chromium 156 在合成空间对十二个入口冷启动共三十次。「今日回顾」五次均从 23 份脚本、545,943 字节降到 11 份、255,942 字节。「记忆全景」五次均从 23 份降到 13 份、278,021 字节。字节按浏览器记录的脚本响应正文统计，后续注释或脚本调整会改变大小。这里没有测量首次可操作时间。单页故障隔离只覆盖按需加载的脚本，入口与公共控件仍需可用。
+
+## 十　一次登记需要读几次账本
+
+例如把河边的日记归到一次会话名下，并附上前一篇日记为依据。工作台 `Session._write` 负责识别表单与整理分类。内核 `Engine.submit` 把同一份账本和一个时刻交给本机持有人的检查函数，核对会话名、引用和发生时间。引擎再检查部件及目标，文件库加锁后独立重读。即使另一窗口刚好先保存，新登记也不会沿用过时的预检。
+
+```mermaid
+flowchart LR
+    A[原件与可选分类] --> B{当前版本与表单一致吗}
+    B -->|一致| C[用同一份账本检查条件]
+    B -->|不同且无已提交令牌| D[拒绝过期登记]
+    B -->|不同但有旧回执| E[仅允许核对旧批次]
+    C --> F{部件与引用可用吗}
+    E --> F
+    F -->|否| G[拒绝]
+    F -->|是| H[存储加锁复核版本和内容]
+    H --> I[新回执、原回执或拒绝]
+    classDef input fill:#dbeafe,stroke:#1d4ed8,color:#172554
+    classDef check fill:#fef3c7,stroke:#b45309,color:#451a03
+    classDef work fill:#ede9fe,stroke:#6d28d9,color:#2e1065
+    classDef output fill:#dcfce7,stroke:#15803d,color:#052e16
+    class A input
+    class B,F check
+    class C,E,H work
+    class D,G,I output
+```
+
+**接口范围**　`submit(..., check_current=...)` 用于待写内容已经固定的本机命令。附加检查只在版本相符时运行，成功返回 `None`，拒绝抛出 `Rejected`。检查函数会接触完整的本机账本，只能由可信代码提供，不写入、不外传、不给页面或外部脚本选择。依赖旧状态才能重建变更的命令仍用 `submit_edit`。重复回执不授予读取旧原文的资格。
+
+**验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_owner_edits.py` 和 `python -X utf8 -B -m unittest discover -s tests -p test_lingshu_studio.py -k filed_note`。记录预备读取和取时次数，插入另一笔已提交的写入，分别检查原提交、过期批次、令牌冲突和回执重放。
+
+**运行表现**　Windows、Python 3.12.10。在六种库状态、十六种操作、六种编目与五种请求次序上，比对 2,880 次合成调用，回执、拒绝原因和账本摘要一致。预备读取总计从 2,831 次减至 1,480 次。另在 256 条和 1,024 条的临时文件库逐项写入，包含锁内重读在内，普通新增由三次降至两次，引用或归档由四次降至两次。计数是文件库读取方法的调用次数，不能换算为硬盘访问次数或生产吞吐量。

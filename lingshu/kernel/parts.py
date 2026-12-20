@@ -378,15 +378,33 @@ class Engine:
         # 即使命中原令牌，仍由存储端比较整批内容并决定是否可以交回原回执。
         return self.submit(changes, expected=expected, token=token, known=known)
 
-    def submit(self, changes, *, expected, token, known):
-        """功能名：对当前部件提交一批记忆变动。
-        适用条件：引擎未暂停，存储范围与引擎一致。
-        子功能：检查新记录种类、已存在目标和批外依赖所属部件，再交给存储端口复核版本与令牌。
-        不适用条件：不能间接更新停用部件，格式检查不能代替存储层原子提交。
+    def submit(
+        self,
+        changes,
+        *,
+        expected,
+        token,
+        known,
+        check_current: Callable[[EditBasis], None] | None = None,
+    ):
+        """功能名：对当前部件提交一批确定的记忆变动。
+        适用条件：引擎未暂停，存储范围一致，可信持有人入口可另传当前版本的业务检查。
+        子功能：在同一份账本上核对当次条件、目标及批外引用，再由存储端加锁复核版本与令牌。
+        不适用条件：业务检查不得外发历史或修改状态，旧版本重放只核对回执，不复用当前条件。
         """
         check(not self.paused, "paused")
         check(self.store.scope == self.scope, "scope")
         check_batch(changes)
+        log = None
+        if check_current is not None:
+            check(callable(check_current), "configuration")
+            log = self._load()
+            if log.head == expected:
+                view = View(log, Horizon(known, known), self.registry.enabled)
+                check(
+                    check_current(EditBasis(log, view, known, False)) is None,
+                    "configuration",
+                )
         targets = {c.target for c in changes if c.target}
         external = set()
         for ch in changes:
@@ -399,9 +417,9 @@ class Engine:
                 )
         external.difference_update(c.note.id for c in changes if c.note)
         if targets or external:
-            log = self._load()
-            # Unknown or disabled editions cannot be addressed indirectly. Ledger.append
-            # checks the expected head again and handles duplicate retries atomically.
+            if log is None:
+                log = self._load()
+            # 未知或停用的版本不能间接引用。最终版本和重复提交仍由账本原子核对。
             allowed = {
                 c.note.id
                 for commit in log.commits
@@ -410,6 +428,9 @@ class Engine:
             }
             check(targets <= allowed, "missing_target")
             check(external <= allowed, "missing_reference")
+        if check_current is not None and log.head != expected:
+            # 没有按预期版本执行附加检查，只能核对已在本份账本中的旧提交。
+            check(log.lookup(token)["status"] == "committed", "stale_snapshot")
         return self.store.write(changes, expected=expected, token=token, known=known)
 
     def search(self, part, query, horizon):
