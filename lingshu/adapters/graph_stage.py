@@ -12,18 +12,7 @@ from .durability import (
     check_directory,
     check_local_file,
 )
-
-LIMIT = 32 * 1024 * 1024
-
-
-def read_copy(path):
-    """功能名：读取限定副本。适用条件：可信本地父目录。子功能：拒绝链接与超限。不适用条件：不读实时目录。"""
-    check_local_file(path)
-    check(path.is_file(), "missing")
-    with path.open("rb") as stream:
-        raw = stream.read(LIMIT + 1)
-    check(len(raw) <= LIMIT, "size")
-    return raw
+from .graph_copy import LIMIT, read_copy
 
 
 def member(root, name):

@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "b8c020993170cd258c6b16eee25458d5761c0558910c43f13e8efa7f1b6312c9",
+    "context_acceptance.json": "bf8837fdf58f659ca2a95b159386558446dd4c44f32fe1512667705f58dd3e4b",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "395aa302fd4f2d04e2e56d6057a8f46d471e4f61ab08170b82c89434f1559647",
-  "reason": "Count complete file writes in transaction.storage and pin the storage, replay and evidence regression tests."
+  "previous_sha256": "3615dabf32057425174c44449af0a5a9e32e44b6d8cde6d867934dcdd698bad6",
+  "reason": "Pin independent old graph review and trial commands, source limits and empty export checks."
 }

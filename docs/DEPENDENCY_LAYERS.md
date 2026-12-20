@@ -94,7 +94,6 @@ flowchart LR
 
 | 登记位置 | 为什么需要 | 何时删除 |
 |---|---|---|
-| `graph_stage` | 试迁复用 `graph_review` 对旧图的检查 | 共用检查下移到独立模块后删除 |
 | `scripts.codex_config`、旧 CLI 和 MCP | 保留旧命令到工作台入口的显式转交 | 移除对应兼容入口后删除 |
 | `codex_mcp` | 通过安装元数据检查版本 | 版本核对移出启动器时删除 |
 | `shadow_runtime.durability` | 旧入口和工作台使用同一套文件锁 | 旧导入名退出后删除 |
@@ -207,3 +206,34 @@ flowchart LR
 **验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_studio_boundary.py`，用内存流分别核对正常中文、上限、缺项或重复、未收齐、读取中断、编解码及会话错误。运行 `python -X utf8 -B scripts/studio_browser.py` 核对本地页面的实际读写，需安装项目测试使用的 Playwright 和 Chromium。
 
 **运行表现**　Windows、Python 3.12.10 上六项边界测试通过，正常请求只分派一次，格式或长度不合约定时不分派，系统异常文本未进入响应。浏览器 140 项通过。去掉三条网页服务到内核的依赖例外。试验范围限单人本机，不涵盖远程接入、主机账户隔离或生产认证。
+
+## 七　先核对旧图，还是先生成试迁计划
+
+```mermaid
+flowchart LR
+  A[获准的本机副本] --> B{文件和大小合规}
+  B -->|否| X[停止]
+  B -->|是| C[按原行号核对编号、条件和边]
+  C --> D[只读复核]
+  C --> E[按授权清单生成计划]
+  D --> F{另有成对回放材料}
+  F -->|是| G[按已登记部件比较可读范围]
+  F -->|否| H[只报告行号和缺口]
+  E --> I[计划回执]
+  style A fill:#dbeafe
+  style B fill:#fff0be
+  style X fill:#ffe3dd
+  style C fill:#d5f5e4
+  style D fill:#d5f5e4
+  style E fill:#d5f5e4
+  style F fill:#fff0be
+  style G fill:#ffe3dd
+  style H fill:#ece6ff
+  style I fill:#ece6ff
+```
+
+[只读复核](GRAPH_REVIEW.md)和[试迁](GRAPH_STAGE.md)共用两项检查。[副本读取](../lingshu/adapters/graph_copy.py)核对直接父目录、普通文件和大小。[格式检查](../lingshu/plugins/graph_format.py)只处理已经读到的字节或对象，保留原始行号，关系边只供定位。试迁还核对总量及来源摘要。审计可以为空，传入的总图必须非空。生成计划不写试迁仓。
+
+**验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p "test_graph*.py"`。其中 `test_graph_boundaries.py` 在新解释器中分别禁用另一条命令和检索装配，核对行号、未定位关系、计划状态与原件字节。另在临时目录缩小读取上限，核对刚好到限、超过上限和输入合计超过上限。
+
+**运行表现**　Windows、Python 3.12.10 上 30 项通过。拆分前，移除复核命令会阻止试迁启动，移除检索装配会阻止普通核对。拆分后两者分别返回预期计划和核对表。成对回放仍依赖内置部件的登记，不推断未提供的访问资格。
