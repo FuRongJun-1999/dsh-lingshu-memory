@@ -428,7 +428,7 @@
     "tests/test_lingshu_reading.py": "4980f15ab8652da2dd594d0128a9ee88c2a32c618021ac4569f9c5b8330fe58b",
     "tests/test_lingshu_recall.py": "ca6bf565cf1da3bd1ff2a7ed9eb0a949a7af2ed8f65550ef7667e43f39bd6486",
     "tests/test_lingshu_store.py": "16c3204feacf92867e35aa9bd61009aa017e8b978ec20214c0e44dd9b3332376",
-    "tests/test_lingshu_studio.py": "050f121037fec1a3259132df8054b606e50208de9dcf18a62cf20268028524a7",
+    "tests/test_lingshu_studio.py": "3f74038f0c0abfc34bc9be118f321730e97cea71fee084e5ddb89f92dea0eea7",
     "tests/test_lingshu_trial.py": "7d1b57d470c7db1da0029cc8a4090b2a2ccbd8a78c5e18bc7282e8b367fd1e16",
     "tests/test_mcp.py": "56ec7f321f47a51131c2572f3a5d3ec3d34663663a06709a67a0f50e56dbb8ee",
     "tests/test_mcp_lab_boundary.py": "f28a66849d313de1ec05586a34ce64644c0adb09cd94f36fe294132585ae536d",

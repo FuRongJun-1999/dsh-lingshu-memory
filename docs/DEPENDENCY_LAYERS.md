@@ -303,3 +303,30 @@ flowchart LR
 **验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_catalog_boundaries.py`。三个独立进程分别屏蔽人物投影、联系人记录或排序装配，实际写入合成日记，核对筛选、保存、摘录、续接或热度条件。再运行 `scripts/verify_catalog.py` 和 `scripts/verify_notebook.py` 交叉核对分类与摘录。
 
 **运行表现**　Windows、Python 3.12.10 上三组操作从导入失败恢复为通过。安装包复核 1,000 次选择、1,200 个分面计数、1,024 个精确区间及等量的改动摘录。这里只验证按需装配，不保证删除任意模块后整套工作台仍能启动。
+
+## 九　单个页面能否单独加载
+
+打开「今日回顾」时，工作台只取导航、公共控件和常驻页面。点开日历时，`pages.js` 按固定表取回日历的显示函数。此时用户如果已经转到工作记忆，旧请求即使回来，也只能把函数放入缓存。它既不能更换主区，也不能清掉搜索框内的新内容。
+
+```mermaid
+flowchart LR
+    A[选择页面] --> B{本次需要装入吗}
+    B -->|已准备好| C[按当前快照显示]
+    B -->|需要| D[按固定名称取脚本]
+    D --> E{仍是这一轮查看吗}
+    E -->|否| F[保持新页面]
+    E -->|是且已就绪| C
+    E -->|是但装入失败| G[主区显示提示，保留导航]
+    classDef input fill:#dbeafe,stroke:#1d4ed8,color:#172554
+    classDef check fill:#fef3c7,stroke:#b45309,color:#451a03
+    classDef work fill:#ede9fe,stroke:#6d28d9,color:#2e1065
+    classDef output fill:#dcfce7,stroke:#15803d,color:#052e16
+    class A input
+    class B,E check
+    class D work
+    class C,F,G output
+```
+
+**验证方式**　运行 `python -X utf8 -B scripts/studio_browser.py`，检查「今日回顾」请求、延迟切页、加载途中输入和单页缺件。再用 `python -X utf8 -B -m unittest discover -s tests -p test_lingshu_studio.py -k unavailable_asset` 模拟资源缺失与暂时不可读，分别核对 404 和 503、固定错误正文及其余资源的可用性。
+
+**运行表现**　Windows 的 Chromium 156 在合成空间对十二个入口冷启动共三十次。「今日回顾」五次均从 23 份脚本、545,943 字节降到 11 份、255,942 字节。「记忆全景」五次均从 23 份降到 13 份、278,021 字节。字节按浏览器记录的脚本响应正文统计，后续注释或脚本调整会改变大小。这里没有测量首次可操作时间。单页故障隔离只覆盖按需加载的脚本，入口与公共控件仍需可用。

@@ -43,7 +43,7 @@ py-modules = [
 
 [tool.setuptools.package-data]
 "lingshu.studio" = [
-  "app.js", "atlas.css", "atlas.js", "catalog.css", "catalog.js",
+  "app.js", "pages.js", "atlas.css", "atlas.js", "catalog.css", "catalog.js",
   "checklist.css", "checklist.js",
   "contact-list.css", "contact-list.js", "contact-map.css", "contact-map.js",
   "evolution.css", "evolution.js", "filing.js", "forms.js",

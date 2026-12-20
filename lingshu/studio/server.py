@@ -13,6 +13,7 @@ MAX_BODY = 262_144
 
 ASSETS = {
     "app.js": "text/javascript",
+    "pages.js": "text/javascript",
     "atlas.css": "text/css",
     "atlas.js": "text/javascript",
     "catalog.css": "text/css",
@@ -120,7 +121,7 @@ class StudioHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         """功能名：提供安装包内的工作台页面。适用条件：当前主机和预置资源名匹配。
-        子功能：将根地址映射到首页，只给首页注入本次会话标记。
+        子功能：仅为首页注入会话标记，对缺件和读取失败分别返回固定错误，不交付部分脚本。
         不适用条件：不提供目录列表、个人账本或任意磁盘文件。
         """
         if not self.allowed_host():
@@ -128,7 +129,12 @@ class StudioHandler(BaseHTTPRequestHandler):
         name = "index.html" if self.path == "/" else self.path[1:]
         if name not in ASSETS:
             return self.reject(404, "unknown")
-        data = files("lingshu.studio").joinpath(name).read_bytes()
+        try:
+            data = files("lingshu.studio").joinpath(name).read_bytes()
+        except FileNotFoundError:
+            return self.reject(404, "asset_unavailable")
+        except OSError:
+            return self.reject(503, "asset_unavailable")
         if name == "index.html":
             data = data.replace(b"__SESSION_KEY__", self.server.secret.encode("ascii"))
         self.send_bytes(200, ASSETS[name], data)
