@@ -38,7 +38,8 @@ flowchart LR
 | 目录或模块 | 层与责任 | 可以导入 |
 |---|---|---|
 | `打开灵枢.py` | `shortcut` 启动按钮 | launcher |
-| `lingshu.desktop`、`lingshu.__main__`、`lingshu.codex_mcp`、`lingshu.dsh_mcp`、`lingshu.try_turns`、`lingshu.legacy`、`lingshu.graph_review`、`lingshu.graph_stage` | `launcher` 组装入口 | session、http、studio_wire、kernel、plugin、workflow、journal、shared |
+| `lingshu.desktop`、`lingshu.__main__`、`lingshu.codex_mcp`、`lingshu.dsh_mcp`、`lingshu.try_turns`、`lingshu.legacy`、`lingshu.graph_review`、`lingshu.graph_stage` | `launcher` 组装入口 | session、http、studio_wire、dsh_wire、kernel、plugin、workflow、journal、shared |
+| `lingshu.adapters.dsh_wire` | `dsh_wire` DSH 本机标准流传输 | 不导入其他项目模块，只按本连接的工具表派发 |
 | `lingshu.studio.mcp` | `studio_wire` 本机只读标准输入输出传输 | 不导入其他项目模块，只调用启动器注入的读取函数 |
 | `lingshu.studio.server` | `http` 浏览器协议 | 不导入项目业务模块，只把完整消息交给绑定的会话 |
 | `lingshu.studio.session`、`lingshu.turns` | `session` 组装会话、派发请求 | kernel、plugin、workflow、journal、shared |
@@ -154,6 +155,32 @@ python -X utf8 -B scripts/layer_guard.py
 ```
 
 **运行表现**　在 Windows、Python 3.12.10 上，基线 `3cad7a5` 屏蔽桌面后 DSH 导入失败。改动后两项隔离检查通过，DSH 冷导入加载的 `lingshu.` 子模块从 65 个降到 41 个，删除一条启动器间的依赖例外。模块数受环境影响，不代表延迟或权限等级。未接入日常会话。
+
+### DSH 如何区分工具声明与读取资格
+
+```mermaid
+flowchart LR
+  A[宿主绑定会话和读写开关] --> B[生成本连接工具表]
+  B --> C{本轮请求在表内}
+  C -->|否| D[不可用]
+  C -->|是| E[通道核对范围和原件]
+  E --> F{快照和读取资格仍有效}
+  F -->|否| D
+  F -->|是| G[交付原文或正常空结果]
+  style A fill:#dbeafe
+  style B fill:#d5f5e4
+  style C fill:#fff0be
+  style D fill:#ffe3dd
+  style E fill:#d5f5e4
+  style F fill:#fff0be
+  style G fill:#ece6ff
+```
+
+`dsh_mcp.serve` 把通道的调用函数和四个开关交给传输层。工具声明和派发共用 `dsh_wire.specifications` 的结果。`respond` 遇到未公布的工具不会调用通道。受管连接每次读取仍由 `ManagedChannel.call` 复查授权。静态通道的写入开关必须是布尔值，默认只读。
+
+**验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_dsh_wire.py`。分别核对十六种开关组合、空命中、通道拒绝、误填开关和四条禁止的反向导入。再运行 `python -X utf8 -B scripts/layer_guard.py`。
+
+**运行表现**　Windows、Python 3.12.10 下四项测试通过。十六种组合中八种允许，八种拒绝。单独导入传输层只需要适配器包和该模块本身。用 MCP 2.3.0 通过标准流对照十种合成配置，安装包的 34 项工具声明和 74 次调用结果与拆分前相同，比较时只排除每次随机生成的翻页句柄。另用临时库在 DSH 原生执行器上复核十次步骤、三次联想交付，账本版本未变。未接入用户会话。
 
 ## 五　基础读取器可以不装配整套检索
 

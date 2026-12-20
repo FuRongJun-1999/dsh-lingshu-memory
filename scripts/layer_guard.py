@@ -30,7 +30,8 @@ ALLOWED = {
     "session": {"kernel", "plugin", "workflow", "journal", "shared"},
     "http": set(),
     "studio_wire": set(),
-    "launcher": {"session", "http", "studio_wire", "kernel", "plugin", "workflow", "journal", "shared"},
+    "dsh_wire": set(),
+    "launcher": {"session", "http", "studio_wire", "dsh_wire", "kernel", "plugin", "workflow", "journal", "shared"},
     "shortcut": {"launcher"},
     "index": {"index", "disk", "logic", "shared"},
     "engine": {"engine", "index", "disk", "logic", "shared"},
@@ -53,6 +54,7 @@ EXACT = {
     "lingshu.desktop": "launcher",
     "lingshu.codex_mcp": "launcher",
     "lingshu.dsh_mcp": "launcher",
+    "lingshu.adapters.dsh_wire": "dsh_wire",
     "lingshu.__main__": "launcher",
     "lingshu.legacy": "launcher",
     "lingshu.graph_review": "launcher",
@@ -113,7 +115,7 @@ EXCEPTIONS = (
 )
 # Governance takes context as an argument. No implicit account, process, device
 # or environment discovery in the policy, kernel or ranking paths.
-TRANSPORT = {"http", "wire", "studio_wire", "config"}
+TRANSPORT = {"http", "wire", "studio_wire", "dsh_wire", "config"}
 STORE_TYPES = {"ShadowMarkdownStore", "FileStore", "MemoryStore"}
 PURE = {"namespace", "logic", "shared", "kernel", "plugin", "workflow"}
 LIBRARIES = frozenset(

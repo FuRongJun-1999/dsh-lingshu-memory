@@ -370,6 +370,7 @@
     "tests/test_dsh_headless.py": "41d2c4fb9a4ea62282aa946ef6ac68aae7826d9cb85727170ca6734c0cc8966a",
     "tests/test_dsh_mcp.py": "ff0bc0043d44bbc5863ba69fb5962da69f2cebdbbcad9d83cec8abb6f5c8c19f",
     "tests/test_dsh_shadow.py": "a0c93a082275ec300bc8d9bfd7c1d4d6bd9bb8dba470d084aef836f0d554614e",
+    "tests/test_dsh_wire.py": "cf1814b317179d68ce74a6b8f7276afbc66441471a2f4b21d97b230d6b9daedb",
     "tests/test_durability_errors.py": "69f45c2d2dce7d3de7d4245e89d30a46b40888ba1543163ad93e94e03390767c",
     "tests/test_ed25519.py": "2aec959e63b4207e8650624cc8b52edd369cd115e7cfdfb7929a4f8d1d943739",
     "tests/test_episodes.py": "01bd7d1254ceb1aebf1d5f53e5c45a05d3cd50c71b866b07ffedbb249cf68e3e",
