@@ -1,9 +1,6 @@
 import { icon as i, esc as h } from './icons.js';
+import { graph, acrossColumns, disrupted } from './evidence-graph.js';
 
-// The server owns the proof. This layout only arranges its public, projected edges.
-// A gate is one conjunction. Alternative paths never share a gate.
-const LIMIT = 180,
-  gap = 108;
 const words = {
   ready: '有依据',
   missing: '待补依据',
@@ -15,181 +12,6 @@ const words = {
   expired: '已到期',
   closed: '已结案',
 };
-
-// 功能名：把已授权的记忆和共同依据排成关系画布。
-// 适用条件：工作台已经给出可见记录和当前聚焦项。
-// 子功能：分列放置原件与判断框，保留列宽，跨列线需要绕行时在上下留出通道。
-// 不适用条件：不计算授权或证据效力，不把集合外的原件补进图里。
-function graph(records, rows, focus, whole, selected) {
-  const near = new Map(records.map((r) => [r.id, new Set()]));
-  const root = rows.get(focus);
-  const numbered = (r) => r.paths.map((path, k) => ({ ...path, k }));
-  const paths = numbered(root).filter((p) => selected === -1 || p.k === selected);
-  function connect(id, dep) {
-    if (!near.has(dep)) return;
-    near.get(dep).add(id);
-    near.get(id).add(dep);
-  }
-  for (const r of records) {
-    for (const path of r.id === focus ? paths : r.paths) {
-      for (const dep of path.refs) connect(r.id, dep);
-    }
-    for (const dep of r.objections) connect(r.id, dep);
-  }
-  const ids = new Set([focus]);
-  for (const id of ids) for (const other of near.get(id)) ids.add(other);
-  if (whole) for (const r of records) ids.add(r.id);
-  const shown = new Set(Array.from(ids).slice(0, LIMIT)),
-    points = new Map(),
-    edges = [];
-  let historyCount = 0;
-  function add(id, kind, row, extra = {}) {
-    const gate = kind === 'gate';
-    points.set(id, {
-      id,
-      kind,
-      row,
-      w: gate ? 132 : 212,
-      h: gate ? 68 : 94,
-      from: [],
-      to: [],
-      rank: 0,
-      ...extra,
-    });
-  }
-  for (const id of shown) add(id, 'note', rows.get(id));
-  function link(src, dst, type) {
-    if (!points.has(src)) {
-      const ref = rows.get(src);
-      if (ref && ref.state !== 'live' && shown.size + historyCount < LIMIT) {
-        // An authorized prior edition is a terminal inspection link. It must
-        // never join the current graph, expand old paths or substitute a successor.
-        add(src, 'history', ref);
-        historyCount++;
-      } else {
-        const why = ref ? '超出显示上限' : type === 'against' ? '反证不可见' : '依据不可见';
-        src = '?' + dst + '|' + why;
-        if (points.has(src)) {
-          points.get(src).count++;
-          return;
-        }
-        add(src, 'gap', null, { why, count: 1 });
-      }
-    }
-    const a = points.get(src),
-      b = points.get(dst);
-    a.to.push(b);
-    b.from.push(a);
-    edges.push({ a, b, type });
-  }
-  for (const id of shown) {
-    const row = rows.get(id);
-    for (const p of id === focus ? paths : numbered(row)) {
-      const key = '@' + id + '|' + p.k;
-      // Archiving preserves logical support but can prevent automatic retrieval.
-      const restricted = p.state === 'clear' && !p.readable;
-      const type = restricted ? 'restricted' : p.state;
-      add(key, 'gate', row, { path: p, restricted });
-      for (const ref of p.refs) link(ref, key, type);
-      link(key, id, type);
-    }
-    for (const objection of row.objections) link(objection, id, 'against');
-  }
-  // Level by the longest visible proof. Cycles remain visible with back edges.
-  const queue = [];
-  for (const p of points.values()) {
-    p.left = p.from.length;
-    if (!p.left) queue.push(p);
-  }
-  for (const a of queue) {
-    for (const b of a.to) {
-      b.rank = Math.max(b.rank, a.rank + 1);
-      if (!--b.left) queue.push(b);
-    }
-  }
-  for (const p of points.values()) if (p.left && p.kind === 'gate') p.rank = Math.max(1, p.rank);
-  const cols = new Map(),
-    isolated = [];
-  for (const p of points.values()) {
-    if (!p.from.length && !p.to.length && p.id !== focus) {
-      isolated.push(p);
-      continue;
-    }
-    if (!cols.has(p.rank)) cols.set(p.rank, []);
-    cols.get(p.rank).push(p);
-  }
-  const columns = [];
-  const inset = edges.some(({ a, b }) => b.rank > a.rank + 1) ? 20 : 0;
-  let w = 0,
-    height = 0;
-  for (const col of cols.values()) height = Math.max(height, col.length * 132 - 38);
-  for (const [, col] of [...cols].sort(([a], [b]) => a - b)) {
-    const width = Math.max(...col.map((p) => p.w));
-    const mean = (p) => (p.to.length ? p.to.reduce((s, e) => s + (e.path?.k ?? 0), 0) / p.to.length : 0);
-    col.sort((a, b) => mean(a) - mean(b));
-    col.forEach((p, n) => {
-      p.column = columns.length;
-      p.x = w + (width - p.w) / 2;
-      p.y = inset + height / 2 + ((n + 0.5) / col.length - 0.5) * (height + 38) - p.h / 2;
-    });
-    columns.push({ left: w, right: w + width, cards: col });
-    w += width + gap;
-  }
-  height += inset * 2;
-  w -= gap;
-  if (isolated.length) {
-    const perLine = Math.max(3, Math.round((w + 32) / 244));
-    const off = height + 80;
-    isolated.forEach((p, k) => {
-      p.x = (k % perLine) * 244;
-      p.y = off + Math.floor(k / perLine) * 122;
-    });
-    w = Math.max(w, Math.min(perLine, isolated.length) * 244 - 32);
-    height = isolated.at(-1).y + 94;
-  }
-  // Use one focus and one focused route even if the same evidence serves other goals.
-  return { root, paths, shown, points, edges, columns, w, height, historyCount, omitted: ids.size - shown.size };
-}
-
-function disrupted(p, lost) {
-  return p.kind === 'gate' && p.path.state === 'clear' && p.path.refs.some((k) => lost.has(k));
-}
-
-// 功能名：让跨列的正向连线避开沿途的卡片。
-// 适用条件：连线从左向右，至少跨过一个中间列，上下各有 20 像素空白。
-// 子功能：合并中间卡片占用的高度，在最近的空隙直行，最多在首尾各转一次弯。
-// 不适用条件：不改动节点位置和端点，不解决回边或不同连线之间的交叉。
-function acrossColumns(columns, a, b) {
-  const startY = a.y + a.h / 2;
-  const endY = b.y + b.h / 2;
-  const obstacles = columns
-    .slice(a.column + 1, b.column)
-    .flatMap((col) => col.cards)
-    .sort((p, q) => p.y - q.y);
-  // 合并各列卡片占用的高度区间，只需要找到包含起点高度的那一段。
-  let top = -Infinity,
-    bottom = -Infinity;
-  for (const card of obstacles) {
-    const entry = card.y - 14;
-    if (entry >= bottom) {
-      if (entry >= startY) break;
-      top = entry;
-    }
-    bottom = Math.max(bottom, card.y + card.h + 14);
-  }
-  const lane = bottom <= startY ? startY : startY - top < bottom - startY ? top : bottom;
-  let path = `M${a.x + a.w} ${startY}`;
-  if (lane !== startY) {
-    const x = columns[a.column].right;
-    const next = columns[a.column + 1].left;
-    const mid = (x + next) / 2;
-    path += ` H${x} C${mid} ${startY} ${mid} ${lane} ${next} ${lane}`;
-  }
-  const x = columns[b.column - 1].right;
-  const left = columns[b.column].left;
-  const mid = (x + left) / 2;
-  return path + ` H${x} C${mid} ${lane} ${mid} ${endY} ${left - 8} ${endY} H${b.x - 4}`;
-}
 
 // 功能名：依据实际依赖生成连线及箭头。
 // 适用条件：图中已放置原件和判断框，试算移除集合可为空。
@@ -231,6 +53,8 @@ function wires(g, lost) {
   return `<svg class="wires" aria-hidden="true" width="${g.w}" height="${g.height}"><defs>${defs}</defs>${g.edges.map(line).join('')}</svg>`;
 }
 
+/** 功能名：说明一组依据的状态。适用条件：给出条件节点和试算失据集合。
+ * 子功能：区分中断、调阅受限和原状态，显示组号及所需条数。不适用条件：不确认整项结论。 */
 function gateStatus(p, lost) {
   const broken = disrupted(p, lost);
   const count = p.path.refs.length;
@@ -241,10 +65,13 @@ function gateStatus(p, lost) {
   };
 }
 
+/** 功能名：筛选可试算的条目。适用条件：已有条目摘要。子功能：只允许当前可用且非目标的版本。不适用条件：不给实际删除权限。 */
 function canOmit(r) {
   return r.state === 'live' && r.use === 'ready' && r.kind !== 'goal';
 }
 
+/** 功能名：选择条目状态文字。适用条件：已有原状态及试算结果。
+ * 子功能：优先标明试算移去或失据，再区分冲突、反证和调阅受限。不适用条件：不改写原有判断。 */
 function noteStatus(r, removed, lost) {
   if (removed.has(r.id)) return '试算移去';
   if (lost.has(r.id)) return '试算失据';
@@ -254,6 +81,8 @@ function noteStatus(r, removed, lost) {
   return words[r.use];
 }
 
+/** 功能名：构造画布卡片。适用条件：节点已排好位置。
+ * 子功能：分别显示缺口、条件组、历史和当前版本，按试算状态切换按钮。不适用条件：历史条目只供回查。 */
 function card(p, focus, testing, removed, lost, partName, caption) {
   const r = p.row,
     style = `left:${p.x}px;top:${p.y}px;width:${p.w}px;height:${p.h}px`;
@@ -285,6 +114,8 @@ function card(p, focus, testing, removed, lost, partName, caption) {
   <strong>${name}</strong><small>${shortId}${r.paths.length > 1 ? r.paths.length + ' 套替代依据 · ' : ''}${h(r.event)}</small></button>`;
 }
 
+/** 功能名：装配依据画布。适用条件：工作台给出当前可见资料和操作回调。
+ * 子功能：组织焦点、路线、缩放、拖动和试算，空结果显示提示。不适用条件：不直接操作账本。 */
 export function drawMap({
   main,
   partName,
@@ -332,6 +163,7 @@ export function drawMap({
   </div>
   <div class="map-info"><div class="map-key"><span>条件齐全</span><span>待核或受限</span><span>反证</span></div><span id="map-count" aria-live="polite"></span></div>
  </section><p class="tiny map-hint" id="map-hint">点记录看原文，点判断框聚焦一组依据。拖动平移，滚轮或双指缩放，按 0 适应画布，Home 定位当前条目。历史引用仅供回查。</p>`;
+  /** 功能名：查找画布控件。适用条件：画布已装入主区。子功能：按选择器找首个匹配。不适用条件：不查询其他页面。 */
   const $ = (s) => main.querySelector(s),
     plane = $('#map-viewport'),
     world = $('#world'),
@@ -346,6 +178,7 @@ export function drawMap({
     lost = new Set(),
     seq = 0;
   const feedback = $('#simulation');
+  /** 功能名：重画关系和卡片。适用条件：图与试算结果已确定。子功能：重建连线及节点，恢复试算焦点并同步速览。不适用条件：不重新布局。 */
   function paint() {
     const active = world.contains(document.activeElement) && document.activeElement.dataset.mask;
     world.innerHTML =
@@ -354,6 +187,8 @@ export function drawMap({
     if (active) world.querySelector(`[data-mask="${active}"]`)?.focus({ preventScroll: true });
     syncNearby();
   }
+  /** 功能名：同步速览控件。适用条件：画布或试算状态改变。
+   * 子功能：更新各组说明，切换详情、移去与还原按钮。不适用条件：不在速览里重算依据。 */
   function syncNearby() {
     for (const label of main.querySelectorAll('[data-gate-status]')) {
       const point = g.points.get('@' + focus + '|' + label.dataset.gateStatus);
@@ -373,6 +208,7 @@ export function drawMap({
       b.querySelector('span').textContent = !testing ? '' : selected ? '还原' : '移去';
     }
   }
+  /** 功能名：清空这一轮试算。适用条件：切换图或试算模式。子功能：作废旧请求、清理集合、刷新阅读按钮和提示。不适用条件：不修改原件。 */
   function resetTest() {
     seq++;
     removed.clear();
@@ -386,6 +222,8 @@ export function drawMap({
     $('#whatif').innerHTML = i('undo', 16) + (testing ? '退出试算' : '试算遗忘');
     paint();
   }
+  /** 功能名：模拟移去或恢复一条材料。适用条件：已进入遗忘试算。
+   * 子功能：切换集合，请求重算失据和责任，只接收最新结果，失败时复位。不适用条件：不执行真实遗忘。 */
   async function toggle(id) {
     if (!testing) return;
     const ticket = ++seq;
@@ -422,10 +260,12 @@ export function drawMap({
       }
     }
   }
+  /** 功能名：应用画布变换。适用条件：缩放或偏移已算好。子功能：同步平移、缩放和比例说明。不适用条件：不重算节点位置。 */
   function show() {
     world.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
     level.textContent = Math.round(100 * scale) + '%';
   }
+  /** 功能名：将整张图放入视口。适用条件：容器和图尺寸已知。子功能：预留边距、计算缩放并居中。不适用条件：不改变条目筛选。 */
   function fit() {
     scale = Math.min(
       1.12,
@@ -436,12 +276,14 @@ export function drawMap({
     y = (plane.clientHeight - scale * g.height) / 2 - 16;
     show();
   }
+  /** 功能名：将节点移到视口中间。适用条件：节点在图上。子功能：提高过小的比例并将选中节点居中。不适用条件：不切换聚焦条目。 */
   function center(p = g.points.get(focus)) {
     scale = Math.max(0.9, scale);
     x = plane.clientWidth / 2 - (p.x + p.w / 2) * scale;
     y = plane.clientHeight / 2 - 18 - (p.y + p.h / 2) * scale;
     show();
   }
+  /** 功能名：围绕锚点缩放。适用条件：传入倍率和可选指针位置。子功能：限制比例，平移补偿使锚点不动。不适用条件：不改变关系布局。 */
   function zoom(factor, px = plane.clientWidth / 2, py = plane.clientHeight / 2) {
     const target = Math.min(3, Math.max(0.05, scale * factor));
     x = px - ((px - x) * target) / scale;
@@ -449,9 +291,13 @@ export function drawMap({
     scale = target;
     show();
   }
+  /** 功能名：重建当前画布。适用条件：焦点、路径或显示范围变动。
+   * 子功能：计算图与速览，重置试算，更新显示数量、模式和视口。不适用条件：不修改来源关系。 */
   function draw() {
     g = graph(records, byId, focus, mapAll, route);
     const here = g.root;
+    /** 功能名：生成依据与反证跳转按钮。适用条件：速览收到一组引用编号。
+     * 子功能：区分当前和历史，对看不见的仅报数量。不适用条件：不显示缺失来源名称。 */
     function jumps(ids, kind) {
       const buttons = [];
       let hidden = 0;
@@ -480,6 +326,8 @@ export function drawMap({
     // A large adjacent list must not push the phone canvas several screens down.
     $('#map-near').innerHTML = `<details ${folded ? '' : 'open'}><summary>关系速览 · ${h(caption(here.id))}${folded ? ' · 共 ' + count + ' 项引用' : ''}</summary></details>`;
     const details = $('#map-near details');
+    /** 功能名：展开速览内容。适用条件：面板首次展开或默认未折叠。
+     * 子功能：列出各套依据、反证和焦点详情入口。不适用条件：不重复追加已展示内容。 */
     function fill() {
       const lines = g.paths
         .map(
@@ -516,6 +364,8 @@ export function drawMap({
       .forEach((b) => b.setAttribute('aria-pressed', String(Boolean(+b.dataset.all) === mapAll)));
     fit();
   }
+  /** 功能名：切换焦点和依据组。适用条件：用户选中图中条目或路径。
+   * 子功能：同步编号、筛选与选择框，然后重建图。不适用条件：不沿用上次试算。 */
   function choose(id, which = -1) {
     focus = id;
     route = which;
@@ -610,6 +460,7 @@ export function drawMap({
     }
     if (pointers.size === 2) {
       const other = [...pointers.values()].find((p) => p.pointerId !== e.pointerId);
+      /** 功能名：量双指间距。适用条件：正在追踪两个触点。子功能：计算当前点到另一点的直线距离。不适用条件：不把位移直接当成缩放倍率。 */
       const dist = (p) => Math.hypot(other.clientX - p.clientX, other.clientY - p.clientY);
       const r = plane.getBoundingClientRect();
       if (dist(last) > 0)

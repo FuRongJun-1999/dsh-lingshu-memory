@@ -199,8 +199,8 @@ python -I -X utf8 -B scripts/verify_codex_studio.py --codex CODEX_EXE --model gp
 
 | 文件 | 函数 | 验证方式 | 运行表现 |
 |---|---|---|---|
-| `lingshu/studio/map.js` | `graph` | 从三条原件的单行图切换到九条原件的多行图，检查分列、数量和画布边界 | 两图各有 2 和 5 个判断框，分别保留 5 和 13 条连线，采样未发现裁切 |
-| `lingshu/studio/map.js` | `acrossColumns` | 同时给出一条短路径和一条多层路径，检查起点高度可直行和必须绕行两种情形 | 旧版单行图被中间原件遮挡，多行图被检查项遮挡。调整后两图均通过 |
+| `lingshu/studio/evidence-graph.js` | `graph` | 从三条原件的单行图切换到九条原件的多行图，检查分列、数量和画布边界 | 两图各有 2 和 5 个判断框，分别保留 5 和 13 条连线，采样未发现裁切 |
+| `lingshu/studio/evidence-graph.js` | `acrossColumns` | 同时给出一条短路径和一条多层路径，检查起点高度可直行和必须绕行两种情形 | 旧版单行图被中间原件遮挡，多行图被检查项遮挡。调整后两图均通过 |
 | `lingshu/studio/map.js` | `wires`、`wires.line` | 逐条检查两端位置，试算遗忘后重新取样 | 普通视图与试算均无卡片遮挡，遗忘来源后出现中断标记，未写账 |
 | `scripts/studio_browser.py` | `test_map_long_forward_edges_clear_cards` | 在安装环境下让同一个测试分别读取旧版和修订版的页面 | 旧包 `d64ee69` 在三条原件的图上命中 `handoff-middle`，修订版通过两个场景和遗忘试算 |
 

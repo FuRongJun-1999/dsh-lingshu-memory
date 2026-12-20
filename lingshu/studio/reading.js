@@ -3,6 +3,8 @@ import { locales } from './locale.js';
 
 // A local owner selects the questions. The server computes a grounded reading
 // order. Titles are already visible in the workspace; bodies need a second click.
+/** 功能名：打开阅读计划。适用条件：起点仍是未归档的当前记录。
+ * 子功能：选目标、申请计划并提供单独调阅原文的入口。不适用条件：不把计划本身当成已经核实的结论。 */
 export function openReading({
   panel, showPanel, panelHead, mini, start, back, records, review, fail, helpLanguage,
 }) {
@@ -31,11 +33,15 @@ export function openReading({
  </div>`,
     true,
   );
+  /** 功能名：查找阅读控件。适用条件：当前面板已打开。子功能：在面板内取首个匹配。不适用条件：不查主页面。 */
   const $ = (selector) => panel.querySelector(selector);
   const form = $('#reading-form'),
     result = $('#review-plan'),
     extra = $('#add-target');
+  /** 功能名：显示目标标题。适用条件：持有当前编号。子功能：转义标题或提示记录已变化。不适用条件：不查旧正文。 */
   const label = (k) => h(cards.get(k)?.title || '记录已变化');
+  /** 功能名：同步已选目标与候选。适用条件：目标集合已更新。
+   * 子功能：排除已选项，保留至少一个目标，达到十六条或无候选时停用新增。不适用条件：不计算依据是否足够。 */
   function choices() {
     $('#review-targets').innerHTML = [...targets]
       .map(
@@ -51,10 +57,12 @@ export function openReading({
         .join('');
     extra.disabled = targets.size >= 16 || live.length === targets.size;
   }
+  /** 功能名：使旧计划过期。适用条件：条件改变或准备重算。子功能：推进请求序号并清空结果。不适用条件：不取消已经发出的请求。 */
   const clear = () => {
     serial++;
     result.replaceChildren();
   };
+  /** 功能名：显示一个阅读步骤。适用条件：取得计划和编号顺序表。子功能：标出前置步骤、正文用量及目标。不适用条件：不展开未经调阅的原件。 */
   function route(step, index, map) {
     const basis = step.via.map((k) => map.get(k)).join('、');
     return `<li><span class="step-id">${index + 1}</span><div class="grow">
@@ -62,6 +70,8 @@ export function openReading({
    <small>${basis ? '需要第 ' + basis + ' 条' : '直接记录'} · ${step.body_bytes} 字节</small>
    </div>${targets.has(step.id) ? '<span class="tag good">待核</span>' : ''}</li>`;
   }
+  /** 功能名：请求预算内的阅读计划。适用条件：表单有效且面板仍在使用。
+   * 子功能：处理搜索限额、预算和阻塞，按确认顺序另行调阅原件，丢弃过期响应。不适用条件：没有就绪计划时不请求正文。 */
   async function compute() {
     clear();
     if (!form.checkValidity()) return;

@@ -5,17 +5,23 @@ const beijing = 8 * 3_600_000;
 const parts = ['diary', 'library', 'contacts', 'other'];
 const labels = ['日记', '图书馆', '联系人', '其他部件'];
 
+/** 功能名：定位部件计数栏。适用条件：提供部件代号。子功能：按预设顺序查栏，扩展部件用末栏。不适用条件：不登记新类别。 */
 function partIndex(id) {
   const index = parts.indexOf(id);
   return index < 0 ? parts.length - 1 : index;
 }
 
+/** 功能名：显示年月日。适用条件：日期格式已统一。子功能：用点分隔。不适用条件：不换时区。 */
 const displayDate = (iso) => iso.replaceAll('-', '.');
+/** 功能名：显示月日。适用条件：给出年月日。子功能：去掉年份和前导零。不适用条件：不比较年份。 */
 const localDate = (iso) => Number(iso.slice(5, 7)) + '月' + Number(iso.slice(8)) + '日';
+/** 功能名：初始化计数。适用条件：准备一天或整段的统计。子功能：分开总量和四个部件栏。不适用条件：不在日期间共享数组。 */
 const bucket = () => ({ total: 0, counts: [0, 0, 0, 0] });
 
 // The host supplies visible cards. Its calendar uses a fixed UTC+08:00 offset,
 // including historical dates. Never group by the machine clock or known time.
+/** 功能名：汇总时段内的材料。适用条件：收到可见记录、截止日期和天数。
+ * 子功能：按东八区发生日计入所属部件并合计，跳过无效时间和越界记录。不适用条件：不按录入日归属。 */
 function calendar(records, at, size) {
   const start = Date.parse(at + 'T00:00:00Z') - (size - 1) * dayMs;
   const days = Array.from({ length: size }, (_, i) => ({
@@ -38,6 +44,8 @@ function calendar(records, at, size) {
   return { days, all };
 }
 
+/** 功能名：装配记忆节律图。适用条件：已有容器、记录和选日回调。
+ * 子功能：呈现七天或三十天计数，支持指针、键盘和时段切换。不适用条件：不自行读取正文或扩大快照。 */
 export function mountRhythm(
   host,
   { records, plugins, at, days = 7, selected = '', onPick, onSpan },
@@ -120,6 +128,7 @@ export function mountRhythm(
   const buttons = [...plot.querySelectorAll('button')];
   const hint = root.querySelector('.rh-for');
   const values = root.querySelectorAll('[data-rhythm-count]');
+  /** 功能名：显示统计说明。适用条件：图例已生成。子功能：按预览日、选中日或整段总计更新各栏数字。不适用条件：不改变选中日期。 */
   function show(d = picked || all) {
     hint.textContent = d.iso
       ? localDate(d.iso) + ' · ' + d.total + ' 条'
@@ -130,6 +139,8 @@ export function mountRhythm(
       el.textContent = d.counts[visible[j].i];
     });
   }
+  /** 功能名：预览按钮所在日期。适用条件：指针悬停或键盘焦点变化。
+   * 子功能：用按钮位置找到当日行，未命中时恢复常规说明。不适用条件：不提交日期筛选。 */
   function preview(button) {
     const i = buttons.indexOf(button);
     show(rows[i]);
@@ -172,6 +183,7 @@ export function mountRhythm(
     else if (Number(rhythmSpan) !== size) onSpan(Number(rhythmSpan));
   };
   return {
+    /** 功能名：移除节律图。适用条件：换图或退出全景。子功能：清除根点击处理并移除节点。不适用条件：不清空宿主其余内容。 */
     destroy() {
       root.onclick = null;
       root.remove();

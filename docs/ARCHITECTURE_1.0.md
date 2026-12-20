@@ -60,7 +60,7 @@ flowchart TD
 | 接收请求 | [本机服务](<../lingshu/studio/server.py>)把请求交给 [Session.request](<../lingshu/studio/session.py>) | 其他宿主可按相同内核调用，自行管理身份和权限 |
 | 保留记录 | [账本适配器](<../lingshu/adapters/journal.py>)负责内存或本机文件，[账本](<../lingshu/kernel/ledger.py>)保留版本 | 练习用内存，个人资料库用本地文件 |
 | 作出判断 | [Engine.snapshot 与 submit](<../lingshu/kernel/parts.py>)、[View.readable](<../lingshu/kernel/proof.py>) | 更换登记的读取部件，仍须遵守版本和依据规则 |
-| 展示不同问题 | [全景](<../lingshu/studio/atlas.js>)、[按日分布](<../lingshu/studio/rhythm.js>)、[关系画布](<../lingshu/studio/map.js>) | 同一条原文可从多张图打开。图中筛选不写回账本 |
+| 展示不同问题 | [全景](<../lingshu/studio/atlas.js>)、[按日分布](<../lingshu/studio/rhythm.js>)、[依据布局](<../lingshu/studio/evidence-graph.js>)、[关系画布](<../lingshu/studio/map.js>) | 布局根据可见关系排列节点，画布处理查看与试算。图中筛选不写回账本 |
 
 **小结**　全景用同一个事项名归组，画布按明确登记的依赖判断，人物树按人物编号和参与记录整理。这三种连线含义不同。接口和替换方式见[内核与插件](<KERNEL_PLUGINS.md>)。
 

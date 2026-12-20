@@ -6,8 +6,11 @@ import { mountRhythm } from './rhythm.js';
 const PAGE = 7,
   SLICE = 6;
 const families = ['diary', 'library', 'contacts'];
+/** 功能名：取部件色。适用条件：已有部件代号。子功能：拼出主题色变量。不适用条件：不按颜色判断可信度。 */
 const hue = (id) => 'var(--memory-' + id + ')';
+/** 功能名：归并部件。适用条件：拿到一条记录。子功能：保留三类内置部件，其余归在一起。不适用条件：不修改来源。 */
 const familiesOf = (row) => (families.includes(row.part) ? row.part : 'other');
+/** 功能名：统计各部件记录数。适用条件：已选定一批可见记录。子功能：逐条归类后累计。不适用条件：不统计未读到的材料。 */
 const count = (rows) => {
   const result = new Map();
   for (const r of rows) {
@@ -16,7 +19,10 @@ const count = (rows) => {
   }
   return result;
 };
+/** 功能名：缩写日期。适用条件：日期在时间串开头。子功能：截出年月日并换分隔符。不适用条件：不转换时区。 */
 const date = (s) => s.slice(0, 10).replaceAll('-', '.');
+/** 功能名：标明核对状态。适用条件：已收到原件的来源、判断和调阅结果。
+ * 子功能：优先指出推断、设想和分歧，再说明待复核或受限。不适用条件：空白标签不授予权限。 */
 const status = (r) =>
   r.origin === 'inferred'
     ? '待核推断'
@@ -29,7 +35,10 @@ const status = (r) =>
           : !r.readable
             ? '调阅受限'
             : '';
+/** 功能名：选画布入口。适用条件：给定一组事项记录。子功能：先取有依据或异议的记录，否则取第一条。不适用条件：不判定哪条结论成立。 */
 const typical = (rows) => rows.find((r) => r.paths.length || r.objections.length) || rows[0];
+/** 功能名：整理事项分组。适用条件：记录已按当前范围排序。
+ * 子功能：按事项归组计数，先排涉及部件多的组，再比较时间与条数。不适用条件：不推断不同事项的关联。 */
 const arrange = (rows) => {
   const groups = new Map();
   for (const row of rows) {
@@ -52,6 +61,8 @@ const arrange = (rows) => {
     );
 };
 
+/** 功能名：装配记忆全景。适用条件：当前快照和部件清单已到齐。
+ * 子功能：连接时间分布、事项和条目，退出时拆除监听与图表。不适用条件：不重新查询原文。 */
 export function mountAtlas({
   main,
   data,
@@ -78,8 +89,10 @@ export function mountAtlas({
     }));
   if (plugins.some((p) => !families.includes(p.id)))
     shelves.push({ id: 'other', label: '其他部件', color: hue('other') });
+  /** 功能名：在全景主区找控件。适用条件：全景已挂载。子功能：按选择器取首个匹配。不适用条件：不查其他面板。 */
   const $ = (q) => main.querySelector(q);
   const chars = new Map(shelves.map((p) => [p.id, p]));
+  /** 功能名：取记录所属部件的颜色。适用条件：部件色表已建立。子功能：归类后查表。不适用条件：不按状态选色。 */
   const palette = (row) => chars.get(familiesOf(row)).color;
   if (!chars.has(s.part)) s.part = '';
   s.days = s.days === 30 ? 30 : 7;
@@ -119,6 +132,8 @@ export function mountAtlas({
     notes = $('#atlas-notes');
   // Two independent types of time. The workspace date controls the snapshot.
   // A chart click only filters occurrences within it and never changes rights.
+  /** 功能名：更换时间分布图。适用条件：日期范围或选择有变化。
+   * 子功能：先释放旧图，再按已排序记录和选中日期挂载。不适用条件：不改记录时间。 */
   function chart() {
     rhythm?.destroy();
     rhythm = mountRhythm($('#atlas-rhythm'), {
@@ -127,6 +142,8 @@ export function mountAtlas({
       at: data.at,
       days: s.days,
       selected: s.date,
+      /** 功能名：切换单日筛选。适用条件：用户点选节律图的一天。
+       * 子功能：再点同一天取消，清除旧定位及部件选择，更新列表与焦点。不适用条件：不修改查询时点。 */
       onPick(day) {
         s.locate = '';
         s.explicit = false;
@@ -140,6 +157,8 @@ export function mountAtlas({
         button?.focus({ preventScroll: true });
         $('#atlas-scope').scrollIntoView({ block: 'start' });
       },
+      /** 功能名：切换展示天数。适用条件：用户切换七天或三十天。
+       * 子功能：取消已超出窗口的日期与事项选择，重建图表并还原焦点。不适用条件：不移除范围外的记忆。 */
       onSpan(span) {
         s.days = span;
         if (s.date && Date.parse(data.at) - Date.parse(s.date) >= span * 86400000) {
@@ -154,6 +173,8 @@ export function mountAtlas({
       },
     });
   }
+  /** 功能名：显示选中事项的条目。适用条件：事项列表已刷新。
+   * 子功能：定位原件，按页呈现时间、类别与状态，提供画布入口。不适用条件：没有可选事项时只显示提示。 */
   function inspector() {
     if (!current) {
       notes.innerHTML = ordered.length ? empty('暂无可选事项', '放宽筛选或选择其他日期。') : '';
@@ -191,6 +212,7 @@ export function mountAtlas({
         ${btn('focus', target.paths.length ? '在画布核对依据' : '在画布查看联系', 'map', '', target.id)}
       </div>`;
   }
+  /** 功能名：生成换页控件。适用条件：已知列表类别、起点、步长与总量。子功能：显示当前范围并停用越界按钮。不适用条件：不自行改页。 */
   function turn(kind, at, step, length, unit) {
     return `<div class="atlas-turn">
         <button type="button" data-atlas-page="${kind}" value="-1" aria-label="上一页${kind === 'notes' ? '记忆' : '事项'}" ${at === 0 ? 'disabled' : ''}>${i('left', 15)}</button>
@@ -198,6 +220,8 @@ export function mountAtlas({
         <button type="button" data-atlas-page="${kind}" value="1" aria-label="下一页${kind === 'notes' ? '记忆' : '事项'}" ${at + step >= length ? 'disabled' : ''}>${i('right', 15)}</button>
       </div>`;
   }
+  /** 功能名：绘制部件与事项间的连线。适用条件：左右两栏及绘图区都有尺寸。
+   * 子功能：用行位置定位端点，按条数调线宽，选中事项后画。不适用条件：连线只表示归组。 */
   function draw() {
     const left = [...host.querySelectorAll('[data-atlas-part]')];
     const right = [...host.querySelectorAll('[data-atlas-event]')];
@@ -238,6 +262,7 @@ export function mountAtlas({
       .map((p) => p.svg)
       .join('');
   }
+  /** 功能名：标出当前事项。适用条件：本页按钮与分组已对应。子功能：同步选中标记、连线与条目。不适用条件：不更改筛选条件。 */
   function mark() {
     for (const [index, el] of [...host.querySelectorAll('[data-atlas-event]')].entries()) {
       el.setAttribute('aria-pressed', String(shown[index] === current));
@@ -245,6 +270,8 @@ export function mountAtlas({
     draw();
     inspector();
   }
+  /** 功能名：更新全景内容。适用条件：日期、部件、事项或页码改变。
+   * 子功能：依次限制范围、计数和分组，恢复可见选择或显示空状态。不适用条件：不跨出当前快照。 */
   function render() {
     const base = s.date ? ordered.filter((r) => r.time.slice(0, 10) === s.date) : ordered;
     totals = count(base);
@@ -321,6 +348,7 @@ export function mountAtlas({
   }
   const board = $('#atlas-scope');
   const observer = new ResizeObserver(draw);
+  /** 功能名：定位当前事项按钮。适用条件：选中标记已更新。子功能：先聚焦再最小幅度滚入视野。不适用条件：无选中项时不移动焦点。 */
   function highlight() {
     const button = host.querySelector('[data-atlas-event][aria-pressed=true]');
     button?.focus({ preventScroll: true });
