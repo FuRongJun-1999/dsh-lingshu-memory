@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from ..kernel import Change, Feeling, Horizon, Note, Query
 from ..kernel.ledger import digest
 from ..kernel.model import check, key
-from .search import clean
+from .matching import clean
 
 
 @dataclass(frozen=True)

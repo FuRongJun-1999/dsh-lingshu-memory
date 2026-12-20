@@ -6,7 +6,7 @@ from collections import deque
 from dataclasses import dataclass
 
 from ..kernel.model import check, key, keys, text
-from .search import clean
+from .matching import clean
 
 
 @dataclass(frozen=True)
@@ -17,6 +17,9 @@ class Condition:
     origin: str | None = None
 
     def __post_init__(self):
+        """功能名：校验一项补证条件。适用条件：有查询文字和可选的部件、种类及出处。
+        子功能：限制文字长度和标识格式。不适用条件：不验证标识是否存在或已经获准读取。
+        """
         check(
             text(self.term, 96)
             and all(k is None or key(k) for k in (self.part, self.kind, self.origin)),
@@ -24,7 +27,11 @@ class Condition:
         )
 
     def matches(self, note):
-        """Structural filters are mandatory. Match whole normalized phrases within one field."""
+        """功能名：判断一条可查原件是否符合条件。
+        适用条件：调用方已选定允许检索的材料。
+        子功能：先核对所有指定结构，再在标题、正文或单个标签内找完整短语。
+        不适用条件：不跨字段拼接，也不以命中替代证据核实。
+        """
         if any(
             hint is not None and hint != value
             for hint, value in (
@@ -51,6 +58,10 @@ class Request:
     max_hits: int = 16
 
     def __post_init__(self):
+        """功能名：核对补证的目标和开销上限。适用条件：已指定事项和至少一个目标或条件。
+        子功能：检查条件、关联事项和数量，逐项限制步数、深度与命中额度。
+        不适用条件：通过格式检查不意味着授权访问关联事项。
+        """
         check(text(self.event, 96) and keys(self.targets, 16), "selection")
         check(
             type(self.conditions) is tuple
@@ -106,7 +117,11 @@ class Trail:
 
 
 def _links(view, allowed, readable):
-    """One explicit tag naming a permitted event, or a recorded dependency. No fuzzy edges."""
+    """功能名：寻找可继续查阅的事项。
+    适用条件：上层限定了目标事项和作为起点的可读原件。
+    子功能：依照明确标签或未归档的引用选每个事项的首个连接，按事项排序。
+    不适用条件：不按相似度扩张范围，目标原件需另行检查可读性。
+    """
     edges = {}
     for k in sorted(readable):
         n = view.live[k]
@@ -151,6 +166,11 @@ def trace(view, request, *, all_routes=False):
     counted = set()
 
     def leads(ids):
+        """功能名：从本次查得的编号扣减命中额度。
+        适用条件：编号已按本次查找要求排序。
+        子功能：一般查找按次计数，多路径查找只在首次出现时计数，超额标记截断。
+        不适用条件：不能以预算用尽推断其余路径没有结果。
+        """
         nonlocal remaining, truncated
         if all_routes:
             # 多条路径仍各保留来源，只在首次遇到该编号时计入命中额度。

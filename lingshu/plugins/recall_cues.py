@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass
 
-from .search import clean
+from .matching import clean
 from .turn_signals import Lexicon
 
 _WORD = re.compile(r"[a-z0-9_]")

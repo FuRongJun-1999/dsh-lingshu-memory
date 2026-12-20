@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from ..kernel.model import check, key, parse_time
 from . import heat
-from .search import clean
+from .matching import clean
 
 FIELDS = {
     "enable": (),

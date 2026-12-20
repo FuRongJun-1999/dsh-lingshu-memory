@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from ..kernel import View
 from ..kernel.model import check, text
 from . import inquiry
-from .search import clean
+from .matching import clean
 
 # Only merge common expressions with the same retrieval meaning. These
 # rewrites never change facts, create event links or supply a missing premise.

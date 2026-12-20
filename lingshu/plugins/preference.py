@@ -11,7 +11,7 @@ import re
 from dataclasses import replace
 
 from ..kernel.parts import Match
-from .search import clean, names_of
+from .matching import clean, names_of
 
 # A general statement covers a particular variety. The converse, or a
 # substitution between siblings, needs its own evidence.
@@ -41,10 +41,18 @@ _EXCEPTION = re.compile(r"除外|除了|除非|但是|例外|改成|改为|不�
 
 
 def _objects(s):
+    """功能名：找出饮品名称。适用条件：给定规范化短句。
+    子功能：按出现顺序取词，统一带咖啡后缀的品名。不适用条件：不识别词表外的饮品。
+    """
     return tuple(name.removesuffix("咖啡") or "咖啡" for name in _DRINK.findall(s))
 
 
 def _read(s, fallback=None):
+    """功能名：辨认单一饮品的加糖方向。
+    适用条件：短句里只有一项已知糖量表达，饮品可由上层提供。
+    子功能：核对对象数量，排除问法和残留限定语，提取对象及方向。
+    不适用条件：多对象、多方向或存在歧义时不猜测。
+    """
     objects = _objects(s)
     matches = list(_SUGAR.finditer(s))
     if len(objects) > 1 or len(matches) != 1 or "要不要" in s:
@@ -56,10 +64,18 @@ def _read(s, fallback=None):
 
 
 def _corresponds(obj, wanted):
+    """功能名：核对饮品上下位关系。适用条件：原文和查询有可比较的对象。
+    子功能：接受同名或原文为查询品类的上位词。不适用条件：不能从一种饮品外推到同类其他品种。
+    """
     return obj == wanted or obj == _FAMILY.get(wanted) and obj is not None
 
 
 def _supports(doc, wanted, polarity):
+    """功能名：检查原文是否支持本次糖量偏好。
+    适用条件：查询已有单一对象和方向。
+    子功能：排除问句和例外，核对对象标签，再逐句汇合相应饮品的表达。
+    不适用条件：缺少对象、描述有冲突或难以解析时不能确认。
+    """
     body = clean(doc.body.replace("\n", "。").replace("\r", "。")).replace(" ", "")
     if _EXCEPTION.search(body) or "?" in body:
         return False

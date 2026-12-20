@@ -6,7 +6,7 @@ from .chat_recall import Conversation
 from .contact_records import Person, Relation, records
 from .network import Network
 from .recall_cues import CueQuery
-from .search import clean
+from .matching import clean
 from .turn_signals import Lexicon, TopicIndex, _matches, explicit_topics, interpret
 
 _LEXICON = Lexicon()

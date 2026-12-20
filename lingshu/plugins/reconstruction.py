@@ -7,7 +7,7 @@ from ..kernel import Change, Horizon, Note
 from ..kernel.ledger import canonical, digest, sequence
 from ..kernel.model import check, key, text
 from . import event_clues
-from .search import clean
+from .matching import clean
 
 ACTIONS = ("reconstruct_event", "confirm_event")
 _PREFIX = "reconstructed-"

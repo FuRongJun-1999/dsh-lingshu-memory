@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 from ..kernel import Change, Horizon, Note
 from ..kernel.ledger import digest
 from ..kernel.model import check, key, text
-from .search import clean, tokens
+from .matching import clean, tokens
 
 # Abstain on questions, hypotheticals, negations and reports of someone else's words.
 # A missed suggestion can still be entered through the ordinary manual editor.

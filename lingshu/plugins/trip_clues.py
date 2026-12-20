@@ -6,7 +6,7 @@ from itertools import groupby
 
 from .changes import _MENTION, _OPT_OUT
 from .event_clues import _CONDITIONAL
-from .search import clean
+from .matching import clean
 
 GROUPS = {
     "transport": ("ride", "fare"),
