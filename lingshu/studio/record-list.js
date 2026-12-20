@@ -1,5 +1,28 @@
 import { icon as i } from './icons.js';
 
+// 功能名：试取列表用的编号尾段。
+// 适用条件：已知会话或物品的完整编号。
+// 子功能：保留至多十二位的编号，长编号取最后六位供比对。
+// 不适用条件：单独取尾号不能证明唯一，也不能用于提交。
+const shortCode = (value) => (value.length <= 12 ? value : value.slice(-6));
+
+// 功能名：区分同名的会话或物品。
+// 适用条件：本次列表的同类选项已齐，每项都有名称和完整编号。
+// 子功能：登记尾号归属，多个编号共用时取消缩写，表外编号也保留原样。
+// 不适用条件：详情没有完整选项表，须直接展示完整编号。
+export function codeLabels(items) {
+  const owners = new Map();
+  for (const { value } of items) {
+    const tail = shortCode(value);
+    if (!owners.has(tail)) owners.set(tail, value);
+    else if (owners.get(tail) !== value) owners.set(tail, null);
+  }
+  return ({ name, value }) => {
+    const tail = shortCode(value);
+    return name + ' · #' + (owners.get(tail) === value ? tail : value);
+  };
+}
+
 // 功能名：按本次卡片区分同名记录。
 // 适用条件：调用方已取得本轮允许显示的卡片，每条有唯一编号。
 // 子功能：一次扫描建立编号表和同名计数，返回与本表绑定的名称、批次和清空操作。

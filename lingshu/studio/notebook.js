@@ -1,7 +1,7 @@
 // Only the notebook asks for personal comments. Search and evidence views never rank them.
 import { esc as h, icon } from './icons.js';
 import { ui } from './locale.js';
-import { codeLabels } from './catalog.js';
+import { codeLabels } from './record-list.js';
 import { button, categories, editor, option, upgrade } from './notebook-editor.js';
 
 const t = ui.notebook;

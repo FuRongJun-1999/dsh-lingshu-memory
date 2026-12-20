@@ -1,6 +1,7 @@
 // Labels are displayed as text. Only stable IDs and exact values enter filters.
 import { esc as h, icon } from './icons.js';
 import { ui } from './locale.js';
+import { codeLabels } from './record-list.js';
 
 const t = ui.catalog;
 const facets = ['collection', 'date', 'session', 'person', 'event', 'object', 'purpose', 'tag'];
@@ -18,20 +19,28 @@ const images = {
   status: 'check',
   part: 'library',
 };
+/** 功能名：转义筛选项属性。适用条件：值可含换行。子功能：转义标记并保留换行编码。不适用条件：不作查询表达式。 */
 const attr = (s) => h(s).replaceAll('\r', '&#13;').replaceAll('\n', '&#10;');
+/** 功能名：复制筛选配置。适用条件：对象可结构化复制。子功能：隔离嵌套列表的改动。不适用条件：不复制页面节点。 */
 const copy = (a) => structuredClone(a);
+/** 功能名：生成目录按钮。适用条件：动作、样式和图标来自页面。子功能：标记动作并转义文字。不适用条件：不在此执行动作。 */
 const btn = (action, text, symbol, style = '') =>
   `<button type="button" data-cat="${action}" class="btn ${style}">${symbol ? icon(symbol, 15) : ''}${h(text)}</button>`;
+/** 功能名：列出正反筛选项。适用条件：已取得目录条件。子功能：按纳入与排除逐值展开。不适用条件：日期单独处理。 */
 const terms = (filters) =>
   ['include', 'exclude'].flatMap((side) =>
     Object.entries(filters[side] || {}).flatMap(([key, values]) =>
       values.map((value) => ({ side, key, value })),
     ),
   );
+/** 功能名：判断是否启用筛选。适用条件：已有筛选对象。子功能：检查起止日及正反选项。不适用条件：不计搜索框文字。 */
 export const activeFilters = (f) => !!(f.since || f.through || terms(f).length);
 
+/** 功能名：从来源页带入初始筛选。适用条件：从人物经历、全景、关系或部件转入目录。
+ * 子功能：按来源选取明确的日期、人物、事件或部件，保留经历页的推断开关。不适用条件：不把全景自动选中的事件当作指定条件。 */
 export function inherited(page, { life, atlas, network, active, data }) {
   const f = { include: {} };
+  /** 功能名：带入单项。适用条件：当前来源只指定一个值。子功能：将非空值放入纳入列。不适用条件：不累加同字段选项。 */
   const include = (field, value) => {
     if (value) f.include[field] = [value];
   };
@@ -58,6 +67,8 @@ export function inherited(page, { life, atlas, network, active, data }) {
   return f;
 }
 
+/** 功能名：切换筛选方向。适用条件：选择或再次点击一个条件。
+ * 子功能：复制后从两侧撤下旧值，按需加入指定侧并清理空的全选字段。不适用条件：不改变原筛选。 */
 function changeTerm(filters, key, value, side) {
   const next = copy(filters);
   const remove = next[side]?.[key]?.includes(value);
@@ -72,28 +83,17 @@ function changeTerm(filters, key, value, side) {
   return next;
 }
 
+/** 功能名：提示备份。适用条件：准备保存升级格式。子功能：在个人库显示对应提醒。不适用条件：练习空间不提示。 */
 export function upgradeNote(data, pack = t) {
   return data.demo ? '' : '<p class="caution cat-upgrade">' + h(pack.upgrade) + '</p>';
 }
 
-export const shortCode = (value) => (value.length <= 12 ? value : value.slice(-6));
-
-// A short code is only safe if unique among the available headings.
-export function codeLabels(items) {
-  const counts = new Map();
-  for (const item of items) {
-    const tail = shortCode(item.value);
-    counts.set(tail, (counts.get(tail) || 0) + 1);
-  }
-  return (item) => {
-    const tail = shortCode(item.value);
-    return item.name + ' · #' + (counts.get(tail) === 1 ? tail : item.value);
-  };
-}
-
+/** 功能名：装配目录。适用条件：已收到本轮筛选、分面、已保存方案和操作回调。
+ * 子功能：展示条件和统计，绑定筛选、方案及适用时的会话续接入口。不适用条件：不据选项数量推定不可见记录。 */
 export function mountCatalog(host, content, ctx) {
   const { result, filters, phrase, state, change, data, edit, recipe, load, notice } = ctx;
   const { options, total, selected, saved, can_save: canSave } = result.catalog;
+  /** 功能名：查找目录控件。适用条件：目录容器已挂载。子功能：仅在容器内取首项。不适用条件：不查外部窗口。 */
   const $ = (q) => host.querySelector(q);
   const has = activeFilters(filters);
   const practice =
@@ -106,6 +106,8 @@ export function mountCatalog(host, content, ctx) {
   const conversation = data.notebook && data.at === data.now.slice(0,10) && data.known === data.at
     && filters.include?.session?.length === 1 && options.session.find(x => x.value === filters.include.session[0]);
   const labels = { object: codeLabels(options.object), session: codeLabels(options.session) };
+  /** 功能名：生成选项名称。适用条件：已知字段类别与本轮选项。
+   * 子功能：组合人物辨识信息，区分同名编号并翻译状态。不适用条件：显示文字不能替代筛选键。 */
   const format = (key, v) => {
     const raw = v.value;
     if (key === 'person') return [v.name, v.caption, '#' + v.code].filter(Boolean).join(' · ');
@@ -117,6 +119,7 @@ export function mountCatalog(host, content, ctx) {
     if (key === 'status' || key === 'filed') return t[raw];
     return raw;
   };
+  /** 功能名：回查选中条件名称。适用条件：已有字段和值。子功能：精确找选项后格式化，缺失则提示不可用。不适用条件：不猜已消失的名称。 */
   const title = (key, value) => {
     const v = options[key].find((x) => x.value === value);
     return v ? format(key, v) : t.unlink;
@@ -179,6 +182,8 @@ export function mountCatalog(host, content, ctx) {
   const rail = $('#cat-rail');
   const savedBox = $('#cat-saved');
   let busy = false;
+  /** 功能名：保存或移除筛选方案。适用条件：当前没有等待回执的目录操作。
+   * 子功能：提交请求并在面板仍在时刷新，失败显示原因。不适用条件：不自动重试写入。 */
   const modify = async (input) => {
     if (busy) return;
     busy = true;
@@ -192,12 +197,15 @@ export function mountCatalog(host, content, ctx) {
       if (savedBox.isConnected) $('#cat-msg').textContent = error.message;
     }
   };
+  /** 功能名：撤下日期范围。适用条件：当前筛选可复制。子功能：清除两个端点并重新查找。不适用条件：保留其他条件。 */
   const clearDates = () => {
     const f = copy(filters);
     delete f.since;
     delete f.through;
     change(f);
   };
+  /** 功能名：显示当前分面。适用条件：选项来自本轮目录结果。
+   * 子功能：匹配名称、编号及别名，分批显示并按原值切换纳入和排除，恢复焦点。不适用条件：不在原件正文中搜索。 */
   function showOptions(key, keep = false) {
     const list = $('#cat-list');
     let rows = options[key];
@@ -261,6 +269,8 @@ export function mountCatalog(host, content, ctx) {
       state.focus = null;
     }
   }
+  /** 功能名：生成筛选分区。适用条件：知道当前展开的字段。
+   * 子功能：显示选中数，按类型展开日期或检索与多选控件。不适用条件：不修改实际筛选。 */
   function section(key) {
     const opened = key === state.field;
     const picked =
@@ -290,6 +300,7 @@ export function mountCatalog(host, content, ctx) {
       <div id="cat-list"></div></div>`
     );
   }
+  /** 功能名：更新筛选侧栏。适用条件：栏位和展开状态已就绪。子功能：同步开关，绑定日期校验、检索和多值全选。不适用条件：不刷新原件内容。 */
   function draw() {
     $('.cat-pane').classList.toggle('has-rail', state.open);
     rail.hidden = !state.open;
@@ -331,6 +342,8 @@ export function mountCatalog(host, content, ctx) {
         change(f);
       };
   }
+  /** 功能名：列出保存的方案。适用条件：已有可见方案及可选的待确认位置。
+   * 子功能：显示恢复与移除入口，仅对选中的方案请求确认。不适用条件：展开列表不删除方案。 */
   function savedRows(confirm = -1) {
     savedBox.hidden = false;
     savedBox.innerHTML = saved
