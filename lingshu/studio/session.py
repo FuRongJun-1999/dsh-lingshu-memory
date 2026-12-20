@@ -13,7 +13,7 @@ from framework.review_bundle import Budget
 from ..adapters.activity import ActivityStore
 from ..demo import ZONE, seed
 from ..kernel import Engine, Horizon, Query, Scope
-from ..kernel.ledger import change_from, sequence
+from ..kernel.ledger import canonical, change_from, loads, sequence
 from ..plugins.trust import inspect_chain
 from ..kernel.model import Rejected, check, control_kind, key, parse_time
 from ..plugins import catalog_actions, heat, heat_actions, reading, work_records
@@ -34,10 +34,18 @@ from ..plugins.search import MATCH_MODES, builtins
 
 
 def public_id(id, visible):
+    """功能名：隐藏视图以外的引用。适用条件：调用方已算出可展示的版本编号。
+    子功能：可见时保留编号，其他情况返回空值。不适用条件：编号可见不代表正文可读。
+    """
     return id if id in visible else None
 
 
 def local_day(value, latest):
+    """功能名：把日历日期转换为查阅截止时间。
+    适用条件：请求使用本机日期，且已有当前时点。
+    子功能：在当前时区取日末，今天按当前时刻截断。
+    不适用条件：拒绝未来日期及支持年份以外的输入。
+    """
     check(type(value) is str, "date")
     d = date.fromisoformat(value)
     check(1900 <= d.year <= 2199 and d <= latest.date(), "date")
@@ -45,11 +53,19 @@ def local_day(value, latest):
 
 
 def _card(row, view, review, readable):
+    """功能名：为当前版本生成不含正文的索引卡。
+    适用条件：行、评分、可见版本和可读集合来自同一视图。
+    子功能：整理角色、时间、状态与论证路径，隐藏不可见的前身和反证引用。
+    不适用条件：目录包含题名等本机元数据，不能直接作为对外正文或执行许可。
+    """
     n = row.note
     proof = view.proofs.get(n.id)
     visible = view.editions.keys()
 
     def stamp(t):
+        """功能名：统一卡片时间显示。适用条件：已有带时区的时间和查阅视图。
+        子功能：换算到事实截止时区并保留偏移。不适用条件：不更改账本中的原始时点。
+        """
         return t.astimezone(view.horizon.valid_at.tzinfo).isoformat()
 
     scores = review.scores
@@ -110,8 +126,9 @@ def _card(row, view, review, readable):
 
 
 def _wire(x):
-    from ..kernel.ledger import canonical, loads
-
+    """功能名：生成适合传输的普通数据。适用条件：已筛选的结果为数据类实例。
+    子功能：按内核格式转换日期和嵌套结构。不适用条件：不负责过滤字段或决定读取范围。
+    """
     return loads(canonical(asdict(x)))
 
 
@@ -119,6 +136,11 @@ class Session:
     """One app instance. Configuration is session-local; data commits go through the ledger."""
 
     def __init__(self, store, *, demo=False, registry=None, clock=None, review_resolver=None):
+        """功能名：在已选存储上建立独立的工作台会话。
+        适用条件：宿主先绑定账本，可选传入检索器、时钟和复核来源。
+        子功能：建立部件表、实例锁、索引、配置和回执，只有练习模式装入示例。
+        不适用条件：练习不接收正式复核来源，创建会话本身不认证使用者。
+        """
         check(review_resolver is None or (not demo and callable(review_resolver)), "review_provider")
         self._review_resolver = review_resolver
         self.store = store
@@ -147,11 +169,18 @@ class Session:
 
     @classmethod
     def practice(cls, clock=None):
+        """功能名：打开练习工作台。适用条件：用户明确选择练习。
+        子功能：创建专用内存范围并按给定时钟播种示例。不适用条件：不关联本机文件库。
+        """
         from ..adapters.journal import MemoryStore
 
         return cls(MemoryStore(Scope("example", "local")), demo=True, clock=clock)
 
     def now(self):
+        """功能名：取得本轮查阅时间。适用条件：会话时钟可用。
+        子功能：练习保证能看到当天晚间示例并按实际间隔推进，正式资料沿用时钟。
+        不适用条件：不据此推算使用者所在地。
+        """
         now = self.clock()
         if self.demo:
             # The practice day includes the 22:00 report. Never backdate owner data.
@@ -259,6 +288,11 @@ class Session:
         }
 
     def _horizon(self, args, now):
+        """功能名：装配查询的双时间和对象。
+        适用条件：请求已给出操作名，调用方固定了本轮当前时间。
+        子功能：分别约束事实和获知日期，只在支持对象筛选的操作传递对象。
+        不适用条件：对象筛选不能替代读取资格。
+        """
         valid = local_day(args.get("at", str(now.date())), now)
         known = local_day(args.get("known", str(now.date())), now)
         subject = (
@@ -267,6 +301,22 @@ class Session:
             else None
         )
         return Horizon(valid, known, subject)
+
+    def request_json(self, payload: bytes) -> tuple[str | None, bytes]:
+        """功能名：处理一份完整的工作台消息。
+        适用条件：本机传输层已核验会话、来源及长度，交入完整的 UTF-8 字节。
+        子功能：严格解码后分派一次，成功返回空错误和结果字节，失败仅返回原因码和空正文。
+        不适用条件：不读取网络头，不回传系统异常文本，不在编码或写入失败后自行重试。
+        """
+        try:
+            result = self.request(loads(payload.decode("utf-8")))
+            return None, canonical(result).encode("utf-8")
+        except Rejected as exc:
+            return str(exc), b""
+        except (TypeError, ValueError, KeyError, IndexError, OverflowError, RecursionError):
+            return "invalid", b""
+        except (OSError, RuntimeError):
+            return "unavailable", b""
 
     def request(self, args):
         """功能名：按会话设置和时点分派本机请求。
@@ -966,6 +1016,10 @@ class Session:
 
     @staticmethod
     def _directory(catalog, filters, horizon, now):
+        """功能名：汇总目录和保存查询入口。适用条件：已在指定视图完成编目。
+        子功能：返回当前筛选的目录说明，实时视图启用收藏检索时才附加已保存查询。
+        不适用条件：历史视图或能力停用时不能据此保存新查询。
+        """
         can_save = (
             horizon == Horizon(now, now, horizon.subject)
             and ("library", "saved_search") in catalog.view.enabled

@@ -489,6 +489,7 @@
     "tests/test_state_event_port.py": "99cc61488ae2435e78e9bf5fb5c6686bad257412b45791dc36f9b176d37bfa75",
     "tests/test_state_lease.py": "b47684515dcbe9ee4c630b933094990e7dac8e6cb94f70901a1b039487f48953",
     "tests/test_status_matrix.py": "ae08f8f3c662e9eab31d5c5c7c2280fb38a5dfd5288f3c54f66bef0d8dfe84e2",
+    "tests/test_studio_boundary.py": "3754b1662ba55cdf8daa657984485ce96f3bbbfdbc9c4fcca269016b6e0df648",
     "tests/test_task_progress.py": "6a6025a4849eed826dd61abc711bb8a13c6112669172ccdae029bd32e6c852da",
     "tests/test_term_search.py": "8f85bc03ccadb46e125084e0fd2420f96b5c69b557d42ad3c14d41ebef0354b7",
     "tests/test_theory_declaration.py": "15f0f1b5a86aa422047c2ae3a6ecb785c81c4b9b5d07a39cb2d4dc9f9a1221fe",
