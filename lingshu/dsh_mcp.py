@@ -14,7 +14,8 @@ from pathlib import Path
 from .adapters.dsh_access import current
 from .desktop import session_for
 from .kernel import Change, Horizon, Note, Rejected
-from .kernel.model import check, key, parse_time
+from .kernel.model import check, key, parse_time, text
+from .plugins import context_review
 from .plugins.auto_filing import complete_filing
 from .plugins.catalog_records import Files, Filing, file_change
 from .plugins.cue_index import CueIndex
@@ -94,40 +95,43 @@ def _matches(
         score = query.score(n.body, filings.get(id)) if query else 0
         if not exact and (not score if query else needle not in n.body.casefold()):
             continue
-        if label == "session":
-            ref = id
-            source = namespace
-            if account:
-                source = (
-                    "src-"
-                    + hashlib.sha256(f"{account}:{namespace}".encode()).hexdigest()
-                )
-                ref = (
-                    "prv-"
-                    + hashlib.sha256(
-                        f"{source}:{id}:{row.known.isoformat()}:{n.body}".encode()
-                    ).hexdigest()
-                )
-        else:
+        result = _payload(label, namespace, account, id, row)
+        if not exact or result["id"] == term:
+            yield score, result
+
+
+def _payload(label, namespace, account, id, row):
+    """功能名：交付可回读原件。适用条件：已经核对范围。
+    子功能：同版原件跨入口使用相同的不透明引用。不适用条件：不给调用者内部路径。
+    """
+    n = row.note
+    if label == "session":
+        ref = id
+        source = namespace
+        if account:
             source = (
-                "src-" + hashlib.sha256(f"{namespace}:{n.source}".encode()).hexdigest()
+                "src-" + hashlib.sha256(f"{account}:{namespace}".encode()).hexdigest()
             )
-            # 同名发布库重建后，旧引用不能悄悄指向同号的新正文。
-            stamp = f"{source}:{id}:{row.known.isoformat()}:{n.body}"
-            ref = "pub-" + hashlib.sha256(stamp.encode()).hexdigest()
-        if not exact or ref == term:
-            yield (
-                score,
-                {
-                    "id": ref,
-                    "content": n.body,
-                    "origin": n.origin,
-                    "source": source,
-                    "scope": label,
-                    "part": n.part,
-                    "kind": n.kind,
-                },
+            ref = (
+                "prv-"
+                + hashlib.sha256(
+                    f"{source}:{id}:{row.known.isoformat()}:{n.body}".encode()
+                ).hexdigest()
             )
+    else:
+        source = "src-" + hashlib.sha256(f"{namespace}:{n.source}".encode()).hexdigest()
+        # 同名发布库重建后，旧引用不能悄悄指向同号的新正文。
+        stamp = f"{source}:{id}:{row.known.isoformat()}:{n.body}"
+        ref = "pub-" + hashlib.sha256(stamp.encode()).hexdigest()
+    return {
+        "id": ref,
+        "content": n.body,
+        "origin": n.origin,
+        "source": source,
+        "scope": label,
+        "part": n.part,
+        "kind": n.kind,
+    }
 
 
 def _interleave(streams):
@@ -392,7 +396,15 @@ def _permitted(view, allowed, denied):
 
 class ManagedChannel(Channel):
     def __init__(
-        self, home, session, account, subject, *, selection=None, indexed=False
+        self,
+        home,
+        session,
+        account,
+        subject,
+        *,
+        selection=None,
+        indexed=False,
+        review_scope=None,
     ):
         """功能名：绑定动态只读通道。
         适用条件：一账户一目录一会话一连接。
@@ -406,6 +418,15 @@ class ManagedChannel(Channel):
             subject,
         )
         self.access = current(home, account, subject, session)
+        check(
+            review_scope is None
+            or (
+                selection is None
+                and (review_scope == "session" or review_scope in self.access.scopes)
+            ),
+            "binding",
+        )
+        self.review_scope = review_scope
         self.selection = (
             None
             if selection is None
@@ -426,6 +447,101 @@ class ManagedChannel(Channel):
         self.access = access
         return access
 
+    def _review(self, access, now, args):
+        """功能名：在宿主绑定的库内只读复核。适用条件：可信宿主私有通道。
+        子功能：逐轮核对指定用户原话、事项及当前权限，输出带出处的候选和论证。
+        不适用条件：禁止参数选库，不从发言内容推断归属，不恢复旧知识资格。
+        """
+        check(
+            self.review_scope is not None
+            and set(args) <= {"matter", "query", "originals", "recent", "mode"},
+            "review",
+        )
+        matter, query = args.get("matter"), args.get("query")
+        refs = args.get("originals", [])
+        recent = args.get("recent", 0)
+        mode = args.get("mode", "associate")
+        check(
+            text(matter, 96)
+            and text(query, 3200)
+            and mode in ("associate", "lookup")
+            and type(refs) is list
+            and len(refs) <= 512
+            and all(key(k) for k in refs)
+            and len(set(refs)) == len(refs)
+            and type(recent) is int
+            and 0 <= recent <= min(8, len(refs))
+            and (not recent or mode == "associate"),
+            "review",
+        )
+        scope = self.review_scope
+        if scope == "session":
+            scope = "session:" + self.session
+            label, namespace, engine = "session", self.source, self.engine
+        else:
+            check(scope in access.scopes, "binding")
+            folder = scope_directory(self.home, self.account, scope)
+            label, namespace, engine = (
+                scope.partition(":")[0],
+                folder.name,
+                session_for("open", folder).engine(),
+            )
+        view = engine.snapshot(Horizon(now, now))
+        denied = access.withdrawn.get(scope, frozenset())
+        pool = frozenset(
+            k
+            for k in view.readable(matter)
+            if _eligible(view.live[k], label, namespace)
+        )
+        allowed = _permitted(view, pool, denied)
+
+        def payload(k):
+            """功能名：取本轮原件。适用条件：当前候选。子功能：交付前再查集合。不适用条件：不扩大授权。"""
+            check(k in allowed, "unavailable")
+            return _payload(label, namespace, self.account, k, view.editions[k])
+
+        originals = {}
+        if refs:
+            for k in allowed:
+                n = view.live[k]
+                if (n.part, n.kind, n.origin, n.role) == (
+                    "diary",
+                    "message",
+                    "stated",
+                    "normal",
+                ) and n.root:
+                    originals[payload(k)["id"]] = k
+        check(all(ref in originals for ref in refs), "unavailable")
+        ids = tuple(originals[ref] for ref in refs)
+        status, via, checks = context_review.review(
+            view,
+            matter,
+            allowed,
+            denied,
+            query,
+            ids,
+            recent,
+            mode == "lookup",
+            _filings(view, allowed, None, denied),
+        )
+        hits = {k: dict(payload(k), via=sorted(reasons)) for k, reasons in via.items()}
+        routes = [
+            dict(
+                claim=hits[k]["id"],
+                paths=[[hits[r]["id"] for r in path] for path in paths],
+            )
+            for k, paths in checks.items()
+        ]
+        engine.validate(view)
+        check(self._refresh().stamp == access.stamp, "stale_access")
+        return dict(
+            status=status,
+            hits=list(hits.values()),
+            checks=routes,
+            use="reference_only",
+            access_stamp=access.stamp,
+        )
+
     def _remember(self, stamp, term, horizon, offset, state):
         """功能名：签发续页句柄。适用条件：本连接有下一页。子功能：短期只留查询和版本摘要。不适用条件：不缓存命中正文。"""
         if len(self.pages) >= 16:
@@ -442,11 +558,20 @@ class ManagedChannel(Channel):
         """
         check(
             type(args) is dict
-            and name in ("memory_read", "memory_get", "memory_history", "memory_next"),
+            and name
+            in (
+                "memory_read",
+                "memory_get",
+                "memory_history",
+                "memory_next",
+                "memory_review",
+            ),
             "arguments",
         )
         access = self._refresh()
         now = datetime.now(timezone.utc)
+        if name == "memory_review":
+            return self._review(access, now, args)
         horizon = previous = None
         offset = 0
         if name == "memory_next":
@@ -493,6 +618,12 @@ class ManagedChannel(Channel):
 def _properties(name, fields):
     """功能名：声明工具字段。适用条件：已选定通道。子功能：写入可附检索编目。不适用条件：模型不能声明记录身份。"""
     schema = {k: {"type": "string"} for k in fields}
+    if name == "memory_review":
+        schema.update(
+            originals={"type": "array", "maxItems": 512, "items": {"type": "string"}},
+            recent={"type": "integer", "minimum": 0, "maximum": 8},
+            mode={"enum": ["associate", "lookup"], "type": "string"},
+        )
     if name == "memory_write":
         schema["recall"] = {
             "type": "object",
@@ -534,6 +665,11 @@ async def serve(channel):
         "memory_get": ("按编号核对当前授权可读的记录。", ["id"]),
     }
     if isinstance(channel, ManagedChannel):
+        if channel.review_scope is not None:
+            specs["memory_review"] = (
+                "仅宿主核对本事项的授权原件，不自动采信。",
+                ["matter", "query"],
+            )
         specs["memory_next"] = ("按当前授权续读下一页。", ["cursor"])
         specs["memory_history"] = (
             "查当时和现在均可读的相同记录。",
@@ -598,6 +734,7 @@ def main():
         "--auto-file", action="store_true", help="可写私库自动补编目并开启联合检索"
     )
     p.add_argument("--writer-role", default="", help="宿主提供的记录角色，只用于检索")
+    p.add_argument("--review-scope", help="受管宿主的独立复核范围，仅限私有连接")
     p.add_argument("--account")
     p.add_argument("--subject")
     p.add_argument("--domain")
@@ -608,6 +745,8 @@ def main():
     group.add_argument("--init-scope")
     group.add_argument("--write", action="store_true")
     a = p.parse_args()
+    if a.review_scope is not None and not (a.account and a.subject):
+        p.error("复核仅适用于受管宿主")
     if a.auto_file and not a.write:
         p.error("自动编目仅适用于可写通道")
     if a.writer_role and not a.write:
@@ -626,7 +765,12 @@ def main():
             p.error("动态读取必须独立绑定账户、主体和会话")
         try:
             channel = ManagedChannel(
-                a.home, a.session, a.account, a.subject, indexed=a.indexed
+                a.home,
+                a.session,
+                a.account,
+                a.subject,
+                indexed=a.indexed,
+                review_scope=a.review_scope,
             )
         except (OSError, ValueError, TypeError):
             p.error("当前身份或读取资格不可核对，已暂停接入")

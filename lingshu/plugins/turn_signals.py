@@ -291,11 +291,18 @@ class TopicIndex:
     """仅保留授权视图中可达的联想题名、标签及桥接编号。"""
 
     def __init__(
-        self, view: View, event: str, related: tuple[str, ...], lexicon: Lexicon
+        self,
+        view: View,
+        event: str,
+        related: tuple[str, ...],
+        lexicon: Lexicon,
+        *,
+        within=None,
+        filings=None,
     ):
         """功能名：从可读原件建立会话专用的联想目录。
         适用条件：持有人明确开启自动发现，当前事项与可跨入事项已经授权。
-        子功能：沿显式连接最多两跳，按首个双字建表，限制事项数和词条数，记录来源路径。
+        子功能：按本次范围和可选编目收窄或补充题名，沿显式连接最多两跳，限制事项数和词条数。
         不适用条件：不从全文挖掘隐含关系，不收录原聊天、不可读材料或未获准事项。
         """
         self.entries = defaultdict(list)
@@ -310,12 +317,18 @@ class TopicIndex:
                 self.truncated = True
                 return
             eligible = view.readable(current)
+            if within is not None:
+                eligible = eligible.intersection(within)
             for ident in sorted(eligible):
                 note = view.live[ident]
                 if (note.part, note.kind) not in _LEADS:
                     continue
                 labels = {}
-                for name in (note.title, *note.tags):
+                slip = filings.get(ident) if filings else None
+                extra = (
+                    (slip.function_name, *slip.purposes, *slip.aliases) if slip else ()
+                )
+                for name in (note.title, *note.tags, *extra):
                     value = lexicon.fold(name)
                     labels.setdefault(value, name)
                 for label, name in labels.items():

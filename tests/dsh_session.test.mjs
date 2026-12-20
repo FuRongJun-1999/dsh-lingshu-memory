@@ -91,6 +91,8 @@ test("动态接入不降级为静态私库，不借用其他会话编号", async
   await assert.rejects(f.read(a));
   assert.deepEqual(f.stats(), [0, 0, 0]);
   assert.deepEqual([...f.tools.keys()], ["lingshu_read", "lingshu_get", "lingshu_next", "lingshu_history"]);
+  assert.equal(typeof f.manager.review, "function");
+  assert.equal(f.tools.has("lingshu_review"), false);
   await f.unload();
 });
 
