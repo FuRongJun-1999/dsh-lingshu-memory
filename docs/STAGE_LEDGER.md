@@ -178,3 +178,4 @@
 | stage-0.2-v131 | aeca0c9a9ed9c78d1d213643ad7f3b766229c616 | 1635 | I0 | NOT_RUN/BLOCK | #131 原生工具分派、会话注销及撤权。Windows 本地跳过 26 项，另有五项 Node 调度测试通过。未做生产验收 |
 | stage-0.2-v134 | 6ae43cf09fa64322763c76d48737539bf4d32658 | 1646 | I0 | NOT_RUN/BLOCK | #134 旧认知图只读核对、跨片定位与权限对照。Windows 本机跳过 26 项，十项检查通过。未做生产验收 |
 | stage-0.2-v135 | d2c07a51a91deced30a22f24544e56008b58c908 | 1656 | I0 | NOT_RUN/BLOCK | #135 旧图隔离试迁和回退。Windows 本机跳过 26 项，浏览器 139 项通过。未做生产验收 |
+| stage-0.2-v137 | 1bcc3834b39baebe5f99c69545176d3ca7a0c8d7 | 1670 | I0 | NOT_RUN/BLOCK | #137 身份与当前读取资格对齐。Windows 本机跳过 26 项，十项检查通过。未做生产验收 |

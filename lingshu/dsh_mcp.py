@@ -222,6 +222,8 @@ class Channel:
             if access:
                 scope = access.scopes[i - 1] if i else "session:" + self.session
                 denied = access.withdrawn.get(scope, frozenset())
+                if self.selection is not None:
+                    allowed = allowed.intersection(self.selection.get(scope, ()))
                 if horizon:
                     historical = engine.snapshot(horizon)
                     check(historical.head == other.head, "stale_snapshot")
@@ -279,8 +281,12 @@ def _permitted(view, allowed, denied):
 
 
 class ManagedChannel(Channel):
-    def __init__(self, home, session, account, subject):
-        """功能名：绑定动态只读通道。适用条件：一账户一目录一会话一连接。子功能：检查身份映射。不适用条件：不允许静态回退或写入。"""
+    def __init__(self, home, session, account, subject, *, selection=None):
+        """功能名：绑定动态只读通道。
+        适用条件：一账户一目录一会话一连接。
+        子功能：核对身份，可由本地对照程序在匹配前进一步收窄候选。
+        不适用条件：工具参数不能选库、扩大范围或写入。
+        """
         self.home, self.session, self.account, self.subject = (
             home,
             session,
@@ -288,6 +294,11 @@ class ManagedChannel(Channel):
             subject,
         )
         self.access = current(home, account, subject, session)
+        self.selection = (
+            None
+            if selection is None
+            else {scope: frozenset(ids) for scope, ids in selection.items()}
+        )
         super().__init__(home, session)
         self.pages = {}
 
