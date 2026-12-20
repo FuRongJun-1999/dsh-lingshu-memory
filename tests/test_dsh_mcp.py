@@ -343,7 +343,96 @@ class ManagedReads(unittest.TestCase):
                         [r["content"] for r in rows], ["样本" + k] if k in ids else []
                     )
 
+    def test_connection_cache_follows_current_grant(self):
+        """功能名：核对授权变化和暂不可用时的续页与索引。
+        适用条件：受管通道已在旧授权下查到多页资料并建立线索索引。
+        子功能：授权版本变更、查权失败都释放旧查询，原授权恢复后须重新检索。
+        不适用条件：只检查本次连接的引用与继续读取资格，不验证物理擦除。
+        """
+        import gc
+        from weakref import WeakSet
+
+        from lingshu.plugins.cue_index import CueIndex
+
+        indexes = WeakSet()
+        build = CueIndex.__init__
+
+        def observe(index, records, **options):
+            """功能名：跟踪本次建表。适用条件：本测试的索引正常初始化。
+            子功能：使用原建表函数，仅保留弱引用。不适用条件：不读取或复制检索内容。
+            """
+            build(index, records, **options)
+            indexes.add(index)
+
+        for change in ("revision", "unavailable"):
+            with self.subTest(change=change):
+                reader = ManagedChannel(
+                    self.home / "U", "A", "U", "one", indexed=True
+                )
+                with patch.object(CueIndex, "__init__", observe):
+                    page = reader.call("memory_read", {"query": "样本"})
+                cursor, hit = page["cursor"], page["hits"][0]
+                self.assertIn(cursor, reader.pages)
+                self.assertTrue(indexes)
+                if change == "revision":
+                    self.table["revision"] += 1
+                    self.publish()
+                    reader.call("memory_get", {"id": hit["id"]})
+                else:
+                    with (
+                        patch("lingshu.dsh_mcp.current", side_effect=OSError),
+                        self.assertRaises(OSError),
+                    ):
+                        reader.call("memory_get", {"id": hit["id"]})
+                self.assertFalse(reader.pages)
+                gc.collect()
+                self.assertFalse(indexes)
+                with self.assertRaises(Rejected):
+                    reader.call("memory_next", {"cursor": cursor})
+                self.assertCountEqual(self.rows(reader), self.rows(self.reader("A")))
+
+    def test_expired_pages_are_dropped_on_the_next_access_check(self):
+        """功能名：区分到期查询与仍有效的下一页。
+        适用条件：同一连接相隔三十秒发出两次查询，授权表未变。
+        子功能：六十秒处普通回读触发清理，第二个句柄还能继续且只能使用一次。
+        不适用条件：没有后台计时器，不保证空闲连接在到期瞬间释放内存。
+        """
+        reader = self.reader("A")
+        with patch("lingshu.dsh_mcp.monotonic") as clock:
+            clock.return_value = 0
+            first = reader.call("memory_read", {"query": "样本"})
+            clock.return_value = 30
+            second = reader.call("memory_read", {"query": "样本"})
+            clock.return_value = 60
+            reader.call("memory_get", {"id": first["hits"][0]["id"]})
+            self.assertEqual(set(reader.pages), {second["cursor"]})
+            more = {"cursor": second["cursor"]}
+            self.assertEqual(len(reader.call("memory_next", more)["hits"]), 1)
+            with self.assertRaises(Rejected):
+                reader.call("memory_next", more)
+
+    def test_managed_reads_are_independent_of_static_setup(self):
+        """功能名：确认受管通道不经过静态通道的装配或写入分支。
+        适用条件：当前授权表已生效，静态通道构造器和处理器均不可用。
+        子功能：读完两页结果，核对受管通道保持只读且没有静态写入依赖。
+        不适用条件：仍需本次授权和实际账本，不能在缺库时当作空查找。
+        """
+        with (
+            patch.object(Channel, "__init__", side_effect=AssertionError),
+            patch.object(Channel, "call", side_effect=AssertionError),
+        ):
+            reader = self.reader("A")
+            self.assertIs(reader.writable, False)
+            self.assertEqual(len(self.rows(reader)), 6)
+            with self.assertRaises(Rejected):
+                reader.call("memory_write", {"token": "test", "content": "样本"})
+
     def test_revocation_during_query_and_stale_cursor(self):
+        """功能名：阻止交付过程中跨过授权变更。
+        适用条件：已有上一页，在下一次复验快照时授权发生变化。
+        子功能：暂缓本次交付，清空旧句柄和暂存索引，不为失败页面发下一页。
+        不适用条件：不撤销此前已被允许交付的原件。
+        """
         reader = self.reader("B")
         args = {"query": "样本"}
         page = reader.call("memory_read", args)
@@ -353,6 +442,9 @@ class ManagedReads(unittest.TestCase):
         validate = reader.engine.validate
 
         def revoke(view):
+            """功能名：在检查时换版。适用条件：合成授权的第一时点。
+            子功能：先复验原快照，再切到第二时点。不适用条件：不改变源日记。
+            """
             validate(view)
             self.advance()
 
@@ -361,6 +453,7 @@ class ManagedReads(unittest.TestCase):
             self.assertRaisesRegex(Rejected, "stale_access"),
         ):
             reader.call("memory_read", args)
+        self.assertFalse(reader.pages)
         with self.assertRaises(Rejected):
             reader.call("memory_next", cursor)
         self.assertEqual(len(self.rows(reader)), 3)
