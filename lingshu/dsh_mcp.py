@@ -68,8 +68,10 @@ def scope_directory(home, domain, scope):
 
 
 def _eligible(note, label, namespace):
-    """功能名：限定可检索原件。适用条件：范围已绑定。
-    子功能：建表和交付都限制私库的来源和类型。不适用条件：管理记录不进入检索。
+    """功能名：限制可进入检索的原件类型。
+    适用条件：已由宿主绑定来源和范围，调用者另行核对本轮可读集合。
+    子功能：所有库排除控制记录，会话私库还要求来源一致、日记部件与消息类型。
+    不适用条件：仅凭类型不能确认当前读取资格，也不能证明陈述属实。
     """
     return note.role != "control" and (
         label != "session"
@@ -90,10 +92,10 @@ def _matches(
     filings=None,
     candidates=None,
 ):
-    """功能名：从一份工作台挑出可交付的原文。
-    适用条件：已有当前双时间视图和绑定范围。
-    子功能：复用可读集合，发布库引用按范围隔离，私库沿用原有编号。
-    不适用条件：不向外提供发布目录、原始内部编号或管理记录。
+    """功能名：逐条给出匹配分和可回读的原件。
+    适用条件：已有同一视图的可读集合，按词项打分时还提供本轮有效编目。
+    子功能：按候选顺序过滤范围与原件类型，分别按引用、原文子串或编目线索匹配。
+    不适用条件：不代替交付前复验，不把静态私库原编号当作动态引用。
     """
     if allowed is None:
         allowed = view.readable()
@@ -114,8 +116,10 @@ def _matches(
 
 
 def _payload(label, namespace, account, id, row):
-    """功能名：交付可回读原件。适用条件：已经核对范围。
-    子功能：同版原件跨入口使用相同的不透明引用。不适用条件：不给调用者内部路径。
+    """功能名：封装原文、范围和本次可用的引用。
+    适用条件：调用方已核对原件范围、来源和可读状态。
+    子功能：静态私库保留原编号，动态私库和发布库以来源、编号、登记时间和正文生成不透明引用。
+    不适用条件：不附内部目录，引用本身不授予下一次回读权限。
     """
     n = row.note
     if label == "session":
@@ -148,7 +152,11 @@ def _payload(label, namespace, account, id, row):
 
 
 def _interleave(streams):
-    """功能名：轮流选取命中项。适用条件：每路可迭代。子功能：跳过空路。不适用条件：不裁定真假。"""
+    """功能名：轮流选取不同来源的命中项。
+    适用条件：每路按自身顺序产出匹配项，不用空值表示一条记录。
+    子功能：每轮从尚未耗尽的各路各取一项，按输入顺序跳过空位。
+    不适用条件：不比较相关度、不去重，也不裁定原件真伪。
+    """
     for row in zip_longest(*streams):
         yield from (item for item in row if item is not None)
 
@@ -210,7 +218,11 @@ class Channel:
         )
 
     def _static_only(self):
-        """功能名：限制旧静态入口。适用条件：未启用动态表的目录。子功能：发现授权表就停用静态读取。不适用条件：不能防止本机持有人移走文件。"""
+        """功能名：核对静态通道仍可用。
+        适用条件：静态通道打开或处理请求时，已绑定私库及可选的发布根目录。
+        子功能：逐个查看根目录，只有未发现动态授权表时才能继续。
+        不适用条件：不解释授权表的内容，不防止本机持有人移动表文件。
+        """
         for root in self.roots:
             try:
                 (root / "read-access.json").lstat()
@@ -312,7 +324,11 @@ class Channel:
         previous=None,
         inventory=False,
     ):
-        """功能名：统一读链路。适用条件：通道已绑定。子功能：先核范围与版本再分页。不适用条件：不把命中用作事实或决策凭证。"""
+        """功能名：组装跨库查找或按引用回读的一页原文。
+        适用条件：通道已固定私库快照，动态读取还要给出本轮授权与发布库。
+        子功能：核对各库可读范围与编目后交错取材，词项查询再按分数排序，多取一项判定有无下一页，交付前复验各库快照。
+        不适用条件：不让摘要代替原文，不接受已变化的续页状态，也不替调用方做最终身份复核。
+        """
         check(set(args) == ({"id"} if exact else {"query"}), "arguments")
         term = args["id" if exact else "query"]
         check(
@@ -403,7 +419,11 @@ class Channel:
 
 
 def _permitted(view, allowed, denied):
-    """功能名：收紧可读集合。适用条件：当前和历史视图已经取交集。子功能：剔除撤回及引用缺件的结果。不适用条件：不重新激活历史版本。"""
+    """功能名：收紧可用原件及引用范围。
+    适用条件：可读集合已按本轮用途和可选的历史时点收窄，并取得撤回清单。
+    子功能：先移除撤回项，再沿引用反向逐层排除失去所需原件的记录。
+    不适用条件：不添加范围外原件，不让过去可读的版本恢复当前资格。
+    """
     if not denied and allowed == view.readable():
         return allowed
     pool = set(allowed) - denied
@@ -464,7 +484,11 @@ class ManagedChannel(Channel):
         self.pages = {}
 
     def _refresh(self):
-        """功能名：更新当前授权。适用条件：单连接串行调用。子功能：拒绝版本倒退或同版变更。不适用条件：跨进程版本保序由宿主保证。"""
+        """功能名：更新本连接的动态授权。
+        适用条件：同一宿主身份下每次请求或交付前重读授权表。
+        子功能：拒绝版本倒退及同版变更，授权内容变化时清除旧线索索引。
+        不适用条件：不替宿主保证不同进程之间的版本次序。
+        """
         access = current(self.home, self.account, self.subject, self.session)
         check(
             access.revision > self.access.revision or access.stamp == self.access.stamp,
@@ -524,7 +548,11 @@ class ManagedChannel(Channel):
         allowed = _permitted(view, pool, denied)
 
         def payload(k):
-            """功能名：取本轮原件。适用条件：当前候选。子功能：交付前再查集合。不适用条件：不扩大授权。"""
+            """功能名：取本次复核准予交付的原件。
+            适用条件：已有复核范围、可用集合及对应快照。
+            子功能：逐项确认编号仍在本轮集合中，再按账户和范围封装引用。
+            不适用条件：不可用时停止，不按原始编号跨范围补找。
+            """
             check(k in allowed, "unavailable")
             return _payload(label, namespace, self.account, k, view.editions[k])
 
@@ -571,7 +599,11 @@ class ManagedChannel(Channel):
         )
 
     def _remember(self, stamp, term, horizon, offset, state):
-        """功能名：签发续页句柄。适用条件：本连接有下一页。子功能：短期只留查询和版本摘要。不适用条件：不缓存命中正文。"""
+        """功能名：保存下一页的查询位置。
+        适用条件：已有更多命中，授权版本、查询条件与快照状态已固定。
+        子功能：本连接最多保留十六项，每项记录六十秒使用期限及下一页偏移，满额时移除最早一项。
+        不适用条件：不缓存命中正文，不保证到期时立即清除查询文本。
+        """
         if len(self.pages) >= 16:
             self.pages.pop(next(iter(self.pages)))
         token = secrets.token_hex(24)
@@ -649,7 +681,11 @@ class ManagedChannel(Channel):
 
 
 def _properties(name, fields):
-    """功能名：声明工具字段。适用条件：已选定通道。子功能：写入可附检索编目。不适用条件：模型不能声明记录身份。"""
+    """功能名：声明各记忆工具的输入字段。
+    适用条件：通道已选定工具名称与必填的文本字段。
+    子功能：为复核补充原话与近期轮次，为写入补充可选用途、别名和功能名。
+    不适用条件：不让模型指定记录身份，字段声明不能代替运行时校验。
+    """
     schema = {k: {"type": "string"} for k in fields}
     if name == "memory_review":
         schema.update(
@@ -733,11 +769,19 @@ async def serve(channel):
     ]
 
     async def list_tools(context, params):
-        """功能名：枚举工具。适用条件：当前连接。子功能：隐藏禁写入口。不适用条件：不枚举会话。"""
+        """功能名：列出本连接公布的记忆工具。
+        适用条件：宿主已按通道类型、复核范围和写入开关组装工具表。
+        子功能：按初始化时的名称、描述与输入约束返回可见工具。
+        不适用条件：不列出会话或授权库，不保证具体调用仍有资格。
+        """
         return types.ListToolsResult(tools=tools)
 
     async def call_tool(context, params):
-        """功能名：交付结果。适用条件：工具调用。子功能：隔离内部错误。不适用条件：不将失败当作空结果。"""
+        """功能名：把通道处理结果交给本地调用方。
+        适用条件：标准流收到工具名和参数，宿主已绑定本连接。
+        子功能：将正常结果编码为中文可读的文本，把预期拒绝、读写和参数错误标记为不可用。
+        不适用条件：不把失败包装成空命中，不向调用者转交上述异常详情。
+        """
         try:
             payload = channel.call(params.name, params.arguments)
             error = False

@@ -17,7 +17,11 @@ class Access:
 
 
 def _keys(items):
-    """功能名：核对名单。适用条件：宿主明确列出成员。子功能：拒绝重复和空标识。不适用条件：不根据同名推断关联。"""
+    """功能名：核对一份授权或撤回名单。
+    适用条件：宿主在当前授权表中提供编号列表。
+    子功能：按标识规则核对各项，拒绝重复，将有效列表冻结为集合。
+    不适用条件：不按姓名或别名补齐成员，空列表不产生授权。
+    """
     check(
         type(items) is list and all(map(key, items)) and len(set(items)) == len(items),
         "access",
