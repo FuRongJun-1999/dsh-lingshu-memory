@@ -112,6 +112,34 @@ class SessionTests(unittest.TestCase):
             [(x["id"], x["state"]) for x in left], [("first", "superseded")]
         )
 
+    def test_filed_note_and_reference_share_one_clock_and_precheck(self):
+        """功能名：核对原件、引用和分类的共同提交时刻。
+        适用条件：当前会话在原有日记上追加带有依据和会话名的记录。
+        子功能：确认只有一次读取、一次取时，账本上两项变动同批出现。
+        不适用条件：计数仅限会话预检，不省略存储端提交时的独立复核。
+        """
+        store = self.s.store
+        args = {
+            "op": "write",
+            "expected": self.context["head"],
+            "config": self.context["config"],
+            "token": "whole",
+            "change": {"op": "add", "note": note("river", paths=[["sky"]])},
+            "filing": {"session": {"id": "room", "name": "河边"}},
+        }
+        with (
+            patch.object(store, "read", wraps=store.read) as read,
+            patch.object(self.s, "now", wraps=self.s.now) as clock,
+        ):
+            receipt = self.s.request(args)
+            read.assert_called_once_with()
+            clock.assert_called_once_with()
+        commit = store.read().commits[-1]
+        self.assertEqual((commit.known, commit.digest), (NOW, receipt["digest"]))
+        self.assertEqual(len(commit.changes), 2)
+        self.assertEqual(commit.changes[0].note.id, "river")
+        self.assertEqual(commit.changes[1].note.kind, "filing")
+
     def test_stale_edits_observations_and_duplicate_ack(self):
         c = {"op": "add", "note": note("one")}
         ack = self.write("one", c)

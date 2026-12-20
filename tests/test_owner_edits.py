@@ -2,7 +2,7 @@
 
 import unittest
 from datetime import UTC, datetime, timedelta
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from lingshu.adapters.journal import MemoryStore
 from lingshu.kernel import Change, Engine, Horizon, Note, Rejected, Scope
@@ -37,6 +37,109 @@ class OwnerEditTests(unittest.TestCase):
         return Change(
             "add", note=Note(key, "diary", "message", "试验", key, "演练", at, key)
         )
+
+    def test_fixed_changes_use_one_preparation_and_retry_only_the_receipt(self):
+        """功能名：同一次预检要使用同一份账本。
+        适用条件：固定批次指向已有目标，并以相同令牌重试。
+        子功能：计数预读取、核对视图版本，验证重试和冲突均由存储裁定。
+        不适用条件：旧回执不说明目标仍可供读取。
+        """
+        check = Mock(return_value=None)
+        args = dict(
+            expected=self.before, token="archive", known=self.now, check_current=check
+        )
+        changes = (Change("archive", "first"),)
+        with patch.object(self.store, "read", wraps=self.store.read) as read:
+            receipt = self.engine.submit(changes, **args)
+            read.assert_called_once_with()
+        check.assert_called_once()
+        base = check.call_args.args[0]
+        self.assertEqual(base.view.head, base.ledger.head)
+        self.assertEqual((base.ledger.head, base.known), (self.before, self.now))
+        self.assertFalse(base.replay)
+        again = self.engine.submit(changes, **args)
+        self.assertEqual(again.digest, receipt.digest)
+        self.assertTrue(again.duplicate)
+        with self.assertRaisesRegex(Rejected, "token_conflict"):
+            self.engine.submit((Change("withdraw", "first"),), **args)
+        with self.assertRaisesRegex(Rejected, "stale_snapshot"):
+            self.engine.submit(changes, **(args | {"token": "new"}))
+        check.assert_called_once()
+
+    def test_additional_checks_cannot_skip_builtin_rules_or_signal_by_boolean(self):
+        """功能名：固定批次附加条件只能收紧准入。
+        适用条件：预检返回意外类型、拒绝本次写入或放行未知目标。
+        子功能：逐项核对错误分类和未变的账本。
+        不适用条件：不把回调作为外部可输入的权限设置。
+        """
+        args = dict(expected=self.before, token="attempt", known=self.now)
+        good = (self.note("second", self.now),)
+        for validator, batch, error in (
+            (True, good, "configuration"),
+            (Mock(return_value=False), good, "configuration"),
+            (Mock(return_value=True), good, "configuration"),
+            (Mock(side_effect=Rejected("filing")), good, "filing"),
+            (
+                Mock(return_value=None),
+                (Change("archive", "missing"),),
+                "missing_target",
+            ),
+        ):
+            with self.subTest(error=error), self.assertRaisesRegex(Rejected, error):
+                self.engine.submit(batch, check_current=validator, **args)
+            self.assertEqual(self.store.read().head, self.before)
+
+    def test_mismatched_base_cannot_start_a_new_write(self):
+        """功能名：未做本次条件检查时只能核对已提交的令牌。
+        适用条件：本次准备读到的版本和预期版本不同，令牌从未提交。
+        子功能：在调用存储写口前拒绝，检查业务条件和实际写入都未执行。
+        不适用条件：不以预检代替真正写入前的版本比较。
+        """
+        validator = Mock(return_value=None)
+        with patch.object(self.store, "write", wraps=self.store.write) as write:
+            with self.assertRaisesRegex(Rejected, "stale_snapshot"):
+                self.engine.submit(
+                    (self.note("second", self.now),),
+                    expected="0" * 64,
+                    token="new",
+                    known=self.now,
+                    check_current=validator,
+                )
+            write.assert_not_called()
+        validator.assert_not_called()
+
+    def test_interleaved_commit_still_blocks_prechecked_write(self):
+        """功能名：复核预检完成与真正提交之间的版本变化。
+        适用条件：另一写入先于本批加锁提交。
+        子功能：使另一批写入先落账，核对过期批次无回执且未归档目标。
+        不适用条件：只复现确定的先后次序，不估计并发吞吐量。
+        """
+        other = Engine(self.store, self.store.scope, builtins())
+
+        def intervene(base):
+            """功能名：模拟另一个已获授权的工作台。
+            适用条件：测试需要在预检之后插入一次有效写入。
+            子功能：以相同预期版本提交一条独立记录。
+            不适用条件：实际业务检查不得产生写入。
+            """
+            other.submit(
+                (self.note("parallel", self.now),),
+                expected=base.ledger.head,
+                token="parallel",
+                known=self.now,
+            )
+
+        with self.assertRaisesRegex(Rejected, "stale_snapshot"):
+            self.engine.submit(
+                (Change("archive", "first"),),
+                expected=self.before,
+                token="mine",
+                known=self.now,
+                check_current=intervene,
+            )
+        self.assertEqual(self.store.read().lookup("parallel")["status"], "committed")
+        self.assertEqual(self.store.read().lookup("mine")["status"], "unknown")
+        self.assertIn("first", self.engine.snapshot(Horizon(self.now, self.now)).live)
 
     def test_retry_uses_original_base_but_never_restores_it(self):
         """功能名：在晚到撤回之后找回写入回执。

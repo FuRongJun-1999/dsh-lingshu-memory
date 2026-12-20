@@ -376,44 +376,7 @@ class Session:
                 }
             e = self.engine(args.get("mode", "related") if op == "find" else "related")
             if op == "write":
-                check(
-                    set(args) - {"filing", "auto_file"}
-                    == {"op", "config", "expected", "token", "change"},
-                    "request",
-                )
-                c = change_from(args["change"])
-                check(not c.note or c.note.role != "control", "control")
-                changes = (c,)
-                auto = args.get("auto_file", False)
-                check(type(auto) is bool, "request")
-                if "filing" in args or auto:
-                    check(c.note is not None, "filing")
-                    filing = Filing.from_data(args.get("filing", {}))
-                    if auto:
-                        from ..plugins.auto_filing import complete_filing
-
-                        filing = complete_filing(c.note, filing)
-                    if filing != Filing() or "filing" in args:
-                        changes += (file_change(e.scope, args["token"], c.note, filing),)
-                # 本机持有人只能引用当前启用部件内的可见版本。
-                log = e._load()
-                if log.head == args["expected"]:
-                    now = self.now()
-                    view = e.snapshot(Horizon(now, now))
-                    if "filing" in args:
-                        check_headings(log, filing)
-                    allowed = view.editions.keys()
-                    check(c.target is None or c.target in allowed, "missing_target")
-                    if c.note:
-                        check(c.note.references <= allowed, "missing_reference")
-                        check(c.note.occurred <= now, "future_observation")
-                result = e.submit(
-                    changes,
-                    expected=args["expected"],
-                    token=args["token"],
-                    known=self.now(),
-                )
-                return asdict(result)
+                return self._write(e, args)
             now = self.now()
             horizon = self._horizon(args, now)
             if op == "chat_preview":
@@ -585,6 +548,55 @@ class Session:
                 result = self._inspect(args, op, e, view, horizon, now)
             e.validate(view)
             return result
+
+    def _write(self, engine, args):
+        """功能名：提交用户明确确认的原件与可选编目。
+        适用条件：当前会话已核对配置，提交的登记内容固定，不依赖重建旧材料。
+        子功能：把编目与原件合为一批，以同一次取时核对当前条件并提交，按原令牌接收回执。
+        不适用条件：不允许用户直接构造控制记录，不把重试回执当作重新读取的授权。
+        """
+        check(
+            set(args) - {"filing", "auto_file"}
+            == {"op", "config", "expected", "token", "change"},
+            "request",
+        )
+        c = change_from(args["change"])
+        check(not c.note or c.note.role != "control", "control")
+        changes = (c,)
+        auto = args.get("auto_file", False)
+        check(type(auto) is bool, "request")
+        if "filing" in args or auto:
+            check(c.note is not None, "filing")
+            filing = Filing.from_data(args.get("filing", {}))
+            if auto:
+                from ..plugins.auto_filing import complete_filing
+
+                filing = complete_filing(c.note, filing)
+            if filing != Filing() or "filing" in args:
+                changes += (file_change(engine.scope, args["token"], c.note, filing),)
+
+        def check_current(base):
+            """功能名：复核本次登记的分类、引用与发生时刻。
+            适用条件：账本仍处于用户提交的预期版本。
+            子功能：用同一份历史比对分类含义和启用范围内的目标与依据，拒绝未来观察。
+            不适用条件：不直接读取其他快照，不处理旧回执的内容冲突。
+            """
+            if "filing" in args:
+                check_headings(base.ledger, filing)
+            allowed = base.view.editions.keys()
+            check(c.target is None or c.target in allowed, "missing_target")
+            if c.note:
+                check(c.note.references <= allowed, "missing_reference")
+                check(c.note.occurred <= base.known, "future_observation")
+
+        result = engine.submit(
+            changes,
+            expected=args["expected"],
+            token=args["token"],
+            known=self.now(),
+            check_current=check_current,
+        )
+        return asdict(result)
 
     def _example(self, args, engine, now):
         """功能名：按用户选择加载一组练习材料。
