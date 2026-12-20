@@ -42,10 +42,14 @@ function publicationArgs({ scopeHome, domain, readScopes }) {
 export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
                               { sessions, bound, authorize, python, home, journal, write = false,
                                 scopeHome, domain, readScopes, managed = false, account, subject,
-                                indexed = false, autoFile = false, writerRole }) {
+                                indexed = false, autoFile = false, writerRole, reviewScope }) {
   const publications = publicationArgs({ scopeHome, domain, readScopes });
   if (typeof indexed !== "boolean") throw new Error("invalid_access");
   const cues = indexed ? ["--indexed"] : [];
+  if (reviewScope !== undefined) {
+    if (!managed || typeof reviewScope !== "string" || !reviewScope) throw new Error("invalid_access");
+    cues.push("--review-scope=" + reviewScope);
+  }
   if (typeof autoFile !== "boolean" || (autoFile && !write)) throw new Error("invalid_access");
   if (autoFile) cues.push("--auto-file");
   if (writerRole !== undefined) {
@@ -98,7 +102,8 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
     return {
       close,
       async call(session, operation, args) {
-        if (!(managed ? ["read", "get", "next", "history"] : ["read", "get", "write"]).includes(operation) ||
+        const review = managed && reviewScope !== undefined && operation === "review";
+        if ((!review && !(managed ? ["read", "get", "next", "history"] : ["read", "get", "write"]).includes(operation)) ||
             (operation === "write" && write !== true)) throw new Error("operation_denied");
         const request = JSON.stringify(args);
         check(session, operation);
@@ -201,6 +206,7 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
       entry.ready = connect(modules, {
         sessions: ctx.sessions, bound: grant.session, python, home: grant.home,
         managed, account: grant.account, subject: grant.subject,
+        reviewScope: managed ? grant.reviewScope : undefined,
         indexed, autoFile: autoFile && grant.write === true,
         writerRole: write && grant.write === true ? grant.writerRole : undefined,
         journal: grant.journal, write: write === true && grant.write === true,
@@ -284,6 +290,9 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
       revoke, close,
       /** 功能名：自动召回。适用条件：宿主已有话题。子功能：复用实时读取。不适用条件：不直接采信。 */
       recall: (agent, query) => run({ agent }, "read", { query }),
+      /** 功能名：宿主复核。适用条件：冻结授权已绑定 reviewScope。
+       * 子功能：只允许宿主指定已确认的用户原件和现场轮数。不适用条件：不注册到模型工具表，不自动注入回答。 */
+      review: (agent, request) => run({ agent }, "review", request),
       /** 功能名：预加载。适用条件：绑定同一授权对象。子功能：预热连接，交付时重新读取。不适用条件：不缓存正文。 */
       async preload(agent, query) {
         const grant = resolve(agent);
