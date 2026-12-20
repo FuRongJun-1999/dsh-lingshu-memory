@@ -13,8 +13,8 @@ from itertools import islice, zip_longest
 from pathlib import Path
 
 from .adapters.dsh_access import current
-from .desktop import session_for
-from .kernel import Change, Horizon, Note, Rejected
+from .adapters.journal import local_store
+from .kernel import Change, Engine, Horizon, Note, Rejected
 from .kernel.ledger import digest
 from .kernel.model import check, key, parse_time, text
 from .plugins import context_review
@@ -22,6 +22,17 @@ from .plugins.auto_filing import complete_filing
 from .plugins.catalog_records import Files, Filing, file_change
 from .plugins.cue_index import CueIndex
 from .plugins.recall_cues import CueQuery
+from .plugins.search import builtins
+
+
+def _open_engine(folder: Path) -> Engine:
+    """功能名：为已绑定目录装配独立的 DSH 记忆引擎。
+    适用条件：通道按宿主指定的会话或发布范围算出了目录。
+    子功能：只打开已有本机账本，使用工作台默认的关联检索部件。
+    不适用条件：不创建工作台会话，不沿用界面设置，不替代每次交付前的资格核对。
+    """
+    store = local_store(folder)
+    return Engine(store, store.scope, builtins())
 
 
 def directory(home, session):
@@ -184,7 +195,7 @@ class Channel:
         self.roots = (home, scope_home) if scopes else (home,)
         if not isinstance(self, ManagedChannel):
             self._static_only()
-        self.engine = session_for("open", folder).engine()
+        self.engine = _open_engine(folder)
         self.writable = writable
         check(type(indexed) is bool and (not writer_role or writable), "binding")
         check(type(auto_file) is bool and (not auto_file or writable), "binding")
@@ -194,7 +205,7 @@ class Channel:
         self.writer_role = Filing(identity=writer_role).identity
         self.source = "dsh-" + folder.name
         self.publications = tuple(
-            (s.partition(":")[0], p.name, session_for("open", p).engine())
+            (s.partition(":")[0], p.name, _open_engine(p))
             for s, p in zip(scopes, paths)
         )
 
@@ -501,7 +512,7 @@ class ManagedChannel(Channel):
             label, namespace, engine = (
                 scope.partition(":")[0],
                 folder.name,
-                session_for("open", folder).engine(),
+                _open_engine(folder),
             )
         view = engine.snapshot(Horizon(now, now))
         denied = access.withdrawn.get(scope, frozenset())
@@ -616,7 +627,7 @@ class ManagedChannel(Channel):
             args = {"query": args["query"]}
         paths = [scope_directory(self.home, self.account, s) for s in access.scopes]
         publications = tuple(
-            (s.partition(":")[0], p.name, session_for("open", p).engine())
+            (s.partition(":")[0], p.name, _open_engine(p))
             for s, p in zip(access.scopes, paths)
         )
         view = self.engine.snapshot(Horizon(now, now))
@@ -812,7 +823,7 @@ def main():
             else scope_directory(a.home, a.domain, a.init_scope)
         )
         folder.mkdir(mode=0o700)
-        session_for("create", folder)
+        local_store(folder, create=True)
         print(folder)
         return
     asyncio.run(

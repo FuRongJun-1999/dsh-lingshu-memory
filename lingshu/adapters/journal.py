@@ -21,12 +21,18 @@ from ..kernel.turn_reads import ReadBudget
 
 class MemoryStore:
     def __init__(self, scope):
+        """功能名：建立临时账本。适用条件：上层已绑定单一范围。
+        子功能：检查范围，建立空账和实例锁。不适用条件：不跨进程持久保存。
+        """
         check(type(scope) is Scope, "scope")
         self.scope = scope
         self._log = Ledger(scope)
         self._lock = threading.RLock()
 
     def read(self):
+        """功能名：取得当前内存版本。适用条件：需要一个完整读快照。
+        子功能：持锁取出不可变账本。不适用条件：不保证离锁后的版本仍为最新。
+        """
         with self._lock:
             return self._log
 
@@ -48,6 +54,9 @@ class MemoryStore:
             return self._log.head
 
     def write(self, changes, *, expected, token, known):
+        """功能名：在内存中提交一批变动。适用条件：具备预期版本、令牌和获知时间。
+        子功能：持锁委托账本追加，成功后更换版本并返回回执。不适用条件：不写入磁盘。
+        """
         with self._lock:
             self._log, receipt = self._log.append(
                 changes, expected=expected, token=token, known=known
@@ -134,8 +143,36 @@ def check_layout(directory):
 
 
 def inspect_head(directory, scope):
-    """Validate without creating a lock. The real open must check this head again."""
+    """功能名：预读候选账本的末端版本。
+    适用条件：宿主已选定目录和范围，需要在创建锁文件前检查内容。
+    子功能：核对格式、范围及历史，返回供正式开库复查的摘要。
+    不适用条件：不持锁，不能仅凭这次读数交付资料。
+    """
     return _decode(Path(directory) / "journal.json", scope)[1].head
+
+
+LOCAL_SCOPE = Scope("local", "owner")
+
+
+def local_store(folder: str | Path, *, create: bool = False) -> FileStore:
+    """功能名：按本机单人约定新建或打开工作台账本。
+    适用条件：可信宿主已指定本机绝对目录，新建时目录须已存在且为空。
+    子功能：核对目录和模式，新建只看首层，打开时先预读再在锁内复查历史。
+    不适用条件：不负责宿主身份、会话和共享范围授权，不选择默认路径或练习库。
+    """
+    check(type(create) is bool and folder, "selection")
+    directory = Path(folder)
+    check(
+        directory.is_absolute() and not directory.anchor.startswith(("//", "\\\\")),
+        "selection",
+    )
+    check_directory(directory)
+    if create:
+        with os.scandir(directory) as entries:
+            check(next(entries, None) is None, "not_empty")
+        return FileStore(directory, LOCAL_SCOPE, create=True)
+    head = inspect_head(directory, LOCAL_SCOPE)
+    return FileStore(directory, LOCAL_SCOPE, checkpoint=head)
 
 
 class FileStore:
@@ -204,6 +241,10 @@ class FileStore:
         return log
 
     def _save(self, log):
+        """功能名：替换本机账本文件。适用条件：已持锁且新版本通过账本检查。
+        子功能：复查布局、字节上限和文件类型，替换成功后才更新缓存。
+        不适用条件：此处未开启掉电持久化，不用于远程共享卷。
+        """
         check_layout(self.path.parent)
         data = log.dump()
         raw = data.encode("utf-8")
@@ -246,6 +287,11 @@ class FileStore:
         )
 
     def write(self, changes, *, expected, token, known):
+        """功能名：提交文件库变动并返回回执。
+        适用条件：调用方持有对应范围的写入资格和预期版本。
+        子功能：加锁重读，委托账本核对令牌和历史，只有新提交才替换文件。
+        不适用条件：不接受冲突令牌，不代替宿主鉴别写入人。
+        """
         with self.lock:
             log, receipt = self._read().append(
                 changes, expected=expected, token=token, known=known
