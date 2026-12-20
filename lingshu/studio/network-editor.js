@@ -1,3 +1,4 @@
+import { whileSaving } from './panel-write.js';
 import { esc as h } from './icons.js';
 
 const option = (v, label, chosen) =>
@@ -21,6 +22,8 @@ export const groupName = {
   inference: '推断',
 };
 
+/** 功能名：装配人物与关系编辑器。适用条件：已绑定当前会话、人物表与页面操作。
+ * 子功能：提供名录、人物、标注、关系及移除入口，共用过期恢复与提交控制。不适用条件：不把未核对的来源写成确认关系。 */
 export function editor(ctx, { people, state, focus, save, active }) {
   const {
     panel,
@@ -103,6 +106,8 @@ export function editor(ctx, { people, state, focus, save, active }) {
     return true;
   }
 
+  /** 功能名：组织一次关系编辑。适用条件：已备好字段和本次提交函数。
+   * 子功能：先收集表单，再等候回执，失败时按错误类别处理草稿。不适用条件：不在页面失效或重复点击时再发一份提交。 */
   function form(title, body, submit, handler, danger = false) {
     const el = show(
       title,
@@ -115,24 +120,12 @@ export function editor(ctx, { people, state, focus, save, active }) {
       const button = el.querySelector('[type=submit]');
       if (button.disabled || !active()) return;
       const values = new FormData(el);
-      // A pending write may already have committed on the host. Do not let
-      // its delayed receipt close a different person's new draft.
-      const hold = (e) => e.preventDefault();
-      const close = panel.querySelector('.panel-head [data-action=dismiss]');
-      panel.addEventListener('cancel', hold);
-      if (close) close.disabled = true;
       button.disabled = true;
-      el.setAttribute('aria-busy', 'true');
-      el.inert = true;
       try {
-        await handler(values);
+        await whileSaving(panel, el, () => handler(values));
       } catch (err) {
         editorFailure(el, err);
       } finally {
-        panel.removeEventListener('cancel', hold);
-        if (close) close.disabled = false;
-        el.removeAttribute('aria-busy');
-        el.inert = false;
         button.disabled = false;
       }
     };

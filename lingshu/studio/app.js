@@ -1,3 +1,4 @@
+import { whileSaving } from './panel-write.js';
 import { prepareView, mountView } from './pages.js';
 import { icon as i, esc as h, logo, landscape } from './icons.js';
 import { ui } from './locale.js';
@@ -1671,8 +1672,14 @@ async function configure(enabled, paused) {
   }
   await load();
 }
+/** 功能名：送交工作台修改。适用条件：用户确认变更且有账本版本。
+ * 子功能：锁定原面板等回执，回到当日重读，再提示提交状态。不适用条件：不覆盖新开的面板，不在失败后自行重试。 */
 async function save(change, token = crypto.randomUUID(), filing = undefined, autoFile = false) {
-  const result = await api('write', { expected: data.head, token, change, filing, ...(autoFile ? {auto_file:true} : {}) });
+  const owner = panel.querySelector('.panel-body');
+  const result = await whileSaving(panel, owner, () =>
+    api('write', { expected: data.head, token, change, filing, ...(autoFile ? {auto_file:true} : {}) }),
+  );
+  if (!result || !panel.open || !panel.contains(owner)) return null;
   dismiss();
   at = '';
   asKnown = '';
@@ -1680,7 +1687,9 @@ async function save(change, token = crypto.randomUUID(), filing = undefined, aut
     phrase = '';
     if (page === 'search') page = 'all';
   }
+  const saved = detailSerial;
   await load();
+  if (saved !== detailSerial || panel.open) return null;
   notice(
     result.duplicate
       ? '该次修改已记录，无需重复提交'
@@ -1879,6 +1888,7 @@ async function action(a, id, continuation) {
       api,
       save: episodeTrial || continuation ? async (change, token, filing, autoFile) => {
         const result = await save(change, token, filing, autoFile);
+        if (!result) return null;
         if (episodeTrial) {
           if (page === 'episodes' && data.episodes && !isPast() && data.head === result.digest) {
             const event = change.note.event, same = event === episodeView.event;
@@ -1952,7 +1962,8 @@ document.addEventListener('keydown', (ev) => {
 panel.addEventListener('close', () => {
   if (!panel.open) panel.replaceChildren();
 });
-panel.addEventListener('cancel', () => {
+panel.addEventListener('cancel', (event) => {
+  if (event.defaultPrevented) return;
   trail = [];
   detailSerial++;
 });

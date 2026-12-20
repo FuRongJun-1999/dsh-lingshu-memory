@@ -214,3 +214,15 @@ python -X utf8 -B scripts/studio_browser.py
 **测试是否能发现故意写错的规则。** 在隔离副本中每次只改一项，先跑对应测试原版，再跑错误版本。分别尝试把纠错当改期、忽略候选字段、取消追查深度限制、允许沿归档引用追查、以旧回执充当原件、只核算首套交付内容、允许派生材料顶替原件、仅按正向支持判定知识、跳过迁移对照、忽略试验版本、允许跨责任位置排序、对受质疑条目继续使用关注。初次 11 项触发断言，补上归档引用用例后 12 项全部触发断言。再各用一个临时副本，把已换下的版本当作新版、把复核依据变化当成已经保存。两次都由独立进程验算中的版本断言发现，共 14 项。这里只检验指定故障，无法说明任意错误都能发现。
 
 **平台边界。** 本机 Windows 的整库十步检查在 `db265f5` 发现 1121 项，跳过 13 项，含 8 个符号链接场景、4 个权限场景、1 个文件状态时间场景。安装包浏览器 29 项通过。本地服务在拒绝请求后有界地丢弃剩余字节，防止终止连接时丢失错误说明。原有本地服务测试在这台机器上修订前 100 次中有 25 次连接错误，修订后两次共 350 次未再复现。结果限本机回环连接、合成数据和已列场景。
+
+## 九　迟到的确认属于哪次编辑
+
+**适用范围**　1.0.6.dev11 工作台。普通登记的 `forms.mountForm`、原件详情的 `app.save` 和人物编辑的 `network-editor.editor` 共用 `panel-write.whileSaving`。提交到回执之间，表单可能已写入。此时在原面板提示等待，暂缓退出，完成后只恢复原来那组控件。日期试算则允许连续提问，`resetHints` 在改写或切换类别时撤下旧建议。
+
+**验证方式**　由 `scripts/studio_browser.py` 的 `delay_reply` 等真实合成会话处理完请求，再有选择地暂缓第一份回复。运行下面五项，并核对归档、写入后的状态和另一窗口先保存时的草稿。先问明天再问后天，先放行后天的结果，检查明天的迟到回复不会替换新建议。
+
+```text
+python -X utf8 -B scripts/studio_browser.py BrowserTests.test_write_waits_for_receipt_before_dismissal BrowserTests.test_wait_for_archive_receipt_in_the_original_drawer BrowserTests.test_two_tabs_keep_the_unsaved_draft BrowserTests.test_newer_deadline_hint_takes_precedence BrowserTests.test_deadline_hint_is_removed_when_kind_changes
+```
+
+**运行表现**　Windows、Python 3.12.10、Chromium 156。改动前普通登记等待回执时可以退出，迟到的 16 日建议会替换 17 日，切换类别后仍能看到旧建议。修改后五项各跑五遍，25 次全部通过，共 11.059 秒。确认数据只留在本机合成空间。此处只核对已送达或明确失败的请求。关闭浏览器、服务无响应、掉电后的结果另行核对。
