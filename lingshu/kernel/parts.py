@@ -323,13 +323,32 @@ class Engine:
         self.store = store
         self.paused = paused
 
+    def check_active(self, scope: Scope) -> None:
+        """功能名：检查当前会话能否访问指定范围。
+        适用条件：已由本机宿主绑定范围，读取、写入或检查索引提示前。
+        子功能：拒绝暂停、范围类型不符和存储绑定改变，不读取账本。
+        不适用条件：不能判断具体原件的可读性或代替宿主授权。
+        """
+        check(not self.paused, "paused")
+        check(type(scope) is Scope and self.scope == scope == self.store.scope, "scope")
+
+    def revision_hint(self):
+        """功能名：为联想索引取得可选的变动提示。
+        适用条件：当前范围可用，宿主需要判断是否值得重新找线索。
+        子功能：在内核内查询可选的存储能力，不支持时返回空值。
+        不适用条件：提示相同不能证明内容仍然可交付，返回材料前必须重新核对。
+        """
+        self.check_active(self.scope)
+        hint = getattr(self.store, "revision_hint", None)
+        return hint() if callable(hint) else None
+
     def _load(self, *, budget: ReadBudget | None = None):
         """功能名：按当前范围加载账本。
         适用条件：引擎需要生成视图或复查既有视图。
-        子功能：先确认没有暂停，按要求使用限额端口，复核账本范围。
+        子功能：先核对暂停和存储绑定，按要求使用限额端口，再复核返回的账本范围。
         不适用条件：暂停时不读取，错误范围不能作为空库继续执行。
         """
-        check(not self.paused, "paused")
+        self.check_active(self.scope)
         if budget is None:
             log = self.store.read()
         else:
@@ -385,6 +404,51 @@ class Engine:
             for n in scheduled(log, now, eligible)
         )
 
+    def empty_head(self) -> str:
+        """功能名：核实首次初始化所需要的空账本版本。
+        适用条件：本机持有人准备向尚未使用的范围写入起始材料。
+        子功能：复核范围和暂停状态，没有任何历史提交才返回起点摘要。
+        不适用条件：全被撤回或全部不可见仍然有历史，不得视作空库。
+        """
+        log = self._load()
+        check(not log.commits, "not_empty")
+        return log.head
+
+    def submitted_at(self, token: str) -> datetime | None:
+        """功能名：按令牌查找本机首次提交时刻。
+        适用条件：持有人重建只依赖时钟的固定变更，需避免跨日重试改变批次。
+        子功能：按当前范围和暂停设置加载账本，核对令牌，只返回原时刻或空值。
+        不适用条件：不能证明本次内容相同，不交付原件，依赖旧状态的编辑用 submit_edit。
+        """
+        log = self._load()
+        prior = log.lookup(token)
+        if prior["status"] == "committed":
+            return log.commits[prior["revision"] - 1].known
+        return None
+
+    def submit_initial(
+        self,
+        build: Callable[[EditBasis], tuple[Change, ...]],
+        *,
+        expected: str,
+        token: str,
+        known: datetime,
+    ) -> Receipt:
+        """功能名：按当前状态准备一次固定编号的初始化。
+        适用条件：可信本机代码必须检查现在是否已经载入，重复载入应直接拒绝。
+        子功能：用同一份当前账本构造变更，核对版本和未使用的操作标记，再交由存储复核。
+        不适用条件：构造函数只核对和准备，不外发材料或写入。可重放的编辑用 submit_edit。
+        """
+        check(callable(build), "configuration")
+        log = self._load()
+        prior = log.lookup(token)
+        view = View(log, Horizon(known, known), self.registry.enabled)
+        # 同一练习再次载入，应先由构造函数明确指出当前已有的固定编号。
+        changes = build(EditBasis(log, view, known, False))
+        check(log.head == expected, "stale_snapshot")
+        check(prior["status"] == "unknown", "token_conflict")
+        return self.submit(changes, expected=expected, token=token, known=known)
+
     def submit_edit(
         self,
         build: Callable[[EditBasis], tuple[Change, ...]],
@@ -425,8 +489,7 @@ class Engine:
         子功能：在同一份账本上核对当次条件、目标及批外引用，再由存储端加锁复核版本与令牌。
         不适用条件：业务检查不得外发历史或修改状态，旧版本重放只核对回执，不复用当前条件。
         """
-        check(not self.paused, "paused")
-        check(self.store.scope == self.scope, "scope")
+        self.check_active(self.scope)
         check_batch(changes)
         log = None
         if check_current is not None:

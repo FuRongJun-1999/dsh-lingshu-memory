@@ -37,7 +37,7 @@ _SKIP = {
 def _practice():
     """功能名：准备一份供手工试用的送样日记。
     适用条件：练习者从命令行进入，使用固定时钟和合成记录。
-    子功能：加载约定、工作目标和跨事项知识，将任务固定在等待清单阶段。
+    子功能：确认空库后加载约定、工作目标和跨事项知识，将任务固定在等待清单阶段。
     不适用条件：不打开文件库，不接受外来身份和权限配置。
     """
     scope = Scope("example", "owner")
@@ -91,7 +91,7 @@ def _practice():
     )
     receipt = engine.submit(
         tuple(Change("add", note=n) for n in notes),
-        expected=engine.store.read().head,
+        expected=engine.empty_head(),
         known=at,
         token="load",
     )

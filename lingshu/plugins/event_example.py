@@ -16,16 +16,13 @@ PHASES = ("start", "change", "cancel")
 def load_example(engine, *, expected, token, now, phase):
     """功能名：在示例空间逐段演示一场出行。
     适用条件：已经由工作台检查示例空间、时点、阶段和部件。
-    子功能：放入同日两项活动、交通、票务、随行决定和两层登记关系，追加改期与取消原话。
+    子功能：重试沿用首次登记时刻，放入同日两项活动、交通、票务、随行决定和两层登记关系，追加改期与取消原话。
     不适用条件：不操作正式账本，不模拟真实付款和日历确认。
     """
     check(
         engine.scope.project == "example" and key(token) and phase in PHASES, "request"
     )
-    log = engine._load()
-    prior = log.lookup(token)
-    if prior["status"] == "committed":
-        now = log.commits[prior["revision"] - 1].known
+    now = engine.submitted_at(token) or now
     start = now - timedelta(minutes=12)
     items = []
     if phase == "start":

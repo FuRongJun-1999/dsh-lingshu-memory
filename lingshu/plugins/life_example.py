@@ -2,7 +2,7 @@
 
 from datetime import datetime, time, timedelta, timezone
 
-from ..kernel import Change, Horizon, Note, Rejected, View
+from ..kernel import Change, Note, Rejected
 from ..kernel.model import check
 from .catalog_records import Filing, Heading, check_headings, file_change
 from .contact_records import KINDS, Experience, Item, Person, Relation, annotate
@@ -58,12 +58,30 @@ def _slips(view, token, changes, log):
 def load_example(engine, *, expected, token, now):
     """功能名：导入一组可以按人和按日复核的修复经历。
     适用条件：由练习宿主显式发起，所需部件已启用。
-    子功能：确定最近完整场景的日期，一次提交原件、角色标注、人物关系与可用编目，重复编号报告为已加载。
+    子功能：按当前状态确定最近完整场景的日期，一次提交原件、角色标注、人物关系与可用编目，重复编号报告为已加载。
     不适用条件：不把原件发生时间当成登记时间，不导入日常会话。
     """
     check(_REQUIRED <= engine.registry.enabled, "unavailable")
-    log = engine._load()
-    view = View(log, Horizon(now, now), engine.registry.enabled)
+    try:
+        return engine.submit_initial(
+            lambda base: _changes(base, token),
+            expected=expected,
+            token=token,
+            known=now,
+        )
+    except Rejected as error:
+        if str(error) == "duplicate_id":
+            raise Rejected("example_loaded") from None
+        raise
+
+
+def _changes(base, token):
+    """功能名：准备旧书修复的经历、关系与分类。
+    适用条件：当前练习的部件已启用，持有人已确定登记时刻。
+    子功能：在同一视图核对固定编号，按场景整理每条原件及其标注。
+    不适用条件：不直接修改资料，重复原件不能再次初始化。
+    """
+    view, now = base.view, base.known
     changes = []
     local = now.astimezone(_ZONE)
     # 下午三点半前导入，则以上一天作为最近完整场景的日期。
@@ -205,10 +223,5 @@ def load_example(engine, *, expected, token, now):
     mark("scan-c", me, image, "记录", "记录人")
     label("pair", Relation(restorer, photographer, "合作", _BOOK, True, (image,)))
     label("scan-card", Item(restorer, image, _BOOK))
-    changes.extend(_slips(view, token, tuple(changes), log))
-    try:
-        return engine.submit(tuple(changes), expected=expected, token=token, known=now)
-    except Rejected as error:
-        if str(error) == "duplicate_id":
-            raise Rejected("example_loaded") from None
-        raise
+    changes.extend(_slips(view, token, tuple(changes), base.ledger))
+    return tuple(changes)

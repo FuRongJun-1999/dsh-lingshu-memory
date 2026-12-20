@@ -3,7 +3,6 @@
 from datetime import date, datetime, time, timedelta
 
 from .kernel import Change, Cost, Feeling, Note, Trial
-from .kernel.model import check
 from .plugins.planning_rules import ZONE as ZONE
 
 
@@ -282,11 +281,11 @@ def examples(day: date):
 def seed(engine, day):
     """功能名：将演示批次写入空工作区。
     适用条件：宿主明确选择初始化且账本没有提交。
-    子功能：逐批读取最新版本并按固定顺序和令牌提交演示变更。
+    子功能：取空账本版本，按顺序和令牌逐批提交，每次沿用上一批回执中的版本。
     不适用条件：不覆盖已有工作区，某批失败不自动撤销前面已经提交的批次。
     """
-    check(not engine.store.read().commits, "not_empty")
+    expected = engine.empty_head()
     for i, (known, ops) in enumerate(examples(day)):
-        engine.submit(
-            ops, expected=engine.store.read().head, token=f"example-{i}", known=known
-        )
+        expected = engine.submit(
+            ops, expected=expected, token=f"example-{i}", known=known
+        ).digest

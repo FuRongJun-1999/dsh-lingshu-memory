@@ -70,6 +70,11 @@ class LayerChecks(unittest.TestCase):
         self.assertIn("sandbox_runtime.store.wordset forbidden engine -> sandbox", stream.getvalue())
 
     def test_layer_violations(self):
+        """功能名：检验各层的禁止依赖。
+        适用条件：将独立的导入与调用片段放入对应层。
+        子功能：逐一检查错误原因，覆盖直接取存储对象和私有读账方法。
+        不适用条件：不模拟运行时转交的动态对象。
+        """
         bad = (
             ("lingshu/__init__.py", "from . import desktop", "namespace -> launcher"),
             ("framework/model.py", "import shadow_runtime.store as persist", "logic -> engine"),
@@ -85,6 +90,10 @@ class LayerChecks(unittest.TestCase):
             ("lingshu/kernel/model.py", "from shadow_runtime import store", "kernel -> engine"),
             ("lingshu/plugins/search.py", "from ..adapters import journal", "plugin -> journal"),
             ("lingshu/plugins/search.py", "import lingshu.studio.session", "plugin -> session"),
+            ("lingshu/plugins/search.py", "bound.store.read()", "direct engine storage"),
+            ("lingshu/plugins/search.py", "load = item._load", "direct engine storage"),
+            ("lingshu/workflow.py", "current.store", "direct engine storage"),
+            ("lingshu/studio/session.py", "current._load()", "direct engine storage"),
             ("lingshu/workflow.py", "from .adapters import journal", "workflow -> journal"),
             ("lingshu/adapters/journal.py", "from ..plugins import library", "journal -> plugin"),
             ("lingshu/studio/server.py", "from ..adapters import journal", "http -> journal"),

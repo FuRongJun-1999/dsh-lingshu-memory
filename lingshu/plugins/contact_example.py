@@ -1,6 +1,6 @@
 """由持有人显式导入的虚构布展练习，不从现有资料提取联系人。"""
 
-from ..kernel import Change, Engine, Horizon, Note, Rejected
+from ..kernel import Change, Engine, Note, Rejected
 from ..kernel.model import Receipt, check
 from .contact_records import NETWORK_KINDS, Item, Person, Relation, annotate
 
@@ -18,11 +18,31 @@ _REQUIRED = {
 def load_example(engine: Engine, *, expected, token, now) -> Receipt:
     """功能名：导入一次虚构的布展联系人练习。
     适用条件：宿主限定为练习环境，人物、关系和原件所需类型可用。
-    子功能：将不同身份的同名人物、事件、显式关系与推断同批提交，把重复示例编号报告为已加载。
+    子功能：按当前状态将不同身份的同名人物、事件、显式关系与推断同批提交，把重复示例编号报告为已加载。
     不适用条件：不扫描现有日记自动添人，不允许撤回后复用原件编号。
     """
     check(_REQUIRED <= engine.registry.enabled, "unavailable")
-    view = engine.snapshot(Horizon(now, now))
+    try:
+        return engine.submit_initial(
+            _changes,
+            expected=expected,
+            token=token,
+            known=now,
+        )
+    except Rejected as error:
+        # 即使练习原件全被撤回，保留的版本编号仍不能复用。
+        if str(error) == "duplicate_id":
+            raise Rejected("example_loaded") from None
+        raise
+
+
+def _changes(base):
+    """功能名：准备布展人物、关系和原件。
+    适用条件：当前练习的部件已启用，持有人已确定登记时刻。
+    子功能：在同一视图核对固定编号，按场景整理每条原件及其标注。
+    不适用条件：不直接修改资料，重复原件不能再次初始化。
+    """
+    view, now = base.view, base.known
     changes = []
 
     def record(tag, data):
@@ -159,11 +179,4 @@ def load_example(engine: Engine, *, expected, token, now) -> Receipt:
         ("hypothesis", hypothesis),
     ):
         record("card-" + tag, Item(curator, edition, _SHOW))
-
-    try:
-        return engine.submit(tuple(changes), expected=expected, token=token, known=now)
-    except Rejected as error:
-        # 即使练习原件全被撤回，保留的版本编号仍不能复用。
-        if str(error) == "duplicate_id":
-            raise Rejected("example_loaded") from None
-        raise
+    return tuple(changes)

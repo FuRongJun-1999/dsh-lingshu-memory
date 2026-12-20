@@ -199,7 +199,7 @@ class _Router:
     ):
         """功能名：在本轮给出一份预算内的可复查建议。
         适用条件：可信宿主给出当前时钟、事项授权和逐组提及许可，每轮都要复查。
-        子功能：先判静默与消息信号，按需读取，明确区分输入超支、输出超支、歧义和拒绝。
+        子功能：先判静默与消息信号，经授权后请内核核对当前范围，区分输入超支、输出超支、歧义和拒绝。
         不适用条件：不靠文件时间放行，不监听系统时钟或越过许可，也不自动执行。
         """
         check(type(cue) is Cue and cue.scope == engine.scope, "scope")
@@ -223,8 +223,7 @@ class _Router:
         if authorize(cue, enabled) is not True:
             self.clear()
             return Preview("denied")
-        check(not engine.paused, "paused")
-        check(engine.store.scope == cue.scope, "scope")
+        engine.check_active(cue.scope)
         if max_tokens is not None and count_tokens is None:
             return Preview("meter_unavailable")
         if max_bytes == 0:
@@ -247,7 +246,7 @@ class _Router:
     def _read(self, engine, cue, now, delivery, budget, expected, signals, enabled):
         """功能名：按线索打开快照并验证交付。
         适用条件：已确认本轮范围，输入预算从零开始。
-        子功能：复用负向筛选索引，所有正向命中重新取账本、核时窗、复查授权、版本和原件。
+        子功能：用内核提供的可选提示筛除无关消息，对正向命中重取账本、核时窗、复查授权、版本和原件。
         不适用条件：带指定版本的查询不走免读捷径，元数据不能用来推断正文仍有效。
         """
         max_candidates = delivery.max_candidates
@@ -268,11 +267,8 @@ class _Router:
             and "calendar" in cue.channels
             or topics
         )
-        hint = None
+        hint = engine.revision_hint() if auto else None
         predicted = None
-        if auto:
-            revision_hint = getattr(engine.store, "revision_hint", None)
-            hint = revision_hint() if callable(revision_hint) else None
         if expected is None and not direct:
             if not auto or not signals.phrases:
                 return Preview("no_match")

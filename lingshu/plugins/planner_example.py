@@ -12,14 +12,11 @@ from .planning_rules import KINDS, ZONE, settings
 def load_example(engine, *, expected, token, now):
     """功能名：在练习空间添加一套跨日的布展计划。
     适用条件：本机练习请求已经通过会话检查，三个内置部件均可用。
-    子功能：同批准备四种优先级、两级分工、跨日承诺、待排期任务和定量验收条件。
+    子功能：重试沿用首次登记时刻，同批准备四种优先级、两级分工、跨日承诺、待排期任务和定量验收条件。
     不适用条件：不接触个人资料，不伪造已验收记录。
     """
     check(key(token) and engine.scope.project == "example", "request")
-    log = engine._load()
-    old = log.lookup(token)
-    if old["status"] == "committed":
-        now = log.commits[old["revision"] - 1].known
+    now = engine.submitted_at(token) or now
     day = now.astimezone(ZONE).date()
     event = "山海书展"
     data = []
