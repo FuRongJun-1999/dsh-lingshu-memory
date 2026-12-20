@@ -182,8 +182,8 @@ def sources(root):
 def dependencies(tree, package, modules, owner):
     """功能名：提取可定位的导入和受限操作。
     适用条件：已有语法树、所在包、已知模块名和调用方层次。
-    子功能：解析相对及延迟导入，标出需复核的内置操作、存储引用与文件访问。
-    不适用条件：不能追踪任意反射、运行时赋值或回调。
+    子功能：解析相对及延迟导入，标出受限内置操作、插件直接引用存储的属性和文件访问。
+    不适用条件：不能追踪改名、任意反射、运行时赋值或回调。
     """
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -200,6 +200,14 @@ def dependencies(tree, package, modules, owner):
         elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
             if node.id in {"__import__", "eval", "exec"}:
                 yield node.lineno, "<builtin>", node.id
+        elif (
+            isinstance(node, ast.Attribute)
+            and (
+                owner in {"plugin", "workflow"} and node.attr in {"_load", "store"}
+                or owner == "session" and node.attr == "_load"
+            )
+        ):
+            yield node.lineno, "<engine-storage>", node.attr
         elif isinstance(node, ast.Attribute) and owner in TRANSPORT and node.attr in STORE_TYPES:
             yield node.lineno, "<store>", node.attr
         elif isinstance(node, ast.Call) and owner in PURE | TRANSPORT:
@@ -211,7 +219,7 @@ def dependencies(tree, package, modules, owner):
 
 def violation(modules, source, target, symbol):
     """功能名：判断单条依赖是否越层。适用条件：使用规范化的来源、目标和符号。
-    子功能：核对层方向、受限库和存储边界，返回原因或空值。
+    子功能：核对层方向、引擎存储边界和受限库，返回原因或空值。
     不适用条件：不在这里消耗例外名额，也不判断多条边形成的环。
     """
     owner = layer(source)
@@ -221,6 +229,8 @@ def violation(modules, source, target, symbol):
         return "direct file operation"
     if target == "<builtin>":
         return "forbidden builtin"
+    if target == "<engine-storage>":
+        return "direct engine storage access"
     if target == "<store>":
         return "transport store reference"
     top = target.split(".")[0]

@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "9e7d9c56d91ead59d63526aab4cde8f10ab26f3eca3fd90dc120d550540c36fd",
+    "context_acceptance.json": "31929f3e59046275a48454af6d359c5b544a56fa7bfdeae39aa3f518468f88cb",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "ef6c0abeaf4c740c3de8ab7dc80e10a9c119e8c78e7637c8537693715f19f905",
-  "reason": "Pin calendar preview fields, read switches and direct planner request checks"
+  "previous_sha256": "d307a513f42788363a26cfe47156bd91bbd7d9761644b74ed694c01dc3dda2b9",
+  "reason": "Pin narrow engine ports, one-time owner imports and interleaved initialization checks"
 }
