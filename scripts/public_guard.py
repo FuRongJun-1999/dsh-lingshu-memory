@@ -67,7 +67,7 @@ def main():
             if p.is_symlink() or hashlib.sha256(p.read_bytes()).hexdigest() != ATLAS_SHA256:
                 errors.append((rel, "unreviewed_capture"))
             continue
-        if p.suffix not in TEXT_SUFFIXES and p.name not in {"LICENSE", ".gitignore", ".gitattributes"} and rel not in {"scripts/linux_dsh_mcp_lab.mjs", "scripts/dsh_session.mjs"} and rel not in STUDIO_FILES:
+        if p.suffix not in TEXT_SUFFIXES and p.name not in {"LICENSE", ".gitignore", ".gitattributes"} and rel not in {"scripts/linux_dsh_mcp_lab.mjs", "scripts/dsh_session.mjs", "tests/dsh_session.test.mjs"} and rel not in STUDIO_FILES:
             errors.append((rel, "unapproved_file_type"))
             continue
         text = p.read_text(encoding="utf-8")

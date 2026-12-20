@@ -1,0 +1,124 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { attach } from "../scripts/dsh_session.mjs";
+
+// 模拟标准流的启动和响应时点。真实 DSH 另做本机联调。
+function fixture(options = {}) {
+  const tools = new Map(), sessions = new Map(), grants = new Map();
+  let disposed, unload, opened = 0, closed = 0, calls = 0;
+  const ctx = {
+    sessions,
+    on(name, fn) {
+      assert.equal(name, "session/disposed");
+      disposed = fn;
+      return () => {};
+    },
+    effect(fn) { unload = fn(); },
+    tools: { register(tool) {
+      tools.set(tool.name, tool);
+      return () => tools.delete(tool.name);
+    } },
+  };
+  class Context {
+    plugin(_, config) {
+      if (!config) return { dispose() {} };
+      ++opened;
+      this.journal = config.args[config.args.indexOf("--session") + 1];
+      const pending = Promise.resolve(options.start?.());
+      return Object.assign(pending, { dispose() { ++closed; } });
+    }
+    tools = { execute: async () => {
+      ++calls;
+      await options.respond?.();
+      const value = { content: [{ text: JSON.stringify({ journal: this.journal }) }] };
+      return { results: [{ result: { value } }] };
+    } };
+  }
+  const manager = attach(ctx, { Context }, {
+    resolve: agent => grants.get(agent), limit: options.limit ?? 8, python: "python",
+  });
+  function bind(id, journal) {
+    const session = { id };
+    sessions.set(id, session);
+    const agent = { session };
+    grants.set(agent, Object.freeze({ session, home: "/home", journal }));
+    return agent;
+  }
+  return {
+    bind, grants, manager, tools, disposed, unload,
+    read: agent => tools.get("lingshu_read").execute({ query: "青桥" }, { agent }),
+    stats: () => [opened, calls, closed],
+  };
+}
+
+test("并发首读复用连接，满额拒绝，无身份不启用", async () => {
+  const f = fixture({ limit: 1 });
+  const a = f.bind("one", "A"), b = f.bind("two", "B");
+  assert.equal(f.tools.has("lingshu_write"), false);
+  await assert.rejects(f.read(undefined));
+  await assert.rejects(f.read({ session: a.session }));
+  assert.deepEqual(f.stats(), [0, 0, 0]);
+  await Promise.all([f.read(a), f.read(a)]);
+  await assert.rejects(f.read(b));
+  assert.deepEqual(f.stats(), [1, 2, 0]);
+  await f.manager.revoke(a);
+  await assert.rejects(f.read(a));
+  assert.equal((await f.read(b)).journal, "B");
+  await f.unload();
+  assert.deepEqual(f.stats(), [2, 3, 2]);
+  assert.equal(f.tools.size, 0);
+});
+
+test("注销后同名会话只接新授权，旧对象失效", async () => {
+  const f = fixture();
+  const a = f.bind("one", "A");
+  await f.read(a);
+  f.disposed(a.session);
+  const b = f.bind("one", "B");
+  await assert.rejects(f.read(a));
+  assert.equal((await f.read(b)).journal, "B");
+  await f.manager.close();
+  assert.deepEqual(f.stats(), [2, 2, 2]);
+});
+
+test("首次访问前撤权，只有重新授权才可启动", async () => {
+  const f = fixture();
+  const a = f.bind("one", "A");
+  await f.manager.revoke(a);
+  await assert.rejects(f.read(a));
+  assert.deepEqual(f.stats(), [0, 0, 0]);
+  f.grants.set(a, Object.freeze({ ...f.grants.get(a) }));
+  assert.equal((await f.read(a)).journal, "A");
+  await f.unload();
+});
+
+test("启动过程中撤权不发送工具请求", async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const f = fixture({ start: () => gate });
+  const a = f.bind("one", "A");
+  const reading = f.read(a);
+  await new Promise(resolve => setImmediate(resolve));
+  const closing = f.manager.revoke(a);
+  release();
+  await assert.rejects(reading);
+  await closing;
+  assert.deepEqual(f.stats(), [1, 0, 1]);
+  await f.unload();
+});
+
+test("换账户时扣留旧响应，复查新授权", async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const f = fixture({ respond: () => gate });
+  const a = f.bind("one", "A");
+  const reading = f.read(a);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.stats(), [1, 1, 0]);
+  f.grants.set(a, Object.freeze({ session: a.session, home: "/other", journal: "B" }));
+  release();
+  await assert.rejects(reading);
+  assert.equal((await f.read(a)).journal, "B");
+  await f.unload();
+  assert.deepEqual(f.stats(), [2, 2, 2]);
+});
