@@ -1,4 +1,4 @@
-"""Surprise and the consequences of forgetting are independent owner diagnostics."""
+"""印象反映偏离程度，影响估计反映遗忘代价，两者供持有人分别回顾。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date
 from fractions import Fraction
 
-from ..kernel.model import check, number
+from ..kernel.model import Note, check, key, number
 from ..kernel.proof import View
 
 
@@ -45,16 +45,26 @@ class Segment:
 
 
 def grams(text):
+    """功能名：提取单条消息去空白后的不同相邻双字。
+    适用条件：输入为一段已获准使用的文字。
+    子功能：移除空白后按连续字符成对取集合，不足两字时保留原短串。
+    不适用条件：不跨消息拼接，不判断语义等价或事实真伪。
+    """
     s = "".join(text.split())
     return {s[i : i + 2] for i in range(max(1, len(s) - 1))}
 
 
-# One bit per previous message in a nonempty block. Each bit-plane counts
-# intersections for many distinct prior messages; grams never merge across them.
+# 同一块内每位代表一条旧消息。多层二进制位分别累计每条消息的交集大小。
 _BLOCK = 1024
+_DEFAULT_WEIGHT = 0.7
 
 
 def _add(planes, mask):
+    """功能名：将新命中加入同一块内各条消息的计数。
+    适用条件：掩码中每一位对应一条既往消息，位面从低位排列。
+    子功能：用按位交集找进位，异或更新当前位面，必要时扩展最高位。
+    不适用条件：不跨块累计，不计重复出现的同一词项。
+    """
     i = 0
     while mask and i < len(planes):
         carry = planes[i] & mask
@@ -66,7 +76,11 @@ def _add(planes, mask):
 
 
 def _best(planes):
-    """Keep only the messages with a maximal count prefix, highest bit first."""
+    """功能名：找出当前块里最高的重合数及最近位置。
+    适用条件：各位面已经按消息位置对齐。
+    子功能：从最高位到最低位保留最大前缀，取最终集合中最大的位序。
+    不适用条件：没有命中时返回零和负一，不返回内容。
+    """
     candidates = 0
     count = 0
     for pos in range(len(planes) - 1, -1, -1):
@@ -77,16 +91,74 @@ def _best(planes):
     return count, candidates.bit_length() - 1
 
 
-class Deviation:
-    """The host gives one speaker's ordered, authorized message stream."""
+def _message(n: Note) -> bool:
+    """功能名：判断一条记录是否参与原话印象比较。
+    适用条件：输入为持有人视图中的记录。
+    子功能：只选择日记中的自述消息。
+    不适用条件：不把观察、转述和其他部件的正文混作先前原话。
+    """
+    return n.part == "diary" and n.kind == "message" and n.origin == "stated"
 
-    def __init__(self, word_weight=0.7):
+
+def _bounds(
+    total: int, shared: int, deviation: float | None, weight: float
+) -> tuple[float, float, float]:
+    """功能名：计算新颖度和印象分数的上下界。
+    适用条件：当前消息有非空词项集合，给定单条最大重合数、个人偏差和词面权重。
+    子功能：以未重合比例计算词面项，偏差已知就取单值，未知时保留剩余权重的整个范围，分数按百分制舍入。
+    不适用条件：不拿外在表达替代内在偏差，不把分数解释为事实可信度。
+    """
+    novelty = (total - shared) / total
+    start = novelty * weight
+    rest = 1 - weight
+    low = start if deviation is None else start + rest * deviation
+    high = start + rest if deviation is None else low
+    return novelty, round(100 * low, 6), round(100 * high, 6)
+
+
+def message_floor(view: View, target: str) -> float | None:
+    """功能名：仅为一份当前可读原话计算默认印象下界。
+    适用条件：持有人对明确版本提交使用反馈，目标仍在本次可读集合中。
+    子功能：按登记顺序与先前自述逐条比较，保留最大的单条重合量，到目标或完全重合就停止，其他原件返回空。
+    不适用条件：不计算整份日记的峰值或遗忘代价，不拼接不同原话的匹配，不用后来的消息评分。
+    """
+    check(key(target) and target in view.readable(), "missing_target")
+    note = view.live[target]
+    if not _message(note):
+        return None
+    terms = grams(note.body)
+    shared = 0
+    for row in view.history:
+        prior = row.note
+        if prior.id == target:
+            break
+        if _message(prior):
+            shared = max(shared, len(terms & grams(prior.body)))
+            if shared == len(terms):
+                break
+    return _bounds(len(terms), shared, note.feeling.deviation, _DEFAULT_WEIGHT)[1]
+
+
+class Deviation:
+    """宿主按顺序提供同一发言人已获准使用的消息。"""
+
+    def __init__(self, word_weight=_DEFAULT_WEIGHT):
+        """功能名：启动一条自述消息流的偏差统计。
+        适用条件：词面信息权重在零至一之间。
+        子功能：记录本次权重，准备空的分块倒排表和顺序表。
+        不适用条件：不在不同持有人或无关会话之间自动复用旧索引。
+        """
         check(number(word_weight, 1), "weight")
         self.weight = word_weight
         self.index = defaultdict(dict)
         self.sequence = []
 
     def next(self, id, body, feeling):
+        """功能名：算出当前消息的印象并纳入后续比较。
+        适用条件：宿主按已授权顺序提供编号、原话与个人感受。
+        子功能：按词项汇总每条早先消息的重合量，并列选最近一次，计算印象区间后才登记当前消息。
+        不适用条件：不借用后续消息，不将整个历史的词项并集当作一条原话。
+        """
         tokens = grams(body)
         counts = defaultdict(list)
         for token in tokens:
@@ -98,16 +170,13 @@ class Deviation:
             index = block * _BLOCK + position
             if strength > best or (strength == best and (tie is None or index > tie)):
                 best, tie = strength, index
-        n = (len(tokens) - best) / len(tokens)
         e = feeling.deviation
-        start = n * self.weight
-        rest = 1 - self.weight
-        low, high = (start, start + rest) if e is None else (start + rest * e,) * 2
+        n, low, high = _bounds(len(tokens), best, e, self.weight)
         out = Impression(
             n,
             e,
-            round(100 * low, 6),
-            round(100 * high, 6),
+            low,
+            high,
             None if tie is None else self.sequence[tie],
             not self.sequence,
             best,
@@ -123,15 +192,23 @@ class Deviation:
 
 
 def consequences(view: View, removed: frozenset[str]) -> Impact:
-    """Hold controls and objections fixed. Explicit estimates live on distinct decision goals."""
+    """功能名：估计一组记忆缺失对当前决策的影响。
+    适用条件：拟移除编号均在本次有效范围，反证和控制记录保持不变。
+    子功能：单列目标卡，重算失去支撑的目标及相关角色，估计重建与复核的净时间差、维护开销和取得成本。
+    不适用条件：不删除记录，不把未计价目标的损失当作已知零，不承诺真实节省时间。
+    """
     check(removed <= view.live.keys(), "outside_view")
-    # Hold the question fixed. Losing the card that states a question is separate
-    # from losing the last proof for the answer to that question.
+    # 估算时保持问题不变。丢失目标卡和丢失支撑目标的最后一套依据分别记录。
     goals = frozenset(k for k in removed if view.live[k].kind == "goal")
     lost = view.lost(removed - goals)
     affected = sorted(lost)
 
     def roles(r):
+        """功能名：在受影响的记录中找出指定职责。
+        适用条件：已有直接移除和间接失去支撑的编号。
+        子功能：合并两组编号，排序后按角色筛选。
+        不适用条件：不扩大影响范围，不修改任何职责。
+        """
         return tuple(k for k in sorted(lost | removed) if view.live[k].role == r)
 
     net = Fraction(0)
@@ -162,10 +239,43 @@ def consequences(view: View, removed: frozenset[str]) -> Impact:
     )
 
 
+def _check_score(result: Impression, note: Note, seen: set[str]) -> None:
+    """功能名：核对替换评分器返回的印象。
+    适用条件：已有当前原话和此前参加评分的编号集合。
+    子功能：核对区间、原始偏差、首次标记、计数与先前来源，拒绝用外在表现填充未知偏差。
+    不适用条件：只验证字段和归属，不重新计算或认证外部算法的分数。
+    """
+    check(
+        type(result) is Impression
+        and number(result.novelty, 1)
+        and number(result.low, 100)
+        and number(result.high, 100)
+        and result.low <= result.high
+        and (result.deviation is None or number(result.deviation, 1))
+        and result.deviation == note.feeling.deviation
+        and type(result.cold) is bool
+        and result.cold == (not seen)
+        and type(result.shared) is int
+        and type(result.total) is int
+        and 0 <= result.shared <= result.total
+        and result.total > 0
+        and (result.previous is None) == (result.shared == 0)
+        and (
+            result.previous is None or key(result.previous) and result.previous in seen
+        ),
+        "score",
+    )
+
+
 class Review:
-    """One snapshot. No score grants eligibility, sets a mood or approves a disclosure."""
+    """只回顾一份快照。分数不能用来授予资格、设定情绪或批准披露。"""
 
     def __init__(self, view: View, *, scorer=None):
+        """功能名：为当前视图建立消息印象及日期、事项索引。
+        适用条件：输入为一份持有人视图，可替换整条消息流的评分器。
+        子功能：按本次可见历史先后评分并核对输出，只为在用版本记分，按查看时区和事项分组。
+        不适用条件：不授予额外读取资格，不根据印象分数自动遗忘或执行操作。
+        """
         self.view = view
         self.scores = {}
         self.by_day = defaultdict(list)
@@ -174,17 +284,9 @@ class Review:
         seen = set()
         for entry in view.history:
             n = entry.note
-            if n.part == "diary" and n.kind == "message" and n.origin == "stated":
+            if _message(n):
                 result = scorer.next(n.id, n.body, n.feeling)
-                check(
-                    type(result) is Impression
-                    and number(result.novelty, 1)
-                    and number(result.low, 100)
-                    and number(result.high, 100)
-                    and result.low <= result.high
-                    and (result.previous is None or result.previous in seen),
-                    "score",
-                )
+                _check_score(result, n, seen)
                 seen.add(n.id)
                 if entry.state == "live":
                     self.scores[n.id] = result
@@ -196,6 +298,11 @@ class Review:
             self.by_event[n.event].append(n.id)
 
     def segment(self, ids: Iterable[str]) -> Segment:
+        """功能名：估计选中记录的印象峰值与移除影响。
+        适用条件：输入为同一视图中的记录编号，可含无印象分的条目。
+        子功能：按出现顺序去重，取最高下界和最高上界，保留有可能达到峰值的编号，再按整组计算影响。
+        不适用条件：不把缺分视为零分，不把单条代价简单相加。
+        """
         ids = tuple(dict.fromkeys(ids))
         scores = {k: self.scores[k] for k in ids if k in self.scores}
         bounds = None
@@ -209,9 +316,19 @@ class Review:
         return Segment(ids, strongest, bounds, consequences(self.view, frozenset(ids)))
 
     def day(self, day: date):
+        """功能名：汇总指定日期的当前记录。
+        适用条件：以本次查看时区确定日界。
+        子功能：取得当天编号集合，统一计算印象区间和影响。
+        不适用条件：不使用机器本地日界，不以获知日替代事件发生日。
+        """
         return self.segment(self.by_day.get(day, ()))
 
     def event(self, name: str, *, day: date | None = None):
+        """功能名：汇总一个事项或该事项的某一天。
+        适用条件：提供事项名称，可以附加日期限制。
+        子功能：先选事项，再按需与当天编号求交，统一进行分组回顾。
+        不适用条件：不按相似名称合并事项，不猜测跨日经历。
+        """
         ids = self.by_event.get(name, ())
         if day is not None:
             valid = set(self.by_day.get(day, ()))
