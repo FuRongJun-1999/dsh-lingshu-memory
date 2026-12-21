@@ -61,7 +61,7 @@ function fixture(options = {}) {
   const manager = attach(ctx, { Context }, {
     resolve: agent => grants.get(agent), limit: options.limit ?? 8, python: "python",
     managed: options.managed, indexed: options.indexed, write: options.write, autoFile: options.autoFile,
-    onReview: options.onReview,
+    onReview: options.onReview, requireIssued: options.requireIssued,
   });
   function bind(id, journal) {
     const session = { id };
@@ -77,6 +77,28 @@ function fixture(options = {}) {
     stats: () => [opened, calls, closed],
   };
 }
+
+test("迁移读者校验授权版本、摘要与交付时点", async t => {
+  assert.throws(() => fixture({ requireIssued: true }), /invalid_access/);
+  const home = mkdtempSync(join(tmpdir(), "lingshu-issued-"));
+  const head = join(home, "read-access.head.json"), seal = join(home, "read-access.json");
+  const record = JSON.stringify({ example: 1 });
+  const stamp = createHash("sha256").update(record).digest("hex");
+  const marker = JSON.stringify({ format: "issued-access/1", revision: 1, stamp });
+  let args, interrupted = false;
+  const f = fixture({ managed: true, requireIssued: true, stamp, open: a => { args = a; },
+    respond: () => { if (interrupted) writeFileSync(head, "{}"); } });
+  t.after(async () => { await f.unload(); rmSync(home, {recursive: true}); });
+  const a = f.bind("A", "A");
+  f.grants.set(a, Object.freeze({ ...f.grants.get(a), home, account: "site", subject: "u" }));
+  writeFileSync(seal, marker);
+  await assert.rejects(f.read(a));
+  writeFileSync(head, record);
+  assert.equal((await f.read(a)).journal, "A");
+  assert.ok(args.includes("--require-issued"));
+  interrupted = true;
+  await assert.rejects(f.read(a));
+});
 
 test("写入可附编目，角色仅由授权端提供", async () => {
   let args;

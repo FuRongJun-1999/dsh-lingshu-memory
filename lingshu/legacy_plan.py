@@ -15,7 +15,7 @@ from .plugins import legacy_fields as fields
 from .plugins.graph_format import decode
 
 CHUNK = frozen.CHUNK
-FORMAT = "frozen-plan-v1"
+FORMAT = "frozen-plan-v2"
 
 
 def encoded(obj) -> bytes:
@@ -189,7 +189,7 @@ def run(
         cursor = last + 1
     check(cursor == len(groups) + 1 and summary["files"] == len(selected), "coverage")
     return {
-        "format": "frozen-verify-v1",
+        "format": "frozen-verify-v2",
         "config": config,
         "verified": "PASS",
         "coverage": "sample" if sample else "all_files",
