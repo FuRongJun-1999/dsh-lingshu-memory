@@ -151,6 +151,42 @@ def _receipt(path, root):
     return data
 
 
+def _review(files, verified, disposition):
+    """功能名：把全量复验与导入前提逐项对齐。适用条件：整库回执已经逐字节重算。
+    子功能：同一清单重建历史和依赖、复核身份去向，输出可对账的阻断原因。
+    不适用条件：绕过实际审批、借抽样或文件名放行、代替独立切换验收。
+    """
+    from .history_scan import scan
+    from .network_scan import network
+    from .plugins.legacy_readiness import Screening
+
+    history, audit = scan(files)
+    inspection = Screening()
+    graph, evidence = network(files, history, screening=inspection)
+    report = inspection.finish(graph, history)
+    check(
+        sum(disposition.values()) == verified["counts"]["files"]
+        and sum(d["files"] for d in report["identity"].values())
+        == disposition["identity_defer"]
+        and sum(d["files"] for d in report["candidates"].values())
+        == disposition["candidate_defer"]
+        == evidence["counts"]["files"],
+        "balance",
+    )
+    return {
+        "format": "frozen-readiness/1",
+        "verification": verified,
+        "disposition": disposition,
+        "screening": report,
+        "events": audit,
+        "relations": evidence,
+        "approvals": "NOT_CHECKED",
+        "production_rollback": "NOT_RUN",
+        "activation": "BLOCK",
+        "written": 0,
+    }
+
+
 def run(
     action,
     root,
@@ -168,11 +204,13 @@ def run(
     子功能：全目录核名，逐批读回，复验时重算且要求完整不重不漏。
     不适用条件：停写、改配置、创建活跃库、判定旧权限可继承。
     """
-    check(action in ("dry-run", "resume", "verify"), "action")
+    check(action in ("dry-run", "resume", "verify", "review"), "action")
+    check(action != "review" or sample == 0, "sample")
+    replay = action in ("verify", "review")
     check(type(start) is int and type(receipts) in (list, tuple), "range")
-    check((action == "verify") == bool(receipts), "receipt")
+    check(replay == bool(receipts), "receipt")
     check((start > 1) if action == "resume" else (start == 1), "start")
-    check(action != "verify" or stop is None, "verify")
+    check(not replay or stop is None, "verify")
     files = frozen.inventory(root, manifest, digest)
     selected = _sample(files, sample)
     groups = list(frozen.batches(selected, batch, budget))
@@ -184,8 +222,9 @@ def run(
         "listed": len(files),
         "selected": len(selected),
     }
-    if action != "verify":
+    if not replay:
         return _window(groups, start, len(groups) if stop is None else stop, config)
+    disposition = Counter()
     cursor, summary, chain = 1, Counter(), hashlib.sha256()
     for path in receipts:
         prior = _receipt(path, Path(root))
@@ -194,11 +233,12 @@ def run(
         actual = _window(groups, first, last, config)
         check(encoded(prior) == encoded(actual), "replay")
         summary.update(actual["counts"]["volume"])
+        disposition.update(actual["counts"]["disposition"])
         for row in actual["reports"]:
             chain.update(encoded(row) + b"\n")
         cursor = last + 1
     check(cursor == len(groups) + 1 and summary["files"] == len(selected), "coverage")
-    return {
+    verified = {
         "format": "frozen-verify-v4",
         "config": config,
         "verified": "PASS",
@@ -210,6 +250,7 @@ def run(
         "activation": "BLOCK",
         "written": 0,
     }
+    return _review(files, verified, disposition) if action == "review" else verified
 
 
 def main():
@@ -218,7 +259,7 @@ def main():
     不适用条件：把文件名、异常正文、字段原值或局部结果当作公开报告。
     """
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("dry-run", "resume", "verify"))
+    parser.add_argument("action", choices=("dry-run", "resume", "verify", "review"))
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--digest", required=True)
@@ -239,7 +280,7 @@ def main():
         print('{"status":"BLOCK","written":0,"activation":"BLOCK"}')
         return 1
     sys.stdout.buffer.write(raw + b"\n")
-    return 0
+    return 3 if args.action == "review" else 0
 
 
 if __name__ == "__main__":

@@ -9,9 +9,9 @@ from .plugins.legacy_evolution import projection
 from .plugins.legacy_graph import Network, shape
 
 
-def network(files, history):
+def network(files, history, *, screening=None):
     """功能名：重建候选层的有向关系。适用条件：同一清单的旧历史已核对。
-    子功能：跨批合并旧号，反查引用和撤回，区分没有日志和存在争议。
+    子功能：跨批合并旧号、反查引用和撤回，可选同步复核原件与身份材料。
     不适用条件：给读者枚举关系、跟随旧文档路径或用节点头授权。
     """
     graph = Network()
@@ -19,6 +19,14 @@ def network(files, history):
     counts, groups, states = Counter(), Counter(), Counter()
     for member in files:
         layer = fields.category(member.name)
+        if screening is not None and layer in fields.IDENTITY:
+            raw = frozen.checked(member, frozen.CHUNK)
+            try:
+                header = fields.parse_header(raw)
+            except (ValueError, RecursionError, OverflowError):
+                header = None
+            screening.identity_item(layer, header)
+            continue
         if layer not in fields.ACTIVE:
             continue
         counts["files"] += 1
@@ -28,7 +36,11 @@ def network(files, history):
             item = shape(layer, header)
         except (ValueError, RecursionError, OverflowError):
             counts["header_defer"] += 1
+            if screening is not None:
+                screening.candidate(layer, None, None, member.size)
             continue
+        if screening is not None:
+            screening.candidate(layer, header, item, member.size)
         groups.update(key for key, _ in item.fields)
         if "missing_id" in item.flags:
             counts["missing_id"] += 1
