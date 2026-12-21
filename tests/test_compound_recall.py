@@ -143,6 +143,57 @@ class CompoundRecall(unittest.TestCase):
                 q.score(f"周三由小林{action}松林验收又由小陈{action}", None), 0
             )
 
+    def test_purpose_denials_and_filing(self):
+        """功能名：区分明确用途、否定和编目补充。
+        适用条件：同一事项有冲突编目、改述和独立的肯定原话。
+        子功能：分别用全表、倒排、受管索引和事项查证核对可交付原件。
+        不适用条件：不据此确认已完成报销，不判断转述和双重否定。
+        """
+        filed = Filing(purposes=("报销",))
+        rows = [
+            ("松林收据用于报销。", None),
+            ("松林收据没有用于报销。", None),
+            ("松林收据没用来报销。", None),
+            ("松林收据未曾用于报销。", None),
+            ("松林收据不再用来报销。", filed),
+            ("松林收据，编号未变。", filed),
+            ("松林收据没有被用于报销。", filed),
+            ("松林收据存放在东楼。没有用于报销。", filed),
+            ("松林收据不能用于报销。", filed),
+            ("松林收据未用于存档。", filed),
+            ("松林收据用于报销，青桥收据并非用于报销。", filed),
+            ("青桥收据不用于报销。松林收据用来报销。", None),
+            ("松林收据并未 用于 报销。", None),
+            ("松林收据没有遗失，仍可用来报销。", None),
+            ("松林收据，没有更换。", Filing(aliases=("报销",))),
+        ]
+        cases = [
+            ("松林用于报销的收据在哪里？", [0, 5, 9, 10, 11]),
+            ("请查用来报销的青桥收据", []),
+            ("请问松林用于存档的收据在哪儿？", []),
+        ]
+        for limit in (1, 160000):
+            self._compare(rows, cases, budget=limit)
+        self._managed(rows, cases)
+
+    def test_local_negation_for_purposes_and_assignees(self):
+        """功能名：只核对用途或执行人附近的否定。
+        适用条件：明确的否定紧邻用途、被动标记或派工词。
+        子功能：检查不同说法、空格、动作及不相关的相邻分句。
+        不适用条件：不解析跨句指代，不猜测未提及的条件。
+        """
+        q = CueQuery("青桥用于报销的凭证在哪里？")
+        for link in ("用于", "用来"):
+            for denied in ("没", "没有", "未曾", "不能", "不得", "未被", "不再被"):
+                body = f"青桥凭证{denied} {link} 报销。"
+                self.assertEqual(q.score(body, None), 0, body)
+            self.assertGreater(q.score(f"没有缺项，青桥凭证{link} 报销。", None), 0)
+        actor = CueQuery("周三由周岚负责的松林验收在哪里？")
+        for denied in ("没能", "未能", "没有安排", "不得", "不用"):
+            body = f"周三松林验收{denied}由周岚负责。"
+            self.assertEqual(actor.score(body, None), 0, body)
+        self.assertGreater(actor.score("没有延期，周三松林验收由周岚负责。", None), 0)
+
     def test_development_55(self):
         """功能名：复演五十五道开发题。
         适用条件：固定二十条合成原件，四十九题应命中，六题应查空。

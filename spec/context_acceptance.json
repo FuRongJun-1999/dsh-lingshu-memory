@@ -347,7 +347,7 @@
     "tests/test_chat_recall.py": "22010ef775ad1cd9000741a4729a99831c45dc4ede0828c701b03f79cb91947b",
     "tests/test_checklist.py": "211aaa0c70289ec1cd13e096f41ebd351d46900c1a800d11279af65944ca64fa",
     "tests/test_cli.py": "e49fb80cea37cfb4181a631bbdca62c657e78b43a77d885731ff0272d83c68ea",
-    "tests/test_compound_recall.py": "3cd4198d43a850b287beedcd875ec76a031a826822442b3f2ebd3017da7568dc",
+    "tests/test_compound_recall.py": "49f00143e640608c4656e89d081d934c982f676da2b8e604530f0907817e7873",
     "tests/test_condition_conflict.py": "6a3f912fb7746cb2385ff2da63936b15229cd2c688e2b7e4b14445bd7a1b2e20",
     "tests/test_condition_history.py": "892edd7817e230c4e42c8d4d02aa619dd939892f3d6324ef13b0ee3d436f3790",
     "tests/test_conditions.py": "69a710ad9dd1dfc99266b4789fc9fca93300dfc84147fe5dc4c81935738b1c29",
