@@ -3,17 +3,18 @@
 import hashlib
 import io
 from contextlib import redirect_stdout
+from dataclasses import replace
 from datetime import datetime, timezone
 from unittest.mock import patch
 
 from test_frozen_plan import Copy, markdown
 from test_migration_access import authority
 from lingshu.adapters import issued_access as access, import_receipt as receipts
-from lingshu.adapters.journal import local_store
+from lingshu.adapters.journal import LOCAL_SCOPE, local_store
 from lingshu.dsh_mcp import ManagedChannel, directory, scope_directory
-from lingshu.import_run import transfer, rollback
+from lingshu.import_run import transfer, rollback, status
 from lingshu.kernel import Horizon, Change, Note, Engine, Rejected
-from lingshu.kernel.ledger import canonical, loads
+from lingshu.kernel.ledger import Ledger, canonical, loads
 from lingshu.legacy_import import main, prepare
 from lingshu.plugins.legacy_fields import LOGS
 from lingshu.plugins.legacy_authority import record_id
@@ -266,6 +267,13 @@ class Transfers(SourceCopy):
         self.assertFalse(self.lookup("复制材料"))
         self.assertFalse(self.lookup("只有旧证明"))
         before = store.read().head
+        observed = status(self.home, b.scope, b.ticket)
+        self.assertEqual(observed["head"], before)
+        self.assertEqual(observed["phase"], "later_writes")
+        self.assertEqual(observed["later_actions"], {"add": 3})
+        self.assertEqual(observed["later_commits"], 1)
+        self.assertEqual(observed["imported"], 1)
+        self.assertFalse(observed["undo_recorded"])
         with self.assertRaises(Rejected):
             rollback(self.home, b.scope, b.ticket)
         self.assertEqual(store.read().head, before)
@@ -283,6 +291,9 @@ class Transfers(SourceCopy):
             transfer(b, "apply", b.ticket)
         self.assertEqual(len(local_store(self.folder).read().commits), 1)
         self.assertFalse(self.lookup())
+        self.assertEqual(
+            status(self.home, b.scope, b.ticket)["phase"], "pending_import_receipt"
+        )
         with self.assertRaises(Rejected):
             transfer(b, "verify", b.ticket)
         self.assertEqual(transfer(b, "resume", b.ticket)["written"], 0)
@@ -293,6 +304,9 @@ class Transfers(SourceCopy):
         ):
             rollback(self.home, b.scope, b.ticket)
         self.assertFalse(self.lookup())
+        self.assertEqual(
+            status(self.home, b.scope, b.ticket)["phase"], "pending_rollback_receipt"
+        )
         self.assertEqual(rollback(self.home, b.scope, b.ticket)["written"], 0)
 
     def test_cancel_before_commit(self):
@@ -308,9 +322,120 @@ class Transfers(SourceCopy):
         with self.assertRaises(Rejected):
             rollback(self.home, b.scope, "0" * 64)
         self.assertEqual(rollback(self.home, b.scope, b.ticket)["status"], "CANCELLED")
+        self.assertEqual(rollback(self.home, b.scope, b.ticket)["status"], "CANCELLED")
+        self.assertEqual(status(self.home, b.scope, b.ticket)["phase"], "cancelled")
+        self.assertIsNone(prepare(*self.args)[0])
         with self.assertRaises(Rejected):
             transfer(b, "apply", b.ticket)
         self.assertFalse(self.folder.exists())
+
+    def _interrupted_open(self):
+        """功能名：还原空账初始化中断。适用条件：独立临时目录。
+        子功能：真实意图和原子文件名，尚未提交。不适用条件：模拟存储掉电。
+        """
+        batch = self.batch(2)
+        with (
+            patch("lingshu.import_run._write", side_effect=OSError),
+            self.assertRaises(OSError),
+        ):
+            transfer(batch, "apply", batch.ticket)
+        self.folder.mkdir(mode=0o700)
+        (self.folder / "journal.lock").touch()
+        return batch
+
+    def test_empty_journal_before_replace(self):
+        """功能名：接续空账替换前退出。适用条件：锁与完整空账本在场。
+        子功能：只在原授权范围重建一次，保留临时文件。不适用条件：直接采纳临时数据。
+        """
+        b = self._interrupted_open()
+        blank = Ledger(LOCAL_SCOPE).dump().encode()
+        tmp = self.folder / "journal.json.b_0200cc.tmp"
+        tmp.write_bytes(blank)
+        self.assertEqual(status(self.home, b.scope, b.ticket)["phase"], "pending_write")
+        self.assertFalse((self.folder / "journal.json").exists())
+        self.assertEqual(transfer(b, "resume", b.ticket)["written"], 2)
+        self.assertEqual(transfer(b, "resume", b.ticket)["written"], 0)
+        self.assertEqual(status(self.home, b.scope, b.ticket)["phase"], "ready")
+        self.assertEqual(tmp.read_bytes(), blank)
+        self.assertEqual(len(local_store(self.folder).read().commits), 1)
+
+    def test_partial_or_foreign_tmp(self):
+        """功能名：拒绝陌生现场。适用条件：只有未决意图。
+        子功能：截断、夹带额外字节和已有内容都不接管。不适用条件：清理现场。
+        """
+        b = self._interrupted_open()
+        tmp = self.folder / "journal.json.b_0200cc.tmp"
+        blank = Ledger(LOCAL_SCOPE).dump().encode()
+        for raw in (blank[:-1], blank + b" ", b"another file"):
+            tmp.write_bytes(raw)
+            with self.assertRaises(Rejected):
+                transfer(b, "resume", b.ticket)
+            with self.assertRaises(Rejected):
+                status(self.home, b.scope, b.ticket)
+            self.assertEqual(tmp.read_bytes(), raw)
+        tmp.write_bytes(blank)
+        (self.folder / "foreign").write_bytes(blank)
+        with self.assertRaises(Rejected):
+            transfer(b, "resume", b.ticket)
+        self.assertFalse((self.folder / "journal.json").exists())
+
+    def test_old_receipt_without_undo(self):
+        """功能名：拒绝把遗失账本报告为取消。适用条件：旧回执不能区分两种结案。
+        子功能：查证和再次回退都保留阻断，不生成新文件。不适用条件：自动判定旧库已撤销。
+        """
+        b = self._interrupted_open()
+        before = receipts.read(self.home, b.scope)
+        old = replace(before, state="rolled_back")
+        receipts.save(self.home, old)
+        for action in (status, rollback):
+            with self.assertRaises(Rejected):
+                action(self.home, b.scope, b.ticket)
+        self.assertEqual(receipts.read(self.home, b.scope), old)
+        self.assertFalse((self.folder / "journal.json").exists())
+
+    def test_status_command(self):
+        """功能名：用预演令牌离线核对。适用条件：首批已撤回且有完整回执。
+        子功能：不需访问旧库，不输出身份、令牌和旧号。不适用条件：出具可切换证明。
+        """
+        b = self.batch()
+        transfer(b, "apply", b.ticket)
+        rolled = rollback(self.home, b.scope, b.ticket)
+        common = ["status", "--home", str(self.home), "--scope", b.scope, "--ticket"]
+        for value, code in ((b.ticket, 0), ("a" * 64, 1)):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(main([*common, value]), code)
+            reply = loads(out.getvalue())
+            self.assertEqual(reply["activation"], "BLOCK")
+            for material in ("old-0", "云雀", b.ticket, value, "site"):
+                self.assertNotIn(material, out.getvalue())
+            if code:
+                self.assertEqual(reply["status"], "BLOCK")
+            else:
+                self.assertEqual(reply["phase"], "rolled_back")
+                self.assertEqual(reply["head"], rolled["head"])
+                self.assertEqual(reply["later_commits"], 0)
+                self.assertTrue(reply["undo_recorded"])
+
+    def test_capacity_diagnostics(self):
+        """功能名：分别计量审批、导入和撤回空间。适用条件：尚未创建目标库。
+        子功能：控制边界，确认每种不足均可定位且零写入。不适用条件：用分批绕过授权。
+        """
+        b = self.batch(2)
+        _, size = b.predict(datetime.now(timezone.utc))
+        for setting, limit, reason in (
+            ("lingshu.plugins.legacy_intake.MAX_REQUEST", 1, "approval_capacity"),
+            ("lingshu.import_run.MAX_BYTES", 1, "journal_capacity"),
+            ("lingshu.import_run.MAX_BYTES", size + 10, "rollback_capacity"),
+        ):
+            with patch(setting, limit):
+                batch, report = prepare(*self.args)
+                self.assertIsNone(batch)
+                self.assertEqual(report["status"], "DEFER")
+                self.assertEqual(report["written"], 0)
+                self.assertEqual(report["issues"], {reason: 1})
+            self.assertIsNone(receipts.read(self.home, b.scope))
+            self.assertFalse(self.folder.exists())
 
     def test_guard_inputs(self):
         """功能名：锁定范围和所有原件。适用条件：预演后换文件。子功能：拒绝暂缓与已有目录。不适用条件：目录接管。"""

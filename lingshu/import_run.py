@@ -1,5 +1,7 @@
 """独立范围的原子写入。只从重新核验的批次生成，回退保留原始提交。"""
 
+import re
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -52,7 +54,8 @@ class Batch:
             known=known,
         )
         size = len(log.dump().encode())
-        check(len(reverted.dump().encode()) + 128 <= MAX_BYTES, "capacity")
+        check(size <= MAX_BYTES, "journal_capacity")
+        check(len(reverted.dump().encode()) + 128 <= MAX_BYTES, "rollback_capacity")
         row = receipts.Record(
             self.plan,
             self.scope,
@@ -65,17 +68,41 @@ class Batch:
         return row, size
 
 
+def _check_uncommitted(path):
+    """功能名：核对空账本初始化中断的现场。适用条件：回执已固定且目标尚无账本。
+    子功能：核验锁、同目录临时文件名和完整空账字节，保留现场，以新文件重新初始化。
+    不适用条件：读取半份正文、提升临时账本、删除现场或接管陌生目录。
+    """
+    blank = Ledger(LOCAL_SCOPE).dump().encode("utf-8")
+    count = 0
+    locked = False
+    for item in path.iterdir():
+        frozen.local(item)
+        if item.name == "journal.lock":
+            locked = True
+            continue
+        count += 1
+        check(
+            count <= 16
+            and re.fullmatch(r"journal\.json\.[a-z0-9_]{8}\.tmp", item.name),
+            "occupied",
+        )
+        with item.open("rb") as stream:
+            check(stream.read(len(blank) + 1) == blank, "occupied")
+    check(not count or locked, "occupied")
+    return count
+
+
 def _open(path):
     """功能名：只接续本次意图的专用库。适用条件：持锁且存在核准意图。
-    子功能：拒绝陌生文件，允许空账创建中断后的锁残留。不适用条件：接管已有工作库。
+    子功能：拒绝陌生文件，核实空账创建中断后的现场。不适用条件：接管已有工作库。
     """
     if not path.exists():
         path.mkdir(mode=0o700)
     frozen.local(path, True)
-    entries = {p.name for p in path.iterdir()}
-    if "journal.json" in entries:
+    if (path / "journal.json").exists():
         return local_store(path)
-    check(entries <= {"journal.lock"}, "occupied")
+    _check_uncommitted(path)
     return FileStore(path, LOCAL_SCOPE, create=True)
 
 
@@ -124,7 +151,7 @@ def transfer(batch, mode, expected):
             )
             row, _ = batch.predict(datetime.now(timezone.utc))
             receipts.save(home, row)
-        check(row.ticket == expected and row.state != "rolled_back", "ticket")
+        check(row.ticket == expected and row.state in ("pending", "ready"), "ticket")
         predicted, _ = batch.predict(row.known)
         check(predicted == replace(row, state="pending"), "receipt")
         written = 0
@@ -142,6 +169,79 @@ def transfer(batch, mode, expected):
             head=row.head,
             ticket=expected,
             scope=row.scope,
+            activation="BLOCK",
+        )
+
+
+def _snapshot(path):
+    """功能名：读取已存在的迁入现场。适用条件：持有人锁内核对。
+    子功能：辨别未建库、空账和已提交，已建库必须有锁并重放完整账本。
+    不适用条件：替丢失的库或锁创建新文件。
+    """
+    if not path.exists():
+        check(not path.is_symlink(), "path")
+        return None
+    frozen.local(path, True)
+    if not (path / "journal.json").exists():
+        _check_uncommitted(path)
+        return None
+    frozen.local(path / "journal.lock")
+    return local_store(path).read()
+
+
+def _undone(log, ids, ticket):
+    """功能名：核对首批撤回。适用条件：首笔已经复验。
+    子功能：只认紧随首批、令牌与整组撤回动作都一致的提交。不适用条件：凭同名令牌豁免后续操作。
+    """
+    return (
+        len(log.commits) >= 2
+        and log.commits[1].token == "undo-" + ticket
+        and log.commits[1].changes == _undo(ids)
+    )
+
+
+def status(home, scope, expected):
+    """功能名：汇总迁移进度和后续写入。适用条件：持有人有原预演令牌和受管范围。
+    子功能：重放首笔、辨别中断及撤回，按操作单列新增提交，只返回计数和摘要。
+    不适用条件：授予读权、替代来源复验、自动合并写入或允许切换。
+    """
+    home = frozen.local(home, True)
+    with receipts.lock(home):
+        row = receipts.read(home, scope)
+        check(row and row.ticket == expected, "ticket")
+        log = _snapshot(home / ("scope-" + scope))
+        later = ()
+        undone = False
+        committed = bool(log and log.commits)
+        if not committed:
+            check(row.state in ("pending", "cancelled"), "missing_batch")
+            phase = "cancelled" if row.state == "cancelled" else "pending_write"
+        else:
+            ids = receipts.imported(row, log)
+            check(row.state != "cancelled", "stale")
+            undone = _undone(log, ids, expected)
+            check(row.state != "rolled_back" or undone, "stale")
+            later = log.commits[2 if undone else 1 :]
+            if later:
+                phase = "later_writes"
+            elif undone:
+                phase = (
+                    "rolled_back"
+                    if row.state == "rolled_back"
+                    else "pending_rollback_receipt"
+                )
+            else:
+                phase = "pending_import_receipt" if row.state == "pending" else "ready"
+        return dict(
+            status="OBSERVED",
+            phase=phase,
+            receipt=row.state,
+            head=log.head if log else None,
+            imported=row.count if committed else 0,
+            undo_recorded=undone,
+            later_commits=len(later),
+            later_actions=Counter(c.op for entry in later for c in entry.changes),
+            written=0,
             activation="BLOCK",
         )
 
@@ -165,35 +265,35 @@ def rollback(home, scope, expected):
             activation="BLOCK",
             status="ROLLED_BACK",
         )
-        if path.exists():
-            frozen.local(path, True)
-        if (path / "journal.json").exists():
-            store = local_store(path)
-            log = store.read()
-            if log.commits:
-                changes = _undo(receipts.imported(row, log))
-                if log.head == row.head:
-                    check(row.state != "rolled_back", "stale")
-                    engine = Engine(store, store.scope, builtins())
-                    answer = engine.submit(
-                        changes,
-                        expected=row.head,
-                        token=token,
-                        known=datetime.now(timezone.utc),
-                    )
-                    count = 0 if answer.duplicate else row.count
-                fresh = local_store(path).read()
-                receipts.imported(row, fresh)
-                check(
-                    len(fresh.commits) == 2
-                    and fresh.commits[-1].token == token
-                    and fresh.commits[-1].changes == changes,
-                    "later_writes",
+        log = _snapshot(path)
+        if log and log.commits:
+            ids = receipts.imported(row, log)
+            check(row.state != "cancelled", "stale")
+            if log.head == row.head:
+                check(row.state != "rolled_back", "stale")
+                store = local_store(path)
+                engine = Engine(store, store.scope, builtins())
+                answer = engine.submit(
+                    _undo(ids),
+                    expected=row.head,
+                    token=token,
+                    known=datetime.now(timezone.utc),
                 )
-                result["head"] = fresh.head
-        if "head" not in result:
-            check(row.state != "ready", "missing_batch")
+                count = 0 if answer.duplicate else row.count
+            fresh = _snapshot(path)
+            check(fresh is not None, "missing_batch")
+            receipts.imported(row, fresh)
+            check(
+                len(fresh.commits) == 2 and _undone(fresh, ids, expected),
+                "later_writes",
+            )
+            result["head"] = fresh.head
+            final = "rolled_back"
+        else:
+            # 旧版 rolled_back 也曾表示提交前取消。缺少撤回记录时不能推断发生过哪一种。
+            check(row.state in ("pending", "cancelled"), "missing_batch")
             result["status"] = "CANCELLED"
-        if row.state != "rolled_back":
-            receipts.save(home, replace(row, state="rolled_back"))
+            final = "cancelled"
+        if row.state != final:
+            receipts.save(home, replace(row, state=final))
         return dict(result, written=count)

@@ -103,17 +103,39 @@ python -B -m lingshu.legacy_import dry-run --root COPY --manifest LIST --digest 
 python -B -m lingshu.legacy_import apply   --root COPY --manifest LIST --digest SHA --home HOME --approval REVIEW --approval-digest APPROVAL --ticket TICKET
 python -B -m lingshu.legacy_import verify  --root COPY --manifest LIST --digest SHA --home HOME --approval REVIEW --approval-digest APPROVAL --ticket TICKET
 python -B -m lingshu.legacy_import resume  --root COPY --manifest LIST --digest SHA --home HOME --approval REVIEW --approval-digest APPROVAL --ticket TICKET
+python -B -m lingshu.legacy_import status   --home HOME --ticket TICKET --scope SCOPE
 python -B -m lingshu.legacy_import rollback --home HOME --ticket TICKET --scope SCOPE
 ```
 
-1. `plan` 和 `dry-run` 同义，不写目标。仅 `PLANNED` 会给出后续使用的 `ticket` 和 `scope` 摘要。`DEFER` 退出码 2，保留问题计数。异常 `BLOCK` 退出码 1，写入情况按未知处理。
+1. `plan` 和 `dry-run` 同义，不写目标。仅 `PLANNED` 会给出后续使用的 `ticket` 和 `scope` 摘要。`DEFER` 退出码 2，保留问题计数。异常 `BLOCK` 退出码 1，只读命令本次零写入，可能写入的命令按未知处理。
 2. 固定首批意图后用同一令牌提交。复开核对成功才标为可查。失败保留意图，用同参 `resume` 复核，不生成新令牌。申请对应的源、账户、读者或版本改变须重新审阅。`verify` 只检查，不补办。
 3. 已签发的受管 `memory_read`、`memory_next`、`memory_get`、`memory_history` 按原有范围、选择集、历史与当前交集查证。新入口额外要求首批回执、授权版、账本头和有效状态一致。授权表换版时整批转述停止交付，当前不自动续权。普通推理、静态通道和 P4 均没有增加权限。
 4. `rollback` 校验意图和账本，追加整批撤回，重复调用不重复写。未提交时可取消。后续另有新写入时停下，交给持有人另行核对。保留原有审计，不能当作物理删除。此动作不触及旧源，不会更改任何宿主配置。
 
 **验证方式**　`python -B -m unittest discover -s tests -p test_legacy_import.py`。安装包独立复核用临时账户及现场生成的三层资料。两进程并发申请同一批，逐件读回、撤权后跨连接复核，再回退两次。
 
-**运行表现**　11 项专项通过。32 件小批在独立 DSH 原生工具链中做了 50 次调用，含预期拒绝，逐件回查 32 件。另一组 4,096 件短文的两次并发写入分别新增 4,096 和 0 件，重开验收和撤回成功。未测试真实凭证、真实数据写入、停写切换、断电和跨机一致性。
+**运行表现**　16 项专项通过。32 件小批在独立 DSH 原生工具链中做了 50 次调用，含预期拒绝，逐件回查 32 件。另一组 4,096 件短文的两次并发写入分别新增 4,096 和 0 件，重开验收和撤回成功。未测试真实凭证、真实数据写入、停写切换、断电和跨机一致性。
+
+### 四、中断后如何判断下一步
+
+`status` 仅供受信本机持有人核对指定回执与目标。不读取源库，不补交写入，不核发读取权限。持原预演的范围摘要和令牌查证。输出 `OBSERVED` 表明成功读取当时的状态，`activation` 仍为 `BLOCK`。`written` 只计本次命令。任何时刻都要另查当前权限与宿主写入状况。
+
+| `phase` | 当时观测 | 可复核的后续动作 |
+| --- | --- | --- |
+| `pending_write` | 意图已落盘，首笔未见 | 重新核对源、授权和令牌，选择 `resume` 或取消 |
+| `pending_import_receipt` | 首笔已在，回执未结清 | 同一授权下 `resume` 后 `verify`，禁止另建一笔 |
+| `ready` | 首笔与回执对应 | `verify` 重查原件和授权，另验实际读取 |
+| `pending_rollback_receipt` | 紧随首批的整组撤回在场 | 以同一令牌重试 `rollback` 结清 |
+| `cancelled` 或 `rolled_back` | 未提交即取消，或提交后已整批撤回 | 保留两种不同凭据，均不重启原批 |
+| `later_writes` | 另有后续提交 | 以 `head` 锁定交接版本，逐笔核对 `later_commits`、`later_actions`，暂停自动回退 |
+
+查无回执、令牌错误、材料损坏或旧版 `rolled_back` 缺少撤回历史，会停止核对。早期该标记兼指提交前取消，此时只能另找独立依据。若已知进程在首次意图替换之前退出，须由持有人确认目标不存在、审批仍有效，再以原参数重试 `apply`。任何时候都不凭“找不到”推断没有写入。
+
+初始化中断时，未决意图允许原锁和至多 16 个符合本机写入器命名、逐字节等于完整空账本的临时文件留在原处。只新建空账，不提升临时文件。截断、陌生内容和其他文件均阻断。意外退出可能留下带正文的临时文件，保留在相同保护范围内另行复核。
+
+**验证方式**　在隔离安装包和合成目录中，对导入的意图、空账、首批、完成回执及回退的撤回、结案回执共六次替换，分别在替换前后退出子进程。再用新进程核对和续办。另按固定长度扩充合成批，分别核对原件、账本、撤回和件数上限。
+
+**运行表现**　初测 11/12，空账替换前的残留阻断续跑。修订后 12/12 通过，均只形成一笔导入和一笔撤回。1,049 件长文在本次夹具中实际写入 33,406,997 字节，撤回后 33,520,502 字节。相同长度下 1,052 件报 `rollback_capacity`，1,064 件报 `journal_capacity`。单件或累计原件超限报 `capacity`，4,097 件报 `approval_capacity`。这几种不足均在写入前暂缓，件数只适用于对应夹具。
 
 ## 整库复核哪些条件同时成立
 

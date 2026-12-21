@@ -411,7 +411,7 @@
     "tests/test_legacy_contracts.py": "65a0155a3d73bc6ce0afe45673381ba8f3eb91d4f675243a57cae8c30c37fc77",
     "tests/test_legacy_graph.py": "240f2bb286ea317a9a8bd439d27ea6660789248d715c0b36568b570363e2e59f",
     "tests/test_legacy_history.py": "2acff3ba828b8410212d405290f87dfa3da85f391d0125d5133333bbad7d0482",
-    "tests/test_legacy_import.py": "ae38a65014925c31e9877a0c35d0c5c9ae68526d4d4e1d4bf47428c411d45ae6",
+    "tests/test_legacy_import.py": "5ada6fd70b4148ae16c6c627ae54794fde6241134474d3204f9c726117a32b4e",
     "tests/test_legacy_origin.py": "b7e392fd3712aab8adc78b952cb93c85f1992ff0997be04b3b9419555cf85964",
     "tests/test_legacy_partitions.py": "92f2a6ae7f6f0d77f9248a477f4ffba994999776a5a34d3758904d93b05c6ff4",
     "tests/test_legacy_preview.py": "0be5a950289c7560e24c8de763e4ad0dcce3d48effc0120b1bfc03529a93dfd7",
