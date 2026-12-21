@@ -1604,6 +1604,7 @@ function renderMain() {
   else if ((page === 'life' && data.life) || (page === 'network' && data.network)) {
     mountContacts(page, revision);
   } else if (page === 'evolution') {
+    const snapshot = { config: data.config, ...context() };
     unmount = mountView('evolution', {
       main,
       origins,
@@ -1617,13 +1618,15 @@ function renderMain() {
       batchLabel,
       caption,
       btn,
-      notice,
+      notice: (text) => {
+        if (!panel.open && !data.paused && snapshot.config === data.config) notice(text);
+      },
       on,
       isPast,
       fail,
       selection: evolution,
-      request: (input) => api('work', { ...context(), input }),
-      detail: (id) => api('detail', { ...context(), id }),
+      request: (input) => api('work', { ...snapshot, input }),
+      detail: (id) => api('detail', { ...snapshot, id }),
       reload: load,
       navigate,
     });

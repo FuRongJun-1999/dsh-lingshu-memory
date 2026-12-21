@@ -27,8 +27,11 @@ const names = {
   schema: '条件栏不一致',
   same_source: '来源重复',
 };
+/** 功能名：解释技能状态。适用条件：拿到服务返回的状态码。子功能：查找显示名称，陌生状态提示待核对。不适用条件：不计算是否通过。 */
 const word = (s) => names[s] || '待核对';
 
+/** 功能名：打开技能工作区。适用条件：当前事项已加载候选做法。
+ * 子功能：取出已保存的技能并定位指定版本，安排编辑区和目录。不适用条件：不会因打开页面直接保存或运行步骤。 */
 export async function skills(c) {
   const {
     left,
@@ -63,6 +66,8 @@ export async function skills(c) {
     0,
     candidates.findIndex((x) => x.name === selectedName && x.version === selectedVersion),
   );
+  /** 功能名：展示一组复核结果。适用条件：已有本地或迁移试验读数。
+   * 子功能：列出通过次数、反例数与缺少的条件。不适用条件：没有试验结果时不输出通过标记。 */
   function score(key, r) {
     return r
       ? `<div class="ev-route"><div class="spread"><b>${key}</b>${tag(word(r.status), r.status === 'covered' ? 'good' : 'amber')}</div>
@@ -70,11 +75,14 @@ export async function skills(c) {
     ${r.missing.length ? `<small>待补齐 · ${h(r.missing.join('、'))}</small>` : ''}</div>`
       : '';
   }
+  /** 功能名：展示技能清单。适用条件：已有一版技能配方。子功能：按版本列出适用边界、前提和有序步骤。不适用条件：不能证明这些条件已满足。 */
   function description(r) {
     return `<div class="ev-copy"><b>${h(r.name)} · ${h(r.version)}</b><p>${h(r.boundary)}</p>
     <div class="cluster">${r.required.map((k) => tag(k, 'good')).join('')}</div></div>
     <ol class="ev-steps">${r.steps.map((line) => `<li>${h(line)}</li>`).join('')}</ol>`;
   }
+  /** 功能名：绘制技能目录。适用条件：本次目录读取已完成。
+   * 子功能：使旧请求失效，列出复核情况并按状态绑定试用、导出和复查入口。不适用条件：不为待复查版本提供试用按钮。 */
   function catalog() {
     c.invalidate();
     right.innerHTML =
@@ -109,9 +117,12 @@ export async function skills(c) {
       tap('renew-' + j, () => renew(asset));
     });
   }
+  /** 功能名：绑定返回入口。适用条件：详情面板已有返回按钮。子功能：点击时重绘本次目录。不适用条件：不重新取回远端目录。 */
   function back() {
     tap('back', catalog);
   }
+  /** 功能名：预览导出内容。适用条件：用户选择了可导出版本。
+   * 子功能：取得技能包，提示核对隐私并提供选中和本机下载。不适用条件：不代用户分享文件。 */
   async function exported(a) {
     const result = await ask({ action: 'export_skill', id: a.id });
     right.innerHTML =
@@ -129,6 +140,8 @@ export async function skills(c) {
     });
     tap('select', () => $('#ev-package').select());
   }
+  /** 功能名：试用一个技能版本。适用条件：所选技能有可读配方。
+   * 子功能：按前提分别收集满足、未满足或未知并展示服务返回的步骤或缺口。不适用条件：不自动执行步骤。 */
   function trial(a) {
     right.innerHTML =
       title('check', '试用技能清单', action('back', '返回', 'left', 'link')) +
@@ -151,6 +164,8 @@ export async function skills(c) {
         ) + `<ol class="ev-steps">${r.steps.map((x) => `<li>${h(x)}</li>`).join('')}</ol>`;
     });
   }
+  /** 功能名：构建版本确认表单。适用条件：复核完成且已有归档建议。
+   * 子功能：按新增、替换、更新依据分别提示，解释旧版或重复版本的限制。不适用条件：未知动作不提供确认入口。 */
   function confirmVersion(plan, mode) {
     const block = {
       past_version: '这是已经换下的旧版，只能回看。需要重用这份做法时，请另设版本并重新验收。',
@@ -169,6 +184,8 @@ export async function skills(c) {
       <label class="check"><input type="checkbox" required>已核对条件、反例和步骤</label>
       ${submit(labels[plan.action], 'skills')}</form>`;
   }
+  /** 功能名：预览技能及其归档计划。适用条件：本地提取或迁移复核已返回技能包。
+   * 子功能：展示边界与两组复核结果，确认时随包提交前版和指纹。不适用条件：缺少可确认计划时不能保存。 */
   function preview({ package: blob, mode, audit: r, placement }) {
     const recipe = JSON.parse(blob).recipe;
     right.innerHTML =
@@ -201,9 +218,12 @@ export async function skills(c) {
       );
     show();
   }
+  /** 功能名：发起原版复核。适用条件：目录中选定了待核对的技能。子功能：按原编号重新评估并打开预览。不适用条件：不在本地修改技能内容。 */
   async function renew(a) {
     preview(await ask({ action: 'reevaluate_skill', id: a.id }));
   }
+  /** 功能名：切换技能来源。适用条件：用户选择本地提取或导入。
+   * 子功能：本地收集候选、边界和步骤，导入时读取限长内容，分别发起复核。不适用条件：不沿用技能包提供者的验收资格。 */
   function editor(importing) {
     const selected = candidates[idx];
     const example = data.demo && selected?.name === '文件交付核验' && selected?.version === 'v1';
@@ -271,6 +291,8 @@ export async function skills(c) {
   catalog();
 }
 
+/** 功能名：打开关注设置。适用条件：当前事项记录已加载。
+ * 子功能：取回反馈，选出可调整的记录并展示排序对照。不适用条件：待办责任和不可读记录不参与调权。 */
 export async function attention(c) {
   const {
     left,
@@ -303,6 +325,8 @@ export async function attention(c) {
     options.find((r) => r.kind === 'message') ||
     options.at(-1);
   const signals = result.signals.filter((item) => options.find((r) => r.id === item.target));
+  /** 功能名：绘制关注表单。适用条件：已选定记录或当前没有候选。
+   * 子功能：回填本版反馈，提供调整、清除及带入本人偏差的入口。不适用条件：没有候选时不提交反馈。 */
   function draw(row) {
     const setting = signals.find((x) => x.target === row?.id);
     left.innerHTML =
@@ -330,6 +354,8 @@ export async function attention(c) {
     signals.forEach((x, j) => tap('adjust-' + j, () => draw(c.byId.get(x.target))));
     const f = $('#ev-feedback');
     f.elements.target.onchange = () => draw(c.byId.get(f.elements.target.value));
+    /** 功能名：预览初始权重。适用条件：当前关注表单可编辑。
+     * 子功能：按偏好与限定范围的情绪偏差即时显示倍率。不适用条件：不计算时间衰减或实际名次。 */
     const update = () => {
       const mood = Number(f.elements.deviation.value);
       const factor =
@@ -367,6 +393,8 @@ export async function attention(c) {
     `<form class="ev-inline" id="ev-order"><label>在已核验的材料中搜索<input required maxlength="256" name="phrase" value="${h(s.query || event)}"></label>${submit('对照', 'search')}</form>
     <div id="ev-order-list"></div>` +
     tip('只重新排列当前候选。精确标题和责任条目位置固定，排序分不代表事实可信度。');
+  /** 功能名：对照调整前后的排序。适用条件：用户给出检索短语。
+   * 子功能：显示本次候选的名次、倍率、固定项和必要的核对提示。不适用条件：不能据此判定原话为真。 */
   const rank = async (v) => {
     const r = await ask({ action: 'compare_attention', phrase: v.phrase });
     s.query = v.phrase;
