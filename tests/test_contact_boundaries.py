@@ -3,13 +3,14 @@
 import subprocess
 import sys
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from lingshu.adapters.journal import MemoryStore
 from lingshu.kernel import Engine, Registry, Rejected, Scope
 from lingshu.plugins import contact_actions
 from lingshu.plugins.contacts import CONTACTS
+from lingshu.plugins.diary import DIARY
 from scripts.layer_guard import ROOT
 
 
@@ -119,6 +120,83 @@ assert page["total"] == 1 and page["rows"][0]["role"] == "记录"
                 self.assertEqual(data, before)
                 self.assertEqual(e.store.read().head, head)
         self.assertEqual(args, {"name": "小谷", "token": "p"})
+
+    def test_contact_receipts_after_changes(self):
+        """功能名：核对七种联系人操作的原回执。
+        适用条件：多笔操作已提交，跨日重试早先的建卡、关联和解除。
+        子功能：比对原回执，检查已结束的关系、已撤回的标注和已改动的请求。
+        不适用条件：不凭旧回执读取正文，不允许暂停或停用后继续提交。
+        """
+        scope = Scope("trial", "owner")
+        store = MemoryStore(scope)
+        registry = Registry((CONTACTS, DIARY))
+        engine = Engine(store, scope, registry)
+        now = datetime(2026, 6, 7, tzinfo=UTC)
+        saved = []
+
+        def submit(action, **fields):
+            """功能名：登记一笔合成编辑。适用条件：时间按次递增。
+            子功能：留存原版本、请求及回执。不适用条件：不访问用户文件。
+            """
+            head = store.read().head
+            args = dict(fields, token=f"step-{len(saved)}")
+            result = contact_actions.run(
+                engine,
+                action,
+                args,
+                expected=head,
+                now=now + timedelta(minutes=len(saved)),
+            )
+            self.assertFalse(result["duplicate"])
+            saved.append((action, args, head, result))
+            return result["ids"]
+
+        (a,) = submit("save_person", name="小林")
+        (b,) = submit("save_person", name="周岚")
+        source, _ = submit(
+            "record_experience",
+            title="校样",
+            body="一起核对。",
+            matter="书稿",
+            occurred=now.isoformat(),
+            origin="observed",
+            topic="校样",
+            participants=[{"person": a, "role": "初校"}],
+        )
+        submit("save_experience", person=b, source=source, role="复校", topic="校样")
+        (pin,) = submit("pin_contact", person=b, source=source)
+        edge, _ = submit(
+            "save_relation",
+            left=a,
+            right=b,
+            matter="书稿",
+            label="交付",
+            evidence=[],
+            observation="已交付。",
+            symmetric=False,
+        )
+        submit("end_relation", edition=edge)
+        submit("remove_contact", edition=pin)
+        self.assertEqual({entry[0] for entry in saved}, set(contact_actions.WRITE))
+        after = store.read().head
+        later = now + timedelta(days=1)
+        for action, args, head, result in saved:
+            with self.subTest(action=action):
+                replay = contact_actions.run(
+                    engine, action, args, expected=head, now=later
+                )
+                self.assertEqual(replay, {**result, "duplicate": True})
+        action, args, head, _ = saved[0]
+        for current, data, expected, reason in (
+            (engine, {**args, "name": "小李"}, head, "token_conflict"),
+            (engine, {**args, "token": "new"}, head, "stale_snapshot"),
+            (engine, args, after, "stale_snapshot"),
+            (Engine(store, scope, registry, paused=True), args, head, "paused"),
+            (Engine(store, scope, Registry((DIARY,))), args, head, "unavailable"),
+        ):
+            with self.subTest(reason=reason), self.assertRaisesRegex(Rejected, reason):
+                contact_actions.run(current, action, data, expected=expected, now=later)
+        self.assertEqual(store.read().head, after)
 
     def test_one_action_per_request(self):
         """功能名：核对直调入口只认一个明确动作。

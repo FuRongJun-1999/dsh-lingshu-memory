@@ -518,7 +518,7 @@ class BrowserTests(unittest.TestCase):
 
     def _lose_receipt(self, op, control, message):
         """功能名：中断一份写入回执并由用户重取。
-        适用条件：只对指定笔记或编目操作的首个成功响应报暂时不可用。
+        适用条件：只对指定写入操作的首个成功响应报暂时不可用。
         子功能：核对原面板可重试、编号沿用且账本只变一次。
         不适用条件：不重启浏览器，不模拟真实掉电。
         """
@@ -2751,6 +2751,38 @@ class BrowserTests(unittest.TestCase):
         option = field.locator("option").filter(has_text=text)
         expect(option).to_have_count(1)
         field.select_option(value=option.get_attribute("value"))
+
+    def test_network_dropped_person_receipt_is_safe_to_retry(self):
+        """功能名：重取人物卡回执。适用条件：首笔生效但回复中断。
+        子功能：原表单重复确认只建一人，另开表单可明确建立同名人物。
+        不适用条件：不因姓名相同复用不同表单的操作编号。
+        """
+        self.nav("network")
+        self.button("新建人物")
+        self.q(".net-dialog [name=name]").fill("许青")
+        self._lose_receipt(
+            "save_person", self.q(".net-dialog [type=submit]"), self.q("#panel-message")
+        )
+        expect(self.q("#net-inspector h2")).to_have_text("许青")
+        self.button("新建人物")
+        self.q(".net-dialog [name=name]").fill("许青")
+        self.button("建立人物卡")
+        expect(self.q("#net-controls [name=start] option")).to_have_count(2)
+
+    def test_life_dropped_diary_receipt_is_safe_to_retry(self):
+        """功能名：重取经历批次回执。适用条件：日记和角色已一起保存。
+        子功能：原表单重取后核对所选原文和角色，检查账本只变一次。
+        不适用条件：不恢复已关闭窗口中的文字。
+        """
+        self.life_example()
+        self.diary_draft()
+        self._lose_receipt(
+            "record_experience",
+            self.q(".net-dialog [type=submit]"),
+            self.q("#panel-message"),
+        )
+        expect(self.q("#bio-notes h2")).to_have_text("一起查缺页")
+        expect(self.q("#bio-notes")).to_contain_text("初校")
 
     def test_network_example_distinguishes_names_and_subjects(self):
         self.network_example()

@@ -249,7 +249,7 @@ def _changes(net, action, args, token):
 def run(engine, action, args, *, expected, now):
     """功能名：执行一次持有人明确请求的联系人操作。
     适用条件：已给出引擎、独立动作名、业务字段、预期版本和当前时间。
-    子功能：复制参数，读取时限制两个时间并复核视图，写入时核对标记、当前版本和具体动作，提交整批变更。
+    子功能：复制参数，读取时限制两个时间并复核视图，写入时核对动作、原版本和操作标记，重复确认只重取相同批次的回执。
     不适用条件：不接受双重动作名，不重写调用者的参数，不从过期快照继续写入。
     """
     check(type(action) is str and (action in READ or action in WRITE), "action")
@@ -269,7 +269,14 @@ def run(engine, action, args, *, expected, now):
     _fields(args, *WRITE[action])
     from .network import Network
 
-    view = engine.snapshot(Horizon(now, now))
-    check(view.head == expected, "stale_snapshot")
-    batch = _changes(Network(view), action, args, token)
-    return asdict(engine.submit(batch, expected=expected, token=token, known=now))
+    def build_contacts(basis):
+        """功能名：重建联系人提交批次。
+        适用条件：已有持有人操作和首次提交前的视图。
+        子功能：用当次人物、关系和时间重建全部变更，交给账本比对。
+        不适用条件：不向界面返回旧视图，不在重试时重新采集时间或原文。
+        """
+        return _changes(Network(basis.view), action, args, token)
+
+    return asdict(
+        engine.submit_edit(build_contacts, expected=expected, token=token, known=now)
+    )

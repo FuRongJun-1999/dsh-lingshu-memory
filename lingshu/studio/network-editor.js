@@ -123,6 +123,10 @@ export function editor(ctx, { people, state, focus, save, active }) {
        <div class="actions"><button type="button" class="btn" data-action="dismiss">取消</button>
        <button class="btn ${danger ? 'danger' : 'primary'}" type="submit">${submit}</button></div></form>`,
     );
+    const token = crypto.randomUUID();
+    /** 功能名：绑定一次联系人或经历编辑。适用条件：仍在同一张表单中。
+     * 子功能：让重复确认携带原操作编号，由账本核对内容。不适用条件：新表单不继承此编号，不自动重试。 */
+    const commit = (input, after) => save({ ...input, token }, after);
     el.onsubmit = async (ev) => {
       ev.preventDefault();
       const button = el.querySelector('[type=submit]');
@@ -130,7 +134,7 @@ export function editor(ctx, { people, state, focus, save, active }) {
       const values = new FormData(el);
       button.disabled = true;
       try {
-        await whileSaving(panel, el, () => handler(values));
+        await whileSaving(panel, el, () => handler(values, commit));
       } catch (err) {
         editorFailure(el, err);
       } finally {
@@ -208,8 +212,8 @@ export function editor(ctx, { people, state, focus, save, active }) {
       <label>别名 <span>每行一个，最多 12 个</span><textarea name="aliases" rows="3" maxlength="640">${h(old?.aliases.join('\n'))}</textarea></label>
       <p class="net-hint">${old ? `正在修改 #${h(old.code)}，已有关系会保留。如果是另一个人，请新建人物。` : '同名也会建立独立的人物卡。别名仅用于查找，不能确认身份。'}</p>`,
       old ? '保存修改' : '建立人物卡',
-      (f) =>
-        save(
+      (f, commit) =>
+        commit(
           {
             action: 'save_person',
             name: f.get('name').trim(),
@@ -312,8 +316,8 @@ export function editor(ctx, { people, state, focus, save, active }) {
         <label>事项与原文<select name="source" required><option value="">请选择原文</option>${ordered.map((s) => option(s.id, s.matter + ' · ' + groupName[s.category] + ' · ' + sourceLabel(s.id))).join('')}</select></label>
         <div class="net-preview"></div><p class="net-hint">请先确认原文确实涉及此人。推断单独展示，不能用来连线。关联承诺不会改变责任人。</p>`,
         '确认关联',
-        (f) =>
-          save(
+        (f, commit) =>
+          commit(
             {
               action: 'pin_contact',
               person: p.id,
@@ -378,7 +382,7 @@ export function editor(ctx, { people, state, focus, save, active }) {
       <label>失效时刻 <span>选填，按北京时间</span><input name="until" type="datetime-local" value="${h(until)}"></label>
       <p class="net-hint">${old ? '更新从现在生效，历史版本保留。' : ''}请核实原文能支持你填写的关系。任一依据不可用，连线就会暂停。</p>`,
         old ? '保存新版本' : '确认建立',
-        (f) => {
+        (f, commit) => {
           const newEntry = f.get('mode') === 'inline';
           const evidence = newEntry ? [] : f.getAll('evidence');
           if (!newEntry && (!evidence.length || evidence.length > 8))
@@ -387,7 +391,7 @@ export function editor(ctx, { people, state, focus, save, active }) {
             right = old?.right || f.get('right');
           const matter = old?.matter || (newEntry ? f.get('matter').trim() : f.get('event'));
           const deadline = f.get('until');
-          return save(
+          return commit(
             {
               action: 'save_relation',
               left,
@@ -476,8 +480,8 @@ export function editor(ctx, { people, state, focus, save, active }) {
             '该标注的所有版本都将从工作台撤回。原始资料、承诺和磁盘历史保留。'
       }</p>`,
       '确认' + word,
-      () =>
-        save({ action: ending ? 'end_relation' : 'remove_contact', edition: value.edition }, () => {
+      (_, commit) =>
+        commit({ action: ending ? 'end_relation' : 'remove_contact', edition: value.edition }, () => {
           if (kind === 'person' && state.start === value.id) state.start = null;
           state.selected = null;
         }),

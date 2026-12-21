@@ -84,12 +84,12 @@ export function mountNetwork(ctx) {
     refresh();
   }
   /** 功能名：提交联系人变动。适用条件：当前页可用且没有保存进行中。
-   * 子功能：发送带操作编号的请求或载入示例，成功后更新选择并刷新。不适用条件：回看时不写入。 */
+   * 子功能：转交表单已编号的请求或载入示例，成功后更新选择并刷新。不适用条件：回看时不写入。 */
   async function save(input, after = () => {}) {
     if (!active() || saving || past) return;
     saving = true;
     try {
-      const result = input ? await ask({ ...input, token: crypto.randomUUID() }) : await example();
+      const result = input ? await ask(input) : await example();
       if (!active()) return;
       after(result);
       dismiss();
