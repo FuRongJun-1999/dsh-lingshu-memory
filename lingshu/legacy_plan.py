@@ -151,7 +151,7 @@ def _receipt(path, root):
     return data
 
 
-def _review(files, verified, disposition):
+def _review(files, verified, disposition, compare_partitions):
     """功能名：把全量复验与导入前提逐项对齐。适用条件：整库回执已经逐字节重算。
     子功能：同一清单重建历史和依赖、复核身份去向，输出可对账的阻断原因。
     不适用条件：绕过实际审批、借抽样或文件名放行、代替独立切换验收。
@@ -173,7 +173,7 @@ def _review(files, verified, disposition):
         == evidence["counts"]["files"],
         "balance",
     )
-    return {
+    result = {
         "format": "frozen-readiness/1",
         "verification": verified,
         "disposition": disposition,
@@ -185,6 +185,11 @@ def _review(files, verified, disposition):
         "activation": "BLOCK",
         "written": 0,
     }
+    if compare_partitions:
+        from .partition_scan import partitions
+
+        result["partitions"] = partitions(files, graph, inspection.identity_ids)
+    return result
 
 
 def run(
@@ -199,6 +204,7 @@ def run(
     start=1,
     stop=None,
     receipts=(),
+    compare_partitions=False,
 ):
     """功能名：冻结库预演、分段续跑和复验。适用条件：已备份并单独固定摘要。
     子功能：全目录核名，逐批读回，复验时重算且要求完整不重不漏。
@@ -206,6 +212,11 @@ def run(
     """
     check(action in ("dry-run", "resume", "verify", "review"), "action")
     check(action != "review" or sample == 0, "sample")
+    check(
+        type(compare_partitions) is bool
+        and (action == "review" or not compare_partitions),
+        "partitions",
+    )
     replay = action in ("verify", "review")
     check(type(start) is int and type(receipts) in (list, tuple), "range")
     check(replay == bool(receipts), "receipt")
@@ -250,7 +261,11 @@ def run(
         "activation": "BLOCK",
         "written": 0,
     }
-    return _review(files, verified, disposition) if action == "review" else verified
+    return (
+        _review(files, verified, disposition, compare_partitions)
+        if action == "review"
+        else verified
+    )
 
 
 def main():
@@ -268,6 +283,12 @@ def main():
     parser.add_argument("--sample", type=int, default=0)
     parser.add_argument("--start", type=int, default=1)
     parser.add_argument("--stop", type=int)
+    parser.add_argument(
+        "--partitions",
+        action="store_true",
+        dest="compare_partitions",
+        help="仅 review，另核对按会话与按日保存的预览分区，仍不授予激活资格。",
+    )
     parser.add_argument(
         "--receipt", action="append", type=Path, default=[], dest="receipts"
     )

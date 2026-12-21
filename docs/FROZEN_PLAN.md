@@ -134,3 +134,15 @@ python -B -m lingshu.legacy_plan review --root COPY --manifest LIST --digest SHA
 **验证方式**　`python -B -m unittest discover -s tests -p test_legacy_readiness.py`。验证前后不创建目标目录，损坏任一旁文件也要阻断。
 
 **运行表现**　6 项合成回归通过。逐字段去向和导入器白名单一致，跨批反证、未知字段、同号身份、撤回、坏头以及多条件交集均有反例。单件通过来源筛查的正例仍返回退出码 3。
+
+## 按日与按会话的预览能算两份依据吗
+
+在上节的完整 `review` 命令后追加 `--partitions`，可另核对同一父目录下 `sessions/*.jsonl` 和 `days/*.jsonl`。只看直接子文件且排除正式操作日志，其他格式仍按原分类保管。附加结果在 `partitions` 内，不改变输入回执、候选数、历史缺口或退出码。默认不执行这一步。
+
+1. `line_comparison` 每个父目录只计一项。`same_line_multiset` 表示两边按原始行 SHA-256 及出现次数对应，允许行序和分文件方式不同。保留换行差异。`different` 表示两边都有文件但有差异，`one_sided` 表示缺一侧文件，`empty` 表示两边都有文件但均无行。`unmatched_lines` 按侧累计可核对组中未抵消的行，包含单侧文件。行超 1 MiB 或组内未抵消摘要超过 125 万种时该组为 `indeterminate`。
+2. `sides` 分开计行。只按八键预览外形归类，单列坏行、其他形态、空预览和缺号。`references` 把每侧可提取的旧号与候选、身份、回收站和其他历史头部交叉计数。`also_in_trash` 表示同时出现在候选与回收站，不能把各列相加。`unresolved` 是在可解析材料里找不到同号。每侧最多保留 50 万种编号摘要，任一侧超限则两侧都不报告交集。
+3. 两边完全相同的坏行也可能抵消。比对只检验记录分布，无法证明来自哪位用户、原话是否齐全、两份是否独立或旧号仍有效。预览始终 `DEFER`，禁止把会话名充当授权，把搜索摘要充当原话，或用这些行填补被裁剪的审计。
+
+**验证方式**　`python -B -m unittest discover -s tests -p test_legacy_partitions.py`。
+
+**运行表现**　5 项隔离测试通过。覆盖换序拆分、重复次数不同、跨目录反向差异、缺侧、坏行和超限。去掉附加统计后与默认全量审阅一致，结果未带出合成目录名、旧号、会话名或预览文字。
