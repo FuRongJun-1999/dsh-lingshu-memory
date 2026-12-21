@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "48fc7385d19ad760c1cbae3c0aad8e2cbbba58336c8497e1b11567cbbae7566d",
+    "context_acceptance.json": "1366ce4f2ee9b62b64318e54b27e8c53a8397666c72abfd2ff787c7e760d4390",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "ac1777b6a6a7f91ef94139d364de38d5e970aef101ddbfa9bc1fbaa0192b941e",
-  "reason": "Pin offline legacy dispatch and action coverage tests for the migration inventory."
+  "previous_sha256": "8e57984f5ee739f7e54b1b6efb60014698adc3ce19009adab0fdb7c1f7217103",
+  "reason": "Pin bounded frozen-copy planning, opaque diagnostics and exact segmented rechecks."
 }
