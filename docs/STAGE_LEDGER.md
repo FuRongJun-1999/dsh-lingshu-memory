@@ -214,3 +214,4 @@
 | stage-0.2-v175 | 90aca8d5bb1a7fa4076a04d9ef4a53422dea7347 | 1789 | I0 | NOT_RUN/BLOCK | #175 统一人物经历树和关系图的姓名标注。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v176 | 32de362155bb864ab1db8184e32a14ef3b7b60bd | 1789 | I0 | NOT_RUN/BLOCK | #176 保护复核换页后的草稿并绑定原配置。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v177 | 73bcbb4e62a2e19eff96a967c4d9522cf14b4c04 | 1789 | I0 | NOT_RUN/BLOCK | #177 核对工作台脚本依赖与前端和会话脚本注释。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
+| stage-0.2-v178 | ca8a5f164f3472f0989a22247c336856b4e2dace | 1791 | I0 | NOT_RUN/BLOCK | #178 按持有人明确动作装入工作流插件。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |

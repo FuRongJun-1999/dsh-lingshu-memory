@@ -144,6 +144,7 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("/app.js", scripts)
         self.assertFalse(scripts & {
             "/planner.js", "/working.js", "/atlas.js", "/episodes.js",
+            "/forms.js", "/reading.js", "/notebook-editor.js",
             "/event-tree.js", "/map.js", "/evolution.js", "/notebook.js",
             "/checklist.js", "/work-editor.js", "/plan-editor.js", "/evidence-graph.js",
         })
@@ -161,6 +162,80 @@ class BrowserTests(unittest.TestCase):
         self.nav("planner")
         expect(self.q("[data-example]")).to_be_visible()
         self.assertEqual(pending, [])
+
+    def test_panel_scripts_unavailable_leave_original_and_confirmation(self):
+        """功能名：核对面板工具未载入时仍可查原文并控制归档。
+        适用条件：暂时取不到编辑、摘录和阅读计划的脚本。
+        子功能：分别检查本地提示、原话、取消归档和其他页面仍可用，账本保持不变。
+        不适用条件：不模拟浏览器或本机服务整体停止。
+        """
+        head = self.session.store.read().head
+        for script in ("forms", "notebook-editor", "reading"):
+            self.page.route(f"**/{script}.js", lambda route: route.abort())
+        self.page.reload()
+        expect(self.q(".hero-copy")).to_be_visible(timeout=1500)
+        self.q("[data-action=new]").click()
+        expect(self.q("#notice")).to_contain_text("编辑表单未能载入")
+        expect(self.q("#panel")).to_be_hidden()
+        self.q(".entry[data-id=sky]").click()
+        expect(self.q("#panel .original")).not_to_be_empty()
+        expect(self.q("#panel-message")).to_contain_text("笔记工具未能载入")
+        self.button("归档")
+        self.q('#confirm [value="cancel"]').click()
+        expect(self.q("#panel .original")).to_be_visible()
+        self.page.keyboard.press("Escape")
+        self.nav("map")
+        self.button("按预算复核")
+        expect(self.q("#notice")).to_contain_text("阅读计划未能载入")
+        self.nav("home")
+        expect(self.q(".hero-copy")).to_be_visible()
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_panel_script_late_completion_preserves_new_reading_plan(self):
+        """功能名：阻止已离开页面的表单覆盖阅读计划。
+        适用条件：原页面请求的编辑器脚本还在途中，使用者已进入依据图。
+        子功能：先打开阅读计划，再交付旧脚本，核对当前面板不变，并复用已载入的编辑器。
+        不适用条件：不把模块装入成功视为写入或提交。
+        """
+        head = self.session.store.read().head
+        pending = []
+        self.page.route("**/forms.js", lambda r: pending.append(r), times=1)
+        with self.page.expect_request("**/forms.js"):
+            self.q("[data-action=new]").click()
+        self.nav("map")
+        self.button("按预算复核")
+        expect(self.q("#review-plan")).to_contain_text("3 条 · 216 字节")
+        with self.page.expect_response("**/forms.js") as response:
+            pending.pop().continue_()
+        self.assertTrue(response.value.ok)
+        self.page.evaluate("() => import('./forms.js').then(() => undefined)")
+        expect(self.q("#review-plan")).to_be_visible()
+        expect(self.q("#write")).to_have_count(0)
+        self.page.keyboard.press("Escape")
+        self.nav("home")
+        self.q("[data-action=new]").click()
+        expect(self.q("#write")).to_be_visible()
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_panel_script_late_notes_do_not_disturb_editing(self):
+        """功能名：核对迟到的笔记加载失败只影响原详情。
+        适用条件：已经读到原文，笔记工具稍后才报告不可用。
+        子功能：离开原件后编辑另一条日记，核对输入和新面板提示不变。
+        不适用条件：不对已主动丢弃的草稿进行恢复。
+        """
+        pending = []
+        self.page.route("**/notebook-editor.js", lambda r: pending.append(r), times=1)
+        with self.page.expect_request("**/notebook-editor.js"):
+            self.q(".entry[data-id=sky]").click()
+        expect(self.q("#panel .original")).not_to_be_empty()
+        self.page.keyboard.press("Escape")
+        self.edit_new("diary", "event", "另一件事", "正在填写。", "交接")
+        with self.page.expect_response("**/notebook-editor.js") as response:
+            pending.pop().fulfill(status=503, content_type="text/javascript", body="")
+        self.assertEqual(response.value.status, 503)
+        self.page.evaluate("() => import('./notebook-editor.js').then(() => null, () => null)")
+        expect(self.q("#write [name=body]")).to_have_value("正在填写。")
+        expect(self.q("#panel-message")).to_be_empty()
 
     def test_one_missing_page_leaves_navigation_available(self):
         """功能名：隔离单个页面的装入失败。

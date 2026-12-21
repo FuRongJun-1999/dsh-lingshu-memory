@@ -32,25 +32,7 @@ function selection(node, body) {
   return { start: [...prefix.toString()].length, quote };
 }
 
-/** 功能名：呈现原文及引文位置。适用条件：已有正文与可选的原始字符区间。
- * 子功能：按文字展示，区间和引文都相符时才标记并滚动到该处。不适用条件：不凭相同文字寻找其他位置。 */
-export function renderOriginal(node, body, mark) {
-  // textContent preserves CRLF. HTML parsing would change offsets after the first break.
-  node.textContent = body;
-  if (!mark) return;
-  const chars = [...body];
-  if (chars.slice(mark.start, mark.end).join('') !== mark.quote) return;
-  const highlighted = document.createElement('mark');
-  highlighted.textContent = mark.quote;
-  node.replaceChildren(
-    chars.slice(0, mark.start).join(''),
-    highlighted,
-    chars.slice(mark.end).join(''),
-  );
-  requestAnimationFrame(() => {
-    if (highlighted.isConnected) highlighted.scrollIntoView({ block: 'center' });
-  });
-}
+export { renderOriginal } from './record-list.js';
 
 // One document listener, no stored text or detached drawer references.
 /** 功能名：更新划选工具位置。适用条件：窗口、滚动或选区发生变化。
