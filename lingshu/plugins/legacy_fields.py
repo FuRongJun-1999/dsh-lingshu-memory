@@ -27,7 +27,10 @@ GROUPS = {
     "origin": "id layer path source source_id migrated_from content_kind",
     "binding": "actor owner author writer tenant session dsh_session_uuid workspace project role harness",
     "access": "sensitivity protected immutable protection_reason grantor grantee untrusted untrusted_markers",
-    "horizon": "created_at received_at timestamp valid_from valid_until temporal deadline",
+    "horizon": (
+        "created_at received_at timestamp valid_from valid_until temporal deadline "
+        "effective_from effective_until believed_at valid_since starts_at expires_at expire_at expiry validUntil"
+    ),
     "state": (
         "lifecycle_state merge_count last_merge_at last_access access_count short_term "
         "promoted_at promoted_from promotion_basis demotion consolidated_at consolidated_into "
