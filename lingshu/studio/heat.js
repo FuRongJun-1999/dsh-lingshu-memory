@@ -30,8 +30,12 @@ const warnings = {
   heat_target: '该原件不在本次可反馈的结果中。',
   heat_query: '此查询无法保存，请缩短查询词或精简筛选。',
 };
+/** 功能名：显示使用时间。适用条件：时间已按页面时区格式化。子功能：取出月日和时分。不适用条件：不推断年份或跨日间隔。 */
 const stamp = (at) => at.slice(5, 10).replace('-', '.') + ' ' + at.slice(11, 16);
+/** 功能名：计算显示百分数。适用条件：已知比例。子功能：换算为百分数并取整。不适用条件：不作为实际排序分。 */
 const percent = (x) => Math.round(100 * x);
+/** 功能名：说明使用记录不可用的原因。适用条件：收到请求错误。
+ * 子功能：依次选取已知说明、错误提示或通用提示。不适用条件：不把错误记成搜索失败。 */
 const warn = (err) => warnings[err.code] || err.message || '使用记录暂不可用。';
 
 // 功能名：展示一次使用对当前原始顺序的影响。
@@ -130,6 +134,8 @@ export function mountSignals(host, request, id, ticket, opened, refresh) {
   const msg = host.querySelector('small');
   const controls = Array.from(host.querySelectorAll('[data-usage]'));
   let busy = false;
+  /** 功能名：记录本次使用反馈。适用条件：有原件编号并可选择搜索回执。
+   * 子功能：有回执时关联该次检索，否则登记独立触达，等待时禁用按钮并呈现实际保留的信号。不适用条件：不修改原文和重要度。 */
   const send = async (kind) => {
     if (busy) return;
     busy = true;
@@ -324,9 +330,12 @@ export async function mountHeat(c) {
         <p>热度按半小时、三天、三十天三种尺度衰减。印象和重建成本较高的原件冷却稍慢。热度只调整相近候选顺序。没有明确标为错配的结果最多后退一位。热度不提高可信度，也不恢复已撤回版本。</p>
         <p>暂停后保留记录、停止新增和加权。切换部件后只看同一组合的历史。清空会移除所有组合的记录，不能擦除外部备份。</p>
       </details></div>`;
+  /** 功能名：查找使用记录控件。适用条件：页面主体已建立。子功能：在当前区域匹配选择器。不适用条件：不查询其他页面。 */
   const q = (selector) => main.querySelector(selector);
   const prompt = q('.usage-confirm'),
     msg = q('.usage-message');
+  /** 功能名：维护使用记录。适用条件：页面仍有效且没有在途维护操作。
+   * 子功能：按本轮版本提交，成功后同步与重绘，清空时重置选项。不适用条件：不将迟到结果画在新页面。 */
   const update = async (action, extra = {}) => {
     if (!active() || state.busy) return;
     state.busy = true;
@@ -393,6 +402,8 @@ export async function mountHeat(c) {
           }
         }),
     );
+  /** 功能名：绘制使用记录分栏。适用条件：取得各栏可见条目。
+   * 子功能：展示当前栏和数量，提供切换、移除与重搜入口。不适用条件：不因浏览记录自动重搜。 */
   const draw = () => {
     const tab = state.tab || 'recent',
       rows = info[tab];

@@ -1,14 +1,10 @@
 """核对试行主包四项函数说明的结构，人工评审负责语义和实测。"""
 
 import ast
-import re
 import unittest
 
+from scripts.function_notes import incomplete_fields
 from scripts.layer_guard import ROOT, sources
-
-
-_FIELDS = ("功能名", "适用条件", "子功能", "不适用条件")
-_MARKER = re.compile(r"(功能名|不适用条件|适用条件|子功能)\s*[：:]")
 
 
 def _incomplete(source: str) -> list[str]:
@@ -21,13 +17,8 @@ def _incomplete(source: str) -> list[str]:
     for node in ast.walk(ast.parse(source)):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        parts = _MARKER.split(ast.get_docstring(node) or "")
-        names, values = parts[1::2], parts[2::2]
-        for name in _FIELDS:
-            if names.count(name) != 1 or not any(
-                c.isalnum() for c in values[names.index(name)]
-            ):
-                errors.append(f"{node.lineno} {node.name} 缺失、重复或空白的{name}")
+        for name in incomplete_fields(ast.get_docstring(node) or ""):
+            errors.append(f"{node.lineno} {node.name} 缺失、重复或空白的{name}")
     return errors
 
 
