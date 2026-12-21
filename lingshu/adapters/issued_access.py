@@ -18,6 +18,9 @@ HEAD = "read-access.head.json"
 LOCK = "read-access.lock"
 VERSION = "issued-access/1"
 LIMIT = 2**20
+SIDE = "issued-access-side/1"
+TOTAL = 32 * LIMIT
+RESERVE = 65536
 
 
 @dataclass(frozen=True, repr=False)
@@ -32,6 +35,27 @@ class Policy:
     withdrawn: dict[str, frozenset[str]]
     issued: bool
     ceilings: dict[str, frozenset[str]]
+    issued_bytes: int = 0
+
+    @property
+    def capacity(self):
+        """功能名：受管授权容量预警。适用条件：读取或发布后的有效受管版本。
+        子功能：按实际字节报告旁文件、预警和紧急停用余量。不适用条件：磁盘剩余空间或发布许可。
+        """
+        check(self.issued and self.issued_bytes > 0, "issued_access_required")
+        return {
+            "bytes": self.issued_bytes,
+            "maximum": TOTAL,
+            "ordinary_remaining": max(0, TOTAL - RESERVE - self.issued_bytes),
+            "side_file": self.issued_bytes > LIMIT,
+            "notice": (
+                "handover"
+                if self.issued_bytes * 4 >= 3 * TOTAL
+                else "upgrade_readers"
+                if 3 * LIMIT <= self.issued_bytes * 4 <= 4 * LIMIT
+                else "normal"
+            ),
+        }
 
 
 def scope_directory(home, domain, scope):
@@ -188,6 +212,79 @@ def _seal(envelope):
     return resolved, {"format": VERSION, "stamp": stamp, "revision": resolved.revision}
 
 
+def _side(home, revision):
+    """功能名：选择受管旁文件。适用条件：已核为正整数的版号。
+    子功能：按奇偶轮换两个固定位置，写入不覆盖在用版本。不适用条件：从外部数据获取路径。
+    """
+    return home / f"read-access.state.{revision % 2}.json"
+
+
+def _pointer(revision, stamp, size):
+    """功能名：生成紧凑头。适用条件：大于旧内联容量的规范信封。
+    子功能：绑定版号、完整字节摘要和长度。不适用条件：单独代替原授权。
+    """
+    return canonical(
+        {"format": SIDE, "revision": revision, "stamp": stamp, "bytes": size}
+    )
+
+
+def _unpack(home, head):
+    """功能名：按原摘要还原授权。适用条件：头部已存在。
+    子功能：兼容内联原版，旁文件核对长度、规范编码和内容，回执仍绑定完整状态。
+    不适用条件：当前版损坏时尝试使用非当前槽。
+    """
+    source = loads(head)
+    check(type(source) is dict, "access")
+    raw = head
+    if source.get("format") == SIDE:
+        revision = source.get("revision")
+        check(type(revision) is int and 1 <= revision < 2**53, "access")
+        raw = _read(_side(home, revision), TOTAL)
+        check(raw is not None and len(raw) > LIMIT, "stale_access")
+        source = loads(raw)
+    active, seal = _seal(source)
+    check(hashlib.sha256(raw).hexdigest() == active.stamp, "stale_access")
+    if len(raw) > LIMIT:
+        check(
+            _pointer(active.revision, active.stamp, len(raw)).encode() == head,
+            "stale_access",
+        )
+    return source, replace(active, issued_bytes=len(raw)), seal
+
+
+def _publish(home, content, requested, seal):
+    """功能名：保留紧急停用空间并发布新版本。适用条件：已持锁核验前版且单步递增。
+    子功能：过大时先写非当前槽，再替换头和回执。旁文件只在预留专用位置轮换。
+    不适用条件：越过硬容量、清理撤回、写入共享目录或避免介质故障。
+    """
+    size = len(content.encode())
+    closed = not requested.sessions and not requested.audiences
+    check(size <= (TOTAL if closed else TOTAL - RESERVE), "access_capacity")
+    if size > LIMIT:
+        target = _side(home, requested.revision)
+        prior = _read(target, TOTAL)
+        if prior is not None:
+            stored, _ = _seal(loads(prior))
+            check(
+                stored.account == requested.account
+                and stored.revision <= requested.revision
+                and _side(home, stored.revision) == target
+                and hashlib.sha256(prior).hexdigest() == stored.stamp,
+                "occupied",
+            )
+        atomic_write_text(target, content, durable=False)
+        content = _pointer(requested.revision, seal["stamp"], size)
+    atomic_write_text(home / HEAD, content, durable=False)
+    atomic_write_text(home / TABLE, canonical(seal), durable=False)
+
+
+def capacity(home):
+    """功能名：持有人查询容量。适用条件：已发布的受管账户。
+    子功能：只返回计数与提示，不交付人员或范围。不适用条件：未签发的隔离试验表。
+    """
+    return load_policy(home, require_issued=True).capacity
+
+
 def load_policy(home, *, require_issued=False):
     """功能名：核对持久授权版本。
     适用条件：同一账户的本地专用目录。子功能：读表前后比对版本记录，兼容隔离旧试验。
@@ -196,14 +293,14 @@ def load_policy(home, *, require_issued=False):
     check_directory(home)
     head = _read(home / HEAD, LIMIT)
     raw = _read(home / TABLE, 65536)
-    check(raw is not None and head == _read(home / HEAD, LIMIT), "access")
+    check(raw is not None, "access")
     if head is None:
         check(not require_issued, "issued_access_required")
+        check(_read(home / HEAD, LIMIT) is None, "stale_access")
         return policy(loads(raw), hashlib.sha256(raw).hexdigest(), False)
-    resolved, seal = _seal(loads(head))
+    _, resolved, seal = _unpack(home, head)
     check(
-        canonical(seal).encode() == raw
-        and hashlib.sha256(head).hexdigest() == resolved.stamp,
+        canonical(seal).encode() == raw and head == _read(home / HEAD, LIMIT),
         "stale_access",
     )
     return resolved
@@ -216,8 +313,11 @@ def issue(home, table, *, expected):
     不适用条件：导入旧授权、向模型开放写操作、修改既有非受管配置或保证掉电安全。
     """
     check_directory(home)
-    check(type(table) is dict and len(canonical(table).encode()) <= 65536, "access")
-    table = loads(canonical(table))
+    check(type(table) is dict, "access")
+    encoded = canonical(table)
+    check(len(encoded.encode()) <= TOTAL, "access_capacity")
+    table = loads(encoded)
+    check(len(canonical(dict(table, withdrawn={})).encode()) <= 65536, "access")
     requested = policy(table, "", True)
     memberships = {}
     for group in requested.audiences.values():
@@ -233,8 +333,7 @@ def issue(home, table, *, expected):
                 "initialize",
             )
         else:
-            old = loads(previous)
-            active, seal = _seal(old)
+            old, active, seal = _unpack(home, previous)
             check(active.account == requested.account, "account")
             if requested.revision == active.revision:
                 check(
@@ -287,8 +386,5 @@ def issue(home, table, *, expected):
             "table": table,
         }
         _, seal = _seal(new)
-        content = canonical(new)
-        check(len(content.encode()) <= LIMIT, "access")
-        atomic_write_text(home / HEAD, content, durable=False)
-        atomic_write_text(home / TABLE, canonical(seal), durable=False)
+        _publish(home, canonical(new), requested, seal)
         return load_policy(home, require_issued=True)

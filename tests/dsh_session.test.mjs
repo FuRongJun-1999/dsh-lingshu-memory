@@ -125,6 +125,33 @@ test("迁移读者校验授权版本、摘要与交付时点", async t => {
   await assert.rejects(f.read(a));
 });
 
+test("受管交付复核当前旁文件，冲突不读取另一槽", async t => {
+  const home = mkdtempSync(join(tmpdir(), "lingshu-access-"));
+  const head = join(home, "read-access.head.json"), state = join(home, "read-access.state.0.json");
+  const raw = Buffer.alloc(1048577, 97);
+  const stamp = createHash("sha256").update(raw).digest("hex");
+  const pointer = { bytes: raw.length, format: "issued-access-side/1", revision: 20, stamp };
+  writeFileSync(head, JSON.stringify(pointer));
+  writeFileSync(join(home, "read-access.json"), JSON.stringify({format: "issued-access/1", revision: 20, stamp}));
+  writeFileSync(join(home, "read-access.state.1.json"), raw);
+  let interrupt = false;
+  const f = fixture({ managed: true, requireIssued: true, stamp,
+    respond: () => { if (interrupt) writeFileSync(state, Buffer.alloc(raw.length, 98)); } });
+  t.after(async () => { await f.unload(); rmSync(home, {recursive: true}); });
+  const agent = f.bind("A", "A");
+  f.grants.set(agent, Object.freeze({ ...f.grants.get(agent), home, account: "site", subject: "u" }));
+  await assert.rejects(f.read(agent));
+  writeFileSync(state, raw);
+  assert.equal((await f.read(agent)).journal, "A");
+  for (const change of [{revision: 21}, {extra: 1}, {bytes: raw.length + 1}]) {
+    writeFileSync(head, JSON.stringify({...pointer, ...change}));
+    await assert.rejects(f.read(agent));
+  }
+  writeFileSync(head, JSON.stringify(pointer));
+  interrupt = true;
+  await assert.rejects(f.read(agent));
+});
+
 test("写入可附编目，角色仅由授权端提供", async () => {
   let args;
   const f = fixture({ write: true, indexed: true, open: a => { args = a; } });
