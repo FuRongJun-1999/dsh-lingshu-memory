@@ -151,7 +151,7 @@ def _receipt(path, root):
     return data
 
 
-def _review(files, verified, disposition, compare_partitions):
+def _review(files, verified, disposition, compare_partitions, compare_references):
     """功能名：把全量复验与导入前提逐项对齐。适用条件：整库回执已经逐字节重算。
     子功能：同一清单重建历史和依赖、复核身份去向，输出可对账的阻断原因。
     不适用条件：绕过实际审批、借抽样或文件名放行、代替独立切换验收。
@@ -161,7 +161,7 @@ def _review(files, verified, disposition, compare_partitions):
     from .plugins.legacy_readiness import Screening
 
     history, audit = scan(files)
-    inspection = Screening()
+    inspection = Screening(compare_references=compare_references)
     graph, evidence = network(files, history, screening=inspection)
     report = inspection.finish(graph, history)
     check(
@@ -208,6 +208,7 @@ def run(
     stop=None,
     receipts=(),
     compare_partitions=False,
+    compare_references=False,
 ):
     """功能名：冻结库预演、分段续跑和复验。适用条件：已备份并单独固定摘要。
     子功能：全目录核名，逐批读回，复验时重算且要求完整不重不漏。
@@ -219,6 +220,11 @@ def run(
         type(compare_partitions) is bool
         and (action == "review" or not compare_partitions),
         "partitions",
+    )
+    check(
+        type(compare_references) is bool
+        and (action == "review" or not compare_references),
+        "references",
     )
     replay = action in ("verify", "review")
     check(type(start) is int and type(receipts) in (list, tuple), "range")
@@ -265,7 +271,7 @@ def run(
         "written": 0,
     }
     return (
-        _review(files, verified, disposition, compare_partitions)
+        _review(files, verified, disposition, compare_partitions, compare_references)
         if action == "review"
         else verified
     )
@@ -291,6 +297,12 @@ def main():
         action="store_true",
         dest="compare_partitions",
         help="仅 review，另核对按会话与按日保存的预览分区，仍不授予激活资格。",
+    )
+    parser.add_argument(
+        "--references",
+        action="store_true",
+        dest="compare_references",
+        help="仅 review，按表头检查文档和代码的引用区间，不打开外部文件。",
     )
     parser.add_argument(
         "--receipt", action="append", type=Path, default=[], dest="receipts"
