@@ -182,6 +182,7 @@ class History:
         self.last_sig = "hmac1.genesis"
         self.kept = 0
         self.nodes = {}
+        self.evolution = None
         self.images = {}
         self.image_claims = defaultdict(set)
         self.actions = defaultdict(Counter)

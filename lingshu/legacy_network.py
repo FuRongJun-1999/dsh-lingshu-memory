@@ -17,7 +17,7 @@ def inspect(files):
     _, report = network(files, history)
     return dict(
         report,
-        format="legacy-network/1",
+        format="legacy-network/2",
         history_sha256=audit["sha256"],
         gaps=audit["gaps"],
         activation="BLOCK",
