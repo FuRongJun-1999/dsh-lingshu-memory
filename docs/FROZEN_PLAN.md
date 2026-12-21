@@ -114,3 +114,23 @@ python -B -m lingshu.legacy_import rollback --home HOME --ticket TICKET --scope 
 **验证方式**　`python -B -m unittest discover -s tests -p test_legacy_import.py`。安装包独立复核用临时账户及现场生成的三层资料。两进程并发申请同一批，逐件读回、撤权后跨连接复核，再回退两次。
 
 **运行表现**　11 项专项通过。32 件小批在独立 DSH 原生工具链中做了 50 次调用，含预期拒绝，逐件回查 32 件。另一组 4,096 件短文的两次并发写入分别新增 4,096 和 0 件，重开验收和撤回成功。未测试真实凭证、真实数据写入、停写切换、断电和跨机一致性。
+
+## 整库复核哪些条件同时成立
+
+在纯预演和真实小批审批之间运行下列命令。`RECEIPT` 指向本版覆盖全部文件的 `dry-run` 回执，不能用 `verify` 摘要或样本替代。分段预演需按顺序重复 `--receipt`，分批参数保持一致。
+
+```sh
+python -B -m lingshu.legacy_plan review --root COPY --manifest LIST --digest SHA --receipt RECEIPT
+```
+
+完整核对返回 `frozen-readiness/1` 和退出码 **3**，表示受控复核已结束，真实迁移仍阻断。退出码 **1** 表示输入或复验失败，不能引用局部结果。既有 `verify` 成功仍为 0。命令没有账户、批准、解密、目标或解除阻断入口。只可在持有人授权的静止副本操作。
+
+1. `verification` 重算每个文件和每批回执，结果可直接与独立 `verify` 比对。`disposition` 与总文件数配平。`events` 包含[历史缺口](FROZEN_HISTORY.md)。`relations` 由同一清单重建，保留有向边和撤回影响。
+2. `screening.identity` 逐件统计自我和锚点。无法解析先按坏头保管，已识别秘密或加密材料只保管，密级未知另核，其余仍需持有人逐件确认。各路径都不导入。`identity_overlap_ids` 只核可辨认的编号，不能排除坏头中的碰撞。
+3. `screening.field_map` 为每个固定字段给出原组、三层文件频次和首批处置。`stable_id` 绑定域和原号，`part_and_kind` 取部件和种类，`verified_binding_only` 必须对上外部身份。`retold_bounds` 保存旧角色和条件文字，`start_bound` 参与起点计算，`catalog_tags` 仅供检索。`must_have_no_targets` 只容许没有目标的声明，`access_checks`、`source_checks_only` 只作门槛或由原件摘要保留，不继承权限、核验状态和分数。`defer` 即使值是空也不可跳过。未知键只在 `unknown_field_files` 计件，键名、原值和主体均不出表。
+4. 各层 `remaining` 按 `step_order` 累计收窄。依次核对头部、旧号及层、当前允许密级、保护、原会话和归属、结构与原件大小、独立性、字段去向、仅有单次增写的历史形态。`blocked_by` 独立计量，可重叠。`combinations` 每件只计一次，能查出究竟只缺字段还是还缺历史。头部不可读的原件不猜其余维度。`would_require` 另列缺键外证和保护判据，禁止自动推定。
+5. `source_screen_remaining` 是仍有必要逐件查证的上限。即使没有观察到障碍，正文、原始增写归属及签名、当前时刻、历史覆盖、容量、新授权和持有人意愿仍需单独核验。`written` 恒为 0。无材料、无权限、无历史和未复核分别处理。另行核对 `scripts/migration_gate.py --stage S6`，不能用文件复验成功代替宿主切换资格。
+
+**验证方式**　`python -B -m unittest discover -s tests -p test_legacy_readiness.py`。验证前后不创建目标目录，损坏任一旁文件也要阻断。
+
+**运行表现**　6 项合成回归通过。逐字段去向和导入器白名单一致，跨批反证、未知字段、同号身份、撤回、坏头以及多条件交集均有反例。单件通过来源筛查的正例仍返回退出码 3。
