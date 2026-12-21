@@ -18,6 +18,7 @@ from .kernel.model import check, Rejected
 from .network_scan import network
 from .plugins.legacy_fields import category, ACTIVE, IDENTITY, parse_header
 from .plugins.legacy_intake import Approval, original
+from .plugins.legacy_origin import Origin
 
 MIB = frozen.CHUNK
 
@@ -62,7 +63,17 @@ def _check_copy(files, selected, issues):
     return chosen
 
 
-def prepare(root, manifest, checksum, home, approval, approval_digest):
+def prepare(
+    root,
+    manifest,
+    checksum,
+    home,
+    approval,
+    approval_digest,
+    *,
+    origin=None,
+    origin_digest=None,
+):
     """功能名：从头重算小批。适用条件：独立冻结清单、逐件审批和已签发账户。
     子功能：汇总缺口，重查同号、全域撤回和条件，模拟整笔提交与撤回。
     不适用条件：跳过一部分不合格原件写入其他原件，或把预演当成已发生。
@@ -82,6 +93,22 @@ def prepare(root, manifest, checksum, home, approval, approval_digest):
         "paths",
     )
     authorization = _approval(approval, approval_digest, checksum)
+    check((origin is None) == (origin_digest is None), "origin")
+    witness = None
+    if origin is not None:
+        origin = frozen.local(origin)
+        check(
+            not any(origin.resolve().is_relative_to(d.resolve()) for d in (root, home)),
+            "paths",
+        )
+        with origin.open("rb") as f:
+            evidence = f.read(4 * MIB + 1)
+        check(
+            len(evidence) <= 4 * MIB
+            and hashlib.sha256(evidence).hexdigest() == origin_digest,
+            "origin",
+        )
+        witness = Origin.read(loads(evidence), authorization, approval_digest)
     policy = load_policy(home, require_issued=True)
     binding = authorization.binding
     folder = scope_directory(home, binding.account, binding.scope)
@@ -91,7 +118,10 @@ def prepare(root, manifest, checksum, home, approval, approval_digest):
     issues = Counter()
     chosen = _check_copy(files, selected, issues)
     history, audit = scan(files, selected)
-    if audit["gaps"]:
+    covered = witness is not None and witness.covered(files, history, audit, selected)
+    if witness and witness.absent and not covered:
+        issues["absence_unconfirmed"] += 1
+    if audit["gaps"] and not covered:
         issues["history_gaps"] += 1
     graph, info = network(files, history)
     if info["counts"]["missing_id"] or info["counts"]["header_defer"]:
@@ -107,6 +137,12 @@ def prepare(root, manifest, checksum, home, approval, approval_digest):
         if old_id in graph.duplicates:
             issues["duplicate_id"] += 1
             continue
+        if any(
+            edge.kind in {"unknown", "opposite", "tension"}
+            for _, edge in graph.incoming.get(old_id, ())
+        ):
+            issues["incoming_challenge"] += 1
+            continue
         size += member.size
         if member.size > MIB or size > 32 * MIB:
             issues["capacity"] += 1
@@ -114,7 +150,9 @@ def prepare(root, manifest, checksum, home, approval, approval_digest):
         raw = frozen.checked(member, MIB)
         try:
             changes.append(
-                original(member, raw, old_id, authorization, policy, history, now)
+                original(
+                    member, raw, old_id, authorization, policy, history, now, witness
+                )
             )
         except Rejected as err:
             issues[str(err)] += 1
@@ -126,6 +164,7 @@ def prepare(root, manifest, checksum, home, approval, approval_digest):
         checked=len(changes),
         issues=issues,
         history_gaps=audit["gaps"],
+        witnessed_absences=len(witness.absent) if covered else 0,
         activation="BLOCK",
         written=0,
     )
@@ -138,6 +177,7 @@ def prepare(root, manifest, checksum, home, approval, approval_digest):
             str(home.resolve()),
             checksum,
             approval_digest,
+            *([origin_digest] if witness else []),
             audit["sha256"],
             [digest(asdict(c)) for c in changes],
         ]
@@ -172,6 +212,8 @@ def run(args):
         args.home,
         args.approval,
         args.approval_digest,
+        origin=args.origin,
+        origin_digest=args.origin_digest,
     )
     if args.mode in ("plan", "dry-run") or batch is None:
         return report
@@ -197,6 +239,8 @@ def main(argv=None):
                 part.add_argument("--" + name, type=Path, required=True)
             part.add_argument("--digest", required=True)
             part.add_argument("--approval-digest", required=True)
+            part.add_argument("--origin", type=Path)
+            part.add_argument("--origin-digest")
     args = parser.parse_args(argv)
     try:
         result = run(args)

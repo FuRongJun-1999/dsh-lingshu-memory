@@ -46,3 +46,23 @@ flowchart TD
 **验证方式**　运行 `python -B -m unittest discover -s tests -p test_migration_access.py`、`python -B -m unittest discover -s tests -p 'test_dsh*.py'` 和 `node --test tests/dsh_session.test.mjs`。旧预演增加保护分类后回执升级到 v2，要用同版本重新生成和核对。
 
 **运行表现**　合成账户 7 项迁移授权检查、39 项既有 Python DSH 回归及 19 项 Node 调度检查通过，含撤权重连、换主体、旧编号直读、读者扩容拒绝、版本交接中断和两端交付复核。未读取真实凭据、未为真实会话签发映射，未切换宿主。
+
+## 原版没有把完整身份写进表头时
+
+在两个固定旧版本中，增写审计行和节点表头可能留下不同字段。操作者、会话、所有者、工作区和租户必须分别核对。默认导入仍要求原件上完整五项。[小批导入](FROZEN_PLAN.md)可选 `--origin FILE --origin-digest SHA256`，两项必须同时提供，预演、写入、复验和续办均使用同一份外部归属文件。归属文件、审批单与源清单分别固定，均置于源和账户目录之外。
+
+| 外部归属表字段 | 含义 |
+|---|---|
+| `format` / `source` | `legacy-origin/1` 与经过核对的旧源码完整提交号。仅接受[静态盘点](LEGACY_ACTION_MAP.md)中的两版 |
+| `manifest` / `approval` | 原清单文件和逐件审批单文件的 SHA-256 |
+| `audit_check` | `holder_verified`，仅限持有人已经在旧端核验增写审计的情形。新端不读取旧密钥，此字段是外部声明 |
+| `items` | 逐件提供原文件 `sha256`、旧增写行原始字节含换行的 `add_line_sha256` 和 `missing` 数组。精确覆盖审批清单，不能挑选 |
+| `never_created` | 通常为空数组。只有能独立见证从空目录首次建库的封闭小批，才可以登记从未创建的可选日志类别 |
+
+`missing` 必须与该原件的缺键集合完全一致。只允许从已另行核实的 `binding.old` 补充 tenant、actor、owner、workspace 的缺键，不覆盖任何已有值，包括空值。会话必须在场。旧审计中的执行者、会话、旧角色与层级逐一核对。缺少这些证据时保持暂缓。两版的旧浮点秒转换为微秒时，起点向后、终点向前取整。旧访问信息只保留原始依据。
+
+`never_created` 仅能列举 `deletion`、`preimage_log`、`crypto`、`backfill`。保留原始 `history_gaps`，另外报告 `witnessed_absences`。要求全域只有核准的一批新增，签名字段在场、首行起点及相邻指针一致，全部原件和审计逐一对应，目录限制见 [Origin.covered](../lingshu/plugins/legacy_origin.py)。签名真假仍由持有人在旧端独立核实。任何撤回、坏行、轮转、被裁剪日志、其他业务记录或主审计缺失都会阻断。不能从“文件不存在”反推“从未创建”。
+
+**验证方式**　`python -B -m unittest discover -s tests -p test_legacy_origin.py`。另在两个旧提交上用 `MdCGOS.add` 向独立空目录分别生成三层原件，用旧端核验审计，冻结后以安装包和原生 DSH 工具复核，再从独立副本用旧端重新读取。
+
+**运行表现**　7 项专项通过。两版各 32 件，无独立说明时均暂缓。补齐合成来源证据后，两版分别完成 120 次工具调用，含预期拒绝。撤权和回退后原版各读回 32 件，每组 68 个源文件的摘要保持不变。未用真实人员资料，也未从真实旧库的缺失历史推断空表。

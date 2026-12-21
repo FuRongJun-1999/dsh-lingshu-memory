@@ -177,6 +177,9 @@ class History:
         )
         self.refs = defaultdict(list)
         self.attribution = {}
+        self.linked_adds = set()
+        self.initial_chain = True
+        self.last_sig = "hmac1.genesis"
         self.kept = 0
         self.nodes = {}
         self.images = {}
@@ -257,6 +260,12 @@ class History:
                     and {"layer", "actor", "session"} <= row.keys()
                 ):
                     self.attribution[ref] = (keys, digest([row[k] for k in keys]))
+                    if short(row.get("sig"), 512) and short(row.get("prev"), 512):
+                        self.linked_adds.add(ref)
+                        self.initial_chain &= (
+                            row["prev"] == self.last_sig and row["sig"] != self.last_sig
+                        )
+                        self.last_sig = row["sig"]
             self.refs[ref].append(
                 Location(
                     member.name,

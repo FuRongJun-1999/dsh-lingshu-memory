@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from ..kernel.ledger import canonical, digest
 from ..kernel.model import Change, Note, check, short
@@ -42,6 +42,10 @@ CONVERTIBLE = frozenset(
         "verification_state",
         "confidence",
         "merge_count",
+        "modality",
+        "access_count",
+        "last_access",
+        "evidence_count",
     )
 )
 
@@ -93,13 +97,16 @@ class Approval:
         return cls(manifest, binding, tuple(sorted(pairs)))
 
 
-def _at(value):
+def _at(value, *, end=False):
     """功能名：换算已确认时标。适用条件：固定为 UTC 纪元秒。
-    子功能：检查范围、单位和精度。不适用条件：把毫秒或缺省时间当成秒。
+    子功能：秒转微秒，起点向后取整、终点向前取整。不适用条件：把毫秒或缺省时间当成秒。
     """
     check(type(value) in (float, int) and 0 <= value < 7258118400, "time")
     point = datetime.fromtimestamp(value, timezone.utc)
-    check(point.timestamp() == value, "time")
+    if end and point.timestamp() > value:
+        point -= timedelta(microseconds=1)
+    if not end and point.timestamp() < value:
+        point += timedelta(microseconds=1)
     return point
 
 
@@ -111,6 +118,15 @@ def _present(fm):
     check(not fm.keys() - CONVERTIBLE, "unmapped")
     check(fm.get("role") in (None, "user", "assistant"), "role")
     check(fm.get("lifecycle_state") == "active", "state")
+    check(fm.get("modality", "text") == "text", "modality")
+    check(
+        type(fm.get("access_count", 0)) is int and fm.get("access_count", 0) >= 0,
+        "access_count",
+    )
+    check(
+        type(fm.get("evidence_count", 0)) is int and fm.get("evidence_count", 0) == 0,
+        "evidence_count",
+    )
     check(
         type(fm.get("merge_count", 0)) is int and fm.get("merge_count", 0) == 0, "merge"
     )
@@ -138,20 +154,30 @@ def _present(fm):
     return tuple(tags + aliases)
 
 
-def original(member, raw, old_id, approval, policy, history, now):
+def original(member, raw, old_id, approval, policy, history, now, origin=None):
     """功能名：把一件已核实的旧材料转成可查转述。适用条件：完整冻结原件和外部确认。
     子功能：核对旧增写摘要、正文和全部来源，保留边界文字，不赋予推理根资格。
     不适用条件：导入隔离摘录、无身份记录、密文、受保护内容或用旧审查代替新验证。
     """
     layer = category(member.name)
     check(layer in ACTIVE and len(raw) == member.size, "source")
-    fm = parse_header(raw)
+    source_header = parse_header(raw)
+    fm = (
+        origin.overlay(member, source_header, old_id, approval, history)
+        if origin
+        else source_header
+    )
     check(fm.get("id") == old_id and fm.get("layer") == layer, "source")
     verdict = review(layer, fm, approval.binding, policy)
     check(verdict == "access_checked", verdict)
     check(fm["sensitivity"] in ("public", "internal"), "private_hold")
-    item = shape(layer, fm)
+    item = shape(layer, source_header)
     check(not item.flags and not item.edges, "conditions")
+    context = canonical([fm["condition_space"], fm["non_applicable_conditions"]])
+    check(
+        not any(mark in context for mark in ("骨架锚点", "待填充", "骨架节点")),
+        "conditions",
+    )
     tags = _present(fm)
     trace = history.nodes.get(old_id)
     check(
@@ -178,9 +204,16 @@ def original(member, raw, old_id, approval, policy, history, now):
         == trace.payload,
         "payload",
     )
-    start, end = map(_at, fm["condition_space"]["time_window"])
-    created = _at(fm["created_at"])
-    check(start <= now < end and created <= _at(evidence[0].time) <= now, "time")
+    lower, upper = fm["condition_space"]["time_window"]
+    start, end = _at(lower), _at(upper, end=True)
+    created = _at(fm.get("created_at"))
+    check(
+        start <= now < end
+        and fm["created_at"] <= evidence[0].time
+        and created <= _at(evidence[0].time) <= now
+        and _at(fm.get("last_access", 0)) <= now,
+        "time",
+    )
     locator = digest(
         [
             approval.manifest,
