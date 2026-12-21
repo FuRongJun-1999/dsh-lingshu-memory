@@ -2,6 +2,7 @@
 
 import hashlib
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check, key
@@ -31,6 +32,28 @@ class Policy:
     withdrawn: dict[str, frozenset[str]]
     issued: bool
     ceilings: dict[str, frozenset[str]]
+
+
+def scope_directory(home, domain, scope):
+    """功能名：定位独立发布库。
+    适用条件：宿主指定域、发布根目录和一个已授权范围。
+    子功能：区分域、范围类型及对象，目录与任何私有会话分开。
+    不适用条件：编号不能证明成员资格，也不从域名推断公开权限。
+    """
+    check(
+        isinstance(home, Path)
+        and home.is_absolute()
+        and key(domain)
+        and type(scope) is str,
+        "binding",
+    )
+    kind, _, subject = scope.partition(":")
+    check(
+        scope == "public" or (kind in ("shared", "project", "self") and key(subject)),
+        "binding",
+    )
+    digest = hashlib.sha256(f"{domain}:{scope}".encode()).hexdigest()
+    return home / ("scope-" + digest)
 
 
 def _keys(items):

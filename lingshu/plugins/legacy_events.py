@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 from ..kernel.model import check, short
+from ..kernel.ledger import digest
 from .graph_format import finite_number
 
 GROUPS = {
@@ -175,6 +176,7 @@ class History:
             "selection",
         )
         self.refs = defaultdict(list)
+        self.attribution = {}
         self.kept = 0
         self.nodes = {}
         self.images = {}
@@ -225,6 +227,36 @@ class History:
             self.gaps["missing_image"] += 1
         if ref in self.selected:
             check(self.kept < MAX_REFS, "capacity")
+            if effect == "addition":
+                fields = (
+                    "layer",
+                    "actor",
+                    "session",
+                    "role",
+                    "owner",
+                    "tenant",
+                    "workspace",
+                    "sensitivity",
+                )
+                # 只为选中的增写保留归属摘要。明确退化的签名或未识别参数不进入可转换集合。
+                allowed = {
+                    "t",
+                    "op",
+                    "id",
+                    "payload_hash",
+                    "prev",
+                    "sig",
+                    "harness",
+                    "unit",
+                    "clearance",
+                    *fields,
+                }
+                keys = tuple(k for k in fields if k in row)
+                if (
+                    not row.keys() - allowed
+                    and {"layer", "actor", "session"} <= row.keys()
+                ):
+                    self.attribution[ref] = (keys, digest([row[k] for k in keys]))
             self.refs[ref].append(
                 Location(
                     member.name,

@@ -9,7 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .adapters.dsh_access import current
-from .adapters.issued_access import HEAD, TABLE
+from .adapters import import_receipt
+from .adapters.issued_access import HEAD, TABLE, scope_directory
 from .adapters.journal import local_store
 from .dsh_read import (
     Reader,
@@ -44,28 +45,6 @@ def directory(home, session):
     """
     check(home.is_absolute() and key(session), "binding")
     return home / hashlib.sha256(session.encode()).hexdigest()
-
-
-def scope_directory(home, domain, scope):
-    """功能名：定位独立发布库。
-    适用条件：宿主指定域、发布根目录和一个已授权范围。
-    子功能：区分域、范围类型及对象，目录与任何私有会话分开。
-    不适用条件：编号不能证明成员资格，也不从域名推断公开权限。
-    """
-    check(
-        isinstance(home, Path)
-        and home.is_absolute()
-        and key(domain)
-        and type(scope) is str,
-        "binding",
-    )
-    kind, _, subject = scope.partition(":")
-    check(
-        scope == "public" or (kind in ("shared", "project", "self") and key(subject)),
-        "binding",
-    )
-    digest = hashlib.sha256(f"{domain}:{scope}".encode()).hexdigest()
-    return home / ("scope-" + digest)
 
 
 class Channel:
@@ -188,6 +167,21 @@ class Channel:
         )
         self._static_only()
         return result
+
+
+def _bound_publication(home, scope, folder, access):
+    """功能名：按本轮授权绑定可查转述。适用条件：受管发布范围。
+    子功能：仅签发版可读，核对授权摘要、范围、原始提交和当前末端。
+    不适用条件：凭来源字符串开放转述、读取其他账户或绕过事实核验。
+    """
+    engine = _open_engine(folder)
+    if access.issued:
+        row = import_receipt.read(home, folder.name.removeprefix("scope-"))
+        if row and row.state == "ready" and row.stamp == access.stamp:
+            log = engine.store.read()
+            ids = import_receipt.imported(row, log)
+            return Source(scope, folder.name, engine, log.head, ids)
+    return Source(scope, folder.name, engine)
 
 
 class ManagedChannel:
@@ -446,7 +440,8 @@ class ManagedChannel:
             args = {"query": args["query"]}
         paths = [scope_directory(self.home, self.account, s) for s in access.scopes]
         publications = tuple(
-            Source(s, p.name, _open_engine(p)) for s, p in zip(access.scopes, paths)
+            _bound_publication(self.home, s, p, access)
+            for s, p in zip(access.scopes, paths)
         )
         private = Source("session:" + self.session, self.source, self.engine)
         result, state = self._reader.page(

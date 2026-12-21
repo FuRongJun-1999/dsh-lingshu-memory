@@ -1,0 +1,446 @@
+"""用临时账户、孤立的合成副本和真实账本测试导入。"""
+
+import hashlib
+import io
+from contextlib import redirect_stdout
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+from test_frozen_plan import Copy, markdown
+from test_migration_access import authority
+from lingshu.adapters import issued_access as access, import_receipt as receipts
+from lingshu.adapters.journal import local_store
+from lingshu.dsh_mcp import ManagedChannel, directory, scope_directory
+from lingshu.import_run import transfer, rollback
+from lingshu.kernel import Horizon, Change, Note, Engine, Rejected
+from lingshu.kernel.ledger import canonical, loads
+from lingshu.legacy_import import main, prepare
+from lingshu.plugins.legacy_fields import LOGS
+from lingshu.plugins.legacy_authority import record_id
+from lingshu.plugins.search import builtins
+
+
+class SourceCopy(Copy):
+    def setUp(self):
+        """功能名：创建受管账户。适用条件：临时目录。子功能：分离会话和发布范围。不适用条件：真实宿主。"""
+        super().setUp()
+        self.home = self.lab / "home"
+        self.home.mkdir(mode=0o700)
+        for session in ("s", "t"):
+            path = directory(self.home, session)
+            path.mkdir(mode=0o700)
+            local_store(path, create=True)
+        self.policy = access.issue(self.home, authority(), expected=None)
+        self.scope = "project:P"
+        self.folder = scope_directory(self.home, "site", self.scope)
+        self.old = dict(
+            tenant="tenant",
+            actor="operator",
+            owner="source",
+            session="c",
+            workspace="W",
+        )
+        self.items = []
+        self.events = []
+        self.approval = self.lab / "approval"
+
+    def item(self, i=0, *, body=None, selected=True, **extra):
+        """功能名：现场合成原件和审计。适用条件：临时副本。子功能：允许独立改条件。不适用条件：真实规范生成。"""
+        fm = dict(
+            self.old,
+            id="old-" + str(i),
+            layer="knowledge",
+            protected=False,
+            importance=0.3,
+            created_at=1000,
+            lifecycle_state="active",
+            sensitivity="internal",
+            condition_space={
+                "time_window": [900, 7000000000],
+                "observation_position": "室内",
+                "observation_tool": "温度计",
+                "existence_constraint": "样品在场",
+            },
+            non_applicable_conditions=["室外"],
+            edges=[],
+            aliases=["云雀温度"],
+            tags=["天气"],
+            verification_state="verified",
+            positive_evidence=3,
+            negative_evidence=0,
+        )
+        fm.update(extra)
+        body = body or f"第{i}组云雀合成读数。"
+        raw = markdown(**fm).replace(b"private-body-marker", body.encode())
+        self.put(f"{fm['layer']}/{i}.md", raw)
+        if selected:
+            self.items.append(dict(id=fm["id"], sha256=hashlib.sha256(raw).hexdigest()))
+        self.events.append(
+            dict(
+                t=1005,
+                id=fm["id"],
+                op="add",
+                layer=fm["layer"],
+                actor=fm["actor"],
+                session=fm["session"],
+                role=fm.get("role"),
+                payload_hash=hashlib.sha1(
+                    body.encode(), usedforsecurity=False
+                ).hexdigest()[:12],
+            )
+        )
+
+    def finish(self, **logs):
+        """功能名：冻结审批。适用条件：各表内容已知。子功能：单独固定授权摘要。不适用条件：从旧头授权。"""
+        for path, group in LOGS.items():
+            rows = logs.get(group, self.events if group == "audit" else [])
+            self.put(path, b"".join((canonical(e) + "\n").encode() for e in rows))
+        self.seal()
+        binding = dict(
+            old=self.old,
+            account="site",
+            subject="u",
+            session="s",
+            scope=self.scope,
+            readers=["s"],
+            stamp=self.policy.stamp,
+        )
+        self.approved = dict(
+            format="legacy-approval/1",
+            binding=binding,
+            manifest=self.inputs[-1],
+            purpose="reference_only",
+            time_unit="unix-seconds-utc",
+            items=self.items,
+        )
+        self.approve()
+
+    def approve(self):
+        """功能名：写临时审批。适用条件：测试。子功能：取得审批文件摘要。不适用条件：实际签发。"""
+        raw = canonical(self.approved).encode()
+        self.approval.write_bytes(raw)
+        self.args = (
+            *self.inputs,
+            self.home,
+            self.approval,
+            hashlib.sha256(raw).hexdigest(),
+        )
+
+    def batch(self, count=1):
+        """功能名：准备一批。适用条件：合成文件。子功能：跨三层核对。不适用条件：多范围授权。"""
+        for i in range(count):
+            self.item(i, layer=("knowledge", "structural", "contextual")[i % 3])
+        self.finish()
+        batch, plan = prepare(*self.args)
+        self.assertEqual(plan["status"], "PLANNED", plan)
+        self.assertFalse(self.folder.exists())
+        return batch
+
+    def lookup(self, term="云雀", **options):
+        """功能名：重开受管通道。适用条件：已签发合成身份。子功能：普通检索。不适用条件：静态读取。"""
+        channel = ManagedChannel(
+            self.home, "s", "site", "u", require_issued=True, **options
+        )
+        return channel.call("memory_read", dict(query=term))["hits"]
+
+
+class Transfers(SourceCopy):
+    def test_round_trip(self):
+        """功能名：小批全流程。适用条件：32 份合成件。子功能：查询、验收、续办、撤回。不适用条件：生产切换。"""
+        b = self.batch(32)
+        self.assertEqual(transfer(b, "apply", b.ticket)["written"], 32)
+        for mode in ("apply", "resume", "verify"):
+            rebased, info = prepare(*self.args)
+            self.assertEqual(info["ticket"], b.ticket)
+            self.assertEqual(transfer(rebased, mode, b.ticket)["written"], 0)
+        log = local_store(self.folder).read()
+        self.assertEqual(len(log.commits), 1)
+        self.assertEqual(log.lookup("load-" + b.ticket)["status"], "committed")
+        self.assertEqual(len(self.lookup()), 5)
+        self.assertTrue(self.lookup(indexed=True))
+        self.assertEqual(len(self.lookup("第8组")), 1)
+        hit = self.lookup("第8组")[0]
+        self.assertEqual(hit["part"], "diary")
+        self.assertEqual(hit["origin"], "retold")
+        self.assertIn("室外", hit["content"])
+        self.assertNotIn("old-", canonical(hit))
+        self.assertFalse(
+            ManagedChannel(self.home, "t", "site", "v").call(
+                "memory_read", dict(query="云雀")
+            )["hits"]
+        )
+        self.assertEqual(rollback(self.home, b.scope, b.ticket)["written"], 32)
+        self.assertEqual(rollback(self.home, b.scope, b.ticket)["written"], 0)
+        self.assertFalse(self.lookup())
+        self.assertEqual(len(local_store(self.folder).read().commits), 2)
+        with self.assertRaises(Rejected):
+            transfer(b, "resume", b.ticket)
+
+    def test_grant_and_known_time(self):
+        """功能名：分别核验当时和今天。适用条件：模拟撤权。子功能：原号、分页和换会话。不适用条件：真实认证。"""
+        b = self.batch(7)
+        transfer(b, "apply", b.ticket)
+        reader = ManagedChannel(self.home, "s", "site", "u", require_issued=True)
+        page = reader.call("memory_read", {"query": "云雀"})
+        hit = page["hits"][0]
+        self.assertEqual(reader.call("memory_get", dict(id=hit["id"]))["hits"], [hit])
+        self.assertFalse(reader.call("memory_get", dict(id="old-1"))["hits"])
+        self.assertEqual(
+            len(reader.call("memory_next", {"cursor": page["cursor"]})["hits"]), 2
+        )
+        earlier = datetime.fromtimestamp(2000, timezone.utc).isoformat()
+        now = datetime.now(timezone.utc).isoformat()
+
+        def seen(at):
+            """功能名：回到指定时点。适用条件：测试。子功能：固定生效日。不适用条件：补造历史。"""
+            return reader.call(
+                "memory_history", dict(query="云雀", valid_at=earlier, known_by=at)
+            )["hits"]
+
+        self.assertFalse(seen(earlier))
+        self.assertTrue(seen(now))
+        self.assertFalse(self.lookup(selection={}))
+        only = record_id("tenant", "old-2")
+        self.assertEqual(len(self.lookup(selection={self.scope: {only}})), 1)
+        cursor = reader.call("memory_read", dict(query="云雀"))["cursor"]
+        access.issue(
+            self.home,
+            authority(revision=2, withdrawn={self.scope: ["old-0"]}),
+            expected=b.stamp,
+        )
+        with self.assertRaises(Rejected):
+            reader.call("memory_next", {"cursor": cursor})
+        self.assertFalse(reader.call("memory_get", dict(id=hit["id"]))["hits"])
+        self.assertFalse(seen(now))
+        self.assertFalse(self.lookup())
+        with self.assertRaises(Rejected):
+            transfer(b, "verify", b.ticket)
+        self.assertEqual(rollback(self.home, b.scope, b.ticket)["written"], 7)
+
+    def test_unconfirmed_and_unrelated(self):
+        """功能名：拒绝旧材料支撑新事实。适用条件：已有新写入。子功能：检查后写隔离和回退冲突。不适用条件：清除新库。"""
+        b = self.batch()
+        transfer(b, "apply", b.ticket)
+        store = local_store(self.folder)
+        engine = Engine(store, store.scope, builtins())
+        old = store.read().commits[0].changes[0].note
+        now = datetime.now(timezone.utc)
+        claim = Note(
+            "a",
+            "library",
+            "claim",
+            "合成",
+            "只有旧证明",
+            "分类",
+            now,
+            "new",
+            paths=((old.id,),),
+        )
+        extra = Note(
+            "b",
+            "library",
+            "claim",
+            "其他",
+            "云雀复制材料",
+            "分类",
+            now,
+            old.source,
+            origin="retold",
+            role="review",
+            complete=False,
+        )
+        new = Note(
+            "c", "library", "claim", "新件", "后续合法写入", "分类", now, "later"
+        )
+        engine.submit(
+            tuple(Change("add", note=n) for n in (claim, extra, new)),
+            expected=store.read().head,
+            token="new",
+            known=now,
+        )
+        view = engine.snapshot(Horizon(now, now))
+        self.assertFalse(old.root)
+        self.assertNotIn(old.id, view.readable())
+        self.assertNotIn("a", view.positive)
+        self.assertEqual(len(self.lookup()), 1)
+        self.assertFalse(self.lookup("复制材料"))
+        self.assertFalse(self.lookup("只有旧证明"))
+        before = store.read().head
+        with self.assertRaises(Rejected):
+            rollback(self.home, b.scope, b.ticket)
+        self.assertEqual(store.read().head, before)
+        self.assertTrue(self.lookup("后续合法写入"))
+        with self.assertRaises(Rejected):
+            transfer(b, "verify", b.ticket)
+
+    def test_interruption_after_commit(self):
+        """功能名：提交后中断。适用条件：意图已持久化。子功能：关闭交付直到再次验证。不适用条件：掉电。"""
+        b = self.batch()
+        with (
+            patch("lingshu.import_run._verify", side_effect=OSError),
+            self.assertRaises(OSError),
+        ):
+            transfer(b, "apply", b.ticket)
+        self.assertEqual(len(local_store(self.folder).read().commits), 1)
+        self.assertFalse(self.lookup())
+        with self.assertRaises(Rejected):
+            transfer(b, "verify", b.ticket)
+        self.assertEqual(transfer(b, "resume", b.ticket)["written"], 0)
+        self.assertEqual(len(self.lookup()), 1)
+        with (
+            patch.object(receipts, "save", side_effect=OSError),
+            self.assertRaises(OSError),
+        ):
+            rollback(self.home, b.scope, b.ticket)
+        self.assertFalse(self.lookup())
+        self.assertEqual(rollback(self.home, b.scope, b.ticket)["written"], 0)
+
+    def test_cancel_before_commit(self):
+        """功能名：未提交先取消。适用条件：进程中断。子功能：空目标不可重启。不适用条件：用户自行清理。"""
+        b = self.batch()
+        with self.assertRaises(Rejected):
+            transfer(b, "resume", b.ticket)
+        with (
+            patch("lingshu.import_run._write", side_effect=OSError),
+            self.assertRaises(OSError),
+        ):
+            transfer(b, "apply", b.ticket)
+        with self.assertRaises(Rejected):
+            rollback(self.home, b.scope, "0" * 64)
+        self.assertEqual(rollback(self.home, b.scope, b.ticket)["status"], "CANCELLED")
+        with self.assertRaises(Rejected):
+            transfer(b, "apply", b.ticket)
+        self.assertFalse(self.folder.exists())
+
+    def test_guard_inputs(self):
+        """功能名：锁定范围和所有原件。适用条件：预演后换文件。子功能：拒绝暂缓与已有目录。不适用条件：目录接管。"""
+        b = self.batch()
+        with self.assertRaises(Rejected):
+            transfer(b, "apply", "a" * 64)
+        with self.assertRaises(Rejected):
+            prepare(*self.inputs, self.root, *self.args[-2:])
+        self.approved["binding"]["subject"] = "other"
+        with self.assertRaises(Rejected):
+            self.approval.write_bytes(canonical(self.approved).encode())
+            prepare(*self.args)
+        self.approve()
+        self.assertIsNone(prepare(*self.args)[0])
+        self.folder.mkdir()
+        with self.assertRaises(Rejected):
+            transfer(b, "apply", b.ticket)
+        self.assertFalse(any(self.folder.iterdir()))
+        path = self.root / "knowledge/0.md"
+        path.write_bytes(path.read_bytes().replace("云雀".encode(), "棕熊".encode()))
+        with self.assertRaises(Rejected):
+            prepare(*self.args)
+
+    def test_whole_batch_defer(self):
+        """功能名：不挑好件偷跑。适用条件：同批有反证或未映射字段。子功能：保留各类理由。不适用条件：放宽身份。"""
+        self.item()
+        for i, props in enumerate(
+            (
+                dict(negative_evidence=2),
+                dict(depends_on=["old-0"]),
+                dict(protected=True),
+                dict(sensitivity="secret"),
+                dict(unexpected="none"),
+                dict(doc_ref={}),
+                dict(actor="other"),
+                dict(merge_count=1),
+                dict(lifecycle_state="merged"),
+                dict(body="<!-- mdcg-enc:v1:synthetic -->"),
+                dict(condition_space={}),
+                dict(body="x" * 16001),
+                dict(sensitivity="private"),
+                dict(layer="self"),
+            ),
+            1,
+        ):
+            self.item(i, **props)
+        self.finish()
+        batch, out = prepare(*self.args)
+        self.assertIsNone(batch)
+        self.assertEqual((out["selected"], out["checked"], out["written"]), (15, 1, 0))
+        self.assertFalse(self.folder.exists())
+        for key in (
+            "secret_hold",
+            "conditions",
+            "sealed_hold",
+            "content",
+            "unmapped",
+            "old_identity_defer",
+            "state",
+            "merge",
+        ):
+            self.assertIn(key, out["issues"])
+        self.assertNotIn("synthetic", canonical(out))
+
+    def test_deleted_and_reused(self):
+        """功能名：撤回和同号均不导入。适用条件：多层。子功能：识别原件冲突。不适用条件：跨域裁决。"""
+        self.item()
+        self.item(1)
+        self.item(2, id="old-1", layer="structural", selected=False)
+        self.item(3)
+        self.events[-1]["payload_hash"] = "different"
+        self.finish(deletion=[dict(t=1006, id="old-0")])
+        batch, report = prepare(*self.args)
+        self.assertIsNone(batch)
+        self.assertEqual(
+            report["issues"], {"history": 1, "duplicate_id": 1, "payload": 1}
+        )
+
+    def test_incomplete_history(self):
+        """功能名：未知事件阻断整笔。适用条件：批外操作。子功能：检查退出状态和摘要。不适用条件：重建删失历史。"""
+        self.item()
+        self.events.append(dict(t=1006, id="other", op="unregistered"))
+        self.finish()
+        with redirect_stdout(io.StringIO()) as out:
+            code = main(
+                [
+                    "dry-run",
+                    "--home",
+                    str(self.home),
+                    "--root",
+                    str(self.root),
+                    "--manifest",
+                    str(self.manifest),
+                    "--digest",
+                    self.inputs[-1],
+                    "--approval",
+                    str(self.approval),
+                    "--approval-digest",
+                    self.args[-1],
+                ]
+            )
+        self.assertEqual(code, 2)
+        self.assertEqual(loads(out.getvalue())["issues"]["history_gaps"], 1)
+        self.assertNotIn("unregistered", out.getvalue())
+        self.assertNotIn("云雀", out.getvalue())
+        self.assertFalse(self.folder.exists())
+
+    def test_wrong_audit_and_other_account(self):
+        """功能名：拒绝不同来源的同文。适用条件：合成账户。子功能：旧角色、会话和新账户。不适用条件：手工裁决。"""
+        for i in range(4):
+            self.item(i, role="user")
+        self.events[0]["actor"] = "somebody"
+        self.events[1]["session"] = "different"
+        self.events[2]["role"] = "assistant"
+        self.events[3]["chain"] = "AUDIT_KNOWN_DEGRADED"
+        self.finish()
+        self.assertEqual(prepare(*self.args)[1]["issues"], {"audit_origin": 4})
+        with self.assertRaises(Rejected):
+            ManagedChannel(self.home, "s", "another", "u", require_issued=True)
+
+    def test_origin_not_enough(self):
+        """功能名：来源文字不授权。适用条件：合法账本缺回执。子功能：拒绝把人工复制内容当成迁移。不适用条件：新内容认证。"""
+        b = self.batch()
+        self.folder.mkdir(mode=0o700)
+        store = local_store(self.folder, create=True)
+        store.write(
+            b.changes,
+            expected=store.read().head,
+            token="load-" + b.ticket,
+            known=datetime.now(timezone.utc),
+        )
+        self.assertFalse(self.lookup())
+        self.assertIsNone(prepare(*self.args)[0])

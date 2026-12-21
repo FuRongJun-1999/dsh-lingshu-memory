@@ -64,3 +64,47 @@ python -B -m lingshu.legacy_plan verify --root COPY --manifest LIST --digest SHA
 ## 跨批历史证据
 
 第三版回执把密级审计归档独立列为 `crypto_archive`，与操作审计一样留作证据。第三版须重新生成预演和复核回执。单独运行[历史复核](FROZEN_HISTORY.md)定位不能跨越的证据缺口。
+
+## 受管范围小批导入
+
+此入口写入灵枢 1.0 的 `journal.json`，使用正常账本提交与撤回。合格旧原件可以在已签发的受管 DSH 通道中查阅，不能充当已验证事实、指令或个人身份。当前结论限独立范围，生产切换仍为 `BLOCK`。P4 摘录保持隔离。
+
+### 一、输入和决定
+
+持有人先完成[副本预演](FROZEN_PLAN.md)、[授权核对](MIGRATION_ACCESS.md)和[历史复核](FROZEN_HISTORY.md)。在可信本机、静止副本上操作。使用专门的测试账户目录，先通过 `issue` 发布读者，给对应会话建独立空账本。目标发布范围由审批单和已签发账户共同确定，首次提交前该范围目录必须不存在。副本、账户根和两份外部清单彼此独立。只在本地传递逐件审批单，命令行回执中没有正文、原号、人员或路径。
+
+| 审批单字段 | 规则 |
+|---|---|
+| `format` / `purpose` / `time_unit` | 分别为 `legacy-approval/1`、`reference_only`、`unix-seconds-utc`，由持有人确认时间含义和展示边界 |
+| `manifest` | 独立核对的冻结清单文件 SHA-256，与命令行一致 |
+| `binding` | 见 [Binding.from_data](../lingshu/plugins/legacy_authority.py)。`old` 包含 tenant、actor、owner、session、workspace。另给 account、subject、session、scope、readers、stamp。缺失保护位另需旧保护规则摘要 |
+| `items` | 数组，每项只有 `id` 和 `sha256`。逐份批准原始 Markdown 完整字节，编号和摘要都不可重复 |
+
+目前仅纳入三层候选目录中明确活跃、无保护、公开或内部级的独立原件。只能进入审批指定的项目、共享或本人范围，不允许扩大到公共库。私密、秘密、自我、锚点、密文和不明状态暂缓。撤回优先。要求唯一增写，审计层、角色、执行者与会话须一致。按旧算法复算正文校验位，另核对逐件清单和原始行位置。不会请求旧密钥或替持有人验证旧签名。摘要只能固定已批准的输入，无法证明来源真实或历史从未缺失。
+
+### 二、如何保留原件和边界
+
+- 旧域及编号确定新编号。`source` 摘要绑定冻结清单、相对位置、文件字节摘要、完整头摘要、原增写文件和行号、行摘要、动作与时刻。重新运行 `verify` 必须从原副本重算。原号对照、原件和审批单需随备份独立保管。
+- 语境层进入日记，知识和结构层进入图书馆。正文前列出转述标记、条件、排除项、原层和已核对的旧角色。换行规范为 LF。别名和标签作为元数据保留。新获知时间从导入意图取值，旧创建日不能代替新获知日。
+- [可转换字段清单](../lingshu/plugins/legacy_intake.py)小于盘点词表。旧验证和权重仅保留来源依据。存在依赖、反证、合并、未知字段、身份不明、缺日志或不能完整展示时暂缓。一次申请中有一件不合格，整笔不写。单件最多 1 MiB，转述连同说明至多 16,000 字符。一次 1 至 4,096 件，选定输入至多 32 MiB，另须在账本 32 MiB 上限内留出撤回空间。当前每个新范围只接受一笔初始导入。
+
+### 三、如何复验和回退
+
+以下是参数范式。`COPY`、`LIST`、`HOME`、`REVIEW` 均为独立本机绝对路径。`SHA` 和 `APPROVAL` 分别为清单与审批单的独立摘要。四个涉及源的动作均重读副本，不能以昨天的预演跳过今天的复核。
+
+```text
+python -B -m lingshu.legacy_import dry-run --root COPY --manifest LIST --digest SHA --home HOME --approval REVIEW --approval-digest APPROVAL
+python -B -m lingshu.legacy_import apply   --root COPY --manifest LIST --digest SHA --home HOME --approval REVIEW --approval-digest APPROVAL --ticket TICKET
+python -B -m lingshu.legacy_import verify  --root COPY --manifest LIST --digest SHA --home HOME --approval REVIEW --approval-digest APPROVAL --ticket TICKET
+python -B -m lingshu.legacy_import resume  --root COPY --manifest LIST --digest SHA --home HOME --approval REVIEW --approval-digest APPROVAL --ticket TICKET
+python -B -m lingshu.legacy_import rollback --home HOME --ticket TICKET --scope SCOPE
+```
+
+1. `plan` 和 `dry-run` 同义，不写目标。仅 `PLANNED` 会给出后续使用的 `ticket` 和 `scope` 摘要。`DEFER` 退出码 2，保留问题计数。异常 `BLOCK` 退出码 1，写入情况按未知处理。
+2. 固定首批意图后用同一令牌提交。复开核对成功才标为可查。失败保留意图，用同参 `resume` 复核，不生成新令牌。申请对应的源、账户、读者或版本改变须重新审阅。`verify` 只检查，不补办。
+3. 已签发的受管 `memory_read`、`memory_next`、`memory_get`、`memory_history` 按原有范围、选择集、历史与当前交集查证。新入口额外要求首批回执、授权版、账本头和有效状态一致。授权表换版时整批转述停止交付，当前不自动续权。普通推理、静态通道和 P4 均没有增加权限。
+4. `rollback` 校验意图和账本，追加整批撤回，重复调用不重复写。未提交时可取消。后续另有新写入时停下，交给持有人另行核对。保留原有审计，不能当作物理删除。此动作不触及旧源，不会更改任何宿主配置。
+
+**验证方式**　`python -B -m unittest discover -s tests -p test_legacy_import.py`。安装包独立复核用临时账户及现场生成的三层资料。两进程并发申请同一批，逐件读回、撤权后跨连接复核，再回退两次。
+
+**运行表现**　11 项专项通过。32 件小批在独立 DSH 原生工具链中做了 50 次调用，含预期拒绝，逐件回查 32 件。另一组 4,096 件短文的两次并发写入分别新增 4,096 和 0 件，重开验收和撤回成功。未测试真实凭证、真实数据写入、停写切换、断电和跨机一致性。
