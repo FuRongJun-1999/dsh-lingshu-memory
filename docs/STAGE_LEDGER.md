@@ -206,3 +206,4 @@
 | stage-0.2-v167 | bf4e4064c349af4ff2bfdeb8df49dff9cef986da | 1779 | I0 | NOT_RUN/BLOCK | #167 依据图布局与试算脱离页面，按需加载。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v168 | 49a3869212f88cec415a684425619983158cd228 | 1779 | I0 | NOT_RUN/BLOCK | #168 目录和笔记只缩写可区分的编号，编目详情保留完整编号。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v169 | f174dca64bee3cd7db4fd0e0054ca115a3c6b175 | 1779 | I0 | NOT_RUN/BLOCK | #169 笔记和编目保留回执编号，列表等待新草稿关闭。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
+| stage-0.2-v170 | 3d55b2a28d337c5de6c9fb91059bebaacc9c6296 | 1783 | I0 | NOT_RUN/BLOCK | #170 执行人姓名边界与否定复核，合成题型能随仓复跑。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |

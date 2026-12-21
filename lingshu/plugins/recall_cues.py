@@ -100,7 +100,8 @@ _TASK = re.compile(
     r"(?:^|[ 的是由])(?:是由|是|由)?((?:(?![是谁由的])[一-鿿]){2,6}) *(负责|提交|审核|主持|承办|办理)"
 )
 _DENIAL = re.compile(
-    r"(?:不(?:曾|再|会|应|该|能)?|没(?:有)?|未(?:曾)?|非|无[须需])是*(?:交由|由|让)?$"
+    r"(?:不(?:曾|再|会|应|该|能|得|用)?|没(?:有|能)?|未(?:曾|能)?|非|无[须需])"
+    r"是*(?:安排)?(?:交由|由|让|被)?$"
 )
 _PURPOSE = re.compile(r"(?:用于|用来)([一-鿿]{2,12}?)的")
 _BREAK = re.compile(r"[,。!?;、\n]|(?<![0-9a-z])\.+(?![0-9a-z])")
@@ -135,6 +136,27 @@ def _assigned(clause, actor, action):
     if lead and not lead.endswith((" ", "由", "让", "是", ":")):
         return False
     return not _DENIAL.search(lead.replace(" ", ""))
+
+
+def _for_purpose(clauses, purpose, filed):
+    """功能名：选择能支持指定用途的分句。
+    适用条件：原件已按标点分句，问句明确给出“用于”或“用来”的对象。
+    子功能：原话明确否认该用途时停用本条用途补充，其他分句须自行写明肯定用途。
+    不适用条件：不删除编目，不把不同用途的否定混用，不推断前后事实的先后。
+    """
+    marker = re.compile(r"(?:用于|用来) *" + re.escape(purpose))
+    positive = []
+    for clause in clauses:
+        start = 0
+        for match in marker.finditer(clause):
+            if _DENIAL.search(clause[start : match.start()].replace(" ", "")):
+                filed = False
+                break
+            start = match.end()
+        else:
+            if start:
+                positive.append(clause)
+    return clauses if filed else positive
 
 
 @dataclass(frozen=True)
@@ -205,9 +227,12 @@ class Compound:
         子功能：核对具体执行人及肯定动作，星期和编号在同一分句，用途可由本条用途字段补足。
         不适用条件：身份标签不证明谁执行了动作，不拼接不同原件或不同分句。
         """
-        filed = filing and self.purpose in tuple(map(clean, filing.purposes))
+        clauses = _BREAK.split(body)
+        if self.purpose:
+            filed = filing and self.purpose in tuple(map(clean, filing.purposes))
+            clauses = _for_purpose(clauses, self.purpose, filed)
         extra = tuple(_TECH.fold(s) for s in cues)
-        for clause in _BREAK.split(body):
+        for clause in clauses:
             if not clause:
                 continue
             if self.day and {_day(m) for m in _DAY.finditer(clause)} != {self.day}:
@@ -215,12 +240,6 @@ class Compound:
             if self.code and not _contains(self.code, clause):
                 continue
             if self.actor and not _assigned(clause, self.actor, self.action):
-                continue
-            if (
-                self.purpose
-                and not filed
-                and not re.search(r"(?<![不未非])(?:用于|用来)" + self.purpose, clause)
-            ):
                 continue
             fields = (_TECH.fold(clause), *extra)
             if all(
