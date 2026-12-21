@@ -139,12 +139,92 @@ class PartitionReview(Copy):
             p = self.review()
         self.assertEqual(p["line_comparison"], {"indeterminate": 2})
         self.assertEqual(p["references"], "INDETERMINATE")
+        self.assertEqual(p["preview_variants"], "INDETERMINATE")
         for stats in p["sides"].values():
             self.assertEqual(
                 (stats["oversize"], stats["preview_rows"], stats["reference_limit"]),
                 (1, 3, 1),
             )
             self.assertNotIn("distinct_ids", stats)
+
+    def test_different_text_is_not_a_count_of_occurrences(self):
+        """功能名：识别同号多种文字。适用条件：多次记录、改日、换标签及不同编号。
+        子功能：同文异时合并，异文分开，核对候选与回收交集。不适用条件：把变化认作撤回。
+        """
+        same = entry() + entry(t=101, day="other", tags=["hidden-tag"])
+        changed = entry(preview="hidden-later") + entry(preview="hidden-later ")
+        other = entry("other") + entry("other")
+        self.put("knowledge/a.md", markdown(id="old-key", layer="knowledge"))
+        self.put("trash/b.md", markdown(id="old-key", layer="trash"))
+        self.put("sessions/a.jsonl", same + changed + other)
+        self.put("days/b.jsonl", same + other)
+        p = self.review()
+        self.assertEqual(p["line_comparison"], {"different": 1})
+        stats = p["preview_variants"]
+        self.assertEqual(
+            stats["sides"]["sessions"],
+            dict(
+                counted_rows=6,
+                excluded_rows=0,
+                distinct_ids=2,
+                distinct_pairs=4,
+                variant_ids=1,
+                extra_texts=2,
+            ),
+        )
+        self.assertEqual(
+            stats["sides"]["days"],
+            dict(
+                counted_rows=4,
+                excluded_rows=0,
+                distinct_ids=2,
+                distinct_pairs=2,
+                variant_ids=0,
+                extra_texts=0,
+            ),
+        )
+        mixed = stats["variant_references"]["matched_ids"]
+        self.assertEqual(mixed["sessions"]["also_in_trash"], 1)
+        self.assertEqual(mixed["days"]["also_in_trash"], 0)
+        self.assertNotIn(partition_scan._key("hidden-preview").hex(), json.dumps(p))
+
+    def test_excluded_preview_rows_cannot_simulate_changes(self):
+        """功能名：核对排除行。适用条件：无编号、空预览、过长行或形态错误。
+        子功能：坏行只计一次，非空文字按解码后的字面比较。不适用条件：从相同字节认定来源齐备。
+        """
+        bad = entry(None, preview=" ") + entry(preview=" ") + entry(extra=1)
+        bad += b"{\n" + b"x" * frozen.CHUNK + b"\n"
+        same = entry() + entry().replace(b"hidden-preview", b"hidden-\\u0070review")
+        for side in ("sessions", "days"):
+            self.put(f"{side}/a.jsonl", bad + same)
+        p = self.review()
+        self.assertEqual(p["line_comparison"], {"indeterminate": 1})
+        for side in p["preview_variants"]["sides"].values():
+            self.assertEqual(
+                side,
+                dict(
+                    counted_rows=2,
+                    excluded_rows=5,
+                    distinct_ids=1,
+                    distinct_pairs=1,
+                    variant_ids=0,
+                    extra_texts=0,
+                ),
+            )
+
+    def test_variant_budget_never_suppresses_normal_reference_counts(self):
+        """功能名：单独限制组合量。适用条件：一个旧号有两种文字。
+        子功能：重复不占新名额，任一侧组合超限不报告局部变体。不适用条件：截断后当作没有变化。
+        """
+        self.put("sessions/a.jsonl", entry() + entry())
+        self.put("days/b.jsonl", entry() + entry(preview="hidden-extra") + entry())
+        with patch.object(partition_scan, "MAX_PAIRS", 1):
+            p = self.review()
+        self.assertEqual(p["preview_variants"], "INDETERMINATE")
+        self.assertEqual(p["sides"]["days"]["pair_limit"], 1)
+        self.assertNotIn("pair_limit", p["sides"]["sessions"])
+        self.assertEqual(p["sides"]["days"]["distinct_ids"], 1)
+        self.assertEqual(p["references"]["matched_ids"]["sessions"]["unresolved"], 1)
 
     def test_explicit_review_only(self):
         """功能名：检查调用边界。适用条件：没有预览。子功能：拒绝绕过完整审阅。不适用条件：抽样推广。"""
