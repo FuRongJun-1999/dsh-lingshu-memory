@@ -2,6 +2,12 @@
 
 [上手教程](MEMORY_STUDIO.md) · [内核和插件](KERNEL_PLUGINS.md) · [功能边界](STUDIO_COVERAGE.md) · [联系人关系网的复跑命令与预期结果](CONTACT_NETWORK_API.md) · [人物经历树的复跑方法](PERSON_LIFE_API.md)
 
+## 保存后立即搜索
+
+**验证方式**　在 `9343060` 基础上，用合成工作台延迟保存成功后的第一次状态响应。关闭面板后按 `/`，输入“纸小河船”并反向选中“小河”。恢复响应，核对输入框仍是同一控件，退格后搜索“纸船”能找到刚写入的日记。另逐个切换项目、持有人、配置、获知日、适用日和暂停状态。可用 `python -X utf8 -B scripts/studio_browser.py BrowserTests.test_saved_state_preserves_in_progress_search BrowserTests.test_reload_discards_draft_when_read_context_changes BrowserTests.test_write_recall_correct_withdraw` 复跑。
+
+**运行表现**　无延迟时原场景连续 10 次通过，控制响应顺序后旧界面 4 次都清空了输入。调整后同一探针 4 次均保留原控件、焦点、四个字和反向选区。以上三项各重复 4 次通过，六种范围变化均未沿用未提交的草稿。此处只验本机页面事件，未测各系统输入法的候选窗。
+
 ## 显式追问的核对提示
 
 **验证方式**　在主线 `8c6546f` 基础上，运行 `python -X utf8 -B -m unittest discover -s tests -p test_answer_review.py`。覆盖 [answer_review](../lingshu/plugins/answer_review.py) 的 `Turn.render`、`_instant`、`_pairs`、`_focus_notes`、`_guide` 和 `prepare`。更正排前时原文仍按时间展示，助手猜测不得进入用户引文。未来一秒、重复轮号和少一字符分别检验拒绝与整包停发。

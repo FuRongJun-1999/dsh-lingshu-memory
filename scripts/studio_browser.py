@@ -1739,6 +1739,75 @@ class BrowserTests(unittest.TestCase):
         self.button("确认移出归档")
         expect(self.q('.map-card[data-id="rule"]')).not_to_contain_text("已归档")
 
+    def test_saved_state_preserves_in_progress_search(self):
+        """功能名：保留保存期间开始的检索。
+        适用条件：保存已成功且面板关闭，更新后的同范围状态尚未送达。
+        子功能：延迟回执，按斜杠后输入、反向选字，重画后继续编辑并搜索新原件。
+        不适用条件：不允许刷新自行发出查询或从持久存储还原草稿。
+        """
+        self.edit_new("diary", "message", "雨中试航", "蓝色的纸船。", "小河")
+        seen, release = self.delay_reply("state")
+        self.submit()
+        self.assertTrue(seen.wait(4))
+        self.page.keyboard.press("/")
+        field = self.q("#find input")
+        expect(field).to_be_focused()
+        field.fill("纸小河船")
+        original = field.element_handle()
+        original.evaluate("el => el.setSelectionRange(1, 3, 'backward')")
+        release.set()
+        expect(self.q("#notice")).to_contain_text("示例已更新")
+        self.assertTrue(original.evaluate("el => el === document.activeElement"))
+        self.assertEqual(
+            field.evaluate("el => [el.value,el.selectionStart,el.selectionEnd,el.selectionDirection]"),
+            ["纸小河船", 1, 3, "backward"],
+        )
+        expect(self.q(".hero-copy")).to_be_visible()
+        field.press("Backspace")
+        expect(field).to_have_value("纸船")
+        field.press("Enter")
+        expect(self.q(".record").filter(has_text="雨中试航")).to_have_count(1)
+
+    def test_reload_discards_draft_when_read_context_changes(self):
+        """功能名：清理不再适用的临时检索词。
+        适用条件：合成工作台重新读取期间改变一项范围条件。
+        子功能：依次改变项目、持有人、配置、获知日、适用日、暂停状态，检查焦点和输入都未传递。
+        不适用条件：不模拟实际账户认证，不改动原账本。
+        """
+        request = self.session.request
+        changes = {}
+        scope = self.session.store.scope
+
+        def changed(args):
+            """功能名：给下一次重读替换测试字段。适用条件：本例的状态请求。
+            子功能：保留其余字段及非状态请求原结果。不适用条件：不改变服务器权限。
+            """
+            result = request(args)
+            return {**result, **changes} if args["op"] == "state" else result
+
+        for change in (
+            {"scope": {"project": "other-project", "owner": scope.owner}},
+            {"scope": {"project": "other-project", "owner": "other-owner"}},
+            {"config": "other-config"},
+            {"known": "2026-12-14"},
+            {"at": "2026-12-14"},
+            {"paused": True},
+        ):
+            with self.subTest(change=change):
+                self.session.request = changed
+                changes.update(change)
+                seen, release = self.delay_reply("state")
+                self.q('#top [data-action="reload"]').click()
+                self.assertTrue(seen.wait(4))
+                self.page.keyboard.press("/")
+                field = self.q("#find input")
+                expect(field).to_be_focused()
+                field.fill("未提交的检索词")
+                release.set()
+                expect(field).to_have_value("")
+                expect(field).not_to_be_focused()
+        expect(field).to_be_disabled()
+
     def test_write_recall_correct_withdraw(self):
         title = "雨中试航"
         self.edit_new("diary", "message", title, "蓝色的纸船<第一次>。", "小河")

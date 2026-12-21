@@ -209,6 +209,27 @@ function menu(open, refocus = true) {
 window.matchMedia('(min-width:1001px)').addEventListener('change', (e) => {
   if (e.matches) menu(false, false);
 });
+let renderedBar = null;
+// 功能名：按当前页面和读取范围更新顶栏。
+// 适用条件：工作台已取得本轮状态，使用者可能正在输入检索词。
+// 子功能：在同一页面、配置和双时间范围内沿用仍有焦点的原控件，保留输入法与选区。
+// 不适用条件：暂停、换范围或更换已提交的查询时重建控件，不保存或自动发送草稿。
+function renderTop() {
+  const writable = !data.paused && !isPast() && data.plugins.some((p) => p.enabled);
+  const query = page === 'search' ? phrase : '';
+  const view = !data.paused && JSON.stringify([
+    data.config, data.scope.project, data.scope.owner, data.at, data.known, today(),
+    page, pageName(), writable,
+  ]);
+  const editing = $('#find input:focus');
+  if (view && view === renderedBar && editing?.defaultValue === query) return;
+  $('#top').innerHTML =
+    `<div class="crumb">${mini('menu', 'menu', '打开菜单')}<span>工作台</span>${i('right', 14)}<strong>${h(pageName())}</strong></div>
+   <div class="top-actions"><form id="find" role="search">${i('search', 17)}<input aria-label="搜索记忆" placeholder="搜索原话、事项或标签" maxlength="256" value="${h(query)}" ${data.paused ? 'disabled' : ''}><kbd>/</kbd>
+    <button type="submit" title="${h(ui.catalog.narrow)}" aria-label="${h(ui.catalog.narrow)}" ${data.paused ? 'disabled' : ''}>${i('filter', 16)}</button></form>
+   ${mini('reload', 'refresh', '重新核对当前资料')}${writable ? btn('new', '记一笔', 'plus', 'primary') : ''}</div>`;
+  renderedBar = view;
+}
 // 功能名：按可用部件渲染工作台导航。
 // 适用条件：已取得当前会话配置。
 // 子功能：按部件挂接工作记忆、经历核对和日历，暂停时收起对应入口。
@@ -233,11 +254,7 @@ function renderRail() {
        '',
      )}${data.life ? nav('life') : ''}${data.network ? nav('network') : ''}</nav>
    <div class="rail-foot">${nav('plugin')}<div class="workspace">${tile('local', data.demo ? 'spark' : 'lock')}<div><b>${h(data.demo ? '示例空间' : data.scope.project)}</b><small>${data.paused ? '记忆已暂停' : data.demo ? '合成数据 · 仅本次' : '本地文件 · ' + h(data.scope.owner)}</small></div></div></div>`;
-  $('#top').innerHTML =
-    `<div class="crumb">${mini('menu', 'menu', '打开菜单')}<span>工作台</span>${i('right', 14)}<strong>${h(pageName())}</strong></div>
-   <div class="top-actions"><form id="find" role="search">${i('search', 17)}<input aria-label="搜索记忆" placeholder="搜索原话、事项或标签" maxlength="256" value="${h(page === 'search' ? phrase : '')}" ${data.paused ? 'disabled' : ''}><kbd>/</kbd>
-    <button type="submit" title="${h(ui.catalog.narrow)}" aria-label="${h(ui.catalog.narrow)}" ${data.paused ? 'disabled' : ''}>${i('filter', 16)}</button></form>
-   ${mini('reload', 'refresh', '重新核对当前资料')}${!data.paused && !isPast() && data.plugins.some((p) => p.enabled) ? btn('new', '记一笔', 'plus', 'primary') : ''}</div>`;
+  renderTop();
   const privacy = $('#workspace-privacy');
   privacy.hidden = !data.privacy_notice;
   privacy.textContent = data.privacy_notice || '';
