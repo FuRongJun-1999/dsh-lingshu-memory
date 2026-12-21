@@ -5,14 +5,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .adapters import frozen, import_receipt as records
 from .adapters.issued_access import load_policy, scope_directory
 from .history_scan import scan
-from .import_run import Batch, transfer, rollback, status
+from .import_run import Batch, handoff, transfer, rollback, status
 from .kernel.ledger import canonical, digest, loads
 from .kernel.model import check, Rejected
 from .network_scan import network
@@ -196,13 +196,6 @@ def prepare(
         ]
     )
     batch = Batch(home, scope, plan, policy.stamp, tuple(changes))
-    try:
-        row, size = batch.predict(now)
-    except Rejected as err:
-        if err.args not in (("journal_capacity",), ("rollback_capacity",)):
-            raise
-        issues[err.args[0]] += 1
-        return None, report
     prior = records.read(home, scope)
     if (
         prior
@@ -211,6 +204,19 @@ def prepare(
     ):
         issues["occupied"] += 1
         return None, report
+    try:
+        row, size = batch.predict(prior.known if prior else now)
+    except Rejected as err:
+        if err.args not in (("journal_capacity",), ("rollback_capacity",)):
+            raise
+        issues[err.args[0]] += 1
+        return None, report
+    if prior:
+        check(row == replace(prior, state="pending"), "receipt")
+        phase = status(home, scope, batch.ticket)["phase"]
+        if phase not in ("ready", "pending_write", "pending_import_receipt"):
+            issues[phase] += 1
+            return None, report
     check(load_policy(home, require_issued=True).stamp == batch.stamp, "access")
     return batch, dict(
         report, status="PLANNED", ticket=row.ticket, scope=scope, bytes_estimate=size
@@ -219,11 +225,20 @@ def prepare(
 
 def run(args):
     """功能名：分派迁移动作。适用条件：持有人本机命令行。
-    子功能：写入、恢复和复验都要求重算预演，核对现状和回退不要求旧库在线。
+    子功能：写入、恢复和复验都要求重算预演，核对现状、交接和回退不要求旧库在线。
     不适用条件：接收模型生成的目录、身份或授权。
     """
     if args.mode == "status":
         return status(args.home, args.scope, args.ticket)
+    if args.mode == "handoff":
+        return handoff(
+            args.home,
+            args.scope,
+            args.ticket,
+            args.head,
+            start=args.start,
+            limit=args.limit,
+        )
     if args.mode == "rollback":
         return rollback(args.home, args.scope, args.ticket)
     batch, report = prepare(
@@ -248,13 +263,26 @@ def main(argv=None):
     """
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="mode", required=True)
-    for mode in ("plan", "dry-run", "apply", "resume", "verify", "status", "rollback"):
+    for mode in (
+        "plan",
+        "dry-run",
+        "apply",
+        "resume",
+        "verify",
+        "status",
+        "handoff",
+        "rollback",
+    ):
         part = actions.add_parser(mode)
         part.add_argument("--home", required=True, type=Path)
         if mode not in ("plan", "dry-run"):
             part.add_argument("--ticket", required=True)
-        if mode in ("status", "rollback"):
+        if mode in ("status", "handoff", "rollback"):
             part.add_argument("--scope", required=True)
+            if mode == "handoff":
+                part.add_argument("--head", required=True)
+                part.add_argument("--start", type=int, default=1)
+                part.add_argument("--limit", type=int, default=64)
         else:
             for name in ("root", "manifest", "approval"):
                 part.add_argument("--" + name, type=Path, required=True)
