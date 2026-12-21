@@ -3272,6 +3272,59 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("[data-contact-relation]")).to_have_count(6)
         expect(self.q(".net-originals .jump")).to_have_text("邀请原文更正")
 
+    def test_network_labels_with_equivalent_visible_names(self):
+        """功能名：检查图、关系说明和列表对同名人物的区分。
+        适用条件：两个姓名保留了不同数量的空格，但浏览器显示相同。
+        子功能：按人物编号检查三处标签和切换后的关系方向，核对只读性。
+        不适用条件：不根据显示名称推断身份或合并人物卡。
+        """
+        def work(action, token, **payload):
+            """功能名：准备关系图。适用条件：使用隔离会话。
+            子功能：保存指定人物或关系并取出编号。不适用条件：不涉及真实联系人。
+            """
+            return self.session.request(
+                {
+                    "op": "work",
+                    "head": self.session.store.read().head,
+                    "config": self.session.config,
+                    "input": {"action": action, "token": token, **payload},
+                }
+            )["ids"][0]
+
+        center = work("save_person", "center", name="A组")
+        links = {}
+        for i, name in enumerate(("小 林", "小  林")):
+            person = work("save_person", f"person-{i}", name=name)
+            links[person] = work(
+                "save_relation",
+                f"relation-{i}",
+                left=center,
+                right=person,
+                matter="共读",
+                label="试读",
+                symmetric=False,
+                evidence=[],
+                observation="送去书稿。",
+            )
+        before = self.session.store.read().head
+        self.page.reload()
+        self.nav("network")
+        expect(self.q("#net-summary")).to_contain_text("3 人 · 2 条关系")
+        expect(self.q("#net-map .cm-code")).to_have_count(2)
+        codes = {}
+        for key, edge in links.items():
+            code = self.q(f'.cm-card[data-contact-person="{key}"] .cm-code').inner_text()
+            codes[key] = code
+            row = self.q(f'#net-inspector [data-value="{edge}"]')
+            expect(row).to_contain_text(code, timeout=1500)
+        self.assertEqual(len(set(codes.values())), 2)
+        self.button("分行核对")
+        for key, edge in links.items():
+            row = self.q(".cl-row").filter(has=self.q(f'[data-contact-relation="{edge}"]'))
+            expect(row.locator(".cl-person").first).to_have_attribute("data-contact-person", center)
+            expect(row.locator(".cl-code").last).to_contain_text(codes[key])
+        self.assertEqual(before, self.session.store.read().head)
+
     def test_network_dense_pages_and_single_selection_in_canvas(self):
         def work(action, token, **args):
             return self.session.request(

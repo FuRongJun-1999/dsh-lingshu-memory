@@ -1,260 +1,14 @@
 import { icon, esc } from './icons.js';
+import { COMPACT, curve, personCodes, positionContacts } from './contact-view.js';
 
-const COMPACT = 540;
-const FIRST_RING = 8;
-
-function narrowRows(count, width) {
-  const side = Math.max(80, Math.min(106, (width - 160) / 2));
-  const pair = (x, y) => [
-    [x, y],
-    [-x, y],
-  ];
-  if (count <= 2)
-    return [
-      [0, -155],
-      [0, 155],
-    ];
-  if (count === 3) return [[0, -138], ...pair(side, 138)];
-  if (count === 4) return [[side, -138], ...pair(side, 138), [-side, -138]];
-  // A central lane keeps the outer rows reachable past the inner cards.
-  const top = count > 6 ? pair(-64, -254) : [[0, -254]];
-  const bottom = count === 8 ? pair(64, 254) : count > 5 ? [[0, 254]] : [];
-  return [...top, [106, -127], [106, 127], ...bottom, [-106, 127], [-106, -127]];
-}
-
-// The server has already projected the visible graph. Layout never adds a
-// relationship, reverses a directed edge or turns a chain into a direct link.
-function arrange(people, links, start, path, width) {
-  const compact = width < COMPACT;
-  const others = people.filter((p) => p !== start);
-  if (path || others.length === 1) {
-    // Fold long paths in reading order. At a fold only one edge changes rows.
-    const cols = compact ? 1 : Math.max(2, Math.floor((width + 115) / 230));
-    const across = Math.ceil(people.length / Math.ceil(people.length / cols));
-    people.forEach((p, index) => {
-      const row = Math.floor(index / across),
-        col = index % across;
-      p.x = (row % 2 ? across - 1 - col : col) * (across === 2 ? 298 : 254);
-      p.y = row * 164;
-    });
-    return;
-  }
-
-  // Keep siblings near their parent. Beyond one ring, reserve the nearest
-  // positions for people connected directly to the center.
-  const ordered = [];
-  const direct = others.filter((p) => p.depth === 1);
-  if (direct.length < FIRST_RING) {
-    const remaining = new Set(others),
-      overflow = [];
-    let spare = FIRST_RING - direct.length;
-    for (const parent of direct) {
-      remaining.delete(parent);
-      const group = [];
-      for (const { a, b } of links) {
-        const next = a === parent ? b : b === parent ? a : null;
-        if (next && next.depth > 1 && remaining.delete(next)) group.push(next);
-      }
-      overflow.push(...group.splice(spare));
-      spare -= group.length;
-      group.splice(
-        ordered.length ? Math.ceil(group.length / 2) : Math.floor(group.length / 2),
-        0,
-        parent,
-      );
-      ordered.push(...group);
-    }
-    ordered.push(...overflow, ...remaining);
-  } else ordered.push(...direct, ...others.filter((p) => p.depth !== 1));
-  if (compact && ordered.length <= FIRST_RING) {
-    const rows = narrowRows(ordered.length, width);
-    ordered.forEach((p, i) => {
-      [p.x, p.y] = rows[i];
-    });
-    return;
-  }
-  // For a second ring of at most eight cards, put the outer spokes
-  // between the inner cards and leave extra space for the inner labels.
-  const stagger = ordered.length > FIRST_RING && ordered.length <= 2 * FIRST_RING;
-  for (let ring = 1, pos = 0; pos < ordered.length; ring++) {
-    const count = Math.min(ordered.length - pos, FIRST_RING * ring);
-    const offset = stagger && ring === 2 ? Math.PI / FIRST_RING : 0;
-    const phase = count === 2 ? 0 : count === 4 ? -Math.PI / 4 : -Math.PI / 2;
-    const radiusY = stagger && ring === 1 ? 194 : count === 4 ? 206 : 176;
-    for (let i = 0; i < count; i++) {
-      const p = ordered[pos++];
-      const angle = phase + offset + (2 * Math.PI * i) / count;
-      p.x = Math.round(Math.cos(angle) * ring * (count === 4 ? 308 : 262));
-      p.y = Math.round(Math.sin(angle) * ring * radiusY);
-    }
-  }
-}
-
-// Reserve room for each label. Reciprocal arrows and parallel relationships
-// share an unordered pair for placement only; each retains its own direction.
-function labels(people, links) {
-  const pairs = new Map();
-  for (const link of links) {
-    const { a, b } = link;
-    const key = Math.min(a.index, b.index) + '/' + Math.max(a.index, b.index);
-    if (!pairs.has(key)) pairs.set(key, []);
-    pairs.get(key).push(link);
-  }
-  // Center links come first. On small views with an obstruction, try the
-  // longest links first instead and retain the layout with fewer conflicts.
-  // Only small graphs use the more expensive curve checks.
-  const check = people.length <= 12 && links.length <= 24;
-  const distance = ([{ a, b }]) => Math.hypot(a.x - b.x, a.y - b.y);
-  const hub = ([{ a, b }]) => Number(a.depth === 0 || b.depth === 0);
-  const byLength = (p, q) => distance(q) - distance(p);
-  const groups = [...pairs.values()].sort(
-    (p, q) => hub(q) - hub(p) || q.length - p.length || byLength(p, q),
-  );
-  const score = placeLabels(people, groups, check);
-  if (check && score >= 4) {
-    const backup = links.map(({ x, y }) => ({ x, y }));
-    if (placeLabels(people, groups.sort(byLength), true) >= score) {
-      links.forEach((link, i) => Object.assign(link, backup[i]));
-    }
-  }
-}
-
-function placeLabels(people, groups, check) {
-  // On large graphs, try the wider end of a spoke before its crowded middle.
-  const dense = people.length > 12;
-  // A link spanning two rings may be much longer. Check it more closely.
-  const multiple = people.length > FIRST_RING + 1;
-  const segments = multiple ? 96 : 32;
-  const fractions = dense
-    ? [0.75, 0.62, 0.85, 0.5, 0.38, 0.25]
-    : [0.5, 0.38, 0.62, 0.25, 0.75, 0.15, 0.85, 0.45, 0.55, 0.31, 0.69];
-  const taken = [...people],
-    curves = [];
-  let score = 0;
-  for (const group of groups) {
-    const { a, b } = group[0],
-      dx = b.x - a.x,
-      dy = b.y - a.y;
-    const length = Math.hypot(dx, dy);
-    const normalX = length ? -dy / length : 1,
-      normalY = length ? dx / length : 0;
-    const gap = Math.abs(dy) > 1.5 * Math.abs(dx) ? 68 : 44;
-    group.forEach((link, i) => {
-      const mid = i - (group.length - 1) / 2;
-      let best,
-        penalty = Infinity;
-      // Move outwards until an empty slot is found. Only spend extra
-      // attempts moving the curve if it would obscure another label.
-      for (let step = 0; !best || (penalty && step <= (penalty > 1 ? 24 : 5)); step++) {
-        // Spend the last few probes farther out, without adding more probes.
-        const k = Math.ceil(step / 2);
-        const shift = check && multiple && k > 6 ? k + (k - 6) ** 2 / 6 : k;
-        const side = mid + ((step % 2 ? 1 : -1) * shift) / 3;
-        for (const fraction of fractions) {
-          const t = dense && a.depth > b.depth ? 1 - fraction : fraction;
-          const x = Math.round(a.x + t * dx + side * gap * normalX);
-          const y = Math.round(a.y + t * dy + side * gap * normalY);
-          if (
-            taken.some(
-              (p) => Math.abs(p.x - x) < p.w + link.w + 9 && Math.abs(p.y - y) < p.h + link.h + 8,
-            )
-          )
-            continue;
-          const points = check ? sample(curve({ a, b, x, y }), segments) : [];
-          const cost = check
-            ? crossingCost(points, { x, y, w: link.w, h: link.h }, taken, curves, penalty)
-            : 0;
-          if (cost < penalty) {
-            best = { x, y, points };
-            penalty = cost;
-          }
-          if (!cost) break;
-        }
-      }
-      score += penalty;
-      link.x = best.x;
-      link.y = best.y;
-      curves.push(best.points);
-      taken.push(link);
-    });
-  }
-  return score;
-}
-
-// Crossing a card can suggest an unrelated person belongs to the path.
-// Avoid that before optimizing label clearance and port separation.
-function crossingCost(points, box, taken, curves, best) {
-  let score = 0;
-  for (const p of taken) {
-    if (crosses(points, p)) score += p.kind === 'person' ? 30 : 4;
-    if (score >= best) return score;
-  }
-  for (const line of curves) {
-    if (crosses(line, box)) score += 4;
-    else if (closePorts(points, line)) score++;
-    if (score >= best) return score;
-  }
-  return score;
-}
-
-function crosses(line, card) {
-  const dx = card.w + 2,
-    dy = card.h + 2;
-  for (let i = 0; i < line.length; i++) {
-    if (Math.abs(line[i][0] - card.x) < dx && Math.abs(line[i][1] - card.y) < dy) return true;
-  }
-  return false;
-}
-function closePorts(left, right) {
-  return [left[0], left.at(-1)].some(([x, y]) =>
-    [right[0], right.at(-1)].some(([u, v]) => Math.hypot(x - u, y - v) < 9),
-  );
-}
-function sample({ first, last, cx, cy }, segments) {
-  return Array.from({ length: segments + 1 }, (_, i) => {
-    const t = i / segments,
-      u = 1 - t;
-    return [
-      u * u * first.x + 2 * u * t * cx + t * t * last.x,
-      u * u * first.y + 2 * u * t * cy + t * t * last.y,
-    ];
-  });
-}
-
-// Clip the curve at the cards, and place its arrow along the final tangent.
-function curve({ a, b, x, y }) {
-  function control(first, last) {
-    const start = Math.hypot(first.x - x, first.y - y),
-      end = Math.hypot(last.x - x, last.y - y);
-    const t = start / (start + end),
-      u = 1 - t;
-    return {
-      cx: (x - u * u * first.x - t * t * last.x) / (2 * u * t),
-      cy: (y - u * u * first.y - t * t * last.y) / (2 * u * t),
-    };
-  }
-  const { cx, cy } = control(a, b);
-  function port(p) {
-    const inside = Math.abs(cx - p.x) <= p.w && Math.abs(cy - p.y) <= p.h;
-    const dx = (inside ? x : cx) - p.x,
-      dy = (inside ? y : cy) - p.y;
-    const horizontal = Math.abs(dx) / (p.w + 5) > (1.6 * Math.abs(dy)) / (p.h + 5);
-    const divisor = horizontal ? Math.abs(dx) / (p.w + 5) : Math.abs(dy) / (p.h + 5);
-    const clamp = (v, r) => Math.min(Math.max(v, -r), r);
-    return {
-      x: p.x + (horizontal ? dx / divisor : clamp(dx / divisor, p.w - 12)),
-      y: p.y + (horizontal ? clamp(dy / divisor, p.h - 12) : dy / divisor),
-    };
-  }
-  const first = port(a),
-    last = port(b);
-  return { first, last, ...control(first, last) };
-}
+/** 功能名：生成关系连线图形。适用条件：端点和标签已定位。
+ * 子功能：画出二次曲线与点击区域，按方向加箭头或端点。不适用条件：不改变端点顺序。 */
 function wire(link, index) {
   const { first, last, cx, cy } = curve(link);
   const { symmetric } = link;
   const angle = (Math.atan2(last.y - cy, last.x - cx) * 180) / Math.PI;
   const d = `M${first.x} ${first.y} Q${cx} ${cy} ${last.x} ${last.y}`;
+  /** 功能名：绘制端点。适用条件：坐标由布局计算得出。子功能：按固定半径生成圆点。不适用条件：不表示权重。 */
   const dot = (p) => `<circle cx="${p.x}" cy="${p.y}" r="3.3"/>`;
   return `<g class="cm-wire ${symmetric ? 'cm-symmetric' : ''}" data-cm-wire="${index}">
     <path class="cm-hit" d="${d}"/><path class="cm-line" d="${d}"/>${dot(first)}
@@ -262,6 +16,8 @@ function wire(link, index) {
   </g>`;
 }
 
+/** 功能名：生成人物卡按钮。适用条件：已给出人物显示资料与角色。
+ * 子功能：显示姓名、消歧编号或头像，并在提示中保留完整附注。不适用条件：不读取未展示的人物。 */
 function personCard(p) {
   const title = [p.role, p.name, p.caption, p.number].filter(Boolean).join(' · ');
   return `<button type="button" class="cm-card ${p.roleClass} ${p.number.length > 6 ? 'cm-long' : ''}" data-contact-person="${esc(p.id)}"
@@ -273,26 +29,28 @@ function personCard(p) {
     </button>`;
 }
 
+/** 功能名：显示关系标签。适用条件：两端卡片和关系已绑定。
+ * 子功能：呈现名称并提供含方向和两端姓名的可读说明。不适用条件：不补充缺失证据。 */
 function relationChip({ a, b, label, symmetric, id }) {
+  /** 功能名：标明同名端点。适用条件：人物含本图计算的显示编号。子功能：有编号时附在姓名后。不适用条件：不用于定位账本。 */
   const who = (p) => (p.number ? `${p.name}（${p.number}）` : p.name);
   const title = `${who(a)} ${symmetric ? '与' : '指向'} ${who(b)}，${label}`;
   return `<button type="button" class="cm-label ${symmetric ? 'cm-symmetric' : ''}" data-contact-relation="${esc(id)}"
     aria-label="${esc(title)}" title="${esc(title)}">${esc(label)}</button>`;
 }
 
+/** 功能名：生成视图工具。适用条件：动作、提示和图标由页面定义。子功能：提供按钮和可读名称。不适用条件：不直接移动视图。 */
 function tool(action, text, symbol) {
   return `<button type="button" data-cm-tool="${action}" aria-label="${text}" title="${text}">${icon(symbol, 18)}${action === 'fit' ? '全图' : ''}</button>`;
 }
 
+/** 功能名：挂载联系人画布。适用条件：提供本轮许可的人物、连线、尺寸容器与选择回调。
+ * 子功能：过滤缺端关系，按编号绘制卡片并管理缩放、键盘、指针及尺寸变化。不适用条件：不读取其他人物或代替宿主复核。 */
 export function mountContactMap(
   host,
-  { nodes, edges, start, target = null, selected = null, onSelect, onFocus },
+  { nodes, edges, start, target = null, selected = null, onSelect, onFocus, codes = personCodes(nodes) },
 ) {
-  const names = new Map();
-  const folded = (name) => name.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
-  for (const p of nodes) names.set(folded(p.name), (names.get(folded(p.name)) ?? 0) + 1);
-
-  const people = nodes.map(({ id, name, caption, depth, code }, index) => ({
+  const people = nodes.map(({ id, name, caption, depth }, index) => ({
     id,
     name,
     caption,
@@ -300,7 +58,7 @@ export function mountContactMap(
     index,
     x: 0,
     y: 0,
-    number: names.get(folded(name)) > 1 ? code || String(id).slice(-6) : '',
+    number: codes.get(id) || '',
     role: id === start ? '中心人物' : id === target ? '终点' : '',
     roleClass: id === start ? 'cm-root' : id === target ? 'cm-target' : '',
     kind: 'person',
@@ -361,6 +119,7 @@ export function mountContactMap(
     spanY = 0,
     current;
 
+  /** 功能名：应用视口变换。适用条件：平移量和比例已计算。子功能：更新图层、越界提示和缩放读数。不适用条件：不重排节点。 */
   function paint() {
     world.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
     const outside =
@@ -370,6 +129,7 @@ export function mountContactMap(
     const value = Math.round(scale * 100) + '%';
     if (level.textContent !== value) level.textContent = value;
   }
+  /** 功能名：居中显示某点。适用条件：已有目标或中心人物。子功能：按给定比例移动视口。不适用条件：无目标时不操作。 */
   function center(point = origin, size = 1) {
     if (!point) return;
     scale = size;
@@ -377,9 +137,11 @@ export function mountContactMap(
     y = height / 2 - point.y * scale;
     paint();
   }
+  /** 功能名：查看整图。适用条件：已取得布局边界。子功能：按全景比例将图心移至窗口中央。不适用条件：不改变当前选择。 */
   function fit() {
     center({ x: midX, y: midY }, whole);
   }
+  /** 功能名：锚定缩放。适用条件：已知当前比例和锚点。子功能：限制新比例并补偿平移，让锚点保持原位。不适用条件：不修改人物坐标。 */
   function zoom(factor, px = width / 2, py = height / 2) {
     const size = Math.min(2.8, Math.max(Math.min(whole, 0.35), factor * scale));
     x = px - ((px - x) * size) / scale;
@@ -387,6 +149,7 @@ export function mountContactMap(
     scale = size;
     paint();
   }
+  /** 功能名：显露已选对象。适用条件：视口和对象尺寸均已知。子功能：比例过小或靠近边界时重新居中。不适用条件：可完整查看时不移动视口。 */
   function reveal(p) {
     if (!width || !height) return;
     const cx = x + scale * p.x,
@@ -400,6 +163,8 @@ export function mountContactMap(
     }
   }
 
+  /** 功能名：标注选中对象及直接关联。适用条件：已生成卡片、标签和连线。
+   * 子功能：按类型和编号定位，更新端点、连线与按下状态，必要时移入视野。不适用条件：不把邻接当作已知事实。 */
   function select(value) {
     const point = all.find((p) => p.kind === value?.kind && p.id === value.id);
     if (point && point === current) return reveal(point);
@@ -420,6 +185,8 @@ export function mountContactMap(
     if (point) reveal(point);
   }
 
+  /** 功能名：响应画布尺寸变化。适用条件：容器可见且有中心人物。
+   * 子功能：测量半尺寸，调用布局，绘制连线并按外框决定全景或局部居中。不适用条件：过小或尺寸未变时不重复排布。 */
   function layout() {
     const w = pane.clientWidth;
     map.classList.toggle('cm-compact', w < COMPACT);
@@ -430,10 +197,8 @@ export function mountContactMap(
     for (const p of all) {
       p.w = p.el.offsetWidth / 2;
       p.h = p.el.offsetHeight / 2;
-      p.x = p.y = 0;
     }
-    arrange(people, links, origin, path, width);
-    labels(people, links);
+    positionContacts(people, links, origin, path, width);
     for (const p of all) {
       p.el.style.left = p.x - p.w + 'px';
       p.el.style.top = p.y - p.h + 'px';
@@ -532,6 +297,7 @@ export function mountContactMap(
     pane.classList.add('cm-drag');
     if (pointers.size === 2) {
       const other = [...pointers.values()].find((p) => p.pointerId !== e.pointerId);
+      /** 功能名：计算两指间距。适用条件：已有另一指的当前位置。子功能：比较当前指针与另一指的距离。不适用条件：不代表画布上的实际长度。 */
       const length = (p) => Math.hypot(p.clientX - other.clientX, p.clientY - other.clientY);
       const r = pane.getBoundingClientRect();
       x += dx / 2;
@@ -556,6 +322,8 @@ export function mountContactMap(
         pointers.delete(e.pointerId);
         if (!pointers.size) pane.classList.remove('cm-drag');
       };
+  /** 功能名：抑制拖动后的误选。适用条件：移动结束后收到有点击次数的事件。
+   * 子功能：阻止这次点击被当作人物选择。不适用条件：不拦截键盘激活。 */
   function suppressAfterDrag(e) {
     if (moved && e.detail) {
       e.preventDefault();
@@ -571,6 +339,7 @@ export function mountContactMap(
   return {
     select,
     fit,
+    /** 功能名：释放画布。适用条件：调用方切换图形或退出。子功能：断开尺寸观察并清空指针和节点。不适用条件：不修改账本。 */
     destroy() {
       observer.disconnect();
       pointers.clear();

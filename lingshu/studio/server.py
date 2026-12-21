@@ -24,6 +24,7 @@ ASSETS = {
     "contact-list.js": "text/javascript",
     "contact-map.css": "text/css",
     "contact-map.js": "text/javascript",
+    "contact-view.js": "text/javascript",
     "evolution.css": "text/css",
     "evolution.js": "text/javascript",
     "filing.js": "text/javascript",

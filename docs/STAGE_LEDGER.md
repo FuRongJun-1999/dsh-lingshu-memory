@@ -205,3 +205,4 @@
 | stage-0.2-v166 | ea1ff97034eac4a9f0815ff0e9a1e8d895ffa6b9 | 1779 | I0 | NOT_RUN/BLOCK | #166 插件通过内核取得登记时刻和版本提示，练习初始化核对连续回执。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v167 | bf4e4064c349af4ff2bfdeb8df49dff9cef986da | 1779 | I0 | NOT_RUN/BLOCK | #167 依据图布局与试算脱离页面，按需加载。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v168 | 49a3869212f88cec415a684425619983158cd228 | 1779 | I0 | NOT_RUN/BLOCK | #168 目录和笔记只缩写可区分的编号，编目详情保留完整编号。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
+| stage-0.2-v169 | f174dca64bee3cd7db4fd0e0054ca115a3c6b175 | 1779 | I0 | NOT_RUN/BLOCK | #169 笔记和编目保留回执编号，列表等待新草稿关闭。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
