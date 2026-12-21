@@ -177,6 +177,7 @@ class History:
         )
         self.refs = defaultdict(list)
         self.attribution = {}
+        self.writers = {}
         self.linked_adds = set()
         self.initial_chain = True
         self.last_sig = "hmac1.genesis"
@@ -261,6 +262,19 @@ class History:
                     and {"layer", "actor", "session"} <= row.keys()
                 ):
                     self.attribution[ref] = (keys, digest([row[k] for k in keys]))
+                    # 只为圈定原件核对带身份写入器。旧归因摘要不能授予新权限。
+                    writer_keys = (
+                        "tenant",
+                        "actor",
+                        "session",
+                        "harness",
+                        "unit",
+                        "clearance",
+                    )
+                    if all(k in row for k in writer_keys if k != "unit") and (
+                        "unit" not in row or short(row["unit"], 256)
+                    ):
+                        self.writers[ref] = digest([row.get(k) for k in writer_keys])
                     if short(row.get("sig"), 512) and short(row.get("prev"), 512):
                         self.linked_adds.add(ref)
                         self.initial_chain &= (

@@ -111,12 +111,15 @@ def _at(value, *, end=False):
     return point
 
 
-def check_metadata(fm):
+def check_metadata(fm, *, witnessed_writer=False):
     """功能名：检查可保真转述的字段。适用条件：无争议的独立原件。
     子功能：退回未映射项、未决关系、历史合并以及不明确的生效状态。
     不适用条件：因为正面计数较高就替代核验或丢弃反证。
     """
-    check(not fm.keys() - CONVERTIBLE, "unmapped")
+    extra = fm.keys() - CONVERTIBLE
+    check(
+        not extra or (witnessed_writer and extra == {"writer", "harness"}), "unmapped"
+    )
     context = canonical(
         [fm.get("condition_space"), fm.get("non_applicable_conditions")]
     )
@@ -181,7 +184,7 @@ def original(member, raw, old_id, approval, policy, history, now, origin=None):
     check(fm["sensitivity"] in ("public", "internal"), "private_hold")
     item = shape(layer, source_header)
     check(not item.flags and not item.edges, "conditions")
-    tags = check_metadata(fm)
+    tags = check_metadata(fm, witnessed_writer=bool(origin and origin.writer))
     trace = history.nodes.get(old_id)
     check(
         trace

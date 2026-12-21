@@ -89,6 +89,36 @@ class Readiness(SourceCopy):
         self.assertEqual(s["candidates"]["knowledge"]["blocked_by"]["fields"], 2)
         self.assertEqual(s["source_screen_remaining"], 1)
 
+    def test_session_markers(self):
+        """功能名：分清旧会话的六种状态。适用条件：全量复核。
+        子功能：未归属不得标作外部可补，坏头单列。不适用条件：按人合并。
+        """
+        self.item(0, session="unattributed")
+        self.item(1, session=None)
+        self.item(2, session=" ")
+        self.item(3, session="trial-old-session")
+        self.put("knowledge/missing.md", markdown(id="missing", layer="knowledge"))
+        self.put("knowledge/bad.md", b"bad")
+        s = self.run_review()
+        k = s["candidates"]["knowledge"]
+        self.assertEqual(
+            k["sessions"],
+            dict.fromkeys(
+                (
+                    "unattributed",
+                    "missing",
+                    "null",
+                    "invalid",
+                    "declared",
+                    "unreadable",
+                ),
+                1,
+            ),
+        )
+        self.assertEqual(k["blocked_by"]["session_and_origin"], 4)
+        self.assertEqual(k["would_require"].get("external_origin", 0), 0)
+        self.assertNotIn("trial-old-session", canonical(s))
+
     def test_identifiers_and_access(self):
         """功能名：身份原件逐件留存。适用条件：密级不一和同号。子功能：坏头留分母。不适用条件：密钥使用。"""
         self.item(0)
@@ -208,7 +238,7 @@ class Readiness(SourceCopy):
             )
             receipts.append(path)
         review = legacy_plan.run("review", *self.inputs, batch=2, receipts=receipts)
-        self.assertEqual(review["format"], "frozen-readiness/2")
+        self.assertEqual(review["format"], "frozen-readiness/3")
         s = review["screening"]
         self.assertEqual(s["source_screen_remaining"], 0)
         self.assertEqual(s["retained"]["overlapping_candidate_ids"], len(layers))
