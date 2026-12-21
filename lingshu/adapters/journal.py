@@ -271,6 +271,14 @@ class FileStore:
         with self.lock:
             return self._read(budget=budget)
 
+    @property
+    def cached_bytes(self) -> int:
+        """功能名：计量最近一次完整读入的文件字节数。适用条件：本机账本已打开。
+        子功能：为连接的留存策略提供文件大小。不适用条件：估算进程内存或证明磁盘未变。
+        """
+        cached = self._cached
+        return len(cached[0]) if cached is not None else 0
+
     def revision_hint(self) -> tuple[int, ...]:
         """功能名：为无关消息提供低成本文件变化提示。
         适用条件：工作台按原子替换约定写入，索引只用于排除无触发词的消息。

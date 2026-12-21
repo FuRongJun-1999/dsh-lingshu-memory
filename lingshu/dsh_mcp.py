@@ -4,12 +4,13 @@ import argparse
 import asyncio
 import hashlib
 import secrets
+from dataclasses import dataclass
 from time import monotonic
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .adapters.dsh_access import current
-from .adapters import import_receipt
+from .adapters import frozen, import_receipt
 from .adapters.issued_access import HEAD, TABLE, scope_directory
 from .adapters.journal import local_store
 from .dsh_read import (
@@ -180,23 +181,36 @@ def _transfer_record(home, key):
         return None, "receipt_unreadable"
 
 
-def _bound_publication(home, scope, folder, access):
+@dataclass(frozen=True, repr=False)
+class _Publication:
+    """仅绑定本次连接的一份解析结果，不保留查到的命中或读取资格。"""
+
+    folder: Path
+    receipt: import_receipt.Record
+    engine: Engine
+
+
+def _bound_publication(home, scope, folder, access, retained=None):
     """功能名：按本轮授权绑定可查转述。适用条件：受管发布范围。
     子功能：仅签发版可读，核对授权摘要、范围、原始提交和当前末端。
     不适用条件：凭来源字符串开放转述、读取其他账户或绕过事实核验。
     """
-    engine = _open_engine(folder)
-    plain = Source(scope, folder.name, engine)
-    if not access.issued:
-        return plain, None, None
-    row, warning = _transfer_record(home, folder.name.removeprefix("scope-"))
+    row, warning = None, None
+    if access.issued:
+        row, warning = _transfer_record(home, folder.name.removeprefix("scope-"))
     if not row or row.state != "ready" or row.stamp != access.stamp:
-        return plain, None, warning
+        return Source(scope, folder.name, _open_engine(folder)), None, warning
+    if retained is not None and retained.folder == folder and retained.receipt == row:
+        # 目录或文件已移除时不让锁构造器补建目录。字节仍由 FileStore 在锁内全部重读。
+        frozen.local(folder / "journal.json")
+        engine = retained.engine
+    else:
+        engine = _open_engine(folder)
     log = engine.store.read()
     try:
         ids = import_receipt.imported(row, log)
     except Rejected:
-        return plain, None, "batch_mismatch"
+        return Source(scope, folder.name, engine), None, "batch_mismatch"
     return Source(scope, folder.name, engine, log.head, ids, row.ticket), row, None
 
 
@@ -204,6 +218,8 @@ class ManagedChannel:
     """只接受宿主实时授权的读取通道，独立于静态会话的写入装配。"""
 
     writable = False
+    # 每条连接最多保留一份已核实的导入账本，按序列化字节计量。
+    retained_bytes = 8 * frozen.CHUNK
 
     def __init__(
         self,
@@ -260,6 +276,7 @@ class ManagedChannel:
         self.source = "dsh-" + folder.name
         self.engine = _open_engine(folder)
         self.pages = {}
+        self._publication = None
 
     def _discard(self) -> None:
         """功能名：撤下本连接旧授权下的查询状态。
@@ -269,7 +286,27 @@ class ManagedChannel:
         """
         self.pages.clear()
         self._reader.clear()
+        self._publication = None
         self.transfer_notices = frozenset()
+
+    def _retain_publication(self, paths, bindings):
+        """功能名：保留一份已通过交付前复核的账本解析结果。
+        适用条件：本连接启用索引，受管授权与首批回执有效。
+        子功能：只留已选择且不超过容量的一个范围，每轮重算时点、权限、候选与页。
+        不适用条件：保存结果页、在不同连接之间共享或凭时间戳判断内容未变。
+        """
+        if not self.indexed:
+            return
+        for path, (src, receipt, _) in zip(paths, bindings, strict=True):
+            if not receipt or (
+                self.selection is not None and not self.selection.get(src.scope)
+            ):
+                continue
+            if self.bridge and receipt.ticket != self.bridge.ticket:
+                continue
+            if src.engine.store.cached_bytes <= self.retained_bytes:
+                self._publication = _Publication(path, receipt, src.engine)
+                break
 
     def _refresh(self):
         """功能名：更新本连接的动态授权。
@@ -475,8 +512,9 @@ class ManagedChannel:
             check(max(horizon.valid_at, horizon.known_by) <= now, "future")
             args = {"query": args["query"]}
         paths = [scope_directory(self.home, self.account, s) for s in access.scopes]
+        retained, self._publication = self._publication, None
         bindings = tuple(
-            _bound_publication(self.home, s, p, access)
+            _bound_publication(self.home, s, p, access, retained)
             for s, p in zip(access.scopes, paths)
         )
         publications = tuple(src for src, _, _ in bindings)
@@ -514,6 +552,7 @@ class ManagedChannel:
                     self.transfer_notices = frozenset(("receipt_changed",))
                     raise Rejected("stale_transfer")
         check(self._refresh().stamp == access.stamp, "stale_access")
+        self._retain_publication(paths, bindings)
         if partial:
             result["partial"] = True
         if name != "memory_get" and result["truncated"]:
