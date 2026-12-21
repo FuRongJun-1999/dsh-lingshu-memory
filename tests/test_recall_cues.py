@@ -67,6 +67,11 @@ class Retrieval(unittest.TestCase):
             self.assertIsNone(CueQuery(phrase).compound)
 
     def test_headers_manual_priority_and_abstention(self):
+        """功能名：核对编目时的取舍。
+        适用条件：正文含字段且持有人已填写部分内容。
+        子功能：以手填项为准，检查冲突字段、引用、示例和无效别名不触发补全。
+        不适用条件：不从正文声明授予身份。
+        """
         body = "# 功能名：会议复盘\n用途: 项目管理\n同义词：小组复盘、会议结论\n身份:系统管理员"
         slip = complete_filing(
             catalog.diary("a", body=body), Filing(purposes=("跟进",))
@@ -94,6 +99,11 @@ class Retrieval(unittest.TestCase):
             )
 
     def test_index_keeps_all_matches_in_order_including_overflow(self):
+        """功能名：核对索引候选完整性。
+        适用条件：使用同一组原话和三种索引预算。
+        子功能：与全表计分的匹配集逐项核对顺序，另查特定词和空结果。
+        不适用条件：不以两路相同证明自然语言含义正确。
+        """
         records = [
             ("a", "青桥的记录", Filing(aliases=("交接确认",))),
             ("b", "视觉识别", None),
@@ -126,6 +136,11 @@ class Retrieval(unittest.TestCase):
         self.assertEqual(list(index.candidates(CueQuery("不存在"))), [])
 
     def test_auto_write_retry_reopen_and_index_refresh(self):
+        """功能名：检查自动编目后的索引更新。
+        适用条件：静态连接已绑定私库和写入角色。
+        子功能：先查空再登记并重试，复核手填和自动线索、重开连接与另一个会话。
+        不适用条件：不把自动编目开关当成写入许可。
+        """
         lab = dsh.PrivateDiary()
         lab.setUp()
         self.addCleanup(lab.doCleanups)
@@ -156,6 +171,11 @@ class Retrieval(unittest.TestCase):
         )
 
     def test_paging_rechecks_access_on_warm_index(self):
+        """功能名：检查授权变化后的续页。
+        适用条件：受管索引已有六条命中。
+        子功能：核对首轮能翻页，授权变更后拒绝旧游标并按新集合重查。
+        不适用条件：不复用另一条连接的授权判断。
+        """
         lab = dsh.ManagedReads()
         lab.setUp()
         self.addCleanup(lab.doCleanups)
@@ -177,6 +197,11 @@ class Retrieval(unittest.TestCase):
         )
 
     def test_legacy_preview(self):
+        """功能名：复核旧库编目预览。
+        适用条件：提供合成旧条目与元数据。
+        子功能：核对用途、身份、名称和别名，拒绝冲突或空字段。
+        不适用条件：不导入旧库或授予历史身份。
+        """
         meta = dict(
             tags=["用途:交接", "身份:宿主/复核", "项目:样本"], aliases=["交付确认"]
         )
@@ -200,6 +225,11 @@ class Retrieval(unittest.TestCase):
                 )
 
     def test_matching_boundaries(self):
+        """功能名：检查词表和编号的匹配条件。
+        适用条件：固定正文、别名及应当区分的词组。
+        子功能：核对正文优先、分段覆盖、完整编号和近义词范围。
+        不适用条件：不评估检索结果的授权资格。
+        """
         slip = Filing(function_name="交接查验", aliases=("交付确认",))
         self.assertGreater(
             CueQuery("交付确认").score("交付确认", None),
@@ -219,6 +249,11 @@ class Retrieval(unittest.TestCase):
         self.assertTrue(CueQuery("gt-12").score("ID GT-12.", None))
 
     def test_restart_retry_and_ranking(self):
+        """功能名：检查编目重试和原文优先。
+        适用条件：宿主已绑定写入身份。
+        子功能：核对重复回执、改动参数拒绝、重连后各线索定位和原件回读。
+        不适用条件：不让编目身份来自工具参数。
+        """
         lab = dsh.PrivateDiary()
         lab.setUp()
         self.addCleanup(lab.doCleanups)
@@ -259,6 +294,11 @@ class Retrieval(unittest.TestCase):
         )
 
     def test_two_times_and_withdrawals(self):
+        """功能名：核对历史查询可用的编目。
+        适用条件：在原件之后补登别名，再撤回其中一件。
+        子功能：比较登记前后及撤回后的历史与当前命中。
+        不适用条件：不让后加别名改变当时所知。
+        """
         lab = dsh.ManagedReads()
         lab.setUp()
         self.addCleanup(lab.doCleanups)
@@ -280,6 +320,11 @@ class Retrieval(unittest.TestCase):
         self.assertEqual(len(reader.call("memory_read", q)["hits"]), 2)
 
         def history(t):
+            """功能名：回查指定时刻的别名。
+            适用条件：已有受管连接和查询词。
+            子功能：以相同适用与获知时刻读取本次命中。
+            不适用条件：不代测两个时刻不同的情况。
+            """
             return reader.call(
                 "memory_history",
                 dict(q, valid_at=t.isoformat(), known_by=t.isoformat()),
@@ -294,6 +339,11 @@ class Retrieval(unittest.TestCase):
 
 class CatalogCues(catalog.Owner):
     def test_related_only_within_selection(self):
+        """功能名：检查带目录过滤的联想。
+        适用条件：只有一条日记带有三项编目。
+        子功能：核对关联结果标记为候选，连续匹配和无关用途筛选均排除。
+        不适用条件：不将编目线索升级为原文证明。
+        """
         self.write(
             catalog.diary("a"),
             dict(function_name="款项清点", aliases=["流水核账"], purposes=["出差审计"]),
