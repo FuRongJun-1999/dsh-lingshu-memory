@@ -28,12 +28,25 @@ function revision(home, requireIssued) {
     return createHash("sha256").update(raw).digest("hex");
   }
   if (!version.isFile() || version.nlink !== 1 || version.size > 1048576) throw new Error("access_unavailable");
-  const stamp = createHash("sha256").update(readFileSync(head)).digest("hex");
+  const body = readFileSync(head);
   const seal = JSON.parse(raw.toString("utf8"));
-  if (seal?.format !== "issued-access/1" || seal.stamp !== stamp ||
+  const stamp = seal?.stamp;
+  if (seal?.format !== "issued-access/1" || typeof stamp !== "string" || !/^[a-f0-9]{64}$/.test(stamp) ||
       !Number.isSafeInteger(seal.revision) || seal.revision < 1 ||
       JSON.stringify({format: seal.format, revision: seal.revision, stamp}) !== raw.toString("utf8"))
     throw new Error("access_unavailable");
+  if (createHash("sha256").update(body).digest("hex") !== stamp) {
+    const pointer = JSON.parse(body.toString("utf8"));
+    const bytes = pointer?.bytes;
+    const expected = { bytes, format: "issued-access-side/1", revision: seal.revision, stamp };
+    if (!Number.isSafeInteger(bytes) || bytes <= 1048576 || bytes > 33554432 ||
+        JSON.stringify(expected) !== body.toString("utf8")) throw new Error("access_unavailable");
+    const path = join(home, "read-access.state." + (seal.revision % 2) + ".json");
+    const state = lstatSync(path);
+    if (!state.isFile() || state.nlink !== 1 || state.size !== bytes ||
+        createHash("sha256").update(readFileSync(path)).digest("hex") !== stamp ||
+        !readFileSync(head).equals(body)) throw new Error("access_unavailable");
+  }
   return stamp;
 }
 
