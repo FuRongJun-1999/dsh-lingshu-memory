@@ -216,3 +216,4 @@
 | stage-0.2-v177 | 73bcbb4e62a2e19eff96a967c4d9522cf14b4c04 | 1789 | I0 | NOT_RUN/BLOCK | #177 核对工作台脚本依赖与前端和会话脚本注释。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v178 | ca8a5f164f3472f0989a22247c336856b4e2dace | 1791 | I0 | NOT_RUN/BLOCK | #178 按持有人明确动作装入工作流插件。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v179 | fcb4926248eccd43fbc81aa6e9f7b59e79abf4df | 1792 | I0 | NOT_RUN/BLOCK | #179 核对 DSH 多范围编目检索与撤回，并区分现行入口与旧契约。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
+| stage-0.2-v181 | 07ecf89b5d7f8f1c855ef48f4e364f11c89204d0 | 1793 | I0 | NOT_RUN/BLOCK | #181 按安装清单核对说明，独立加载日期判据。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
