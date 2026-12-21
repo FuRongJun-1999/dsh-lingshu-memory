@@ -99,6 +99,9 @@ _CODE = re.compile(r"[a-z0-9_]+(?:[.-][a-z0-9_]+)*")
 _TASK = re.compile(
     r"(?:^|[ 的是由])(?:是由|是|由)?((?:(?![是谁由的])[一-鿿]){2,6}) *(负责|提交|审核|主持|承办|办理)"
 )
+_DENIAL = re.compile(
+    r"(?:不(?:曾|再|会|应|该|能)?|没(?:有)?|未(?:曾)?|非|无[须需])是*(?:交由|由|让)?$"
+)
 _PURPOSE = re.compile(r"(?:用于|用来)([一-鿿]{2,12}?)的")
 _BREAK = re.compile(r"[,。!?;、\n]|(?<![0-9a-z])\.+(?![0-9a-z])")
 
@@ -111,6 +114,27 @@ def _day(match):
     """
     week = "本" if match[1] == "这" else (match[1] or "")
     return week + ("日" if match[2] == "天" else match[2])
+
+
+def _assigned(clause, actor, action):
+    """功能名：核对单个动作的执行人。
+    适用条件：问句已指定姓名和动作，当前分句已核对星期。
+    子功能：从唯一动作向左核对姓名、可选的“本人”和明确起点，检查紧邻的否定说法。
+    不适用条件：不从长姓名中截取短名，不推断职称、多人分工或复杂否定的含义。
+    """
+    before, found, after = clause.partition(action)
+    if not found or action in after:
+        return False
+    subject = _DAY.sub(" ", before).rstrip()
+    if subject.endswith("本人") and not subject.endswith(actor):
+        subject = subject[:-2].rstrip()
+    if not subject.endswith(actor):
+        return False
+    lead = subject[: -len(actor)]
+    # 星期可夹在姓名与动作之间。不能先去掉所有空白，否则会丢失人名起点。
+    if lead and not lead.endswith((" ", "由", "让", "是", ":")):
+        return False
+    return not _DENIAL.search(lead.replace(" ", ""))
 
 
 @dataclass(frozen=True)
@@ -178,7 +202,7 @@ class Compound:
 
     def matches(self, body, filing, cues):
         """功能名：逐条核对复合条件。适用条件：已授权的原文及同版编目。
-        子功能：人物与动作相连，星期和编号在同一分句，用途可由本条用途字段补足。
+        子功能：核对具体执行人及肯定动作，星期和编号在同一分句，用途可由本条用途字段补足。
         不适用条件：身份标签不证明谁执行了动作，不拼接不同原件或不同分句。
         """
         filed = filing and self.purpose in tuple(map(clean, filing.purposes))
@@ -190,15 +214,8 @@ class Compound:
                 continue
             if self.code and not _contains(self.code, clause):
                 continue
-            if self.actor:
-                fragment = _DAY.sub(" ", clause)
-                match = re.search(self.actor + " *" + self.action, fragment)
-                if not match or re.search(
-                    r"(?:不|非|未|不是|并非)(?:由|让)? *$", fragment[: match.start()]
-                ):
-                    continue
-                if clause.count(self.action) > 1:
-                    continue
+            if self.actor and not _assigned(clause, self.actor, self.action):
+                continue
             if (
                 self.purpose
                 and not filed
