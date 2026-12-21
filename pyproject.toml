@@ -45,7 +45,7 @@ py-modules = [
 "lingshu.studio" = [
   "app.js", "pages.js", "panel-write.js", "record-list.js", "atlas.css", "atlas.js", "catalog.css", "catalog.js",
   "checklist.css", "checklist.js",
-  "contact-list.css", "contact-list.js", "contact-map.css", "contact-map.js",
+  "contact-list.css", "contact-list.js", "contact-map.css", "contact-map.js", "contact-view.js",
   "evolution.css", "evolution.js", "filing.js", "forms.js",
   "icons.js", "index.html", "life-editor.js", "life-tree.css", "life-tree.js",
   "life.css", "life.js", "locale.js", "evidence-graph.js", "map.js", "network-editor.js", "network.css",

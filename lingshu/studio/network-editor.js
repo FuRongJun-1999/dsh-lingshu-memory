@@ -1,10 +1,13 @@
 import { whileSaving } from './panel-write.js';
 import { esc as h } from './icons.js';
 
+/** 功能名：生成人物选择项。适用条件：已有选项值和标签。子功能：转义后写入选中状态。不适用条件：不自行决定默认人物。 */
 const option = (v, label, chosen) =>
   `<option value="${h(v)}" ${chosen === v ? 'selected' : ''}>${h(label)}</option>`;
+/** 功能名：生成人物完整标签。适用条件：人物含姓名和名录短号。子功能：将可选备注与短号附在姓名后。不适用条件：不以显示名作为主键。 */
 export const personLabel = (p) => [p.name, p.caption, '#' + p.code].filter(Boolean).join(' · ');
 // In a narrow picker the unique code must survive even a very long shared prefix.
+/** 功能名：生成人物选项列表。适用条件：已取得可见名录。子功能：按编号选择，窄栏优先显示短号。不适用条件：不把同名人物合并。 */
 export const peopleOptions = (people, selected, compact = false) =>
   people
     .map((p) =>
@@ -42,17 +45,22 @@ export function editor(ctx, { people, state, focus, save, active }) {
   const diary = data.plugins.some(
     (p) => p.id === 'diary' && p.enabled && p.kinds.includes('event'),
   );
+  /** 功能名：定位名录人物。适用条件：给出当前人物编号。子功能：按编号精确查找。不适用条件：不按别名代选。 */
   const as = (id) => people.find((p) => p.id === id);
+  /** 功能名：打开联系人弹窗。适用条件：内容已由编辑器准备。子功能：组装标题和正文并返回操作区。不适用条件：不负责保存。 */
   const show = (title, content) => {
     showPanel(panelHead(title) + content, true);
     return panel.querySelector('.net-dialog');
   };
   // Keep only changed free text. A stale preview, source selection or person
   // ID must not turn into a rebased write. Closing discards the temporary text.
+  /** 功能名：处理编辑失败。适用条件：原编辑器仍连接到打开的弹窗。子功能：尝试保留过期草稿，其他错误交给页面。不适用条件：不改动新窗口。 */
   function editorFailure(el, err) {
     if (!active() || !el.isConnected || !panel.open) return;
     if (!keepDraft(err.code)) fail(err);
   }
+  /** 功能名：暂留过期编辑文字。适用条件：换日或快照变化且表单有新文字。
+   * 子功能：收集可复制字段，提示重新核对，关闭后清空并刷新。不适用条件：不自动重放原选择或写入账本。 */
   function keepDraft(code) {
     if (!panel.open || !['stale_snapshot', 'historical'].includes(code)) return false;
     if (panel.querySelector('#net-draft')) return true;
@@ -132,6 +140,8 @@ export function editor(ctx, { people, state, focus, save, active }) {
     el.querySelector(danger ? '[data-action=dismiss]' : 'input:not([type=hidden]),select')?.focus();
     return el;
   }
+  /** 功能名：打开人物名录。适用条件：已有本轮人物列表。
+   * 子功能：分批展示，搜索时只接收最近一轮结果并支持选人。不适用条件：不依赖输入文本确定身份。 */
   function directory(onePerson = false) {
     const box = show(
       '人物名录',
@@ -146,6 +156,7 @@ export function editor(ctx, { people, state, focus, save, active }) {
     let matches = people,
       serial = 0,
       offset = 0;
+    /** 功能名：追加一批人物。适用条件：当前匹配列表和偏移确定。子功能：显示至多四十人，更新计数及继续按钮。不适用条件：不发起新搜索。 */
     const append = () => {
       for (const p of matches.slice(offset, offset + 40)) {
         const item = document.createElement('div');
@@ -187,6 +198,8 @@ export function editor(ctx, { people, state, focus, save, active }) {
     append();
     search.focus();
   }
+  /** 功能名：编辑人物资料。适用条件：新建人物或传入旧卡版本。
+   * 子功能：采集姓名、备注和逐行别名，保存后以该人物为中心。不适用条件：不按重名覆盖旧卡。 */
   function person(old = null) {
     form(
       old ? '编辑人物' : '新建人物',
@@ -219,6 +232,8 @@ export function editor(ctx, { people, state, focus, save, active }) {
 
   // Show the exact source before the owner confirms a binding. No text copied
   // into the control. The host rechecks eligibility and the head on submission.
+  /** 功能名：核对共同依据。适用条件：弹窗有预览区与提交按钮。
+   * 子功能：并行读回所选原文，只显示最近的选择，读齐后开放提交。不适用条件：不凭标题或超过八条的选择放行。 */
   function preview(el) {
     const details = el.querySelector('.net-preview');
     let serial = 0;
@@ -251,10 +266,13 @@ export function editor(ctx, { people, state, focus, save, active }) {
       }
     };
   }
+  /** 功能名：标示待选原文。适用条件：已取得当前原文索引。子功能：组合类型和标题，找不到时提示不可用。不适用条件：不代替全文。 */
   const sourceLabel = (id) => {
     const r = byId.get(id);
     return r ? `${kindLabel(r.part, r.kind)} · ${caption(id)}` : '原文不可用';
   };
+  /** 功能名：取得可用于标注的原文。适用条件：已指定可选人物范围与绘制回调。
+   * 子功能：请求来源，用当前索引过滤后交给仍打开的窗口。不适用条件：不向已关闭的编辑器送达。 */
   async function sources(person, draw) {
     const wait = show(
       '选择原文',
@@ -271,6 +289,8 @@ export function editor(ctx, { people, state, focus, save, active }) {
       }
     }
   }
+  /** 功能名：关联人物资料。适用条件：已选人物和可用原文。
+   * 子功能：优先当前事项，选类别与依据后提交，重选限制在原事项内。不适用条件：没有原文时不建立关联。 */
   function pin(p, old = null) {
     return sources(p.id, (rows) => {
       if (old) rows = rows.filter((r) => r.matter === old.matter);
@@ -314,6 +334,8 @@ export function editor(ctx, { people, state, focus, save, active }) {
     });
   }
 
+  /** 功能名：编辑两人关系。适用条件：建立新关系或核对旧版本。
+   * 子功能：选择不同端点、方向、时限和同事项依据，日记可用时支持补记亲历。不适用条件：不自动沿用待复核的旧依据。 */
   function relation(old = null) {
     return sources(undefined, (rows) => {
       if (old) rows = rows.filter((r) => r.matter === old.matter);
@@ -395,10 +417,12 @@ export function editor(ctx, { people, state, focus, save, active }) {
       );
       const { left, right, mode, event, matter, observation } = el.elements,
         peek = preview(el);
+      /** 功能名：排除重复端点。适用条件：左端人物已选择。子功能：在右端禁选同一编号并清除重复选项。不适用条件：不限制同名异人。 */
       function other() {
         for (const opt of right.options) opt.disabled = opt.value === left.value;
         if (right.value === left.value) right.value = '';
       }
+      /** 功能名：按事项列出依据。适用条件：使用已有原文。子功能：更新勾选列表并预览当前选择。不适用条件：需要重选时不预勾旧证据。 */
       function choices() {
         const matches = rows.filter((x) => x.matter === event.value);
         const list = el.querySelector('.net-checks div');
@@ -408,10 +432,12 @@ export function editor(ctx, { people, state, focus, save, active }) {
               `<label><input type="checkbox" name="evidence" value="${h(s.id)}" ${!reselect && old?.evidence.includes(s.id) ? 'checked' : ''}><span>${h(sourceLabel(s.id))}</span></label>`,
           )
           .join('');
+        /** 功能名：预览已勾选依据。适用条件：来源列表已绘制。子功能：收集勾选编号并交给原文预览。不适用条件：不选入其他事项。 */
         const inspect = () => peek([...list.querySelectorAll('input:checked')].map((x) => x.value));
         list.onchange = inspect;
         inspect();
       }
+      /** 功能名：切换依据来源。适用条件：可在已有原文与亲历记录间选择。子功能：同步可见区、必填项和预览状态。不适用条件：不自动提交亲历。 */
       function toggle() {
         const writing = mode.value === 'inline';
         el.querySelector('[data-inline]').hidden = !writing;
@@ -427,6 +453,8 @@ export function editor(ctx, { people, state, focus, save, active }) {
       toggle();
     });
   }
+  /** 功能名：确认结束或撤回。适用条件：已取得目标版本和操作类型。
+   * 子功能：提示影响范围，经确认后提交指定版本并清除不再适用的选择。不适用条件：不删除原始资料或磁盘历史。 */
   function remove(value, kind, ending = false) {
     const word = ending
       ? '结束关系'
