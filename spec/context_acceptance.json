@@ -413,6 +413,7 @@
     "tests/test_legacy_history.py": "2acff3ba828b8410212d405290f87dfa3da85f391d0125d5133333bbad7d0482",
     "tests/test_legacy_import.py": "ae38a65014925c31e9877a0c35d0c5c9ae68526d4d4e1d4bf47428c411d45ae6",
     "tests/test_legacy_origin.py": "b7e392fd3712aab8adc78b952cb93c85f1992ff0997be04b3b9419555cf85964",
+    "tests/test_legacy_partitions.py": "92f2a6ae7f6f0d77f9248a477f4ffba994999776a5a34d3758904d93b05c6ff4",
     "tests/test_legacy_preview.py": "0be5a950289c7560e24c8de763e4ad0dcce3d48effc0120b1bfc03529a93dfd7",
     "tests/test_legacy_readiness.py": "d13b5ba069dc42dddd2eed425f65e6700defd2a0ffae95c9d533283072bddefb",
     "tests/test_legacy_sidecars.py": "c4a6fbe6558d7c0f4c11cf6c0ac073a7f5129cdabc5bb13780ea0a82bf79be12",
