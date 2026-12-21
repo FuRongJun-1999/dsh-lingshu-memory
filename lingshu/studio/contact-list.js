@@ -1,8 +1,7 @@
+import { personCode as code } from './person-labels.js';
 import { esc, icon } from './icons.js';
 
 const PAGE_SIZE = 8;
-/** 功能名：取人物显示编号。适用条件：已有可见的人物卡。子功能：优先采用本轮编号，缺失时保留完整编号。不适用条件：不自行截取尾号。 */
-const code = (p) => p.code || p.id;
 /** 功能名：区分关系两端。适用条件：已选定一张人物卡。子功能：并列姓名和显示编号。不适用条件：不作认证。 */
 const identify = (p) => `${p.name} #${code(p)}`;
 

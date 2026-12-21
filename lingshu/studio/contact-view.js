@@ -1,21 +1,4 @@
 // 只处理本次显示的人物和连线。尺寸由界面提供，布局不读取账本、页面或其他人物。
-/** 功能名：标出同名人物。适用条件：只传入本次参与显示的人物卡，每人一张。
- * 子功能：统计规范化姓名，重名者沿用服务端编号，没有短号时展示完整编号。不适用条件：不改写原名，不以重名合并身份。 */
-export function personCodes(people) {
-  const counts = new Map();
-  /** 功能名：比较界面上的姓名。适用条件：姓名为文本。子功能：统一宽窄与大小写，合并连续空白。不适用条件：不处理谐音与别名。 */
-  const folded = (name) => name.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
-  for (const p of people) {
-    const key = folded(p.name);
-    counts.set(key, (counts.get(key) || 0) + 1);
-  }
-  const codes = new Map();
-  for (const p of people) {
-    if (counts.get(folded(p.name)) > 1) codes.set(p.id, p.code || p.id);
-  }
-  return codes;
-}
-
 export const COMPACT = 540;
 const FIRST_RING = 8;
 

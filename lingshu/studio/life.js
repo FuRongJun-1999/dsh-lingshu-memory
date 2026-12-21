@@ -1,5 +1,6 @@
+import { personLabel } from './person-labels.js';
 import { esc as h, icon } from './icons.js';
-import { editor, personLabel, peopleOptions } from './network-editor.js';
+import { editor, peopleOptions } from './network-editor.js';
 import { mountLifeTree } from './life-tree.js';
 import { lifeEditor } from './life-editor.js';
 

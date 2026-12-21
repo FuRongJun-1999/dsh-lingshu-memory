@@ -1,3 +1,4 @@
+import { personCodes, shortName } from './person-labels.js';
 import { esc, icon } from './icons.js';
 
 const calendar = ['year', 'month', 'day'];
@@ -10,14 +11,17 @@ const symbols = {
   inference: 'spark',
 };
 
-// The host has already chosen a time zone and ordered this slice. In particular,
-// do not convert midnight to the browser's time zone or count absent pages.
+// 宿主已经按选定的时区排好本页。不能按浏览器的时区改动分组日期。
+/** 功能名：取经历分组键。适用条件：已指定年、月、日或类型。
+ * 子功能：从日期截取年或年月，其他层读取相应字段。不适用条件：不重新划分日期。 */
 function field(row, key) {
   if (key === 'year') return row.day.slice(0, 4);
   if (key === 'month') return row.day.slice(0, 7);
   return row[key];
 }
 
+/** 功能名：标注经历分组。适用条件：当前组有记录。
+ * 子功能：类型一致时选用相应图标，日期组按合并后的层级显示。不适用条件：不推断事件之间的关系。 */
 function heading(rows, keys) {
   const row = rows[0];
   if (keys[0] === 'topic') {
@@ -30,6 +34,8 @@ function heading(rows, keys) {
   return esc(keys.map((k) => parts[k]).join(''));
 }
 
+/** 功能名：展开一层经历分组。适用条件：层次由日期和类型的固定顺序给出。
+ * 子功能：按首键分组，合并只有一个分支的日期，再处理余下的层次和条目。不适用条件：只计本页条数，不代表跨页总量。 */
 function branch(items, levels, entry) {
   const groups = new Map();
   for (const row of items) {
@@ -63,21 +69,16 @@ function branch(items, levels, entry) {
     .join('');
 }
 
+/** 功能名：准备同篇人物的显示名。适用条件：已取得当前人物及本页各条经历的同伴。
+ * 子功能：按本页所有可见人物计算重名，再转义紧凑标签。不适用条件：同一人出现多次不算重名。 */
 function peerNames(rows, person) {
-  const names = new Map();
-  for (const p of [person, ...rows.flatMap((r) => r.peers)]) {
-    if (!p) continue;
-    const key = p.name.normalize('NFKC').toLowerCase();
-    if (!names.has(key)) names.set(key, new Set());
-    names.get(key).add(p.id);
-  }
-  return (p) => {
-    const same = names.get(p.name.normalize('NFKC').toLowerCase())?.size > 1;
-    const suffix = same ? ' #' + (p.code || String(p.id).slice(-6)) : '';
-    return `<bdi>${esc(p.name + suffix)}</bdi>`;
-  };
+  const people = [person, ...rows.flatMap((r) => r.peers)].filter(Boolean);
+  const codes = personCodes(people);
+  return (p) => `<bdi>${esc(shortName(p, codes))}</bdi>`;
 }
 
+/** 功能名：绘制一条经历。适用条件：有一条可展示的原文摘要。
+ * 子功能：标记来源、角色、同篇人物、事项和回读入口，长列表提示总数。不适用条件：不把推断显示为观察。 */
 function record(row, name) {
   const source = esc(row.source);
   const inferred = row.category === 'inference' || row.origin === 'inferred';
@@ -115,6 +116,8 @@ function record(row, name) {
   </li>`;
 }
 
+/** 功能名：挂载经历树。适用条件：已收到一页记录和分组顺序。
+ * 子功能：生成分支，支持方向键、折叠、选择和查看原文。不适用条件：不负责请求下一页或判定资格。 */
 export function mountLifeTree(host, { rows, group, person, selected = null, onSelect, onOpen }) {
   const byTopic = group === 'topic';
   const levels = byTopic ? ['topic', ...calendar] : [...calendar, 'topic'];
@@ -137,6 +140,7 @@ export function mountLifeTree(host, { rows, group, person, selected = null, onSe
   const choices = root.querySelectorAll('[data-life-source]');
   const stops = root.querySelectorAll('summary, [data-life-source]');
 
+  /** 功能名：选择一条经历。适用条件：已知原文编号。子功能：更新按下状态，展开到选中项的路径。不适用条件：不打开原文。 */
   function select(source) {
     for (const button of choices) {
       const active = source === button.dataset.lifeSource;
@@ -189,6 +193,7 @@ export function mountLifeTree(host, { rows, group, person, selected = null, onSe
   select(selected);
   return {
     select,
+    /** 功能名：卸载经历树。适用条件：容器准备重绘或页面退出。子功能：移除本轮挂载的根节点。不适用条件：不更改人物记录。 */
     destroy() {
       root.remove();
     },
