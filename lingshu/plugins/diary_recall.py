@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from ..kernel import Engine, Horizon, Scope
 from ..kernel.model import check, key, text
 from .answer_review import Turn, _instant
-from .chat_recall import Conversation, Recall
+from .chat_recall import _LABEL, Conversation, Recall
 
 
 @dataclass(frozen=True)
@@ -66,6 +66,9 @@ def review_diary(
         row = Turn(n, note.occurred.isoformat(), note.body)
         try:
             _instant(row)
+            # 与 Conversation._append 共用保留标记判据，单条隔离而非整包失败。
+            if _LABEL.search(note.body):
+                raise ValueError("marker")
         except ValueError:
             # 不截断长文，避免把末尾的否定或更正丢掉。
             omitted += 1
