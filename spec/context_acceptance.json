@@ -383,6 +383,7 @@
     "tests/test_export_locators.py": "8882e4eb7ee21f55ebf3105a9eab2bf07762cd6721d7f73a655b263e475fc4a3",
     "tests/test_feedback_boundaries.py": "232c3e56ceb5140506d072b41e8cc8cf2d74f2089b12d68c89f8fe7496c4cab0",
     "tests/test_file_recall.py": "e5ee440d8fdc95a20a825ea34f2ac498f06648acbce9b6bcb2dff02c92ab052f",
+    "tests/test_frozen_plan.py": "a3afbcddd407ac79615cc1c9eff839ccb0acc46bb17985c2088d2ad93c7dd6a8",
     "tests/test_goal_list.py": "e4d824f99f1a9c502e4ae58efdf31d397f5a90af5cd1f5da53b641dee585c1aa",
     "tests/test_govern_recovery_plan.py": "3e8959b355f558d35ee8f967de5ec3131f8e5a3dfd696f126eaffc82e982e08f",
     "tests/test_graph_boundaries.py": "3ba5888f630512aa403d6cbfdc65d88bcb483c69dca605464392b9ada4a31ecc",

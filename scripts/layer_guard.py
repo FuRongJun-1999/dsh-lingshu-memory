@@ -58,6 +58,7 @@ EXACT = {
     "lingshu.adapters.dsh_wire": "dsh_wire",
     "lingshu.__main__": "launcher",
     "lingshu.legacy": "launcher",
+    "lingshu.legacy_plan": "launcher",
     "lingshu.graph_review": "launcher",
     "lingshu.graph_stage": "launcher",
     "lingshu.try_turns": "launcher",
