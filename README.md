@@ -93,6 +93,7 @@ python -X utf8 -B -m lingshu studio --open
 - [Context与输出](<docs/CONTEXT_OUTPUT.md>)、[保留与删除](<docs/RETENTION.md>)
 - [结构化规格](<spec/core.json>)、[生成规范](<docs/CONTRACTS.generated.md>)
 - [兼容候选清单](<docs/COMPATIBILITY.md>)、[条件与双时间](<docs/CONDITIONS_TIME.md>)
+- [旧库迁入前的十二项检查与回退演练](<docs/MIGRATION_READINESS.md>)、[冻结副本预演](<docs/FROZEN_PLAN.md>)
 - [迁移计划](<docs/MIGRATION.md>)、[验收矩阵](<docs/ACCEPTANCE.md>)、[长期路线](<docs/ROADMAP.md>)
 - [工作区索引](<WORKSPACE_INDEX.md>)、[贡献约定](<CONTRIBUTING.md>)
 - [响应与取消](<docs/RESPONSES.md>)、[事务协议提案](<docs/TRANSACTIONS.md>)
