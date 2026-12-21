@@ -112,7 +112,13 @@ def respond(
     """
     if type(name) is str and name in names and type(arguments) is dict:
         try:
-            return json.dumps(invoke(name, arguments), ensure_ascii=False), False
+            result = invoke(name, arguments)
+            if type(result) is not dict:
+                raise TypeError("result")
+            return (
+                json.dumps(result, ensure_ascii=False, allow_nan=False),
+                False,
+            )
         except (OSError, ValueError, TypeError):
             pass
     return '{"status": "unavailable"}', True

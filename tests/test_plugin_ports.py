@@ -95,6 +95,34 @@ class PluginPortTests(unittest.TestCase):
             )
         self.assertEqual(self.store.read().head, receipt.digest)
 
+    def test_initial_duplicate_receipt_is_rejected(self):
+        """功能名：初始化交错重复仍拒绝。
+        适用条件：准备期间另一窗口以同令牌同批次抢先提交。
+        子功能：核对不返回 duplicate 成功回执且账本只新增一批。
+        不适用条件：不改变一般写入的回执重取契约。
+        """
+        item = Note("init", "library", "claim", "雨天", "带伞", "出行", NOW, "sample")
+        changes = (Change("add", note=item),)
+        other = Engine(self.store, SCOPE, builtins())
+        submit = self.engine.submit
+
+        def interleaved(batch, **kwargs):
+            """功能名：安排同令牌抢先提交。适用条件：交错时序测试。子功能：先由另一窗口落库再走原提交。不适用条件：不用于服务路径。"""
+            other.submit(batch, **kwargs)
+            return submit(batch, **kwargs)
+
+        with (
+            patch.object(self.engine, "submit", side_effect=interleaved),
+            self.assertRaisesRegex(Rejected, "token_conflict"),
+        ):
+            self.engine.submit_initial(
+                Mock(return_value=changes),
+                expected=self.head,
+                token="init-race",
+                known=NOW,
+            )
+        self.assertEqual(len(self.store.read().commits), 1)
+
     def test_examples_need_only_narrow_owner_operations(self):
         """功能名：核对四套练习所需的实际接口和预读次数。
         适用条件：替身只有范围、注册表、首次登记时刻与两类提交操作。
