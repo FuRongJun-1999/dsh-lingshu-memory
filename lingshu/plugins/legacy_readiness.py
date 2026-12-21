@@ -7,6 +7,7 @@ from . import legacy_fields as fields
 from .legacy_authority import OLD
 from .legacy_intake import CONVERTIBLE, check_metadata
 from .legacy_origin import ABSENT
+from .legacy_retained import Retained, additions, identifier
 
 ROUTES = {
     "stable_id": ("id",),
@@ -42,6 +43,7 @@ ROUTES = {
 STEPS = (
     "header",
     "identity_key",
+    "archive_key",
     "level",
     "protection",
     "session_and_origin",
@@ -120,6 +122,7 @@ class Screening:
         """
         self.items = []
         self.identity_ids = set()
+        self.retained = Retained()
         self.identity = defaultdict(Counter)
         self.frequencies = defaultdict(Counter)
         self.unknown = Counter()
@@ -135,8 +138,8 @@ class Screening:
         if header is None:
             counts["header_hold"] += 1
             return
-        old_id = header.get("id")
-        if short(old_id, 256):
+        old_id = identifier(header)
+        if old_id is not None:
             if old_id in self.identity_ids:
                 counts["repeated_id"] += 1
             self.identity_ids.add(old_id)
@@ -185,6 +188,8 @@ class Screening:
             if ref is not None:
                 if ref in graph.duplicates or ref in self.identity_ids:
                     issues.add("identity_key")
+                if ref in self.retained.ids:
+                    issues.add("archive_key")
                 if any(
                     edge.kind in ("unknown", "opposite", "tension")
                     for _, edge in graph.incoming.get(ref, ())
@@ -207,8 +212,13 @@ class Screening:
                 if step in issues:
                     break
                 bucket["remaining"][step] += 1
+        retained = self.retained.report(graph, history)
         return {
             "candidates": groups,
+            "retained": retained,
+            "additions": additions(graph, history),
+            "unresolved_noncurrent_keys": retained["unresolved_files"]
+            + sum(x["header_hold"] + x["missing_id"] for x in self.identity.values()),
             "identity": dict(self.identity),
             "identity_overlap_ids": len(graph.nodes.keys() & self.identity_ids),
             "identity_signoffs": "NOT_CHECKED",

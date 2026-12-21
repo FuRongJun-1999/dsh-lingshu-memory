@@ -6,6 +6,7 @@ import sys
 from test_frozen_plan import markdown
 from test_legacy_import import SourceCopy
 from lingshu import legacy_plan
+from lingshu.legacy_import import prepare
 from lingshu.kernel import Rejected
 from lingshu.kernel.ledger import canonical, loads
 from lingshu.plugins.legacy_fields import FIELDS
@@ -126,7 +127,7 @@ class Readiness(SourceCopy):
         )
         self.assertEqual(
             [counts["remaining"][k] for k in s["step_order"]],
-            [4, 3, 2, 1, 0, 0, 0, 0, 0],
+            [4, 3, 3, 2, 1, 0, 0, 0, 0, 0],
         )
 
     def test_batch_boundaries_do_not_hide_challenges(self):
@@ -175,6 +176,122 @@ class Readiness(SourceCopy):
             },
         )
         self.assertEqual(group["would_require"]["protection_basis"], 1)
+
+    def test_archive_cannot_be_bypassed_by_empty_deletion_log(self):
+        """功能名：拒绝历史同号。适用条件：当前原件只有一次增写且日志未记删除。
+        子功能：跨批核对回收站、旧自我副本和未决项。不适用条件：由同号推断实际操作。
+        """
+        layers = (
+            "trash",
+            "self.bak.20261018-163851",
+            "rejected",
+            "unresolved",
+            "goals",
+            "hippocampus",
+            "_protected_history",
+        )
+        for n, layer in enumerate(layers):
+            self.item(n)
+            self.put(layer + "/hidden.md", markdown(id=f"old-{n}", layer="knowledge"))
+        self.finish()
+        batch, report = prepare(*self.args)
+        self.assertIsNone(batch)
+        self.assertEqual(report["issues"]["archive_collision"], len(layers))
+        self.assertFalse(self.folder.exists())
+        receipts = []
+        for action, options in (("dry-run", dict(stop=1)), ("resume", dict(start=2))):
+            path = self.lab / action
+            path.write_bytes(
+                legacy_plan.encoded(
+                    legacy_plan.run(action, *self.inputs, batch=2, **options)
+                )
+            )
+            receipts.append(path)
+        review = legacy_plan.run("review", *self.inputs, batch=2, receipts=receipts)
+        self.assertEqual(review["format"], "frozen-readiness/2")
+        s = review["screening"]
+        self.assertEqual(s["source_screen_remaining"], 0)
+        self.assertEqual(s["retained"]["overlapping_candidate_ids"], len(layers))
+        self.assertEqual(
+            s["candidates"]["knowledge"]["blocked_by"], {"archive_key": len(layers)}
+        )
+        self.assertNotIn("old-0", canonical(review))
+
+    def test_no_keys_cannot_be_certified(self):
+        """功能名：无法核实历史编号时停下。适用条件：缺号、空白或坏头。
+        子功能：可辨认的同号和全库未知项分别计数。不适用条件：选择其他编号绕过。
+        """
+        self.item(0)
+        self.put("trash/a.md", markdown(id="  "))
+        self.put("trash/b.md", b"bad")
+        self.put("self/c.md", markdown(id=None))
+        s = self.run_review()
+        self.assertEqual(s["unresolved_noncurrent_keys"], 3)
+        self.assertEqual(
+            s["retained"]["layers"]["trash"]["invalid"],
+            {"missing_id": 1, "header_defer": 1},
+        )
+        batch, report = prepare(*self.args)
+        self.assertIsNone(batch)
+        self.assertEqual(
+            report["issues"],
+            {"archive_key_unknown": 2, "identity_collision_or_unknown": 1},
+        )
+        self.assertEqual(report["written"], 0)
+
+    def test_equal_counts_can_hide_different_sources(self):
+        """功能名：分别核对两个方向。适用条件：可辨编号数量相等但交集不全。
+        子功能：保留重复件，避免误伤无关编号。不适用条件：用删除替代原始历史。
+        """
+        self.item(0)
+        for i, k in enumerate(("a", "a", "b")):
+            self.put(f"trash/{i}.md", markdown(id=k))
+        self.finish(deletion=[dict(id="b", t=1000), dict(id="c", t=1000)])
+        path = self.lab / "receipt"
+        path.write_bytes(legacy_plan.encoded(legacy_plan.run("dry-run", *self.inputs)))
+        ret = legacy_plan.run("review", *self.inputs, receipts=[path])["screening"][
+            "retained"
+        ]
+        self.assertEqual(ret["trash_without_withdrawal"], 1)
+        self.assertEqual(ret["withdrawal_without_trash"], 1)
+        self.assertEqual(
+            ret["layers"]["trash"],
+            dict(
+                files=3,
+                ids=2,
+                invalid={},
+                repeated_ids=1,
+                also_candidate=0,
+                also_withdrawn=1,
+                candidate_without_withdrawal=0,
+            ),
+        )
+        self.assertEqual(prepare(*self.args)[1]["status"], "PLANNED")
+        self.assertFalse(self.folder.exists())
+
+    def test_repeat_mark_never_qualifies_as_one_write(self):
+        """功能名：比较多次增写。适用条件：同号有多条日志。
+        子功能：同一校验位、变化、缺失分别计量，三种都暂缓。不适用条件：推断多次形成相同事实。
+        """
+        for i in range(4):
+            self.item(i)
+        self.events.pop()
+        self.events.extend(
+            [
+                dict(self.events[0], t=1006),
+                dict(self.events[1], t=1006, payload_hash="different"),
+                dict(self.events[2], t=1006, payload_hash=None),
+            ]
+        )
+        s = self.run_review()
+        for kind in ("repeated_mark", "different_marks", "incomplete"):
+            self.assertEqual(
+                s["additions"][kind],
+                dict(ids=1, additions=2, only_additions=1, also_withdrawn=0),
+            )
+        self.assertEqual(s["additions"]["none"]["ids"], 1)
+        self.assertEqual(s["source_screen_remaining"], 0)
+        self.assertIsNone(prepare(*self.args)[0])
 
     def test_require_whole_and_unchanged_input(self):
         """功能名：拒绝样本和事后改动。适用条件：名录可读。子功能：重核每个字节。不适用条件：抽样推广。"""

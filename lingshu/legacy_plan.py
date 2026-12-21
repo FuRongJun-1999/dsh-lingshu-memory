@@ -168,13 +168,16 @@ def _review(files, verified, disposition, compare_partitions):
         sum(disposition.values()) == verified["counts"]["files"]
         and sum(d["files"] for d in report["identity"].values())
         == disposition["identity_defer"]
+        and sum(d["files"] for d in report["retained"]["layers"].values())
+        == disposition["retain_history"]
+        and sum(d["ids"] for d in report["additions"].values()) == len(graph.nodes)
         and sum(d["files"] for d in report["candidates"].values())
         == disposition["candidate_defer"]
         == evidence["counts"]["files"],
         "balance",
     )
     result = {
-        "format": "frozen-readiness/1",
+        "format": "frozen-readiness/2",
         "verification": verified,
         "disposition": disposition,
         "screening": report,
@@ -188,7 +191,7 @@ def _review(files, verified, disposition, compare_partitions):
     if compare_partitions:
         from .partition_scan import partitions
 
-        result["partitions"] = partitions(files, graph, inspection.identity_ids)
+        result["partitions"] = partitions(files, graph, inspection)
     return result
 
 
