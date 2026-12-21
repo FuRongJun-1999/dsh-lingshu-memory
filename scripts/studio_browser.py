@@ -2280,6 +2280,36 @@ class BrowserTests(unittest.TestCase):
         if event:
             self.q("#evo-event").select_option(event)
 
+    def test_evolution_late_confirmation_keeps_the_next_draft(self):
+        """功能名：核对变更回执和新工作区的归属。
+        适用条件：上一页提交成功，回执迟到，其间重新打开复核页并开始输入。
+        子功能：核对新文字保留、保存只生效一次，主动刷新后能查到新版。
+        不适用条件：不保存未确认的输入，不模拟整个浏览器退出。
+        """
+        self.nav("evolution")
+        expect(self.q("#ev-decision")).to_contain_text("确认周六的集合时间")
+        seen, send = self.delay_reply("work")
+        count = len(self.session.store.read().commits)
+        self.button("确认保存新版")
+        self.assertTrue(seen.wait(4))
+        try:
+            self.nav("home")
+            self.nav("evolution")
+            message = self.q("#ev-change [name=message]")
+            message.fill("第二件事还在核对中")
+        finally:
+            with self.page.expect_response(
+                lambda r: "confirm_change" in (r.request.post_data or "")
+            ) as response:
+                send.set()
+        self.assertTrue(response.value.ok)
+        self.assertEqual(response.value.json()["digest"], self.session.store.read().head)
+        expect(self.q("#notice")).to_contain_text("已记录变化", timeout=1800)
+        expect(message).to_have_value("第二件事还在核对中", timeout=1200)
+        self.assertEqual(len(self.session.store.read().commits), count + 1)
+        self.q('#top [data-action="reload"]').click()
+        expect(self.q("#ev-change [name=focus]")).to_contain_text("读书会改到五点")
+
     def test_evolution_schedule_trace_and_new_utterance(self):
         self.nav("evolution")
         expect(self.q("#ev-decision")).to_contain_text("确认周六的集合时间")

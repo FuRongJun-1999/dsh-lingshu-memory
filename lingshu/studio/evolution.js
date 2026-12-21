@@ -58,27 +58,40 @@ const targetReasons = {
   terms: '措辞相关',
   recent: '同一事项',
 };
+/** 功能名：解释复核结果。适用条件：有状态码或关系名称。子功能：从本页对照表取说明，未登记的提示待核对。不适用条件：不改变原状态。 */
 const label = (s) => terms[s] || '待核对';
+/** 功能名：生成候选项。适用条件：给出编号和显示名称。子功能：转义内容并还原选中标记。不适用条件：不据此判断是否可以采用。 */
 const option = (v, name, picked = false) =>
   `<option value="${h(v)}" ${picked ? 'selected' : ''}>${h(name)}</option>`;
+/** 功能名：生成提交按钮。适用条件：操作由当前表单负责。子功能：按指定图标、样式和名称生成控件。不适用条件：不绑定请求。 */
 const submit = (name, icon = 'arrow', cls = 'primary') =>
   `<button type="submit" class="btn ${cls}">${i(icon, 16)}${h(name)}</button>`;
+/** 功能名：生成页内操作。适用条件：动作有本页标识。子功能：把图标和标题绑定到操作编号。不适用条件：不触发表单提交。 */
 const action = (id, name, icon = 'right', cls = '') =>
   `<button type="button" class="btn ${cls}" data-go="${h(id)}">${i(icon, 16)}${h(name)}</button>`;
+/** 功能名：生成内容区标题。适用条件：已备好名称和附加标记。
+ * 子功能：组合图标、标题和预制的状态提示。不适用条件：附加区不接收未转义原话。 */
 const title = (icon, name, extra = '') =>
   `<div class="ev-title"><h2>${i(icon, 19)}${h(name)}</h2>${extra}</div>`;
+/** 功能名：生成提示。适用条件：给出提示语和提醒等级。子功能：转义文字并区分普通与警示样式。不适用条件：不阻断或批准操作。 */
 const tip = (text, warn = false) =>
   `<div class="ev-tip ${warn ? 'caution' : ''}">${i(warn ? 'warn' : 'lock', 16)}<span>${h(text)}</span></div>`;
+/** 功能名：展示复核说明。适用条件：已有标题和说明。子功能：按纯文字转义并分行呈现。不适用条件：不解释输入中的页面标记。 */
 const explain = (title, desc) => `<div class="ev-copy"><b>${h(title)}</b><p>${h(desc)}</p></div>`;
+/** 功能名：读取逐行条件。适用条件：用户每行给出一项。子功能：去除首尾空白，略过空行。不适用条件：不拆解条件之间的逻辑。 */
 const lines = (text) =>
   text
     .split(/\r?\n/)
     .map((s) => s.trim())
     .filter(Boolean);
+/** 功能名：生成提交标记。适用条件：用户明确发起一次保存。子功能：取本机随机编号。不适用条件：不证明用户身份。 */
 const token = () => crypto.randomUUID();
+/** 功能名：采集单值字段。适用条件：表单每个键只需最后一个值。子功能：把有效控件映射成对象。不适用条件：多选项须另取全部勾选值。 */
 const values = (f) => Object.fromEntries(new FormData(f));
 const stop = Symbol('unmounted');
 
+/** 功能名：挂载记忆演化工作区。适用条件：已固定可见资料、操作入口和当前选择。
+ * 子功能：按事项与启用部件进入六个步骤之一，管理过时响应、提交和退出。不适用条件：不从复核页绕过部件或服务端判定。 */
 export function mountEvolution(ui) {
   const { main, selection: s, data, byId, heading, empty, btn, isPast, on } = ui;
   const live = ui.records.filter((r) => r.state === 'live' && !r.archived);
@@ -107,6 +120,7 @@ export function mountEvolution(ui) {
   let attached = true,
     serial = 0,
     saving = false;
+  /** 功能名：定位工作区控件。适用条件：当前内容区已挂载。子功能：在主区域取得首个匹配节点。不适用条件：不查询独立详情窗口。 */
   const $ = (selector) => main.querySelector(selector);
   const choice =
     tab === 4
@@ -127,6 +141,8 @@ export function mountEvolution(ui) {
   const left = $('#ev-input'),
     right = $('#ev-output');
   const error = $('.ev-error');
+  /** 功能名：切换步骤和事项。适用条件：页面有效且未在保存。
+   * 子功能：清理不再适合新步骤的选择与预填，切换工作区。不适用条件：不代用户提交正在编辑的内容。 */
   function move(tabNext, id = '', eventNext = event) {
     if (!attached || saving) return;
     if (eventNext !== event) delete s.query;
@@ -135,6 +151,8 @@ export function mountEvolution(ui) {
     delete s.prefill;
     ui.navigate('evolution');
   }
+  /** 功能名：说明当前请求失败。适用条件：原页面仍挂载。
+   * 子功能：显示文字说明，对版本变化和暂停提供刷新入口。不适用条件：不向新页面投递旧错误。 */
   function problem(err) {
     if (!attached || err === stop) return;
     const stale = ['stale_snapshot', 'stale_settings', 'paused'].includes(err.code);
@@ -144,6 +162,8 @@ export function mountEvolution(ui) {
     error.hidden = false;
     error.scrollIntoView({ block: 'nearest' });
   }
+  /** 功能名：包装页面操作。适用条件：已提供处理函数。
+   * 子功能：阻止默认提交，等待异步操作并统一显示错误。不适用条件：保存期间和退出后不启动操作。 */
   const perform = (fn) => async (e) => {
     e?.preventDefault();
     if (saving || !attached) return;
@@ -154,20 +174,25 @@ export function mountEvolution(ui) {
       problem(err);
     }
   };
+  /** 功能名：接管本页表单。适用条件：指定表单存在。子功能：采集单值字段并把原表单交给处理器。不适用条件：不直接提交到外部网址。 */
   const form = (q, fn) => {
     const f = $(q);
     f.onsubmit = perform(() => fn(values(f), f));
   };
+  /** 功能名：绑定页内按钮。适用条件：已给出操作编号。子功能：定位对应按钮后包装点击处理。不适用条件：按钮未提供时不执行。 */
   const tap = (id, fn) => {
     const button = $(`[data-go="${id}"]`);
     if (button) button.onclick = perform(fn);
   };
   // A completed read may refer to another draft, another target, or a tab
   // that was just closed. Ignore late errors as well as late successes.
+  /** 功能名：废止旧查询。适用条件：输入或选择已变化。子功能：推进请求编号并收起旧错误。不适用条件：不取消已确认的提交。 */
   const invalidate = () => {
     serial++;
     error.hidden = true;
   };
+  /** 功能名：核对异步响应归属。适用条件：调用方只需要最新一次查询的结果。
+   * 子功能：按请求轮次和页面状态接收成功或失败。不适用条件：迟到响应不更新当前显示。 */
   const latest = async (pending) => {
     const n = ++serial;
     let result;
@@ -180,32 +205,45 @@ export function mountEvolution(ui) {
     if (n !== serial || !attached) throw stop;
     return result;
   };
+  /** 功能名：读取复核材料。适用条件：已有本次操作参数。子功能：发起工作台请求，只接收最近一轮结果。不适用条件：不作为保存入口。 */
   const ask = (input) => latest(ui.request(input));
+  /** 功能名：核对候选详情。适用条件：已有原件编号。子功能：请求正文并按轮次复核。不适用条件：不展示旧选择的迟到回复。 */
   const detail = (id) => latest(ui.detail(id));
+  /** 功能名：监听输入变化。适用条件：表单已显示。子功能：编辑时使旧查询失效并调用清理方法。不适用条件：不主动写入。 */
   function dirty(f, fn) {
     f.addEventListener('input', () => {
       invalidate();
       fn();
     });
   }
+  /** 功能名：提交用户确认的变更。适用条件：页面仍有效且没有同页提交在途。
+   * 子功能：等待期间停用本区，按回执更新原页面，离页后只提示前次结果。不适用条件：不覆盖其他页面的草稿，不自动重发请求。 */
   const save = async (input, notice, after = () => {}) => {
     if (saving || !attached) return;
     saving = true;
     main.querySelector('.ev').setAttribute('inert', '');
     try {
       const result = await ui.request({ ...input, token: token() });
-      if (attached) after(result);
+      const message = notice + (data.demo ? ' · 仅此示例' : '');
+      if (!attached) {
+        ui.notice('上一页' + message + '。请先保留当前内容，再刷新核对。');
+        return;
+      }
+      after(result);
       await ui.reload();
-      ui.notice(notice + (data.demo ? ' · 仅此示例' : ''));
+      ui.notice(message);
     } finally {
       saving = false;
       if (attached) main.querySelector('.ev')?.removeAttribute('inert');
     }
   };
+  /** 功能名：列出可选原件。适用条件：提供可见记录和已选编号。子功能：显示标题与批次，按需增加空白项。不适用条件：不把标题当作唯一编号。 */
   const select = (list, chosen, blank = '') =>
     (blank ? option('', blank, !chosen) : '') +
     list.map((r) => option(r.id, `${r.title} · ${ui.batchLabel(r)}`, chosen === r.id)).join('');
+  /** 功能名：列出原文链接。适用条件：已有本次引用编号。子功能：逐项借用页面的定位入口。不适用条件：不直接读取原文。 */
   const refs = (ids) => `<div class="cluster ev-refs">${ids.map(ui.jump).join('')}</div>`;
+  /** 功能名：显露复核结果。适用条件：结果区已经绘制。子功能：窄屏滚到结果起点。不适用条件：宽屏不挪动视口。 */
   const show = () => {
     if (matchMedia('(max-width: 760px)').matches) right.scrollIntoView({ block: 'start' });
   };
@@ -260,6 +298,8 @@ export function mountEvolution(ui) {
   };
 }
 
+/** 功能名：核对新消息造成的变化。适用条件：已有当前事项和可见原件。
+ * 子功能：组织原话输入、候选查找和变更确认，编辑后撤销旧候选。不适用条件：不在输入时落账。 */
 async function changes(c) {
   const {
     left,
@@ -294,6 +334,7 @@ async function changes(c) {
     ${submit('识别变化', 'search')}</form>
     ${tip('识别只提出候选。确认后会把原话和整理过的正文分开保存。')}`;
   const f = $('#ev-change');
+  /** 功能名：还原候选区。适用条件：开始输入或改动消息。子功能：显示当前事项的少量原文入口和核对提示。不适用条件：不继续保留原确认按钮。 */
   const standby = () => {
     right.innerHTML =
       title('clock', '当前记录', tag(`${rows.length} 条`)) +
@@ -301,6 +342,8 @@ async function changes(c) {
       explain('哪些结论会受影响？', '输入消息后，这里会显示变更类型和可能失去依据的条目。');
   };
   standby();
+  /** 功能名：生成变化候选。适用条件：有原话与可选对照对象。
+   * 子功能：查找可能受影响的记录，说明暂缓原因，多候选等待用户选择。不适用条件：没有候选时不提供写入。 */
   async function review(v, scroll = false) {
     const args = { event, message: v.message, ...(v.focus ? { focus: v.focus } : {}) };
     const result = await ask({ action: 'suggest', ...args });
@@ -330,6 +373,8 @@ async function changes(c) {
         title('target', '变更候选', tag(choose ? '请选择对象' : '等待确认', 'amber')) +
         `<div class="ev-picks">${result.candidates.map((p, n) => `<button type="button" data-pick="${n}" aria-pressed="false"><span class="grow"><b>${h(c.caption(p.target))}</b><small>${h(label(p.relation))} · 线索“${h(p.cue)}” · ${targetReasons[p.reason]}</small></span>${i('right', 16)}</button>`).join('')}</div>${result.omitted ? `<p>还有 ${result.omitted} 条候选，请缩小对照范围。</p>` : ''}<div id="ev-decision"></div>`;
       const cards = [...right.querySelectorAll('[data-pick]')];
+      /** 功能名：复核选定的变化。适用条件：已选择一条候选。
+       * 子功能：读回旧记录，按关系类型准备核对字段，明确确认后携指纹提交。不适用条件：不把其他候选一并改动。 */
       async function open(index) {
         cards.forEach((b, j) => b.setAttribute('aria-pressed', String(j === index)));
         $('#ev-decision').replaceChildren();
@@ -427,9 +472,12 @@ async function changes(c) {
   if (seed) await review(values(f));
 }
 
+/** 功能名：选择调阅起点。适用条件：可用列表已按事项筛选。子功能：优先原选择，再取有依据路径或首条记录。不适用条件：没有候选时留空。 */
 function starting(c) {
   return c.s.id || c.rows.find((r) => r.paths.length)?.id || c.rows[0]?.id;
 }
+/** 功能名：组织主动补证。适用条件：指定事项和可用查询范围。
+ * 子功能：设置目标、线索来源、关联事项与步数，呈现查找结果。不适用条件：不自动把线索写作依据。 */
 async function inquiry(c) {
   const {
     left,
@@ -467,6 +515,8 @@ async function inquiry(c) {
     ${c.data.demo && event === '周报交接' && related.includes('文件交付') ? action('bridge', '试查关联的交付试验', 'link', 'link') : ''}
     ${submit('查找依据', 'search')}</form>${tip('一步查一条引用，或在一个事项内查一个条件。线索只供复核，不会自动写进结论。')}`;
   const f = $('#ev-trace');
+  /** 功能名：查找缺少的依据。适用条件：已有目标或至少一个条件。
+   * 子功能：去重条件，核对关联事项数，结合预算列出缺口及可回查的线索。不适用条件：不把搜索耗尽当成事实不存在。 */
   const report = async (v, scroll) => {
     const targets = v.target ? [v.target] : [];
     const conditions = [...new Set(lines(v.terms))].map((term) => ({
@@ -543,6 +593,8 @@ async function inquiry(c) {
   await report(values(f), false);
 }
 
+/** 功能名：展开调阅结果。适用条件：收到约定格式的载荷。
+ * 子功能：按列、共用字段或逐行展开，按标志恢复获知时间。不适用条件：没有材料时不生成原文。 */
 function unpack(p) {
   if (!p.payload) return [];
   if (p.encoding === 'columns') {
@@ -562,6 +614,8 @@ function unpack(p) {
     .split('\n')
     .map((x) => JSON.parse(x));
 }
+/** 功能名：显示实际交付的材料。适用条件：已取得地址或内容包。
+ * 子功能：逐条展示批次、标识及实际交付的原文、来源、双时间和依据链接。不适用条件：只有地址时不补写正文。 */
 function originals(c, p) {
   return unpack(p)
     .map(
@@ -582,11 +636,15 @@ function originals(c, p) {
 
 // Extra originals always stay inside the same event. A different target or
 // depth clears the selection; editing the budget alone preserves it.
+/** 功能名：管理附加原文。适用条件：正在选择调阅层次和目标。
+ * 子功能：原文模式列出同事项可读项，切换目标重置列表并支持批量勾选。不适用条件：不能把目标再次当成附加项。 */
 function additionalOriginals(c, f) {
   const box = c.$('#ev-extra'),
     list = c.$('#ev-choices'),
     toggle = c.$('#ev-batch');
   let previous = '';
+  /** 功能名：同步附加项限额。适用条件：附加原文列表已经绘制。
+   * 子功能：统计已选项，达到三十二条时停用剩余选项，更新批量操作提示。不适用条件：不计算实际装入字节数。 */
   function update() {
     const inputs = [...list.querySelectorAll('input')];
     const count = inputs.filter((box) => box.checked).length;
@@ -619,6 +677,8 @@ function additionalOriginals(c, f) {
     if (!box.hidden) update();
   };
 }
+/** 功能名：说明本次交付用量。适用条件：已返回调阅报告。
+ * 子功能：呈现逐条和实际装入量、编码、超额与不可读项。不适用条件：不把未装入项计为已读。 */
 function deliveryNote(c, p, limit) {
   const base = p.baseline;
   const compare =
@@ -649,6 +709,8 @@ function deliveryNote(c, p, limit) {
   );
 }
 
+/** 功能名：组织分层调阅。适用条件：当前事项存在可选记录。
+ * 子功能：选择起点、调阅层次和材料额度，显示实际交付情况。不适用条件：不把取得地址计为拿齐证据。 */
 async function read(c) {
   const { left, right, event, rows, ask, select, form, tag, show, dirty, $, move, tap } = c;
   const start = starting(c);
@@ -678,6 +740,8 @@ async function read(c) {
       <label>条数上限<input type="number" name="items" min="0" max="64" value="16" required></label></div>
     ${submit('按预算调阅', 'paper')}</form>
     ${tip('按完整交付内容计费，含出处和版本。不会截断原文或自动降级。')}`;
+  /** 功能名：取得一次材料包。适用条件：已选目标、层次与预算。
+   * 子功能：原文层可附加同事项材料，按交付状态显示用量、遗漏和后续入口。不适用条件：不在显示时自行补读。 */
   async function run(v, scroll) {
     const p = await ask({
       action: 'collect',
@@ -740,6 +804,8 @@ async function read(c) {
   await run(values(f), false);
 }
 
+/** 功能名：整理知识条目。适用条件：已启用图书馆并指定事项。
+ * 子功能：读取已有条目，选择依据，逐条核对原文后确认发布。不适用条件：不以整理出的结论替代直接原件。 */
 async function knowledge(c) {
   const {
     left,
@@ -763,6 +829,8 @@ async function knowledge(c) {
   const { entries } = await ask({ action: 'page', event });
   const sources = rows.filter((r) => r.use === 'ready' && !r.paths.length);
   const ids = new Set(sources.map((r) => r.id));
+  /** 功能名：展示当前知识及依据。适用条件：已取得本事项条目。
+   * 子功能：列出各条目、备选依据和来源数，提供后续核对入口。不适用条件：不把多份同源材料算作多方见证。 */
   function list() {
     right.innerHTML =
       title(
@@ -809,6 +877,8 @@ async function knowledge(c) {
       tap('trace-' + j, () => c.move(1, e.id));
     });
   }
+  /** 功能名：准备知识的新增或换版。适用条件：当前事项可取直接原文。
+   * 子功能：还原备选依据，核对缺项，取得预览后按原指纹确认。不适用条件：缺少原文时不开放发布。 */
   async function edit(entry) {
     if (!sources.length) {
       left.innerHTML =
@@ -837,10 +907,14 @@ async function knowledge(c) {
         <label>核对预算（字节）<input type="number" min="1" max="262144" name="capacity" value="32768" required></label>
         ${submit('核对全部原文', 'paper')}</form>`;
     const f = $('#ev-entry');
+    /** 功能名：作废旧发布确认。适用条件：正修改标题、内容或依据。
+     * 子功能：使预览失效，已出现发布区时返回列表。不适用条件：不撤回已发布版本。 */
     const cancel = () => {
       c.invalidate();
       if ($('#ev-publish')) list();
     };
+    /** 功能名：绘制多套依据。适用条件：已持有当前编辑中的分组。
+     * 子功能：按套展示直接原文，提示失效引用并支持移除整套。不适用条件：不把不同套的条件合成一次核对。 */
     function draw() {
       $('#ev-groups').innerHTML = groups
         .map((group, j) => {
@@ -860,6 +934,8 @@ async function knowledge(c) {
         }),
       );
     }
+    /** 功能名：保留当前勾选与缺项。适用条件：准备调整依据分组。
+     * 子功能：逐组收集已选编号，保留失效引用以便复核。不适用条件：不静默删去未解决的依据。 */
     function sync() {
       const form = new FormData(f);
       groups = groups.map((group, j) => [
