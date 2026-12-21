@@ -200,10 +200,10 @@ def _undone(log, ids, ticket):
     )
 
 
-def status(home, scope, expected):
-    """功能名：汇总迁移进度和后续写入。适用条件：持有人有原预演令牌和受管范围。
-    子功能：重放首笔、辨别中断及撤回，按操作单列新增提交，只返回计数和摘要。
-    不适用条件：授予读权、替代来源复验、自动合并写入或允许切换。
+def _observe(home, scope, expected):
+    """功能名：核验受管范围现场。适用条件：本机持有人有原预演令牌。
+    子功能：在同一次读取中核对回执、首笔、撤回和后续提交，保留不可变账本供内部分页。
+    不适用条件：将内部账本传出、认可来源或允许切换。
     """
     home = frozen.local(home, True)
     with receipts.lock(home):
@@ -232,7 +232,7 @@ def status(home, scope, expected):
                 )
             else:
                 phase = "pending_import_receipt" if row.state == "pending" else "ready"
-        return dict(
+        summary = dict(
             status="OBSERVED",
             phase=phase,
             receipt=row.state,
@@ -244,6 +244,52 @@ def status(home, scope, expected):
             written=0,
             activation="BLOCK",
         )
+        return summary, log
+
+
+def status(home, scope, expected):
+    """功能名：汇总迁移进度和后续写入。适用条件：持有人有原预演令牌和受管范围。
+    子功能：重放首笔、辨别中断及撤回，按操作单列新增提交，只返回计数和摘要。
+    不适用条件：授予读权、替代来源复验、自动合并写入或允许切换。
+    """
+    return _observe(home, scope, expected)[0]
+
+
+def handoff(home, scope, expected, head, *, start=1, limit=64):
+    """功能名：按提交逐笔交接。适用条件：已看到后续写入且持有当时的账本末端。
+    子功能：复核同一末端，跳过首笔和已核整批撤回，分页列出连续版本、摘要和动作数。
+    不适用条件：输出令牌或原件，自动回写、放行切换或证明账户仍有读权。
+    """
+    check(
+        type(start) is int and start >= 1 and type(limit) is int and 1 <= limit <= 128,
+        "range",
+    )
+    check(type(head) is str and receipts.HEX.fullmatch(head), "head")
+    summary, log = _observe(home, scope, expected)
+    check(summary["phase"] == "later_writes" and summary["head"] == head, "snapshot")
+    count = summary["later_commits"]
+    check(start <= count, "range")
+    offset = len(log.commits) - count
+    stop = min(start + limit - 1, count)
+    entries = []
+    for index in range(offset + start - 1, offset + stop):
+        commit = log.commits[index]
+        entries.append(
+            dict(
+                revision=index + 1,
+                previous=log.commits[index - 1].digest,
+                head=commit.digest,
+                actions=Counter(change.op for change in commit.changes),
+            )
+        )
+    return dict(
+        summary,
+        status="HANDOFF",
+        base=log.commits[offset - 1].digest,
+        entries=entries,
+        start=start,
+        next_start=stop + 1 if stop < count else None,
+    )
 
 
 def rollback(home, scope, expected):

@@ -410,6 +410,7 @@
     "tests/test_layer_guard.py": "c5d3ee29407c190aa67ca5bb00a7dc8e33f1e6e05c29efe4062b107fbbf23dab",
     "tests/test_legacy_contracts.py": "65a0155a3d73bc6ce0afe45673381ba8f3eb91d4f675243a57cae8c30c37fc77",
     "tests/test_legacy_graph.py": "240f2bb286ea317a9a8bd439d27ea6660789248d715c0b36568b570363e2e59f",
+    "tests/test_legacy_handoff.py": "bf164b0c3c43dfdf0ff6a01051c91bbc2b7fe6745cf6fdcd8c0bea312979e4c5",
     "tests/test_legacy_history.py": "2acff3ba828b8410212d405290f87dfa3da85f391d0125d5133333bbad7d0482",
     "tests/test_legacy_import.py": "5ada6fd70b4148ae16c6c627ae54794fde6241134474d3204f9c726117a32b4e",
     "tests/test_legacy_origin.py": "17f268a11b4c7b571477b92e834863b6b01146785efeaad8c27667475c0ea3d5",
