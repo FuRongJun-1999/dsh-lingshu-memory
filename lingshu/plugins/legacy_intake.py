@@ -80,7 +80,8 @@ class Approval:
         binding = Binding.from_data(data["binding"])
         check(binding.scope != "public", "scope")
         entries = data["items"]
-        check(type(entries) is list and 1 <= len(entries) <= MAX_REQUEST, "capacity")
+        check(type(entries) is list and entries, "approval")
+        check(len(entries) <= MAX_REQUEST, "approval_capacity")
         pairs = []
         for entry in entries:
             check(

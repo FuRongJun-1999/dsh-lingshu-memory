@@ -12,7 +12,7 @@ from pathlib import Path
 from .adapters import frozen, import_receipt as records
 from .adapters.issued_access import load_policy, scope_directory
 from .history_scan import scan
-from .import_run import Batch, transfer, rollback
+from .import_run import Batch, transfer, rollback, status
 from .kernel.ledger import canonical, digest, loads
 from .kernel.model import check, Rejected
 from .network_scan import network
@@ -92,7 +92,18 @@ def prepare(
         ),
         "paths",
     )
-    authorization = _approval(approval, approval_digest, checksum)
+    try:
+        authorization = _approval(approval, approval_digest, checksum)
+    except Rejected as err:
+        if err.args != ("approval_capacity",):
+            raise
+        return None, dict(
+            status="DEFER",
+            checked=0,
+            issues={"approval_capacity": 1},
+            written=0,
+            activation="BLOCK",
+        )
     check((origin is None) == (origin_digest is None), "origin")
     witness = None
     if origin is not None:
@@ -183,11 +194,17 @@ def prepare(
         ]
     )
     batch = Batch(home, scope, plan, policy.stamp, tuple(changes))
-    row, size = batch.predict(now)
+    try:
+        row, size = batch.predict(now)
+    except Rejected as err:
+        if err.args not in (("journal_capacity",), ("rollback_capacity",)):
+            raise
+        issues[err.args[0]] += 1
+        return None, report
     prior = records.read(home, scope)
     if (
         prior
-        and (prior.ticket != batch.ticket or prior.state == "rolled_back")
+        and (prior.ticket != batch.ticket or prior.state not in ("pending", "ready"))
         or (not prior and (folder.exists() or folder.is_symlink()))
     ):
         issues["occupied"] += 1
@@ -200,9 +217,11 @@ def prepare(
 
 def run(args):
     """功能名：分派迁移动作。适用条件：持有人本机命令行。
-    子功能：写入、恢复和复验都要求重算预演，回退不要求旧库在线。
+    子功能：写入、恢复和复验都要求重算预演，核对现状和回退不要求旧库在线。
     不适用条件：接收模型生成的目录、身份或授权。
     """
+    if args.mode == "status":
+        return status(args.home, args.scope, args.ticket)
     if args.mode == "rollback":
         return rollback(args.home, args.scope, args.ticket)
     batch, report = prepare(
@@ -227,12 +246,12 @@ def main(argv=None):
     """
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="mode", required=True)
-    for mode in ("plan", "dry-run", "apply", "resume", "verify", "rollback"):
+    for mode in ("plan", "dry-run", "apply", "resume", "verify", "status", "rollback"):
         part = actions.add_parser(mode)
         part.add_argument("--home", required=True, type=Path)
         if mode not in ("plan", "dry-run"):
             part.add_argument("--ticket", required=True)
-        if mode == "rollback":
+        if mode in ("status", "rollback"):
             part.add_argument("--scope", required=True)
         else:
             for name in ("root", "manifest", "approval"):
@@ -246,8 +265,26 @@ def main(argv=None):
         result = run(args)
         print(canonical(result))
         return 2 if result["status"] == "DEFER" else 0
-    except (ValueError, OSError, RuntimeError, TypeError, OverflowError, MemoryError):
-        print(canonical(dict(status="BLOCK", activation="BLOCK", written="UNKNOWN")))
+    except (
+        ValueError,
+        OSError,
+        RuntimeError,
+        TypeError,
+        OverflowError,
+        RecursionError,
+        MemoryError,
+    ):
+        # 只读命令报告本次写入数，不替过去未决的写入作结论。
+        attempted_write = args.mode in ("apply", "resume", "rollback")
+        print(
+            canonical(
+                dict(
+                    status="BLOCK",
+                    activation="BLOCK",
+                    written="UNKNOWN" if attempted_write else 0,
+                )
+            )
+        )
         return 1
 
 

@@ -13,7 +13,7 @@ from .issued_access import LOCK
 
 VERSION = "legacy-transfer/1"
 HEX = re.compile("[0-9a-f]{64}")
-STATES = ("pending", "ready", "rolled_back")
+STATES = ("pending", "ready", "rolled_back", "cancelled")
 
 
 def lock(home):
