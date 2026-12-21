@@ -16,7 +16,8 @@ from .import_run import Batch, transfer, rollback, status
 from .kernel.ledger import canonical, digest, loads
 from .kernel.model import check, Rejected
 from .network_scan import network
-from .plugins.legacy_fields import category, ACTIVE, IDENTITY, parse_header
+from .plugins.legacy_fields import category, ACTIVE, IDENTITY
+from .plugins.legacy_retained import RETAINED, header_of, identifier
 from .plugins.legacy_intake import Approval, original
 from .plugins.legacy_origin import Origin
 
@@ -44,14 +45,15 @@ def _check_copy(files, selected, issues):
     hashes = set(selected.values())
     for member in files:
         layer = category(member.name)
-        if layer in IDENTITY:
-            raw = frozen.checked(member, MIB)
-            try:
-                ident = parse_header(raw).get("id")
-                if not isinstance(ident, str) or ident in selected:
+        if layer in IDENTITY or layer in RETAINED:
+            ident = identifier(header_of(frozen.checked(member, MIB)))
+            if layer in IDENTITY:
+                if ident is None or ident in selected:
                     issues["identity_collision_or_unknown"] += 1
-            except (ValueError, RecursionError, OverflowError):
-                issues["identity_collision_or_unknown"] += 1
+            elif ident is None:
+                issues["archive_key_unknown"] += 1
+            elif ident in selected:
+                issues["archive_collision"] += 1
         else:
             frozen.checked(member)
         if layer == "other_markdown":

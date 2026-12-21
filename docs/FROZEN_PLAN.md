@@ -145,17 +145,27 @@ python -B -m lingshu.legacy_import rollback --home HOME --ticket TICKET --scope 
 python -B -m lingshu.legacy_plan review --root COPY --manifest LIST --digest SHA --receipt RECEIPT
 ```
 
-完整核对返回 `frozen-readiness/1` 和退出码 **3**，表示受控复核已结束，真实迁移仍阻断。退出码 **1** 表示输入或复验失败，不能引用局部结果。既有 `verify` 成功仍为 0。命令没有账户、批准、解密、目标或解除阻断入口。只可在持有人授权的静止副本操作。
+完整核对返回 `frozen-readiness/2` 和退出码 **3**，表示受控复核已结束，真实迁移仍阻断。退出码 **1** 表示输入或复验失败，不能引用局部结果。既有 `verify` 成功仍为 0。命令没有账户、批准、解密、目标或解除阻断入口。只可在持有人授权的静止副本操作。
 
 1. `verification` 重算每个文件和每批回执，结果可直接与独立 `verify` 比对。`disposition` 与总文件数配平。`events` 包含[历史缺口](FROZEN_HISTORY.md)。`relations` 由同一清单重建，保留有向边和撤回影响。
 2. `screening.identity` 逐件统计自我和锚点。无法解析先按坏头保管，已识别秘密或加密材料只保管，密级未知另核，其余仍需持有人逐件确认。各路径都不导入。`identity_overlap_ids` 只核可辨认的编号，不能排除坏头中的碰撞。
 3. `screening.field_map` 为每个固定字段给出原组、三层文件频次和首批处置。`stable_id` 绑定域和原号，`part_and_kind` 取部件和种类，`verified_binding_only` 必须对上外部身份。`retold_bounds` 保存旧角色和条件文字，`start_bound` 参与起点计算，`catalog_tags` 仅供检索。`must_have_no_targets` 只容许没有目标的声明，`access_checks`、`source_checks_only` 只作门槛或由原件摘要保留，不继承权限、核验状态和分数。`defer` 即使值是空也不可跳过。未知键只在 `unknown_field_files` 计件，键名、原值和主体均不出表。
-4. 各层 `remaining` 按 `step_order` 累计收窄。依次核对头部、旧号及层、当前允许密级、保护、原会话和归属、结构与原件大小、独立性、字段去向、仅有单次增写的历史形态。`blocked_by` 独立计量，可重叠。`combinations` 每件只计一次，能查出究竟只缺字段还是还缺历史。头部不可读的原件不猜其余维度。`would_require` 另列缺键外证和保护判据，禁止自动推定。
+4. 各层 `remaining` 按 `step_order` 累计收窄。依次核对头部、旧号及层、与留存材料的同号、当前允许密级、保护、原会话和归属、结构与原件大小、独立性、字段去向、仅有单次增写的历史形态。`blocked_by` 独立计量，可重叠。`combinations` 每件只计一次，能查出究竟只缺字段还是还缺历史。头部不可读的原件不猜其余维度。`would_require` 另列缺键外证和保护判据，禁止自动推定。
 5. `source_screen_remaining` 是仍有必要逐件查证的上限。即使没有观察到障碍，正文、原始增写归属及签名、当前时刻、历史覆盖、容量、新授权和持有人意愿仍需单独核验。`written` 恒为 0。无材料、无权限、无历史和未复核分别处理。另行核对 `scripts/migration_gate.py --stage S6`，不能用文件复验成功代替宿主切换资格。
 
 **验证方式**　`python -B -m unittest discover -s tests -p test_legacy_readiness.py`。验证前后不创建目标目录，损坏任一旁文件也要阻断。
 
-**运行表现**　6 项合成回归通过。逐字段去向和导入器白名单一致，跨批反证、未知字段、同号身份、撤回、坏头以及多条件交集均有反例。单件通过来源筛查的正例仍返回退出码 3。
+**运行表现**　10 项合成回归通过。逐字段去向和导入器白名单一致，跨批反证、未知字段、同号身份、撤回、坏头以及多条件交集均有反例。单件通过来源筛查的正例仍返回退出码 3。
+
+### 为什么回收站和撤回记录要双向核对
+
+第二版审阅沿用第四版全量预演回执，新增三种独立核对。第一版审阅结果不可作为已核对归档同号的证明。
+
+- `screening.retained` 对照回收站、修改前快照、拒绝项、未决项、目标、暂存区和自我备份。逐层分别计文件、不同编号、重复编号、与候选及撤回动作重叠的编号。`withdrawal_without_trash` 与 `trash_without_withdrawal` 方向相反，数量相等仍可能对应不同编号。无副本不能抵消撤回，有副本也不自动确认操作类型。
+- `archive_key` 是可辨旧号与历史材料重叠的候选件数。一份审批中任一项与留存材料同号，整批报 `archive_collision`。归档编号不可核报 `archive_key_unknown`，身份层沿用 `identity_collision_or_unknown`。两类材料的未知编号文件总数见 `unresolved_noncurrent_keys`。它是全批检查，不能从单件排除数中相减。仅在无歧义时，不同编号的普通留存件不阻断无关申请。原有缺证、前像和撤回检查仍单独生效。
+- `screening.additions` 按候选旧号统计未见增写、唯一增写、多次校验位一致、校验位不同或缺失。只计当前可见的旧日志。`only_additions` 表示未见其他动作，`also_withdrawn` 表示还存在撤回。内容校验位不能覆盖条件变化和权限变化，多次同号增写仍须逐件复核。
+
+**验证方式和运行表现**　上节专项包含跨批的七类留存件、未知旧号、同数量不同旧号和多次增写。删除日志为空且回收站有同号的申请从 `PLANNED` 改为 `DEFER`，保留无关归档的正例仍可预演。缺号或同号不触发任何自动恢复。
 
 ## 按日与按会话的预览能算两份依据吗
 

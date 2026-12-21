@@ -107,30 +107,23 @@ def _compare(group, sides, references):
     return "different" if delta else "same_line_multiset"
 
 
-def _overlap(files, graph, identities, refs):
+def _overlap(graph, inspection, refs):
     """功能名：分开统计候选与历史同号。适用条件：预览键收集未超限。
-    子功能：通过索引和归档头部交叉计数，保留未解析项和交集。不适用条件：推断被撤回者仍可读。
+    子功能：复用整库审查的分类，分别计量身份、回收及其他历史。不适用条件：推断被撤回者仍可读。
     """
+    retained = inspection.retained
     pools = {
         "candidate": {_key(k) for k in graph.nodes},
-        "identity": {_key(k) for k in identities},
-        "trash": set(),
-        "other_history": set(),
+        "identity": {_key(k) for k in inspection.identity_ids},
+        "trash": {_key(k) for k in retained.by_layer.get("trash", {})},
+        "other_history": {
+            _key(k)
+            for layer, keys in retained.by_layer.items()
+            if layer != "trash"
+            for k in keys
+        },
     }
-    deferred = 0
-    for m in files:
-        layer = fields.category(m.name)
-        if layer not in (*fields.ARCHIVES, "self_backup"):
-            continue
-        raw = frozen.checked(m, frozen.CHUNK)
-        try:
-            ref = fields.parse_header(raw).get("id")
-        except BAD:
-            ref = None
-        if short(ref, 256):
-            pools["trash" if layer == "trash" else "other_history"].add(_key(ref))
-        else:
-            deferred += 1
+    deferred = sum(sum(c.values()) for c in retained.issues.values())
     known = set().union(*pools.values())
     hits = {}
     for side, keys in refs.items():
@@ -142,7 +135,7 @@ def _overlap(files, graph, identities, refs):
     return {"archive_header_defer": deferred, "matched_ids": hits}
 
 
-def partitions(files, graph, identities):
+def partitions(files, graph, inspection):
     """功能名：核对按日与按会话分区。适用条件：持有人选择对完整冻结源作额外检查。
     子功能：按父目录隔离比对，另统计两侧可提取的不同旧编号及同号交集。
     不适用条件：补全审计、恢复会话、取消历史缺口、签发任何激活资格。
@@ -169,5 +162,5 @@ def partitions(files, graph, identities):
         for side in SIDES:
             sides[side]["distinct_ids"] = len(refs[side])
             sides[side]["repeated_ids"] = sum(n > 1 for n in refs[side].values())
-        result["references"] = _overlap(files, graph, identities, refs)
+        result["references"] = _overlap(graph, inspection, refs)
     return result

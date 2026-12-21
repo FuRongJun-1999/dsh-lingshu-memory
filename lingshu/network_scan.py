@@ -7,6 +7,7 @@ from .kernel.model import check
 from .plugins import legacy_fields as fields
 from .plugins.legacy_evolution import projection
 from .plugins.legacy_graph import Network, shape
+from .plugins.legacy_retained import RETAINED, header_of
 
 
 def network(files, history, *, screening=None):
@@ -19,13 +20,12 @@ def network(files, history, *, screening=None):
     counts, groups, states = Counter(), Counter(), Counter()
     for member in files:
         layer = fields.category(member.name)
-        if screening is not None and layer in fields.IDENTITY:
-            raw = frozen.checked(member, frozen.CHUNK)
-            try:
-                header = fields.parse_header(raw)
-            except (ValueError, RecursionError, OverflowError):
-                header = None
-            screening.identity_item(layer, header)
+        if screening is not None and (layer in fields.IDENTITY or layer in RETAINED):
+            header = header_of(frozen.checked(member, frozen.CHUNK))
+            if layer in fields.IDENTITY:
+                screening.identity_item(layer, header)
+            else:
+                screening.retained.observe(layer, header)
             continue
         if layer not in fields.ACTIVE:
             continue
