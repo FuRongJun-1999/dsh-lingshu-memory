@@ -11,7 +11,9 @@ from .kernel.ledger import canonical
 from .kernel.model import Rejected, check, short
 from .plugins import legacy_events as events
 from .plugins.graph_format import decode
+from .plugins.legacy_evolution import Evolution
 from .plugins.legacy_fields import LOGS, category, parse_header
+from .plugins.legacy_sidecars import EVOLUTION
 
 BAD = (ValueError, RecursionError, OverflowError)
 
@@ -214,12 +216,16 @@ def scan(files, selected=()):
     不适用条件：证明源库从未丢过记录、确认真实身份或批准写入。
     """
     inputs = {k: [] for k in events.GROUPS}
+    ledger = None
     extra = Counter()
     for member in files:
         source = _source(member.name)
         if source:
             group, kind = source
             inputs[group].append((member, kind))
+        elif member.name == EVOLUTION:
+            check(ledger is None, "duplicate")
+            ledger = member
         elif member.name.endswith(".jsonl"):
             extra.update(files=1, bytes=member.size)
     history = events.History(selected)
@@ -229,8 +235,14 @@ def scan(files, selected=()):
         members.sort(key=lambda x: (x[1] != "image", x[0].name))
         coverage[group] = _scan_group(history, group, members, summary)
     report = history.finish()
+    if ledger is not None:
+        history.evolution = Evolution(ledger.sha256, history.selected)
+        frozen.checked_lines(ledger, history.evolution.line)
+        report["evolution"] = history.evolution.finish(history.nodes)
+        report["gaps"]["evolution_review"] += 1
+        summary.update(canonical([EVOLUTION, ledger.size, ledger.sha256]).encode())
     report.update(
-        format="legacy-history/1",
+        format="legacy-history/2",
         files=coverage,
         other_logs=extra,
         sha256=summary.hexdigest(),

@@ -5,6 +5,7 @@ from collections import Counter
 from .adapters import frozen
 from .kernel.model import check
 from .plugins import legacy_fields as fields
+from .plugins.legacy_evolution import projection
 from .plugins.legacy_graph import Network, shape
 
 
@@ -14,6 +15,7 @@ def network(files, history):
     不适用条件：给读者枚举关系、跟随旧文档路径或用节点头授权。
     """
     graph = Network()
+    projections = {}
     counts, groups, states = Counter(), Counter(), Counter()
     for member in files:
         layer = fields.category(member.name)
@@ -32,6 +34,11 @@ def network(files, history):
             counts["missing_id"] += 1
             continue
         graph.add(header["id"], item)
+        if history.evolution and header["id"] in history.evolution.latest:
+            old_id = header["id"]
+            projections[old_id] = (
+                None if old_id in projections else projection(layer, header)
+            )
         counts["indexed"] += 1
     check(
         counts["files"]
@@ -46,7 +53,7 @@ def network(files, history):
         trace = history.nodes.get(old_id)
         states[trace.disposition() if trace else "no_event"] += 1
     indirect = graph.affected(removed) - removed
-    return graph, {
+    report = {
         "counts": counts,
         "field_groups": groups,
         "states": states,
@@ -55,3 +62,6 @@ def network(files, history):
         "withdrawn_targets": len(graph.incoming.keys() & removed),
         "additional_withdrawal_review": len(indirect),
     }
+    if history.evolution:
+        report["evolution_projection"] = history.evolution.reconcile(projections)
+    return graph, report

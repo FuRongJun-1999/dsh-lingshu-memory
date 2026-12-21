@@ -48,8 +48,12 @@ python -B -m lingshu.legacy_plan verify --root COPY --manifest LIST --digest SHA
 | knowledge、contextual、structural | `candidate_defer`，待核历史、关系和权限 |
 | self、anchor | `identity_defer`，逐件另行确认，禁止自动激活 |
 | trash、rejected、unresolved、goals、hippocampus、带时间的 self.bak、保护前像 | `retain_history`，留在副本，不参与普通查询 |
-| 操作及其归档、删除、保护、回填、密级日志 | `retain_evidence`，作为旁证留存，单独核对事件 |
-| 其他 Markdown、行日志和附件 | `unclassified_defer`，保留并明确未分类 |
+| 操作及其归档、删除、保护、回填、密级日志、演化账本 | `retain_evidence`，作为旁证留存，单独核对事件 |
+| 身份索引、身份声明及其分片 | `identity_material_defer`，与身份原件分别计量 |
+| 密钥、令牌等特定材料及其伴随件 | `credential_hold`，校验文件字节，不加载或迁入凭据 |
+| 检索和热层索引、空锁、控制配置 | 分列 `derived_hold`、`runtime_hold`、`configuration_defer`，不继承运行状态 |
+| 已识别的辅助日志、会话目录下的其他行日志、索引伴随件及可能的临时文件 | 分列 `auxiliary_defer`、`session_review`、`companion_defer`，待核正文类型、归属和写入状态 |
+| 其余 Markdown、行日志和附件 | `unclassified_defer`，保留并明确未分类 |
 
 ## 如何验收
 
@@ -64,6 +68,8 @@ python -B -m lingshu.legacy_plan verify --root COPY --manifest LIST --digest SHA
 ## 跨批历史证据
 
 第三版回执把密级审计归档独立列为 `crypto_archive`，与操作审计一样留作证据。第三版须重新生成预演和复核回执。单独运行[历史复核](FROZEN_HISTORY.md)定位不能跨越的证据缺口。
+
+第四版须用同版重新预演及复核。`markdown = header_ok + header_defer + markdown_document`。只有根下 `SELF_INDEX.md` 和 `_evolution/ledger.md` 按文档单列，同名节点仍看其所在层。[伴随件规则](../lingshu/plugins/legacy_sidecars.py)只提供固定分类提示。空锁不说明写程序已停，目录名不能证明聊天记录来自哪个账户。历史核对仍将未经事件适配的行日志计入 `unclassified_logs`，不会因为预演识别了文件用途而放开导入。另见[演化核对](FROZEN_HISTORY.md)。
 
 ## 受管范围小批导入
 

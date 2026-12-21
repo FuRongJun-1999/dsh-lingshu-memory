@@ -12,10 +12,11 @@ from pathlib import Path
 from .adapters import frozen
 from .kernel.model import check
 from .plugins import legacy_fields as fields
+from .plugins import legacy_sidecars as sidecars
 from .plugins.graph_format import decode
 
 CHUNK = frozen.CHUNK
-FORMAT = "frozen-plan-v3"
+FORMAT = "frozen-plan-v4"
 
 
 def encoded(obj) -> bytes:
@@ -53,14 +54,19 @@ def _scan(group, index, budget, totals, layers):
         prefix = frozen.checked(item, CHUNK if md else 0)
         sha.update(encoded([item.name, item.size, item.sha256]) + b"\n")
         subtotal.update(files=1, bytes=item.size)
-        totals["disposition"][fields.disposition(layer)] += 1
-        info = layers[layer]
+        kind, action = sidecars.classify(layer, item.name, item.size)
+        totals["disposition"][action] += 1
+        info = layers[kind]
         info["volume"].update(files=1, bytes=item.size)
         if item.size > budget:
             subtotal["stream_only"] += 1
             info["volume"]["stream_only"] += 1
         if md:
             subtotal["markdown"] += 1
+            if item.name in (sidecars.EVOLUTION, "SELF_INDEX.md"):
+                subtotal["markdown_document"] += 1
+                info["headers"]["markdown_document"] += 1
+                continue
             stats, matched, access = fields.inspect_header(prefix, layer)
             subtotal.update(stats)
             info["fields"].update(matched)
@@ -100,7 +106,11 @@ def _window(groups, start, stop, config):
         == sum(x["volume"]["files"] for x in layers.values()),
         "count",
     )
-    check(counts["markdown"] == counts["header_ok"] + counts["header_defer"], "headers")
+    check(
+        counts["markdown"]
+        == counts["header_ok"] + counts["header_defer"] + counts["markdown_document"],
+        "headers",
+    )
     check(counts["bytes"] == sum(x["volume"]["bytes"] for x in layers.values()), "size")
     coverage = (
         "segment"
@@ -189,7 +199,7 @@ def run(
         cursor = last + 1
     check(cursor == len(groups) + 1 and summary["files"] == len(selected), "coverage")
     return {
-        "format": "frozen-verify-v3",
+        "format": "frozen-verify-v4",
         "config": config,
         "verified": "PASS",
         "coverage": "sample" if sample else "all_files",
