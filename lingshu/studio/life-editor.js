@@ -1,5 +1,6 @@
+import { personLabel } from './person-labels.js';
 import { esc as h, icon } from './icons.js';
-import { peopleOptions, personLabel } from './network-editor.js';
+import { peopleOptions } from './network-editor.js';
 
 /** 功能名：生成经历类型栏。适用条件：当前可用类型和原选项已知。
  * 子功能：汇合自定与常用类型，按原值预填。不适用条件：不推荐待核推断作为经历类型。 */

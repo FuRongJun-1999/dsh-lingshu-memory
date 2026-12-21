@@ -1,8 +1,8 @@
 import { icon, esc as h } from './icons.js';
 import { mountContactList } from './contact-list.js';
 import { mountContactMap } from './contact-map.js';
-import { personCodes } from './contact-view.js';
-import { editor, groupName, peopleOptions, personLabel } from './network-editor.js';
+import { personCodes, personLabel, shortName } from './person-labels.js';
+import { editor, groupName, peopleOptions } from './network-editor.js';
 
 /** 功能名：生成关系网操作按钮。适用条件：操作名与图标由页面给出。子功能：转义标签与目标编号，写入委派属性。不适用条件：不提交表单。 */
 const button = (key, label, glyph = '', cls = '', id = '') =>
@@ -224,9 +224,6 @@ export function mountNetwork(ctx) {
     return '';
   }
   // Only add the stable discriminator to ambiguous names in this diagram.
-  /** 功能名：生成紧凑人物名。适用条件：当前范围已有重名编号表。子功能：为表中人物附短号。不适用条件：不以此为身份凭证。 */
-  const shortName = (p, codes = graphCodes) =>
-    codes.has(p.id) ? p.name + ' #' + codes.get(p.id) : p.name;
   /** 功能名：描述关系端点。适用条件：两端都能在名录定位。子功能：使用同一份编号表和原始方向连接姓名。不适用条件：不按查询方向翻转事实。 */
   const endNames = (edge, codes = graphCodes) =>
     `${shortName(cards.get(edge.left), codes)} ${edge.symmetric ? '↔' : '→'} ${shortName(cards.get(edge.right), codes)}`;
@@ -262,7 +259,7 @@ export function mountNetwork(ctx) {
       why
         ? `<div class="net-hint ${result.truncated ? 'net-caution' : ''}">
       ${icon(result.truncated ? 'warn' : found ? 'check' : 'target', 17)}<div>${h(why)}
-      ${found ? `<small>${result.nodes.map((p) => h(shortName(p))).join(' › ')}。下方箭头保留原始关系的方向。</small>` : ''}
+      ${found ? `<small>${result.nodes.map((p) => h(shortName(p, graphCodes))).join(' › ')}。下方箭头保留原始关系的方向。</small>` : ''}
       ${result.truncated ? '<small>可调整层数或更多条件后重查。</small>' : ''}</div></div>`
         : ''
     }

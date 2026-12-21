@@ -494,7 +494,7 @@ class BrowserTests(unittest.TestCase):
     def test_notebook_late_done_keeps_new_draft_open(self):
         """功能名：核对标记回执与下一份草稿的归属。
         适用条件：列表里的已处理操作生效，回复延迟，此时打开新登记。
-        子功能：收到旧回复后检查列表和刚填写的标题，再确认能退出。
+        子功能：比对回执摘要，检查列表和刚填写的标题，再确认能退出。
         不适用条件：没有提交新登记，不验证两次并发写入。
         """
         self._note_for_receipt()
@@ -510,7 +510,8 @@ class BrowserTests(unittest.TestCase):
                 lambda r: "notebook_edit" in (r.request.post_data or "")
             ) as response:
                 send.set()
-        response.value.finished()
+        self.assertTrue(response.value.ok)
+        self.assertEqual(response.value.json()["digest"], self.session.store.read().head)
         expect(self.q("#write [name=title]")).to_have_value("新草稿", timeout=1500)
         self.page.keyboard.press("Escape")
         expect(self.q("#panel")).to_be_hidden()
@@ -3304,30 +3305,73 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("[data-contact-relation]")).to_have_count(6)
         expect(self.q(".net-originals .jump")).to_have_text("邀请原文更正")
 
+    def _contact_work(self, action, token, **payload):
+        """功能名：准备人物、关系和经历。适用条件：已进入隔离会话。
+        子功能：按当前版本提交，返回首个编号。不适用条件：不涉及真实联系人。
+        """
+        return self.session.request(
+            {
+                "op": "work",
+                "head": self.session.store.read().head,
+                "config": self.session.config,
+                "input": {"action": action, "token": token, **payload},
+            }
+        )["ids"][0]
+
+    def test_life_peer_codes_follow_visible_names_without_counting_one_person_twice(self):
+        """功能名：在经历树分辨同篇人物。
+        适用条件：同两篇日记均出现三个同伴，其中两人姓名显示相同。
+        子功能：按人物编号比对树和详情，检查仅重名者附号，切换仍定位同一篇。
+        不适用条件：不从同篇记录创建社交关系。
+        """
+        people = [
+            self._contact_work("save_person", f"actor-{i}", name=name)
+            for i, name in enumerate(("A组", "小 林", "小  林", "阿文"))
+        ]
+        for i in range(2):
+            self._contact_work(
+                "record_experience",
+                f"event-{i}",
+                title=f"共读第{i + 1}回",
+                body="一起对照原稿。",
+                topic="校对",
+                matter="共读",
+                occurred=NOW.isoformat(),
+                origin="observed",
+                participants=[{"person": person, "role": "校对"} for person in people],
+            )
+        before = self.session.store.read().head
+        self.page.reload()
+        self.nav("life")
+        expect(self.q("#bio-person")).to_have_value(people[0])
+        rows = self.q("[data-life-source]")
+        expect(rows).to_have_count(2)
+        for person in people[1:]:
+            peer = self.q(f'[data-bio="peer"][data-value="{person}"]')
+            code = "#" + peer.inner_text().rsplit("#", 1)[-1].strip()
+            for row in rows.all():
+                if person == people[-1]:
+                    expect(row).not_to_contain_text(code)
+                else:
+                    expect(row).to_contain_text(code, timeout=1500)
+        selected = self.q('[data-life-source][aria-pressed="true"]')
+        source = selected.get_attribute("data-life-source")
+        self.q(f'[data-bio="peer"][data-value="{people[2]}"]').click()
+        expect(self.q("#bio-person")).to_have_value(people[2])
+        expect(selected).to_have_attribute("data-life-source", source)
+        self.assertEqual(self.session.store.read().head, before)
+
     def test_network_labels_with_equivalent_visible_names(self):
         """功能名：检查图、关系说明和列表对同名人物的区分。
         适用条件：两个姓名保留了不同数量的空格，但浏览器显示相同。
         子功能：按人物编号检查三处标签和切换后的关系方向，核对只读性。
         不适用条件：不根据显示名称推断身份或合并人物卡。
         """
-        def work(action, token, **payload):
-            """功能名：准备关系图。适用条件：使用隔离会话。
-            子功能：保存指定人物或关系并取出编号。不适用条件：不涉及真实联系人。
-            """
-            return self.session.request(
-                {
-                    "op": "work",
-                    "head": self.session.store.read().head,
-                    "config": self.session.config,
-                    "input": {"action": action, "token": token, **payload},
-                }
-            )["ids"][0]
-
-        center = work("save_person", "center", name="A组")
+        center = self._contact_work("save_person", "center", name="A组")
         links = {}
         for i, name in enumerate(("小 林", "小  林")):
-            person = work("save_person", f"person-{i}", name=name)
-            links[person] = work(
+            person = self._contact_work("save_person", f"person-{i}", name=name)
+            links[person] = self._contact_work(
                 "save_relation",
                 f"relation-{i}",
                 left=center,
@@ -3358,23 +3402,17 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(before, self.session.store.read().head)
 
     def test_network_dense_pages_and_single_selection_in_canvas(self):
-        def work(action, token, **args):
-            return self.session.request(
-                {
-                    "op": "work",
-                    "head": self.session.store.read().head,
-                    "config": self.session.config,
-                    "input": {"action": action, "token": token, **args},
-                }
-            )["ids"][0]
-
-        center = work("save_person", "center", name="校样台")
+        """功能名：核对稠密关系网的翻页和选择。
+        适用条件：一位中心人物与十七人有直接联系。
+        子功能：切换列表和图形，检查选中状态与窄屏边界。不适用条件：不计时。
+        """
+        center = self._contact_work("save_person", "center", name="校样台")
         edges = []
         for index in range(17):
             name = f"试读者{index + 1}"
-            other = work("save_person", f"to{index}", name=name)
+            other = self._contact_work("save_person", f"to{index}", name=name)
             edges.append(
-                work(
+                self._contact_work(
                     "save_relation",
                     f"link{index}",
                     left=center,

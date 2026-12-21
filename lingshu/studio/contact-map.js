@@ -1,5 +1,6 @@
 import { icon, esc } from './icons.js';
-import { COMPACT, curve, personCodes, positionContacts } from './contact-view.js';
+import { personCodes } from './person-labels.js';
+import { COMPACT, curve, positionContacts } from './contact-view.js';
 
 /** 功能名：生成关系连线图形。适用条件：端点和标签已定位。
  * 子功能：画出二次曲线与点击区域，按方向加箭头或端点。不适用条件：不改变端点顺序。 */

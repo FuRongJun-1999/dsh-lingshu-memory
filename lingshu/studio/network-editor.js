@@ -1,19 +1,17 @@
+import { personCode, personLabel } from './person-labels.js';
 import { whileSaving } from './panel-write.js';
 import { esc as h } from './icons.js';
 
 /** 功能名：生成人物选择项。适用条件：已有选项值和标签。子功能：转义后写入选中状态。不适用条件：不自行决定默认人物。 */
 const option = (v, label, chosen) =>
   `<option value="${h(v)}" ${chosen === v ? 'selected' : ''}>${h(label)}</option>`;
-/** 功能名：生成人物完整标签。适用条件：人物含姓名和名录短号。子功能：将可选备注与短号附在姓名后。不适用条件：不以显示名作为主键。 */
-export const personLabel = (p) => [p.name, p.caption, '#' + p.code].filter(Boolean).join(' · ');
-// In a narrow picker the unique code must survive even a very long shared prefix.
 /** 功能名：生成人物选项列表。适用条件：已取得可见名录。子功能：按编号选择，窄栏优先显示短号。不适用条件：不把同名人物合并。 */
 export const peopleOptions = (people, selected, compact = false) =>
   people
     .map((p) =>
       option(
         p.id,
-        compact ? ['#' + p.code, p.name, p.caption].filter(Boolean).join(' · ') : personLabel(p),
+        compact ? ['#' + personCode(p), p.name, p.caption].filter(Boolean).join(' · ') : personLabel(p),
         selected,
       ),
     )
@@ -166,7 +164,7 @@ export function editor(ctx, { people, state, focus, save, active }) {
         const item = document.createElement('div');
         item.className = 'net-person-row';
         item.innerHTML = `<div class="grow"><b>${h(p.name)} ${p.caption ? ' · ' + h(p.caption) : ''}</b>
-        <small>#${h(p.code)} ${h(p.aliases.join('、'))}</small></div>
+        <small>#${h(personCode(p))} ${h(p.aliases.join('、'))}</small></div>
         <button class="btn" type="button">${onePerson ? '查看经历' : '设为中心'}</button>
         <button class="btn" type="button" ${onePerson ? 'hidden' : ''} ${p.id === state.start ? 'disabled' : ''}>查到此人</button>`;
         item.querySelector('button').onclick = () => {
@@ -210,7 +208,7 @@ export function editor(ctx, { people, state, focus, save, active }) {
       `<label>姓名或代称<input name="name" required maxlength="48" value="${h(old?.name)}" placeholder="例如 林舟"></label>
       <label>辨认备注 <span>选填</span><input name="caption" maxlength="64" value="${h(old?.caption)}" placeholder="例如 策展人"></label>
       <label>别名 <span>每行一个，最多 12 个</span><textarea name="aliases" rows="3" maxlength="640">${h(old?.aliases.join('\n'))}</textarea></label>
-      <p class="net-hint">${old ? `正在修改 #${h(old.code)}，已有关系会保留。如果是另一个人，请新建人物。` : '同名也会建立独立的人物卡。别名仅用于查找，不能确认身份。'}</p>`,
+      <p class="net-hint">${old ? `正在修改 #${h(personCode(old))}，已有关系会保留。如果是另一个人，请新建人物。` : '同名也会建立独立的人物卡。别名仅用于查找，不能确认身份。'}</p>`,
       old ? '保存修改' : '建立人物卡',
       (f, commit) =>
         commit(
