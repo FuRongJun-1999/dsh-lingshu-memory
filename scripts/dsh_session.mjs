@@ -2,6 +2,20 @@ import { createHash } from "node:crypto";
 import { readFileSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 
+const oldReads = new Set(["cg", "mdcg_search", "mdcg_recall", "mdcg_get"]);
+
+/** 功能名：核对旧读连接。适用条件：宿主明确选择独立迁移批次。
+ * 子功能：限定已签发、只读、无自动复核的连接，固定一份回执和旧号所属域。
+ * 不适用条件：将工具参数、旧域或回执视为身份。 */
+function legacyArgs(legacy, requireIssued, review) {
+  if (legacy === undefined) return [];
+  if (!requireIssued || review !== undefined || !legacy || !Object.isFrozen(legacy) ||
+      typeof legacy.ticket !== "string" || !/^[a-f0-9]{64}$/.test(legacy.ticket) ||
+      typeof legacy.tenant !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(legacy.tenant))
+    throw new Error("invalid_access");
+  return ["--legacy-ticket", legacy.ticket, "--legacy-tenant", legacy.tenant];
+}
+
 /** 功能名：核对交付时授权。适用条件：账户专用本地目录。
  * 子功能：核对持久版本与表摘要，任一单独变化时暂停。不适用条件：不认证宿主或批准读者。 */
 function revision(home, requireIssued) {
@@ -66,12 +80,13 @@ function useIndex(write, managed, indexed, autoFile) {
 export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
                               { sessions, bound, authorize, python, home, journal, write = false,
                                 scopeHome, domain, readScopes, managed = false, account, subject,
-                                indexed = false, autoFile = false, writerRole, reviewScope, requireIssued = false }) {
+                                indexed = false, autoFile = false, writerRole, reviewScope, requireIssued = false, legacy }) {
   const publications = publicationArgs({ scopeHome, domain, readScopes });
   indexed = useIndex(write, managed, indexed, autoFile);
   const cues = indexed ? ["--indexed"] : [];
   if (typeof requireIssued !== "boolean" || (requireIssued && !managed)) throw new Error("invalid_access");
   if (requireIssued) cues.push("--require-issued");
+  cues.push(...legacyArgs(legacy, requireIssued, reviewScope));
   if (reviewScope !== undefined) {
     if (!managed || typeof reviewScope !== "string" || !reviewScope) throw new Error("invalid_access");
     cues.push("--review-scope=" + reviewScope);
@@ -142,19 +157,22 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
        * 不适用条件：失败不降级到其他会话，受管授权摘要不进入返回正文。 */
       async call(session, operation, args) {
         const review = managed && reviewScope !== undefined && operation === "review";
-        if ((!review && !(managed ? ["read", "get", "next", "history"] : ["read", "get", "write"]).includes(operation)) ||
+        const translated = legacy !== undefined && oldReads.has(operation);
+        if ((!translated && !review && !(managed ? ["read", "get", "next", "history"] : ["read", "get", "write"]).includes(operation)) ||
             (operation === "write" && write !== true)) throw new Error("operation_denied");
         const request = JSON.stringify(args);
         check(session, operation);
         const batch = await inner.tools.execute({
           session, sessionId: id, signal: AbortSignal.timeout(12000),
           calls: [{ type: "tool-call", id: "ls" + (++serial),
-                    name: "mcp__lingshu__memory_" + operation, arguments: request }],
+                    name: "mcp__lingshu__" + (translated ? operation : "memory_" + operation), arguments: request }],
         });
         check(session, operation);
         const result = batch.results[0].result;
         if (result.isError) throw new Error("memory_unavailable");
         const payload = JSON.parse(result.value.content[0].text);
+        if (legacy && (payload.format !== "lingshu-transfer-read/1" || payload.use !== "reference_only"))
+          throw new Error("memory_unavailable");
         if (managed) {
           if (payload.access_stamp !== revision(home, requireIssued)) throw new Error("memory_unavailable");
           delete payload.access_stamp;
@@ -211,9 +229,13 @@ function turnRequest(grant, input) {
  * 不适用条件：不从工具参数、标题、快照或最近使用的会话推断身份。
  */
 export function attach(ctx, modules, { python, resolve, write = false, limit = 8, managed = false,
-                                       indexed = false, autoFile = false, onReview, requireIssued = false }) {
+                                       indexed = false, autoFile = false, onReview, requireIssued = false, legacy }) {
   if (typeof requireIssued !== "boolean" || (requireIssued && !managed)) throw new Error("invalid_access");
   if (onReview !== undefined && (!managed || typeof onReview !== "function")) throw new Error("invalid_access");
+  legacyArgs(legacy, requireIssued, onReview);
+  if (legacy && (typeof ctx.tools.definitions !== "function" || ctx.tools.definitions().some(
+    tool => /(?:^|__)(?:cg|stg|mdcg_.+|lingshu_.+)$/.test(tool.name))))
+    throw new Error("legacy_conflict");
   indexed = useIndex(write, managed, indexed, autoFile);
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("invalid_limit");
   const active = new Map();
@@ -285,7 +307,7 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
       active.set(agent, entry);
       entry.ready = connect(modules, {
         sessions: ctx.sessions, bound: grant.session, python, home: grant.home,
-        managed, requireIssued, account: grant.account, subject: grant.subject,
+        managed, requireIssued, legacy, account: grant.account, subject: grant.subject,
         reviewScope: managed ? grant.reviewScope : undefined,
         indexed, autoFile: autoFile && grant.write === true,
         writerRole: write && grant.write === true ? grant.writerRole : undefined,
@@ -371,6 +393,12 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
     ["next", ["cursor"], "按当前授权续读，不沿用过期授权。"],
     ["history", ["query", "valid_at", "known_by"], "查过去与当前均可读的相同记录。"],
   );
+  if (legacy) specs.push(
+    ["cg", ["op"], "仅 op=read。query 与 node_id 二选一，限本次迁移，只读 1.0 转述。"],
+    ["mdcg_search", ["query"], "按词查本次迁移转述，返回 1.0 回执。"],
+    ["mdcg_recall", ["query"], "按词找迁移候选，不沿用旧预算。"],
+    ["mdcg_get", ["node_id"], "按旧号读取本次迁移转述，返回 1.0 引用。"],
+  );
   if (write === true) specs.push(["write", ["token", "content"], "保存工具陈述，可附 recall 的功能名、用途和别名。重试沿用令牌、原文和编目。"]);
   try {
     if (onReview) off.push(ctx.on("agent/pre-step", preStep, { prepend: true }));
@@ -380,11 +408,13 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
     }));
     for (const [operation, fields, description] of specs) {
       off.push(ctx.tools.register({
-        name: "lingshu_" + operation, description,
+        name: oldReads.has(operation) ? operation : "lingshu_" + operation, description,
         parameters: {
           type: "object", required: fields, additionalProperties: false,
           properties: {
             ...Object.fromEntries(fields.map(k => [k, { type: "string" }])),
+            ...(operation === "cg" ? { op: { type: "string", enum: ["read"] },
+              query: { type: "string" }, node_id: { type: "string" } } : {}),
             ...(operation === "write" ? { recall: {
               type: "object", additionalProperties: false, properties: {
                 function_name: { type: "string", maxLength: 64 },

@@ -13,6 +13,12 @@ def _properties(name: str, fields: list[str]) -> dict:
     不适用条件：不让模型指定记录身份，字段声明不能代替运行时校验。
     """
     schema = {k: {"type": "string"} for k in fields}
+    if name == "cg":
+        schema.update(
+            op={"type": "string", "enum": ["read"]},
+            query={"type": "string"},
+            node_id={"type": "string"},
+        )
     if name == "memory_review":
         schema.update(
             originals={"type": "array", "maxItems": 512, "items": {"type": "string"}},
@@ -41,16 +47,22 @@ def _properties(name: str, fields: list[str]) -> dict:
 
 
 def specifications(
-    *, indexed: bool, writable: bool, managed: bool, review: bool
+    *, indexed: bool, writable: bool, managed: bool, review: bool, legacy: bool = False
 ) -> dict[str, tuple[str, list[str]]]:
     """功能名：列出本连接可用的工具及必填参数。
     适用条件：启动器根据通道绑定给出四个明确的布尔值。
     子功能：静态通道可选写入，受管通道开放历史和续页，另有复核范围时才开放原件复核。
     不适用条件：受管通道不得声明写入，静态通道不得声明受管复核，不从工具参数推断权限。
     """
-    if not all(type(flag) is bool for flag in (indexed, writable, managed, review)):
+    if not all(
+        type(flag) is bool for flag in (indexed, writable, managed, review, legacy)
+    ):
         raise ValueError("capabilities")
-    if (managed and writable) or (review and not managed):
+    if (
+        (managed and writable)
+        or (review and not managed)
+        or (legacy and (not managed or review))
+    ):
         raise ValueError("capabilities")
     specs = {
         "memory_read": (
@@ -77,6 +89,16 @@ def specifications(
             "仅记录本会话陈述。可附 recall 编目，重试须沿用同一令牌、正文与编目。",
             ["token", "content"],
         )
+    if legacy:
+        specs.update(
+            cg=(
+                "迁移查证。仅 op=read，query 与 node_id 二选一。按灵枢 1.0 回执读取。",
+                ["op"],
+            ),
+            mdcg_search=("查指定批次的转述，只接受 query，返回 1.0 回执。", ["query"]),
+            mdcg_recall=("查转述候选，只接受 query，不沿用旧预算和排序。", ["query"]),
+            mdcg_get=("按旧号核对本批转述，返回 1.0 引用。", ["node_id"]),
+        )
     return specs
 
 
@@ -97,7 +119,13 @@ def respond(
 
 
 async def serve(
-    invoke: Invoke, *, indexed: bool, writable: bool, managed: bool, review: bool
+    invoke: Invoke,
+    *,
+    indexed: bool,
+    writable: bool,
+    managed: bool,
+    review: bool,
+    legacy: bool = False,
 ) -> None:
     """功能名：在本地标准流上发布一组固定的 DSH 工具。
     适用条件：宿主已绑定专用调用函数及通道能力，已安装 MCP 2。
@@ -109,7 +137,11 @@ async def serve(
     from mcp.server.stdio import stdio_server
 
     specs = specifications(
-        indexed=indexed, writable=writable, managed=managed, review=review
+        indexed=indexed,
+        writable=writable,
+        managed=managed,
+        review=review,
+        legacy=legacy,
     )
     names = frozenset(specs)
     tools = [
@@ -120,6 +152,11 @@ async def serve(
                 "type": "object",
                 "properties": _properties(name, fields),
                 "required": fields,
+                **(
+                    {"oneOf": [{"required": ["query"]}, {"required": ["node_id"]}]}
+                    if name == "cg"
+                    else {}
+                ),
                 "additionalProperties": False,
             },
             annotations=types.ToolAnnotations(

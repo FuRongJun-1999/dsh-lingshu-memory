@@ -30,6 +30,7 @@ class Source:
     engine: Engine
     transfer_head: str | None = None
     transfers: frozenset[str] = frozenset()
+    transfer_ticket: str | None = None
 
 
 def eligible(note: Note, label: str, namespace: str) -> bool:
@@ -56,6 +57,7 @@ def _matches(
     query=None,
     filings=None,
     candidates=None,
+    translated=False,
 ):
     """功能名：逐条给出匹配分和可回读的原件。
     适用条件：已有同一视图的可读集合，按词项打分时还提供本轮有效编目。
@@ -74,7 +76,7 @@ def _matches(
         if not exact and (not score if query else needle not in n.body.casefold()):
             continue
         result = payload(label, namespace, account, id, row)
-        if not exact or result["id"] == term:
+        if not exact or (id == term if translated else result["id"] == term):
             yield score, result
 
 
@@ -291,6 +293,7 @@ class Reader:
         offset: int = 0,
         previous: str | None = None,
         inventory: bool = False,
+        translated: bool = False,
     ) -> tuple[dict, str | None]:
         """功能名：从本次已绑定的范围交付一页候选及续页核对值。
         适用条件：各库按同一时间读取，受管查询另附限制，对照清单限已圈定范围的首次查找。
@@ -298,6 +301,10 @@ class Reader:
         不适用条件：不分发续页凭据，不替宿主核对当前身份，不把命中当作判断依据。
         """
         check(sources and sources[0].scope.startswith("session:"), "binding")
+        if translated:
+            check(
+                exact and limits is not None and limits.selection is not None, "binding"
+            )
         if inventory:
             check(
                 limits is not None
@@ -330,6 +337,8 @@ class Reader:
             view = engine.snapshot(current)
             snapshots.append((engine, view))
             allowed, historical, denied = _readable(source, view, limits, horizon)
+            if translated:
+                allowed = allowed.intersection(source.transfers)
             if inventory:
                 _record(originals, source, view, limits.account, allowed)
             filings = filings_for(view, allowed, historical, denied) if query else {}
@@ -344,6 +353,7 @@ class Reader:
                     exact,
                     allowed=allowed,
                     account=limits.account if limits is not None else None,
+                    translated=translated,
                     query=query,
                     filings=filings,
                     candidates=self._candidates(
