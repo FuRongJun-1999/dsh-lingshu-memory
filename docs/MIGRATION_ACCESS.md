@@ -85,7 +85,7 @@ flowchart TD
 
 [旧写入器的归属规则](https://github.com/FuRongJun-1999/dsh-memory/blob/ce0882ce1963717220749c5a26a3d626bc9e79b3/md_cg/mdcos.py#L8786-L8836)允许更新时刷新 `writer`。该字段表示最后写入者，不能决定所有者。外部签发的账户、主体、读者和审批继续独立检查。
 
-1. 旧版明确使用 `unattributed` 代表没有声明会话。即使审批、表头、审计三者填了完全相同的占位符，旧会话仍无法定位。所有导入路径暂缓此类原件。已生成的旧预演回执要重新核验。已送达资料仍须宿主另查。
+1. 旧版 [Python 写入器](https://github.com/FuRongJun-1999/dsh-memory/blob/ce0882ce1963717220749c5a26a3d626bc9e79b3/md_cg/mdcos.py#L934-L945) 用 `unattributed`，旧 [DSH 插件](https://github.com/FuRongJun-1999/dsh-memory/blob/ce0882ce1963717220749c5a26a3d626bc9e79b3/src/lib/session_state.ts#L113-L127) 用 `unassigned`，两类都表示没有声明会话，保留各自来源。旧查询的 [`*`](https://github.com/FuRongJun-1999/dsh-memory/blob/ce0882ce1963717220749c5a26a3d626bc9e79b3/md_cg/mdcos.py#L6552) 选择多个会话，无法定位唯一归属。即使审批、表头、审计三者填了同一保留值，迁入也暂缓。只按完整字面识别，不合并两类原件，不按前缀拒绝其他名称。旧预演要重新核验。已送达资料仍须宿主另查。
 2. 默认入口和 `legacy-origin/1` 仍不接受带 `writer`、`harness` 的原件。仅对独立见证的首次建库，持有人可以把外部归属表的 `format` 设为 `legacy-origin/2`，补一项 `writer` 对象。该对象必须恰有下表四个字段。同批共享一组声明，原版的逐件核验仍全部执行。
 3. 新格式要求四类可选日志均由持有人确证从未创建，源目录只有一批全新的增写和约定的伴随文件。所有旧号各有唯一增写、相邻指针可核、无坏行、无其他业务资料。即使少数原件符合，也不能抽掉其他原件或历史来造初始库。
 

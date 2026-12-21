@@ -15,7 +15,7 @@ SHA = re.compile("[a-f0-9]{64}")
 
 def session_status(fm):
     """功能名：辨认旧版会话标识。适用条件：三层原件的旧表头。
-    子功能：把自动分配的未归属占位与缺键、空值、坏值和显式名称分开。
+    子功能：分列旧库和宿主的未归属占位、跨会话选择符、缺键、空值、坏值和显式名称。
     不适用条件：从名称推断实际登录者、恢复原会话或签发新身份。
     """
     if fm is None:
@@ -26,6 +26,10 @@ def session_status(fm):
         return "null"
     if fm["session"] == "unattributed":
         return "unattributed"
+    if fm["session"] == "unassigned":
+        return "unassigned"
+    if fm["session"] == "*":
+        return "wildcard"
     return "declared" if short(fm["session"], 256) else "invalid"
 
 

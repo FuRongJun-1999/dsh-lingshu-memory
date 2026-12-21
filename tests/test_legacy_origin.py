@@ -232,6 +232,43 @@ class OriginCases(SourceCopy):
         self.assertIn("old_identity_defer", report["issues"])
         self.assertFalse(self.folder.exists())
 
+    def test_plugin_fallback_is_not_a_session(self):
+        """功能名：核对宿主缺省归属。适用条件：旧写入者与外部见证都保留同一占位。
+        子功能：审批和原件一致仍须暂缓。不适用条件：通过占位恢复旧会话。
+        """
+        self.old["session"] = "unassigned"
+        self.secured(
+            header=dict(session="unassigned"), entry=dict(session="unassigned")
+        )
+        batch, report = self.check_plan()
+        self.assertIsNone(batch)
+        self.assertEqual(report["issues"], {"old_identity_defer": 1})
+        self.assertFalse(self.folder.exists())
+
+    def test_aggregate_selector_is_not_a_session(self):
+        """功能名：识别跨会话选择符。适用条件：来源审计和审批都用了星号。
+        子功能：禁止将查询范围认成会话归属。不适用条件：修改旧工具的查询规则。
+        """
+        self.old["session"] = "*"
+        self.fixture(header=dict(session="*"), entry=dict(session="*"))
+        batch, report = self.check_plan()
+        self.assertIsNone(batch)
+        self.assertEqual(report["issues"], {"old_identity_defer": 1})
+        self.assertFalse(self.folder.exists())
+
+    def test_distinct_session_containing_label(self):
+        """功能名：只拒绝完整保留字。适用条件：有独立证据的其他会话。
+        子功能：验证以占位词开头的不同名称仍需按普通路径审查。不适用条件：单凭字面授予权限。
+        """
+        self.old["session"] = "unassigned-x"
+        self.fixture(
+            header=dict(session="unassigned-x"), entry=dict(session="unassigned-x")
+        )
+        batch, report = self.check_plan()
+        self.assertIsNotNone(batch)
+        self.assertEqual(report["status"], "PLANNED")
+        self.assertFalse(self.folder.exists())
+
     def test_no_unit_in_audit(self):
         """功能名：核对无分工写入。适用条件：原始行无该键。子功能：与外部空声明对照。不适用条件：借用其他分工。"""
         self.secured(unit=None)
