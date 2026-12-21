@@ -97,6 +97,8 @@ class Readiness(SourceCopy):
         self.item(1, session=None)
         self.item(2, session=" ")
         self.item(3, session="trial-old-session")
+        self.item(4, session="unassigned")
+        self.item(5, session="*")
         self.put("knowledge/missing.md", markdown(id="missing", layer="knowledge"))
         self.put("knowledge/bad.md", b"bad")
         s = self.run_review()
@@ -106,6 +108,8 @@ class Readiness(SourceCopy):
             dict.fromkeys(
                 (
                     "unattributed",
+                    "unassigned",
+                    "wildcard",
                     "missing",
                     "null",
                     "invalid",
@@ -115,7 +119,7 @@ class Readiness(SourceCopy):
                 1,
             ),
         )
-        self.assertEqual(k["blocked_by"]["session_and_origin"], 4)
+        self.assertEqual(k["blocked_by"]["session_and_origin"], 6)
         self.assertEqual(k["would_require"].get("external_origin", 0), 0)
         self.assertNotIn("trial-old-session", canonical(s))
 
@@ -238,7 +242,7 @@ class Readiness(SourceCopy):
             )
             receipts.append(path)
         review = legacy_plan.run("review", *self.inputs, batch=2, receipts=receipts)
-        self.assertEqual(review["format"], "frozen-readiness/3")
+        self.assertEqual(review["format"], "frozen-readiness/4")
         s = review["screening"]
         self.assertEqual(s["source_screen_remaining"], 0)
         self.assertEqual(s["retained"]["overlapping_candidate_ids"], len(layers))

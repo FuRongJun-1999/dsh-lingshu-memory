@@ -162,9 +162,11 @@ python -B -m lingshu.legacy_import handoff --home HOME --ticket TICKET --scope S
 python -B -m lingshu.legacy_plan review --root COPY --manifest LIST --digest SHA --receipt RECEIPT
 ```
 
-完整核对返回 `frozen-readiness/3` 和退出码 **3**，表示受控复核已结束，真实迁移仍阻断。退出码 **1** 表示输入或复验失败，不能引用局部结果。既有 `verify` 成功仍为 0。命令没有账户、批准、解密、目标或解除阻断入口。只可在持有人授权的静止副本操作。
+完整核对返回 `frozen-readiness/4` 和退出码 **3**，表示受控复核已结束，真实迁移仍阻断。退出码 **1** 表示输入或复验失败，不能引用局部结果。既有 `verify` 成功仍为 0。命令没有账户、批准、解密、目标或解除阻断入口。只可在持有人授权的静止副本操作。
 
-第三版沿用第四版全量预演回执。每个候选层的 `sessions` 分列坏头、缺键、显式空、格式无效、旧版未归属占位和已声明名称，按件数计。缺乏有效会话的可读头进入 `session_and_origin`，坏头单列。名称已声明仍需核实本人。第二版没有排除未归属占位，不能沿用它的剩余数。默认字段表继续将写入者和承载端列作暂缓。只有[独立见证首次写入的专用路径](MIGRATION_ACCESS.md#写入者和会话需要两种证据)可另外核对这两个字段。
+第四版审阅沿用第四版全量预演回执。每个候选层的 `sessions` 分列坏头、缺键、显式空、格式无效、两种未归属占位、通配选择符和已声明名称，按件数计。缺乏有效会话的可读头进入 `session_and_origin`，坏头单列。名称已声明仍需核实本人。默认字段表继续将写入者和承载端列作暂缓。只有[独立见证首次写入的专用路径](MIGRATION_ACCESS.md#写入者和会话需要两种证据)可另外核对这两个字段。
+
+第三版只排除 `unattributed` 这一种占位。第四版另外分列 `unassigned` 和 `wildcard`（原值 `*`），均不能绑定为单个会话。旧审阅结果要重算。用安装包在新目录为每种名称各生成一份原件、同名审计和审批，运行 `legacy_import dry-run`。修订前两个新增类别都误报 `PLANNED`，修订后三个保留值均为 `DEFER`。另两个完整名称，包括 `unassigned-x`，在其余条件齐全时仍可预演。
 
 1. `verification` 重算每个文件和每批回执，结果可直接与独立 `verify` 比对。`disposition` 与总文件数配平。`events` 包含[历史缺口](FROZEN_HISTORY.md)。`relations` 由同一清单重建，保留有向边和撤回影响。
 2. `screening.identity` 逐件统计自我和锚点。无法解析先按坏头保管，已识别秘密或加密材料只保管，密级未知另核，其余仍需持有人逐件确认。各路径都不导入。`identity_overlap_ids` 只核可辨认的编号，不能排除坏头中的碰撞。
