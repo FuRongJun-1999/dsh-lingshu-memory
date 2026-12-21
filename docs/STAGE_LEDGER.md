@@ -208,3 +208,4 @@
 | stage-0.2-v169 | f174dca64bee3cd7db4fd0e0054ca115a3c6b175 | 1779 | I0 | NOT_RUN/BLOCK | #169 笔记和编目保留回执编号，列表等待新草稿关闭。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v170 | 3d55b2a28d337c5de6c9fb91059bebaacc9c6296 | 1783 | I0 | NOT_RUN/BLOCK | #170 执行人姓名边界与否定复核，合成题型能随仓复跑。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v171 | b0c00eeb6bd8d3867223b15c412f2514c9d94ca4 | 1783 | I0 | NOT_RUN/BLOCK | #171 关系图、分行和详情统一同名人物的辨认编号。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
+| stage-0.2-v172 | c6f0d6e6577c0ff564388a648e7ac22f63245f4c | 1785 | I0 | NOT_RUN/BLOCK | #172 查证用途中明确的否认优先于同条编目补充。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
