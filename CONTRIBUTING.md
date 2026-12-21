@@ -27,6 +27,15 @@
 
 在仓库根目录运行 `python -X utf8 -B -m unittest discover -s tests -p test_lingshu_docs.py` 可单独检查 `lingshu/` 下的 Python 函数、方法、局部函数和协程。四个字段可同行或分行，每项恰好出现一次，冒号后至少要有一个汉字、字母或数字。缺项、重复和只写标点会报文件、行号和函数名。这个检查只核对结构。评审时还要对读代码，尤其核对失败分支、授权来源以及交付前最后一次检查发生在哪里。
 
+工作台脚本和 `scripts/dsh_session.mjs` 的具名函数在定义前紧邻处用连续的 `//` 或一段 `/** … */` 写同样四项。包括嵌套声明、方法，以及直接赋给变量的箭头函数和函数表达式。每个函数单独声明。行内回调与事件属性赋值仍由人工核对。
+
+```sh
+python -m pip install --only-binary=:all: tree-sitter==0.25.2 tree-sitter-javascript==0.25.0
+python -X utf8 -B -m scripts.verify_studio_sources
+```
+
+以上依赖只用于开发和持续集成。工作台的导入、再导出、按需加载都用明确的同目录脚本路径。从 `app.js` 应能到达所有工作台脚本，且依赖不得成环。会话适配器单独检查注释。详见[脚本验证记录](docs/DEPENDENCY_LAYERS.md)。
+
 这是工程记录约定。对照旧[兼容接口](framework/ccg_compat.py)时，“适用条件”说明“生效条件”，“运行表现”记录“执行”的可观察结果。保留原来的字段名与签章条件。写齐注释和测试文档不代表已获独立签章。
 
 ## 仓库检查

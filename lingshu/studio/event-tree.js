@@ -7,6 +7,8 @@ const groups = {
 };
 const labels = { ride:'拼车', fare:'车费', order:'购票进度', price:'票价', offer:'请客意愿', bring:'是否带上' };
 const effects = { conflict:'说法冲突', recheck:'改期前的说法，需重查', paused:'原安排暂停', check_refund:'需核对是否退票' };
+/** 功能名：说明变化对分支的影响。适用条件：已知字段及变化类别。
+ * 子功能：暂停时保留票价的历史含义，其他情况按影响翻译。不适用条件：不把过往报价当成现价。 */
 const effect = f => f.field==='price'&&f.impact==='paused'?'保留原报价供查证':effects[f.impact];
 const method = { owner:'已确认归属', anchor:'约定原话', named:'明确提到活动', pending:'归属待核' };
 const stages = { planned:'原计划', rescheduled:'已提到改期', cancelled:'已提到取消' };
@@ -34,10 +36,14 @@ const gaps = {
   record:'这里显示已登记的关系。选择有日期的日记消息可重建约定。',
   incomplete:'原话还不足以确定活动与时间。可以先登记关系。', ambiguous:'时间、对象或变更有歧义。请核对原件。',
 };
+/** 功能名：标出约定时间。适用条件：已取得本地日期时间文本。子功能：组合月份、日期及时分，空值留空。不适用条件：不自行推算日期。 */
 const when = (s) => s ? s.slice(5,10).replace('-','月')+'日 '+s.slice(11,16) : '';
+/** 功能名：生成事件操作控件。适用条件：已知事件动作与可选编号。子功能：转义参数和标签，标记后续委派目标。不适用条件：不直接提交操作。 */
 const cmd = (action, label, css = '', id = '') =>
   `<button type="button" class="btn ${css}" data-ev="${action}" data-key="${h(id)}">${h(label)}</button>`;
+/** 功能名：生成事件选择项。适用条件：候选有稳定编号。子功能：绑定编号并标示当前选择。不适用条件：不按显示名合并。 */
 const option = (k,v,selected) => `<option value="${h(k)}" ${k===selected?'selected':''}>${h(v)}</option>`;
+/** 功能名：显示分支值。适用条件：已知提取状态和字段。子功能：区分未知、争议及同行取舍，保留已提取值。不适用条件：不消解冲突。 */
 const present = f => f.status==='unknown'?'未提取到':f.status==='conflict'?'需要核对':
   f.field==='bring'?(f.status==='leave'?'不带':'带上')+' '+f.value:f.value;
 
@@ -126,6 +132,7 @@ function pending(c, batches) {
 function evidence(c, tree) {
   const a=tree.appointment;
   const f=tree.branches.flatMap(b=>b.items)[Number(c.state.field)];
+  /** 功能名：显示发言时刻。适用条件：证据给出时间戳。子功能：按上海时区显示月日时分。不适用条件：不代表约定生效时间。 */
   const phone = (stamp)=>new Date(stamp).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
   const rows=f?f.history:(a.timeline||[]);
   const hint=f?(effect(f)||'按发言时刻排列，仅代表记录中的说法。'):
@@ -334,6 +341,8 @@ export async function mountEvents(c) {
   const form=area.querySelector('#ev-link');
   if(form) {
     const {target, relation}=form.elements;
+    /** 功能名：查找原有事件关系。适用条件：已选起点与目标。
+     * 子功能：在本图匹配同向的既有出边。不适用条件：不把反方向关系当作本次要修改的版本。 */
     const prior = () => tree.links.find(row=>!row.incoming&&row.source===anchor&&row.target===target.value);
     target.onchange=()=>{
       const row=prior();
