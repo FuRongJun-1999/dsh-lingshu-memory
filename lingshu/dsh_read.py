@@ -28,6 +28,8 @@ class Source:
     scope: str
     namespace: str
     engine: Engine
+    transfer_head: str | None = None
+    transfers: frozenset[str] = frozenset()
 
 
 def eligible(note: Note, label: str, namespace: str) -> bool:
@@ -167,6 +169,31 @@ def permitted(
     return frozenset(pool)
 
 
+def _consult(source, view):
+    """功能名：在受管查档时附带迁移转述。适用条件：受管入口已核对首批回执和授权版本。
+    子功能：只取同一末端、同一首批、未撤回、未归档、无争议的有效转述。
+    不适用条件：改写事实可读集、接入推导、替宿主批准普通转述或旧隔离档案。
+    """
+    if not source.transfers:
+        return view.readable()
+    check(
+        source.transfer_head == view.head and not source.scope.startswith("session:"),
+        "stale_transfer",
+    )
+    return view.readable().union(
+        k
+        for k in source.transfers
+        if k in view.live
+        and k not in view.disputes
+        and not view.editions[k].archived
+        and view.editions[k].revision == 1
+        and view.live[k].origin == "retold"
+        and not view.live[k].archive_only
+        and not view.live[k].complete
+        and view.live[k].role == "review"
+    )
+
+
 def _readable(
     source: Source, view: View, limits: ReadLimits | None, horizon: Horizon | None
 ) -> tuple[frozenset[str], View | None, frozenset[str]]:
@@ -175,9 +202,9 @@ def _readable(
     子功能：静态查询使用当前可读集，受管查询取同版本的历史交集，再核对撤回和引用依赖。
     不适用条件：已圈定的清单缺少本范围时不得改为读取全库，不切换引擎补找。
     """
-    allowed = view.readable()
     if limits is None:
-        return allowed, None, frozenset()
+        return view.readable(), None, frozenset()
+    allowed = _consult(source, view)
     denied = limits.withdrawn.get(source.scope, frozenset())
     if limits.selection is not None:
         allowed = allowed.intersection(limits.selection.get(source.scope, ()))
@@ -185,7 +212,7 @@ def _readable(
     if horizon:
         historical = source.engine.snapshot(horizon)
         check(historical.head == view.head, "stale_snapshot")
-        allowed = allowed.intersection(historical.readable())
+        allowed = allowed.intersection(_consult(source, historical))
     return permitted(view, allowed, denied), historical, denied
 
 

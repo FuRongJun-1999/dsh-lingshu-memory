@@ -62,6 +62,8 @@ EXACT = {
     "lingshu.legacy_history": "launcher",
     "lingshu.history_scan": "session",
     "lingshu.legacy_network": "launcher",
+    "lingshu.legacy_import": "launcher",
+    "lingshu.import_run": "session",
     "lingshu.network_scan": "session",
     "lingshu.graph_review": "launcher",
     "lingshu.graph_stage": "launcher",
