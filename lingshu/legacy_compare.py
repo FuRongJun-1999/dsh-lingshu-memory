@@ -1,0 +1,133 @@
+"""双向复核两份静止副本。仅输出分类计数和清单摘要，不读取现役宿主配置。"""
+
+import argparse
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+
+from .adapters import frozen
+from .kernel.ledger import canonical
+from .kernel.model import check
+from .plugins.legacy_fields import category
+from .plugins.legacy_sidecars import classify
+
+
+@dataclass(frozen=True, repr=False)
+class Copy:
+    """一份受控副本及外置清单，摘要由持有人独立保管。"""
+
+    root: Path
+    manifest: Path
+    digest: str
+
+    def read(self):
+        """功能名：重读全部文件。适用条件：明确指定副本和外置清单。
+        子功能：按路径核对双向覆盖，逐件流式复算，保留大小和内容摘要。
+        不适用条件：复用抽样结果、读取外部引用，或将目录大小当作完整性证明。
+        """
+        rows = {}
+        for member in frozen.inventory(self.root, self.manifest, self.digest):
+            frozen.checked(member)
+            rows[member.name] = (member.size, member.sha256)
+        return rows
+
+
+def _side(rows, other, digest):
+    """功能名：按本侧分类汇总差异。适用条件：两边均通过字节核对。
+    子功能：单侧独有、同名变化与未变逐组互斥，按各自大小分类。
+    不适用条件：输出文件名、逐件摘要，或把同内容异名认定为改名。
+    """
+    groups = defaultdict(Counter)
+    for name, entry in rows.items():
+        label, _ = classify(category(name), name, entry[0])
+        state = "only_here"
+        if name in other:
+            state = "unchanged" if entry == other[name] else "modified"
+        groups[label][state] += 1
+    return dict(
+        manifest_sha256=digest,
+        files=len(rows),
+        bytes=sum(size for size, _ in rows.values()),
+        groups=dict(groups),
+    )
+
+
+def compare(before: Copy, after: Copy):
+    """功能名：对照预演与复核副本。适用条件：两套独立目录，清单在两者之外。
+    子功能：按原始相对路径和字节比较，交错重读两遍，区分仅清单变化和内容变化。
+    不适用条件：断言写入已停、认证持有人、传递授权或执行切换。
+    """
+    roots = [frozen.local(c.root, True).resolve() for c in (before, after)]
+    check(
+        not roots[0].samefile(roots[1])
+        and not roots[0].is_relative_to(roots[1])
+        and not roots[1].is_relative_to(roots[0]),
+        "copies",
+    )
+    for copy in (before, after):
+        manifest = frozen.local(copy.manifest).resolve()
+        check(not any(manifest.is_relative_to(root) for root in roots), "manifest")
+    old, new = before.read(), after.read()
+    check(before.read() == old and after.read() == new, "changed")
+
+    paths = dict(unchanged=0, modified=0, removed=0, added=0)
+    same_size = 0
+    for name, entry in old.items():
+        if name not in new:
+            paths["removed"] += 1
+        elif entry == new[name]:
+            paths["unchanged"] += 1
+        else:
+            paths["modified"] += 1
+            same_size += int(entry[0] == new[name][0])
+    paths["added"] = len(new) - paths["unchanged"] - paths["modified"]
+    status = "MATCH"
+    if paths["added"] or paths["removed"] or paths["modified"]:
+        status = "DATA_CHANGED"
+    elif before.digest != after.digest:
+        status = "MANIFEST_CHANGED"
+    return dict(
+        format="frozen-compare/1",
+        status=status,
+        before=_side(old, new, before.digest),
+        after=_side(new, old, after.digest),
+        paths=paths,
+        modified_same_size=same_size,
+        activation="BLOCK",
+        written=0,
+    )
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        """功能名：收窄参数报错。适用条件：命令行解析失败。
+        子功能：返回固定状态和用法退出码。不适用条件：回显原始参数或文件名。
+        """
+        self.exit(2, '{"status":"ARGUMENTS","written":0,"activation":"BLOCK"}\n')
+
+
+def main(argv=None):
+    """功能名：只读双副本核对。适用条件：持有人明确提交两套输入。
+    子功能：报告不变、仅清单变化、文件变化或不可核验，不输出局部结果。
+    不适用条件：把退出码零当作生产验收。
+    """
+    parser = _Parser(description=__doc__, allow_abbrev=False)
+    for tag in ("before", "after"):
+        parser.add_argument(f"--{tag}-root", type=Path, required=True)
+        parser.add_argument(f"--{tag}-manifest", type=Path, required=True)
+        parser.add_argument(f"--{tag}-digest", required=True)
+    args = parser.parse_args(argv)
+    try:
+        report = compare(
+            Copy(args.before_root, args.before_manifest, args.before_digest),
+            Copy(args.after_root, args.after_manifest, args.after_digest),
+        )
+    except (OSError, ValueError, OverflowError, RecursionError, MemoryError):
+        print('{"status":"BLOCK","written":0,"activation":"BLOCK"}')
+        return 1
+    print(canonical(report))
+    return 0 if report["status"] == "MATCH" else 3
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
