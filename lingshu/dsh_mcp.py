@@ -170,19 +170,34 @@ class Channel:
         return result
 
 
+def _transfer_record(home, key):
+    """功能名：只隔离迁移回执的读错。适用条件：已由宿主确定受管范围。
+    子功能：回执缺失与内容不可核分开，异常不带入响应。不适用条件：忽略授权或主账本错误。
+    """
+    try:
+        return import_receipt.read(home, key), None
+    except (OSError, ValueError, OverflowError, RecursionError):
+        return None, "receipt_unreadable"
+
+
 def _bound_publication(home, scope, folder, access):
     """功能名：按本轮授权绑定可查转述。适用条件：受管发布范围。
     子功能：仅签发版可读，核对授权摘要、范围、原始提交和当前末端。
     不适用条件：凭来源字符串开放转述、读取其他账户或绕过事实核验。
     """
     engine = _open_engine(folder)
-    if access.issued:
-        row = import_receipt.read(home, folder.name.removeprefix("scope-"))
-        if row and row.state == "ready" and row.stamp == access.stamp:
-            log = engine.store.read()
-            ids = import_receipt.imported(row, log)
-            return Source(scope, folder.name, engine, log.head, ids, row.ticket)
-    return Source(scope, folder.name, engine)
+    plain = Source(scope, folder.name, engine)
+    if not access.issued:
+        return plain, None, None
+    row, warning = _transfer_record(home, folder.name.removeprefix("scope-"))
+    if not row or row.state != "ready" or row.stamp != access.stamp:
+        return plain, None, warning
+    log = engine.store.read()
+    try:
+        ids = import_receipt.imported(row, log)
+    except Rejected:
+        return plain, None, "batch_mismatch"
+    return Source(scope, folder.name, engine, log.head, ids, row.ticket), row, None
 
 
 class ManagedChannel:
@@ -221,6 +236,7 @@ class ManagedChannel:
             "binding",
         )
         self.bridge = bridge
+        self.transfer_notices = frozenset()
         self.access = current(
             home, account, subject, session, require_issued=require_issued
         )
@@ -253,6 +269,7 @@ class ManagedChannel:
         """
         self.pages.clear()
         self._reader.clear()
+        self.transfer_notices = frozenset()
 
     def _refresh(self):
         """功能名：更新本连接的动态授权。
@@ -405,6 +422,7 @@ class ManagedChannel:
         子功能：回看取交集，限域对照仅首屏附清单，复验各库快照并再次核对授权后才签发续页。
         不适用条件：不恢复当年的权限，不对已发出的资料追溯收回。
         """
+        self.transfer_notices = frozenset()
         translated = False
         if type(name) is str and name in NAMES:
             check(self.bridge is not None and not inventory, "unsupported")
@@ -457,9 +475,13 @@ class ManagedChannel:
             check(max(horizon.valid_at, horizon.known_by) <= now, "future")
             args = {"query": args["query"]}
         paths = [scope_directory(self.home, self.account, s) for s in access.scopes]
-        publications = tuple(
+        bindings = tuple(
             _bound_publication(self.home, s, p, access)
             for s, p in zip(access.scopes, paths)
+        )
+        publications = tuple(src for src, _, _ in bindings)
+        self.transfer_notices = frozenset(
+            warning for _, _, warning in bindings if warning
         )
         private = Source("session:" + self.session, self.source, self.engine)
         selection = (
@@ -479,7 +501,21 @@ class ManagedChannel:
             previous=previous,
             inventory=inventory,
         )
+        partial = False
+        for src, receipt, warning in bindings:
+            if selection is not None and not selection.get(src.scope):
+                continue
+            if warning:
+                partial = True
+            if receipt:
+                row, _ = _transfer_record(self.home, receipt.scope)
+                if row != receipt:
+                    self._discard()
+                    self.transfer_notices = frozenset(("receipt_changed",))
+                    raise Rejected("stale_transfer")
         check(self._refresh().stamp == access.stamp, "stale_access")
+        if partial:
+            result["partial"] = True
         if name != "memory_get" and result["truncated"]:
             result["cursor"] = self._remember(
                 access.stamp, args["query"], horizon, offset + 5, state
