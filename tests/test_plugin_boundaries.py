@@ -1,4 +1,4 @@
-"""检查检索工具的独立装载和当前候选范围。"""
+"""检查插件、工作流的独立装载与当前候选范围。"""
 
 import subprocess
 import sys
@@ -14,6 +14,22 @@ from scripts import layer_guard
 
 
 class PluginBoundaryTests(unittest.TestCase):
+    def _isolated(self, code: str) -> None:
+        """功能名：在空的模块缓存中检查插件能否独立使用。
+        适用条件：测试代码固定在本文件中，运行目录为源码根目录。
+        子功能：隔离用户环境与已安装包，限定运行时间并报告失败输出。
+        不适用条件：不执行工作台请求提交的文本，不用来运行外部脚本。
+        """
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", "-X", "utf8", "-c", code],
+            cwd=layer_guard.ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf8",
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_independent_readers_and_term_matching(self):
         """功能名：验证原件读取器和查词规则可以离开装配入口运行。
         适用条件：新解释器禁用检索器装配模块及工作台，只提供合成文档。
@@ -39,15 +55,84 @@ for reader in (DIARY, LIBRARY, CONTACTS):
         if match.id != "a" or match.candidate_only:
             raise ValueError(reader.part)
 """
-        result = subprocess.run(
-            [sys.executable, "-I", "-S", "-B", "-X", "utf8", "-c", code],
-            cwd=layer_guard.ROOT,
-            capture_output=True,
-            text=True,
-            encoding="utf8",
-            timeout=30,
+        self._isolated(code)
+
+    def test_owner_import_and_notebook_without_other_tools(self):
+        """功能名：验证工作流启动和笔记浏览按需装载。
+        适用条件：在空账本的新解释器里停用日程、任务、技能和联系人等处理器。
+        子功能：先确认导入入口不会装入插件，再浏览笔记，核对未动账本且旧版本仍被拒绝。
+        不适用条件：不模拟整套工作台缺少其装配所需的基本读取器。
+        """
+        code = """
+import sys
+from datetime import datetime, timezone
+sys.path.insert(0, ".")
+from lingshu.workflow import run
+if any(k.startswith("lingshu.plugins.") for k in sys.modules):
+    raise ValueError("imported plugins during startup")
+for name in ("planner", "working", "assets", "activation", "contact_actions", "checklist"):
+    sys.modules["lingshu.plugins." + name] = None
+from lingshu.adapters.journal import MemoryStore
+from lingshu.kernel import Engine, Rejected, Scope
+from lingshu.plugins.search import builtins
+scope = Scope("sample", "owner")
+store = MemoryStore(scope)
+engine = Engine(store, scope, builtins())
+head = store.read().head
+now = datetime(2026, 1, 4, 9, tzinfo=timezone.utc)
+request = {"action": "notebook"}
+result = run(engine, request, expected=head, now=now)
+if result["entries"] or result["count"] or store.read().head != head:
+    raise ValueError("empty notebook")
+try:
+    run(engine, request, expected="outdated", now=now)
+except Rejected as e:
+    if str(e) != "stale_snapshot":
+        raise
+else:
+    raise ValueError("accepted outdated view")
+"""
+        self._isolated(code)
+
+    def test_owner_delegation_matches_plugin_actions(self):
+        """功能名：核对持有人入口与各插件声明的动作。
+        适用条件：七组插件共用带动作名和版本的调用方式。
+        子功能：逐个比对入口与插件处理器并排除重复归属，不给未知名字选处理器。
+        不适用条件：不执行具体读写，不改变每个插件自己的字段和版本检查。
+        """
+        from lingshu.plugins import (
+            checklist,
+            contact_actions,
+            episodes,
+            event_links,
+            planner,
+            reconstruction,
+            working,
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
+        from lingshu.workflow import _owner_handler
+
+        seen = set()
+        for plugin in (
+            checklist,
+            contact_actions,
+            episodes,
+            event_links,
+            planner,
+            reconstruction,
+            working,
+        ):
+            actions = (
+                set(plugin.READ) | set(plugin.WRITE)
+                if plugin is contact_actions
+                else plugin.ACTIONS
+            )
+            for action in sorted(actions):
+                with self.subTest(action=action):
+                    self.assertNotIn(action, seen)
+                    self.assertIs(_owner_handler(action), plugin.run)
+                seen.add(action)
+        self.assertIsNone(_owner_handler("unregistered"))
+        self.assertIsNone(_owner_handler("notebook"))
 
     def test_import_cycle_including_delayed_edge(self):
         """功能名：拦截工作台模块相互导入。
