@@ -1,12 +1,9 @@
-import { indexRecords, pageRows, onExpand } from './record-list.js';
-import { whileSaving } from './panel-write.js';
+import { indexRecords, pageRows, onExpand, renderOriginal } from './record-list.js';
+import { whileSaving, confirmAction } from './panel-write.js';
 import { prepareView, mountView } from './pages.js';
 import { icon as i, esc as h, logo, landscape } from './icons.js';
 import { ui } from './locale.js';
 import { mountHeat, mountSignals, rankTag, searchTools, findWithHeat, bindSearch } from './heat.js';
-import { attachNotes, renderOriginal } from './notebook-editor.js';
-import { openReading } from './reading.js';
-import { mountForm, confirmAction } from './forms.js';
 import { bindLimits, exceptionLabel, summary as recallSummary } from './recall.js';
 import { activeFilters, inherited, mountCatalog, upgradeNote } from './catalog.js';
 import { filingLabel, mountFiling } from './filing.js';
@@ -725,9 +722,24 @@ function trustPanel(t) {
     ${canCheck ? `<button type="button" class="btn subtle" data-review>${t.status === 'idle' ? '核对整条依据链' : '重新复核'}</button>` : ''}`;
 }
 
+// 功能名：只对发起请求的面板交付工具。
+// 适用条件：调用者从固定路径加载脚本，并提供原操作仍有效的检查。
+// 子功能：返回当前工具，载入失败时提示使用者，但不影响其他工具。
+// 不适用条件：离开原页面或更换面板后不交付，也不转发旧错误。
+async function panelTool(pending, label, current) {
+  let tools;
+  try {
+    tools = await pending;
+  } catch {
+    if (current()) notice(label + '未能载入，请刷新本机页面后重试。');
+    return null;
+  }
+  return current() ? tools : null;
+}
+
 // 功能名：打开一个可见版本的原件。
 // 适用条件：用户选定当前仍可读取的条目。
-// 子功能：列出原文、时间和依据，提供经历核对、工作记忆和四类在办条目的日程编辑。
+// 子功能：列出原文、时间和依据，提供经历、工作和日程入口，有笔记工具栏时再为这版原件加载摘录操作。
 // 不适用条件：不从回看或失效版本进入编辑。
 async function detail(id, back = false, stillCurrent = () => true, mark = null, inspect = false) {
   if (!byId.has(id)) return;
@@ -857,7 +869,6 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
       if (page==='heat' && serial===detailSerial) render();
     });
   }
-  if (panel.querySelector('#note-tools')) attachNotes(notebookContext(), d, offerTools);
   const refile = panel.querySelector('#refile');
   if (refile) {
     const target = context();
@@ -933,6 +944,15 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
           );
         }),
     );
+  const notes = panel.querySelector('#note-tools');
+  if (notes) {
+    const editor = await panelTool(
+      import('./notebook-editor.js'),
+      '笔记工具',
+      () => serial === detailSerial && panel.open && panel.contains(notes) && stillCurrent(),
+    );
+    if (editor) editor.attachNotes(notebookContext(), d, offerTools);
+  }
 }
 
 const skillStatus = {
@@ -1719,7 +1739,7 @@ async function save(change, token = crypto.randomUUID(), filing = undefined, aut
 }
 // 功能名：把工作台按钮交给对应页面。
 // 适用条件：点击带本机动作的按钮。
-// 子功能：按原件打开经历与任务，登记试验时只预填当前事项，写入成功后按回执回到登记页。
+// 子功能：按原件打开经历与任务，按需加载阅读与编辑工具。登记试验只预填当前事项，写入后按回执回到登记页。
 // 不适用条件：不能从过期或归档条目发起排期。
 async function action(a, id, continuation) {
   if (a === 'menu') {
@@ -1801,8 +1821,14 @@ async function action(a, id, continuation) {
     return navigate('evolution');
   }
   if (a === 'reading') {
-    detailSerial++;
-    return openReading({
+    const seq = ++detailSerial, version = revision;
+    const reader = await panelTool(
+      import('./reading.js'),
+      '阅读计划',
+      () => seq === detailSerial && version === revision,
+    );
+    if (!reader) return;
+    return reader.openReading({
       panel,
       showPanel,
       panelHead,
@@ -1874,6 +1900,12 @@ async function action(a, id, continuation) {
     const currentRevision = revision,
       seq = ++detailSerial,
       skill = data.skills[activeSkill];
+    const editor = await panelTool(
+      import('./forms.js'),
+      '编辑表单',
+      () => seq === detailSerial && currentRevision === revision,
+    );
+    if (!editor) return;
     const prior = id ? await api('detail', { ...readContext(), id }) : null;
     const { now } = await api('clock');
     if (
@@ -1888,7 +1920,7 @@ async function action(a, id, continuation) {
       notice('已跨过午夜，日期已刷新，请核对后重新打开。');
       return;
     }
-    mountForm({
+    editor.mountForm({
       panel,
       showPanel,
       panelHead,

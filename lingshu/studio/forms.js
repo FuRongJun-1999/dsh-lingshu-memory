@@ -16,21 +16,7 @@ const pick = (name, values, selected, labels) =>
 const num = (name, label, val = '', max = 10000000) =>
   `<label>${label}<input type="number" name="${name}" value="${val ?? ''}" min="0" max="${max}" step="any" placeholder="未估计"></label>`;
 
-/** 功能名：核对即将生效的治理操作。适用条件：已取得当前卡片和动作。
- * 子功能：显示本次对象和影响，只接受明确肯定的返回值。不适用条件：不在确认框内写账本。 */
-export function confirmAction(action, card, language) {
-  const text = locales.select(language);
-  const { questions, operations, buttons } = text;
-  const dialog = document.querySelector('#confirm');
-  dialog.lang = text.language;
-  dialog.innerHTML = `<form method="dialog" class="panel-body"><h2 id="confirm-title">${h(questions[action])}</h2><b>${h(card.title)}</b><p>${h(operations[action])}</p>
- <div class="actions"><button class="btn" value="cancel" autofocus>${h(buttons.cancel)}</button><button class="btn ${action === 'withdraw' ? 'danger' : 'primary'}" value="yes">${h(buttons[action])}</button></div></form>`;
-  dialog.returnValue = '';
-  dialog.showModal();
-  return new Promise((resolve) =>
-    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'yes'), { once: true }),
-  );
-}
+export { confirmAction } from './panel-write.js';
 
 // 功能名：在本机登记原件、试验或更正。
 // 适用条件：使用者选择已启用的部件，正在填写一份材料。

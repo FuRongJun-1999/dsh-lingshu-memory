@@ -1,3 +1,22 @@
+import { esc as h } from './icons.js';
+import { locales } from './locale.js';
+
+/** 功能名：核对即将生效的治理操作。适用条件：已取得当前卡片和动作。
+ * 子功能：显示本次对象和影响，只接受明确肯定的返回值。不适用条件：不在确认框内写账本。 */
+export function confirmAction(action, card, language) {
+  const text = locales.select(language);
+  const { questions, operations, buttons } = text;
+  const dialog = document.querySelector('#confirm');
+  dialog.lang = text.language;
+  dialog.innerHTML = `<form method="dialog" class="panel-body"><h2 id="confirm-title">${h(questions[action])}</h2><b>${h(card.title)}</b><p>${h(operations[action])}</p>
+ <div class="actions"><button class="btn" value="cancel" autofocus>${h(buttons.cancel)}</button><button class="btn ${action === 'withdraw' ? 'danger' : 'primary'}" value="yes">${h(buttons[action])}</button></div></form>`;
+  dialog.returnValue = '';
+  dialog.showModal();
+  return new Promise((resolve) =>
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'yes'), { once: true }),
+  );
+}
+
 // 功能名：等待当前面板提交完成。
 // 适用条件：调用方已取好数据，提交中的表单或详情仍在当前对话框内。
 // 子功能：暂时停用内容、标题按钮和退出键。成功或出错后都只恢复原来的节点。
