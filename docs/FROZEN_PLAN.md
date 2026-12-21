@@ -56,3 +56,7 @@ python -B -m lingshu.legacy_plan verify --root COPY --manifest LIST --digest SHA
 **验证方式**　运行 `python -B -m unittest discover -s tests -p test_frozen_plan.py`。比对内容等长改写、超限尾部变化、清单歧义、硬链、回执乱序与重复、敏感标记、不完整头和非有限数字。真实副本只产出本机统计，勿将清单、原件、回执或来源路径提交仓库。
 
 **运行表现**　六项隔离测试通过。所有已读文件只计入一个处置类别。头部最多查看 1 MiB，`header_ok` 只说明头部能按逐行 JSON 解析。`header_defer` 的原件禁止转换，独立可读的保护信号另列 `partial_*`，缺失、空值和显式假分别记账。`layer_review` 只比较候选与身份目录，不把留存的历史副本计成错层。校验阶段的 `PASS` 限于所选文件与回执，`written` 恒为零，`activation` 恒为 `BLOCK`。
+
+## 保护与读取范围
+
+第二版回执将显式保护、按重要度保护和不明来源分列，见[身份映射与版本核对](MIGRATION_ACCESS.md)。旧回执只用于重现原版口径。

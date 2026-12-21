@@ -1,12 +1,26 @@
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 
-/** 功能名：核对交付时授权。适用条件：账户专用本地目录。子功能：绑定当前表摘要。不适用条件：不能认证宿主。 */
-function revision(home) {
-  const file = join(home, "read-access.json");
-  if (statSync(file).size > 65536) throw new Error("access_unavailable");
-  return createHash("sha256").update(readFileSync(file)).digest("hex");
+/** 功能名：核对交付时授权。适用条件：账户专用本地目录。
+ * 子功能：核对持久版本与表摘要，任一单独变化时暂停。不适用条件：不认证宿主或批准读者。 */
+function revision(home, requireIssued) {
+  const file = join(home, "read-access.json"), head = join(home, "read-access.head.json");
+  const info = lstatSync(file), version = lstatSync(head, { throwIfNoEntry: false });
+  if (!info.isFile() || info.nlink !== 1 || info.size > 65536) throw new Error("access_unavailable");
+  const raw = readFileSync(file);
+  if (!version) {
+    if (requireIssued) throw new Error("access_unavailable");
+    return createHash("sha256").update(raw).digest("hex");
+  }
+  if (!version.isFile() || version.nlink !== 1 || version.size > 1048576) throw new Error("access_unavailable");
+  const stamp = createHash("sha256").update(readFileSync(head)).digest("hex");
+  const seal = JSON.parse(raw.toString("utf8"));
+  if (seal?.format !== "issued-access/1" || seal.stamp !== stamp ||
+      !Number.isSafeInteger(seal.revision) || seal.revision < 1 ||
+      JSON.stringify({format: seal.format, revision: seal.revision, stamp}) !== raw.toString("utf8"))
+    throw new Error("access_unavailable");
+  return stamp;
 }
 
 /**
@@ -52,10 +66,12 @@ function useIndex(write, managed, indexed, autoFile) {
 export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
                               { sessions, bound, authorize, python, home, journal, write = false,
                                 scopeHome, domain, readScopes, managed = false, account, subject,
-                                indexed = false, autoFile = false, writerRole, reviewScope }) {
+                                indexed = false, autoFile = false, writerRole, reviewScope, requireIssued = false }) {
   const publications = publicationArgs({ scopeHome, domain, readScopes });
   indexed = useIndex(write, managed, indexed, autoFile);
   const cues = indexed ? ["--indexed"] : [];
+  if (typeof requireIssued !== "boolean" || (requireIssued && !managed)) throw new Error("invalid_access");
+  if (requireIssued) cues.push("--require-issued");
   if (reviewScope !== undefined) {
     if (!managed || typeof reviewScope !== "string" || !reviewScope) throw new Error("invalid_access");
     cues.push("--review-scope=" + reviewScope);
@@ -140,7 +156,7 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
         if (result.isError) throw new Error("memory_unavailable");
         const payload = JSON.parse(result.value.content[0].text);
         if (managed) {
-          if (payload.access_stamp !== revision(home)) throw new Error("memory_unavailable");
+          if (payload.access_stamp !== revision(home, requireIssued)) throw new Error("memory_unavailable");
           delete payload.access_stamp;
         }
         return payload;
@@ -195,7 +211,8 @@ function turnRequest(grant, input) {
  * 不适用条件：不从工具参数、标题、快照或最近使用的会话推断身份。
  */
 export function attach(ctx, modules, { python, resolve, write = false, limit = 8, managed = false,
-                                       indexed = false, autoFile = false, onReview }) {
+                                       indexed = false, autoFile = false, onReview, requireIssued = false }) {
+  if (typeof requireIssued !== "boolean" || (requireIssued && !managed)) throw new Error("invalid_access");
   if (onReview !== undefined && (!managed || typeof onReview !== "function")) throw new Error("invalid_access");
   indexed = useIndex(write, managed, indexed, autoFile);
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("invalid_limit");
@@ -268,7 +285,7 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
       active.set(agent, entry);
       entry.ready = connect(modules, {
         sessions: ctx.sessions, bound: grant.session, python, home: grant.home,
-        managed, account: grant.account, subject: grant.subject,
+        managed, requireIssued, account: grant.account, subject: grant.subject,
         reviewScope: managed ? grant.reviewScope : undefined,
         indexed, autoFile: autoFile && grant.write === true,
         writerRole: write && grant.write === true ? grant.writerRole : undefined,
@@ -281,11 +298,11 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
     try {
       const link = await entry.ready;
       if (exec.signal?.aborted) throw new Error("cancelled");
-      const stamp = managed && revision(grant.home);
+      const stamp = managed && revision(grant.home, requireIssued);
       const result = await link.call(grant.session, operation, args);
       if (exec.signal?.aborted || active.get(agent) !== entry ||
           !valid(agent, grant) || resolve(agent) !== grant) throw new Error("session_denied");
-      if (managed && stamp !== revision(grant.home)) throw new Error("memory_unavailable");
+      if (managed && stamp !== revision(grant.home, requireIssued)) throw new Error("memory_unavailable");
       return result;
     } catch (error) {
       if (active.get(agent) === entry && error?.message !== "memory_unavailable" &&

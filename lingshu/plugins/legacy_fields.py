@@ -11,6 +11,7 @@ from ..kernel.model import check
 from . import graph_format
 
 ACTIVE = ("knowledge", "contextual", "structural")
+PROTECTION_SOURCE = "a9927d32a2c29a13f82c2dcdba31aabf14d1c726ade8bbc579f41a3930222918"
 IDENTITY = ("self", "anchor")
 ARCHIVES = (
     "trash",
@@ -25,7 +26,7 @@ LAYERS = ACTIVE + IDENTITY + ARCHIVES
 GROUPS = {
     "origin": "id layer path source source_id migrated_from content_kind",
     "binding": "actor owner author writer tenant session dsh_session_uuid workspace project role harness",
-    "access": "sensitivity protected protection_reason grantor grantee untrusted untrusted_markers",
+    "access": "sensitivity protected immutable protection_reason grantor grantee untrusted untrusted_markers",
     "horizon": "created_at received_at timestamp valid_from valid_until temporal deadline",
     "state": (
         "lifecycle_state merge_count last_merge_at last_access access_count short_term "
@@ -180,12 +181,45 @@ def _partial(raw):
     return stats, Counter(), flags
 
 
+def protection(fm):
+    """功能名：重核旧保护语义。适用条件：两版同摘要 protect.py 第 250 至 317 行。
+    子功能：对照层、显式保护、不可改、分数来源和确认者，另列未声明和异常。
+    不适用条件：授权解除保护、继承旧口令或把机器自评当作人类确认。
+    """
+    if fm.get("layer") in IDENTITY or fm.get("self_state") is True:
+        return "identity"
+    if fm.get("protected") is True or fm.get("immutable") is True:
+        return "explicit"
+    if any(
+        type(fm[k]) is not bool
+        for k in ("protected", "immutable", "self_state")
+        if k in fm
+    ):
+        return "uncertain"
+    importance, source = fm.get("importance", 0), fm.get("importance_source")
+    if (
+        type(importance) not in (int, float)
+        or not 0 <= importance <= 1
+        or source not in (None, "heuristic", "hint", "recalc", "recalc_rollback")
+        # weights.py 555–559 行：重算高分同时落显式保护位，单有分数需查前像。
+        or (source == "recalc" and importance >= 0.70)
+    ):
+        return "uncertain"
+    if importance >= 0.70 and (
+        source is None or source == "hint" and fm.get("importance_confirmed_by")
+    ):
+        return "score"
+    if fm.get("protection_reason"):
+        return "uncertain"
+    return "clear" if "protected" in fm else "undeclared"
+
+
 def access_flags(fm):
     """功能名：记录旧权限维度。适用条件：已解析的头部。
     子功能：区分显式假、缺失、空值与格式错误，主体信息只计是否提供。
     不适用条件：依密级、会话名或保护位自行推断新读者。
     """
-    labels = []
+    labels = ["protection_" + protection(fm)]
     for name, options, kind in (
         ("sensitivity", ("public", "internal", "private", "secret"), str),
         ("protected", (True, False), bool),

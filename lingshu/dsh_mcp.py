@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .adapters.dsh_access import current
+from .adapters.issued_access import HEAD, TABLE
 from .adapters.journal import local_store
 from .dsh_read import (
     Reader,
@@ -115,11 +116,12 @@ class Channel:
         不适用条件：不解释授权表的内容，不防止本机持有人移动表文件。
         """
         for root in self.roots:
-            try:
-                (root / "read-access.json").lstat()
-            except FileNotFoundError:
-                continue
-            raise Rejected("managed_access_required")
+            for name in (TABLE, HEAD):
+                try:
+                    (root / name).lstat()
+                except FileNotFoundError:
+                    continue
+                raise Rejected("managed_access_required")
 
     def call(self, name, args):
         """功能名：记录工具陈述或查阅当前会话。
@@ -203,6 +205,7 @@ class ManagedChannel:
         selection=None,
         indexed=False,
         review_scope=None,
+        require_issued=False,
     ):
         """功能名：绑定动态只读通道。
         适用条件：一账户一目录一会话一连接。
@@ -215,7 +218,10 @@ class ManagedChannel:
             account,
             subject,
         )
-        self.access = current(home, account, subject, session)
+        check(type(require_issued) is bool, "binding")
+        self.access = current(
+            home, account, subject, session, require_issued=require_issued
+        )
         check(
             review_scope is None
             or (
@@ -250,10 +256,16 @@ class ManagedChannel:
         """功能名：更新本连接的动态授权。
         适用条件：同一宿主身份下每次请求或交付前重读授权表。
         子功能：拒绝版本倒退及同版变更，清理过期续页，授权改变或无法确认时撤下全部查询状态。
-        不适用条件：不替宿主保证不同进程之间的版本次序。
+        不适用条件：不防止整份账户目录被外部还原，旧试验表只在连接内比较版本。
         """
         try:
-            access = current(self.home, self.account, self.subject, self.session)
+            access = current(
+                self.home,
+                self.account,
+                self.subject,
+                self.session,
+                require_issued=self.access.issued,
+            )
             check(
                 access.revision > self.access.revision
                 or access.stamp == self.access.stamp,
@@ -493,6 +505,9 @@ def main():
     p.add_argument("--review-scope", help="受管宿主的独立复核范围，仅限私有连接")
     p.add_argument("--account")
     p.add_argument("--subject")
+    p.add_argument(
+        "--require-issued", action="store_true", help="迁移受管通道必须核对持久授权版本"
+    )
     p.add_argument("--domain")
     p.add_argument("--scope-home", type=Path)
     p.add_argument("--read-scope", action="append", default=[])
@@ -501,6 +516,8 @@ def main():
     group.add_argument("--init-scope")
     group.add_argument("--write", action="store_true")
     a = p.parse_args()
+    if a.require_issued and not (a.account and a.subject):
+        p.error("持久授权仅适用于动态读取通道")
     if a.review_scope is not None and not (a.account and a.subject):
         p.error("复核仅适用于受管宿主")
     if a.auto_file and not a.write:
@@ -527,6 +544,7 @@ def main():
                 a.subject,
                 indexed=a.indexed,
                 review_scope=a.review_scope,
+                require_issued=a.require_issued,
             )
         except (OSError, ValueError, TypeError):
             p.error("当前身份或读取资格不可核对，已暂停接入")
