@@ -203,3 +203,4 @@
 | stage-0.2-v164 | 23a54dd9fdace2b0d05d5c83e016e48c57251f37 | 1770 | I0 | NOT_RUN/BLOCK | #164 工作台共用一个写入预检版本，文件库在锁内独立复核内容和回执。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v165 | 90bfa0d6d2a880cbc343c30d3ede1021765d006f | 1773 | I0 | NOT_RUN/BLOCK | #165 日程读取分开当前视图与七项预告字段，按同一表检查动作和参数。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v166 | ea1ff97034eac4a9f0815ff0e9a1e8d895ffa6b9 | 1779 | I0 | NOT_RUN/BLOCK | #166 插件通过内核取得登记时刻和版本提示，练习初始化核对连续回执。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
+| stage-0.2-v167 | bf4e4064c349af4ff2bfdeb8df49dff9cef986da | 1779 | I0 | NOT_RUN/BLOCK | #167 依据图布局与试算脱离页面，按需加载。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |

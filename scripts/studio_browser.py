@@ -424,6 +424,155 @@ class BrowserTests(unittest.TestCase):
         self.q("#nb-limit").select_option("1024")
         expect(self.q(".nb-report")).to_contain_text("超出预算")
 
+    def _note_for_receipt(self):
+        """功能名：准备一份待提交的摘录。适用条件：独立空库。
+        子功能：填写引文与出处。不适用条件：此时还没有笔记回执。
+        """
+        self._recall_store()
+        self.nav("notebook")
+        self.button("摘录外部内容")
+        form = self.q("#note-editor")
+        form.locator("[name=body]").fill("核对目录页。")
+        form.locator("[name=locator]").fill("第一册")
+
+    def _hold_drawer(self, op, button):
+        """功能名：验收原面板在回执返回前的状态。
+        适用条件：给定控件会发送一次真实的合成写入。
+        子功能：等到账本更新再尝试退出，检查原面板和版本，放行后核对只写一次。
+        不适用条件：不模拟关闭整个浏览器。
+        """
+        prior = self.session.store.read().head
+        seen, send = self.delay_reply(op)
+        button.click()
+        self.assertTrue(seen.wait(4))
+        head = self.session.store.read().head
+        try:
+            self.assertNotEqual(prior, head)
+            self.page.keyboard.press("Escape")
+            body = self.q("#panel .panel-body")
+            expect(body).to_be_visible(timeout=1500)
+            expect(body).to_have_attribute("aria-busy", "true")
+            self.assertTrue(body.evaluate("owner => owner.inert"))
+            expect(self.q("#panel .panel-head button:enabled")).to_have_count(0)
+            expect(self.q("#panel-message")).to_contain_text("回执")
+        finally:
+            send.set()
+        expect(self.q("#panel")).to_be_hidden()
+        self.assertEqual(self.session.store.read().head, head)
+
+    def test_notebook_paste_waits_for_receipt(self):
+        """功能名：核对摘录回执。适用条件：已填好内容和出处。
+        子功能：检查保存期间的退出键和完成后的笔记。不适用条件：不核实外部引文。
+        """
+        self._note_for_receipt()
+        self._hold_drawer("work", self.q("#note-editor [type=submit]"))
+        expect(self.q(".nb-sheet")).to_have_count(1)
+
+    def test_notebook_removal_waits_for_receipt(self):
+        """功能名：核对移除回执。适用条件：已选择待移除的笔记。
+        子功能：等待确认，检查笔记消失且日记仍在。不适用条件：不模拟物理删除。
+        """
+        self._note_for_receipt()
+        self.button("保存笔记")
+        self.q(".nb-sheet [data-note=forget]").click()
+        self._hold_drawer("work", self.q("#panel [data-note=confirm]"))
+        expect(self.q(".nb-sheet")).to_have_count(0)
+        self.nav("diary")
+        expect(self.q(".record")).to_have_count(1)
+
+    def test_catalog_refile_waits_for_receipt(self):
+        """功能名：核对改编回执。适用条件：已选中一条能重新编目的原件。
+        子功能：确认保存期间不误退，再从详情核对用途。不适用条件：不改写原话。
+        """
+        self.q(".entry[data-id=sky]").click()
+        self.q("#refile summary").click()
+        self.q("[name=cat-purposes]").fill("再读")
+        self._hold_drawer("catalog_edit", self.q(".file-apply"))
+        self.q(".entry[data-id=sky]").click()
+        expect(self.q(".cat-metadata")).to_contain_text("再读")
+
+    def test_notebook_late_done_keeps_new_draft_open(self):
+        """功能名：核对标记回执与下一份草稿的归属。
+        适用条件：列表里的已处理操作生效，回复延迟，此时打开新登记。
+        子功能：收到旧回复后检查列表和刚填写的标题，再确认能退出。
+        不适用条件：没有提交新登记，不验证两次并发写入。
+        """
+        self._note_for_receipt()
+        self.button("保存笔记")
+        expect(self.q(".nb-sheet")).to_have_count(1)
+        seen, send = self.delay_reply("work")
+        self.button("标为已处理")
+        self.assertTrue(seen.wait(4))
+        try:
+            self.edit_new("diary", "event", "新草稿", "保留正文。", "新任务")
+        finally:
+            with self.page.expect_response(
+                lambda r: "notebook_edit" in (r.request.post_data or "")
+            ) as response:
+                send.set()
+        response.value.finished()
+        expect(self.q("#write [name=title]")).to_have_value("新草稿", timeout=1500)
+        self.page.keyboard.press("Escape")
+        expect(self.q("#panel")).to_be_hidden()
+        expect(self.q(".nb-sheet [data-note=done]")).to_have_text("恢复跟进")
+
+    def _lose_receipt(self, op, control, message):
+        """功能名：中断一份写入回执并由用户重取。
+        适用条件：只对指定笔记或编目操作的首个成功响应报暂时不可用。
+        子功能：核对原面板可重试、编号沿用且账本只变一次。
+        不适用条件：不重启浏览器，不模拟真实掉电。
+        """
+        request = self.session.request
+        tokens = []
+
+        def interrupt_once(data):
+            """功能名：中断一次回执。适用条件：合成操作已处理。
+            子功能：记下提交编号，在首次交付前报错。不适用条件：不阻断其他操作。
+            """
+            result = request(data)
+            call = data["input"] if data["op"] == "work" else data
+            if call.get("action", call.get("op")) == op:
+                tokens.append(call["token"])
+                if len(tokens) == 1:
+                    raise OSError
+            return result
+
+        self.session.request = interrupt_once
+        before = self.session.store.read().head
+        control.click()
+        expect(message).to_contain_text("无法读写")
+        after = self.session.store.read().head
+        self.assertNotEqual(before, after)
+        expect(control).to_be_enabled()
+        self.assertEqual(len(tokens), 1)
+        control.click()
+        expect(self.q("#panel")).to_be_hidden()
+        self.assertEqual(self.session.store.read().head, after)
+        self.assertEqual(tokens, [tokens[0], tokens[0]])
+
+    def test_notebook_confirm_retry_uses_same_token_after_missing_receipt(self):
+        """功能名：重取移除回执。适用条件：笔记移除已生效。
+        子功能：再次确认，清单不再显示已移除项。不适用条件：不删除日记。
+        """
+        self._note_for_receipt()
+        self.button("保存笔记")
+        self.q(".nb-sheet [data-note=forget]").click()
+        self._lose_receipt(
+            "notebook_edit", self.q("#panel [data-note=confirm]"), self.q("#panel-message")
+        )
+        expect(self.q(".nb-sheet")).to_have_count(0)
+
+    def test_catalog_refile_retry_uses_same_token_after_missing_receipt(self):
+        """功能名：重取改编回执。适用条件：首次保存已生效。
+        子功能：重复确认，回到详情核对用途。不适用条件：不把不同内容当作重试。
+        """
+        self.q(".entry[data-id=sky]").click()
+        self.q("#refile summary").click()
+        self.q("[name=cat-purposes]").fill("课前复习")
+        self._lose_receipt("catalog_edit", self.q(".file-apply"), self.q(".file-error"))
+        self.q(".entry[data-id=sky]").click()
+        expect(self.q(".cat-metadata")).to_contain_text("课前复习")
+
     def test_notebook_manual_paste_is_literal_and_later_assignment_is_explicit(self):
         self._recall_store()
         self.nav("notebook")
