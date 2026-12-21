@@ -60,3 +60,7 @@ python -B -m lingshu.legacy_plan verify --root COPY --manifest LIST --digest SHA
 ## 保护与读取范围
 
 第二版回执将显式保护、按重要度保护和不明来源分列，见[身份映射与版本核对](MIGRATION_ACCESS.md)。旧回执只用于重现原版口径。
+
+## 跨批历史证据
+
+第三版回执把密级审计归档独立列为 `crypto_archive`，与操作审计一样留作证据。第三版须重新生成预演和复核回执。单独运行[历史复核](FROZEN_HISTORY.md)定位不能跨越的证据缺口。

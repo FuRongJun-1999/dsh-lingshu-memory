@@ -95,6 +95,8 @@ def category(name):
         return LOGS[name]
     if first == "_audit_archive" and sep:
         return "audit_archive"
+    if first == "_crypto_archive" and sep:
+        return "crypto_archive"
     if name.endswith(".jsonl"):
         return "other_log"
     return "other_file"
@@ -110,7 +112,7 @@ def disposition(layer):
         return "identity_defer"
     if layer in (*ARCHIVES, "self_backup"):
         return "retain_history"
-    if layer in (*LOGS.values(), "audit_archive"):
+    if layer in (*LOGS.values(), "audit_archive", "crypto_archive"):
         return "retain_evidence"
     return "unclassified_defer"
 

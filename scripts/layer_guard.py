@@ -59,6 +59,7 @@ EXACT = {
     "lingshu.__main__": "launcher",
     "lingshu.legacy": "launcher",
     "lingshu.legacy_plan": "launcher",
+    "lingshu.legacy_history": "launcher",
     "lingshu.graph_review": "launcher",
     "lingshu.graph_stage": "launcher",
     "lingshu.try_turns": "launcher",

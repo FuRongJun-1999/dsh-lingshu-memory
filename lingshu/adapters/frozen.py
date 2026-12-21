@@ -196,3 +196,39 @@ def batches(files, count, budget):
         size += item.size
     if group:
         yield tuple(group)
+
+
+def checked_lines(member, on_line, limit=CHUNK):
+    """功能名：在整体校验中逐行读取。适用条件：需核对换行、位置和末行的原始日志。
+    子功能：保留换行符和物理行号，过长行只报告一次且不影响后续定位。
+    不适用条件：整体校验成功前将回调结果交付或提交。
+    """
+    check(type(limit) is int and 0 < limit <= 8 * CHUNK, "limit")
+    tail, index, large = bytearray(), 0, False
+
+    def accept(block):
+        """功能名：承接下一块。适用条件：本次文件内。
+        子功能：在字节层按换行拼接，避免截断多字节文字。不适用条件：跨文件续接。
+        """
+        nonlocal index, large
+        start = 0
+        while start < len(block):
+            end = block.find(b"\n", start)
+            stop = len(block) if end == -1 else end + 1
+            if not large:
+                if len(tail) + stop - start <= limit:
+                    tail.extend(block[start:stop])
+                else:
+                    large = True
+            if end != -1:
+                index += 1
+                on_line(index, None if large else bytes(tail))
+                tail.clear()
+                large = False
+            start = stop
+
+    checked(member, consume=accept)
+    if tail or large:
+        index += 1
+        on_line(index, None if large else bytes(tail))
+    return index
