@@ -222,3 +222,4 @@
 | stage-0.2-v184 | 24e53bb62627a473e13d2bc1f414e3fbe90c62fc | 1811 | I0 | NOT_RUN/BLOCK | #184 受管身份映射、保护复核和持久版本，CI 无双版本源码时另跳过 1 项。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v185 | 2dc8b11ad27a6fea8fc4d367242fdc1b6d8f17bd | 1818 | I0 | NOT_RUN/BLOCK | #185 旧操作历史和撤回复核，CI 无双版本源码时另跳过 1 项。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v186 | ceedb6c3f846a83c8bcf4d15e4f60a67e4ab567b | 1825 | I0 | NOT_RUN/BLOCK | #186 冻结副本关系和撤回影响复核，CI 无双版本源码时另跳过 1 项。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
+| stage-0.2-v187 | 63dd3598e1a5c3667b65e73cebc08952e24727da | 1836 | I0 | NOT_RUN/BLOCK | #187 授权小批导入、转述查证和撤回，CI 无双版本源码时另跳过 1 项。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |

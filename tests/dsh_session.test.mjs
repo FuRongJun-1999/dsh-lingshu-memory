@@ -25,6 +25,7 @@ function fixture(options = {}) {
     },
     effect(fn) { unload = fn(); },
     tools: {
+      definitions: () => options.prior ?? [...tools.values()],
       /** 功能名：登记测试工具。适用条件：宿主装配本次插件。
        * 子功能：返回注销函数，模拟撤下工具后的异常。不适用条件：不向实际宿主注册。 */
       register(tool) {
@@ -54,14 +55,16 @@ function fixture(options = {}) {
     tools = { execute: async ({ calls: [call] }) => {
       ++calls;
       await options.respond?.(call);
-      const value = { content: [{ text: JSON.stringify({ journal: this.journal, access_stamp: options.stamp }) }] };
+      const value = { content: [{ text: JSON.stringify({
+        journal: this.journal, access_stamp: options.stamp, ...options.envelope,
+      }) }] };
       return { results: [{ result: { value } }] };
     } };
   }
   const manager = attach(ctx, { Context }, {
     resolve: agent => grants.get(agent), limit: options.limit ?? 8, python: "python",
     managed: options.managed, indexed: options.indexed, write: options.write, autoFile: options.autoFile,
-    onReview: options.onReview, requireIssued: options.requireIssued,
+    onReview: options.onReview, requireIssued: options.requireIssued, legacy: options.legacy,
   });
   function bind(id, journal) {
     const session = { id };
@@ -96,6 +99,28 @@ test("迁移读者校验授权版本、摘要与交付时点", async t => {
   writeFileSync(head, record);
   assert.equal((await f.read(a)).journal, "A");
   assert.ok(args.includes("--require-issued"));
+  const legacy = Object.freeze({ ticket: "a".repeat(64), tenant: "trial" });
+  const bridge = { managed: true, requireIssued: true, legacy, stamp };
+  for (const extra of [{ requireIssued: false }, { onReview: () => {} }, { legacy: { ...legacy } }])
+    assert.throws(() => fixture({ ...bridge, ...extra }), /invalid_access/);
+  for (const name of ["cg", "stg", "mcp__old__mdcg_get", "mdcg_write", "lingshu_write"])
+    assert.throws(() => fixture({ ...bridge, prior: [{ name }] }), /legacy_conflict/);
+  for (const enabled of [true, false]) {
+    let sent;
+    const other = fixture({ ...bridge, open: values => { args = values; },
+      respond: c => { sent = c; },
+      envelope: enabled ? { format: "lingshu-transfer-read/1", use: "reference_only" } : {} });
+    const b = other.bind("A", "A");
+    other.grants.set(b, Object.freeze({ ...other.grants.get(b), home, account: "site", subject: "u" }));
+    assert.equal(other.tools.has("stg") || other.tools.has("lingshu_write"), false);
+    const read = other.tools.get("cg").execute({ op: "read", query: "合成" }, { agent: b });
+    if (enabled) assert.equal((await read).journal, "A");
+    else await assert.rejects(read);
+    assert.equal(sent.name, "mcp__lingshu__cg");
+    assert.equal(args[args.indexOf("--legacy-ticket") + 1], legacy.ticket);
+    assert.equal(args[args.indexOf("--legacy-tenant") + 1], "trial");
+    await other.unload();
+  }
   interrupted = true;
   await assert.rejects(f.read(a));
 });

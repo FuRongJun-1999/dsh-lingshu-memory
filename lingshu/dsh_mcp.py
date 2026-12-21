@@ -25,6 +25,7 @@ from .kernel import Change, Engine, Horizon, Note, Rejected
 from .kernel.model import check, key, parse_time, text
 from .plugins.catalog_records import Filing, file_change
 from .plugins.search import builtins
+from .plugins.legacy_requests import Bridge, NAMES
 
 
 def _open_engine(folder: Path) -> Engine:
@@ -180,7 +181,7 @@ def _bound_publication(home, scope, folder, access):
         if row and row.state == "ready" and row.stamp == access.stamp:
             log = engine.store.read()
             ids = import_receipt.imported(row, log)
-            return Source(scope, folder.name, engine, log.head, ids)
+            return Source(scope, folder.name, engine, log.head, ids, row.ticket)
     return Source(scope, folder.name, engine)
 
 
@@ -200,6 +201,7 @@ class ManagedChannel:
         indexed=False,
         review_scope=None,
         require_issued=False,
+        bridge=None,
     ):
         """功能名：绑定动态只读通道。
         适用条件：一账户一目录一会话一连接。
@@ -213,6 +215,12 @@ class ManagedChannel:
             subject,
         )
         check(type(require_issued) is bool, "binding")
+        check(
+            bridge is None
+            or (type(bridge) is Bridge and require_issued and review_scope is None),
+            "binding",
+        )
+        self.bridge = bridge
         self.access = current(
             home, account, subject, session, require_issued=require_issued
         )
@@ -397,8 +405,18 @@ class ManagedChannel:
         子功能：回看取交集，限域对照仅首屏附清单，复验各库快照并再次核对授权后才签发续页。
         不适用条件：不恢复当年的权限，不对已发出的资料追溯收回。
         """
+        translated = False
+        if type(name) is str and name in NAMES:
+            check(self.bridge is not None and not inventory, "unsupported")
+            name, args = self.bridge.translate(name, args)
+            translated = name == "memory_get"
         check(
-            not inventory or (self.selection is not None and name == "memory_read"),
+            not inventory
+            or (
+                self.bridge is None
+                and self.selection is not None
+                and name == "memory_read"
+            ),
             "binding",
         )
         check(
@@ -444,12 +462,18 @@ class ManagedChannel:
             for s, p in zip(access.scopes, paths)
         )
         private = Source("session:" + self.session, self.source, self.engine)
+        selection = (
+            self.bridge.narrow(publications, self.selection)
+            if self.bridge
+            else self.selection
+        )
         result, state = self._reader.page(
             (private, *publications),
             Horizon(now, now),
             name == "memory_get",
             args,
-            limits=ReadLimits(self.account, access.withdrawn, self.selection),
+            limits=ReadLimits(self.account, access.withdrawn, selection),
+            translated=translated,
             horizon=horizon,
             offset=offset,
             previous=previous,
@@ -462,6 +486,8 @@ class ManagedChannel:
             )
         result["access_stamp"] = access.stamp
         result["use"] = "reference_only"
+        if self.bridge is not None:
+            result["format"] = "lingshu-transfer-read/1"
         return result
 
 
@@ -480,6 +506,7 @@ async def serve(channel: Channel | ManagedChannel) -> None:
         writable=channel.writable,
         managed=managed,
         review=managed and channel.review_scope is not None,
+        legacy=managed and channel.bridge is not None,
     )
 
 
@@ -504,6 +531,8 @@ def main():
         "--require-issued", action="store_true", help="迁移受管通道必须核对持久授权版本"
     )
     p.add_argument("--domain")
+    p.add_argument("--legacy-ticket", help="将只读连接限定在一份已验收转述回执")
+    p.add_argument("--legacy-tenant", help="旧编号所属的非机密域标识，仅用于旧号换算")
     p.add_argument("--scope-home", type=Path)
     p.add_argument("--read-scope", action="append", default=[])
     group = p.add_mutually_exclusive_group()
@@ -511,6 +540,14 @@ def main():
     group.add_argument("--init-scope")
     group.add_argument("--write", action="store_true")
     a = p.parse_args()
+    bridge = None
+    if a.legacy_ticket is not None or a.legacy_tenant is not None:
+        if not a.require_issued or a.review_scope is not None:
+            p.error("旧读请求仅适用于独立签发的只读连接")
+        try:
+            bridge = Bridge(a.legacy_ticket, a.legacy_tenant)
+        except ValueError:
+            p.error("需要有效的迁移回执和旧域编号")
     if a.require_issued and not (a.account and a.subject):
         p.error("持久授权仅适用于动态读取通道")
     if a.review_scope is not None and not (a.account and a.subject):
@@ -540,6 +577,7 @@ def main():
                 indexed=a.indexed,
                 review_scope=a.review_scope,
                 require_issued=a.require_issued,
+                bridge=bridge,
             )
         except (OSError, ValueError, TypeError):
             p.error("当前身份或读取资格不可核对，已暂停接入")
