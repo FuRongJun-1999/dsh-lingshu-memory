@@ -215,3 +215,4 @@
 | stage-0.2-v176 | 32de362155bb864ab1db8184e32a14ef3b7b60bd | 1789 | I0 | NOT_RUN/BLOCK | #176 保护复核换页后的草稿并绑定原配置。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v177 | 73bcbb4e62a2e19eff96a967c4d9522cf14b4c04 | 1789 | I0 | NOT_RUN/BLOCK | #177 核对工作台脚本依赖与前端和会话脚本注释。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v178 | ca8a5f164f3472f0989a22247c336856b4e2dace | 1791 | I0 | NOT_RUN/BLOCK | #178 按持有人明确动作装入工作流插件。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
+| stage-0.2-v179 | fcb4926248eccd43fbc81aa6e9f7b59e79abf4df | 1792 | I0 | NOT_RUN/BLOCK | #179 核对 DSH 多范围编目检索与撤回，并区分现行入口与旧契约。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |

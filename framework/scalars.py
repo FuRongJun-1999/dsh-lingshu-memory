@@ -1,8 +1,21 @@
-"""Shared count range for budgets and the historical host contract."""
+"""工作台和旧契约共用的计数与短标识判据。"""
 
 MAX = (1 << 53) - 1
 
 
 def integer(v):
-    """A non-negative, exactly interoperable integer. Booleans are flags."""
+    """功能名：核对可精确交换的非负计数。
+    适用条件：预算或宿主字段需要在不同数值实现之间传递。
+    子功能：要求内置整数，接受零至二的五十三次方减一，含两端。
+    不适用条件：不接受布尔值、浮点数或数字字符串，也不判断本次预算是否足够。
+    """
     return type(v) is int and 0 <= v <= MAX
+
+
+def identifier(value):
+    """功能名：核对非空短标识。
+    适用条件：节点、来源或其他字段需要共用的文本格式检查。
+    子功能：要求内置字符串，原长不超过 128 个字符，去掉首尾空白后仍有内容。
+    不适用条件：不修改原值，不排除所有不可打印字符，不证明存在、唯一或有权读取。
+    """
+    return type(value) is str and 0 < len(value) <= 128 and bool(value.strip())

@@ -1,6 +1,7 @@
-"""核对试行主包四项函数说明的结构，人工评审负责语义和实测。"""
+"""核对试行主包及随包共享模块的函数说明，人工评审负责语义和实测。"""
 
 import ast
+import tomllib
 import unittest
 
 from scripts.function_notes import incomplete_fields
@@ -24,18 +25,25 @@ def _incomplete(source: str) -> list[str]:
 
 class FunctionNotes(unittest.TestCase):
     def test_package(self):
-        """功能名：对灵枢主包执行四项说明检查。
-        适用条件：从仓库根目录取得分层检查使用的公开候选源码。
-        子功能：按相对路径收集全部错误，使维护者可直接定位漏项。
+        """功能名：核对灵枢主包和随包模块的四项说明。
+        适用条件：从仓库根目录取得公开候选源码与打包清单。
+        子功能：合并主包、单独打包的模块及其包入口，核对文件存在，再按相对路径报告遗漏。
         不适用条件：不覆盖旧运行时、测试和前端脚本，也不为说明的准确性背书。
         """
         files = sources(ROOT)
         self.assertIn("lingshu/__init__.py", files)
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text("utf8"))
+        paths = {name for name in files if name.startswith("lingshu/")}
+        for module in project["tool"]["setuptools"]["py-modules"]:
+            paths.add(module.replace(".", "/") + ".py")
+            package, _, _ = module.rpartition(".")
+            if package:
+                paths.add(package.replace(".", "/") + "/__init__.py")
+        self.assertEqual(set(), paths - files.keys())
         errors = [
             f"{name} {error}"
-            for name, source in sorted(files.items())
-            if name.startswith("lingshu/")
-            for error in _incomplete(source)
+            for name in sorted(paths)
+            for error in _incomplete(files[name])
         ]
         self.assertEqual([], errors, "\n".join(errors))
 

@@ -498,3 +498,34 @@ flowchart LR
 **验证方式**　运行 `python -X utf8 -B scripts/studio_browser.py -k test_panel_script -k test_inactive_page_modules`。一次让三个脚本取不到，检查原话和取消归档。再单独延迟表单和笔记脚本，核对迟到的成功或失败不会覆盖新打开的阅读计划和编辑内容。
 
 **运行表现**　Windows、Chromium 156，安装包五轮共二十项通过。旧入口在三件工具同时不可用时停在初始加载提示。沿用第九节的冷启动口径，本轮改动前后「今日回顾」由 13 个脚本、292,894 字节降至 10 个、247,872 字节。「记忆全景」由 15 个、320,570 字节降至 12 个、275,548 字节。首次使用对应工具时仍需请求脚本，未推算操作耗时或多页总流量。
+
+## 十六　查交接日前一天，为什么不用打开阅读计划
+
+日历和阅读计划都要检查短标识。日历要知道「交接日」出自哪条安排，阅读计划要知道哪些节点属于同一组。共用的检查只要求标识是非空白的短文本。日历还要求来源可打印、首尾无空白。阅读计划则要检查节点有没有重名、父组是否正确。
+
+```mermaid
+flowchart LR
+    A[交接日前第一天] --> B[日历标记]
+    C[按顺序读取三个部件] --> D[阅读计划]
+    B --> E{短标识符合要求吗}
+    D --> E
+    E -->|否| F[拒绝该输入]
+    E -->|日历来源| G[核对来源格式与日期]
+    E -->|节点编号| H[检查先后、分组与预算]
+    G --> I[保留候选日期和原标记]
+    H --> J[按次序返回各组结果]
+    classDef input fill:#dbeafe
+    classDef check fill:#fff0be
+    classDef work fill:#d5f5e4
+    classDef output fill:#ece6ff
+    class A,C input
+    class E check
+    class B,D,G,H work
+    class F,I,J output
+```
+
+[scalars.identifier](../framework/scalars.py) 和 `integer` 只判断字段。[date_hint](../framework/date_hint.py) 和 [review_bundle](../framework/review_bundle.py) 分别调用。旧入口 `review_bundle.identifier` 依然指向同一个函数。应用使用整份阅读计划时仍需安装阅读模块。
+
+**验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_layer_guard.py -k test_calendar_mark`。独立进程停用阅读模块，在 2028 年 2 月 27 日查「交接日前第一天」，3 月 1 日的交接标记应给出 2 月 29 日并保留依据。再按[贡献约定](../CONTRIBUTING.md)运行函数说明检查。用 `test_date_hint.py` 复查过期和多来源日期，用 `test_review_bundle.py` 复查预算不足和分组阻断。
+
+**运行表现**　原日期模块单独加载时找不到阅读模块，修订后独立用例通过。扩展检查到安装清单时发现 12 个定义缺少说明，已按各自的输入和拒绝条件补齐。Windows 本地构建的试行包有 115 个 Python 文件、868 个函数和方法定义，含局部函数。四个共享模块的 13 个函数逐一比对，除说明和标识函数所在位置，函数体未变化。这里未测试在线日历和自动提醒。
