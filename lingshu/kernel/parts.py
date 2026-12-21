@@ -10,7 +10,18 @@ from typing import Callable, Protocol
 from framework.review_bundle import Budget, Node, read_bundle
 
 from .ledger import Ledger, Store, check_batch, original_key, scheduled
-from .model import Change, Horizon, Receipt, Scope, check, key, keys, number, text
+from .model import (
+    Change,
+    Horizon,
+    Receipt,
+    Rejected,
+    Scope,
+    check,
+    key,
+    keys,
+    number,
+    text,
+)
 from .proof import View
 from .turn_reads import ProjectionWindow, ReadBudget
 
@@ -457,23 +468,47 @@ class Engine:
         token: str,
         known: datetime,
     ) -> Receipt:
-        """功能名：在原提交前的状态上构造持有人变更并提交。
-        适用条件：可信本机命令以原版本和令牌重试，或以当前版本发起新操作。
-        子功能：核对范围与令牌，取首次登记时刻和提交前账本，按现有部件重建整批变更，交给提交端复核。
-        不适用条件：构造函数不能外发历史或执行其他操作，重试不授予读取旧原文的权限。
+        """功能名：按首次提交前的状态构造持有人编辑。
+        适用条件：使用原版本和原令牌重取回执，或在当前版本登记新操作。
+        子功能：核对范围和版本。准备期间有人抢先使用同一令牌时，只按已登记的时刻和版本复核一次。
+        不适用条件：构造函数必须允许重复调用，不能外发历史或执行写入。固定批次直接用 submit。
         """
+        check(callable(build), "configuration")
+
+        def prepare(log, at, replay):
+            """功能名：按指定版本准备编辑。适用条件：已取本次操作前的账本。
+            子功能：校验版本并按当时时刻与当前启用部件构造变动。
+            不适用条件：不以历史视图代替当前读取授权。
+            """
+            check(log.head == expected, "stale_snapshot")
+            view = View(log, Horizon(at, at), self.registry.enabled)
+            return build(EditBasis(log, view, at, replay))
+
         log = self._load()
         prior = log.lookup(token)
-        replay = prior["status"] == "committed"
-        if replay:
-            index = prior["revision"] - 1
-            known = log.commits[index].known
-            log = Ledger(log.scope, log.commits[:index])
-        check(log.head == expected, "stale_snapshot")
-        view = View(log, Horizon(known, known), self.registry.enabled)
-        changes = build(EditBasis(log, view, known, replay))
-        # 即使命中原令牌，仍由存储端比较整批内容并决定是否可以交回原回执。
-        return self.submit(changes, expected=expected, token=token, known=known)
+        if prior["status"] == "unknown":
+            changes = prepare(log, known, False)
+            try:
+                result = self.submit(
+                    changes, expected=expected, token=token, known=known
+                )
+            except Rejected as exc:
+                if str(exc) != "token_conflict":
+                    raise
+            else:
+                if not result.duplicate:
+                    return result
+            # 先提交的窗口可能用了另一个时刻，也可能基于另一版本。
+            # 相同批次只说明账本内容相同，不能替代编辑的原版本检查。
+            log = self._load()
+            prior = log.lookup(token)
+            check(prior["status"] == "committed", "token_conflict")
+
+        index = prior["revision"] - 1
+        at = log.commits[index].known
+        before = Ledger(log.scope, log.commits[:index])
+        changes = prepare(before, at, True)
+        return self.submit(changes, expected=expected, token=token, known=at)
 
     def submit(
         self,
