@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 
 from ..kernel.model import Rejected, check, short
 from . import legacy_fields as fields
+from . import legacy_sources
 from .legacy_authority import OLD, session_status
 from .legacy_intake import CONVERTIBLE, check_metadata
 from .legacy_origin import ABSENT
@@ -118,11 +119,12 @@ def _classify(header, shape, size):
 class Screening:
     """只保留进程内的同号联查键与固定标签。复核不产生写入令牌。"""
 
-    def __init__(self):
+    def __init__(self, *, compare_references=False):
         """功能名：创建一次全域核对。适用条件：已复验的整库。
-        子功能：分列身份层与三层候选。不适用条件：跨副本复用。
+        子功能：分列身份层与三层候选，可选在同一次扫描核对来源声明。不适用条件：跨副本复用。
         """
         self.items = []
+        self.references = [] if compare_references else None
         self.identity_ids = set()
         self.retained = Retained()
         self.identity = defaultdict(Counter)
@@ -161,6 +163,8 @@ class Screening:
         子功能：频次按文件，缺号和坏头都留在分母。不适用条件：保存外部未知名称或推断同一人。
         """
         check(layer in fields.ACTIVE, "layer")
+        if self.references is not None:
+            self.references.append(legacy_sources.collect(header))
         self.sessions[layer][session_status(header)] += 1
         if header is None:
             self.items.append((layer, None, {"header"}, set()))
@@ -188,7 +192,8 @@ class Screening:
             }
             for layer in fields.ACTIVE
         }
-        for layer, ref, local, requests in self.items:
+        before_fields = []
+        for index, (layer, ref, local, requests) in enumerate(self.items):
             issues = local.copy()
             if ref is not None:
                 if ref in graph.duplicates or ref in self.identity_ids:
@@ -217,8 +222,10 @@ class Screening:
                 if step in issues:
                     break
                 bucket["remaining"][step] += 1
+                if self.references is not None and step == "standalone":
+                    before_fields.append(self.references[index])
         retained = self.retained.report(graph, history)
-        return {
+        summary = {
             "candidates": groups,
             "retained": retained,
             "additions": additions(graph, history),
@@ -234,3 +241,11 @@ class Screening:
                 g["remaining"]["one_add"] for g in groups.values()
             ),
         }
+        if self.references is not None:
+            summary["references"] = {
+                "all": legacy_sources.report(self.references),
+                "before_fields": legacy_sources.report(before_fields),
+                "disposition": "DEFER",
+                "external_sources": "NOT_OPENED",
+            }
+        return summary

@@ -180,3 +180,29 @@ python -B -m lingshu.legacy_plan review --root COPY --manifest LIST --digest SHA
 **验证方式**　`python -B -m unittest discover -s tests -p test_legacy_partitions.py`。
 
 **运行表现**　5 项隔离测试通过。覆盖换序拆分、重复次数不同、跨目录反向差异、缺侧、坏行和超限。去掉附加统计后与默认全量审阅一致，结果未带出合成目录名、旧号、会话名或预览文字。
+
+## 哪些引用需要找回原件
+
+想估计原始文档和代码的复核工作量，可以在全量审阅时加 `--references`。可与 `--partitions` 同用。读取范围仍限于冻结清单里的原件，程序不会按表头给出的路径发起文件或网络访问。
+
+```sh
+python -B -m lingshu.legacy_plan review --root COPY --manifest LIST --digest SHA --receipt RECEIPT --references
+```
+
+**先看分母。** `screening.references.all` 覆盖三层候选的每份文件。`before_fields` 只计审阅顺序走完 `standalone` 的文件，仍须继续核对字段、增写行和外部授权。两组都将坏头、无引用、仅文档、仅代码、两类都有分开统计。身份和归档材料不参与。默认关闭此项，打开后不会让任何原件进入普通检索。
+
+**再看位置。** 例如两条记录指向同一份手册的第 8 至 11 行，另一条指向第 12 行。外部位置计一处，区间计两段。如果前两条的旧短标记不同，需先查版本和来源，不能按写入次数挑选一条。
+
+| 统计 | 解释 |
+|---|---|
+| `locations`、`shared_locations` | 根和相对路径逐字一致才合并。前者跨文档和代码去重，后者计两类共同引用的位置。没有打开目标文件，大小写、斜线和路径别名不会自动归一 |
+| `doc_ref`、`code_ref` | 文档检查锚点，代码检查名称。各类的 `shape` 按首先遇到的问题分列。必需文字限 4,096 字符，相对路径拒绝冒号及空、当前、父级段。行号须为正整数且首尾有序。合格短标记为 12 位小写十六进制 |
+| `spans`、`repeated_spans` | 各类按位置、首行及尾行分组，重复区间只计一次。缺有效短标记时仍计可定位区间。锚点或名称不同但区间相同的记录也要一起复核 |
+| `different_marks`、`references_at_different_marks` | 同一区间出现至少两种有效旧标记的区间数，及这些区间涉及的全部引用数。后者包括标记不全的引用。标记相同不能证明原文一致，标记不同也不能直接推出资料已损坏 |
+| `precision`、`src_key` | 前者只复述旧版定位精度，缺失或类型不对归为未知。后者只表示附带来源键，不能确认转写完整或原始日志仍可读 |
+
+依据见旧版 [refindex](https://github.com/FuRongJun-1999/dsh-memory/blob/ce0882ce1963717220749c5a26a3d626bc9e79b3/md_cg/refindex.py) 和 [文档引用列](https://github.com/FuRongJun-1999/dsh-memory/blob/ce0882ce1963717220749c5a26a3d626bc9e79b3/md_cg/docindex.py#L314-L371)。这里对新复核使用更窄的结构要求，仍保留旧文件原值。需按授权取得原件，核对实际版本和区间，恢复归属、条件与历史，另行审定。
+
+**验证方式**　`python -B -m unittest discover -s tests -p test_legacy_sources.py`。独立生成 500 个引用并用原始位置分组求交叉计数，再倒序输入。另在同一份临时副本上同时运行分区和引用复核。
+
+**运行表现**　六项专项通过。位次互换不改变计数，禁用文件打开时仍可核对声明。移除新增统计后，其余回执与未启用时一致。报告仅给计数与固定状态。原件引用保持暂缓，外部来源状态为 `NOT_OPENED`。
