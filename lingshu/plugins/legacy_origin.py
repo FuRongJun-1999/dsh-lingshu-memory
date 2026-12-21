@@ -2,7 +2,8 @@
 
 from dataclasses import dataclass
 
-from ..kernel.model import check
+from ..kernel.ledger import digest
+from ..kernel.model import check, short
 from .legacy_fields import ACTIVE, category
 from .legacy_authority import OLD, SHA
 
@@ -17,11 +18,57 @@ ABSENT = frozenset(OLD) - {"session"}
 
 
 @dataclass(frozen=True, repr=False)
+class Writer:
+    """带身份写入器的外部核对单。保留旧归因的摘要，不复制凭据或继承旧角色。"""
+
+    harness: str
+    unit: str | None
+    clearance: str
+    key_file_sha256: str
+
+    @classmethod
+    def read(cls, data):
+        """功能名：核对来源见证的写入端。适用条件：持有人确认旧首次建库。
+        子功能：固定承载端、可选分工、旧读取级别和独立保管的密钥文件摘要。
+        不适用条件：加载密钥、从文字推断身份或按旧读取级别签发新权限。
+        """
+        check(
+            type(data) is dict
+            and set(data) == {"harness", "unit", "clearance", "key_file_sha256"}
+            and short(data["harness"], 256)
+            and (data["unit"] is None or short(data["unit"], 256))
+            and data["clearance"] in ("public", "internal", "private")
+            and type(data["key_file_sha256"]) is str
+            and SHA.fullmatch(data["key_file_sha256"]),
+            "writer_witness",
+        )
+        return cls(**data)
+
+    def confirm(self, fm, binding, recorded):
+        """功能名：核对首笔写入归属。适用条件：单次增写且来源行已定位。
+        子功能：逐项比对头部、审批、承载端声明及旧审计，空值与缺项分别处理。
+        不适用条件：将最后写入人等同于所有人、替换旧会话或给未归属记录补名。
+        """
+        tenant, actor, _, session, _ = binding.old
+        check(
+            fm.get("writer") == actor
+            and fm.get("harness") == self.harness
+            and (self.clearance != "public" or fm.get("sensitivity") == "public")
+            and recorded
+            == digest(
+                [tenant, actor, session, self.harness, self.unit, self.clearance]
+            ),
+            "writer_mismatch",
+        )
+
+
+@dataclass(frozen=True, repr=False)
 class Origin:
     """外部持有人逐件核对的归属，必须与源增写行互相符合。"""
 
     rows: dict
     absent: frozenset
+    writer: Writer | None = None
 
     @classmethod
     def read(cls, data, approval, approval_digest):
@@ -29,9 +76,10 @@ class Origin:
         子功能：按审批、清单、源版本、原件和增写行五份摘要锁定核对范围。
         不适用条件：在本机推断用户身份、验证旧签名或接受不明来源的未创建声明。
         """
+        check(type(data) is dict, "origin")
+        secured = data.get("format") == "legacy-origin/2"
         check(
-            type(data) is dict
-            and set(data)
+            set(data)
             == {
                 "format",
                 "source",
@@ -40,11 +88,12 @@ class Origin:
                 "items",
                 "never_created",
                 "audit_check",
-            },
+            }
+            | ({"writer"} if secured else set()),
             "origin",
         )
         check(
-            data["format"] == "legacy-origin/1"
+            data["format"] in ("legacy-origin/1", "legacy-origin/2")
             and type(data["source"]) is str
             and data["source"] in SOURCES
             and data["manifest"] == approval.manifest
@@ -83,7 +132,12 @@ class Origin:
             )
             rows[item["sha256"]] = (item["add_line_sha256"], frozenset(names))
         check(set(rows) == {mark for _, mark in approval.items}, "origin")
-        return cls(rows, frozenset(absent))
+        writer = None
+        if secured:
+            # 仅接收旧原生写入器首次建库的严格子集。不能用空文件补齐历史。
+            check(set(absent) == OPTIONAL, "origin")
+            writer = Writer.read(data["writer"])
+        return cls(rows, frozenset(absent), writer)
 
     def overlay(self, member, fm, old_id, approval, history):
         """功能名：仅补齐获准的缺键。适用条件：精确定位了同一行和原件。
@@ -100,6 +154,8 @@ class Origin:
             "origin_line",
         )
         check(set(OLD) - fm.keys() == missing, "origin_fields")
+        if self.writer:
+            self.writer.confirm(fm, approval.binding, history.writers.get(old_id))
         return fm | {k: v for k, v in zip(OLD, approval.binding.old) if k in missing}
 
     def covered(self, files, history, audit, selected):
@@ -125,9 +181,19 @@ class Origin:
         if not history.initial_chain:
             return False
         live = 0
+        pending = {"_keys.json", "_keys.json.lock"} if self.writer else set()
         for member in files:
             name = member.name
             label = category(name)
+            if self.writer and name in pending:
+                # 文件已逐字节对照清单。只查外部见证和空锁，始终不解析内容。
+                if name == "_keys.json":
+                    if not member.size or member.sha256 != self.writer.key_file_sha256:
+                        return False
+                elif member.size:
+                    return False
+                pending.remove(name)
+                continue
             if label in ACTIVE:
                 live += 1
                 continue
@@ -144,4 +210,4 @@ class Origin:
             ):
                 continue
             return False
-        return live == len(selected)
+        return not pending and live == len(selected)

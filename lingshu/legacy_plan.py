@@ -177,7 +177,7 @@ def _review(files, verified, disposition, compare_partitions):
         "balance",
     )
     result = {
-        "format": "frozen-readiness/2",
+        "format": "frozen-readiness/3",
         "verification": verified,
         "disposition": disposition,
         "screening": report,

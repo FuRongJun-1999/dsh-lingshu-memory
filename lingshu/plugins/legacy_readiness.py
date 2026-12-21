@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 
 from ..kernel.model import Rejected, check, short
 from . import legacy_fields as fields
-from .legacy_authority import OLD
+from .legacy_authority import OLD, session_status
 from .legacy_intake import CONVERTIBLE, check_metadata
 from .legacy_origin import ABSENT
 from .legacy_retained import Retained, additions, identifier
@@ -88,8 +88,10 @@ def _classify(header, shape, size):
     elif protection != "clear":
         issues.add("protection")
     missing = set(OLD) - header.keys()
-    if not missing <= ABSENT or any(
-        not short(header[k], 256) for k in OLD if k in header
+    if (
+        session_status(header) != "declared"
+        or not missing <= ABSENT
+        or any(not short(header[k], 256) for k in OLD if k in header)
     ):
         issues.add("session_and_origin")
     elif missing:
@@ -124,6 +126,7 @@ class Screening:
         self.identity_ids = set()
         self.retained = Retained()
         self.identity = defaultdict(Counter)
+        self.sessions = defaultdict(Counter)
         self.frequencies = defaultdict(Counter)
         self.unknown = Counter()
 
@@ -158,6 +161,7 @@ class Screening:
         子功能：频次按文件，缺号和坏头都留在分母。不适用条件：保存外部未知名称或推断同一人。
         """
         check(layer in fields.ACTIVE, "layer")
+        self.sessions[layer][session_status(header)] += 1
         if header is None:
             self.items.append((layer, None, {"header"}, set()))
             return
@@ -176,6 +180,7 @@ class Screening:
         groups = {
             layer: {
                 "files": 0,
+                "sessions": self.sessions[layer],
                 "blocked_by": Counter(),
                 "combinations": Counter(),
                 "would_require": Counter(),

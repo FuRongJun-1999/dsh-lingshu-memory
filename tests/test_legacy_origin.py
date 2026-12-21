@@ -107,6 +107,157 @@ class OriginCases(SourceCopy):
         path.write_bytes(raw)
         return prepare(*self.args, origin=path, origin_digest=sha(raw))
 
+    def secured(self, *, header=None, entry=None, lock=b"", unit="record"):
+        """功能名：生成带写入者的首次建库。适用条件：合成旧服务。
+        子功能：把原始行与外部核对记录分开固定。不适用条件：产生可用密钥或登录凭据。
+        """
+        placeholder = b"unread-sidecar-marker"
+        self.put("_keys.json", placeholder)
+        if lock is not None:
+            self.put("_keys.json.lock", lock)
+        audit = dict(
+            tenant=self.old["tenant"], harness="trial-host", clearance="internal"
+        )
+        if unit is not None:
+            audit["unit"] = unit
+        self.fixture(
+            header=dict(writer=self.old["actor"], harness="trial-host")
+            | (header or {}),
+            entry=audit | (entry or {}),
+        )
+        self.writer = dict(
+            harness="trial-host",
+            unit=unit,
+            clearance="internal",
+            key_file_sha256=sha(placeholder),
+        )
+        self.witness.update(format="legacy-origin/2", writer=self.writer)
+
+    def test_secure_writer_readback_without_provenance_disclosure(self):
+        """功能名：交付带身份的旧转述。适用条件：独立审批及首笔。
+        子功能：复验、重放，检查转述和回执不含凭据或旧写入者。不适用条件：身份迁入。
+        """
+        self.secured()
+        batch, report = self.check_plan()
+        self.assertEqual(report["status"], "PLANNED")
+        self.assertEqual(transfer(batch, "apply", batch.ticket)["written"], 1)
+        fresh, _ = self.check_plan()
+        self.assertEqual(transfer(fresh, "verify", batch.ticket)["written"], 0)
+        self.assertEqual(transfer(fresh, "resume", batch.ticket)["written"], 0)
+        hits = self.lookup("private-body-marker")
+        self.assertEqual([h["origin"] for h in hits], ["retold"])
+        observed = canonical([report, hits])
+        for term in (
+            "operator",
+            "trial-host",
+            "unread-sidecar-marker",
+            self.writer["key_file_sha256"],
+        ):
+            self.assertNotIn(term, observed)
+        for path in self.home.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(b"unread-sidecar-marker", path.read_bytes())
+
+    def test_base_witness_still_holds_secured_nodes(self):
+        """功能名：隔开两类见证。适用条件：原始写入者在场。子功能：拒绝旧格式套用。不适用条件：外推授权。"""
+        self.secured()
+        with self.assertRaises(Rejected):
+            self.check_plan(format="legacy-origin/1")
+        del self.witness["writer"]
+        with self.assertRaises(Rejected):
+            self.check_plan()
+        batch, report = self.check_plan(format="legacy-origin/1")
+        self.assertIsNone(batch)
+        self.assertIn("unmapped", report["issues"])
+        self.assertIn("absence_unconfirmed", report["issues"])
+
+    def test_writer_declaration_changes(self):
+        """功能名：拒绝单项不符。适用条件：固定清单。子功能：逐一更换来源声明。不适用条件：判断本人。"""
+        self.secured()
+        for change in (
+            dict(unit=None),
+            dict(unit="other"),
+            dict(clearance="private"),
+            dict(harness="other"),
+            dict(key_file_sha256="1" * 64),
+        ):
+            with self.subTest(change=change):
+                self.assertIsNone(self.check_plan(writer=self.writer | change)[0])
+        for change in (
+            dict(harness=None),
+            dict(unit=False),
+            dict(key_file_sha256="invalid"),
+            dict(clearance="secret"),
+            dict(extra=True),
+        ):
+            with self.subTest(change=change), self.assertRaises(Rejected):
+                self.check_plan(writer=self.writer | change)
+        with self.assertRaises(Rejected):
+            self.check_plan(never_created=[])
+        self.assertFalse(self.folder.exists())
+
+    def test_wrong_header_writer(self):
+        """功能名：检查最后写入人。适用条件：同号。子功能：拒绝与旧操作者矛盾的头部。不适用条件：代写人推断。"""
+        self.secured(header=dict(writer="other"))
+        self.assertIn("writer_mismatch", self.check_plan()[1]["issues"])
+
+    def test_wrong_header_harness(self):
+        """功能名：核对承载端。适用条件：空值。子功能：拒绝填补。不适用条件：改写历史。"""
+        self.secured(header=dict(harness=None))
+        self.assertIn("writer_mismatch", self.check_plan()[1]["issues"])
+
+    def test_wrong_event_harness(self):
+        """功能名：核对增写行。适用条件：头部见证相符。子功能：拒绝审计不符。不适用条件：信任调用者转述。"""
+        self.secured(entry=dict(harness="elsewhere"))
+        self.assertIn("writer_mismatch", self.check_plan()[1]["issues"])
+
+    def test_undeclared_session(self):
+        """功能名：拦截未归属会话。适用条件：三方同写占位。子功能：拒绝替代旧会话。不适用条件：身份恢复。"""
+        self.old["session"] = "unattributed"
+        self.secured(
+            header=dict(session="unattributed"), entry=dict(session="unattributed")
+        )
+        self.assertIn("old_identity_defer", self.check_plan()[1]["issues"])
+
+    def test_base_does_not_bind_a_placeholder(self):
+        """功能名：核对旧见证。适用条件：审计、审批与表头都用占位。
+        子功能：复现并阻断假匹配。不适用条件：代签身份。
+        """
+        self.old["session"] = "unattributed"
+        self.fixture(
+            header=dict(session="unattributed"), entry=dict(session="unattributed")
+        )
+        batch, report = self.check_plan()
+        self.assertIsNone(batch)
+        self.assertIn("old_identity_defer", report["issues"])
+        self.assertFalse(self.folder.exists())
+
+    def test_no_unit_in_audit(self):
+        """功能名：核对无分工写入。适用条件：原始行无该键。子功能：与外部空声明对照。不适用条件：借用其他分工。"""
+        self.secured(unit=None)
+        self.assertIsNotNone(self.check_plan()[0])
+        self.assertIsNone(self.check_plan(writer=self.writer | dict(unit="record"))[0])
+
+    def test_missing_unit_and_null_are_different(self):
+        """功能名：区分审计空值和缺键。适用条件：无分工声明。子功能：拒绝显式空值。不适用条件：猜测分工。"""
+        self.secured(unit=None, entry=dict(unit=None))
+        self.assertIn("writer_mismatch", self.check_plan()[1]["issues"])
+
+    def test_keystore_needs_both_entries(self):
+        """功能名：检查伴随文件完整性。适用条件：首次建库。子功能：锁缺失时停下。不适用条件：证明无人写入。"""
+        self.secured(lock=None)
+        self.assertIn("absence_unconfirmed", self.check_plan()[1]["issues"])
+
+    def test_lock_with_bytes(self):
+        """功能名：检查伴随锁。适用条件：非空。子功能：禁止按空锁略过。不适用条件：恢复旧锁。"""
+        self.secured(lock=b"unfinished")
+        self.assertIn("absence_unconfirmed", self.check_plan()[1]["issues"])
+
+    def test_no_writer_lift_for_extra_field(self):
+        """功能名：拒绝额外字段。适用条件：带身份原件。子功能：来源不豁免条件复核。不适用条件：解释新字段。"""
+        self.secured(header=dict(received_at=998))
+        self.assertIn("unmapped", self.check_plan()[1]["issues"])
+
     def test_absence_is_not_zero(self):
         """功能名：核准首批。适用条件：逐行见证。子功能：保留未创建记录和原件。不适用条件：历史补写。"""
         self.fixture()

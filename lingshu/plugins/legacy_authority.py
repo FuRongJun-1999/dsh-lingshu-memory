@@ -13,6 +13,22 @@ OLD = ("tenant", "actor", "owner", "session", "workspace")
 SHA = re.compile("[a-f0-9]{64}")
 
 
+def session_status(fm):
+    """功能名：辨认旧版会话标识。适用条件：三层原件的旧表头。
+    子功能：把自动分配的未归属占位与缺键、空值、坏值和显式名称分开。
+    不适用条件：从名称推断实际登录者、恢复原会话或签发新身份。
+    """
+    if fm is None:
+        return "unreadable"
+    if "session" not in fm:
+        return "missing"
+    if fm["session"] is None:
+        return "null"
+    if fm["session"] == "unattributed":
+        return "unattributed"
+    return "declared" if short(fm["session"], 256) else "invalid"
+
+
 @dataclass(frozen=True, repr=False)
 class Binding:
     """一条经外部核对的身份对照。旧会话和新会话不得互相推导。"""
@@ -123,7 +139,7 @@ def review(layer, fm, binding, policy):
         return "classification_defer"
     if not isinstance(binding, Binding) or policy is None or policy.issued is not True:
         return "binding_defer"
-    if tuple(fm.get(k) for k in OLD) != binding.old:
+    if session_status(fm) != "declared" or tuple(fm.get(k) for k in OLD) != binding.old:
         return "old_identity_defer"
     if (
         policy.stamp != binding.stamp
