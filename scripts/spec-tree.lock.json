@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "4f7f0fb959e2541ac1211b7a1434a175b3e4f16a90e45566f9fbaca2a0f48ee9",
+    "context_acceptance.json": "ce56ad231312ba4d0498d982a362cc8659d330e31245fa4aae76d041e914e31a",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "738b11a2226929e0f204c97ebeeba859878eba261fd9e60e2b0b3b68f2335368",
-  "reason": "Verify isolated owner workflow startup and explicitly delegated actions"
+  "previous_sha256": "1f3bc95085a738e6a29695f2d398d7df2f028aaded1c2f26d2a8f5af19af8e5d",
+  "reason": "Check ranked and literal DSH reads under the same eligibility changes"
 }

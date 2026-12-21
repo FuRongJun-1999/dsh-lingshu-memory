@@ -14,6 +14,11 @@ from lingshu.kernel import Change, Note, Rejected
 
 class PrivateDiary(unittest.TestCase):
     def setUp(self):
+        """功能名：建两本独立私账。
+        适用条件：临时目录中使用大小写不同的会话名。
+        子功能：在其中一个会话写入陈述并保留引用。
+        不适用条件：不连接日常会话。
+        """
         self.tmp = TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name)
@@ -27,6 +32,11 @@ class PrivateDiary(unittest.TestCase):
         self.ref = {"id": self.first["id"]}
 
     def test_studio_and_retry(self):
+        """功能名：核对工具写入和工作台回读。
+        适用条件：私账已有一次工具回执。
+        子功能：查原话和陈述标记，重开连接验证重试与冲突。
+        不适用条件：写入成功不能证明陈述属实。
+        """
         studio = session_for("open", directory(self.home, "A"))
         detail = studio.request(
             {
@@ -46,6 +56,11 @@ class PrivateDiary(unittest.TestCase):
             reopened.call("memory_write", dict(self.args, content="改写"))
 
     def test_bound(self):
+        """功能名：检查私账归属。
+        适用条件：两个会话只有字母大小写不同。
+        子功能：逐一核对查词、回读、拒绝自选会话与只读限制。
+        不适用条件：不把引用当作跨会话许可。
+        """
         other = Channel(self.home, "a")
         for op, params in [
             ("memory_get", self.ref),
@@ -59,11 +74,21 @@ class PrivateDiary(unittest.TestCase):
             other.call("memory_write", self.args)
 
     def test_no_fallback(self):
+        """功能名：核对开库失败的处理。
+        适用条件：会话名为空、无效或未登记。
+        子功能：要求绑定失败。
+        不适用条件：不代选其他会话。
+        """
         for bad in ("", "../A", "unknown"):
             with self.assertRaises((Rejected, OSError)):
                 Channel(self.home, bad)
 
     def test_archive(self):
+        """功能名：核对私账归档。
+        适用条件：工作台已归档工具陈述。
+        子功能：原连接按号和查词都不再返回。
+        不适用条件：不检查物理删除。
+        """
         studio = session_for("open", directory(self.home, "A"))
         studio.engine().submit(
             (Change("archive", target=self.first["id"]),),
@@ -75,6 +100,11 @@ class PrivateDiary(unittest.TestCase):
         self.assertEqual(self.a.call("memory_read", {"query": "青桥"})["hits"], [])
 
     def test_limit(self):
+        """功能名：核对静态首屏上限。
+        适用条件：六次独立提交含相同关键词。
+        子功能：核对只交五条且报告截断。
+        不适用条件：不检查受管续页。
+        """
         for i in range(5):
             self.a.call("memory_write", dict(self.args, token=f"extra{i}"))
         result = self.a.call("memory_read", {"query": "青桥"})
@@ -84,6 +114,11 @@ class PrivateDiary(unittest.TestCase):
 
 class PublishedDiaries(unittest.TestCase):
     def setUp(self):
+        """功能名：创建私账和四种发布库。
+        适用条件：五个临时会话使用同一测试根目录。
+        子功能：各库以相同编号登记不同部件的原件，另写一条私账消息。
+        不适用条件：不使用实际成员或授权表。
+        """
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
@@ -116,6 +151,11 @@ class PublishedDiaries(unittest.TestCase):
         self.a.call("memory_write", {"token": "private", "content": "青桥session"})
 
     def open(self, session, *scopes):
+        """功能名：装配静态范围。
+        适用条件：指定已建的会话与发布范围。
+        子功能：每次建立固定范围连接，允许写本会话。
+        不适用条件：不授予发布库写入权。
+        """
         return Channel(
             self.home,
             session,
@@ -126,9 +166,19 @@ class PublishedDiaries(unittest.TestCase):
         )
 
     def search(self, reader):
+        """功能名：查找同一关键词。
+        适用条件：已取得待测连接。
+        子功能：调用正式读取入口并返回整份响应。
+        不适用条件：不替测试筛选范围。
+        """
         return reader.call("memory_read", {"query": "青桥"})
 
     def test_read_get_matrix(self):
+        """功能名：对照检索与回读许可。
+        适用条件：发布库使用相同内部编号。
+        子功能：核对五类顺序、对外编号唯一性和不同许可下每个引用的读数。
+        不适用条件：不检查授权动态变更。
+        """
         rows = self.search(self.a)["hits"]
         self.assertEqual(
             [h["scope"] for h in rows],
@@ -154,6 +204,11 @@ class PublishedDiaries(unittest.TestCase):
         self.assertFalse(self.a.call("memory_get", {"id": "same"})["hits"])
 
     def test_scopes_do_not_expand_writes_or_query_parameters(self):
+        """功能名：确认发布范围不改变私库写入。
+        适用条件：私账和四类发布库都有命中。
+        子功能：拒绝工具选范围，核对私账新增后普通查询继续轮取且发布库未变。
+        不适用条件：不要求按相关度排序时每类都有首屏名额。
+        """
         for name, args in [
             ("memory_write", {"token": "bad", "content": "青桥"}),
             ("memory_read", {"query": "青桥"}),
@@ -169,6 +224,11 @@ class PublishedDiaries(unittest.TestCase):
         self.assertEqual(len(self.search(self.open("D", "public"))["hits"]), 1)
 
     def test_cross_domain_and_invalid_bindings(self):
+        """功能名：核对静态范围绑定。
+        适用条件：两个域都有同名发布范围。
+        子功能：检查分域读取和重复、无效、过多或缺库的范围声明。
+        不适用条件：不处理真实账户认证。
+        """
         p = scope_directory(self.home, "outside", "public")
         p.mkdir(mode=0o700)
         session_for("create", p)
@@ -190,6 +250,11 @@ class PublishedDiaries(unittest.TestCase):
             self.open("A", "public", "project:missing")
 
     def test_publisher_archive_hides_prior_reference(self):
+        """功能名：核对发布库归档。
+        适用条件：读者已持有一份可回读引用。
+        子功能：发布者归档后再查词及回读，均不得返回。
+        不适用条件：不主动清除已收到的副本。
+        """
         d = self.open("D", "public")
         row = self.search(d)["hits"][0]
         studio = self.studios["public"]
@@ -209,6 +274,11 @@ class ManagedReads(unittest.TestCase):
     second = {"A": "apsgi", "B": "bgi", "C": "gi", "D": "pgi", "E": "v"}
 
     def setUp(self):
+        """功能名：准备两个时点的授权试验。
+        适用条件：隔离目录和可控时钟。
+        子功能：分账户与会话建库并写入首版成员、撤回表和标记原件。
+        不适用条件：不读取真实身份或历史材料。
+        """
         self.clock = self.enterContext(patch("lingshu.dsh_mcp.datetime"))
         self.clock.now.return_value = self.t0
         tmp = TemporaryDirectory()
@@ -321,6 +391,11 @@ class ManagedReads(unittest.TestCase):
         return rows
 
     def test_two_time_matrix_and_all_known_references(self):
+        """功能名：逐项核对授权变更前后能读的原件。
+        适用条件：两个时点使用各自预设的可见集合。
+        子功能：对照普通、历史、重建连接和逐号回读，包含新增会话与撤回。
+        不适用条件：不检验编目排序。
+        """
         readers = {s: self.reader(s) for s in self.first}
         refs = {}
         for expected in (self.first, self.second):
@@ -342,6 +417,67 @@ class ManagedReads(unittest.TestCase):
                     self.assertEqual(
                         [r["content"] for r in rows], ["样本" + k] if k in ids else []
                     )
+
+    def test_indexed_rank_across_scopes_rechecks_the_originals(self):
+        """功能名：核对同一句在原文和多库别名中同时出现的交付顺序。
+        适用条件：五个可读范围有六件合成原件，第一时点仅一件正文命中，其后给另外五件编目。
+        子功能：比较正文和索引检索，复核翻页、历史时点、撤回与成员变更后的结果。
+        不适用条件：不把别名当成原话，不用这次排序推断跨库事务或事实真伪。
+        """
+        from lingshu.plugins.catalog_records import Filing, file_change
+
+        home = self.home / "U"
+        filed = self.t0 + timedelta(seconds=2)
+        self.clock.now.return_value = filed
+        query = {"query": "样本r"}
+        for scope, key in (
+            ("session:A", "a"),
+            ("shared:pair", "s"),
+            ("project:P", "p"),
+            ("public", "g"),
+            ("self:one", "i"),
+        ):
+            folder = (
+                directory(home, "A")
+                if scope == "session:A"
+                else scope_directory(home, "U", scope)
+            )
+            studio = session_for("open", folder)
+            ledger = studio.store.read()
+            note = next(c.note for c in ledger.commits[0].changes if c.note.id == key)
+            alias = Filing(aliases=(query["query"],))
+            change = file_change(studio.store.scope, "slip-" + key, note, alias)
+            studio.engine().submit((change,), expected=ledger.head, token="file", known=filed)
+
+        literal = self.reader("A").call("memory_read", query)["hits"]
+        self.assertEqual([r["content"] for r in literal], ["样本r"])
+        reader = ManagedChannel(home, "A", "U", "one", indexed=True)
+        before = dict(query, valid_at=self.t0.isoformat(), known_by=self.t0.isoformat())
+        self.assertEqual(reader.call("memory_history", before)["hits"], literal)
+        page = reader.call("memory_read", query)
+        self.assertTrue(page["truncated"])
+        self.assertEqual(page["hits"][0], literal[0])
+        tail = reader.call("memory_next", {"cursor": page["cursor"]})
+        self.assertFalse(tail["truncated"])
+        self.assertEqual(
+            [r["content"] for r in page["hits"] + tail["hits"]],
+            ["样本" + key for key in "raspig"],
+        )
+        cursor = reader.call("memory_read", query)["cursor"]
+        self.advance()
+        with self.assertRaises(Rejected):
+            reader.call("memory_next", {"cursor": cursor})
+        self.assertFalse(reader.call("memory_get", {"id": literal[0]["id"]})["hits"])
+        self.assertFalse(reader.call("memory_history", before)["hits"])
+        self.assertEqual(
+            [r["content"] for r in reader.call("memory_read", query)["hits"]],
+            ["样本" + key for key in "aspgi"],
+        )
+        other = ManagedChannel(home, "B", "U", "one", indexed=True)
+        self.assertEqual(
+            [r["content"] for r in other.call("memory_read", query)["hits"]],
+            ["样本g", "样本i"],
+        )
 
     def test_connection_cache_follows_current_grant(self):
         """功能名：核对授权变化和暂不可用时的续页与索引。
@@ -459,6 +595,11 @@ class ManagedReads(unittest.TestCase):
         self.assertEqual(len(self.rows(reader)), 3)
 
     def test_unknown_and_rollback_do_not_inherit_authority(self):
+        """功能名：核对受管连接见过的授权版本。
+        适用条件：账户、主体或会话不符，或授权表后来失效。
+        子功能：拒绝未绑定对象、版本倒退、同版改写和无效成员。
+        不适用条件：不保证进程重启后仍识别旧版表。
+        """
         reader = self.reader("A")
         original = json.loads(json.dumps(self.table))
         for account, subject, session in (
@@ -482,6 +623,11 @@ class ManagedReads(unittest.TestCase):
                 self.rows(reader)
 
     def test_managed_scope_is_not_a_tool_parameter(self):
+        """功能名：检查受管模式的请求范围。
+        适用条件：宿主已指定主体与会话。
+        子功能：拒绝静态开库、自选账号、工具写入及未来历史查询。
+        不适用条件：不认证账号凭据。
+        """
         with self.assertRaisesRegex(Rejected, "managed_access_required"):
             Channel(self.home / "U", "B")
         reader = self.reader("B")
@@ -501,10 +647,20 @@ class ManagedReads(unittest.TestCase):
                 reader.call(name, args)
 
     def test_decision_exclusions_and_dependent_claim(self):
+        """功能名：核对撤回沿引用生效。
+        适用条件：发布库含不全、到期、争议及依赖原件的说法。
+        子功能：检查首轮过滤和撤回后的历史读数，保留只归档记录。
+        不适用条件：不按文本相关度补回失去依据的结论。
+        """
         self.clock.now.return_value = self.t0 + timedelta(seconds=3)
         studio = session_for("open", scope_directory(self.home / "U", "U", "public"))
 
         def claim(id, **kw):
+            """功能名：构造一项发布库变更。
+            适用条件：给出合成编号和待测属性。
+            子功能：用相同时间和来源建立不同条件的主张。
+            不适用条件：不自行提交。
+            """
             return Change(
                 "add",
                 note=Note(
