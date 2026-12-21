@@ -1,10 +1,12 @@
 """通过隔离账户验证普通查询、转述和故障边界。"""
 
+import os
 from dataclasses import replace
 from datetime import datetime, timezone
 from unittest.mock import patch
 
 from test_legacy_import import SourceCopy
+from test_migration_access import authority
 from lingshu.adapters import import_receipt as receipts
 from lingshu.adapters import issued_access as access
 from lingshu.adapters.dsh_wire import respond
@@ -42,6 +44,105 @@ class Isolation(SourceCopy):
         return ManagedChannel(
             self.home, "s", "site", "u", require_issued=True, **kwargs
         )
+
+    def test_reuse_is_bounded_and_connection_local(self):
+        """功能名：复用同一批次的账本解析。适用条件：已查证回执和索引连接。
+        子功能：验证重复读取、不同连接、限额与未启用索引。不适用条件：预存结果页。
+        """
+        self.populate()
+        method = "memory_read"
+        query = dict(query="晴空")
+        a, b = self.reader(indexed=True), self.reader(indexed=True)
+        first = a.call(method, query)
+        engine = a._publication.engine
+        self.assertEqual(
+            engine.store.cached_bytes, (self.folder / "journal.json").stat().st_size
+        )
+        self.assertEqual(a.call(method, query), first)
+        self.assertIs(a._publication.engine, engine)
+        self.assertEqual(b.call(method, query), first)
+        self.assertIsNot(b._publication.engine, engine)
+        for channel in (self.reader(), self.reader(indexed=True)):
+            if channel.indexed:
+                channel.retained_bytes = 1
+            self.assertEqual(channel.call(method, query)["hits"], first["hits"])
+            self.assertIsNone(channel._publication)
+
+    def test_warm_read_rechecks_bytes(self):
+        """功能名：复核每一轮文件。适用条件：已查询同一批次。
+        子功能：同尺寸和时间的损坏停止交付，修复后可重新读取。不适用条件：替代真实备份。
+        """
+        self.populate()
+        reader = self.reader(indexed=True)
+        query = dict(query="晴空")
+        expected = reader.call("memory_read", query)
+        path = self.folder / "journal.json"
+        data = path.read_bytes()
+        info = path.stat()
+        changed = data.replace("晴空".encode(), "白云".encode())
+        self.assertNotEqual(data, changed)
+        self.assertEqual(len(data), len(changed))
+        path.write_bytes(changed)
+        os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+        with self.assertRaises(Rejected):
+            reader.call("memory_read", query)
+        self.assertIsNone(reader._publication)
+        path.write_bytes(data)
+        self.assertEqual(reader.call("memory_read", query), expected)
+
+    def test_warm_receipt_loss_and_revocation(self):
+        """功能名：撤销后不沿用旧解析。适用条件：已启用索引的受管账户。
+        子功能：坏回执不交付转述，资格变化清除解析、页与旧编号直读。不适用条件：撤销已发材料。
+        """
+        self.populate()
+        bridge = self.reader(indexed=True, bridge=Bridge(self.b.ticket, "tenant"))
+        value = bridge.call("mdcg_get", dict(node_id="old-0"))
+        self.assertTrue(value["hits"])
+        self.assertIsNotNone(bridge._publication)
+        self.receipt.write_bytes(b"{")
+        with self.assertRaises(Rejected):
+            bridge.call("mdcg_get", dict(node_id="old-0"))
+        self.assertIsNone(bridge._publication)
+        receipts.save(self.home, self.row)
+        page = bridge.call("memory_read", dict(query="云雀"))
+        self.assertIn("cursor", page)
+        access.issue(
+            self.home, authority(revision=2, projects={}), expected=self.policy.stamp
+        )
+        with self.assertRaises(Rejected):
+            bridge.call("memory_next", dict(cursor=page["cursor"]))
+        self.assertIsNone(bridge._publication)
+        self.assertFalse(bridge.pages)
+        with self.assertRaises(Rejected):
+            bridge.call("mdcg_get", dict(node_id="old-0"))
+
+    def test_warm_ledger_withdrawal_and_history(self):
+        """功能名：追加撤回应立即生效。适用条件：已建立索引和分页句柄。
+        子功能：外部写入后按编号、旧页和双时间复查。不适用条件：承诺跨进程原子交付。
+        """
+        self.populate()
+        reader = self.reader(indexed=True)
+        page = reader.call("memory_read", dict(query="云雀"))
+        stamp = datetime.now(timezone.utc).isoformat()
+        store = local_store(self.folder)
+        log = store.read()
+        store.write(
+            tuple(Change("withdraw", target=c.note.id) for c in log.commits[0].changes),
+            expected=log.head,
+            token="closed",
+            known=datetime.now(timezone.utc),
+        )
+        self.assertFalse(
+            reader.call("memory_get", dict(id=page["hits"][0]["id"]))["hits"]
+        )
+        self.assertFalse(
+            reader.call(
+                "memory_history", dict(query="云雀", valid_at=stamp, known_by=stamp)
+            )["hits"]
+        )
+        self.assertTrue(reader.call("memory_read", dict(query="晴空"))["hits"])
+        with self.assertRaisesRegex(Rejected, "stale_cursor"):
+            reader.call("memory_next", dict(cursor=page["cursor"]))
 
     def test_damage_blocks_only_transfers(self):
         """功能名：破损后按用途重读。适用条件：已有索引和游标。子功能：检查历史与原号。不适用条件：改权限。"""
