@@ -3841,6 +3841,11 @@ class BrowserTests(unittest.TestCase):
         return seen, send
 
     def test_life_late_original_cannot_overwrite_new_diary_draft(self):
+        """功能名：防止早先请求的原文覆盖新日记。
+        适用条件：原件详情尚未返回，使用者已转去填写人物经历。
+        子功能：延迟交付详情，恢复后添加角色，核对新标题仍在且没有显示旧原件。
+        不适用条件：不推断已关闭表单的内容可以恢复。
+        """
         self.life_example()
         seen, send = self.delay_reply("detail")
         self.q("[data-life-open=life-demo-scan]").click()
@@ -3859,6 +3864,11 @@ class BrowserTests(unittest.TestCase):
         expect(self.q(".original")).to_have_count(0)
 
     def test_life_late_save_cannot_dismiss_a_different_form(self):
+        """功能名：核对人物日记在等待写入回执时的操作范围。
+        适用条件：已提交日记和角色，回执稍后才到达。
+        子功能：尝试退出，核对保存期间保持原面板，成功后只关闭该表单，新开的表单为空。
+        不适用条件：不把推迟回执视为撤销写入或写入失败。
+        """
         self.life_example()
         self.diary_draft()
         seen, send = self.delay_reply("work")

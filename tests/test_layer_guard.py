@@ -26,6 +26,35 @@ class LayerChecks(unittest.TestCase):
         self.assertIn(("shadow_runtime.store", "framework.ranking", "wordset"), edges)
         self.assertNotIn(("shadow_runtime.store", "sandbox_runtime.store", "wordset"), edges)
 
+    def test_calendar_mark_without_a_read_plan(self):
+        """功能名：在没有阅读计划的情况下核对日历标记。
+        适用条件：独立进程仅加载源码和标准库，显式停用阅读计划模块。
+        子功能：核对带来源的跨月候选，并在正常环境对照标识检查的旧入口。
+        不适用条件：不以此推断完整工作台能缺少阅读计划运行。
+        """
+        program = """
+import sys
+from datetime import date
+sys.path.insert(0, ".")
+sys.modules["framework.review_bundle"] = None
+from framework.date_hint import CalendarMark, date_hint
+mark = CalendarMark("交接日", date(2028, 3, 1), "memo")
+hint = date_hint("交接日前第一天", date(2028, 2, 27), marks=(mark,))
+assert hint.status == "candidate" and len(hint.options) == 1
+assert hint.options[0].on == date(2028, 2, 29) and hint.options[0].basis is mark
+"""
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", "-X", "utf8", "-c", program],
+            cwd=guard.ROOT,
+            capture_output=True,
+            encoding="utf8",
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        from framework import review_bundle, scalars
+
+        self.assertIs(review_bundle.identifier, scalars.identifier)
+
     def test_isolated_engine_import_does_not_need_the_synthetic_package(self):
         result = subprocess.run(
             [

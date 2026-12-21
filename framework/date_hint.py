@@ -10,14 +10,24 @@ import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from framework.review_bundle import identifier
+from framework.scalars import identifier
 
 
 def _day(value):
+    """功能名：核对日历日期的类型和范围。
+    适用条件：发言日、标记日或结果需要以日为单位比较。
+    子功能：只接受 1900 年至 2199 年的内置日期对象，含首尾两年。
+    不适用条件：不截取带时分的时间戳，也不替宿主换算时区。
+    """
     return type(value) is date and 1900 <= value.year <= 2199
 
 
 def _expression(text):
+    """功能名：核对单条日期短语的外形。
+    适用条件：宿主已选出一个短语或日历标记名称。
+    子功能：检查内置字符串、长度一至六十四、首尾无空白且字符可打印。
+    不适用条件：不切分整句话，也不判定短语一定能换算为日期。
+    """
     return (
         type(text) is str
         and 1 <= len(text) <= 64
@@ -35,6 +45,11 @@ class CalendarMark:
     source: str
 
     def __post_init__(self):
+        """功能名：核对一条带来源的日历标记。
+        适用条件：宿主提供本次可见的名称、发生日和来源标识。
+        子功能：核对短语与日期，对短标识另要求可打印且首尾没有空白。
+        不适用条件：不访问来源，不判定标记是否真实，不替缺失标记编造日期。
+        """
         if (
             not _expression(self.label)
             or not _day(self.on)
@@ -70,7 +85,11 @@ _TOMORROW = {"明天": 1, "明早": 1, "明晚": 1, "后天": 2, "大后天": 3}
 
 
 def _number(s):
-    # Only called after matching the complete, bounded numeral grammar.
+    """功能名：把天数片段换成整数。
+    适用条件：完整匹配日期规则后传入其中的正整数部分。
+    子功能：转换一至三位阿拉伯数字，或处理中文个位、十位和“两”。
+    不适用条件：不单独校验任意数字文本，不处理负数、小数和中文百位。
+    """
     if s.isascii():
         return int(s)
     if "十" not in s:
@@ -82,6 +101,11 @@ def _number(s):
 
 
 def _relative(phrase, origin):
+    """功能名：相对发言日推算日期。
+    适用条件：短语和发言日已通过格式核对。
+    子功能：处理明后天、天数偏移、以周一为起点的星期和月末，区分近似与确切日期，未识别时返回空值。
+    不适用条件：不处理命名日历标记，不在这里裁掉今天、过去或超期的结果。
+    """
     if phrase in _TOMORROW:
         return origin + timedelta(days=_TOMORROW[phrase]), False
     if m := _AFTER.fullmatch(phrase):
@@ -101,10 +125,10 @@ def _relative(phrase, origin):
 
 
 def date_hint(phrase, spoken_on, *, marks=()):
-    """Consider the next 366 days, excluding the day on which the words were said.
-
-    A named day may itself be beyond the window if its offset is inside.
-    Retain every matching basis. Never silently break a tie between dates.
+    """功能名：列出待复核的日期及其依据。
+    适用条件：已选一个短语、发言日及不超过六十四项的可见标记元组。
+    子功能：先计算相对日和标记偏移，再取发言后第一至三百六十六天。保留同日各来源，区分未识别、超窗、多日、近似和单日候选。
+    不适用条件：不因标记本身超窗而丢掉窗内偏移，不替用户消解歧义或创建提醒。
     """
     if (
         not _expression(phrase)
