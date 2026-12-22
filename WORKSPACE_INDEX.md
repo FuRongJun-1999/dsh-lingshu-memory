@@ -4,6 +4,7 @@
 
 ## 目录
 
+- .agents: 项目内 agent skills（文档写作规范等，供开发代理按需加载）
 - .github: 跨平台公开CI
 - docs: 架构、恢复、安全、迁移与ADR
 - framework: 纯参考模型与CCG兼容协议边界（无存储/认证）
@@ -12,6 +13,7 @@
 - scripts: 规格、索引、合规和门禁工具
 - shadow_runtime: M4/M5纯文本MD真源+JSON结构化索引影子运行时（隔离验证，禁封闭二进制）
 - spec: 结构化契约真源与冻结锁
+- standards: 可跨项目复用的通用开发规范、工程方法与调研依据
 - tests: 独立预期样例与变异自证
 
 ## 根文件
