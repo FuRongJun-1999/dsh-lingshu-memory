@@ -106,14 +106,8 @@ EXACT = {
 # Every listed edge must be needed exactly once. Delete it with its last use.
 EXCEPTIONS = (
     ("scripts.codex_config", "lingshu.codex_mcp", "main"),
-    ("shadow_runtime.durability", "lingshu.adapters.durability", ""),
     ("scripts.lingshu_cli", "lingshu.__main__", "main"),
     ("scripts.lingshu_mcp", "lingshu.codex_mcp", "main"),
-    ("shadow_runtime.recall_port", "sandbox_runtime.controller", "AlertSink"),
-    ("shadow_runtime.recall_port", "sandbox_runtime.controller", "Controller"),
-    ("shadow_runtime.recall_port", "sandbox_runtime.controller", "RecallPorts"),
-    ("shadow_runtime.recall_port", "sandbox_runtime.store", "Probe"),
-    ("scripts.lingshu_mcp", "framework.spec", "parse"),
     ("lingshu.studio.server", "importlib.resources", "files"),
     ("lingshu.codex_mcp", "importlib.metadata", "version"),
     ("framework.api", "pathlib", ""),
@@ -125,7 +119,6 @@ EXCEPTIONS = (
     ("framework.migration", "<file>", "(ROOT / 'spec/compatibility.json').read_text(encoding='utf-8')"),
     ("framework.responses", "<file>", "p.read_text(encoding='utf-8')"),
     ("framework.spec", "<file>", "pathlib.Path(path or spec_dir() / 'core.json').read_text(encoding='utf-8')"),
-    ("scripts.lingshu_mcp", "<file>", "open(os.devnull, 'w', encoding='utf-8')"),
     ("lingshu.studio.server", "<file>", "files('lingshu.studio').joinpath(name).read_bytes()"),
 )
 # Governance takes context as an argument. No implicit account, process, device
@@ -181,11 +174,13 @@ def sources(root):
     """
 
     files = {}
-    missing = {*PACKAGES, "打开灵枢.py"}
+    missing = {*PACKAGES, "打开灵枢.py"} - {"shadow_runtime"}
     for path in candidates(root):
         rel = path.relative_to(root)
         if rel.suffix != ".py" or (len(rel.parts) > 1 and rel.parts[0] not in PACKAGES):
             continue
+        if rel.parts[0] == "shadow_runtime":
+            raise ValueError("retired runtime in product tree")
         missing.discard(rel.parts[0])
         files[rel.as_posix()] = path.read_text(encoding="utf8")
     if missing:
@@ -237,6 +232,8 @@ def violation(modules, source, target, symbol):
     不适用条件：不在这里消耗例外名额，也不判断多条边形成的环。
     """
     owner = layer(source)
+    if target.split(".")[0] == "shadow_runtime" and "shadow_runtime" not in modules:
+        return "retired runtime"
     if owner == "tool":
         return None
     if target == "<file>":

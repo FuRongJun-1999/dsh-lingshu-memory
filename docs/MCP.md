@@ -1,5 +1,7 @@
 # MCP adapter（stdio）
 
+> 文中影子库入口、命令与分层均对应[冻结源码](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/823efd2bd1783814469f0f223b1eb9eb9862acc8)。主线已移除旧运行时。当前请看[升级说明](UPGRADE.md)、[个人工作台接入](CODEX_STUDIO.md)与[受管宿主接入](DSH_INSTALLED.md)。
+
 > 此页记录旧版实验。新接入请停用旧的 `--root` 配置，参见[统一账本与旧库导入](SINGLE_JOURNAL.md)。
 
 `scripts/lingshu_mcp.py` 把隔离影子运行时暴露成 MCP server：**stdio + 换行分隔的 JSON-RPC 2.0**，纯标准库。
@@ -48,7 +50,7 @@ except SessionDenied:
 `python -X utf8 -B -m unittest discover -s tests -p "test_host_credentials.py" -v`。
 测试现场生成合成口令、Ed25519 密钥和恢复码。缺少可选依赖时本地会跳过该模块，不能据此认定凭据测试通过。
 
-受信宿主预先选定一个合成账号，独占一个 [Authority](<../shadow_runtime/host_credentials.py>) 实例。下面演示单个进程内的一条私有连接。注册、签名和恢复均走宿主的独立控制通道。示例中的 `control` 由测试宿主提供。
+受信宿主预先选定一个合成账号，独占一个 [Authority](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/shadow_runtime/host_credentials.py>) 实例。下面演示单个进程内的一条私有连接。注册、签名和恢复均走宿主的独立控制通道。示例中的 `control` 由测试宿主提供。
 
 ```python
 from scripts.lingshu_mcp import serve_hosted
@@ -114,7 +116,7 @@ host.confirm_profile(session, message, signature)
 
 假设两次登录都持有有效测试凭据。两个人都声明使用中文，也都选择交互模式。宿主目前看到的信息一样，不能仅靠这两项特征断言是谁。反过来，本人换了语言也会产生冲突。
 
-[对照用例](<../tests/test_host_profile.py>)给两个模拟身份各安排相同的九个输入。语言取相符、不同、缺失三种状态，模式也取这三种状态。每条都从临时密码或临时密钥登录，实际通过受限读取接口核对结果。评分标签不会传给宿主。表内每行是一种凭据、一个身份的九次观测。
+[对照用例](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/tests/test_host_profile.py>)给两个模拟身份各安排相同的九个输入。语言取相符、不同、缺失三种状态，模式也取这三种状态。每条都从临时密码或临时密钥登录，实际通过受限读取接口核对结果。评分标签不会传给宿主。表内每行是一种凭据、一个身份的九次观测。
 
 | 已确认的辅助信息 | 可以读取 | 触发复核 | 两项都缺失时 |
 |---|---:|---:|---|
@@ -133,7 +135,7 @@ python -X utf8 -B -m unittest discover -s tests -p test_host_profile.py -k test_
 
 ## 共享设备换号（#72 B4.1）
 
-共享同一个展示界面的账号使用同一份 [SharedHost](<../shadow_runtime/shared_host.py>)。在单进程合成实验中，宿主为每次登录提供新的私有输入流、独立输出队列和上节的实时会话。切换由受信界面发起，不能从 MCP 消息触发。两个独立的账号登录不会自动互相登出。
+共享同一个展示界面的账号使用同一份 [SharedHost](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/shadow_runtime/shared_host.py>)。在单进程合成实验中，宿主为每次登录提供新的私有输入流、独立输出队列和上节的实时会话。切换由受信界面发起，不能从 MCP 消息触发。两个独立的账号登录不会自动互相登出。
 
 ```python
 from scripts.lingshu_mcp import serve_shared

@@ -25,9 +25,11 @@ python -m lingshu studio --workspace ./my-library --open
 python -m lingshu.codex_mcp --workspace ./my-library --event 旧库导入 --print-config
 ```
 
-源码的 `scripts/lingshu_cli.py`、`scripts/lingshu_mcp.py` 和 `scripts/codex_config.py` 带 `--workspace` 时分别转交现行命令、只读服务和配置生成器。请按新命令的帮助调整参数。弃用的 `--root` 仍可写旧格式，仅用于复现实验。新版安装包只包含工作台这一套存储实现。文件锁与落盘逻辑位于 `lingshu/adapters/durability.py`，旧源码通过别名复用同一模块。
+源码保留三个入口名 `scripts/lingshu_cli.py`、`scripts/lingshu_mcp.py` 和 `scripts/codex_config.py`。使用 `--workspace` 分别调用现行命令、只读服务和配置生成器。旧 `--root` 参数会被拒绝，不会创建影子库。
 
 ## 离线接收合成原件
+
+使用 Git 2.45 以上版本和含[冻结提交](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/823efd2bd1783814469f0f223b1eb9eb9862acc8)的完整工程克隆。在独立临时目录校验和运行固定迁入工具，不会联网下载代码。浅克隆或缺失提交时停止。只迁入符合下列条件的早期影子库摘录。0.12.x 请改用[受管迁入](MANAGED_IMPORT.md)。
 
 先停止两端服务，分别备份完整目录，核实旧 local-user 与目标 owner 属于同一操作者。目录必须分开且不能互相嵌套。只在可信本机使用源码工具。旧库必须已有写锁文件。先查看条数、目标版本和计划摘要，确认后将第二行的 PLAN 替换为返回的 plan 值。
 

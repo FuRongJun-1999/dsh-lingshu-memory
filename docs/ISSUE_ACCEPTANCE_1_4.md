@@ -26,9 +26,9 @@
 ## #2：多写者状态归属
 
 - [安全模型边界](<SECURITY_MODEL.md#L45-L51>)禁止把共享状态戳当作某个实例的健康证明，并明确生产多写者状态归属尚未验收。
-- [写者状态槽](<../shadow_runtime/writer_status.py>)按 writer_id 分槽，登记句柄、所有权摘要、序号和新鲜度；同 ID 重复登记、句柄错配、过期、未来时间、损坏和槽位串换均拒绝或返回 unknown。
-- [写者测试](<../tests/test_writer_status.py>)覆盖两个写者共享根目录时的区分、所有权、过期、损坏和空身份拒绝。
-- [回执/审计测试](<../tests/test_writer_receipt.py>)验证原始 writer_id 穿过重放、治理和审计；缺失或篡改会失败。
+- [写者状态槽](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/shadow_runtime/writer_status.py>)按 writer_id 分槽，登记句柄、所有权摘要、序号和新鲜度；同 ID 重复登记、句柄错配、过期、未来时间、损坏和槽位串换均拒绝或返回 unknown。
+- [写者测试](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/tests/test_writer_status.py>)覆盖两个写者共享根目录时的区分、所有权、过期、损坏和空身份拒绝。
+- [回执/审计测试](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/tests/test_writer_receipt.py>)验证原始 writer_id 穿过重放、治理和审计；缺失或篡改会失败。
 
 复核命令：`python -X utf8 -m unittest discover -s tests -p "test_writer*.py" -v`；Linux 进程实验和完整门禁提供额外证据。
 

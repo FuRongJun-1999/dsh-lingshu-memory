@@ -16,6 +16,9 @@ class LayerChecks(unittest.TestCase):
     def setUpClass(cls):
         cls.files = guard.sources(guard.ROOT)
         cls.empty = dict.fromkeys(cls.files, "")
+        # 仅用虚拟模块名检查禁止边，不恢复旧实现。
+        for name in ("__init__", "store", "durability", "surface", "recall_port", "audit", "host_session"):
+            cls.empty[f"shadow_runtime/{name}.py"] = ""
 
     def test_wired_command_and_real_exception_inventory(self):
         self.assertIn([sys.executable, "-B", "scripts/layer_guard.py"], check_all.COMMANDS)
@@ -23,7 +26,7 @@ class LayerChecks(unittest.TestCase):
         self.assertEqual(errors, [])
         for edge in guard.EXCEPTIONS:
             self.assertEqual(edges.count(edge), 1, edge)
-        self.assertIn(("shadow_runtime.store", "framework.ranking", "wordset"), edges)
+        self.assertFalse(any(target.startswith("shadow_runtime") for _, target, _ in edges))
         self.assertNotIn(("shadow_runtime.store", "sandbox_runtime.store", "wordset"), edges)
 
     def test_calendar_mark_without_a_read_plan(self):
@@ -55,28 +58,11 @@ assert hint.options[0].on == date(2028, 2, 29) and hint.options[0].basis is mark
 
         self.assertIs(review_bundle.identifier, scalars.identifier)
 
-    def test_isolated_engine_import_does_not_need_the_synthetic_package(self):
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-I",
-                "-B",
-                "-X",
-                "utf8",
-                "-c",
-                (
-                    "import sys; sys.path.insert(0, '.'); sys.modules['sandbox_runtime'] = None; "
-                    "from shadow_runtime.store import ShadowMarkdownStore"
-                ),
-            ],
-            cwd=guard.ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf8",
-            timeout=30,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
+    def test_rejects_retired_source_directory(self):
+        paths = [guard.ROOT / name for name in self.files]
+        with patch.object(guard, "candidates", return_value=[*paths, guard.ROOT / "shadow_runtime/store.py"]):
+            with self.assertRaisesRegex(ValueError, "retired runtime"):
+                guard.sources(guard.ROOT)
 
     def test_only_candidates_are_read_and_an_empty_source_tree_cannot_pass(self):
         paths = [guard.ROOT / name for name in self.files if not name.startswith("sandbox_runtime/")]
@@ -87,8 +73,8 @@ assert hint.options[0].on == date(2028, 2, 29) and hint.options[0].basis is mark
             guard.sources(guard.ROOT)
 
     def test_legacy_engine_edge_makes_the_gate_fail(self):
-        path = "shadow_runtime/store.py"
-        restored = self.files[path] + "\nfrom sandbox_runtime.store import wordset\n"
+        path = "lingshu/plugins/search.py"
+        restored = self.files[path] + "\nimport shadow_runtime.store\n"
         stream = io.StringIO()
         with (
             patch.object(guard, "sources", return_value=self.files | {path: restored}),
@@ -96,7 +82,7 @@ assert hint.options[0].on == date(2028, 2, 29) and hint.options[0].basis is mark
             redirect_stdout(stream),
         ):
             self.assertEqual(guard.main(), 1)
-        self.assertIn("sandbox_runtime.store.wordset forbidden engine -> sandbox", stream.getvalue())
+        self.assertIn("shadow_runtime.store retired runtime", stream.getvalue())
 
     def test_layer_violations(self):
         """功能名：检验各层的禁止依赖。

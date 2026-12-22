@@ -1,5 +1,7 @@
 # Codex 项目记忆接入（早期影子库隔离验证）
 
+> 文中影子库入口、命令与分层均对应[冻结源码](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/823efd2bd1783814469f0f223b1eb9eb9862acc8)。主线已移除旧运行时。当前请看[升级说明](UPGRADE.md)、[个人工作台接入](CODEX_STUDIO.md)与[受管宿主接入](DSH_INSTALLED.md)。
+
 > 此页记录旧版实验。新接入请停用旧的 `--root` 配置，参见[统一账本与旧库导入](SINGLE_JOURNAL.md)。
 
 **已有工作台资料库时**，请先看[同一账本的只读接入](CODEX_STUDIO.md)。下面的 `memory_read`、`memory_get` 和配置属于旧影子库，不能读工作台的 `journal.json`。不要把两个入口指向同一目录。

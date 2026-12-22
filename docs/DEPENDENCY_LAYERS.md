@@ -1,5 +1,7 @@
 # 灵枢 1.0 的代码依赖与迁移复核
 
+> 文中影子库入口、命令与分层均对应[冻结源码](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/823efd2bd1783814469f0f223b1eb9eb9862acc8)。主线已移除旧运行时。当前请看[升级说明](UPGRADE.md)、[个人工作台接入](CODEX_STUDIO.md)与[受管宿主接入](DSH_INSTALLED.md)。
+
 [架构总图](<ARCHITECTURE_1.0.md>) · [内核和插件](<KERNEL_PLUGINS.md>) · [检查脚本](<../scripts/layer_guard.py>) · [总门禁](<../scripts/check_all.py>)
 
 ## 一　谁能直接去取原件
@@ -129,9 +131,9 @@ flowchart TD
   style X fill:#ffe3dd
 ```
 
-旧版 `2d99d32` 中，[影子库](<../shadow_runtime/store.py>)依赖合成库的 `wordset`，读取排序已采用[参考排序](<../framework/ranking.py>)的同义函数。先恢复并检查这一条旧边，守卫指出 `engine -> sandbox` 违规。迁移只换了该导入，影子库建索引与检索现在共用排序层的分词。合成库独立保留，旧索引无须改写。
+旧版 `2d99d32` 中，[影子库](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/shadow_runtime/store.py>)依赖合成库的 `wordset`，读取排序已采用[参考排序](<../framework/ranking.py>)的同义函数。先恢复并检查这一条旧边，守卫指出 `engine -> sandbox` 违规。迁移只换了该导入，影子库建索引与检索现在共用排序层的分词。合成库独立保留，旧索引无须改写。
 
-[索引回放](<../tests/test_index_replay.py>)用两位虚构读者，写入仅作者可见和双方可见的两条记录。先写隐藏记录，再让另一位读者只取一条，检查大小写、下划线、汉字区间两端、无结果、精确编号、修订、摘要和原文。迁移前后都用同一份断言。合入后的测试还会交叉使用旧写新读、新写旧读、当前自读，确认读后索引字节未变。另一次故意漏记可见记录里的混合词，回放应当报告索引不一致。[分层测试](<../tests/test_layer_guard.py>)另在隔离进程里屏蔽整个合成包，检查影子库能独立载入。
+[索引回放](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/tests/test_index_replay.py>)用两位虚构读者，写入仅作者可见和双方可见的两条记录。先写隐藏记录，再让另一位读者只取一条，检查大小写、下划线、汉字区间两端、无结果、精确编号、修订、摘要和原文。迁移前后都用同一份断言。合入后的测试还会交叉使用旧写新读、新写旧读、当前自读，确认读后索引字节未变。另一次故意漏记可见记录里的混合词，回放应当报告索引不一致。[分层测试](<../tests/test_layer_guard.py>)另在隔离进程里屏蔽整个合成包，检查影子库能独立载入。
 
 ```bash
 python -X utf8 -B scripts/layer_guard.py --list

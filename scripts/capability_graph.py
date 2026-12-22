@@ -52,6 +52,18 @@ def span(path, symbol):
 
 
 def verify(doc, root=ROOT):
+    """功能名：核对历史能力清单。适用条件：旧图使用冻结时的实现和证据，独立样例使用给定目录。
+    子功能：固定历史文件，继续核对行数、缺项和依赖。不适用条件：推断现行安装包的功能范围。
+    """
+    if root == ROOT:
+        from scripts.shadow_archive import snapshot
+
+        with snapshot() as frozen:
+            return _verify(doc, frozen)
+    return _verify(doc, root)
+
+
+def _verify(doc, root):
     require(doc['version'] == 1, '功能图版本错误')
     rows = doc['capabilities']
     nodes = {n['id']: n for n in rows}
@@ -109,4 +121,4 @@ def verify(doc, root=ROOT):
 
 
 if __name__ == '__main__':
-    print('CAPABILITY GRAPH: PASS', verify(parse((ROOT/'spec/capability_graph.json').read_text(encoding='utf-8'))))
+    print('HISTORICAL CAPABILITY GRAPH: PASS', verify(parse((ROOT/'spec/capability_graph.json').read_text(encoding='utf-8'))))

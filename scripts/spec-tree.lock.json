@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "8ce9cec8566200baa35b36526c01c1545feaa4a9713de2dc9fc561f500ff039c",
+    "context_acceptance.json": "990a96e98092c2e28549816ae850f0111659b05583b192463041a7edf0b80d8d",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "6d430a4547056926645feb705c9728fc3966a625a0e6705397047c81efe061ae",
-  "reason": "登记两个终端同时签发的回归用例。核对 22 项隔离检查和三项演示，只有授权台测试文件摘要变化。"
+  "previous_sha256": "e768a1c5998401f74a6179a35e38e8fd95c98cc68df83010a7ade23021c921c7",
+  "reason": "隔离复算 22 项检查与演示结果无变化。旧影子库及专属用例移入固定快照，更新当前产品边界和测试来源。"
 }

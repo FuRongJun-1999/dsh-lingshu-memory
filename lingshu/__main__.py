@@ -37,6 +37,7 @@ def parser():
     p = argparse.ArgumentParser(
         prog="lingshu", description="灵枢 1.0 试行版 · 本地记忆工作台"
     )
+    p.add_argument("--version", action="version", version="lingshu-memory 1.0.6.dev12")
     sub = p.add_subparsers(dest="op", required=True)
     access = sub.add_parser("access", help="由持有人在独立本机授权台编辑和签发会话权限")
     access.add_argument(
