@@ -25,6 +25,7 @@ def _check_actor(home, account, subject, session, scope, write):
         "binding",
     )
     store = Records(home, account, subject, session)
+    check(not write or store.actor.operator_kind != "human", "human_operator")
     scopes = store.scopes()
     check(scope in scopes and (not write or "write" in scopes[scope]), "binding")
     return store.actor.stamp

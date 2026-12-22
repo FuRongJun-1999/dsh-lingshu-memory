@@ -38,6 +38,30 @@ def parser():
         prog="lingshu", description="灵枢 1.0 试行版 · 本地记忆工作台"
     )
     sub = p.add_subparsers(dest="op", required=True)
+    access = sub.add_parser("access", help="由持有人在独立本机授权台编辑和签发会话权限")
+    access.add_argument(
+        "--home", required=True, type=Path, help="本机受管账户的绝对目录"
+    )
+    access.add_argument("--account", required=True, help="固定账户编号")
+    access.add_argument("--holder", required=True, help="人类持有人编号")
+    access.add_argument(
+        "--key-file", required=True, type=Path, help="账户目录外的私人密钥文件绝对路径"
+    )
+    mode = access.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--new", action="store_true", help="在现有空目录新建，首次批准时创建密钥"
+    )
+    mode.add_argument(
+        "--enroll", action="store_true", help="持有人接管已有未登记的签发账户"
+    )
+    mode.add_argument(
+        "--finish",
+        metavar="STAMP",
+        help="只为签发中断的原授权补回执，须提供批准时的完整摘要",
+    )
+    access.add_argument(
+        "--open", action="store_true", help="打开本机浏览器，保留当前终端裁决"
+    )
     managed = sub.add_parser("managed", help="打开一份已签发的受管记忆工作台")
     managed.add_argument("--home", type=Path, required=True)
     for k in ("account", "subject", "session"):
@@ -241,12 +265,75 @@ def _turns(a, engine: Engine) -> None:
         session.close()
 
 
+def _access(a):
+    """功能名：在前台交给独立持有人裁决。适用条件：受信系统账户的交互终端。
+    子功能：指定固定账户、持有人、非共享密钥位置，浏览器仅送审，人工逐案确认。
+    不适用条件：管道跳过审核、从模型指令加载密钥或证明终端前存在真人。
+    """
+    from webbrowser import open as open_browser
+
+    from .adapters.local_authority import LocalAuthority, finish
+    from .studio.access import AccessConsole
+    from .studio.server import access_server
+
+    check(sys.stdin.isatty() and sys.stdout.isatty(), "terminal_required")
+    if a.finish is not None:
+        check(not a.open, "invalid")
+        policy = finish(a.home, a.account, a.holder, a.key_file, a.finish)
+        print(f"已补齐第 {policy.revision} 版回执。")
+        return
+    mode = "new" if a.new else "enroll" if a.enroll else "manage"
+    host = LocalAuthority(a.home, a.account, a.holder, a.key_file, mode=mode)
+
+    def announce(message):
+        """功能名：打印核对单。适用条件：持有人在私有终端等候一份变更。
+        子功能：立即显示全部变更和编号。不适用条件：向浏览器或日志转发启动凭据。
+        """
+        print(message, flush=True)
+
+    console = AccessConsole(host, announce)
+    with access_server(console) as url:
+        announce(f"灵枢 · 持有人 {a.holder} · 账户 {a.account} · 授权台有效 15 分钟")
+        announce(
+            "只在本机打开下方私有链接，请勿转发。确认前请核对全部变更。输入 quit 退出。"
+        )
+        announce(url)
+        if a.open:
+            open_browser(url)
+        try:
+            while (command := input().strip()) != "quit":
+                try:
+                    result = console.decide(command)
+                    if result["status"] == "issued":
+                        announce(
+                            f"已签发第 {result['revision']} 版，原连接需重新绑定。"
+                        )
+                    else:
+                        announce("已拒绝本次提案，原权限不变。")
+                except Rejected as exc:
+                    if str(exc) == "locked":
+                        break
+                    if str(exc) == "stale_access":
+                        announce("授权已换版，本案未签发。请重新打开本机链接，核对新版本。")
+                        continue
+                    announce(f"未签发，请核对提案和账户状态（{exc}）。")
+                except (OSError, RuntimeError):
+                    announce(
+                        "未能确认签发结果。请退出后重新核对账本和密钥，勿直接重试。"
+                    )
+                    break
+        except (EOFError, KeyboardInterrupt):
+            pass
+
+
 def run(a):
     """功能名：为本人分派本机工作台命令。
     适用条件：参数由本机命令行解析，所有数据命令均有指定目录和身份。
     子功能：核对范围和快照，分别绑定受管会话和个人工作台，区分限额会话、工作流与普通提交。
     不适用条件：不为外部模型开放写入，不代替生产身份校验。
     """
+    if a.op == "access":
+        return _access(a)
     if a.op == "managed":
         from .adapters.records import Records
         from .studio.managed import ManagedStudio

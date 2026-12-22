@@ -60,6 +60,82 @@ class BrowserTests(unittest.TestCase):
         self.page = self.page_at_home()
         self.q = self.page.locator
 
+    def test_holder_console(self):
+        """功能名：安装版持有人授权台验收。适用条件：真实浏览器与一次性合成账户。
+        子功能：同页重开、浏览器登记、个人库联动、终端拒绝和签发、停用与锁定。不适用条件：真实身份与现役环境。
+        """
+        from tempfile import TemporaryDirectory
+        from lingshu.adapters.local_authority import LocalAuthority
+        from lingshu.studio.access import AccessConsole
+        from lingshu.studio.server import access_server
+
+        with TemporaryDirectory() as root:
+            parent = Path(root).resolve()
+            home, key = parent / "vault", parent / "holder.key"
+            home.mkdir()
+            notices = []
+            holder = LocalAuthority(home, "demo", "lin", key, mode="new")
+            console = AccessConsole(holder, notices.append)
+            with access_server(console) as url:
+                page = self.browser.new_page(viewport={"width": 1240, "height": 880})
+                self.addCleanup(page.close)
+                page.on("pageerror", lambda error: self.errors.append(str(error)))
+                page.set_default_timeout(6000)
+                q = page.locator
+                page.goto(url.partition("#")[0])
+                expect(q("main")).to_contain_text("完整私有链接")
+                page.goto(url)
+                expect(q("h1")).to_have_text("会话与权限")
+                self.assertNotIn("#", page.url)
+                for session in ("work", "spare"):
+                    q("aside [data-act=add]").click()
+                    q("[name=session]").fill(session)
+                    q("[name=subject]").fill("atlas")
+                    q("[name=subject_kind]").select_option("ai")
+                    q("[name=same]").check()
+                    q("dialog button[type=submit]").click()
+                    expect(q("#editor h2")).to_have_text(session)
+                q("[role=switch]").check()
+                q("[data-id=work]").click()
+                expect(q("[role=switch]")).to_be_checked()
+                expect(q("[value=review]").first).to_be_disabled()
+                q("[value=write]").first.check()
+                page.goto(url)
+                page.wait_for_function("!location.hash")
+                expect(q("[value=write]").first).to_be_checked()
+                for verdict in ("deny", "approve"):
+                    q("#preview").click()
+                    expect(q("article")).to_have_count(2)
+                    q("[name=ack]").check()
+                    q("dialog button[type=submit]").click()
+                    ticket = q(".ticket code").inner_text()
+                    self.assertIn(ticket, notices[-1])
+                    self.assertFalse(key.exists())
+                    console.decide(verdict + " " + ticket)
+                    if verdict == "deny":
+                        expect(q("dialog")).not_to_be_visible()
+                        self.assertFalse(key.exists())
+                    else:
+                        expect(q("#dialog-title")).to_contain_text("已生效")
+                        q("dialog button[type=submit]").click()
+                self.assertTrue(key.exists())
+                page.set_viewport_size({"width": 390, "height": 844})
+                q("[data-act=retire]").click()
+                q("dialog button[type=submit]").click()
+                q("#preview").click()
+                expect(q("article")).to_contain_text("永久停用")
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                page.keyboard.press("Escape")
+                q("[data-act=restore]").click()
+                expect(q("#preview")).to_be_disabled()
+                q("#lock").click()
+                expect(q("main")).to_contain_text("已锁定")
+                page.goto(url)
+                page.wait_for_function("!location.hash")
+                expect(q("main")).to_contain_text("已锁定")
+                expect(q("#editor")).to_have_count(0)
+                self.assertEqual(holder.state()["revision"], 1)
+
     def managed_preview(self):
         """功能名：打开受管页面。适用条件：本机临时账户。
         子功能：同一会话可写与审阅，使用真实服务和目录。不适用条件：正式发证。

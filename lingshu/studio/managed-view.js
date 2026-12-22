@@ -3,6 +3,7 @@ import { icon as i, esc as h } from './icons.js';
 export const parts = { library: '图书馆', diary: '日记', contacts: '联系人' };
 export const actions = { add: '新增记忆', import: '从旧库迁入', edit: '订正', verify: '核准', reopen: '重新核验', withdraw: '撤回' };
 const kinds = { self: '本人', session: '会话', project: '项目', shared: '共享' };
+const actors = { human: '登记人类', ai: 'AI', designer: 'AI 设计者', service: '程序' };
 const layers = { knowledge: '知识', contextual: '经历', structural: '结构' };
 const labels = {
   archive_key_unknown: '旧副本编号未能核清',
@@ -71,6 +72,9 @@ export function detailOf(item, rights) {
     ${item.reason ? `<p class="vm-reason">重新核验原因　${h(item.reason)}</p>` : ''}
     <section class="vm-source"><h3>${i('link',16)} 来源与版本</h3>
       <dl><dt>读取范围</dt><dd>${h(scopeLabel(item.scope))}</dd>
+      ${item.operator ? `<dt>记忆主体</dt><dd>${h(item.subject || '原记录未登记')}</dd>
+      <dt>会话主体</dt><dd>${h(item.session_subject)}</dd>
+      <dt>本版执行人</dt><dd>${h(item.operator)} · ${h(actors[item.operator_kind])}</dd>` : ''}
       <dt>来源</dt><dd>${old ? '旧库迁入 · ' + layers[item.legacy.layer] + ' · ' + h(item.old_id) : '受管记录'}</dd>
       <dt>本版记入</dt><dd>${when(item.known_at)} · ${actions[item.action]}</dd>
       <dt>版本</dt><dd title="${h(item.version)}"><code>${h(item.version.slice(0, 12))}</code></dd></dl>
@@ -110,7 +114,7 @@ export function originalOf({item, header, original}) {
 export function timelineOf(rows, more) {
   return `<div class="vm-body"><p class="vm-help">按本库记入时间倒序排列。旧版本仅供查证。</p>
     <ol class="vm-timeline">${rows.map((r,k) => `<li><div><b>${actions[r.action]}${r.current ? ' · 当前版本' : ''}</b>${badge(r)}</div>
-      <small>${h(r.actor)} · ${when(r.at)}</small>
+      <small>${r.operator ? `记忆主体 ${h(r.subject || '原记录未登记')} · 执行人 ${h(r.operator)}（${h(actors[r.operator_kind])}） · ` : ''}会话主体 ${h(r.actor)} · ${when(r.at)}</small>
       ${r.reason ? `<p>${h(r.reason)}</p>` : ''}${decision(r.review)}
       <button class="vm-link" data-vm="version" data-row="${k}">查看此版 ${i('right',15)}</button></li>`).join('')}</ol>
     ${more ? '<button class="vm-link" data-vm="older">加载更早版本</button>' : ''}</div>`;

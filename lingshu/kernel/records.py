@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from .ledger import digest
+from .mandate import delegate
 from .model import check, key, parse_time, short, text
 
 PARTS = {"diary", "library", "contacts"}
@@ -27,6 +28,8 @@ class Reader:
     subject: str
     session: str
     stamp: str
+    operator: str | None = None
+    operator_kind: str | None = None
 
     def __post_init__(self) -> None:
         """功能名：检查调用主体。适用条件：宿主已验证账户与会话。
@@ -48,6 +51,11 @@ class Reader:
             "access",
         )
         check(self.stamp == policy.stamp, "stale_access")
+        check(
+            (self.operator, self.operator_kind)
+            == delegate(policy.governance, self.session),
+            "access",
+        )
 
     def scopes(self, policy) -> tuple[str, ...]:
         """功能名：列出本次读取范围。适用条件：私人会话及授权项目、本人或共享范围。
@@ -160,7 +168,7 @@ def revision(
             check(previous["status"] == "unverified", "state")
             stage = "verified"
             review = {
-                "reviewer": reader.subject,
+                "reviewer": reader.operator or reader.subject,
                 "at": now.isoformat(),
                 "basis": data["basis"],
                 "evidence": data["evidence"],
@@ -178,6 +186,11 @@ def revision(
         "action": action,
         "status": stage,
         "actor": reader.subject,
+        **(
+            {"operator": reader.operator, "operator_kind": reader.operator_kind}
+            if reader.operator is not None
+            else {}
+        ),
         "session": reader.session,
         "stamp": reader.stamp,
         "title": source["title"] if stage != "withdrawn" else "",
@@ -226,6 +239,13 @@ def present(identity: dict, entry: dict, version: str, *, detail=False) -> dict:
                 missing=legacy["origin"]["missing"],
             )
     if detail:
+        if "operator" in entry:
+            result.update(
+                subject=identity.get("subject"),
+                session_subject=entry["actor"],
+                operator=entry["operator"],
+                operator_kind=entry["operator_kind"],
+            )
         result["review"] = entry["review"]
         result["action"] = entry["action"]
         result["reason"] = entry["reason"]

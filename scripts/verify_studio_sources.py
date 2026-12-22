@@ -202,7 +202,7 @@ def main() -> None:
     for file in sorted(studio.glob("*.js")):
         count, edges[file.name] = _inspect(file.name, file.read_bytes())
         total += count
-    _graph(edges, ("app.js", "managed.js"))
+    _graph(edges, ("app.js", "managed.js", "access.js"))
     count = 0
     for file in (
         _ROOT / "scripts" / "dsh_session.mjs",

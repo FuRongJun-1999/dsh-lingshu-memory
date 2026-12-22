@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..kernel.ledger import digest
+from ..kernel.mandate import delegate
 from ..kernel.model import check, key, text
 from ..kernel.records import (
     ACTIONS,
@@ -65,7 +66,13 @@ class Records:
         home = Path(home)
         policy = load_policy(home, require_issued=True)
         self.home = home
-        self.actor = Reader(account, subject, session, policy.stamp)
+        self.actor = Reader(
+            account,
+            subject,
+            session,
+            policy.stamp,
+            *delegate(policy.governance, session),
+        )
         self.actor.check(policy)
 
     def snapshot(self) -> str:
@@ -91,7 +98,7 @@ class Records:
 
     def submit(self, action: str, **data) -> dict:
         """功能名：提交受管写入、修订、审阅或撤回。适用条件：宿主在本次调用授予相应操作。
-        子功能：令牌按账户、主体和会话隔离，核对请求摘要、当前版本和写入资格，原子保留回执。
+        子功能：按账户、主体和会话隔离令牌，核对资格和版本，新增时固定已登记记忆主体并保留回执。
         不适用条件：静态写入器、凭旧核验自动升级或持过期身份重领回执。
         """
         validate_request(action, data)
@@ -122,6 +129,8 @@ class Records:
                     part=data["part"],
                     audience=actor.audience(policy, scope),
                 )
+                if actor.operator is not None:
+                    identity["subject"] = actor.subject
                 check(available(policy, actor, identity), "unavailable")
             else:
                 identity, previous, version = current(db, actor, policy, data["id"])
@@ -188,7 +197,7 @@ class Records:
 
     def history(self, rid: str, *, limit=20, before: str | None = None) -> list[dict]:
         """功能名：查看版本及每次审阅的依据。适用条件：当前仍有权读取该原件。
-        子功能：回溯指向前版的链，交付时间、提交者、核验与撤销信息。
+        子功能：回溯指向前版的链，区分记忆主体、会话主体和实际执行人，保留核验与撤销信息。
         不适用条件：恢复旧版权限或让已撤回记忆再出现。
         """
         check(
@@ -218,6 +227,15 @@ class Records:
                     dict(
                         version=row["version"],
                         actor=event["actor"],
+                        **(
+                            {
+                                "subject": identity.get("subject"),
+                                "operator": event["operator"],
+                                "operator_kind": event["operator_kind"],
+                            }
+                            if "operator" in event
+                            else {}
+                        ),
                         current=row["version"] == head,
                         verification=event["status"],
                         at=event["at"],
