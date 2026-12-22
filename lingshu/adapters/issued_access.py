@@ -37,6 +37,7 @@ class Policy:
     ceilings: dict[str, frozenset[str]]
     issued_bytes: int = 0
     rights: dict[str, dict[str, frozenset[str]]] = field(default_factory=dict)
+    maintainers: frozenset[str] = frozenset()
 
     @property
     def capacity(self):
@@ -122,13 +123,13 @@ def _rights(raw: dict, sessions: dict, groups: dict) -> dict:
 
 def policy(table, stamp, issued):
     """功能名：按账户解析读者和可选操作权。
-    适用条件：宿主提供完整的版本化名单。子功能：核对主体、分区、撤回项和独立授权。
+    适用条件：宿主提供完整的版本化名单。子功能：核对主体、分区、撤回项、索引维护者和独立授权。
     不适用条件：替代凭据核实、把可见主体当成当前登录者或接受未签发的操作权。
     """
     check(
         type(table) is dict
-        and ("rights" not in table or issued is True)
-        and set(table) - {"rights"}
+        and (not set(table) & {"rights", "maintainers"} or issued is True)
+        and set(table) - {"rights", "maintainers"}
         == {
             "account",
             "revision",
@@ -153,6 +154,8 @@ def policy(table, stamp, issued):
         and all(key(k) and key(v) for k, v in sessions.items()),
         "access",
     )
+    maintainers = _keys(table.get("maintainers", []))
+    check(maintainers <= sessions.keys(), "maintenance")
     by_subject = {}
     for session, subject in sessions.items():
         by_subject.setdefault(subject, set()).add(session)
@@ -186,6 +189,7 @@ def policy(table, stamp, issued):
         issued,
         {},
         rights=_rights(table.get("rights", {}), sessions, groups),
+        maintainers=maintainers,
     )
 
 
