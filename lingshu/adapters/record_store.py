@@ -22,7 +22,8 @@ CREATE TABLE records(
  latest TEXT, run TEXT);
 CREATE TABLE revisions(
  seq INTEGER PRIMARY KEY, id TEXT NOT NULL REFERENCES records(id),
- version TEXT NOT NULL UNIQUE, entry TEXT NOT NULL, folded TEXT NOT NULL);
+ version TEXT NOT NULL UNIQUE, entry TEXT NOT NULL, folded TEXT NOT NULL, state TEXT);
+CREATE INDEX by_state ON revisions(state,seq DESC);
 CREATE INDEX by_record ON revisions(id,seq DESC);
 CREATE INDEX by_scope ON records(scope);
 CREATE INDEX by_run ON records(run);
@@ -123,6 +124,13 @@ def transaction(home: Path, actor: Reader, *, writing=False):
         raise Rejected("store_unavailable") from exc
 
 
+def has_state(db) -> bool:
+    """功能名：核对可选的状态列。适用条件：已打开受管事务。
+    子功能：兼容尚未重建的早期账本。不适用条件：根据版本号臆造已存在的索引。
+    """
+    return any(row[1] == "state" for row in db.execute("PRAGMA table_info(revisions)"))
+
+
 def folded(title: str, body: str) -> str:
     """功能名：构造字面检索列。适用条件：受管正文和标题。
     子功能：大小写折叠，分开两列边界。不适用条件：扩大读者或将元数据用作正文。
@@ -202,10 +210,16 @@ def append(
         )
     entry = revision(actor, action, data, now, previous)
     version = digest([identity, entry])
-    db.execute(
-        "INSERT INTO revisions(id,version,entry,folded) VALUES(?,?,?,?)",
-        (rid, version, canonical(entry), folded(entry["title"], entry["content"])),
-    )
+    values = (rid, version, canonical(entry), folded(entry["title"], entry["content"]))
+    if has_state(db):
+        db.execute(
+            "INSERT INTO revisions(id,version,entry,folded,state) VALUES(?,?,?,?,?)",
+            (*values, entry["status"]),
+        )
+    else:
+        db.execute(
+            "INSERT INTO revisions(id,version,entry,folded) VALUES(?,?,?,?)", values
+        )
     changed = db.execute(
         "UPDATE records SET latest=? WHERE id=? AND latest IS ?",
         (version, rid, entry["previous"]),

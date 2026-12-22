@@ -60,3 +60,20 @@ python -m lingshu.managed_import rollback HOST --ticket 计划号
 `rollback` 需要仍有迁入权的原会话，整单停止交付。已迁入的原件、版本、计划号和旧号占位仍在，不会物理删除或自动再激活。有后续提交时先人工交接，不能覆盖。真实切换仍依[切换手册](MIGRATION_READINESS.md)另获批准。
 
 **验证方式**　在仓库运行 `python -m unittest discover -s tests -p test_managed_import.py`。**运行表现**　合成 32 件，分 5 批，前 2 批提交后检索为空，续跑写入余下 18 件。逐件原件字节、旧验证隔离、损坏批次、越权和整批回退均有独立断言。单件上限 4 MiB，单批最多 4096 件且不超过 16 MiB，单份决定至多十万件且不超过 64 MiB，历史定位另限总数及单件容量。
+
+## 受管目录慢时如何核对
+
+检索只用派生目录缩小范围。交付前仍须检查本版权限、撤回、当前指针、版本摘要和核验记录。没有状态列的早期文件仍能查阅。重建只修复标题与正文的检索文本、状态列与索引，以及仍指向同一完整链中旧版本的指针。若原件、版本链或历史有损坏，停止并从受保管的备份核对。
+
+维护能统计整户资料。仅当保管人明确指定某个已签发会话负责整户维护，才在[授权表](MANAGED_MEMORY.md#先绑定身份)的下一版增加 `maintainers=["s"]`。发布新授权后重新绑定 `Records`，在可信本机运行，禁止把维护权交给模型或根据读写权推断。
+
+```python
+from lingshu.adapters.record_index import maintain
+
+result = maintain(account)  # account 是上述会话重新绑定的 Records
+if result["status"] == "REBUILD_REQUIRED":
+    result = maintain(account, rebuild=True)
+    assert maintain(account)["status"] == "OK"
+```
+
+这项维护需要顺序核对整户版本。安排在停止并发业务的维护时段进行，先备份，再检查，失败整体回退。验证方式为 `python -m unittest discover -s tests -p test_managed_index.py`。合成试验中，错误状态列不能把未验证内容作为已验证交付，旧目录能补列，原件损坏时不会写入部分修复。

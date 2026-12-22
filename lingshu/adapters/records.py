@@ -16,7 +16,7 @@ from ..kernel.records import (
     validate_request,
 )
 from .issued_access import load_policy
-from .record_store import VISIBLE, append, checked, current, transaction
+from .record_store import VISIBLE, append, checked, current, has_state, transaction
 
 
 def _commit(rid: str, event: dict, version: str, replay: bool) -> dict:
@@ -62,6 +62,13 @@ class Records:
         self.home = home
         self.actor = Reader(account, subject, session, policy.stamp)
         self.actor.check(policy)
+
+    def snapshot(self) -> str:
+        """功能名：读取受管账本的当前标记。适用条件：固定账户与会话。
+        子功能：重验权限并核对版次及批次状态。不适用条件：枚举正文或签发其他权限。
+        """
+        with transaction(self.home, self.actor) as (db, _):
+            return _snapshot(db, self.actor)
 
     def scopes(self) -> dict:
         """功能名：列出本次可读范围与各自操作。适用条件：受管会话仍有效。
@@ -254,13 +261,27 @@ class Records:
             stamp = _snapshot(db, self.actor)
             check(snapshot is None or snapshot == stamp, "stale_snapshot")
             marks = ",".join("?" for _ in scopes)
+            # 从最新修订顺序走，只用状态索引排除候选。旧客户端写入的空状态须回读。
+            conditions = []
+            params = []
+            if verification is not None and has_state(db):
+                if (
+                    db.execute(
+                        "SELECT 1 FROM revisions WHERE state IS NULL LIMIT 1"
+                    ).fetchone()
+                    is None
+                ):
+                    conditions.append("e.state=?")
+                    params.append(verification)
+            if query:
+                conditions.append("instr(e.folded,?)>0")
+                params.append(query.casefold())
+            conditions.extend((f"r.scope IN ({marks})", VISIBLE))
             cursor = db.execute(
                 "SELECT r.id,r.scope,r.identity,r.run,e.entry,e.version,e.folded "
-                "FROM revisions e JOIN records r ON r.id=e.id AND e.version=r.latest "
-                f"WHERE r.scope IN ({marks}) AND "
-                + VISIBLE
-                + " AND instr(e.folded,?)>0 ORDER BY e.seq DESC",
-                (*scopes, query.casefold()),
+                "FROM revisions e CROSS JOIN records r ON r.id=e.id AND e.version=r.latest "
+                "WHERE " + " AND ".join(conditions) + " ORDER BY e.seq DESC",
+                (*params, *scopes),
             )
             hits = []
             for row in cursor:
