@@ -58,28 +58,27 @@ class Events:
         if actions.get(action) == "rotation":
             return
         ref = row[id_key]
-        if actions.get(action) == "addition" and restriction(row, audit=True):
+        if restriction(row, audit=True):
             self.restricted.add(ref)
         if ref not in self.selected:
             return
         self.count += 1
         check(self.count <= 500_000 and len(self.refs[ref]) < 4096, "capacity")
-        if actions.get(action) == "addition":
-            old = self.selected[ref]["old"]
-            for k in OLD:
-                value = row.get(k)
-                if value is None or value == old[k]:
+        old = self.selected[ref]["old"]
+        for k in OLD:
+            value = row.get(k)
+            if value is None or value == old[k]:
+                continue
+            if (
+                old[k] is None
+                and "custody" in self.selected[ref]
+                and declared(value)
+            ):
+                # 旧头部缺值，审计单方有声明。只登记字段名和事件位置，不据此确定旧归属。
+                mark = digest(value)
+                if self.audit_only[ref].setdefault(k, mark) == mark:
                     continue
-                if (
-                    old[k] is None
-                    and "custody" in self.selected[ref]
-                    and declared(value)
-                ):
-                    # 旧头部缺值，审计单方有声明。只登记字段名和事件位置，不据此确定旧归属。
-                    mark = digest(value)
-                    if self.audit_only[ref].setdefault(k, mark) == mark:
-                        continue
-                self.conflicts.add(ref)
+            self.conflicts.add(ref)
         self.refs[ref].append(
             dict(
                 file=member.sha256,

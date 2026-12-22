@@ -372,3 +372,14 @@ class Import(Trial):
         managed_batches.rollback(self.account, plan.ticket)
         with self.assertRaisesRegex(Rejected, "cancelled"):
             self.plan()
+
+    def test_non_addition_audit_restriction(self):
+        """功能名：非增写行限制同样暂缓。适用条件：审计含明确限制或身份冲突。
+        子功能：session_note/propose 行不因 op 不同被放行。不适用条件：采信限制字段之外的推断。
+        """
+        self.node("sample")
+        self.put(
+            "_audit.jsonl",
+            b'{"op":"session_note","id":"sample","t":101,"sensitivity":"private"}\n',
+        )
+        self.assertEqual(self.plan()[1]["holds"], {"audit_restriction": 1})
