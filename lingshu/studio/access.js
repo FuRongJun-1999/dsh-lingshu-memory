@@ -403,6 +403,17 @@ async function once(work) {
   try { await work(); } catch (err) { error(err); } finally { busy = false; }
 }
 
+/** 功能名：在原标签页重新打开终端链接。适用条件：未连接时浏览器只改变地址片段。
+ * 子功能：重新载入并核对本机服务，已连接时清除新片段并保留草稿。不适用条件：解除服务端锁定或恢复过期提案。 */
+function reopenLink() {
+  if (!token && /^#[a-f0-9]{64}$/.test(location.hash)) {
+    location.reload();
+    return;
+  }
+  history.replaceState(null, '', location.pathname);
+}
+
+window.addEventListener('hashchange', reopenLink);
 document.addEventListener('click', e => {
   const button = e.target.closest('button[data-act]');
   if (button) once(() => act(button));

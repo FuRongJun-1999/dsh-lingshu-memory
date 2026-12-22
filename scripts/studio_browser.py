@@ -62,7 +62,7 @@ class BrowserTests(unittest.TestCase):
 
     def test_holder_console(self):
         """功能名：安装版持有人授权台验收。适用条件：真实浏览器与一次性合成账户。
-        子功能：浏览器登记、个人库联动、独立终端拒绝和签发、停用与锁定。不适用条件：真实身份与现役环境。
+        子功能：同页重开、浏览器登记、个人库联动、终端拒绝和签发、停用与锁定。不适用条件：真实身份与现役环境。
         """
         from tempfile import TemporaryDirectory
         from lingshu.adapters.local_authority import LocalAuthority
@@ -81,8 +81,10 @@ class BrowserTests(unittest.TestCase):
                 self.addCleanup(page.close)
                 page.on("pageerror", lambda error: self.errors.append(str(error)))
                 page.set_default_timeout(6000)
-                page.goto(url)
                 q = page.locator
+                page.goto(url.partition("#")[0])
+                expect(q("main")).to_contain_text("完整私有链接")
+                page.goto(url)
                 expect(q("h1")).to_have_text("会话与权限")
                 self.assertNotIn("#", page.url)
                 for session in ("work", "spare"):
@@ -98,6 +100,9 @@ class BrowserTests(unittest.TestCase):
                 expect(q("[role=switch]")).to_be_checked()
                 expect(q("[value=review]").first).to_be_disabled()
                 q("[value=write]").first.check()
+                page.goto(url)
+                page.wait_for_function("!location.hash")
+                expect(q("[value=write]").first).to_be_checked()
                 for verdict in ("deny", "approve"):
                     q("#preview").click()
                     expect(q("article")).to_have_count(2)
@@ -125,6 +130,10 @@ class BrowserTests(unittest.TestCase):
                 expect(q("#preview")).to_be_disabled()
                 q("#lock").click()
                 expect(q("main")).to_contain_text("已锁定")
+                page.goto(url)
+                page.wait_for_function("!location.hash")
+                expect(q("main")).to_contain_text("已锁定")
+                expect(q("#editor")).to_have_count(0)
                 self.assertEqual(holder.state()["revision"], 1)
 
     def managed_preview(self):
