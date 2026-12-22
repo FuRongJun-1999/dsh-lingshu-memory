@@ -1,7 +1,7 @@
 """仅允许宿主持有人在专用账户目录发布授权版本。两份文件任一单独退版均停止交付。"""
 
 import hashlib
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..kernel.ledger import canonical, digest, loads
@@ -36,6 +36,7 @@ class Policy:
     issued: bool
     ceilings: dict[str, frozenset[str]]
     issued_bytes: int = 0
+    rights: dict[str, dict[str, frozenset[str]]] = field(default_factory=dict)
 
     @property
     def capacity(self):
@@ -93,14 +94,41 @@ def _keys(items):
     return frozenset(items)
 
 
+def _rights(raw: dict, sessions: dict, groups: dict) -> dict:
+    """功能名：约束受管账本的操作权限。适用条件：已核对的读者名单。
+    子功能：逐范围校验写入、审阅和迁入者是当前读者的子集，私有会话只能授予本人。
+    不适用条件：授予公开写入，或从读取权自动推断其他权限。
+    """
+    check(type(raw) is dict, "rights")
+    out = {}
+    for scope, roles in raw.items():
+        check(type(scope) is str and scope != "public", "rights")
+        readers = groups.get(scope)
+        if scope.startswith("session:"):
+            session = scope[8:]
+            check(session in sessions, "rights")
+            readers = {session}
+        check(
+            readers is not None
+            and type(roles) is dict
+            and set(roles) <= {"write", "review", "import"},
+            "rights",
+        )
+        grants = {k: _keys(v) for k, v in roles.items()}
+        check(all(ids <= readers for ids in grants.values()), "rights")
+        out[scope] = grants
+    return out
+
+
 def policy(table, stamp, issued):
-    """功能名：按账户解析读者集合。
-    适用条件：宿主提供完整的版本化名单。子功能：核对主体、分区和撤回项。
-    不适用条件：替代凭据核实、把可见主体当成当前登录者。
+    """功能名：按账户解析读者和可选操作权。
+    适用条件：宿主提供完整的版本化名单。子功能：核对主体、分区、撤回项和独立授权。
+    不适用条件：替代凭据核实、把可见主体当成当前登录者或接受未签发的操作权。
     """
     check(
         type(table) is dict
-        and set(table)
+        and ("rights" not in table or issued is True)
+        and set(table) - {"rights"}
         == {
             "account",
             "revision",
@@ -157,6 +185,7 @@ def policy(table, stamp, issued):
         denied,
         issued,
         {},
+        rights=_rights(table.get("rights", {}), sessions, groups),
     )
 
 
@@ -309,7 +338,7 @@ def load_policy(home, *, require_issued=False):
 def issue(home, table, *, expected):
     """功能名：发布下一版受管授权。
     适用条件：宿主已认证持有人，目录独占，首次 expected 为 None，更新传前版摘要。
-    子功能：首次登记固定项目与共享的读者上限，限制会话复用和撤回倒退，中断后按原请求收尾。
+    子功能：固定项目与共享的读者上限，发布受管操作权，限制会话复用和撤回倒退，中断后按原请求收尾。
     不适用条件：导入旧授权、向模型开放写操作、修改既有非受管配置或保证掉电安全。
     """
     check_directory(home)
