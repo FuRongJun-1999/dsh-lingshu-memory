@@ -68,7 +68,25 @@ def barrier(layer, fm, body):
     """
     if layer not in ACTIVE or fm.get("layer") != layer:
         return "layer"
-    if fm.get("sensitivity") not in ("public", "internal"):
+    reason = restriction(fm)
+    if reason:
+        return reason
+    if not body.strip() or "\x00" in body or "<!-- mdcg-enc:" in body.casefold():
+        return "sealed_or_empty"
+    return ""
+
+
+def restriction(fm, *, audit=False):
+    """功能名：核对原件和增写审计中的限制。适用条件：完整头部或旧增写事件。
+    子功能：明确的保护、密级、身份层及访问限制均优先。审计中未填写的密级仍须从原件核对。
+    不适用条件：用写入人的权限上限推定被写入内容的密级或当前读者。
+    """
+    if audit and "layer" in fm and fm["layer"] not in ACTIVE:
+        return "layer"
+    if (not audit or "sensitivity" in fm) and fm.get("sensitivity") not in (
+        "public",
+        "internal",
+    ):
         return "sensitivity"
     if (
         protection(fm) not in ("clear", "undeclared")
@@ -84,10 +102,14 @@ def barrier(layer, fm, body):
         or fm.get("status", "active") != "active"
     ):
         return "inactive"
-    if any(k not in FIELDS and k not in CLOSED and ACCESS_NAME.search(k) for k in fm):
+    if any(
+        k not in FIELDS
+        and k not in CLOSED
+        and not (audit and k == "clearance")
+        and ACCESS_NAME.search(k)
+        for k in fm
+    ):
         return "access_unknown"
-    if not body.strip() or "\x00" in body or "<!-- mdcg-enc:" in body.casefold():
-        return "sealed_or_empty"
     return ""
 
 
@@ -158,18 +180,30 @@ class Consent:
         for item in items:
             check(
                 type(item) is dict
-                and set(item) - {"attestation", "eligibility"}
+                and set(item) - {"attestation", "eligibility", "custody"}
                 == {"id", "sha256", "old"}
                 and short(item["id"], 256)
                 and type(item["sha256"]) is str
                 and SHA.fullmatch(item["sha256"])
                 and type(item["old"]) is dict
                 and item["old"].keys() == set(OLD)
-                and all(declared(v) for v in item["old"].values()),
+                and all(
+                    declared(v) or ("custody" in item and v is None)
+                    for v in item["old"].values()
+                ),
                 "item",
             )
             if "eligibility" in item:
                 check(declared(item["eligibility"]), "eligibility")
+            if "custody" in item:
+                check(
+                    scope == "session:" + actor.session
+                    and "attestation" not in item
+                    and any(v is None for v in item["old"].values())
+                    and declared(item["custody"])
+                    and "eligibility" in item,
+                    "custody",
+                )
             if "attestation" in item:
                 check(
                     scope.startswith("session:") and declared(item["attestation"]),
@@ -182,7 +216,7 @@ class Consent:
 
     def origin(self, fm):
         """功能名：逐件核对旧归属。适用条件：摘要与旧号唯一且未被保护规则拦截。
-        子功能：拒绝已声明身份冲突，缺值仅准逐件独立归属见证后限制在当前私有会话。
+        子功能：拒绝已声明身份冲突，缺值需逐件见证归属或受限保管，只交给指定会话。
         不适用条件：替换旧记录中的未知项、默认指派给当前账户或对全项目放宽。
         """
         item = self.items[fm["id"]]
@@ -198,9 +232,14 @@ class Consent:
                 and (not value.strip() or value.strip().casefold() in PLACEHOLDERS)
             ):
                 missing.append(k)
+                if "custody" in item:
+                    check(old[k] is None, "identity_conflict")
             else:
                 check(declared(value) and value == old[k], "identity_conflict")
-        check(not missing or "attestation" in item, "unresolved_owner")
+        check(
+            not missing or "attestation" in item or "custody" in item,
+            "unresolved_owner",
+        )
         for key_name, canonical in (
             ("dsh_session_uuid", "session"),
             ("project", "workspace"),
@@ -214,4 +253,5 @@ class Consent:
             attestation=item.get("attestation"),
             eligibility=item.get("eligibility"),
             protection_source=self.protection_source,
+            **({"custody": item["custody"]} if "custody" in item else {}),
         )

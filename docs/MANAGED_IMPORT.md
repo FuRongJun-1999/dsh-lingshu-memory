@@ -36,7 +36,7 @@ flowchart TD
 }
 ```
 
-- `stamp` 取当前签发版本摘要，`readers` 必须恰好等于当前范围名单。`old` 是独立核对的旧归属。与已知归属冲突直接拒绝。缺失或占位时仅允许 `session:当前会话`，每件另给独立归属见证引用 `attestation`。旧原值和缺失字段原样保留，不能按批次猜测。
+- `stamp` 取当前签发版本摘要，`readers` 必须恰好等于当前范围名单。`old` 是独立核对的旧归属。与已知归属冲突直接拒绝。缺失或占位时仅允许 `session:当前会话`。能够独立证实旧归属时每件给出 `attestation`。只核清现时保管资格时，改按[受限保管](#保持过去的身份未知)保留空值。旧原值和缺失字段原样保留，不能按批次猜测。
 - 缺显式保护声明时，需核实实际使用了[对应保护规则](MIGRATION_ACCESS.md)，批准单顶层另给 `protection_source`，取 `lingshu.plugins.legacy_fields.PROTECTION_SOURCE`。现有规则只处理能够确定为非保护的公开或内部材料。私人、秘密、密级不明、受保护、自我、身份锚点、密文、已撤回及其明确依赖继续暂缓。已知撤回不因另见恢复动作而解除。
 - 缺少增写日志或旧证明，保留 `unknown` 或缺口。出现无法定位的异常事件时，还须逐件提供独立核对现时读取资格的依据引用 `eligibility`。这两种引用都要求持有人事先核实，不可自拟占位。已知禁止项不能被它们覆盖。未知字段原样留存，无法判断的权限字段暂缓。
 
@@ -55,7 +55,7 @@ python -m lingshu.managed_import rollback HOST --ticket 计划号
 
 `apply` 可省 `--stop-after`。`STAGED` 只表示若干批已经提交。`READY` 表示全部原件已核、可以按权限读取。`MATCHED` 表示重建的计划与各迁入初版相符，`later_writes` 另计有修订的件数。`RECHECK` 表示操作未确认，核对版本、清单、授权及原票后重试。不要在中断后推断已写入零件。
 
-按旧域和旧号用 `lingshu.plugins.legacy_authority.record_id` 计算稳定新号。用 `Records.get` 和 `Records.search` 查日常版本。`Records.original` 只在当前版本仍可交付时返回未经改写的 `raw` 字节、旧号、摘要、旧文件位置与原行定位。旧条件、反证、时间、角色以及无法解释的字段都保留在原始头部，原始依据永远按未验证旧件显示。前像、日志和外部文档仍在原保管边界，未自动展开。受管库记录迁入获知时间，不把它冒充为原事件时间。
+已确认旧域的资料按旧域和旧号用 `lingshu.plugins.legacy_authority.record_id` 计算稳定新号。用 `Records.get` 和 `Records.search` 查日常版本。`Records.original` 只在当前版本仍可交付时返回未经改写的 `raw` 字节、旧号、摘要、旧文件位置与原行定位。旧条件、反证、时间、角色以及无法解释的字段都保留在原始头部，原始依据永远按未验证旧件显示。前像、日志和外部文档仍在原保管边界，未自动展开。受管库记录迁入获知时间，不把它冒充为原事件时间。
 
 `rollback` 需要仍有迁入权的原会话，整单停止交付。已迁入的原件、版本、计划号和旧号占位仍在，不会物理删除或自动再激活。有后续提交时先人工交接，不能覆盖。真实切换仍依[切换手册](MIGRATION_READINESS.md)另获批准。
 
@@ -77,3 +77,22 @@ if result["status"] == "REBUILD_REQUIRED":
 ```
 
 这项维护需要顺序核对整户版本。安排在停止并发业务的维护时段进行，先备份，再检查，失败整体回退。验证方式为 `python -m unittest discover -s tests -p test_managed_index.py`。合成试验中，错误状态列不能把未验证内容作为已验证交付，旧目录能补列，原件损坏时不会写入部分修复。
+
+## 保持过去的身份未知
+
+旧资料缺旧域、所有者等值时，不可用今天的账户填空。通常由保管人另查旧归属。确实无法补齐，但持有人已经逐件核实当前阅读资格并同意指定会话保管时，可在批准单中将 `scope` 设为 `session:s`、`session` 设为 `s`、`readers` 设为 `["s"]`。会话须单独获该范围的 `import`。每项填明保管决定 `custody` 与现时资格 `eligibility` 的独立引用。两者都由可信宿主核实，禁止自动生成。示意如下。
+
+```json
+{
+  "id": "sample-2", "sha256": "...",
+  "old": {"tenant": null, "owner": null, "session": "before",
+          "workspace": null, "actor": "agent"},
+  "custody": "custody-list-4-item-2", "eligibility": "eligibility-check-2"
+}
+```
+
+已知字段必须与原件一致。只有原件缺失或明确为占位的值才可用 `null`。保管和归属见证互斥。若原件头部缺行为人、仅增写日志有声明，记录 `history_attribution`、字段名及增写行坐标，不据此自动认领。两行有不同声明或与已知归属矛盾时，仍按 `audit_identity` 暂缓。未确认身份的读者仍然没有权限。保护、密级、同号撤回、明确历史冲突等限制继续生效。旧域缺失时独立分配 `u-` 编号，保留旧号，同一账户不得换域重新导入同号资料。原件状态和持有人决定仍可追溯，旧域已知时沿用原编号算法。
+
+核对整份清单内的增写审计。即使没有选入上游原件，若其日志含明确保护、高密级、身份层或无法辨别的访问限制，也应将它列为 `audit_restriction`，依赖它的内容一并暂缓。写入人的 `clearance` 不改变原件本身的密级。
+
+本路径的列表和按号查询返回 `attribution=unknown`、`restricted_to_session=true`。即使同一主体也不能换会话查看。指定审阅人以后可就内容单独登记依据，核准不补造历史归属、不转为共享。执行 `python -m unittest discover -s tests -p test_managed_custody.py` 验收。合成演练中，旧身份空值保持原状，显式查证能读，未经核准的自动调阅为空。缺授权、混入受保护资料、跨会话、同号撤回与更换归属重投均被拒绝。
