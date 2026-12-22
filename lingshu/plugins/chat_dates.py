@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import re
 from calendar import monthrange
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import date, timedelta
 
 from framework.date_hint import date_hint
+
+from ._negation import DIRECT_DENIAL
 
 # 由宿主提供纯历法换算。整数参数依次为普通农历年、月、日。
 Lunar = Callable[[int, int, int], date | None]
@@ -138,7 +140,7 @@ _DOUBT = re.compile(
     r"不一定|说不准|可能|还没定|还没说好|改天|大概|考虑|要不要|没准|原来以为|之前以为|本来|打个比方|假如"
 )
 _VOID = re.compile(
-    r"取消|不去了|不去啦|作废|算了吧|不用.{0,4}提醒|别再.{0,4}提|不必.{0,3}提|不要.{0,2}提醒|别提醒|不再.{0,3}提醒|先不定|不算数|不约了|不用去了|不去了|不办了|不说了"
+    r"取消|不去了|不去啦|作废|算了吧|不用.{0,4}提醒|别再.{0,4}提(?!前到)|不必.{0,3}提(?!前到)|不要.{0,2}提醒|别提醒|不再.{0,3}提醒|先不定|不算数|不约了|不用去了|不去了|不办了|不说了"
 )
 _ACK = re.compile(
     r"提醒你|替你记|我记下|记在.{0,4}日历|我记住|我会提|给你记|到时.{0,4}提|记着了|记下了"
@@ -146,38 +148,45 @@ _ACK = re.compile(
 
 
 _MOVE = re.compile(
-    r"(?P<unconfirmed>(?:不(?:要|用|会|能|该|得|想|必|可以?|许|准|允许|是|打算)?|"
-    r"没(?:有|能)?|未(?:能|曾)?|别|无法|并非|禁止|严禁|能否|是否(?:能|可以)?|要不要)(?:再)? *)?"
-    r"(?:改到|改成|改在|改为|推到|延到|挪到|换到|提前到|改期到|[预改]?约到)[ \t]*"
+    rf"(?P<unconfirmed>(?:{DIRECT_DENIAL}|不(?:拒绝|禁止)|能否|是否(?:能|可以)?|要不要)(?:再)? *)?"
+    r"(?:改到|改成|改在|改为|推到|延到|挪到|换到|提前到|改期到|[预改]?约到|(?P<undated>改期(?!到)))[ \t]*"
 )
 _MOVED = re.compile(_MOVE.pattern + r"$")
 _CORRECTION = re.compile(r"其实|改|记错|不是|以为|才对")
 _PERIOD = re.compile(r"下+个?(?:月|周|星期|礼拜)|明年|后年")
+_QUESTION = re.compile(
+    r"[^。，,；;！!?？\n]{0,14}(?:[?？]|[吗呢么](?=[。，,；;！!?？\s]|$))"
+)
 
 
 def cancelled(user: str, start: int) -> bool:
     """功能名：核对原约取消。适用条件：日期已定位。
-    子功能：排除否认或待确认的新日期，明确改期后只核对新约是否取消。不适用条件：不猜测省略日期。
+    子功能：排除被拒或仍在询问的新日期，明确改期后只核对新约是否取消。不适用条件：不猜测省略日期。
     """
     moved = _MOVED.search(user, 0, start)
-    if moved and moved["unconfirmed"]:
+    if moved and not _has_target(user, moved):
         return True
     return bool(_VOID.search(user, moved.start() if moved else 0))
 
 
 def _has_target(user: str, move: re.Match) -> bool:
     """功能名：识别明确改期。适用条件：已定位改动动词。
-    子功能：同轮取日期、跨轮复查共用否定和目标时标判断。
+    子功能：核对前置否定及日期所在短句的疑问语气，同轮、跨轮共用结果。
     不适用条件：“改到下周”可停用旧日，不能据此编出具体日期。
     """
-    return not move["unconfirmed"] and any(
-        p.match(user, move.end()) for p in (_WHEN, _TIMES, _PERIOD)
-    )
+    if move["unconfirmed"]:
+        return False
+    for pattern in (_WHEN, _TIMES, _PERIOD):
+        target = pattern.match(user, move.end())
+        if target:
+            return not _QUESTION.match(user, target.end())
+    # “已改期”足以停用旧约。“改期了吗”既不产生新日期也不停用旧约。
+    return bool(move["undated"]) and not _QUESTION.match(user, move.end())
 
 
-def date_changes(user: str):
+def date_changes(user: str) -> Iterator[re.Match]:
     """功能名：定位后续轮的改期。适用条件：已获准回看的用户发言。
-    子功能：保留局部匹配位置供调用者复查事项关联。不适用条件：不能据此直接撤销其他事项。
+    子功能：过滤否定和问句，保留位置供调用者复查关联。不适用条件：不能据此直接撤销其他事项。
     """
     for move in _MOVE.finditer(user):
         if _has_target(user, move):
@@ -203,13 +212,13 @@ def _replaced(user: str, end: int) -> bool:
 def _mentions(user: str, origin: date, assistant: str = "") -> tuple[Mention, ...]:
     """功能名：为原话建立日历候选。
     适用条件：可读且仍符合用途的单轮对话。
-    子功能：取出时标，排除已替换日期与超出两周或两月的连续“下”字，保留原话及偏移。
+    子功能：取出时标，复核改期是否确认，排除已替换日期和超出支持范围的连续“下”字。
     不适用条件：不确认约定，不登记提醒，不处理外部操作或自动通知。
     """
     best = {}
     # “原定”搭配“不改到”不能触发泛化的“改口”规则。
     corrected = _CORRECTION.search(user) and _CORRECTION.search(
-        _MOVE.sub(lambda m: "" if m["unconfirmed"] else m[0], user)
+        _MOVE.sub(lambda m: m[0] if _has_target(user, m) else "", user)
     )
     for m in _WHEN.finditer(user):
         # 不从“下下下周/月”中途截取成“下下周/月”。

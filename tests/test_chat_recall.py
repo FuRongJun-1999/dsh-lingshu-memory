@@ -89,6 +89,40 @@ class DateCues(unittest.TestCase):
                     [date(2026, 1, d) for d in days],
                 )
 
+    def test_refused_or_questioned_moves(self):
+        """功能名：保留没有明确改期的原约。适用条件：已知原日，另有直接拒绝或问句。
+        子功能：对照同轮和后续轮，分别核对两个日期，限定疑问范围。
+        不适用条件：不判定隐含语气或远处的指代。
+        """
+        origin = date(2026, 1, 1)
+        for change in (
+            "拒绝改到1月4号",
+            "不应该改到1月4号",
+            "不可能改到1月4号",
+            "拒绝改期",
+            "改期了吗",
+            "别再提前到1月4号",
+            "不要提前到1月4号",
+            "不愿意改期到1月4号",
+            "切勿改到1月4号",
+            "勿改到1月4号",
+            "改到1月4号了吗？",
+            "改期到1月4号吗",
+            "改到1月4号？",
+            "换到1月4号下午可以吗？",
+        ):
+            with self.subTest(change=change):
+                text = f"原定1月2号开会，{change}，提醒我"
+                self.assertEqual([m.on.day for m in cues(text, origin)], [2])
+                chat = opened(APPOINTMENT, Turn(16, WHEN, "星桥面试" + change))
+                old = chat.review(KEY, HELLO, now=NOW)
+                self.assertEqual([m.turn for m in old.reminders], [11])
+                self.assertFalse(
+                    chat.review(KEY, HELLO, now=NOW + timedelta(days=2)).reminders
+                )
+        confirmed = "原定1月2号开会，已改到1月4号。你能提醒我吗？"
+        self.assertEqual([m.on.day for m in cues(confirmed, origin)], [4])
+
     def test_moved_reminder_reaches_the_new_day_only(self):
         """功能名：检查日期进入提醒的实际路径。适用条件：同一事项由原轮改期。
         子功能：问候时核对旧日沉默和新日原件，逐种验证改期动词。

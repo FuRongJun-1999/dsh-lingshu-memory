@@ -16,6 +16,7 @@ class DiaryRecall:
     packet: Recall
     sources: tuple[tuple[int, str], ...]
     omitted_format: int = 0
+    omitted_order: int = 0
 
 
 def review_diary(
@@ -30,7 +31,7 @@ def review_diary(
 ) -> DiaryRecall:
     """功能名：从明确归属于用户的日记版本主动联想。
     适用条件：宿主已认证当前读者并给出同一会话内的用户轮号、确切版本和事项。
-    子功能：核对双时间和完整依据，逐件统计可读但格式不合的日记，交付前复查快照并附来源。
+    子功能：核对双时间和完整依据，分别计数格式不合与时间倒退的可读件，复查快照后按原轮交付。
     不适用条件：不能自动认领消息，不重定向到新版，不从助手回复或受争议材料推断用户事实。
     """
     check(type(scope) is Scope and scope == engine.scope, "scope")
@@ -52,6 +53,8 @@ def review_diary(
     rows = []
     refs = {}
     omitted = 0
+    out_of_order = 0
+    previous = None
     for n, ident in originals:
         if ident not in readable:
             continue
@@ -65,11 +68,16 @@ def review_diary(
             continue
         row = Turn(n, note.occurred.isoformat(), note.body)
         try:
-            checked_turn_time(row)
+            instant = checked_turn_time(row)
         except ValueError:
             # 不截断长文，避免把末尾的否定或更正丢掉。
             omitted += 1
             continue
+        # 宿主的原始轮号优先。只和上一件已接收的绝对时刻比较，不重排或改写日记。
+        if previous is not None and instant < previous:
+            out_of_order += 1
+            continue
+        previous = instant
         rows.append(row)
         refs[n] = ident
     window = Conversation(view.head)
@@ -79,5 +87,9 @@ def review_diary(
     )
     engine.validate(view)
     return DiaryRecall(
-        view.head, result, tuple((n, refs[n]) for n in result.used_turns), omitted
+        view.head,
+        result,
+        tuple((n, refs[n]) for n in result.used_turns),
+        omitted,
+        out_of_order,
     )
