@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 
 from lingshu.graph_review import inspect
 from lingshu.kernel import Change, Ledger, Note, Scope
+from lingshu.plugins.graph_format import finite_number
 
 
 def digest(data):
@@ -90,6 +91,13 @@ class GraphReview(unittest.TestCase):
         self.assertEqual(before, [p.read_bytes() for p in files])
         self.assertEqual(result["migration"], "blocked")
         return result
+
+    def test_finite_number_rejects_huge_int_without_raising(self):
+        """功能名：超大整数只判为非有限。适用条件：旧图时间或权重字段。子功能：逐行核对不被溢出打断。不适用条件：不判断数值语义范围。"""
+        self.assertFalse(finite_number(10**400))
+        self.assertTrue(finite_number(10**30))
+        self.assertFalse(finite_number(float("inf")))
+        self.assertFalse(finite_number(True))
 
     def test_no_payload_and_no_implicit_permission(self):
         result = self.run_case()

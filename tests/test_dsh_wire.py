@@ -66,6 +66,10 @@ class ToolBoundary(unittest.TestCase):
         for exc in (Rejected("stale_access"), OSError("本地原因"), TypeError("字段")):
             invoke.side_effect = exc
             self.assertEqual(wire.respond(invoke, allowed, "memory_read", args), denied)
+        invoke.side_effect = None
+        for result in ({"x": float("nan")}, {"x": float("inf")}, [1, 2]):
+            invoke.return_value = result
+            self.assertEqual(wire.respond(invoke, allowed, "memory_read", args), denied)
 
     def test_flags(self):
         """功能名：确认宿主显式传入布尔写入开关。

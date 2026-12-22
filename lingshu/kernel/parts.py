@@ -458,7 +458,10 @@ class Engine:
         changes = build(EditBasis(log, view, known, False))
         check(log.head == expected, "stale_snapshot")
         check(prior["status"] == "unknown", "token_conflict")
-        return self.submit(changes, expected=expected, token=token, known=known)
+        receipt = self.submit(changes, expected=expected, token=token, known=known)
+        # 准备期间同令牌已被抢先提交时，重复载入仍应拒绝而非返回成功回执。
+        check(not receipt.duplicate, "token_conflict")
+        return receipt
 
     def submit_edit(
         self,
