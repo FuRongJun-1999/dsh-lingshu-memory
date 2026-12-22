@@ -64,6 +64,7 @@ EXACT = {
     "lingshu.history_scan": "session",
     "lingshu.legacy_network": "launcher",
     "lingshu.legacy_import": "launcher",
+    "lingshu.managed_import": "launcher",
     "lingshu.import_run": "session",
     "lingshu.network_scan": "session",
     "lingshu.partition_scan": "session",

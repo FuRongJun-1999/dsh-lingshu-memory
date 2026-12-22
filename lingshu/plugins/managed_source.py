@@ -1,0 +1,217 @@
+"""旧原件的交付条件与持有人逐件决定。未验证只降低采信资格，绝不代替权限。"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from ..kernel.ledger import digest
+from ..kernel.model import check, key, short
+from .legacy_authority import OLD, SHA
+from .legacy_fields import ACTIVE, FIELDS, PROTECTION_SOURCE, protection
+
+PLACEHOLDERS = ("*", "unattributed", "unassigned", "unknown", "null")
+CLOSED = frozenset(
+    (
+        "deleted",
+        "deleted_at",
+        "withdrawn",
+        "withdrawn_at",
+        "revoked",
+        "revoked_at",
+        "forgotten",
+        "forgotten_at",
+        "tombstone",
+        "retired",
+        "retracted",
+        "retracted_at",
+        "archived",
+        "archived_at",
+        "trashed",
+        "superseded_by",
+        "consolidated_into",
+    )
+)
+ACCESS_NAME = re.compile(
+    r"private|protected|sensitivity|secret|security|access|acl|sealed|encrypt|"
+    r"permission|visibility|owner|identity|audience|tenant|reader|restrict|"
+    r"revok|withdraw|forget|delet|tombstone|redact|lifecycle|privacy|clearance|"
+    r"grant|session|workspace|(?:^|_)scope|classified|confidential",
+    re.I,
+)
+
+
+def declared(value):
+    """功能名：识别具体身份。适用条件：旧头部和持有人决定。
+    子功能：排除空值、占位、通配符和首尾空白。不适用条件：从别名猜测持有人。
+    """
+    return (
+        short(value, 256)
+        and value.strip() == value
+        and value.casefold() not in PLACEHOLDERS
+    )
+
+
+def content(raw):
+    """功能名：分离展示正文。适用条件：已解析旧头部的完整原件。
+    子功能：只移除头部分隔，保留正文换行。不适用条件：据此重写原件。
+    """
+    sep = re.search(rb"\r?\n---\r?\n", raw)
+    check(sep is not None, "header")
+    return raw[sep.end() :].decode("utf8")
+
+
+def barrier(layer, fm, body):
+    """功能名：识别禁止自动交付的原件。适用条件：已解析的当前层。
+    子功能：检查密级、保护、撤回、身份边界及密文标记。缺少旧验证记录不影响此判定。
+    不适用条件：确认可读身份、解释正文自然语言或推断旧条件已经满足。
+    """
+    if layer not in ACTIVE or fm.get("layer") != layer:
+        return "layer"
+    if fm.get("sensitivity") not in ("public", "internal"):
+        return "sensitivity"
+    if (
+        protection(fm) not in ("clear", "undeclared")
+        or fm.get("grantor")
+        or fm.get("grantee")
+    ):
+        return "protection"
+    if fm.get("untrusted", False) is not False or fm.get("untrusted_markers"):
+        return "untrusted"
+    if (
+        fm.get("lifecycle_state", "active") != "active"
+        or any(fm.get(k) is not None and fm[k] is not False for k in CLOSED)
+        or fm.get("status", "active") != "active"
+    ):
+        return "inactive"
+    if any(k not in FIELDS and k not in CLOSED and ACCESS_NAME.search(k) for k in fm):
+        return "access_unknown"
+    if not body.strip() or "\x00" in body or "<!-- mdcg-enc:" in body.casefold():
+        return "sealed_or_empty"
+    return ""
+
+
+@dataclass(frozen=True, repr=False)
+class Consent:
+    """按冻结清单、当前授权和原件字节固定的一份离线决定。"""
+
+    scope: str
+    owner_ref: str
+    items: dict
+    protection_source: str | None
+
+    @classmethod
+    def read(cls, data, manifest, actor, policy):
+        """功能名：核对持有人授权单。适用条件：宿主另行核过决定来源和文件摘要。
+        子功能：固定范围、签发版、名单、来源、旧号和完整文件摘要。不适用条件：自行签发授权或从可读推断可写。
+        """
+        check(
+            type(data) is dict
+            and data.keys() - {"protection_source"}
+            == {
+                "format",
+                "manifest",
+                "account",
+                "subject",
+                "session",
+                "stamp",
+                "scope",
+                "readers",
+                "owner_ref",
+                "items",
+            }
+            and data["format"] == "managed-consent/1"
+            and data["manifest"] == manifest,
+            "consent",
+        )
+        check(
+            data["stamp"] == actor.stamp
+            and data["account"] == actor.account
+            and data["subject"] == actor.subject
+            and data["session"] == actor.session,
+            "binding",
+        )
+        source = data.get("protection_source")
+        check(
+            source in (None, PROTECTION_SOURCE) and declared(data["owner_ref"]),
+            "consent",
+        )
+        scope = data["scope"]
+        check(type(scope) is str and actor.allowed(policy, scope, "import"), "access")
+        listed = data["readers"]
+        members = (
+            {actor.session}
+            if scope.startswith("session:")
+            else set(policy.audiences[scope])
+        )
+        check(
+            type(listed) is list
+            and all(map(key, listed))
+            and set(listed) == members
+            and len(members) == len(listed),
+            "readers",
+        )
+        items = data["items"]
+        check(type(items) is list and 1 <= len(items) <= 100_000, "selection")
+        chosen = {}
+        seen = set()
+        for item in items:
+            check(
+                type(item) is dict
+                and set(item) - {"attestation", "eligibility"}
+                == {"id", "sha256", "old"}
+                and short(item["id"], 256)
+                and type(item["sha256"]) is str
+                and SHA.fullmatch(item["sha256"])
+                and type(item["old"]) is dict
+                and item["old"].keys() == set(OLD)
+                and all(declared(v) for v in item["old"].values()),
+                "item",
+            )
+            if "eligibility" in item:
+                check(declared(item["eligibility"]), "eligibility")
+            if "attestation" in item:
+                check(
+                    scope.startswith("session:") and declared(item["attestation"]),
+                    "attestation",
+                )
+            check(item["id"] not in chosen and item["sha256"] not in seen, "duplicate")
+            seen.add(item["sha256"])
+            chosen[item["id"]] = item
+        return cls(scope, data["owner_ref"], chosen, source)
+
+    def origin(self, fm):
+        """功能名：逐件核对旧归属。适用条件：摘要与旧号唯一且未被保护规则拦截。
+        子功能：拒绝已声明身份冲突，缺值仅准逐件独立归属见证后限制在当前私有会话。
+        不适用条件：替换旧记录中的未知项、默认指派给当前账户或对全项目放宽。
+        """
+        item = self.items[fm["id"]]
+        if protection(fm) == "undeclared":
+            check(self.protection_source == PROTECTION_SOURCE, "undeclared_protection")
+        old = item["old"]
+        missing = []
+        for k in OLD:
+            value = fm.get(k)
+            if (
+                value is None
+                or type(value) is str
+                and (not value.strip() or value.strip().casefold() in PLACEHOLDERS)
+            ):
+                missing.append(k)
+            else:
+                check(declared(value) and value == old[k], "identity_conflict")
+        check(not missing or "attestation" in item, "unresolved_owner")
+        for key_name, canonical in (
+            ("dsh_session_uuid", "session"),
+            ("project", "workspace"),
+        ):
+            if fm.get(key_name) is not None:
+                check(fm[key_name] == old[canonical], "identity_conflict")
+        return dict(
+            owner_ref=self.owner_ref,
+            decision=digest(item),
+            missing=missing,
+            attestation=item.get("attestation"),
+            eligibility=item.get("eligibility"),
+            protection_source=self.protection_source,
+        )

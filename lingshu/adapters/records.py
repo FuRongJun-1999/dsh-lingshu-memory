@@ -123,6 +123,35 @@ class Records:
             )
             return _commit(identity["id"], entry, version, False)
 
+    def original(self, rid: str) -> dict:
+        """功能名：按当前资格查旧原件。适用条件：可读的旧来源记录。
+        子功能：重验整单可见性、撤回、当前读者及原始字节摘要，返回未改写字节和历史坐标。
+        不适用条件：把原件上的旧验证标记继承为新版核准、读取前像或追踪外部链接。
+        """
+        from hashlib import sha256
+
+        check(key(rid), "identifier")
+        with transaction(self.home, self.actor) as (db, policy):
+            ident, _, head = current(db, self.actor, policy, rid)
+            check(ident["origin"] == "legacy", "unavailable")
+            raw = db.execute(
+                "SELECT original FROM records WHERE id=?", (rid,)
+            ).fetchone()[0]
+            check(
+                type(raw) is bytes and sha256(raw).hexdigest() == ident["source"],
+                "integrity",
+            )
+            return dict(
+                id=rid,
+                version=head,
+                old_id=ident["old_id"],
+                source=ident["source"],
+                legacy=ident["legacy"],
+                raw=raw,
+                verification="unverified",
+                use="reference_only",
+            )
+
     def get(self, rid: str, *, version: str | None = None) -> dict:
         """功能名：读取当前或指定旧版。适用条件：仍有当前原件读取资格。
         子功能：先核最新撤回，再按编号与版次精确定位，历史版本始终只供参考。

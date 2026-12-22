@@ -203,6 +203,19 @@ def present(identity: dict, entry: dict, version: str, *, detail=False) -> dict:
         "known_at": entry["at"],
         "source": identity.get("source") or digest(identity),
     }
+    if origin == "legacy":
+        legacy = identity["legacy"]
+        result["old_id"] = identity["old_id"]
+        result["history"] = legacy["history"]
+        result["issues"] = legacy["issues"]
+        if detail:
+            result["legacy"] = dict(
+                layer=legacy["layer"],
+                classification=legacy["classification"],
+                protection=legacy["protection"],
+                history_gaps=legacy["history_gaps"],
+                missing=legacy["origin"]["missing"],
+            )
     if detail:
         result["review"] = entry["review"]
         result["action"] = entry["action"]

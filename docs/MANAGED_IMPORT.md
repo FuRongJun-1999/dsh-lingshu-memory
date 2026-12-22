@@ -1,0 +1,62 @@
+# 把旧原件作为未验证记忆迁入
+
+先按[受管账户说明](MANAGED_MEMORY.md)初始化独立试验账户。受管原件和新写入共用 `Records`，可以查阅、订正、撤回和人工审阅。`legacy_import` 的首笔转述与 P4 查档仍可独立复核。这里不需要旧服务启动，也不沿用旧版的“已验证”资格。
+
+```mermaid
+flowchart TD
+    A[静止副本和外部清单] --> B[核对全部字节及跨批历史]
+    B --> C{保护 撤回 身份冲突}
+    C -->|有| H[暂缓 保留原件]
+    C -->|无| D{持有人逐件批准及当前迁入权}
+    D -->|不足| H
+    D -->|齐备| E[分批提交 暂不交付]
+    E --> F{全部批次与原件相符}
+    F -->|中断| E
+    F -->|通过| G[可读 未验证 仅供查证]
+    G -->|无后续修订| I[整单撤销可见性]
+    G -->|核对依据| J[只核准本版]
+```
+
+## 获取可复核的计划
+
+1. 在库外保管[外部清单及其摘要](FROZEN_PLAN.md)。操作员按持有人授权只读静止副本。`inspect` 不打开目标账户，按目录和拒绝原因计数，`requires_consent` 是待核上限。`conditions` 是可交叠的缺项统计。所有命令只向标准输出给出摘要、计数和状态，切换标记始终为 `BLOCK`。
+2. 在签发名单的 `rights` 中给相应会话单独配置 `import`。核实持有人批准来源，独立固定批准文件的摘要。下例为合成结构，省略处均须换成实值。批准文件含身份，只能离线受控保管。文件摘要检查内容一致性，审批资格由宿主核实。
+3. 使用 `dry-run`。`DEFER` 按原因返回，整份批准单零写入。`PLANNED` 返回计划号。批准文件、清单、批大小、授权版、目标或内容改变均须重做预演。
+
+```json
+{
+  "format": "managed-consent/1", "manifest": "...",
+  "account": "demo", "subject": "author", "session": "s", "stamp": "...",
+  "scope": "project:P", "readers": ["s", "r"], "owner_ref": "approved-list-7",
+  "items": [{
+    "id": "sample-1", "sha256": "...",
+    "old": {"tenant": "domain", "actor": "agent", "owner": "owner",
+            "session": "before", "workspace": "site"}
+  }]
+}
+```
+
+- `stamp` 取当前签发版本摘要，`readers` 必须恰好等于当前范围名单。`old` 是独立核对的旧归属。与已知归属冲突直接拒绝。缺失或占位时仅允许 `session:当前会话`，每件另给独立归属见证引用 `attestation`。旧原值和缺失字段原样保留，不能按批次猜测。
+- 缺显式保护声明时，需核实实际使用了[对应保护规则](MIGRATION_ACCESS.md)，批准单顶层另给 `protection_source`，取 `lingshu.plugins.legacy_fields.PROTECTION_SOURCE`。现有规则只处理能够确定为非保护的公开或内部材料。私人、秘密、密级不明、受保护、自我、身份锚点、密文、已撤回及其明确依赖继续暂缓。已知撤回不因另见恢复动作而解除。
+- 缺少增写日志或旧证明，保留 `unknown` 或缺口。出现无法定位的异常事件时，还须逐件提供独立核对现时读取资格的依据引用 `eligibility`。这两种引用都要求持有人事先核实，不可自拟占位。已知禁止项不能被它们覆盖。未知字段原样留存，无法判断的权限字段暂缓。
+
+## 分批、复核与回退
+
+命令的路径均为本机绝对路径。`SOURCE` 表示 `--root 副本 --manifest 清单 --sha256 清单摘要`，`HOST` 表示 `--home 独立账户目录 --account 账户 --subject 主体 --session 会话`，`GRANT` 表示 `--approval 批准文件 --approval-sha256 批准摘要 --batch-size 256`。这些是命令模板中的参数组。只在已授权的隔离账户上执行。
+
+```text
+python -m lingshu.managed_import inspect SOURCE
+python -m lingshu.managed_import dry-run SOURCE HOST GRANT
+python -m lingshu.managed_import apply SOURCE HOST GRANT --ticket 计划号 --stop-after 2
+python -m lingshu.managed_import resume SOURCE HOST GRANT --ticket 计划号
+python -m lingshu.managed_import verify SOURCE HOST GRANT --ticket 计划号
+python -m lingshu.managed_import rollback HOST --ticket 计划号
+```
+
+`apply` 可省 `--stop-after`。`STAGED` 只表示若干批已经提交。`READY` 表示全部原件已核、可以按权限读取。`MATCHED` 表示重建的计划与各迁入初版相符，`later_writes` 另计有修订的件数。`RECHECK` 表示操作未确认，核对版本、清单、授权及原票后重试。不要在中断后推断已写入零件。
+
+按旧域和旧号用 `lingshu.plugins.legacy_authority.record_id` 计算稳定新号。用 `Records.get` 和 `Records.search` 查日常版本。`Records.original` 只在当前版本仍可交付时返回未经改写的 `raw` 字节、旧号、摘要、旧文件位置与原行定位。旧条件、反证、时间、角色以及无法解释的字段都保留在原始头部，原始依据永远按未验证旧件显示。前像、日志和外部文档仍在原保管边界，未自动展开。受管库记录迁入获知时间，不把它冒充为原事件时间。
+
+`rollback` 需要仍有迁入权的原会话，整单停止交付。已迁入的原件、版本、计划号和旧号占位仍在，不会物理删除或自动再激活。有后续提交时先人工交接，不能覆盖。真实切换仍依[切换手册](MIGRATION_READINESS.md)另获批准。
+
+**验证方式**　在仓库运行 `python -m unittest discover -s tests -p test_managed_import.py`。**运行表现**　合成 32 件，分 5 批，前 2 批提交后检索为空，续跑写入余下 18 件。逐件原件字节、旧验证隔离、损坏批次、越权和整批回退均有独立断言。单件上限 4 MiB，单批最多 4096 件且不超过 16 MiB，单份决定至多十万件且不超过 64 MiB，历史定位另限总数及单件容量。
