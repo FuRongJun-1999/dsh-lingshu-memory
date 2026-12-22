@@ -16,7 +16,7 @@ from .import_run import Batch, handoff, transfer, rollback, status
 from .kernel.ledger import canonical, digest, loads
 from .kernel.model import check, Rejected
 from .network_scan import network
-from .plugins.legacy_fields import category, ACTIVE, IDENTITY
+from .plugins.legacy_fields import category, ACTIVE, IDENTITY, LAYERS
 from .plugins.legacy_retained import RETAINED, header_of, identifier
 from .plugins.legacy_intake import Approval, original
 from .plugins.legacy_origin import Origin
@@ -55,7 +55,25 @@ def _check_copy(files, selected, issues):
             elif ident in selected:
                 issues["archive_collision"] += 1
         else:
-            frozen.checked(member)
+            # 改扩展名或 .md.tmp 伴随件不改变来源歧义：表头同号仍整批暂缓。
+            first = member.name.partition("/")[0]
+            companion = ".md.tmp" in member.name.lower()
+            raw = frozen.checked(member, MIB)
+            header = (
+                None
+                if layer in ACTIVE and member.name.lower().endswith(".md")
+                else header_of(raw)
+            )
+            ident = identifier(header)
+            if ident is not None and ident in selected and member.sha256 not in hashes:
+                issues[
+                    "identity_collision_or_unknown"
+                    if first in IDENTITY
+                    else "archive_collision"
+                ] += 1
+            elif companion or (first in LAYERS and header is not None):
+                if ident is None:
+                    issues["archive_key_unknown"] += 1
         if layer == "other_markdown":
             issues["unclassified_node"] += 1
         if member.sha256 in hashes:
