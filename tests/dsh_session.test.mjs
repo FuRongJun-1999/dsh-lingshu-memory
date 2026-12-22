@@ -705,8 +705,9 @@ function localHost(t, answer = () => "allowed-once", options = {}) {
   const head = '{"synthetic":true}', stamp = createHash("sha256").update(head).digest("hex");
   writeFileSync(join(home, "read-access.json"), JSON.stringify({ format: "issued-access/1", revision: 1, stamp }));
   writeFileSync(join(home, "read-access.head.json"), head);
-  const raw = JSON.stringify({ account: "example", format: "lingshu-dsh-binding/1", home,
-    recordScope: "session:A", session: "A", stamp, subject: "reader", write: false });
+  const { account = "example", subject = "reader", session = "A" } = options;
+  const raw = JSON.stringify({ account, format: "lingshu-dsh-binding/1", home,
+    recordScope: "session:" + session, session, stamp, subject, write: false });
   const host = { bindingFile: join(home, "private.lsbind"), python: process.execPath, write: false,
     bindingSha256: createHash("sha256").update(raw).digest("hex") };
   writeFileSync(host.bindingFile, raw);
@@ -715,7 +716,7 @@ function localHost(t, answer = () => "allowed-once", options = {}) {
     approve(req) { prompts.push(req); return answer(req); },
     envelope: { format: "lingshu-records/1", use: "reference_only", mode: "reviewed_only", hits: [] } });
   t.after(async () => { await f.unload(); rmSync(home, { recursive: true }); });
-  const agent = f.bind("A", "A");
+  const agent = f.bind(session, session);
   const signal = new AbortController().signal;
   /** 功能名：发本机命令。适用条件：合成智能体已登记。
    * 子功能：检查命令不记输入。不适用条件：模型调用。 */
@@ -748,6 +749,7 @@ test("本机连接仅由命令、本人原话与本轮审批共同开启，不�
   assert.equal(f.prompts.length, 1);
   assert.ok(!f.prompts[0].reason.includes("reader"));
   assert.ok(!JSON.stringify(f.prompts[0].displayReason).includes("private.lsbind"));
+  assert.ok(f.prompts[0].displayReason.zh.includes("example/reader"));
   assert.match((await f.command("status")).text, /只读/);
   await f.read(f.agent);
   const warmed = await f.manager.preload(f.agent, "场馆");
@@ -758,6 +760,25 @@ test("本机连接仅由命令、本人原话与本轮审批共同开启，不�
   await assert.rejects(async () => warmed());
   await f.read(f.agent);
   assert.equal(f.prompts.length, 2);
+});
+
+test("中英文审批卡上的长标识可折行，实际传输仍使用完整原值", async t => {
+  const account = "W".repeat(96), subject = "M".repeat(96), session = "8".repeat(96);
+  let started;
+  const f = localHost(t, undefined, { account, subject, session, open: args => { started = args; } });
+  await f.command("connect");
+  await f.turn();
+  const req = f.prompts[0];
+  for (const text of [req.displayReason.zh, req.displayReason.en]) {
+    assert.doesNotMatch(text, /[a-zA-Z0-9_.:/-]{17}/);
+    const plain = text.replaceAll("\u200b", "");
+    assert.ok(plain.includes(account + "/" + subject));
+    assert.ok(plain.includes("session:" + session));
+  }
+  assert.ok(!req.reason.includes(account));
+  await f.read(f.agent);
+  for (const original of [account, subject, session, "--record-scope=session:" + session])
+    assert.ok(started.includes(original));
 });
 
 test("拒绝、取消、无应答、异常和未知结果均不连接，不重试，不阻断本轮对话", async t => {

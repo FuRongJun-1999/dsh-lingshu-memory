@@ -46,6 +46,13 @@ function ceiling({ bindingFile, bindingSha256, write }) {
   return { session, grant: Object.freeze({ account, home, recordScope, stamp, subject, write }) };
 }
 
+/** 功能名：让审批卡上的长标识可折行。适用条件：已核过格式的账户、主体和范围。
+ * 子功能：每十六个字符之间给窄屏一个可选断行点，长标识仍可全部查看。
+ * 不适用条件：构造绑定文件、传输参数或用于比较身份。 */
+function displayId(value) {
+  return value.replace(/.{16}(?=.)/g, "$&\u200b");
+}
+
 /** 功能名：为已选定的会话装配连接命令。适用条件：独占本机，宿主能确认当前使用者并提供可信审批。
  * 子功能：核对原生注册对象，按申请、准入、确认三步绑定。断开、卸载与换版使待决申请失效。
  * 不适用条件：共享登录、自动同意审批、委派子会话、从快照继承连接或认证外部用户。 */
@@ -130,14 +137,16 @@ export function mountHost(ctx, modules, config) {
       if (!input || admitted?.id !== input.id || admitted.query !== input.query ||
           pending !== req || signal.aborted || agent.session !== req.live || !ready(agent)) return decision;
       const mode = grant.write ? "读写" : "只读";
+      const person = displayId(grant.account + "/" + grant.subject);
+      const scope = displayId(grant.recordScope);
       const outcome = await ctx.approval.request({
         agent, toolName: "lingshu-connect", signal: AbortSignal.any([signal, req.stop.signal]),
         reason: "Connect the current session to the operator-selected memory scope.",
         displayReason: {
-          en: "Connect " + grant.account + "/" + grant.subject + " to " + grant.recordScope +
+          en: "Connect " + person + " to " + scope +
             (grant.write ? " (read/write)" : " (read only)") +
             " for this live session until disconnected? Tool results can remain in chat history.",
-          zh: "允许当前会话以 " + grant.account + "/" + grant.subject + " 连接 " + grant.recordScope +
+          zh: "允许当前会话以 " + person + " 连接 " + scope +
             "（" + mode + "），持续到断开、撤权或本次会话结束？查到的内容可能保留在会话历史中。",
         },
       });
