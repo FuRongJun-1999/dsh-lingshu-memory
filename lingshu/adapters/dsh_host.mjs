@@ -127,8 +127,12 @@ export function mountHost(ctx, modules, config) {
   async function command(action, { agent, signal, rawInput }) {
     if (signal.aborted || rawInput.trim() || stopped) return denied;
     if (action === "disconnect") {
+      const own = pending?.agent === agent || failures.has(agent) ||
+        service.isRegistered(agent);
       await revoke(agent);
-      return { kind: "success", text: "已取消本会话的申请并断开灵枢连接。" };
+      return own
+        ? { kind: "success", text: "已取消本会话的申请并断开灵枢连接。" }
+        : { kind: "error", text: "本会话未连接，未断开其他会话。" };
     }
     const bound = service.isBound(agent);
     if (!ready(agent)) {

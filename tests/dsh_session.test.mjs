@@ -762,6 +762,21 @@ test("本机连接仅由命令、本人原话与本轮审批共同开启，不�
   assert.equal(f.prompts.length, 2);
 });
 
+test("错会话断开不报成功，也不影响已连接会话", async t => {
+  const f = localHost(t);
+  await f.command("connect");
+  await f.turn();
+  assert.match((await f.command("status")).text, /只读/);
+  const other = f.bind("B", "B");
+  const result = await f.command("disconnect", other);
+  assert.equal(result.kind, "error");
+  assert.match(result.text, /未断开其他会话/);
+  assert.match((await f.command("status")).text, /只读/);
+  await f.read(f.agent);
+  assert.equal((await f.command("disconnect")).kind, "success");
+  assert.equal((await f.command("disconnect")).kind, "error");
+});
+
 test("中英文审批卡上的长标识可折行，实际传输仍使用完整原值", async t => {
   const account = "W".repeat(96), subject = "M".repeat(96), session = "8".repeat(96);
   let started;
