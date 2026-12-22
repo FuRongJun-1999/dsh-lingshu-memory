@@ -9,6 +9,7 @@ const labels = {
   unknown_fields: '含旧版扩展字段', history_gaps: '历史有缺口', no_event: '无对应历史事件',
   incoming_challenge: '存在相反意见', counterevidence_review: '有反证记录',
   attribution_unknown: '旧归属未确认，限当前会话保管', history_attribution: '部分身份仅在旧审计中出现',
+  audit_session_missing: '旧增写审计未声明会话，限当前会话保管',
   attribution_attested: '归属另有见证', missing_target: '关联原件待查',
 };
 

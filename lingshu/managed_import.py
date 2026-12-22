@@ -18,7 +18,14 @@ from .plugins.legacy_events import GROUPS
 from .plugins.legacy_fields import ACTIVE, IDENTITY, category, protection
 from .plugins.legacy_graph import Network, shape
 from .plugins.legacy_retained import RETAINED, header_of, identifier, sidecar
-from .plugins.managed_source import Consent, barrier, content, declared, restriction
+from .plugins.managed_source import (
+    Consent,
+    barrier,
+    content,
+    declared,
+    readable_title,
+    restriction,
+)
 
 HOLD_FLAGS = {
     "withdrawal",
@@ -36,24 +43,34 @@ class Events:
     """只留选中原件的历史坐标。批外归属仅在本次核对时使用摘要。"""
 
     def __init__(self, selected):
-        """功能名：建立选件坐标表。适用条件：清单内唯一旧号。子功能：跟踪批内外冲突和选件事件。不适用条件：交付日志正文。"""
+        """功能名：建立选件坐标表。适用条件：清单内唯一旧号。
+        子功能：分开跟踪增写会话缺失、批内外冲突和选件事件。不适用条件：交付日志正文。
+        """
         self.selected = selected
         self.refs = defaultdict(list)
         self.audit_only = defaultdict(dict)
         self.conflicts = set()
+        self.session_missing = set()
         self.incomplete = set()
         self.restricted = set()
         self.count = 0
 
-    def _attribution(self, ref: str, row: dict) -> None:
+    def _attribution(self, ref: str, row: dict, *, addition: bool) -> None:
         """功能名：逐项核对历史归属。适用条件：能定位旧号的非轮换记录。
-        子功能：有审批的先比对旧声明，批外及保管缺项仅存摘要，两个相异声明必须暂缓。
-        不适用条件：不据单条审计授予归属或读取权。
+        子功能：旧增写的专用会话占位单列，保管缺项仅存摘要，两个相异声明必须暂缓。
+        不适用条件：从占位推定会话、据单条审计授予归属或读取权。
         """
         selected = self.selected.get(ref)
         for key in OLD:
             value = row.get(key)
             if value is None:
+                continue
+            if (
+                addition
+                and key == "session"
+                and value in ("unattributed", "unassigned")
+            ):
+                self.session_missing.add(ref)
                 continue
             if selected is not None:
                 old = selected["old"][key]
@@ -81,7 +98,7 @@ class Events:
 
     def record(self, group, row, member, line, sha):
         """功能名：定位历史原行。适用条件：扫描器已检查一行。
-        子功能：逐行核对限制与归属，忽略无原件的轮换记录，只保存选件坐标和动作。
+        子功能：逐行核对限制与归属，区分旧增写和其他动作，忽略无原件的轮换记录。
         不适用条件：采信旧验证标签或自动读取前像。
         """
         op, id_key, time, actions = GROUPS[group]
@@ -95,7 +112,7 @@ class Events:
         ref = row[id_key]
         if restriction(row, audit=True):
             self.restricted.add(ref)
-        self._attribution(ref, row)
+        self._attribution(ref, row, addition=group == "audit" and action == "add")
         if ref not in self.selected:
             return
         self.count += 1
@@ -140,7 +157,7 @@ def _candidate(layer, member, fm, raw, graph):
 
 def examine(files, consent=None):
     """功能名：复核全清单并计算候选上限。适用条件：冻结副本和已核清单。
-    子功能：逐文件核字节，汇合批内外同号、撤回、身份、依赖及审计异常，按固定类别平衡计数。
+    子功能：逐文件核字节，汇合批内外同号、撤回、身份、依赖及审计异常，单列会话占位计数。
     不适用条件：从汇总数字推断已经获得任何人的读取权限。
     """
     selected = consent.items if consent else {}
@@ -189,8 +206,13 @@ def examine(files, consent=None):
         units.append((ref, member, issue, missing, protection(fm) == "undeclared"))
     # 清掉没有对应当前原件的批外历史摘要，后续只需保存选件的单方声明。
     events.audit_only = {k: v for k, v in events.audit_only.items() if k in selected}
+    # 只有本单中另有当前资格依据、且仅准本会话保管的原件可解除这一项暂缓。
+    awaiting_custody = events.session_missing - {
+        ref for ref, item in selected.items() if "custody" in item
+    }
     blocked.update(
         retained
+        | awaiting_custody
         | graph.duplicates
         | events.conflicts
         | events.incomplete
@@ -208,6 +230,8 @@ def examine(files, consent=None):
     rejected = Counter()
     found = set()
     for ref, member, issue, missing, undeclared in units:
+        if ref in events.session_missing:
+            conditions["audit_session_missing"] += 1
         if ref in graph.duplicates:
             issue = "duplicate"
         elif ref in retained:
@@ -220,6 +244,8 @@ def examine(files, consent=None):
             issue = "history_hold"
         elif ref in history.nodes and history.nodes[ref].flags & HOLD_FLAGS:
             issue = "history_hold"
+        elif ref in awaiting_custody and not issue:
+            issue = "audit_session_missing"
         elif ref in affected and ref not in blocked:
             issue = "dependent_hold"
         if not issue and (unreadable or uncertain_copies):
@@ -304,7 +330,7 @@ def prepare(
     root, manifest, checksum, account, approval, approval_digest, *, batch_size=256
 ):
     """功能名：准备一批或多批受管原件。适用条件：持有人批准、已初始化独立账户。
-    子功能：核对完整副本并保留编号与历史缺口，按旧号和摘要锁定原文及计划。
+    子功能：保留旧号与审计缺口，按批准格式生成标题并锁定原件、版本及计划。
     不适用条件：公开原件、仅凭统计批准导入或把旧验证结果转成事实。
     """
     grant, policy = _consent(
@@ -362,15 +388,22 @@ def prepare(
         if events.audit_only.get(old_id):
             origin["audit_only"] = sorted(events.audit_only[old_id])
             flags.add("history_attribution")
+        if old_id in events.session_missing:
+            flags.add("audit_session_missing")
         if origin["missing"]:
             flags.add(
                 "attribution_unknown" if "custody" in origin else "attribution_attested"
             )
-        title = fm.get("title") or fm.get("function_name")
-        title = title if short(title, 96) else "旧库记录"
+        body = content(raw)
+        if grant.version == "managed-consent/2":
+            title, origin["title_source"] = readable_title(fm, body)
+        else:
+            # 旧版的标题已写入计划号，恢复与复核必须重现原值。
+            title = fm.get("title") or fm.get("function_name")
+            title = title if short(title, 96) else "旧库记录"
         evidence = dict(
             title=title,
-            start=len(raw) - len(content(raw).encode("utf8")),
+            start=len(raw) - len(body.encode("utf8")),
             manifest=checksum,
             path=member.name,
             bytes=member.size,
@@ -412,8 +445,8 @@ def prepare(
 
 def run(args):
     """功能名：选择只读核对或按票执行。适用条件：独立账户和明确命令。
-    子功能：检查无需身份，回退不依赖仍可读取旧副本，写入前重算计划号。
-    不适用条件：凭一个票号绕过当前授权或操作生产宿主。
+    子功能：写前全量重算，按需在同一次调用中重新打开账户复核落库原件，回退不依赖旧副本。
+    不适用条件：以同次落库复核证明外部副本在提交后仍未发生变化。
     """
     cmd = args.command
     if cmd == "inspect":
@@ -433,12 +466,29 @@ def run(args):
     if plan is None or cmd == "dry-run":
         return report
     check(args.ticket == plan.ticket, "ticket")
-    return plan.execute(cmd, stop_after=getattr(args, "stop_after", None))
+    result = plan.execute(cmd, stop_after=getattr(args, "stop_after", None))
+    if cmd in ("apply", "resume") and getattr(args, "verify_stored", False):
+        if result["status"] != "READY":
+            return dict(result, stored="PENDING")
+        try:
+            verified = plan.execute("verify")
+            check(
+                verified["status"] == "MATCHED"
+                and verified["ticket"] == result["ticket"]
+                and verified["batches"] == result["batches"],
+                "mismatch",
+            )
+        except (OSError, ValueError, OverflowError, KeyError, RuntimeError, TypeError):
+            # 提交已经完成。明确报告该事实，禁止将复查失败误报成零写入。
+            return dict(result, status="RECHECK", committed="READY", stored="RECHECK")
+        return dict(result, stored="MATCHED", later_writes=verified["later_writes"])
+    return result
 
 
 def main(argv=None):
     """功能名：受管迁入命令。适用条件：本地受信任操作员。
-    子功能：一次一份范围和持有人决定，仅给出固定字段。不适用条件：网络服务、签发授权和直接接收模型指令。
+    子功能：一次一份范围和持有人决定，区分同次落库核对和独立全量复验。
+    不适用条件：网络服务、签发授权和直接接收模型指令。
     """
     import json
 
@@ -462,10 +512,15 @@ def main(argv=None):
                 p.add_argument("--ticket", required=True)
             if name in ("apply", "resume"):
                 p.add_argument("--stop-after", type=int)
+                p.add_argument(
+                    "--verify-stored",
+                    action="store_true",
+                    help="整单提交后重新打开账本核对本次计划，不重扫外部副本",
+                )
     try:
         result = run(parser.parse_args(argv))
         print(json.dumps(result, ensure_ascii=True, sort_keys=True))
-        return int(result["status"] == "DEFER") * 2
+        return int(result["status"] in ("DEFER", "RECHECK")) * 2
     except (OSError, ValueError, OverflowError, KeyError, RuntimeError, TypeError):
         print('{"activation":"BLOCK","status":"RECHECK"}')
         return 2
