@@ -498,6 +498,40 @@ class ConsoleTests(TestCase):
             self.console.decide("approve " + third["ticket"])
         self.assertEqual(self.ask("state")["revision"], 2)
 
+    def test_two_approvals_racing_at_the_publication_lock(self):
+        """功能名：核对进锁前被其他终端抢先签发的提案。适用条件：两案共用一个底稿。
+        子功能：第一案生效，后一案收到换版提示，保留底层原请求重放。不适用条件：模拟多机写入。
+        """
+        first = self.approve()
+        change = draft()
+        change["rows"][0]["grants"]["project:P"] = []
+        pending = self.plan(change)
+        other = LocalAuthority(self.home, "demo", "lin", self.key)
+        competing = draft()
+        competing["rows"][1]["maintain"] = False
+        table, winner = other.preview(first["stamp"], competing)
+        publish = issued_access.issue
+
+        def publish_first(*args, **kwargs):
+            """功能名：控制签发顺序。适用条件：已完成锁外校验。
+            子功能：先提交另一份真实底稿。不适用条件：跳过签发器或伪造返回码。
+            """
+            with patch.object(issued_access, "issue", publish):
+                other.confirm(table, first["stamp"])
+            return publish(*args, **kwargs)
+
+        with patch.object(issued_access, "issue", publish_first):
+            with self.assertRaisesRegex(Rejected, "stale_access"):
+                self.console.decide("approve " + pending["ticket"])
+        result = self.ask("result", ticket=pending["ticket"])
+        self.assertEqual((result["status"], result["reason"]), ("failed", "stale_access"))
+        self.assertEqual(self.ask("state")["stamp"], winner["stamp"])
+        self.assertNotEqual(winner["stamp"], pending["stamp"])
+        replay = publish(
+            self.home, table, expected=first["stamp"], owner_key=self.key.read_bytes()
+        )
+        self.assertEqual(replay.stamp, winner["stamp"])
+
     def test_recover_only_the_approved_receipt(self):
         """功能名：在回执写入前中断。适用条件：首版和换版均有批准时的摘要。
         子功能：错误摘要、错误密钥、重复恢复均拒绝，只补同一版的回执。不适用条件：磁盘掉电或文件修复。

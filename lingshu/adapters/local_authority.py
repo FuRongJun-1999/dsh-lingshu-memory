@@ -183,6 +183,7 @@ class LocalAuthority:
             expected=stamp,
             owner_key=self._key,
             preview=True,
+            allow_replay=False,
             guard=self._guard,
         )
         view = dict(
@@ -240,6 +241,7 @@ class LocalAuthority:
             table,
             expected=expected,
             owner_key=self._key,
+            allow_replay=False,
             guard=before_publish,
         )
         self.mode = "manage"

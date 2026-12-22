@@ -313,6 +313,9 @@ def _access(a):
                 except Rejected as exc:
                     if str(exc) == "locked":
                         break
+                    if str(exc) == "stale_access":
+                        announce("授权已换版，本案未签发。请重新打开本机链接，核对新版本。")
+                        continue
                     announce(f"未签发，请核对提案和账户状态（{exc}）。")
                 except (OSError, RuntimeError):
                     announce(

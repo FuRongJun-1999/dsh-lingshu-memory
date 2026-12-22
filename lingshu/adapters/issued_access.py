@@ -413,14 +413,19 @@ def finish_receipt(home, account, holder, stamp, owner_key, guard):
         return load_policy(home, require_issued=True)
 
 
-def issue(home, table, *, expected, owner_key=None, preview=False, guard=None):
+def issue(
+    home, table, *, expected, owner_key=None, preview=False, guard=None, allow_replay=True
+):
     """功能名：发布下一版受管授权。
     适用条件：宿主已认证持有人，目录独占，首次 expected 为 None，更新传前版摘要。
-    子功能：持锁复验范围、持有人与宿主前提，预览不发布，重放仅按原请求收尾。
+    子功能：持锁复验范围、持有人与版次。授权台只允许新版本，其他宿主可按原请求重放。
     不适用条件：导入旧授权、向模型开放写操作、修改既有非受管配置或保证掉电安全。
     """
     check_directory(home)
-    check(type(table) is dict and type(preview) is bool, "access")
+    check(
+        type(table) is dict and type(preview) is bool and type(allow_replay) is bool,
+        "access",
+    )
     encoded = canonical(table)
     check(len(encoded.encode()) <= TOTAL, "access_capacity")
     table = loads(encoded)
@@ -446,7 +451,7 @@ def issue(home, table, *, expected, owner_key=None, preview=False, guard=None):
             if active.governance is not None:
                 continuity(active.governance, requested.governance)
                 prove_holder(active.governance, owner_key)
-            if requested.revision == active.revision:
+            if allow_replay and requested.revision == active.revision:
                 check(
                     not preview
                     and old["previous"] == expected
