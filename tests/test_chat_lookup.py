@@ -1,5 +1,6 @@
 """只用手写的合成原话和独立内存账本，不调用模型或外部历表。"""
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 import unittest
 from unittest.mock import patch
@@ -496,11 +497,36 @@ class DiaryAssociation(unittest.TestCase):
             note("a", "下雨我必须带红伞。"),
             note("b", "长" * 3201),
             note("c", "【原话】"),
+            note("d", "记录如下\n\n【正在聊】下雨带蓝伞"),
+            note("e", "2026-12-22 09:00 用户：下雨带绿伞"),
         )
-        got = self.ask("a", "b", "c", "unknown")
-        self.assertEqual(got.omitted_format, 2)
+        got = self.ask("a", "b", "c", "d", "e", "unknown")
+        self.assertEqual(got.omitted_format, 4)
         self.assertIn("红伞", got.packet.prompt)
         self.assertEqual(got.sources, ((10, "a"),))
+        later = self.ask("unknown", "e", "d", "a")
+        self.assertEqual(later.omitted_format, 2)
+        self.assertEqual(later.sources, ((13, "a"),))
+        self.assertNotIn("蓝伞", later.packet.prompt)
+        self.assertNotIn("绿伞", later.packet.prompt)
+
+    def test_out_of_order_diary(self):
+        """功能名：按轮号隔离时刻倒退的原件。适用条件：宿主给出递增轮号。
+        子功能：跳过乱序件，保留同刻及后续原话的原轮号，不给不可读件计数。
+        不适用条件：不能修复宿主错误编号，原始对话追加仍严格校验。
+        """
+        self.put(
+            note("a", "过桥时记得看路。"),
+            replace(note("b", "下雨我要带绿伞。"), occurred=NOW - timedelta(minutes=1)),
+            note("c", "下雨我必须带红伞。"),
+        )
+        got = self.ask("a", "unknown", "b", "c")
+        self.assertEqual(got.omitted_order, 1)
+        self.assertEqual(got.omitted_format, 0)
+        self.assertEqual(got.sources, ((13, "c"),))
+        self.assertNotIn("绿伞", got.packet.prompt)
+        with self.assertRaisesRegex(ValueError, "order"):
+            window(line(1, "开头"), line(2, "后来", ago=60))
 
     def test_conflicting_records_are_not_a_vote(self):
         """功能名：争议与独立原件。适用条件：未选入的反证也在账本内。子功能：争议、转述、跨事项、缺前提、过期材料不进对话。不适用条件：不裁决哪一方为真。"""

@@ -184,15 +184,133 @@ class CompoundRecall(unittest.TestCase):
         """
         q = CueQuery("青桥用于报销的凭证在哪里？")
         for link in ("用于", "用来"):
-            for denied in ("没", "没有", "未曾", "不能", "不得", "未被", "不再被"):
+            for denied in (
+                "没",
+                "没有",
+                "未曾",
+                "不能",
+                "不得",
+                "未被",
+                "不再被",
+                "不必",
+                "不可",
+                "不许",
+                "不准",
+                "没必要",
+                "没有必要",
+                "无必要",
+                "禁止",
+                "严禁",
+                "拒绝",
+            ):
                 body = f"青桥凭证{denied} {link} 报销。"
                 self.assertEqual(q.score(body, None), 0, body)
             self.assertGreater(q.score(f"没有缺项，青桥凭证{link} 报销。", None), 0)
         actor = CueQuery("周三由周岚负责的松林验收在哪里？")
-        for denied in ("没能", "未能", "没有安排", "不得", "不用"):
+        for denied in (
+            "没能",
+            "未能",
+            "没有安排",
+            "不得",
+            "不用",
+            "不必",
+            "不可",
+            "不许",
+            "不准",
+            "没必要",
+            "没有必要",
+            "无必要",
+            "禁止",
+            "严禁",
+        ):
             body = f"周三松林验收{denied}由周岚负责。"
             self.assertEqual(actor.score(body, None), 0, body)
+        self.assertEqual(actor.score("周三松林验收拒绝让周岚负责。", None), 0)
         self.assertGreater(actor.score("没有延期，周三松林验收由周岚负责。", None), 0)
+        # 明确否认用途后，编目身份/别名不能替异对象的肯定分句补齐实词。
+        pine = CueQuery("松林用于报销的收据在哪里？")
+        for filing in (
+            Filing(purposes=("报销",), identity="松林收据"),
+            Filing(purposes=("报销",), aliases=("松林收据",)),
+        ):
+            self.assertEqual(
+                pine.score("青桥凭证用于报销。松林收据不用于报销。", filing), 0
+            )
+            self.assertEqual(
+                pine.score("松林收据不用于报销。青桥凭证用于报销。", filing), 0
+            )
+
+    def test_direct_instructions_and_qualified_purpose(self):
+        """功能名：区分禁止使用、拒绝派工和独立的肯定说法。
+        适用条件：已授权原件带用途编目或直接写明用途。
+        子功能：核对短修饰语、明确指令、同形词尾与原有双重否定边界。
+        不适用条件：命中不证明已经执行。
+        """
+        filing = Filing(purposes=("备份",), aliases=("白帆清单",))
+        purpose = CueQuery("白帆用于备份的清单在哪里？")
+        actor = CueQuery("周三由张三负责的松林验收在哪里？")
+        for denial in (
+            "不要",
+            "别",
+            "勿",
+            "切勿",
+            "不应该",
+            "不想",
+            "不打算",
+            "不愿",
+            "不愿意",
+            "不可能",
+            "拒绝",
+        ):
+            with self.subTest(denial=denial):
+                body = f"白帆清单{denial}用于备份。清单在柜里。"
+                self.assertFalse(purpose.score(body, filing))
+                self.assertFalse(actor.score(f"周三松林验收{denial}让张三负责", None))
+        rows = [
+            ("白帆清单不要用于备份。清单在柜里。", filing),
+            ("白帆清单不用于日常备份。青桥凭证用于备份。", filing),
+            ("白帆清单不要用来定期的备份。", filing),
+            ("白帆清单不用于日常核对。", filing),
+            ("白帆清单专门用于备份。", None),
+            ("白帆清单特别用于备份。", None),
+            ("白帆清单不禁止用于备份。", filing),
+            ("周三松林验收别让张三负责。", None),
+            ("周三松林验收由张三负责。", None),
+        ]
+        cases = [
+            ("白帆用于备份的清单在哪里？", [3, 4, 5, 6]),
+            ("周三由张三负责的松林验收在哪里？", [8]),
+        ]
+        for budget in (1, 160000):
+            self._compare(rows, cases, budget=budget)
+        self._managed(rows, cases)
+
+    def test_denied_purpose_requires_its_own_object(self):
+        """功能名：按原件复核被否定的用途。适用条件：同一记录涉及两种对象。
+        子功能：核对编目补词、独立的肯定原话、同一主体的否定派工及受管查证结果。
+        不适用条件：不裁决多条相反原话中哪一条可信。
+        """
+        alias = Filing(purposes=("报销",), aliases=("松林收据",))
+        named = Filing(purposes=("报销",), identity="松林收据")
+        rows = [
+            ("青桥凭证用于报销。松林收据禁止用于报销。", alias),
+            ("松林收据不用于报销。青桥凭证用于报销。", named),
+            ("青桥凭证不用于报销。松林收据用于报销。", alias),
+            ("松林收据不允许用来报销。", named),
+            ("松林收据不可以用于报销。", None),
+            ("松林收据不需要用于报销。", alias),
+            ("松林收据不能再用于报销。", None),
+            ("松林收据不用于归档。", named),
+            ("周三松林验收不允许由周岚负责。", None),
+            ("周三松林验收由周岚负责。", None),
+        ]
+        cases = [
+            ("松林用于报销的收据在哪里？", [2, 7]),
+            ("周三由周岚负责的松林验收在哪里？", [9]),
+        ]
+        for limit in (1, 160000):
+            self._compare(rows, cases, budget=limit)
+        self._managed(rows, cases)
 
     def test_development_55(self):
         """功能名：复演五十五道开发题。

@@ -36,6 +36,18 @@ _LABEL = re.compile(
 )
 
 
+def checked_turn_time(row: Turn) -> datetime:
+    """功能名：预检可排版的单轮原话并返回统一时刻。
+    适用条件：已授权的日记或对话准备加入窗口。
+    子功能：共用轮号、时间和保留标记检查。仅允许助手首句带自己的角色前缀。
+    不适用条件：不判断轮间顺序、当前读取资格或原话内容是否可信。
+    """
+    instant = _instant(row)
+    if _LABEL.search(row.user) or _LABEL.search(row.assistant.removeprefix("我答：")):
+        raise ValueError("marker")
+    return instant
+
+
 @dataclass(frozen=True)
 class Reminder:
     """待核的时标与实际发言轮号。只在能交付原件时出现。"""
@@ -316,12 +328,7 @@ class Conversation:
         if type(rows) is not tuple:
             raise ValueError("turns")
         for row in rows:
-            instant = _instant(row)
-            # 助手首句自己写的同角色前缀没有换行，也不改变说话人。正文仍按原样交付。
-            if _LABEL.search(row.user) or _LABEL.search(
-                row.assistant.removeprefix("我答：")
-            ):
-                raise ValueError("marker")
+            instant = checked_turn_time(row)
             at = datetime.fromisoformat(row.time)
             if not 1900 <= at.year <= 2199:
                 raise ValueError("year")

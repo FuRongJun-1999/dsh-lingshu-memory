@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass
 
+from ._negation import DIRECT_DENIAL
 from .matching import clean
 from .turn_signals import Lexicon
 
@@ -99,10 +100,8 @@ _CODE = re.compile(r"[a-z0-9_]+(?:[.-][a-z0-9_]+)*")
 _TASK = re.compile(
     r"(?:^|[ 的是由])(?:是由|是|由)?((?:(?![是谁由的])[一-鿿]){2,6}) *(负责|提交|审核|主持|承办|办理)"
 )
-_DENIAL = re.compile(
-    r"(?:不(?:曾|再|会|应|该|能|得|用)?|没(?:有|能)?|未(?:曾|能)?|非|无[须需])"
-    r"是*(?:安排)?(?:交由|由|让|被)?$"
-)
+_DENIAL = re.compile(DIRECT_DENIAL + r"是*(?:再)?(?:安排)?(?:交由|由|让|被)?$")
+_QUALIFIER = r"(?:(?:日常|例行|定期|常规|临时|自动|手动|每日|每周|每月) *的? *)?"
 _PURPOSE = re.compile(r"(?:用于|用来)([一-鿿]{2,12}?)的")
 _BREAK = re.compile(r"[,。!?;、\n]|(?<![0-9a-z])\.+(?![0-9a-z])")
 
@@ -120,7 +119,7 @@ def _day(match):
 def _assigned(clause, actor, action):
     """功能名：核对单个动作的执行人。
     适用条件：问句已指定姓名和动作，当前分句已核对星期。
-    子功能：从唯一动作向左核对姓名、可选的“本人”和明确起点，检查紧邻的否定说法。
+    子功能：从唯一动作向左核对姓名、可选的“本人”和明确起点，排除紧邻的否定和劝阻。
     不适用条件：不从长姓名中截取短名，不推断职称、多人分工或复杂否定的含义。
     """
     before, found, after = clause.partition(action)
@@ -141,22 +140,23 @@ def _assigned(clause, actor, action):
 def _for_purpose(clauses, purpose, filed):
     """功能名：选择能支持指定用途的分句。
     适用条件：原件已按标点分句，问句明确给出“用于”或“用来”的对象。
-    子功能：原话明确否认该用途时停用本条用途补充，其他分句须自行写明肯定用途。
+    子功能：核对直接用途及常见限定，遇到否定时停用编目补词，肯定分句须自行写明用途和对象。
     不适用条件：不删除编目，不把不同用途的否定混用，不推断前后事实的先后。
     """
-    marker = re.compile(r"(?:用于|用来) *" + re.escape(purpose))
+    marker = re.compile(r"(?:用于|用来) *" + _QUALIFIER + re.escape(purpose))
     positive = []
+    denied = False
     for clause in clauses:
         start = 0
         for match in marker.finditer(clause):
             if _DENIAL.search(clause[start : match.start()].replace(" ", "")):
-                filed = False
+                denied = True
                 break
             start = match.end()
         else:
             if start:
                 positive.append(clause)
-    return clauses if filed else positive
+    return (clauses if filed and not denied else positive), denied
 
 
 @dataclass(frozen=True)
@@ -224,14 +224,16 @@ class Compound:
 
     def matches(self, body, filing, cues):
         """功能名：逐条核对复合条件。适用条件：已授权的原文及同版编目。
-        子功能：核对具体执行人及肯定动作，星期和编号在同一分句，用途可由本条用途字段补足。
+        子功能：核对执行人、动作、星期和编号。所问用途被否定时，肯定分句须自带全部实词。
         不适用条件：身份标签不证明谁执行了动作，不拼接不同原件或不同分句。
         """
         clauses = _BREAK.split(body)
+        denied = False
         if self.purpose:
             filed = filing and self.purpose in tuple(map(clean, filing.purposes))
-            clauses = _for_purpose(clauses, self.purpose, filed)
-        extra = tuple(_TECH.fold(s) for s in cues)
+            clauses, denied = _for_purpose(clauses, self.purpose, filed)
+        # 已明确否认用途时，编目身份/别名不能再替异对象的肯定分句补齐实词。
+        extra = () if denied else tuple(_TECH.fold(s) for s in cues)
         for clause in clauses:
             if not clause:
                 continue

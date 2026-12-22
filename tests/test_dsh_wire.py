@@ -63,8 +63,24 @@ class ToolBoundary(unittest.TestCase):
         invoke.assert_called_once_with("memory_read", args)
         self.assertFalse(error)
         self.assertEqual(json.loads(reply), {"hits": []})
-        for exc in (Rejected("stale_access"), OSError("本地原因"), TypeError("字段")):
+        for exc in (
+            Rejected("stale_access"),
+            OSError("本地原因"),
+            TypeError("字段"),
+            RuntimeError("通道停止"),
+        ):
             invoke.side_effect = exc
+            self.assertEqual(wire.respond(invoke, allowed, "memory_read", args), denied)
+        invoke.side_effect = None
+        for result in (
+            {"x": float("nan")},
+            {"x": float("inf")},
+            {"x": [{"value": -float("inf")}]},
+            {"x": "\ud800"},
+            [1, 2],
+            None,
+        ):
+            invoke.return_value = result
             self.assertEqual(wire.respond(invoke, allowed, "memory_read", args), denied)
 
     def test_flags(self):

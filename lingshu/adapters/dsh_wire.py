@@ -155,12 +155,17 @@ def respond(
 ) -> tuple[str, bool]:
     """功能名：按本连接的工具表转交一次调用并生成文本回执。
     适用条件：宿主已经绑定回调和本连接公布的工具名。
-    子功能：只把已公布的名字和参数对象送给通道，将结果编码为中文可读的文本。
+    子功能：只转发已公布的工具，确认返回对象能编码为不含非有限数的 UTF-8 JSON。
     不适用条件：不接管业务校验，拒绝或读写出错时只报不可用，不把错误当成空命中。
     """
     if type(name) is str and name in names and type(arguments) is dict:
         try:
-            return json.dumps(invoke(name, arguments), ensure_ascii=False), False
+            result = invoke(name, arguments)
+            if type(result) is not dict:
+                raise TypeError("result")
+            body = json.dumps(result, ensure_ascii=False, allow_nan=False)
+            body.encode("utf-8")  # 在传输前拒绝无法发送的孤立代理码。
+            return body, False
         except (OSError, ValueError, TypeError, RuntimeError):
             pass
     return '{"status": "unavailable"}', True

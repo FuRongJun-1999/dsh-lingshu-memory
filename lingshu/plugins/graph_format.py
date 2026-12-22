@@ -71,8 +71,13 @@ def index_rows(data: bytes) -> dict[str, tuple[int, dict]]:
 
 
 def finite_number(x: object) -> bool:
-    """功能名：检查数值。适用条件：时间或权重。子功能：排除布尔值和非有限数。不适用条件：不判断时区。"""
-    return type(x) in (float, int) and math.isfinite(x)
+    """功能名：检查数值。适用条件：时间或权重。子功能：排除布尔值、非有限数和超出浮点范围的整数。不适用条件：不判断时区。"""
+    if type(x) not in (float, int):
+        return False
+    try:
+        return math.isfinite(x)
+    except OverflowError:
+        return False
 
 
 def structure(row: dict, rows: dict, catalog: dict) -> tuple[list[str], list[dict]]:

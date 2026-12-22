@@ -447,7 +447,7 @@ class Engine:
     ) -> Receipt:
         """功能名：按当前状态准备一次固定编号的初始化。
         适用条件：可信本机代码必须检查现在是否已经载入，重复载入应直接拒绝。
-        子功能：用同一份当前账本构造变更，核对版本和未使用的操作标记，再交由存储复核。
+        子功能：按同一账本构造变更，检查版本和令牌，拒绝准备期间其他窗口抢先提交的重复回执。
         不适用条件：构造函数只核对和准备，不外发材料或写入。可重放的编辑用 submit_edit。
         """
         check(callable(build), "configuration")
@@ -458,7 +458,9 @@ class Engine:
         changes = build(EditBasis(log, view, known, False))
         check(log.head == expected, "stale_snapshot")
         check(prior["status"] == "unknown", "token_conflict")
-        return self.submit(changes, expected=expected, token=token, known=known)
+        receipt = self.submit(changes, expected=expected, token=token, known=known)
+        check(not receipt.duplicate, "token_conflict")
+        return receipt
 
     def submit_edit(
         self,

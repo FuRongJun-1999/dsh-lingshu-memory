@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 
 from lingshu.graph_review import inspect
 from lingshu.kernel import Change, Ledger, Note, Scope
+from lingshu.plugins.graph_format import finite_number
 
 
 def digest(data):
@@ -90,6 +91,32 @@ class GraphReview(unittest.TestCase):
         self.assertEqual(before, [p.read_bytes() for p in files])
         self.assertEqual(result["migration"], "blocked")
         return result
+
+    def test_finite_number_rejects_huge_int_without_raising(self):
+        """功能名：超大整数只判为非有限。适用条件：旧图时间或权重字段。子功能：逐行核对不被溢出打断。不适用条件：不判断数值语义范围。"""
+        self.assertFalse(finite_number(10**400))
+        self.assertTrue(finite_number(10**30))
+        self.assertFalse(finite_number(float("inf")))
+        self.assertFalse(finite_number(True))
+
+    def test_oversize_timestamp_keeps_next_line(self):
+        """功能名：逐行隔离越界数字。适用条件：旧图时间及时间窗包含过大整数。
+        子功能：核对第一行待审字段和第二行正常时间，不改变来源。
+        不适用条件：不接受无法解码的 JSON。
+        """
+        first = dict(
+            self.row,
+            created_at=10**400,
+            condition_space=dict(self.row["condition_space"], time_window=[1, 10**400]),
+        )
+        raw = "\n".join(map(json.dumps, [first, dict(self.row, id="second")])).encode()
+        self.rows.write_bytes(raw)
+        a, b = inspect(self.rows)["nodes"]
+        self.assertEqual((a["line"], b["line"]), (1, 2))
+        for flag in ("missing_created_at", "review_time_window"):
+            self.assertIn(flag, a["review"])
+            self.assertNotIn(flag, b["review"])
+        self.assertEqual(self.rows.read_bytes(), raw)
 
     def test_no_payload_and_no_implicit_permission(self):
         result = self.run_case()
