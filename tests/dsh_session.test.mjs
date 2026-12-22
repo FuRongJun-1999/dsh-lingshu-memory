@@ -17,7 +17,7 @@ function fixture(options = {}) {
   const ctx = {
     sessions,
     agents,
-    approval: { request: options.approve },
+    approval: { request: options.approve, effectivePolicy: options.policy ?? (() => "ask") },
     commands: { register: command => commands.set(command.name, command) },
     logger: { warn: message => options.warnings?.push(message) },
     on(name, fn) {
@@ -781,6 +781,79 @@ test("中英文审批卡上的长标识可折行，实际传输仍使用完整�
     assert.ok(started.includes(original));
 });
 
+test("审批策略通知和运行时提醒不遮住唯一原话，单独的提醒不消耗申请", async t => {
+  const f = localHost(t);
+  const policy = { ...human("policy"), source: { kind: "user-approval" } };
+  const reminder = { ...human("note", "<system-reminder>合成</system-reminder>"),
+    source: { kind: "runtime-context" } };
+  const q = human("q");
+  await f.command("connect");
+  await f.turn(f.agent, [policy, reminder]);
+  assert.equal(f.prompts.length, 0);
+  assert.match((await f.command("status")).text, /下一条/);
+  await f.turn(f.agent, [policy, reminder, q], { kind: "enter", messages: [q, reminder] });
+  assert.equal(f.prompts.length, 1);
+  await f.read(f.agent);
+  await f.command("disconnect");
+  for (const after of [[reminder], [q, reminder, human("b")], [human("q", "改写"), policy]]) {
+    await f.command("connect");
+    await f.turn(f.agent, [reminder, q], { kind: "enter", messages: after });
+    assert.match((await f.command("status")).text, /原话/);
+    await assert.rejects(f.read(f.agent));
+  }
+  assert.equal(f.prompts.length, 1);
+});
+
+test("never 当场提示，申请期间切换策略也不放行，恢复 ask 仍需重新申请", async t => {
+  let policy = "never";
+  const f = localHost(t, undefined, { policy: () => policy });
+  const denied = await f.command("connect");
+  assert.equal(denied.kind, "error");
+  assert.match(denied.text, /never.*ask/);
+  policy = "ask";
+  await f.turn();
+  assert.equal(f.prompts.length, 0);
+  await f.command("connect");
+  policy = "never";
+  await f.turn();
+  assert.match((await f.command("status")).text, /never/);
+  await assert.rejects(f.read(f.agent));
+  policy = "ask";
+  await f.turn();
+  assert.equal(f.prompts.length, 0);
+  await f.command("connect");
+  await f.turn();
+  assert.equal(f.prompts.length, 1);
+  assert.match((await f.command("status")).text, /只读/);
+});
+
+test("审批等待中改为 never，迟到的允许也不能绑定", async t => {
+  let policy = "ask";
+  const f = localHost(t, () => { policy = "never"; return "allowed-once"; }, { policy: () => policy });
+  await f.command("connect");
+  await f.turn();
+  assert.equal(f.prompts.length, 1);
+  assert.match((await f.command("status")).text, /never/);
+  await assert.rejects(f.read(f.agent));
+});
+
+test("无法识别审批策略时拒绝，失败原因不传给重建的同号会话", async t => {
+  for (const failure of [() => "unknown", () => { throw new Error("private"); }]) {
+    let policy = failure;
+    const f = localHost(t, undefined, { policy: () => policy() });
+    const command = await f.command("connect");
+    assert.equal(command.kind, "error");
+    assert.match(command.text, /不可用/);
+    assert.doesNotMatch(command.text, /private/);
+    policy = () => "ask";
+    await f.turn();
+    assert.equal(f.prompts.length, 0);
+    assert.match((await f.command("status")).text, /不可用/);
+    const fresh = f.bind("A", "A");
+    assert.doesNotMatch((await f.command("status", fresh)).text, /不可用/);
+  }
+});
+
 test("拒绝、取消、无应答、异常和未知结果均不连接，不重试，不阻断本轮对话", async t => {
   for (const reply of ["rejected", "cancelled", "unavailable", true, () => { throw new Error("private"); }]) {
     const f = localHost(t, typeof reply === "function" ? reply : () => reply);
@@ -789,6 +862,13 @@ test("拒绝、取消、无应答、异常和未知结果均不连接，不重�
     await f.turn();
     assert.equal(f.prompts.length, 1);
     assert.ok(f.warnings.every(s => !s.includes("private")));
+    const status = (await f.command("status")).text;
+    assert.match(status, reply === "rejected" ? /拒绝/ : reply === "cancelled" ? /取消/ : /不可用/);
+    assert.match(status, /\/lingshu-connect/);
+    assert.doesNotMatch(status, /private|reader|example/);
+    assert.equal(f.warnings.length, 1);
+    await f.command("disconnect");
+    assert.doesNotMatch((await f.command("status")).text, /拒绝|取消|不可用/);
     await assert.rejects(f.read(f.agent));
     assert.deepEqual(f.stats(), [0, 0, 0]);
   }
@@ -866,7 +946,7 @@ test("申请等待和审批共用期限，过期后不提示、不接受迟到�
   assert.equal(waiting.prompts.length, 0);
   assert.equal(asking.prompts.length, 1);
   for (const f of [asking, waiting]) {
-    assert.match((await f.command("status")).text, /未连接/);
+    assert.match((await f.command("status")).text, /未连接.*两分钟/);
     await assert.rejects(f.read(f.agent));
   }
 });

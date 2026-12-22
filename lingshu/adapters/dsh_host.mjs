@@ -9,6 +9,9 @@ export const name = "lingshu-host";
 export const inject = ["sessions", "agents", "tools", "commands", "approval"];
 const key = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/;
 const denied = Object.freeze({ kind: "error", text: "无法连接。请核对当前会话、绑定文件、签发版及旧工具是否已退出。" });
+const disabled = "DSH 审批策略为 never 时无法弹窗。需要连接时，请由持有人确认是否改用 ask。";
+const unavailable = "审批服务不可用，请检查 DSH 审批入口。";
+const retry = "可用 /lingshu-connect 重新申请。";
 
 /** 功能名：读取持有人固定的绑定文件。适用条件：本机受信任目录和生成条目时的摘要。
  * 子功能：复查文件类型、大小和原始字节。任何异常均用固定原因拒绝，不向宿主报告私有路径。
@@ -59,6 +62,7 @@ function displayId(value) {
 export function mountHost(ctx, modules, config) {
   const { session, grant } = ceiling(config);
   const { bindingFile, bindingSha256 } = config;
+  const failures = new WeakMap();
   let pending, stopped = false;
 
   /** 功能名：核对正在使用的智能体。适用条件：准备申请、同意后、交付前。
@@ -81,6 +85,26 @@ export function mountHost(ctx, modules, config) {
     } catch { return false; }
   }
 
+  /** 功能名：核对审批方式。适用条件：申请、发起审批和采纳答复时。
+   * 子功能：区分禁止弹窗和服务不可用，只有 ask 可继续。不适用条件：代用户修改审批策略。 */
+  function blocked(live) {
+    try {
+      const policy = ctx.approval.effectivePolicy(live);
+      if (policy === "never") return disabled;
+      if (policy === "ask" && typeof ctx.approval.request === "function") return;
+    } catch { /* 宿主异常不带入会话。 */ }
+    return unavailable;
+  }
+
+  /** 功能名：保留本次连接失败的提示。适用条件：原智能体及其会话仍在等待同一个申请。
+   * 子功能：只记录固定原因，供状态命令查询。不适用条件：向模型注入通知或继承旧会话结果。 */
+  function explain(req, reason) {
+    if (pending !== req || req.agent.session !== req.live || stopped) return;
+    failures.set(req.agent, { live: req.live, reason });
+    try { ctx.logger.warn("灵枢未连接。" + reason + retry); }
+    catch { /* 状态命令仍可查询。日志故障不能阻止取消或超时。 */ }
+  }
+
   /** 功能名：结束等待。适用条件：本次申请被取消、过期或已处理。
    * 子功能：先作废现场再终止审批。不适用条件：迟到结果影响下一次申请。 */
   function cancel(request) {
@@ -93,6 +117,7 @@ export function mountHost(ctx, modules, config) {
    * 子功能：取消待决审批，回收旧连接和旧预加载。不适用条件：撤销已落库的业务操作。 */
   async function revoke(agent) {
     if (pending?.agent === agent) cancel(pending);
+    failures.delete(agent);
     await service.revoke(agent);
   }
 
@@ -111,31 +136,55 @@ export function mountHost(ctx, modules, config) {
       return denied;
     }
     if (bound) return { kind: "success", text: grant.write ? "灵枢已连接，允许读写。" : "灵枢已连接，只读。" };
-    if (pending?.agent === agent)
-      return { kind: "success", text: pending.asking ? "正在等待本次确认。" : "等待下一条直接文字输入。" };
-    if (action === "status") return { kind: "success", text: "灵枢未连接。可用 /lingshu-connect 申请连接。" };
+    const block = blocked(agent.session);
+    if (block && action === "connect") {
+      if (pending?.agent === agent) cancel(pending);
+      failures.set(agent, { live: agent.session, reason: block });
+      return { kind: "error", text: "灵枢未连接。" + block + retry };
+    }
+    if (pending?.agent === agent) {
+      const waiting = pending.asking ? "正在等待本次确认。" : "等待下一条直接文字输入。";
+      return { kind: "success", text: waiting + (block ?? "") };
+    }
+    if (action === "status") {
+      const last = failures.get(agent);
+      const reason = last?.live === agent.session ? "上次申请未完成。" + last.reason : block;
+      return { kind: "success", text: "灵枢未连接。" + (reason ? reason + retry : "可用 /lingshu-connect 申请连接。") };
+    }
+    failures.delete(agent);
     cancel(pending);
     const request = { agent, live: agent.session, stop: new AbortController(), asking: false };
     pending = request;
-    AbortSignal.timeout(120000).addEventListener("abort", () => cancel(request), { once: true, signal: request.stop.signal });
-    return { kind: "success", text: "请在两分钟内单独发一条文字，并在 DSH 审批框确认。未确认前无权读取。" };
+    AbortSignal.timeout(120000).addEventListener("abort", () => {
+      explain(request, "申请已超过两分钟。");
+      cancel(request);
+    }, { once: true, signal: request.stop.signal });
+    return { kind: "success", text: "请在两分钟内发一条纯文字，并在 DSH 审批框确认。未确认前无权读取。未弹窗或连接失败时用 /lingshu-status 查看原因。" };
   }
 
   /** 功能名：在原生对话轮中请求一次连接。适用条件：本人申请后第一条准入的直接文字。
-   * 子功能：重核原文、会话、授权版和未被取消的请求。仅接受本轮一次明确同意。
+   * 子功能：忽略非本人来源的通知，重核唯一原话、会话、策略和授权版。仅接受本轮一次明确同意。
    * 不适用条件：审批命令自身、附件、改写、工具输出或静默重试。 */
   async function confirm({ agent, messages, signal }, next) {
     const req = pending;
     if (!req || req.agent !== agent || req.asking ||
         !messages.some(m => m?.role === "user" && m.source?.kind === "user")) return next();
     req.asking = true;
-    const input = messages.length === 1 && directInput(messages);
+    const input = directInput(messages);
     let decision;
     try {
       decision = await next();
       const admitted = decision.kind === "enter" && directInput(decision.messages);
-      if (!input || admitted?.id !== input.id || admitted.query !== input.query ||
-          pending !== req || signal.aborted || agent.session !== req.live || !ready(agent)) return decision;
+      if (pending !== req || agent.session !== req.live) return decision;
+      if (!input || admitted?.id !== input.id || admitted.query !== input.query) {
+        explain(req, "未能确认唯一一条准入前后一致的原话。重新申请后请单独发一条纯文字。");
+        return decision;
+      }
+      const before = blocked(req.live);
+      if (before || signal.aborted || !ready(agent)) {
+        explain(req, before ?? (signal.aborted ? "本轮已取消。" : denied.text));
+        return decision;
+      }
       const mode = grant.write ? "读写" : "只读";
       const person = displayId(grant.account + "/" + grant.subject);
       const scope = displayId(grant.recordScope);
@@ -150,12 +199,18 @@ export function mountHost(ctx, modules, config) {
             "（" + mode + "），持续到断开、撤权或本次会话结束？查到的内容可能保留在会话历史中。",
         },
       });
-      if (outcome === "allowed-once" && pending === req && !signal.aborted &&
-          agent.session === req.live && ready(agent)) service.bind(agent, grant);
+      if (pending !== req || agent.session !== req.live) return decision;
+      const after = blocked(req.live);
+      if (after) explain(req, after);
+      else if (signal.aborted || outcome === "cancelled") explain(req, "本次审批已取消。");
+      else if (outcome === "rejected") explain(req, "本次连接申请被拒绝。");
+      else if (outcome !== "allowed-once") explain(req, unavailable);
+      else if (!ready(agent)) explain(req, denied.text);
+      else service.bind(agent, grant);
       return decision;
     } catch (error) {
+      explain(req, decision ? unavailable : "本轮未通过宿主准入。");
       if (!decision) throw error;
-      ctx.logger.warn("lingshu: connection unavailable");
       return decision;
     } finally {
       cancel(req);
