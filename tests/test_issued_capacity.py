@@ -28,6 +28,36 @@ class IssuedCapacity(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name).resolve()
 
+    def test_close_with_operators_and_maintainers(self):
+        """功能名：复验带维护者与操作权的紧急停用。适用条件：已签发临时账户。
+        子功能：遗漏任一项都不换版，完整停用保留撤回清单，拒绝旧会话且可重放回执。
+        不适用条件：不停止真实宿主进程。
+        """
+        table = authority(
+            rights={"project:P": {"write": ["s"], "review": ["s"], "import": ["s"]}},
+            maintainers=["s"],
+            withdrawn={"project:P": ["old-id"]},
+        )
+        first = access.issue(self.home, table, expected=None)
+        stop = dict(
+            table, revision=2, sessions={}, projects={}, rights={}, maintainers=[]
+        )
+        for key, error in (("rights", "rights"), ("maintainers", "maintenance")):
+            with self.assertRaisesRegex(Rejected, error):
+                access.issue(self.home, {**stop, key: table[key]}, expected=first.stamp)
+            self.assertEqual(
+                access.load_policy(self.home, require_issued=True).stamp, first.stamp
+            )
+        closed = access.issue(self.home, stop, expected=first.stamp)
+        self.assertEqual(closed, access.issue(self.home, stop, expected=first.stamp))
+        self.assertEqual(closed.withdrawn, first.withdrawn)
+        self.assertFalse(
+            closed.sessions or closed.audiences or closed.rights or closed.maintainers
+        )
+        for sid, user in table["sessions"].items():
+            with self.assertRaises(Rejected):
+                current(self.home, "site", user, sid, require_issued=True)
+
     def test_nineteen_policies_keep_first_ceiling(self):
         """功能名：越过原容量。适用条件：长标识。子功能：换代后停用与复用拒绝。不适用条件：无限容量。"""
         stamp = None

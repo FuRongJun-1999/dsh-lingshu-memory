@@ -383,3 +383,88 @@ class Import(Trial):
             b'{"op":"session_note","id":"sample","t":101,"sensitivity":"private"}\n',
         )
         self.assertEqual(self.plan()[1]["holds"], {"audit_restriction": 1})
+
+    def test_non_addition_audit_propagates(self):
+        """功能名：复查批内外的非增写事件。适用条件：审计和声明可定位到旧编号。
+        子功能：比较待审、受保护、冲突归属和仅有操作员权限的记录，沿两层依赖暂缓。
+        不适用条件：不能以持有人另附的读取见证覆盖明确冲突。
+        """
+        events = []
+        for index, fields in enumerate(
+            (
+                {"protected": True},
+                {"sensitivity": "private"},
+                {"tenant": "conflict"},
+                {"actor": "other"},
+                {"clearance": "private", "actor": "agent"},
+            )
+        ):
+            upstream = f"outer-{index}"
+            local = f"local-{index}"
+            middle = f"middle-{index}"
+            self.node(upstream, choose=False)
+            self.node(middle, choose=False, depends_on=[upstream])
+            self.node(f"result-{index}", depends_on=[middle])
+            self.node(local)
+            self.items[-1]["eligibility"] = "holder-check"
+            for ref in (upstream, local):
+                events.append(dict(op="propose", t=110, id=ref, **fields))
+        self.put(
+            "_audit.jsonl", b"".join((canonical(row) + "\n").encode() for row in events)
+        )
+        plan, report = self.plan()
+        self.assertIsNone(plan)
+        self.assertEqual(
+            report["holds"],
+            dict(audit_restriction=2, audit_identity=2, dependent_hold=4),
+        )
+        self.assertEqual(report["written"], 0)
+        self.assertFalse(self.account.search()["hits"])
+
+    def test_renamed_legacy_sources(self):
+        """功能名：受管导入也识别改名副本。适用条件：身份、留存层与写入伴随件。
+        子功能：同号原件和依赖者均暂缓，普通二进制附件与其他编号不扩大范围。
+        不适用条件：不能把伴随件当成独立候选。
+        """
+        for index, name in enumerate(
+            ("self/x.txt", "trash/x.txt", "knowledge/x.md.tmp")
+        ):
+            ref = f"old-{index}"
+            self.node(ref)
+            self.node(f"next-{index}", depends_on=[ref])
+            self.put(name, markdown(id=ref))
+        self.node("clear")
+        self.items[0]["eligibility"] = "holder-check"
+        self.put("trash/picture.bin", b"\x89PNG\r\n")
+        self.put("knowledge/text.txt", markdown(id="other"))
+        plan, report = self.plan()
+        self.assertIsNone(plan)
+        self.assertEqual(report["holds"], {"retained": 3, "dependent_hold": 3})
+        self.assertEqual(report["written"], 0)
+        self.assertFalse(self.account.search()["hits"])
+
+    def test_unknown_companion_keeps_qualification_gap(self):
+        """功能名：区分无法核号与已知重号。适用条件：旧伴随件有头部但无法辨认编号。
+        子功能：缺独立现时资格时暂缓，补证后原件仍未验证，保留缺口并可撤回。
+        不适用条件：不据此消除已知同号、保护或身份冲突。
+        """
+        self.node("ready")
+        self.put("trash/file.MD.TMP", markdown(title="unknown"))
+        plan, report = self.plan()
+        self.assertIsNone(plan)
+        self.assertEqual(report["holds"], {"archive_key_unknown": 1})
+        self.assertEqual(report["conditions"]["archive_key_unknown"], 1)
+        self.items[0]["eligibility"] = "holder-check"
+        plan, _ = self.plan()
+        plan.execute("apply")
+        (item,) = self.peer.search()["hits"]
+        self.assertIn("archive_key_unknown", item["issues"])
+        self.assertEqual(
+            (item["verification"], item["use"]), ("unverified", "reference_only")
+        )
+        self.assertEqual(
+            self.peer.original(item["id"])["raw"], self.originals[item["id"]]
+        )
+        self.assertFalse(self.peer.search(verification="verified")["hits"])
+        managed_batches.rollback(self.account, plan.ticket)
+        self.assertFalse(self.peer.search()["hits"])

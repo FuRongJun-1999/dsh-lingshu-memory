@@ -17,7 +17,7 @@ from .plugins.legacy_authority import OLD, record_id
 from .plugins.legacy_events import GROUPS
 from .plugins.legacy_fields import ACTIVE, IDENTITY, category, protection
 from .plugins.legacy_graph import Network, shape
-from .plugins.legacy_retained import RETAINED, header_of, identifier
+from .plugins.legacy_retained import RETAINED, header_of, identifier, sidecar
 from .plugins.managed_source import Consent, barrier, content, declared, restriction
 
 HOLD_FLAGS = {
@@ -33,10 +33,10 @@ LIMIT = 4 * frozen.CHUNK
 
 
 class Events:
-    """只保留选中原件的历史坐标及归属冲突，不在回执中展开。"""
+    """只留选中原件的历史坐标。批外归属仅在本次核对时使用摘要。"""
 
     def __init__(self, selected):
-        """功能名：建立选件坐标表。适用条件：清单内唯一旧号。子功能：跟踪事件和冲突。不适用条件：交付日志正文。"""
+        """功能名：建立选件坐标表。适用条件：清单内唯一旧号。子功能：跟踪批内外冲突和选件事件。不适用条件：交付日志正文。"""
         self.selected = selected
         self.refs = defaultdict(list)
         self.audit_only = defaultdict(dict)
@@ -45,9 +45,44 @@ class Events:
         self.restricted = set()
         self.count = 0
 
+    def _attribution(self, ref: str, row: dict) -> None:
+        """功能名：逐项核对历史归属。适用条件：能定位旧号的非轮换记录。
+        子功能：有审批的先比对旧声明，批外及保管缺项仅存摘要，两个相异声明必须暂缓。
+        不适用条件：不据单条审计授予归属或读取权。
+        """
+        selected = self.selected.get(ref)
+        for key in OLD:
+            value = row.get(key)
+            if value is None:
+                continue
+            if selected is not None:
+                old = selected["old"][key]
+                if value == old:
+                    continue
+                if old is not None or "custody" not in selected:
+                    self.conflicts.add(ref)
+                    continue
+            if not declared(value):
+                self.conflicts.add(ref)
+                continue
+            mark = digest(value)
+            if self.audit_only[ref].setdefault(key, mark) != mark:
+                self.conflicts.add(ref)
+
+    def compare_unselected(self, ref: str, header: dict) -> None:
+        """功能名：复核未选入的上游原件。适用条件：可解析的旧头部。
+        子功能：只比较有明确声明的字段，保留冲突编号供依赖检查，随即丢弃批外声明摘要。
+        不适用条件：缺失的旧身份不能用操作员补齐。
+        """
+        if ref not in self.selected:
+            for key, mark in self.audit_only.pop(ref, {}).items():
+                if declared(header.get(key)) and digest(header[key]) != mark:
+                    self.conflicts.add(ref)
+
     def record(self, group, row, member, line, sha):
         """功能名：定位历史原行。适用条件：扫描器已检查一行。
-        子功能：保留坐标和动作，核对归属，拒绝有旧号却无法校验的事件。不适用条件：采信旧验证标签或自动读取前像。
+        子功能：逐行核对限制与归属，忽略无原件的轮换记录，只保存选件坐标和动作。
+        不适用条件：采信旧验证标签或自动读取前像。
         """
         op, id_key, time, actions = GROUPS[group]
         if sha is None:
@@ -60,25 +95,11 @@ class Events:
         ref = row[id_key]
         if restriction(row, audit=True):
             self.restricted.add(ref)
+        self._attribution(ref, row)
         if ref not in self.selected:
             return
         self.count += 1
         check(self.count <= 500_000 and len(self.refs[ref]) < 4096, "capacity")
-        old = self.selected[ref]["old"]
-        for k in OLD:
-            value = row.get(k)
-            if value is None or value == old[k]:
-                continue
-            if (
-                old[k] is None
-                and "custody" in self.selected[ref]
-                and declared(value)
-            ):
-                # 旧头部缺值，审计单方有声明。只登记字段名和事件位置，不据此确定旧归属。
-                mark = digest(value)
-                if self.audit_only[ref].setdefault(k, mark) == mark:
-                    continue
-            self.conflicts.add(ref)
         self.refs[ref].append(
             dict(
                 file=member.sha256,
@@ -119,7 +140,7 @@ def _candidate(layer, member, fm, raw, graph):
 
 def examine(files, consent=None):
     """功能名：复核全清单并计算候选上限。适用条件：冻结副本和已核清单。
-    子功能：逐文件核字节，汇合同号、撤回、身份、依赖及审计异常，按固定类别平衡计数。
+    子功能：逐文件核字节，汇合批内外同号、撤回、身份、依赖及审计异常，按固定类别平衡计数。
     不适用条件：从汇总数字推断已经获得任何人的读取权限。
     """
     selected = consent.items if consent else {}
@@ -128,6 +149,7 @@ def examine(files, consent=None):
     graph = Network()
     blocked = {k for k, t in history.nodes.items() if t.flags & HOLD_FLAGS}
     retained = set()
+    uncertain_copies = 0
     units = []
     statuses = Counter()
     layers = Counter()
@@ -135,8 +157,13 @@ def examine(files, consent=None):
         layer = category(member.name)
         layers[layer] += 1
         relevant = layer in (*ACTIVE, *IDENTITY, *RETAINED)
-        raw = frozen.checked(member, LIMIT if relevant else 0)
+        raw = frozen.checked(member, LIMIT if relevant else frozen.CHUNK)
         if not relevant:
+            ref, unknown = sidecar(member.name, raw)
+            if ref is not None:
+                retained.add(ref)
+            elif unknown:
+                uncertain_copies += 1
             continue
         fm = header_of(raw)
         ref = identifier(fm)
@@ -155,10 +182,13 @@ def examine(files, consent=None):
         if not ref:
             statuses[issue] += 1
             continue
+        events.compare_unselected(ref, fm)
         if issue:
             blocked.add(ref)
         missing = tuple(k for k in OLD if not declared(fm.get(k)))
         units.append((ref, member, issue, missing, protection(fm) == "undeclared"))
+    # 清掉没有对应当前原件的批外历史摘要，后续只需保存选件的单方声明。
+    events.audit_only = {k: v for k, v in events.audit_only.items() if k in selected}
     blocked.update(
         retained
         | graph.duplicates
@@ -173,6 +203,8 @@ def examine(files, consent=None):
     )
     approved = {}
     conditions = Counter()
+    if uncertain_copies:
+        conditions["archive_key_unknown"] = uncertain_copies
     rejected = Counter()
     found = set()
     for ref, member, issue, missing, undeclared in units:
@@ -190,7 +222,7 @@ def examine(files, consent=None):
             issue = "history_hold"
         elif ref in affected and ref not in blocked:
             issue = "dependent_hold"
-        if not issue and unreadable:
+        if not issue and (unreadable or uncertain_copies):
             conditions["current_eligibility_required"] += 1
         statuses[issue or "requires_consent"] += 1
         if not issue:
@@ -209,6 +241,8 @@ def examine(files, consent=None):
         found.add(ref)
         if issue:
             rejected[issue] += 1
+        elif uncertain_copies and "eligibility" not in selected[ref]:
+            rejected["archive_key_unknown"] += 1
         elif unreadable and "eligibility" not in selected[ref]:
             rejected["ambiguous_events"] += 1
         elif selected[ref]["sha256"] != member.sha256:
@@ -270,7 +304,7 @@ def prepare(
     root, manifest, checksum, account, approval, approval_digest, *, batch_size=256
 ):
     """功能名：准备一批或多批受管原件。适用条件：持有人批准、已初始化独立账户。
-    子功能：核对完整副本，按旧号和摘要锁定原文，形成不可混用的计划号。
+    子功能：核对完整副本并保留编号与历史缺口，按旧号和摘要锁定原文及计划。
     不适用条件：公开原件、仅凭统计批准导入或把旧验证结果转成事实。
     """
     grant, policy = _consent(
@@ -318,6 +352,8 @@ def prepare(
             flags.add("no_event")
         if report["history_gaps"]:
             flags.add("history_gaps")
+        if report["conditions"].get("archive_key_unknown"):
+            flags.add("archive_key_unknown")
         if any(
             edge.kind in {"unknown", "opposite", "tension"}
             for _, edge in graph.incoming.get(old_id, ())
