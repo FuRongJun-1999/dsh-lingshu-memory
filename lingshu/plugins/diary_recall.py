@@ -4,8 +4,8 @@ from dataclasses import dataclass
 
 from ..kernel import Engine, Horizon, Scope
 from ..kernel.model import check, key, text
-from .answer_review import Turn, _instant
-from .chat_recall import _LABEL, Conversation, Recall
+from .answer_review import Turn
+from .chat_recall import Conversation, Recall, checked_turn_time
 
 
 @dataclass(frozen=True)
@@ -30,7 +30,7 @@ def review_diary(
 ) -> DiaryRecall:
     """功能名：从明确归属于用户的日记版本主动联想。
     适用条件：宿主已认证当前读者并给出同一会话内的用户轮号、确切版本和事项。
-    子功能：先核对双时间和完整依据，再读同事项用户原话，交付前复查快照并附来源。
+    子功能：核对双时间和完整依据，逐件统计可读但格式不合的日记，交付前复查快照并附来源。
     不适用条件：不能自动认领消息，不重定向到新版，不从助手回复或受争议材料推断用户事实。
     """
     check(type(scope) is Scope and scope == engine.scope, "scope")
@@ -65,10 +65,7 @@ def review_diary(
             continue
         row = Turn(n, note.occurred.isoformat(), note.body)
         try:
-            _instant(row)
-            # 与 Conversation._append 共用保留标记判据，单条隔离而非整包失败。
-            if _LABEL.search(note.body):
-                raise ValueError("marker")
+            checked_turn_time(row)
         except ValueError:
             # 不截断长文，避免把末尾的否定或更正丢掉。
             omitted += 1

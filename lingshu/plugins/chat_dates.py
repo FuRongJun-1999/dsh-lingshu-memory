@@ -145,24 +145,77 @@ _ACK = re.compile(
 )
 
 
-_MOVED = re.compile(r"(?:改到|改成|改在|推到|延到|挪到|换到|提前到|改期到|约到)\s*$")
+_MOVE = re.compile(
+    r"(?P<unconfirmed>(?:不(?:要|用|会|能|该|得|想|必|可以?|许|准|允许|是|打算)?|"
+    r"没(?:有|能)?|未(?:能|曾)?|别|无法|并非|禁止|严禁|能否|是否(?:能|可以)?|要不要)(?:再)? *)?"
+    r"(?:改到|改成|改在|改为|推到|延到|挪到|换到|提前到|改期到|[预改]?约到)[ \t]*"
+)
+_MOVED = re.compile(_MOVE.pattern + r"$")
+_CORRECTION = re.compile(r"其实|改|记错|不是|以为|才对")
+_PERIOD = re.compile(r"下+个?(?:月|周|星期|礼拜)|明年|后年")
 
 
 def cancelled(user: str, start: int) -> bool:
-    """功能名：核对原约取消。适用条件：日期已定位。子功能：明确改期后只核对新约。不适用条件：不猜测省略日期。"""
-    prefix = user[:start]
-    moved = _MOVED.search(prefix)
+    """功能名：核对原约取消。适用条件：日期已定位。
+    子功能：排除否认或待确认的新日期，明确改期后只核对新约是否取消。不适用条件：不猜测省略日期。
+    """
+    moved = _MOVED.search(user, 0, start)
+    if moved and moved["unconfirmed"]:
+        return True
     return bool(_VOID.search(user, moved.start() if moved else 0))
+
+
+def _has_target(user: str, move: re.Match) -> bool:
+    """功能名：识别明确改期。适用条件：已定位改动动词。
+    子功能：同轮取日期、跨轮复查共用否定和目标时标判断。
+    不适用条件：“改到下周”可停用旧日，不能据此编出具体日期。
+    """
+    return not move["unconfirmed"] and any(
+        p.match(user, move.end()) for p in (_WHEN, _TIMES, _PERIOD)
+    )
+
+
+def date_changes(user: str):
+    """功能名：定位后续轮的改期。适用条件：已获准回看的用户发言。
+    子功能：保留局部匹配位置供调用者复查事项关联。不适用条件：不能据此直接撤销其他事项。
+    """
+    for move in _MOVE.finditer(user):
+        if _has_target(user, move):
+            yield move
+
+
+def _replaced(user: str, end: int) -> bool:
+    """功能名：核对旧日期是否被改期。适用条件：已定位日期，近处出现改动动词。
+    子功能：仅在同句、没有其他时标隔开且动词直接引出新日期或周期时排除旧日。
+    不适用条件：提前到货、换到其他地点、未能约到等说法不表示日期被替换。
+    """
+    move = _MOVE.search(user, end, end + 12)
+    if not move or not _has_target(user, move):
+        return False
+    gap = user[end : move.start()]
+    return not (
+        re.search(r"[。！？!?；;\n]|另(?:外)? *$", gap)
+        or _WHEN.search(gap)
+        or _TIMES.search(gap)
+    )
 
 
 def _mentions(user: str, origin: date, assistant: str = "") -> tuple[Mention, ...]:
     """功能名：为原话建立日历候选。
     适用条件：可读且仍符合用途的单轮对话。
-    子功能：取出文字时标并按约定强弱分级，保留原始说法和偏移。助手不能单独生成日期。
+    子功能：取出时标，排除已替换日期与超出两周或两月的连续“下”字，保留原话及偏移。
     不适用条件：不确认约定，不登记提醒，不处理外部操作或自动通知。
     """
     best = {}
+    # “原定”搭配“不改到”不能触发泛化的“改口”规则。
+    corrected = _CORRECTION.search(user) and _CORRECTION.search(
+        _MOVE.sub(lambda m: "" if m["unconfirmed"] else m[0], user)
+    )
     for m in _WHEN.finditer(user):
+        # 不从“下下下周/月”中途截取成“下下周/月”。
+        a, b = m.span()
+        if a and user[a - 1] == "下" and m[0].startswith("下"):
+            continue
         try:
             parsed = _resolve(m, origin)
         except (ValueError, OverflowError):
@@ -172,11 +225,6 @@ def _mentions(user: str, origin: date, assistant: str = "") -> tuple[Mention, ..
         day, base = parsed
         gap = (day - origin).days
         if not 0 < gap <= (1096 if m["year"] in ("明", "后") else 367):
-            continue
-        a = m.start()
-        b = m.end()
-        # 「下下下周/月」超出已支持的相对范围，拒绝而非少算一周/一月。
-        if a and user[a - 1] == "下" and m[0].startswith("下"):
             continue
         before = user[max(0, a - 14) : a]
         after = user[b : b + 12]
@@ -188,15 +236,13 @@ def _mentions(user: str, origin: date, assistant: str = "") -> tuple[Mention, ..
         if re.match("前[一二两三四五六七八九十0-9]|(之后|以后)才|[到至]", after):
             continue
         if (
-            not (_MOVED.search(before) and _VOID.search(before))
+            not _MOVED.search(before)
             and re.search(r"原本|本来|以为|原定|原先|记错|原来|从$", before)
-            and re.search("其实|改|记错|不是|以为|才对", user)
+            and corrected
         ):
             continue
         chunk = user[max(0, a - 39) : b + 47]
-        if cancelled(user, a):
-            continue
-        if re.search(r"改到|改成|改在|推到|延到|挪到|换到|提前到|改期到|约到", after):
+        if cancelled(user, a) or _replaced(user, b):
             continue
         score = base + min(1.5, gap / 4)
         score += (
@@ -295,7 +341,10 @@ def _future(m: re.Match, origin: date, calendar: Lunar | None) -> date | None:
 def cues(
     user: str, spoken: date, assistant: str = "", calendar: Lunar | None = None
 ) -> tuple[Mention, ...]:
-    """功能名：增补带日历依据的候选。适用条件：有当地发言日。子功能：分开读原话和助手回应，附可核对的原始时标。不适用条件：不直接替用户作确认。"""
+    """功能名：增补带日历依据的候选。适用条件：有当地发言日。
+    子功能：分开读原话和助手回应，公历和节日均排除被明确替换的日期，保留原时标。
+    不适用条件：不直接替用户作确认。
+    """
     if type(spoken) is not date or not 1900 <= spoken.year <= 2199:
         raise ValueError("day")
     if any(type(x) is not str or len(x) > 3200 for x in (user, assistant)):
@@ -338,7 +387,7 @@ def cues(
         ):
             continue
         local = user[max(0, a - 48) : m.end() + 48]
-        if cancelled(user, a) or _DOUBT.search(local):
+        if cancelled(user, a) or _replaced(user, m.end()) or _DOUBT.search(local):
             continue
         if m[0].startswith("初") and not (
             spoken.month in (1, 2)

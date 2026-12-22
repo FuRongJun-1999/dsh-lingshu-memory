@@ -54,6 +54,76 @@ class DateCues(unittest.TestCase):
         self.assertFalse(cues("提醒我下下下周五去面试", origin))
         self.assertFalse(cues("提醒我下下下个月5号去面试", origin))
 
+    def test_reschedule_target_and_unrelated_verbs(self):
+        """功能名：区分改期和无关动词。适用条件：同一轮原话有日期和改动说明。
+        子功能：对照明确新日期、改动地点、预约状态、相邻独立事项和否认改期。
+        不适用条件：不根据无日期的指代补全新约。
+        """
+        origin = date(2026, 1, 1)
+        for text, days in (
+            ("原定1月2号，改期到1月4号提醒我", [4]),
+            ("原定1月2号，改到 1月5号提醒我", [5]),
+            ("1月5号的复查提前到1月4号，提醒我", [4]),
+            ("1月2号查账，1月4号面试换到1月5号", [2, 5]),
+            ("1月2号开会。换到1月5号复查，提醒我", [2, 5]),
+            ("明天提醒我确认是否约到了医生", [2]),
+            ("明天提醒我预约到期续办", [2]),
+            ("1月2号开会，教材提前到货", [2]),
+            ("明天提醒我把座位换到门口", [2]),
+            ("明天提醒我确认能否约到下周三", [2]),
+            ("1月2号的面试改到下周再说，提醒我", []),
+            ("1月2号签字，另约到1月3号见面", [2, 3]),
+            ("1月2号的复查不改期到1月5号", [2]),
+            ("原定1月2号，没改期到1月4号", [2]),
+            ("原定1月2号，不改到1月4号", [2]),
+            ("明天提醒我确认是否能预约到下周五", [2]),
+            ("1月3号签字，不允许改到1月4号", [3]),
+            ("1月3号签字，改为1月4号", [4]),
+            ("取消原约，没有约到明天提醒我复查", []),
+            ("取消原约，别再约到明天提醒我", []),
+            ("取消原约，改约到明天又取消了", []),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    [m.on for m in cues(text, origin)],
+                    [date(2026, 1, d) for d in days],
+                )
+
+    def test_moved_reminder_reaches_the_new_day_only(self):
+        """功能名：检查日期进入提醒的实际路径。适用条件：同一事项由原轮改期。
+        子功能：问候时核对旧日沉默和新日原件，逐种验证改期动词。
+        不适用条件：不对外发送通知。
+        """
+        for verb in ("挪到", "换到", "提前到", "改期到", "约到", "改为", "延到"):
+            with self.subTest(verb=verb):
+                change = Turn(16, WHEN, f"星桥面试{verb} 1月4号提醒我复查。")
+                chat = opened(APPOINTMENT, change)
+                self.assertFalse(chat.review(KEY, HELLO, now=NOW).reminders)
+                new = chat.review(KEY, HELLO, now=NOW + timedelta(days=2))
+                self.assertEqual([m.turn for m in new.reminders], [16])
+
+    def test_unconfirmed_move_keeps_the_original_reminder(self):
+        """功能名：核对未改期的旧约。适用条件：相邻轮提及同一场面试。
+        子功能：否定、询问和无关动词均保留原日的提醒，不新增第二个提醒。
+        不适用条件：不代替用户判断外部预约是否生效。
+        """
+        for note in (
+            "没约到1月4号",
+            "不能改期到1月4号",
+            "不改到1月4号",
+            "不允许改到1月4号",
+            "是否能预约到1月4号",
+            "能否换到1月4号",
+            "教材提前到货了",
+        ):
+            with self.subTest(note=note):
+                chat = opened(APPOINTMENT, Turn(16, WHEN, "星桥面试" + note))
+                old = chat.review(KEY, HELLO, now=NOW)
+                self.assertEqual([m.turn for m in old.reminders], [11])
+                self.assertFalse(
+                    chat.review(KEY, HELLO, now=NOW + timedelta(days=2)).reminders
+                )
+
     def test_calendar(self):
         """功能名：核实中文时标。适用条件：周日且接近年底。子功能：对照独立算出的日期和原文位置。不适用条件：不处理时区数据库。"""
         origin = date(2026, 12, 27)

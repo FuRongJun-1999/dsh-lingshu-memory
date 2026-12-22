@@ -5,10 +5,18 @@ import re
 from ._chat_association import checking, restricted
 from ._chat_index import Due, Index, Query
 from ._chat_terms import _ASK, _KEEP, _STOP, terms
-from .chat_dates import _ACK, _BIND, _DOUBT, _IMPORTANT, _NOTIFY, cancelled
+from .chat_dates import (
+    _ACK,
+    _BIND,
+    _DOUBT,
+    _IMPORTANT,
+    _NOTIFY,
+    cancelled,
+    date_changes,
+)
 
 _CLOSE = re.compile(
-    "(?:改到|改在|换到|改成|约到|推到|挪到)(?:下|明|大?后天|[周月星本0-9一二三四五六七八九十]|礼拜)|延期|推迟|(?:已经|临时|确定)?(?:改期|取消)|提前到|往后延|延后|不(?:再|用)?去了|不用.{0,4}提醒|不去啦|不需要了|不用去了|办完了|作废|不约了|搞定了|已(?:经)?.{0,5}(?:完成|去过|办好|取回|取了|弄好|结束)|(?:不要|别)(?:再)?(?:提|提醒|管)|忘掉|甭管|别再说|撤回|不办了|算了吧|已经缴清|提前.{0,6}(?:交完|办完|取了)"
+    "延期|推迟|(?:已经|临时|确定)?(?:改期(?!到)|取消)|往后延|延后|不(?:再|用)?去了|不用.{0,4}提醒|不去啦|不需要了|不用去了|办完了|作废|不约了|搞定了|已(?:经)?.{0,5}(?:完成|去过|办好|取回|取了|弄好|结束)|(?:不要|别)(?:再)?(?:提|提醒|管)|忘掉|甭管|别再说|撤回|不办了|算了吧|已经缴清|提前.{0,6}(?:交完|办完|取了)"
 )
 _HELLO = re.compile(
     r"你好|在吗|早啊|早安|起床|醒了|午[安好]|晚上好|说点啥|聊两句|最近怎么样|过得咋样|过得怎么样|到家|下班|没什么事|没啥事|没什么特别|今天好|天[气凉冷热]|出门|上班|吃饭|倒杯|泡[了杯]|坐下"
@@ -48,13 +56,23 @@ _TIMEQ = re.compile(
 )
 
 
+def _closures(text: str):
+    """功能名：找旧约的变化线索。适用条件：读到本轮或后续原话。
+    子功能：合并取消、完成与带目标时标的改期。不适用条件：不将“提前到货”当成改期。
+    """
+    yield from _CLOSE.finditer(text)
+    yield from date_changes(text)
+
+
 def _changed(ix: Index, q: Query, d: Due) -> bool:
-    """功能名：复查取消、改期、办完或刚提过。适用条件：已找到日期。子功能：核对相邻轮、关联原句和本次临时回复。不适用条件：不能保证找全远处的省略指代。"""
+    """功能名：复查取消、改期、办完或刚提过。适用条件：已找到日期。
+    子功能：按相同的改期依据核对相邻轮、关联原句和本次临时回复。不适用条件：不能保证找全远处的省略指代。
+    """
     i = d.pos
     keys = ix.tokens[i]
     if not keys or cancelled(ix.rows[i].user, d.hint.start):
         return True
-    if _CLOSE.search(q.text) and q.keys & keys:
+    if q.keys & keys and any(_closures(q.text)):
         return True
     adjacent = set(range(i + 1, min(len(ix), i + 3) + 1))
     for j in set(d.links) | adjacent | set(range(q.cut + 1, len(ix) + 1)):
@@ -62,7 +80,7 @@ def _changed(ix: Index, q: Query, d: Due) -> bool:
             continue
         u = ix.rows[j].user
         close = j in adjacent and (ix.time[j] - ix.time[i]).total_seconds() <= 1200
-        for match in _CLOSE.finditer(u):
+        for match in _closures(u):
             # “如果下雨就不去了”只提供前提，没有确认条件已经成立。
             clause = u[max(match.start() - 18, 0) : match.start()]
             if re.search(r"(?:如果|假如|要是|除非|万一)[^。！？\n]{0,16}$", clause):

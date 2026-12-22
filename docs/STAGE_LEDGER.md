@@ -246,3 +246,4 @@
 | stage-0.2-v213 | dd434bcbfa76d211db19427703ed9c1e0698e2ad | 1947 | I0 | NOT_RUN/BLOCK | #213 DSH 受管读写与主动调阅分开。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v214 | cb30bf45db413b9337aff03b1cc7d6b57be71360 | 1952 | I0 | NOT_RUN/BLOCK | #214 按状态筛选与授权重建索引。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v215 | 988d5c28257ddcc30e35714a7d96bddac3424415 | 1955 | I0 | NOT_RUN/BLOCK | #215 独立受管工作台按身份查阅、核准、订正和撤回。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
+| stage-0.2-v216 | 20085b4cfb9c181689aae62f9357dc7be00e8368 | 1963 | I0 | NOT_RUN/BLOCK | #216 缺失旧归属时保留原值，按逐件现时许可和核验状态限制可读会话。Windows 本机跳过 14 项，全仓规格检查通过。未做生产验收 |

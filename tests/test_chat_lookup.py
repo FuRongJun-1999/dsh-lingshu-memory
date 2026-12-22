@@ -503,6 +503,11 @@ class DiaryAssociation(unittest.TestCase):
         self.assertEqual(got.omitted_format, 4)
         self.assertIn("红伞", got.packet.prompt)
         self.assertEqual(got.sources, ((10, "a"),))
+        later = self.ask("unknown", "e", "d", "a")
+        self.assertEqual(later.omitted_format, 2)
+        self.assertEqual(later.sources, ((13, "a"),))
+        self.assertNotIn("蓝伞", later.packet.prompt)
+        self.assertNotIn("绿伞", later.packet.prompt)
 
     def test_conflicting_records_are_not_a_vote(self):
         """功能名：争议与独立原件。适用条件：未选入的反证也在账本内。子功能：争议、转述、跨事项、缺前提、过期材料不进对话。不适用条件：不裁决哪一方为真。"""

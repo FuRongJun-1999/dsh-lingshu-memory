@@ -100,9 +100,9 @@ _TASK = re.compile(
     r"(?:^|[ 的是由])(?:是由|是|由)?((?:(?![是谁由的])[一-鿿]){2,6}) *(负责|提交|审核|主持|承办|办理)"
 )
 _DENIAL = re.compile(
-    r"(?:不(?:曾|再|会|应|该|能|得|用|必|可|许|准)?|没(?:有)?必要|无必要|"
+    r"(?:不(?:曾|再|会|应|该|能|得|用|必|可以?|许|准|允许|需要)?|没(?:有)?必要|无必要|"
     r"没(?:有|能)?|未(?:曾|能)?|非|无[须需]|(?<!不)(?:禁止|严禁|拒绝))"
-    r"是*(?:安排)?(?:交由|由|让|被)?$"
+    r"是*(?:再)?(?:安排)?(?:交由|由|让|被)?$"
 )
 _PURPOSE = re.compile(r"(?:用于|用来)([一-鿿]{2,12}?)的")
 _BREAK = re.compile(r"[,。!?;、\n]|(?<![0-9a-z])\.+(?![0-9a-z])")
@@ -152,14 +152,13 @@ def _for_purpose(clauses, purpose, filed):
         start = 0
         for match in marker.finditer(clause):
             if _DENIAL.search(clause[start : match.start()].replace(" ", "")):
-                filed = False
                 denied = True
                 break
             start = match.end()
         else:
             if start:
                 positive.append(clause)
-    return (clauses if filed else positive), denied
+    return (clauses if filed and not denied else positive), denied
 
 
 @dataclass(frozen=True)
@@ -227,7 +226,7 @@ class Compound:
 
     def matches(self, body, filing, cues):
         """功能名：逐条核对复合条件。适用条件：已授权的原文及同版编目。
-        子功能：核对具体执行人及肯定动作，星期和编号在同一分句，用途可由本条用途字段补足。
+        子功能：核对执行人、动作、星期和编号。所问用途被否定时，肯定分句须自带全部实词。
         不适用条件：身份标签不证明谁执行了动作，不拼接不同原件或不同分句。
         """
         clauses = _BREAK.split(body)

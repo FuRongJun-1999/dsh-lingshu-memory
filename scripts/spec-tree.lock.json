@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "1f9fe23e1eb59d0d9d057ee52a01db2f08c831b676ff4efac1c7d34eb31064c7",
+    "context_acceptance.json": "79b8495dc13a683006a0b342054ad39b917c8b13ac8d12b7017d7515d8954c05",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "9a91f52383be302c92d2b41f796550494be143202533e0c59a18b31fc9792b23",
-  "reason": "受限保管保留未知归属，逐件核对现时许可、同号占位和跨批保护"
+  "previous_sha256": "bf934ff9842329a6c35f6b94afd88a7ab4c5ce716bb40b2d2d603abb6b3cdde3",
+  "reason": "复演 22 项隔离验收，更新 #193、#194、#195 的否定查证、改期、日记格式、图数值、传输与初始化六份测试摘要，判据不变。"
 }
