@@ -409,7 +409,7 @@
     "tests/test_isolated_memory_flow.py": "8b90ece93280efb048e2e830dfcad2c13fec797135d02be2715a7f00255f3ee6",
     "tests/test_issued_capacity.py": "98250b32a1db27dfb9bec5b4ca9f969e44c19529835acd83a1e3ee99939aff6a",
     "tests/test_layer_guard.py": "c5d3ee29407c190aa67ca5bb00a7dc8e33f1e6e05c29efe4062b107fbbf23dab",
-    "tests/test_legacy_compare.py": "2021f2224fa753e02118e40d01c4623797c0cf41a5668120d71a15f147420c11",
+    "tests/test_legacy_compare.py": "65602dcd99c1d10130f06b48b342eb443f1d5e57172bc5a97c62677081b2ed43",
     "tests/test_legacy_contracts.py": "65a0155a3d73bc6ce0afe45673381ba8f3eb91d4f675243a57cae8c30c37fc77",
     "tests/test_legacy_graph.py": "240f2bb286ea317a9a8bd439d27ea6660789248d715c0b36568b570363e2e59f",
     "tests/test_legacy_handoff.py": "bf164b0c3c43dfdf0ff6a01051c91bbc2b7fe6745cf6fdcd8c0bea312979e4c5",
