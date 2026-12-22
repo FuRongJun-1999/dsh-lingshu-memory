@@ -98,6 +98,32 @@ def rollback(account, ticket):
         )
 
 
+def _check_claims(db, ticket, groups):
+    """功能名：阻止未知旧域的同号重投。适用条件：预演和最后开放读取的事务。
+    子功能：任一方旧域缺失时同号占位跨批保留，撤回、回退或更换归属均不能另投。
+    不适用条件：判定两个已知且不同旧域的同号资料属于同一人。
+    """
+    claims = {r.identity["old_id"]: r.identity for group in groups for r in group}
+    ids = {item["id"] for item in claims.values()}
+    check(len(ids) == sum(map(len, groups)), "duplicate")
+    for row in db.execute(
+        "SELECT id,run,identity FROM records WHERE run IS NULL OR run<>?", (ticket,)
+    ):
+        check(row["id"] not in ids, "occupied")
+        if row["run"] is None:
+            continue
+        old = loads(row["identity"])
+        new = claims.get(old["old_id"])
+        if new is not None:
+            check(
+                all(
+                    "tenant" not in entry["legacy"]["origin"]["missing"]
+                    for entry in (old, new)
+                ),
+                "occupied",
+            )
+
+
 @dataclass(frozen=True, repr=False)
 class Plan:
     """全单以计划号固定，各批次以提交版本摘要固定。"""
@@ -128,12 +154,9 @@ class Plan:
             groups=[digest([r.identity for r in g]) for g in groups],
         )
         ticket = digest(spec)
-        ids = {r.identity["id"] for g in groups for r in g}
-        check(len(ids) == sum(map(len, groups)), "duplicate")
         with transaction(account.home, actor) as (db, policy):
             check(actor.allowed(policy, scope, "import"), "access")
-            for r in db.execute("SELECT id,run FROM records"):
-                check(r["id"] not in ids or r["run"] == ticket, "occupied")
+            _check_claims(db, ticket, groups)
             prior = db.execute(
                 "SELECT state FROM imports WHERE ticket=?", (ticket,)
             ).fetchone()
@@ -220,6 +243,7 @@ class Plan:
         不适用条件：缺批时跳过、按目录存在推断成功。
         """
         if create:
+            _check_claims(db, self.ticket, self.groups)
             db.execute(
                 "INSERT INTO imports(ticket,state,plan) VALUES(?,'staging',?) ON CONFLICT(ticket) DO NOTHING",
                 (self.ticket, canonical(self.spec)),
@@ -328,6 +352,7 @@ class Plan:
             check(count == total, "incomplete")
             later = _later(db, self.ticket)
             if state == "staging":
+                _check_claims(db, self.ticket, self.groups)
                 check(later == 0, "incomplete")
                 db.execute(
                     "UPDATE imports SET state='visible',finished=? WHERE ticket=?",

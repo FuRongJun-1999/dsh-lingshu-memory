@@ -18,7 +18,7 @@ from .plugins.legacy_events import GROUPS
 from .plugins.legacy_fields import ACTIVE, IDENTITY, category, protection
 from .plugins.legacy_graph import Network, shape
 from .plugins.legacy_retained import RETAINED, header_of, identifier
-from .plugins.managed_source import Consent, barrier, content, declared
+from .plugins.managed_source import Consent, barrier, content, declared, restriction
 
 HOLD_FLAGS = {
     "withdrawal",
@@ -39,8 +39,10 @@ class Events:
         """功能名：建立选件坐标表。适用条件：清单内唯一旧号。子功能：跟踪事件和冲突。不适用条件：交付日志正文。"""
         self.selected = selected
         self.refs = defaultdict(list)
+        self.audit_only = defaultdict(dict)
         self.conflicts = set()
         self.incomplete = set()
+        self.restricted = set()
         self.count = 0
 
     def record(self, group, row, member, line, sha):
@@ -56,18 +58,27 @@ class Events:
         if actions.get(action) == "rotation":
             return
         ref = row[id_key]
+        if actions.get(action) == "addition" and restriction(row, audit=True):
+            self.restricted.add(ref)
         if ref not in self.selected:
             return
         self.count += 1
         check(self.count <= 500_000 and len(self.refs[ref]) < 4096, "capacity")
         if actions.get(action) == "addition":
             old = self.selected[ref]["old"]
-            if any(
-                k in row and row[k] is not None and row[k] != old[k] for k in OLD
-            ) or (
-                "sensitivity" in row
-                and row["sensitivity"] not in ("public", "internal")
-            ):
+            for k in OLD:
+                value = row.get(k)
+                if value is None or value == old[k]:
+                    continue
+                if (
+                    old[k] is None
+                    and "custody" in self.selected[ref]
+                    and declared(value)
+                ):
+                    # 旧头部缺值，审计单方有声明。只登记字段名和事件位置，不据此确定旧归属。
+                    mark = digest(value)
+                    if self.audit_only[ref].setdefault(k, mark) == mark:
+                        continue
                 self.conflicts.add(ref)
         self.refs[ref].append(
             dict(
@@ -149,7 +160,13 @@ def examine(files, consent=None):
             blocked.add(ref)
         missing = tuple(k for k in OLD if not declared(fm.get(k)))
         units.append((ref, member, issue, missing, protection(fm) == "undeclared"))
-    blocked.update(retained | graph.duplicates | events.conflicts | events.incomplete)
+    blocked.update(
+        retained
+        | graph.duplicates
+        | events.conflicts
+        | events.incomplete
+        | events.restricted
+    )
     affected = graph.affected(blocked)
     unreadable = any(
         k.endswith(("_invalid_line", "_oversize_line", "_unrecognized"))
@@ -164,6 +181,8 @@ def examine(files, consent=None):
             issue = "duplicate"
         elif ref in retained:
             issue = "retained"
+        elif ref in events.restricted:
+            issue = "audit_restriction"
         elif ref in events.conflicts:
             issue = "audit_identity"
         elif ref in events.incomplete:
@@ -267,9 +286,25 @@ def prepare(
         raw = frozen.checked(member, LIMIT)
         fm = header_of(raw)
         check(fm and fm["id"] == old_id, "header")
-        rid = record_id(grant.items[old_id]["old"]["tenant"], old_id)
+        # 未知旧域的占位独立于新会话、批次和当前保管人，禁止将新账户当作旧域。
+        tenant = grant.items[old_id]["old"]["tenant"]
+        rid = (
+            "u-" + digest(["unknown-domain/1", old_id])
+            if tenant is None
+            else record_id(tenant, old_id)
+        )
         denied = policy.withdrawn.get(scope, ())
-        if old_id in denied or rid in denied:
+        if (
+            old_id in denied
+            or rid in denied
+            or (
+                "custody" in grant.items[old_id]
+                and any(
+                    old_id in disallowed or rid in disallowed
+                    for disallowed in policy.withdrawn.values()
+                )
+            )
+        ):
             report["holds"]["withdrawn"] += 1
             continue
         try:
@@ -289,8 +324,13 @@ def prepare(
             for _, edge in graph.incoming.get(old_id, ())
         ):
             flags.add("incoming_challenge")
+        if events.audit_only.get(old_id):
+            origin["audit_only"] = sorted(events.audit_only[old_id])
+            flags.add("history_attribution")
         if origin["missing"]:
-            flags.add("attribution_attested")
+            flags.add(
+                "attribution_unknown" if "custody" in origin else "attribution_attested"
+            )
         title = fm.get("title") or fm.get("function_name")
         title = title if short(title, 96) else "旧库记录"
         evidence = dict(

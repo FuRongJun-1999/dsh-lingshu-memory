@@ -7,6 +7,7 @@ const layers = { knowledge: '知识', contextual: '经历', structural: '结构'
 const labels = {
   unknown_fields: '含旧版扩展字段', history_gaps: '历史有缺口', no_event: '无对应历史事件',
   incoming_challenge: '存在相反意见', counterevidence_review: '有反证记录',
+  attribution_unknown: '旧归属未确认，限当前会话保管', history_attribution: '部分身份仅在旧审计中出现',
   attribution_attested: '归属另有见证', missing_target: '关联原件待查',
 };
 
@@ -37,7 +38,7 @@ export function rowsOf(hits) {
   return hits.map((r, k) => `<button class="vm-row" data-vm="select" data-row="${k}">
     <span class="vm-row-title">${i(r.part, 17)}<b dir="auto">${h(r.title)}</b>${badge(r)}</span>
     <span class="vm-excerpt">${h(r.excerpt)}</span>
-    <span class="vm-row-foot"><span>${r.origin === 'legacy' ? '旧库迁入' : parts[r.part]}</span>${when(r.known_at)}</span>
+    <span class="vm-row-foot"><span>${r.attribution === 'unknown' ? '限本会话 · 旧归属待查' : r.origin === 'legacy' ? '旧库迁入' : parts[r.part]}</span>${when(r.known_at)}</span>
   </button>`).join('');
 }
 
@@ -62,7 +63,7 @@ export function detailOf(item, rights) {
     (edits ? `<button data-vm="edit">${i('edit')} 订正</button><button class="vm-warn" data-vm="withdraw">撤回</button>` : '') +
     (approve ? `<button class="vm-primary" data-vm="${ok ? 'reopen' : 'verify'}">${i(ok ? 'undo' : 'check')} ${ok ? '重新核验' : '审阅核准'}</button>` : '');
   return `<div class="vm-body">
-    <div class="vm-intro ${past ? 'vm-past' : ok ? 'vm-ok' : 'vm-pending'}">${badge(item)}<span>${guidance}</span></div>
+    <div class="vm-intro ${past ? 'vm-past' : ok ? 'vm-ok' : 'vm-pending'}">${badge(item)}<span>${item.attribution === 'unknown' ? '旧归属未确认，仅限当前会话。' : ''}${guidance}</span></div>
     <div class="vm-written" dir="auto">${h(item.content)}</div>
     ${decision(item.review)}
     ${item.reason ? `<p class="vm-reason">重新核验原因　${h(item.reason)}</p>` : ''}
@@ -81,6 +82,9 @@ export function detailOf(item, rights) {
  * 子功能：按原值显示条件、关系和缺口，可展开完整旧头部与正文。不适用条件：把旧认证或原始计分替换为新结论。 */
 export function originalOf({item, header, original}) {
   const info = item.legacy;
+  const identityFields = {tenant: '旧域', actor: '行为人', owner: '所有者', session: '原会话', workspace: '原工作区'};
+  const unknown = info.origin.missing.map(k => identityFields[k]).join('、');
+  const auditOnly = info.origin.audit_only?.map(k => identityFields[k]).join('、');
   const issues = [...new Set(info.issues.map(k => labels[k] || '部分旧字段待解释'))];
   const fields = [['created_at','原始时间'],['role','旧角色'],['condition_space','适用条件'],['non_applicable_conditions','排除条件'],
     ['depends_on','依赖'],['edges','关联'],['negative_evidence','反证'],['doc_ref','来源引用'],['verification_state','旧版标记']];
@@ -89,6 +93,8 @@ export function originalOf({item, header, original}) {
     <section class="vm-source"><h3>旧库原件</h3>
     <dl><dt>旧编号</dt><dd>${h(item.old_id)}</dd><dt>密级</dt><dd>${info.classification === 'internal' ? '内部' : '公开'} · ${info.protection === 'clear' ? '明确无保护' : '已核旧保护规则'}</dd>
       <dt>文件</dt><dd>${h(info.path)}</dd><dt>历史</dt><dd>${info.events.length} 处定位${info.history_gaps.length ? ' · 清单有历史缺口' : ''}</dd>
+      ${unknown ? `<dt>原件缺项</dt><dd>${h(unknown)}</dd>` : ''}
+      ${auditOnly ? `<dt>仅审计提及</dt><dd>${h(auditOnly)}</dd>` : ''}
       <dt>核对事项</dt><dd>${h(issues.join('、') || '按原始条件核对')}</dd></dl></section>
     <section class="vm-source"><h3>原文条件与关系</h3>
       <dl>${fields.filter(([k]) => Object.hasOwn(header,k)).map(([k,label]) =>

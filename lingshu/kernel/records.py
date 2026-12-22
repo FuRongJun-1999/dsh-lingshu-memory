@@ -91,6 +91,12 @@ def available(policy, reader: Reader, identity: dict) -> bool:
         and reader.session not in identity["audience"]
     ):
         return False
+    if identity["origin"] == "legacy" and "custody" in identity["legacy"]["origin"]:
+        if scope != "session:" + reader.session or any(
+            identity["old_id"] in ids or identity["id"] in ids
+            for ids in policy.withdrawn.values()
+        ):
+            return False
     denied = policy.withdrawn.get(scope, ())
     return identity["id"] not in denied and identity.get("old_id") not in denied
 
@@ -208,6 +214,9 @@ def present(identity: dict, entry: dict, version: str, *, detail=False) -> dict:
         result["old_id"] = identity["old_id"]
         result["history"] = legacy["history"]
         result["issues"] = legacy["issues"]
+        if "custody" in legacy["origin"]:
+            result["attribution"] = "unknown"
+            result["restricted_to_session"] = True
         if detail:
             result["legacy"] = dict(
                 layer=legacy["layer"],
