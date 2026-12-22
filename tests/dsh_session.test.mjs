@@ -64,7 +64,7 @@ function fixture(options = {}) {
   const manager = attach(ctx, { Context }, {
     resolve: agent => grants.get(agent), limit: options.limit ?? 8, python: "python",
     managed: options.managed, indexed: options.indexed, write: options.write, autoFile: options.autoFile,
-    onReview: options.onReview, requireIssued: options.requireIssued, legacy: options.legacy,
+    onReview: options.onReview, requireIssued: options.requireIssued, legacy: options.legacy, records: options.records,
   });
   function bind(id, journal) {
     const session = { id };
@@ -531,4 +531,43 @@ test("同步重入的注销回调不会等待自己的关闭任务", { timeout: 
   });
   await f.manager.close();
   assert.deepEqual(removed, ["lingshu_get", "lingshu_read"]);
+});
+
+test("受管入口只按冻结范围调用，主动调阅不接收未验证材料", async t => {
+  const home = mkdtempSync(join(tmpdir(), "lingshu-records-"));
+  const record = JSON.stringify({ example: 1 });
+  const stamp = createHash("sha256").update(record).digest("hex");
+  writeFileSync(join(home, "read-access.json"), JSON.stringify({ format: "issued-access/1", revision: 1, stamp }));
+  writeFileSync(join(home, "read-access.head.json"), record);
+  const opts = { managed: true, requireIssued: true, records: true, write: true, stamp };
+  for (const invalid of [{ requireIssued: false }, { managed: false }, { indexed: true },
+                         { records: "true" }, { onReview: () => {} }, { autoFile: true }])
+    assert.throws(() => fixture({ ...opts, ...invalid }), /invalid_access/);
+  const envelope = { format: "lingshu-records/1", use: "reference_only", hits: [], mode: "reviewed_only" };
+  let args, last;
+  const f = fixture({ ...opts, envelope, open: values => { args = values; }, respond: call => { last = call; } });
+  t.after(async () => { await f.unload(); rmSync(home, {recursive: true}); });
+  const a = f.bind("A", "A");
+  const grant = { ...f.grants.get(a), home, account: "site", subject: "u" };
+  f.grants.set(a, Object.freeze(grant));
+  await assert.rejects(f.read(a));
+  f.grants.set(a, Object.freeze({ ...grant, recordScope: "project:P", write: true }));
+  await f.read(a);
+  assert.ok(args.includes("--record-scope=project:P") && args.includes("--record-write") && !args.includes("--write"));
+  assert.equal(last.name, "mcp__lingshu__memory_read");
+  assert.equal(f.tools.has("lingshu_verify"), false);
+  assert.equal(f.tools.has("lingshu_recall"), false);
+  assert.ok(f.tools.has("lingshu_edit") && f.tools.has("lingshu_withdraw"));
+  await f.manager.recall(a, "青桥");
+  assert.equal(last.name, "mcp__lingshu__memory_recall");
+  const preload = await f.manager.preload(a, "松林");
+  envelope.hits = [{ verification: "unverified", use: "reference_only" }];
+  await assert.rejects(preload());
+  await assert.rejects(f.manager.recall(a, "松林"));
+  await f.tools.get("lingshu_edit").execute({ id: "r", token: "t", expected: "v", title: "标题", content: "内容" }, { agent: a });
+  assert.equal(last.name, "mcp__lingshu__memory_edit");
+  const b = f.bind("B", "B");
+  f.grants.set(b, Object.freeze({ ...f.grants.get(b), home, account: "site", subject: "v", recordScope: "project:P" }));
+  await assert.rejects(f.tools.get("lingshu_withdraw").execute({ id: "r" }, { agent: b }));
+  await assert.rejects(f.tools.get("lingshu_write").execute({}, { agent: b }));
 });
