@@ -59,7 +59,7 @@ function fields(action, current, writable, scope, part) {
 }
 
 /** 功能名：挂载受管记忆工作台。适用条件：本机页面已绑定唯一会话。
- * 子功能：并发读取只交付最新一次，写入确认与版本绑定，权限改变后清空画面。不适用条件：同步、发证或自动审阅。 */
+ * 子功能：复核入口默认显示未验证条目，写入确认与版本绑定，权限改变后清空画面。不适用条件：同步、发证或自动审阅。 */
 function mountManaged() {
   document.title = '受管记忆 · 灵枢 1.0';
   document.body.className = 'vm';
@@ -109,7 +109,7 @@ function mountManaged() {
   }
 
   /** 功能名：更新目录与页脚。适用条件：本次查询已经完成。
-   * 子功能：标记本页件数和核准进度，翻页按服务器的截断标记。不适用条件：用本页推算总量。 */
+   * 子功能：标记本页件数和核准进度，锁定宿主指定的审阅范围。不适用条件：用本页推算总量。 */
   function drawList() {
     const {subject, account, session, scopes, hits, truncated} = state;
     $('#vm-account').textContent = `${subject} · ${session}`;
@@ -117,7 +117,12 @@ function mountManaged() {
     writable = Object.keys(scopes).filter(s => scopes[s].includes('write'));
     $('[data-vm="add"]').hidden = !writable.length;
     const last = scope.value;
-    scope.innerHTML = choices([['', '全部范围'], ...Object.keys(scopes).map(s => [s, scopeLabel(s)])], last);
+    scope.disabled = !!state.review_scope;
+    const ranges = Object.keys(scopes).map(s => [s, scopeLabel(s)]);
+    if (state.review_scope) {
+      scope.innerHTML = choices(ranges, state.review_scope);
+      $('.vm-brand span').textContent = '待我复核';
+    } else scope.innerHTML = choices([['', '全部范围'], ...ranges], last);
     const ok = hits.filter(x => x.verification === 'verified').length;
     $('#vm-summary').innerHTML = `<span>本页 ${hits.length} 条</span><span class="vm-progress">${hits.length ? `<meter min="0" max="${hits.length}" value="${ok}" aria-label="本页已验证"></meter>${ok} 条已验证` : ''}</span>`;
     list.innerHTML = rowsOf(hits) || `<div class="vm-empty">${i('search',28)}<b>没有符合条件的记录</b>
@@ -348,6 +353,7 @@ function mountManaged() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) watch(); });
   window.addEventListener('pageshow', ev => { if (ev.persisted) watch(); });
   tick = setInterval(watch, 4000);
+  if (location.hash === '#review') filter('unverified');
   refresh();
 }
 

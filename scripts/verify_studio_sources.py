@@ -192,18 +192,25 @@ def _examples() -> None:
 def main() -> None:
     """功能名：核对工作台与会话适配器的脚本。
     适用条件：开发环境已安装语法解析器。
-    子功能：从源码统计声明与脚本边，汇报遗漏并以退出状态供持续集成判断。
+    子功能：核对安装包内的宿主脚本和源码入口，统计声明与脚本边并报告遗漏。
     不适用条件：不在安装后的应用中运行，不替代浏览器或宿主测试。
     """
     _examples()
     studio = _ROOT / "lingshu" / "studio"
-    session = _ROOT / "scripts" / "dsh_session.mjs"
+    adapters = _ROOT / "lingshu" / "adapters"
     total, edges = 0, {}
     for file in sorted(studio.glob("*.js")):
         count, edges[file.name] = _inspect(file.name, file.read_bytes())
         total += count
     _graph(edges, ("app.js", "managed.js"))
-    count, _ = _inspect(session.name, session.read_bytes(), studio=False)
+    count = 0
+    for file in (
+        _ROOT / "scripts" / "dsh_session.mjs",
+        adapters / "dsh_session.mjs",
+        adapters / "dsh_plugin.mjs",
+        adapters / "dsh_check.mjs",
+    ):
+        count += _inspect(file.name, file.read_bytes(), studio=False)[0]
     print(
         f"STUDIO SOURCES: PASS ({total} studio + {count} DSH declarations, "
         f"{len(edges)} modules, {sum(map(len, edges.values()))} edges)"

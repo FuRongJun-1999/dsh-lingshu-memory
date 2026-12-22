@@ -596,10 +596,39 @@ async def serve(channel: Channel | ManagedChannel | RecordChannel) -> None:
     )
 
 
+def _initialize(folder):
+    """功能名：创建本机试用库。适用条件：操作员显式选择了新的会话或发布库绝对路径。
+    子功能：只在已核对的本机目录下逐级创建缺少的父目录，拒绝重定向和重复初始化。
+    不适用条件：隐式创建受管账户、覆盖同名库或认证并发写入者。
+    """
+    check(
+        folder.is_absolute()
+        and ".." not in folder.parts
+        and not str(folder).startswith(("//", "\\\\")),
+        "path",
+    )
+    missing = []
+    base = folder.parent
+    while True:
+        try:
+            base.lstat()
+            break
+        except FileNotFoundError:
+            if base.parent == base:
+                raise
+            missing.append(base)
+            base = base.parent
+    frozen.local(base, True)
+    for path in reversed(missing):
+        path.mkdir(mode=0o700)
+    folder.mkdir(mode=0o700)
+    local_store(folder, create=True)
+
+
 def main():
     """功能名：初始化工作台或启动授权通道。
     适用条件：可信宿主提供本地根目录和会话。
-    子功能：单独初始化，正常启动只打开已有库。
+    子功能：显式初始化可创建缺少的父目录，正常启动只打开已有库。
     不适用条件：不接管旧库，不接受运行中切换会话。
     """
     p = argparse.ArgumentParser(description=__doc__)
@@ -716,13 +745,17 @@ def main():
             or (not a.init and a.session is not None)
         ):
             p.error("初始化只能选择一个目标库")
-        folder = (
-            directory(a.home, a.session)
-            if a.init
-            else scope_directory(a.home, a.domain, a.init_scope)
-        )
-        folder.mkdir(mode=0o700)
-        local_store(folder, create=True)
+        try:
+            folder = (
+                directory(a.home, a.session)
+                if a.init
+                else scope_directory(a.home, a.domain, a.init_scope)
+            )
+            _initialize(folder)
+        except FileExistsError:
+            p.error("目标目录已存在，不能重复初始化")
+        except (OSError, ValueError, RuntimeError):
+            p.error("初始化未完成，请核对本地绝对目录、会话、域和范围")
         print(folder)
         return
     asyncio.run(

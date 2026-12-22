@@ -1,0 +1,239 @@
+/** 灵枢受管账户的 DSH 宿主适配。授权只来自宿主现场，复核命令不走模型工具表。 */
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+import { isAbsolute, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { attach, directInput, revision } from "./dsh_session.mjs";
+
+export const name = "lingshu-records";
+export const inject = ["sessions", "tools", "commands"];
+
+const key = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/;
+const fieldNames = new Set([
+  "account", "subject", "home", "recordScope", "stamp", "write", "routes", "onRecall", "openReview",
+]);
+
+/** 功能名：从宿主安装位置装载模块。适用条件：可信宿主给出本机绝对安装路径。
+ * 子功能：使用同一份 Cordis、原生工具执行器和标准流客户端，不读取会话配置。
+ * 不适用条件：从当前工作目录、模型消息或远程地址解析依赖。 */
+export async function hostModules(root) {
+  if (typeof root !== "string" || !isAbsolute(root)) throw new Error("invalid_host");
+  const require = createRequire(join(root, "package.json"));
+  /** 功能名：解析指定依赖。适用条件：工具内部固定的包名。
+   * 子功能：以文件地址导入宿主依赖。不适用条件：用户提供的任意模块名。 */
+  const load = id => import(pathToFileURL(require.resolve("@deepseek-ai/" + id)).href);
+  const [{ Context }, { default: Session }, { default: Prompt }, { default: Tools }, Native, Mcp] =
+    await Promise.all(["cordis", "dsh-session", "dsh-system-prompt", "dsh-tools",
+      "dsh-tool-executor-native", "dsh-mcp-client"].map(load));
+  return { Context, Session, Prompt, Tools, Native, Mcp };
+}
+
+/** 功能名：固定一个智能体的授权。适用条件：宿主已核身份、登记会话并提供当前签发摘要。
+ * 子功能：只接受受管范围与布尔写权，复制并冻结可选的联想线索，不接收旧工具配置。
+ * 不适用条件：根据会话编号猜测身份或替账户持有人签发权限。 */
+function binding(session, decision, write) {
+  if (!decision || Object.keys(decision).some(k => !fieldNames.has(k))) throw new Error("invalid_binding");
+  const { home, account, subject, recordScope, stamp, routes = [], onRecall, openReview } = decision;
+  if (![session?.id, account, subject].every(v => typeof v === "string" && key.test(v)) ||
+      typeof home !== "string" || !isAbsolute(home) || typeof recordScope !== "string" ||
+      !/^(session|self|project|shared):[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(recordScope) ||
+      (recordScope.startsWith("session:") && recordScope !== "session:" + session.id) ||
+      (decision.write !== undefined && typeof decision.write !== "boolean") ||
+      (decision.write === true && !write) || typeof stamp !== "string" || revision(home, true) !== stamp ||
+      (openReview !== undefined && typeof openReview !== "function") ||
+      (onRecall !== undefined && typeof onRecall !== "function") ||
+      !Array.isArray(routes) || routes.length > 32 || !!routes.length !== !!onRecall)
+    throw new Error("invalid_binding");
+  const frozen = Array.from(routes, pair => {
+    if (!Array.isArray(pair) || pair.length !== 2 ||
+        ![pair[0], pair[1]].every(s => typeof s === "string" && s.trim() === s &&
+          s.length > 0 && [...s].length <= 128 && !/[\u0000-\u001f\u007f]/.test(s)))
+      throw new Error("invalid_route");
+    return Object.freeze([pair[0], pair[1]]);
+  });
+  return Object.freeze({
+    session, journal: session.id, home, account, subject, recordScope, stamp,
+    write: decision.write === true, routes: Object.freeze(frozen), onRecall, openReview,
+  });
+}
+
+/** 功能名：启动独立的人工审阅页。适用条件：宿主命令已确认真实会话，审核权仍由账户校验。
+ * 子功能：仅通过私有管道交接绑定和回环地址，断管或超时即停，不将地址放入会话。
+ * 不适用条件：将页面转交模型、远程发布或自动提交核准。 */
+function reviewWindow(python, grant) {
+  const env = {};
+  for (const k of ["PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "HOME",
+    "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TMP", "TEMP", "TMPDIR"])
+    if (process.env[k] !== undefined) env[k] = process.env[k];
+  const child = spawn(python, ["-I", "-B", "-m", "lingshu.dsh_bridge", "review"], {
+    env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
+  });
+  const { home, account, subject, journal: session, recordScope: scope, stamp } = grant;
+  const done = new Promise(resolve => child.once("close", () => resolve()));
+  const ready = new Promise((resolve, reject) => {
+    let output = "";
+    /** 功能名：结束异常握手。适用条件：管道中断、地址无效或启动超时。
+     * 子功能：停止子进程并返回固定原因。不适用条件：重试命令。 */
+    function fail() {
+      child.kill();
+      reject(new Error("review_unavailable"));
+    }
+    const timer = setTimeout(fail, 15000);
+    child.once("error", fail);
+    child.stdin.on("error", fail);
+    child.stdout.on("error", fail);
+    child.once("close", () => {
+      clearTimeout(timer);
+      reject(new Error("review_closed"));
+    });
+    child.stdout.setEncoding("utf8").on("data", chunk => {
+      output += chunk;
+      if (output.length > 128) return fail();
+      if (!output.includes("\n")) return;
+      clearTimeout(timer);
+      const url = output.trim();
+      if (!/^http:\/\/127\.0\.0\.1:\d{1,5}\/#review$/.test(url)) return fail();
+      resolve(url);
+    });
+    child.stdin.write(JSON.stringify({ home, account, subject, session, scope, stamp }) + "\n");
+  });
+  return { grant, ready, done, close: () => {
+    if (!child.stdin.writableEnded) child.stdin.end();
+    return done;
+  } };
+}
+
+/** 功能名：接入原生工具和人工命令。适用条件：宿主安装了命令、会话、工具和已安装灵枢的解释器。
+ * 子功能：按智能体冻结授权，监听准入后的直接输入，隔离复核页，撤权与卸载时关停连接。
+ * 不适用条件：自动认领历史会话、加载旧插件配置或直接向对话追加记忆。 */
+export function mount(ctx, modules, { python, write = false, limit = 8 }) {
+  if (typeof python !== "string" || !isAbsolute(python) || typeof write !== "boolean" ||
+      !Number.isSafeInteger(limit) || limit < 1 || limit > 128) throw new Error("invalid_host");
+  if (ctx.tools.definitions().some(t => /(?:^|__)(?:cg|stg|mdcg_.+|lingshu_.+)$/.test(t.name)))
+    throw new Error("legacy_conflict");
+  const bindings = new WeakMap(), latest = new WeakMap(), retired = new WeakSet();
+  const admittedIds = new WeakMap();
+  const windows = new Map();
+  let stopped = false;
+
+  /** 功能名：重新检查冻结授权。适用条件：每轮读取和宿主交付前。
+   * 子功能：逐一比对注册项、智能体、会话对象和当前签发版。不适用条件：从同名旧对象恢复。 */
+  function resolve(agent) {
+    const grant = bindings.get(agent);
+    try {
+      if (!stopped && grant && !retired.has(grant.session) && agent.session === grant.session &&
+          grant.journal === grant.session.id && ctx.sessions.get(grant.journal) === grant.session &&
+          revision(grant.home, true) === grant.stamp) return grant;
+    } catch { /* 无法核对时停用本次绑定。 */ }
+    if (grant) {
+      bindings.delete(agent);
+      void windows.get(agent)?.close();
+    }
+  }
+
+  const manager = attach(ctx, modules, { python, resolve, write, limit,
+    managed: true, records: true, requireIssued: true });
+
+  /** 功能名：登记宿主已核的本次智能体。适用条件：新对象已进入宿主会话表。
+   * 子功能：拒绝隐式覆盖，冻结权限、回调和触发词。不适用条件：模型工具或按编号自动恢复授权。 */
+  function bind(agent, decision) {
+    const session = agent?.session;
+    if (stopped || !session || retired.has(session) || ctx.sessions.get(session.id) !== session ||
+        bindings.has(agent) || windows.has(agent)) throw new Error("session_denied");
+    bindings.set(agent, binding(session, decision, write));
+  }
+
+  /** 功能名：停用一个实时绑定。适用条件：登出、改派或撤回宿主许可。
+   * 子功能：先禁止再交付，等待私有通道和审阅页关闭。不适用条件：替代持久授权换版。 */
+  async function revoke(agent) {
+    const stop = manager.revoke(agent);
+    bindings.delete(agent);
+    latest.delete(agent);
+    admittedIds.delete(agent);
+    await Promise.all([stop, windows.get(agent)?.close()]);
+  }
+
+  /** 功能名：按已核线索唤起原文。适用条件：单条直接输入，准入前后原文和编号完全一致。
+   * 子功能：只交付单一主题的已核准命中。新用户输入即使带附件或有歧义，也停止交付前一轮结果。
+   * 不适用条件：从附件、工具回执、转述或失败结果自动推定事实。 */
+  async function recallTurn({ agent, messages, turn, step, signal }, next) {
+    const grant = bindings.get(agent);
+    if (!grant?.onRecall || stopped || !signal || signal.aborted) return next();
+    const input = Array.isArray(messages) && directInput(messages);
+    if (!input) {
+      if (Array.isArray(messages) && messages.some(m => m?.role === "user" && m.source?.kind === "user"))
+        latest.delete(agent);
+      return next();
+    }
+    if (admittedIds.get(agent) === input.id) return next();
+    const marker = {};
+    latest.set(agent, marker);
+    const decision = await next();
+    try {
+      if (decision.kind !== "enter" || signal.aborted || latest.get(agent) !== marker ||
+          bindings.get(agent) !== grant) return decision;
+      const admitted = directInput(decision.messages);
+      if (admitted?.id !== input.id || admitted.query !== input.query) return decision;
+      admittedIds.set(agent, input.id);
+      const queries = new Set(grant.routes.filter(([cue]) => input.query.includes(cue)).map(([, query]) => query));
+      if (queries.size !== 1 || resolve(agent) !== grant) return decision;
+      const result = await manager.recall(agent, [...queries][0]);
+      if (result.hits.length && !signal.aborted && latest.get(agent) === marker && resolve(agent) === grant)
+        await grant.onRecall({ agent, messageId: input.id, turn, step, result });
+    } catch {
+      ctx.logger.warn("lingshu: recall unavailable");
+    }
+    return decision;
+  }
+
+  /** 功能名：打开待我复核。适用条件：用户在本会话发出不含参数的专用命令。
+   * 子功能：重复打开复用同次审阅服务，命令记录不含地址、原件或授权。
+   * 不适用条件：把命令文本当成核准决定或让助手替人确认。 */
+  async function review({ agent, rawInput, signal }) {
+    const grant = resolve(agent);
+    const denied = { kind: "error", text: "无法打开复核页，请核对本次授权、审阅资格和本机接入。" };
+    if (!grant?.openReview || signal.aborted || rawInput.trim()) return denied;
+    let pending = windows.get(agent);
+    if (pending ? pending.grant !== grant : windows.size >= limit) return denied;
+    try {
+      if (!pending) {
+        pending = reviewWindow(python, grant);
+        windows.set(agent, pending);
+        pending.done.then(() => windows.delete(agent));
+      }
+      const url = await pending.ready;
+      if (signal.aborted || windows.get(agent) !== pending || resolve(agent) !== grant)
+        throw new Error("session_denied");
+      if (await grant.openReview(url) === false) throw new Error("review_failed");
+      if (signal.aborted || resolve(agent) !== grant) throw new Error("session_denied");
+      return { kind: "success", text: "已打开待我复核。请在本机核对原件、版本和依据。" };
+    } catch {
+      await pending?.close();
+      return denied;
+    }
+  }
+
+  ctx.commands.register({ name: "lingshu-review", description: "在本机打开灵枢的待我复核",
+    recordInput: false, handler: review });
+  ctx.on("agent/pre-step", recallTurn, { prepend: true });
+  ctx.on("agent/disposed", ({ agent }) => revoke(agent));
+  ctx.on("session/disposed", session => {
+    retired.add(session);
+    for (const page of windows.values()) if (page.grant.session === session) void page.close();
+  });
+  ctx.effect(() => async () => {
+    stopped = true;
+    await Promise.all(Array.from(windows.values(), page => page.close()));
+  }, "lingshu.review");
+  return { bind, revoke, preload: manager.preload, recall: manager.recall };
+}
+
+/** 功能名：向 DSH 提供受管入口。适用条件：可信本机的 Cordis 装配。
+ * 子功能：只接受显式宿主路径和运行开关，由宿主在确认身份后调用 bind。
+ * 不适用条件：通过静态配置向任意对话发放权限。 */
+export async function apply(ctx, config) {
+  if (!config || Object.keys(config).some(k => !["dshRoot", "python", "write", "limit"].includes(k)))
+    throw new Error("invalid_config");
+  const modules = await hostModules(config.dshRoot);
+  ctx.provide("lingshu", mount(ctx, modules, config));
+}

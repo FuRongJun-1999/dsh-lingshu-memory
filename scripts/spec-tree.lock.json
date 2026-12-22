@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "f62f936d771aed7dbc86510d910dc8370da41e9cf965cc31e5bcdda0ffd43a4a",
+    "context_acceptance.json": "e7c45ff6057f9189a35377161fc75eba0e19c1d32d3af382dd80d8da68b0f7dc",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "a7e5e86ed1955b51f21e43d645d4c5af6687e9e11c80a0190c09ea067702d7de",
-  "reason": "登记按名单受限保管与同次复核用例，原有 22 项隔离验收判据及结果不变"
+  "previous_sha256": "54f9c74b583cb384ba56290e5d6b584b3294ed8d8e7a10b4ea951d314c56456b",
+  "reason": "登记受管安装、审阅单范围和发布目录测试，复演 22 项隔离验收，原判据与结果不变。"
 }

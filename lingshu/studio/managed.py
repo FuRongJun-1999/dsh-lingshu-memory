@@ -12,11 +12,18 @@ class ManagedStudio:
 
     managed_records = True
 
-    def __init__(self, store: Records):
+    def __init__(self, store: Records, *, review_scope: str | None = None):
         """功能名：固定会话。适用条件：本机宿主已认证并选择唯一会话。
-        子功能：先确认受管库存在并核对资格，按请求串行操作。不适用条件：由浏览器选择身份。
+        子功能：核对受管库和审阅范围，按请求串行操作。不适用条件：由浏览器选择身份。
         """
         self.store = store
+        if review_scope is not None:
+            check(
+                type(review_scope) is str
+                and "review" in store.scopes().get(review_scope, ()),
+                "access",
+            )
+        self.review_scope = review_scope
         self._lock = Lock()
         store.snapshot()
 
@@ -74,9 +81,11 @@ class ManagedStudio:
 
     def _invoke(self, action, params):
         """功能名：分派受管查阅和确认。适用条件：已签发且仍有效。
-        子功能：列表只回预览，原件按需读取，修改用精确版本。不适用条件：将未验证内容送入决策或改写旧资料。
+        子功能：列表只回预览，原件按需读取，专用审阅页只允许固定范围的核准和重开。
+        不适用条件：将未验证内容送入决策或改写旧资料。
         """
         store = self.store
+        scope = self.review_scope
         if action == "watch" and not params:
             return dict(snapshot=store.snapshot())
         if action == "list" and set(params) <= {
@@ -87,6 +96,9 @@ class ManagedStudio:
             "offset",
             "snapshot",
         }:
+            if scope is not None:
+                check(params.get("scope") in (None, scope), "access")
+                params["scope"] = scope
             result = store.search(limit=12, **params)
             for hit in result["hits"]:
                 body = hit.pop("content")
@@ -96,7 +108,8 @@ class ManagedStudio:
                 subject=store.actor.subject,
                 session=store.actor.session,
                 account=store.actor.account,
-                scopes=store.scopes(),
+                scopes=store.scopes() if scope is None else {scope: ["review"]},
+                **({"review_scope": scope} if scope is not None else {}),
             )
         if action in ("add", "edit", "withdraw", "verify", "reopen"):
             check(
@@ -106,6 +119,12 @@ class ManagedStudio:
                 and "action" not in params["data"],
                 "confirmation",
             )
+            if scope is not None:
+                check(
+                    action in ("verify", "reopen")
+                    and params["data"].get("scope") == scope,
+                    "access",
+                )
             return dict(receipt=store.submit(action, **params["data"]))
         check(
             action in ("get", "history", "original")
@@ -115,6 +134,8 @@ class ManagedStudio:
         )
         rid = params["id"]
         check(store.snapshot() == params["snapshot"], "stale_snapshot")
+        if scope is not None:
+            check(store.get(rid)["scope"] == scope, "access")
         extra = set(params) - {"snapshot", "id"}
         if action == "get" and extra <= {"version"}:
             result = dict(item=store.get(rid, version=params.get("version")))

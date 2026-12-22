@@ -1,0 +1,215 @@
+"""已安装的 DSH 接入包。本机试接只装配指定安装目录的模块，不加载日常配置。"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from threading import Thread
+
+from .adapters import issued_access, record_store
+from .adapters.records import Records
+from .kernel.ledger import loads
+from .kernel.model import Rejected, check
+from .studio.managed import ManagedStudio
+from .studio.server import Studio
+
+ASSETS = Path(__file__).resolve().parent / "adapters"
+HELP = {
+    "node": "未找到 Node，请检查当前解释器进程的 PATH。",
+    "host": "请用 --dsh-root 指定含 package.json 的 DSH 安装绝对目录。",
+    "plugin": "安装包缺少 DSH 接入文件，请在同一个虚拟环境重新安装。",
+    "native_check": "原生自检未通过，请核对 DSH 依赖、Node 版本和当前解释器的 MCP 安装。",
+    "withdraw": "撤回后仍有可交付条目，请停止试接。",
+}
+
+
+def profile(root: Path) -> dict:
+    """功能名：生成单个宿主插件条目。适用条件：当前解释器已安装灵枢，本机有 DSH。
+    子功能：固定插件、宿主模块和解释器位置，写入默认关闭。不适用条件：扫描或修改用户配置。
+    """
+    check(root.is_absolute() and (root / "package.json").is_file(), "host")
+    plugin = ASSETS / "dsh_plugin.mjs"
+    check(
+        all(
+            (ASSETS / name).is_file()
+            for name in ("dsh_plugin.mjs", "dsh_session.mjs", "dsh_check.mjs")
+        ),
+        "plugin",
+    )
+    return {
+        "name": plugin.as_uri(),
+        "config": {"dshRoot": str(root), "python": sys.executable, "write": False},
+    }
+
+
+def review_page():
+    """功能名：服务一个人工复核窗口。适用条件：受信任宿主用专用管道启动本进程。
+    子功能：绑定本次签发版和单个范围，断开管道关闭服务。不适用条件：公开授权网址或模型调用。
+    """
+    packet = sys.stdin.buffer.readline(16385)
+    check(len(packet) <= 16384 and packet.endswith(b"\n"), "binding")
+    data = loads(packet)
+    check(
+        type(data) is dict
+        and data.keys() == {"home", "account", "subject", "session", "scope", "stamp"}
+        and type(data["home"]) is str
+        and Path(data["home"]).is_absolute()
+        and type(data["scope"]) is str,
+        "binding",
+    )
+    store = Records(data["home"], data["account"], data["subject"], data["session"])
+    check(store.actor.stamp == data["stamp"], "stale_access")
+    page = ManagedStudio(store, review_scope=data["scope"])
+    with Studio(page) as server:
+        worker = Thread(target=server.serve_forever, args=(0.1,), daemon=True)
+        worker.start()
+        try:
+            print(server.origin + "/#review", flush=True)
+            sys.stdin.buffer.read(1)
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+def _sample(home):
+    """功能名：创建临时签发账户。适用条件：自检生成的全新临时目录。
+    子功能：分设作者、审核人和另一会话，分别授权。不适用条件：为真实用户签发授权。
+    """
+    home.mkdir(mode=0o700)
+    policy = issued_access.issue(
+        home,
+        dict(
+            revision=1,
+            account="example",
+            status="current",
+            public=False,
+            sessions={"writer": "author", "reviewer": "judge", "other": "author"},
+            identities=[],
+            projects={"demo": ["writer", "reviewer"]},
+            shares={},
+            withdrawn={},
+            rights={"project:demo": {"write": ["writer"], "review": ["reviewer"]}},
+        ),
+        expected=None,
+    )
+    record_store.initialize(home, expected=policy.stamp)
+    return policy.stamp
+
+
+def exercise(root: Path):
+    """功能名：在隔离 DSH 验证已安装入口。适用条件：本机已有受信任的宿主依赖、Node 和 MCP。
+    子功能：独立用户目录、临时账户、原生工具、人工命令、核准前后召回与卸载，输出固定结果。
+    不适用条件：加载日常配置、访问真实资料、外部模型或执行升级。
+    """
+    profile(root)
+    node = shutil.which("node")
+    check(node is not None, "node")
+    with tempfile.TemporaryDirectory() as raw:
+        work = Path(raw).resolve()
+        home = work / "synthetic"
+        stamp = _sample(home)
+        env = {
+            k: os.environ[k]
+            for k in ("PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC")
+            if k in os.environ
+        }
+        env.update(
+            {
+                k: str(work)
+                for k in (
+                    "USERPROFILE",
+                    "APPDATA",
+                    "LOCALAPPDATA",
+                    "HOME",
+                    "DSH_HOME",
+                    "XDG_CONFIG_HOME",
+                    "XDG_DATA_HOME",
+                    "XDG_CACHE_HOME",
+                    "TMP",
+                    "TEMP",
+                    "TMPDIR",
+                )
+            }
+        )
+        result = subprocess.run(
+            [
+                node,
+                str(ASSETS / "dsh_check.mjs"),
+                str(root),
+                sys.executable,
+                str(home),
+                stamp,
+            ],
+            shell=False,
+            cwd=work,
+            env=env,
+            encoding="utf8",
+            errors="replace",
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=120,
+        )
+        check(
+            result.returncode == 0 and "LINGSHU_DSH_OK" in result.stdout.splitlines(),
+            "native_check",
+        )
+        check(
+            not Records(home, "example", "author", "writer").search()["hits"],
+            "withdraw",
+        )
+    return dict(status="PASS", synthetic=True, host="isolated", activation="BLOCK")
+
+
+def main(argv=None):
+    """功能名：定位、验证接入包或接收人工复核通道。适用条件：已安装的本地包。
+    子功能：提示缺少的依赖，区分自检和现役接入。不适用条件：改变宿主安装或提供生产登录。
+    """
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    for name in ("profile", "check"):
+        sub.add_parser(name).add_argument("--dsh-root", type=Path, required=True)
+    sub.add_parser("review", help="仅供宿主专用管道启动")
+    args = parser.parse_args(argv)
+    try:
+        if args.action == "review":
+            review_page()
+            return 0
+        try:
+            from mcp.server.lowlevel import Server
+            from mcp.server.stdio import stdio_server
+        except ImportError:
+            parser.error("当前解释器缺少可用的 MCP，请在同一个虚拟环境安装 .[codex]")
+        if not callable(Server) or not callable(stdio_server):
+            parser.error("MCP 接口不可用，请在同一个虚拟环境安装 .[codex]")
+        result = (
+            profile(args.dsh_root)
+            if args.action == "profile"
+            else exercise(args.dsh_root)
+        )
+        print(json.dumps(result, ensure_ascii=True))
+        return 0
+    except Rejected as exc:
+        print(
+            HELP.get(str(exc), "当前绑定或审阅权限不可用，请由宿主复核。"),
+            file=sys.stderr,
+        )
+        return 2
+    except subprocess.TimeoutExpired:
+        print("隔离自检超时，请检查宿主依赖与子进程状态。", file=sys.stderr)
+        return 2
+    except (OSError, ValueError, RuntimeError, TypeError, subprocess.SubprocessError):
+        print(
+            "灵枢接入未完成，请检查安装路径、解释器、宿主依赖和当前授权。",
+            file=sys.stderr,
+        )
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

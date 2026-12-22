@@ -38,6 +38,23 @@ def studio_files():
 
 STUDIO_FILES = studio_files()
 
+
+def dsh_files():
+    """功能名：限定公开的宿主脚本。适用条件：核对源码与安装包声明。
+    子功能：只接受逐项列明的三个接入文件和原有实验、兼容、测试入口。
+    不适用条件：按扩展名或路径模式放行其他脚本。
+    """
+    with (ROOT / "pyproject.toml").open("rb") as stream:
+        names = tomllib.load(stream)["tool"]["setuptools"]["package-data"]["lingshu.adapters"]
+    if sorted(names) != ["dsh_check.mjs", "dsh_plugin.mjs", "dsh_session.mjs"]:
+        raise ValueError("Invalid DSH asset list")
+    return frozenset("lingshu/adapters/" + name for name in names) | {
+        "scripts/linux_dsh_mcp_lab.mjs", "scripts/dsh_session.mjs", "tests/dsh_session.test.mjs",
+    }
+
+
+DSH_FILES = dsh_files()
+
 # Exact, manually reviewed capture of Session.practice(). No blanket image
 # exception. The PNG contains only IHDR/IDAT/IEND chunks and no metadata.
 ATLAS_CAPTURE = "docs/memory-atlas.png"
@@ -67,7 +84,7 @@ def main():
             if p.is_symlink() or hashlib.sha256(p.read_bytes()).hexdigest() != ATLAS_SHA256:
                 errors.append((rel, "unreviewed_capture"))
             continue
-        if p.suffix not in TEXT_SUFFIXES and p.name not in {"LICENSE", ".gitignore", ".gitattributes"} and rel not in {"scripts/linux_dsh_mcp_lab.mjs", "scripts/dsh_session.mjs", "tests/dsh_session.test.mjs"} and rel not in STUDIO_FILES:
+        if p.suffix not in TEXT_SUFFIXES and p.name not in {"LICENSE", ".gitignore", ".gitattributes"} and rel not in DSH_FILES and rel not in STUDIO_FILES:
             errors.append((rel, "unapproved_file_type"))
             continue
         text = p.read_text(encoding="utf-8")
