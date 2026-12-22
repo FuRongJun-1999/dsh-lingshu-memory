@@ -1,5 +1,8 @@
 # 记得一件事，今天能对谁说
 
+> 此页记录旧版实验，对应[冻结源码](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/823efd2bd1783814469f0f223b1eb9eb9862acc8)。主线已移除旧运行时与文中脚本，命令不能在当前版本直接运行。
+
+
 在仓库根目录运行 `python -X utf8 -B scripts/memory_use_demo.py`。脚本在临时合成库写入两条资料。一条写展板摆在哪里，另一条写布展的私人缘由。四次尝试都不向外发送消息。
 
 | 试一试 | 预期返回 | 问题出在哪里 |
