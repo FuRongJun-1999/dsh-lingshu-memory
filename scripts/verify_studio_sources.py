@@ -122,20 +122,20 @@ def _inspect(name: str, source: bytes, *, studio: bool = True) -> tuple[int, set
     return len(definitions), targets
 
 
-def _graph(edges: Mapping[str, set[str]]) -> None:
+def _graph(edges: Mapping[str, set[str]], roots=("app.js",)) -> None:
     """功能名：核实工作台脚本依赖。
-    适用条件：收齐所有页面的直接依赖，入口为 app.js。
+    适用条件：收齐所有页面的直接依赖，个人及受管页面有独立入口。
     子功能：检查缺少的文件、有向环以及入口无法到达的脚本。
     不适用条件：不承诺所有页面都已在浏览器中打开，静态检查也不证明导出内容正确。
     """
-    missing = {"app.js"}.union(*edges.values()) - edges.keys()
+    missing = set(roots).union(*edges.values()) - edges.keys()
     if missing:
         raise ValueError(f"缺少脚本 {sorted(missing)}")
     try:
         order = list(TopologicalSorter(edges).static_order())
     except CycleError as error:
         raise ValueError(f"脚本相互依赖 {' → '.join(error.args[1])}") from error
-    reachable = {"app.js"}
+    reachable = set(roots)
     for name in reversed(order):
         if name in reachable:
             reachable.update(edges[name])
@@ -202,7 +202,7 @@ def main() -> None:
     for file in sorted(studio.glob("*.js")):
         count, edges[file.name] = _inspect(file.name, file.read_bytes())
         total += count
-    _graph(edges)
+    _graph(edges, ("app.js", "managed.js"))
     count, _ = _inspect(session.name, session.read_bytes(), studio=False)
     print(
         f"STUDIO SOURCES: PASS ({total} studio + {count} DSH declarations, "

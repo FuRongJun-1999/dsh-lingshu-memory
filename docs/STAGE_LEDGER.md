@@ -244,3 +244,4 @@
 | stage-0.2-v211 | 6e39f2e82cdeae41b7c9293967313163428d5c43 | 1932 | I0 | NOT_RUN/BLOCK | #211 受管记录按身份读写、逐版审阅和撤回。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v212 | 599c8d19aa8aad35717795c376a0d1ae550309ba | 1942 | I0 | NOT_RUN/BLOCK | #212 受管旧件分批迁入、未验证交付和回退。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
 | stage-0.2-v213 | dd434bcbfa76d211db19427703ed9c1e0698e2ad | 1947 | I0 | NOT_RUN/BLOCK | #213 DSH 受管读写与主动调阅分开。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |
+| stage-0.2-v214 | cb30bf45db413b9337aff03b1cc7d6b57be71360 | 1952 | I0 | NOT_RUN/BLOCK | #214 按状态筛选与授权重建索引。Windows 本机跳过 14 项，十项检查通过。未做生产验收 |

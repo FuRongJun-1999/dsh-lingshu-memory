@@ -13,6 +13,11 @@ MAX_BODY = 262_144
 
 ASSETS = {
     "app.js": "text/javascript",
+    "managed.js": "text/javascript",
+    "managed.html": "text/html",
+    "transport.js": "text/javascript",
+    "managed-view.js": "text/javascript",
+    "managed.css": "text/css",
     "pages.js": "text/javascript",
     "panel-write.js": "text/javascript",
     "record-list.js": "text/javascript",
@@ -132,6 +137,12 @@ class StudioHandler(BaseHTTPRequestHandler):
         if not self.allowed_host():
             return self.reject(403, "host")
         name = "index.html" if self.path == "/" else self.path[1:]
+        if name in ("index.html", "managed.html"):
+            name = (
+                "managed.html"
+                if getattr(self.server.session, "managed_records", False) is True
+                else "index.html"
+            )
         if name not in ASSETS:
             return self.reject(404, "unknown")
         try:
@@ -140,7 +151,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             return self.reject(404, "asset_unavailable")
         except OSError:
             return self.reject(503, "asset_unavailable")
-        if name == "index.html":
+        if name in ("index.html", "managed.html"):
             data = data.replace(b"__SESSION_KEY__", self.server.secret.encode("ascii"))
         self.send_bytes(200, ASSETS[name], data)
 

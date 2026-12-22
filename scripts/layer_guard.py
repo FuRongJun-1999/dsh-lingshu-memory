@@ -79,6 +79,7 @@ EXACT = {
     "lingshu.studio.server": "http",
     "lingshu.studio.mcp": "studio_wire",
     "lingshu.studio.session": "session",
+    "lingshu.studio.managed": "session",
     "framework.attestation": "shared",
     "framework.scalars": "shared",
     "framework.date_hint": "shared",
