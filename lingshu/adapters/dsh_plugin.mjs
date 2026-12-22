@@ -103,13 +103,23 @@ function reviewWindow(python, grant) {
   } };
 }
 
+/** 功能名：检查旧工具共存。适用条件：宿主装配和本次会话交付。
+ * 子功能：同时看全局和智能体可见定义，覆盖晚装的旧工具与带服务前缀的工具。
+ * 不适用条件：停用旧插件或判断旧进程是否正在写入。 */
+export function legacyConflict(ctx, agent) {
+  const old = /(?:^|__)(?:cg|stg|mdcg_.+)$/;
+  return ctx.tools.definitions().some(t => old.test(t.name)) ||
+    (!!agent && ctx.tools.definitions(agent).some(t => old.test(t.name)));
+}
+
 /** 功能名：接入原生工具和人工命令。适用条件：宿主安装了命令、会话、工具和已安装灵枢的解释器。
  * 子功能：按智能体冻结授权，监听准入后的直接输入，隔离复核页，撤权与卸载时关停连接。
  * 不适用条件：自动认领历史会话、加载旧插件配置或直接向对话追加记忆。 */
-export function mount(ctx, modules, { python, write = false, limit = 8 }) {
+export function mount(ctx, modules, { python, write = false, limit = 8 },
+                      { eligible = () => true, callbacks = true } = {}) {
   if (typeof python !== "string" || !isAbsolute(python) || typeof write !== "boolean" ||
       !Number.isSafeInteger(limit) || limit < 1 || limit > 128) throw new Error("invalid_host");
-  if (ctx.tools.definitions().some(t => /(?:^|__)(?:cg|stg|mdcg_.+|lingshu_.+)$/.test(t.name)))
+  if (legacyConflict(ctx) || ctx.tools.definitions().some(t => /(?:^|__)lingshu_.+$/.test(t.name)))
     throw new Error("legacy_conflict");
   const bindings = new WeakMap(), latest = new WeakMap(), retired = new WeakSet();
   const admittedIds = new WeakMap();
@@ -123,6 +133,7 @@ export function mount(ctx, modules, { python, write = false, limit = 8 }) {
     try {
       if (!stopped && grant && !retired.has(grant.session) && agent.session === grant.session &&
           grant.journal === grant.session.id && ctx.sessions.get(grant.journal) === grant.session &&
+          !legacyConflict(ctx, agent) && eligible(agent) === true &&
           revision(grant.home, true) === grant.stamp) return grant;
     } catch { /* 无法核对时停用本次绑定。 */ }
     if (grant) {
@@ -139,7 +150,8 @@ export function mount(ctx, modules, { python, write = false, limit = 8 }) {
   function bind(agent, decision) {
     const session = agent?.session;
     if (stopped || !session || retired.has(session) || ctx.sessions.get(session.id) !== session ||
-        bindings.has(agent) || windows.has(agent)) throw new Error("session_denied");
+        bindings.has(agent) || windows.has(agent) || legacyConflict(ctx, agent) ||
+        eligible(agent) !== true) throw new Error("session_denied");
     bindings.set(agent, binding(session, decision, write));
   }
 
@@ -213,9 +225,11 @@ export function mount(ctx, modules, { python, write = false, limit = 8 }) {
     }
   }
 
-  ctx.commands.register({ name: "lingshu-review", description: "在本机打开灵枢的待我复核",
-    recordInput: false, handler: review });
-  ctx.on("agent/pre-step", recallTurn, { prepend: true });
+  if (callbacks) {
+    ctx.commands.register({ name: "lingshu-review", description: "在本机打开灵枢的待我复核",
+      recordInput: false, handler: review });
+    ctx.on("agent/pre-step", recallTurn, { prepend: true });
+  }
   ctx.on("agent/disposed", ({ agent }) => revoke(agent));
   ctx.on("session/disposed", session => {
     retired.add(session);
@@ -225,7 +239,8 @@ export function mount(ctx, modules, { python, write = false, limit = 8 }) {
     stopped = true;
     await Promise.all(Array.from(windows.values(), page => page.close()));
   }, "lingshu.review");
-  return { bind, revoke, preload: manager.preload, recall: manager.recall };
+  return { bind, revoke, preload: manager.preload, recall: manager.recall,
+    isBound: agent => !!resolve(agent) };
 }
 
 /** 功能名：向 DSH 提供受管入口。适用条件：可信本机的 Cordis 装配。

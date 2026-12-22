@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 from threading import Thread
 
-from .adapters import issued_access, record_store
+from .adapters import dsh_binding, issued_access, record_store
 from .adapters.records import Records
 from .kernel.ledger import loads
 from .kernel.model import Rejected, check
@@ -26,25 +26,35 @@ HELP = {
     "plugin": "安装包缺少 DSH 接入文件，请在同一个虚拟环境重新安装。",
     "native_check": "原生自检未通过，请核对 DSH 依赖、Node 版本和当前解释器的 MCP 安装。",
     "withdraw": "撤回后仍有可交付条目，请停止试接。",
+    "binding_exists": "目标文件已存在。请为新绑定指定另一条本机路径。",
+    "binding_changed": "生成期间文件已改变。未交付条目，请检查文件后重新准备。",
+    "binding": "请检查绑定文件、绝对路径、本次会话、范围和读写资格。",
+    "stale_access": "签发版已变更。请重新确认身份和权限，另建绑定文件。",
 }
 
 
-def profile(root: Path) -> dict:
+def profile(root: Path, binding: Path | None = None) -> dict:
     """功能名：生成单个宿主插件条目。适用条件：当前解释器已安装灵枢，本机有 DSH。
-    子功能：固定插件、宿主模块和解释器位置，写入默认关闭。不适用条件：扫描或修改用户配置。
+    子功能：默认保留自行接线入口。指定本机绑定文件时改用原生审批入口。不适用条件：扫描或修改用户配置。
     """
     check(root.is_absolute() and (root / "package.json").is_file(), "host")
-    plugin = ASSETS / "dsh_plugin.mjs"
+    plugin = ASSETS / ("dsh_plugin.mjs" if binding is None else "dsh_host.mjs")
     check(
         all(
             (ASSETS / name).is_file()
-            for name in ("dsh_plugin.mjs", "dsh_session.mjs", "dsh_check.mjs")
+            for name in (
+                "dsh_plugin.mjs",
+                "dsh_session.mjs",
+                "dsh_check.mjs",
+                "dsh_host.mjs",
+            )
         ),
         "plugin",
     )
+    access = {"write": False} if binding is None else dsh_binding.descriptor(binding)
     return {
         "name": plugin.as_uri(),
-        "config": {"dshRoot": str(root), "python": sys.executable, "write": False},
+        "config": {"dshRoot": str(root), "python": sys.executable, **access},
     }
 
 
@@ -114,6 +124,16 @@ def exercise(root: Path):
         work = Path(raw).resolve()
         home = work / "synthetic"
         stamp = _sample(home)
+        binding = work / "demo.lsbind"
+        dsh_binding.prepare(
+            binding,
+            home=home,
+            account="example",
+            subject="author",
+            session="writer",
+            scope="project:demo",
+            write=True,
+        )
         env = {
             k: os.environ[k]
             for k in ("PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC")
@@ -151,12 +171,14 @@ def exercise(root: Path):
             env=env,
             encoding="utf8",
             errors="replace",
-            stdin=subprocess.DEVNULL,
+            input=json.dumps(profile(root, binding)),
             capture_output=True,
             timeout=120,
         )
         check(
-            result.returncode == 0 and "LINGSHU_DSH_OK" in result.stdout.splitlines(),
+            result.returncode == 0
+            and {"LINGSHU_DSH_OK", "LINGSHU_HOST_OK"}
+            <= set(result.stdout.splitlines()),
             "native_check",
         )
         check(
@@ -172,8 +194,39 @@ def main(argv=None):
     """
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    for name in ("profile", "check"):
-        sub.add_parser(name).add_argument("--dsh-root", type=Path, required=True)
+    for name, description in (
+        ("profile", "输出供宿主编程接入的条目，指定 --binding 则复查原生连接条目"),
+        ("check", "使用临时合成账户验证绑定、审批和原生工具"),
+        ("prepare", "为一个已核身份和范围新建本机绑定文件并输出原生条目，不改宿主配置"),
+    ):
+        command = sub.add_parser(
+            name, allow_abbrev=False, help=description, description=description
+        )
+        command.add_argument("--dsh-root", type=Path, required=True)
+        if name != "check":
+            command.add_argument(
+                "--binding",
+                type=Path,
+                required=name == "prepare",
+                help="独立绑定文件的绝对路径，prepare 只新建",
+            )
+        if name == "prepare":
+            command.add_argument(
+                "--home", type=Path, required=True, help="受管账户的本机绝对路径"
+            )
+            command.add_argument("--account", required=True, help="已签发的账户")
+            command.add_argument("--subject", required=True, help="宿主已经核实的主体")
+            command.add_argument(
+                "--session", required=True, help="与 DSH 会话同号的登记会话"
+            )
+            command.add_argument(
+                "--scope",
+                required=True,
+                help="仅选 session、project、shared 或 self 中的一个范围",
+            )
+            command.add_argument(
+                "--write", action="store_true", help="须另有该范围写权"
+            )
     sub.add_parser("review", help="仅供宿主专用管道启动")
     args = parser.parse_args(argv)
     try:
@@ -187,11 +240,23 @@ def main(argv=None):
             parser.error("当前解释器缺少可用的 MCP，请在同一个虚拟环境安装 .[codex]")
         if not callable(Server) or not callable(stdio_server):
             parser.error("MCP 接口不可用，请在同一个虚拟环境安装 .[codex]")
-        result = (
+        if args.action == "check":
+            result = exercise(args.dsh_root)
+        elif args.action == "prepare":
             profile(args.dsh_root)
-            if args.action == "profile"
-            else exercise(args.dsh_root)
-        )
+            expected = dsh_binding.prepare(
+                args.binding,
+                home=args.home,
+                account=args.account,
+                subject=args.subject,
+                session=args.session,
+                scope=args.scope,
+                write=args.write,
+            )
+            result = profile(args.dsh_root, args.binding)
+            check(result["config"]["bindingSha256"] == expected, "binding_changed")
+        else:
+            result = profile(args.dsh_root, args.binding)
         print(json.dumps(result, ensure_ascii=True))
         return 0
     except Rejected as exc:

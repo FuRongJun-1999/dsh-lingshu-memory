@@ -110,7 +110,7 @@ python -X utf8 -B -m lingshu studio --open
 - [代码功能接口说明（给 AI 与开发者）](<docs/CODE_INTERFACE_SPEC_ZH.md>)、[使用教程 v0.1（中文）](<docs/使用教程_v0.1.md>)、[多智能体派发实测](<docs/MULTIAGENT_DISPATCH_TRIAL.md>)
 
 - Docker Linux 隔离实测：[进程强停](<docs/DOCKER_PROCESS_LAB.md>)、[MCP 与官方 DSH 工具链](<docs/DOCKER_MCP_LAB.md>)。
-- [安装 DSH 接入包并做隔离自检](docs/DSH_INSTALLED.md)（从当前源码构建。可查看已授权原件、预加载已核准材料和打开人工复核页。不会自动切换宿主）。
+- [安装 DSH 接入包并做隔离自检](docs/DSH_INSTALLED.md)（从当前源码构建）。独占本机可用 `prepare` 和 `/lingshu-connect` 连接一个已授权会话，无需自写绑定代码。多账户和展示回调仍由宿主接线。不会自动切换配置。
 - [DSH 迁移与五种记忆范围](docs/DSH_MIGRATION.md)（源码试验入口，宿主按智能体授权，默认只读私库，可另读项目、指定共享、域内公开与自我记忆）。
 - [旧认知图只读核对](docs/GRAPH_REVIEW.md)（检查旧导出、跨库关系和读取权限变化，不执行迁移）。
 - [旧认知图分批试迁](docs/GRAPH_STAGE.md)（默认只做计划，显式试迁到独立档案，支持复验和回退）。

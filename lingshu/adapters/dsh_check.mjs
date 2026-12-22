@@ -1,5 +1,6 @@
 /** 安装自检。仅由 dsh_bridge check 在临时用户目录内调用，不加载用户 profile。 */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -8,6 +9,11 @@ import * as plugin from "./dsh_plugin.mjs";
 const [root, python, home, stamp] = process.argv.slice(2);
 assert.equal(home, join(process.cwd(), "synthetic"));
 assert.equal(process.env.DSH_HOME, process.cwd());
+const prepared = JSON.parse(readFileSync(0, "utf8"));
+assert.equal(prepared.name, new URL("./dsh_host.mjs", import.meta.url).href);
+assert.equal(prepared.config.bindingFile, join(process.cwd(), "demo.lsbind"));
+assert.equal(prepared.config.dshRoot, root);
+assert.equal(prepared.config.python, python);
 const { Context, Session, Prompt, Tools, Native } = await plugin.hostModules(root);
 const require = createRequire(join(root, "package.json"));
 /** 功能名：定位自检的宿主部件。适用条件：固定安装位置。
@@ -88,7 +94,8 @@ async function review(url, id) {
 }
 
 try {
-  for (const item of [Session, Prompt, Tools, Native, Commands, Projections, Agents, offline, Loop]) {
+  const { default: Approval } = await load("dsh-user-approval");
+  for (const item of [Session, Prompt, Tools, Native, Commands, Projections, Approval, Agents, offline, Loop]) {
     const fiber = ctx.plugin(item);
     fibers.push(fiber);
     await fiber;
@@ -151,6 +158,42 @@ try {
   await fibers.pop().dispose();
   assert.ok(!ctx.tools.definitions().some(t => t.name.startsWith("lingshu_")));
   assert.ok(!ctx.commands.list(judge).some(c => c.name === "lingshu-review"));
+
+  // 第二次加载只使用命令行生成的条目，宿主不再编写绑定代码。
+  const installed = ctx.plugin(await import(prepared.name), prepared.config);
+  fibers.push(installed);
+  await installed;
+  assert.equal(ctx.lingshu.bind, undefined);
+  const answers = [];
+  ctx.on("approval/request", async req => {
+    answers.push({ agent: req.agent, tool: req.toolName });
+    return answers.length === 1 ? "rejected" : "allowed-once";
+  });
+  await call(writer, "read", { query }, true);
+  assert.equal((await ctx.commands.execute(other, "/lingshu-connect", [], signal)).result.kind, "error");
+  await turn("/lingshu-connect");
+  assert.equal(answers.length, 0);
+  assert.equal((await ctx.commands.execute(writer, "/lingshu-connect", [], signal)).result.kind, "success");
+  await turn();
+  await turn();
+  assert.equal(answers.length, 1);
+  await call(writer, "read", { query }, true);
+  await ctx.commands.execute(writer, "/lingshu-connect", [], signal);
+  await turn();
+  assert.equal(answers.length, 2);
+  assert.ok(answers.every(a => a.agent === writer && a.tool === "lingshu-connect"));
+  const result = await call(writer, "write", { ...item, token: "host" });
+  assert.equal(result.receipt.committed_state, "unverified");
+  assert.equal((await call(writer, "read", { query })).hits[0].use, "reference_only");
+  assert.equal((await ctx.lingshu.recall(writer, query)).hits.length, 0);
+  await call(other, "get", { id: result.receipt.id }, true);
+  await call(writer, "withdraw", { id: result.receipt.id, expected: result.receipt.version, token: "host-stop" });
+  await ctx.commands.execute(writer, "/lingshu-disconnect", [], signal);
+  await call(writer, "read", { query }, true);
+  await fibers.pop().dispose();
+  assert.ok(!ctx.commands.list(writer).some(c => c.name.startsWith("lingshu-")));
+  assert.ok(!ctx.tools.definitions().some(t => t.name.startsWith("lingshu_")));
+  console.log("LINGSHU_HOST_OK");
 } finally {
   for (const fiber of fibers.reverse()) await fiber.dispose();
 }
