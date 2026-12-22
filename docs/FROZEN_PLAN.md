@@ -55,6 +55,8 @@ python -B -m lingshu.legacy_plan verify --root COPY --manifest LIST --digest SHA
 | 已识别的辅助日志、会话目录下的其他行日志、索引伴随件及可能的临时文件 | 分列 `auxiliary_defer`、`session_review`、`companion_defer`，待核正文类型、归属和写入状态 |
 | 其余 Markdown、行日志和附件 | `unclassified_defer`，保留并明确未分类 |
 
+盘点和导入都只在文件名末段识别 `.md.tmp`，忽略大小写，也识别以点、连字符或下划线续接的标记。目录名含此片段、普通 `.md.tmpl` 模板不会单凭名称被视为写入临时文件。附件如有明确的旧编号，迁入时仍须核对同号冲突。涉及上述名称时，按当前版本重新生成并核验盘点回执。
+
 ## 如何验收
 
 **验证方式**　运行 `python -B -m unittest discover -s tests -p test_frozen_plan.py`。比对内容等长改写、超限尾部变化、清单歧义、硬链、回执乱序与重复、敏感标记、不完整头和非有限数字。真实副本只产出本机统计，勿将清单、原件、回执或来源路径提交仓库。

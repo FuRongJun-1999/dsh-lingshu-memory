@@ -2,7 +2,7 @@
 
 import re
 
-from .legacy_fields import disposition
+from .legacy_fields import disposition, temporary_node_name
 
 EVOLUTION = "_evolution/ledger.md"
 INDEXES = frozenset(
@@ -59,7 +59,7 @@ def classify(layer, name, size):
         return "auxiliary_log", "auxiliary_defer"
     if layer == "other_log" and "sessions" in name.split("/")[:-1]:
         return "possible_session", "session_review"
-    if layer == "other_file" and re.search(r"\.md\.tmp(?:\.|\Z)", name):
+    if layer == "other_file" and temporary_node_name(name):
         return "possible_partial", "companion_defer"
     if name.startswith("_index.json."):
         return "index_companion", "companion_defer"

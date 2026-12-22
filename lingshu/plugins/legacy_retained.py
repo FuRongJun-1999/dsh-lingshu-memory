@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 
 from ..kernel.model import check, short
-from .legacy_fields import ARCHIVES, node_layer, parse_header
+from .legacy_fields import ARCHIVES, node_layer, parse_header, temporary_node_name
 
 RETAINED = (*ARCHIVES, "self_backup")
 
@@ -31,7 +31,7 @@ def sidecar(name: str, raw: bytes) -> tuple[str | None, bool]:
     子功能：只解析形似旧头部的字节，返回编号和是否存在无法核清编号的伴随件或分层资料。
     不适用条件：不按文件名授予资格，不把普通附件、目录名或正文里的编号当成旧记录。
     """
-    companion = ".md.tmp" in name.rsplit("/", 1)[-1].lower()
+    companion = temporary_node_name(name)
     start = 3 if raw.startswith(b"\xef\xbb\xbf") else 0
     if not raw.startswith((b"---\n", b"---\r\n"), start):
         return None, companion

@@ -180,6 +180,7 @@ class Transfers(SourceCopy):
         """
         self.item()
         self.put("trash/docs.md.tmp.folder/notes.dat", b"plain")
+        self.put("knowledge/readme.md.tmpl", b"plain template")
         self.put("self/photo.bin", b"\x89PNG\r\n")
         self.put("trash/sibling.txt", markdown(id="other"))
         self.finish()

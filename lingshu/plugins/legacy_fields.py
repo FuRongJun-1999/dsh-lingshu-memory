@@ -95,6 +95,15 @@ def node_layer(name: str) -> str | None:
     return None
 
 
+def temporary_node_name(name: str) -> bool:
+    """功能名：辨认旧节点的写入临时文件名。适用条件：清单中的相对路径。
+    子功能：只取末段，识别 .md.tmp 及带分隔符的后缀，排除目录片段和 .md.tmpl。
+    不适用条件：不能靠名称确定编号或判断原件是否写完。
+    """
+    leaf = name.rsplit("/", 1)[-1].lower()
+    return re.search(r"\.md\.tmp(?:[._-]|\Z)", leaf) is not None
+
+
 def category(name):
     """功能名：按根内相对路径分区。适用条件：已核验清单中的文件。
     子功能：只有 Markdown 按节点目录分层，另区分操作日志和其他资料。不适用条件：由文件名授权。

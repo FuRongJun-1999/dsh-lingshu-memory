@@ -8,8 +8,9 @@ from lingshu.adapters import frozen
 from lingshu.history_scan import scan
 from lingshu.kernel.ledger import canonical
 from lingshu.legacy_network import inspect
-from lingshu.plugins.legacy_fields import LOGS
-from lingshu.plugins.legacy_sidecars import EVOLUTION
+from lingshu.plugins.legacy_fields import LOGS, category
+from lingshu.plugins.legacy_retained import sidecar
+from lingshu.plugins.legacy_sidecars import EVOLUTION, classify
 
 
 def entry(number, node="marker", state=None, source=""):
@@ -34,6 +35,26 @@ class Sidecars(Copy):
             self.put(name, b"")
         self.seal()
         return frozen.inventory(*self.inputs)
+
+    def test_temporary_name_agrees_with_intake(self):
+        """功能名：核对盘点和导入的临时文件判断。适用条件：清单中的非节点附件。
+        子功能：区分文件与目录、大小写、附加标记和普通模板，有旧号时仍核号。
+        不适用条件：不能由分类判断授权或补造缺失字段。
+        """
+        for name, partial in (
+            ("knowledge/file.MD.TMP", True),
+            ("knowledge/file.md.tmp.2", True),
+            ("knowledge/file.md.tmp-8", True),
+            ("trash/file.md.tmp_part", True),
+            ("trash/folder.md.tmp.4/text.txt", False),
+            ("knowledge/readme.md.tmpl", False),
+            ("trash/readme.md.tmpdocs", False),
+        ):
+            with self.subTest(name=name):
+                label, _ = classify(category(name), name, 5)
+                self.assertEqual(label == "possible_partial", partial)
+                self.assertEqual(sidecar(name, b"plain"), (None, partial))
+                self.assertEqual(sidecar(name, markdown(id="old")), ("old", False))
 
     def test_non_nodes_and_followup(self):
         """功能名：核易混文件。适用条件：根目录及相似名。子功能：计数配平。不适用条件：判权。"""
