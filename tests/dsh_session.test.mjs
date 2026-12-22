@@ -6,15 +6,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attach, connect } from "../scripts/dsh_session.mjs";
 import { mount } from "../lingshu/adapters/dsh_plugin.mjs";
+import { mountHost } from "../lingshu/adapters/dsh_host.mjs";
 
 /** 功能名：搭建可控的会话分派现场。适用条件：使用合成会话、工具表和授权映射。
  * 子功能：模拟直连或插件的启动、原生命令、撤下工具和释放连接的时点及错误。不适用条件：真实 DSH 另做本机联调。 */
 function fixture(options = {}) {
   const tools = new Map(), sessions = new Map(), grants = new Map();
-  const commands = new Map(), cleanup = [];
+  const commands = new Map(), agents = new Map(), cleanup = [];
   let disposed, unload, preStep, opened = 0, closed = 0, calls = 0;
   const ctx = {
     sessions,
+    agents,
+    approval: { request: options.approve },
     commands: { register: command => commands.set(command.name, command) },
     logger: { warn: message => options.warnings?.push(message) },
     on(name, fn) {
@@ -35,7 +38,7 @@ function fixture(options = {}) {
       } else unload = fn();
     },
     tools: {
-      definitions: () => options.prior ?? [...tools.values()],
+      definitions: agent => options.prior ?? [...tools.values(), ...(agent?.extra ?? [])],
       /** 功能名：登记测试工具。适用条件：宿主装配本次插件。
        * 子功能：返回注销函数，模拟撤下工具后的异常。不适用条件：不向实际宿主注册。 */
       register(tool) {
@@ -71,7 +74,7 @@ function fixture(options = {}) {
       return { results: [{ result: { value } }] };
     } };
   }
-  const manager = options.plugin ? mount(ctx, { Context }, {
+  const manager = options.host ? mountHost(ctx, { Context }, options.host) : options.plugin ? mount(ctx, { Context }, {
     python: process.execPath, write: options.write,
   }) : attach(ctx, { Context }, {
     resolve: agent => grants.get(agent), limit: options.limit ?? 8, python: "python",
@@ -82,11 +85,16 @@ function fixture(options = {}) {
     const session = { id };
     sessions.set(id, session);
     const agent = { session };
+    if (options.host) {
+      session.header = Object.freeze({ id, isSeeded: false });
+      agent.id = id;
+      agents.set(id, agent);
+    }
     grants.set(agent, Object.freeze({ session, home: "/home", journal }));
     return agent;
   }
   return {
-    bind, grants, manager, tools, disposed, unload, commands, sessions,
+    bind, grants, manager, tools, disposed, unload, commands, sessions, agents,
     get preStep() { return preStep; },
     read: agent => tools.get("lingshu_read").execute({ query: "青桥" }, { agent }),
     stats: () => [opened, calls, closed],
@@ -688,4 +696,210 @@ test("新轮即使含附件或多条原话也扣留迟到的召回，撤权后�
     await f.turn([human("d", "开馆")]);
     assert.equal(f.calls.length, 1);
   }
+});
+
+/** 功能名：模拟无需自写接线的本机场景。适用条件：临时签发文件和可控制的原生审批。
+ * 子功能：按生成条目固定内容，接收无参命令，记录审批请求。不适用条件：生产账户和真实审批。 */
+function localHost(t, answer = () => "allowed-once", options = {}) {
+  const home = mkdtempSync(join(tmpdir(), "ls-host-"));
+  const head = '{"synthetic":true}', stamp = createHash("sha256").update(head).digest("hex");
+  writeFileSync(join(home, "read-access.json"), JSON.stringify({ format: "issued-access/1", revision: 1, stamp }));
+  writeFileSync(join(home, "read-access.head.json"), head);
+  const raw = JSON.stringify({ account: "example", format: "lingshu-dsh-binding/1", home,
+    recordScope: "session:A", session: "A", stamp, subject: "reader", write: false });
+  const host = { bindingFile: join(home, "private.lsbind"), python: process.execPath, write: false,
+    bindingSha256: createHash("sha256").update(raw).digest("hex") };
+  writeFileSync(host.bindingFile, raw);
+  const prompts = [], warnings = [];
+  const f = fixture({ plugin: true, host, stamp, warnings, ...options,
+    approve(req) { prompts.push(req); return answer(req); },
+    envelope: { format: "lingshu-records/1", use: "reference_only", mode: "reviewed_only", hits: [] } });
+  t.after(async () => { await f.unload(); rmSync(home, { recursive: true }); });
+  const agent = f.bind("A", "A");
+  const signal = new AbortController().signal;
+  /** 功能名：发本机命令。适用条件：合成智能体已登记。
+   * 子功能：检查命令不记输入。不适用条件：模型调用。 */
+  function command(action, who = agent, rawInput = "") {
+    const cmd = f.commands.get("lingshu-" + action);
+    assert.equal(cmd.recordInput, false);
+    return cmd.handler({ agent: who, rawInput, signal });
+  }
+  /** 功能名：模拟下一轮准入。适用条件：测试可控的输入、审批和取消时点。
+   * 子功能：断言宿主决策仍是原对象。不适用条件：代替原生循环。 */
+  async function turn(who = agent, messages = [human("ask")], decision = { kind: "enter", messages }, abort = signal) {
+    const value = await f.preStep({ agent: who, messages, signal: abort }, async () => decision);
+    assert.equal(value, decision);
+  }
+  return { ...f, home, host, raw, prompts, warnings, agent, command, turn };
+}
+
+test("本机连接仅由命令、本人原话与本轮审批共同开启，不复用已断开的预加载", async t => {
+  const f = localHost(t);
+  assert.equal(f.manager.bind, undefined);
+  assert.equal(f.commands.has("lingshu-review"), false);
+  assert.equal(f.tools.size, 4);
+  await f.turn(f.agent, [human("chat", "/lingshu-connect")]);
+  await assert.rejects(f.read(f.agent));
+  assert.equal((await f.command("connect", f.agent, " other")).kind, "error");
+  assert.equal((await f.command("connect")).kind, "success");
+  await assert.rejects(f.read(f.agent));
+  assert.equal(f.prompts.length, 0);
+  await f.turn();
+  assert.equal(f.prompts.length, 1);
+  assert.ok(!f.prompts[0].reason.includes("reader"));
+  assert.ok(!JSON.stringify(f.prompts[0].displayReason).includes("private.lsbind"));
+  assert.match((await f.command("status")).text, /只读/);
+  await f.read(f.agent);
+  const warmed = await f.manager.preload(f.agent, "场馆");
+  await f.command("disconnect");
+  await assert.rejects(f.read(f.agent));
+  await f.command("connect");
+  await f.turn();
+  await assert.rejects(async () => warmed());
+  await f.read(f.agent);
+  assert.equal(f.prompts.length, 2);
+});
+
+test("拒绝、取消、无应答、异常和未知结果均不连接，不重试，不阻断本轮对话", async t => {
+  for (const reply of ["rejected", "cancelled", "unavailable", true, () => { throw new Error("private"); }]) {
+    const f = localHost(t, typeof reply === "function" ? reply : () => reply);
+    await f.command("connect");
+    await f.turn();
+    await f.turn();
+    assert.equal(f.prompts.length, 1);
+    assert.ok(f.warnings.every(s => !s.includes("private")));
+    await assert.rejects(f.read(f.agent));
+    assert.deepEqual(f.stats(), [0, 0, 0]);
+  }
+});
+
+test("直接文字不通过准入、改写、混合、重复、取消和非本人来源都不能完成连接", async t => {
+  const f = localHost(t);
+  const q = human("a");
+  for (const args of [
+    [[q], { kind: "reject" }], [[q], { kind: "enter", messages: [human("a", "不同")] }],
+    [[q], { kind: "enter", messages: [human("b")] }], [[q, q]],
+    [[{ ...q, content: [{ type: "image" }] }]], [[{ ...q, source: { kind: "tool" } }]],
+    [[q], undefined, AbortSignal.abort()],
+  ]) {
+    await f.command("connect");
+    await f.turn(f.agent, ...args);
+    await assert.rejects(f.read(f.agent));
+    await f.command("disconnect");
+  }
+  assert.equal(f.prompts.length, 0);
+});
+
+test("同号替换、子会话或假冒智能体不能继承申请，重建后需要重新同意", async t => {
+  const f = localHost(t);
+  const other = f.bind("B", "B");
+  for (const wrong of [other, { ...f.agent }])
+    assert.equal((await f.command("connect", wrong)).kind, "error");
+  for (const flag of [{ origin: "subagent" }, { isSeeded: true }, { parentSession: "P" }, { delegationDepth: 1 }]) {
+    const fork = f.bind("A", "A");
+    fork.session.header = { ...fork.session.header, ...flag };
+    assert.equal((await f.command("connect", fork)).kind, "error");
+  }
+  const old = f.bind("A", "A");
+  await f.command("connect", old);
+  const fresh = f.bind("A", "A");
+  await f.turn(old);
+  await f.turn(fresh);
+  assert.equal(f.prompts.length, 0);
+  await f.command("connect", fresh);
+  await f.turn(fresh);
+  await f.read(fresh);
+  await assert.rejects(f.read(old));
+  await assert.rejects(f.read(other));
+  const after = f.bind("A", "A");
+  await assert.rejects(f.read(fresh));
+  await assert.rejects(f.read(after));
+});
+
+test("审批中断开后迟到的同意不覆盖新的申请", async t => {
+  let finish;
+  const f = localHost(t, () => new Promise(resolve => { finish = resolve; }));
+  await f.command("connect");
+  const first = f.turn();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match((await f.command("status")).text, /等待本次确认/);
+  await f.command("disconnect");
+  assert.equal(f.prompts[0].signal.aborted, true);
+  await f.command("connect");
+  finish("allowed-once");
+  await first;
+  await assert.rejects(f.read(f.agent));
+  assert.match((await f.command("status")).text, /下一条/);
+});
+
+test("申请等待和审批共用期限，过期后不提示、不接受迟到的允许", async t => {
+  const expire = new AbortController();
+  const timeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", ms => ms === 120000 ? expire.signal : timeout(ms));
+  const waiting = localHost(t);
+  await waiting.command("connect");
+  const asking = localHost(t, () => { expire.abort(); return "allowed-once"; });
+  await asking.command("connect");
+  await asking.turn();
+  await waiting.turn();
+  assert.equal(waiting.prompts.length, 0);
+  assert.equal(asking.prompts.length, 1);
+  for (const f of [asking, waiting]) {
+    assert.match((await f.command("status")).text, /未连接/);
+    await assert.rejects(f.read(f.agent));
+  }
+});
+
+test("旧工具在准备时晚装则不询问，下游准入故障仍传给宿主", async t => {
+  const f = localHost(t);
+  f.tools.set("prior", { name: "mcp__old__stg" });
+  assert.equal((await f.command("connect")).kind, "error");
+  f.tools.delete("prior");
+  await f.command("connect");
+  const fail = new Error("step_denied");
+  await assert.rejects(f.preStep({ agent: f.agent, messages: [human("q")] },
+    async () => { throw fail; }), error => error === fail);
+  await f.turn();
+  assert.equal(f.prompts.length, 0);
+});
+
+test("本机绑定文件按字节核对，不凭时间认定内容不变，不自动恢复", async t => {
+  const f = localHost(t);
+  await f.command("connect");
+  await f.turn();
+  await f.read(f.agent);
+  writeFileSync(f.host.bindingFile, f.raw.replace("reader", "editor"));
+  await assert.rejects(f.read(f.agent));
+  writeFileSync(f.host.bindingFile, f.raw);
+  await assert.rejects(f.read(f.agent));
+  for (const delta of [{ write: true }, { bindingFile: "relative" }, { bindingSha256: "0".repeat(64) }])
+    assert.throws(() => fixture({ plugin: true, host: { ...f.host, ...delta } }));
+});
+
+test("审批中换证、撤权、卸载、迟到的旧插件或会话改派都阻止交付", async t => {
+  for (const invalidate of [
+    f => writeFileSync(join(f.home, "read-access.head.json"), "{}"),
+    f => writeFileSync(f.host.bindingFile, "changed"),
+    f => f.manager.revoke(f.agent), f => f.unload(), f => f.disposed(f.agent.session),
+    f => f.agents.delete("A"), f => f.sessions.delete("A"),
+    f => f.tools.set("cg", { name: "mcp__legacy__cg" }),
+    f => { f.agent.extra = [{ name: "stg" }]; },
+  ]) {
+    const f = localHost(t, async () => { await invalidate(f); return "allowed-once"; });
+    await f.command("connect");
+    await f.turn();
+    assert.equal(f.prompts.length, 1);
+    assert.deepEqual(f.stats(), [0, 0, 0]);
+    await assert.rejects(f.manager.recall(f.agent, "展馆"));
+  }
+});
+
+test("后装旧插件隔离已批准连接，交付中途也不能继续，移除后不自行复活", async t => {
+  const f = localHost(t, undefined, { respond: () => { f.agent.extra = [{ name: "mdcg_search" }]; } });
+  await f.command("connect");
+  await f.turn();
+  await assert.rejects(f.read(f.agent));
+  assert.deepEqual(f.stats().slice(0, 2), [1, 1]);
+  f.agent.extra = [];
+  await assert.rejects(f.read(f.agent));
 });

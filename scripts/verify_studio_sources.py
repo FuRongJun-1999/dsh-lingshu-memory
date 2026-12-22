@@ -208,6 +208,7 @@ def main() -> None:
         _ROOT / "scripts" / "dsh_session.mjs",
         adapters / "dsh_session.mjs",
         adapters / "dsh_plugin.mjs",
+        adapters / "dsh_host.mjs",
         adapters / "dsh_check.mjs",
     ):
         count += _inspect(file.name, file.read_bytes(), studio=False)[0]

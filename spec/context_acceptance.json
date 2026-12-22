@@ -370,7 +370,7 @@
     "tests/test_document_sections.py": "52be34ad48d2ff2ca4ffe210e808d823f8c4dfd4402dbb07b9a9c640a6092cc9",
     "tests/test_dsh_bridge.py": "22637331330ff5dc3285516235367b3b5b44af58f10b0ed9c17d377f6aabecaa",
     "tests/test_dsh_headless.py": "c4cbc07ba4ac5826ee93037bd48b385da3e4872f22e6ae24a67c52f87cc8307b",
-    "tests/test_dsh_installed.py": "e2df38ff5f6bd83c1d18815b2d333460e10f4d10294ddc244fda4620b7abf16e",
+    "tests/test_dsh_installed.py": "5c677885f0e4e7a0d8a1ade3ff8610242a6176c604ba3d4034b52447fe81f89f",
     "tests/test_dsh_mcp.py": "cec8eff6cd7c04f8b11c3e43b66866daa8388940dc45a5eb801ecfcfc54952a3",
     "tests/test_dsh_receipt.py": "9a24a0272193d0e286003dc8b2a55c91fbaa55e7d282245c546568c30a718173",
     "tests/test_dsh_shadow.py": "a0c93a082275ec300bc8d9bfd7c1d4d6bd9bb8dba470d084aef836f0d554614e",

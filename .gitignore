@@ -5,6 +5,7 @@ __pycache__/
 .coverage
 artifacts/
 .private/
+*.lsbind
 state/
 /.zcode/
 .env
