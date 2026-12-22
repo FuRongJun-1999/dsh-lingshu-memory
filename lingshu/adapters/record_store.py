@@ -76,6 +76,46 @@ def _open(home: Path, create: bool) -> sqlite3.Connection:
         raise
 
 
+def check_handover(home: Path, account: str) -> None:
+    """功能名：核对换版前提。适用条件：持有人预览或在账户锁内确认授权。
+    子功能：仅核对账本归属和暂存批次，防止中途换版使同一迁入单失去续传依据。
+    不适用条件：代替批次核验、修复或对实际正文做审批。
+    """
+    try:
+        db = _open(home, False)
+        try:
+            db.execute("PRAGMA query_only=ON")
+            rows = db.execute("SELECT format,account FROM vault LIMIT 2").fetchall()
+            check(len(rows) == 1 and tuple(rows[0]) == (FORMAT, account), "account")
+            check(
+                db.execute(
+                    "SELECT 1 FROM imports WHERE state NOT IN ('visible','cancelled') LIMIT 1"
+                ).fetchone()
+                is None,
+                "import_pending",
+            )
+        finally:
+            db.close()
+    except sqlite3.Error as exc:
+        raise Rejected("store_unavailable") from exc
+
+
+def _create_vault(home, account):
+    """功能名：独占建立空账本。适用条件：已持账户锁并确认首次签发或当前账户。
+    子功能：原子初始化库内表和账户标记。不适用条件：打开既有账本、从缺失原件自动重建。
+    """
+    try:
+        db = _open(home, True)
+        try:
+            db.executescript("BEGIN IMMEDIATE;" + SCHEMA)
+            db.execute("INSERT INTO vault VALUES(?,?)", (FORMAT, account))
+            db.commit()
+        finally:
+            db.close()
+    except sqlite3.Error as exc:
+        raise Rejected("store_unavailable") from exc
+
+
 def initialize(home: Path, *, expected: str) -> None:
     """功能名：初始化一个受管账本。适用条件：持有人已签发首份授权，独立目录。
     子功能：固定账户和格式，建原件、版本及回执表。不适用条件：覆盖、修复或从旧库即时启动。
@@ -84,13 +124,7 @@ def initialize(home: Path, *, expected: str) -> None:
     with ExclusiveFileLock(home / LOCK):
         policy = load_policy(home, require_issued=True)
         check(policy.stamp == expected, "stale_access")
-        db = _open(home, True)
-        try:
-            db.executescript("BEGIN IMMEDIATE;" + SCHEMA)
-            db.execute("INSERT INTO vault VALUES(?,?)", (FORMAT, policy.account))
-            db.commit()
-        finally:
-            db.close()
+        _create_vault(home, policy.account)
 
 
 @contextmanager

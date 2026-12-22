@@ -25,6 +25,7 @@ class RecordChannel:
         子功能：复核签发权限，按宿主开关限制读写，隔离游标。不适用条件：跨会话复用连接。
         """
         self.store = Records(home, account, subject, session)
+        check(not writable or self.store.actor.operator_kind != "human", "human_operator")
         self.scope = scope
         grants = self.store.scopes()
         check(

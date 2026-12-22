@@ -3,13 +3,23 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from secrets import compare_digest, token_hex
+from threading import Thread
 from time import monotonic
 from webbrowser import open as open_browser
 
 MAX_BODY = 262_144
+MAX_ACCESS_BODY = 2_097_152
+ACCESS_ASSETS = {
+    "access.html": "text/html",
+    "access.css": "text/css",
+    "access.js": "text/javascript",
+    "access-view.js": "text/javascript",
+    "icons.js": "text/javascript",
+}
 
 ASSETS = {
     "app.js": "text/javascript",
@@ -137,13 +147,18 @@ class StudioHandler(BaseHTTPRequestHandler):
         if not self.allowed_host():
             return self.reject(403, "host")
         name = "index.html" if self.path == "/" else self.path[1:]
-        if name in ("index.html", "managed.html"):
+        dedicated = getattr(self.server, "dedicated", False) is True
+        if dedicated:
+            if self.path == "/":
+                name = "access.html"
+        elif name in ("index.html", "managed.html"):
             name = (
                 "managed.html"
                 if getattr(self.server.session, "managed_records", False) is True
                 else "index.html"
             )
-        if name not in ASSETS:
+        assets = ACCESS_ASSETS if dedicated else ASSETS
+        if name not in assets:
             return self.reject(404, "unknown")
         try:
             data = files("lingshu.studio").joinpath(name).read_bytes()
@@ -153,7 +168,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             return self.reject(503, "asset_unavailable")
         if name in ("index.html", "managed.html"):
             data = data.replace(b"__SESSION_KEY__", self.server.secret.encode("ascii"))
-        self.send_bytes(200, ASSETS[name], data)
+        self.send_bytes(200, assets[name], data)
 
     def declared_size(self) -> int | None:
         """功能名：取得唯一的正文长度。适用条件：工作台使用固定长度的消息。
@@ -209,7 +224,8 @@ class StudioHandler(BaseHTTPRequestHandler):
         ):
             return self.reject_post(403, "session")
         size = self.declared_size()
-        if size is None or not 1 <= size <= MAX_BODY:
+        dedicated = getattr(self.server, "dedicated", False) is True
+        if size is None or not 1 <= size <= (MAX_ACCESS_BODY if dedicated else MAX_BODY):
             return self.reject_post(413, "size")
         try:
             body = self.rfile.read(size)
@@ -241,9 +257,28 @@ class Studio(ThreadingHTTPServer):
         """
         super().__init__(("127.0.0.1", port), StudioHandler)
         self.session = session
+        self.dedicated = getattr(session, "access_console", False) is True
         self.secret = token_hex(32)
         self.authority = f"127.0.0.1:{self.server_port}"
         self.origin = f"http://{self.authority}"
+
+
+@contextmanager
+def access_server(session):
+    """功能名：独立运行本机授权台。适用条件：调用方负责可信交互终端。
+    子功能：使用独立端口与资源白名单，入口凭据仅放在客户端片段，离开时停止服务。
+    不适用条件：把授权凭据随匿名首页下发、转发隧道或远程共享。
+    """
+    with Studio(session) as server:
+        if not server.dedicated:
+            raise ValueError("access_console")
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server.origin + "/#" + server.secret
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 def serve(session, port=0, launch=False):

@@ -1,10 +1,12 @@
 """仅允许宿主持有人在专用账户目录发布授权版本。两份文件任一单独退版均停止交付。"""
 
 import hashlib
+import secrets
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..kernel.ledger import canonical, digest, loads
+from ..kernel.mandate import continuity, mandate
 from ..kernel.model import check, key
 from .durability import (
     ExclusiveFileLock,
@@ -38,6 +40,7 @@ class Policy:
     issued_bytes: int = 0
     rights: dict[str, dict[str, frozenset[str]]] = field(default_factory=dict)
     maintainers: frozenset[str] = frozenset()
+    governance: dict | None = None
 
     @property
     def capacity(self):
@@ -128,8 +131,8 @@ def policy(table, stamp, issued):
     """
     check(
         type(table) is dict
-        and (not set(table) & {"rights", "maintainers"} or issued is True)
-        and set(table) - {"rights", "maintainers"}
+        and (not set(table) & {"rights", "maintainers", "governance"} or issued is True)
+        and set(table) - {"rights", "maintainers", "governance"}
         == {
             "account",
             "revision",
@@ -179,6 +182,7 @@ def policy(table, stamp, issued):
             "access",
         )
         denied[scope] = _keys(ids)
+    rights = _rights(table.get("rights", {}), sessions, groups)
     return Policy(
         table["account"],
         table["revision"],
@@ -188,8 +192,9 @@ def policy(table, stamp, issued):
         denied,
         issued,
         {},
-        rights=_rights(table.get("rights", {}), sessions, groups),
+        rights=rights,
         maintainers=maintainers,
+        governance=mandate(table, rights),
     )
 
 
@@ -285,7 +290,7 @@ def _unpack(home, head):
     return source, replace(active, issued_bytes=len(raw)), seal
 
 
-def _publish(home, content, requested, seal):
+def _publish(home, content, requested, seal, *, preview=False):
     """功能名：保留紧急停用空间并发布新版本。适用条件：已持锁核验前版且单步递增。
     子功能：过大时先写非当前槽，再替换头和回执。旁文件只在预留专用位置轮换。
     不适用条件：越过硬容量、清理撤回、写入共享目录或避免介质故障。
@@ -305,8 +310,11 @@ def _publish(home, content, requested, seal):
                 and hashlib.sha256(prior).hexdigest() == stored.stamp,
                 "occupied",
             )
-        atomic_write_text(target, content, durable=False)
-        content = _pointer(requested.revision, seal["stamp"], size)
+        if not preview:
+            atomic_write_text(target, content, durable=False)
+            content = _pointer(requested.revision, seal["stamp"], size)
+    if preview:
+        return
     atomic_write_text(home / HEAD, content, durable=False)
     atomic_write_text(home / TABLE, canonical(seal), durable=False)
 
@@ -339,19 +347,86 @@ def load_policy(home, *, require_issued=False):
     return resolved
 
 
-def issue(home, table, *, expected):
+def authority(home):
+    """功能名：读取持有人编辑底稿。适用条件：本机受信进程需要原表及首批成员上限。
+    子功能：核对完整头、旁文件和对应回执，保留撤回清单。不适用条件：直接返回浏览器或发给模型。
+    """
+    check_directory(home)
+    head = _read(home / HEAD, LIMIT)
+    check(head is not None, "issued_access_required")
+    source, active, seal = _unpack(home, head)
+    check(
+        _read(home / TABLE, 65536) == canonical(seal).encode()
+        and head == _read(home / HEAD, LIMIT),
+        "stale_access",
+    )
+    return source["table"], active
+
+
+def prove_holder(info, owner_key):
+    """功能名：核对登记密钥。适用条件：受信宿主已取得本机持有人文件。
+    子功能：只与已登记摘要比较，旧宿主继续遵循原认证契约。不适用条件：认证聊天对象或抵抗整库替换。
+    """
+    if info is not None:
+        check(
+            type(owner_key) is bytes
+            and len(owner_key) == 32
+            and secrets.compare_digest(
+                hashlib.sha256(owner_key).hexdigest(), info["fingerprint"]
+            ),
+            "holder_key",
+        )
+
+
+def _complete(home, raw, seal, expected):
+    """功能名：补齐已写头的唯一回执。适用条件：已持锁且重放内容与现有授权完全相同。
+    子功能：只接受紧邻前版回执或首次空位。不适用条件：跳版、替换损坏的回执或恢复旧头。
+    """
+    prior = None
+    if seal["revision"] > 1:
+        prior = canonical(
+            {"format": VERSION, "stamp": expected, "revision": seal["revision"] - 1}
+        ).encode()
+    check(raw == prior, "stale_access")
+    atomic_write_text(home / TABLE, canonical(seal), durable=False)
+
+
+def finish_receipt(home, account, holder, stamp, owner_key, guard):
+    """功能名：按终端保留的完整摘要补发回执。适用条件：授权头发布后到写回执前中断。
+    子功能：持锁核对原版、持有人密钥与账本，只完成同一份批准。不适用条件：生成新授权或从残件猜测原案。
+    """
+    check_directory(home)
+    with ExclusiveFileLock(home / LOCK):
+        head = _read(home / HEAD, LIMIT)
+        check(head is not None, "issued_access_required")
+        source, policy, seal = _unpack(home, head)
+        check(
+            policy.stamp == stamp
+            and policy.account == account
+            and policy.governance is not None
+            and policy.governance["holder"] == holder,
+            "confirmation",
+        )
+        prove_holder(policy.governance, owner_key)
+        guard()
+        _complete(home, _read(home / TABLE, 65536), seal, source["previous"])
+        return load_policy(home, require_issued=True)
+
+
+def issue(home, table, *, expected, owner_key=None, preview=False, guard=None):
     """功能名：发布下一版受管授权。
     适用条件：宿主已认证持有人，目录独占，首次 expected 为 None，更新传前版摘要。
-    子功能：固定项目与共享的读者上限，发布受管操作权，限制会话复用和撤回倒退，中断后按原请求收尾。
+    子功能：持锁复验范围、持有人与宿主前提，预览不发布，重放仅按原请求收尾。
     不适用条件：导入旧授权、向模型开放写操作、修改既有非受管配置或保证掉电安全。
     """
     check_directory(home)
-    check(type(table) is dict, "access")
+    check(type(table) is dict and type(preview) is bool, "access")
     encoded = canonical(table)
     check(len(encoded.encode()) <= TOTAL, "access_capacity")
     table = loads(encoded)
     check(len(canonical(dict(table, withdrawn={})).encode()) <= 65536, "access")
     requested = policy(table, "", True)
+    prove_holder(requested.governance, owner_key)
     memberships = {}
     for group in requested.audiences.values():
         for sid in group:
@@ -368,26 +443,18 @@ def issue(home, table, *, expected):
         else:
             old, active, seal = _unpack(home, previous)
             check(active.account == requested.account, "account")
+            if active.governance is not None:
+                continuity(active.governance, requested.governance)
+                prove_holder(active.governance, owner_key)
             if requested.revision == active.revision:
                 check(
-                    old["previous"] == expected
+                    not preview
+                    and old["previous"] == expected
                     and canonical(old["table"]) == canonical(table),
                     "replay",
                 )
                 if raw != canonical(seal).encode():
-                    prior = (
-                        None
-                        if requested.revision == 1
-                        else canonical(
-                            {
-                                "format": VERSION,
-                                "stamp": expected,
-                                "revision": requested.revision - 1,
-                            }
-                        ).encode()
-                    )
-                    check(raw == prior, "stale_access")
-                    atomic_write_text(home / TABLE, canonical(seal), durable=False)
+                    _complete(home, raw, seal, expected)
                 return load_policy(home, require_issued=True)
             check(
                 raw == canonical(seal).encode()
@@ -418,6 +485,11 @@ def issue(home, table, *, expected):
             "retired": sorted(retired),
             "table": table,
         }
-        _, seal = _seal(new)
-        _publish(home, canonical(new), requested, seal)
+        resolved, seal = _seal(new)
+        if guard is not None:
+            guard()
+        content = canonical(new)
+        _publish(home, content, requested, seal, preview=preview)
+        if preview:
+            return replace(resolved, issued_bytes=len(content.encode()))
         return load_policy(home, require_issued=True)

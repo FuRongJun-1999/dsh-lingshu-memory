@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from lingshu.demo import ZONE
-from lingshu.studio.server import ASSETS
+from lingshu.studio.server import ACCESS_ASSETS, ASSETS
 from lingshu.studio.session import Session
 from scripts import public_guard
 
@@ -109,16 +109,17 @@ class TrialTests(unittest.TestCase):
             },
         )
         self.assertNotIn("data-files", dist)
-        self.assertEqual(set(ASSETS), set(dist["package-data"]["lingshu.studio"]))
+        assets = set(ASSETS) | set(ACCESS_ASSETS)
+        self.assertEqual(assets, set(dist["package-data"]["lingshu.studio"]))
         self.assertEqual(
-            {"lingshu/studio/" + n for n in ASSETS}, public_guard.STUDIO_FILES
+            {"lingshu/studio/" + n for n in assets}, public_guard.STUDIO_FILES
         )
         published = {
             p.name
             for p in (ROOT / "lingshu/studio").iterdir()
             if p.suffix in (".html", ".js", ".css")
         }
-        self.assertEqual(published, set(ASSETS))
+        self.assertEqual(published, assets)
         self.assertTrue(
             {"atlas.js", "atlas.css", "rhythm.js", "rhythm.css"} <= published
         )
