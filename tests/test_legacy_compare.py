@@ -172,3 +172,149 @@ class SnapshotComparison(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     diff.compare(a, b)
             (target.root / "hidden").write_bytes(b"abc")
+
+    def annotations(self, a, b, entries):
+        """功能名：创建独立差异标注。适用条件：合成双副本。
+        子功能：限定清单方向和单件摘要。不适用条件：授予读取或迁入资格。
+        """
+        body = json.dumps(
+            dict(
+                format="frozen-additions/1",
+                before=a.digest,
+                after=b.digest,
+                entries=entries,
+            )
+        ).encode()
+        path = self.base / "hidden.json"
+        path.write_bytes(body)
+        return diff.Additions(path, hashlib.sha256(body).hexdigest())
+
+    def test_additions_never_clear_differences(self):
+        """功能名：标注两件已知新增。适用条件：新旧副本都有效。
+        子功能：即使全部标明也保留新增、改动、减少与阻断，另核对部分标注和隐私。
+        不适用条件：将已知项认作无变化或已经批准。
+        """
+        a = self.copy("a", [("x", b"old"), ("lost", b"x")])
+        b = self.copy(
+            "b",
+            [
+                ("x", b"new"),
+                ("knowledge/hidden.md", b"one"),
+                ("contextual/hidden.md", b"two"),
+            ],
+        )
+        rows = [json.loads(line) for line in b.manifest.read_bytes().splitlines()]
+        baseline = self.run_cli(a, b, 3)
+        for count in (1, 2):
+            marks = self.annotations(a, b, rows[1 : 1 + count])
+            result = self.run_cli(
+                a, b, 3, "--known-additions", marks.path, marks.digest
+            )
+            self.assertEqual(
+                result.pop("annotations"),
+                dict(
+                    list_sha256=marks.digest,
+                    known_additions=count,
+                    other_additions=2 - count,
+                ),
+            )
+            self.assertEqual(result, baseline)
+            self.assertEqual(
+                result["paths"], dict(unchanged=0, modified=1, removed=1, added=2)
+            )
+            self.assertEqual(result["modified_same_size"], 1)
+            self.assertNotIn(rows[1]["sha256"], json.dumps(result))
+        old = self.copy("c", [("x", b"new")])
+        labels = self.annotations(old, b, rows[1:])
+        self.assertEqual(diff.compare(old, b, known=labels)["status"], "DATA_CHANGED")
+
+    def test_stale_or_inexact_additions(self):
+        """功能名：拒绝越界的标注。适用条件：清单、方向、路径、大小或摘要不一致。
+        子功能：单侧独有且逐字节相符才可标注。重复、通配、同名变化或过期均不采信。
+        不适用条件：公布争议文件名或跳过后续复核。
+        """
+        a = self.copy("a", [("same", b"s"), ("modified", b"1")])
+        b = self.copy("b", [("same", b"s"), ("modified", b"2"), ("hidden", b"h")])
+        same, modified, added = [
+            json.loads(line) for line in b.manifest.read_bytes().splitlines()
+        ]
+        for rows in (
+            [],
+            [same],
+            [modified],
+            [added, added],
+            [dict(added, size=True)],
+            [dict(added, size=1.0)],
+            [dict(added, size=2)],
+            [dict(added, path="*")],
+            [dict(added, path="HIDDEN")],
+            [dict(added, sha256="0" * 64)],
+            [dict(added, reason="hidden")],
+        ):
+            entry = self.annotations(a, b, rows)
+            with self.assertRaises(ValueError):
+                diff.compare(a, b, known=entry)
+        good = self.annotations(a, b, [added])
+        args = ("--known-additions", good.path, good.digest)
+        for opts in (args[:2], args + args):
+            self.assertEqual(self.run_cli(a, b, 2, *opts)["status"], "ARGUMENTS")
+        block = dict(status="BLOCK", written=0, activation="BLOCK")
+        self.assertEqual(self.run_cli(b, a, 1, *args), block)
+        self.assertEqual(self.run_cli(a, b, 1, *args[:2], "0" * 64), block)
+        self.assertEqual(
+            self.run_cli(a, b, 1, args[0], b.root / "hidden", added["sha256"]), block
+        )
+        self.assertEqual(self.run_cli(a, b, 1, args[0], b.manifest, b.digest), block)
+
+    def test_invalid_annotation_before_scan(self):
+        """功能名：标注错则停止。适用条件：文件超限、重复键或列表过大。
+        子功能：不启动两侧全量扫描，标注摘要仍按实际输入给出。
+        不适用条件：根据错误推断两份副本相同。
+        """
+        a = self.copy("a", [("x", b"old")])
+        b = self.copy("b", [("x", b"old"), ("hidden", b"one")])
+        row = json.loads(b.manifest.read_bytes().splitlines()[-1])
+        good = self.annotations(a, b, [row])
+        raw = good.path.read_bytes()
+        with patch.object(frozen, "inventory", side_effect=AssertionError):
+            for bad in (
+                raw.replace(b'"size":', b'"size": 3, "size":'),
+                raw + b" " * frozen.CHUNK,
+            ):
+                good.path.write_bytes(bad)
+                entry = replace(good, digest=hashlib.sha256(bad).hexdigest())
+                with self.assertRaises(ValueError):
+                    diff.compare(a, b, known=entry)
+            large = self.annotations(
+                a, b, [dict(row, path=str(n)) for n in range(4097)]
+            )
+            with self.assertRaises(ValueError):
+                diff.compare(a, b, known=large)
+
+    def test_changed_known_file_or_list(self):
+        """功能名：标注后双遍读回。适用条件：两次核对之间有变化。
+        子功能：分别改动已知文件与标注本身，均不能输出局部结果。不适用条件：证明源库已停写。
+        """
+        a = self.copy("a", [("x", b"old")])
+        b = self.copy("b", [("x", b"old"), ("hidden", b"one")])
+        mark = self.annotations(
+            a, b, [json.loads(b.manifest.read_bytes().splitlines()[-1])]
+        )
+        checked = frozen.checked
+        extra = b.root / "hidden"
+        for path in (mark.path, extra):
+            previous = path.read_bytes()
+
+            def change(member, *args):
+                """功能名：模拟读完新增件后的变化。适用条件：合成副本。
+                子功能：替换等长字节。不适用条件：运行期写入。
+                """
+                result = checked(member, *args)
+                if member.path == extra:
+                    path.write_bytes(b"!" * len(previous))
+                return result
+
+            with patch.object(frozen, "checked", change):
+                with self.assertRaises(ValueError):
+                    diff.compare(a, b, known=mark)
+            path.write_bytes(previous)
