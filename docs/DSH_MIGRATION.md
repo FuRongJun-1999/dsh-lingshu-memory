@@ -2,6 +2,8 @@
 
 ## 受管原件入口
 
+**安装试接**　优先使用[已安装的接入包和原生自检](DSH_INSTALLED.md)。其中有独立环境安装、生成配置、按智能体绑定、人工复核、旧任务对照和退出步骤。下方的 `attach` 示例供自己维护宿主调度的开发者使用。两种装配方式只选一套。
+
 日常试用新版时，从[受管账户](MANAGED_MEMORY.md)开始。有旧资料时，先在隔离账户完成[分批导入与原件核对](MANAGED_IMPORT.md)。这里仅说明新连接。下文的私有日记、旧转述和旧工具翻译保留作独立对照，无须在同一会话启用。正式切换仍需持有人另行授权。
 
 ```mermaid
@@ -84,7 +86,7 @@ python -I -B -m lingshu.dsh_mcp --home "<上一步绝对路径>" --session A --i
 
 最后一行输出的子目录可在桌面选择“打开”。初始化只执行一次，已有目录、缺少账本或非法编号应停下核查。宿主为同一账户下每个逻辑会话分配稳定且不复用的编号，限 1 至 96 位，英文字母或数字开头，后续可含点、短横线和下划线。恢复前由宿主验证快照归属。账户目录、模块、解释器及授权回调均由可信配置提供。
 
-源码中的 [宿主连接器](../scripts/dsh_session.mjs) 由 DSH 加载，独立于 Python 安装包。宿主显式调用如下，modules 包含 Cordis 的 Context、DSH 的 Session、Prompt、Tools、Native 和 Mcp 插件。authorize 同步核对当前账户、会话和操作，只有严格返回 true 才可继续。
+源码中的[宿主连接器](../scripts/dsh_session.mjs)转发到[安装包共用的分派器](../lingshu/adapters/dsh_session.mjs)。宿主显式调用如下，modules 包含 Cordis 的 Context、DSH 的 Session、Prompt、Tools、Native 和 Mcp 插件。authorize 同步核对当前账户、会话和操作，只有严格返回 true 才可继续。
 
 ```js
 import { connect } from "./scripts/dsh_session.mjs";

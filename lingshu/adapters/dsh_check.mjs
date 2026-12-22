@@ -1,0 +1,157 @@
+/** 安装自检。仅由 dsh_bridge check 在临时用户目录内调用，不加载用户 profile。 */
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import * as plugin from "./dsh_plugin.mjs";
+
+const [root, python, home, stamp] = process.argv.slice(2);
+assert.equal(home, join(process.cwd(), "synthetic"));
+assert.equal(process.env.DSH_HOME, process.cwd());
+const { Context, Session, Prompt, Tools, Native } = await plugin.hostModules(root);
+const require = createRequire(join(root, "package.json"));
+/** 功能名：定位自检的宿主部件。适用条件：固定安装位置。
+ * 子功能：复用原生会话和智能体循环。不适用条件：加载用户配置和外部模型。 */
+const load = id => import(pathToFileURL(require.resolve("@deepseek-ai/" + id)).href);
+const [{ default: Commands }, { default: Projections }, { default: Agents }, { default: Loop },
+  { createUserMessage }] = await Promise.all([
+  "dsh-commands", "dsh-session-projection", "dsh-agent", "dsh-agent-loop", "dsh-llm",
+].map(load));
+const ctx = new Context(), fibers = [];
+const signal = AbortSignal.timeout(90000);
+const query = "展馆时刻";
+let serial = 0;
+
+/** 功能名：建立隔离的原生会话。适用条件：临时用户目录和虚构身份。
+ * 子功能：由真实循环创建智能体并接收输入。不适用条件：恢复真实用户资料。 */
+function actor(id) {
+  return ctx.agentLoop.create(id, { provider: "offline", model: "fixture" }, { cwd: process.cwd() });
+}
+
+let turns = 0;
+/** 功能名：在模型边界给出固定答复。适用条件：合成问题进入 DSH 循环。
+ * 子功能：检查私有回调内容没有混入本轮输入。不适用条件：测量真实模型回答质量。 */
+async function* stream(request) {
+  assert.ok(!JSON.stringify(request.messages).includes("合成展馆周二开放"));
+  turns++;
+  yield { type: "block-start", index: 0, blockType: "text" };
+  yield { type: "text-delta", index: 0, text: "收到" };
+  yield { type: "block-end", index: 0, block: { type: "text", text: "收到" } };
+  yield { type: "finish", reason: "stop" };
+}
+
+/** 功能名：注入离线答复。适用条件：自检专用的全新上下文。
+ * 子功能：只注册固定答复，不读取服务密钥。不适用条件：装入现有宿主。 */
+function offline(inner) {
+  inner.provide("llm", { prepareCall: async config => ({ config, adapterDefaults: {}, stream }) });
+}
+
+/** 功能名：调用原生执行器。适用条件：自检进程已装配合成会话。
+ * 子功能：断言拒绝与成功分支。不适用条件：调用实际模型或旧记忆。 */
+async function call(agent, operation, args, denied = false) {
+  const calls = [{ type: "tool-call", id: "trial-" + ++serial,
+    name: "lingshu_" + operation, arguments: JSON.stringify(args) }];
+  const batch = await ctx.tools.execute({ agent, calls, signal });
+  const result = batch.results[0].result;
+  assert.equal(Boolean(result.isError), denied);
+  return result.value;
+}
+
+/** 功能名：用临时审核人核对一笔合成写入。适用条件：自检中的独立本机窗口。
+ * 子功能：核对列表、版本、提交凭据和回执。不适用条件：签发真实授权或自动核准业务资料。 */
+async function review(url, id) {
+  const { origin } = new URL(url);
+  const page = await fetch(url, { signal, redirect: "error" });
+  const secret = (await page.text()).match(/name="lingshu-session" content="([a-f0-9]{64})"/)[1];
+  /** 功能名：调用本机页面。适用条件：已打开临时复核页。
+   * 子功能：携带同源标记和本页会话。不适用条件：远程调用。 */
+  async function post(action, params) {
+    const r = await fetch(origin + "/api", {
+      method: "POST", headers: { Origin: origin, "Content-Type": "application/json", "X-Lingshu": secret },
+      body: JSON.stringify({ op: "managed", action, params }), signal, redirect: "error",
+    });
+    assert.equal(r.ok, true);
+    return r.json();
+  }
+  const pageData = await post("list", { verification: "unverified" });
+  assert.equal(pageData.review_scope, "project:demo");
+  assert.deepEqual(pageData.scopes, { "project:demo": ["review"] });
+  assert.equal(pageData.hits.length, 1);
+  const [hit] = pageData.hits;
+  assert.equal(hit.id, id);
+  assert.equal(hit.excerpt, "合成展馆周二开放。");
+  const { receipt } = await post("verify", { confirmed: true, data: {
+    token: "evidence", scope: hit.scope, id, expected: hit.version, basis: "合成时刻表", evidence: "demo-3",
+  } });
+  assert.equal(receipt.committed_state, "verified");
+  return receipt.version;
+}
+
+try {
+  for (const item of [Session, Prompt, Tools, Native, Commands, Projections, Agents, offline, Loop]) {
+    const fiber = ctx.plugin(item);
+    fibers.push(fiber);
+    await fiber;
+  }
+  const entry = ctx.plugin(plugin, { dshRoot: root, python, write: true });
+  fibers.push(entry);
+  await entry;
+  const writer = await actor("writer"), judge = await actor("reviewer"), other = await actor("other");
+  const base = { home, stamp, account: "example", subject: "author", recordScope: "project:demo" };
+  const events = [];
+  let url;
+  await call(writer, "read", { query }, true);
+  ctx.lingshu.bind(writer, { ...base, write: true, routes: [["开馆", query]], onRecall: e => events.push(e) });
+  ctx.lingshu.bind(judge, { ...base, subject: "judge", openReview: value => { url = value; } });
+  ctx.lingshu.bind(other, { ...base, recordScope: "session:other" });
+  const item = { token: "first", part: "library", title: query, content: "合成展馆周二开放。" };
+  const { receipt } = await call(writer, "write", item);
+  assert.equal(receipt.committed_state, "unverified");
+  assert.ok((await call(writer, "write", item)).receipt.duplicate);
+  assert.equal((await call(writer, "read", { query })).hits[0].use, "reference_only");
+  await call(judge, "write", item, true);
+  await call(other, "get", { id: receipt.id }, true);
+  const warmed = await ctx.lingshu.preload(writer, query);
+  assert.equal((await warmed()).hits.length, 0);
+  /** 功能名：向原生收件箱交付合成提问。适用条件：本机自检。
+   * 子功能：等待本次循环结束并检查实际答复次数。不适用条件：外部模型生成。 */
+  async function turn(text = "何时开馆？") {
+    const before = turns;
+    writer.followup(createUserMessage({ source: { kind: "user" }, content: [{ type: "text", text }] }));
+    await writer.whenIdle();
+    assert.equal(turns, before + 1);
+  }
+  await turn();
+  assert.equal(events.length, 0);
+  assert.equal((await ctx.commands.execute(writer, "/lingshu-review", [], signal)).result.kind, "error");
+  const response = await ctx.commands.execute(judge, "/lingshu-review", [], signal);
+  assert.equal(response.result.kind, "success");
+  assert.ok(url && !response.result.text.includes(url));
+  const prior = url;
+  url = undefined;
+  assert.equal((await ctx.commands.execute(judge, "/lingshu-review", [], signal)).result.kind, "success");
+  assert.equal(url, prior);
+  const version = await review(url, receipt.id);
+  await turn("今天聊点别的");
+  assert.equal(events.length, 0);
+  await turn();
+  assert.equal(events.length, 1);
+  assert.equal(events[0].result.hits[0].version, version);
+  assert.equal((await warmed()).hits[0].version, version);
+  await call(writer, "withdraw", { id: receipt.id, expected: version, token: "stop" });
+  await turn();
+  assert.equal(events.length, 1);
+  assert.equal((await warmed()).hits.length, 0);
+  await ctx.lingshu.revoke(writer);
+  await assert.rejects(async () => warmed());
+  await call(writer, "read", { query }, true);
+  await ctx.lingshu.revoke(judge);
+  await assert.rejects(fetch(url, { signal: AbortSignal.timeout(3000), redirect: "error" }),
+    err => ["ECONNREFUSED", "ECONNRESET", "UND_ERR_SOCKET"].includes(err.cause?.code));
+  await fibers.pop().dispose();
+  assert.ok(!ctx.tools.definitions().some(t => t.name.startsWith("lingshu_")));
+  assert.ok(!ctx.commands.list(judge).some(c => c.name === "lingshu-review"));
+} finally {
+  for (const fiber of fibers.reverse()) await fiber.dispose();
+}
+console.log("LINGSHU_DSH_OK");

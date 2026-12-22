@@ -5,25 +5,35 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attach, connect } from "../scripts/dsh_session.mjs";
+import { mount } from "../lingshu/adapters/dsh_plugin.mjs";
 
 /** 功能名：搭建可控的会话分派现场。适用条件：使用合成会话、工具表和授权映射。
- * 子功能：模拟启动、执行、撤下工具和释放连接的时点及错误。不适用条件：真实 DSH 另做本机联调。 */
+ * 子功能：模拟直连或插件的启动、原生命令、撤下工具和释放连接的时点及错误。不适用条件：真实 DSH 另做本机联调。 */
 function fixture(options = {}) {
   const tools = new Map(), sessions = new Map(), grants = new Map();
+  const commands = new Map(), cleanup = [];
   let disposed, unload, preStep, opened = 0, closed = 0, calls = 0;
   const ctx = {
     sessions,
+    commands: { register: command => commands.set(command.name, command) },
     logger: { warn: message => options.warnings?.push(message) },
     on(name, fn) {
       if (name === "agent/pre-step") {
         preStep = fn;
         return () => { preStep = undefined; };
       }
+      if (options.plugin && name === "agent/disposed") return () => {};
       assert.equal(name, "session/disposed");
-      disposed = fn;
+      const prior = disposed;
+      disposed = session => { prior?.(session); fn(session); };
       return () => {};
     },
-    effect(fn) { unload = fn(); },
+    effect(fn) {
+      if (options.plugin) {
+        cleanup.push(fn());
+        unload = () => Promise.all(cleanup.map(stop => stop()));
+      } else unload = fn();
+    },
     tools: {
       definitions: () => options.prior ?? [...tools.values()],
       /** 功能名：登记测试工具。适用条件：宿主装配本次插件。
@@ -61,7 +71,9 @@ function fixture(options = {}) {
       return { results: [{ result: { value } }] };
     } };
   }
-  const manager = attach(ctx, { Context }, {
+  const manager = options.plugin ? mount(ctx, { Context }, {
+    python: process.execPath, write: options.write,
+  }) : attach(ctx, { Context }, {
     resolve: agent => grants.get(agent), limit: options.limit ?? 8, python: "python",
     managed: options.managed, indexed: options.indexed, write: options.write, autoFile: options.autoFile,
     onReview: options.onReview, requireIssued: options.requireIssued, legacy: options.legacy, records: options.records,
@@ -74,7 +86,7 @@ function fixture(options = {}) {
     return agent;
   }
   return {
-    bind, grants, manager, tools, disposed, unload,
+    bind, grants, manager, tools, disposed, unload, commands, sessions,
     get preStep() { return preStep; },
     read: agent => tools.get("lingshu_read").execute({ query: "青桥" }, { agent }),
     stats: () => [opened, calls, closed],
@@ -570,4 +582,110 @@ test("受管入口只按冻结范围调用，主动调阅不接收未验证材�
   f.grants.set(b, Object.freeze({ ...f.grants.get(b), home, account: "site", subject: "v", recordScope: "project:P" }));
   await assert.rejects(f.tools.get("lingshu_withdraw").execute({ id: "r" }, { agent: b }));
   await assert.rejects(f.tools.get("lingshu_write").execute({}, { agent: b }));
+});
+
+/** 功能名：装配受管插件替身。适用条件：临时签发版和可控制的回执。
+ * 子功能：固定真实对象、线索、审阅来源和释放时点。不适用条件：凭测试替身证明 DSH 可安装。 */
+function installed(t, options = {}) {
+  const home = mkdtempSync(join(tmpdir(), "lingshu-host-"));
+  const raw = '{"synthetic":true}', stamp = createHash("sha256").update(raw).digest("hex");
+  writeFileSync(join(home, "read-access.json"), JSON.stringify({ format: "issued-access/1", revision: 1, stamp }));
+  writeFileSync(join(home, "read-access.head.json"), raw);
+  const events = [], calls = [], warnings = [];
+  const envelope = {
+    format: "lingshu-records/1", use: "reference_only", mode: "reviewed_only",
+    hits: [{ verification: "verified", use: "reviewed", content: "仅回调" }],
+  };
+  const f = fixture({ plugin: true, stamp, envelope, warnings,
+    respond: call => { calls.push(call); return options.respond?.(call); } });
+  t.after(async () => { await f.unload(); rmSync(home, { recursive: true }); });
+  const agent = f.bind("A", "A");
+  const grant = { home, stamp, account: "site", subject: "user", recordScope: "session:A",
+    routes: [["开馆", "展馆"], ["展览", "展馆"], ["借阅", "图书"]], onRecall: item => events.push(item) };
+  /** 功能名：推进一条准入消息。适用条件：可控现场。
+   * 子功能：替换或拒绝下游准入，保留原决策。不适用条件：发送用户消息。 */
+  async function turn(messages, decision = { kind: "enter", messages }, signal = new AbortController().signal) {
+    const value = await f.preStep({ agent, messages, signal, turn: 1, step: 2 }, async () => decision);
+    assert.equal(value, decision);
+  }
+  return { ...f, agent, grant, envelope, events, calls, warnings, turn };
+}
+
+test("安装插件仅在准入后按唯一主题召回，普通查证与核准分开", async t => {
+  const f = installed(t);
+  f.manager.bind(f.agent, f.grant);
+  f.grant.routes[0][1] = "覆盖";
+  assert.equal(f.tools.size, 4);
+  assert.ok(!f.tools.has("lingshu_verify") && !f.tools.has("lingshu_review"));
+  const command = f.commands.get("lingshu-review");
+  assert.equal(command.recordInput, false);
+  assert.equal((await command.handler({ agent: f.agent, signal: new AbortController().signal, rawInput: "" })).kind, "error");
+  const q = human("a", "展览何时开馆");
+  for (const messages of [[human("b", "借阅或开馆")], [human("c", "聊天")], [q, q],
+    [{ ...q, source: { kind: "tool" } }], [{ ...q, content: [...q.content, { type: "image" }] }]])
+    await f.turn(messages);
+  await f.turn([q], { kind: "reject" });
+  await f.turn([q], { kind: "enter", messages: [human("a", "开馆")] });
+  await f.turn([q], undefined, AbortSignal.abort());
+  assert.equal(f.calls.length, 0);
+  await f.turn([q]);
+  await f.turn([q]);
+  assert.equal(f.events.length, 1);
+  assert.equal(f.calls[0].name, "mcp__lingshu__memory_recall");
+  assert.deepEqual(JSON.parse(f.calls[0].arguments), { query: "展馆" });
+  f.envelope.hits = [];
+  await f.turn([human("d", "开馆")]);
+  f.envelope.hits = [{ verification: "unverified", use: "reference_only" }];
+  await f.turn([human("e", "开馆")]);
+  assert.equal(f.events.length, 1);
+  assert.deepEqual(f.warnings, ["lingshu: recall unavailable"]);
+});
+
+test("安装插件拒绝旧工具共表、同号对象、过期授权和隐式写入", async t => {
+  assert.throws(() => fixture({ plugin: true, prior: [{ name: "mcp__legacy__cg" }] }), /legacy_conflict/);
+  const f = installed(t);
+  await assert.rejects(f.read(f.agent));
+  for (const changes of [{ write: true }, { write: "true" }, { stamp: "x" },
+    { recordScope: "public" }, { recordScope: "session:B" }, { routes: [["", "a"]] }, { home: "relative" }])
+    assert.throws(() => f.manager.bind(f.agent, { ...f.grant, ...changes }));
+  f.manager.bind(f.agent, f.grant);
+  assert.throws(() => f.manager.bind(f.agent, f.grant));
+  const loaded = await f.manager.preload(f.agent, "展馆");
+  const replacement = f.bind("A", "A");
+  await assert.rejects(f.read(replacement));
+  await assert.rejects(async () => loaded());
+  f.manager.bind(replacement, f.grant);
+  await f.read(replacement);
+  f.disposed(replacement.session);
+  await assert.rejects(f.read(replacement));
+  assert.throws(() => f.manager.bind(replacement, f.grant));
+  const after = f.bind("A", "A");
+  f.manager.bind(after, f.grant);
+  writeFileSync(join(f.grant.home, "read-access.head.json"), "{}");
+  await assert.rejects(f.read(after));
+  writeFileSync(join(f.grant.home, "read-access.head.json"), '{"synthetic":true}');
+  await assert.rejects(f.read(after));
+});
+
+test("新轮即使含附件或多条原话也扣留迟到的召回，撤权后不再查询", async t => {
+  for (const messages of [
+    [human("b", "换个话题")],
+    [{ ...human("b", "换个话题"), content: [{ type: "image" }] }],
+    [human("b", "开馆"), human("c", "借阅")],
+  ]) {
+    let begin, finish;
+    const ready = new Promise(resolve => { begin = resolve; });
+    const delayed = new Promise(resolve => { finish = resolve; });
+    const f = installed(t, { respond: () => { begin(); return delayed; } });
+    f.manager.bind(f.agent, f.grant);
+    const before = f.turn([human("a", "开馆")]);
+    await ready;
+    await f.turn(messages);
+    finish();
+    await before;
+    assert.equal(f.events.length, 0);
+    await f.manager.revoke(f.agent);
+    await f.turn([human("d", "开馆")]);
+    assert.equal(f.calls.length, 1);
+  }
 });

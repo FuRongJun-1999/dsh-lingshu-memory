@@ -13,7 +13,7 @@ flowchart LR
   D -->|撤回| E
 ```
 
-受管账户可连接[DSH 显式查证和自动调阅](DSH_MIGRATION.md#受管原件入口)。
+受管账户可以[安装 DSH 接入包并自检](DSH_INSTALLED.md)，在受信任的宿主中按已核身份绑定。需要自己接线时，参见[DSH 显式查证和自动调阅](DSH_MIGRATION.md#受管原件入口)。
 
 ## 先绑定身份
 
