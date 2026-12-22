@@ -38,6 +38,12 @@ def parser():
         prog="lingshu", description="灵枢 1.0 试行版 · 本地记忆工作台"
     )
     sub = p.add_subparsers(dest="op", required=True)
+    managed = sub.add_parser("managed", help="打开一份已签发的受管记忆工作台")
+    managed.add_argument("--home", type=Path, required=True)
+    for k in ("account", "subject", "session"):
+        managed.add_argument("--" + k, required=True)
+    managed.add_argument("--port", type=int, default=0)
+    managed.add_argument("--open", action="store_true")
     for cmd, description in {
         "init": "创建空白资料库",
         "studio": "打开工作台，默认使用内存示例",
@@ -238,9 +244,18 @@ def _turns(a, engine: Engine) -> None:
 def run(a):
     """功能名：为本人分派本机工作台命令。
     适用条件：参数由本机命令行解析，所有数据命令均有指定目录和身份。
-    子功能：核对范围和快照，分开限额会话、工作流与普通提交，拒绝绕过专用管理操作。
+    子功能：核对范围和快照，分别绑定受管会话和个人工作台，区分限额会话、工作流与普通提交。
     不适用条件：不为外部模型开放写入，不代替生产身份校验。
     """
+    if a.op == "managed":
+        from .adapters.records import Records
+        from .studio.managed import ManagedStudio
+        from .studio.server import serve
+
+        check(0 <= a.port <= 65535, "port")
+        service = ManagedStudio(Records(a.home, a.account, a.subject, a.session))
+        serve(service, a.port, a.open)
+        return
     if a.op == "studio":
         from .studio.server import serve
         from .studio.session import Session

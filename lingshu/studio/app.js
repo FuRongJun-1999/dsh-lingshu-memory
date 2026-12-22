@@ -1,3 +1,4 @@
+import { sessionPost } from './transport.js';
 import { indexRecords, pageRows, onExpand, renderOriginal } from './record-list.js';
 import { whileSaving, confirmAction } from './panel-write.js';
 import { prepareView, mountView } from './pages.js';
@@ -12,24 +13,10 @@ import { filingLabel, mountFiling } from './filing.js';
 const $ = (s) => document.querySelector(s),
   main = $('#main'),
   panel = $('#panel');
-const secret = $('meta[name="lingshu-session"]').content;
 const { errors, views, labels, origins, statuses, marks } = ui;
 /** 功能名：向本机提交一次操作。适用条件：会话已取得页面标记。
  * 子功能：发送配置和参数，读回结果或带错误码的提示。不适用条件：不重试写入，不代替服务端核验。 */
-const api = async (op, params = {}) => {
-  const response = await fetch('/api', {
-    method: 'POST',
-    headers: { 'X-Lingshu': secret, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ op, config: data?.config, ...params }),
-  });
-  const out = await response.json();
-  if (!response.ok) {
-    const x = new Error(errors[out.error] || '未能完成操作，请核对输入和当前版本');
-    x.code = out.error;
-    throw x;
-  }
-  return out;
-};
+const api = (op, params = {}) => sessionPost({ op, config: data?.config, ...params }, errors);
 let data = null,
   records = [],
   page = ['#network', '#life', '#home', '#map', '#search', '#notebook', '#planner', '#working', '#episodes', '#events', '#heat'].includes(location.hash)

@@ -60,6 +60,107 @@ class BrowserTests(unittest.TestCase):
         self.page = self.page_at_home()
         self.q = self.page.locator
 
+    def managed_preview(self):
+        """功能名：打开受管页面。适用条件：本机临时账户。
+        子功能：同一会话可写与审阅，使用真实服务和目录。不适用条件：正式发证。
+        """
+        from tempfile import TemporaryDirectory
+        from lingshu.adapters.issued_access import issue
+        from lingshu.adapters.record_store import initialize
+        from lingshu.adapters.records import Records
+        from lingshu.studio.managed import ManagedStudio
+
+        root = TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        home = Path(root.name).resolve()
+        table = dict(
+            account="demo",
+            revision=1,
+            status="current",
+            public=False,
+            sessions={"s": "author"},
+            identities=[],
+            projects={"P": ["s"]},
+            shares={},
+            withdrawn={},
+            rights={"project:P": {"write": ["s"], "review": ["s"]}},
+        )
+        policy = issue(home, table, expected=None)
+        initialize(home, expected=policy.stamp)
+        db = Records(home, "demo", "author", "s")
+        row = db.submit(
+            "add",
+            token="one",
+            scope="project:P",
+            part="diary",
+            title="周三",
+            content="\n未确认 <img src=x>",
+        )
+        self.http.session = ManagedStudio(db)
+        self.page.goto(self.http.origin + "/")
+        expect(self.q(".vm-row")).to_have_count(1)
+        paths = self.page.evaluate(
+            "() => performance.getEntriesByType('resource').map(r => new URL(r.name).pathname)"
+        )
+        self.assertIn("/managed.js", paths)
+        self.assertNotIn("/app.js", paths)
+        return db, row, table, policy
+
+    def test_managed_approval_and_withdrawal(self):
+        """功能名：小屏查阅与确认。适用条件：本机合成记录。
+        子功能：同源标记、核准依据、历史、撤回、明文显示。不适用条件：验证依据本身为真。
+        """
+        self.page.set_viewport_size({"width": 360, "height": 760})
+        db, _, _, _ = self.managed_preview()
+        self.assertEqual(
+            self.page.request.post(self.http.origin + "/api", data={}).status, 403
+        )
+        expect(self.q(".vm-row")).to_contain_text("未验证")
+        self.q(".vm-row").click()
+        expect(self.q("#vm-detail")).to_contain_text("<img src=x>")
+        self.assertEqual(self.q("img").count(), 0)
+        self.q("[data-vm=verify]").click()
+        self.q("[name=basis]").fill("核对日期")
+        self.q("[name=evidence]").fill("日历-1")
+        self.q("#vm-box [type=submit]").click()
+        expect(self.q(".vm-intro.vm-ok")).to_be_visible()
+        self.q("[data-vm=history]").click()
+        expect(self.q(".vm-timeline li")).to_have_count(2)
+        self.q("[data-vm=get]").click()
+        self.q("[data-vm=withdraw]").click()
+        expect(self.q("#vm-box footer [data-vm=cancel]")).to_be_focused()
+        self.q("#vm-box [type=submit]").click()
+        expect(self.q("#vm-items")).to_contain_text("没有符合条件的记录")
+        self.assertEqual(db.search()["hits"], [])
+
+    def test_managed_concurrent_edits(self):
+        """功能名：解决草稿与授权的并发变化。适用条件：已打开表单。
+        子功能：冲突保留输入，授权变更清空。不适用条件：回收用户已经另存的原文。
+        """
+        from lingshu.adapters.issued_access import issue
+
+        db, row, table, policy = self.managed_preview()
+        self.q("[data-vm=edit]").click()
+        expect(self.q("#vm-box textarea")).to_have_value("\n未确认 <img src=x>")
+        self.q("#vm-box textarea").fill("暂存的内容")
+        db.submit(
+            "edit",
+            id=row["id"],
+            expected=row["version"],
+            token="other",
+            scope="project:P",
+            title="周四",
+            content="不同的安排",
+        )
+        self.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(self.q("#vm-box [type=submit]")).to_be_disabled()
+        expect(self.q("#vm-box textarea")).to_have_value("暂存的内容")
+        issue(db.home, dict(table, revision=2, rights={}), expected=policy.stamp)
+        self.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(self.q(".vm-stop")).to_be_visible(timeout=10000)
+        self.assertEqual(self.q("textarea").count(), 0)
+        expect(self.q("body")).not_to_contain_text("周三")
+
     def test_record_indices_are_bound_to_one_snapshot(self):
         """功能名：逐一核对同题名、换版、换范围后的引用。
         适用条件：独立装入列表部件，给两份合成视图共用一组编号。
