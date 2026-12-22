@@ -54,6 +54,7 @@ EXACT = {
     "lingshu.desktop": "launcher",
     "lingshu.codex_mcp": "launcher",
     "lingshu.dsh_mcp": "launcher",
+    "lingshu.record_channel": "session",
     "lingshu.dsh_read": "workflow",
     "lingshu.adapters.dsh_wire": "dsh_wire",
     "lingshu.__main__": "launcher",

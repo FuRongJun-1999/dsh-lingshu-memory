@@ -76,16 +76,18 @@ function publicationArgs({ scopeHome, domain, readScopes }) {
 
 /** 功能名：统一核对宿主接入开关。
  * 适用条件：直接连接和会话管理器都已填好各自的默认值。
- * 子功能：检查四项布尔值，限制只读和受管组合，自动编目时开启索引。
+ * 子功能：受管记录只允许签发模式，与旧转述、旧编目、每轮复核分开。
  * 不适用条件：不将字符串、数字或空值转为权限，也不代替单个会话的授权。 */
-function useIndex(write, managed, indexed, autoFile) {
-  if (![write, managed, indexed, autoFile].every(flag => typeof flag === "boolean") ||
-      (managed && write) || (autoFile && !write)) throw new Error("invalid_access");
+function useIndex(write, managed, indexed, autoFile, records, requireIssued, legacy, review) {
+  if (![write, managed, indexed, autoFile, records].every(flag => typeof flag === "boolean") ||
+      (managed && write && !records) || (autoFile && !write) ||
+      (records && (!managed || requireIssued !== true || indexed || autoFile ||
+        legacy !== undefined || review !== undefined))) throw new Error("invalid_access");
   return indexed || autoFile;
 }
 
 /**
- * 功能名：为一份已注册的 DSH 会话开设私有工作台通道。
+ * 功能名：为一份已注册的 DSH 会话开设受管记录或私有工作台通道。
  * 适用条件：可信宿主提供 DSH 模块、独立账户目录、真实会话对象及同步授权函数。
  * 子功能：私有执行器、逐次核对会话及授权、交付前复查、断开时释放插件。
  * 不适用条件：不向全局工具表注册，不接受模型提供的身份，不撤销已经提交的写入。
@@ -93,12 +95,16 @@ function useIndex(write, managed, indexed, autoFile) {
 export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
                               { sessions, bound, authorize, python, home, journal, write = false,
                                 scopeHome, domain, readScopes, managed = false, account, subject,
-                                indexed = false, autoFile = false, writerRole, reviewScope, requireIssued = false, legacy }) {
+                                indexed = false, autoFile = false, writerRole, reviewScope, requireIssued = false, legacy,
+                               records = false, recordScope }) {
   const publications = publicationArgs({ scopeHome, domain, readScopes });
-  indexed = useIndex(write, managed, indexed, autoFile);
+  indexed = useIndex(write, managed, indexed, autoFile, records, requireIssued, legacy, reviewScope);
+  if (records ? typeof recordScope !== "string" || !recordScope || writerRole !== undefined : recordScope !== undefined)
+    throw new Error("invalid_access");
   const cues = indexed ? ["--indexed"] : [];
   if (typeof requireIssued !== "boolean" || (requireIssued && !managed)) throw new Error("invalid_access");
   if (requireIssued) cues.push("--require-issued");
+  if (records) cues.push("--record-scope=" + recordScope);
   cues.push(...legacyArgs(legacy, requireIssued, reviewScope));
   if (reviewScope !== undefined) {
     if (!managed || typeof reviewScope !== "string" || !reviewScope) throw new Error("invalid_access");
@@ -155,7 +161,7 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
     const connection = inner.plugin(Mcp, {
       transport: "stdio", serverName: "lingshu", command: python,
       args: ["-I", "-B", "-m", "lingshu.dsh_mcp", "--home", home,
-             "--session", journal ?? id, ...publications, ...cues, ...(write === true ? ["--write"] : [])],
+             "--session", journal ?? id, ...publications, ...cues, ...(write === true ? [records ? "--record-write" : "--write"] : [])],
       startupTimeoutMs: 15000, toolCallTimeoutMs: 10000,
       closeTimeoutMs: 4000, failOnStartupError: true,
     });
@@ -171,8 +177,11 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
       async call(session, operation, args) {
         const review = managed && reviewScope !== undefined && operation === "review";
         const translated = legacy !== undefined && oldReads.has(operation);
-        if ((!translated && !review && !(managed ? ["read", "get", "next", "history"] : ["read", "get", "write"]).includes(operation)) ||
-            (operation === "write" && write !== true)) throw new Error("operation_denied");
+        const allowed = records ? ["read", "get", "next", "history", "recall", "write", "edit", "withdraw"] :
+          managed ? ["read", "get", "next", "history"] : ["read", "get", "write"];
+        if ((!translated && !review && !allowed.includes(operation)) ||
+            (["write", "edit", "withdraw"].includes(operation) && write !== true))
+          throw new Error("operation_denied");
         const request = JSON.stringify(args);
         check(session, operation);
         const batch = await inner.tools.execute({
@@ -184,6 +193,10 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
         const result = batch.results[0].result;
         if (result.isError) throw new Error("memory_unavailable");
         const payload = JSON.parse(result.value.content[0].text);
+        if (records && (payload.format !== "lingshu-records/1" || payload.use !== "reference_only" ||
+            (operation === "recall" && (payload.mode !== "reviewed_only" || !Array.isArray(payload.hits) ||
+              payload.hits.some(item => item.verification !== "verified" || item.use !== "reviewed")))))
+          throw new Error("memory_unavailable");
         if (legacy && (payload.format !== "lingshu-transfer-read/1" || payload.use !== "reference_only"))
           throw new Error("memory_unavailable");
         if (managed) {
@@ -242,14 +255,14 @@ function turnRequest(grant, input) {
  * 不适用条件：不从工具参数、标题、快照或最近使用的会话推断身份。
  */
 export function attach(ctx, modules, { python, resolve, write = false, limit = 8, managed = false,
-                                       indexed = false, autoFile = false, onReview, requireIssued = false, legacy }) {
+                                       indexed = false, autoFile = false, onReview, requireIssued = false, legacy, records = false }) {
   if (typeof requireIssued !== "boolean" || (requireIssued && !managed)) throw new Error("invalid_access");
   if (onReview !== undefined && (!managed || typeof onReview !== "function")) throw new Error("invalid_access");
   legacyArgs(legacy, requireIssued, onReview);
   if (legacy && (typeof ctx.tools.definitions !== "function" || ctx.tools.definitions().some(
     tool => /(?:^|__)(?:cg|stg|mdcg_.+|lingshu_.+)$/.test(tool.name))))
     throw new Error("legacy_conflict");
-  indexed = useIndex(write, managed, indexed, autoFile);
+  indexed = useIndex(write, managed, indexed, autoFile, records, requireIssued, legacy, onReview);
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("invalid_limit");
   const active = new Map();
   const retired = new WeakSet();
@@ -290,7 +303,9 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
       grant.session && agent?.session === grant.session &&
       ctx.sessions.get(grant.session.id) === grant.session &&
       typeof grant.home === "string" && typeof grant.journal === "string" &&
-      (!managed || (grant.journal === grant.session.id && grant.write !== true &&
+      (records ? typeof grant.recordScope === "string" && !!grant.recordScope &&
+        grant.reviewScope === undefined && grant.writerRole === undefined : grant.recordScope === undefined) &&
+      (!managed || (grant.journal === grant.session.id && (records || grant.write !== true) &&
         typeof grant.account === "string" && typeof grant.subject === "string")) &&
       /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(grant.journal);
   }
@@ -312,7 +327,7 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
       entry = undefined;
     }
     if (!valid(agent, grant) || (exec.expectedGrant && exec.expectedGrant !== grant) ||
-        (operation === "write" && grant.write !== true))
+        (["write", "edit", "withdraw"].includes(operation) && (!write || grant.write !== true)))
       throw new Error("session_denied");
     if (!entry) {
       if (active.size + closing.size >= limit) throw new Error("session_capacity");
@@ -321,6 +336,7 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
       entry.ready = connect(modules, {
         sessions: ctx.sessions, bound: grant.session, python, home: grant.home,
         managed, requireIssued, legacy, account: grant.account, subject: grant.subject,
+        records, recordScope: grant.recordScope,
         reviewScope: managed ? grant.reviewScope : undefined,
         indexed, autoFile: autoFile && grant.write === true,
         writerRole: write && grant.write === true ? grant.writerRole : undefined,
@@ -398,11 +414,16 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
     return shutdown;
   }
 
-  const specs = [
+  const specs = records ? [
+    ["read", ["query"], "明确查证时按原文查找。未验证只作线索，片段需按号续查。"],
+    ["get", ["id"], "按号查原文，可给 version 查历史，旧版只供回看。"],
+    ["history", ["id"], "按号查看受管版本及审阅依据。"],
+    ["next", ["cursor"], "按当前授权续读。"],
+  ] : [
     ["read", ["query"], indexed ? "按原文、功能名、用途、记录角色和别名找候选。以原文核对。" : "按原文片段查私有日记和授权发布库，按 scope 区分来源。命中仅供核对。"],
     ["get", ["id"], "按编号读取当前授权可读原文。"],
   ];
-  if (managed) specs.push(
+  if (managed && !records) specs.push(
     ["next", ["cursor"], "按当前授权续读，不沿用过期授权。"],
     ["history", ["query", "valid_at", "known_by"], "查过去与当前均可读的相同记录。"],
   );
@@ -412,7 +433,12 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
     ["mdcg_recall", ["query"], "按词找迁移候选，不沿用旧预算。"],
     ["mdcg_get", ["node_id"], "按旧号读取本次迁移转述，返回 1.0 引用。"],
   );
-  if (write === true) specs.push(["write", ["token", "content"], "保存工具陈述，可附 recall 的功能名、用途和别名。重试沿用令牌、原文和编目。"]);
+  if (write && records) specs.push(
+    ["write", ["token", "part", "title", "content"], "在宿主绑定范围新增一条未验证记录。"],
+    ["edit", ["token", "id", "expected", "title", "content"], "订正指定版本，改后回到未验证。"],
+    ["withdraw", ["token", "id", "expected"], "撤回指定版本及其历史的读取资格。"],
+  );
+  if (write && !records) specs.push(["write", ["token", "content"], "保存工具陈述，可附 recall 的功能名、用途和别名。重试沿用令牌、原文和编目。"]);
   try {
     if (onReview) off.push(ctx.on("agent/pre-step", preStep, { prepend: true }));
     off.push(ctx.on("session/disposed", session => {
@@ -428,7 +454,9 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
             ...Object.fromEntries(fields.map(k => [k, { type: "string" }])),
             ...(operation === "cg" ? { op: { type: "string", enum: ["read"] },
               query: { type: "string" }, node_id: { type: "string" } } : {}),
-            ...(operation === "write" ? { recall: {
+            ...(records && operation === "get" ? { version: { type: "string" } } : {}),
+          ...(records && operation === "write" ? { part: { type: "string", enum: ["library", "diary", "contacts"] } } : {}),
+          ...(!records && operation === "write" ? { recall: {
               type: "object", additionalProperties: false, properties: {
                 function_name: { type: "string", maxLength: 64 },
                 purposes: { type: "array", maxItems: 16, items: { type: "string", maxLength: 48 } },
@@ -457,17 +485,17 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
     return {
       revoke, close,
       /** 功能名：自动召回。适用条件：宿主已有话题。子功能：复用实时读取。不适用条件：不直接采信。 */
-      recall: (agent, query) => run({ agent }, "read", { query }),
+      recall: (agent, query) => run({ agent }, records ? "recall" : "read", { query }),
       /** 功能名：宿主复核。适用条件：冻结授权已绑定 reviewScope。
        * 子功能：只允许宿主指定已确认的用户原件和现场轮数。不适用条件：不注册到模型工具表，不自动注入回答。 */
       review: (agent, request) => run({ agent }, "review", request),
       /** 功能名：预加载。适用条件：绑定同一授权对象。子功能：预热连接，交付时重新读取。不适用条件：不缓存正文。 */
       async preload(agent, query) {
         const grant = resolve(agent);
-        await run({ agent }, "read", { query });
+        await run({ agent }, records ? "recall" : "read", { query });
         return () => {
           if (resolve(agent) !== grant) throw new Error("session_denied");
-          return run({ agent }, "read", { query });
+          return run({ agent }, records ? "recall" : "read", { query });
         };
       },
     };

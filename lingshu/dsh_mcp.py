@@ -9,6 +9,7 @@ from time import monotonic
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .record_channel import RecordChannel
 from .adapters.dsh_access import current
 from .adapters import frozen, import_receipt
 from .adapters.issued_access import HEAD, TABLE, scope_directory
@@ -566,7 +567,7 @@ class ManagedChannel:
         return result
 
 
-async def serve(channel: Channel | ManagedChannel) -> None:
+async def serve(channel: Channel | ManagedChannel | RecordChannel) -> None:
     """功能名：将一条已绑定的 DSH 通道接到标准流。
     适用条件：宿主已完成静态或受管通道的装配并准备本地连接。
     子功能：固定本连接的读写、索引与复核开关，把通道调用交给传输层。
@@ -574,6 +575,16 @@ async def serve(channel: Channel | ManagedChannel) -> None:
     """
     from .adapters.dsh_wire import serve as serve_tools
 
+    if isinstance(channel, RecordChannel):
+        await serve_tools(
+            channel.call,
+            indexed=False,
+            writable=channel.writable,
+            managed=True,
+            review=False,
+            records=True,
+        )
+        return
     managed = isinstance(channel, ManagedChannel)
     await serve_tools(
         channel.call,
@@ -600,6 +611,14 @@ def main():
     )
     p.add_argument("--writer-role", default="", help="宿主提供的记录角色，只用于检索")
     p.add_argument("--review-scope", help="受管宿主的独立复核范围，仅限私有连接")
+    p.add_argument(
+        "--record-scope", help="受管记忆的唯一读写范围，必须已签发且显式绑定"
+    )
+    p.add_argument(
+        "--record-write",
+        action="store_true",
+        help="允许本会话受管写入、修改与撤回，不能审阅",
+    )
     p.add_argument("--account")
     p.add_argument("--subject")
     p.add_argument(
@@ -615,6 +634,37 @@ def main():
     group.add_argument("--init-scope")
     group.add_argument("--write", action="store_true")
     a = p.parse_args()
+    if a.record_scope is not None or a.record_write:
+        if (
+            not a.record_scope
+            or not a.require_issued
+            or a.indexed
+            or a.auto_file
+            or a.writer_role
+            or a.review_scope is not None
+            or a.legacy_ticket is not None
+            or a.legacy_tenant is not None
+            or a.init
+            or a.init_scope is not None
+            or a.write
+            or a.domain is not None
+            or a.scope_home is not None
+            or a.read_scope
+        ):
+            p.error("受管记忆只接受独立的签发连接")
+        try:
+            channel = RecordChannel(
+                a.home,
+                a.session,
+                a.account,
+                a.subject,
+                a.record_scope,
+                writable=a.record_write,
+            )
+        except (ValueError, TypeError, OSError, RuntimeError):
+            p.error("受管账户或操作权不可用")
+        asyncio.run(serve(channel))
+        return
     bridge = None
     if a.legacy_ticket is not None or a.legacy_tenant is not None:
         if not a.require_issued or a.review_scope is not None:

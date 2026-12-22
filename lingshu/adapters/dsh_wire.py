@@ -6,13 +6,22 @@ from collections.abc import Callable
 Invoke = Callable[[str, dict], dict]
 
 
-def _properties(name: str, fields: list[str]) -> dict:
+def _properties(name: str, fields: list[str], *, records=False) -> dict:
     """功能名：声明各记忆工具的输入字段。
     适用条件：通道已选定工具名称与必填的文本字段。
     子功能：为复核补充原话与近期轮次，为写入补充可选用途、别名和功能名。
     不适用条件：不让模型指定记录身份，字段声明不能代替运行时校验。
     """
     schema = {k: {"type": "string"} for k in fields}
+    if records:
+        if name == "memory_get":
+            schema["version"] = {"type": "string"}
+        if name == "memory_write":
+            schema["part"] = {
+                "type": "string",
+                "enum": ["library", "diary", "contacts"],
+            }
+        return schema
     if name == "cg":
         schema.update(
             op={"type": "string", "enum": ["read"]},
@@ -47,17 +56,56 @@ def _properties(name: str, fields: list[str]) -> dict:
 
 
 def specifications(
-    *, indexed: bool, writable: bool, managed: bool, review: bool, legacy: bool = False
+    *,
+    indexed: bool,
+    writable: bool,
+    managed: bool,
+    review: bool,
+    legacy: bool = False,
+    records: bool = False,
 ) -> dict[str, tuple[str, list[str]]]:
     """功能名：列出本连接可用的工具及必填参数。
-    适用条件：启动器根据通道绑定给出四个明确的布尔值。
-    子功能：静态通道可选写入，受管通道开放历史和续页，另有复核范围时才开放原件复核。
-    不适用条件：受管通道不得声明写入，静态通道不得声明受管复核，不从工具参数推断权限。
+    适用条件：启动器根据通道绑定给出明确的布尔值。
+    子功能：受管记录按独立写权增加工具，旧受管通道保持只读，显式查证与主动调阅分开。
+    不适用条件：不给工具提供审阅升格入口，不从工具参数推断权限。
     """
     if not all(
-        type(flag) is bool for flag in (indexed, writable, managed, review, legacy)
+        type(flag) is bool
+        for flag in (indexed, writable, managed, review, legacy, records)
     ):
         raise ValueError("capabilities")
+    if records:
+        if not managed or legacy or indexed or review:
+            raise ValueError("capabilities")
+        specs = {
+            "memory_read": (
+                "按原文查证，未验证项只能作为线索，片段按号读回。",
+                ["query"],
+            ),
+            "memory_get": ("按号读原文，可给出版本。旧版只供回看。", ["id"]),
+            "memory_next": ("用本连接的短期游标续读。", ["cursor"]),
+            "memory_history": ("按号查看受管版本和审阅依据。", ["id"]),
+            "memory_recall": (
+                "主动调阅，只选当前已核准的记录。不得据此自动执行。",
+                ["query"],
+            ),
+        }
+        if writable:
+            specs.update(
+                memory_write=(
+                    "新建未验证记录。原样重试使用同一令牌。",
+                    ["token", "part", "title", "content"],
+                ),
+                memory_edit=(
+                    "按读到的确切版本订正，结果回到未验证。",
+                    ["token", "id", "expected", "title", "content"],
+                ),
+                memory_withdraw=(
+                    "按指定版本撤回本条和历史的读取资格。",
+                    ["token", "id", "expected"],
+                ),
+            )
+        return specs
     if (
         (managed and writable)
         or (review and not managed)
@@ -113,7 +161,7 @@ def respond(
     if type(name) is str and name in names and type(arguments) is dict:
         try:
             return json.dumps(invoke(name, arguments), ensure_ascii=False), False
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, RuntimeError):
             pass
     return '{"status": "unavailable"}', True
 
@@ -126,6 +174,7 @@ async def serve(
     managed: bool,
     review: bool,
     legacy: bool = False,
+    records: bool = False,
 ) -> None:
     """功能名：在本地标准流上发布一组固定的 DSH 工具。
     适用条件：宿主已绑定专用调用函数及通道能力，已安装 MCP 2。
@@ -142,6 +191,7 @@ async def serve(
         managed=managed,
         review=review,
         legacy=legacy,
+        records=records,
     )
     names = frozenset(specs)
     tools = [
@@ -150,7 +200,7 @@ async def serve(
             description=desc,
             inputSchema={
                 "type": "object",
-                "properties": _properties(name, fields),
+                "properties": _properties(name, fields, records=records),
                 "required": fields,
                 **(
                     {"oneOf": [{"required": ["query"]}, {"required": ["node_id"]}]}
@@ -160,8 +210,9 @@ async def serve(
                 "additionalProperties": False,
             },
             annotations=types.ToolAnnotations(
-                readOnlyHint=name != "memory_write",
-                destructiveHint=False,
+                readOnlyHint=name
+                not in ("memory_write", "memory_edit", "memory_withdraw"),
+                destructiveHint=name in ("memory_edit", "memory_withdraw"),
                 openWorldHint=False,
             ),
         )
