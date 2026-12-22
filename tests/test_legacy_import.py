@@ -1,6 +1,7 @@
 """用临时账户、孤立的合成副本和真实账本测试导入。"""
 
 import hashlib
+import unittest
 import io
 from contextlib import redirect_stdout
 from dataclasses import replace
@@ -569,3 +570,34 @@ class Transfers(SourceCopy):
         )
         self.assertFalse(self.lookup())
         self.assertIsNone(prepare(*self.args)[0])
+
+
+class CheckCopyExtension(unittest.TestCase):
+    def test_renamed_copy_still_collides(self):
+        """功能名：改扩展名不绕过同号暂缓。适用条件：留存/身份目录或伴随件。
+        子功能：表头同号记碰撞，无关附件不阻断。不适用条件：按文件名授权。
+        """
+        import tempfile
+        from collections import Counter
+        from pathlib import Path
+
+        from lingshu.adapters.frozen import Member
+        from lingshu.legacy_import import _check_copy
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            members = []
+            for name, body in (
+                ("trash/x.txt", b"---\nid: \"old-0\"\n---\nbody\n"),
+                ("knowledge/y.md.tmp", b"---\nid: \"old-0\"\n---\nbody\n"),
+                ("trash/photo.bin", b"\x89PNG\r\n"),
+            ):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(body)
+                members.append(
+                    Member(path, name, len(body), hashlib.sha256(body).hexdigest())
+                )
+            issues = Counter()
+            _check_copy(members, {"old-0": "0" * 64}, issues)
+            self.assertEqual(issues, {"archive_collision": 2})
