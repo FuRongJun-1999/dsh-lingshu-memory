@@ -114,11 +114,18 @@ python -m lingshu.managed_import rollback HOST --ticket 计划号
 
 ```python
 from lingshu.adapters.record_index import maintain
+from lingshu.adapters.records import Records
 
-result = maintain(account)  # account 是上述会话重新绑定的 Records
+account = Records(home, "demo", "author", "s")  # 已获维护权的示例会话
+result = maintain(account)
+if "terms_before" not in result:
+    raise RuntimeError("当前安装版没有全文候选目录，请先核对工程版本")
 if result["status"] == "REBUILD_REQUIRED":
-    result = maintain(account, rebuild=True)
-    assert maintain(account)["status"] == "OK"
+    maintain(account, rebuild=True)
+    result = maintain(account)
+if result["status"] != "OK":
+    raise RuntimeError("请暂停业务并核对备份")
+print(result["terms_before"])  # ready 可用，unavailable 时仍按原路径扫描
 ```
 
 这项维护需要顺序核对整户版本。安排在停止并发业务的维护时段进行，先备份，再检查，失败整体回退。新版报告中的 `terms_before` 描述本次操作前的候选目录。重建后请再次检查。[状态说明与规模实测](MANAGED_SEARCH.md)列出了旧客户端补写、可选组件缺失及磁盘空间的影响。

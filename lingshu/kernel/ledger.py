@@ -617,6 +617,7 @@ class Store(Protocol):
         不适用条件：不保证下次读取仍是同一版本。
         """
         ...
+
     def write(
         self, changes: tuple[Change, ...], *, expected: str, token: str, known: datetime
     ) -> Receipt:
