@@ -47,7 +47,7 @@ assert author.get(receipt["id"])["verification"] == "verified"
 | `scopes`、`search`、`get`、`history` | 已签发，账户、主体和会话相符 | 只在可读范围内按标题和正文查找。翻页传回 `snapshot` 和 `offset`，有新写入时重新查。旧版只供回看 |
 | `add`、`edit`、`withdraw` | 在指定范围有 `write` | 图书馆 `library`、日记 `diary`、联系人 `contacts`。修改须带 `id` 和 `expected`，不得换范围。撤回立即停止按号、历史和检索交付 |
 | `verify`、`reopen` | 有 `review`，注明依据、目标版本，核准另需证据引用 | 留下审阅人、时间和所审版本。依据真实性由审阅者负责。重开及编辑均回到未验证 |
-| 旧资料迁入 | 专门的 `import` 权限 | 不由可读、可写或审阅推断。保留旧来源，原先评分、验证标签和相似度均无权核准 |
+| [旧资料迁入](MANAGED_IMPORT.md) | 专门的 `import` 权限 | 不由可读、可写或审阅推断。保留旧来源，原先评分、验证标签和相似度均无权核准 |
 
 操作权只授予该范围的读者，缺项即无权。`session:会话` 只给该会话。`self:主体` 要求登记该主体，同一主体可跨已登记会话读取。`project:项目` 和 `shared:组` 同时检查写入时及当前读者。无全局公开写入。换号或撤权要发布下一版授权，旧连接和旧分页作废。撤回清单只增不减。[授权表说明](MIGRATION_ACCESS.md)
 

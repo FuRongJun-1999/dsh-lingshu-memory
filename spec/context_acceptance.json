@@ -446,6 +446,7 @@
     "tests/test_lingshu_store.py": "16c3204feacf92867e35aa9bd61009aa017e8b978ec20214c0e44dd9b3332376",
     "tests/test_lingshu_studio.py": "f87e78e6c8ab457727a74bf05dcb65560fd924a43966a717441cb3d1a7d9812f",
     "tests/test_lingshu_trial.py": "7d1b57d470c7db1da0029cc8a4090b2a2ccbd8a78c5e18bc7282e8b367fd1e16",
+    "tests/test_managed_import.py": "3507d93eb7d0eaea5c6dca4ed8ec743aae4c1453a445b7e71656e24be0a1cd04",
     "tests/test_managed_records.py": "5fcd5d8fe0f62ff1e6959d363a71c6bc865d41808f18695cfcd16fa94f233f7c",
     "tests/test_mcp.py": "56ec7f321f47a51131c2572f3a5d3ec3d34663663a06709a67a0f50e56dbb8ee",
     "tests/test_mcp_lab_boundary.py": "f28a66849d313de1ec05586a34ce64644c0adb09cd94f36fe294132585ae536d",

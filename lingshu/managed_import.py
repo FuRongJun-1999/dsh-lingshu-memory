@@ -1,0 +1,400 @@
+"""从静止清单重建逐件受管计划。仅输出计数、摘要和固定状态，交付与审阅分开。"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from .adapters import frozen, managed_batches
+from .adapters.issued_access import load_policy
+from .adapters.records import Records
+from .history_scan import scan
+from .kernel.ledger import digest, loads
+from .kernel.model import Rejected, check, short
+from .plugins.legacy_authority import OLD, record_id
+from .plugins.legacy_events import GROUPS
+from .plugins.legacy_fields import ACTIVE, IDENTITY, category, protection
+from .plugins.legacy_graph import Network, shape
+from .plugins.legacy_retained import RETAINED, header_of, identifier
+from .plugins.managed_source import Consent, barrier, content, declared
+
+HOLD_FLAGS = {
+    "withdrawal",
+    "withdrawal_review",
+    "restore_review",
+    "sealed",
+    "locked",
+    "open_review",
+    "unknown",
+}
+LIMIT = 4 * frozen.CHUNK
+
+
+class Events:
+    """只保留选中原件的历史坐标及归属冲突，不在回执中展开。"""
+
+    def __init__(self, selected):
+        """功能名：建立选件坐标表。适用条件：清单内唯一旧号。子功能：跟踪事件和冲突。不适用条件：交付日志正文。"""
+        self.selected = selected
+        self.refs = defaultdict(list)
+        self.conflicts = set()
+        self.incomplete = set()
+        self.count = 0
+
+    def record(self, group, row, member, line, sha):
+        """功能名：定位历史原行。适用条件：扫描器已检查一行。
+        子功能：保留坐标和动作，核对归属，拒绝有旧号却无法校验的事件。不适用条件：采信旧验证标签或自动读取前像。
+        """
+        op, id_key, time, actions = GROUPS[group]
+        if sha is None:
+            if short(row.get(id_key), 256):
+                self.incomplete.add(row[id_key])
+            return
+        action = row[op] if op else "deletion"
+        if actions.get(action) == "rotation":
+            return
+        ref = row[id_key]
+        if ref not in self.selected:
+            return
+        self.count += 1
+        check(self.count <= 500_000 and len(self.refs[ref]) < 4096, "capacity")
+        if actions.get(action) == "addition":
+            old = self.selected[ref]["old"]
+            if any(
+                k in row and row[k] is not None and row[k] != old[k] for k in OLD
+            ) or (
+                "sensitivity" in row
+                and row["sensitivity"] not in ("public", "internal")
+            ):
+                self.conflicts.add(ref)
+        self.refs[ref].append(
+            dict(
+                file=member.sha256,
+                location=digest(member.name),
+                line=line,
+                sha256=sha,
+                group=group,
+                action=action,
+                at=row[time],
+                image=digest(row["snapshot"])
+                if group == "preimage_log" and row.get("snapshot")
+                else None,
+            )
+        )
+
+
+def _candidate(layer, member, fm, raw, graph):
+    """功能名：核对一件旧资料。适用条件：目录被列为当前层。
+    子功能：先登记依赖再判可读上限，未识别字段留在原件。不适用条件：因读不到审计即声称历史清白。
+    """
+    if not fm or not identifier(fm):
+        return "unidentified"
+    try:
+        item = shape(layer, fm)
+        if "missing_id" in item.flags:
+            return "unidentified"
+        graph.add(fm["id"], item)
+        if member.size > LIMIT:
+            return "capacity"
+        return barrier(layer, fm, content(raw))
+    except Rejected as e:
+        if e.args == ("capacity",):
+            raise
+        return "unparsable"
+    except (ValueError, OverflowError, RecursionError):
+        return "unparsable"
+
+
+def examine(files, consent=None):
+    """功能名：复核全清单并计算候选上限。适用条件：冻结副本和已核清单。
+    子功能：逐文件核字节，汇合同号、撤回、身份、依赖及审计异常，按固定类别平衡计数。
+    不适用条件：从汇总数字推断已经获得任何人的读取权限。
+    """
+    selected = consent.items if consent else {}
+    events = Events(selected)
+    history, audit = scan(files, on_event=events.record)
+    graph = Network()
+    blocked = {k for k, t in history.nodes.items() if t.flags & HOLD_FLAGS}
+    retained = set()
+    units = []
+    statuses = Counter()
+    layers = Counter()
+    for member in files:
+        layer = category(member.name)
+        layers[layer] += 1
+        relevant = layer in (*ACTIVE, *IDENTITY, *RETAINED)
+        raw = frozen.checked(member, LIMIT if relevant else 0)
+        if not relevant:
+            continue
+        fm = header_of(raw)
+        ref = identifier(fm)
+        if layer not in ACTIVE:
+            if ref and layer in (
+                *IDENTITY,
+                "self_backup",
+                "trash",
+                "_protected_history",
+                "rejected",
+                "unresolved",
+            ):
+                retained.add(ref)
+            continue
+        issue = _candidate(layer, member, fm, raw, graph)
+        if not ref:
+            statuses[issue] += 1
+            continue
+        if issue:
+            blocked.add(ref)
+        missing = tuple(k for k in OLD if not declared(fm.get(k)))
+        units.append((ref, member, issue, missing, protection(fm) == "undeclared"))
+    blocked.update(retained | graph.duplicates | events.conflicts | events.incomplete)
+    affected = graph.affected(blocked)
+    unreadable = any(
+        k.endswith(("_invalid_line", "_oversize_line", "_unrecognized"))
+        for k in audit["gaps"]
+    )
+    approved = {}
+    conditions = Counter()
+    rejected = Counter()
+    found = set()
+    for ref, member, issue, missing, undeclared in units:
+        if ref in graph.duplicates:
+            issue = "duplicate"
+        elif ref in retained:
+            issue = "retained"
+        elif ref in events.conflicts:
+            issue = "audit_identity"
+        elif ref in events.incomplete:
+            issue = "history_hold"
+        elif ref in history.nodes and history.nodes[ref].flags & HOLD_FLAGS:
+            issue = "history_hold"
+        elif ref in affected and ref not in blocked:
+            issue = "dependent_hold"
+        if not issue and unreadable:
+            conditions["current_eligibility_required"] += 1
+        statuses[issue or "requires_consent"] += 1
+        if not issue:
+            conditions[
+                "missing_attribution" if missing else "declared_attribution"
+            ] += 1
+            conditions.update("missing_" + k for k in missing)
+            if undeclared:
+                conditions["protection_policy_required"] += 1
+            if ref not in history.nodes:
+                conditions["no_event"] += 1
+            if graph.issues(ref):
+                conditions["field_or_relation_review"] += 1
+        if ref not in selected or ref in found:
+            continue
+        found.add(ref)
+        if issue:
+            rejected[issue] += 1
+        elif unreadable and "eligibility" not in selected[ref]:
+            rejected["ambiguous_events"] += 1
+        elif selected[ref]["sha256"] != member.sha256:
+            rejected["different_file"] += 1
+        else:
+            approved[ref] = member
+    if selected.keys() - found:
+        rejected["not_current"] += len(selected.keys() - found)
+    check(
+        sum(statuses.values()) == sum(layers[k] for k in ACTIVE)
+        and sum(rejected.values()) + len(approved) == len(selected),
+        "balance",
+    )
+    report = dict(
+        files=len(files),
+        bytes=sum(f.size for f in files),
+        layers=layers,
+        candidates=statuses,
+        conditions=conditions,
+        selected=len(selected),
+        holds=rejected,
+        history_gaps=audit["gaps"],
+        history=audit["sha256"],
+        written=0,
+        activation="BLOCK",
+        status="INSPECTED",
+    )
+    return report, approved, events, graph, history
+
+
+def _consent(root, manifest, checksum, account, approval, approval_digest):
+    """功能名：核对账户与审批文件。适用条件：外部批准摘要、签发会话。
+    子功能：隔离源、目标、审批与清单，核对来源和读者。不适用条件：在源内建库或签发凭据。
+    """
+    home = frozen.local(account.home, True)
+    root = frozen.local(root, True)
+    manifest = frozen.local(manifest)
+    approval = frozen.local(approval)
+    check(
+        not home.is_relative_to(root)
+        and not root.is_relative_to(home)
+        and not any(
+            p.is_relative_to(d) for p in (manifest, approval) for d in (root, home)
+        ),
+        "paths",
+    )
+    with approval.open("rb") as f:
+        raw = f.read(64 * frozen.CHUNK + 1)
+    check(
+        len(raw) <= 64 * frozen.CHUNK
+        and hashlib.sha256(raw).hexdigest() == approval_digest,
+        "approval",
+    )
+    policy = load_policy(home, require_issued=True)
+    return Consent.read(loads(raw), checksum, account.actor, policy), policy
+
+
+def prepare(
+    root, manifest, checksum, account, approval, approval_digest, *, batch_size=256
+):
+    """功能名：准备一批或多批受管原件。适用条件：持有人批准、已初始化独立账户。
+    子功能：核对完整副本，按旧号和摘要锁定原文，形成不可混用的计划号。
+    不适用条件：公开原件、仅凭统计批准导入或把旧验证结果转成事实。
+    """
+    grant, policy = _consent(
+        root, manifest, checksum, account, approval, approval_digest
+    )
+    files = frozen.inventory(root, manifest, checksum)
+    report, approved, events, graph, history = examine(files, grant)
+    choices = []
+    actor = account.actor
+    scope = grant.scope
+    for old_id, member in approved.items():
+        raw = frozen.checked(member, LIMIT)
+        fm = header_of(raw)
+        check(fm and fm["id"] == old_id, "header")
+        rid = record_id(grant.items[old_id]["old"]["tenant"], old_id)
+        denied = policy.withdrawn.get(scope, ())
+        if old_id in denied or rid in denied:
+            report["holds"]["withdrawn"] += 1
+            continue
+        try:
+            origin = grant.origin(fm)
+        except Rejected as exc:
+            report["holds"][exc.args[0]] += 1
+            continue
+        layer = category(member.name)
+        trace = history.nodes.get(old_id)
+        flags = set(graph.issues(old_id))
+        if not trace:
+            flags.add("no_event")
+        if report["history_gaps"]:
+            flags.add("history_gaps")
+        if any(
+            edge.kind in {"unknown", "opposite", "tension"}
+            for _, edge in graph.incoming.get(old_id, ())
+        ):
+            flags.add("incoming_challenge")
+        if origin["missing"]:
+            flags.add("attribution_attested")
+        title = fm.get("title") or fm.get("function_name")
+        title = title if short(title, 96) else "旧库记录"
+        evidence = dict(
+            title=title,
+            start=len(raw) - len(content(raw).encode("utf8")),
+            manifest=checksum,
+            path=member.name,
+            bytes=member.size,
+            layer=layer,
+            origin=origin,
+            classification=fm["sensitivity"],
+            protection=protection(fm),
+            events=events.refs[old_id],
+            history=trace.disposition() if trace else "unknown",
+            history_gaps=sorted(report["history_gaps"]),
+            issues=sorted(flags),
+        )
+        identity = dict(
+            id=rid,
+            account=actor.account,
+            scope=scope,
+            part="diary" if layer == "contextual" else "library",
+            origin="legacy",
+            old_id=old_id,
+            audience=actor.audience(policy, scope),
+            source=member.sha256,
+            legacy=evidence,
+        )
+        choices.append(managed_batches.Source(member, identity))
+    check(len(choices) + sum(report["holds"].values()) == report["selected"], "balance")
+    actor.check(load_policy(account.home, require_issued=True))
+    if report["holds"]:
+        return None, dict(report, status="DEFER")
+    groups = tuple(
+        frozen.batches(
+            sorted(choices, key=lambda x: x.member.name), batch_size, 16 * frozen.CHUNK
+        )
+    )
+    plan = managed_batches.Plan.create(
+        account, scope, checksum, approval_digest, groups, batch_size
+    )
+    return plan, dict(report, status="PLANNED", ticket=plan.ticket, batches=len(groups))
+
+
+def run(args):
+    """功能名：选择只读核对或按票执行。适用条件：独立账户和明确命令。
+    子功能：检查无需身份，回退不依赖仍可读取旧副本，写入前重算计划号。
+    不适用条件：凭一个票号绕过当前授权或操作生产宿主。
+    """
+    cmd = args.command
+    if cmd == "inspect":
+        return examine(frozen.inventory(args.root, args.manifest, args.sha256))[0]
+    account = Records(args.home, args.account, args.subject, args.session)
+    if cmd == "rollback":
+        return managed_batches.rollback(account, args.ticket)
+    plan, report = prepare(
+        args.root,
+        args.manifest,
+        args.sha256,
+        account,
+        args.approval,
+        args.approval_sha256,
+        batch_size=args.batch_size,
+    )
+    if plan is None or cmd == "dry-run":
+        return report
+    check(args.ticket == plan.ticket, "ticket")
+    return plan.execute(cmd, stop_after=getattr(args, "stop_after", None))
+
+
+def main(argv=None):
+    """功能名：受管迁入命令。适用条件：本地受信任操作员。
+    子功能：一次一份范围和持有人决定，仅给出固定字段。不适用条件：网络服务、签发授权和直接接收模型指令。
+    """
+    import json
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("inspect", "dry-run", "apply", "resume", "verify", "rollback"):
+        p = sub.add_parser(name)
+        if name != "rollback":
+            for field in ("root", "manifest"):
+                p.add_argument("--" + field, type=Path, required=True)
+            p.add_argument("--sha256", required=True)
+        if name != "inspect":
+            p.add_argument("--home", type=Path, required=True)
+            for field in ("account", "subject", "session"):
+                p.add_argument("--" + field, required=True)
+            if name != "rollback":
+                p.add_argument("--approval", type=Path, required=True)
+                p.add_argument("--approval-sha256", required=True)
+                p.add_argument("--batch-size", type=int, default=256)
+            if name != "dry-run":
+                p.add_argument("--ticket", required=True)
+            if name in ("apply", "resume"):
+                p.add_argument("--stop-after", type=int)
+    try:
+        result = run(parser.parse_args(argv))
+        print(json.dumps(result, ensure_ascii=True, sort_keys=True))
+        return int(result["status"] == "DEFER") * 2
+    except (OSError, ValueError, OverflowError, KeyError, RuntimeError, TypeError):
+        print('{"activation":"BLOCK","status":"RECHECK"}')
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -127,9 +127,9 @@ def _block(history, group, stats, reason):
     stats[reason] += 1
 
 
-def _scan_group(history, group, members, summary):
+def _scan_group(history, group, members, summary, on_event):
     """功能名：按原始坐标汇合事件。适用条件：一个旧域的同类已枚举文件。
-    子功能：所有分片逐行核对，错误行仍占原行号，摘要覆盖坏行和空行。
+    子功能：所有分片逐行核对，错误行仍占原行号，摘要覆盖坏行和空行，可选收集器在核对后接收事件。
     不适用条件：根据索引或日志载荷打开任意目录。
     """
     stats, shards, index, pruned = Counter(), {}, {}, set()
@@ -181,6 +181,7 @@ def _scan_group(history, group, members, summary):
                 stats["blank_lines"] += 1
                 return
             counted += 1
+            row = None
             try:
                 row = decode(raw.decode("utf-8-sig" if line == 1 else "utf-8"))
                 if kind == "prune":
@@ -199,6 +200,11 @@ def _scan_group(history, group, members, summary):
                 if isinstance(exc, Rejected) and exc.args == ("capacity",):
                     raise
                 _block(history, group, stats, "invalid_line")
+                if on_event is not None and kind != "prune" and type(row) is dict:
+                    on_event(group, row, member, line, None)
+                return
+            if on_event is not None and kind != "prune":
+                on_event(group, row, member, line, hashlib.sha256(raw).hexdigest())
 
         frozen.checked_lines(member, visit)
         if kind == "shard":
@@ -210,9 +216,9 @@ def _scan_group(history, group, members, summary):
     return stats
 
 
-def scan(files, selected=()):
+def scan(files, selected=(), *, on_event=None):
     """功能名：核对一个冻结清单内的操作历史。适用条件：单域，全部日志批次在场。
-    子功能：先读前像再做日志关联，跨批撤回不被恢复自动抵消，只对指定目标留进程内引用。
+    子功能：先读前像再关联事件，跨批撤回不被恢复抵消。可向本地收集器传递事件，能解码但校验失败的原行以空摘要标识。
     不适用条件：证明源库从未丢过记录、确认真实身份或批准写入。
     """
     inputs = {k: [] for k in events.GROUPS}
@@ -233,7 +239,7 @@ def scan(files, selected=()):
     coverage = {}
     for group, members in inputs.items():
         members.sort(key=lambda x: (x[1] != "image", x[0].name))
-        coverage[group] = _scan_group(history, group, members, summary)
+        coverage[group] = _scan_group(history, group, members, summary, on_event)
     report = history.finish()
     if ledger is not None:
         history.evolution = Evolution(ledger.sha256, history.selected)
