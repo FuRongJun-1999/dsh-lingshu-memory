@@ -496,9 +496,11 @@ class DiaryAssociation(unittest.TestCase):
             note("a", "下雨我必须带红伞。"),
             note("b", "长" * 3201),
             note("c", "【原话】"),
+            note("d", "记录如下\n\n【正在聊】下雨带蓝伞"),
+            note("e", "2026-12-22 09:00 用户：下雨带绿伞"),
         )
-        got = self.ask("a", "b", "c", "unknown")
-        self.assertEqual(got.omitted_format, 2)
+        got = self.ask("a", "b", "c", "d", "e", "unknown")
+        self.assertEqual(got.omitted_format, 4)
         self.assertIn("红伞", got.packet.prompt)
         self.assertEqual(got.sources, ((10, "a"),))
 

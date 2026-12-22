@@ -145,7 +145,7 @@ _ACK = re.compile(
 )
 
 
-_MOVED = re.compile(r"(?:改到|改成|改在|推到|延到|挪到)\s*$")
+_MOVED = re.compile(r"(?:改到|改成|改在|推到|延到|挪到|换到|提前到|改期到|约到)\s*$")
 
 
 def cancelled(user: str, start: int) -> bool:
@@ -175,6 +175,9 @@ def _mentions(user: str, origin: date, assistant: str = "") -> tuple[Mention, ..
             continue
         a = m.start()
         b = m.end()
+        # 「下下下周/月」超出已支持的相对范围，拒绝而非少算一周/一月。
+        if a and user[a - 1] == "下" and m[0].startswith("下"):
+            continue
         before = user[max(0, a - 14) : a]
         after = user[b : b + 12]
         if re.search(
@@ -193,7 +196,7 @@ def _mentions(user: str, origin: date, assistant: str = "") -> tuple[Mention, ..
         chunk = user[max(0, a - 39) : b + 47]
         if cancelled(user, a):
             continue
-        if re.search(r"改到|改成|改在|推到|延到", after):
+        if re.search(r"改到|改成|改在|推到|延到|挪到|换到|提前到|改期到|约到", after):
             continue
         score = base + min(1.5, gap / 4)
         score += (

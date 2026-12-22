@@ -44,7 +44,15 @@ class DateCues(unittest.TestCase):
             [m.on for m in cues("原定1月2号取消了，改到1月4号提醒我", origin)],
             [date(2026, 1, 4)],
         )
+        for verb in ("换到", "提前到", "改期到", "约到"):
+            self.assertEqual(
+                [m.on for m in cues(f"取消原约，{verb}1月4号提醒我复查", origin)],
+                [date(2026, 1, 4)],
+                verb,
+            )
         self.assertFalse(cues(moved.user + "后来又取消了", origin))
+        self.assertFalse(cues("提醒我下下下周五去面试", origin))
+        self.assertFalse(cues("提醒我下下下个月5号去面试", origin))
 
     def test_calendar(self):
         """功能名：核实中文时标。适用条件：周日且接近年底。子功能：对照独立算出的日期和原文位置。不适用条件：不处理时区数据库。"""
