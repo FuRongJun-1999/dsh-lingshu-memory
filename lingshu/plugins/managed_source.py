@@ -61,6 +61,30 @@ def content(raw):
     return raw[sep.end() :].decode("utf8")
 
 
+def readable_title(fm, body):
+    """功能名：生成可追溯的迁入标题。适用条件：持有人采用第二版批准单。
+    子功能：依次检查显式标题、功能名、正文首行和单行文献标签，避开路径和链接。
+    不适用条件：读取外部文件、改写原件或从标题推断内容已经核准。
+    """
+    for field in ("title", "function_name"):
+        if short(fm.get(field), 96):
+            return fm[field], field
+    # 只看有限前缀，长行的省略号也占一个字符。文献引用只能采用纯文本标签。
+    lines = body[:2048].lstrip().splitlines()
+    line = re.sub(r"^#{1,6}[ \t]+", "", lines[0]).strip() if lines else ""
+    if len(line) > 96:
+        line = line[:95].rstrip() + "…"
+    for source, label in (("first_line", line), ("doc_ref", fm.get("doc_ref"))):
+        if (
+            short(label, 96)
+            and any(c.isalnum() for c in label)
+            and not re.search(r"[/\\<>]|^[A-Za-z]+:|~~~", label)
+            and not label.startswith(chr(96))
+        ):
+            return label, source
+    return "旧库记录", "fallback"
+
+
 def barrier(layer, fm, body):
     """功能名：识别禁止自动交付的原件。适用条件：已解析的当前层。
     子功能：检查密级、保护、撤回、身份边界及密文标记。缺少旧验证记录不影响此判定。
@@ -113,6 +137,45 @@ def restriction(fm, *, audit=False):
     return ""
 
 
+def _entries(items, version):
+    """功能名：展开明确列举的保管决定。适用条件：第二版同一旧归属、同一保管依据。
+    子功能：绑定成员次序和整组摘要，每项仍按独立的编号、原件摘要和旧归属复核。
+    不适用条件：按目录、数量、前缀或审批后追加的成员授权。
+    """
+    for item in items:
+        if (
+            version == "managed-consent/1"
+            or type(item) is not dict
+            or "members" not in item
+        ):
+            yield item, None
+            continue
+        members = item["members"]
+        check(
+            item.keys() == {"old", "custody", "eligibility", "members"}
+            and type(members) is list
+            and 1 <= len(members) <= 100_000,
+            "group",
+        )
+        group = digest(item)
+        for number, member in enumerate(members, 1):
+            check(
+                type(member) is dict
+                and member.keys() == {"id", "sha256"}
+                and member["id"] != "*",
+                "member",
+            )
+            yield (
+                dict(
+                    member,
+                    old=item["old"],
+                    custody=item["custody"],
+                    eligibility=item["eligibility"],
+                ),
+                dict(digest=group, number=number),
+            )
+
+
 @dataclass(frozen=True, repr=False)
 class Consent:
     """按冻结清单、当前授权和原件字节固定的一份离线决定。"""
@@ -121,11 +184,14 @@ class Consent:
     owner_ref: str
     items: dict
     protection_source: str | None
+    version: str
+    groups: dict
 
     @classmethod
     def read(cls, data, manifest, actor, policy):
         """功能名：核对持有人授权单。适用条件：宿主另行核过决定来源和文件摘要。
-        子功能：固定范围、签发版、名单、来源、旧号和完整文件摘要。不适用条件：自行签发授权或从可读推断可写。
+        子功能：固定范围、签发版、名单、来源、旧号和完整文件摘要，跨组去重并检查总量。
+        不适用条件：自行签发授权或从可读推断可写。
         """
         check(
             type(data) is dict
@@ -142,7 +208,7 @@ class Consent:
                 "owner_ref",
                 "items",
             }
-            and data["format"] == "managed-consent/1"
+            and data["format"] in ("managed-consent/1", "managed-consent/2")
             and data["manifest"] == manifest,
             "consent",
         )
@@ -176,8 +242,10 @@ class Consent:
         items = data["items"]
         check(type(items) is list and 1 <= len(items) <= 100_000, "selection")
         chosen = {}
+        groups = {}
         seen = set()
-        for item in items:
+        for item, group in _entries(items, data["format"]):
+            check(len(chosen) < 100_000, "selection")
             check(
                 type(item) is dict
                 and set(item) - {"attestation", "eligibility", "custody"}
@@ -212,11 +280,13 @@ class Consent:
             check(item["id"] not in chosen and item["sha256"] not in seen, "duplicate")
             seen.add(item["sha256"])
             chosen[item["id"]] = item
-        return cls(scope, data["owner_ref"], chosen, source)
+            if group is not None:
+                groups[item["id"]] = group
+        return cls(scope, data["owner_ref"], chosen, source, data["format"], groups)
 
     def origin(self, fm):
         """功能名：逐件核对旧归属。适用条件：摘要与旧号唯一且未被保护规则拦截。
-        子功能：拒绝已声明身份冲突，缺值需逐件见证归属或受限保管，只交给指定会话。
+        子功能：拒绝已声明身份冲突，保留成组决定坐标，缺值需逐件见证归属或受限保管，只交给指定会话。
         不适用条件：替换旧记录中的未知项、默认指派给当前账户或对全项目放宽。
         """
         item = self.items[fm["id"]]
@@ -253,5 +323,6 @@ class Consent:
             attestation=item.get("attestation"),
             eligibility=item.get("eligibility"),
             protection_source=self.protection_source,
+            **({"group": self.groups[fm["id"]]} if fm["id"] in self.groups else {}),
             **({"custody": item["custody"]} if "custody" in item else {}),
         )

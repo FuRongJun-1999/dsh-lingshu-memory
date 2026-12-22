@@ -54,10 +54,15 @@ def _snapshot(db, actor: Reader) -> str:
 class Records:
     """由可信宿主创建并绑定一个现场身份。权限有变即要求重新绑定。"""
 
-    def __init__(self, home: Path, account: str, subject: str, session: str):
+    def __init__(self, home: Path | str, account: str, subject: str, session: str):
         """功能名：绑定一份受管读写会话。适用条件：上层已确认实际操作人和账户。
-        子功能：要求已签发授权、主体匹配并固定当前版。不适用条件：外部调用者自行挑选身份。
+        子功能：统一字符串与路径对象，要求已签发授权、主体匹配并固定当前版。
+        不适用条件：外部调用者自行挑选身份。
         """
+        if not isinstance(home, (Path, str)):
+            raise TypeError("home 须为 Path 或路径字符串")
+        check(not isinstance(home, str) or bool(home.strip()), "home")
+        home = Path(home)
         policy = load_policy(home, require_issued=True)
         self.home = home
         self.actor = Reader(account, subject, session, policy.stamp)
