@@ -33,28 +33,37 @@ def unique(items):
     子功能：比较原项数和转换为字典后的键数，重复时报告 duplicate_field。
     不适用条件：已变成字典的输入无法还原被覆盖的字段。
     """
-    check(len(dict(items)) == len(items), "duplicate_field")
-    return dict(items)
+    values = dict(items)
+    check(len(values) == len(items), "duplicate_field")
+    return values
+
+
+def _reject_constant(_):
+    """功能名：拒绝非标准数值常量。
+    适用条件：严格解码器遇到常量标记。
+    子功能：立即停止解析，由外层统一报告格式错误。
+    不适用条件：不把异常数值换成零或缺失值。
+    """
+    raise Rejected("number")
+
+
+_TEXT_DECODER = json.JSONDecoder(
+    object_pairs_hook=unique, parse_constant=_reject_constant
+)
 
 
 def loads(blob):
     """功能名：读取严格的账本数据。
     适用条件：输入是一份待解析的结构化文本。
-    子功能：逐层查重，拒绝非标准数值，把解码和递归错误统一为 json。
+    子功能：文本复用严格解码器，字节保留编码检测。逐层查重，拒绝非标准数值。
     不适用条件：不验证版本链或字段是否符合某个业务对象。
     """
 
-    def reject_constant(_):
-        """功能名：拒绝非标准数值常量。
-        适用条件：严格解码器遇到常量标记。
-        子功能：立即停止解析，由外层统一报告格式错误。
-        不适用条件：不把异常数值换成零或缺失值。
-        """
-        raise Rejected("number")
-
     try:
+        if type(blob) is str:
+            return _TEXT_DECODER.decode(blob)
         return json.loads(
-            blob, object_pairs_hook=unique, parse_constant=reject_constant
+            blob, object_pairs_hook=unique, parse_constant=_reject_constant
         )
     except (ValueError, UnicodeError, RecursionError) as exc:
         raise Rejected("json") from exc
@@ -608,6 +617,7 @@ class Store(Protocol):
         不适用条件：不保证下次读取仍是同一版本。
         """
         ...
+
     def write(
         self, changes: tuple[Change, ...], *, expected: str, token: str, known: datetime
     ) -> Receipt:

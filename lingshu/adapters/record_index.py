@@ -4,6 +4,7 @@ from hashlib import sha256
 
 from ..kernel.ledger import digest, loads
 from ..kernel.model import check
+from . import record_terms
 from .record_store import folded, has_state, transaction
 
 
@@ -66,7 +67,7 @@ def _revision(row, ident, previous):
 
 def maintain(account, *, rebuild=False):
     """功能名：检查或重建受管索引。适用条件：持有人单独授予账户级维护权。
-    子功能：只从完整版本链修复搜索文本、状态列和最新指针，最后统一提交，只报告计数。
+    子功能：从完整版本链修复搜索文本、状态列、末端与候选目录，统一提交，只报告计数与状态。
     不适用条件：改写原件、授权、回执和撤回，或从残缺历史中强制生成可读记录。
     """
     check(type(rebuild) is bool, "mode")
@@ -77,6 +78,7 @@ def maintain(account, *, rebuild=False):
             and db.execute("PRAGMA quick_check").fetchone()[0] == "ok",
             "integrity",
         )
+        terms = record_terms.coverage(db)
         had_column = has_state(db)
         had_index = any(
             x[1] == "by_state" for x in db.execute("PRAGMA index_list(revisions)")
@@ -127,7 +129,13 @@ def maintain(account, *, rebuild=False):
                 "CREATE INDEX IF NOT EXISTS by_state ON revisions(state,seq DESC)"
             )
             db.execute("REINDEX by_state")
-        clean = had_column and had_index and not (stale_rows or stale_heads)
+            record_terms.rebuild(db)
+        clean = (
+            had_column
+            and had_index
+            and not (stale_rows or stale_heads)
+            and terms in ("ready", "unavailable")
+        )
         return dict(
             status="REBUILT" if rebuild else "OK" if clean else "REBUILD_REQUIRED",
             records=records,
@@ -136,4 +144,5 @@ def maintain(account, *, rebuild=False):
             stale_heads=stale_heads,
             missing_column=not had_column,
             missing_index=not had_index,
+            terms_before=terms,
         )

@@ -1,4 +1,4 @@
-"""离线复核两组计分和 714 题显式材料，不发送数据或读取参考答案。"""
+"""离线复核十一轮历史计分和 714 题显式材料，不发送数据或读取参考答案。"""
 
 import argparse
 from datetime import datetime
@@ -62,11 +62,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exam", type=Path)
     args = parser.parse_args()
+    # 按 README 列表排列。三项为已计入成本的短对话、长对话、自然对话分数。
     for name, short, long, natural in (
         ("tail16", 59.233134110997256, 64.51, 59.26146542561127),
         ("relaxed", 59.85313411099725, 63.35, 62.28943898115878),
+        ("relaxed2", 58.94313411099725, 62.87, 61.130425489622624),
+        ("relaxed3", 60.883134110997254, 63.56, 61.522362738230505),
+        ("standard1", 59.07313411099725, 63.24, 60.15292372189987),
+        ("standard2", 61.58313411099725, 62.38, 60.28288096313064),
+        ("standard3", 59.68313411099725, 63.86, 60.13893207779894),
+        ("guard1", 60.68313411099725, 61.79, 56.161727032988445),
+        ("guard2", 61.28313411099725, 62.45, 56.78838803764202),
+        ("guard3", 60.75313411099725, 64.29, 58.23706982602616),
+        ("baseline", 42.439129859159365, 46.5, 61.13751907857287),
     ):
-        print(name, round((short + long + 2 * natural) / 4, 6))
+        print(name, f"{(short + long + 2 * natural) / 4:.6f}")
     for passed in (691, 690):
         print(passed, f"{passed / 714:.2%}")
     if args.exam:

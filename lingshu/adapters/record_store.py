@@ -10,6 +10,7 @@ from pathlib import Path
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import Rejected, check
 from ..kernel.records import Reader, available, revision
+from . import record_terms
 from .durability import ExclusiveFileLock, check_directory, check_local_file
 from .issued_access import LOCK, load_policy
 
@@ -102,12 +103,13 @@ def check_handover(home: Path, account: str) -> None:
 
 def _create_vault(home, account):
     """功能名：独占建立空账本。适用条件：已持账户锁并确认首次签发或当前账户。
-    子功能：原子初始化库内表和账户标记。不适用条件：打开既有账本、从缺失原件自动重建。
+    子功能：原子初始化库内表、可选检索目录和账户标记。不适用条件：打开既有账本、从缺失原件自动重建。
     """
     try:
         db = _open(home, True)
         try:
             db.executescript("BEGIN IMMEDIATE;" + SCHEMA)
+            record_terms.create(db)
             db.execute("INSERT INTO vault VALUES(?,?)", (FORMAT, account))
             db.commit()
         finally:
@@ -220,7 +222,7 @@ def append(
     original: bytes | None = None,
 ) -> tuple[dict, str]:
     """功能名：在同一事务创建原件或追加版本。适用条件：上层已检查对应动作的资格。
-    子功能：绑定原始字节和归属，写入独立修订、检索列并按前版更新末端。
+    子功能：绑定原始字节和归属，同步追加修订与可用的候选索引，按前版更新末端。
     不适用条件：原地修改正文或自行签发操作权限。
     """
     rid = identity["id"]
@@ -246,10 +248,11 @@ def append(
     version = digest([identity, entry])
     values = (rid, version, canonical(entry), folded(entry["title"], entry["content"]))
     if has_state(db):
-        db.execute(
+        inserted = db.execute(
             "INSERT INTO revisions(id,version,entry,folded,state) VALUES(?,?,?,?,?)",
             (*values, entry["status"]),
         )
+        record_terms.extend(db, inserted.lastrowid)
     else:
         db.execute(
             "INSERT INTO revisions(id,version,entry,folded) VALUES(?,?,?,?)", values

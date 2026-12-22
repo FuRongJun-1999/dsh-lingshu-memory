@@ -108,20 +108,29 @@ python -m lingshu.managed_import rollback HOST --ticket 计划号
 
 ## 受管目录慢时如何核对
 
-检索只用派生目录缩小范围。交付前仍须检查本版权限、撤回、当前指针、版本摘要和核验记录。没有状态列的早期文件仍能查阅。重建只修复标题与正文的检索文本、状态列与索引，以及仍指向同一完整链中旧版本的指针。若原件、版本链或历史有损坏，停止并从受保管的备份核对。
+检索只用派生目录缩小范围。交付前仍须检查本版权限、撤回、当前指针、版本摘要和核验记录。没有状态列或倒排索引的早期文件仍能查阅。重建只修复标题与正文的检索文本、状态列与索引、可用的全文候选目录，以及仍指向同一完整链中旧版本的指针。若原件、版本链或历史有损坏，停止并从受保管的备份核对。
 
 维护能统计整户资料。仅当保管人明确指定某个已签发会话负责整户维护，才在[授权表](MANAGED_MEMORY.md#先绑定身份)的下一版增加 `maintainers=["s"]`。发布新授权后重新绑定 `Records`，在可信本机运行，禁止把维护权交给模型或根据读写权推断。
 
 ```python
 from lingshu.adapters.record_index import maintain
+from lingshu.adapters.records import Records
 
-result = maintain(account)  # account 是上述会话重新绑定的 Records
+account = Records(home, "demo", "author", "s")  # 已获维护权的示例会话
+result = maintain(account)
+if "terms_before" not in result:
+    raise RuntimeError("当前安装版没有全文候选目录，请先核对工程版本")
 if result["status"] == "REBUILD_REQUIRED":
-    result = maintain(account, rebuild=True)
-    assert maintain(account)["status"] == "OK"
+    maintain(account, rebuild=True)
+    result = maintain(account)
+if result["status"] != "OK":
+    raise RuntimeError("请暂停业务并核对备份")
+print(result["terms_before"])  # ready 可用，unavailable 时仍按原路径扫描
 ```
 
-这项维护需要顺序核对整户版本。安排在停止并发业务的维护时段进行，先备份，再检查，失败整体回退。验证方式为 `python -m unittest discover -s tests -p test_managed_index.py`。合成试验中，错误状态列不能把未验证内容作为已验证交付，旧目录能补列，原件损坏时不会写入部分修复。
+这项维护需要顺序核对整户版本。安排在停止并发业务的维护时段进行，先备份，再检查，失败整体回退。新版报告中的 `terms_before` 描述本次操作前的候选目录。重建后请再次检查。[状态说明与规模实测](MANAGED_SEARCH.md)列出了旧客户端补写、可选组件缺失及磁盘空间的影响。
+
+**验证方式**　运行 `python -m unittest discover -s tests -p test_managed_index.py`。**运行表现**　合成试验中，错误状态列不能把未验证内容作为已验证交付，旧目录能补列，原件损坏时不会写入部分修复。
 
 ## 保持过去的身份未知
 
