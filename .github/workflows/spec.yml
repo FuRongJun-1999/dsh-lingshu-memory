@@ -75,6 +75,8 @@ jobs:
           python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/wheels" .
           python -m pip install --no-deps "$RUNNER_TEMP"/wheels/*.whl
           python -I -B -m lingshu --help
+      - name: Check managed search and index rebuild in the installed wheel
+        run: python -I -X utf8 -B scripts/measure_managed.py --rows 512 --rounds 3 --sparse
       - name: Check reading plans against an independent synthetic oracle
         run: python -I -X utf8 -B scripts/verify_reading.py
       - name: Cross-check evidence budgets and reopen the six-step owner workflow

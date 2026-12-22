@@ -9,6 +9,7 @@ import platform
 import random
 import sqlite3
 from statistics import median
+import string
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 from unittest.mock import patch
@@ -189,9 +190,23 @@ class Stamp:
         return cls.at.astimezone(zone)
 
 
-def populate(home, size, sparse):
+def varied_suffix(i):
+    """功能名：增加低重复文本。适用条件：额外的容量压力对照。
+    子功能：生成固定序列的汉字和字母数字混合行。不适用条件：模拟真实聊天内容的频率。
+    """
+    rng = random.Random(i + 859)
+    count = rng.choice((3, 5, 6, 9, 10, 12, 16, 20, 32))
+    lines = []
+    for _ in range(count):
+        han = "".join(chr(rng.randrange(0x4E00, 0x5A00)) for _ in range(12))
+        code = "".join(rng.choices(string.ascii_letters + string.digits, k=28))
+        lines.append(han + " " + code)
+    return "\n" + "\n".join(lines)
+
+
+def populate(home, size, sparse, varied):
     """功能名：逐笔走受管写入和复核。适用条件：空白合成账户。
-    子功能：固定业务时间，可限制全库只有一条联系人。另计真实写延迟及全程耗时。不适用条件：批量迁入速度。
+    子功能：固定业务时间，可限制部件分布或增加低重复正文。另计真实写延迟及全程耗时。不适用条件：批量迁入速度。
     """
     author, reviewer = bind(home, "a"), bind(home, "v")
     samples = []
@@ -204,10 +219,13 @@ def populate(home, size, sparse):
                 Stamp.at = START + timedelta(seconds=i * 10 + j)
                 if receipt is not None:
                     data.update(id=receipt["id"], expected=receipt["version"])
-                elif sparse:
-                    data["part"] = (
-                        "contacts" if i == 7 else ("library" if i % 2 else "diary")
-                    )
+                else:
+                    if sparse:
+                        data["part"] = (
+                            "contacts" if i == 7 else ("library" if i % 2 else "diary")
+                        )
+                    if varied:
+                        data["content"] += varied_suffix(i)
                 actor = reviewer if action == "verify" else author
                 before = now()
                 receipt = actor.submit(action, **data)
@@ -308,7 +326,7 @@ def query(home, n, count, sparse):
     return rows
 
 
-def measure(size, rounds, sparse):
+def measure(size, rounds, sparse, varied=False):
     """功能名：在独立临时目录测量一个规模。适用条件：已安装对应实现。
     子功能：计账本占用、查询、原件复核和重建，用同题摘要复核重建前后结果。
     不适用条件：指定个人目录、把合成结果当成对话得分或保证掉电安全。
@@ -316,13 +334,14 @@ def measure(size, rounds, sparse):
     with TemporaryDirectory() as folder:
         home = Path(folder).resolve() / "synthetic"
         start(home)
-        result = populate(home, size, sparse)
+        result = populate(home, size, sparse, varied)
         admin = bind(home, "a")
         before = now()
         audit = maintain(admin)
         result.update(
             rows=size,
             sparse=sparse,
+            varied=varied,
             audit_ms=round(now() - before, 3),
             index=audit.get("terms_before", "legacy"),
             bytes=(home / record_store.FILE).stat().st_size,
@@ -364,11 +383,14 @@ def main():
     parser.add_argument(
         "--sparse", action="store_true", help="只留第七条在联系人，再测部件与空会话"
     )
+    parser.add_argument(
+        "--varied", action="store_true", help="追加低重复混合文本，观察空间和写入代价"
+    )
     args = parser.parse_args()
     if not __debug__ or not 1 <= args.rounds <= 200:
         parser.error("请启用断言并选用 1 至 200 轮")
     for size in args.rows:
-        out = measure(size, args.rounds, args.sparse)
+        out = measure(size, args.rounds, args.sparse, args.varied)
         out.update(
             system=platform.system(),
             python=platform.python_version(),

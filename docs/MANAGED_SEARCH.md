@@ -13,7 +13,7 @@
 
 ## 新建、升级与回退
 
-新建账户在 SQLite 支持内置 FTS5 三字符分词时自动建索引。每满 64 个连续修订，在同一个写事务里更新一次。读路径涵盖尚未编目的尾段。写事务按需使用约 32 MiB 的页缓存建议值，保持 `synchronous=FULL`。无额外模型、向量或外部检索服务。
+新建账户在 SQLite 支持内置 FTS5 三字符分词时自动建索引。每满 64 个连续修订，在同一个写事务里更新一次。读路径涵盖尚未编目的尾段。保留 SQLite 原有的页缓存设置和 `synchronous=FULL`。无额外模型、向量或外部检索服务。
 
 原有 dev12 账户可直接读。需要加速时，先保留一致备份，在维护时段由已指定的整户维护者执行[核对与重建](MANAGED_IMPORT.md#受管目录慢时如何核对)。普通读取不会建表。重建先核对原件和版本链，最后一起提交。预留临时空间给索引和事务日志。旧程序补写后仍可查找，覆盖不足时退回扫描。
 
@@ -34,6 +34,7 @@
 python -X utf8 -B -m unittest discover -s tests -p "test_managed*.py"
 python -X utf8 -B -m scripts.measure_managed --rows 10000 100000 --rounds 31
 python -X utf8 -B -m scripts.measure_managed --rows 10000 100000 --rounds 5 --sparse
+python -X utf8 -B -m scripts.measure_managed --rows 10000 --rounds 7 --varied
 ```
 
 基线为 [dev12 工程提交](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/8bff18b1569c6d140838b8544bf329b94f2889e4)。要在同一台机器上对照，另用只安装了 [dev12 wheel](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.0.6.dev12) 的虚拟环境，在当前源码根目录执行 `python -I -X utf8 -B scripts/measure_managed.py --rows 10000 100000 --rounds 31`。隔离模式会从环境加载旧实现，使用同一份测量脚本。按规模和分布比对 `checksum`，再看耗时。

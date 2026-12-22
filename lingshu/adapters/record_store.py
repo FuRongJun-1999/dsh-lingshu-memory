@@ -132,7 +132,7 @@ def initialize(home: Path, *, expected: str) -> None:
 @contextmanager
 def transaction(home: Path, actor: Reader, *, writing=False):
     """功能名：固定一次授权和账本事务。适用条件：本机同一账户目录和连接身份。
-    子功能：与发证串行，写入时按需使用页缓存，事务内验证账户，提交前和交付前复查授权。
+    子功能：与发证串行，事务内验证账户，提交前和交付前复查授权。
     不适用条件：多机一致性或排除外部替换整个账户目录。
     """
     path_for(home)
@@ -142,10 +142,7 @@ def transaction(home: Path, actor: Reader, *, writing=False):
             actor.check(policy)
             db = _open(home, False)
             try:
-                if writing:
-                    # 只调整本次连接的缓存建议值。让千件批次在提交前尽量少把脏页写回。
-                    db.execute("PRAGMA cache_size=-32768")
-                else:
+                if not writing:
                     db.execute("PRAGMA query_only=ON")
                 db.execute("BEGIN IMMEDIATE" if writing else "BEGIN")
                 rows = db.execute("SELECT format,account FROM vault LIMIT 2").fetchall()
