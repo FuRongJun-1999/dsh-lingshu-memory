@@ -1,0 +1,254 @@
+"""已签发账户的受管记忆。读取、写入、版本审阅使用同一份权限和原件。"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from pathlib import Path
+
+from ..kernel.ledger import digest
+from ..kernel.model import check, key, text
+from ..kernel.records import (
+    ACTIONS,
+    PARTS,
+    Reader,
+    available,
+    present,
+    validate_request,
+)
+from .issued_access import load_policy
+from .record_store import VISIBLE, append, checked, current, transaction
+
+
+def _commit(rid: str, event: dict, version: str, replay: bool) -> dict:
+    """功能名：返回单笔写入结果。适用条件：命令匹配已提交的版本。
+    子功能：分开原提交状态、提交时间和重放标志。不适用条件：代替再次读取当前状态。
+    """
+    return dict(
+        id=rid,
+        version=version,
+        action=event["action"],
+        at=event["at"],
+        committed_state=event["status"],
+        duplicate=replay,
+    )
+
+
+def _snapshot(db, actor: Reader) -> str:
+    """功能名：生成受管列表版本。适用条件：指定读事务。
+    子功能：合并记录末端和发布变化，固定调用身份及授权版。不适用条件：凭版本号读取原文。
+    """
+    high = db.execute("SELECT coalesce(max(seq),0) FROM revisions").fetchone()[0]
+    states = db.execute("SELECT ticket,state,finished FROM imports ORDER BY ticket")
+    return digest(
+        [
+            actor.account,
+            actor.subject,
+            actor.session,
+            actor.stamp,
+            high,
+            [list(row) for row in states],
+        ]
+    )
+
+
+class Records:
+    """由可信宿主创建并绑定一个现场身份。权限有变即要求重新绑定。"""
+
+    def __init__(self, home: Path, account: str, subject: str, session: str):
+        """功能名：绑定一份受管读写会话。适用条件：上层已确认实际操作人和账户。
+        子功能：要求已签发授权、主体匹配并固定当前版。不适用条件：外部调用者自行挑选身份。
+        """
+        policy = load_policy(home, require_issued=True)
+        self.home = home
+        self.actor = Reader(account, subject, session, policy.stamp)
+        self.actor.check(policy)
+
+    def scopes(self) -> dict:
+        """功能名：列出本次可读范围与各自操作。适用条件：受管会话仍有效。
+        子功能：按已授予会话返回写入、审阅和迁入资格。不适用条件：披露其他读者名单。
+        """
+        with transaction(self.home, self.actor) as (_, policy):
+            return {
+                scope: [
+                    r
+                    for r in ("write", "review", "import")
+                    if self.actor.allowed(policy, scope, r)
+                ]
+                for scope in self.actor.scopes(policy)
+            }
+
+    def submit(self, action: str, **data) -> dict:
+        """功能名：提交受管写入、修订、审阅或撤回。适用条件：宿主在本次调用授予相应操作。
+        子功能：令牌按账户、主体和会话隔离，核对请求摘要、当前版本和写入资格，原子保留回执。
+        不适用条件：静态写入器、凭旧核验自动升级或持过期身份重领回执。
+        """
+        validate_request(action, data)
+        scope = data["scope"]
+        actor = self.actor
+        request = digest([actor.account, actor.subject, actor.session, data["token"]])
+        fingerprint = digest([action, data])
+        with transaction(self.home, actor, writing=True) as (db, policy):
+            check(actor.allowed(policy, scope, ACTIONS[action]), "access")
+            prior = db.execute(
+                "SELECT a.fingerprint,e.id,e.entry,e.version,e.folded,r.scope,r.run,r.identity "
+                "FROM receipts a JOIN revisions e ON e.version=a.version "
+                "JOIN records r ON r.id=e.id WHERE a.request=?",
+                (request,),
+            ).fetchone()
+            if prior is not None:
+                check(prior["fingerprint"] == fingerprint, "token_conflict")
+                identity, event = checked(prior)
+                current(db, actor, policy, identity["id"], include_closed=True)
+                return _commit(identity["id"], event, prior["version"], True)
+            previous = None
+            if action == "add":
+                identity = dict(
+                    id="rec-" + request,
+                    account=actor.account,
+                    origin="recorded",
+                    scope=scope,
+                    part=data["part"],
+                    audience=actor.audience(policy, scope),
+                )
+                check(available(policy, actor, identity), "unavailable")
+            else:
+                identity, previous, version = current(db, actor, policy, data["id"])
+                check(identity["scope"] == scope, "unavailable")
+                check(version == data["expected"], "stale_snapshot")
+            entry, version = append(
+                db, actor, identity, action, data, datetime.now(timezone.utc), previous
+            )
+            db.execute(
+                "INSERT INTO receipts VALUES(?,?,?)", (request, fingerprint, version)
+            )
+            return _commit(identity["id"], entry, version, False)
+
+    def get(self, rid: str, *, version: str | None = None) -> dict:
+        """功能名：读取当前或指定旧版。适用条件：仍有当前原件读取资格。
+        子功能：先核最新撤回，再按编号与版次精确定位，历史版本始终只供参考。
+        不适用条件：从已撤回正文或其他记录借用已核验结论。
+        """
+        check(key(rid) and (version is None or key(version)), "identifier")
+        with transaction(self.home, self.actor) as (db, policy):
+            identity, entry, head = current(db, self.actor, policy, rid)
+            if version is not None and version != head:
+                row = db.execute(
+                    "SELECT r.id,r.scope,r.identity,r.run,e.entry,e.version,e.folded "
+                    "FROM revisions e JOIN records r ON e.id=r.id WHERE e.id=? AND e.version=?",
+                    (rid, version),
+                ).fetchone()
+                check(row is not None, "unavailable")
+                identity, entry = checked(row)
+            result = present(identity, entry, version or head, detail=True)
+            result["current"] = result["version"] == head
+            if not result["current"]:
+                result["use"] = "reference_only"
+            return result
+
+    def history(self, rid: str, *, limit=20, before: str | None = None) -> list[dict]:
+        """功能名：查看版本及每次审阅的依据。适用条件：当前仍有权读取该原件。
+        子功能：回溯指向前版的链，交付时间、提交者、核验与撤销信息。
+        不适用条件：恢复旧版权限或让已撤回记忆再出现。
+        """
+        check(
+            key(rid)
+            and type(limit) is int
+            and 1 <= limit <= 100
+            and (before is None or key(before)),
+            "arguments",
+        )
+        with transaction(self.home, self.actor) as (db, policy):
+            identity, _, head = current(db, self.actor, policy, rid)
+            expected = head
+            items = []
+            for row in db.execute(
+                "SELECT r.id,r.scope,r.identity,r.run,e.entry,e.version,e.folded "
+                "FROM revisions e JOIN records r ON e.id=r.id WHERE e.id=? ORDER BY seq DESC",
+                (rid,),
+            ):
+                check(row["version"] == expected, "integrity")
+                _, event = checked(row)
+                expected = event["previous"]
+                if before is not None:
+                    if before == row["version"]:
+                        before = None
+                    continue
+                items.append(
+                    dict(
+                        version=row["version"],
+                        actor=event["actor"],
+                        current=row["version"] == head,
+                        verification=event["status"],
+                        at=event["at"],
+                        action=event["action"],
+                        review=event["review"],
+                        reason=event["reason"],
+                    )
+                )
+                if len(items) == limit:
+                    break
+            else:
+                check(expected is None and before is None, "unavailable")
+            return items
+
+    def search(
+        self,
+        query: str = "",
+        *,
+        scope: str | None = None,
+        part: str | None = None,
+        verification: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+        snapshot: str | None = None,
+    ) -> dict:
+        """功能名：按当前权限查询受管记忆。适用条件：已绑定的显式查询。
+        子功能：核对范围和快照，按正文或标题找最新版本，先查读权与撤回再截断。
+        不适用条件：把未验证的命中注入自动推理或依赖分页猜测总数。
+        """
+        check(
+            (query == "" or text(query, 128))
+            and type(limit) is int
+            and 1 <= limit <= 100
+            and type(offset) is int
+            and 0 <= offset <= 1_000_000
+            and (not offset or snapshot is not None)
+            and (part is None or type(part) is str and part in PARTS)
+            and verification in (None, "unverified", "verified"),
+            "arguments",
+        )
+        with transaction(self.home, self.actor) as (db, policy):
+            scopes = self.actor.scopes(policy)
+            if scope is not None:
+                check(scope in scopes, "access")
+                scopes = (scope,)
+            stamp = _snapshot(db, self.actor)
+            check(snapshot is None or snapshot == stamp, "stale_snapshot")
+            marks = ",".join("?" for _ in scopes)
+            cursor = db.execute(
+                "SELECT r.id,r.scope,r.identity,r.run,e.entry,e.version,e.folded "
+                "FROM revisions e JOIN records r ON r.id=e.id AND e.version=r.latest "
+                f"WHERE r.scope IN ({marks}) AND "
+                + VISIBLE
+                + " AND instr(e.folded,?)>0 ORDER BY e.seq DESC",
+                (*scopes, query.casefold()),
+            )
+            hits = []
+            for row in cursor:
+                identity, event = checked(row)
+                if (
+                    not available(policy, self.actor, identity)
+                    or event["status"] == "withdrawn"
+                ):
+                    continue
+                if part is not None and part != identity["part"]:
+                    continue
+                if verification is not None and event["status"] != verification:
+                    continue
+                if offset:
+                    offset -= 1
+                    continue
+                if len(hits) == limit:
+                    return dict(hits=hits, truncated=True, snapshot=stamp)
+                hits.append(present(identity, event, row["version"]))
+            return dict(hits=hits, truncated=False, snapshot=stamp)
