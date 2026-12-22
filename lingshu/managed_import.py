@@ -185,15 +185,10 @@ def examine(files, consent=None):
         fm = header_of(raw)
         ref = identifier(fm)
         if layer not in ACTIVE:
-            if ref and layer in (
-                *IDENTITY,
-                "self_backup",
-                "trash",
-                "_protected_history",
-                "rejected",
-                "unresolved",
-            ):
+            if ref:
                 retained.add(ref)
+            else:
+                uncertain_copies += 1
             continue
         issue = _candidate(layer, member, fm, raw, graph)
         if not ref:

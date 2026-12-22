@@ -483,6 +483,26 @@ class Import(Trial):
         self.assertEqual(report["written"], 0)
         self.assertFalse(self.account.search()["hits"])
 
+    def test_retained_layers_and_broken_headers(self):
+        """功能名：留存层同号与坏头不因扩展名放行。适用条件：goals 等留存层。
+        子功能：同号 .md 副本暂缓，无法核号的留存件记编号缺口。
+        不适用条件：不据此消除已知同号冲突。
+        """
+        self.node("old-goal")
+        self.put("goals/copy.md", markdown(id="old-goal"))
+        self.node("old-hippo")
+        self.put("hippocampus/copy.md", markdown(id="old-hippo"))
+        plan, report = self.plan()
+        self.assertIsNone(plan)
+        self.assertEqual(report["holds"], {"retained": 2})
+        self.items.clear()
+        self.node("ready")
+        self.put("trash/broken.md", b"---\nid: ready\nid: ready\n---\nbody\n")
+        plan, report = self.plan()
+        self.assertIsNone(plan)
+        self.assertEqual(report["holds"], {"archive_key_unknown": 1})
+        self.assertEqual(report["conditions"]["archive_key_unknown"], 1)
+
     def test_unknown_companion_keeps_qualification_gap(self):
         """功能名：区分无法核号与已知重号。适用条件：旧伴随件有头部但无法辨认编号。
         子功能：缺独立现时资格时暂缓，补证后原件仍未验证，保留缺口并可撤回。
