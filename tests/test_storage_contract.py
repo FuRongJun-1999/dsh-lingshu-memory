@@ -13,86 +13,16 @@ from lingshu.adapters import durability
 from lingshu.adapters.journal import MemoryStore
 from lingshu.kernel import Change, Engine, Horizon, Note, Scope
 from lingshu.plugins.search import builtins
-from shadow_runtime import durability as compatibility
-from shadow_runtime.audit import PayloadFreeAuditLog, inspect_audit
 
 
 class StorageContractTests(unittest.TestCase):
-    def test_short_writes_and_retry_keep_a_single_complete_audit_line(self):
-        """功能名：在系统只写入部分字节时仍能读回一条完整审计。
-        适用条件：单一写入者、临时文件和固定交易编号。
-        子功能：逐步写入含中文的审计行，核对重试去重、末端摘要和回读结果。
-        不适用条件：不验证多写入者交错或掉电行为。
-        """
+    def test_partial_write_is_completed(self):
         real_write = os.write
         with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "audit.jsonl"
-            log = PayloadFreeAuditLog(path)
-            fields = dict(
-                writer_id="test",
-                ts=1,
-                tenant="test",
-                principal="owner",
-                op="write",
-                node_id="记录",
-                revision=1,
-                payload_sha="a" * 64,
-                transaction_id="b" * 64,
-                durable=False,
-            )
-            with patch.object(
-                durability.os,
-                "write",
-                side_effect=lambda fd, data: real_write(fd, data[:3]),
-            ) as write:
-                receipt = log.append(**fields)
-            self.assertGreater(write.call_count, 1)
-            self.assertEqual(log.append(**fields), receipt)
-            status = inspect_audit(path)
-            self.assertEqual(status["state"], "ok")
-            self.assertEqual(status["count"], 1)
-            self.assertEqual(status["last_sha"], receipt["entry_sha"])
-
-    def test_audit_rejects_unreadable_rows_before_commit_or_replay(self):
-        """功能名：保证审计写入与读回使用同一字段约定。
-        适用条件：临时审计文件和单一写入者。
-        子功能：无效事务号不能创建文件，错误类型或不完整的后续记录不能复用早先回执。
-        不适用条件：不检查外部签章或事实真伪。
-        """
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "audit.jsonl"
-            audit = PayloadFreeAuditLog(path)
-            fields = dict(
-                writer_id="test",
-                ts=1,
-                tenant="sample",
-                principal="owner",
-                op="write",
-                node_id="sample",
-                revision=1,
-                payload_sha="a" * 64,
-                transaction_id="b" * 64,
-                durable=False,
-            )
-            with self.assertRaisesRegex(ValueError, "INVALID_AUDIT_ENTRY"):
-                audit.append(**dict(fields, transaction_id="short"))
-            self.assertFalse(path.exists())
-            receipt = audit.append(**fields)
-            before = path.read_bytes()
-            for change in ({"revision": True}, {"ts": -1}, {"node_id": ""}):
-                with (
-                    self.subTest(change=change),
-                    self.assertRaisesRegex(ValueError, "INVALID_AUDIT_ENTRY"),
-                ):
-                    audit.append(**(fields | change))
-            self.assertEqual(audit.append(**fields), receipt)
-            self.assertEqual(path.read_bytes(), before)
-            partial = before + b'{"seq":2'
-            path.write_bytes(partial)
-            with self.assertRaisesRegex(ValueError, "AUDIT_CORRUPTED:degraded"):
-                audit.append(**fields)
-            self.assertEqual(path.read_bytes(), partial)
-            self.assertEqual(inspect_audit(path)["reason"], "truncated_tail")
+            path = Path(tmp) / "receipt.log"
+            with patch.object(durability.os, "write", side_effect=lambda fd, data: real_write(fd, data[:2])):
+                durability.append_line_durable(path, "合成回执\n", durable=True)
+            self.assertEqual(path.read_bytes(), ("合成回执" + os.linesep).encode())
 
     def test_no_progress_is_not_a_receipt(self):
         """功能名：检查部分写入后无进展会报告失败。
@@ -121,15 +51,15 @@ class StorageContractTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), b"ab")
 
     def test_same_path_shares_a_live_lock_only(self):
-        """功能名：核对新旧入口只在有使用者期间共用进程锁。
-        适用条件：同一路径的两个实例由两套导入名取得。
+        """功能名：核对工作台入口只在有使用者期间共用进程锁。
+        适用条件：同一路径的两个实例分别取得。
         子功能：确认实例共用锁，关闭一个后另一个仍可重入，释放最后一个后路径可回收。
         不适用条件：不删除或回收系统锁文件。
         """
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "sample.lock"
             first = durability.ExclusiveFileLock(path)
-            second = compatibility.ExclusiveFileLock(path)
+            second = durability.ExclusiveFileLock(path)
             self.assertIs(first._tlock, second._tlock)
             reference = weakref.ref(first._tlock)
             del first

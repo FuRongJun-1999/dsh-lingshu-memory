@@ -1,6 +1,6 @@
 # 从召回到交接复核
 
-[设计决定](<adr/0007-read-only-review.md>) · [可运行示例](<../scripts/review_demo.py>) · [组合读取](<../framework/review_bundle.py>) · [证据判断](<../framework/evidence_review.py>) · [合成库入口](<../shadow_runtime/review_port.py>)
+[设计决定](<adr/0007-read-only-review.md>) · [可运行示例](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/scripts/review_demo.py>) · [组合读取](<../framework/review_bundle.py>) · [证据判断](<../framework/evidence_review.py>) · [合成库入口](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/shadow_runtime/review_port.py>)
 
 核对原件和派生摘要的独立预算、血缘与覆盖缺口，参见[双通道证据包](<EVIDENCE_PACK.md>)。本页的引用复用按位置计量，证据包另按交付字节计量。
 
@@ -50,7 +50,7 @@ python -X utf8 -B scripts/check_all.py
 2. 先为每种主张、正反立场和时段的组合留一个位置。反证也要占位，空间不足时阻断交付。
 3. 其余位置先选仍在场的来源，再选新来源。两组内部沿用去重后的遍历顺序。同源转述仍只算一次。
 
-[文件测试](<../tests/test_review_port.py>)写入一份流程和四份独立来源的读回报告，先确认五个引用，再从四份报告中任取两份和流程组成在场集合。六种交接各给三个位置，每次重新确认并逐条回读。新增正文量按本次交付中不在原集合的引用所对应的 UTF-8 正文字节累加。
+[文件测试](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/tests/test_review_port.py>)写入一份流程和四份独立来源的读回报告，先确认五个引用，再从四份报告中任取两份和流程组成在场集合。六种交接各给三个位置，每次重新确认并逐条回读。新增正文量按本次交付中不在原集合的引用所对应的 UTF-8 正文字节累加。
 
 |同一组合成文件|交付后回读次数|新增引用数|新增引用对应的正文量|
 |---|---:|---:|---:|
@@ -83,4 +83,4 @@ python -X utf8 -B scripts/check_all.py
 - **适用和证据 M02、M03、M11、M12、F05**　查询当前获准的活动修订，对各条规则分别列出缺件、挑战和正向证据根。完整替代路径可单独成立，目标直接反证始终需要复查。覆盖声明默认关闭，缺必要视图也不会自动放行。回放只涵盖已显式标注、仍在当前授权视图的材料，无法重建已被覆盖的历史修订。
 - **工作集 M19、M26 及画布 M45、M46**　已查无匹配、不可用、无预算、损坏分开记录。只对相关主张装入引用，先保留不同主张、极性和时段的代表，再用余量补充来源。在场引用也要重新匹配。放不下时保留争议标记并阻断交付。诊断报告命中数、排除数、已在场与新增引用，模型实际使用标为 `unknown`。上限按引用位置计，未接模型分词器。
 - **提交前复核 F10、F22**　范围、主体、规则、事件、版本、时点或可见证据变化会令草案失效。未通过时不给引用。返回的是结构化判断，未实现自然语言转述、持续接管或外部事务。
-- **验收边界**　[变异测试](<../tests/test_review_mutations.py>)分别去掉收尾预留、主张区分、直接反证检查、获知截止和草案比对。每处变化都必须触发独立断言失败。验证限定在合成视图。未开放真实长期库写入、身份认证或迁移，未扩充 MCP 工具，未测真实模型。
+- **验收边界**　[变异测试](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/tests/test_review_mutations.py>)分别去掉收尾预留、主张区分、直接反证检查、获知截止和草案比对。每处变化都必须触发独立断言失败。验证限定在合成视图。未开放真实长期库写入、身份认证或迁移，未扩充 MCP 工具，未测真实模型。

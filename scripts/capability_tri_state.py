@@ -34,7 +34,9 @@ def render():
     missing_entry = [c['id'] for c in capabilities if not classify(c)[1]]
     no_test = [c['id'] for c in capabilities if not classify(c)[3]]
     lines = [
-        '# 能力三态表（生成）',
+        '# 历史能力图在现行源码中的位置（生成）',
+        '',
+        '> 旧运行时及专属用例已固定到 [研究快照](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/823efd2bd1783814469f0f223b1eb9eb9862acc8)。入口存在和同名测试两列仅统计当前主线。',
         '',
         '> 由 `scripts/capability_tri_state.py` 从 `spec/capability_graph.json` 生成，`tests/test_capability_tri_state.py` 守漂移。',
         '> 本表只描述**代码位置**与**测试覆盖**，不构成发布资格；发布资格以 `docs/ACCEPTANCE.md` 与 `scripts/release_gate.py` 为准。',

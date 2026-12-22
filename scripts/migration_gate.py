@@ -5,12 +5,10 @@ import hashlib
 import json
 from pathlib import Path
 import sys
-import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from framework.migration import load_inventory
 from framework.spec import canonical, parse
-from shadow_runtime.store import ShadowMarkdownStore
 
 
 def sha(value):
@@ -69,66 +67,6 @@ def assess(cases, observed):
         results.append(dict(id=c['id'],reference=c['reference'],shadow=item['result'],reason=reason))
     check({x['reason'] for x in results}==set(REASONS.values()), 'missing comparison class')
     return results
-
-
-def shadow_reads():
-    f=locked('migration_shadow_fixture.json'); policy=f['policy']; content=f['content']; cond=policy['condition_space']
-    def ctx(who):
-        return dict(policy['context'],principal=who)
-    with tempfile.TemporaryDirectory() as tmp:
-        s=ShadowMarkdownStore(tmp,synthetic=True)
-        req=dict(kind='Write.create',caller_token='s4-synthetic',content=content,declared_sensitivity=policy['sensitivity'],
-                 reader_ceiling=policy['reader_ceiling'],source_edges=[],condition_space=cond,bitemporal=policy['bitemporal'],
-                 source_attribution=dict(source_kind='document',source_id='s4-fixture'),durability_request='process')
-        created=s.execute(req,ctx('alice'),10)
-        check(created['outcome']=='ok' and created['historical_receipt']['node_id']=='node-1','fixture setup failed')
-        # Reopen to read the installed shadow snapshot, not the initial Python object.
-        reader=ShadowMarkdownStore(tmp,synthetic=True); observed=[]
-        for c in f['cases']:
-            query=dict(kind='Read.get',node_id='node-1',include_provenance=False,time_axis='effective',time_point=c['point'],
-                       condition_query=dict(cond,method=c['method']))
-            observed.append(dict(id=c['id'],result=project(reader.execute(query,ctx(c['principal']),11),content)))
-    return dict(scope='synthetic_reference_vs_real_shadow',result='PASS',content_sha=hashlib.sha256(content.encode()).hexdigest(),
-                policy_sha=sha(policy),fixture_sha=sha(f),cases=assess(f['cases'],observed),legacy_runtime='NOT_RUN')
-
-
-
-
-def shadow_writes():
-    """Exercise only an explicit synthetic temp root; do not accept an external path."""
-    from shadow_runtime.writer_status import WriterStatus
-    from shadow_runtime.audit import inspect_audit
-    f=locked('migration_shadow_fixture.json'); policy=f['policy']; content=f['content']
-    raw=content.encode('utf-8'); digest=hashlib.sha256(raw).hexdigest()
-    key='s5-reopen'; context=dict(policy['context'],principal='alice')
-    req=dict(kind='Write.create',caller_token=key,content=content,declared_sensitivity=policy['sensitivity'],
-             reader_ceiling=policy['reader_ceiling'],source_edges=[],condition_space=policy['condition_space'],
-             bitemporal=policy['bitemporal'],source_attribution=dict(source_kind='document',source_id='s5-fixture'),durability_request='process')
-    scope=dict(tenant=context['tenant'],principal='alice',operation='Write.create',caller_token=key)
-    with tempfile.TemporaryDirectory() as tmp:
-        root=Path(tmp); ids=WriterStatus(root,synthetic=True)
-        first=ShadowMarkdownStore(root,synthetic=True,writer_handle=ids.enroll('s5-origin'))
-        out=first.execute(req,context,10); check(out['outcome']=='ok','write not accepted'); receipt=out['historical_receipt']
-        expected=dict(writer_id='s5-origin',node_id='node-1',revision=1,content_sha=digest,commit_status='committed',durability_actual='process',audit_state='ok')
-        check(all(receipt.get(k)==v for k,v in expected.items()),'wrong initial receipt')
-        other=ShadowMarkdownStore(root,synthetic=True,writer_handle=ids.enroll('s5-reader'))
-        def recover(): return other.recover_token_state(**scope)
-        healthy=dict(commit_status='committed',audit_state='ok',integrity_failure=False)
-        check(recover()==healthy,'wrong recovery after reopen')
-        replay=other.execute(req,context,11);check(replay['outcome']=='ok' and replay['historical_receipt']==receipt,'replay changed receipt')
-        conflict=other.execute(dict(req,content='different fixture text'),context,12)
-        check(conflict['error_code']=='TOKEN_PAYLOAD_CONFLICT' and conflict['historical_receipt'] is None,'token conflict not rejected')
-        audit=root/'audit/audit.jsonl'; ai=inspect_audit(audit,expected_tenant=context['tenant'])
-        check(ai['state']=='ok' and ai['count']==1,'audit duplicated or missing')
-        event=parse(audit.read_text(encoding='utf-8'));check(all(event.get(k)==v for k,v in dict(writer_id='s5-origin',op='Write.create',node_id='node-1',revision=1,payload_sha=digest).items()),'audit not bound')
-        paths=list((root/'nodes').glob('*/rev_*.md'));check(len(paths)==1 and paths[0].read_bytes()==raw,'wrong persisted bytes')
-        meta=parse(paths[0].with_suffix('.meta.json').read_text(encoding='utf-8'));check(meta['tenant']==context['tenant'] and meta['current_readers']==policy['reader_ceiling'] and meta['declared_sensitivity']==policy['sensitivity'] and meta['bitemporal']==policy['bitemporal'] and meta['content_sha']==digest,'wrong installed metadata')
-        paths[0].write_bytes(raw+b'!'); broken=recover()
-        check(broken==dict(commit_status='unknown',audit_state='ok',integrity_failure=True),'damaged bytes accepted')
-        paths[0].write_bytes(raw);check(recover()==healthy,'restored fixture not recovered')
-    return dict(result='PASS',scope='isolated_process_durability',content_sha=digest,policy_sha=sha(policy),replayed_original=True,audit_rows=1,damaged=broken['commit_status'],restored='committed',legacy_runtime='NOT_RUN',power_loss='NOT_RUN')
-
-
 
 
 def baseline():
@@ -198,8 +136,11 @@ def rollout():
 
 def main():
     cli=argparse.ArgumentParser(description=__doc__); cli.add_argument('--stage',choices=['S0','S1','S2','S3','S4','S5','S6']); args=cli.parse_args()
+    if args.stage in ('S4', 'S5'):
+        print('旧影子库回归已独立。请执行 python -B scripts/verify_shadow_archive.py')
+        return 3
     report={}
-    for stage,run in [('S0',baseline),('S1',behavior),('S2',package_smoke),('S3',mapping),('S4',shadow_reads),('S5',shadow_writes),('S6',rollout)]:
+    for stage,run in [('S0',baseline),('S1',behavior),('S2',package_smoke),('S3',mapping),('S6',rollout)]:
         if args.stage in (None,stage):
             try: report[stage]=run()
             except (ValueError, OSError, KeyError, TypeError) as e: report[stage]={'result':'FAIL','error':str(e)}

@@ -10,7 +10,6 @@
 - lingshu: 本地记忆内核、可替换部件、存储适配器和中文工作台
 - sandbox_runtime: 显式隔离合成执行，不接生产
 - scripts: 规格、索引、合规和门禁工具
-- shadow_runtime: M4/M5纯文本MD真源+JSON结构化索引影子运行时（隔离验证，禁封闭二进制）
 - spec: 结构化契约真源与冻结锁
 - tests: 独立预期样例与变异自证
 
@@ -33,4 +32,4 @@
 - [模型](<framework/model.py>) / [测试](<tests/test_model.py>)
 - [架构](<docs/ARCHITECTURE.md>) / [路线](<docs/ROADMAP.md>)
 - [总门禁](<scripts/check_all.py>)
-- [MCP 适配器](<scripts/lingshu_mcp.py>) / [协议与边界](<docs/MCP.md>)
+- [工作台 MCP](<lingshu/codex_mcp.py>) / [部署与升级](<docs/UPGRADE.md>)

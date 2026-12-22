@@ -1,5 +1,7 @@
 # 快速上手（隔离影子运行时）
 
+> 文中影子库入口、命令与分层均对应[冻结源码](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/823efd2bd1783814469f0f223b1eb9eb9862acc8)。主线已移除旧运行时。当前请看[升级说明](UPGRADE.md)、[个人工作台接入](CODEX_STUDIO.md)与[受管宿主接入](DSH_INSTALLED.md)。
+
 本页只说已经实测跑通的事；发布资格另见[验收矩阵](<ACCEPTANCE.md>)，不在本页承诺。
 
 ## 依赖

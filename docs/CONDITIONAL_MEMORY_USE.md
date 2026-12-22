@@ -324,7 +324,7 @@ flowchart LR
   style F fill:#ffe3dd,color:#77241a
 ```
 
-[合成文件库入口](<../shadow_runtime/memory_use_port.py>)只接受 `ShadowMarkdownStore` 的合成实例。`binding_provider()` 返回实时身份和 `Sources(request, snapshot, snapshot_ref, pins)`。这里约定项目与主人分别对应租户与当前主体，日期按协调世界时核对。每个来源号都要绑定同一库中审过的 `Ref`，包含节点、修订号和内容摘要。宿主必须保证来源到结构化事实的映射正确，并在新写入后重新检查覆盖范围，不能仅把旧清单改贴新的快照号。不同库即使出现相同的快照编号也不能混用。
+[合成文件库入口](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/shadow_runtime/memory_use_port.py>)只接受 `ShadowMarkdownStore` 的合成实例。`binding_provider()` 返回实时身份和 `Sources(request, snapshot, snapshot_ref, pins)`。这里约定项目与主人分别对应租户与当前主体，日期按协调世界时核对。每个来源号都要绑定同一库中审过的 `Ref`，包含节点、修订号和内容摘要。宿主必须保证来源到结构化事实的映射正确，并在新写入后重新检查覆盖范围，不能仅把旧清单改贴新的快照号。不同库即使出现相同的快照编号也不能混用。
 
 `review_file` 供内部复核。`release_file` 每次重新核对并通过 `Read.get` 回查全部来源。两次调用各有单独的 `max_reads`。存储层仍执行原有的锁、事务恢复及审计检查。预算不足、来源变动、身份或听众变化、时钟回退或跨日都会阻止本次输出。这里只确定检查时刻的条件，后续真正展示时仍由宿主把关。禁止把正文、模型输出或外部请求直接装成受信的许可或身份。
 
@@ -332,7 +332,7 @@ flowchart LR
 | --- | --- |
 | 听众、许可、冲突、改期与办结 | [纯逻辑](<../framework/memory_use.py>)、[行为用例](<../tests/test_memory_use.py>) |
 | 排序分歧、追读与资源上限 | [选材](<../framework/turn_window.py>)、[预算用例](<../tests/test_turn_window.py>)、[长度用例](<../tests/test_turn_sizes.py>) |
-| 实际文件库的来源与权限 | [可运行示例](<../scripts/memory_use_demo.py>)、[接入用例](<../tests/test_memory_use_port.py>) |
-| 检查故意改错会不会被发现 | [局部替换测试](<../tests/test_memory_use_mutations.py>) |
+| 实际文件库的来源与权限 | [可运行示例](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/scripts/memory_use_demo.py>)、[接入用例](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/tests/test_memory_use_port.py>) |
+| 检查故意改错会不会被发现 | [局部替换测试](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/tests/test_memory_use_mutations.py>) |
 
 所有示例都是可选的实验入口。现有四个应用契约、命令行、消息工具、默认排序和生产发布状态保持原样。

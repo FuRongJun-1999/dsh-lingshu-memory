@@ -1,12 +1,14 @@
 # 灵枢记忆 1.0 架构总览
 
+> 文中影子库入口、命令与分层均对应[冻结源码](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/823efd2bd1783814469f0f223b1eb9eb9862acc8)。主线已移除旧运行时。当前请看[升级说明](UPGRADE.md)、[个人工作台接入](CODEX_STUDIO.md)与[受管宿主接入](DSH_INSTALLED.md)。
+
 试行版工作台的实际路径见[桌面、插件与画布总图](<ARCHITECTURE_1.0.md>)。想亲手尝试，可以打开[全景图解](<MEMORY_ATLAS.md>)。
 
 ## 早期规范与影子实现导读
 
 > **权威与范围声明**：本文是 [dsh-lingshu-memory](<../README.md>) 的**人类可读导读，不新增规范**。
 > 可执行核心规则唯一权威为 [core.json](<../spec/core.json>)（当前 `0.2.0`，受 [contract.lock.json](<../spec/contract.lock.json>) 冻结保护；统一条件空间与双时间轴已按 [ADR-0005](<adr/0005-unified-conditions-bitemporal.md>) 纳入真源）。
-> 截至当前阶段，`runtime_released: false`：本仓包含**规范真源、参考模型与隔离合成验证闭环（C0–C5）**，**不是**可投入生产的 1.0 运行时；隔离影子运行时 [shadow_runtime](<../shadow_runtime/store.py>)（纯文本 Markdown 真源 + JSON 索引 + schema-v2 token-scoped intent；manifest匹配作为process-crash恢复判据）已通过 `R01–R09` 隔离故障注入；这不是生产WAL/CAS/fencing，也未验证真实SIGKILL、VM强停或掉电；生产环境真实接入与认证仍未发布（生产门禁 NOT_RUN）。
+> 截至当前阶段，`runtime_released: false`：本仓包含**规范真源、参考模型与隔离合成验证闭环（C0–C5）**，**不是**可投入生产的 1.0 运行时；隔离影子运行时 [shadow_runtime](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/shadow_runtime/store.py>)（纯文本 Markdown 真源 + JSON 索引 + schema-v2 token-scoped intent；manifest匹配作为process-crash恢复判据）已通过 `R01–R09` 隔离故障注入；这不是生产WAL/CAS/fencing，也未验证真实SIGKILL、VM强停或掉电；生产环境真实接入与认证仍未发布（生产门禁 NOT_RUN）。
 
 ---
 
@@ -137,7 +139,7 @@
 
 1. **现状边界（重要）**：
    - C0–C5 只代表上下文主动取用的隔离合成闭环，不代表生产可用、真实 LLM 效果或宿主插件集成。
-   - 另有 [M5 shadow_runtime](<../shadow_runtime/store.py>) 文件型合成运行时，使用 Markdown + JSON、写锁、intent/回执/审计与恢复逻辑；它是隔离实验，不是生产服务。当前 meta sidecar 有无密钥摘要与 manifest 当前态核对，边界见 [安全模型](<SECURITY_MODEL.md>)。
+   - 另有 [M5 shadow_runtime](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/shadow_runtime/store.py>) 文件型合成运行时，使用 Markdown + JSON、写锁、intent/回执/审计与恢复逻辑；它是隔离实验，不是生产服务。当前 meta sidecar 有无密钥摘要与 manifest 当前态核对，边界见 [安全模型](<SECURITY_MODEL.md>)。
    - [framework](<../framework/contracts.py>) 已有 v2 请求与完整响应 schema/验证器；这不等于生产 records 查询/写入 API 已上线。真实认证、网络 MCP/HTTP 适配器、插件连接、授权迁移试点和物理删除仍未完成。
    - [验收矩阵](<ACCEPTANCE.md>) 中 R01–R09 仍为 NOT_RUN；影子回归测试不得代替该登记。
 2. **里程碑状态**：

@@ -8,11 +8,11 @@
 
 | 主线 | 独立接口与条件 | 定向与隔离实测 | 未覆盖 |
 |---|---|---|---|
-| 授权回读 | [回读](<../framework/read_get.py>)：可信快照、当前修订、有效权限及适用条件 | [回读反例](<../tests/test_read_get.py#L36-L54>)覆盖时点不符、完整性错误和撤权；两条 MCP 路径覆盖授权回读与拒读 | 历史修订、生产认证与网络交付原子性 |
-| 候选检索 | [排序](<../framework/read_search.py>)：授权和适用性过滤在排序前 | [排序反例](<../tests/test_read_search.py#L31-L82>)覆盖越权、摘要不符与冻结排序；两条 MCP 路径的授权、越权和无匹配对照通过 | 全语料、语义检索和旧排名器等价性 |
-| 幂等写入 | [裁决](<../framework/write_token.py>)：首写须有明确证据，提交不明不重写 | [裁决反例](<../tests/test_write_token.py#L16-L33>)；两条 MCP 路径回执重放通过、审计一行；三次强停提交前返回 unknown，提交后回放原写者回执 | 跨主机持久化、生产凭据、断电恢复 |
+| 授权回读 | [回读](<../framework/read_get.py>)：可信快照、当前修订、有效权限及适用条件 | [回读反例](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/tests/test_read_get.py#L36-L54>)覆盖时点不符、完整性错误和撤权；两条 MCP 路径覆盖授权回读与拒读 | 历史修订、生产认证与网络交付原子性 |
+| 候选检索 | [排序](<../framework/read_search.py>)：授权和适用性过滤在排序前 | [排序反例](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/tests/test_read_search.py#L31-L82>)覆盖越权、摘要不符与冻结排序；两条 MCP 路径的授权、越权和无匹配对照通过 | 全语料、语义检索和旧排名器等价性 |
+| 幂等写入 | [裁决](<../framework/write_token.py>)：首写须有明确证据，提交不明不重写 | [裁决反例](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/tests/test_write_token.py#L16-L33>)；两条 MCP 路径回执重放通过、审计一行；三次强停提交前返回 unknown，提交后回放原写者回执 | 跨主机持久化、生产凭据、断电恢复 |
 | 治理恢复 | [治理](<../framework/govern.py>)、[恢复方向](<../framework/recovery_plan.py>)：操作授权、版本前置和明确恢复证据 | [恢复反例](<../tests/test_govern_recovery_plan.py#L9-L53>)拒绝宽化与歧义；Govern.forget 三次实际强停，提交前仍可读，提交后拒读，审计行数 1／2／2 | 其他治理动作只有故障注入，没有实际强停证据；不等于断电恢复 |
-| 任务主动取用 | [选择与复验](<../framework/context_recall.py>)、[合成端口](<../shadow_runtime/recall_port.py>)：绑定授权、预算、版本与证据 | [取用反例](<../tests/test_context_recall.py#L12>)区分取正文与确认；Docker 正例退出 0，错版 EVIDENCE_GAP 和零预算 BUDGET 均退出 3，零预算端口调用为零 | 无真实模型主动回取闭环；DSH 工具执行链不是模型闭环 |
+| 任务主动取用 | [选择与复验](<../framework/context_recall.py>)、[合成端口](<https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/shadow_runtime/recall_port.py>)：绑定授权、预算、版本与证据 | [取用反例](<../tests/test_context_recall.py#L12>)区分取正文与确认；Docker 正例退出 0，错版 EVIDENCE_GAP 和零预算 BUDGET 均退出 3，零预算端口调用为零 | 无真实模型主动回取闭环；DSH 工具执行链不是模型闭环 |
 
 ## 怎么复验
 

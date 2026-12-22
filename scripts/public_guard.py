@@ -49,7 +49,7 @@ def dsh_files():
     if sorted(names) != ["dsh_check.mjs", "dsh_host.mjs", "dsh_plugin.mjs", "dsh_session.mjs"]:
         raise ValueError("Invalid DSH asset list")
     return frozenset("lingshu/adapters/" + name for name in names) | {
-        "scripts/linux_dsh_mcp_lab.mjs", "scripts/dsh_session.mjs", "tests/dsh_session.test.mjs",
+        "scripts/dsh_session.mjs", "tests/dsh_session.test.mjs",
     }
 
 

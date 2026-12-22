@@ -1,5 +1,7 @@
 # 灵枢 1.0 试测包的下载核对与本机构建
 
+当前试测包请查看[官方门户](https://github.com/FuRongJun-1999/dsh-memory)和[升级步骤](UPGRADE.md)。以下历史摘要不能用于验证新版，请按同一版本发布说明里的摘要核对。
+
 ## 下载后，先核对再运行
 
 [dev10 发布页](https://github.com/FuRongJun-1999/dsh-lingshu-memory/releases/tag/v1.0.6.dev10) 已附 SHA256SUMS.txt。下表只适用于这次发布的附件。Windows 包没有代码签名。若 SmartScreen 提醒，请先停下核对来源和摘要，有疑问就不要运行。相同摘要只说明文件与参照一致，无法独立证明作者身份或构建过程。
