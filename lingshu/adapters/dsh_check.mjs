@@ -173,13 +173,37 @@ try {
   assert.equal((await ctx.commands.execute(other, "/lingshu-connect", [], signal)).result.kind, "error");
   await turn("/lingshu-connect");
   assert.equal(answers.length, 0);
+  // 禁止弹窗时，命令必须当场告知原因，恢复策略也不会自动补发申请。
+  ctx.approval.setPolicy(writer, "never");
+  const disabled = await ctx.commands.execute(writer, "/lingshu-connect", [], signal);
+  assert.equal(disabled.result.kind, "error");
+  assert.match(disabled.result.text, /never.*ask/);
+  ctx.approval.setPolicy(writer, "ask");
+  await turn();
+  assert.equal(answers.length, 0);
   assert.equal((await ctx.commands.execute(writer, "/lingshu-connect", [], signal)).result.kind, "success");
   await turn();
   await turn();
   assert.equal(answers.length, 1);
+  assert.match((await ctx.commands.execute(writer, "/lingshu-status", [], signal)).result.text, /拒绝/);
   await call(writer, "read", { query }, true);
+  // 同一轮有策略变更、运行时提醒及唯一一条直接文字，核实原生收件箱确实交付了三种来源。
+  const sources = [];
+  const off = ctx.on("agent/pre-step", ({ agent, messages }, next) => {
+    if (agent === writer) sources.push(messages.map(m => m.source?.kind));
+    return next();
+  }, { prepend: true });
+  ctx.approval.setPolicy(writer, "never");
+  ctx.approval.setPolicy(writer, "ask");
+  writer.inject(createUserMessage({
+    source: { kind: "runtime-context", form: "snapshot", sections: [] },
+    content: [{ type: "text", text: "<system-reminder>合成提醒</system-reminder>" }],
+  }));
   await ctx.commands.execute(writer, "/lingshu-connect", [], signal);
   await turn();
+  off();
+  assert.ok(sources.some(kinds => kinds.includes("runtime-context") && kinds.includes("user-approval")
+    && kinds.filter(kind => kind === "user").length === 1));
   assert.equal(answers.length, 2);
   assert.ok(answers.every(a => a.agent === writer && a.tool === "lingshu-connect"));
   const result = await call(writer, "write", { ...item, token: "host" });
