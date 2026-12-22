@@ -10,6 +10,7 @@ from pathlib import Path
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import Rejected, check
 from ..kernel.records import Reader, available, revision
+from . import record_terms
 from .durability import ExclusiveFileLock, check_directory, check_local_file
 from .issued_access import LOCK, load_policy
 
@@ -102,12 +103,13 @@ def check_handover(home: Path, account: str) -> None:
 
 def _create_vault(home, account):
     """功能名：独占建立空账本。适用条件：已持账户锁并确认首次签发或当前账户。
-    子功能：原子初始化库内表和账户标记。不适用条件：打开既有账本、从缺失原件自动重建。
+    子功能：原子初始化库内表、可选检索目录和账户标记。不适用条件：打开既有账本、从缺失原件自动重建。
     """
     try:
         db = _open(home, True)
         try:
             db.executescript("BEGIN IMMEDIATE;" + SCHEMA)
+            record_terms.create(db)
             db.execute("INSERT INTO vault VALUES(?,?)", (FORMAT, account))
             db.commit()
         finally:
@@ -130,7 +132,7 @@ def initialize(home: Path, *, expected: str) -> None:
 @contextmanager
 def transaction(home: Path, actor: Reader, *, writing=False):
     """功能名：固定一次授权和账本事务。适用条件：本机同一账户目录和连接身份。
-    子功能：与发证串行，事务内验证账户，提交前和交付前复查授权。
+    子功能：与发证串行，写入时按需使用页缓存，事务内验证账户，提交前和交付前复查授权。
     不适用条件：多机一致性或排除外部替换整个账户目录。
     """
     path_for(home)
@@ -140,7 +142,10 @@ def transaction(home: Path, actor: Reader, *, writing=False):
             actor.check(policy)
             db = _open(home, False)
             try:
-                if not writing:
+                if writing:
+                    # 只调整本次连接的缓存建议值。让千件批次在提交前尽量少把脏页写回。
+                    db.execute("PRAGMA cache_size=-32768")
+                else:
                     db.execute("PRAGMA query_only=ON")
                 db.execute("BEGIN IMMEDIATE" if writing else "BEGIN")
                 rows = db.execute("SELECT format,account FROM vault LIMIT 2").fetchall()
@@ -220,7 +225,7 @@ def append(
     original: bytes | None = None,
 ) -> tuple[dict, str]:
     """功能名：在同一事务创建原件或追加版本。适用条件：上层已检查对应动作的资格。
-    子功能：绑定原始字节和归属，写入独立修订、检索列并按前版更新末端。
+    子功能：绑定原始字节和归属，同步追加修订与可用的候选索引，按前版更新末端。
     不适用条件：原地修改正文或自行签发操作权限。
     """
     rid = identity["id"]
@@ -246,10 +251,11 @@ def append(
     version = digest([identity, entry])
     values = (rid, version, canonical(entry), folded(entry["title"], entry["content"]))
     if has_state(db):
-        db.execute(
+        inserted = db.execute(
             "INSERT INTO revisions(id,version,entry,folded,state) VALUES(?,?,?,?,?)",
             (*values, entry["status"]),
         )
+        record_terms.extend(db, inserted.lastrowid)
     else:
         db.execute(
             "INSERT INTO revisions(id,version,entry,folded) VALUES(?,?,?,?)", values
