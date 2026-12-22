@@ -83,17 +83,34 @@ LOGS = {
 }
 
 
-def category(name):
-    """功能名：按根内相对路径分区。适用条件：已核验清单中的文件。
-    子功能：区分候选层、身份、历史、操作日志、其他资料。不适用条件：由文件名授权。
+def node_layer(name: str) -> str | None:
+    """功能名：辨认旧节点所属的目录。适用条件：清单内相对路径。
+    子功能：按首层及旧自我备份命名判断，不依赖扩展名。不适用条件：不能由此认定附件是可迁节点。
     """
     first, sep, _ = name.partition("/")
+    if sep and first in LAYERS:
+        return first
+    if sep and re.fullmatch(r"self\.bak\.\d{8}-\d{6}", first):
+        return "self_backup"
+    return None
+
+
+def temporary_node_name(name: str) -> bool:
+    """功能名：辨认旧节点的写入临时文件名。适用条件：清单中的相对路径。
+    子功能：只取末段，识别 .md.tmp 及带分隔符的后缀，排除目录片段和 .md.tmpl。
+    不适用条件：不能靠名称确定编号或判断原件是否写完。
+    """
+    leaf = name.rsplit("/", 1)[-1].lower()
+    return re.search(r"\.md\.tmp(?:[._-]|\Z)", leaf) is not None
+
+
+def category(name):
+    """功能名：按根内相对路径分区。适用条件：已核验清单中的文件。
+    子功能：只有 Markdown 按节点目录分层，另区分操作日志和其他资料。不适用条件：由文件名授权。
+    """
     if name.lower().endswith(".md"):
-        if sep and first in LAYERS:
-            return first
-        if sep and re.fullmatch(r"self\.bak\.\d{8}-\d{6}", first):
-            return "self_backup"
-        return "other_markdown"
+        return node_layer(name) or "other_markdown"
+    first, sep, _ = name.partition("/")
     if name in LOGS:
         return LOGS[name]
     if first == "_audit_archive" and sep:

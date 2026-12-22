@@ -148,6 +148,43 @@ class Custody(Trial):
         self.assertEqual(legacy["origin"]["audit_only"], ["actor"])
         self.assertEqual(legacy["events"][0]["line"], 1)
 
+    def test_non_addition_custody(self):
+        """功能名：核对非增写行的旧行为人。适用条件：旧头部缺声明，另有逐件保管资格。
+        子功能：核对跨动作的冲突，阻止整批写入。
+        不适用条件：不能从保管人或历史的单方说法认领旧身份。
+        """
+        self.sample(actor=None)
+        self.items[0]["old"]["actor"] = None
+        note = b'{"op":"session_note","id":"sample","t":101,"actor":"one"}\n'
+        self.put(
+            "_audit.jsonl",
+            note + b'{"op":"propose","id":"sample","t":102,"actor":"two"}\n',
+        )
+        plan, report = self.plan(private=True)
+        self.assertIsNone(plan)
+        self.assertEqual(report["holds"], {"audit_identity": 1})
+        self.assertFalse(self.account.search()["hits"])
+
+    def test_consistent_history_only(self):
+        """功能名：保留一致的审计单方声明。适用条件：旧头部缺行为人，保管人有现时授权。
+        子功能：跨动作重复声明只记字段名和行号。不适用条件：不据此补填未知身份。
+        """
+        self.sample(actor=None)
+        self.items[0]["old"]["actor"] = None
+        self.put(
+            "_audit.jsonl",
+            b'{"op":"session_note","id":"sample","t":101,"actor":"one"}\n'
+            b'{"op":"propose","id":"sample","t":102,"actor":"one"}\n',
+        )
+        plan, _ = self.plan(private=True)
+        plan.execute("apply")
+        (item,) = self.account.search()["hits"]
+        self.assertIn("history_attribution", item["issues"])
+        self.assertEqual(item["attribution"], "unknown")
+        legacy = self.account.original(item["id"])["legacy"]
+        self.assertEqual(legacy["origin"]["audit_only"], ["actor"])
+        self.assertEqual([e["line"] for e in legacy["events"]], [1, 2])
+
     def test_conflicting_actors(self):
         """功能名：拒绝来源分歧。适用条件：旧头部缺行为人、审计两行有不同声明。
         子功能：保管许可不能挑选有利的一条。不适用条件：合并同名或别名。

@@ -73,7 +73,7 @@ class Trial(Copy):
             )
             self.originals[record_id("domain", ref)] = raw
 
-    def plan(self, *, private=False, **options):
+    def plan(self, *, private=False, batch_size=7, **options):
         """功能名：独立固定持有人决定。适用条件：旧目标已经列齐。
         子功能：按当前会话或项目锁定所有原件和清单。不适用条件：凭命令行扩大范围。
         """
@@ -94,7 +94,7 @@ class Trial(Copy):
         raw = canonical(body).encode()
         self.approval.write_bytes(raw)
         self.args = (*self.inputs, self.account, self.approval, sha256(raw).hexdigest())
-        return prepare(*self.args, batch_size=7)
+        return prepare(*self.args, batch_size=batch_size)
 
 
 class Import(Trial):
@@ -303,6 +303,46 @@ class Import(Trial):
         with self.assertRaises(Rejected):
             managed_batches.rollback(new, plan.ticket)
 
+    def test_reissue_after_staging_keeps_claims(self):
+        """功能名：区分换版前后的迁入资格。适用条件：仅增加无关会话，操作人仍有迁入权。
+        子功能：旧票失效，暂存件回退后仍占位，未写件经独立审批可迁入。
+        不适用条件：禁止以新授权接管旧票或抹去旧记录。
+        """
+        for i in reversed(range(10)):
+            self.node(f"r-{i}")
+        plan, _ = self.plan(batch_size=5)
+        result = plan.execute("apply", stop_after=1)
+        self.assertEqual((result["status"], result["written"]), ("STAGED", 5))
+        update = table(revision=2)
+        update["rights"]["session:a"]["import"] = ["a"]
+        update["sessions"]["f"] = "outside"
+        self.policy = issued_access.issue(self.home, update, expected=self.policy.stamp)
+        with self.assertRaisesRegex(Rejected, "stale_access"):
+            plan.execute("resume")
+        self.account = Records(self.home, "home", "owner", "a")
+        self.peer = Records(self.home, "home", "peer", "b")
+        self.assertFalse(self.peer.search()["hits"])
+        with self.assertRaisesRegex(Rejected, "occupied"):
+            self.plan(batch_size=5)
+        self.assertFalse(
+            managed_batches.rollback(self.account, plan.ticket)["duplicate"]
+        )
+        self.assertTrue(
+            managed_batches.rollback(self.account, plan.ticket)["duplicate"]
+        )
+        self.assertFalse(self.peer.search()["hits"])
+        with self.assertRaisesRegex(Rejected, "occupied"):
+            self.plan(batch_size=5)
+        # 核对已提交的批次，不依据批准文件的排列猜测哪些编号尚未写入。
+        staged = {s.identity["old_id"] for s in plan.groups[0]}
+        self.items = [r for r in self.items if r["id"] not in staged]
+        rest, _ = self.plan(batch_size=5)
+        self.assertEqual(rest.execute("apply")["written"], 5)
+        self.assertEqual(rest.execute("verify")["status"], "MATCHED")
+        hits = self.peer.search()["hits"]
+        self.assertEqual({h["old_id"] for h in hits}, {i["id"] for i in self.items})
+        self.assertTrue(all(h["verification"] == "unverified" for h in hits))
+
     def test_commands(self):
         """功能名：核对命令输出。适用条件：合成批准和计划号。
         子功能：错票不交付，摘要不含旧号、文件、正文或旧权限。不适用条件：外部签名。
@@ -372,3 +412,99 @@ class Import(Trial):
         managed_batches.rollback(self.account, plan.ticket)
         with self.assertRaisesRegex(Rejected, "cancelled"):
             self.plan()
+
+    def test_non_addition_audit_restriction(self):
+        """功能名：非增写行限制同样暂缓。适用条件：审计含明确限制或身份冲突。
+        子功能：session_note/propose 行不因 op 不同被放行。不适用条件：采信限制字段之外的推断。
+        """
+        self.node("sample")
+        self.put(
+            "_audit.jsonl",
+            b'{"op":"session_note","id":"sample","t":101,"sensitivity":"private"}\n',
+        )
+        self.assertEqual(self.plan()[1]["holds"], {"audit_restriction": 1})
+
+    def test_non_addition_audit_propagates(self):
+        """功能名：复查批内外的非增写事件。适用条件：审计和声明可定位到旧编号。
+        子功能：比较待审、受保护、冲突归属和仅有操作员权限的记录，沿两层依赖暂缓。
+        不适用条件：不能以持有人另附的读取见证覆盖明确冲突。
+        """
+        events = []
+        for index, fields in enumerate(
+            (
+                {"protected": True},
+                {"sensitivity": "private"},
+                {"tenant": "conflict"},
+                {"actor": "other"},
+                {"clearance": "private", "actor": "agent"},
+            )
+        ):
+            upstream = f"outer-{index}"
+            local = f"local-{index}"
+            middle = f"middle-{index}"
+            self.node(upstream, choose=False)
+            self.node(middle, choose=False, depends_on=[upstream])
+            self.node(f"result-{index}", depends_on=[middle])
+            self.node(local)
+            self.items[-1]["eligibility"] = "holder-check"
+            for ref in (upstream, local):
+                events.append(dict(op="propose", t=110, id=ref, **fields))
+        self.put(
+            "_audit.jsonl", b"".join((canonical(row) + "\n").encode() for row in events)
+        )
+        plan, report = self.plan()
+        self.assertIsNone(plan)
+        self.assertEqual(
+            report["holds"],
+            dict(audit_restriction=2, audit_identity=2, dependent_hold=4),
+        )
+        self.assertEqual(report["written"], 0)
+        self.assertFalse(self.account.search()["hits"])
+
+    def test_renamed_legacy_sources(self):
+        """功能名：受管导入也识别改名副本。适用条件：身份、留存层与写入伴随件。
+        子功能：同号原件和依赖者均暂缓，普通二进制附件与其他编号不扩大范围。
+        不适用条件：不能把伴随件当成独立候选。
+        """
+        for index, name in enumerate(
+            ("self/x.txt", "trash/x.txt", "knowledge/x.md.tmp")
+        ):
+            ref = f"old-{index}"
+            self.node(ref)
+            self.node(f"next-{index}", depends_on=[ref])
+            self.put(name, markdown(id=ref))
+        self.node("clear")
+        self.items[0]["eligibility"] = "holder-check"
+        self.put("trash/picture.bin", b"\x89PNG\r\n")
+        self.put("knowledge/text.txt", markdown(id="other"))
+        plan, report = self.plan()
+        self.assertIsNone(plan)
+        self.assertEqual(report["holds"], {"retained": 3, "dependent_hold": 3})
+        self.assertEqual(report["written"], 0)
+        self.assertFalse(self.account.search()["hits"])
+
+    def test_unknown_companion_keeps_qualification_gap(self):
+        """功能名：区分无法核号与已知重号。适用条件：旧伴随件有头部但无法辨认编号。
+        子功能：缺独立现时资格时暂缓，补证后原件仍未验证，保留缺口并可撤回。
+        不适用条件：不据此消除已知同号、保护或身份冲突。
+        """
+        self.node("ready")
+        self.put("trash/file.MD.TMP", markdown(title="unknown"))
+        plan, report = self.plan()
+        self.assertIsNone(plan)
+        self.assertEqual(report["holds"], {"archive_key_unknown": 1})
+        self.assertEqual(report["conditions"]["archive_key_unknown"], 1)
+        self.items[0]["eligibility"] = "holder-check"
+        plan, _ = self.plan()
+        plan.execute("apply")
+        (item,) = self.peer.search()["hits"]
+        self.assertIn("archive_key_unknown", item["issues"])
+        self.assertEqual(
+            (item["verification"], item["use"]), ("unverified", "reference_only")
+        )
+        self.assertEqual(
+            self.peer.original(item["id"])["raw"], self.originals[item["id"]]
+        )
+        self.assertFalse(self.peer.search(verification="verified")["hits"])
+        managed_batches.rollback(self.account, plan.ticket)
+        self.assertFalse(self.peer.search()["hits"])

@@ -5,6 +5,7 @@ export const actions = { add: '新增记忆', import: '从旧库迁入', edit: '
 const kinds = { self: '本人', session: '会话', project: '项目', shared: '共享' };
 const layers = { knowledge: '知识', contextual: '经历', structural: '结构' };
 const labels = {
+  archive_key_unknown: '旧副本编号未能核清',
   unknown_fields: '含旧版扩展字段', history_gaps: '历史有缺口', no_event: '无对应历史事件',
   incoming_challenge: '存在相反意见', counterevidence_review: '有反证记录',
   attribution_unknown: '旧归属未确认，限当前会话保管', history_attribution: '部分身份仅在旧审计中出现',

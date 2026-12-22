@@ -17,7 +17,7 @@ from .kernel.ledger import canonical, digest, loads
 from .kernel.model import check, Rejected
 from .network_scan import network
 from .plugins.legacy_fields import category, ACTIVE, IDENTITY
-from .plugins.legacy_retained import RETAINED, header_of, identifier
+from .plugins.legacy_retained import RETAINED, header_of, identifier, sidecar
 from .plugins.legacy_intake import Approval, original
 from .plugins.legacy_origin import Origin
 
@@ -38,7 +38,7 @@ def _approval(file, expected, manifest):
 
 def _check_copy(files, selected, issues):
     """功能名：逐件核对已冻结副本。适用条件：源、审批和账户目录独立。
-    子功能：选中项按完整摘要定位，未知身份或重复材料停止，全部文件验证字节。
+    子功能：选中项按完整摘要定位，检查身份、改名副本和伴随件，全部文件验证字节。
     不适用条件：在副本中写检查点或查找同名替代品。
     """
     chosen = {}
@@ -54,8 +54,18 @@ def _check_copy(files, selected, issues):
                 issues["archive_key_unknown"] += 1
             elif ident in selected:
                 issues["archive_collision"] += 1
-        else:
+        elif layer in ACTIVE or layer == "other_markdown":
             frozen.checked(member)
+        else:
+            ident, ambiguous = sidecar(member.name, frozen.checked(member, MIB))
+            if ident in selected and member.sha256 not in hashes:
+                issues[
+                    "identity_collision_or_unknown"
+                    if member.name.partition("/")[0] in IDENTITY
+                    else "archive_collision"
+                ] += 1
+            elif ambiguous:
+                issues["archive_key_unknown"] += 1
         if layer == "other_markdown":
             issues["unclassified_node"] += 1
         if member.sha256 in hashes:

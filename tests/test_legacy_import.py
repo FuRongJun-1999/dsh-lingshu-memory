@@ -1,6 +1,7 @@
 """用临时账户、孤立的合成副本和真实账本测试导入。"""
 
 import hashlib
+import unittest
 import io
 from contextlib import redirect_stdout
 from dataclasses import replace
@@ -146,6 +147,49 @@ class SourceCopy(Copy):
 
 
 class Transfers(SourceCopy):
+    def test_sidecar_identity_in_frozen_plan(self):
+        """功能名：按完整冻结清单复核附件。适用条件：一项可迁原件与若干非当前文件。
+        子功能：核对改名、身份、重复字段、空号和伴随件，排除无关附件，不写新库。
+        不适用条件：不从附件恢复正文或授权。
+        """
+        self.item()
+        self.put("trash/former.txt", markdown(id="old-0"))
+        self.put("self/held.bak", markdown(id="old-0"))
+        self.put("knowledge/file.MD.TMP", markdown(id="old-0"))
+        self.put("trash/broken.txt", b'---\nid: "old-0"\nid: "other"\n---\n')
+        self.put("structural/missing.txt", markdown(title="no id"))
+        self.put("trash/img.bin", b"\x89PNG\r\n")
+        self.finish()
+        batch, report = prepare(*self.args)
+        self.assertIsNone(batch)
+        self.assertEqual(
+            report["issues"],
+            dict(
+                archive_collision=2,
+                identity_collision_or_unknown=1,
+                archive_key_unknown=2,
+            ),
+        )
+        self.assertEqual((report["status"], report["written"]), ("DEFER", 0))
+        self.assertFalse(self.folder.exists())
+
+    def test_unrelated_attachments_allow_plan(self):
+        """功能名：排除无关附件。适用条件：目录名含伴随件字样，附件内容无同号证据。
+        子功能：目录片段不充当文件后缀，普通附件、其他编号不阻断预演。
+        不适用条件：不允许把附件选为旧原件。
+        """
+        self.item()
+        self.put("trash/docs.md.tmp.folder/notes.dat", b"plain")
+        self.put("knowledge/readme.md.tmpl", b"plain template")
+        self.put("self/photo.bin", b"\x89PNG\r\n")
+        self.put("trash/sibling.txt", markdown(id="other"))
+        self.finish()
+        batch, report = prepare(*self.args)
+        self.assertIsNotNone(batch)
+        self.assertEqual(report["status"], "PLANNED")
+        self.assertEqual(report["written"], 0)
+        self.assertFalse(self.folder.exists())
+
     def test_round_trip(self):
         """功能名：小批全流程。适用条件：32 份合成件。子功能：查询、验收、续办、撤回。不适用条件：生产切换。"""
         b = self.batch(32)
@@ -569,3 +613,34 @@ class Transfers(SourceCopy):
         )
         self.assertFalse(self.lookup())
         self.assertIsNone(prepare(*self.args)[0])
+
+
+class CheckCopyExtension(unittest.TestCase):
+    def test_renamed_copy_still_collides(self):
+        """功能名：改扩展名不绕过同号暂缓。适用条件：留存/身份目录或伴随件。
+        子功能：表头同号记碰撞，无关附件不阻断。不适用条件：按文件名授权。
+        """
+        import tempfile
+        from collections import Counter
+        from pathlib import Path
+
+        from lingshu.adapters.frozen import Member
+        from lingshu.legacy_import import _check_copy
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            members = []
+            for name, body in (
+                ("trash/x.txt", b'---\nid: "old-0"\n---\nbody\n'),
+                ("knowledge/y.md.tmp", b'---\nid: "old-0"\n---\nbody\n'),
+                ("trash/photo.bin", b"\x89PNG\r\n"),
+            ):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(body)
+                members.append(
+                    Member(path, name, len(body), hashlib.sha256(body).hexdigest())
+                )
+            issues = Counter()
+            _check_copy(members, {"old-0": "0" * 64}, issues)
+            self.assertEqual(issues, {"archive_collision": 2})

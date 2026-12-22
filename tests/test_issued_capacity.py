@@ -1,5 +1,7 @@
 """合成授权交接。所有目录由每个测试独立持有。"""
 
+import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,6 +29,36 @@ class IssuedCapacity(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name).resolve()
+
+    def test_close_with_operators_and_maintainers(self):
+        """功能名：复验带维护者与操作权的紧急停用。适用条件：已签发临时账户。
+        子功能：遗漏任一项都不换版，完整停用保留撤回清单，拒绝旧会话且可重放回执。
+        不适用条件：不停止真实宿主进程。
+        """
+        table = authority(
+            rights={"project:P": {"write": ["s"], "review": ["s"], "import": ["s"]}},
+            maintainers=["s"],
+            withdrawn={"project:P": ["old-id"]},
+        )
+        first = access.issue(self.home, table, expected=None)
+        stop = dict(
+            table, revision=2, sessions={}, projects={}, rights={}, maintainers=[]
+        )
+        for key, error in (("rights", "rights"), ("maintainers", "maintenance")):
+            with self.assertRaisesRegex(Rejected, error):
+                access.issue(self.home, {**stop, key: table[key]}, expected=first.stamp)
+            self.assertEqual(
+                access.load_policy(self.home, require_issued=True).stamp, first.stamp
+            )
+        closed = access.issue(self.home, stop, expected=first.stamp)
+        self.assertEqual(closed, access.issue(self.home, stop, expected=first.stamp))
+        self.assertEqual(closed.withdrawn, first.withdrawn)
+        self.assertFalse(
+            closed.sessions or closed.audiences or closed.rights or closed.maintainers
+        )
+        for sid, user in table["sessions"].items():
+            with self.assertRaises(Rejected):
+                current(self.home, "site", user, sid, require_issued=True)
 
     def test_nineteen_policies_keep_first_ceiling(self):
         """功能名：越过原容量。适用条件：长标识。子功能：换代后停用与复用拒绝。不适用条件：无限容量。"""
@@ -101,6 +133,57 @@ class IssuedCapacity(unittest.TestCase):
                     access.issue(self.home, authority(revision=3), expected=q.stamp)
             target.write_bytes(raw)
             self.assertEqual(q, access.load_policy(self.home, require_issued=True))
+
+    def test_inactive_slot_recovery(self):
+        """功能名：复核非当前槽损坏时的停用。适用条件：静止合成账户，有同版完整备份。
+        子功能：核对发布失败后旧会话仍有效，仅复原与前版摘要相符的非当前槽，再停用。
+        不适用条件：不得用旧槽覆盖当前、其他账户或未来版，不能靠容量读数确认停用。
+        """
+        table = authority(withdrawn={"project:P": ["old-id"]})
+        update = dict(table, revision=3)
+        stop = dict(update, projects={}, sessions={})
+        active = self.home / "read-access.state.0.json"
+        inactive = self.home / "read-access.state.1.json"
+        with patch.object(access, "LIMIT", 256):
+            one = access.issue(self.home, table, expected=None)
+            two = access.issue(self.home, dict(table, revision=2), expected=one.stamp)
+            saved = {
+                f: f.read_bytes()
+                for f in (
+                    active,
+                    inactive,
+                    self.home / access.HEAD,
+                    self.home / access.TABLE,
+                )
+            }
+            self.assertEqual(hashlib.sha256(saved[active]).hexdigest(), two.stamp)
+            self.assertEqual(hashlib.sha256(saved[inactive]).hexdigest(), one.stamp)
+            self.assertEqual(json.loads(saved[active])["previous"], one.stamp)
+            for bad, reason in (
+                (saved[active], "occupied"),
+                (b"{corrupt", "json"),
+                (b"", "access"),
+            ):
+                inactive.write_bytes(bad)
+                self.assertEqual(access.capacity(self.home), two.capacity)
+                for request in (update, stop):
+                    with self.assertRaisesRegex(Rejected, reason):
+                        access.issue(self.home, request, expected=two.stamp)
+                    self.assertEqual(inactive.read_bytes(), bad)
+                    self.assertEqual(
+                        access.load_policy(self.home, require_issued=True), two
+                    )
+                    current(self.home, "site", "u", "s", require_issued=True)
+                    for path, data in saved.items():
+                        if path != inactive:
+                            self.assertEqual(path.read_bytes(), data)
+            inactive.write_bytes(saved[inactive])
+            self.assertEqual(access.load_policy(self.home, require_issued=True), two)
+            closed = access.issue(self.home, stop, expected=two.stamp)
+            self.assertEqual(closed.withdrawn, one.withdrawn)
+            self.assertEqual(closed, access.issue(self.home, stop, expected=two.stamp))
+            with self.assertRaises(Rejected):
+                current(self.home, "site", "u", "s", require_issued=True)
 
     def test_interrupted_publication_and_retry(self):
         """功能名：定位三步发布。适用条件：逐次模拟中断。子功能：原请求补齐。不适用条件：断电承诺。"""
