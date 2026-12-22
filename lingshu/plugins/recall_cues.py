@@ -100,7 +100,8 @@ _TASK = re.compile(
     r"(?:^|[ 的是由])(?:是由|是|由)?((?:(?![是谁由的])[一-鿿]){2,6}) *(负责|提交|审核|主持|承办|办理)"
 )
 _DENIAL = re.compile(
-    r"(?:不(?:曾|再|会|应|该|能|得|用)?|没(?:有|能)?|未(?:曾|能)?|非|无[须需])"
+    r"(?:不(?:曾|再|会|应|该|能|得|用|必|可|许|准)?|没(?:有)?必要|无必要|"
+    r"没(?:有|能)?|未(?:曾|能)?|非|无[须需]|(?<!不)(?:禁止|严禁|拒绝))"
     r"是*(?:安排)?(?:交由|由|让|被)?$"
 )
 _PURPOSE = re.compile(r"(?:用于|用来)([一-鿿]{2,12}?)的")
@@ -141,22 +142,24 @@ def _assigned(clause, actor, action):
 def _for_purpose(clauses, purpose, filed):
     """功能名：选择能支持指定用途的分句。
     适用条件：原件已按标点分句，问句明确给出“用于”或“用来”的对象。
-    子功能：原话明确否认该用途时停用本条用途补充，其他分句须自行写明肯定用途。
+    子功能：原话明确否认该用途时停用本条用途补充并报告否定，其他分句须自行写明肯定用途与对象。
     不适用条件：不删除编目，不把不同用途的否定混用，不推断前后事实的先后。
     """
     marker = re.compile(r"(?:用于|用来) *" + re.escape(purpose))
     positive = []
+    denied = False
     for clause in clauses:
         start = 0
         for match in marker.finditer(clause):
             if _DENIAL.search(clause[start : match.start()].replace(" ", "")):
                 filed = False
+                denied = True
                 break
             start = match.end()
         else:
             if start:
                 positive.append(clause)
-    return clauses if filed else positive
+    return (clauses if filed else positive), denied
 
 
 @dataclass(frozen=True)
@@ -228,10 +231,12 @@ class Compound:
         不适用条件：身份标签不证明谁执行了动作，不拼接不同原件或不同分句。
         """
         clauses = _BREAK.split(body)
+        denied = False
         if self.purpose:
             filed = filing and self.purpose in tuple(map(clean, filing.purposes))
-            clauses = _for_purpose(clauses, self.purpose, filed)
-        extra = tuple(_TECH.fold(s) for s in cues)
+            clauses, denied = _for_purpose(clauses, self.purpose, filed)
+        # 已明确否认用途时，编目身份/别名不能再替异对象的肯定分句补齐实词。
+        extra = () if denied else tuple(_TECH.fold(s) for s in cues)
         for clause in clauses:
             if not clause:
                 continue

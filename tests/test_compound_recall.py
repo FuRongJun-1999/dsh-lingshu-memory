@@ -184,15 +184,63 @@ class CompoundRecall(unittest.TestCase):
         """
         q = CueQuery("青桥用于报销的凭证在哪里？")
         for link in ("用于", "用来"):
-            for denied in ("没", "没有", "未曾", "不能", "不得", "未被", "不再被"):
+            for denied in (
+                "没",
+                "没有",
+                "未曾",
+                "不能",
+                "不得",
+                "未被",
+                "不再被",
+                "不必",
+                "不可",
+                "不许",
+                "不准",
+                "没必要",
+                "没有必要",
+                "无必要",
+                "禁止",
+                "严禁",
+                "拒绝",
+            ):
                 body = f"青桥凭证{denied} {link} 报销。"
                 self.assertEqual(q.score(body, None), 0, body)
             self.assertGreater(q.score(f"没有缺项，青桥凭证{link} 报销。", None), 0)
         actor = CueQuery("周三由周岚负责的松林验收在哪里？")
-        for denied in ("没能", "未能", "没有安排", "不得", "不用"):
+        for denied in (
+            "没能",
+            "未能",
+            "没有安排",
+            "不得",
+            "不用",
+            "不必",
+            "不可",
+            "不许",
+            "不准",
+            "没必要",
+            "没有必要",
+            "无必要",
+            "禁止",
+            "严禁",
+        ):
             body = f"周三松林验收{denied}由周岚负责。"
             self.assertEqual(actor.score(body, None), 0, body)
+        self.assertEqual(
+            actor.score("周三松林验收拒绝让周岚负责。", None), 0
+        )
         self.assertGreater(actor.score("没有延期，周三松林验收由周岚负责。", None), 0)
+        # 明确否认用途后，编目身份/别名不能替异对象的肯定分句补齐实词。
+        pine = CueQuery("松林用于报销的收据在哪里？")
+        for filing in (
+            Filing(purposes=("报销",), identity="松林收据"),
+            Filing(purposes=("报销",), aliases=("松林收据",)),
+        ):
+            self.assertEqual(
+                pine.score("青桥凭证用于报销。松林收据不用于报销。", filing), 0
+            )
+            self.assertEqual(
+                pine.score("松林收据不用于报销。青桥凭证用于报销。", filing), 0
+            )
 
     def test_development_55(self):
         """功能名：复演五十五道开发题。
