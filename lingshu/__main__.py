@@ -37,7 +37,7 @@ def parser():
     p = argparse.ArgumentParser(
         prog="lingshu", description="灵枢 1.0 试行版 · 本地记忆工作台"
     )
-    p.add_argument("--version", action="version", version="lingshu-memory 1.0.6.dev12")
+    p.add_argument("--version", action="version", version="lingshu-memory 1.0.6.dev13")
     sub = p.add_subparsers(dest="op", required=True)
     access = sub.add_parser("access", help="由持有人在独立本机授权台编辑和签发会话权限")
     access.add_argument(
@@ -63,6 +63,28 @@ def parser():
     access.add_argument(
         "--open", action="store_true", help="打开本机浏览器，保留当前终端裁决"
     )
+    originals = sub.add_parser(
+        "originals", help="在已备份的 1.0 副本上预演、升级或核对独立 Markdown 原件"
+    )
+    kinds = originals.add_subparsers(dest="kind", required=True)
+    for kind, title in (
+        ("personal", "个人或单一范围工作台"),
+        ("managed", "整户维护者使用的受管库"),
+    ):
+        item = kinds.add_parser(kind, description=title, help=title, allow_abbrev=False)
+        item.add_argument("mode", choices=("plan", "apply", "verify"))
+        item.add_argument(
+            "--home", required=True, type=Path, help="停写后工作副本的本机绝对目录"
+        )
+        item.add_argument(
+            "--expect", help="apply 和 verify 必须原样传入 plan 输出的 ticket"
+        )
+        if kind == "personal":
+            item.add_argument("--project", default="local")
+            item.add_argument("--owner", default="owner")
+        else:
+            for label in ("account", "subject", "session"):
+                item.add_argument("--" + label, required=True)
     managed = sub.add_parser("managed", help="打开一份已签发的受管记忆工作台")
     managed.add_argument("--home", type=Path, required=True)
     for k in ("account", "subject", "session"):
@@ -315,7 +337,9 @@ def _access(a):
                     if str(exc) == "locked":
                         break
                     if str(exc) == "stale_access":
-                        announce("授权已换版，本案未签发。请重新打开本机链接，核对新版本。")
+                        announce(
+                            "授权已换版，本案未签发。请重新打开本机链接，核对新版本。"
+                        )
                         continue
                     announce(f"未签发，请核对提案和账户状态（{exc}）。")
                 except (OSError, RuntimeError):
@@ -335,6 +359,20 @@ def run(a):
     """
     if a.op == "access":
         return _access(a)
+    if a.op == "originals":
+        check(
+            a.home.is_absolute() and not a.home.anchor.startswith(("//", "\\\\")),
+            "selection",
+        )
+        if a.kind == "personal":
+            scope = Scope(a.project, a.owner)
+            return FileStore(a.home, scope).migrate(a.mode, a.expect)
+        from .adapters.records import Records
+        from .adapters.record_index import migrate
+
+        return migrate(
+            Records(a.home, a.account, a.subject, a.session), a.mode, a.expect
+        )
     if a.op == "managed":
         from .adapters.records import Records
         from .studio.managed import ManagedStudio
@@ -392,6 +430,7 @@ def run(a):
             "head": log.head,
             "revision": len(log.commits),
             "status": "verified_local_chain",
+            "storage": "markdown" if store.markdown else "inline_readonly",
             "scope": asdict(scope),
         }
     now = datetime.now(timezone.utc).astimezone() if opening else datetime.now(ZONE)

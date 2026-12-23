@@ -21,6 +21,7 @@ function layout() {
             <button type="submit" title="搜索" aria-label="搜索">${i('arrow')}</button></div>
           <div class="vm-facets"><label>${i('folder',16)}<select id="vm-scope" aria-label="读取范围"></select>${i('down',14)}</label>
             <label>${i('box',16)}<select id="vm-part" aria-label="记忆分类"><option value="">全部分类</option>${choices(Object.entries(parts))}</select>${i('down',14)}</label></div>
+          <p id="vm-upgrade" role="status" hidden>旧格式仅可查阅。请持有人先备份整个目录，再在副本上运行 <code>lingshu1 originals managed plan</code>。</p>
           <div class="vm-filters" role="group" aria-label="验证状态">
             <button type="button" data-vm="filter" value="" aria-pressed="true">全部</button>
             <button type="button" data-vm="filter" value="unverified" aria-pressed="false">未验证</button>
@@ -114,6 +115,7 @@ function mountManaged() {
     const {subject, account, session, scopes, hits, truncated} = state;
     $('#vm-account').textContent = `${subject} · ${session}`;
     $('#vm-account').title = `账户 ${account}　主体 ${subject}　会话 ${session}`;
+    $('#vm-upgrade').hidden = state.markdown !== false;
     writable = Object.keys(scopes).filter(s => scopes[s].includes('write'));
     $('[data-vm="add"]').hidden = !writable.length;
     const last = scope.value;
@@ -138,7 +140,7 @@ function mountManaged() {
   function drawArticle(body) {
     const old = item.origin === 'legacy';
     panel.innerHTML = `<header class="vm-head"><button class="vm-back" data-vm="back">${i('left')} 目录</button>
-      <div class="vm-caption">${i(item.part,18)} ${parts[item.part]} <span>·</span> ${old ? '旧库迁入' : '本库记录'}</div>
+      <div class="vm-caption">${i(item.part,18)} ${parts[item.part]} <span>·</span> ${old ? '旧库迁入' : '本库记录'}${state.markdown ? ' · Markdown 原件' : ' · 旧格式只读'}</div>
       <h1 dir="auto">${h(item.title)}</h1>
       <nav aria-label="查阅方式">${[['get', item.current ? '记忆详情' : '历史版本'],['history','版本记录'],...(old ? [['original','旧库原件']] : [])].map(([v,label]) =>
       `<button data-vm="${v}" aria-pressed="${view===v}">${label}</button>`).join('')}</nav></header>${body}`;

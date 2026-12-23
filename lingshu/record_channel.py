@@ -25,7 +25,9 @@ class RecordChannel:
         子功能：复核签发权限，按宿主开关限制读写，隔离游标。不适用条件：跨会话复用连接。
         """
         self.store = Records(home, account, subject, session)
-        check(not writable or self.store.actor.operator_kind != "human", "human_operator")
+        check(
+            not writable or self.store.actor.operator_kind != "human", "human_operator"
+        )
         self.scope = scope
         grants = self.store.scopes()
         check(
@@ -83,13 +85,17 @@ class RecordChannel:
         """功能名：分段核对正文。适用条件：当前可读且同范围。
         子功能：重查头版、历史版和读取资格，标示片段位置。不适用条件：交付原始头部或已撤回内容。
         """
-        current = self.store.get(rid)
+        current = self.store.get(rid, scope=self.scope)
         check(
             current["scope"] == self.scope
             and (head is None or head == current["version"]),
             "unavailable",
         )
-        item = current if version is None else self.store.get(rid, version=version)
+        item = (
+            current
+            if version is None
+            else self.store.get(rid, version=version, scope=self.scope)
+        )
         size = len(item["content"])
         stop = min(start + CHARS, size)
         item.update(
@@ -101,7 +107,8 @@ class RecordChannel:
         )
         if version is not None:
             check(
-                self.store.get(rid)["version"] == current["version"], "stale_snapshot"
+                self.store.get(rid, scope=self.scope)["version"] == current["version"],
+                "stale_snapshot",
             )
         result = dict(item=item)
         if stop < size:
@@ -112,13 +119,16 @@ class RecordChannel:
         """功能名：查受管版本沿革。适用条件：固定当前版本。
         子功能：列出审阅和编辑动作，旧版本只供查证。不适用条件：按迁入时间推断旧事件生效时间。
         """
-        item = self.store.get(rid)
+        item = self.store.get(rid, scope=self.scope)
         check(
             item["scope"] == self.scope and (head is None or head == item["version"]),
             "unavailable",
         )
-        rows = self.store.history(rid, limit=PAGE + 1, before=before)
-        check(self.store.get(rid)["version"] == item["version"], "stale_snapshot")
+        rows = self.store.history(rid, limit=PAGE + 1, before=before, scope=self.scope)
+        check(
+            self.store.get(rid, scope=self.scope)["version"] == item["version"],
+            "stale_snapshot",
+        )
         result = dict(id=rid, versions=rows[:PAGE])
         if len(rows) > PAGE:
             self._page(

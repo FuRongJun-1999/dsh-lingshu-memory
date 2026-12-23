@@ -15,6 +15,9 @@ state/
 # Local owner data and same-directory atomic write remnants, at any depth.
 journal.json
 journal.lock
+journal.sqlite3*
+managed.sqlite3*
+originals/
 search-activity.json
 journal.json.*.tmp
 search-activity.json.*.tmp

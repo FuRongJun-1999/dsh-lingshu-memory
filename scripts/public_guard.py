@@ -76,7 +76,9 @@ def main():
     for p in files:
         rel = p.relative_to(ROOT).as_posix()
         parts = p.relative_to(ROOT).parts
-        if ({"state", ".private"}.intersection(parts[:-1]) or parts[0] == ".zcode"
+        if ({"state", ".private", "originals"}.intersection(part.casefold() for part in parts[:-1])
+                or p.name.casefold() in {"journal.json", "search-activity.json"}
+                or p.name.casefold().startswith(("managed.sqlite3", "journal.sqlite3")) or parts[0] == ".zcode"
                 or p.name == ".env" or p.name.startswith(".env.")):
             errors.append(("<local data>", "private_candidate"))
             continue

@@ -105,6 +105,7 @@ body.vm {
   cursor: pointer;
   text-overflow: ellipsis;
 }
+#vm-upgrade { color: #6b4915; background: #fff3d9; padding: 10px 12px; margin: 0; font-size: 13px; line-height: 1.55; border-radius: 8px; overflow-wrap: anywhere; }
 .vm-filters { display: grid; grid-template-columns: repeat(3,1fr); padding: 3px; background: #ebf0eb; border-radius: 9px; }
 .vm-filters button { padding: 6px 0; text-align: center; font-size: 14px; border-radius: 7px; color: var(--soft); }
 .vm-filters button:hover { color: var(--vm-accent); }

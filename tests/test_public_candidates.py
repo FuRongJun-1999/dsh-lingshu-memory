@@ -107,7 +107,8 @@ class CandidateTests(unittest.TestCase):
         self.assertIn("candidate_inventory", self.guard(True))
 
     def test_force_added_text_in_local_only_directories_is_refused(self):
-        for rel in ("state/_tape/entry.md", ".private/note.md", ".zcode/activity.txt", ".env.notes.txt"):
+        for rel in ("state/_tape/entry.md", ".private/note.md", ".zcode/activity.txt", ".env.notes.txt",
+                    "work/originals/diary/ab/private.md", "managed.sqlite3", "journal.json"):
             with self.subTest(rel=rel):
                 self.put(rel, b"\xff")
                 self.git("add", "-f", "--", rel)
