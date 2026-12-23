@@ -19,7 +19,7 @@ FORMAT = "lingshu/markdown/1"
 
 @dataclass(frozen=True)
 class Snapshot:
-    """持锁时重新核验每一份文件。缓存只免去重复重放的开销。"""
+    """已完成核验的不可变快照。完整读取重验所有文件，内置检索重验交付的原件及依据。"""
 
     marker: bytes
     log: Ledger

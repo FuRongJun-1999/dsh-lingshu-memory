@@ -544,11 +544,18 @@ class Session:
                         for p, r in leaves
                     ],
                 }
+            if self._builtin_search and (
+                op == "find"
+                or op == "heat"
+                and type(args.get("input")) is dict
+                and args["input"].get("action") == "search"
+            ):
+                e = e._for_search()
             view = e.snapshot(horizon)
             if op != "state":
                 check(view.head == args.get("head"), "stale_snapshot")
             if op == "heat":
-                result = self._heat(args, view, horizon, now)
+                result = self._heat(args, view, horizon, now, e._probe)
             else:
                 result = self._inspect(args, op, e, view, horizon, now)
             e.validate(view)
@@ -683,7 +690,7 @@ class Session:
             "persistent": persistent,
         }
 
-    def _heat(self, args, view, horizon, now):
+    def _heat(self, args, view, horizon, now, port=None):
         """功能名：把搜索和使用反馈接到独立热层。
         适用条件：当前工作台处于今日，身份、部件组合和账本版本已经核对。
         子功能：区分明确提交与页面重绘，以短期回执约束反馈，保存前校验双版本。
@@ -711,6 +718,8 @@ class Session:
         elif action == "search":
             q = heat.recipe(inp["query"])
             engine = self.engine(q["mode"])
+            if port is not None:
+                engine = engine._for_search(port)
             response = self._inspect(
                 {**q, "history": False},
                 "find",
@@ -856,6 +865,7 @@ class Session:
                 else {}
             )
             if scoped is None:
+                e._certify(view, ())
                 return {
                     **directory,
                     "ranked": 0,
@@ -879,7 +889,11 @@ class Session:
             # keeps both version checks, and request() validates even the empty case.
             parts = self.enabled
             if selection is not None:
-                present = {view.editions[k].note.part for k in selection.ids}
+                present = {
+                    p
+                    for p, ids in catalog.postings["part"].items()
+                    if not selection.ids.isdisjoint(ids)
+                }
                 parts = tuple(p for p in self.enabled if p in present)
             if (
                 self._builtin_search
@@ -893,11 +907,23 @@ class Session:
             ):
                 allowed = view.readable()
                 if selection is not None:
-                    allowed = allowed.intersection(selection.ids)
-                filings = Files(view, allowed=allowed).items
+                    filings = {
+                        k: f
+                        for k, f in catalog.files.items()
+                        if k in allowed and k in selection.ids
+                    }
+                else:
+                    filings = Files(view, allowed=allowed).items
                 if filings:
-                    e = self.engine(filings=filings)
+                    if e._probe is None:
+                        e = self.engine(filings=filings)
+                    else:
+                        registry = builtins(filings=filings, _projected=True)
+                        e = Engine(
+                            self.store, e.scope, registry.subset(self.enabled)
+                        )._for_search(e._probe)
             results = [(p, e.in_view(p, query, view, within=selection)) for p in parts]
+            e._certify(view, (r for _, r in results))
             hits = [h for p, r in results for h in r.hits]
             hits.sort(key=lambda h: (h.use == "candidate", -h.score))
             # Rank a disputed set by its best match and keep the visible

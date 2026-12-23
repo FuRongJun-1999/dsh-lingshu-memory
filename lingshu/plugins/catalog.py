@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import date
 
@@ -175,10 +176,12 @@ class _Postings:
         """
         files = Files(view)
         self.names = files.names
+        self.files = files.items
         empty = Filing()
         self.postings = {k: defaultdict(set) for k in FIELDS}
         self.by_pair = defaultdict(set)
         self.days = {}
+        self.calendar = defaultdict(set)
         add = self.postings
         readable = view.readable()
         for row in view.history:
@@ -187,6 +190,7 @@ class _Postings:
             n = row.note
             k = n.id
             self.days[k] = calendar_fields(n.occurred)["day"]
+            self.calendar[self.days[k]].add(k)
             for field in ("part", "kind", "event", "role", "origin", "source"):
                 add[field][getattr(n, field)].add(k)
             status = (
@@ -213,6 +217,8 @@ class _Postings:
                 for count in range(1, len(parts) + 1):
                     add["collection"]["/".join(parts[:count])].add(k)
             add["filed"]["yes" if filing.collections else "no"].add(k)
+        self.all_ids = frozenset(self.days)
+        self.dates = sorted(self.calendar)
         self.people, pairs = _people(view, index)
         for (person, k), topic in pairs.items():
             if k in self.days:
@@ -238,7 +244,7 @@ class CatalogIndex:
         子功能：同时释放匹配条件和对应的编号索引。
         不适用条件：不删除账本或改变原有编目。
         """
-        self._key = self._postings = None
+        self._key = self._postings = self._editions = None
 
     def postings(self, view, history, index):
         """功能名：判断目录索引是否仍可复用。
@@ -246,6 +252,8 @@ class CatalogIndex:
         子功能：比较范围、部件、版本、对象、归档与有效状态、可读集合和反对关系，变化时重建。
         不适用条件：不能只凭账本版本判定状态未变，不沿用旧的授权结论。
         """
+        if self._editions is view.editions and self._key[3] == history:
+            return self._postings
         identity = (
             view.scope,
             view.enabled,
@@ -262,6 +270,7 @@ class CatalogIndex:
             self.clear()
             self._postings = _Postings(view, history, index)
             self._key = identity
+        self._editions = view.editions
         return self._postings
 
 
@@ -284,7 +293,11 @@ class Catalog:
         self.postings = data.postings
         self.by_pair = data.by_pair
         self.days = data.days
+        self.calendar = data.calendar
+        self._all = data.all_ids
+        self.dates = data.dates
         self.names = data.names
+        self.files = data.files
         self.people = data.people
 
     def _match(self, base, include, every):
@@ -293,20 +306,20 @@ class Catalog:
         子功能：不同维度取交集，同维度按要求取并集或交集，人物和主题同时出现时核对配对。
         不适用条件：不能用两名参与者各自满足的一项条件拼出虚假的同人经历。
         """
-        ids = set(base)
+        ids = base
         people = include.get("person")
         topics = include.get("topic")
         for field, values in include.items():
             if topics and people and field in ("person", "topic"):
                 continue
-            ids.intersection_update(
+            ids = ids.intersection(
                 _combine(
                     (self.postings[field].get(v, ()) for v in values), field in every
                 )
             )
         if people and topics:
             # 同一份原件里不同人物的经历主题可能完全不同。
-            ids.intersection_update(
+            ids = ids.intersection(
                 _combine(
                     (
                         _combine(
@@ -328,7 +341,12 @@ class Catalog:
         """
         start = spec.get("since", "")
         end = spec.get("through", "9999")
-        ids = {k for k, day in self.days.items() if start <= day <= end}
+        if not spec["exclude"] and "since" not in spec and "through" not in spec:
+            return self._all
+        days = self.dates[
+            bisect_left(self.dates, start) : bisect_right(self.dates, end)
+        ]
+        ids = set().union(*(self.calendar[day] for day in days))
         for field, values in spec["exclude"].items():
             for value in values:
                 ids.difference_update(self.postings[field].get(value, ()))
@@ -406,6 +424,9 @@ class Catalog:
             )
             options = []
             for value, ids in postings.items():
+                if candidates is self._all:
+                    options.append(self._option(field, value, len(ids)))
+                    continue
                 pool = candidates.intersection(ids)
                 # 计数只看同一人物与主题的配对，排除共同参与者各自的经历。
                 if pool and (

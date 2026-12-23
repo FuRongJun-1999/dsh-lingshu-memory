@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack, closing
 from datetime import datetime, timezone
+from heapq import merge
+from operator import itemgetter
 from pathlib import Path
 
 from ..kernel.ledger import digest
@@ -11,12 +14,13 @@ from ..kernel.model import check, key, text
 from ..kernel.records import (
     ACTIONS,
     PARTS,
+    Filters,
     Reader,
     available,
     present,
     validate_request,
 )
-from . import record_documents, record_terms
+from . import record_buckets, record_documents, record_terms
 from .issued_access import load_policy
 from .record_store import (
     VISIBLE,
@@ -25,6 +29,7 @@ from .record_store import (
     current,
     has_state,
     identity_of,
+    materialize,
     transaction,
 )
 
@@ -64,49 +69,123 @@ def _snapshot(db, actor: Reader) -> tuple[str, int]:
     ), high
 
 
-def _candidates(db, scopes, needle, verification, part, high, ceiling):
-    """功能名：从近到远查找当前修订。适用条件：查询快照和已授权的范围。
-    子功能：先试最近一小段，只在页未满时查旧区的候选目录，两段都复核字面、范围和末端。
+def _remember(cache, key, value):
+    """功能名：限制连接内的热位置数量。
+    适用条件：仅保留按授权版本及查询参数摘要区分的位置。
+    子功能：最近使用的条目后移，超出容量淘汰最早条目。
+    不适用条件：保存原文、读取资格或空结果。
+    """
+    cache.pop(key, None)
+    if len(cache) >= _POSITIONS:
+        cache.pop(next(iter(cache)))
+    cache[key] = value
+
+
+def _locate(db, addresses, scopes, needle):
+    """功能名：按上次成功定位的页回查本版记录。
+    适用条件：账户、会话、授权、版本、迁入可见性和全部查询条件相同。
+    子功能：在当前事务重查末版和字面，核对每个序号与版号，有缺项就走完整查询。
+    不适用条件：跳过首次读者上限、复核状态、分桶条件或原件校验。
+    """
+    marks = ",".join("?" for _ in addresses)
+    areas = ",".join("?" for _ in scopes)
+    rows = db.execute(
+        "SELECT r.id,r.scope,r.identity,r.run,e.entry,e.version,e.folded,e.seq "
+        "FROM revisions e CROSS JOIN records r ON r.id=e.id AND e.version=r.latest "
+        f"WHERE e.seq IN ({marks}) AND r.scope IN ({areas}) AND instr(e.folded,?)>0 "
+        "AND " + VISIBLE + " ORDER BY e.seq DESC",
+        (*[seq for seq, _ in addresses], *scopes, needle),
+    ).fetchall()
+    return rows if tuple((r["seq"], r["version"]) for r in rows) == addresses else None
+
+
+def _partition(
+    db, scopes, needle, state, part, filters, low, high, buckets, terms, calendar
+):
+    """功能名：按序号区间和授权分桶建立候选游标。
+    适用条件：已区分热区、分桶目录和词面索引。
+    子功能：在加载版本前用索引排除范围、日期与用途不符的行，始终回连实际末版及迁入状态。
+    不适用条件：以游标命中代替访问策略或交付未经核验的文件。
+    """
+    source, order = "revisions e ", "e.seq"
+    conditions, params = (
+        record_buckets.predicates(scopes, part, filters) if buckets else ([], [])
+    )
+    if terms:
+        source = (
+            "record_terms_v1 CROSS JOIN revisions e ON e.seq=record_terms_v1.rowid "
+        )
+        order = "record_terms_v1.rowid"
+        conditions.append("record_terms_v1 MATCH ?")
+        params.append(terms)
+    elif calendar:
+        source += calendar
+    elif buckets and len(scopes) == 1:
+        source += record_buckets.driver(filters)
+    conditions.extend((order + ">?", order + "<=?"))
+    params.extend((low, high))
+    if state:
+        conditions.append("e.state=?")
+        params.append(state)
+    if needle:
+        conditions.append("instr(e.folded,?)>0")
+        params.append(needle)
+    marks = ",".join("?" for _ in scopes)
+    conditions.extend((f"r.scope IN ({marks})", VISIBLE))
+    return db.execute(
+        "SELECT r.id,r.scope,r.identity,r.run,e.entry,e.version,e.folded,e.seq "
+        "FROM " + source + "CROSS JOIN records r ON r.id=e.id AND e.version=r.latest "
+        "WHERE " + " AND ".join(conditions) + " ORDER BY " + order + " DESC",
+        (*params, *scopes),
+    )
+
+
+def _candidates(db, scopes, needle, verification, part, high, ceiling, filters):
+    """功能名：从近到远查找当前修订。
+    适用条件：查询快照和已授权范围已经固定。
+    子功能：热页先查地址，精确分桶按范围归并，未指定分桶时衔接近期段和词面索引。
     不适用条件：预先截断未核准的命中或跳过读者及状态复核。
     """
     state = verification
+    buckets = record_buckets.ready(db)
     if state and (
         not has_state(db)
         or db.execute("SELECT 1 FROM revisions WHERE state IS NULL LIMIT 1").fetchone()
     ):
-        state = None  # 早期客户端没有维护状态列，仍按真实版本筛选。
-    marks = ",".join("?" for _ in scopes)
-    # 高频词和列表通常只需最近几个页面。用不相交的序号区间保留全量检索语义。
-    floor = max(0, ceiling - _RECENT)
+        state = None
+    scoped = buckets and len(scopes) <= 16
+    calendar = record_buckets.small_calendar(db, scopes, filters) if buckets else ""
+    if calendar or buckets and filters.active and not needle:
+        floor = 0
+    elif scoped:
+        floor = record_buckets.recent_floor(db, scopes, ceiling, _RECENT)
+    else:
+        floor = max(0, ceiling - _RECENT)
     terms = None
     while ceiling:
-        source = "revisions e "
-        order = "e.seq"
-        conditions, params = [], []
-        if terms:
-            source = (
-                "record_terms_v1 CROSS JOIN revisions e ON e.seq=record_terms_v1.rowid "
-            )
-            order = "record_terms_v1.rowid"
-            conditions.append("record_terms_v1 MATCH ?")
-            params.append(terms)
-        conditions.append(order + ">? AND " + order + "<=?")
-        params.extend((floor, ceiling))
-        if state:
-            conditions.append("e.state=?")
-            params.append(state)
-        if needle:
-            conditions.append("instr(e.folded,?)>0")
-            params.append(needle)
-        conditions.extend((f"r.scope IN ({marks})", VISIBLE))
-        yield from db.execute(
-            "SELECT r.id,r.scope,r.identity,r.run,e.entry,e.version,e.folded,e.seq "
-            "FROM "
-            + source
-            + "CROSS JOIN records r ON r.id=e.id AND e.version=r.latest "
-            "WHERE " + " AND ".join(conditions) + " ORDER BY " + order + " DESC",
-            (*params, *scopes),
-        )
+        groups = [(s,) for s in scopes] if scoped and not terms else [scopes]
+        with ExitStack() as stack:
+            streams = [
+                stack.enter_context(
+                    closing(
+                        _partition(
+                            db,
+                            group,
+                            needle,
+                            state,
+                            part,
+                            filters,
+                            floor,
+                            ceiling,
+                            buckets,
+                            terms,
+                            calendar,
+                        )
+                    )
+                )
+                for group in groups
+            ]
+            yield from merge(*streams, key=itemgetter("seq"), reverse=True)
         ceiling, floor = floor, 0
         if ceiling:
             terms = record_terms.match(db, needle, scopes, state, part, ceiling, high)
@@ -135,6 +214,7 @@ class Records:
         )
         self.actor.check(policy)
         self._positions: dict[str, int] = {}
+        self._hot: dict[str, tuple] = {}
 
     def snapshot(self) -> str:
         """功能名：读取受管账本的当前标记。适用条件：固定账户与会话。
@@ -330,6 +410,10 @@ class Records:
         scope: str | None = None,
         part: str | None = None,
         verification: str | None = None,
+        since: str | None = None,
+        through: str | None = None,
+        purpose: str | None = None,
+        date_by: str = "known",
         limit: int = 20,
         offset: int = 0,
         snapshot: str | None = None,
@@ -358,7 +442,19 @@ class Records:
             check(snapshot is None or snapshot == stamp, "stale_snapshot")
             # 仅在当前绑定对象里记少量查询摘要和接下来的行号，不缓存正文或资格。
             needle = query.casefold()
-            page = [stamp, list(scopes), needle, part, verification]
+            filters = Filters(since, through, purpose, date_by)
+            page = [
+                stamp,
+                list(scopes),
+                needle,
+                part,
+                verification,
+                since,
+                through,
+                purpose,
+                date_by,
+            ]
+            cache_key = digest([page, offset, limit])
             ceiling = high
             next_offset = offset + limit
             if offset:
@@ -366,27 +462,42 @@ class Records:
                 if bound is not None:
                     ceiling = bound
                     offset = 0
-            hits = []
-            for row in _candidates(
-                db, scopes, needle, verification, part, high, ceiling
+            addresses = self._hot.get(cache_key)
+            located = _locate(db, addresses, scopes, needle) if addresses else None
+            if located is not None:
+                offset = 0
+            hits, locations = [], []
+            truncated = False
+            for row in (
+                located
+                if located is not None
+                else _candidates(
+                    db, scopes, needle, verification, part, high, ceiling, filters
+                )
             ):
                 identity = identity_of(row)
                 if not available(policy, self.actor, identity):
                     continue
                 if part is not None and part != identity["part"]:
                     continue
-                _, event = checked(db, row, identity=identity, projection=bool(offset))
+                _, event = checked(db, row, identity=identity, projection=True)
                 if event["status"] == "withdrawn":
                     continue
                 if verification is not None and event["status"] != verification:
                     continue
+                if not filters.accepts(event):
+                    continue
                 if offset:
                     offset -= 1
                     continue
+                locations.append((row["seq"], row["version"]))
                 if len(hits) == limit:
-                    if len(self._positions) >= _POSITIONS:
-                        self._positions.pop(next(iter(self._positions)))
-                    self._positions[digest([page, next_offset])] = row["seq"]
-                    return dict(hits=hits, truncated=True, snapshot=stamp)
+                    _remember(self._positions, digest([page, next_offset]), row["seq"])
+                    truncated = True
+                    break
+                if db.markdown:
+                    event = materialize(db, row, identity, event)
                 hits.append(present(identity, event, row["version"]))
-            return dict(hits=hits, truncated=False, snapshot=stamp)
+            if hits and not offset:
+                _remember(self._hot, cache_key, tuple(locations))
+            return dict(hits=hits, truncated=truncated, snapshot=stamp)

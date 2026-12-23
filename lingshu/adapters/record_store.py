@@ -11,7 +11,7 @@ from pathlib import Path
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import Rejected, check
 from ..kernel.records import Reader, available, revision
-from . import originals, record_documents, record_terms
+from . import originals, record_buckets, record_documents, record_terms
 from .durability import ExclusiveFileLock, check_directory, check_local_file
 from .issued_access import LOCK, load_policy
 
@@ -156,6 +156,7 @@ def _create_vault(home, account):
         try:
             db.executescript("BEGIN IMMEDIATE;" + SCHEMA)
             record_terms.create(db)
+            record_buckets.install(db)
             db.execute("INSERT INTO vault VALUES(?,?)", (FORMAT, account))
             db.commit()
         finally:
@@ -251,13 +252,23 @@ def checked(db, row, *, identity=None, projection=False) -> tuple[dict, dict]:
         record_documents.verify_projection(ident, event, row["version"], row["folded"])
         if projection:
             return ident, event
+    return ident, materialize(db, row, ident, event)
+
+
+def materialize(db, row, ident, event):
+    """功能名：在筛选通过后读取受管原文。
+    适用条件：授权与版本投影已在同一事务核验。
+    子功能：解析独立文件并复算版本与字面索引，内嵌旧版沿用原有校验。
+    不适用条件：只按序号或标签取出正文。
+    """
+    if db.markdown:
         event = record_documents.resolve(db.reads, ident, event)
     check(
         digest([ident, event]) == row["version"]
         and folded(event["title"], event["content"]) == row["folded"],
         "integrity",
     )
-    return ident, event
+    return event
 
 
 def current(db, actor: Reader, policy, rid: str, *, include_closed=False, scope=None):
@@ -339,17 +350,21 @@ def append(
         raw=original,
         previous=ref,
     )
-    values = (rid, version, meta, index)
-    if has_state(db):
-        inserted = db.execute(
-            "INSERT INTO revisions(id,version,entry,folded,state) VALUES(?,?,?,?,?)",
-            (*values, entry["status"]),
-        )
+    values = [rid, version, meta, index]
+    fields = ["id", "version", "entry", "folded"]
+    stateful = has_state(db)
+    if stateful:
+        fields.append("state")
+        values.append(entry["status"])
+    if record_buckets.present(db):
+        fields.extend(record_buckets.COLUMNS)
+        values.extend(record_buckets.values(identity, entry))
+    marks = ",".join("?" for _ in values)
+    inserted = db.execute(
+        "INSERT INTO revisions(" + ",".join(fields) + ") VALUES(" + marks + ")", values
+    )
+    if stateful:
         record_terms.extend(db, inserted.lastrowid)
-    else:
-        db.execute(
-            "INSERT INTO revisions(id,version,entry,folded) VALUES(?,?,?,?)", values
-        )
     changed = db.execute(
         "UPDATE records SET latest=? WHERE id=? AND latest IS ?",
         (version, rid, entry["previous"]),

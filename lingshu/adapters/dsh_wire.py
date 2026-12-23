@@ -16,7 +16,20 @@ def _properties(name: str, fields: list[str], *, records=False) -> dict:
     if records:
         if name == "memory_get":
             schema["version"] = {"type": "string"}
-        if name == "memory_write":
+        if name in ("memory_read", "memory_recall"):
+            schema.update(
+                since={"type": "string", "format": "date"},
+                through={"type": "string", "format": "date"},
+                date_by={"type": "string", "enum": ["known", "occurred"]},
+                purpose={"type": "string", "maxLength": 64},
+            )
+        if name in ("memory_write", "memory_edit"):
+            kind = ["string", "null"] if name == "memory_edit" else "string"
+            schema.update(
+                purpose={"type": kind, "maxLength": 64},
+                occurred_on={"type": kind, "format": "date"},
+            )
+        if name in ("memory_write", "memory_read", "memory_recall"):
             schema["part"] = {
                 "type": "string",
                 "enum": ["library", "diary", "contacts"],
@@ -79,14 +92,14 @@ def specifications(
             raise ValueError("capabilities")
         specs = {
             "memory_read": (
-                "按原文查证，未验证项只能作为线索，片段按号读回。",
+                "按原文查证，未验证只作线索。用途精确匹配。日期含首尾，known 为本版记入日（UTC），occurred 为明确发生日。",
                 ["query"],
             ),
             "memory_get": ("按号读原文，可给出版本。旧版只供回看。", ["id"]),
             "memory_next": ("用本连接的短期游标续读。", ["cursor"]),
             "memory_history": ("按号查看受管版本和审阅依据。", ["id"]),
             "memory_recall": (
-                "主动调阅，只选当前已核准的记录。不得据此自动执行。",
+                "主动调阅，只选当前已核准的记录。用途精确匹配，日期默认按本版记入日（UTC）。不得据此自动执行。",
                 ["query"],
             ),
         }

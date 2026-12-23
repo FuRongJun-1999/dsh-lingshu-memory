@@ -575,6 +575,16 @@ test("受管入口只按冻结范围调用，主动调阅不接收未验证材�
   await f.read(a);
   assert.ok(args.includes("--record-scope=project:P") && args.includes("--record-write") && !args.includes("--write"));
   assert.equal(last.name, "mcp__lingshu__memory_read");
+  const schema = f.tools.get("lingshu_read").parameters;
+  assert.deepEqual(schema.required, ["query"]);
+  assert.deepEqual(schema.properties.date_by.enum, ["known", "occurred"]);
+  assert.equal(schema.properties.scope, undefined);
+  assert.equal(schema.properties.purpose.maxLength, 64);
+  assert.equal(f.tools.get("lingshu_write").parameters.properties.occurred_on.format, "date");
+  const request = { query: "青桥", purpose: "验收", since: "2024-01-03", date_by: "occurred" };
+  await f.tools.get("lingshu_read").execute(request, { agent: a });
+  assert.equal(last.name, "mcp__lingshu__memory_read");
+  assert.deepEqual(JSON.parse(last.arguments), request);
   assert.equal(f.tools.has("lingshu_verify"), false);
   assert.equal(f.tools.has("lingshu_recall"), false);
   assert.ok(f.tools.has("lingshu_edit") && f.tools.has("lingshu_withdraw"));

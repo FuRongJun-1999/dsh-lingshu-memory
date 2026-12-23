@@ -262,6 +262,61 @@ class View:
         pool = self._eligible if event is None else self._events.get(event, {})
         return closure(pool, witnesses=witnesses)
 
+    @cached_property
+    def conditional_subjects(self):
+        """功能名：定位可能改变当前视图的适用对象。
+        适用条件：尚未指定对象的查询。
+        子功能：只登记本版可见且有条件的对象，供歧义检查。
+        不适用条件：将条件对象用作登录者身份。
+        """
+        return frozenset(
+            row.subject
+            for row in self.history
+            if row.subject and row.state == "conditional"
+        )
+
+    @cached_property
+    def _filings(self):
+        """功能名：按原件编号定位活跃编目。
+        适用条件：本版已按部件和双时间投影管理记录。
+        子功能：只登记仍在使用的编目卡，不读取其中的身份或用途作为许可。
+        不适用条件：决定编目字段是否合法或用于事实证明。
+        """
+        links = defaultdict(list)
+        for row in self.controls:
+            if row.note.kind == "filing" and row.state == "live" and not row.archived:
+                links[row.note.event].append(row.note.id)
+        return {k: tuple(v) for k, v in links.items()}
+
+    def required_originals(self, ids):
+        """功能名：求一次检索应复核的原件集合。
+        适用条件：结果及待复核组已按当前视图选出。
+        子功能：沿可见的原始依据、反证、争议、前版和例外追溯，编目跟随目标，去重复和循环。
+        不适用条件：由过滤条件切断证据链，或借依赖读出已撤回、未获知或停用部件的内容。
+        """
+        pending = list(ids)
+        check(all(k in self.editions for k in pending), "selection")
+        required, groups = set(), set()
+        while pending:
+            k = pending.pop()
+            if k in required or k not in self.editions:
+                continue
+            row = self.editions[k]
+            required.add(k)
+            required.update(self._filings.get(k, ()))
+            pending.extend(row.note.references)
+            group = self.disputes.get(k)
+            if group and group not in groups:
+                groups.add(group)
+                pending.extend(group)
+            if row.predecessor:
+                pending.append(row.predecessor)
+            if row.override_of:
+                pending.append(row.override_of)
+            if k in self.proofs:
+                pending.extend(self.proofs[k].objections)
+        return required
+
     def direct_sources(self, ids):
         """功能名：按来源去重计算直接原件数。
         适用条件：一批编号已经通过当前视图选择。

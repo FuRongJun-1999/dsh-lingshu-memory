@@ -242,6 +242,48 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("#vm-items")).to_contain_text("没有符合条件的记录")
         self.assertEqual(db.search()["hits"], [])
 
+    def test_managed_date_and_purpose(self):
+        """功能名：用目录交叉筛选受管记忆。
+        适用条件：真实本机页面、合成账户和已登记标签。
+        子功能：添加、两种日期、精确用途、小屏展示和明确清除字段。
+        不适用条件：把标签当作认证或自动生成核准。
+        """
+        db, _, _, _ = self.managed_preview()
+        self.q("[data-vm=add]").click()
+        self.q("[name=title]").fill("河岸记录")
+        self.q("[name=purpose]").fill("安全复核")
+        self.q("[name=occurred_on]").fill("2024-02-29")
+        self.q("[name=content]").fill("核对完成后再标记")
+        self.q("#vm-box [type=submit]").click()
+        expect(self.q("#vm-detail")).to_contain_text("安全复核")
+        self.q("#vm-conditions summary").click()
+        self.q("#vm-since").fill("2024-02-29")
+        self.q("#vm-through").fill("2024-02-29")
+        self.q("#vm-purpose").fill("安全复核")
+        self.q(".vm-apply button[type=submit]").click()
+        expect(self.q("#vm-items")).to_contain_text("没有符合条件的记录")
+        self.q("#vm-conditions summary").click()
+        self.q("#vm-date-by").select_option("occurred")
+        self.q(".vm-apply button[type=submit]").click()
+        expect(self.q(".vm-row")).to_have_count(1)
+        expect(self.q(".vm-row")).to_contain_text("2024-02-29")
+        expect(self.q("#vm-detail")).to_contain_text("安全复核")
+        self.page.set_viewport_size({"width": 360, "height": 760})
+        self.q("#vm-conditions summary").click()
+        self.assertTrue(
+            self.q("#vm-search").evaluate("e => e.scrollWidth <= e.clientWidth")
+        )
+        self.q("[data-vm=reset-conditions]").click()
+        expect(self.q(".vm-row")).to_have_count(2)
+        self.q(".vm-row").first.click()
+        self.q("[data-vm=edit]").click()
+        expect(self.q("[name=purpose]")).to_have_value("安全复核")
+        self.q("[name=purpose]").fill("")
+        self.q("#vm-box [type=submit]").click()
+        expect(self.q("#vm-detail")).to_contain_text("2024-02-29")
+        expect(self.q("#vm-detail")).not_to_contain_text("安全复核")
+        self.assertFalse(db.search(purpose="安全复核")["hits"])
+
     def test_managed_concurrent_edits(self):
         """功能名：解决草稿与授权的并发变化。适用条件：已打开表单。
         子功能：冲突保留输入，授权变更清空。不适用条件：回收用户已经另存的原文。

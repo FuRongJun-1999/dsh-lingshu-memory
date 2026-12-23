@@ -21,6 +21,20 @@ function layout() {
             <button type="submit" title="搜索" aria-label="搜索">${i('arrow')}</button></div>
           <div class="vm-facets"><label>${i('folder',16)}<select id="vm-scope" aria-label="读取范围"></select>${i('down',14)}</label>
             <label>${i('box',16)}<select id="vm-part" aria-label="记忆分类"><option value="">全部分类</option>${choices(Object.entries(parts))}</select>${i('down',14)}</label></div>
+          <details id="vm-conditions">
+            <summary><span>日期与用途</span><small id="vm-applied">不限</small>${i('down',14)}</summary>
+            <div class="vm-criteria">
+              <label>日期依据<select id="vm-date-by">
+                <option value="known">本版记入日 · UTC</option>
+                <option value="occurred">事件发生日</option>
+              </select></label>
+              <label>用途<input id="vm-purpose" maxlength="64" autocomplete="off" placeholder="精确匹配"></label>
+              <label>起始日<input type="date" id="vm-since" min="0001-01-01" max="9999-12-31"></label>
+              <label>截止日<input type="date" id="vm-through" min="0001-01-01" max="9999-12-31"></label>
+            </div>
+            <div class="vm-apply"><button type="button" class="vm-link" data-vm="reset-conditions">清除条件</button>
+              <button type="submit" class="vm-primary">应用筛选</button></div>
+          </details>
           <p id="vm-upgrade" role="status" hidden>旧格式仅可查阅。请持有人先备份整个目录，再在副本上运行 <code>lingshu1 originals managed plan</code>。</p>
           <div class="vm-filters" role="group" aria-label="验证状态">
             <button type="button" data-vm="filter" value="" aria-pressed="true">全部</button>
@@ -48,6 +62,10 @@ function fields(action, current, writable, scope, part) {
       `<div class="vm-pair"><label>保存范围<select name="scope" required>${choices([['','请选择范围'], ...writable.map(s => [s, scopeLabel(s)])], writable.includes(scope) ? scope : writable.length === 1 ? writable[0] : '')}</select></label>
         <label>分类<select name="part">${choices(Object.entries(parts), part || 'diary')}</select></label></div>`}
       <label>标题<input name="title" maxlength="96" required value="${h(row?.title)}"></label>
+      <div class="vm-pair">
+        <label>事件发生日（可选）<input type="date" name="occurred_on" min="0001-01-01" max="9999-12-31" value="${h(row?.occurred_on)}"></label>
+        <label>用途（可选）<input name="purpose" maxlength="64" placeholder="如 项目验收" value="${h(row?.purpose)}"></label>
+      </div>
       <label>正文<textarea name="content" rows="7" required maxlength="16000"></textarea></label>
       <p>保存后为未验证，仅供查证。请勿记录密钥或密码。</p>`;
   }
@@ -69,6 +87,8 @@ function mountManaged() {
   const $ = s => document.querySelector(s);
   const input = $('#vm-search input'), scope = $('#vm-scope'), part = $('#vm-part');
   const panel = $('#vm-detail'), list = $('#vm-items'), box = $('#vm-box'), toast = $('.vm-toast');
+  const conditions = $('#vm-conditions');
+  let filters = {};
   const compact = window.matchMedia('(max-width: 820px)');
   let active = true, serial = 0, state, item, history = [], writable = [], offset = 0;
   let view = 'get', status = '', noteTimer, polling = false, submitting = false, refreshOnClose = false, tick;
@@ -182,7 +202,7 @@ function mountManaged() {
     if (!active || submitting) return;
     const epoch = ++serial;
     const args = { query: input.value.trim(), scope: scope.value || null, part: part.value || null,
-      verification: status || null, offset: next };
+      verification: status || null, ...filters, offset: next };
     if (next) args.snapshot = state?.snapshot;
     state = item = null;
     history = [];
@@ -242,6 +262,15 @@ function mountManaged() {
       e.preventDefault();
       if (submitting || !active || !box.open || form.querySelector('[type=submit]').disabled) return;
       const data = { token, ...Object.fromEntries(new FormData(form)) };
+      if (action === 'add' || action === 'edit') {
+        data.purpose = data.purpose.trim();
+        for (const field of ['purpose', 'occurred_on']) {
+          if (!data[field]) {
+            if (action === 'edit' && target[field]) data[field] = null;
+            else delete data[field];
+          }
+        }
+      }
       if (action !== 'add') Object.assign(data, { id: target.id, expected: target.version, scope: target.scope });
       submitting = true;
       form.querySelectorAll('button').forEach(b => { b.disabled = true; });
@@ -260,7 +289,7 @@ function mountManaged() {
         if (!active) return;
         if (['stale_snapshot','state','token_conflict'].includes(failure.code)) {
           changed(form);
-        } else if (['content','basis','evidence','invalid','clock','version'].includes(failure.code)) {
+        } else if (['content','basis','evidence','invalid','clock','version','date','purpose'].includes(failure.code)) {
           form.querySelectorAll('button').forEach(b => { b.disabled = false; });
           error.textContent = failure.code === 'clock' ? '请核对本机时间，不能倒序写入。' :
             '请核对输入。标题不能有首尾空白，证据须独立于本条编号。';
@@ -278,9 +307,48 @@ function mountManaged() {
     document.querySelectorAll('[data-vm="filter"]').forEach(b => b.setAttribute('aria-pressed', String(b.value === status)));
   }
 
+  /** 功能名：应用受管目录条件。适用条件：用户提交或清除筛选。
+   * 子功能：闭合日期范围，明确记录日和发生日，独立保存已应用条件以供翻页。不适用条件：更改身份。 */
+  function applyConditions(reset = false) {
+    const first = $('#vm-since'), last = $('#vm-through'), use = $('#vm-purpose'), by = $('#vm-date-by');
+    if (reset) {
+      first.value = last.value = use.value = '';
+      by.value = 'known';
+    }
+    if (first.value && last.value && first.value > last.value) {
+      conditions.open = true;
+      last.focus();
+      notify('截止日应在起始日当天或之后。');
+      return false;
+    }
+    filters = {};
+    const text = [];
+    if (first.value || last.value) {
+      filters.date_by = by.value;
+      if (first.value) filters.since = first.value;
+      if (last.value) filters.through = last.value;
+      const span = first.value === last.value ? first.value :
+        (first.value || '最早') + ' 至 ' + (last.value || '不限');
+      text.push((by.value === 'known' ? '记入 · UTC ' : '发生 ') + span);
+    }
+    if (use.value.trim()) {
+      filters.purpose = use.value.trim();
+      text.push(filters.purpose);
+    }
+    const summary = $('#vm-applied');
+    summary.textContent = text.join(' / ') || '不限';
+    summary.title = summary.textContent;
+    if (conditions.open) {
+      conditions.open = false;
+      conditions.querySelector('summary').focus();
+    }
+    return true;
+  }
+
   /** 功能名：重置筛选。适用条件：清空或新增。子功能：重置查询及分类。不适用条件：修改权限。 */
   function clear() {
     input.value = scope.value = part.value = '';
+    applyConditions(true);
     filter('');
   }
 
@@ -315,7 +383,7 @@ function mountManaged() {
     finally { polling = false; }
   }
 
-  $('#vm-search').onsubmit = ev => { ev.preventDefault(); refresh(); };
+  $('#vm-search').onsubmit = ev => { ev.preventDefault(); if (applyConditions()) refresh(); };
   input.onsearch = () => { if (!input.value) refresh(); };
   scope.onchange = part.onchange = () => refresh();
   box.oncancel = e => { if (submitting) e.preventDefault(); };
@@ -334,6 +402,7 @@ function mountManaged() {
     if (op === 'filter') { filter(el.value); refresh(); }
     if (op === 'refresh') refresh();
     if (op === 'clear') { clear(); refresh(); }
+    if (op === 'reset-conditions') { applyConditions(true); refresh(); }
     if (!state) return;
     if (op === 'select') show(state.hits[Number(el.dataset.row)].id, 'get', undefined, true);
     if (op === 'next') refresh(offset + 12);

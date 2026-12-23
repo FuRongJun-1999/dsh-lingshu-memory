@@ -4,7 +4,7 @@ from hashlib import sha256
 
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check
-from . import record_documents, record_terms
+from . import record_buckets, record_documents, record_terms
 from .record_store import FORMAT, folded, has_state, transaction
 
 
@@ -91,6 +91,12 @@ def _inspect(db, account, *, rebuild=False, converting=False):
         "integrity",
     )
     terms = record_terms.coverage(db)
+    had_routes = record_buckets.present(db)
+    routes_ready = had_routes and record_buckets.ready(db)
+    route_columns = ("," + ",".join(record_buckets.COLUMNS)) if had_routes else ""
+    stale_routes = 0
+    if rebuild:
+        record_buckets.install(db)
     had_column = has_state(db)
     had_index = any(
         x[1] == "by_state" for x in db.execute("PRAGMA index_list(revisions)")
@@ -111,7 +117,9 @@ def _inspect(db, account, *, rebuild=False, converting=False):
         cursor = db.execute(
             "SELECT seq,version,entry,folded,"
             + state
-            + " AS cached FROM revisions WHERE id=? ORDER BY seq",
+            + " AS cached"
+            + route_columns
+            + " FROM revisions WHERE id=? ORDER BY seq",
             (doc["id"],),
         )
         for row in cursor:
@@ -138,6 +146,18 @@ def _inspect(db, account, *, rebuild=False, converting=False):
                 db.execute(
                     "UPDATE revisions SET entry=? WHERE seq=?", (encoded, row["seq"])
                 )
+            address = record_buckets.values(ident, event)
+            aligned = (
+                had_routes and tuple(row[k] for k in record_buckets.COLUMNS) == address
+            )
+            stale_routes += not aligned
+            if rebuild and (not aligned or converting):
+                if had_routes and row["route_scope"] is not None:
+                    db.execute(
+                        "UPDATE revisions SET route_scope=NULL WHERE seq=?",
+                        (row["seq"],),
+                    )
+                record_buckets.update(db, row["seq"], address)
             if rebuild and stale:
                 db.execute(
                     "UPDATE revisions SET folded=?,state=? WHERE seq=?",
@@ -160,10 +180,12 @@ def _inspect(db, account, *, rebuild=False, converting=False):
         db.execute("CREATE INDEX IF NOT EXISTS by_state ON revisions(state,seq DESC)")
         db.execute("REINDEX by_state")
         record_terms.rebuild(db)
+        check(record_buckets.ready(db), "integrity")
     clean = (
         had_column
         and had_index
         and not (stale_rows or stale_heads)
+        and (not had_routes or (routes_ready and not stale_routes))
         and terms in ("ready", "unavailable")
     )
     return dict(
@@ -176,6 +198,14 @@ def _inspect(db, account, *, rebuild=False, converting=False):
         missing_column=not had_column,
         missing_index=not had_index,
         terms_before=terms,
+        buckets_before=(
+            "missing"
+            if not had_routes
+            else "ready"
+            if routes_ready and not stale_routes
+            else "stale"
+        ),
+        stale_buckets=stale_routes,
     )
 
 
