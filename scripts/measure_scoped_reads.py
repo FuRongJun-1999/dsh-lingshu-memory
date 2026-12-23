@@ -234,7 +234,7 @@ def conditions():
         "no-purpose": dict(purpose="未登记用处"),
         "no-authority": dict(scope="session:r", purpose="校对"),
         "missing": dict(since="2021-10-01", through="2021-10-01"),
-        "sparse": dict(
+        "sparse-filter": dict(
             first,
             purpose="项目验收",
             through="2024-04-03",
