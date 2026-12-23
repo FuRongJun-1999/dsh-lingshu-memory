@@ -160,6 +160,30 @@ flowchart LR
 | `lingshu.adapters.journal.FileStore._read` | 以错误锚点重开，并运行回退到撤回前备份的用例 | 均拒绝改接无法延续的版本 |
 | `lingshu.adapters.journal.FileStore.read` | 检查合并查询的文件端口读取次数，并注入交付前变更 | 稳定批次两次读取，变更批次要求重查 |
 
+### Markdown 原件与 SQLite 提交目录
+
+工程版 `dev13` 的同一道查询还要经过下列 17 个函数。使用上方第一条命令核对实际调用名，用 `python -B -m unittest discover -s tests -p "test_markdown*.py"` 核对文件、迁移与拒绝路径。源代码见[提交目录](../lingshu/adapters/journal_documents.py)和[原件读写](../lingshu/adapters/originals.py)。
+
+| 函数 | 验证方式 | 运行表现 |
+|---|---|---|
+| `lingshu.adapters.journal_documents.restore` | 从三批清单恢复并逐字回放旧格式 | 新目标能找到，重组的个人账本与迁移前字节一致 |
+| `lingshu.adapters.journal_documents._refs` | 在完整输入、首读额度不足两种情况下重开 | 全额能读，超额在取原文前报告 input_budget |
+| `lingshu.adapters.journal_documents._marker` | 改掉清单字段，追加空格后再查 | 不接受不规范的清单 |
+| `lingshu.adapters.journal_documents._database` | 用同一工作台、错误范围及缺失目录表分别重开 | 同范围读回，异范围或缺表停止 |
+| `lingshu.adapters.journal_documents._entry` | 把 SQLite 的元数据换成等长空字节 | 已打开的工作台也拒绝交付 |
+| `lingshu.adapters.journal_documents._load_batch` | 交错保存中文、换行、表情和空格后重开 | 正文原样恢复，文件头没有混入原话 |
+| `lingshu.adapters.journal_documents._pieces` | 同时写日记、来源原话、订正和撤回原话 | 生成四份可核对的文件，撤回状态保留 |
+| `lingshu.adapters.journal_documents._warm` | 缓存命中后分别改文件和元数据 | 两类错误均被检出，未复用损坏的快照 |
+| `lingshu.adapters.originals.ReadTree.__init__` | 用同一资料库建立不同读会话 | 每次从当前目录重新检查 |
+| `lingshu.adapters.originals.ReadTree.locate` | 用已登记的分类和摘要查找原件 | 从对应分类与两位分片取得本次文件 |
+| `lingshu.adapters.originals.ReadTree.finish` | 同一批次复用目录，再把受检目录换成同名副本 | 正常目录可交付，目录身份改变则中止 |
+| `lingshu.adapters.originals._validate` | 给出上级目录、非法摘要和错误长度 | 均拒绝定位 |
+| `lingshu.adapters.originals._private` | 增加硬链接，Linux 另加组读权限和链接目录 | 对应路径被拒绝，未返回正文 |
+| `lingshu.adapters.originals._read_bytes` | 正文等长替换后恢复原修改时间 | 摘要不符，即使时间与长度相同仍拒绝 |
+| `lingshu.adapters.originals.read` | 删除合成副本中的目标路径再原样恢复 | 失去原件时停止，恢复后相同问题可查 |
+| `lingshu.adapters.originals.recheck` | 重复查询后更换一份 Markdown | 不能以清单相同为由跳过复读 |
+| `lingshu.adapters.originals._verify_group` | 同批核对多份原件，改动其中一份 | 本轮交付整体停止，恢复后九份依据仍完整 |
+
 ## 七　交付原件时要带哪些信息
 
 [打开本节源码](../lingshu/plugins/context.py)

@@ -4,9 +4,11 @@
 
 **从一张图找回一件事。** 日记保存经历，图书馆整理方法和结论，联系人记录人物与约定。在全景里选「周报交接」，就能同时看到昨天的承诺、今天的回执和交付依据。
 
-灵枢为 AI Agent 提供可追溯、可复核的本地长期记忆。旧版 Markdown 原件可直接阅读、搜索和比对。获准迁入的记录保留原始字节，默认标为「未验证」。持有读权的人可以回查原话、版本与复核依据。只有核准过的当前版本才有资格参加受管自动调阅。
+灵枢为 AI Agent 提供可追溯、可复核的本地长期记忆。工程版把原文分版写入独立的 Markdown 文件，SQLite 管理索引、版本与回执。获准迁入的旧版 Markdown 保留原始字节，默认标为「未验证」。持有读权的人可以回查原话、版本与复核依据。只有核准过的当前版本才有资格参加受管自动调阅。
 
-门户提供 **1.0.6.dev12 试测版**。工程主线增加了[受管索引与规模实测](docs/MANAGED_SEARCH.md)。在 10 万条常规合成记忆里查找第 7 条的单号，Windows 查询中位数从 84.98 降至 5.07 毫秒。库文件增大约 14%，低重复长文的占用和写入代价更高。此改动尚未打入 dev12 下载包。
+**工程主线 1.0.6.dev13**　[查找 Markdown 原件与升级已有的 1.0 资料库](docs/MARKDOWN_ORIGINALS.md) · [受管检索索引](docs/MANAGED_SEARCH.md) · [1 万、10 万条同机对照](docs/MARKDOWN_ORIGINALS.md#同机对照)。门户提供的 dev12 试测包仍使用原有内联格式。请保留完整备份，先在停写副本上预演。旧格式可查阅，升级后才能用新版写入。
+
+在 Windows 的 10 万条合成受管记忆上，查一个早期单号的中位耗时从 5.13 增至 5.22 毫秒，返回 20 条常见词结果从 3.58 增至 5.59 毫秒。整库核验从 3.94 增至 11.54 秒。个人画布仍按整库核对，开销另计。
 
 **使用手册** · [看图上手](docs/MEMORY_ATLAS.md) · [查看可信状态](docs/SINGLE_JOURNAL.md#在画布上查看可信状态) · [工作记忆树](docs/WORKING.md) · [经历核对](docs/EPISODES.md) · [计划日历](docs/PLANNER.md) · [分类目录](docs/MEMORY_CATALOG.md) · [笔记与续接](docs/MEMORY_NOTEBOOK.md) · [人物经历树](docs/PERSON_LIFE.md) · [联系人关系网](docs/CONTACT_NETWORK.md) · [架构与调用图](docs/ARCHITECTURE_1.0.md) · [复跑验证](docs/STUDIO_EVIDENCE.md)
 
@@ -36,13 +38,13 @@
 
 **需要决定谁能读写、谁能复核**　安装 Python 包后打开[独立本机授权台](docs/LOCAL_ACCESS.md)。持有人在网页登记记忆主体、实际执行人和会话权限，核对影响范围后在启动终端裁决。可用空目录先练习。接管存量账户、重新绑定 DSH 都需要单独办理。
 
-**需要按身份读写或试迁旧原件**　使用 Python 包的[受管工作台](docs/MANAGED_MEMORY.md#在受管工作台查原件)。它与 [DSH 受管入口](docs/DSH_MIGRATION.md#受管原件入口)共用一份 `managed.sqlite3`。按[受管账户说明](docs/MANAGED_MEMORY.md)绑定身份，再按[旧原件迁入](docs/MANAGED_IMPORT.md)试迁。
+**需要按身份读写或试迁旧原件**　使用 Python 包的[受管工作台](docs/MANAGED_MEMORY.md#在受管工作台查原件)。它与 [DSH 受管入口](docs/DSH_MIGRATION.md#受管原件入口)共用受管账户的 `managed.sqlite3` 和 `originals/`。按[受管账户说明](docs/MANAGED_MEMORY.md)绑定身份，再按[旧原件迁入](docs/MANAGED_IMPORT.md)试迁。
 
 **体验个人画布和工作记忆**　使用下方个人资料库。两种目录的权限模型不同，不自动同步或混写。
 
 ## 个人资料库的三个入口
 
-当前源码的[统一账本与旧库导入](docs/SINGLE_JOURNAL.md)以工作台的 `journal.json` 为准。桌面打开同一目录，命令行和 Codex 指向它。第一次创建才运行第一行。最后一行需要安装当前源码的 Codex 可选依赖。
+[个人资料库](docs/SINGLE_JOURNAL.md)用 `journal.json` 发布清单，首次非空提交后还需 `journal.sqlite3` 和对应的 `originals/`。桌面、命令行和 Codex 都指向同一完整目录。第一次创建才运行第一行。最后一行需要安装当前源码的 Codex 可选依赖。
 
 ```bash
 python -m lingshu init --workspace ./my-library
@@ -93,7 +95,7 @@ python -X utf8 -B -m lingshu studio --open
 
 [从一句话到可复用的方法](docs/MEMORY_STUDIO.md) · **[人物经历树图解](docs/PERSON_LIFE.md)** · [经历树接口](docs/PERSON_LIFE_API.md) · **[联系人关系网图解](docs/CONTACT_NETWORK.md)** · [关系网接口](docs/CONTACT_NETWORK_API.md) · **[六步记忆演化图解](docs/MEMORY_EVOLUTION.md)** · [演化接口](docs/MEMORY_EVOLUTION_API.md) · [内核与插件接口](docs/KERNEL_PLUGINS.md) · [查证原话、自动联想与日期核对](docs/CHAT_RECALL.md) · [逐项功能对照](docs/STUDIO_COVERAGE.md) · [实验与复跑](docs/STUDIO_EVIDENCE.md)
 
-在独立环境运行 `python -m pip install .` 后，可用 `lingshu-desktop` 打开选择窗口，或用 `lingshu studio --open` 进入练习。当前版本为 `1.0.6.dev12`，Windows 便携包无需另装 Python。**请先关闭旧程序并备份资料库，在副本上试用。** 首次保存[经历核对](docs/EPISODES.md)或新版工作说明后，请使用 `dev9` 及更新版本。首次固定工作位置后，`dev7` 及更早版本无法读取新库。首次写入日程后，`dev6` 及更早版本无法读取新库。保存第一张[交接核对单](docs/CODEX_CHECKLIST.md)后，`dev5` 及更早版本无法读取新库。停用不会恢复旧格式。`dev3` 和 `dev4` 使用相同的工作台格式。首次写入笔记或阅读位置后，`1.0.6.dev2` 无法解析新记录。
+在独立环境运行 `python -m pip install .` 后，可用 `lingshu-desktop` 打开选择窗口，或用 `lingshu studio --open` 进入练习。门户 Windows 便携包无需另装 Python。**不要把已转为 Markdown 的库交给旧程序。** 下列说明只用于核对转存前的历史格式。 首次保存[经历核对](docs/EPISODES.md)或新版工作说明后，请使用 `dev9` 及更新版本。首次固定工作位置后，`dev7` 及更早版本无法读取新库。首次写入日程后，`dev6` 及更早版本无法读取新库。保存第一张[交接核对单](docs/CODEX_CHECKLIST.md)后，`dev5` 及更早版本无法读取新库。停用不会恢复旧格式。`dev3` 和 `dev4` 使用相同的工作台格式。首次写入笔记或阅读位置后，`1.0.6.dev2` 无法解析新记录。
 
 > **请先用示例**　关闭本机服务会清空示例。要保留本地数据，请按教程另建专用目录。工作台为单人本机明文预览，仅按确认计划离线导入符合条件的旧库原件，不自动调用模型或外发消息。宿主身份核验、掉电恢复、多机同步和生产运行时均未验收。
 

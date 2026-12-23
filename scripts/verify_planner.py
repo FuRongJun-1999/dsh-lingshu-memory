@@ -361,8 +361,9 @@ def delivery():
                 "external byte comparison",
             )
         require(cli("status")["head"] == head, "stable head")
-        saved = (space / "journal.json").read_bytes()
-        require(b"2027-01-01" not in saved, "no attachment")
+        for file in space.rglob("*"):
+            if file.is_file():
+                require(b"2027-01-01" not in file.read_bytes(), "no attachment")
         print(f"delivery PASS | {count} processes | 5 independent samples | 2 refusals")
 
 

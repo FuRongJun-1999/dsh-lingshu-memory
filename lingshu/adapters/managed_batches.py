@@ -9,6 +9,7 @@ from hashlib import sha256
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check, key
 from ..kernel.records import available
+from . import record_documents
 from .frozen import Member, checked as original
 from .record_store import append, checked, transaction
 
@@ -202,8 +203,9 @@ class Plan:
                     "FROM records r JOIN revisions e ON r.id=e.id WHERE r.id=? ORDER BY e.seq LIMIT 1",
                     (rid,),
                 ).fetchone()
-                check(row is not None and row["original"] is not None, "missing_record")
-                actual, entry = checked(row)
+                check(row is not None, "missing_record")
+                actual, entry = checked(db, row)
+                raw = record_documents.source(db, actual, row["original"])
                 check(
                     actual == ident
                     and entry["action"] == "import"
@@ -213,7 +215,7 @@ class Plan:
                     and entry["stamp"] == actor.stamp
                     and entry["status"] == "unverified"
                     and entry["review"] is None
-                    and item.data(row["original"]).items() <= entry.items(),
+                    and item.data(raw).items() <= entry.items(),
                     "mismatch",
                 )
                 version = row["version"]

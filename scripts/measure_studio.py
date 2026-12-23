@@ -13,7 +13,8 @@ from math import ceil
 from pathlib import Path
 from time import perf_counter_ns
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+if not sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lingshu.adapters.journal import FileStore
 from lingshu.demo import ZONE
@@ -115,11 +116,18 @@ def measure(size, samples):
             lambda: canonical(session.request({"op": "state"})).encode("utf8"), samples
         )
         check(store.read().head == current, "unexpected_write")
+        db = store.path.parent / "journal.sqlite3"
+        index_bytes = db.stat().st_size if db.exists() else 0
+        docs = [p.stat().st_size for p in (store.path.parent / "originals").rglob("*.md")]
         return {
             "messages": size,
             "samples": samples,
             "ms": results,
             "journal_bytes": store.path.stat().st_size,
+            "sqlite_bytes": index_bytes,
+            "md_files": len(docs),
+            "md_bytes": sum(docs),
+            "total_bytes": store.path.stat().st_size + index_bytes + sum(docs),
             "state_bytes": len(result),
             "hit_count": len(found.hits),
             "selected_body_bytes": found.bytes_used,

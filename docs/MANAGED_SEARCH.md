@@ -1,6 +1,6 @@
 # 受管记忆的索引与检索
 
-这一页对应 dev12 发布后的工程主线。范围限于本机受管账户的 `managed.sqlite3`。个人画布的 `journal.json` 与对话选材策略另有各自的路径。
+本页说明受管检索与建立索引时的历史基线。dev13 已在此基础上使用[独立 Markdown 原件](MARKDOWN_ORIGINALS.md)，新旧格式的速度与占用见[同机对照](MARKDOWN_ORIGINALS.md#同机对照)。个人画布与对话选材另有各自的路径。
 
 ## 查得快，还要能回到原件
 
@@ -17,7 +17,7 @@
 
 新建账户在 SQLite 支持内置 FTS5 三字符分词时自动建索引。每满 64 个连续修订，在同一个写事务里更新一次。读路径涵盖尚未编目的尾段。保留 SQLite 原有的页缓存设置和 `synchronous=FULL`。无额外模型、向量或外部检索服务。
 
-原有 dev12 账户可直接读。需要加速时，先保留一致备份，在维护时段由已指定的整户维护者执行[核对与重建](MANAGED_IMPORT.md#受管目录慢时如何核对)。普通读取不会建表。重建先核对原件和版本链，最后一起提交。预留临时空间给索引和事务日志。旧程序补写后仍可查找，覆盖不足时退回扫描。
+原有账户可由新版直接查阅，写入和重建前须[显式转换副本](MARKDOWN_ORIGINALS.md#受管账户)。需要加速时，先保留一致备份，在维护时段由已指定的整户维护者执行[核对与重建](MANAGED_IMPORT.md#受管目录慢时如何核对)。普通读取不会建表。重建先核对原件和版本链，最后一起提交。预留临时空间给索引和事务日志。禁止新旧程序混写。可选索引不可用时退回扫描。
 
 | `maintain` 的 `terms_before` | 检查到的情况 | 处理 |
 | --- | --- | --- |
@@ -26,7 +26,7 @@
 | `stale` | 缺行或末端落后 | 在维护窗口核对并重建 |
 | `unavailable` | 环境缺少可用的分词模块 | 继续扫描，换到支持的环境再检查 |
 
-索引只保存词项和行号，仍属明文账户的一部分。日常检索只检查覆盖末端，无法发现中段缺行。维护检查逐行核对编号，无法识别行号齐全但词项错误的情况。遇到文件损坏或异常漏检，请暂停使用并核对备份。撤回限制后续访问，不承诺从磁盘抹除词项和历史。
+全文候选表保存词项和行号。SQLite 的 `folded` 列还保存折叠后的标题与正文，同样受明文账户的全部限制。交付时复核 Markdown 原件。日常检索只检查覆盖末端，无法发现中段缺行。维护检查逐行核对编号，无法识别行号齐全但词项错误的情况。遇到文件损坏或异常漏检，请暂停使用并核对备份。撤回限制后续访问，不承诺从磁盘抹除词项和历史。
 
 ## 验证方式
 
@@ -40,7 +40,7 @@ python -X utf8 -B -m scripts.measure_managed --rows 10000 --rounds 7 --varied
 python -X utf8 -B -m scripts.measure_managed --rows 100000 --rounds 11 --varied
 ```
 
-基线为 [dev12 工程提交](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/8bff18b1569c6d140838b8544bf329b94f2889e4)。要在同一台机器上对照，另用只安装了 [dev12 wheel](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.0.6.dev12) 的虚拟环境，在当前源码根目录执行 `python -I -X utf8 -B scripts/measure_managed.py --rows 10000 100000 --rounds 31`。隔离模式会从环境加载旧实现，使用同一份测量脚本。按规模和分布比对 `checksum`，再看耗时。
+以下历史读数比较的是 [4f16bd5](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/4f16bd57a6b574bac19a8c792fe9dc7e3f907b23) 的索引改动，复现时在该提交运行脚本。基线为 [dev12 工程提交](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/8bff18b1569c6d140838b8544bf329b94f2889e4)。要在同一台机器上对照，另用只安装了 [dev12 wheel](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.0.6.dev12) 的虚拟环境，在当前源码根目录执行 `python -I -X utf8 -B scripts/measure_managed.py --rows 10000 100000 --rounds 31`。隔离模式会从环境加载旧实现，使用同一份测量脚本。按规模和分布比对 `checksum`，再看耗时。
 
 脚本固定业务时间和合成内容，通过 `Records.submit` 逐笔写入、订正、核验与撤回，实际用时由单调时钟计量。每类查询预热一次，此后每轮打乱顺序。去掉随机游标，对整页原文、次序、状态、快照和截断标记做摘要核对。DSH 项从 `RecordChannel` 进入，不含宿主启动和模型调用。重建后再做同题核对。
 

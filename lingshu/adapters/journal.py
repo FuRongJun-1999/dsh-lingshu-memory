@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 import os
 import threading
 import warnings
 from pathlib import Path
 
+from . import journal_documents
 from .durability import (
     ExclusiveFileLock,
     atomic_write_text,
@@ -79,6 +81,8 @@ def workspace_notice(directory: Path) -> str:
         for path in (
             directory,
             directory / "journal.json",
+            directory / journal_documents.FILE,
+            directory / "originals",
             directory / "search-activity.json",
         ):
             try:
@@ -113,19 +117,27 @@ def _decode(path, scope, cached=None, *, budget: ReadBudget | None = None):
             blob = f.read(size)
             check(len(blob) == size == os.fstat(f.fileno()).st_size, "integrity")
     check(len(blob) <= MAX_BYTES, "journal_limit")
-    if cached is not None and blob == cached[0]:
-        return cached
     try:
-        log = Ledger.load(
-            blob.decode("utf8"),
-            scope,
-            max_changes=budget.max_changes if budget else None,
+        return journal_documents.restore(
+            path.parent, blob, scope, cached, budget, MAX_BYTES
         )
-    except (ValueError, TypeError, OverflowError, RecursionError) as exc:
-        if isinstance(exc, Rejected) and str(exc) in ("scope", "input_budget"):
+    except (
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        OverflowError,
+        RecursionError,
+    ) as exc:
+        if isinstance(exc, Rejected) and str(exc) in (
+            "scope",
+            "input_budget",
+            "journal_limit",
+            "original_permissions",
+            "original_unavailable",
+        ):
             raise
         raise Rejected("integrity") from exc
-    return blob, log
 
 
 def check_layout(directory):
@@ -134,6 +146,7 @@ def check_layout(directory):
     子功能：拒绝旧标记、旧清单或混合目录。
     不适用条件：不猜测身份或自动迁移。
     """
+    check(not os.path.lexists(directory / "managed.sqlite3"), "managed_workspace")
     for marker in ("manifest.json", "store.json", "nodes", "locks"):
         try:
             (directory / marker).lstat()
@@ -148,7 +161,7 @@ def inspect_head(directory, scope):
     子功能：核对格式、范围及历史，返回供正式开库复查的摘要。
     不适用条件：不持锁，不能仅凭这次读数交付资料。
     """
-    return _decode(Path(directory) / "journal.json", scope)[1].head
+    return _decode(Path(directory) / "journal.json", scope).log.head
 
 
 LOCAL_SCOPE = Scope("local", "owner")
@@ -221,7 +234,17 @@ class FileStore:
         with self.lock:
             check_local_file(self.path)
             if create:
-                check(not self.path.exists(), "already_initialized")
+                check(
+                    not any(
+                        os.path.lexists(root / name)
+                        for name in (
+                            "journal.json",
+                            journal_documents.FILE,
+                            "originals",
+                        )
+                    ),
+                    "already_initialized",
+                )
                 self._save(Ledger(scope))
             self._read(budget=opening_budget)
 
@@ -232,16 +255,83 @@ class FileStore:
         不适用条件：发现回退或换支时不能私自接受新的历史。
         """
         pair = _decode(self.path, self.scope, self._cached, budget=budget)
-        if pair is self._cached:
-            return pair[1]
-        blob, log = pair
-        pin = self._cached[1].head if self._cached is not None else self._checkpoint
-        check(pin is None or log.includes(pin), "history_changed")
-        self._cached = (blob, log)
-        return log
+        pin = self._cached.log.head if self._cached is not None else self._checkpoint
+        check(pin is None or pair.log.includes(pin), "history_changed")
+        check(
+            not self._cached or self._cached.refs is None or pair.refs is not None,
+            "history_changed",
+        )
+        self._cached = pair
+        return pair.log
+
+    @property
+    def markdown(self):
+        """功能名：显示已打开的账本格式。
+        适用条件：工作台给持有人提示升级方式。
+        子功能：区分只读历史格式和可写独立原件。
+        不适用条件：据此授予访问权。
+        """
+        return self._cached.refs is not None
+
+    def migrate(self, mode, expected=None):
+        """功能名：把个人库副本升级为独立 Markdown。
+        适用条件：可信本机持有人已停止写入并整目录备份。
+        子功能：以旧格式完整字节签收，发布前逐字读回重放，发布后重新读盘，允许凭同一摘要重试。
+        不适用条件：从工作台指定别的读者、把授权库当个人目录，或覆盖不一致的备份。
+        """
+        check(
+            mode in ("plan", "apply", "verify")
+            and (mode == "plan") == (expected is None),
+            "mode",
+        )
+        with self.lock:
+            log = self._read()
+            data = log.dump()
+            ticket = sha256(data.encode("utf8")).hexdigest()
+            check(mode == "plan" or expected == ticket, "stale_snapshot")
+            documents = sum(
+                (change.note is not None) + (change.utterance is not None)
+                for batch in log.commits
+                for change in batch.changes
+            )
+            written = 0
+            if mode == "apply" and not self.markdown:
+                root = self.path.parent
+                staged = journal_documents.stage(root, log, data)
+                check(len(staged.marker) <= MAX_BYTES, "journal_limit")
+                restored = journal_documents.restore(
+                    root, staged.marker, self.scope, None, None, MAX_BYTES
+                )
+                check(restored.log.dump() == data, "mismatch")
+                check(
+                    _decode(self.path, self.scope).marker == self._cached.marker,
+                    "stale_snapshot",
+                )
+                atomic_write_text(
+                    self.path, staged.marker.decode("utf8"), durable=False
+                )
+                published = _decode(self.path, self.scope)
+                check(
+                    published.marker == staged.marker and published.log.dump() == data,
+                    "mismatch",
+                )
+                self._cached = published
+                written = documents
+            if mode != "plan":
+                check(self.markdown, "incomplete")
+            return dict(
+                status="PLANNED" if mode == "plan" else "MATCHED",
+                markdown=self.markdown,
+                ticket=ticket,
+                head=log.head,
+                written=written,
+                batches=len(log.commits),
+                documents=documents,
+            )
 
     def _save(self, log):
-        """功能名：替换本机账本文件。适用条件：已持锁且新版本通过账本检查。
+        """功能名：替换本机账本文件。
+        适用条件：已持锁且新版本通过账本检查。
         子功能：复查布局、字节上限和文件类型，替换成功后才更新缓存。
         不适用条件：此处未开启掉电持久化，不用于远程共享卷。
         """
@@ -250,8 +340,10 @@ class FileStore:
         raw = data.encode("utf-8")
         check(len(raw) <= MAX_BYTES, "journal_limit")
         check_local_file(self.path)
-        atomic_write_text(self.path, data, durable=False)
-        self._cached = (raw, log)
+        staged = journal_documents.stage(self.path.parent, log, data, self._cached)
+        check(len(staged.marker) <= MAX_BYTES, "journal_limit")
+        atomic_write_text(self.path, staged.marker.decode("utf8"), durable=False)
+        self._cached = staged
 
     def read(self):
         """功能名：在锁内获取当前不可变账本。
@@ -273,11 +365,11 @@ class FileStore:
 
     @property
     def cached_bytes(self) -> int:
-        """功能名：计量最近一次完整读入的文件字节数。适用条件：本机账本已打开。
+        """功能名：计量最近一次完整读入的清单、SQLite 元数据和 Markdown 字节数。适用条件：本机账本已打开。
         子功能：为连接的留存策略提供文件大小。不适用条件：估算进程内存或证明磁盘未变。
         """
         cached = self._cached
-        return len(cached[0]) if cached is not None else 0
+        return cached.size if cached is not None else 0
 
     def revision_hint(self) -> tuple[int, ...]:
         """功能名：为无关消息提供低成本文件变化提示。
@@ -301,7 +393,9 @@ class FileStore:
         不适用条件：不接受冲突令牌，不代替宿主鉴别写入人。
         """
         with self.lock:
-            log, receipt = self._read().append(
+            previous = self._read()
+            check(self.markdown, "markdown_upgrade_required")
+            log, receipt = previous.append(
                 changes, expected=expected, token=token, known=known
             )
             if not receipt.duplicate:

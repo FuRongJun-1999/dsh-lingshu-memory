@@ -202,7 +202,7 @@ let renderedBar = null;
 // 子功能：在同一页面、配置和双时间范围内沿用仍有焦点的原控件，保留输入法与选区。
 // 不适用条件：暂停、换范围或更换已提交的查询时重建控件，不保存或自动发送草稿。
 function renderTop() {
-  const writable = !data.paused && !isPast() && data.plugins.some((p) => p.enabled);
+  const writable = !data.upgrade_required && !data.paused && !isPast() && data.plugins.some((p) => p.enabled);
   const query = page === 'search' ? phrase : '';
   const view = !data.paused && JSON.stringify([
     data.config, data.scope.project, data.scope.owner, data.at, data.known, today(),
@@ -778,7 +778,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
     .join('<div class="or">或者</div>');
   const canEdit = available && r.kind !== 'trial' && !r.override_of;
   const candidate = page === 'search' && recallResult?.flags[id]?.use === 'candidate';
-  const writable = !isPast() && (page !== 'map' || live);
+  const writable = !data.upgrade_required && !isPast() && (page !== 'map' || live);
   showPanel(
     panelHead(
       partName(r) + ' · ' + kindLabel(r.part, r.kind),
@@ -844,6 +844,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
  ${live && (r.role !== 'duty' || r.archived) ? btn(r.archived ? 'restore' : 'archive', r.archived ? '移出归档' : '归档', 'archive', '', id) : ''}
  ${btn('withdraw', '撤回', 'undo', 'danger', id)}
  </div>`
+     : data.upgrade_required ? '<p class="caution">' + h(errors.markdown_upgrade_required) + '</p>'
      : '<p class="caution">回看历史时只读，回到今天后再修订。</p>'
  }
  </div>`,
@@ -1897,6 +1898,7 @@ async function action(a, id, continuation) {
     return;
   }
   if (['correct', 'change', 'override', 'new', 'challenge', 'trial', 'probe', 'outcome'].includes(a)) {
+    if (data.upgrade_required) return notice(errors.markdown_upgrade_required);
     const episodeTrial = a === 'trial' && page === 'episodes';
     if (episodeTrial && (!data.episodes || data.paused || isPast())) return;
     const application = a === 'outcome' ? checkedFields : null;

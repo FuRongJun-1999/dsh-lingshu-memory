@@ -86,6 +86,9 @@ def _message(error):
             "integrity": "账本校验未通过。请确认文件格式与完整性，再重新打开。",
             "history_changed": "账本在核对时发生了变化。请检查原件后再打开。",
             "journal_limit": "账本超过 32 MiB，当前试行版无法打开。",
+            "original_unavailable": "找不到原件或无法读取。请核对 originals 目录并从完整备份恢复。",
+            "original_permissions": "原件路径或权限不符合要求。请检查目录权限与文件链接。",
+            "managed_workspace": "这里是受管账户。请使用受管工作台和已签发的会话打开。",
             "created_offline": "资料库已创建，但本机服务未启动。请稍后选择打开已有资料库。",
             "listen": "无法启动本机服务。请检查本机端口后再试。",
         }.get(str(error), "未能启动工作台，请检查资料库后重试。")
@@ -267,7 +270,7 @@ class Launcher:
             (
                 "open",
                 "打开已有资料库",
-                "选择本机 journal.json 所在的文件夹。",
+                "选择包含 journal.json 的完整资料库文件夹。",
                 "选择文件夹",
             ),
         ):

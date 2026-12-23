@@ -1,6 +1,7 @@
 """通过隔离账户验证普通查询、转述和故障边界。"""
 
 import os
+import sqlite3
 from dataclasses import replace
 from datetime import datetime, timezone
 from unittest.mock import patch
@@ -55,9 +56,14 @@ class Isolation(SourceCopy):
         a, b = self.reader(indexed=True), self.reader(indexed=True)
         first = a.call(method, query)
         engine = a._publication.engine
-        self.assertEqual(
-            engine.store.cached_bytes, (self.folder / "journal.json").stat().st_size
-        )
+        size = (self.folder / "journal.json").stat().st_size
+        db = sqlite3.connect(self.folder / "journal.sqlite3")
+        try:
+            size += db.execute("SELECT sum(length(entry)) FROM batches").fetchone()[0]
+        finally:
+            db.close()
+        size += sum(p.stat().st_size for p in (self.folder / "originals").rglob("*.md"))
+        self.assertEqual(engine.store.cached_bytes, size)
         self.assertEqual(a.call(method, query), first)
         self.assertIs(a._publication.engine, engine)
         self.assertEqual(b.call(method, query), first)
@@ -76,7 +82,11 @@ class Isolation(SourceCopy):
         reader = self.reader(indexed=True)
         query = dict(query="晴空")
         expected = reader.call("memory_read", query)
-        path = self.folder / "journal.json"
+        path = next(
+            p
+            for p in (self.folder / "originals").rglob("*.md")
+            if "独立晴空".encode() in p.read_bytes()
+        )
         data = path.read_bytes()
         info = path.stat()
         changed = data.replace("晴空".encode(), "白云".encode())

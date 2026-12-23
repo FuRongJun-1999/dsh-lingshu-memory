@@ -52,6 +52,9 @@ class ManagedStudio:
                     "store_unavailable",
                     "access",
                     "integrity",
+                    "original_unavailable",
+                    "original_permissions",
+                    "markdown_upgrade_required",
                     "account",
                 ):
                     return "unavailable", b""
@@ -103,12 +106,14 @@ class ManagedStudio:
             for hit in result["hits"]:
                 body = hit.pop("content")
                 hit["excerpt"] = body[:92] + ("…" if len(body) > 92 else "")
+            allowed = store.capabilities()
             return dict(
                 result,
+                markdown=allowed["markdown"],
                 subject=store.actor.subject,
                 session=store.actor.session,
                 account=store.actor.account,
-                scopes=store.scopes() if scope is None else {scope: ["review"]},
+                scopes=allowed["scopes"] if scope is None else {scope: ["review"]},
                 **({"review_scope": scope} if scope is not None else {}),
             )
         if action in ("add", "edit", "withdraw", "verify", "reopen"):
@@ -134,16 +139,18 @@ class ManagedStudio:
         )
         rid = params["id"]
         check(store.snapshot() == params["snapshot"], "stale_snapshot")
-        if scope is not None:
-            check(store.get(rid)["scope"] == scope, "access")
         extra = set(params) - {"snapshot", "id"}
         if action == "get" and extra <= {"version"}:
-            result = dict(item=store.get(rid, version=params.get("version")))
+            result = dict(
+                item=store.get(rid, version=params.get("version"), scope=scope)
+            )
         elif action == "history" and extra <= {"before"}:
-            rows = store.history(rid, limit=13, before=params.get("before"))
+            rows = store.history(
+                rid, limit=13, before=params.get("before"), scope=scope
+            )
             result = dict(versions=rows[:12], truncated=len(rows) > 12)
         elif action == "original" and not extra:
-            item = store.original(rid)
+            item = store.original(rid, scope=scope)
             raw = item.pop("raw")
             result = dict(
                 item=item, header=parse_header(raw), original=raw.decode("utf-8-sig")

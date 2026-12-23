@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -10,12 +11,13 @@ from pathlib import Path
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import Rejected, check
 from ..kernel.records import Reader, available, revision
-from . import record_terms
+from . import originals, record_documents, record_terms
 from .durability import ExclusiveFileLock, check_directory, check_local_file
 from .issued_access import LOCK, load_policy
 
 FILE = "managed.sqlite3"
-FORMAT = "lingshu-managed/1"
+INLINE = "lingshu-managed/1"
+FORMAT = "lingshu-managed/2"
 SCHEMA = """
 CREATE TABLE vault(format TEXT NOT NULL,account TEXT NOT NULL);
 CREATE TABLE records(
@@ -54,19 +56,62 @@ def path_for(home: Path) -> Path:
     return path
 
 
-def _open(home: Path, create: bool) -> sqlite3.Connection:
-    """功能名：连接受管账本。适用条件：已有账户锁。
-    子功能：工作期间只打开现存文件，初始化独占新文件。不适用条件：自动重建遗失的账本。
+class Connection(sqlite3.Connection):
+    """只在本次已加锁操作中持有原件根目录及存储格式。"""
+
+    markdown: bool
+    reads: originals.ReadTree
+    pending: originals.Pending
+
+
+def _bind(db: Connection, account: str) -> None:
+    """功能名：核对受管库归属与格式。
+    适用条件：已从授权表确定账户。
+    子功能：区分旧版内联正文和独立 Markdown，拒绝陌生标记。
+    不适用条件：猜测格式或改变身份。
+    """
+    rows = db.execute("SELECT format,account FROM vault LIMIT 2").fetchall()
+    check(
+        len(rows) == 1 and rows[0][1] == account and rows[0][0] in (INLINE, FORMAT),
+        "account",
+    )
+    db.markdown = rows[0][0] == FORMAT
+
+
+def _open(home: Path, create: bool) -> Connection:
+    """功能名：连接受管账本。
+    适用条件：已有账户锁。
+    子功能：工作期间只打开现存文件，初始化独占新文件。
+    不适用条件：自动重建遗失的账本。
     """
     path = path_for(home)
     if create:
         check(not path.exists(), "occupied")
+        check(
+            not any(
+                os.path.lexists(home / name)
+                for name in (
+                    "journal.json",
+                    "journal.sqlite3",
+                    "originals",
+                    "store.json",
+                    "manifest.json",
+                )
+            ),
+            "occupied",
+        )
         path.touch(mode=0o600, exist_ok=False)
     check(path.is_file(), "missing_store")
     db = sqlite3.connect(
-        path.as_uri() + "?mode=rw", uri=True, timeout=5, isolation_level=None
+        path.as_uri() + "?mode=rw",
+        uri=True,
+        timeout=5,
+        isolation_level=None,
+        factory=Connection,
     )
     try:
+        db.reads = originals.ReadTree(home)
+        db.pending = originals.Pending(home)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("PRAGMA foreign_keys=ON")
@@ -86,8 +131,7 @@ def check_handover(home: Path, account: str) -> None:
         db = _open(home, False)
         try:
             db.execute("PRAGMA query_only=ON")
-            rows = db.execute("SELECT format,account FROM vault LIMIT 2").fetchall()
-            check(len(rows) == 1 and tuple(rows[0]) == (FORMAT, account), "account")
+            _bind(db, account)
             check(
                 db.execute(
                     "SELECT 1 FROM imports WHERE state NOT IN ('visible','cancelled') LIMIT 1"
@@ -102,8 +146,10 @@ def check_handover(home: Path, account: str) -> None:
 
 
 def _create_vault(home, account):
-    """功能名：独占建立空账本。适用条件：已持账户锁并确认首次签发或当前账户。
-    子功能：原子初始化库内表、可选检索目录和账户标记。不适用条件：打开既有账本、从缺失原件自动重建。
+    """功能名：独占建立空账本。
+    适用条件：已持账户锁并确认首次签发或当前账户。
+    子功能：原子初始化库内表、可选检索目录和账户标记。
+    不适用条件：打开既有账本、从缺失原件自动重建。
     """
     try:
         db = _open(home, True)
@@ -130,9 +176,10 @@ def initialize(home: Path, *, expected: str) -> None:
 
 
 @contextmanager
-def transaction(home: Path, actor: Reader, *, writing=False):
-    """功能名：固定一次授权和账本事务。适用条件：本机同一账户目录和连接身份。
-    子功能：与发证串行，事务内验证账户，提交前和交付前复查授权。
+def transaction(home: Path, actor: Reader, *, writing=False, upgrading=False):
+    """功能名：固定一次授权和账本事务。
+    适用条件：本机同一账户目录和连接身份。
+    子功能：与发证串行，事务内验证账户，旧版仅准读取或显式迁移，提交前和交付前复查授权。
     不适用条件：多机一致性或排除外部替换整个账户目录。
     """
     path_for(home)
@@ -145,13 +192,15 @@ def transaction(home: Path, actor: Reader, *, writing=False):
                 if not writing:
                     db.execute("PRAGMA query_only=ON")
                 db.execute("BEGIN IMMEDIATE" if writing else "BEGIN")
-                rows = db.execute("SELECT format,account FROM vault LIMIT 2").fetchall()
-                check(
-                    len(rows) == 1 and tuple(rows[0]) == (FORMAT, actor.account),
-                    "account",
-                )
+                _bind(db, actor.account)
+                if upgrading:
+                    check(actor.session in policy.maintainers, "maintenance")
+                if writing:
+                    check(db.markdown or upgrading, "markdown_upgrade_required")
                 yield db, policy
+                db.reads.finish()
                 actor.check(load_policy(home, require_issued=True))
+                db.pending.flush()
                 db.commit()
                 actor.check(load_policy(home, require_issued=True))
             finally:
@@ -174,25 +223,48 @@ def folded(title: str, body: str) -> str:
     return title.casefold() + "\n" + body.casefold()
 
 
-def checked(row) -> tuple[dict, dict]:
-    """功能名：核对记录及指定版本。适用条件：从同一读事务取得一对原件和版本。
-    子功能：校验账户内记录、范围、版本摘要和索引值。不适用条件：代替独立签名或检查未命中行。
+def identity_of(row) -> dict:
+    """功能名：核对记录身份。
+    适用条件：同一受管事务的候选行。
+    子功能：核准编号、范围和迁入批次的字段一致性。
+    不适用条件：替代当前读者检查或正文核对。
     """
-    ident, event = loads(row["identity"]), loads(row["entry"])
+    ident = loads(row["identity"])
     check(
         ident["id"] == row["id"]
         and ident["scope"] == row["scope"]
-        and ident.get("run") == row["run"]
-        and digest([ident, event]) == row["version"]
+        and ident.get("run") == row["run"],
+        "integrity",
+    )
+    return ident
+
+
+def checked(db, row, *, identity=None, projection=False) -> tuple[dict, dict]:
+    """功能名：核对版本及对应原文。
+    适用条件：已判资格的查询、历史回查和回执重放。
+    子功能：跳页只查投影，实际交付时从 Markdown 读回原话，按原语义复算版本与字面索引。
+    不适用条件：交付投影中的原件指针、代替持有人整库核验。
+    """
+    ident = identity if identity is not None else identity_of(row)
+    event = loads(row["entry"])
+    if db.markdown:
+        record_documents.verify_projection(ident, event, row["version"], row["folded"])
+        if projection:
+            return ident, event
+        event = record_documents.resolve(db.reads, ident, event)
+    check(
+        digest([ident, event]) == row["version"]
         and folded(event["title"], event["content"]) == row["folded"],
         "integrity",
     )
     return ident, event
 
 
-def current(db, actor: Reader, policy, rid: str, *, include_closed=False):
-    """功能名：取一条当前版本。适用条件：按稳定编号查受管账本。
-    子功能：读取前核对成员上限、导入可见状态和两个编号的撤回。不适用条件：区分越权与不存在。
+def current(db, actor: Reader, policy, rid: str, *, include_closed=False, scope=None):
+    """功能名：取一条当前版本。
+    适用条件：按稳定编号查受管账本。
+    子功能：读取前核对成员上限、导入可见状态和两个编号的撤回。
+    不适用条件：区分越权与不存在。
     """
     row = db.execute(
         "SELECT r.id,r.scope,r.identity,r.run,e.entry,e.version,e.folded,e.seq "
@@ -201,12 +273,13 @@ def current(db, actor: Reader, policy, rid: str, *, include_closed=False):
         (rid,),
     ).fetchone()
     check(row is not None, "unavailable")
-    ident, event = checked(row)
+    ident = identity_of(row)
     check(
-        available(policy, actor, ident)
-        and (include_closed or event["status"] != "withdrawn"),
-        "unavailable",
+        scope is None or (type(scope) is str and scope == ident["scope"]), "unavailable"
     )
+    check(available(policy, actor, ident), "unavailable")
+    _, event = checked(db, row, identity=ident)
+    check(include_closed or event["status"] != "withdrawn", "unavailable")
     return ident, event, row["version"]
 
 
@@ -221,10 +294,12 @@ def append(
     *,
     original: bytes | None = None,
 ) -> tuple[dict, str]:
-    """功能名：在同一事务创建原件或追加版本。适用条件：上层已检查对应动作的资格。
+    """功能名：在同一事务创建原件或追加版本。
+    适用条件：上层已检查对应动作的资格。
     子功能：绑定原始字节和归属，同步追加修订与可用的候选索引，按前版更新末端。
     不适用条件：原地修改正文或自行签发操作权限。
     """
+    check(db.markdown, "markdown_upgrade_required")
     rid = identity["id"]
     if previous is None:
         check((action == "import") == (original is not None), "source")
@@ -240,13 +315,31 @@ def append(
                 rid,
                 identity["scope"],
                 canonical(identity),
-                original,
+                None,
                 identity.get("run"),
             ),
         )
     entry = revision(actor, action, data, now, previous)
     version = digest([identity, entry])
-    values = (rid, version, canonical(entry), folded(entry["title"], entry["content"]))
+    ref = None
+    if action in ("verify", "reopen"):
+        prior = db.execute(
+            "SELECT entry FROM revisions WHERE id=? AND version=?",
+            (rid, entry["previous"]),
+        ).fetchone()
+        check(prior is not None, "missing_head")
+        ref = loads(prior["entry"])["content"]
+    index = folded(entry["title"], entry["content"])
+    meta, _ = record_documents.encode(
+        db.pending,
+        identity,
+        entry,
+        version,
+        index,
+        raw=original,
+        previous=ref,
+    )
+    values = (rid, version, meta, index)
     if has_state(db):
         inserted = db.execute(
             "INSERT INTO revisions(id,version,entry,folded,state) VALUES(?,?,?,?,?)",

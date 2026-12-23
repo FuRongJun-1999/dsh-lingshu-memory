@@ -16,9 +16,17 @@ from ..kernel.records import (
     present,
     validate_request,
 )
-from . import record_terms
+from . import record_documents, record_terms
 from .issued_access import load_policy
-from .record_store import VISIBLE, append, checked, current, has_state, transaction
+from .record_store import (
+    VISIBLE,
+    append,
+    checked,
+    current,
+    has_state,
+    identity_of,
+    transaction,
+)
 
 _RECENT = 192
 _POSITIONS = 32
@@ -139,15 +147,24 @@ class Records:
         """功能名：列出本次可读范围与各自操作。适用条件：受管会话仍有效。
         子功能：按已授予会话返回写入、审阅和迁入资格。不适用条件：披露其他读者名单。
         """
-        with transaction(self.home, self.actor) as (_, policy):
-            return {
+        return self.capabilities()["scopes"]
+
+    def capabilities(self) -> dict:
+        """功能名：识别当前磁盘格式和实际可用操作。
+        适用条件：受管会话已固定身份。
+        子功能：保持旧格式查阅，只有升级后才交付可变更操作。
+        不适用条件：改变已签发权限或在浏览器发起升级。
+        """
+        with transaction(self.home, self.actor) as (db, policy):
+            scopes = {
                 scope: [
                     r
                     for r in ("write", "review", "import")
-                    if self.actor.allowed(policy, scope, r)
+                    if db.markdown and self.actor.allowed(policy, scope, r)
                 ]
                 for scope in self.actor.scopes(policy)
             }
+            return dict(scopes=scopes, markdown=db.markdown)
 
     def submit(self, action: str, **data) -> dict:
         """功能名：提交受管写入、修订、审阅或撤回。适用条件：宿主在本次调用授予相应操作。
@@ -169,8 +186,11 @@ class Records:
             ).fetchone()
             if prior is not None:
                 check(prior["fingerprint"] == fingerprint, "token_conflict")
-                identity, event = checked(prior)
-                current(db, actor, policy, identity["id"], include_closed=True)
+                identity = identity_of(prior)
+                current(
+                    db, actor, policy, identity["id"], include_closed=True, scope=scope
+                )
+                _, event = checked(db, prior, identity=identity)
                 return _commit(identity["id"], event, prior["version"], True)
             previous = None
             if action == "add":
@@ -186,8 +206,9 @@ class Records:
                     identity["subject"] = actor.subject
                 check(available(policy, actor, identity), "unavailable")
             else:
-                identity, previous, version = current(db, actor, policy, data["id"])
-                check(identity["scope"] == scope, "unavailable")
+                identity, previous, version = current(
+                    db, actor, policy, data["id"], scope=scope
+                )
                 check(version == data["expected"], "stale_snapshot")
             entry, version = append(
                 db, actor, identity, action, data, datetime.now(timezone.utc), previous
@@ -197,24 +218,19 @@ class Records:
             )
             return _commit(identity["id"], entry, version, False)
 
-    def original(self, rid: str) -> dict:
+    def original(self, rid: str, *, scope: str | None = None) -> dict:
         """功能名：按当前资格查旧原件。适用条件：可读的旧来源记录。
         子功能：重验整单可见性、撤回、当前读者及原始字节摘要，返回未改写字节和历史坐标。
         不适用条件：把原件上的旧验证标记继承为新版核准、读取前像或追踪外部链接。
         """
-        from hashlib import sha256
-
         check(key(rid), "identifier")
         with transaction(self.home, self.actor) as (db, policy):
-            ident, _, head = current(db, self.actor, policy, rid)
+            ident, _, head = current(db, self.actor, policy, rid, scope=scope)
             check(ident["origin"] == "legacy", "unavailable")
-            raw = db.execute(
+            inline = db.execute(
                 "SELECT original FROM records WHERE id=?", (rid,)
             ).fetchone()[0]
-            check(
-                type(raw) is bytes and sha256(raw).hexdigest() == ident["source"],
-                "integrity",
-            )
+            raw = record_documents.source(db, ident, inline)
             return dict(
                 id=rid,
                 version=head,
@@ -226,14 +242,16 @@ class Records:
                 use="reference_only",
             )
 
-    def get(self, rid: str, *, version: str | None = None) -> dict:
+    def get(
+        self, rid: str, *, version: str | None = None, scope: str | None = None
+    ) -> dict:
         """功能名：读取当前或指定旧版。适用条件：仍有当前原件读取资格。
         子功能：先核最新撤回，再按编号与版次精确定位，历史版本始终只供参考。
         不适用条件：从已撤回正文或其他记录借用已核验结论。
         """
         check(key(rid) and (version is None or key(version)), "identifier")
         with transaction(self.home, self.actor) as (db, policy):
-            identity, entry, head = current(db, self.actor, policy, rid)
+            identity, entry, head = current(db, self.actor, policy, rid, scope=scope)
             if version is not None and version != head:
                 row = db.execute(
                     "SELECT r.id,r.scope,r.identity,r.run,e.entry,e.version,e.folded "
@@ -241,14 +259,16 @@ class Records:
                     (rid, version),
                 ).fetchone()
                 check(row is not None, "unavailable")
-                identity, entry = checked(row)
+                identity, entry = checked(db, row)
             result = present(identity, entry, version or head, detail=True)
             result["current"] = result["version"] == head
             if not result["current"]:
                 result["use"] = "reference_only"
             return result
 
-    def history(self, rid: str, *, limit=20, before: str | None = None) -> list[dict]:
+    def history(
+        self, rid: str, *, limit=20, before: str | None = None, scope: str | None = None
+    ) -> list[dict]:
         """功能名：查看版本及每次审阅的依据。适用条件：当前仍有权读取该原件。
         子功能：回溯指向前版的链，区分记忆主体、会话主体和实际执行人，保留核验与撤销信息。
         不适用条件：恢复旧版权限或让已撤回记忆再出现。
@@ -261,7 +281,7 @@ class Records:
             "arguments",
         )
         with transaction(self.home, self.actor) as (db, policy):
-            identity, _, head = current(db, self.actor, policy, rid)
+            identity, _, head = current(db, self.actor, policy, rid, scope=scope)
             expected = head
             items = []
             for row in db.execute(
@@ -270,7 +290,7 @@ class Records:
                 (rid,),
             ):
                 check(row["version"] == expected, "integrity")
-                _, event = checked(row)
+                _, event = checked(db, row)
                 expected = event["previous"]
                 if before is not None:
                     if before == row["version"]:
@@ -350,13 +370,13 @@ class Records:
             for row in _candidates(
                 db, scopes, needle, verification, part, high, ceiling
             ):
-                identity, event = checked(row)
-                if (
-                    not available(policy, self.actor, identity)
-                    or event["status"] == "withdrawn"
-                ):
+                identity = identity_of(row)
+                if not available(policy, self.actor, identity):
                     continue
                 if part is not None and part != identity["part"]:
+                    continue
+                _, event = checked(db, row, identity=identity, projection=bool(offset))
+                if event["status"] == "withdrawn":
                     continue
                 if verification is not None and event["status"] != verification:
                     continue

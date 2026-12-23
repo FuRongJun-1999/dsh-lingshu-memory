@@ -122,6 +122,12 @@ class Safeguards(unittest.TestCase):
                 for n in [
                     "journal.json",
                     "journal.lock",
+                    "journal.sqlite3",
+                    "journal.sqlite3-journal",
+                    "managed.sqlite3",
+                    "managed.sqlite3-wal",
+                    "originals/diary/ab/test.md",
+                    "originals/legacy/ab/.temp.tmp",
                     "search-activity.json",
                     "journal.json.abc.tmp",
                     "search-activity.json.def.tmp",

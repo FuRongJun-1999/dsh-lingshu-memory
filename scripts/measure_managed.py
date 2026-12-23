@@ -1,4 +1,4 @@
-"""同一脚本分别测开发版与已安装的 dev12。只建临时合成账户，标准输出只有统计与摘要。"""
+"""同一脚本分别测开发版与已安装的历史版本。只建临时合成账户，标准输出只有统计与摘要。"""
 
 import argparse
 from datetime import datetime, timedelta, timezone
@@ -365,8 +365,19 @@ def measure(size, rounds, sparse, varied=False):
         assert report["status"] == "REBUILT"
         replay = query(home, size, 1, sparse)
         assert all(rows[k]["digest"] == replay[k]["digest"] for k in rows)
+        # 不把目录统计计入查询、复验和重建计时。文件逻辑长度不含卷分配和目录开销。
+        md_files = md_bytes = 0
+        for path in (home / "originals").rglob("*.md"):
+            md_files += 1
+            md_bytes += path.stat().st_size
+        if getattr(record_store, "FORMAT", "") == "lingshu-managed/2":
+            assert md_files == size + size // 37
         result.update(
-            queries=rows, checksum=digest({k: v["digest"] for k, v in rows.items()})
+            queries=rows,
+            checksum=digest({k: v["digest"] for k, v in rows.items()}),
+            md_files=md_files,
+            md_bytes=md_bytes,
+            total_bytes=result["bytes"] + md_bytes,
         )
         return result
 

@@ -143,20 +143,33 @@ class StoreTests(unittest.TestCase):
 
     def test_modified_bytes_even_when_length_and_mtime_match(self):
         self.submit(add())
-        raw = self.s.path.read_bytes()
-        stat = self.s.path.stat()
-        swapped = raw.replace("河畔".encode(), "山间".encode())
-        self.assertEqual(len(raw), len(swapped))
-        self.assertNotEqual(raw, swapped)
-        for bad in [swapped, raw[:-13], b"\xff", b"{}", raw + b" ", b'{"a":1,"a":2}']:
-            self.s.path.write_bytes(bad)
-            os.utime(self.s.path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-            with self.assertRaisesRegex(Rejected, "integrity"):
-                self.s.read()
-            with self.assertRaisesRegex(Rejected, "integrity"):
-                self.submit(add("x"), token="x")
-            self.assertEqual(self.s.path.read_bytes(), bad)
-        self.s.path.write_bytes(raw)
+        doc = next((self.s.path.parent / "originals").rglob("*.md"))
+        for path in (doc, self.s.path):
+            raw = path.read_bytes()
+            stat = path.stat()
+            swapped = (
+                raw.replace("河畔".encode(), "山间".encode())
+                if path == doc
+                else raw.replace(b'"head"', b'"meta"')
+            )
+            self.assertEqual(len(raw), len(swapped))
+            self.assertNotEqual(raw, swapped)
+            for bad in [
+                swapped,
+                raw[:-13],
+                b"\xff",
+                b"{}",
+                raw + b" ",
+                b'{"a":1,"a":2}',
+            ]:
+                path.write_bytes(bad)
+                os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+                with self.assertRaisesRegex(Rejected, "integrity"):
+                    self.s.read()
+                with self.assertRaisesRegex(Rejected, "integrity"):
+                    self.submit(add("x"), token="x")
+                self.assertEqual(path.read_bytes(), bad)
+            path.write_bytes(raw)
         self.assertEqual(len(self.s.read().commits), 1)
 
     def test_replay_synthetic_commits(self):

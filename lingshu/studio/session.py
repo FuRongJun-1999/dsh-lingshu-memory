@@ -230,7 +230,12 @@ class Session:
             )
         return {
             "config": self.config,
-            "privacy_notice": getattr(self.store, "privacy_notice", ""),
+            "upgrade_required": not getattr(self.store, "markdown", True),
+            "privacy_notice": " ".join(filter(None, (
+                getattr(self.store, "privacy_notice", ""),
+                "" if getattr(self.store, "markdown", True) else
+                "旧格式仅可查阅，搜索历史仅在本次会话保留。请先整目录备份，再在副本上使用 lingshu1 originals personal plan。",
+            ))),
             "events": events,
             "event_example": next_phase,
             "paused": self.paused,

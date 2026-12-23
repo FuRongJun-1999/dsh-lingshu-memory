@@ -16,7 +16,7 @@ class ActivityStore:
     def __init__(self, journal):
         """功能名：绑定使用记录的存放位置。
         适用条件：单机工作台已打开本人的资料库。
-        子功能：文件库共用已有的锁，演练或自定义端口只保留本会话副本。
+        子功能：新格式文件库共用已有的锁，旧库查阅、演练或自定义端口只保留本会话副本。
         不适用条件：不在打开资料库时创建记录文件，不能作为跨机同步端口。
         """
         self.journal = journal
@@ -24,7 +24,7 @@ class ActivityStore:
         self.path = None
         self.lock = RLock()
         self._text = None
-        if isinstance(journal, FileStore):
+        if isinstance(journal, FileStore) and journal.markdown:
             self.path = journal.path.with_name("search-activity.json")
             self.lock = journal.lock
 

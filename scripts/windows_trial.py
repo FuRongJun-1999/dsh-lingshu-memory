@@ -1,17 +1,20 @@
 """未签名的本机工作台入口。仅显式自检使用临时合成资料。"""
 
 import sys
+from datetime import date
+from pathlib import Path
 from importlib.resources import files
 from tempfile import TemporaryDirectory
 
 from lingshu import desktop
+from lingshu.demo import examples
 from lingshu.studio.server import ASSETS
 
 
 def smoke() -> int:
     """功能名：核对解压后的 Windows 试用包。
     适用条件：构建者显式指定自检，系统可启动 Tk。
-    子功能：检查页面资源、临时建库和重开，并对合成资料实际检索。
+    子功能：检查页面资源、合成原件与提交索引、重开前后账本和练习检索。
     不适用条件：不打开已有个人资料或启动默认浏览器。
     """
     import tkinter as tk
@@ -24,8 +27,21 @@ def smoke() -> int:
                 raise RuntimeError("工作台资源缺失")
         with TemporaryDirectory() as folder:
             created = desktop.session_for("create", folder)
+            store = created.store
+            for index, (known, changes) in enumerate(examples(date(2026, 12, 1))):
+                store.write(
+                    changes,
+                    expected=store.read().head,
+                    token=f"trial-{index}",
+                    known=known,
+                )
+            home = Path(folder)
+            if not (home / "journal.sqlite3").is_file() or not any(
+                (home / "originals").rglob("*.md")
+            ):
+                raise RuntimeError("试用库缺少提交索引或 Markdown 原件")
             opened = desktop.session_for("open", folder)
-            if created.store.read().head != opened.store.read().head:
+            if store.read().dump() != opened.store.read().dump():
                 raise RuntimeError("临时库重开不一致")
         session = desktop.session_for("practice")
         state = session.request({"op": "state"})

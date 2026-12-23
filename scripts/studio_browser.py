@@ -182,6 +182,35 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("/app.js", paths)
         return db, row, table, policy
 
+    def test_personal_upgrade_boundary(self):
+        """功能名：在同一浏览器核对个人库升级前后。
+        适用条件：隔离旧格式库，停写后转换。
+        子功能：先查阅旧库与备份提示，重开后才出现主写入按钮。
+        不适用条件：在浏览器里直接升级或恢复文件。
+        """
+        from tempfile import TemporaryDirectory
+        from lingshu.adapters.journal import FileStore, LOCAL_SCOPE
+        from lingshu.kernel.ledger import Ledger
+
+        with TemporaryDirectory() as name:
+            home = Path(name).resolve()
+            marker = home / "journal.json"
+            marker.write_bytes(Ledger(LOCAL_SCOPE).dump().encode("utf8"))
+            marker.chmod(0o600)
+            owner = FileStore(home, LOCAL_SCOPE)
+            self.http.session = Session(owner, clock=lambda: NOW)
+            self.page.reload()
+            expect(self.q("#workspace-privacy")).to_contain_text("旧格式仅可查阅")
+            expect(self.q("#top [data-action=new]")).to_have_count(0)
+            expect(self.q("[data-action=new]")).to_have_count(0)
+            self.page.goto("about:blank")
+            ticket = owner.migrate("plan")["ticket"]
+            owner.migrate("apply", ticket)
+            self.http.session = Session(FileStore(home, LOCAL_SCOPE), clock=lambda: NOW)
+            self.page.goto(self.http.origin + "/")
+            expect(self.q("#top [data-action=new]")).to_be_visible()
+            expect(self.q("#workspace-privacy")).not_to_contain_text("旧格式")
+
     def test_managed_approval_and_withdrawal(self):
         """功能名：小屏查阅与确认。适用条件：本机合成记录。
         子功能：同源标记、核准依据、历史、撤回、明文显示。不适用条件：验证依据本身为真。
@@ -194,6 +223,10 @@ class BrowserTests(unittest.TestCase):
         expect(self.q(".vm-row")).to_contain_text("未验证")
         self.q(".vm-row").click()
         expect(self.q("#vm-detail")).to_contain_text("<img src=x>")
+        expect(self.q("#vm-detail")).to_contain_text("Markdown 原件")
+        expect(self.q("#vm-upgrade")).to_be_hidden()
+        doc = next((db.home / "originals").rglob("*.md"))
+        self.assertEqual(self.page.request.get(self.http.origin + "/" + doc.relative_to(db.home).as_posix()).status,404)
         self.assertEqual(self.q("img").count(), 0)
         self.q("[data-vm=verify]").click()
         self.q("[name=basis]").fill("核对日期")
@@ -1417,6 +1450,7 @@ class BrowserTests(unittest.TestCase):
                 "not_active promise duplicate_path tags identifier stale_snapshot "
                 "stale_settings duplicate_id missing_reference not_promise "
                 "unconfirmed_revision trial_lineage time effective_time trial "
+                "markdown_upgrade_required original_permissions original_unavailable "
                 "journal_limit missing_target future_observation due protected paused "
                 "unknown_method content paths session integrity unavailable invalid subject override override_overlap"
             ),

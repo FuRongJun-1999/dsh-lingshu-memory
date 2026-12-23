@@ -562,10 +562,13 @@ class TurnTests(unittest.TestCase):
             store = FileStore(root, OWNER, create=True)
             e = Engine(store, OWNER, builtins())
             append(e, Change("add", note=RAIN))
-            size = store.path.stat().st_size
+            marker = store.path.stat().st_size
+            size = store.cached_bytes
+            self.assertGreater(size, marker)
             for cap, status, charged in (
-                (size - 1, "input_budget", 0),
-                (2 * size - 1, "input_budget", size),
+                (marker - 1, "input_budget", 0),
+                (size - 1, "input_budget", marker),
+                (2 * size - 1, "input_budget", size + marker),
                 (2 * size, "suggest", 2 * size),
             ):
                 s = bind(e, max_input_bytes=cap)
@@ -582,12 +585,17 @@ class TurnTests(unittest.TestCase):
             s.turn("无关", now=AT)
             append(other, Change("add", note=BILL), token="second")
             self.assertEqual(s.turn("出差报销", now=AT).status, "suggest")
-            store_stat = store.path.stat()
-            raw = store.path.read_bytes()
+            original = next(
+                p
+                for p in (store.path.parent / "originals").rglob("*.md")
+                if "出门带伞".encode() in p.read_bytes()
+            )
+            store_stat = original.stat()
+            raw = original.read_bytes()
             changed = raw.replace("出门带伞".encode(), "出门戴帽".encode())
             self.assertNotEqual(raw, changed)
-            store.path.write_bytes(changed)
-            os.utime(store.path, ns=(store_stat.st_atime_ns, store_stat.st_mtime_ns))
+            original.write_bytes(changed)
+            os.utime(original, ns=(store_stat.st_atime_ns, store_stat.st_mtime_ns))
             with self.assertRaisesRegex(Rejected, "integrity"):
                 s.turn("下雨", now=AT + MIN)
 
