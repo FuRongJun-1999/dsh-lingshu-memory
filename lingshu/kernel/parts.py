@@ -9,7 +9,7 @@ from typing import Callable, Protocol
 
 from framework.review_bundle import Budget, Node, read_bundle
 
-from .ledger import Ledger, Store, check_batch, original_key, scheduled
+from .ledger import Ledger, Store, check_batch, digest, original_key, scheduled
 from .model import (
     Change,
     Horizon,
@@ -248,6 +248,7 @@ class Registry:
             )
             check(r.part not in slots, "duplicate_part")
             slots[r.part] = r
+        self._route = None
         self.readers = MappingProxyType(slots)
         self.enabled = frozenset((r.part, k) for r in readers for k in r.kinds)
 
@@ -272,7 +273,9 @@ class Registry:
             type(names) is tuple and keys(names) and set(names) <= self.readers.keys(),
             "unknown_part",
         )
-        return Registry(tuple(self.readers[k] for k in names))
+        registry = Registry(tuple(self.readers[k] for k in names))
+        registry._route = self._route
+        return registry
 
 
 def document(n, subject=None):
@@ -318,6 +321,108 @@ class EditBasis:
     replay: bool
 
 
+def _route_key(registry, part, query, view, within):
+    """功能名：界定一条可复用的检索定位。
+    适用条件：内置排序器，投影、持有人和账本由文件端口绑定。
+    子功能：区分问句、时效、预算、模式和精确筛选集，不留存原始查询文字。
+    不适用条件：外部排序、超大子集或检索计划中的特殊约束。
+    """
+    if registry._route is None:
+        return None
+    subset = None
+    if within is not None:
+        if len(within.ids) == len(view.editions):
+            subset = "all"
+        elif len(within.ids) <= 4096:
+            subset = within.ids
+        else:
+            return None
+    return (
+        registry._route(query.phrase),
+        part,
+        digest(query.phrase),
+        query.limit,
+        query.max_bytes,
+        query.inspect,
+        query.history,
+        subset,
+    )
+
+
+@dataclass(frozen=True)
+class _Page:
+    """只在同一时态投影内重用的紧凑定位。"""
+
+    stats: Result
+    groups: tuple
+    instant: str | None
+    rerank: frozenset | None
+
+
+def _addresses(result, view, docs, proposals, instant):
+    """功能名：压缩热查询的定位信息。
+    适用条件：内置排序刚完成，未开始热度调序。
+    子功能：保留编号、分值、候选标记及统计，时效性排序还要保留完整的小候选集。
+    不适用条件：保存正文、授权或把上一轮前几名当成全部候选。
+    """
+    groups = (result.hits, *result.reviews)
+    routes = tuple(
+        tuple((hit.document.id, hit.score, hit.use == "candidate") for hit in group)
+        for group in groups
+    )
+    # 新近度会改变相对顺序，但不会改变词面候选；必须把预算外、去重前的候选也带回。
+    rerank = None
+    if instant is not None and len(proposals) <= 512:
+        pool = {m.id for m in proposals}
+        for k in tuple(pool):
+            group = view.disputes.get(k)
+            if group:
+                if len(group) > 512:
+                    break
+                pool.update(group.intersection(docs))
+                if len(pool) > 512:
+                    break
+        else:
+            rerank = frozenset(pool)
+    return _Page(replace(result, hits=(), reviews=()), routes, instant, rerank)
+
+
+def _hit(view, doc, score, candidate):
+    """功能名：统一判定普通和热定位命中的交付状态。
+    适用条件：同一投影的已选版本。
+    子功能：按当前证明、争议和候选标记区分可用、待核或仅作线索。
+    不适用条件：将分值或热度作为可信度。
+    """
+    proof = view.proofs.get(doc.id)
+    use = proof.use if proof else view.editions[doc.id].state
+    if doc.id in view.disputes:
+        use = "review"
+    elif candidate:
+        use = "candidate"
+    return Hit(doc, proof.belief if proof else "unknown", use, score)
+
+
+def _reopen(plan, view, query, within):
+    """功能名：在原投影中按热定位重新取材。
+    适用条件：范围、版本、时间窗口和查询条件均相同。
+    子功能：逐项复查筛选、可读状态、争议和证明，按当前版本重建条目。
+    不适用条件：直接交付上一次的正文或免除后续原件复核。
+    """
+    groups = []
+    for group in plan.groups:
+        hits = []
+        for key, score, candidate in group:
+            check(within is None or key in within.ids, "selection")
+            check(
+                query.inspect or key in view.disputes or key in view.readable(),
+                "selection",
+            )
+            row = view.editions[key]
+            hits.append(_hit(view, document(row.note, row.subject), score, candidate))
+        groups.append(tuple(hits))
+    return replace(plan.stats, hits=groups[0], reviews=tuple(groups[1:]))
+
+
 class Engine:
     """Local owner operations. One already-bound scope per engine. No implicit output grants."""
 
@@ -330,6 +435,7 @@ class Engine:
         check(type(scope) is Scope and store.scope == scope, "scope")
         check(type(registry) is Registry and type(paused) is bool, "configuration")
         self.scope = scope
+        self._probe = None
         self.registry = registry
         self.store = store
         self.paused = paused
@@ -361,7 +467,7 @@ class Engine:
         """
         self.check_active(self.scope)
         if budget is None:
-            log = self.store.read()
+            log = (self._probe or self.store).read()
         else:
             read = getattr(self.store, "read_bounded", None)
             check(callable(read), "input_unavailable")
@@ -393,7 +499,10 @@ class Engine:
                 self._load(budget=budget), horizon, self.registry.enabled, budget
             )
         check(window is None, "budget")
-        return View(self._load(), horizon, self.registry.enabled)
+        log = self._load()
+        if self._probe is not None:
+            return self._probe.routes.project(log, horizon, self.registry.enabled)
+        return View(log, horizon, self.registry.enabled)
 
     def schedule_view(
         self, *, expected: str, now: datetime
@@ -566,6 +675,41 @@ class Engine:
             check(log.lookup(token)["status"] == "committed", "stale_snapshot")
         return self.store.write(changes, expected=expected, token=token, known=known)
 
+    def _for_search(self, port=None):
+        """功能名：隔离一次内置查询的索引访问。
+        适用条件：同一持有人下的内置部件，可显式沿用本次多部件查询的端口。
+        子功能：保留原引擎，查询副本只在内部查索引，交付前统一核验。
+        不适用条件：宿主限额读取、外部插件、提交和通用快照。
+        """
+        self.check_active(self.scope)
+        if port is None:
+            factory = getattr(self.store, "_search_port", None)
+            if self.registry._route is None or factory is None:
+                return self
+            port = factory()
+            if port is None:
+                return self
+        check(port.store is self.store, "scope")
+        engine = Engine(self.store, self.scope, self.registry, paused=self.paused)
+        engine._probe = port
+        return engine
+
+    def _certify(self, view, results):
+        """功能名：交付前核验本轮使用的全部原件。
+        适用条件：内置检索在同一版视图下完成各部件排序。
+        子功能：普通命中与待核组一并去重，再次检查持有人及实际文件。
+        不适用条件：此处不放行权限、不代替未命中原件的全库检查。
+        """
+        if self._probe is not None:
+            self.check_active(view.scope)
+            ids = {
+                h.document.id
+                for result in results
+                for group in (result.hits, *result.reviews)
+                for h in group
+            }
+            self._probe.certify(view, ids)
+
     def search(self, part, query, horizon):
         """功能名：在单个部件内检索。
         适用条件：已给出部件名、查询和双时间条件。
@@ -579,7 +723,16 @@ class Engine:
             return Result("budget")
         if part not in self.registry.readers:
             return Result("unavailable")
-        return self.in_view(part, query, self.snapshot(horizon))
+        engine = self._for_search()
+        view = engine.snapshot(horizon)
+        if engine._probe is None:
+            return engine.in_view(part, query, view)
+        scoped = engine.focus(view, query.phrase)
+        result = (
+            Result("review") if scoped is None else engine.in_view(part, query, scoped)
+        )
+        engine._certify(scoped or view, (result,))
+        return result
 
     def validate(self, view, *, budget: ReadBudget | None = None):
         """功能名：复核查询前后的版本与范围。
@@ -601,11 +754,7 @@ class Engine:
         """
         if view.horizon.subject is not None or not phrase:
             return view
-        names = {
-            row.subject
-            for row in view.history
-            if row.subject and row.state == "conditional" and row.subject in phrase
-        }
+        names = {name for name in view.conditional_subjects if name in phrase}
         if not names:
             return view
         if len(names) > 1:
@@ -642,6 +791,17 @@ class Engine:
         # and disabled readers. A stale filter must never widen the search.
         if within is not None:
             check(type(within) is Selection and within.view is view, "selection")
+        route = instant = rerank = None
+        if self._probe is not None and slot is None:
+            route = _route_key(self.registry, part, query, view, within)
+            if route is not None:
+                if route[0][2]:
+                    instant = view.horizon.valid_at.isoformat()
+                plan = self._probe.routes.plan(view, route)
+                if plan is not None:
+                    if plan.instant == instant:
+                        return _reopen(plan, view, query, within)
+                    rerank = plan.rerank
         # A same-event leaf can only cite evidence grounded within that
         # event. Apply this before any ranking or per-leaf limit.
         eligible = (
@@ -651,7 +811,16 @@ class Engine:
         )
         docs, pending, enabled_groups = {}, {}, {}
         review_rank = getattr(reader, "review_rank", None)
-        for row in view.history:
+        rows = view.history
+        if rerank is not None:
+            rows = (view.editions[k] for k in sorted(rerank))
+        elif (
+            self.registry._route is not None
+            and within is not None
+            and len(within.ids) < len(rows)
+        ):
+            rows = (view.editions[k] for k in sorted(within.ids))
+        for row in rows:
             n = row.note
             if within is not None and n.id not in within.ids:
                 continue
@@ -689,7 +858,12 @@ class Engine:
             # Do not expose arbitrary code's error string or partial results.
             return Result("invalid")
         self.validate(view)
-        return replace(_select(view, query, docs, proposals, within), ranked=len(docs))
+        ranked = len(docs) if rerank is None else plan.stats.ranked
+        result = replace(_select(view, query, docs, proposals, within), ranked=ranked)
+        if route is not None:
+            plan = _addresses(result, view, docs, proposals, instant)
+            self._probe.routes.plan(view, route, plan)
+        return result
 
     def bundle(
         self,
@@ -848,22 +1022,10 @@ def _select(view, query, docs, proposals, within=None):
             continue
         unit = []
         for ref in keys_in_unit:
-            proof = view.proofs.get(ref)
-            use = proof.use if proof else view.editions[ref].state
-            if group:
-                use = "review"
-            elif ref in candidates:
-                use = "candidate"
-            elif use == "ready":
+            hit = _hit(view, docs[ref], scores.get(ref, 0), ref in candidates)
+            if hit.use == "ready":
                 selected.add(ref)
-            unit.append(
-                Hit(
-                    docs[ref],
-                    proof.belief if proof else "unknown",
-                    use,
-                    scores.get(ref, 0),
-                )
-            )
+            unit.append(hit)
         if group and not query.inspect:
             reviews.append(tuple(unit))
         else:

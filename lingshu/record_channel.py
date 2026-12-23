@@ -50,7 +50,7 @@ class RecordChannel:
         self.pages[token] = (monotonic() + 120, state)
         result["cursor"] = token
 
-    def _search(self, query, auto, offset=0, snapshot=None):
+    def _search(self, query, auto, filters, offset=0, snapshot=None):
         """功能名：分离主动调阅和显式查证。适用条件：一个问题和固定范围。
         子功能：主动只查当前已核准版本，显式检索保留未验证标记，截断给出按号入口。
         不适用条件：从命中推断可执行或用摘要代替原件。
@@ -63,6 +63,7 @@ class RecordChannel:
             offset=offset,
             snapshot=snapshot,
             verification="verified" if auto else None,
+            **filters,
         )
         for hit in page["hits"]:
             check(
@@ -78,7 +79,9 @@ class RecordChannel:
             truncated=page["truncated"],
         )
         if page["truncated"]:
-            self._page(result, "search", query, auto, offset + PAGE, page["snapshot"])
+            self._page(
+                result, "search", query, auto, filters, offset + PAGE, page["snapshot"]
+            )
         return result
 
     def _get(self, rid, version=None, start=0, head=None):
@@ -142,8 +145,16 @@ class RecordChannel:
         """
         check(type(name) is str and type(args) is dict, "arguments")
         fields = set(args)
-        if name in ("memory_read", "memory_recall") and fields == {"query"}:
-            return self._search(args["query"], name == "memory_recall")
+        if name in ("memory_read", "memory_recall"):
+            allowed = {"query", "part", "since", "through", "date_by", "purpose"}
+            check(
+                "query" in args
+                and fields <= allowed
+                and all(type(v) is str for v in args.values()),
+                "arguments",
+            )
+            filters = {k: v for k, v in args.items() if k != "query"}
+            return self._search(args["query"], name == "memory_recall", filters)
         if name == "memory_history" and fields == {"id"}:
             return self._history(args["id"])
         if name == "memory_get" and fields in ({"id"}, {"id", "version"}):
@@ -159,7 +170,8 @@ class RecordChannel:
             ](*params)
         check(self.writable and name in OPERATIONS, "operation")
         action, required = OPERATIONS[name]
-        check(fields == required, "arguments")
+        optional = {"purpose", "occurred_on"} if action in ("add", "edit") else set()
+        check(required <= fields <= required | optional, "arguments")
         return dict(receipt=self.store.submit(action, scope=self.scope, **args))
 
     def call(self, name, args):

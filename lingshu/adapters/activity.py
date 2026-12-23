@@ -34,7 +34,7 @@ class ActivityStore:
         子功能：限制长度、检查格式和摘要，确认保存时的账本仍在本支历史中。
         不适用条件：不把摘要当签名，不修补损坏文件，不把搜索内容混入账本。
         """
-        log = self.journal._read() if self.path else self.journal.read()
+        log = self.journal._published().log if self.path else self.journal.read()
         check(log.head == head, "stale_snapshot")
         text = self._text
         if self.path:

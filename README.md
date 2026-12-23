@@ -8,7 +8,7 @@
 
 **工程主线 1.0.6.dev13**　[查找 Markdown 原件与升级已有的 1.0 资料库](docs/MARKDOWN_ORIGINALS.md) · [受管检索索引](docs/MANAGED_SEARCH.md) · [1 万、10 万条同机对照](docs/MARKDOWN_ORIGINALS.md#同机对照)。门户提供的 dev12 试测包仍使用原有内联格式。请保留完整备份，先在停写副本上预演。旧格式可查阅，升级后才能用新版写入。
 
-在 Windows 的 10 万条合成受管记忆上，查一个早期单号的中位耗时从 5.13 增至 5.22 毫秒，返回 20 条常见词结果从 3.58 增至 5.59 毫秒。整库核验从 3.94 增至 11.54 秒。个人画布仍按整库核对，开销另计。
+[按范围、日期和用途查原件](docs/MANAGED_SEARCH.md#原件读取实测)。在 Windows 的 10 万条合成记忆上，个人库重复精确查找从 303,000 次原件读取降到 1 次，中位耗时从 10.55 秒降到 7.27 毫秒。此规模仅在试验中提高个人库容量，重开仍需完整核验。受管库重复查早期单号从 5.47 降到 2.96 毫秒，两版都读 1 份原件。热页只复用位置，交付时重新检查读权、版本和原件。
 
 **使用手册** · [看图上手](docs/MEMORY_ATLAS.md) · [查看可信状态](docs/SINGLE_JOURNAL.md#在画布上查看可信状态) · [工作记忆树](docs/WORKING.md) · [经历核对](docs/EPISODES.md) · [计划日历](docs/PLANNER.md) · [分类目录](docs/MEMORY_CATALOG.md) · [笔记与续接](docs/MEMORY_NOTEBOOK.md) · [人物经历树](docs/PERSON_LIFE.md) · [联系人关系网](docs/CONTACT_NETWORK.md) · [架构与调用图](docs/ARCHITECTURE_1.0.md) · [复跑验证](docs/STUDIO_EVIDENCE.md)
 

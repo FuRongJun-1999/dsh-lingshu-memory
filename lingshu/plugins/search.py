@@ -21,7 +21,7 @@ __all__ = [
 ]
 
 
-def builtins(mode="related", *, filings=None):
+def builtins(mode="related", *, filings=None, _projected=False):
     """功能名：为三类记忆装配内置检索器。
     适用条件：使用关联、连续匹配或宽泛匹配模式之一。
     子功能：按模式选定排序办法，为日记、图书馆和联系人登记普通及复核入口。
@@ -56,12 +56,32 @@ def builtins(mode="related", *, filings=None):
             if (score := query.score("", filings[doc.id]))
         )
 
-    return Registry(
+    def route(phrase):
+        """功能名：识别词面排序的时钟依赖。
+        适用条件：内置排序，查询和编目来自当前投影。
+        子功能：对会用到新近度的检索保留精确时刻，固定词频的查询可跨相邻时刻复用。
+        不适用条件：用命中热度改变事实或跳过原件检查。
+        """
+        from .term_search import terms
+
+        words = terms(phrase)
+        timed = (
+            mode == "exact"
+            or not words
+            or mode == "related"
+            and not any(len(t) == 2 for t in words)
+        )
+        return mode, bool(filings), timed
+
+    registry = Registry(
         tuple(
             replace(reader, scorer=score, review_rank=score)
             for reader in (DIARY, LIBRARY, CONTACTS)
         )
     )
+    if filings is None or _projected:
+        registry._route = route
+    return registry
 
 
 def hybrid(semantic, base=lexical):

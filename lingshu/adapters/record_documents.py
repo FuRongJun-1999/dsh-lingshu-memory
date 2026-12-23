@@ -53,6 +53,7 @@ def _new(pending, ident, event, version, raw):
             action=event["action"],
             version=version,
             previous=event["previous"],
+            **{k: event[k] for k in ("purpose", "occurred_on") if k in event},
         )
         if "old_id" in ident:
             fields.update(old_id=ident["old_id"], source=ident["source"])

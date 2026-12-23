@@ -98,28 +98,37 @@ def workspace_notice(directory: Path) -> str:
     return ""
 
 
-def _decode(path, scope, cached=None, *, budget: ReadBudget | None = None):
-    """功能名：读取并核对本机账本文件。
-    适用条件：给定当前范围、文件位置及可选的上次原始字节。
-    子功能：核对文件、按需先扣输入额度，全文相同才复用旧结果，否则限量重放历史。
-    不适用条件：不凭文件长度或修改时间跳过核验，不能自动修复损坏数据。
+def _marker(path, budget, limit):
+    """功能名：读取当前清单。
+    适用条件：工作台检查文件类型与限额，或查询期间重验发布点。
+    子功能：每次重读全部清单字节，按需扣减额度。
+    不适用条件：凭清单相同证明任意原件仍然完整。
     """
     check_layout(path.parent)
     check_local_file(path)
     check(path.is_file(), "missing_journal")
     with path.open("rb") as f:
-        if budget is None:
-            blob = f.read(MAX_BYTES + 1)
-        else:
-            size = os.fstat(f.fileno()).st_size
-            check(size <= MAX_BYTES, "journal_limit")
+        size = os.fstat(f.fileno()).st_size
+        check(size <= limit, "journal_limit")
+        if budget is not None:
             budget.reserve(size)
-            blob = f.read(size)
-            check(len(blob) == size == os.fstat(f.fileno()).st_size, "integrity")
-    check(len(blob) <= MAX_BYTES, "journal_limit")
+        blob = f.read(size)
+        check(len(blob) == size == os.fstat(f.fileno()).st_size, "integrity")
+    check(len(blob) <= limit, "journal_limit")
+    return blob
+
+
+def _decode(path, scope, cached=None, *, budget: ReadBudget | None = None, limit=None):
+    """功能名：读取并核对本机账本文件。
+    适用条件：给定当前范围、文件位置及可选的上次原始字节。
+    子功能：核对文件、按需先扣输入额度，全文相同才复用旧结果，否则限量重放历史。
+    不适用条件：不凭文件长度或修改时间跳过核验，不能自动修复损坏数据。
+    """
+    limit = MAX_BYTES if limit is None else limit
+    blob = _marker(path, budget, limit)
     try:
         return journal_documents.restore(
-            path.parent, blob, scope, cached, budget, MAX_BYTES
+            path.parent, blob, scope, cached, budget, limit
         )
     except (
         ValueError,
@@ -199,9 +208,10 @@ class FileStore:
         create=False,
         checkpoint=None,
         opening_budget: ReadBudget | None = None,
+        logical_limit: int | None = None,
     ):
         """功能名：在既定范围下开启一份工作台文件库。
-        适用条件：宿主指定专用目录，明确新建还是打开，可为旧库指定历史锚点。
+        适用条件：宿主指定专用目录，明确新建还是打开，可为旧库指定历史锚点，显式设置逻辑上限至多 64 MiB。
         子功能：核对参数、最终目录及明文权限，加锁后按需创建空账本，打开时可预先限制读入规模。
         不适用条件：不覆盖已有资料库，不把锚点当作登录凭证。
         """
@@ -212,6 +222,14 @@ class FileStore:
             and not create,
             "checkpoint",
         )
+        check(
+            logical_limit is None
+            or type(logical_limit) is int
+            and 0 < logical_limit <= 64 * 1024 * 1024,
+            "journal_limit",
+        )
+        self._limit = logical_limit
+        self._routes = None
         self._checkpoint = checkpoint
         check(
             opening_budget is None
@@ -248,19 +266,54 @@ class FileStore:
                 self._save(Ledger(scope))
             self._read(budget=opening_budget)
 
+    @property
+    def _capacity(self):
+        """功能名：选定个人库逻辑字节上限。
+        适用条件：可信调用方可以为单个打开实例明确设限。
+        子功能：未指定时沿用工作台默认值，读写和迁移遵守同一限制。
+        不适用条件：扩大宿主的每轮输入额度或让记忆自行调整限额。
+        """
+        return MAX_BYTES if self._limit is None else self._limit
+
+    def _published(self):
+        """功能名：定位当前已完成核验的索引快照。
+        适用条件：持锁的内置查询或热层版本核对。
+        子功能：核对目录、主体和清单，发布点变动时重新完整验证。
+        不适用条件：交付原文或断言全库健康，查询还须核对选中的依据。
+        """
+        pair = self._cached
+        check(pair.log.scope == self.scope, "scope")
+        if _marker(self.path, None, self._capacity) != pair.marker:
+            self._read()
+        return self._cached
+
+    def _search_port(self):
+        """功能名：为一次内置检索建立只读端口。
+        适用条件：本机已全量核验过的独立原件库。
+        子功能：按次绑定快照，历史单文件沿用完整读取。
+        不适用条件：写入、有界宿主或通用读取。
+        """
+        from .journal_search import SearchPort
+
+        return SearchPort(self) if self.markdown else None
+
     def _read(self, *, budget: ReadBudget | None = None):
         """功能名：检查新读入的历史是否延续已知版本。
         适用条件：调用方已持有文件锁，可使用先前摘要或首次启动锚点。
         子功能：按指定限额读取，完整字节相同则复用，否则确认包含已知摘要，再替换进程内缓存。
         不适用条件：发现回退或换支时不能私自接受新的历史。
         """
-        pair = _decode(self.path, self.scope, self._cached, budget=budget)
+        pair = _decode(
+            self.path, self.scope, self._cached, budget=budget, limit=self._capacity
+        )
         pin = self._cached.log.head if self._cached is not None else self._checkpoint
         check(pin is None or pair.log.includes(pin), "history_changed")
         check(
             not self._cached or self._cached.refs is None or pair.refs is not None,
             "history_changed",
         )
+        if self._cached is not pair:
+            self._routes = None
         self._cached = pair
         return pair.log
 
@@ -298,23 +351,25 @@ class FileStore:
             if mode == "apply" and not self.markdown:
                 root = self.path.parent
                 staged = journal_documents.stage(root, log, data)
-                check(len(staged.marker) <= MAX_BYTES, "journal_limit")
+                check(len(staged.marker) <= self._capacity, "journal_limit")
                 restored = journal_documents.restore(
-                    root, staged.marker, self.scope, None, None, MAX_BYTES
+                    root, staged.marker, self.scope, None, None, self._capacity
                 )
                 check(restored.log.dump() == data, "mismatch")
                 check(
-                    _decode(self.path, self.scope).marker == self._cached.marker,
+                    _decode(self.path, self.scope, limit=self._capacity).marker
+                    == self._cached.marker,
                     "stale_snapshot",
                 )
                 atomic_write_text(
                     self.path, staged.marker.decode("utf8"), durable=False
                 )
-                published = _decode(self.path, self.scope)
+                published = _decode(self.path, self.scope, limit=self._capacity)
                 check(
                     published.marker == staged.marker and published.log.dump() == data,
                     "mismatch",
                 )
+                self._routes = None
                 self._cached = published
                 written = documents
             if mode != "plan":
@@ -338,11 +393,12 @@ class FileStore:
         check_layout(self.path.parent)
         data = log.dump()
         raw = data.encode("utf-8")
-        check(len(raw) <= MAX_BYTES, "journal_limit")
+        check(len(raw) <= self._capacity, "journal_limit")
         check_local_file(self.path)
         staged = journal_documents.stage(self.path.parent, log, data, self._cached)
-        check(len(staged.marker) <= MAX_BYTES, "journal_limit")
+        check(len(staged.marker) <= self._capacity, "journal_limit")
         atomic_write_text(self.path, staged.marker.decode("utf8"), durable=False)
+        self._routes = None
         self._cached = staged
 
     def read(self):

@@ -41,6 +41,7 @@ export function rowsOf(hits) {
   return hits.map((r, k) => `<button class="vm-row" data-vm="select" data-row="${k}">
     <span class="vm-row-title">${i(r.part, 17)}<b dir="auto">${h(r.title)}</b>${badge(r)}</span>
     <span class="vm-excerpt">${h(r.excerpt)}</span>
+    ${r.purpose || r.occurred_on ? `<span class="vm-classification">${h([r.purpose, r.occurred_on && '发生于 ' + r.occurred_on].filter(Boolean).join(' · '))}</span>` : ''}
     <span class="vm-row-foot"><span>${r.attribution === 'unknown' ? '限本会话 · 旧归属待查' : r.origin === 'legacy' ? '旧库迁入' : parts[r.part]}</span>${when(r.known_at)}</span>
   </button>`).join('');
 }
@@ -76,6 +77,8 @@ export function detailOf(item, rights) {
       <dt>会话主体</dt><dd>${h(item.session_subject)}</dd>
       <dt>本版执行人</dt><dd>${h(item.operator)} · ${h(actors[item.operator_kind])}</dd>` : ''}
       <dt>来源</dt><dd>${old ? '旧库迁入 · ' + layers[item.legacy.layer] + ' · ' + h(item.old_id) : '受管记录'}</dd>
+      ${item.occurred_on ? `<dt>发生日</dt><dd>${h(item.occurred_on)}</dd>` : ''}
+      ${item.purpose ? `<dt>用途</dt><dd>${h(item.purpose)}</dd>` : ''}
       <dt>本版记入</dt><dd>${when(item.known_at)} · ${actions[item.action]}</dd>
       <dt>版本</dt><dd title="${h(item.version)}"><code>${h(item.version.slice(0, 12))}</code></dd></dl>
       ${old ? `<button class="vm-link" data-vm="original">查看原件与条件 ${i('right',15)}</button>` : ''}

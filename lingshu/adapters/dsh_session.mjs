@@ -415,7 +415,7 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
   }
 
   const specs = records ? [
-    ["read", ["query"], "明确查证时按原文查找。未验证只作线索，片段需按号续查。"],
+    ["read", ["query"], "按原文查找，未验证只作线索，片段按号续查。用途精确匹配。日期含首尾，known 为本版记入日（UTC），occurred 为明确发生日。"],
     ["get", ["id"], "按号查原文，可给 version 查历史，旧版只供回看。"],
     ["history", ["id"], "按号查看受管版本及审阅依据。"],
     ["next", ["cursor"], "按当前授权续读。"],
@@ -455,7 +455,18 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
             ...(operation === "cg" ? { op: { type: "string", enum: ["read"] },
               query: { type: "string" }, node_id: { type: "string" } } : {}),
             ...(records && operation === "get" ? { version: { type: "string" } } : {}),
-          ...(records && operation === "write" ? { part: { type: "string", enum: ["library", "diary", "contacts"] } } : {}),
+            ...(records && ["read", "write"].includes(operation) ?
+              { part: { type: "string", enum: ["library", "diary", "contacts"] } } : {}),
+            ...(records && operation === "read" ? {
+              since: { type: "string", format: "date" },
+              through: { type: "string", format: "date" },
+              date_by: { type: "string", enum: ["known", "occurred"] },
+              purpose: { type: "string", maxLength: 64 },
+            } : {}),
+            ...(records && ["write", "edit"].includes(operation) ? {
+              purpose: { type: operation === "edit" ? ["string", "null"] : "string", maxLength: 64 },
+              occurred_on: { type: operation === "edit" ? ["string", "null"] : "string", format: "date" },
+            } : {}),
           ...(!records && operation === "write" ? { recall: {
               type: "object", additionalProperties: false, properties: {
                 function_name: { type: "string", maxLength: 64 },

@@ -67,6 +67,8 @@ class ManagedStudio:
                     "content",
                     "version",
                     "clock",
+                    "date",
+                    "purpose",
                 ):
                     return reason, b""
                 return "invalid", b""
@@ -96,6 +98,10 @@ class ManagedStudio:
             "part",
             "scope",
             "verification",
+            "purpose",
+            "date_by",
+            "since",
+            "through",
             "offset",
             "snapshot",
         }:
