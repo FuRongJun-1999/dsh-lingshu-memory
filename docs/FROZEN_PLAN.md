@@ -186,6 +186,7 @@ python -B -m lingshu.legacy_plan review --root COPY --manifest LIST --digest SHA
 
 - `screening.retained` 对照回收站、修改前快照、拒绝项、未决项、目标、暂存区和自我备份。逐层分别计文件、不同编号、重复编号、与候选及撤回动作重叠的编号。`withdrawal_without_trash` 与 `trash_without_withdrawal` 方向相反，数量相等仍可能对应不同编号。无副本不能抵消撤回，有副本也不自动确认操作类型。
 - `archive_key` 是可辨旧号与历史材料重叠的候选件数。一份审批中任一项与留存材料同号，整批报 `archive_collision`。归档编号不可核报 `archive_key_unknown`，身份层沿用 `identity_collision_or_unknown`。两类材料的未知编号文件总数见 `unresolved_noncurrent_keys`。它是全批检查，不能从单件排除数中相减。仅在无歧义时，不同编号的普通留存件不阻断无关申请。原有缺证、前像和撤回检查仍单独生效。
+- 预演旧库导入时，附件不论目录和扩展名，都查开头的旧头起始行（可带 UTF-8 BOM，换行可用 LF 或 CRLF）。若前 1 MiB 内无法完整核号，包括截断和重复字段，报告 `archive_key_unknown` 并暂缓。整份文件仍核对摘要。普通附件不因正文里出现分隔线而触发，未分类 Markdown 仍单列 `unclassified_node`。同一件可以触发多项，不能相加当作文件数。受管入口的[现时资格要求](MANAGED_IMPORT.md)另行核对。
 - `screening.additions` 按候选旧号统计未见增写、唯一增写、多次校验位一致、校验位不同或缺失。只计当前可见的旧日志。`only_additions` 表示未见其他动作，`also_withdrawn` 表示还存在撤回。内容校验位不能覆盖条件变化和权限变化，多次同号增写仍须逐件复核。
 
 **验证方式和运行表现**　上节专项包含跨批的七类留存件、未知旧号、同数量不同旧号和多次增写。删除日志为空且回收站有同号的申请从 `PLANNED` 改为 `DEFER`，保留无关归档的正例仍可预演。缺号或同号不触发任何自动恢复。

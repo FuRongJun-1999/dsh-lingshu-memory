@@ -54,7 +54,7 @@ def _check_copy(files, selected, issues):
                 issues["archive_key_unknown"] += 1
             elif ident in selected:
                 issues["archive_collision"] += 1
-        elif layer in ACTIVE or layer == "other_markdown":
+        elif layer in ACTIVE:
             frozen.checked(member)
         else:
             ident, ambiguous = sidecar(member.name, frozen.checked(member, MIB))

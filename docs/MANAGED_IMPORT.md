@@ -151,8 +151,8 @@ print(result["terms_before"])  # ready 可用，unavailable 时仍按原路径�
 
 逐行核对整份清单中能定位到旧编号的非轮换事件，包括 `session_note` 和 `propose`。即使没有选入上游原件，若其历史有保护、高密级、身份层或无法辨别的访问限制，也应列为 `audit_restriction`。旧归属相互冲突时列为 `audit_identity`。两类限制都沿明确依赖传递，相关下游标为 `dependent_hold`。写入人的 `clearance` 不改变原件本身的密级。
 
-同号旧副本即使改成其他扩展名，或只留下带编号的写入临时文件，仍会阻止原件及依赖者迁入。无法核号的 `.md.tmp` 伴随件、旧节点目录中有头部却无法核号的附件，记为 `archive_key_unknown`。旧库导入计划遇此暂缓。受管迁入另有逐件现时资格依据才可继续，查证仍显示缺口，原件只供未验证参考。已知重号不能以此放行。临时文件名按[冻结清单规则](FROZEN_PLAN.md)识别，普通 `.md.tmpl` 模板仍按内容核对。
+同号旧副本即使改成其他扩展名，或只留下带编号的写入临时文件，仍会阻止原件及依赖者迁入。留存与身份层的 Markdown 缺号或坏头、无法核号的 `.md.tmp` 伴随件均记入 `archive_key_unknown`。在任何目录，附件只要以旧头起始行 `---` 和换行开头（允许 UTF-8 BOM 和 CRLF），就要从前 1 MiB 核号。缺号、重复字段、解码失败、文件截断或头部超出前缀都保留这个缺口。普通附件或只在正文中出现分隔行不触发这项检查。旧库导入计划遇此暂缓。受管迁入另有逐件现时资格依据才可继续，查证仍显示缺口，原件只供未验证参考。已知重号不能以此放行。临时文件名按[冻结清单规则](FROZEN_PLAN.md)识别，普通 `.md.tmpl` 模板仍按内容核对。
 
 本路径的列表和按号查询返回 `attribution=unknown`、`restricted_to_session=true`。即使同一主体也不能换会话查看。指定审阅人以后可就内容单独登记依据，核准不补造历史归属、不转为共享。执行 `python -m unittest discover -s tests -p test_managed_custody.py` 验收。合成演练中，旧身份空值保持原状，显式查证能读，未经核准的自动调阅为空。缺授权、混入受保护资料、跨会话、同号撤回与更换归属重投均被拒绝。
 
-**运行表现**　保管专项 10 项、受管迁入 15 项通过。不同动作记录的两份归属声明冲突时零写入，声明一致仍保留未知归属。旧库导入另用 `python -m unittest discover -s tests -p test_legacy_import.py` 验证，19 项通过，含改名重号、编号不明和普通附件对照。另用 `test_legacy_sidecars.py` 对照盘点与导入，两者对 7 个大小写、目录和相似后缀样例的判定一致。
+**验证方式和运行表现**　保管专项 10 项通过。另执行 `python -m unittest discover -s tests -p test_managed_import.py`，受管迁入 17 项通过。`goals` 与 `hippocampus` 中同号副本会阻断导入，留存件坏头和目录外无法核号的附件会显示缺口。不同动作记录的两份归属声明冲突时零写入，声明一致仍保留未知归属。旧库导入另用 `python -m unittest discover -s tests -p test_legacy_import.py` 验证，20 项通过，含改名重号、编号不明、头部超过前缀和普通附件对照。另用 `test_legacy_sidecars.py` 对照盘点与导入，两者对 7 个大小写、目录和相似后缀样例的判定一致。
