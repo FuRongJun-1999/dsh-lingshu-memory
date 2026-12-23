@@ -266,6 +266,42 @@ def _publish(folder: Path, name: str, raw: bytes) -> None:
         fsync_dir(folder)
 
 
+def _clear_residual(folder: Path, name: str) -> None:
+    """功能名：清理发布中断残留的临时硬链接名。
+    适用条件：POSIX 上目标已存在，调用方持有资料库锁并将复读目标。
+    子功能：目标为当前所有者独占的普通文件且链接数大于一时，只删除同分片内
+    与目标同一 inode、且符合发布临时名格式的名字，随后同步目录。其他链接
+    仍在时复读照常拒绝。
+    不适用条件：删除目录外链接、自选文件名，或替内容与权限不合格的目标放行。
+    """
+    if os.name != "posix":
+        return
+    try:
+        info = (folder / name).lstat()
+    except FileNotFoundError:
+        return
+    if (
+        info.st_nlink <= 1
+        or not stat.S_ISREG(info.st_mode)
+        or info.st_uid != os.geteuid()
+        or info.st_mode & 0o077
+    ):
+        return
+    removed = False
+    for entry in folder.iterdir():
+        if re.fullmatch(r"\.[a-f0-9]{32}\.tmp", entry.name) is None:
+            continue
+        try:
+            other = entry.lstat()
+        except FileNotFoundError:
+            continue
+        if os.path.samestat(info, other):
+            entry.unlink()
+            removed = True
+    if removed:
+        fsync_dir(folder)
+
+
 class Pending:
     """只保存当前事务内有上限的一批原件，索引提交之前必须完成文件发布。"""
 
@@ -307,6 +343,10 @@ class Pending:
             (folder / path.name).lstat()
         except FileNotFoundError:
             _publish(folder, path.name, raw)
+        else:
+            # 发布在 link 与 unlink 之间中断时，残留临时名使链接数为二；
+            # 重试先清自有残留，再走下面的完整复读。
+            _clear_residual(folder, path.name)
         # 新发布和断点重试同样复读实际文件。写入回执不能先于这次核对。
         check(
             read(ReadTree(self.home), bucket, key, size=len(raw)) == raw,

@@ -254,6 +254,39 @@ class ManagedFiles(Account):
         with self.assertRaises(Rejected):
             self.a.get(self.r["id"])
 
+    @unittest.skipUnless(os.name == "posix", "POSIX 硬链接发布")
+    def test_publish_residual_heals_on_retry(self):
+        """功能名：发布中断残留可由重试清理。
+        适用条件：POSIX 上 link 后、unlink 前中断，目标与临时名同 inode。
+        子功能：残留期间读取仍拒绝；同内容重试只删自有临时名并复读成功；
+        另有目录外硬链接时重试仍拒绝，不因清理残留而放行。
+        不适用条件：替外部链接或内容损坏的目标恢复资格。
+        """
+        path, raw = next(iter(docs(self.home).items()))
+        residual = path.parent / ("." + "0" * 32 + ".tmp")
+        os.link(path, residual)
+        self.assertEqual(path.stat().st_nlink, 2)
+        with self.assertRaises(Rejected):
+            self.a.get(self.r["id"])
+        pending = originals.Pending(self.home)
+        self.assertEqual(pending.add("library", raw), path.stem)
+        pending.flush()
+        self.assertFalse(residual.exists())
+        self.assertEqual(path.stat().st_nlink, 1)
+        self.assertEqual(self.a.get(self.r["id"])["content"], self.add["content"])
+        outside = self.home / "second.md"
+        os.link(path, outside)
+        os.link(path, residual)
+        pending = originals.Pending(self.home)
+        pending.add("library", raw)
+        with self.assertRaises(Rejected):
+            pending.flush()
+        self.assertFalse(residual.exists())
+        with self.assertRaises(Rejected):
+            self.a.get(self.r["id"])
+        outside.unlink()
+        self.assertEqual(self.a.get(self.r["id"])["content"], self.add["content"])
+
     @unittest.skipUnless(os.name == "posix", "POSIX 文件模式与链接")
     def test_private_files_and_ancestors(self):
         """功能名：逐级限制目录和文件权限。
