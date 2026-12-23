@@ -203,7 +203,7 @@ python -m lingshu find --workspace ../my-notes --part diary --match exact 周报
 python -m lingshu context --workspace ../my-notes --event 周报交接 --require r1 --bytes 4096
 ```
 
-`FileStore` 使用专用目录下的 `journal.json` 和 `journal.lock`。每次更改都重写整份规范文本，大小上限 32 MiB。读取时核对规范字节、范围、提交次序和摘要链。进程内记住见过的头，跨次启动可指定在别处妥善保存的 `--checkpoint`。没有外部可信记录时，仅靠文件自身无法识别整份回退或重新计算的整条历史。`compare` 给出相同、较旧、延伸或分叉，以及双方单独提交、重名操作标记和撤回差异的数量。两次读取之间仍可能有变更。请在资料库停写时核对备份，保持两份原件独立。
+`FileStore` 在 `journal.lock` 下把新增正文写入[独立 Markdown](MARKDOWN_ORIGINALS.md)，向 `journal.sqlite3` 追加提交索引，再原子替换 `journal.json` 发布清单。还原的规范账本上限仍为 32 MiB。读取时核对原件、规范字节、范围、提交次序和摘要链。进程内记住见过的头，跨次启动可指定在别处妥善保存的 `--checkpoint`。没有外部可信记录时，仅靠文件自身无法识别整份回退或重新计算的整条历史。`compare` 给出相同、较旧、延伸或分叉，以及双方单独提交、重名操作标记和撤回差异的数量。两次读取之间仍可能有变更。请在资料库停写时核对备份，保持两份原件独立。
 
 ### 迟到的重试怎样找到原回执
 
@@ -419,4 +419,4 @@ flowchart LR
 
 [分布图](<../lingshu/studio/rhythm.js>)只画可见快照中最近 7 天或 30 天的记录。全景、关系画布、今日回顾会在最近到期时间或跨日时重新核对本机时间。打开的编辑对话框保留草稿，关闭后再核对。这不是多用户实时同步。其他窗口写入后可用「重新核对当前资料」刷新。
 
-**部署范围**　安装时只带工作台、内核、适配器、插件和四个共享模块。`framework.scalars` 保存整数范围，`framework.review_bundle` 处理读取预算，`framework.date_hint` 给出日期候选，`framework.attestation` 复用[独立复核资格判据](SINGLE_JOURNAL.md#独立复核接口)。文件与锁操作已移入 `lingshu.adapters.durability`，旧运行时从源码复用它。参见[统一账本](SINGLE_JOURNAL.md)。旧版命令脚本、影子库存储引擎、隔离实验和规格目录仍从完整源码复跑。
+**部署范围**　安装时只带工作台、内核、适配器、插件和四个共享模块。`framework.scalars` 保存整数范围，`framework.review_bundle` 处理读取预算，`framework.date_hint` 给出日期候选，`framework.attestation` 复用[独立复核资格判据](SINGLE_JOURNAL.md#独立复核接口)。文件与锁操作已移入 `lingshu.adapters.durability`，详见[统一账本](SINGLE_JOURNAL.md)。旧影子运行时仅保留在冻结历史中。
