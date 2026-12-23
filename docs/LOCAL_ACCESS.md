@@ -79,7 +79,7 @@ flowchart LR
 
 | 验证方式 | 运行表现 |
 | --- | --- |
-| `python -m unittest discover -s tests -p test_access_console.py -v` | 非终端、错密钥、过期、错版、替换执行人、扩大受众、给 AI 复核权均被拒绝。首版与换版模拟中断后仅补原回执。旧表接管保留 5 万项撤回 |
+| `python -m unittest discover -s tests -p test_access_console.py -v` | 非终端、错密钥、过期、错版、替换执行人、扩大受众、给 AI 复核权均被拒绝。新建和接管模拟密钥落盘后、新头发布前中断，不能用 `--finish` 补发。新头已写而回执未写时仅补原回执。旧表接管保留 5 万项撤回 |
 | 安装浏览器测试依赖后运行 `python scripts/studio_browser.py -k holder_console` | 实际点击登记、联动、拒绝、批准、停用预览和锁定。390 像素窗口可操作。终端裁决在测试进程内模拟 |
 | `python -m unittest discover -s tests -p test_managed_records.py` | 既有签发账户可继续使用，沿用账户与范围校验。已登记账户的版次历史另有执行人字段 |
 
