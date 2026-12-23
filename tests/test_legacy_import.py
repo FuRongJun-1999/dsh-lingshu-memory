@@ -173,6 +173,28 @@ class Transfers(SourceCopy):
         self.assertEqual((report["status"], report["written"]), ("DEFER", 0))
         self.assertFalse(self.folder.exists())
 
+    def test_unresolved_header_outside_node_directory(self):
+        """功能名：冻结件目录外的编号缺口也要暂停旧导入。适用条件：旧头起始行明确。
+        子功能：核对重复、未闭合、超出前缀和未分类 Markdown，独立保留同号判定。
+        不适用条件：从正文分隔符认定副本、写入部分记录。
+        """
+        self.item()
+        self.put("misc/conflict.txt", markdown(id="old-0"))
+        self.put("misc/broken.txt", b'---\nid: "old-0"\nid: "other"\n---\n')
+        self.put("misc/truncated.dat", b'\xef\xbb\xbf---\r\nid: "old-')
+        self.put("misc/huge.bin", markdown(name="y" * 1024**2, id="old-0"))
+        self.put("misc/unknown.md", b"---\n")
+        self.put("misc/plain.txt", b'notes\n---\nid: "old-0"\n---\n')
+        self.finish()
+        batch, report = prepare(*self.args)
+        self.assertIsNone(batch)
+        self.assertEqual(report["written"], 0)
+        self.assertEqual(
+            report["issues"],
+            dict(archive_collision=1, archive_key_unknown=4, unclassified_node=1),
+        )
+        self.assertFalse(self.folder.exists())
+
     def test_unrelated_attachments_allow_plan(self):
         """功能名：排除无关附件。适用条件：目录名含伴随件字样，附件内容无同号证据。
         子功能：目录片段不充当文件后缀，普通附件、其他编号不阻断预演。

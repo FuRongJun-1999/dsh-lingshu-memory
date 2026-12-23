@@ -6,6 +6,7 @@ import os
 import sys
 import threading
 import unittest
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
@@ -34,8 +35,15 @@ class BrowserTests(unittest.TestCase):
         cls.addClassCleanup(cls.browser.close)
 
     def setUp(self):
+        """功能名：为页面验收安排隔离资源。适用条件：本机临时工作台。
+        子功能：按登记逆序关闭浏览器、停止服务并等请求退出，最后释放受管目录。
+        不适用条件：改变正式宿主线程策略、忽略文件占用或重试清理。
+        """
+        self.stores = self.enterContext(ExitStack())
         self.session = Session.practice(clock=lambda: NOW)
         self.http = Studio(self.session)
+        # 测试退出时让 server_close 等待在途的读写，包括页面关闭前发出的刷新。
+        self.http.daemon_threads = False
         self.addCleanup(self.http.server_close)
         t = threading.Thread(target=self.http.serve_forever, args=(0.03,), daemon=True)
         t.start()
@@ -146,9 +154,7 @@ class BrowserTests(unittest.TestCase):
         from lingshu.adapters.records import Records
         from lingshu.studio.managed import ManagedStudio
 
-        root = TemporaryDirectory()
-        self.addCleanup(root.cleanup)
-        home = Path(root.name).resolve()
+        home = Path(self.stores.enter_context(TemporaryDirectory())).resolve()
         table = dict(
             account="demo",
             revision=1,
@@ -584,9 +590,17 @@ class BrowserTests(unittest.TestCase):
         row.locator(f'[data-term="{side}"]').click()
         expect(self.q(".cat-chip").filter(has_text=text)).to_have_count(1)
 
+    def _load_book_sample(self):
+        """功能名：等待书坊示例载入。适用条件：尚未筛选的练习目录。
+        子功能：确认 33 条记录已显示，再操作新目录的资料夹或会话。
+        不适用条件：在旧列表尚未替换时点击筛选项，或按固定秒数猜测进度。
+        """
+        self.button("载入书坊示例")
+        expect(self.q(".record")).to_have_count(33)
+
     def _book_session(self):
         self.nav("search")
-        self.button("载入书坊示例")
+        self._load_book_sample()
         self._facet("session", "day2")
         self.button("续接会话")
         expect(self.q(".nb-log li")).to_have_count(2)
@@ -1090,8 +1104,7 @@ class BrowserTests(unittest.TestCase):
     def test_catalog_dates_folders_and_exact_exclusion_on_narrow_screen(self):
         self.page.set_viewport_size({"width": 360, "height": 780})
         self.nav("search")
-        self.button("载入书坊示例")
-        expect(self.q(".record")).to_have_count(33)
+        self._load_book_sample()
         self.button("包含 书坊")
         expect(self.q(".record")).to_have_count(6)
         self._facet("object", "卷二底片", exclude=True)
@@ -1115,7 +1128,7 @@ class BrowserTests(unittest.TestCase):
 
     def test_catalog_homonyms_or_and_and_no_keyword_fallback(self):
         self.nav("search")
-        self.button("载入书坊示例")
+        self._load_book_sample()
         self._facet("session", "day2")
         expect(self.q(".record")).to_have_count(2)
         self._facet("object", "卷二底片")

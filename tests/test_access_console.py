@@ -524,13 +524,71 @@ class ConsoleTests(TestCase):
             with self.assertRaisesRegex(Rejected, "stale_access"):
                 self.console.decide("approve " + pending["ticket"])
         result = self.ask("result", ticket=pending["ticket"])
-        self.assertEqual((result["status"], result["reason"]), ("failed", "stale_access"))
+        self.assertEqual(
+            (result["status"], result["reason"]), ("failed", "stale_access")
+        )
         self.assertEqual(self.ask("state")["stamp"], winner["stamp"])
         self.assertNotEqual(winner["stamp"], pending["stamp"])
         replay = publish(
             self.home, table, expected=first["stamp"], owner_key=self.key.read_bytes()
         )
         self.assertEqual(replay.stamp, winner["stamp"])
+
+    def test_key_created_before_first_header(self):
+        """功能名：确认密钥已写但新头未发布时的处置。适用条件：新建和接管合成账户。
+        子功能：原密钥不可覆盖，不能凭新钥补发，旧授权不变。另用新路径复验。
+        不适用条件：丢失密钥、直接恢复损坏的历史或实际掉电。
+        """
+        for mode in ("new", "enroll"):
+            with self.subTest(mode=mode):
+                home = self.home / mode
+                home.mkdir()
+                key = self.home / (mode + ".key")
+                head = home / issued_access.HEAD
+                before = None
+                if mode == "enroll":
+                    table = dict(
+                        account="demo",
+                        status="current",
+                        revision=1,
+                        public=False,
+                        identities=[],
+                        projects={},
+                        shares={},
+                        sessions={},
+                        withdrawn={},
+                    )
+                    policy = issued_access.issue(home, table, expected=None)
+                    record_store.initialize(home, expected=policy.stamp)
+                    before = policy.stamp
+                auth = LocalAuthority(home, "demo", "lin", key, mode=mode)
+                table, preview = auth.preview(before, draft())
+                with (
+                    patch.object(
+                        issued_access, "atomic_write_text", side_effect=OSError
+                    ),
+                    self.assertRaises(OSError),
+                ):
+                    auth.confirm(table, before)
+                self.assertTrue(key.is_file())
+                self.assertEqual(head.exists(), mode == "enroll")
+                with self.assertRaisesRegex(Rejected, "key_exists"):
+                    LocalAuthority(home, "demo", "lin", key, mode=mode)
+                with self.assertRaises(Rejected):
+                    finish(home, "demo", "lin", key, preview["stamp"])
+                if mode == "enroll":
+                    self.assertEqual(issued_access.load_policy(home).stamp, before)
+                else:
+                    home = self.home / "fresh"
+                    home.mkdir()
+                retry = LocalAuthority(
+                    home, "demo", "lin", key.with_suffix(".next"), mode=mode
+                )
+                request, approved = retry.preview(before, draft())
+                self.assertEqual(
+                    retry.confirm(request, before).stamp, approved["stamp"]
+                )
+                self.assertTrue(key.is_file())
 
     def test_recover_only_the_approved_receipt(self):
         """功能名：在回执写入前中断。适用条件：首版和换版均有批准时的摘要。

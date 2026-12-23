@@ -100,6 +100,41 @@ try {
     fibers.push(fiber);
     await fiber;
   }
+  // 有同名命令时保留原服务。再用宿主真实注册器验证中途失败可以原位重装。
+  const drop = ctx.commands.register({ name: "lingshu-review", description: "合成占位",
+    recordInput: false, handler: () => ({ kind: "success", text: "合成" }) });
+  try {
+    const prior = ctx.commands.find(undefined, "lingshu-review");
+    assert.throws(() => plugin.mount(ctx, {}, { python }), /command_conflict/);
+    assert.equal(ctx.commands.find(undefined, "lingshu-review"), prior);
+    assert.ok(!ctx.tools.definitions().some(t => t.name.startsWith("lingshu_")));
+  } finally {
+    await drop();
+  }
+  const partial = {
+    tools: ctx.tools, sessions: ctx.sessions, commands: ctx.commands, logger: ctx.logger,
+    /** 功能名：模拟后置监听不可用。适用条件：隔离宿主自检。
+     * 子功能：前置注册用原生服务，准入监听失败。不适用条件：向真实会话发事件。 */
+    on(event, ...args) {
+      if (event === "agent/pre-step") throw new Error("listener_failed");
+      return ctx.on(event, ...args);
+    },
+  };
+  assert.throws(() => plugin.mount(partial, {}, { python }), /listener_failed/);
+  assert.ok(!ctx.commands.find(undefined, "lingshu-review"));
+  assert.ok(!ctx.tools.definitions().some(t => t.name.startsWith("lingshu_")));
+
+  /** 功能名：计数装配钩子。适用条件：宿主可展示活动钩子。
+   * 子功能：直接关闭后应回到原计数。不适用条件：替宿主卸载其他插件。 */
+  const countHooks = () => ctx.fiber?.getEffects?.().filter(e => e.label === "lingshu.dispatch").length;
+  const before = countHooks();
+  const direct = plugin.mount(ctx, {}, { python });
+  if (before !== undefined) assert.equal(countHooks(), before + 1);
+  await direct.close();
+  assert.equal(countHooks(), before);
+  assert.ok(!ctx.commands.find(undefined, "lingshu-review"));
+  assert.ok(!ctx.tools.definitions().some(t => t.name.startsWith("lingshu_")));
+
   const entry = ctx.plugin(plugin, { dshRoot: root, python, write: true });
   fibers.push(entry);
   await entry;
@@ -109,7 +144,11 @@ try {
   let url;
   await call(writer, "read", { query }, true);
   ctx.lingshu.bind(writer, { ...base, write: true, routes: [["开馆", query]], onRecall: e => events.push(e) });
-  ctx.lingshu.bind(judge, { ...base, subject: "judge", openReview: value => { url = value; } });
+  let failOpen = false;
+  ctx.lingshu.bind(judge, { ...base, subject: "judge", openReview: value => {
+    if (failOpen) throw new Error("session_denied");
+    url = value;
+  } });
   ctx.lingshu.bind(other, { ...base, recordScope: "session:other" });
   const item = { token: "first", part: "library", title: query, content: "合成展馆周二开放。" };
   const { receipt } = await call(writer, "write", item);
@@ -135,6 +174,9 @@ try {
   assert.equal(response.result.kind, "success");
   assert.ok(url && !response.result.text.includes(url));
   const prior = url;
+  failOpen = true;
+  assert.equal((await ctx.commands.execute(judge, "/lingshu-review", [], signal)).result.kind, "error");
+  failOpen = false;
   url = undefined;
   assert.equal((await ctx.commands.execute(judge, "/lingshu-review", [], signal)).result.kind, "success");
   assert.equal(url, prior);
@@ -212,7 +254,9 @@ try {
   assert.equal((await ctx.lingshu.recall(writer, query)).hits.length, 0);
   await call(other, "get", { id: result.receipt.id }, true);
   await call(writer, "withdraw", { id: result.receipt.id, expected: result.receipt.version, token: "host-stop" });
-  await ctx.commands.execute(writer, "/lingshu-disconnect", [], signal);
+  assert.equal((await ctx.commands.execute(other, "/lingshu-disconnect", [], signal)).result.kind, "error");
+  await call(writer, "read", { query });
+  assert.equal((await ctx.commands.execute(writer, "/lingshu-disconnect", [], signal)).result.kind, "success");
   await call(writer, "read", { query }, true);
   await fibers.pop().dispose();
   assert.ok(!ctx.commands.list(writer).some(c => c.name.startsWith("lingshu-")));
