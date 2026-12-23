@@ -428,7 +428,7 @@
     "tests/test_managed_terms.py": "1e8f2d7393ec22669acd05182740c97061ce146320d86cc0f8c1dc24ba933757",
     "tests/test_managed_transfer.py": "3762faedb125f5c18260a13a2064ceda5e295c53fd344f3d7fdc78219d5329ef",
     "tests/test_markdown_migration.py": "1326804140edee8828b91ae99aeff9aa8103749cf85941d4bc8b04332fefcd27",
-    "tests/test_markdown_originals.py": "4a4db8ce031aa4e6124f8880a99c8732b792689a60cf8c2e2d99d5c159b38c92",
+    "tests/test_markdown_originals.py": "7609db5b4d6e4ba7473857d683b1d7a5ca5b56597de21b67790c18b48e1c4120",
     "tests/test_memory_migration_status.py": "2cfeefd528e37eb319dd7bda0edef10d5c6b2aee8229a978feb4083ed2215b06",
     "tests/test_memory_use.py": "dc0d1886400b9f1c2c918b71ef8f12cb91d091c3f839d02a9f16204aa260e64d",
     "tests/test_migration.py": "023a85fd2c605ed3d06b011b89bdd4e570c18220a1365eb9157728088e62369c",
