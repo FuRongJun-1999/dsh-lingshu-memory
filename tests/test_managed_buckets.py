@@ -265,6 +265,67 @@ class ManagedRoutes(Account):
         self.assertGreater(maintain(admin, rebuild=True)["stale_buckets"], 0)
         self.assertEqual(maintain(admin)["status"], "OK")
 
+    def test_route_definition_and_witness(self):
+        """功能名：分开检查同名替换与错值。适用条件：受管合成分桶。
+        子功能：换回原触发器仍能定位不一致，读路径回退，维护重建后恢复。
+        不适用条件：抵抗整库重写。
+        """
+        before = self.bind("b").search(**FILTERS)["hits"]
+        with closing(sqlite3.connect(self.home / record_store.FILE)) as db:
+            original = db.execute(
+                "SELECT sql FROM sqlite_master WHERE name='route_changed'"
+            ).fetchone()[0]
+            db.execute("DROP TRIGGER route_changed")
+            db.execute(
+                "CREATE TRIGGER route_changed AFTER UPDATE ON revisions BEGIN SELECT 1; END"
+            )
+            self.assertFalse(record_buckets.ready(db))
+            db.execute("UPDATE revisions SET route_event='2000-12-03'")
+            db.execute("DROP TRIGGER route_changed")
+            db.execute(original)
+            self.assertFalse(record_buckets.ready(db))
+            db.commit()
+        self.assertEqual(self.bind("b").search(**FILTERS)["hits"], before)
+        with closing(sqlite3.connect(self.home / record_store.FILE)) as db:
+            db.execute("DROP INDEX route_identity")
+            db.execute("CREATE INDEX route_identity ON revisions(seq)")
+        issued_access.issue(
+            self.home, table(revision=2, maintainers=["a"]), expected=self.policy.stamp
+        )
+        admin = self.bind("a")
+        maintain(admin, rebuild=True)
+        self.assertEqual(maintain(admin)["buckets_before"], "ready")
+        self.assertEqual(self.bind("b").search(**FILTERS)["hits"], before)
+        with closing(sqlite3.connect(self.home / record_store.FILE)) as db:
+            db.execute("DROP INDEX route_by_event")
+            db.execute("CREATE INDEX route_by_event ON revisions(seq)")
+            self.assertFalse(record_buckets.ready(db))
+
+    def test_old_projection_upgrade(self):
+        """功能名：旧五列分桶回退。适用条件：无核对列的在用库。
+        子功能：保留旧触发器，检查读写与显式重建。不适用条件：替代原件核验。
+        """
+        before = self.bind("b").search(**FILTERS)["hits"]
+        with closing(sqlite3.connect(self.home / record_store.FILE)) as db:
+            db.execute("DROP INDEX route_incomplete")
+            db.execute("DROP TRIGGER route_changed")
+            db.execute("ALTER TABLE revisions DROP COLUMN route_witness")
+            db.execute(
+                "CREATE TRIGGER route_changed AFTER UPDATE OF route_scope "
+                "ON revisions WHEN OLD.route_scope IS NOT NULL BEGIN "
+                "UPDATE revisions SET route_scope=NULL WHERE seq=NEW.seq; END"
+            )
+            self.assertFalse(record_buckets.ready(db))
+        self.assertEqual(self.bind("b").search(**FILTERS)["hits"], before)
+        self.a.submit("add", **dict(self.add, token="old-layout"))
+        issued_access.issue(
+            self.home, table(revision=2, maintainers=["a"]), expected=self.policy.stamp
+        )
+        admin = self.bind("a")
+        maintain(admin, rebuild=True)
+        self.assertEqual(maintain(admin)["buckets_before"], "ready")
+        self.assertEqual(self.bind("b").search(**FILTERS)["hits"], before)
+
     def test_cold_hot_and_fallback_agree(self):
         """功能名：以真实投影过滤结果独立核对分桶和热页。
         适用条件：按范围、日期、用途、分类多路分页。

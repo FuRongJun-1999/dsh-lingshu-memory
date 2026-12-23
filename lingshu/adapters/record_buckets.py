@@ -2,9 +2,13 @@
 
 from ..kernel.records import known_day
 
-COLUMNS = ("route_scope", "route_part", "route_known", "route_event", "route_purpose")
+_ADDRESS = ("route_scope", "route_part", "route_known", "route_event", "route_purpose")
+COLUMNS = (*_ADDRESS, "route_witness")
 _FIELDS = ",".join(COLUMNS)
+# 长度前缀保留列边界。写入时另存投影，局部索引只登记缺失或不一致的位置。
+_WITNESS = "||".join(f"length({k})||':'||{k}" for k in _ADDRESS)
 _MISSING = " OR ".join(field + " IS NULL" for field in COLUMNS)
+_MISSING += " OR route_witness IS NOT (" + _WITNESS + ")"
 _INDEXES = {
     "route_identity": "(route_scope,seq DESC)",
     "route_by_known": "(route_scope,route_known,seq DESC)",
@@ -12,6 +16,29 @@ _INDEXES = {
     "route_by_purpose": "(route_scope,route_purpose,seq DESC) WHERE route_purpose<>''",
     "route_incomplete": "(seq) WHERE " + _MISSING,
 }
+_SCHEMA = {
+    name: "CREATE INDEX " + name + " ON revisions" + definition
+    for name, definition in _INDEXES.items()
+}
+_SCHEMA["route_changed"] = (
+    "CREATE TRIGGER route_changed AFTER UPDATE OF "
+    + _FIELDS
+    + ",seq,id,entry,version ON revisions "
+    "WHEN OLD.route_scope IS NOT NULL AND NEW.route_scope IS NOT NULL BEGIN "
+    "UPDATE revisions SET route_scope=NULL WHERE seq=NEW.seq; END"
+)
+
+
+def _schema(db):
+    """功能名：读取路由定义。适用条件：读事务或显式重建。
+    子功能：核对本表索引与触发器原定义。不适用条件：信任同名替代物或重建其他表。
+    """
+    return dict(
+        db.execute(
+            "SELECT name,sql FROM sqlite_master WHERE tbl_name='revisions' "
+            "AND type IN ('trigger','index')"
+        )
+    )
 
 
 def values(identity, event):
@@ -20,13 +47,14 @@ def values(identity, event):
     子功能：保留真实范围、部件、UTC 记录日、明确发生日与用途，用空串表示未声明。
     不适用条件：将空值当通配授权或把用途当事实。
     """
-    return (
+    address = (
         identity["scope"],
         identity["part"],
         known_day(event),
         event.get("occurred_on", ""),
         event.get("purpose", ""),
     )
+    return (*address, "".join(f"{len(v)}:{v}" for v in address))
 
 
 def present(db):
@@ -45,16 +73,15 @@ def ready(db):
     子功能：缺索引、旧版客户端追写、分桶被修改时退回获准版本的逐项筛选。
     不适用条件：替代维护者的完整审计或依靠缓存扩大读权。
     """
-    names = {row[1] for row in db.execute("PRAGMA index_list(revisions)")}
-    if (
-        not names.issuperset(_INDEXES)
-        or not db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='route_changed' AND tbl_name='revisions'"
-        ).fetchone()
-    ):
+    actual = _schema(db)
+    if any(actual.get(k) != sql for k, sql in _SCHEMA.items()):
         return False
     return (
-        db.execute("SELECT 1 FROM revisions WHERE " + _MISSING + " LIMIT 1").fetchone()
+        db.execute(
+            "SELECT 1 FROM revisions INDEXED BY route_incomplete WHERE "
+            + _MISSING
+            + " LIMIT 1"
+        ).fetchone()
         is None
     )
 
@@ -69,15 +96,14 @@ def install(db):
     for field in COLUMNS:
         if field not in fields:
             db.execute("ALTER TABLE revisions ADD COLUMN " + field + " TEXT")
-    for name, definition in _INDEXES.items():
-        db.execute("CREATE INDEX IF NOT EXISTS " + name + " ON revisions" + definition)
-    db.execute(
-        "CREATE TRIGGER IF NOT EXISTS route_changed AFTER UPDATE OF "
-        + _FIELDS
-        + ",seq,id,entry,version ON revisions "
-        "WHEN OLD.route_scope IS NOT NULL AND NEW.route_scope IS NOT NULL BEGIN "
-        "UPDATE revisions SET route_scope=NULL WHERE seq=NEW.seq; END"
-    )
+    actual = _schema(db)
+    for name, sql in _SCHEMA.items():
+        if actual.get(name) == sql:
+            continue
+        if name in actual:
+            kind = "INDEX" if name in _INDEXES else "TRIGGER"
+            db.execute(f"DROP {kind} {name}")
+        db.execute(sql)
 
 
 def update(db, seq, address):
@@ -87,7 +113,11 @@ def update(db, seq, address):
     不适用条件：用户提交任意位置或读取时就地修补。
     """
     db.execute(
-        "UPDATE revisions SET (" + _FIELDS + ")=(?,?,?,?,?) WHERE seq=?",
+        "UPDATE revisions SET route_scope=NULL WHERE seq=? AND route_scope IS NOT NULL",
+        (seq,),
+    )
+    db.execute(
+        "UPDATE revisions SET (" + _FIELDS + ")=(?,?,?,?,?,?) WHERE seq=?",
         (*address, seq),
     )
 

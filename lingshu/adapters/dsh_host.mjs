@@ -126,13 +126,13 @@ export function mountHost(ctx, modules, config) {
     if (signal.aborted || rawInput.trim() || stopped) return denied;
     if (action === "disconnect") {
       const live = agent?.session;
-      const own = !!live && ((pending?.agent === agent && pending.live === live) ||
-        failures.get(agent)?.live === live || service.isRegistered(agent));
-      // 智能体可能换绑同号会话。旧现场仍要回收，但不能给新现场开成功回执。
+      const waiting = !!live && pending?.agent === agent && pending.live === live;
+      const registered = service.isRegistered(agent);
+      // 换绑后仍须回收该智能体的旧现场，不能承诺旧现场未被清理。
       await revoke(agent);
-      return own
-        ? { kind: "success", text: "已取消本会话的申请并断开灵枢连接。" }
-        : { kind: "error", text: "本会话未连接，未断开其他会话。" };
+      if (registered) return { kind: "success", text: "已断开本会话的灵枢连接。" };
+      if (waiting) return { kind: "success", text: "已取消本会话的灵枢连接申请。" };
+      return { kind: "error", text: "本会话没有待处理的申请或连接。已清理该智能体的旧状态。" };
     }
     const bound = service.isBound(agent);
     if (!ready(agent)) {

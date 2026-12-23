@@ -45,7 +45,7 @@ def _revision(db, row, ident, previous, pointer):
     子功能：复算完整版本、前驱、动作和核验状态，审阅与重开必须沿用对应原件。
     不适用条件：以检索列替代缺失原文，或根据历史标签授予新资格。
     """
-    stored = loads(row["entry"])
+    stored = record_documents.decode_entry(row["entry"])
     if db.markdown:
         expected = stored.pop("projection", None)
         event = record_documents.resolve(db.reads, ident, stored)
@@ -152,11 +152,6 @@ def _inspect(db, account, *, rebuild=False, converting=False):
             )
             stale_routes += not aligned
             if rebuild and (not aligned or converting):
-                if had_routes and row["route_scope"] is not None:
-                    db.execute(
-                        "UPDATE revisions SET route_scope=NULL WHERE seq=?",
-                        (row["seq"],),
-                    )
                 record_buckets.update(db, row["seq"], address)
             if rebuild and stale:
                 db.execute(

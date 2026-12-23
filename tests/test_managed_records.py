@@ -198,6 +198,58 @@ class ManagedTests(Account):
         with self.assertRaises(Rejected):
             record_store.initialize(self.home, expected=self.policy.stamp)
 
+    def test_malformed_entry_is_integrity_failure(self):
+        """功能名：统一受管修订解码错误。适用条件：已授权的合成记录。
+        子功能：损坏结构、缺字段和非 JSON 都不能由按号、搜索或历史交付。
+        不适用条件：修补损坏记录。
+        """
+        for blob in ("[]", "{}", "null", "{", "1", b"bad"):
+            with closing(sqlite3.connect(self.home / record_store.FILE)) as db:
+                db.execute("UPDATE revisions SET entry=?", (blob,))
+                db.commit()
+            for method, arg in (
+                (self.b.get, self.r["id"]),
+                (self.b.history, self.r["id"]),
+                (self.b.search, "云雀"),
+            ):
+                with self.subTest(blob=blob, method=method.__name__):
+                    with self.assertRaisesRegex(Rejected, "^integrity$"):
+                        method(arg)
+
+    def test_resume_empty_creation_only(self):
+        """功能名：只续建受管初始化的空壳。适用条件：隔离账户有有效授权。
+        子功能：跳过失效授权、伴随文件、原件与非空库，保留空文件身份。
+        不适用条件：从其他目录或损坏的数据库恢复。
+        """
+        for blocker in ("", "originals", "nonempty", "-wal", "-shm", "-journal"):
+            with self.subTest(blocker=blocker), tempfile.TemporaryDirectory() as folder:
+                home = Path(folder).resolve()
+                policy = issued_access.issue(home, table(), expected=None)
+                path = home / record_store.FILE
+                path.touch(mode=0o600)
+                inode = path.stat().st_ino
+                if blocker == "originals":
+                    (home / blocker).mkdir()
+                elif blocker == "nonempty":
+                    path.write_bytes(b"preserve")
+                elif blocker:
+                    (home / (record_store.FILE + blocker)).touch(mode=0o600)
+                before = path.read_bytes()
+                with self.assertRaisesRegex(Rejected, "stale_access"):
+                    record_store.initialize(home, expected="stale")
+                if blocker:
+                    with self.assertRaisesRegex(Rejected, "occupied"):
+                        record_store.initialize(home, expected=policy.stamp)
+                    self.assertEqual(path.read_bytes(), before)
+                else:
+                    record_store.initialize(home, expected=policy.stamp)
+                    self.assertEqual(path.stat().st_ino, inode)
+                    self.assertFalse(
+                        Records(home, "home", "owner", "a").search("云雀")["hits"]
+                    )
+                    with self.assertRaisesRegex(Rejected, "occupied"):
+                        record_store.initialize(home, expected=policy.stamp)
+
     def test_revoke_and_closed(self):
         """功能名：复核撤权及撤回。适用条件：令牌已有回执。
         子功能：旧身份失效，重连后也不能见已撤回原件和历史。不适用条件：追回已交付内容。
