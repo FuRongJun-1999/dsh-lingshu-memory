@@ -1,5 +1,7 @@
 # Docker Linux MCP 接入实测
 
+> 此页记录旧版实验，对应[冻结源码](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/823efd2bd1783814469f0f223b1eb9eb9862acc8)。主线已移除旧运行时与文中脚本，命令不能在当前版本直接运行。
+
 **独立协议客户端与官方 DSH 工具执行链是两项不同实测。** 影子服务仅以 stdio 提供受限工具 `shadow_request`，开放 `Write.create`、`Read.get`、`Read.search`、`Read.receipt`；主体由可信实验启动器选定，不接受请求传入的身份、权限、库路径或生产凭据。Bob 的服务实例拒绝写入；读取仍由文件库检查权限。两个实验工具挂到同一个测试注册表时，仅用于确定性对照，不是模型可见角色配置或多租户授权设计。
 
 在仓根执行：
