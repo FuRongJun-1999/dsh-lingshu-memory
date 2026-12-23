@@ -251,11 +251,12 @@ function turnRequest(grant, input) {
 /**
  * 功能名：由 DSH 原生执行现场选择私有连接。
  * 适用条件：可信宿主同步返回冻结的授权对象，换账户、换权限、恢复均换对象。
- * 子功能：延迟连接，同一智能体复用，注销、撤权和卸载时回收。
+ * 子功能：延迟连接，同一智能体复用。原生工具和宿主附加注册共用一次装配，失败或卸载时逆序回收。
  * 不适用条件：不从工具参数、标题、快照或最近使用的会话推断身份。
  */
 export function attach(ctx, modules, { python, resolve, write = false, limit = 8, managed = false,
-                                       indexed = false, autoFile = false, onReview, requireIssued = false, legacy, records = false }) {
+                                       indexed = false, autoFile = false, onReview, requireIssued = false, legacy, records = false },
+                       install) {
   if (typeof requireIssued !== "boolean" || (requireIssued && !managed)) throw new Error("invalid_access");
   if (onReview !== undefined && (!managed || typeof onReview !== "function")) throw new Error("invalid_access");
   legacyArgs(legacy, requireIssued, onReview);
@@ -491,7 +492,14 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
         },
       }));
     }
-    ctx.effect(() => close, "lingshu.dispatch");
+    // 工具、附加命令和监听全部就绪后才登记宿主卸载钩子。失败也使用同一份注销清单。
+    if (install) install(dispose => {
+      if (typeof dispose !== "function") throw new Error("invalid_disposer");
+      off.push(dispose);
+    });
+    // 主动关闭时也撤掉卸载钩子。注销会同步进入回调，不能让收尾任务等待自身。
+    const detach = ctx.effect(() => () => { if (!shutdown) return close(); }, "lingshu.dispatch");
+    if (typeof detach === "function") off.push(detach);
     if (!managed) return { revoke, close };
     return {
       revoke, close,

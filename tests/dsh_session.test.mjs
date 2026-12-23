@@ -1,11 +1,15 @@
 import test from "node:test";
+import childProcess from "node:child_process";
+import { EventEmitter } from "node:events";
+import { syncBuiltinESMExports } from "node:module";
+import { PassThrough } from "node:stream";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attach, connect } from "../scripts/dsh_session.mjs";
-import { mount } from "../lingshu/adapters/dsh_plugin.mjs";
+import { mount, provide } from "../lingshu/adapters/dsh_plugin.mjs";
 import { mountHost } from "../lingshu/adapters/dsh_host.mjs";
 
 /** 功能名：搭建可控的会话分派现场。适用条件：使用合成会话、工具表和授权映射。
@@ -18,7 +22,10 @@ function fixture(options = {}) {
     sessions,
     agents,
     approval: { request: options.approve, effectivePolicy: options.policy ?? (() => "ask") },
-    commands: { register: command => commands.set(command.name, command) },
+    commands: { register: command => {
+      commands.set(command.name, command);
+      return () => { commands.delete(command.name); };
+    } },
     logger: { warn: message => options.warnings?.push(message) },
     on(name, fn) {
       if (name === "agent/pre-step") {
@@ -772,6 +779,147 @@ test("本机连接仅由命令、本人原话与本轮审批共同开启，不�
   assert.equal(f.prompts.length, 2);
 });
 
+/** 功能名：复核插件装配的原子性。适用条件：支持精确注销的本机注册器。
+ * 子功能：命令冲突、后续监听和最终卸载钩子失败时核对工具、命令、监听均归还，原服务不变。
+ * 不适用条件：无法注销的外部副作用。 */
+test("插件和宿主装配后段失败时，只撤下自己的注册并允许原位重试", async t => {
+  const { host } = localHost(t);
+  for (const native of [false, true]) {
+    const command = native ? "lingshu-status" : "lingshu-review";
+    for (const at of ["command", "listener", "effect"]) {
+      const outside = { name: command };
+      const commands = new Map(), tools = new Map(), listeners = new Set();
+      if (at === "command") commands.set(command, outside);
+      const effects = new Set();
+      let failing = true, stop;
+      const ctx = {
+        sessions: new Map(), agents: new Map(), logger: { warn() {} },
+        commands: {
+          /** 功能名：仿真命令登记。适用条件：宿主无预查入口。
+           * 子功能：同名时报错，正常时返回注销句柄。不适用条件：替换已有命令。 */
+          register(def) {
+            if (commands.has(def.name)) throw new Error("command");
+            commands.set(def.name, def);
+            return () => { commands.delete(def.name); };
+          },
+        },
+        tools: {
+          definitions: () => [...tools.values()],
+          /** 功能名：仿真原生工具。适用条件：隔离装配测试。
+           * 子功能：记录实际占用和释放。不适用条件：调用工具。 */
+          register(tool) {
+            tools.set(tool.name, tool);
+            return () => { tools.delete(tool.name); };
+          },
+        },
+        /** 功能名：登记监听。适用条件：模拟工具已经注册。
+         * 子功能：可使后置监听失败。不适用条件：投递真实事件。 */
+        on(name, fn) {
+          if (failing && at === "listener" && name === "agent/pre-step") throw new Error(at);
+          listeners.add(fn);
+          return () => { listeners.delete(fn); };
+        },
+        /** 功能名：仿真卸载。适用条件：登记钩子或在登记前失败。
+         * 子功能：返回可撤销的卸载回调并显式记录占用。不适用条件：替代宿主的自动清理。 */
+        effect(start) {
+          if (failing && at === "effect") throw new Error(at);
+          const cleanup = start();
+          /** 功能名：释放测试钩子。适用条件：宿主登记成功。
+           * 子功能：仅首次注销触发清理。不适用条件：调用别的钩子。 */
+          const release = () => { if (effects.delete(release)) return cleanup(); };
+          effects.add(release);
+          stop = release;
+          return release;
+        },
+      };
+      /** 功能名：按原入口重装。适用条件：本次模拟注册现场。
+       * 子功能：分别覆盖手工绑定和本机命令。不适用条件：修改用户配置。 */
+      const start = () => native ? mountHost(ctx, {}, host) : mount(ctx, {}, host);
+      assert.throws(start, new RegExp(at));
+      assert.equal(tools.size, 0, at);
+      assert.equal(listeners.size, 0, at);
+      assert.deepEqual([...commands.values()], at === "command" ? [outside] : []);
+      assert.equal(stop, undefined);
+      if (at === "command") commands.delete(command);
+      failing = false;
+      const service = start();
+      assert.ok(commands.has(command) && tools.has("lingshu_read"));
+      await assert.rejects(provide({ provide() { throw new Error("service_conflict"); } }, service),
+        /service_conflict/);
+      assert.equal(tools.size + commands.size + listeners.size + effects.size, 0);
+      const again = start();
+      await Promise.all([again.close(), stop(), again.close()]);
+      assert.equal(tools.size + commands.size + listeners.size + effects.size, 0);
+    }
+  }
+});
+
+/** 功能名：控制模拟复核页的握手与退出。适用条件：仅管道替身。
+ * 子功能：可使初始化暂停、记录关窗信号、复用同一窗口。不适用条件：启动真实子进程或访问账户。 */
+function reviewProcess(t, stuck = false) {
+  const children = [];
+  const stub = t.mock.method(childProcess, "spawn", () => {
+    const child = new EventEmitter();
+    children.push(child);
+    child.signals = [];
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.kill = (signal = "SIGTERM") => {
+      child.signals.push(signal);
+      if (signal === "SIGKILL") child.emit("close");
+      return true;
+    };
+    if (!stuck) {
+      child.stdin.once("data", () => child.stdout.write("http://127.0.0.1:2222/#review\n"));
+      child.stdin.once("finish", () => child.emit("close"));
+    }
+    return child;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { stub.mock.restore(); syncBuiltinESMExports(); });
+  const f = installed(t);
+  return { ...f, children, show: () => f.commands.get("lingshu-review").handler({
+    agent: f.agent, signal: new AbortController().signal, rawInput: "",
+  }) };
+}
+
+test("初始化未完成时，撤权和卸载共用一次复核窗超时清理", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = reviewProcess(t, true);
+  f.manager.bind(f.agent, { ...f.grant, openReview: () => assert.fail("未就绪") });
+  const opening = f.show();
+  const stopped = Promise.all([f.manager.revoke(f.agent), f.unload()]);
+  const [child] = f.children;
+  assert.equal(child.stdin.writableEnded, true);
+  t.mock.timers.tick(3999);
+  assert.deepEqual(child.signals, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(child.signals, ["SIGTERM"]);
+  t.mock.timers.tick(1000);
+  assert.deepEqual(child.signals, ["SIGTERM", "SIGKILL"]);
+  await stopped;
+  assert.equal((await opening).kind, "error");
+  assert.equal(f.manager.isRegistered(f.agent), false);
+});
+
+test("复用复核窗只按当前授权决定留窗，不依赖宿主异常文本", async t => {
+  const f = reviewProcess(t);
+  let attempt = 0;
+  f.manager.bind(f.agent, { ...f.grant, openReview: () => {
+    if (++attempt === 1) return true;
+    if (attempt === 2) throw new Error("session_denied");
+    writeFileSync(join(f.grant.home, "read-access.head.json"), "{}");
+    return false;
+  } });
+  assert.equal((await f.show()).kind, "success");
+  assert.equal((await f.show()).kind, "error");
+  assert.equal(f.children[0].stdin.writableEnded, false);
+  assert.equal((await f.show()).kind, "error");
+  assert.equal(f.children.length, 1);
+  assert.equal(f.children[0].stdin.writableEnded, true);
+  assert.equal(f.manager.isRegistered(f.agent), false);
+});
+
 test("错会话断开不报成功，也不影响已连接会话", async t => {
   const f = localHost(t);
   await f.command("connect");
@@ -785,6 +933,19 @@ test("错会话断开不报成功，也不影响已连接会话", async t => {
   await f.read(f.agent);
   assert.equal((await f.command("disconnect")).kind, "success");
   assert.equal((await f.command("disconnect")).kind, "error");
+});
+
+test("智能体重新绑定同编号会话，旧申请、失败或授权均不算本会话已断开", async t => {
+  for (const state of ["pending", "refused", "connected"]) {
+    const f = localHost(t, () => state === "refused" ? "denied" : "allowed-once");
+    await f.command("connect");
+    if (state !== "pending") await f.turn();
+    const previous = f.agent.session;
+    f.agent.session = { ...previous };
+    f.sessions.set(previous.id, f.agent.session);
+    assert.equal((await f.command("disconnect")).kind, "error", state);
+    await assert.rejects(f.read(f.agent));
+  }
 });
 
 test("中英文审批卡上的长标识可折行，实际传输仍使用完整原值", async t => {

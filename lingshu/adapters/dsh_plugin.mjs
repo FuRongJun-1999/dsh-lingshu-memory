@@ -119,15 +119,24 @@ export function legacyConflict(ctx, agent) {
     (!!agent && ctx.tools.definitions(agent).some(t => old.test(t.name)));
 }
 
+/** 功能名：预查灵枢原生命令冲突。适用条件：宿主支持按名称查看全局注册。
+ * 子功能：装配前拒绝占用中的命令名，注册时仍处理同步冲突。
+ * 不适用条件：根据会话可见性猜测全局命令，或替换已有命令。 */
+export function checkCommands(ctx, actions) {
+  if (actions.some(action => ctx.commands.find?.(undefined, "lingshu-" + action)))
+    throw new Error("command_conflict");
+}
+
 /** 功能名：接入原生工具和人工命令。适用条件：宿主安装了命令、会话、工具和已安装灵枢的解释器。
  * 子功能：按智能体冻结授权，监听准入后的直接输入，隔离复核页，撤权与卸载时关停连接。
  * 不适用条件：自动认领历史会话、加载旧插件配置或直接向对话追加记忆。 */
 export function mount(ctx, modules, { python, write = false, limit = 8 },
-                      { eligible = () => true, callbacks = true } = {}) {
+                      { eligible = () => true, callbacks = true, install } = {}) {
   if (typeof python !== "string" || !isAbsolute(python) || typeof write !== "boolean" ||
       !Number.isSafeInteger(limit) || limit < 1 || limit > 128) throw new Error("invalid_host");
   if (legacyConflict(ctx) || ctx.tools.definitions().some(t => /(?:^|__)lingshu_.+$/.test(t.name)))
     throw new Error("legacy_conflict");
+  if (callbacks) checkCommands(ctx, ["review"]);
   const bindings = new WeakMap(), latest = new WeakMap(), retired = new WeakSet();
   const admittedIds = new WeakMap();
   const windows = new Map();
@@ -148,9 +157,6 @@ export function mount(ctx, modules, { python, write = false, limit = 8 },
       void windows.get(agent)?.close();
     }
   }
-
-  const manager = attach(ctx, modules, { python, resolve, write, limit,
-    managed: true, records: true, requireIssued: true });
 
   /** 功能名：登记宿主已核的本次智能体。适用条件：新对象已进入宿主会话表。
    * 子功能：拒绝隐式覆盖，冻结权限、回调和触发词。不适用条件：模型工具或按编号自动恢复授权。 */
@@ -215,6 +221,9 @@ export function mount(ctx, modules, { python, write = false, limit = 8 },
     let pending = windows.get(agent);
     if (pending ? pending.grant !== grant : windows.size >= limit) return denied;
     const created = !pending;
+    /** 功能名：复核窗口归属。适用条件：异步打开前后。
+     * 子功能：同时核对会话、授权、取消状态和当前窗口。不适用条件：续用已经退出的服务。 */
+    const current = () => !signal.aborted && windows.get(agent) === pending && resolve(agent) === grant;
     try {
       if (!pending) {
         pending = reviewWindow(python, grant);
@@ -222,35 +231,50 @@ export function mount(ctx, modules, { python, write = false, limit = 8 },
         pending.done.then(() => windows.delete(agent));
       }
       const url = await pending.ready;
-      if (signal.aborted || windows.get(agent) !== pending || resolve(agent) !== grant)
-        throw new Error("session_denied");
-      if (await grant.openReview(url) === false) throw new Error("review_failed");
-      if (signal.aborted || resolve(agent) !== grant) throw new Error("session_denied");
-      return { kind: "success", text: "已打开待我复核。请在本机核对原件、版本和依据。" };
-    } catch (error) {
-      // 复用既有窗口时宿主回调瞬时失败不关窗，保留未提交表单；授权失效仍关。
-      if (created || error?.message === "session_denied") await pending?.close();
-      return denied;
-    }
+      if (current() && await grant.openReview(url) !== false && current())
+        return { kind: "success", text: "已打开待我复核。请在本机核对原件、版本和依据。" };
+    } catch { /* 宿主的报错文字不能决定授权或复用窗口的存续。 */ }
+    if (created || resolve(agent) !== grant) await pending?.close();
+    return denied;
   }
 
-  if (callbacks) {
-    ctx.commands.register({ name: "lingshu-review", description: "在本机打开灵枢的待我复核",
-      recordInput: false, handler: review });
-    ctx.on("agent/pre-step", recallTurn, { prepend: true });
-  }
-  ctx.on("agent/disposed", ({ agent }) => revoke(agent));
-  ctx.on("session/disposed", session => {
-    retired.add(session);
-    for (const page of windows.values()) if (page.grant.session === session) void page.close();
+  const manager = attach(ctx, modules, { python, resolve, write, limit,
+    managed: true, records: true, requireIssued: true }, keep => {
+    if (callbacks) {
+      keep(ctx.commands.register({ name: "lingshu-review", description: "在本机打开灵枢的待我复核",
+        recordInput: false, handler: review }));
+      keep(ctx.on("agent/pre-step", recallTurn, { prepend: true }));
+    }
+    keep(ctx.on("agent/disposed", ({ agent }) => revoke(agent)));
+    keep(ctx.on("session/disposed", session => {
+      retired.add(session);
+      for (const page of windows.values()) if (page.grant.session === session) void page.close();
+    }));
+    keep(() => {
+      stopped = true;
+      return Promise.all(Array.from(windows.values(), page => page.close()));
+    });
+    install?.(keep);
   });
-  ctx.effect(() => async () => {
-    stopped = true;
-    await Promise.all(Array.from(windows.values(), page => page.close()));
-  }, "lingshu.review");
-  return { bind, revoke, preload: manager.preload, recall: manager.recall,
+  return { bind, revoke, close: manager.close, preload: manager.preload, recall: manager.recall,
     isBound: agent => !!resolve(agent),
-    isRegistered: agent => bindings.has(agent) || windows.has(agent) };
+    /** 功能名：核对登记归属。适用条件：本机请求断开，可在授权失效后使用。
+     * 子功能：核对原会话对象。不适用条件：判断当前读取资格或复用同号会话。 */
+    isRegistered: agent => !!agent?.session &&
+      (bindings.get(agent) ?? windows.get(agent)?.grant)?.session === agent.session };
+}
+
+/** 功能名：交付已装配的宿主服务。适用条件：工具和命令均已登记。
+ * 子功能：提供服务失败时先封闭本次入口，再等待撤销；不对宿主转交内部关闭句柄。
+ * 不适用条件：修改其他插件已有的服务或掩盖注册异常。 */
+export async function provide(ctx, { close, ...service }) {
+  try {
+    await ctx.provide("lingshu", service);
+  } catch (error) {
+    try { await close(); }
+    catch (cleanup) { throw new AggregateError([error, cleanup], "provide"); }
+    throw error;
+  }
 }
 
 /** 功能名：向 DSH 提供受管入口。适用条件：可信本机的 Cordis 装配。
@@ -260,5 +284,5 @@ export async function apply(ctx, config) {
   if (!config || Object.keys(config).some(k => !["dshRoot", "python", "write", "limit"].includes(k)))
     throw new Error("invalid_config");
   const modules = await hostModules(config.dshRoot);
-  ctx.provide("lingshu", mount(ctx, modules, config));
+  await provide(ctx, mount(ctx, modules, config));
 }

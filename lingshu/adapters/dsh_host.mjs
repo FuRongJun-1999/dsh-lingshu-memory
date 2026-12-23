@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
 import { directInput, revision } from "./dsh_session.mjs";
-import { hostModules, legacyConflict, mount } from "./dsh_plugin.mjs";
+import { checkCommands, hostModules, legacyConflict, mount, provide } from "./dsh_plugin.mjs";
 
 export const name = "lingshu-host";
 export const inject = ["sessions", "agents", "tools", "commands", "approval"];
@@ -75,8 +75,6 @@ export function mountHost(ctx, modules, config) {
       ctx.sessions.get(session) === live && !!pinned(bindingFile, bindingSha256);
   }
 
-  const service = mount(ctx, modules, config, { eligible, callbacks: false });
-
   /** 功能名：复核申请前提。适用条件：发起或结束一次审批。
    * 子功能：不可用、换版、旧工具共存时拒绝。不适用条件：对未知账户尝试试读。 */
   function ready(agent) {
@@ -127,8 +125,10 @@ export function mountHost(ctx, modules, config) {
   async function command(action, { agent, signal, rawInput }) {
     if (signal.aborted || rawInput.trim() || stopped) return denied;
     if (action === "disconnect") {
-      const own = pending?.agent === agent || failures.has(agent) ||
-        service.isRegistered(agent);
+      const live = agent?.session;
+      const own = !!live && ((pending?.agent === agent && pending.live === live) ||
+        failures.get(agent)?.live === live || service.isRegistered(agent));
+      // 智能体可能换绑同号会话。旧现场仍要回收，但不能给新现场开成功回执。
       await revoke(agent);
       return own
         ? { kind: "success", text: "已取消本会话的申请并断开灵枢连接。" }
@@ -222,14 +222,17 @@ export function mountHost(ctx, modules, config) {
   }
 
   const descriptions = { connect: "申请连接灵枢", status: "查看灵枢连接状态", disconnect: "取消申请或断开灵枢" };
-  for (const [action, description] of Object.entries(descriptions))
-    ctx.commands.register({ name: "lingshu-" + action, description, recordInput: false,
-      handler: invocation => command(action, invocation) });
-  ctx.on("agent/pre-step", confirm, { prepend: true });
-  ctx.on("agent/disposed", ({ agent }) => { if (pending?.agent === agent) cancel(pending); });
-  ctx.on("session/disposed", live => { if (pending?.live === live) cancel(pending); });
-  ctx.effect(() => () => { stopped = true; cancel(pending); }, "lingshu.host");
-  return { revoke, preload: service.preload, recall: service.recall };
+  checkCommands(ctx, Object.keys(descriptions));
+  const service = mount(ctx, modules, config, { eligible, callbacks: false, install: keep => {
+    for (const [action, description] of Object.entries(descriptions))
+      keep(ctx.commands.register({ name: "lingshu-" + action, description, recordInput: false,
+        handler: invocation => command(action, invocation) }));
+    keep(ctx.on("agent/pre-step", confirm, { prepend: true }));
+    keep(ctx.on("agent/disposed", ({ agent }) => { if (pending?.agent === agent) cancel(pending); }));
+    keep(ctx.on("session/disposed", live => { if (pending?.live === live) cancel(pending); }));
+    keep(() => { stopped = true; cancel(pending); });
+  } });
+  return { revoke, close: service.close, preload: service.preload, recall: service.recall };
 }
 
 /** 功能名：按本机条目装配宿主。适用条件：DSH 已提供智能体注册表、工具、命令及审批服务。
@@ -237,5 +240,5 @@ export function mountHost(ctx, modules, config) {
 export async function apply(ctx, config) {
   if (!config || Object.keys(config).some(k => !["dshRoot", "python", "write", "bindingFile", "bindingSha256"].includes(k)))
     throw new Error("invalid_config");
-  ctx.provide("lingshu", mountHost(ctx, await hostModules(config.dshRoot), config));
+  await provide(ctx, mountHost(ctx, await hostModules(config.dshRoot), config));
 }
