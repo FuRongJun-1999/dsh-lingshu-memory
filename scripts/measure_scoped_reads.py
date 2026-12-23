@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from hashlib import sha256
 import inspect
 import json
+from multiprocessing import get_context
 from pathlib import Path
 import random
 from statistics import median
@@ -52,7 +53,11 @@ def measure(cases, rounds, *, shuffle=False):
                 result = cases[name]()
                 ms = 1000 * (perf_counter() - start)
                 if isinstance(result, personal.FileStore):
-                    value = result._cached.log.head
+                    value = (
+                        result.published_head
+                        if hasattr(result, "published_head")
+                        else result._cached.log.head
+                    )
                 else:
                     value = (
                         result if isinstance(result, (dict, list)) else asdict(result)
@@ -83,9 +88,55 @@ def measure(cases, rounds, *, shuffle=False):
             ),
             flush=True,
         )
+    return results
 
 
-def diary(home, count, rounds):
+def cold(home, scope, head, options, mode, originals_count):
+    """功能名：在新进程拆开测量目录、首次搜索、热查和完整核验。
+    适用条件：父进程已用合成材料生成固定库，子进程只读。
+    子功能：首次查询前不构造投影、不预读原件。完整核验后比对原版号。
+    不适用条件：操作系统清缓存、包含解释器启动时间或访问用户目录。
+    """
+    store = None
+    horizon = personal.Horizon(personal.NOW, personal.NOW)
+    phrase = "第00127号记录" if mode == "exact" else "小树今天长了多少片新叶"
+    query = personal.Query(phrase, 10, 3600)
+
+    def opening():
+        """功能名：仅打开目录。
+        适用条件：已有发布点。
+        子功能：保存本次句柄。
+        不适用条件：提前请求内容。
+        """
+        nonlocal store
+        store = personal.FileStore(home, scope, checkpoint=head, **options)
+        return store
+
+    def lookup():
+        """功能名：按问句调阅。
+        适用条件：同一文件句柄与查询。
+        子功能：保留原有排序和交付检查。
+        不适用条件：注入自定义排序器。
+        """
+        engine = personal.Engine(store, scope, personal.builtins(mode))
+        return engine.search("diary", query, horizon)
+
+    def verify():
+        """功能名：检查所有原件。
+        适用条件：本轮交付已完成。
+        子功能：逐件核验并对照版号。
+        不适用条件：把打开目录当作全量自检。
+        """
+        check(store.read().head == head, "changed_result")
+        return {"head": head}
+
+    result = measure(dict(open=opening, first=lookup, repeat=lookup, full=verify), 1)
+    check(result["first"][0][0] == result["repeat"][0][0], "changed_result")
+    check(result["full"][0][1] == originals_count, "missing_verification")
+    check(result["first"][0][1] == result["repeat"][0][1] > 0, "missing_delivery")
+
+
+def diary(home, count, rounds, *, launch=False):
     """功能名：重开个人合成库，比较首次搜索、热层和条件交集。
     适用条件：空白临时目录。十万条试验允许 64 MiB 还原账本。
     子功能：一次性生成日记与编目，以现场搜索、反馈和再次查找检查热度复用。
@@ -130,12 +181,25 @@ def diary(home, count, rounds):
     del writer, draft, log, memory
 
     def reopen():
-        """功能名：完整重开。适用条件：账本已发布。
-        子功能：绑定前述提交并检查原件。不适用条件：计入检索时间。
+        """功能名：重新打开。适用条件：账本已发布。
+        子功能：只绑定前述提交和目录。不适用条件：声称所有原件已核验。
         """
         nonlocal store
         store = personal.FileStore(home, scope, checkpoint=head, **options)
         return store
+
+    if launch:
+        for i in range(rounds):
+            for mode in ("exact", "related"):
+                print(json.dumps(dict(round=i + 1, match=mode, rows=count)), flush=True)
+                worker = get_context("spawn").Process(
+                    target=cold,
+                    args=(home, scope, head, options, mode, count + len(cards)),
+                )
+                worker.start()
+                worker.join()
+                check(worker.exitcode == 0, "cold_run")
+        return
 
     store = None
     reopen()
@@ -302,13 +366,17 @@ def main():
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument(
         "--mode",
-        choices=("current", "plain", "scan", "no-hot"),
+        choices=("current", "plain", "scan", "no-hot", "cold"),
         default="current",
-        help="plain 使用无标签兼容题，scan 关闭分桶和热页，no-hot 仅关闭热页。",
+        help="个人库 cold 独立进程重开。受管库 plain 无标签，scan 关闭分桶和热页，no-hot 仅关闭热页。",
     )
     args = parser.parse_args()
-    if args.rounds < 1 or args.store == "personal" and args.mode != "current":
-        parser.error("轮数至少为 1。只有受管账户可以切换模式。")
+    if (
+        args.rounds < 1
+        or args.mode != "current"
+        and (args.store == "personal") != (args.mode == "cold")
+    ):
+        parser.error("轮数至少为 1。个人库使用 current 或 cold，受管库不接受 cold。")
     for count in args.rows:
         print(
             json.dumps(dict(store=args.store, mode=args.mode, rows=count)), flush=True
@@ -316,7 +384,7 @@ def main():
         with TemporaryDirectory() as tmp:
             home = Path(tmp).resolve() / "synthetic"
             if args.store == "personal":
-                diary(home, count, args.rounds)
+                diary(home, count, args.rounds, launch=args.mode == "cold")
             else:
                 account(home, count, args.rounds, args.mode)
 

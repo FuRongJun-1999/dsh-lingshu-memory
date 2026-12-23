@@ -188,6 +188,58 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("/app.js", paths)
         return db, row, table, policy
 
+    def test_quick_open(self):
+        """功能名：大库快速查阅到完整工作台。
+        适用条件：小屏、两份隔离原件，模拟达到启用阈值。
+        子功能：首页零开件、命中重验、转义正文和整库读取。
+        不适用条件：测量大库延迟或调用真实个人资料。
+        """
+        from tempfile import TemporaryDirectory
+        from lingshu.adapters import originals
+        from lingshu.adapters.journal import FileStore, LOCAL_SCOPE
+        from lingshu.kernel import Change, Note
+
+        with TemporaryDirectory() as name:
+            store = FileStore(name, LOCAL_SCOPE, create=True)
+            changes = tuple(
+                Change("add", note=Note(
+                    k, "diary", "message", "观察", body, "植物", NOW, "self"
+                ))
+                for k, body in (("a", "青松 <img src=x>"), ("b", "红杉"))
+            )
+            receipt = store.write(changes, expected=store.read().head, token="plant", known=NOW)
+            store = FileStore(name, LOCAL_SCOPE)
+            self.http.session = Session(store, clock=lambda: NOW)
+            self.page.set_viewport_size({"width": 360, "height": 760})
+            self.page.goto("about:blank")
+            with (
+                patch.object(store, "opening_directory", return_value=(receipt.digest, 4096)),
+                patch.object(originals, "_read_bytes", wraps=originals._read_bytes) as reads,
+            ):
+                self.page.goto(self.http.origin + "/")
+                box = self.q("#quick-query input[type=search]")
+                expect(box).to_be_visible()
+                self.assertEqual(reads.call_count, 0)
+                self.page.get_by_label("精确包含").check()
+                box.fill("青松")
+                box.press("Enter")
+                expect(self.q("#quick-results")).to_contain_text("青松 <img src=x>")
+                expect(self.q("#quick-results img")).to_have_count(0)
+                self.assertEqual(reads.call_count, 1)
+                self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                box.fill("水杉")
+                box.press("Enter")
+                expect(self.q("#quick-status")).to_contain_text("没有可直接展示")
+                expect(self.q("#quick-results article")).to_have_count(0)
+                self.assertEqual(reads.call_count, 1)
+                self.page.reload()
+                expect(self.q("#quick-query")).to_be_visible()
+                self.assertEqual(reads.call_count, 1)
+                self.q("#quick-all").click()
+                expect(self.q("#top [data-action=new]")).to_be_visible()
+                self.assertEqual(reads.call_count, 3)
+                self.page.goto("about:blank")
+
     def test_personal_upgrade_boundary(self):
         """功能名：在同一浏览器核对个人库升级前后。
         适用条件：隔离旧格式库，停写后转换。

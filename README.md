@@ -8,7 +8,9 @@
 
 **工程主线 1.0.6.dev13**　[查找 Markdown 原件与升级已有的 1.0 资料库](docs/MARKDOWN_ORIGINALS.md) · [受管检索索引](docs/MANAGED_SEARCH.md) · [1 万、10 万条同机对照](docs/MARKDOWN_ORIGINALS.md#同机对照)。门户提供的 dev12 试测包仍使用原有内联格式。请保留完整备份，先在停写副本上预演。旧格式可查阅，升级后才能用新版写入。
 
-[按范围、日期和用途查原件](docs/MANAGED_SEARCH.md#原件读取实测)。在 Windows 的 10 万条合成记忆上，个人库重复精确查找从 303,000 次原件读取降到 1 次，中位耗时从 10.55 秒降到 7.27 毫秒。此规模仅在试验中提高个人库容量，重开仍需完整核验。受管库重复查早期单号从 5.47 降到 2.96 毫秒，两版都读 1 份原件。热页只复用位置，交付时重新检查读权、版本和原件。
+[个人库冷启动实测](docs/MANAGED_SEARCH.md#个人库冷启动)　Windows 上 10 万条合成记忆，打开目录从 12.14 秒降到 0.23 秒，打开到首次精确结果从 13.75 秒降到 5.39 秒。打开目录读 0 份 Markdown，首次精确交付核对 1 份，整库核验仍读 101,000 份。试验上限 64 MiB，日常默认 32 MiB。[已有 Markdown 库可在副本上补建检索列](docs/MARKDOWN_ORIGINALS.md#已有独立原件的个人库)。SQLite 中的压缩文字按明文保护。
+
+[按范围、日期和用途查原件](docs/MANAGED_SEARCH.md#原件读取实测)。在 Windows 的 10 万条合成记忆上，个人库重复精确查找从 303,000 次原件读取降到 1 次，中位耗时从 10.55 秒降到 7.27 毫秒。受管库重复查早期单号从 5.47 降到 2.96 毫秒，两版都读 1 份原件。热页只复用位置，交付时重新检查读权、版本和原件。
 
 **使用手册** · [看图上手](docs/MEMORY_ATLAS.md) · [查看可信状态](docs/SINGLE_JOURNAL.md#在画布上查看可信状态) · [工作记忆树](docs/WORKING.md) · [经历核对](docs/EPISODES.md) · [计划日历](docs/PLANNER.md) · [分类目录](docs/MEMORY_CATALOG.md) · [笔记与续接](docs/MEMORY_NOTEBOOK.md) · [人物经历树](docs/PERSON_LIFE.md) · [联系人关系网](docs/CONTACT_NETWORK.md) · [架构与调用图](docs/ARCHITECTURE_1.0.md) · [复跑验证](docs/STUDIO_EVIDENCE.md)
 

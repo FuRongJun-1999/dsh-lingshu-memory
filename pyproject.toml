@@ -60,5 +60,5 @@ py-modules = [
   "event-tree.js", "event-tree.css",
   "heat.js", "heat.css",
   "reading.js", "recall.js", "rhythm.css", "rhythm.js",
-  "theme.css",
+  "theme.css", "quick-find.js",
 ]

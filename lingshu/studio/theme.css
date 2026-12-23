@@ -2758,3 +2758,49 @@ dialog.editor[open]:has(#write),
 .trust-proof { border-top: 1px solid var(--line); margin-top: 9px; padding-top: 9px; }
 .trust-panel small, .trust-proof p { color: var(--muted); font-size: 12px; margin: 3px 0; }
 .trust-panel summary { cursor: pointer; color: var(--green); }
+
+/* 大库在启动时仅展示已核对的范围与检索入口。 */
+.quick-open #rail, .quick-open #top { display: none; }
+.quick-open .page { margin: 0; }
+.quick-open main { max-width: 900px; padding: 30px 24px 60px; }
+.quick { overflow-wrap: anywhere; }
+.quick header, .quick header div, .quick-hero p, .quick form > div, .quick footer,
+.quick article div, .quick label { display: flex; align-items: center; gap: 10px; }
+.quick header { justify-content: space-between; }
+.quick header strong { color: var(--evergreen); font-size: 21px; letter-spacing: .12em; }
+.quick header span, .quick fieldset, .quick footer, .quick article div, .quick aside { color: var(--muted); font-size: 14px; }
+.quick-hero { position: relative; isolation: isolate; overflow: hidden; margin-top: clamp(28px, 8vh, 95px); padding: 34px 32px 66px; border-radius: 24px; background: #e4f0e9; }
+.quick-hero .land { position: absolute; display: block; width: 70%; height: 100%; inset: 0 0 0 auto; z-index: -2; }
+.quick-hero::before { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg,#e4f0e9 34%,#e4f0e900 78%); z-index: -1; }
+.quick-hero h1 { font-size: clamp(25px, 4vw, 34px); letter-spacing: .02em; margin: 9px 0; }
+.quick-hero p { font-size: 14px; color: var(--evergreen); }
+.quick form { position: relative; margin: -32px 28px 0; }
+.quick form > div { padding: 8px 10px 8px 18px; background: white; border-radius: 15px; color: var(--green); border: 1px solid #d7e4da; box-shadow: 0 5px 18px #294b4110; }
+.quick form > div:focus-within { border-color: var(--green); }
+.quick form input[type=search] { border: 0; padding: 8px 0; box-shadow: none; font-size: 16px; min-width: 0; flex: 1; }
+.quick form button { min-width: 84px; }
+.quick fieldset { display: flex; gap: 18px; margin-top: 12px; border: 0; padding: 0; }
+.quick legend { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+.quick label { gap: 5px; cursor: pointer; padding: 4px 0; }
+.quick input[type=radio] { width: auto; margin: 0; accent-color: var(--green); }
+#quick-status:not(:empty) { color: var(--evergreen); margin: 24px 0 12px; }
+.quick article { background: white; border: 1px solid var(--line); margin-bottom: 12px; border-radius: 14px; padding: 20px 24px; }
+.quick article time { margin-left: auto; font-variant-numeric: tabular-nums; }
+.quick article h2 { font-size: 18px; margin: 8px 0 6px; }
+.quick article p { white-space: pre-wrap; }
+.quick footer { margin-top: 32px; border-top: 1px solid var(--line); padding-top: 22px; align-items: start; }
+.quick footer .ico { margin-top: 3px; color: var(--green); flex-shrink: 0; }
+.quick aside { font-size: 12px; margin: 12px 0 0 28px; }
+@media (max-width: 600px) {
+  .quick-open main { padding: 18px 15px 38px; }
+  .quick header span, .quick form .ico { display: none; }
+  .quick header .btn { font-size: 13px; padding: 7px 10px; }
+  .quick-hero { padding: 24px 16px 62px; }
+  .quick-hero .land { width: 85%; opacity: .44; }
+  .quick-hero p { font-size: 13px; }
+  .quick form { margin-inline: 10px; }
+  .quick form > div { padding: 6px 6px 6px 12px; gap: 6px; }
+  .quick form button { min-width: 60px; padding-inline: 10px; }
+  .quick fieldset { font-size: 13px; }
+  .quick article { padding: 16px; }
+}

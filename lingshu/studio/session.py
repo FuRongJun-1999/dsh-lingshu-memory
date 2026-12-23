@@ -366,6 +366,21 @@ class Session:
                 return self.summary()
             if op == "state" and self.paused:
                 return self.summary()
+            if (
+                op == "state" and args.get("initial") is True
+                and set(args) == {"op", "initial"} and self._builtin_search
+            ):
+                # 普通首页和旧客户端仍请求完整视图。大库首次进入可先打开目录。
+                open_directory = getattr(self.store, "opening_directory", None)
+                try:
+                    pending = open_directory() if open_directory else None
+                except Rejected as exc:
+                    if str(exc) != "stale_snapshot":
+                        raise
+                    # 外部写入后重新进入首页。下面按完整视图校验提交历史，不能继续展示旧目录。
+                    pending = None
+                if pending is not None and pending[1] >= 4096:
+                    return {**self.summary(), "head": pending[0], "directory_changes": pending[1]}
             check(not self.paused, "paused")
             if op != "state":
                 check(args.get("config") == self.config, "stale_settings")
@@ -545,10 +560,10 @@ class Session:
                     ],
                 }
             if self._builtin_search and (
-                op == "find"
+                op in ("find", "state")
                 or op == "heat"
                 and type(args.get("input")) is dict
-                and args["input"].get("action") == "search"
+                and args["input"].get("action") in ("search", "inspect")
             ):
                 e = e._for_search()
             view = e.snapshot(horizon)
@@ -558,7 +573,9 @@ class Session:
                 result = self._heat(args, view, horizon, now, e._probe)
             else:
                 result = self._inspect(args, op, e, view, horizon, now)
-            e.validate(view)
+            # 全景要展示所有条目。只在交付前整库核验一次，不能使用搜索端口的局部核对。
+            validator = self.engine() if op == "state" and e._probe is not None else e
+            validator.validate(view)
             return result
 
     def _write(self, engine, args):
@@ -706,6 +723,9 @@ class Session:
         action = heat_actions.request(state, inp)
         rows = heat.visible(view, state["rows"], now)
         if action == "inspect":
+            if port is not None:
+                # 反馈可关联多条记录；显示历史前同时复核关联的原件和依据。
+                port.certify(view, {k for row in rows for k in row["marks"]})
             return {**self._heat_status(view, state), **heat.report(view, rows, now)}
         response = None
         pending = None
@@ -831,6 +851,7 @@ class Session:
                     "limit",
                     "bytes",
                     "filters",
+                    "preview",
                 },
                 "request",
             )
@@ -846,6 +867,14 @@ class Session:
                 inspect=order == "all",
                 history=args["history"],
             )
+            if "preview" in args:
+                check(
+                    args["preview"] is True and e._probe is not None
+                    and order == "verified" and not query.history and filters is None
+                    and horizon == Horizon(now, now)
+                    and 0 < query.limit <= 6 and 0 < query.max_bytes <= 8192,
+                    "request",
+                )
             scoped = (
                 e.focus(view, query.phrase) if query.limit and query.max_bytes else view
             )
@@ -949,6 +978,26 @@ class Session:
                 ids, boost = heat.rank(view, rows, demand, ids, hits, now)
                 directory["boost"] = boost
             readable = view.readable()
+            if args.get("preview"):
+                # 只从本次原件核对通过的命中取原文，排除线索、争议及历史版本。
+                ready = {h.document.id: h.document for h in hits if h.use == "ready"}
+                previews = directory["previews"] = []
+                remaining = query.max_bytes
+                for k in ids:
+                    if k not in ready or k not in readable or k not in view.live:
+                        continue
+                    doc = ready[k]
+                    cost = len(doc.body.encode("utf8"))
+                    if cost > remaining:
+                        continue
+                    stamp = doc.occurred.astimezone(horizon.valid_at.tzinfo)
+                    previews.append(dict(
+                        id=k, part=view.live[k].part, title=doc.title,
+                        body=doc.body, at=stamp.isoformat(),
+                    ))
+                    remaining -= cost
+                    if len(previews) == query.limit:
+                        break
             return {
                 "ids": ids,
                 **directory,

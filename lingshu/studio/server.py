@@ -44,6 +44,7 @@ ASSETS = {
     "evolution.css": "text/css",
     "evolution.js": "text/javascript",
     "filing.js": "text/javascript",
+    "quick-find.js": "text/javascript",
     "forms.js": "text/javascript",
     "icons.js": "text/javascript",
     "index.html": "text/html",

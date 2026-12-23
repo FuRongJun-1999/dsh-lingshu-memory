@@ -72,12 +72,13 @@ def parser():
         ("managed", "整户维护者使用的受管库"),
     ):
         item = kinds.add_parser(kind, description=title, help=title, allow_abbrev=False)
-        item.add_argument("mode", choices=("plan", "apply", "verify"))
+        modes = ("plan", "apply", "verify")
+        item.add_argument("mode", choices=modes + ("index",) if kind == "personal" else modes)
         item.add_argument(
             "--home", required=True, type=Path, help="停写后工作副本的本机绝对目录"
         )
         item.add_argument(
-            "--expect", help="apply 和 verify 必须原样传入 plan 输出的 ticket"
+            "--expect", help="除 plan 外均须原样传入 plan 输出的 ticket"
         )
         if kind == "personal":
             item.add_argument("--project", default="local")
@@ -518,11 +519,16 @@ def run(a):
         filters = checked(_input())
         if not query.limit or not query.max_bytes or a.part not in e.registry.readers:
             return asdict(e.search(a.part, query, h))
-        view = e.focus(e.snapshot(h), query.phrase)
+        e = e._for_search()
+        base = e.snapshot(h)
+        view = e.focus(base, query.phrase)
         if view is None:
+            e._certify(base, ())
             return asdict(Result("review"))
         selection = Catalog(view).select(filters)
-        return asdict(e.in_view(a.part, query, view, within=selection))
+        result = e.in_view(a.part, query, view, within=selection)
+        e._certify(view, (result,))
+        return asdict(result)
     if a.op == "handover":
         nodes, details = e.bundle(
             handover(signed=a.signed),

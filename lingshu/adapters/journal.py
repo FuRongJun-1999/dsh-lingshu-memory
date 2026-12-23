@@ -8,7 +8,7 @@ import threading
 import warnings
 from pathlib import Path
 
-from . import journal_documents
+from . import journal_documents, journal_text
 from .durability import (
     ExclusiveFileLock,
     atomic_write_text,
@@ -118,15 +118,32 @@ def _marker(path, budget, limit):
     return blob
 
 
-def _decode(path, scope, cached=None, *, budget: ReadBudget | None = None, limit=None):
+def _decode(
+    path,
+    scope,
+    cached=None,
+    *,
+    budget: ReadBudget | None = None,
+    limit=None,
+    mode="full",
+):
     """功能名：读取并核对本机账本文件。
     适用条件：给定当前范围、文件位置及可选的上次原始字节。
-    子功能：核对文件、按需先扣输入额度，全文相同才复用旧结果，否则限量重放历史。
+    子功能：区分预读、打开目录、内置查找与完整读取。检索列不能复用时退回原件，有输入预算时始终按原件计量。
     不适用条件：不凭文件长度或修改时间跳过核验，不能自动修复损坏数据。
     """
     limit = MAX_BYTES if limit is None else limit
     blob = _marker(path, budget, limit)
     try:
+        if mode == "inspect":
+            return journal_documents.inspect(blob, scope, limit)
+        if mode in ("search", "open") and budget is None and cached is None:
+            try:
+                return journal_documents.restore(
+                    path.parent, blob, scope, None, None, limit, mode=mode
+                )
+            except journal_text.Missing:
+                pass
         return journal_documents.restore(
             path.parent, blob, scope, cached, budget, limit
         )
@@ -167,10 +184,10 @@ def check_layout(directory):
 def inspect_head(directory, scope):
     """功能名：预读候选账本的末端版本。
     适用条件：宿主已选定目录和范围，需要在创建锁文件前检查内容。
-    子功能：核对格式、范围及历史，返回供正式开库复查的摘要。
+    子功能：核对清单格式与范围，返回待锁内复查的发布点，避免在加锁前读取全部原件。
     不适用条件：不持锁，不能仅凭这次读数交付资料。
     """
-    return _decode(Path(directory) / "journal.json", scope).log.head
+    return _decode(Path(directory) / "journal.json", scope, mode="inspect")
 
 
 LOCAL_SCOPE = Scope("local", "owner")
@@ -249,6 +266,7 @@ class FileStore:
         self.path = root / "journal.json"
         self.lock = ExclusiveFileLock(root / "journal.lock")
         self._cached = None
+        self._opening = None
         with self.lock:
             check_local_file(self.path)
             if create:
@@ -264,7 +282,7 @@ class FileStore:
                     "already_initialized",
                 )
                 self._save(Ledger(scope))
-            self._read(budget=opening_budget)
+            self._read(budget=opening_budget, mode="full" if create else "open")
 
     @property
     def _capacity(self):
@@ -278,9 +296,11 @@ class FileStore:
     def _published(self):
         """功能名：定位当前已完成核验的索引快照。
         适用条件：持锁的内置查询或热层版本核对。
-        子功能：核对目录、主体和清单，发布点变动时重新完整验证。
+        子功能：首次使用重放并复算提交链，发布点变动时重新完整验证。
         不适用条件：交付原文或断言全库健康，查询还须核对选中的依据。
         """
+        if self._opening is not None:
+            self._read(mode="search")
         pair = self._cached
         check(pair.log.scope == self.scope, "scope")
         if _marker(self.path, None, self._capacity) != pair.marker:
@@ -289,7 +309,7 @@ class FileStore:
 
     def _search_port(self):
         """功能名：为一次内置检索建立只读端口。
-        适用条件：本机已全量核验过的独立原件库。
+        适用条件：已按项目和持有人打开的独立原件库。
         子功能：按次绑定快照，历史单文件沿用完整读取。
         不适用条件：写入、有界宿主或通用读取。
         """
@@ -297,17 +317,32 @@ class FileStore:
 
         return SearchPort(self) if self.markdown else None
 
-    def _read(self, *, budget: ReadBudget | None = None):
+    def _read(self, *, budget: ReadBudget | None = None, mode="full"):
         """功能名：检查新读入的历史是否延续已知版本。
         适用条件：调用方已持有文件锁，可使用先前摘要或首次启动锚点。
-        子功能：按指定限额读取，完整字节相同则复用，否则确认包含已知摘要，再替换进程内缓存。
+        子功能：分开记录待查目录与已重放账本，复核已知摘要。完整读取须另行查验所有原件。
         不适用条件：发现回退或换支时不能私自接受新的历史。
         """
+        if self._opening is not None and mode == "full" and budget is None:
+            # 先重放提交链，再由 _warm 逐件核验全部原件，复用分组读取。
+            self._published()
         pair = _decode(
-            self.path, self.scope, self._cached, budget=budget, limit=self._capacity
+            self.path,
+            self.scope,
+            self._cached,
+            budget=budget,
+            limit=self._capacity,
+            mode=mode,
         )
-        pin = self._cached.log.head if self._cached is not None else self._checkpoint
+        if isinstance(pair, journal_text.Directory):
+            if self._checkpoint is None or self._checkpoint == pair.head:
+                self._opening = pair
+                return
+            # 宿主给的是历史锚点。只有重放才能判断它是否确在这条历史中。
+            pair = _decode(self.path, self.scope, limit=self._capacity, mode="search")
+        pin = self.published_head
         check(pin is None or pair.log.includes(pin), "history_changed")
+        check(self._opening is None or pair.refs is not None, "history_changed")
         check(
             not self._cached or self._cached.refs is None or pair.refs is not None,
             "history_changed",
@@ -315,7 +350,42 @@ class FileStore:
         if self._cached is not pair:
             self._routes = None
         self._cached = pair
+        self._opening = None
         return pair.log
+
+    @property
+    def published_head(self):
+        """功能名：返回当前实例所绑定的发布点。
+        适用条件：开库或发起有版本约束的后续请求。
+        子功能：完整重放前仅给出目录版号，之后使用已重放的版号。
+        不适用条件：认证身份、断言原件已核验或判断目录仍为最新。
+        """
+        if self._opening is not None:
+            return self._opening.head
+        return self._cached.log.head if self._cached is not None else self._checkpoint
+
+    def opening_directory(self):
+        """功能名：给本机工作台准备轻量入口。
+        适用条件：首次开库或在同一进程再次打开工作台。
+        子功能：锁内确认清单与范围未变，仅给出待查版号和变更数。
+        不适用条件：列出记忆、判断可见总数或证明原件完好。
+        """
+        with self.lock:
+            pair = self._opening or self._cached
+            if self._opening is None and not pair.refs:
+                return None
+            published = self._opening or pair.log
+            check(published.scope == self.scope, "scope")
+            check(
+                _marker(self.path, None, self._capacity) == pair.marker,
+                "stale_snapshot",
+            )
+            changes = (
+                self._opening.changes
+                if self._opening is not None
+                else sum(len(batch.changes) for batch in pair.log.commits)
+            )
+            return published.head, changes
 
     @property
     def markdown(self):
@@ -324,16 +394,16 @@ class FileStore:
         子功能：区分只读历史格式和可写独立原件。
         不适用条件：据此授予访问权。
         """
-        return self._cached.refs is not None
+        return self._opening is not None or self._cached.refs is not None
 
     def migrate(self, mode, expected=None):
-        """功能名：把个人库副本升级为独立 Markdown。
+        """功能名：预演、升级、复验个人库副本或重建检索列。
         适用条件：可信本机持有人已停止写入并整目录备份。
-        子功能：以旧格式完整字节签收，发布前逐字读回重放，发布后重新读盘，允许凭同一摘要重试。
+        子功能：以旧格式完整字节签收，发布前逐字读回重放，发布后重新读盘。重建只更新已核对的检索列。
         不适用条件：从工作台指定别的读者、把授权库当个人目录，或覆盖不一致的备份。
         """
         check(
-            mode in ("plan", "apply", "verify")
+            mode in ("plan", "apply", "verify", "index")
             and (mode == "plan") == (expected is None),
             "mode",
         )
@@ -374,8 +444,10 @@ class FileStore:
                 written = documents
             if mode != "plan":
                 check(self.markdown, "incomplete")
+            if mode == "index":
+                journal_documents.rebuild(self.path.parent, self._cached, data)
             return dict(
-                status="PLANNED" if mode == "plan" else "MATCHED",
+                status={"plan": "PLANNED", "index": "INDEXED"}.get(mode, "MATCHED"),
                 markdown=self.markdown,
                 ticket=ticket,
                 head=log.head,
@@ -421,10 +493,12 @@ class FileStore:
 
     @property
     def cached_bytes(self) -> int:
-        """功能名：计量最近一次完整读入的清单、SQLite 元数据和 Markdown 字节数。适用条件：本机账本已打开。
-        子功能：为连接的留存策略提供文件大小。不适用条件：估算进程内存或证明磁盘未变。
+        """功能名：计量发布清单声明的原件和批次大小。
+        适用条件：本机账本已打开。
+        子功能：为连接的留存策略提供清单、批次和原件的总字节数。
+        不适用条件：估算进程内存、统计检索列或断言已读取所有原件。
         """
-        cached = self._cached
+        cached = self._opening or self._cached
         return cached.size if cached is not None else 0
 
     def revision_hint(self) -> tuple[int, ...]:

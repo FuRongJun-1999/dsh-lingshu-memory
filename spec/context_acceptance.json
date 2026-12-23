@@ -378,6 +378,7 @@
     "tests/test_identity_assurance.py": "38991906ccee108473380baca5f0277b7ae67dfe963c426cd401d778ce5149db",
     "tests/test_independent_review.py": "0082c2d10962f66a00f60d0bf9cee7032f91ef6fbb050faf4a27e1e6edefdcb9",
     "tests/test_issued_capacity.py": "98250b32a1db27dfb9bec5b4ca9f969e44c19529835acd83a1e3ee99939aff6a",
+    "tests/test_journal_open.py": "1c2a640f6008cebf74ad343660a6da0104c37b7973dbaf0fb455aaa1d31c3a8a",
     "tests/test_layer_guard.py": "2cd70d67d4f1a11dec5be8e84aaec4e1ab7446321e8f7afdc9bb3520de9c86c8",
     "tests/test_legacy_compare.py": "65602dcd99c1d10130f06b48b342eb443f1d5e57172bc5a97c62677081b2ed43",
     "tests/test_legacy_contracts.py": "65a0155a3d73bc6ce0afe45673381ba8f3eb91d4f675243a57cae8c30c37fc77",

@@ -51,6 +51,16 @@ def _validate(bucket: str, key: str) -> None:
     )
 
 
+def check_address(bucket: str, key: str, size: int) -> None:
+    """功能名：在使用检索列前核对原件地址。
+    适用条件：从个人库清单读取的位置。
+    子功能：核对分桶、摘要和单件上限。
+    不适用条件：断言原件存在或内容正确。
+    """
+    _validate(bucket, key)
+    check(0 < size <= MAX_BYTES, "integrity")
+
+
 def location(bucket: str, key: str) -> Path:
     """功能名：生成新文件相对位置。
     适用条件：原件分类和内容摘要已确定。
@@ -201,8 +211,11 @@ def _verify_group(group):
     子功能：逐个读完文件并比对摘要，不保留正文。
     不适用条件：放过损坏或未检查的文件。
     """
-    for leaf, key, size in group:
-        _read_bytes(leaf, key, size)
+    for leaf, key, size, expected in group:
+        raw = _read_bytes(leaf, key, size)
+        if expected is not None:
+            # 还原时已核对 size - start 等于该字段的 UTF-8 长度。
+            check(raw.endswith(expected.encode("utf8")), "integrity")
 
 
 def recheck(home, sources):
@@ -213,7 +226,10 @@ def recheck(home, sources):
     """
     tree = ReadTree(home)
     try:
-        items = ((tree.locate(part, key), key, size) for part, key, size in sources)
+        items = (
+            (tree.locate(part, key), key, size, expected)
+            for part, key, size, expected in sources
+        )
         if os.name == "nt" and len(sources) >= 128:
             with ThreadPoolExecutor(max_workers=6) as pool:
                 while batch := list(islice(items, 768)):

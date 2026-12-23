@@ -115,6 +115,12 @@ def sequence(raw):
     return tuple(raw)
 
 
+_NO_FEELING = Feeling()
+_NO_COST = Cost()
+_ZERO_FEELING = asdict(_NO_FEELING)
+_ZERO_COST = asdict(_NO_COST)
+
+
 def note_from(raw):
     """功能名：从存档复原一个版本。
     适用条件：记录已解码为字典，外部列表和日期仍需还原。
@@ -132,9 +138,23 @@ def note_from(raw):
     if "paths" in values:
         values["paths"] = tuple(sequence(p) for p in sequence(values["paths"]))
     try:
-        for name, ctor in (("feeling", Feeling), ("cost", Cost)):
-            if name in values:
-                values[name] = ctor(**values[name])
+        if "feeling" in values:
+            raw_feeling = values["feeling"]
+            values["feeling"] = (
+                _NO_FEELING
+                if type(raw_feeling) is dict and raw_feeling == _ZERO_FEELING
+                else Feeling(**raw_feeling)
+            )
+        if "cost" in values:
+            raw_cost = values["cost"]
+            # 0、0.0 与 False 在 Python 可相等，但存档字节和接受条件不同。
+            values["cost"] = (
+                _NO_COST
+                if type(raw_cost) is dict
+                and type(raw_cost.get("maintenance")) is int
+                and raw_cost == _ZERO_COST
+                else Cost(**raw_cost)
+            )
         if values.get("trial") is not None:
             trial = dict(**values["trial"])
             trial["inputs"] = tuple(sequence(r) for r in sequence(trial["inputs"]))
@@ -416,6 +436,21 @@ class _Index:
                 check(k in self.archived, "not_archived")
 
 
+_WIRE_FIELDS = {
+    cls: tuple(f.name for f in fields(cls))
+    for cls in (Change, Note, Feeling, Cost, Trial)
+}
+
+
+def _row(value):
+    """功能名：提取不可变值的存档字段。
+    适用条件：变更、条目及其已核对的值对象。
+    子功能：按声明的字段取值，复用时间、文本和元组，避免对每次时间戳执行深拷贝。
+    不适用条件：不可传入含可变成员或任意附加字段的外部数据。
+    """
+    return {k: getattr(value, k) for k in _WIRE_FIELDS[type(value)]}
+
+
 def _change_data(change):
     # Keep the canonical bytes of earlier entries, including their hash chain.
     """功能名：保持旧版变更的字段写法。
@@ -423,7 +458,14 @@ def _change_data(change):
     子功能：导出数据字段，省略未填写的原话和适用对象。
     不适用条件：不删除已经填写的原话，不给旧记录补造新字段。
     """
-    raw = asdict(change)
+    raw = _row(change)
+    n = change.note
+    if n is not None:
+        note = raw["note"] = _row(n)
+        note["feeling"] = _ZERO_FEELING if n.feeling is _NO_FEELING else _row(n.feeling)
+        note["cost"] = _ZERO_COST if n.cost is _NO_COST else _row(n.cost)
+        if n.trial is not None:
+            note["trial"] = _row(n.trial)
     if change.utterance is None:
         del raw["utterance"]
     if change.subject is None:
@@ -573,11 +615,25 @@ class Ledger:
                 )
                 remaining -= len(entry["changes"])
                 check(remaining >= 0, "input_budget")
-        head = cls(scope).head
+        out = cls._replay(scope, data["head"], sequence(data["commits"]))
+        check(blob == out.dump(), "integrity")
+        return out
+
+    @classmethod
+    def _replay(cls, scope, expected, events, *, limit=None, max_changes=None):
+        """功能名：逐批核对并重放提交。
+        适用条件：上层已核对范围和清单，提供完整内联历史或分批还原的 Markdown 提交。
+        子功能：共用令牌、时序、语义及摘要检查。分批读取还逐笔核对规范字段与还原长度。
+        不适用条件：仅凭目录判断原件仍可用，或以局部提交代替全部历史。
+        """
+        empty = cls(scope)
+        head = empty.head
+        # 所有版本号均为 64 个 ASCII 字符，外壳字节数恒定。批次间各有一个逗号。
+        size = len(empty.dump().encode("utf8"))
         index = _Index()
         commits = []
         tokens = set()
-        for event in sequence(data["commits"]):
+        for event in events:
             check(
                 type(event) is dict
                 and set(event) == {"token", "known", "changes", "digest"},
@@ -591,20 +647,33 @@ class Ledger:
                 and (not commits or commits[-1].known <= known),
                 "integrity",
             )
+            if max_changes is not None:
+                check(type(event["changes"]) is list, "commit")
+                max_changes -= len(event["changes"])
+                check(max_changes >= 0, "input_budget")
             changes = tuple(change_from(c) for c in sequence(event["changes"]))
             check_batch(changes)
             index.validate(changes, known)
-            head = _stamp(head, token, known, changes)
+            if limit is not None:
+                wire = canonical(event)
+                size += len(wire.encode("utf8")) + bool(commits)
+                check(size <= limit, "journal_limit")
+                # 内联账本由 load 比对完整字节。此处分批比对，不能默认补齐丢失的字段。
+                normalized = [_change_data(c) for c in changes]
+                check(
+                    wire == canonical(dict(event, changes=normalized, known=known)),
+                    "integrity",
+                )
+                head = digest([head, token, known, normalized])
+            else:
+                head = _stamp(head, token, known, changes)
             check(head == event["digest"], "integrity")
             tokens.add(token)
             commits.append(Commit(token, known, changes, head))
             index.apply(changes)
-        out = cls(scope, tuple(commits))
-        check(
-            data["head"] == out.head and blob == out.dump(),
-            "integrity",
-        )
-        return out
+        check(limit is None or size <= limit, "journal_limit")
+        check(head == expected, "integrity")
+        return cls(scope, tuple(commits))
 
 
 class Store(Protocol):
