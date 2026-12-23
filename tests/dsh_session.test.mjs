@@ -920,6 +920,16 @@ test("复用复核窗只按当前授权决定留窗，不依赖宿主异常文�
   assert.equal(f.manager.isRegistered(f.agent), false);
 });
 
+test("断开分别报告失败记录、取消申请和真实连接", async t => {
+  const f = localHost(t, () => "rejected");
+  await f.command("connect");
+  assert.match((await f.command("disconnect")).text, /取消本会话/);
+  await f.command("connect");
+  await f.turn();
+  assert.match((await f.command("status")).text, /拒绝/);
+  assert.equal((await f.command("disconnect")).kind, "error");
+});
+
 test("错会话断开不报成功，也不影响已连接会话", async t => {
   const f = localHost(t);
   await f.command("connect");
@@ -928,7 +938,7 @@ test("错会话断开不报成功，也不影响已连接会话", async t => {
   const other = f.bind("B", "B");
   const result = await f.command("disconnect", other);
   assert.equal(result.kind, "error");
-  assert.match(result.text, /未断开其他会话/);
+  assert.match(result.text, /本会话没有待处理/);
   assert.match((await f.command("status")).text, /只读/);
   await f.read(f.agent);
   assert.equal((await f.command("disconnect")).kind, "success");
@@ -943,7 +953,9 @@ test("智能体重新绑定同编号会话，旧申请、失败或授权均不�
     const previous = f.agent.session;
     f.agent.session = { ...previous };
     f.sessions.set(previous.id, f.agent.session);
-    assert.equal((await f.command("disconnect")).kind, "error", state);
+    const reply = await f.command("disconnect");
+    assert.equal(reply.kind, "error", state);
+    assert.doesNotMatch(reply.text, /未断开其他会话/);
     await assert.rejects(f.read(f.agent));
   }
 });

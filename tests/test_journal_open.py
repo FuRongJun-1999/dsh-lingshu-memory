@@ -372,7 +372,7 @@ class ColdJournal(unittest.TestCase):
     def test_cross_part_preview_budget(self):
         """功能名：跨部件共享预览额度。
         适用条件：图书馆和日记各有合格命中，单独都能放入。
-        子功能：按原文 UTF-8 字节和合并后条数限制，超额时不拼凑半条。
+        子功能：按预览数组 UTF-8 字节和合并后条数限制，超额时不拼凑半条。
         不适用条件：估算浏览器协议或模型令牌开销。
         """
         self.commit(
@@ -390,7 +390,6 @@ class ColdJournal(unittest.TestCase):
             limit=6,
             preview=True,
         )
-        size = len(note(4).body.encode("utf8"))
 
         def show(**kw):
             """功能名：取出预览列表。
@@ -400,12 +399,19 @@ class ColdJournal(unittest.TestCase):
             """
             return session.request({**args, **kw})["previews"]
 
-        self.assertEqual(
-            {x["part"] for x in show(bytes=4 * size)}, {"library", "diary"}
-        )
-        self.assertEqual(len(show(bytes=2 * size - 1)), 1)
-        self.assertEqual(len(show(bytes=4 * size, limit=1)), 1)
-        self.assertFalse(show(bytes=size - 1))
+        with self.assertRaises(Rejected):
+            show(bytes=1)
+        self.assertEqual(show(bytes=2), [])
+        items = show(bytes=8192)
+        self.assertEqual({x["part"] for x in items}, {"library", "diary"})
+        for count in (1, 2, len(items)):
+            size = len(canonical(items[:count]).encode("utf8"))
+            self.assertEqual(show(bytes=size), items[:count])
+            smaller = show(bytes=size - 1)
+            self.assertLessEqual(len(canonical(smaller).encode("utf8")), size - 1)
+            self.assertNotEqual(smaller, items[:count])
+        self.assertEqual(show(bytes=8192, limit=1), items[:1])
+        self.assertFalse(show(bytes=len(items[0]["body"].encode("utf8"))))
 
     def test_disputes_and_no_implicit_admission(self):
         """功能名：阻止争议、猜测和旧档案自动进入预览。

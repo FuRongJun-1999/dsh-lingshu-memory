@@ -95,11 +95,15 @@ def _open(home: Path, create: bool) -> Connection:
     """
     path = path_for(home)
     if create:
-        check(not path.exists(), "occupied")
+        # 只在显式初始化时续建独占空文件。不能覆盖非空库或接管待恢复事务。
+        check(not path.exists() or path.stat().st_size == 0, "occupied")
         check(
             not any(
                 os.path.lexists(home / name)
                 for name in (
+                    FILE + "-journal",
+                    FILE + "-shm",
+                    FILE + "-wal",
                     "journal.json",
                     "journal.sqlite3",
                     "originals",
@@ -109,7 +113,8 @@ def _open(home: Path, create: bool) -> Connection:
             ),
             "occupied",
         )
-        path.touch(mode=0o600, exist_ok=False)
+        if not path.exists():
+            path.touch(mode=0o600, exist_ok=False)
     check(path.is_file(), "missing_store")
     db = sqlite3.connect(
         path.as_uri() + "?mode=rw",
@@ -256,7 +261,7 @@ def checked(db, row, *, identity=None, projection=False) -> tuple[dict, dict]:
     不适用条件：交付投影中的原件指针、代替持有人整库核验。
     """
     ident = identity if identity is not None else identity_of(row)
-    event = loads(row["entry"])
+    event = record_documents.decode_entry(row["entry"])
     if db.markdown:
         record_documents.verify_projection(ident, event, row["version"], row["folded"])
         if projection:
@@ -273,7 +278,8 @@ def materialize(db, row, ident, event):
     if db.markdown:
         event = record_documents.resolve(db.reads, ident, event)
     check(
-        digest([ident, event]) == row["version"]
+        type(event["content"]) is str
+        and digest([ident, event]) == row["version"]
         and folded(event["title"], event["content"]) == row["folded"],
         "integrity",
     )
@@ -348,7 +354,7 @@ def append(
             (rid, entry["previous"]),
         ).fetchone()
         check(prior is not None, "missing_head")
-        ref = loads(prior["entry"])["content"]
+        ref = record_documents.decode_entry(prior["entry"])["content"]
     index = folded(entry["title"], entry["content"])
     meta, _ = record_documents.encode(
         db.pending,

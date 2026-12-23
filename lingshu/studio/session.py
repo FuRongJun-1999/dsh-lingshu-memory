@@ -872,7 +872,7 @@ class Session:
                     args["preview"] is True and e._probe is not None
                     and order == "verified" and not query.history and filters is None
                     and horizon == Horizon(now, now)
-                    and 0 < query.limit <= 6 and 0 < query.max_bytes <= 8192,
+                    and 0 < query.limit <= 6 and 2 <= query.max_bytes <= 8192,
                     "request",
                 )
             scoped = (
@@ -982,19 +982,23 @@ class Session:
                 # 只从本次原件核对通过的命中取原文，排除线索、争议及历史版本。
                 ready = {h.document.id: h.document for h in hits if h.use == "ready"}
                 previews = directory["previews"] = []
-                remaining = query.max_bytes
+                # 预览数组按实际传输的紧凑 JSON 扣费，包含方括号、逗号与转义。
+                remaining = query.max_bytes - 2
                 for k in ids:
                     if k not in ready or k not in readable or k not in view.live:
                         continue
                     doc = ready[k]
-                    cost = len(doc.body.encode("utf8"))
-                    if cost > remaining:
+                    if len(doc.body) > remaining:
                         continue
                     stamp = doc.occurred.astimezone(horizon.valid_at.tzinfo)
-                    previews.append(dict(
+                    item = dict(
                         id=k, part=view.live[k].part, title=doc.title,
                         body=doc.body, at=stamp.isoformat(),
-                    ))
+                    )
+                    cost = len(canonical(item).encode("utf8")) + bool(previews)
+                    if cost > remaining:
+                        continue
+                    previews.append(item)
                     remaining -= cost
                     if len(previews) == query.limit:
                         break

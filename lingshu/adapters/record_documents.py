@@ -2,9 +2,37 @@
 
 from hashlib import sha256
 
-from ..kernel.ledger import canonical, digest
+from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import Rejected, check
 from . import originals
+
+
+def decode_entry(blob):
+    """功能名：解码受管版本。
+    适用条件：读取内联旧库或 Markdown 账本的修订行。
+    子功能：检查公共字段与正文类型，畸形记录一律报告完整性失败。
+    不适用条件：替代版本摘要、原件和读权核对。
+    """
+    check(type(blob) is str, "integrity")
+    try:
+        event = loads(blob)
+    except Rejected as exc:
+        raise Rejected("integrity") from exc
+    check(
+        type(event) is dict
+        and {"content", "previous", "review"} <= event.keys()
+        and (event["content"] is None or type(event["content"]) in (str, dict))
+        and all(
+            type(event.get(k)) is str
+            for k in ("title", "at", "action", "actor", "status")
+        )
+        and (
+            event["review"] is None
+            or (type(event["review"]) is dict and "reviewed_version" in event["review"])
+        ),
+        "integrity",
+    )
+    return event
 
 
 def source(db, identity, inline):
