@@ -32,7 +32,7 @@ flowchart LR
 
 **计数方法**　在 Windows、Python 3.12 中，从构造范围、重开文件到组装完本次回执，按模块、类和嵌套函数的完整名称去重。只计工作台 Python 源码的函数进入事件。排除生成的构造器、匿名表达式、其他线程、协议和模型内部。先取样，再单独运行反例，反例不会扩大取样范围。已有函数的四项说明见定义处，另两项见下表。出现同名方法时按所属类型区分。
 
-**运行表现**　同一查询进入 81 个依赖定义（含存储范围检查和资料库权限提示），另有 5 个新查询定义在[入口表](CODEX_STUDIO_TESTS.md)复核。新目标引用验证办法和路线，九个编号、每组直接依据、来源、正文与目标批次均命中预先写定的值。完整结果 2,516 个字节，预算仅 2,515 个字节时没有交付残缺正文。这里是可公开复跑的小样本，和实际研发试用库的原文字节数不同。
+**运行表现**　同一查询进入 102 个依赖定义（含存储范围检查和资料库权限提示），另有 5 个新查询定义在[入口表](CODEX_STUDIO_TESTS.md)复核。新目标引用验证办法和路线，九个编号、每组直接依据、来源、正文与目标批次均命中预先写定的值。完整结果 2,516 个字节，预算仅 2,515 个字节时没有交付残缺正文。这里是可公开复跑的小样本，和实际研发试用库的原文字节数不同。
 
 **怎样读表**　“进入”只表示本例经过该定义。涉及完整回放的行报告共同的可观察结果，并未单独证明每个内部步骤的充分性。其他边界分别由脚本内的输入检查、读取器检查及上列单元测试覆盖。脚本会对照实测经过的函数名与表中名单，检查四项注释和两列记录，不替代人工复核或签章。
 
@@ -109,6 +109,7 @@ flowchart LR
 | `lingshu.kernel.parts.Engine.focus` | 示例无临时对象，另跑对象范围和优先级用例 | 普通查询沿用原视图，明确对象的例外没有覆盖其他对象 |
 | `lingshu.kernel.parts.Engine.in_view` | 查新目标，另把一个视图的筛选集用于另一视图 | 新目标唯一命中，跨视图使用报 selection |
 | `lingshu.kernel.parts._propose` | 运行内核的越界提名用例 | 读取器提出池外编号时返回 invalid，无可用原件 |
+| `lingshu.kernel.parts._hit` | 核对命中材料的可用状态，并检查筛选范围外存在反证的情形 | 本例正确命中新目标，反证样本仍列为待核，不能凭热度改判 |
 | `lingshu.kernel.parts._select` | 同一目标分别按正文长度和少一个字节检索 | 刚好够时命中，少一个字节时报 budget 且不交付正文 |
 
 ## 四　哪些结论仍有可读依据
@@ -123,6 +124,7 @@ flowchart LR
 | `lingshu.kernel.proof.View._eligible` | 将一份必需原件归档后查可读范围 | 归档原件不能交付，相关结论还需重算路径 |
 | `lingshu.kernel.proof.View._events` | 在另一事项放置同名目标 | 本事项可读名单中没有 other |
 | `lingshu.kernel.proof.View._retrievable` | 对比归档前后，并跑替代路径用例 | 只有一套原件时失去可读性，另有可用路径时可以改走另一套 |
+| `lingshu.kernel.proof.View.conditional_subjects` | 在未指定对象时查找“下一步”并核对限定事项 | 返回当前事项的新目标，未借用另一事项的同名记录 |
 | `lingshu.kernel.proof.View.readable` | 核对每个直接依赖编号，另跑跨事项缺口用例 | 九项依据关系全部吻合，缺少本事项原件时不会借用其他事项 |
 | `lingshu.kernel.proof.View.direct_sources` | 用一个目标、一份原件及该原件的重复编号计数 | 派生目标不增加来源，重复来源只保留一次 |
 
@@ -155,9 +157,11 @@ flowchart LR
 | `lingshu.adapters.durability.check_directory` | 核对已建临时目录 | 实际目录可用 |
 | `lingshu.adapters.durability._thread_lock_for` | 同进程重复打开 | 同一路径复用互斥对象 |
 | `lingshu.adapters.journal.check_layout` | 检查新旧目录互斥 | 旧目录拒绝初始化，新账本读入成功 |
+| `lingshu.adapters.journal._marker` | 重开和交付前重读发布清单，对照首次保存的检查点 | 三次提交连续，错误检查点被拒绝 |
 | `lingshu.adapters.journal._decode` | 运行等长改写并恢复修改时间的存储用例 | 仍能检出文件变化，损坏内容未被当作旧快照 |
 | `lingshu.adapters.journal.FileStore.__init__` | 用首批摘要重新打开第三批库，再传入错误的项目范围 | 正确范围能读到新版，错误项目报 scope |
 | `lingshu.adapters.journal.FileStore._read` | 以错误锚点重开，并运行回退到撤回前备份的用例 | 均拒绝改接无法延续的版本 |
+| `lingshu.adapters.journal.FileStore._capacity` | 按默认容量重开九件样本，另以过小上限打开个人试验库 | 默认重开成功，过小上限报 journal_limit |
 | `lingshu.adapters.journal.FileStore.read` | 检查合并查询的文件端口读取次数，并注入交付前变更 | 稳定批次两次读取，变更批次要求重查 |
 
 ### Markdown 原件与 SQLite 提交目录
