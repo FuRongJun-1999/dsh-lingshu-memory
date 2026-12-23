@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "8b62adf20c2241ce052e35351daee3a34b1c2e55a79ba4f3088f72520f1f6729",
+    "context_acceptance.json": "17785514a1b02d4a2bae8d8c7a4c233847b9904a178a39578b2ef686da789d99",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "792e561dba37d7655e5df03902c19aba7743e5fee33034a94018757fd06d5be8",
-  "reason": "隔离复算原有 22 项检查和演示结果不变，登记受管候选索引、严格解析与翻页回归用例。"
+  "previous_sha256": "de4fad8af4e8196d5e67a5979510f2895bb3d25dd6f02ae41caf5bab6e7dc1ea",
+  "reason": "原有 22 项隔离检查、演示、结果和契约摘要一致。更新 5 份测试来源摘要，登记 Markdown 原件与副本升级的 2 份回归。"
 }
