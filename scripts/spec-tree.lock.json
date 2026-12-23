@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "6fe3ef6a6a015ca5fe17ec311e82cecea8f0b7b45e07ac4448f625a6b72c2ee6",
+    "context_acceptance.json": "f87ab42b7248263f4f33e8b9086f6884629d9560cc7769906593dafab19b8a53",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "c2fe5f89d435f01f9ffb273809eb7fe963a6f51d1b0e2e3355c9b00910b747d1",
-  "reason": "隔离检查 22 项、演示与契约摘要均未变。新增个人热检索和受管身份、日期、用途分桶的两份测试来源。"
+  "previous_sha256": "096d1a30e3da1e503016d70c7e00c36e2ee671d36085c0f8973e73d2c3a09534",
+  "reason": "隔离验收 22 项、契约与演示结果均相同。三份回归覆盖留存副本、缺号附件和首次登记中断。"
 }
