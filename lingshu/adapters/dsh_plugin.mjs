@@ -97,9 +97,16 @@ function reviewWindow(python, grant) {
     });
     child.stdin.write(JSON.stringify({ home, account, subject, session, scope, stamp }) + "\n");
   });
+  let closing;
   return { grant, ready, done, close: () => {
-    if (!child.stdin.writableEnded) child.stdin.end();
-    return done;
+    if (!closing) {
+      if (!child.stdin.writableEnded) child.stdin.end();
+      // 子进程卡在初始化时无人读 EOF，超时强杀，避免撤权与卸载无限挂起。
+      const kill = setTimeout(() => child.kill(), 4000);
+      const force = setTimeout(() => child.kill("SIGKILL"), 5000);
+      closing = done.then(() => { clearTimeout(kill); clearTimeout(force); });
+    }
+    return closing;
   } };
 }
 
@@ -207,6 +214,7 @@ export function mount(ctx, modules, { python, write = false, limit = 8 },
     if (!grant?.openReview || signal.aborted || rawInput.trim()) return denied;
     let pending = windows.get(agent);
     if (pending ? pending.grant !== grant : windows.size >= limit) return denied;
+    const created = !pending;
     try {
       if (!pending) {
         pending = reviewWindow(python, grant);
@@ -219,8 +227,9 @@ export function mount(ctx, modules, { python, write = false, limit = 8 },
       if (await grant.openReview(url) === false) throw new Error("review_failed");
       if (signal.aborted || resolve(agent) !== grant) throw new Error("session_denied");
       return { kind: "success", text: "已打开待我复核。请在本机核对原件、版本和依据。" };
-    } catch {
-      await pending?.close();
+    } catch (error) {
+      // 复用既有窗口时宿主回调瞬时失败不关窗，保留未提交表单；授权失效仍关。
+      if (created || error?.message === "session_denied") await pending?.close();
       return denied;
     }
   }
@@ -240,7 +249,8 @@ export function mount(ctx, modules, { python, write = false, limit = 8 },
     await Promise.all(Array.from(windows.values(), page => page.close()));
   }, "lingshu.review");
   return { bind, revoke, preload: manager.preload, recall: manager.recall,
-    isBound: agent => !!resolve(agent) };
+    isBound: agent => !!resolve(agent),
+    isRegistered: agent => bindings.has(agent) || windows.has(agent) };
 }
 
 /** 功能名：向 DSH 提供受管入口。适用条件：可信本机的 Cordis 装配。
