@@ -32,7 +32,7 @@ flowchart LR
 
 **计数方法**　在 Windows、Python 3.12 中，从构造范围、重开文件到组装完本次回执，按模块、类和嵌套函数的完整名称去重。只计工作台 Python 源码的函数进入事件。排除生成的构造器、匿名表达式、其他线程、协议和模型内部。先取样，再单独运行反例，反例不会扩大取样范围。已有函数的四项说明见定义处，另两项见下表。出现同名方法时按所属类型区分。
 
-**运行表现**　同一查询进入 102 个依赖定义（含存储范围检查和资料库权限提示），另有 5 个新查询定义在[入口表](CODEX_STUDIO_TESTS.md)复核。新目标引用验证办法和路线，九个编号、每组直接依据、来源、正文与目标批次均命中预先写定的值。完整结果 2,516 个字节，预算仅 2,515 个字节时没有交付残缺正文。这里是可公开复跑的小样本，和实际研发试用库的原文字节数不同。
+**运行表现**　同一查询进入 104 个依赖定义（含存储范围检查和资料库权限提示），另有 5 个新查询定义在[入口表](CODEX_STUDIO_TESTS.md)复核。新目标引用验证办法和路线，九个编号、每组直接依据、来源、正文与目标批次均命中预先写定的值。完整结果 2,516 个字节，预算仅 2,515 个字节时没有交付残缺正文。这里是可公开复跑的小样本，和实际研发试用库的原文字节数不同。
 
 **怎样读表**　“进入”只表示本例经过该定义。涉及完整回放的行报告共同的可观察结果，并未单独证明每个内部步骤的充分性。其他边界分别由脚本内的输入检查、读取器检查及上列单元测试覆盖。脚本会对照实测经过的函数名与表中名单，检查四项注释和两列记录，不替代人工复核或签章。
 
@@ -55,8 +55,6 @@ flowchart LR
 | `lingshu.kernel.model.parse_time` | 对照东八区下午四点和世界时上午八点，再传入仅日期 | 前两者相等，仅日期报 time |
 | `lingshu.kernel.model.keys` | 比较两个唯一编号、重复编号和列表 | 唯一元组通过，其余不通过 |
 | `lingshu.kernel.model.Scope.__post_init__` | 用既定范围开库，再构造空项目名 | 合法范围可打开示例，空项目名报 scope |
-| `lingshu.kernel.model.Feeling.__post_init__` | 分别构造偏差 0.1、表达 1 与偏差 1.1 | 两项独立保留，越界报 feeling |
-| `lingshu.kernel.model.Cost.__post_init__` | 概率取零且重建成本未测，再传负取得成本 | 未测仍为 None，负值报 cost |
 | `lingshu.kernel.model.Note.__post_init__` | 由同一条新目标分别构造自引及空正文 | 依次报 reference 和 content，正常目标保存在第三批 |
 | `lingshu.kernel.model.Note.references` | 新目标引用两项，另设仅引用自己的对照 | 正常组被接受，自引组在写入前被拒绝 |
 | `lingshu.kernel.model.Note.archive_only` | 对照普通原件与旧库导入的来源和编号 | 普通起点不受影响，旧摘录不可用于推导或反证 |
@@ -83,12 +81,11 @@ flowchart LR
 | `lingshu.kernel.ledger._Index.apply` | 按顺序重放两个旧批次和一次换版 | 第三批能够引用前两批的原件，原目标被替换 |
 | `lingshu.kernel.ledger._Index.validate` | 运行三批回放及存储套件中整批拒绝用例 | 合法换版可重放，非法批次没有留下部分提交 |
 | `lingshu.kernel.ledger._change_data` | 用没有原话和对象的三批记录往返文件 | 回放重编码与原文件完全相符 |
-| `lingshu.kernel.ledger._commit_data` | 重开三批存档，核对已知的末次提交摘要 | 末次摘要与写入回执一致 |
-| `lingshu.kernel.ledger._stamp` | 从初始摘要逐批复算三次并对照末次回执 | 每批通过完整性核对，末次与账本所列的末端摘要相符 |
+| `lingshu.kernel.ledger._row` | 对照旧版逐层展开的存档字节，包含 0.0 成本 | 还原后的字段、数值类型和摘要相同 |
 | `lingshu.kernel.ledger.Ledger.head` | 以空账本起步，重开后与第三次回执比较 | 当前摘要等于第三批摘要 |
 | `lingshu.kernel.ledger.Ledger.includes` | 分别用首批摘要、全零摘要重开第三批账本 | 首批锚点被承认，全零值报 history_changed |
 | `lingshu.kernel.ledger.Ledger.dump` | 将三批记录写入再重开，执行逐字比较 | 重编码通过，交付的原件仍只含当前依赖 |
-| `lingshu.kernel.ledger.Ledger.load` | 按正确范围和另一个项目分别重开 | 正确范围读回当前摘要，错项目报 scope |
+| `lingshu.kernel.ledger.Ledger._replay` | 对照三批回执、清单头和规范字段完整性 | 头摘要相同，省去必填字段的批次被拒绝 |
 | `lingshu.kernel.ledger.project` | 取同一标题的首批、第三批及另一事项版本，再跑历史撤回用例 | 当前目标只收到 new，历史回查也遵守撤回 |
 
 ## 三　怎样把查询限定在当前范围
@@ -161,6 +158,7 @@ flowchart LR
 | `lingshu.adapters.journal._decode` | 运行等长改写并恢复修改时间的存储用例 | 仍能检出文件变化，损坏内容未被当作旧快照 |
 | `lingshu.adapters.journal.FileStore.__init__` | 用首批摘要重新打开第三批库，再传入错误的项目范围 | 正确范围能读到新版，错误项目报 scope |
 | `lingshu.adapters.journal.FileStore._read` | 以错误锚点重开，并运行回退到撤回前备份的用例 | 均拒绝改接无法延续的版本 |
+| `lingshu.adapters.journal.FileStore.published_head` | 以首批摘要重开，后续替换旧清单 | 只接受能延续已固定版本的批次 |
 | `lingshu.adapters.journal.FileStore._capacity` | 按默认容量重开九件样本，另以过小上限打开个人试验库 | 默认重开成功，过小上限报 journal_limit |
 | `lingshu.adapters.journal.FileStore.read` | 检查合并查询的文件端口读取次数，并注入交付前变更 | 稳定批次两次读取，变更批次要求重查 |
 
@@ -173,18 +171,22 @@ flowchart LR
 | `lingshu.adapters.journal_documents.restore` | 从三批清单恢复并逐字回放旧格式 | 新目标能找到，重组的个人账本与迁移前字节一致 |
 | `lingshu.adapters.journal_documents._refs` | 在完整输入、首读额度不足两种情况下重开 | 全额能读，超额在取原文前报告 input_budget |
 | `lingshu.adapters.journal_documents._marker` | 改掉清单字段，追加空格后再查 | 不接受不规范的清单 |
+| `lingshu.adapters.journal_documents._manifest` | 用另一项目范围读同一份清单 | 目录阶段即拒绝，未交付条目 |
 | `lingshu.adapters.journal_documents._database` | 用同一工作台、错误范围及缺失目录表分别重开 | 同范围读回，异范围或缺表停止 |
 | `lingshu.adapters.journal_documents._entry` | 把 SQLite 的元数据换成等长空字节 | 已打开的工作台也拒绝交付 |
 | `lingshu.adapters.journal_documents._load_batch` | 交错保存中文、换行、表情和空格后重开 | 正文原样恢复，文件头没有混入原话 |
 | `lingshu.adapters.journal_documents._pieces` | 同时写日记、来源原话、订正和撤回原话 | 生成四份可核对的文件，撤回状态保留 |
 | `lingshu.adapters.journal_documents._warm` | 缓存命中后分别改文件和元数据 | 两类错误均被检出，未复用损坏的快照 |
+| `lingshu.adapters.journal_text._row` | 缺少检索表时重开旧版目录 | 回到原件核对，读操作不建表 |
+| `lingshu.adapters.journal_text.directory` | 以同一范围重开完整三批索引 | 只给出待核目录，未把目录数量当作已核准条数 |
+| `lingshu.adapters.journal_text.fields` | 改动检索列并同步改变列校验值 | 提交链比对仍失败，交付前改用原件复算 |
 | `lingshu.adapters.originals.ReadTree.__init__` | 用同一资料库建立不同读会话 | 每次从当前目录重新检查 |
 | `lingshu.adapters.originals.ReadTree.locate` | 用已登记的分类和摘要查找原件 | 从对应分类与两位分片取得本次文件 |
 | `lingshu.adapters.originals.ReadTree.finish` | 同一批次复用目录，再把受检目录换成同名副本 | 正常目录可交付，目录身份改变则中止 |
 | `lingshu.adapters.originals._validate` | 给出上级目录、非法摘要和错误长度 | 均拒绝定位 |
 | `lingshu.adapters.originals._private` | 增加硬链接，Linux 另加组读权限和链接目录 | 对应路径被拒绝，未返回正文 |
 | `lingshu.adapters.originals._read_bytes` | 正文等长替换后恢复原修改时间 | 摘要不符，即使时间与长度相同仍拒绝 |
-| `lingshu.adapters.originals.read` | 删除合成副本中的目标路径再原样恢复 | 失去原件时停止，恢复后相同问题可查 |
+| `lingshu.adapters.originals.check_address` | 仅有检索列时先检查原件地址 | 合法地址仍须读取原件，目录和摘要格式错误时停止 |
 | `lingshu.adapters.originals.recheck` | 重复查询后更换一份 Markdown | 不能以清单相同为由跳过复读 |
 | `lingshu.adapters.originals._verify_group` | 同批核对多份原件，改动其中一份 | 本轮交付整体停止，恢复后九份依据仍完整 |
 

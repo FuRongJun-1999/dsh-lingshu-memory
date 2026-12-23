@@ -10,7 +10,7 @@ import sqlite3
 
 from ..kernel.ledger import Ledger, canonical, loads
 from ..kernel.model import Rejected, check
-from . import originals
+from . import journal_text, originals
 from .durability import check_local_file
 
 FILE = "journal.sqlite3"
@@ -19,7 +19,7 @@ FORMAT = "lingshu/markdown/1"
 
 @dataclass(frozen=True)
 class Snapshot:
-    """已完成核验的不可变快照。完整读取重验所有文件，内置检索重验交付的原件及依据。"""
+    """经提交链校验的快照。检索列还需逐件比对原文，完整读取重验全部文件。"""
 
     marker: bytes
     log: Ledger
@@ -37,12 +37,20 @@ def _database(root: Path, scope, *, writing=False, initial=False):
     """
     path = root / FILE
     for suffix in ("", "-journal", "-shm", "-wal"):
-        check_local_file(root / (FILE + suffix))
+        target = root / (FILE + suffix)
+        check_local_file(target)
+        # 检索列可还原原话。数据库和回滚文件必须与原件采用相同的独占要求。
+        try:
+            info = target.lstat()
+        except FileNotFoundError:
+            continue
+        originals._private(info, False)
     create = writing and not path.exists()
     if create:
         check(initial, "integrity")
         path.touch(mode=0o600, exist_ok=False)
     check(path.is_file(), "integrity")
+    originals._private(path.lstat(), False)
     try:
         db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, isolation_level=None)
         try:
@@ -155,6 +163,72 @@ def _marker(scope, head, refs):
     ).encode("utf8")
 
 
+def _manifest(blob, scope, limit):
+    """功能名：核对发布清单。
+    适用条件：当前宿主指定的个人目录。
+    子功能：统一复查清单格式、范围、版本号及引用总量。内联旧库交回原有重放规则。
+    不适用条件：据此授予读权、判为整库健康或替代提交链核对。
+    """
+    data = loads(blob.decode("utf8"))
+    check(type(data) is dict, "integrity")
+    if data.get("format") != FORMAT:
+        return None
+    check(data.get("scope") == asdict(scope), "scope")
+    refs = data.get("batches")
+    total = _refs(refs, limit * 8)
+    head = data.get("head")
+    check(type(head) is str and len(head) == 64, "integrity")
+    check(blob == _marker(scope, head, refs), "integrity")
+    return head, refs, total
+
+
+def inspect(blob, scope, limit):
+    """功能名：提取待锁定的版号。
+    适用条件：桌面或宿主尚未在选中目录创建锁。
+    子功能：从有效清单或旧版内联历史获取版号。
+    不适用条件：作为完成核验的回执。
+    """
+    directory = _manifest(blob, scope, limit)
+    if directory is None:
+        return Ledger.load(blob.decode("utf8"), scope).head
+    return directory[0]
+
+
+def _frame(batch):
+    """功能名：生成一批正文与来源的检索列。
+    适用条件：尚未用地址替换文字。
+    子功能：取与地址相同的字段顺序。
+    不适用条件：索引未提交的独立文件。
+    """
+    return journal_text.prepare(batch, (b[f] for b, f in _pieces(batch)))
+
+
+def _index(db, scope, refs, batches):
+    """功能名：为已核对的提交生成检索列。
+    适用条件：在写事务中，持有原账本及对应批次地址。
+    子功能：新库按批追加，缺少索引的旧库在首次写入或显式维护时生成。
+    不适用条件：修改原件、增加可读范围或发布清单。
+    """
+    check(len(refs) == len(batches), "integrity")
+    journal_text.install(db)
+    prev = Ledger(scope).head
+    for ref, batch in zip(refs, batches, strict=True):
+        _entry(db, ref)
+        journal_text.put(db, ref, prev, _frame(batch))
+        prev = batch["digest"]
+
+
+def rebuild(root, pair, data):
+    """功能名：持锁重建可丢弃的检索列。
+    适用条件：完整核验且票据相同的个人 Markdown 库。
+    子功能：在单个 SQLite 事务中重建，保持原发布点、原件与操作回执。
+    不适用条件：修复损坏的提交、重建丢失的原件或处理受管库。
+    """
+    if pair.refs:
+        with _database(root, pair.log.scope, writing=True) as db:
+            _index(db, pair.log.scope, pair.refs, loads(data)["commits"])
+
+
 def stage(root, log, data, previous=None):
     """功能名：在可见清单变更前准备内容。
     适用条件：新建、追加或显式升级。
@@ -167,7 +241,19 @@ def stage(root, log, data, previous=None):
         batches = loads(data)["commits"]
         pending = originals.Pending(root)
         with _database(root, log.scope, writing=True, initial=not refs) as db:
-            for batch in batches[len(refs) :]:
+            start = len(refs)
+            if (
+                start
+                and not db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='search_frames'"
+                ).fetchone()
+            ):
+                _index(db, log.scope, refs, batches[:start])
+            else:
+                journal_text.install(db)
+            prev = log.commits[start - 1].digest if start else Ledger(log.scope).head
+            for batch in batches[start:]:
+                frame = _frame(batch)
                 _split(pending, log.scope, batch)
                 item = canonical(batch).encode("utf8")
                 key = sha256(item).hexdigest()
@@ -175,7 +261,7 @@ def stage(root, log, data, previous=None):
                 for box, field in _pieces(batch):
                     doc = box[field]
                     total += doc["size"]
-                    sources.append((doc["bucket"], doc["md"], doc["size"]))
+                    sources.append((doc["bucket"], doc["md"], doc["size"], None))
                 db.execute("INSERT OR IGNORE INTO batches VALUES(?,?)", (key, item))
                 check(
                     db.execute(
@@ -184,7 +270,10 @@ def stage(root, log, data, previous=None):
                     == (item,),
                     "integrity",
                 )
-                refs.append((key, len(item), total))
+                ref = (key, len(item), total)
+                journal_text.put(db, ref, prev, frame)
+                prev = batch["digest"]
+                refs.append(ref)
             pending.flush()
     marker = _marker(log.scope, log.head, refs)
     return Snapshot(
@@ -257,14 +346,16 @@ def _warm(root, scope, cached, budget):
     return cached
 
 
-def _load_batch(tree, db, ref, sources):
+def _load_batch(tree, db, ref, sources, *, limit=None):
     """功能名：还原一次完整提交。
     适用条件：清单已绑定范围且已扣输入额度。
-    子功能：逐行核对元数据，按声明的剩余字节读取真实文件并保留原始换行。
+    子功能：核对每项地址和剩余字节。按需检索时标记须与原件逐字比较的字段。
     不适用条件：从其他批次、标题或缓存推测遗失的正文。
     """
     remaining = ref[2]
     batch = loads(_entry(db, ref))
+    values = None if tree is not None else journal_text.fields(db, ref, limit)
+    position = 0
     for box, field in _pieces(batch):
         source = box[field]
         check(
@@ -276,48 +367,66 @@ def _load_batch(tree, db, ref, sources):
             type(size) is int and type(start) is int and 0 <= start < size <= remaining,
             "integrity",
         )
-        raw = originals.read(tree, source["bucket"], source["md"], size=size)
-        box[field] = raw[start:].decode("utf8")
-        sources.append((source["bucket"], source["md"], size))
-        remaining -= len(raw)
+        bucket, key = source["bucket"], source["md"]
+        expected = None
+        if values is None:
+            raw = originals.read(tree, bucket, key, size=size)
+            box[field] = raw[start:].decode("utf8")
+        else:
+            originals.check_address(bucket, key, size)
+            if position >= len(values):
+                raise journal_text.Missing
+            expected = box[field] = values[position]
+            if size - start != len(expected.encode("utf8")):
+                raise journal_text.Missing
+            position += 1
+        sources.append((bucket, key, size, expected))
+        remaining -= size
     check(remaining == 0, "integrity")
+    if values is not None and position != len(values):
+        raise journal_text.Missing
     return batch
 
 
-def restore(root, blob, scope, cached, budget, limit):
+def restore(root, blob, scope, cached, budget, limit, *, mode="full"):
     """功能名：恢复并核验工作台快照。
     适用条件：清单字节已经读入。
-    子功能：旧版继续读，新版核对所有被引用的文件与元数据，复算原摘要链，合计输入额度。
+    子功能：打开目录核对元数据。检索和整读都复算提交链，整读还核对全部文件。旧版继续走原件。
     不适用条件：用版本提示代替内容检查、从残缺历史交付部分记录或绕过读取上限。
     """
     if cached is not None and cached.marker == blob:
         return _warm(root, scope, cached, budget)
-    data = loads(blob.decode("utf8"))
-    check(type(data) is dict, "integrity")
+    header = _manifest(blob, scope, limit)
     cap = budget.max_changes if budget else None
-    if data.get("format") != FORMAT:
+    if header is None:
         log = Ledger.load(blob.decode("utf8"), scope, max_changes=cap)
         return Snapshot(blob, log, None, len(blob))
-    check(data["scope"] == asdict(scope), "scope")
-    refs = data["batches"]
-    total = _refs(refs, limit * 8)
-    check(blob == _marker(scope, data["head"], refs), "integrity")
+    head, refs, total = header
     if budget:
         budget.reserve(total)
         check(len(refs) <= cap, "input_budget")
-    events = []
     sources = []
-    if refs:
+    if not refs:
+        log = Ledger._replay(scope, head, (), limit=limit)
+    else:
         with _database(root, scope) as db:
-            tree = originals.ReadTree(root)
-            for ref in refs:
-                events.append(_load_batch(tree, db, ref, sources))
-            tree.finish()
-    data.update(format="lingshu/1", commits=events)
-    del data["batches"]
-    raw = canonical(data) + "\n"
-    check(len(raw.encode("utf8")) <= limit, "journal_limit")
-    log = Ledger.load(raw, scope, max_changes=cap)
+            if mode == "open":
+                return journal_text.directory(
+                    db, scope, blob, head, refs, total, limit, _entry
+                )
+            tree = None if mode == "search" else originals.ReadTree(root)
+            events = (_load_batch(tree, db, ref, sources, limit=limit) for ref in refs)
+            try:
+                log = Ledger._replay(scope, head, events, limit=limit, max_changes=cap)
+            except Rejected as exc:
+                if mode == "search" and str(exc) not in (
+                    "journal_limit",
+                    "input_budget",
+                ):
+                    raise journal_text.Missing from exc
+                raise
+            if tree is not None:
+                tree.finish()
     return Snapshot(
         blob, log, tuple(tuple(row) for row in refs), len(blob) + total, tuple(sources)
     )

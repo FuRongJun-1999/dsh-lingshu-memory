@@ -1,4 +1,5 @@
 import { sessionPost } from './transport.js';
+import { quickFind } from './quick-find.js';
 import { indexRecords, pageRows, onExpand, renderOriginal } from './record-list.js';
 import { whileSaving, confirmAction } from './panel-write.js';
 import { prepareView, mountView } from './pages.js';
@@ -287,12 +288,17 @@ function navigate(next) {
 // 适用条件：页面启动或提交后重读。
 // 子功能：首次打开有固定任务的资料库时回到工作记忆，切换配置或回看时清除旧选择。
 // 不适用条件：不在重载时自动确认任何原件。
-async function load() {
+async function load(initial = false) {
+  $('#frame').classList.remove('quick-open');
   const serial = ++revision;
   const started = performance.now();
   try {
-    const d = await api('state', { ...(at ? { at } : {}), ...(asKnown ? { known: asKnown } : {}) });
+    const d = await api('state', { ...(initial ? { initial: true } : {}), ...(at ? { at } : {}), ...(asKnown ? { known: asKnown } : {}) });
     if (serial !== revision) return;
+    if (initial && d.directory_changes) {
+      quickFind(main, d, api, load);
+      return;
+    }
     if (d.config !== data?.config || d.at !== data?.at || d.known !== data?.known || d.paused)
       atlas = {};
     if (d.config !== data?.config || d.paused) {
@@ -2029,4 +2035,4 @@ window.addEventListener('pageshow', (e) => {
     load();
   }
 });
-load();
+load(!location.hash);

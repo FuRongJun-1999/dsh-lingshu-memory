@@ -43,6 +43,10 @@ def check(ok, reason):
         raise Rejected(reason)
 
 
+_INVALID_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]")
+_KEY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}")
+
+
 def text(value, limit=128):
     """功能名：确认文本非空且没有禁用字符。
     适用条件：输入应为字符串，长度上限按字符计算。
@@ -53,10 +57,7 @@ def text(value, limit=128):
         type(value) is str
         and 0 < len(value) <= limit
         and bool(value.strip())
-        and not any(
-            ord(c) < 32 and c not in "\n\t\r" or 0xD800 <= ord(c) <= 0xDFFF
-            for c in value
-        )
+        and _INVALID_TEXT.search(value) is None
     )
 
 
@@ -86,10 +87,7 @@ def key(value):
     子功能：要求首位为英文字母或数字，其后也可用点、短横线和下划线，总长至多 96。
     不适用条件：不保证编号唯一，也不证明编号属于某人。
     """
-    return (
-        type(value) is str
-        and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}", value) is not None
-    )
+    return type(value) is str and _KEY.fullmatch(value) is not None
 
 
 def number(value, limit=10_000_000):
@@ -396,8 +394,10 @@ class Note:
         不适用条件：无法凭此认证任意外部来源或识别人工改写。
         """
         return bool(
-            re.fullmatch(r"legacy-[0-9a-f]{64}", self.source)
-            or re.fullmatch(r"legacy-[0-9a-f]{24}-node-[1-9][0-9]{0,15}", self.id)
+            self.source.startswith("legacy-")
+            and re.fullmatch(r"legacy-[0-9a-f]{64}", self.source)
+            or self.id.startswith("legacy-")
+            and re.fullmatch(r"legacy-[0-9a-f]{24}-node-[1-9][0-9]{0,15}", self.id)
         )
 
     @property
