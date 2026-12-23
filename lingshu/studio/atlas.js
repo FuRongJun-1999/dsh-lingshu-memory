@@ -303,17 +303,17 @@ export function mountAtlas({
       <button type="button" data-atlas-reset ${condition ? '' : 'hidden'}>清除筛选 ${i('close', 14)}</button>`;
     if (!ordered.length) {
       host.innerHTML = empty(
-        !plugins.length ? '尚未启用记忆部件' : past ? '这一天还没有可见记忆' : '记下第一件事',
+        !plugins.length ? '尚未启用记忆部件' : past ? '这一天还没有可见记忆' : data.upgrade_required ? '旧资料库中没有可见记忆' : '记下第一件事',
         !plugins.length
           ? '在插件管理中开启日记、图书馆或联系人。'
           : past
             ? '选择另一天，或回到今天查看。'
-            : '把有关的记录填在同一个事项下，图上就能看到它们从哪里来。',
+            : data.upgrade_required ? '升级前仅可查阅，请先备份完整目录。' : '把有关的记录填在同一个事项下，图上就能看到它们从哪里来。',
         !plugins.length
           ? btn('view', '插件管理', 'plugin', '', 'plugin')
           : past
             ? btn('today', '回到今日全景', 'home')
-            : btn('new', '记下第一笔', 'plus', 'primary'),
+            : data.upgrade_required ? '' : btn('new', '记下第一笔', 'plus', 'primary'),
       );
     } else {
       const left = shelves

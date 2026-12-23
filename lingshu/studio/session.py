@@ -230,6 +230,7 @@ class Session:
             )
         return {
             "config": self.config,
+            "upgrade_required": not getattr(self.store, "markdown", True),
             "privacy_notice": " ".join(filter(None, (
                 getattr(self.store, "privacy_notice", ""),
                 "" if getattr(self.store, "markdown", True) else
