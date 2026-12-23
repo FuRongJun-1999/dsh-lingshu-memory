@@ -46,13 +46,22 @@ VISIBLE = (
 
 def path_for(home: Path) -> Path:
     """功能名：检查受管数据文件。适用条件：受信任的本机账户专用目录。
-    子功能：要求绝对路径，检查主文件与事务伴随文件类型。不适用条件：网络服务或认证宿主。
+    子功能：要求绝对路径，检查主文件与事务伴随文件类型，并与个人库同等
+    要求当前所有者独占。不适用条件：网络服务或认证宿主。
     """
     check(isinstance(home, Path) and home.is_absolute(), "home")
     check_directory(home)
     path = home / FILE
     for suffix in ("", "-journal", "-shm", "-wal"):
-        check_local_file(home / (FILE + suffix))
+        target = home / (FILE + suffix)
+        check_local_file(target)
+        # folded 检索列可还原原话。数据库和伴随文件必须与原件、
+        # 个人库采用相同的独占要求，备份恢复放宽权限后拒绝交付。
+        try:
+            info = target.lstat()
+        except FileNotFoundError:
+            continue
+        originals._private(info, False)
     return path
 
 

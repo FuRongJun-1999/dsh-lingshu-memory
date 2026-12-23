@@ -279,6 +279,33 @@ class ManagedFiles(Account):
                 item.unlink()
                 moved.rename(item)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX 文件模式")
+    def test_managed_database_must_stay_private(self):
+        """功能名：受管数据库权限与个人库同等强制。
+        适用条件：POSIX 上主文件或伴随文件被放宽到组可读。
+        子功能：放宽后读取与检索拒绝，恢复独占后照常交付。
+        不适用条件：推断 Windows 权限，或替所有者不同的文件放行。
+        """
+        database = self.home / record_store.FILE
+        self.assertEqual(database.stat().st_mode & 0o077, 0)
+        for suffix in ("", "-journal", "-shm", "-wal"):
+            target = self.home / (record_store.FILE + suffix)
+            created = not target.exists()
+            if created:
+                target.touch(mode=0o600)
+            target.chmod(0o640)
+            try:
+                with self.assertRaises(Rejected):
+                    self.a.get(self.r["id"])
+                with self.assertRaises(Rejected):
+                    self.b.search(self.add["content"])
+            finally:
+                if created:
+                    target.unlink()
+                else:
+                    target.chmod(0o600)
+        self.assertEqual(self.a.get(self.r["id"])["content"], self.add["content"])
+
 
 class LegacyFiles(Trial):
     def test_original_exact_even_after_edit(self):
