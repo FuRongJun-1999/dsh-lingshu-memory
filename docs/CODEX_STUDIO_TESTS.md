@@ -26,7 +26,7 @@
 | `lingshu/codex_mcp.py` | `guidance` | 逐一绑定工作位置和分工单，打印[续接约定](WORKING_TESTS.md)并检查文字 | 各自只提到对应工具，不含事项、资料库路径或单号，账本摘要未变 |
 | `lingshu/codex_mcp.py` | `_work_support` | 用同一开发源码分别配旧版与本版的隔离环境，另模拟启动失败、超时和近似参数 | 旧入口在生成配置前给出提示，本版可连接。试启动只读帮助，不传项目资料 |
 | `lingshu/codex_mcp.py` | `config` | 在含中文和空格的目录解析 TOML，再由客户端直接启动 | 唯一工具、当前解释器、绝对库路径、历史锚点均可复用，无预批准字段 |
-| `lingshu/codex_mcp.py` | `read`、`write`、`_read_batch` | 逐字比对原查询，核对文件端口读取次数，封包后撤回 | 只在批内复用，正式交付前重验，不允许快照写入，遇变化返回重查 |
+| `lingshu/codex_mcp.py` | `read`、`write`、`_read_batch` | 逐字比对原查询，核对文件端口读取次数，封包后撤回 | 普通模式只在批内复用，[五维模式](VALUE_ROUTE.md)可复用投影与评分，正式交付前重验，不允许快照写入，遇变化返回重查 |
 | `tests/test_project_recall.py` | `test_pinned_batch_matches_live_and_refuses_write`、`test_batch_rechecks_before_delivery`、`revoke` | 九组查询与预算组合，注入交付前变更 | 结果一致，每次访问原端口两次，撤回后整包作废，重查只留有效材料 |
 | `lingshu/codex_mcp.py` | `main`、`respond` | 两个进程先后开启同一库，修改后再读，传入无效参数 | 可见改期与撤回，错误走工具失败，查询前后账本摘要不变 |
 | `lingshu/studio/mcp.py` | `serve`、`list_tools`、`call_tool` | 官方 SDK 客户端初始化、枚举、调用，尝试写入与额外指定事项 | 版本和包一致，只列一个只读工具，未开放写入与切换范围 |
