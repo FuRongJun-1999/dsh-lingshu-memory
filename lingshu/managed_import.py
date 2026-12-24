@@ -17,13 +17,28 @@ from .kernel.ledger import digest, loads
 from .kernel.model import Rejected, check, short
 from .plugins.legacy_authority import OLD, record_id
 from .plugins.legacy_events import GROUPS
-from .plugins.legacy_fields import ACTIVE, IDENTITY, category, protection
+from .plugins.legacy_fields import (
+    ACTIVE,
+    IDENTITY,
+    PROTECTION_SOURCE,
+    category,
+    protection,
+)
+from .plugins.legacy_inheritance import (
+    EXTENDED,
+    MISSING,
+    PROTECTED,
+    names_match,
+    retention,
+    safeguards,
+)
 from .plugins.legacy_graph import Network, shape
 from .plugins.legacy_retained import RETAINED, header_of, identifier, sidecar
 from .plugins.managed_source import (
     Consent,
     INHERITANCE,
     SELF_CONSENT,
+    SELF_FORMATS,
     barrier,
     content,
     declared,
@@ -57,6 +72,7 @@ class Events:
         self.session_missing = set()
         self.incomplete = set()
         self.restricted = set()
+        self.protections = defaultdict(set)
         self.count = 0
 
     def _attribution(self, ref: str, row: dict, *, addition: bool) -> None:
@@ -90,14 +106,16 @@ class Events:
             if self.audit_only[ref].setdefault(key, mark) != mark:
                 self.conflicts.add(ref)
 
-    def compare_unselected(self, ref: str, header: dict) -> None:
+    def compare_unselected(self, ref: str, header: dict, *, strict=False) -> None:
         """功能名：复核未选入的上游原件。适用条件：可解析的旧头部。
         子功能：只比较有明确声明的字段，保留冲突编号供依赖检查，随即丢弃批外声明摘要。
         不适用条件：缺失的旧身份不能用操作员补齐。
         """
         if ref not in self.selected:
             for key, mark in self.audit_only.pop(ref, {}).items():
-                if declared(header.get(key)) and digest(header[key]) != mark:
+                if (strict and not declared(header.get(key))) or (
+                    declared(header.get(key)) and digest(header[key]) != mark
+                ):
                     self.conflicts.add(ref)
 
     def record(self, group, row, member, line, sha):
@@ -115,7 +133,11 @@ class Events:
             return
         ref = row[id_key]
         if restriction(row, audit=True):
-            self.restricted.add(ref)
+            mode = retention(row)
+            if mode in PROTECTED and not restriction(row, audit=True, inherit=mode):
+                self.protections[ref].add(mode)
+            else:
+                self.restricted.add(ref)
         self._attribution(ref, row, addition=group == "audit" and action == "add")
         if ref not in self.selected:
             return
@@ -137,7 +159,7 @@ class Events:
         )
 
 
-def _candidate(layer, member, fm, raw, graph):
+def _candidate(layer, member, fm, raw, graph, *, inherit=None):
     """功能名：核对一件旧资料。适用条件：目录被列为当前层。
     子功能：先登记依赖再判可读上限，未识别字段留在原件。不适用条件：因读不到审计即声称历史清白。
     """
@@ -150,7 +172,7 @@ def _candidate(layer, member, fm, raw, graph):
         graph.add(fm["id"], item)
         if member.size > LIMIT:
             return "capacity"
-        return barrier(layer, fm, content(raw))
+        return barrier(layer, fm, content(raw), inherit=inherit)
     except Rejected as e:
         if e.args == ("capacity",):
             raise
@@ -159,7 +181,25 @@ def _candidate(layer, member, fm, raw, graph):
         return "unparsable"
 
 
-def examine(files, consent=None, *, candidates=None):
+def _safeguards(fm, selected, preview, placeholder):
+    """功能名：复算本件可承接的例外。适用条件：持有人草拟或核对第四版清单。
+    子功能：按原始声明和审计占位重新确定所需依据，混合归属或不一致一律不承接。
+    不适用条件：对未列入批准单的上游原件开放保护或从档案猜测声明。
+    """
+    approved = selected.get("safeguards")
+    requested = approved or preview
+    if not requested or not fm:
+        return None
+    rule = safeguards(
+        fm,
+        placeholder,
+        protection_ref=requested["protection_ref"],
+        missing_session_ref=requested["missing_session_ref"],
+    )
+    return rule if not approved or rule == approved else None
+
+
+def examine(files, consent=None, *, candidates=None, preview=None):
     """功能名：复核全清单并计算候选上限。适用条件：冻结副本和已核清单。
     子功能：逐文件核字节，汇合批内外同号、撤回、身份、依赖及审计异常，单列会话占位计数。
     不适用条件：从汇总数字推断已经获得任何人的读取权限。
@@ -172,6 +212,8 @@ def examine(files, consent=None, *, candidates=None):
     retained = set()
     uncertain_copies = 0
     units = []
+    supported_sessions = set()
+    supported_protections = set()
     statuses = Counter()
     layers = Counter()
     for member in files:
@@ -194,21 +236,39 @@ def examine(files, consent=None, *, candidates=None):
             else:
                 uncertain_copies += 1
             continue
-        issue = _candidate(layer, member, fm, raw, graph)
+        proposed = selected.get(ref, {})
+        rule = _safeguards(fm, proposed, preview, ref in events.session_missing)
+        mode = rule["retention"] if rule else None
+        issue = _candidate(layer, member, fm, raw, graph, inherit=mode)
+        if "safeguards" in proposed and rule is None and not issue:
+            issue = "inheritance_mismatch"
+        if not issue and rule:
+            if rule["missing_session_ref"]:
+                supported_sessions.add(ref)
+            if mode in PROTECTED and events.protections.get(ref) == {mode}:
+                supported_protections.add(ref)
         if not ref:
             statuses[issue] += 1
             continue
-        events.compare_unselected(ref, fm)
+        events.compare_unselected(
+            ref,
+            fm,
+            strict=preview is not None
+            or (consent is not None and consent.version == EXTENDED),
+        )
         if issue:
             blocked.add(ref)
         missing = tuple(k for k in OLD if not declared(fm.get(k)))
         units.append((ref, member, issue, missing, protection(fm) == "undeclared"))
     # 清掉没有对应当前原件的批外历史摘要，后续只需保存选件的单方声明。
     events.audit_only = {k: v for k, v in events.audit_only.items() if k in selected}
-    # 只有本单中另有当前资格依据、且仅准本会话保管的原件可解除这一项暂缓。
-    awaiting_custody = events.session_missing - {
-        ref for ref, item in selected.items() if "custody" in item
-    }
+    # 历史保护必须与原件和独立决定同类。未获承接的批外节点仍阻断其依赖。
+    events.restricted.update(events.protections.keys() - supported_protections)
+    awaiting_custody = (
+        events.session_missing
+        - supported_sessions
+        - {ref for ref, item in selected.items() if "custody" in item}
+    )
     blocked.update(
         retained
         | awaiting_custody
@@ -339,31 +399,56 @@ def _draft_self(args, account):
         and path.name not in ("", ".", ".."),
         "paths",
     )
+    options = None
+    if args.inherit_protection is not None or args.missing_session is not None:
+        check(
+            args.inherit_protection is None
+            or (
+                declared(args.inherit_protection)
+                and args.protection_source == PROTECTION_SOURCE
+            ),
+            "inherit_protection",
+        )
+        check(
+            args.missing_session is None or declared(args.missing_session),
+            "missing_session",
+        )
+        options = dict(
+            protection_ref=args.inherit_protection,
+            missing_session_ref=args.missing_session,
+        )
     files = frozen.inventory(root, args.manifest, args.sha256)
     candidates = {}
-    report = examine(files, candidates=candidates)[0]
+    report, _, events, _, _ = examine(files, candidates=candidates, preview=options)
     occupied = managed_batches.occupied_unknown(account, candidates)
     groups = defaultdict(list)
+    rules = {}
     skipped = Counter()
+    decisions = Counter()
     for ref, member in candidates.items():
         if ref in occupied:
             skipped["occupied"] += 1
             continue
         fm = header_of(frozen.checked(member, LIMIT))
+        rule = _safeguards(fm, {}, options, ref in events.session_missing)
         session = fm.get("session")
-        if (
-            not declared(session)
-            or any(fm.get(k) is not None for k in OLD if k != "session")
-            or fm.get("project") is not None
-            or fm.get("dsh_session_uuid", session) not in (None, session)
-        ):
+        if rule and rule["session"] in MISSING:
+            session = None
+        eligible = rule is not None if options else names_match(fm, allow_missing=False)
+        if not eligible:
             skipped["other_attribution"] += 1
         elif protection(fm) == "undeclared" and args.protection_source is None:
             skipped["undeclared_protection"] += 1
         elif _denied(policy, scope, ref, _stable_id(None, ref), True):
             skipped["withdrawn"] += 1
         else:
-            groups[session].append(dict(id=ref, sha256=member.sha256))
+            key = (session or "", digest(rule) if rule else "")
+            groups[key].append(dict(id=ref, sha256=member.sha256))
+            if rule:
+                rules[key] = rule
+                decisions[rule["retention"]] += 1
+                if rule["missing_session_ref"]:
+                    decisions["missing_session"] += 1
     count = sum(map(len, groups.values()))
     result = dict(
         report,
@@ -371,11 +456,19 @@ def _draft_self(args, account):
         proposed=count,
         skipped=skipped,
         groups=len(groups),
+        **(
+            {
+                "inheritance": decisions,
+                "requires_guarded_format": bool(decisions["immutable"]),
+            }
+            if options
+            else {}
+        ),
     )
     if not count:
         return result
     draft = dict(
-        format=SELF_CONSENT,
+        format=EXTENDED if options else SELF_CONSENT,
         manifest=args.sha256,
         account=actor.account,
         session=actor.session,
@@ -387,12 +480,13 @@ def _draft_self(args, account):
         protection_source=args.protection_source,
         items=[
             dict(
-                old={k: session if k == "session" else None for k in OLD},
+                old={k: (key[0] or None) if k == "session" else None for k in OLD},
+                **({"safeguards": rules[key]} if options else {}),
                 assignment=INHERITANCE,
                 eligibility=args.eligibility,
                 members=members,
             )
-            for session, members in sorted(groups.items())
+            for key, members in sorted(groups.items())
         ],
     )
     Consent.read(draft, args.sha256, actor, policy, holder=holder)
@@ -429,6 +523,7 @@ def _consent(
     approval_digest,
     holder_key,
     confirm_self,
+    confirm_inheritance,
 ):
     """功能名：核对账户与审批文件。适用条件：外部批准摘要、签发会话。
     子功能：隔离源、目标、审批与清单，核对来源和读者。不适用条件：在源内建库或签发凭据。
@@ -455,7 +550,11 @@ def _consent(
     policy = load_policy(home, require_issued=True)
     data = loads(raw)
     holder = None
-    if type(data) is dict and data.get("format") == SELF_CONSENT:
+    check(
+        type(data) is dict and confirm_inheritance is (data.get("format") == EXTENDED),
+        "confirm_inheritance",
+    )
+    if data.get("format") in SELF_FORMATS:
         check(confirm_self == account.actor.subject, "confirm_self")
         holder = _holder(account, policy, holder_key)
     else:
@@ -474,6 +573,7 @@ def prepare(
     batch_size=256,
     holder_key=None,
     confirm_self=None,
+    confirm_inheritance=False,
 ):
     """功能名：准备一批或多批受管原件。适用条件：持有人批准、已初始化独立账户。
     子功能：保留旧号与审计缺口，按批准格式生成标题并锁定原件、版本及计划。
@@ -488,13 +588,24 @@ def prepare(
         approval_digest,
         holder_key,
         confirm_self,
+        confirm_inheritance,
     )
     files = frozen.inventory(root, manifest, checksum)
     report, approved, events, graph, history = examine(files, grant)
     choices = []
     actor = account.actor
+    if grant.version == EXTENDED:
+        summary = Counter(
+            item["safeguards"]["retention"] for item in grant.items.values()
+        )
+        summary["missing_session"] = sum(
+            bool(i["safeguards"]["missing_session_ref"]) for i in grant.items.values()
+        )
+        report.update(
+            inheritance=summary, requires_guarded_format=bool(summary["immutable"])
+        )
     scope = grant.scope
-    assigned = grant.version == SELF_CONSENT
+    assigned = grant.version in SELF_FORMATS
     for old_id, member in approved.items():
         raw = frozen.checked(member, LIMIT)
         fm = header_of(raw)
@@ -541,7 +652,7 @@ def prepare(
                 "attribution_unknown" if "custody" in origin else "attribution_attested"
             )
         body = content(raw)
-        if grant.version in ("managed-consent/2", SELF_CONSENT):
+        if grant.version in ("managed-consent/2", *SELF_FORMATS):
             title, origin["title_source"] = readable_title(fm, body)
         else:
             # 旧版的标题已写入计划号，恢复与复核必须重现原值。
@@ -613,6 +724,7 @@ def run(args):
         batch_size=args.batch_size,
         holder_key=args.holder_key,
         confirm_self=args.confirm_self,
+        confirm_inheritance=args.confirm_inheritance,
     )
     if plan is None or cmd == "dry-run":
         return report
@@ -674,10 +786,23 @@ def main(argv=None):
                     p.add_argument("--owner-ref", required=True)
                     p.add_argument("--eligibility", required=True)
                     p.add_argument("--protection-source")
+                    p.add_argument(
+                        "--inherit-protection",
+                        help="承接旧保护的持有人决定引用，须另核对保护规则",
+                    )
+                    p.add_argument(
+                        "--missing-session",
+                        help="旧会话缺失或增写占位时确认当前保管资格的决定引用",
+                    )
                     continue
                 p.add_argument(
                     "--confirm-self",
                     help="填入核对后的目标主体，确认当前及未来获授权的同主体会话可读",
+                )
+                p.add_argument(
+                    "--confirm-inheritance",
+                    action="store_true",
+                    help="已逐组核对第四版清单，承接所列保护或缺失会话决定",
                 )
                 p.add_argument("--approval-sha256", required=True)
                 p.add_argument("--batch-size", type=int, default=256)

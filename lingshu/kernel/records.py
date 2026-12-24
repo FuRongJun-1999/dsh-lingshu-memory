@@ -87,6 +87,35 @@ class Reader:
         return []
 
 
+def retention_of(identity: dict) -> str | None:
+    """功能名：读取持有人承接的旧件保护。适用条件：已绑定的受管记录。
+    子功能：区分原件保留与不可覆盖，保护承接只认本人批准单，核对与旧分类的一致性。
+    不适用条件：从重要度授予权限、恢复旧作者或解除撤回。
+    """
+    if identity["origin"] != "legacy":
+        return None
+    legacy = identity["legacy"]
+    origin = legacy["origin"]
+    rule = origin.get("safeguards")
+    if rule is None:
+        check(legacy["protection"] in ("clear", "undeclared"), "integrity")
+        return None
+    check(type(rule) is dict and "assignment" in origin, "integrity")
+    mode = rule.get("retention")
+    expected = {"retained": "explicit", "immutable": "explicit", "score": "score"}
+    if mode == "ordinary":
+        check(legacy["protection"] in ("clear", "undeclared"), "integrity")
+        return None
+    check(
+        type(mode) is str
+        and mode in expected
+        and legacy["protection"] == expected[mode]
+        and short(rule.get("protection_ref"), 256),
+        "integrity",
+    )
+    return mode
+
+
 def available(policy, reader: Reader, identity: dict) -> bool:
     """功能名：判断当前读权和撤回。适用条件：一份受管记录的原始范围。
     子功能：同时查稳定编号、旧编号和原读者上限。不适用条件：授权访问已撤回正文。
@@ -337,6 +366,10 @@ def present(identity: dict, entry: dict, version: str, *, detail=False) -> dict:
     if origin == "legacy":
         legacy = identity["legacy"]
         result["old_id"] = identity["old_id"]
+        if mode := retention_of(identity):
+            result["retention"] = mode
+        if legacy["origin"].get("safeguards", {}).get("missing_session_ref"):
+            result["legacy_session_incomplete"] = True
         result["history"] = legacy["history"]
         result["issues"] = legacy["issues"]
         if "custody" in legacy["origin"]:

@@ -4,6 +4,7 @@ from hashlib import sha256
 
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check
+from ..kernel.records import retention_of
 from . import record_buckets, record_cues, record_documents, record_terms
 from .record_store import FORMAT, folded, has_state, identity_of, transaction
 
@@ -55,6 +56,8 @@ def _revision(db, row, ident, previous, pointer):
     )
     first = "import" if ident["origin"] == "legacy" else "add"
     action = event["action"]
+    if retention_of(ident) == "immutable":
+        check(db.guarded and action != "edit", "integrity")
     check(
         action == first
         if previous is None
@@ -266,7 +269,8 @@ def migrate(account, mode, expected=None):
     不适用条件：自动迁入旧影子库、开放新读者、恢复已撤回内容或自动切换现役宿主。
     """
     check(
-        mode in ("plan", "apply", "verify", "index") and (mode == "plan") == (expected is None),
+        mode in ("plan", "apply", "verify", "index")
+        and (mode == "plan") == (expected is None),
         "mode",
     )
     with transaction(

@@ -130,6 +130,7 @@ body.vm {
 #vm-conditions[open] { max-height: min(390px, 45dvh); overflow-y: auto; scrollbar-width: thin; }
 .vm-old-filters { border-top: 1px solid var(--vm-line); padding-top: 10px; }
 .vm-old-filters small { align-self: end; font-size: 12px; line-height: 1.55; }
+.vm-policy { justify-self: start; border: 1px solid #c8d9d3; color: #28594e; padding: 2px 7px; border-radius: 6px; font-size: 12px; }
 .vm-route, #vm-rebuild { color: #41675b; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .vm-apply { display: flex; align-items: center; justify-content: flex-end; gap: 16px; }
 .vm .vm-apply button { font-size: 13px; }

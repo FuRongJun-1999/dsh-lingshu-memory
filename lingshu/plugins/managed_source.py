@@ -9,10 +9,18 @@ from ..kernel.ledger import digest
 from ..kernel.model import check, key, short
 from .legacy_authority import OLD, SHA
 from .legacy_fields import ACTIVE, FIELDS, PROTECTION_SOURCE, protection
+from .legacy_inheritance import (
+    EXTENDED,
+    MISSING,
+    PLACEHOLDERS,
+    PROTECTED,
+    declared,
+    retention,
+)
 
 SELF_CONSENT = "managed-consent/3"
+SELF_FORMATS = (SELF_CONSENT, EXTENDED)
 INHERITANCE = "current-and-future-self"
-PLACEHOLDERS = ("*", "unattributed", "unassigned", "unknown", "null")
 CLOSED = frozenset(
     (
         "deleted",
@@ -41,17 +49,6 @@ ACCESS_NAME = re.compile(
     r"grant|session|workspace|(?:^|_)scope|classified|confidential",
     re.I,
 )
-
-
-def declared(value):
-    """功能名：识别具体身份。适用条件：旧头部和持有人决定。
-    子功能：排除空值、占位、通配符和首尾空白。不适用条件：从别名猜测持有人。
-    """
-    return (
-        short(value, 256)
-        and value.strip() == value
-        and value.casefold() not in PLACEHOLDERS
-    )
 
 
 def content(raw):
@@ -87,14 +84,14 @@ def readable_title(fm, body):
     return "旧库记录", "fallback"
 
 
-def barrier(layer, fm, body):
+def barrier(layer, fm, body, *, inherit=None):
     """功能名：识别禁止自动交付的原件。适用条件：已解析的当前层。
     子功能：检查密级、保护、撤回、身份边界及密文标记。缺少旧验证记录不影响此判定。
     不适用条件：确认可读身份、解释正文自然语言或推断旧条件已经满足。
     """
     if layer not in ACTIVE or fm.get("layer") != layer:
         return "layer"
-    reason = restriction(fm)
+    reason = restriction(fm, inherit=inherit)
     if reason:
         return reason
     if not body.strip() or "\x00" in body or "<!-- mdcg-enc:" in body.casefold():
@@ -102,7 +99,7 @@ def barrier(layer, fm, body):
     return ""
 
 
-def restriction(fm, *, audit=False):
+def restriction(fm, *, audit=False, inherit=None):
     """功能名：核对原件和历史事件中的限制。适用条件：完整头部或有旧号的非轮换事件。
     子功能：明确的保护、密级、身份层及访问限制均优先。审计中未填写的密级仍须从原件核对。
     不适用条件：用写入人的权限上限推定被写入内容的密级或当前读者。
@@ -115,7 +112,10 @@ def restriction(fm, *, audit=False):
     ):
         return "sensitivity"
     if (
-        protection(fm) not in ("clear", "undeclared")
+        (
+            protection(fm) not in ("clear", "undeclared")
+            and not (inherit in PROTECTED and retention(fm) == inherit)
+        )
         or fm.get("grantor")
         or fm.get("grantee")
     ):
@@ -139,14 +139,56 @@ def restriction(fm, *, audit=False):
     return ""
 
 
+def _check_safeguards(item, source):
+    """功能名：核对持有人对保护和缺失会话的独立声明。适用条件：第四版批准单的一组原件。
+    子功能：检查两种决定各自的引用、已知保护规则与原会话状态。不适用条件：以签名外观替代钥匙、原件或历史复算。
+    """
+    rule = item["safeguards"]
+    check(
+        type(rule) is dict
+        and rule.keys()
+        == {
+            "retention",
+            "session",
+            "audit_placeholder",
+            "protection_ref",
+            "missing_session_ref",
+        }
+        and type(rule["retention"]) is str
+        and rule["retention"] in (PROTECTED | {"ordinary"})
+        and type(rule["audit_placeholder"]) is bool
+        and type(rule["session"]) is str
+        and (
+            rule["session"] in MISSING
+            if item["old"].get("session") is None
+            else rule["session"] == "declared"
+        ),
+        "safeguards",
+    )
+    if rule["retention"] in PROTECTED:
+        check(
+            source == PROTECTION_SOURCE and declared(rule["protection_ref"]),
+            "inherit_protection",
+        )
+    else:
+        check(rule["protection_ref"] is None, "inherit_protection")
+    if rule["session"] in MISSING or rule["audit_placeholder"]:
+        check(declared(rule["missing_session_ref"]), "missing_session")
+    else:
+        check(rule["missing_session_ref"] is None, "missing_session")
+
+
 def _entries(items, version):
     """功能名：展开明确列举的保管决定。适用条件：同组共用旧归属与独立资格依据。
     子功能：绑定成员次序和整组摘要，每项仍按独立的编号、原件摘要和旧归属复核。
     不适用条件：按目录、数量、前缀或审批后追加的成员授权。
     """
-    decision = "assignment" if version == SELF_CONSENT else "custody"
+    decision = "assignment" if version in SELF_FORMATS else "custody"
+    fields = {"old", decision, "eligibility", "members"}
+    if version == EXTENDED:
+        fields.add("safeguards")
     for item in items:
-        if version == SELF_CONSENT:
+        if version in SELF_FORMATS:
             check(type(item) is dict and "members" in item, "group")
         if (
             version == "managed-consent/1"
@@ -157,7 +199,7 @@ def _entries(items, version):
             continue
         members = item["members"]
         check(
-            item.keys() == {"old", decision, "eligibility", "members"}
+            item.keys() == fields
             and type(members) is list
             and 1 <= len(members) <= 100_000,
             "group",
@@ -176,6 +218,11 @@ def _entries(items, version):
                     old=item["old"],
                     **{decision: item[decision]},
                     eligibility=item["eligibility"],
+                    **(
+                        {"safeguards": item["safeguards"]}
+                        if version == EXTENDED
+                        else {}
+                    ),
                 ),
                 dict(digest=group, number=number),
             )
@@ -214,7 +261,7 @@ class Consent:
                 "items",
             }
             and data["format"]
-            in ("managed-consent/1", "managed-consent/2", SELF_CONSENT)
+            in ("managed-consent/1", "managed-consent/2", *SELF_FORMATS)
             and data["manifest"] == manifest,
             "consent",
         )
@@ -232,7 +279,8 @@ class Consent:
         )
         scope = data["scope"]
         check(type(scope) is str and actor.allowed(policy, scope, "import"), "access")
-        assigning = data["format"] == SELF_CONSENT
+        assigning = data["format"] in SELF_FORMATS
+        extended = data["format"] == EXTENDED
         if assigning:
             check(
                 policy.governance is not None
@@ -266,16 +314,25 @@ class Consent:
                 check(
                     item["assignment"] == INHERITANCE
                     and type(item["old"]) is dict
-                    and declared(item["old"].get("session"))
+                    and (
+                        declared(item["old"].get("session"))
+                        or (extended and item["old"].get("session") is None)
+                    )
                     and all(item["old"].get(k) is None for k in OLD if k != "session"),
                     "assignment",
                 )
+                if extended:
+                    _check_safeguards(item, source)
             check(len(chosen) < 100_000, "selection")
             check(
                 type(item) is dict
                 and set(item)
                 - (
-                    {"assignment", "eligibility"}
+                    (
+                        {"assignment", "eligibility", "safeguards"}
+                        if extended
+                        else {"assignment", "eligibility"}
+                    )
                     if assigning
                     else {"attestation", "eligibility", "custody"}
                 )
@@ -361,5 +418,6 @@ class Consent:
             protection_source=self.protection_source,
             **({"group": self.groups[fm["id"]]} if fm["id"] in self.groups else {}),
             **({"assignment": assignment} if assignment else {}),
+            **({"safeguards": item["safeguards"]} if "safeguards" in item else {}),
             **({"custody": item["custody"]} if "custody" in item else {}),
         )

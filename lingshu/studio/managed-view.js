@@ -5,6 +5,7 @@ export const actions = { add: '新增记忆', import: '从旧库迁入', edit: '
 const kinds = { self: '本人', session: '会话', project: '项目', shared: '共享' };
 const actors = { human: '登记人类', ai: 'AI', designer: 'AI 设计者', service: '程序' };
 const layers = { knowledge: '知识', contextual: '经历', structural: '结构' };
+const protection = {retained: '保留原件', score: '按分保护', immutable: '不可覆盖'};
 const labels = {
   archive_key_unknown: '旧副本编号未能核清',
   unknown_fields: '含旧版扩展字段', history_gaps: '历史有缺口', no_event: '无对应历史事件',
@@ -55,6 +56,7 @@ function routeOf(route) {
 export function rowsOf(hits) {
   return hits.map((r, k) => `<button class="vm-row" data-vm="select" data-row="${k}">
     <span class="vm-row-title">${i(r.part, 17)}<b dir="auto">${h(r.title)}</b>${badge(r)}</span>
+    ${r.retention ? `<span class="vm-policy">${h(protection[r.retention])}</span>` : ''}
     ${routeOf(r.legacy_route)}
     <span class="vm-excerpt">${h(r.excerpt)}</span>
     ${r.purpose || r.occurred_on ? `<span class="vm-classification">${h([r.purpose, r.occurred_on && '发生于 ' + r.occurred_on].filter(Boolean).join(' · '))}</span>` : ''}
@@ -80,7 +82,8 @@ export function detailOf(item, rights) {
     ok ? '此版本已审阅。使用前请核对适用条件。' : '仅供查证。不会进入主动调阅，也不能用作已验证事实。';
   const edits = rights.includes('write'), approve = rights.includes('review');
   const buttons = past ? `<button data-vm="latest">${i('undo')} 返回当前版</button>` :
-    (edits ? `<button data-vm="edit">${i('edit')} 订正</button><button class="vm-warn" data-vm="withdraw">撤回</button>` : '') +
+    (edits && item.retention !== 'immutable' ? `<button data-vm="edit">${i('edit')} 订正</button>` : '') +
+    (edits ? '<button class="vm-warn" data-vm="withdraw">撤回</button>' : '') +
     (approve ? `<button class="vm-primary" data-vm="${ok ? 'reopen' : 'verify'}">${i(ok ? 'undo' : 'check')} ${ok ? '重新核验' : '审阅核准'}</button>` : '');
   return `<div class="vm-body">
     <div class="vm-intro ${past ? 'vm-past' : ok ? 'vm-ok' : 'vm-pending'}">${badge(item)}<span>${item.assigned_subject ? '持有人已确认当前归属，旧归属待查。' : item.restricted_to_session ? '旧归属未确认，仅限当前会话。' : ''}${guidance}</span></div>
@@ -89,6 +92,8 @@ export function detailOf(item, rights) {
     ${item.reason ? `<p class="vm-reason">重新核验原因　${h(item.reason)}</p>` : ''}
     <section class="vm-source"><h3>${i('link',16)} 来源与版本</h3>
       <dl><dt>读取范围</dt><dd>${h(scopeLabel(item.scope))}</dd>
+      ${item.retention ? `<dt>继承保护</dt><dd>${h(protection[item.retention])} · ${item.retention === 'immutable' ? '不能订正原条目，可另建记录' : '订正另立版本，原件保留'}。撤回后停止交付。</dd>` : ''}
+      ${item.legacy_session_incomplete ? '<dt>原会话</dt><dd>原件或增写审计缺少会话归属。持有人仅确认当前保管范围。</dd>' : ''}
       ${item.operator ? `<dt>记忆主体</dt><dd>${h(item.subject || '原记录未登记')}</dd>
       <dt>会话主体</dt><dd>${h(item.session_subject)}</dd>
       <dt>本版执行人</dt><dd>${h(item.operator)} · ${h(actors[item.operator_kind])}</dd>` : ''}
@@ -117,7 +122,7 @@ export function originalOf({item, header, original}) {
   return `<div class="vm-body">
     <div class="vm-intro vm-pending">${badge(item)}<span>原始资料仅供查证。旧版核验结果不会沿用。</span></div>
     <section class="vm-source"><h3>旧库原件</h3>
-    <dl><dt>旧编号</dt><dd>${h(item.old_id)}</dd><dt>密级</dt><dd>${info.classification === 'internal' ? '内部' : '公开'} · ${info.protection === 'clear' ? '明确无保护' : '已核旧保护规则'}</dd>
+    <dl><dt>旧编号</dt><dd>${h(item.old_id)}</dd><dt>密级</dt><dd>${info.classification === 'internal' ? '内部' : '公开'} · ${h(protection[info.origin.safeguards?.retention] || (info.protection === 'clear' ? '明确无保护' : '已核旧保护规则'))}</dd>
       <dt>文件</dt><dd>${h(info.path)}</dd><dt>历史</dt><dd>${info.events.length} 处定位${info.history_gaps.length ? ' · 清单有历史缺口' : ''}</dd>
       ${unknown ? `<dt>原件缺项</dt><dd>${h(unknown)}</dd>` : ''}
       ${auditOnly ? `<dt>仅审计提及</dt><dd>${h(auditOnly)}</dd>` : ''}

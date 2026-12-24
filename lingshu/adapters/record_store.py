@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ..kernel.ledger import canonical, digest
 from ..kernel.model import Rejected, check
-from ..kernel.records import Reader, available, revision
+from ..kernel.records import Reader, available, retention_of, revision
 from . import originals, record_buckets, record_cues, record_documents, record_terms
 from .durability import ExclusiveFileLock, check_directory, check_local_file
 from .issued_access import LOCK, load_policy
@@ -18,6 +18,7 @@ from .issued_access import LOCK, load_policy
 FILE = "managed.sqlite3"
 INLINE = "lingshu-managed/1"
 FORMAT = "lingshu-managed/2"
+GUARDED = "lingshu-managed/3"
 SCHEMA = """
 CREATE TABLE vault(format TEXT NOT NULL,account TEXT NOT NULL);
 CREATE TABLE records(
@@ -69,6 +70,7 @@ class Connection(sqlite3.Connection):
     """只在本次已加锁操作中持有原件根目录及存储格式。"""
 
     markdown: bool
+    guarded: bool
     reads: originals.ReadTree
     pending: originals.Pending
 
@@ -76,15 +78,18 @@ class Connection(sqlite3.Connection):
 def _bind(db: Connection, account: str) -> None:
     """功能名：核对受管库归属与格式。
     适用条件：已从授权表确定账户。
-    子功能：区分旧版内联正文和独立 Markdown，拒绝陌生标记。
+    子功能：区分旧版内联、独立 Markdown 与承接不可覆盖保护的库，拒绝陌生标记。
     不适用条件：猜测格式或改变身份。
     """
     rows = db.execute("SELECT format,account FROM vault LIMIT 2").fetchall()
     check(
-        len(rows) == 1 and rows[0][1] == account and rows[0][0] in (INLINE, FORMAT),
+        len(rows) == 1
+        and rows[0][1] == account
+        and rows[0][0] in (INLINE, FORMAT, GUARDED),
         "account",
     )
-    db.markdown = rows[0][0] == FORMAT
+    db.guarded = rows[0][0] == GUARDED
+    db.markdown = rows[0][0] != INLINE
 
 
 def _open(home: Path, create: bool) -> Connection:
@@ -263,6 +268,8 @@ def checked(db, row, *, identity=None, projection=False) -> tuple[dict, dict]:
     """
     ident = identity if identity is not None else identity_of(row)
     event = record_documents.decode_entry(row["entry"])
+    if retention_of(ident) == "immutable":
+        check(db.guarded and event["action"] != "edit", "integrity")
     if db.markdown:
         record_documents.verify_projection(ident, event, row["version"], row["folded"])
         if projection:
@@ -323,11 +330,17 @@ def append(
 ) -> tuple[dict, str]:
     """功能名：在同一事务创建原件或追加版本。
     适用条件：上层已检查对应动作的资格。
-    子功能：绑定原始字节和归属，同步追加修订与可用的候选索引，按前版更新末端。
+    子功能：承接不可覆盖约束，绑定原始字节和归属，在同一事务更新修订、词表和末端。
     不适用条件：原地修改正文或自行签发操作权限。
     """
     check(db.markdown, "markdown_upgrade_required")
     rid = identity["id"]
+    if retention_of(identity) == "immutable":
+        check(action != "edit", "immutable")
+        if action == "import" and not db.guarded:
+            # 旧客户端无法执行不可覆盖约束。首件与格式标记同批提交，不在查阅或预演时升级。
+            db.execute("UPDATE vault SET format=?", (GUARDED,))
+            db.guarded = True
     if previous is None:
         check((action == "import") == (original is not None), "source")
         if original is not None:
