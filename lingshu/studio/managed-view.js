@@ -44,7 +44,7 @@ function routeOf(route) {
   if (!route) return '';
   const names = {tags: '标签', aliases: '别名', synonyms: '同义词', related: '近义联想', function_name: '功能名', condition_space: '条件'};
   const via = route.via === 'text' ? '原文' : route.fields.map(key => names[key]).join('、');
-  const parts = [via + '命中'];
+  const parts = via ? [via + '命中'] : [];
   if (route.conditions === 'needs_review') parts.push('条件待核');
   if (route.conditions === 'compatible') parts.push('已给条件相符');
   if (route.importance != null) parts.push('旧重要度 ' + route.importance);
@@ -79,6 +79,7 @@ export function detailOf(item, rights) {
   const past = !item.current, old = item.origin === 'legacy';
   const ok = item.verification === 'verified';
   const guidance = past ? '历史版本，仅供回看。当前版本可能已经改变。' :
+    ok && item.use === 'reference_only' ? '此版本已审阅，适用条件待核。按号查阅仅供参考。' :
     ok ? '此版本已审阅。使用前请核对适用条件。' : '仅供查证。不会进入主动调阅，也不能用作已验证事实。';
   const edits = rights.includes('write'), approve = rights.includes('review');
   const buttons = past ? `<button data-vm="latest">${i('undo')} 返回当前版</button>` :

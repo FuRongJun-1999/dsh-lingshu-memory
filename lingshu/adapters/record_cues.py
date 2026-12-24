@@ -3,6 +3,7 @@
 from ..kernel import legacy_cues
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import Rejected, check
+from . import record_buckets
 
 
 # 旧客户端也会写 records，但不认识目录。新旧客户端共用的事务让未编目的编号留下；
@@ -27,7 +28,9 @@ _SCHEMA = {
         "prefix TEXT NOT NULL, term TEXT NOT NULL, direct INTEGER NOT NULL, PRIMARY KEY(id,term)) WITHOUT ROWID"
     ),
     "legacy_pending_v1": "CREATE TABLE legacy_pending_v1(id TEXT PRIMARY KEY) WITHOUT ROWID",
-    "by_legacy_term": "CREATE INDEX by_legacy_term ON legacy_terms_v1(scope,prefix,term)",
+    "by_legacy_term": "CREATE INDEX by_legacy_term ON legacy_terms_v1(scope,prefix,term,direct)",
+    "by_legacy_weight": "CREATE INDEX by_legacy_weight ON legacy_cues_v1(id,weight)",
+    "by_legacy_head": "CREATE INDEX by_legacy_head ON records(id,scope,run,latest) WHERE run IS NOT NULL",
 }
 for _name, (_action, _table, _when) in _WATCH.items():
     _row = "NEW" if _action == "INSERT" else "OLD"
@@ -76,7 +79,7 @@ def install(db):
         if actual.get(name) == sql:
             continue
         if name in actual:
-            check(name in _WATCH or name == "by_legacy_term", "integrity")
+            check(name in _WATCH or name.startswith("by_legacy_"), "integrity")
             kind = "TRIGGER" if name in _WATCH else "INDEX"
             db.execute(f"DROP {kind} {name}")
         db.execute(sql)
@@ -153,17 +156,88 @@ def lookup(db, identity):
         raise Rejected("integrity") from exc
 
 
-def candidates(db, scopes, query, needle, visible, *, recent=None):
-    """功能名：按旧词补充原文字面未命中的候选。适用条件：当前事务的受管范围和明确问句。
-    子功能：按前两字定位完整词，回连可见末版，依次比较整问、核准、正文重合、匹配数和旧重要度。
-    不适用条件：提前截断、合并不同读者的结果，或替代上层资格、字界和条件核验。
+def _words(scopes, query, automatic):
+    """功能名：挑选词表的查法。适用条件：非空规范问句与已绑定范围。
+    子功能：主动只查明示整词，短问枚举完整片段走等值索引，长问才按前缀收窄再核对。
+    不适用条件：按未授权范围查词，或把片段相同当作交付依据。
     """
-    if not query:
-        return
-    prefixes = sorted({query[i : i + 2] for i in range(max(1, len(query) - 1))})
     areas = ",".join("?" for _ in scopes)
+    source = "legacy_terms_v1 AS l INDEXED BY by_legacy_term "
+    if automatic or len(query) == 1:
+        return (
+            source
+            + f"WHERE l.scope IN ({areas}) AND l.prefix=? AND l.term=? AND l.direct=1 ",
+            [*scopes, query[:2], query],
+        )
+    if len(query) <= 16:
+        # 最多 120 个不重复片段。用完整键定位，避免翻遍同一编号前缀下的所有原件。
+        words = sorted(
+            {
+                query[i:j]
+                for i in range(len(query) - 1)
+                for j in range(i + 2, len(query) + 1)
+            }
+        )
+        rows = ",".join("(?,?)" for _ in words)
+        return (
+            f"(VALUES {rows}) AS w CROSS JOIN "
+            + source
+            + f"WHERE l.scope IN ({areas}) AND l.prefix=w.column1 AND l.term=w.column2 ",
+            [*(part for word in words for part in (word[:2], word)), *scopes],
+        )
+    prefixes = sorted({query[i : i + 2] for i in range(len(query) - 1)})
     marks = ",".join("?" for _ in prefixes)
-    pairs = {pair for pair in prefixes if len(pair) == 2 and pair.isalnum()}
+    return (
+        source
+        + f"WHERE l.scope IN ({areas}) AND l.prefix IN ({marks}) AND instr(?,l.term)>0 ",
+        [*scopes, *prefixes, query],
+    )
+
+
+def candidates(
+    db,
+    scopes,
+    query,
+    needle,
+    visible,
+    verification,
+    automatic,
+    part,
+    filters,
+    *,
+    recent=None,
+):
+    """功能名：按旧词补充原文字面未命中的候选。适用条件：当前事务的受管范围和明确问句。
+    子功能：先核对索引中的状态与范围，按相关性或修订顺序排候选序号，需要时才取完整投影。
+    不适用条件：提前截断、替代上层资格与条件核验、读其他工作区或交付正文。
+    """
+    state = recent or verification
+    if (
+        state
+        and db.execute("SELECT 1 FROM revisions WHERE state IS NULL LIMIT 1").fetchone()
+    ):
+        state = None
+    if (
+        state
+        and db.execute(
+            "SELECT 1 FROM revisions WHERE state=? LIMIT 1", (state,)
+        ).fetchone()
+        is None
+    ):
+        return
+    source, args = _words(scopes, query, automatic)
+    criteria = ["instr(e.folded,?)=0", visible]
+    args.append(needle)
+    if state:
+        criteria.append("e.state=?")
+        args.append(state)
+    if (part or filters.active) and record_buckets.ready(db):
+        conditions, params = record_buckets.predicates(scopes, part, filters)
+        criteria.extend(conditions)
+        args.extend(params)
+    pairs = {
+        query[i : i + 2] for i in range(len(query) - 1) if query[i : i + 2].isalnum()
+    }
 
     def coverage(folded):
         """功能名：检查命中目录词之外的原文重合。适用条件：已在范围内按完整旧词找到候选。
@@ -174,23 +248,27 @@ def candidates(db, scopes, query, needle, visible, *, recent=None):
     if recent is None:
         db.create_function("legacy_overlap", 1, coverage, deterministic=True)
         suffix = (
-            " ORDER BY t.direct DESC, t.exact DESC,(e.state='verified') DESC, "
+            " ORDER BY t.direct DESC,t.exact DESC,(e.state='verified') DESC, "
             "CASE WHEN t.exact=1 THEN 0 ELSE legacy_overlap(e.folded) END DESC, "
             "t.matches DESC,c.weight DESC,e.seq DESC"
         )
     else:
-        suffix = " AND t.direct=1 AND t.exact=0 AND e.state=? ORDER BY e.seq DESC"
-    yield from db.execute(
-        "SELECT r.id,r.scope,r.identity,r.run,e.entry,e.version,e.folded,e.seq "
-        "FROM (SELECT id, scope, max(direct) AS direct, max(direct AND term=?) AS exact, "
-        "sum(direct) AS matches "
-        "FROM legacy_terms_v1 INDEXED BY by_legacy_term "
-        f"WHERE scope IN ({areas}) AND prefix IN ({marks}) AND instr(?,term)>0 "
-        "GROUP BY id,scope) t "
-        "CROSS JOIN records r ON r.id=t.id AND r.scope=t.scope "
-        "CROSS JOIN legacy_cues_v1 c ON c.id=r.id "
+        suffix = " AND t.direct=1 AND t.exact=0 ORDER BY e.seq DESC"
+    ranked = db.execute(
+        "SELECT e.seq FROM (SELECT l.id,l.scope,max(l.direct) AS direct, max(l.direct AND l.term=?) AS exact, "
+        "sum(l.direct) AS matches FROM " + source + "GROUP BY l.id,l.scope) t "
+        "CROSS JOIN records r INDEXED BY by_legacy_head ON r.run IS NOT NULL AND r.id=t.id AND r.scope=t.scope "
+        "CROSS JOIN legacy_cues_v1 c INDEXED BY by_legacy_weight ON c.id=r.id "
         "CROSS JOIN revisions e ON e.version=r.latest AND e.id=r.id "
-        "WHERE instr(e.folded,?)=0 AND " + visible + suffix,
-        (query, *scopes, *prefixes, query, needle)
-        + (() if recent is None else (recent,)),
+        "WHERE " + " AND ".join(criteria) + suffix,
+        (query, *args),
     )
+    try:
+        for (seq,) in ranked:
+            yield db.execute(
+                "SELECT r.id,r.scope,r.identity,r.run,e.entry,e.version,e.folded,e.seq "
+                "FROM revisions e JOIN records r ON r.id=e.id WHERE e.seq=?",
+                (seq,),
+            ).fetchone()
+    finally:
+        ranked.close()

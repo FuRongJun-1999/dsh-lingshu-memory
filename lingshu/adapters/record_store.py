@@ -294,11 +294,9 @@ def materialize(db, row, ident, event, *, cues=None):
     return event
 
 
-def current(db, actor: Reader, policy, rid: str, *, include_closed=False, scope=None):
-    """功能名：取一条当前版本。
-    适用条件：按稳定编号查受管账本。
-    子功能：读取前核对成员上限、导入可见状态和两个编号的撤回。
-    不适用条件：区分越权与不存在。
+def head_row(db, rid: str, scope=None):
+    """功能名：定位待核的当前修订。适用条件：持有受管读事务。
+    子功能：固定范围、发布状态和最新版本。不适用条件：代替当前读者、撤回与原件核对。
     """
     row = db.execute(
         "SELECT r.id,r.scope,r.identity,r.run,e.entry,e.version,e.folded,e.seq "
@@ -307,10 +305,20 @@ def current(db, actor: Reader, policy, rid: str, *, include_closed=False, scope=
         (rid,),
     ).fetchone()
     check(row is not None, "unavailable")
-    ident = identity_of(row)
     check(
-        scope is None or (type(scope) is str and scope == ident["scope"]), "unavailable"
+        scope is None or (type(scope) is str and scope == row["scope"]), "unavailable"
     )
+    return row
+
+
+def current(db, actor: Reader, policy, rid: str, *, include_closed=False, scope=None):
+    """功能名：取一条当前版本。
+    适用条件：按稳定编号查受管账本。
+    子功能：读取前核对成员上限、导入可见状态和两个编号的撤回。
+    不适用条件：区分越权与不存在。
+    """
+    row = head_row(db, rid, scope)
+    ident = identity_of(row)
     check(available(policy, actor, ident), "unavailable")
     _, event = checked(db, row, identity=ident)
     check(include_closed or event["status"] != "withdrawn", "unavailable")

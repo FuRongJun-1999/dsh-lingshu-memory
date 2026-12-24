@@ -131,7 +131,22 @@ def project(raw: bytes) -> dict:
     heading_limit, exclusions = _headings(raw, fm, terms)
     conditions = fm.get("condition_space")
     pending = (conditions is not None and type(conditions) is not dict) or any(
-        fm.get(key) not in (None, "", [], {}) for key in ("condition", "condition_ref")
+        fm.get(key) not in (None, "", [], {})
+        for key in (
+            "condition",
+            "condition_ref",
+            "valid_from",
+            "valid_until",
+            "effective_from",
+            "effective_until",
+            "valid_since",
+            "starts_at",
+            "expires_at",
+            "expire_at",
+            "expiry",
+            "validUntil",
+            "deadline",
+        )
     )
     pending |= heading_limit
     slots, window = {}, None

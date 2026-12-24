@@ -1,6 +1,6 @@
 """在临时授权库中，沿真实迁入、查询、换版与维护路径验证旧目录。"""
 
-from contextlib import closing
+from contextlib import closing, nullcontext
 import sqlite3
 from unittest.mock import patch
 
@@ -113,7 +113,17 @@ class Catalog(Trial):
             for offset in range(0, 9, count):
                 args = dict(limit=count, offset=offset, snapshot=result["snapshot"])
                 page = self.peer.search(q, **args)
-                self.assertEqual(page, self.peer.search(q, **args))
+                with (
+                    patch.object(originals, "read", wraps=originals.read) as reads,
+                    patch(
+                        "lingshu.adapters.record_cues.candidates",
+                        side_effect=AssertionError,
+                    )
+                    if page["hits"]
+                    else nullcontext(),
+                ):
+                    self.assertEqual(page, self.peer.search(q, **args))
+                    self.assertEqual(reads.call_count, len(page["hits"]))
                 self.assertEqual(page["truncated"], offset + count < 8)
                 self.assertEqual(page["hits"], result["hits"][offset : offset + count])
         self.assertFalse(
@@ -198,7 +208,21 @@ class Catalog(Trial):
             "verify", token="review", expected=hit["version"], **target, **proof
         )
         self.assertTrue(channel.call("memory_recall", ask)["hits"])
+        for readback in (
+            self.peer.search()["hits"][0],
+            self.peer.get(hit["id"]),
+            channel.call("memory_get", {"id": hit["id"]})["item"],
+        ):
+            self.assertEqual(
+                (readback["verification"], readback["use"]),
+                ("verified", "reference_only"),
+            )
+            self.assertEqual(readback["legacy_route"]["conditions"], "needs_review")
         self.assertFalse(channel.call("memory_recall", dict(query="海鸟"))["hits"])
+        (unsure,) = channel.call("memory_read", dict(query="海鸟"))["hits"]
+        self.assertEqual(
+            (unsure["verification"], unsure["use"]), ("verified", "reference_only")
+        )
         for kwargs in (
             dict(observation_tool="目测"),
             dict(observation_position="内陆"),
@@ -221,6 +245,7 @@ class Catalog(Trial):
         )
         self.assertFalse(channel.call("memory_read", ask)["hits"])
         self.assertTrue(channel.call("memory_recall", dict(query="新版"))["hits"])
+        self.assertEqual(self.peer.get(hit["id"])["use"], "reviewed")
         self.account.submit("withdraw", token="close", expected=ok["version"], **target)
         self.assertFalse(channel.call("memory_read", ask)["hits"])
         with self.assertRaises(Rejected):
@@ -246,7 +271,10 @@ class Catalog(Trial):
         page = peer.search("绿色")
         self.assertFalse(page["hits"])
         self.assertEqual(page["legacy_index"], "rebuild_required")
-        self.assertEqual(peer.search("展览")["hits"][0]["version"], hit["version"])
+        literal = peer.search("展览")["hits"][0]
+        self.assertEqual(literal["version"], hit["version"])
+        self.assertEqual(literal["use"], "reference_only")
+        self.assertEqual(literal["legacy_route"]["conditions"], "needs_review")
         plan = migrate(admin, "plan")
         self.assertEqual(plan["legacy_index"], "missing")
         for who, ticket in ((peer, plan["ticket"]), (admin, "0" * 64)):
@@ -364,6 +392,10 @@ class Catalog(Trial):
         )
         ch = RecordChannel(self.home, "b", "home", "peer", "project:P")
         self.assertFalse(ch.call("memory_recall", dict(query="图片"))["hits"])
+        phrase = "请在已经登记的旧图书馆目录中找一找图片"
+        explicit = ch.call("memory_read", dict(query=phrase))["hits"]
+        self.assertEqual([row["old_id"] for row in explicit], ["direct", "visual"])
+        self.assertEqual(explicit[1]["use"], "reference_only")
         self.assertEqual(
             ch.call("memory_recall", dict(query="图像"))["hits"][0]["old_id"], "visual"
         )
