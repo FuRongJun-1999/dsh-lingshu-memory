@@ -1,6 +1,7 @@
 """公开试用包、本机明文目录及验证入口的回归检查。"""
 
 import ast
+import io
 import os
 import subprocess
 import sys
@@ -77,7 +78,7 @@ class Safeguards(unittest.TestCase):
                 path = root / name
                 path.parent.mkdir(exist_ok=True, parents=True)
                 path.write_bytes(b"source")
-            for mode in ("ok", "missing", "changed", "docs", "extra"):
+            for mode in ("ok", "missing", "changed", "docs", "extra", "meta", "egg"):
                 out = root / mode
                 out.mkdir()
                 wheel = out / "lingshu_memory-1.0.6-py3-none-any.whl"
@@ -85,6 +86,14 @@ class Safeguards(unittest.TestCase):
                     for name in files:
                         if mode != "missing" or name != host:
                             output.write(root / name, name)
+                    for leaf in ("METADATA", "WHEEL", "RECORD"):
+                        output.writestr(
+                            f"lingshu_memory-1.0.6.dist-info/{leaf}", "meta"
+                        )
+                    if mode == "meta":
+                        output.writestr(
+                            "lingshu_memory-1.0.6.dist-info/extra.txt", "extra"
+                        )
                 with tarfile.open(
                     out / "lingshu_memory-1.0.6.tar.gz", "x:gz"
                 ) as output:
@@ -96,6 +105,12 @@ class Safeguards(unittest.TestCase):
                             path = root / "other.py"
                             path.write_bytes(b"changed")
                         output.add(path, "lingshu_memory-1.0.6/" + name)
+                    if mode == "egg":
+                        info = tarfile.TarInfo(
+                            "lingshu_memory-1.0.6/lingshu_memory.egg-info/extra.txt"
+                        )
+                        info.size = 5
+                        output.addfile(info, io.BytesIO(b"extra"))
                 if mode == "extra":
                     (out / "leftover.txt").write_bytes(b"old")
                 if mode == "ok":
