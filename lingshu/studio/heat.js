@@ -249,7 +249,7 @@ function entry(r, tab, enabled) {
 
 // 功能名：显示热层原件和调序原因。
 // 适用条件：原件目前仍能在这个工作台读到。
-// 子功能：给出最近一次使用、去重次数、当前热度及不再使用时的变化。
+// 子功能：给出独立等级、最近一次使用、去重次数、当前热度及不再使用时的变化。
 // 不适用条件：不把热度当正确率或可信度。
 function activeCard(r, c, days, expanded) {
   return `<li class="usage-memory" data-memory="${h(r.id)}">
@@ -260,7 +260,7 @@ function activeCard(r, c, days, expanded) {
     <small>${h(stamp(r.at))} · ${signals[r.kind]} · 共 ${r.uses} 次</small>
     <details ${expanded ? 'open' : ''}><summary>使用与冷却</summary>
       ${charts(r, days)}
-      <p>${r.importance === null ? '重要度尚未估算，按基础速度冷却。' : `上次使用时的重要度参考值 ${percent(r.importance)}%，只影响冷却速度。`}</p>
+      <p>事项内重要度 · ${({ critical: '关键', high: '高', useful: '值得复用', routine: '普通', unknown: '待估' })[r.grade] ?? '待估'}。冷却不会改变等级。</p>
       <button class="jump" data-impact="${h(r.id)}">试算遗忘影响</button>
       <div class="usage-impact" role="status"></div>
       <details class="usage-reset"><summary>重置这条热度</summary>
@@ -327,7 +327,7 @@ export async function mountHeat(c) {
       <details class="usage-guide"><summary>怎么算热度，记录留多久？</summary>
         <p>搜索时保留原词与筛选，不保存搜索结果正文。最多保留 256 次搜索或直接标注。满 90 天退出显示和排序，下次写入清理。</p>
         <p>准确命中唯一题名只算微弱提及。打开、提及、用上的权重逐级增加。联想有上限，关联不对只影响同词同筛选。同一条在每个十分钟时段只计最强正向使用。</p>
-        <p>热度按半小时、三天、三十天三种尺度衰减。印象和重建成本较高的原件冷却稍慢。热度只调整相近候选顺序。没有明确标为错配的结果最多后退一位。热度不提高可信度，也不恢复已撤回版本。</p>
+        <p>热度按半小时、三天、三十天三种尺度衰减。重要度单独评估，不改变冷却速度。热度只调整相近候选顺序。没有明确标为错配的结果最多后退一位。热度不提高可信度，也不恢复已撤回版本。</p>
         <p>暂停后保留记录、停止新增和加权。切换部件后只看同一组合的历史。清空会移除所有组合的记录，不能擦除外部备份。</p>
       </details></div>`;
   /** 功能名：查找使用记录控件。适用条件：页面主体已建立。子功能：在当前区域匹配选择器。不适用条件：不查询其他页面。 */

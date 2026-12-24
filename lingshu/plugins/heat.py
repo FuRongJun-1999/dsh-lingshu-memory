@@ -7,7 +7,7 @@ from ..kernel import Query
 from ..kernel.ledger import canonical, digest
 from ..kernel.model import check, control_kind, key, parse_time
 from .catalog import checked
-from .importance import message_floor
+from .importance import assess, message_floor
 from .matching import MATCH_MODES, clean
 
 CAPACITY = 256
@@ -180,7 +180,7 @@ def classify(result, query, view):
 def signal(view, target, kind, now):
     """功能名：记录一项真实使用行为。
     适用条件：入口已验证目标和使用来源，目标仍可读。
-    子功能：只为目标消息计算印象下界，再结合可估的重建净成本调整正向热度的半衰期。
+    子功能：保存反馈当时的印象下界与重建收益参考值，仅供回顾，不参与热度。
     不适用条件：不把缺失情绪视为强烈情绪，不把自报复用升级为独立验证。
     """
     check(
@@ -245,7 +245,7 @@ def _buckets(rows, query):
 def _level(marks, now):
     """功能名：计算多时间尺度的当前热度。
     适用条件：同一原件的使用已按时间去重。
-    子功能：半小时、三天、三十天分别衰减，联想累计有上限，九十天后退出。
+    子功能：只按触达类型和时间，以半小时、三天、三十天分别衰减，联想累计有上限，九十天后退出。
     不适用条件：不改变原件重要度，冷却不撤回原件。
     """
     net = weak = 0.0
@@ -257,15 +257,10 @@ def _level(marks, now):
         ):
             continue
         kind = m["kind"]
-        stretch = (
-            1 + 0.5 * (m["importance"] or 0)
-            if kind not in ("wrong", "associate")
-            else 1
-        )
         value = WEIGHT[kind] * (
             0.5 * 2 ** (-seconds / 1800)
-            + 0.32 * 2 ** (-seconds / (259200 * stretch))
-            + 0.18 * 2 ** (-seconds / (2592000 * stretch))
+            + 0.32 * 2 ** (-seconds / (259200))
+            + 0.18 * 2 ** (-seconds / (2592000))
         )
         if kind == "associate":
             weak += value
@@ -353,7 +348,7 @@ def rank(view, rows, query, ordered, hits, now):
 def report(view, rows, now):
     """功能名：汇总最近、常用、仍未解决的需求和活跃原件。
     适用条件：只使用当前可见的使用记录。
-    子功能：按相同需求归并，重查原件，分别给出近七日实际使用与无新使用时的衰减估计。
+    子功能：按相同需求归并，重查原件，分开展示事项内等级、近七日实际使用与无新使用时的衰减估计。
     不适用条件：排除未完成检索，不把用户没有反馈计为未解决。
     """
     searches = []
@@ -385,6 +380,7 @@ def report(view, rows, now):
             gaps.append({**entries[0], "count": missed})
     frequent.sort(key=lambda r: -r["count"])
     gaps.sort(key=lambda r: -r["count"])
+    grades = {}
     active = []
     for k, marks in _buckets(rows, None).items():
         level = _level(marks, now)
@@ -410,6 +406,13 @@ def report(view, rows, now):
             }
         )
     active.sort(key=lambda r: (-r["level"], r["id"]))
+    for item in active[:60]:
+        k = item["id"]
+        event = view.live[k].event
+        if event not in grades:
+            grades[event] = assess(view, event)
+        value = grades[event].get(k)
+        item["grade"] = value.grade if value else "unknown"
     return {
         "recent": searches,
         "frequent": frequent[:12],
