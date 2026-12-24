@@ -11,7 +11,7 @@ from ..kernel.model import check, key
 from ..kernel.records import available
 from . import record_documents
 from .frozen import Member, checked as original
-from .record_store import append, checked, transaction
+from .record_store import append, checked, identity_of, transaction
 
 
 @dataclass(frozen=True, repr=False)
@@ -108,12 +108,13 @@ def _check_claims(db, ticket, groups):
     ids = {item["id"] for item in claims.values()}
     check(len(ids) == sum(map(len, groups)), "duplicate")
     for row in db.execute(
-        "SELECT id,run,identity FROM records WHERE run IS NULL OR run<>?", (ticket,)
+        "SELECT id,scope,run,identity FROM records WHERE run IS NULL OR run<>?",
+        (ticket,),
     ):
         check(row["id"] not in ids, "occupied")
         if row["run"] is None:
             continue
-        old = loads(row["identity"])
+        old = identity_of(row)
         new = claims.get(old["old_id"])
         if new is not None:
             check(

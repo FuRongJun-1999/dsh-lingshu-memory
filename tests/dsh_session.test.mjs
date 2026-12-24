@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attach, connect } from "../scripts/dsh_session.mjs";
-import { mount, provide, legacyConflict } from "../lingshu/adapters/dsh_plugin.mjs";
+import { legacyConflict, mount, provide } from "../lingshu/adapters/dsh_plugin.mjs";
 import { mountHost } from "../lingshu/adapters/dsh_host.mjs";
 
 /** 功能名：搭建可控的会话分派现场。适用条件：使用合成会话、工具表和授权映射。
@@ -1215,4 +1215,15 @@ test("后装旧插件隔离已批准连接，交付中途也不能继续，移�
   assert.deepEqual(f.stats().slice(0, 2), [1, 1]);
   f.agent.extra = [];
   await assert.rejects(f.read(f.agent));
+});
+
+test("0.3 按原生注册表检查全局与当前智能体，不回退到空表", () => {
+  const agent = {};
+  const tools = { getAll: scope => scope === agent ? [{ name: "mcp__legacy__cg" }] : [] };
+  assert.equal(legacyConflict({ tools }), false);
+  assert.equal(legacyConflict({ tools }, agent), true);
+  tools.getAll = () => [{ name: "stg" }];
+  assert.equal(legacyConflict({ tools }), true);
+  for (const invalid of [{}, { getAll: () => null }, { getAll: () => [], names: () => ({}) }])
+    assert.throws(() => legacyConflict({ tools: invalid }), /legacy_conflict/);
 });

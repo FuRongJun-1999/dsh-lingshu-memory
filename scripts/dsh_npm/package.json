@@ -1,0 +1,50 @@
+{
+  "name": "@furongjun1999/dsh-memory",
+  "version": "1.0.7",
+  "description": "灵枢记忆 · DSH 本机插件。独立 Markdown 原件，按身份授权，核对来源与修订。含 Python 核心，需独立安装。",
+  "license": "MIT",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "dsh-memory": "./cli.mjs"
+  },
+  "engines": {
+    "node": ">=24.9.0",
+    "dsh": "0.2.2-rc.5 || 0.3.0-rc.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "keywords": [
+    "deepseek",
+    "dsh",
+    "dsh-plugin",
+    "cordis",
+    "memory",
+    "lingshu",
+    "markdown"
+  ],
+  "homepage": "https://github.com/FuRongJun-1999/dsh-memory",
+  "bugs": {
+    "url": "https://github.com/FuRongJun-1999/dsh-lingshu-memory/issues"
+  },
+  "files": [
+    "index.mjs",
+    "runtime.py",
+    "bridge.mjs",
+    "cli.mjs",
+    "cordis.patch.yml",
+    "lingshu_memory-1.0.7-py3-none-any.whl"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "next",
+    "registry": "https://registry.npmjs.org/"
+  }
+}

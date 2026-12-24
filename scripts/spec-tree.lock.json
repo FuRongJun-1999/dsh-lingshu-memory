@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "2af78436ec7e5250babcead9985243e344785cd8a87da0c7a83803064f7c34f4",
+    "context_acceptance.json": "a83fe65ad54cd4929f477ba50761e5170ac95203449a2d7f7bfbbb151262a61e",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "88bdec3136fd8bf22b5428931126587bc625e14fe6bd8e421b6b1d275d7211ef",
-  "reason": "登记 Codex 经验候选箱回归，22 项隔离验收、演示与契约未改变。"
+  "previous_sha256": "19c9b8bba68d52b647ba71f72e723af98b70f12b4ee82ab73e9266d3e61d9112",
+  "reason": "同步受管身份、日记回执与发行包检查三份回归文件的来源摘要，隔离验收判据和结果不变。"
 }

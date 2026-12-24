@@ -4,18 +4,6 @@ import { join } from "node:path";
 
 const oldReads = new Set(["cg", "mdcg_search", "mdcg_recall", "mdcg_get"]);
 
-/** 功能名：核对宿主工具表。适用条件：原生执行器或分层注册器已装配。
- * 子功能：核对根工具和下层注册，包含当前智能体可见的其他来源。不适用条件：无工具表时禁止推断环境干净。 */
-export function definitions(ctx, agent) {
-  const tools = ctx.tools;
-  if (typeof tools.definitions === "function") return tools.definitions(agent);
-  if (typeof tools.getAll !== "function") throw new Error("legacy_conflict");
-  const entries = tools.getAll(agent);
-  if (!Array.isArray(entries)) throw new Error("legacy_conflict");
-  const more = typeof tools.names === "function" ? tools.names(agent).known : [];
-  return [...entries, ...Array.from(more, name => ({ name }))];
-}
-
 /** 功能名：核对旧读连接。适用条件：宿主明确选择独立迁移批次。
  * 子功能：限定已签发、只读、无自动复核的连接，固定一份回执和旧号所属域。
  * 不适用条件：将工具参数、旧域或回执视为身份。 */
@@ -104,7 +92,7 @@ function useIndex(write, managed, indexed, autoFile, records, requireIssued, leg
  * 子功能：私有执行器、逐次核对会话及授权、交付前复查、断开时释放插件。
  * 不适用条件：不向全局工具表注册，不接受模型提供的身份，不撤销已经提交的写入。
  */
-export async function connect({ Context, Session, Prompt, Tools, Native, Mcp, base = [Session] },
+export async function connect({ Context, Session, beforePrompt = [], Prompt, Tools, Native, Mcp },
                               { sessions, bound, authorize, binary, home, journal, write = false,
                                 scopeHome, domain, readScopes, managed = false, account, subject,
                                 indexed = false, autoFile = false, writerRole, reviewScope, requireIssued = false, legacy,
@@ -165,7 +153,7 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp, ba
   check(bound, "connect");
   const inner = new Context();
   try {
-    for (const plugin of [...base, Prompt, Tools, Native]) {
+    for (const plugin of [Session, ...beforePrompt, Prompt, Tools, Native]) {
       const fiber = inner.plugin(plugin);
       fibers.push(fiber);
       await fiber;
@@ -272,7 +260,7 @@ export function attach(ctx, modules, { binary, resolve, write = false, limit = 8
   if (typeof requireIssued !== "boolean" || (requireIssued && !managed)) throw new Error("invalid_access");
   if (onReview !== undefined && (!managed || typeof onReview !== "function")) throw new Error("invalid_access");
   legacyArgs(legacy, requireIssued, onReview);
-  if (legacy && definitions(ctx).some(
+  if (legacy && toolDefinitions(ctx.tools).some(
     tool => /(?:^|__)(?:cg|stg|mdcg_.+|lingshu_.+)$/.test(tool.name)))
     throw new Error("legacy_conflict");
   indexed = useIndex(write, managed, indexed, autoFile, records, requireIssued, legacy, onReview);
@@ -534,4 +522,18 @@ export function attach(ctx, modules, { binary, resolve, write = false, limit = 8
     void close().catch(() => ctx.logger.warn("lingshu: close failed"));
     throw error;
   }
+}
+
+/** 功能名：按可见范围取得宿主工具表。适用条件：DSH 0.2 的 definitions 或 0.3 的 getAll。
+ * 子功能：合并可见工具和底层注册名称，装载及会话检查都拒绝缺失或畸形的工具表。
+ * 不适用条件：绕过宿主注册表、假设查不到的工具列表为空。 */
+export function toolDefinitions(tools, agent) {
+  const list = tools?.getAll ?? tools?.definitions;
+  if (typeof list !== "function") throw new Error("legacy_conflict");
+  const result = list.call(tools, agent);
+  if (!Array.isArray(result)) throw new Error("legacy_conflict");
+  if (!tools.getAll || typeof tools.names !== "function") return result;
+  const known = tools.names(agent)?.known;
+  if (!known || typeof known[Symbol.iterator] !== "function") throw new Error("legacy_conflict");
+  return [...result, ...Array.from(known, name => ({ name }))];
 }

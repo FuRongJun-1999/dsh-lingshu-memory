@@ -164,9 +164,24 @@ def check_packages(root: Path, artifacts: Path, config: dict) -> Path:
     required.add("framework/__init__.py")
     required.update(name.replace(".", "/") + ".py" for name in modules)
     with zipfile.ZipFile(wheel) as archive:
-        names = [
-            n for n in archive.namelist() if not n.startswith(f"{prefix}.dist-info/")
-        ]
+        all_names = archive.namelist()
+        if len(all_names) != len(set(all_names)):
+            raise ValueError("wheel 条目重复")
+        meta_prefix = f"{prefix}.dist-info/"
+        meta = {
+            n.removeprefix(meta_prefix) for n in all_names if n.startswith(meta_prefix)
+        }
+        allowed_meta = {
+            "METADATA",
+            "WHEEL",
+            "RECORD",
+            "entry_points.txt",
+            "top_level.txt",
+            "licenses/LICENSE",
+        }
+        if not {"METADATA", "WHEEL", "RECORD"} <= meta or not meta <= allowed_meta:
+            raise ValueError("wheel 元数据缺件或多件")
+        names = [n for n in all_names if not n.startswith(meta_prefix)]
         if sorted(names) != sorted(required) or any(
             archive.read(name) != (root / name).read_bytes() for name in required
         ):
@@ -176,6 +191,12 @@ def check_packages(root: Path, artifacts: Path, config: dict) -> Path:
         seen = set()
         for item in bundle:
             if item.isdir():
+                if item.name != prefix and (
+                    not item.name.startswith(prefix + "/")
+                    or "\\" in item.name
+                    or ".." in item.name.split("/")
+                ):
+                    raise ValueError("源码包结构不符")
                 continue
             name = item.name.removeprefix(prefix + "/")
             if not item.isfile() or name == item.name or name in seen:
@@ -185,9 +206,17 @@ def check_packages(root: Path, artifacts: Path, config: dict) -> Path:
                 data = bundle.extractfile(item)
                 if data is None or data.read() != (root / name).read_bytes():
                     raise ValueError("源码包内容不一致")
-            elif name not in {"PKG-INFO", "setup.cfg"} and not name.startswith(
-                "lingshu_memory.egg-info/"
-            ):
+            elif name not in {"PKG-INFO", "setup.cfg"} and name not in {
+                "lingshu_memory.egg-info/" + leaf
+                for leaf in (
+                    "PKG-INFO",
+                    "SOURCES.txt",
+                    "dependency_links.txt",
+                    "entry_points.txt",
+                    "requires.txt",
+                    "top_level.txt",
+                )
+            }:
                 raise ValueError("源码包多件")
         if not originals <= seen:
             raise ValueError("源码包缺件")

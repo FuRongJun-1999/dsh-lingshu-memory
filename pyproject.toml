@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lingshu-memory"
-version = "1.0.6"
+version = "1.0.7"
 description = "灵枢 1.0 本机版 · 本地记忆画布、日记、图书馆与联系人"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -14,6 +14,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
+mcp = ["mcp>=2.3,<3"]
 codex = ["mcp>=2.3,<3"]
 host-auth = ["cryptography>=41,<52"]
 word-search = ["jieba==0.42.1"]

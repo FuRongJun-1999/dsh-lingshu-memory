@@ -6,6 +6,8 @@
 
 灵枢为 AI Agent 提供可追溯、可复核的本地长期记忆。工程版把原文分版写入独立的 Markdown 文件，SQLite 管理索引、版本与回执。获准迁入的旧版 Markdown 保留原始字节，默认标为「未验证」。持有读权的人可以回查原话、版本与复核依据。只有核准过的当前版本才有资格参加受管自动调阅。
 
+**[1.0.7 工程候选与 DSH 双版本试接](docs/DSH_INSTALLED.md)**　支持 DSH 0.2.2-rc.5 与 0.3.0-rc.5。新版请先在隔离目录核验，已发布的 1.0.6 仅适配前者。
+
 **[1.0.6 本机版与发布验收](docs/RELEASE_NOTES_1.0.6.md)**　[查找 Markdown 原件与升级已有的 1.0 资料库](docs/MARKDOWN_ORIGINALS.md) · [受管检索索引](docs/MANAGED_SEARCH.md) · [1 万、10 万条同机对照](docs/MARKDOWN_ORIGINALS.md#同机对照)。可下载版本以[门户发布页](https://github.com/FuRongJun-1999/dsh-memory/releases)为准。dev12 使用内联格式。请保留完整备份，先在停写副本上预演。旧格式可查阅，升级后才能用新版写入。
 
 [个人库冷启动实测](docs/MANAGED_SEARCH.md#个人库冷启动)　Windows 上 10 万条合成记忆，打开目录从 12.14 秒降到 0.23 秒，打开到首次精确结果从 13.75 秒降到 5.39 秒。打开目录读 0 份 Markdown，首次精确交付核对 1 份，整库核验仍读 101,000 份。试验上限 64 MiB，日常默认 32 MiB。[已有 Markdown 库可在副本上补建检索列](docs/MARKDOWN_ORIGINALS.md#已有独立原件的个人库)。SQLite 中的压缩文字按明文保护。
@@ -59,7 +61,7 @@
 
 ## 个人资料库的三个入口
 
-**让 Codex 提交经验**　[按项目启用候选箱](docs/CODEX_STUDIO.md#经验候选箱)。Codex 先查重，持有人在本机逐条核对原文和修订差异。只有确认后的经验才进入图书馆。本功能需要当前工程源码，已发布的 1.0.6 安装包仅提供只读接入。
+**让 MCP 助手提交经验**　[生成 Claude Desktop、VS Code 或 Codex 配置](docs/MCP_HOSTS.md) · [Codex 项目示例](docs/CODEX_STUDIO.md#经验候选箱)。助手先查重，持有人在本机逐条核对原文和修订差异。只有确认后的经验才进入图书馆。本功能需要当前工程源码，已发布的 1.0.6 安装包仅提供只读接入。
 
 [个人资料库](docs/SINGLE_JOURNAL.md)用 `journal.json` 发布清单，首次非空提交后还需 `journal.sqlite3` 和对应的 `originals/`。桌面、命令行和 Codex 都指向同一完整目录。第一次创建才运行第一行。最后一行需要安装当前源码的 Codex 可选依赖。
 

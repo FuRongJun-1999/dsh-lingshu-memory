@@ -227,3 +227,15 @@ python -I -X utf8 -B scripts/studio_browser.py BrowserTests.test_map_long_forwar
 | 确认修订，重新开会话 | 第 4 版命中修订原件，能区分源码附件和门户压缩包，答复给出新版编号 |
 
 原有五份 Markdown 摘要不变。两轮候选均不产生正式提交，持有人确认共追加两版。此例验证传递与换版，未测自主发现率、事实正确率或多人身份隔离。未改变检索算法或模型材料预算。
+
+## 通用宿主候选与修订
+
+在独立环境安装当前源码 `python -m pip install ".[mcp]"`，执行 `python -I -X utf8 -B scripts/verify_mcp_hosts.py`。仅用临时合成个人库和 MCP Python SDK。持有人在测试进程模拟输入，服务进程没有审批能力。
+
+| 文件 | 函数 | 验证方式 | 运行表现 |
+| --- | --- | --- | --- |
+| `lingshu/codex_mcp.py` | `config`、`main` | 用三种配置格式分别导出默认服务和显式允许的双服务，另测未指定部件、只开日记和固定资料 | 默认保持单一查询，显式开启才有独立候选服务，超出范围的组合无配置输出 |
+| `scripts/verify_mcp_hosts.py` | `generate`、`verify` | 核对命令、参数、范围和历史锚点，直接启动生成的服务 | 中文和空格路径下三种配置通过，生成时不落待办 |
+| `scripts/verify_mcp_hosts.py` | `exchange`、`call` | 用两个独立标准流连接提交、重试、模拟本机确认、订正、再次查回 | 各服务只列一个工具，审批及越界参数被拒。待审不入检索，确认后新版本保留前身，旧快照被拒 |
+
+本机 Windows、Python 3.12、MCP SDK 2.3.0 的三种配置各一次通过。未连接外部模型，未逐一实测桌面客户端的配置加载或自动调用。
