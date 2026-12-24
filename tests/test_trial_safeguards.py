@@ -78,7 +78,19 @@ class Safeguards(unittest.TestCase):
                 path = root / name
                 path.parent.mkdir(exist_ok=True, parents=True)
                 path.write_bytes(b"source")
-            for mode in ("ok", "missing", "changed", "docs", "extra", "meta", "egg"):
+            for mode in (
+                "ok",
+                "missing",
+                "changed",
+                "docs",
+                "extra",
+                "meta",
+                "egg",
+                "no-record",
+                "duplicate",
+                "outside",
+                "parent",
+            ):
                 out = root / mode
                 out.mkdir()
                 wheel = out / "lingshu_memory-1.0.6-py3-none-any.whl"
@@ -87,6 +99,13 @@ class Safeguards(unittest.TestCase):
                         if mode != "missing" or name != host:
                             output.write(root / name, name)
                     for leaf in ("METADATA", "WHEEL", "RECORD"):
+                        if mode == "no-record" and leaf == "RECORD":
+                            continue
+                        if mode == "duplicate" and leaf == "WHEEL":
+                            with self.assertWarns(UserWarning):
+                                output.writestr(
+                                    "lingshu_memory-1.0.6.dist-info/METADATA", "meta"
+                                )
                         output.writestr(
                             f"lingshu_memory-1.0.6.dist-info/{leaf}", "meta"
                         )
@@ -105,6 +124,15 @@ class Safeguards(unittest.TestCase):
                             path = root / "other.py"
                             path.write_bytes(b"changed")
                         output.add(path, "lingshu_memory-1.0.6/" + name)
+                    if mode in ("outside", "parent"):
+                        name = (
+                            "elsewhere/"
+                            if mode == "outside"
+                            else "lingshu_memory-1.0.6/../outside/"
+                        )
+                        directory = tarfile.TarInfo(name)
+                        directory.type = tarfile.DIRTYPE
+                        output.addfile(directory)
                     if mode == "egg":
                         info = tarfile.TarInfo(
                             "lingshu_memory-1.0.6/lingshu_memory.egg-info/extra.txt"

@@ -5,7 +5,7 @@ from hashlib import sha256
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check
 from . import record_buckets, record_documents, record_terms
-from .record_store import FORMAT, folded, has_state, transaction
+from .record_store import FORMAT, folded, has_state, identity_of, transaction
 
 
 def _source(db, row):
@@ -14,13 +14,7 @@ def _source(db, row):
     子功能：原件摘要、来源批次和身份必须一致。
     不适用条件：从展示文本重造原始字节。
     """
-    ident = loads(row["identity"])
-    check(
-        ident["id"] == row["id"]
-        and ident["scope"] == row["scope"]
-        and ident.get("run") == row["run"],
-        "identity",
-    )
+    ident = identity_of(row)
     if ident["origin"] == "legacy":
         check(
             row["run"] is not None

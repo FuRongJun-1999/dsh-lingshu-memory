@@ -169,9 +169,7 @@ def check_packages(root: Path, artifacts: Path, config: dict) -> Path:
             raise ValueError("wheel 条目重复")
         meta_prefix = f"{prefix}.dist-info/"
         meta = {
-            n.removeprefix(meta_prefix)
-            for n in all_names
-            if n.startswith(meta_prefix)
+            n.removeprefix(meta_prefix) for n in all_names if n.startswith(meta_prefix)
         }
         allowed_meta = {
             "METADATA",
@@ -195,7 +193,8 @@ def check_packages(root: Path, artifacts: Path, config: dict) -> Path:
             if item.isdir():
                 if item.name != prefix and (
                     not item.name.startswith(prefix + "/")
-                    or ".." in Path(item.name).parts
+                    or "\\" in item.name
+                    or ".." in item.name.split("/")
                 ):
                     raise ValueError("源码包结构不符")
                 continue

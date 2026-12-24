@@ -10,6 +10,8 @@ from unittest.mock import patch
 
 from lingshu.adapters import issued_access
 from lingshu.adapters import record_store
+from lingshu.adapters.record_index import maintain
+from lingshu.kernel.ledger import canonical, loads
 from lingshu.adapters.records import Records
 from lingshu.kernel.model import Rejected
 
@@ -215,6 +217,53 @@ class ManagedTests(Account):
                 with self.subTest(blob=blob, method=method.__name__):
                     with self.assertRaisesRegex(Rejected, "^integrity$"):
                         method(arg)
+
+    def test_malformed_identity_is_integrity_failure(self):
+        """功能名：验证受管身份解码。适用条件：有读权和维护权的合成账户。
+        子功能：按号、历史、搜索与索引核对及重建都应拒绝畸形身份，恢复原行后可读。
+        不适用条件：从坏行推断合法归属。
+        """
+        issued_access.issue(
+            self.home, table(revision=2, maintainers=["a"]), expected=self.policy.stamp
+        )
+        admin, reader = self.bind("a"), self.bind("b")
+        with closing(sqlite3.connect(self.home / record_store.FILE)) as db:
+            original = db.execute("SELECT identity FROM records").fetchone()[0]
+            ident = loads(original)
+            bad = ["[]", "{}", "null", "{", "1", b"bad"]
+            bad.extend(
+                canonical({k: v for k, v in ident.items() if k != field})
+                for field in ident
+            )
+            for change in (
+                {"account": []},
+                {"audience": "b"},
+                {"audience": [[]]},
+                {"part": ""},
+                {"origin": "legacy"},
+                {"origin": "invalid"},
+                {"id": "other"},
+                {"scope": "session:b"},
+                {"run": []},
+            ):
+                bad.append(canonical(dict(ident, **change)))
+            for blob in bad:
+                db.execute("UPDATE records SET identity=?", (blob,))
+                db.commit()
+                for method, arg, options in (
+                    (reader.get, self.r["id"], {}),
+                    (reader.history, self.r["id"], {}),
+                    (reader.search, "云雀", {}),
+                    (maintain, admin, {}),
+                    (maintain, admin, {"rebuild": True}),
+                ):
+                    with self.subTest(blob=blob, method=method.__name__, **options):
+                        with self.assertRaisesRegex(Rejected, "^integrity$"):
+                            method(arg, **options)
+            db.execute("UPDATE records SET identity=?", (original,))
+            db.commit()
+        self.assertEqual(maintain(admin)["status"], "OK")
+        self.assertEqual(reader.get(self.r["id"])["title"], "云雀")
 
     def test_resume_empty_creation_only(self):
         """功能名：只续建受管初始化的空壳。适用条件：隔离账户有有效授权。

@@ -8,7 +8,7 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-from ..kernel.ledger import canonical, digest, loads
+from ..kernel.ledger import canonical, digest
 from ..kernel.model import Rejected, check
 from ..kernel.records import Reader, available, revision
 from . import originals, record_buckets, record_documents, record_terms
@@ -244,7 +244,7 @@ def identity_of(row) -> dict:
     子功能：核准编号、范围和迁入批次的字段一致性。
     不适用条件：替代当前读者检查或正文核对。
     """
-    ident = loads(row["identity"])
+    ident = record_documents.decode_identity(row["identity"])
     check(
         ident["id"] == row["id"]
         and ident["scope"] == row["scope"]
