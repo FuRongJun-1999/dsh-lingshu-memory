@@ -14,13 +14,14 @@ async def serve(
     max_key_length,
     show_titles,
     *,
+    value_route=False,
     checklist=False,
     work=None,
     questions=False,
 ):
     """功能名：向 Codex 发布单个只读查询工具。
     适用条件：可信启动器提供查询回调、版本及上限，使用 MCP Python SDK 2。
-    子功能：按绑定选择工具和六问或详情说明，拒绝额外字段，模型不能切换范围。
+    子功能：按绑定选择工具和路由、六问或详情说明，拒绝额外字段，模型不能切换范围。
     不适用条件：不接收路径、身份、时间或写入请求，不提供远程端口及后台服务。
     """
     from mcp import types
@@ -94,6 +95,11 @@ async def serve(
             "review 需澄清，unknown 未命中，budget 超出预算，unavailable 不可用。"
             "不同 head 不可拼接，先重新查询。不能写入。"
         )
+        if value_route:
+            description += (
+                "额度不足优先关键资料与完整依据。可选 routing 对应 title_hints 或 results 的顺序。"
+                "grade 是重要度，heat 是当前进程的近期调阅热度，readable 只表示可读，不能推断已独立核实。"
+            )
         schema = {
             "type": "object",
             "required": ["queries"],
