@@ -201,6 +201,77 @@ class ReadingPlanTests(unittest.TestCase):
         self.assertEqual(found.examined, 17)
         self.assertEqual(plan(e, Request(goals, 32, 31, 17), H).status, "budget")
 
+    def test_cli_reading_after_preflight(self):
+        """功能名：核对门户 #1156 的正预算阅读请求。
+        适用条件：临时工作区已提交一条多字节消息，未提供工作流输入。
+        子功能：从真实命令行复核默认计划、字节边界和账本不变。
+        不适用条件：验证外部宿主、原文交付或跨会话身份。
+        """
+        import json
+        import subprocess
+        import sys
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        def cli(command, *args, payload=None):
+            """功能名：调用个人工作台命令。适用条件：隔离合成库。
+            子功能：检查退出码和标准输出。不适用条件：操作用户资料。
+            """
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-X",
+                    "utf8",
+                    "-B",
+                    "-m",
+                    "lingshu",
+                    command,
+                    "--workspace",
+                    workspace,
+                    *args,
+                ],
+                input=json.dumps(payload).encode() if payload is not None else b"",
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+        with TemporaryDirectory() as directory:
+            workspace = str(Path(directory) / "reading")
+            head = cli("init")["head"]
+            body = "复核记录"
+            item = dict(
+                id="sample",
+                part="diary",
+                kind="message",
+                title="合成记录",
+                body=body,
+                event="复核",
+                occurred="2001-01-01T00:00:00+08:00",
+                source="review",
+            )
+            cli(
+                "submit",
+                "--expected",
+                head,
+                "--token",
+                "test-reading",
+                payload=[dict(op="add", note=item)],
+            )
+            before = cli("status")
+            size = len(body.encode("utf8"))
+            for flags in ([], ["--bytes", str(size)]):
+                result = cli("reading", *flags, "sample")
+                self.assertEqual(result["status"], "ready")
+                self.assertEqual(result["body_bytes"], size)
+                self.assertEqual(
+                    result["steps"], [dict(id="sample", via=[], body_bytes=size)]
+                )
+                self.assertNotIn(body, str(result))
+            limited = cli("reading", "--bytes", str(size - 1), "sample")
+            self.assertEqual(limited["status"], "budget")
+            self.assertEqual(cli("status"), before)
+
     def test_cli_veto_happens_before_open(self):
         from lingshu.__main__ import parser, run
 
