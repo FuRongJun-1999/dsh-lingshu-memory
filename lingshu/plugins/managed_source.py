@@ -10,6 +10,8 @@ from ..kernel.model import check, key, short
 from .legacy_authority import OLD, SHA
 from .legacy_fields import ACTIVE, FIELDS, PROTECTION_SOURCE, protection
 
+SELF_CONSENT = "managed-consent/3"
+INHERITANCE = "current-and-future-self"
 PLACEHOLDERS = ("*", "unattributed", "unassigned", "unknown", "null")
 CLOSED = frozenset(
     (
@@ -62,7 +64,7 @@ def content(raw):
 
 
 def readable_title(fm, body):
-    """功能名：生成可追溯的迁入标题。适用条件：持有人采用第二版批准单。
+    """功能名：生成可追溯的迁入标题。适用条件：持有人采用第二或第三版批准单。
     子功能：依次检查显式标题、功能名、正文首行和单行文献标签，避开路径和链接。
     不适用条件：读取外部文件、改写原件或从标题推断内容已经核准。
     """
@@ -138,11 +140,14 @@ def restriction(fm, *, audit=False):
 
 
 def _entries(items, version):
-    """功能名：展开明确列举的保管决定。适用条件：第二版同一旧归属、同一保管依据。
+    """功能名：展开明确列举的保管决定。适用条件：同组共用旧归属与独立资格依据。
     子功能：绑定成员次序和整组摘要，每项仍按独立的编号、原件摘要和旧归属复核。
     不适用条件：按目录、数量、前缀或审批后追加的成员授权。
     """
+    decision = "assignment" if version == SELF_CONSENT else "custody"
     for item in items:
+        if version == SELF_CONSENT:
+            check(type(item) is dict and "members" in item, "group")
         if (
             version == "managed-consent/1"
             or type(item) is not dict
@@ -152,7 +157,7 @@ def _entries(items, version):
             continue
         members = item["members"]
         check(
-            item.keys() == {"old", "custody", "eligibility", "members"}
+            item.keys() == {"old", decision, "eligibility", "members"}
             and type(members) is list
             and 1 <= len(members) <= 100_000,
             "group",
@@ -169,7 +174,7 @@ def _entries(items, version):
                 dict(
                     member,
                     old=item["old"],
-                    custody=item["custody"],
+                    **{decision: item[decision]},
                     eligibility=item["eligibility"],
                 ),
                 dict(digest=group, number=number),
@@ -188,7 +193,7 @@ class Consent:
     groups: dict
 
     @classmethod
-    def read(cls, data, manifest, actor, policy):
+    def read(cls, data, manifest, actor, policy, *, holder=None):
         """功能名：核对持有人授权单。适用条件：宿主另行核过决定来源和文件摘要。
         子功能：固定范围、签发版、名单、来源、旧号和完整文件摘要，跨组去重并检查总量。
         不适用条件：自行签发授权或从可读推断可写。
@@ -208,7 +213,8 @@ class Consent:
                 "owner_ref",
                 "items",
             }
-            and data["format"] in ("managed-consent/1", "managed-consent/2")
+            and data["format"]
+            in ("managed-consent/1", "managed-consent/2", SELF_CONSENT)
             and data["manifest"] == manifest,
             "consent",
         )
@@ -226,6 +232,17 @@ class Consent:
         )
         scope = data["scope"]
         check(type(scope) is str and actor.allowed(policy, scope, "import"), "access")
+        assigning = data["format"] == SELF_CONSENT
+        if assigning:
+            check(
+                policy.governance is not None
+                and holder == policy.governance["holder"] == actor.operator
+                and actor.operator_kind == "human"
+                and scope == "self:" + actor.subject,
+                "holder",
+            )
+        else:
+            check(holder is None, "consent")
         listed = data["readers"]
         members = (
             {actor.session}
@@ -245,10 +262,23 @@ class Consent:
         groups = {}
         seen = set()
         for item, group in _entries(items, data["format"]):
+            if assigning:
+                check(
+                    item["assignment"] == INHERITANCE
+                    and type(item["old"]) is dict
+                    and declared(item["old"].get("session"))
+                    and all(item["old"].get(k) is None for k in OLD if k != "session"),
+                    "assignment",
+                )
             check(len(chosen) < 100_000, "selection")
             check(
                 type(item) is dict
-                and set(item) - {"attestation", "eligibility", "custody"}
+                and set(item)
+                - (
+                    {"assignment", "eligibility"}
+                    if assigning
+                    else {"attestation", "eligibility", "custody"}
+                )
                 == {"id", "sha256", "old"}
                 and short(item["id"], 256)
                 and type(item["sha256"]) is str
@@ -256,7 +286,7 @@ class Consent:
                 and type(item["old"]) is dict
                 and item["old"].keys() == set(OLD)
                 and all(
-                    declared(v) or ("custody" in item and v is None)
+                    declared(v) or ((assigning or "custody" in item) and v is None)
                     for v in item["old"].values()
                 ),
                 "item",
@@ -286,13 +316,19 @@ class Consent:
 
     def origin(self, fm):
         """功能名：逐件核对旧归属。适用条件：摘要与旧号唯一且未被保护规则拦截。
-        子功能：拒绝已声明身份冲突，保留成组决定坐标，缺值需逐件见证归属或受限保管，只交给指定会话。
+        子功能：拒绝已声明身份冲突，保留成组决定坐标，缺值只允许见证、受限保管或独立确认当前本人范围。
         不适用条件：替换旧记录中的未知项、默认指派给当前账户或对全项目放宽。
         """
         item = self.items[fm["id"]]
         if protection(fm) == "undeclared":
             check(self.protection_source == PROTECTION_SOURCE, "undeclared_protection")
         old = item["old"]
+        assignment = item.get("assignment")
+        if assignment:
+            check(
+                all(fm.get(k) is None for k in OLD if k != "session"),
+                "identity_conflict",
+            )
         missing = []
         for k in OLD:
             value = fm.get(k)
@@ -302,12 +338,12 @@ class Consent:
                 and (not value.strip() or value.strip().casefold() in PLACEHOLDERS)
             ):
                 missing.append(k)
-                if "custody" in item:
+                if assignment or "custody" in item:
                     check(old[k] is None, "identity_conflict")
             else:
                 check(declared(value) and value == old[k], "identity_conflict")
         check(
-            not missing or "attestation" in item or "custody" in item,
+            not missing or assignment or "attestation" in item or "custody" in item,
             "unresolved_owner",
         )
         for key_name, canonical in (
@@ -324,5 +360,6 @@ class Consent:
             eligibility=item.get("eligibility"),
             protection_source=self.protection_source,
             **({"group": self.groups[fm["id"]]} if fm["id"] in self.groups else {}),
+            **({"assignment": assignment} if assignment else {}),
             **({"custody": item["custody"]} if "custody" in item else {}),
         )

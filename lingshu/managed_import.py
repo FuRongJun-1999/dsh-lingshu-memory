@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
 from .adapters import frozen, managed_batches
+from .adapters.local_authority import LocalAuthority
 from .adapters.issued_access import load_policy
 from .adapters.records import Records
 from .history_scan import scan
@@ -20,6 +22,8 @@ from .plugins.legacy_graph import Network, shape
 from .plugins.legacy_retained import RETAINED, header_of, identifier, sidecar
 from .plugins.managed_source import (
     Consent,
+    INHERITANCE,
+    SELF_CONSENT,
     barrier,
     content,
     declared,
@@ -155,7 +159,7 @@ def _candidate(layer, member, fm, raw, graph):
         return "unparsable"
 
 
-def examine(files, consent=None):
+def examine(files, consent=None, *, candidates=None):
     """功能名：复核全清单并计算候选上限。适用条件：冻结副本和已核清单。
     子功能：逐文件核字节，汇合批内外同号、撤回、身份、依赖及审计异常，单列会话占位计数。
     不适用条件：从汇总数字推断已经获得任何人的读取权限。
@@ -257,6 +261,8 @@ def examine(files, consent=None):
                 conditions["no_event"] += 1
             if graph.issues(ref):
                 conditions["field_or_relation_review"] += 1
+        if candidates is not None and not issue:
+            candidates[ref] = member
         if ref not in selected or ref in found:
             continue
         found.add(ref)
@@ -294,7 +300,136 @@ def examine(files, consent=None):
     return report, approved, events, graph, history
 
 
-def _consent(root, manifest, checksum, account, approval, approval_digest):
+def _holder(account, policy, key_file):
+    """功能名：复核本人归属裁决人。适用条件：独立本机终端与已登记的持有人密钥。
+    子功能：同时核对当前执行人、本人迁入权和账户外密钥。不适用条件：代为登记或签发授权。
+    """
+    actor = account.actor
+    check(
+        policy.governance is not None
+        and actor.operator == policy.governance["holder"]
+        and actor.operator_kind == "human"
+        and actor.allowed(policy, "self:" + actor.subject, "import")
+        and key_file is not None,
+        "holder",
+    )
+    LocalAuthority(account.home, actor.account, actor.operator, key_file)
+    actor.check(load_policy(account.home, require_issued=True))
+    return actor.operator
+
+
+def _draft_self(args, account):
+    """功能名：生成按旧会话分组的本人范围待核清单。适用条件：本机持有人查验冻结副本。
+    子功能：剔除禁止项、混合归属和已撤回项，逐件固定旧号和摘要，独占写出库外文件。
+    不适用条件：确认历史身份、批量核准内容、授予新权限或直接写入记忆。
+    """
+    actor = account.actor
+    policy = load_policy(account.home, require_issued=True)
+    holder = _holder(account, policy, args.holder_key)
+    scope = "self:" + actor.subject
+    home = frozen.local(account.home, True)
+    root = frozen.local(args.root, True)
+    path = args.approval
+    parent = frozen.local(path.parent, True)
+    check(
+        not home.is_relative_to(root)
+        and not root.is_relative_to(home)
+        and not any(parent.is_relative_to(d) for d in (home, root))
+        and ":" not in path.name
+        and path.name not in ("", ".", ".."),
+        "paths",
+    )
+    files = frozen.inventory(root, args.manifest, args.sha256)
+    candidates = {}
+    report = examine(files, candidates=candidates)[0]
+    occupied = managed_batches.occupied_unknown(account, candidates)
+    groups = defaultdict(list)
+    skipped = Counter()
+    for ref, member in candidates.items():
+        if ref in occupied:
+            skipped["occupied"] += 1
+            continue
+        fm = header_of(frozen.checked(member, LIMIT))
+        session = fm.get("session")
+        if (
+            not declared(session)
+            or any(fm.get(k) is not None for k in OLD if k != "session")
+            or fm.get("project") is not None
+            or fm.get("dsh_session_uuid", session) not in (None, session)
+        ):
+            skipped["other_attribution"] += 1
+        elif protection(fm) == "undeclared" and args.protection_source is None:
+            skipped["undeclared_protection"] += 1
+        elif _denied(policy, scope, ref, _stable_id(None, ref), True):
+            skipped["withdrawn"] += 1
+        else:
+            groups[session].append(dict(id=ref, sha256=member.sha256))
+    count = sum(map(len, groups.values()))
+    result = dict(
+        report,
+        status="NO_SELECTION",
+        proposed=count,
+        skipped=skipped,
+        groups=len(groups),
+    )
+    if not count:
+        return result
+    draft = dict(
+        format=SELF_CONSENT,
+        manifest=args.sha256,
+        account=actor.account,
+        session=actor.session,
+        subject=actor.subject,
+        scope=scope,
+        stamp=actor.stamp,
+        readers=sorted(policy.audiences[scope]),
+        owner_ref=args.owner_ref,
+        protection_source=args.protection_source,
+        items=[
+            dict(
+                old={k: session if k == "session" else None for k in OLD},
+                assignment=INHERITANCE,
+                eligibility=args.eligibility,
+                members=members,
+            )
+            for session, members in sorted(groups.items())
+        ],
+    )
+    Consent.read(draft, args.sha256, actor, policy, holder=holder)
+    raw = (json.dumps(draft, ensure_ascii=False, indent=2) + "\n").encode("utf8")
+    check(len(raw) <= 64 * frozen.CHUNK, "capacity")
+    actor.check(load_policy(home, require_issued=True))
+    frozen.write_draft(path, raw)
+    return dict(result, status="DRAFT", draft_sha256=hashlib.sha256(raw).hexdigest())
+
+
+def _stable_id(tenant, old_id):
+    """功能名：固定旧域内编号。适用条件：预览和导入共享同一算法。
+    子功能：缺域记录按旧号占位。不适用条件：从当前账号推断旧域。
+    """
+    if tenant is None:
+        return "u-" + digest(["unknown-domain/1", old_id])
+    return record_id(tenant, old_id)
+
+
+def _denied(policy, scope, old_id, rid, across):
+    """功能名：复查旧号和稳定号。适用条件：迁入之前。
+    子功能：缺归属的保管及本人确认均跨范围检查撤回。不适用条件：取消禁令。
+    """
+    lists = policy.withdrawn.values() if across else (policy.withdrawn.get(scope, ()),)
+    return any(old_id in ids or rid in ids for ids in lists)
+
+
+def _consent(
+    root,
+    manifest,
+    checksum,
+    account,
+    approval,
+    approval_digest,
+    holder_key,
+    confirm_self,
+):
     """功能名：核对账户与审批文件。适用条件：外部批准摘要、签发会话。
     子功能：隔离源、目标、审批与清单，核对来源和读者。不适用条件：在源内建库或签发凭据。
     """
@@ -318,46 +453,57 @@ def _consent(root, manifest, checksum, account, approval, approval_digest):
         "approval",
     )
     policy = load_policy(home, require_issued=True)
-    return Consent.read(loads(raw), checksum, account.actor, policy), policy
+    data = loads(raw)
+    holder = None
+    if type(data) is dict and data.get("format") == SELF_CONSENT:
+        check(confirm_self == account.actor.subject, "confirm_self")
+        holder = _holder(account, policy, holder_key)
+    else:
+        check(confirm_self is None and holder_key is None, "consent")
+    return Consent.read(data, checksum, account.actor, policy, holder=holder), policy
 
 
 def prepare(
-    root, manifest, checksum, account, approval, approval_digest, *, batch_size=256
+    root,
+    manifest,
+    checksum,
+    account,
+    approval,
+    approval_digest,
+    *,
+    batch_size=256,
+    holder_key=None,
+    confirm_self=None,
 ):
     """功能名：准备一批或多批受管原件。适用条件：持有人批准、已初始化独立账户。
     子功能：保留旧号与审计缺口，按批准格式生成标题并锁定原件、版本及计划。
     不适用条件：公开原件、仅凭统计批准导入或把旧验证结果转成事实。
     """
     grant, policy = _consent(
-        root, manifest, checksum, account, approval, approval_digest
+        root,
+        manifest,
+        checksum,
+        account,
+        approval,
+        approval_digest,
+        holder_key,
+        confirm_self,
     )
     files = frozen.inventory(root, manifest, checksum)
     report, approved, events, graph, history = examine(files, grant)
     choices = []
     actor = account.actor
     scope = grant.scope
+    assigned = grant.version == SELF_CONSENT
     for old_id, member in approved.items():
         raw = frozen.checked(member, LIMIT)
         fm = header_of(raw)
         check(fm and fm["id"] == old_id, "header")
         # 未知旧域的占位独立于新会话、批次和当前保管人，禁止将新账户当作旧域。
         tenant = grant.items[old_id]["old"]["tenant"]
-        rid = (
-            "u-" + digest(["unknown-domain/1", old_id])
-            if tenant is None
-            else record_id(tenant, old_id)
-        )
-        denied = policy.withdrawn.get(scope, ())
-        if (
-            old_id in denied
-            or rid in denied
-            or (
-                "custody" in grant.items[old_id]
-                and any(
-                    old_id in disallowed or rid in disallowed
-                    for disallowed in policy.withdrawn.values()
-                )
-            )
+        rid = _stable_id(tenant, old_id)
+        if _denied(
+            policy, scope, old_id, rid, assigned or "custody" in grant.items[old_id]
         ):
             report["holds"]["withdrawn"] += 1
             continue
@@ -385,12 +531,17 @@ def prepare(
             flags.add("history_attribution")
         if old_id in events.session_missing:
             flags.add("audit_session_missing")
-        if origin["missing"]:
+        if assigned:
+            origin.update(
+                holder=actor.operator, stamp=actor.stamp, approval=approval_digest
+            )
+            flags.add("assigned_to_self")
+        elif origin["missing"]:
             flags.add(
                 "attribution_unknown" if "custody" in origin else "attribution_attested"
             )
         body = content(raw)
-        if grant.version == "managed-consent/2":
+        if grant.version in ("managed-consent/2", SELF_CONSENT):
             title, origin["title_source"] = readable_title(fm, body)
         else:
             # 旧版的标题已写入计划号，恢复与复核必须重现原值。
@@ -421,6 +572,7 @@ def prepare(
             audience=actor.audience(policy, scope),
             source=member.sha256,
             legacy=evidence,
+            **({"subject": actor.subject} if assigned else {}),
         )
         choices.append(managed_batches.Source(member, identity))
     check(len(choices) + sum(report["holds"].values()) == report["selected"], "balance")
@@ -447,6 +599,8 @@ def run(args):
     if cmd == "inspect":
         return examine(frozen.inventory(args.root, args.manifest, args.sha256))[0]
     account = Records(args.home, args.account, args.subject, args.session)
+    if cmd == "draft-self":
+        return _draft_self(args, account)
     if cmd == "rollback":
         return managed_batches.rollback(account, args.ticket)
     plan, report = prepare(
@@ -457,6 +611,8 @@ def run(args):
         args.approval,
         args.approval_sha256,
         batch_size=args.batch_size,
+        holder_key=args.holder_key,
+        confirm_self=args.confirm_self,
     )
     if plan is None or cmd == "dry-run":
         return report
@@ -485,11 +641,18 @@ def main(argv=None):
     子功能：一次一份范围和持有人决定，区分同次落库核对和独立全量复验。
     不适用条件：网络服务、签发授权和直接接收模型指令。
     """
-    import json
 
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("inspect", "dry-run", "apply", "resume", "verify", "rollback"):
+    for name in (
+        "inspect",
+        "draft-self",
+        "dry-run",
+        "apply",
+        "resume",
+        "verify",
+        "rollback",
+    ):
         p = sub.add_parser(name)
         if name != "rollback":
             for field in ("root", "manifest"):
@@ -501,6 +664,21 @@ def main(argv=None):
                 p.add_argument("--" + field, required=True)
             if name != "rollback":
                 p.add_argument("--approval", type=Path, required=True)
+                p.add_argument(
+                    "--holder-key",
+                    type=Path,
+                    required=name == "draft-self",
+                    help="本人归属决定须使用账户外的持有人密钥文件",
+                )
+                if name == "draft-self":
+                    p.add_argument("--owner-ref", required=True)
+                    p.add_argument("--eligibility", required=True)
+                    p.add_argument("--protection-source")
+                    continue
+                p.add_argument(
+                    "--confirm-self",
+                    help="填入核对后的目标主体，确认当前及未来获授权的同主体会话可读",
+                )
                 p.add_argument("--approval-sha256", required=True)
                 p.add_argument("--batch-size", type=int, default=256)
             if name != "dry-run":
@@ -515,7 +693,7 @@ def main(argv=None):
     try:
         result = run(parser.parse_args(argv))
         print(json.dumps(result, ensure_ascii=True, sort_keys=True))
-        return int(result["status"] in ("DEFER", "RECHECK")) * 2
+        return int(result["status"] in ("DEFER", "RECHECK", "NO_SELECTION")) * 2
     except (OSError, ValueError, OverflowError, KeyError, RuntimeError, TypeError):
         print('{"activation":"BLOCK","status":"RECHECK"}')
         return 2

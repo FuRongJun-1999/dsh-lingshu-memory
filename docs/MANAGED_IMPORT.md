@@ -37,7 +37,7 @@ flowchart TD
 }
 ```
 
-- `stamp` 取当前签发版本摘要，`readers` 必须恰好等于当前范围名单。`old` 是独立核对的旧归属。与已知归属冲突直接拒绝。缺失或占位时仅允许 `session:当前会话`。能够独立证实旧归属时每件给出 `attestation`。只核清现时保管资格时，改按[受限保管](#保持过去的身份未知)保留空值。旧原值和缺失字段原样保留，不能按批次猜测。
+- `stamp` 取当前签发版本摘要，`readers` 必须恰好等于当前范围名单。`old` 是独立核对的旧归属。与已知归属冲突直接拒绝。第一、二版缺失或占位时仅允许 `session:当前会话`。能够独立证实旧归属时每件给出 `attestation`。只核清现时保管资格时，改按[受限保管](#保持过去的身份未知)保留空值。旧原值和缺失字段原样保留，不能按批次猜测。
 - 缺显式保护声明时，需核实实际使用了[对应保护规则](MIGRATION_ACCESS.md)，批准单顶层另给 `protection_source`，取 `lingshu.plugins.legacy_fields.PROTECTION_SOURCE`。现有规则只处理能够确定为非保护的公开或内部材料。私人、秘密、密级不明、受保护、自我、身份锚点、密文、已撤回及其明确依赖继续暂缓。已知撤回不因另见恢复动作而解除。
 - 缺少增写日志或旧证明，保留 `unknown` 或缺口。出现无法定位的异常事件，或遇到编号无法核清的旧伴随件时，还须逐件提供独立核对现时读取资格的依据引用 `eligibility`。这两种引用都要求持有人事先核实，不可自拟占位。已知禁止项不能被它们覆盖。未知字段原样留存，无法判断的权限字段暂缓。
 
@@ -61,6 +61,28 @@ flowchart TD
 2. 展开后仍逐件核对保护、历史、归属、撤回及依赖。一件暂缓则整单不写。受限保管只交给指定会话，归属仍为未知，初版仍为未验证。`Records.original` 的 `legacy.origin.group` 保留组摘要和从 1 开始的成员序号。
 3. 旧增写审计的 `session` 完全等于 `unattributed` 或 `unassigned` 时，计入 `conditions.audit_session_missing`。没有受限保管决定时该项暂缓，其依赖也须等待。两版批准单的受限保管都保留这条缺口及原行坐标。实际冲突仍报 `audit_identity`。此例外只限受管迁入中 `audit` 的 `add`，不适用于其他字段、动作、`*` 或[旧版转述的会话见证](MIGRATION_ACCESS.md)。
 4. 第二版依次采用可用的标题、功能名、正文首个非空行、单行文献标签，最后回落到“旧库记录”。正文只取前 2048 字符内的首行，展示标题最多 96 字符，不跟随引用。标题取材位置见 `legacy.origin.title_source`。第一版沿用原有标题算法，以便原票续跑和独立核对。不要为换标题重投已导入的原件。
+
+## 持有人批量确认当前主体
+
+同一个人有几十段旧会话，现在希望换个窗口也能查阅。持有人可以确认这些原件现在归哪个主体、谁有资格读，过去的身份缺项原样保留。第三版清单 `managed-consent/3` 仅处理**尚未迁入，有明确旧 session，缺 tenant、actor、owner、workspace 四项**的原件。程序名不能证明归属。已知归属混杂、旧会话缺失或历史冲突须另查。旧 `custody` 不转交，`attestation` 不扩权。
+
+1. 在[本机授权台](LOCAL_ACCESS.md)登记人类持有人。选择一个执行人为持有人的会话，记忆主体可以另有人选。启用本人范围，给操作会话单独授予 `self:主体` 的 `import` 权限。先确认**该主体当前和今后获授权的所有本人范围会话都可读**，包括其他执行人操作的该主体会话。只同意当前窗口时继续用受限保管。
+2. 先运行 `python -m lingshu.managed_import --help` 确认有 `draft-self`。下文 SOURCE、HOST 是下一节定义的参数组。提供真实的决定引用和当前阅读资格依据，生成库外待核文件。缺显式保护声明时，只有核实旧保护规则后才可追加 `--protection-source 对应规则摘要`，否则这类件会跳过。
+3. 核对账户、主体、读者、来源、各旧会话的原件编号和摘要。疑问项可移除整组或个别成员，不留空组。清单含身份标识，只在本机受控保管。决定只适用于明确列出的原件。修改后重新计算文件 SHA-256，另存最终批准摘要。生成草稿不会授权或导入。
+4. 下方 SELF 代表 `--approval 批准文件 --approval-sha256 最终批准摘要 --holder-key 持有人密钥文件 --confirm-self 目标主体`。每次都核对持有人密钥、执行人、当前权限、名单和原件。先检查预演的选件数量和暂缓项，再按票提交。清单或签发版变化须重新核对。中断用同参数 `resume`，回退仍按下节操作。
+
+```text
+python -m lingshu.managed_import draft-self SOURCE HOST --approval 待核文件 --holder-key 持有人密钥文件 --owner-ref 决定引用 --eligibility 阅读资格依据
+python -m lingshu.managed_import dry-run SOURCE HOST SELF
+python -m lingshu.managed_import apply SOURCE HOST SELF --ticket 计划号 --verify-stored
+python -m lingshu.managed_import verify SOURCE HOST SELF --ticket 计划号
+```
+
+`DRAFT` 的 `proposed` 是候选数，`groups` 是旧会话数，`skipped` 单列归属不匹配、缺保护依据、撤回或已占用的旧号计数。没有候选时返回 `NO_SELECTION`，不写文件。预演还会逐件核对审计，有冲突即整单暂缓。此入口仅在受信本机终端使用，不向模型开放，持有人应独占密钥文件和终端。
+
+迁入后查阅显示 `assigned_subject`，旧归属仍为 `attribution=unknown`。原件详情保留缺项、决定引用、持有人、授权版和批准摘要。初版为 `unverified`，只供显式查证，不参与自动调阅。写入和核准仍需各自权限。撤回旧号或稳定号会阻断所有继承会话。
+
+**验证方式和运行表现**　运行 `python -m unittest discover -s tests -p test_managed_assignment.py`。5 项合成测试通过，覆盖删减名单、密钥和执行人不符、换版、分批中断、未验证召回隔离、既有保管拒转交、撤回及回退。另在 48 个合成旧会话的 3,699 件原件上分 15 批核对，已有和新增同主体会话各查回 3,699 件，原件逐字节一致，其他主体与主动召回均为零。
 
 ## 分批、复核与回退
 

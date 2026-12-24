@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..kernel.model import check
+from .durability import _open_local
 
 CHUNK = 1024 * 1024
 LINE = 16 * 1024
@@ -232,3 +233,12 @@ def checked_lines(member, on_line, limit=CHUNK):
         index += 1
         on_line(index, None if large else bytes(tail))
     return index
+
+
+def write_draft(path, raw):
+    """功能名：独占写出离线清单。适用条件：上层已核对持有人和库外输出目录。
+    子功能：拒绝覆盖已有文件，以本机私有文件模式创建。不适用条件：覆盖原件或签发审批。
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    with os.fdopen(_open_local(path, flags), "wb") as stream:
+        stream.write(raw)

@@ -9,6 +9,7 @@ const labels = {
   archive_key_unknown: '旧副本编号未能核清',
   unknown_fields: '含旧版扩展字段', history_gaps: '历史有缺口', no_event: '无对应历史事件',
   incoming_challenge: '存在相反意见', counterevidence_review: '有反证记录',
+  assigned_to_self: '持有人已确认当前主体，旧归属未知，同主体获授权会话可读',
   attribution_unknown: '旧归属未确认，限当前会话保管', history_attribution: '部分身份仅在旧审计中出现',
   audit_session_missing: '旧增写审计未声明会话，限当前会话保管',
   attribution_attested: '归属另有见证', missing_target: '关联原件待查',
@@ -42,7 +43,7 @@ export function rowsOf(hits) {
     <span class="vm-row-title">${i(r.part, 17)}<b dir="auto">${h(r.title)}</b>${badge(r)}</span>
     <span class="vm-excerpt">${h(r.excerpt)}</span>
     ${r.purpose || r.occurred_on ? `<span class="vm-classification">${h([r.purpose, r.occurred_on && '发生于 ' + r.occurred_on].filter(Boolean).join(' · '))}</span>` : ''}
-    <span class="vm-row-foot"><span>${r.attribution === 'unknown' ? '限本会话 · 旧归属待查' : r.origin === 'legacy' ? '旧库迁入' : parts[r.part]}</span>${when(r.known_at)}</span>
+    <span class="vm-row-foot"><span>${r.assigned_subject ? '本人范围 · 旧归属待查' : r.restricted_to_session ? '限本会话 · 旧归属待查' : r.origin === 'legacy' ? '旧库迁入' : parts[r.part]}</span>${when(r.known_at)}</span>
   </button>`).join('');
 }
 
@@ -67,7 +68,7 @@ export function detailOf(item, rights) {
     (edits ? `<button data-vm="edit">${i('edit')} 订正</button><button class="vm-warn" data-vm="withdraw">撤回</button>` : '') +
     (approve ? `<button class="vm-primary" data-vm="${ok ? 'reopen' : 'verify'}">${i(ok ? 'undo' : 'check')} ${ok ? '重新核验' : '审阅核准'}</button>` : '');
   return `<div class="vm-body">
-    <div class="vm-intro ${past ? 'vm-past' : ok ? 'vm-ok' : 'vm-pending'}">${badge(item)}<span>${item.attribution === 'unknown' ? '旧归属未确认，仅限当前会话。' : ''}${guidance}</span></div>
+    <div class="vm-intro ${past ? 'vm-past' : ok ? 'vm-ok' : 'vm-pending'}">${badge(item)}<span>${item.assigned_subject ? '持有人已确认当前归属，旧归属待查。' : item.restricted_to_session ? '旧归属未确认，仅限当前会话。' : ''}${guidance}</span></div>
     <div class="vm-written" dir="auto">${h(item.content)}</div>
     ${decision(item.review)}
     ${item.reason ? `<p class="vm-reason">重新核验原因　${h(item.reason)}</p>` : ''}

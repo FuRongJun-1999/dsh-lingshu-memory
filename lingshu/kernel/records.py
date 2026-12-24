@@ -99,8 +99,17 @@ def available(policy, reader: Reader, identity: dict) -> bool:
         and reader.session not in identity["audience"]
     ):
         return False
-    if identity["origin"] == "legacy" and "custody" in identity["legacy"]["origin"]:
-        if scope != "session:" + reader.session or any(
+    if identity["origin"] == "legacy":
+        origin = identity["legacy"]["origin"]
+        if "custody" in origin and scope != "session:" + reader.session:
+            return False
+        if "assignment" in origin and (
+            scope != "self:" + reader.subject
+            or identity.get("subject") != reader.subject
+            or origin["assignment"] != "current-and-future-self"
+        ):
+            return False
+        if ("custody" in origin or "assignment" in origin) and any(
             identity["old_id"] in ids or identity["id"] in ids
             for ids in policy.withdrawn.values()
         ):
@@ -333,6 +342,10 @@ def present(identity: dict, entry: dict, version: str, *, detail=False) -> dict:
         if "custody" in legacy["origin"]:
             result["attribution"] = "unknown"
             result["restricted_to_session"] = True
+        if "assignment" in legacy["origin"]:
+            result["attribution"] = "unknown"
+            result["assigned_subject"] = identity["subject"]
+            result["inheritance"] = legacy["origin"]["assignment"]
         if detail:
             result["legacy"] = dict(
                 layer=legacy["layer"],
