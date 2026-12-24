@@ -1,4 +1,4 @@
-"""在已安装灵枢的独立 Python 环境中启动只读 Codex 适配器。"""
+"""启动只读 MCP 服务，或为本机宿主生成只读及可选的独立候选服务配置。"""
 
 import argparse
 import asyncio
@@ -10,6 +10,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 from .adapters.journal import FileStore
+from .adapters.proposal_box import ProposalBox
 from .kernel import Engine, Ledger, Rejected, Scope
 from .kernel.ledger import canonical
 from .kernel.model import check, text
@@ -129,18 +130,19 @@ def _read_batch(
 
 
 def config(args, checkpoint):
-    """功能名：生成绑定本机解释器的项目配置片段。
+    """功能名：为不同本机宿主生成同一范围的 MCP 配置。
     适用条件：已从独立环境安装工作台与可选依赖，已核对资料库及当前摘要。
-    子功能：固定解释器、目录、部件、事项、预算和历史锚点，六问模式只向工具开放六问包。
+    子功能：固定解释器、目录、事项和历史锚点。普通查询可另配独立候选服务。
     不适用条件：不写配置文件，不替使用者同意读取，不让模型选择资料库。
     """
-    command = [
+    interpreter = [
         "-I",
         "-X",
         "utf8",
         "-B",
         "-m",
-        "lingshu.codex_mcp",
+    ]
+    binding = [
         "--workspace",
         str(args.workspace.absolute()),
         "--project",
@@ -150,6 +152,11 @@ def config(args, checkpoint):
         "--event=" + args.event,
         "--checkpoint",
         checkpoint,
+    ]
+    command = [
+        *interpreter,
+        "lingshu.codex_mcp",
+        *binding,
         "--bytes",
         str(args.bytes),
         "--parts",
@@ -176,15 +183,32 @@ def config(args, checkpoint):
         if args.questions:
             command.append("--questions")
         name = EPISODE_TOOL
-    settings = {
-        "command": sys.executable,
-        "args": command,
-        "enabled_tools": [name],
-        "required": True,
-    }
-    lines = ["[mcp_servers.lingshu_studio]"]
-    for key, value in settings.items():
-        lines.append(key + " = " + canonical(value).replace("\x7f", "\\u007f"))
+    servers = {"lingshu_studio": (command, name)}
+    if args.with_proposals:
+        servers["lingshu_proposals"] = (
+            [*interpreter, "lingshu.codex_inbox", "serve", *binding],
+            "propose_memory",
+        )
+    if args.format != "toml":
+        vscode = args.format == "vscode"
+        services = {}
+        for label, (params, _) in servers.items():
+            service = {"command": sys.executable, "args": params}
+            if vscode:
+                service["type"] = "stdio"
+            services[label] = service
+        return canonical({"servers" if vscode else "mcpServers": services})
+    lines = []
+    for label, (params, tool) in servers.items():
+        lines.append(f"[mcp_servers.{label}]")
+        settings = {
+            "command": sys.executable,
+            "args": params,
+            "enabled_tools": [tool],
+            "required": label == "lingshu_studio",
+        }
+        for key, value in settings.items():
+            lines.append(key + " = " + canonical(value).replace("\x7f", "\\u007f"))
     return "\n".join(lines)
 
 
@@ -271,7 +295,7 @@ def main():
     子功能：校验范围及历史，启动只读传输、打印配置、预览和核验，按显式要求执行六问本机补查。
     不适用条件：不创建、迁移或修改账本，不提供身份认证，不替用户授权上传资料。
     """
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--event", required=True, help="仅查询这一事项，按原名匹配")
     parser.add_argument("--project", default="local")
@@ -280,7 +304,17 @@ def main():
     parser.add_argument(
         "--bytes", type=int, default=8192, help="单次结果文本的 UTF-8 字节上限"
     )
-    parser.add_argument("--parts", nargs="+", default=["diary", "library", "contacts"])
+    parser.add_argument("--parts", nargs="+")
+    parser.add_argument(
+        "--format",
+        choices=("toml", "mcpServers", "vscode"),
+        help="仅用于 --print-config，默认 Codex TOML，也可打印两种 JSON",
+    )
+    parser.add_argument(
+        "--with-proposals",
+        action="store_true",
+        help="打印额外的候选服务，需明确指定 --parts 并包含 library。确认仍在本机",
+    )
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--episode", help="绑定一项经历，只允许只读核对")
     parser.add_argument(
@@ -317,7 +351,7 @@ def main():
         help="仅限 --episode --questions，复核单轮日志并在漏查或误答时另给本机查证结果",
     )
     mode.add_argument(
-        "--print-config", action="store_true", help="核对现有库并打印项目 TOML 后退出"
+        "--print-config", action="store_true", help="核对现有库并打印项目配置后退出"
     )
     parser.add_argument(
         "--show-titles",
@@ -342,6 +376,12 @@ def main():
         if args.work_job is not None
         else None
     )
+    if (args.format or args.with_proposals) and not args.print_config:
+        parser.error("--format 和 --with-proposals 只用于 --print-config")
+    if args.with_proposals and (bound or work or "library" not in (args.parts or ())):
+        parser.error("候选服务仅限普通事项查询，请在 --parts 中明确允许 library")
+    args.format = args.format or "toml"
+    args.parts = args.parts or ["diary", "library", "contacts"]
     if args.print_guidance and not work:
         parser.error("续接约定必须指定 --work-pin、--work-job 或 --episode")
     if args.verify_run and not (bound or work == EPISODE_TOOL):
@@ -356,6 +396,12 @@ def main():
             sdk_version = version("mcp")
         except ImportError:
             parser.error("请先在独立环境安装当前工作台及 codex 可选依赖")
+        if (
+            args.with_proposals
+            and not sys.flags.isolated
+            and not _work_support("--with-proposals")
+        ):
+            parser.error("请先在隔离解释器中安装包含候选服务的工程版")
         if args.print_config and work and not sys.flags.isolated:
             option = {
                 WORK_TOOL: "--work-pin",
@@ -381,6 +427,8 @@ def main():
         store = FileStore(args.workspace, scope, checkpoint=args.checkpoint)
         if args.print_config or args.print_guidance:
             head = store.read().head
+            if args.with_proposals:
+                ProposalBox(store, args.event)  # 仅核对目录格式与事项，不读写待办
             if bound:
                 checklist.read(
                     Engine(store, scope, registry),

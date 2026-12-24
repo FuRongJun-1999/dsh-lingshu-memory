@@ -117,6 +117,8 @@ python -I -X utf8 -B -m lingshu.codex_mcp --workspace DEMO_DIR --event "书坊�
 
 ## 经验候选箱
 
+[通用 MCP 接入与修订练习](MCP_HOSTS.md)可以一次生成同一事项的只读与候选服务配置。已有的手写配置仍然可用。
+
 当前工程源码新增一个可选的本机服务。只想查询时保留原配置即可。已发布的 1.0.6 安装包不含这个模块。启用前停止写入并备份整个个人 Markdown 目录，使用可信本机账户、可信项目和独立环境，从工程根目录运行 `python -m pip install ".[codex]"`。无需迁库。
 
 ```mermaid

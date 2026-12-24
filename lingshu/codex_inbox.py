@@ -1,4 +1,4 @@
-"""可选的 Codex 经验提案服务和本机逐件确认入口。"""
+"""可选的本机 MCP 经验提案服务和本机逐件确认入口。"""
 
 import argparse
 import asyncio
