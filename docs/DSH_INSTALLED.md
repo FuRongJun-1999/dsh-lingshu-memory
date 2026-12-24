@@ -2,6 +2,30 @@
 
 适用于在独立环境里核对受管记忆的读写、主动调阅与人工复核。需要已签发的账户和能认证当前智能体的宿主。自检自建临时账户，不需要提供真实资料。全程保留旧库和日常配置。
 
+## 1.0.7 候选的宿主范围
+
+| DSH | Node | 接入方式 |
+| --- | --- | --- |
+| 0.2.2-rc.5 | ≥24.9.0，另需满足宿主依赖 | 沿用会话插件和原生工具执行器 |
+| 0.3.0-rc.5 | ^24.22.3 或 ≥26.13.1 | 顺序接入会话存储、持久化数据和投影，使用原生工具注册表 |
+
+只接受上表的确切宿主版本。切换宿主时请新建测试目录、重建绑定并重新审批。插件默认禁用。宿主程序目录如已有同名旧包，应另选干净安装根目录。安装包只包含灵枢，宿主模块由指定的 DSH 提供。
+
+**怎样核验**　在每套环境分别运行下方 `check`，用空白 profile 确认插件默认禁用。显式载入只读配置后，未连接时读取应失败，执行 `/lingshu-connect` 并允许一次后可读。换会话和断开后均须拒绝。检查每一步的实际结果，宿主进程退出码为零不足以证明插件已加载。
+
+**本机结果**　Windows、Node 24.22.3、Python 3.12，两个版本的安装版自检和最小命令行 profile 均走通了上述路径。使用合成账户和离线固定回复。自检另覆盖授权写入、核准后的主动调阅和撤回。结果不包含现役配置、真实资料迁入或其他 DSH 版本。
+
+**本地组包**　在仓库根目录用可信环境执行下列命令。`scripts/dsh_npm` 为模板，组装时会核对 wheel 和源码，并写入摘要。使用新的输出目录，不会发布或安装。
+
+```powershell
+$Out = Join-Path ([IO.Path]::GetTempPath()) ("lingshu-pack-" + [guid]::NewGuid())
+python -m pip wheel --no-deps --wheel-dir $Out .
+if ($LASTEXITCODE -ne 0) { throw "wheel 构建失败" }
+python -I -X utf8 -B scripts/stage_dsh_npm.py "$Out/lingshu_memory-1.0.7-py3-none-any.whl" "$Out/plugin"
+if ($LASTEXITCODE -ne 0) { throw "源码与安装包核对失败" }
+npm pack --offline --ignore-scripts --pack-destination $Out "$Out/plugin"
+```
+
 ## 先验证安装
 
 缺少账户授权时，请先由持有人阅读[本机授权台操作说明](LOCAL_ACCESS.md)。签发只设定可用上限，连接审批另做。已登记执行人的账户要让模型写入，应登记 AI 或程序执行人。人类复核账号不能作为模型写入通道。每次换版都需要重新准备绑定文件并确认连接。
@@ -58,7 +82,7 @@ $Binding = Join-Path $Private "trial.lsbind"
 - 重新查看同一文件的条目用 `profile --dsh-root $DshRoot --binding $Binding`。文件摘要与签发版本分别核对，文件变化、丢失或重新签发后不要补抄摘要，应先核实原因。需要更换连接条件时，另建文件并重新装配。单独的 `profile` 不指定绑定文件会生成下节的编程入口。
 - 只把输出的条目交给**独立的宿主环境**。条目中的 `bindingFile`、`bindingSha256` 固定本机文件和内容，`python` 指向这次安装的解释器。不要将路径、会话、主体或签发版作为工具参数。不要让模型自行添加或重写条目。此命令不修改用户的 DSH 配置。
 
-传给 `ctx.loader.create` 的是单个条目。DSH 0.2.2-rc.5 的 `cordis.patch.yml` 顶层则是补丁数组。若要核对一份**全新、无旧工具的隔离配置**，以下 PowerShell 只向终端输出增加一个条目的数组，不写文件。保留实际输出中的路径和摘要。不要用它覆盖已有配置。
+传给 `ctx.loader.create` 的是单个条目。这两个 DSH 版本的 `cordis.patch.yml` 顶层则是补丁数组。若要核对一份**全新、无旧工具的隔离配置**，以下 PowerShell 只向终端输出增加一个条目的数组，不写文件。保留实际输出中的路径和摘要。不要用它覆盖已有配置。
 
 ```powershell
 $Result = & $Py -I -B -m lingshu.dsh_bridge profile --dsh-root $DshRoot --binding $Binding

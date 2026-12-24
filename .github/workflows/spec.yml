@@ -73,6 +73,8 @@ jobs:
       - name: Build and install the wheel
         run: |
           python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/wheels" .
+          python -I -X utf8 -B scripts/stage_dsh_npm.py "$RUNNER_TEMP"/wheels/lingshu_memory-*.whl "$RUNNER_TEMP/lingshu-npm"
+          npm pack --offline --ignore-scripts --pack-destination "$RUNNER_TEMP" "$RUNNER_TEMP/lingshu-npm"
           python -m pip install --no-deps "$RUNNER_TEMP"/wheels/*.whl
           python -I -B -m lingshu --help
       - name: Check managed search and index rebuild in the installed wheel

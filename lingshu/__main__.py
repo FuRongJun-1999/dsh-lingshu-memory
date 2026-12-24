@@ -37,7 +37,7 @@ def parser():
     p = argparse.ArgumentParser(
         prog="lingshu", description="灵枢 1.0 · 本机记忆工作台"
     )
-    p.add_argument("--version", action="version", version="lingshu-memory 1.0.6")
+    p.add_argument("--version", action="version", version="lingshu-memory 1.0.7")
     sub = p.add_subparsers(dest="op", required=True)
     skill = sub.add_parser("skill", help="查找、阅读、自检或运行内置知识和技能，无需工作区")
     actions = skill.add_subparsers(dest="verb", required=True)
