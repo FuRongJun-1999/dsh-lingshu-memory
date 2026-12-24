@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { attach, directInput, revision } from "./dsh_session.mjs";
+import { attach, directInput, definitions, revision } from "./dsh_session.mjs";
 
 export const name = "lingshu-records";
 export const inject = ["sessions", "tools", "commands"];
@@ -22,10 +22,25 @@ export async function hostModules(root) {
   /** 功能名：解析指定依赖。适用条件：工具内部固定的包名。
    * 子功能：以文件地址导入宿主依赖。不适用条件：用户提供的任意模块名。 */
   const load = id => import(pathToFileURL(require.resolve("@deepseek-ai/" + id)).href);
-  const [{ Context }, { default: Session }, { default: Prompt }, { default: Tools }, Native, Mcp] =
-    await Promise.all(["cordis", "dsh-session", "dsh-system-prompt", "dsh-tools",
-      "dsh-tool-executor-native", "dsh-mcp-client"].map(load));
-  return { Context, Session, Prompt, Tools, Native, Mcp };
+  const [{ Context }, session, { default: Prompt }, { default: Tools }, Mcp] =
+    await Promise.all(["cordis", "dsh-session", "dsh-system-prompt", "dsh-tools", "dsh-mcp-client"].map(load));
+  if (session.default) {
+    const Native = await load("dsh-tool-executor-native");
+    return { Context, Session: session.default, Prompt, Tools, Native, Mcp, base: [session.default] };
+  }
+  const [{ default: Session }, { SessionDataService, ArraySessionData }, { default: Projections }, Native] =
+    await Promise.all(["dsh-session-store", "dsh-session-data", "dsh-session-projection",
+      "dsh-tool-registry-native"].map(load));
+  // 私有的 MCP 子上下文与离线自检只允许新建内存会话，宿主自己的会话库不在此处打开。
+  class Ephemeral extends SessionDataService {
+    /** 功能名：建立临时会话。适用条件：新建无历史会话。
+     * 子功能：按本机宿主版本检查会话头。不适用条件：恢复、复制或持久化外部会话。 */
+    async createData(header, options) {
+      if (options.seed || options.parent || header.isSeeded) throw new Error("invalid_session");
+      return new ArraySessionData(session.checkSessionLog(header.id, header, undefined, undefined, "snapshot"), this);
+    }
+  }
+  return { Context, Session, Prompt, Tools, Native, Mcp, base: [Ephemeral, Session, Projections] };
 }
 
 /** 功能名：固定一个智能体的授权。适用条件：宿主已核身份、登记会话并提供当前签发摘要。
@@ -60,12 +75,12 @@ function binding(session, decision, write) {
 /** 功能名：启动独立的人工审阅页。适用条件：宿主命令已确认真实会话，审核权仍由账户校验。
  * 子功能：仅通过私有管道交接绑定和回环地址，断管或超时即停，不将地址放入会话。
  * 不适用条件：将页面转交模型、远程发布或自动提交核准。 */
-function reviewWindow(python, grant) {
+function reviewWindow(binary, grant) {
   const env = {};
   for (const k of ["PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "HOME",
     "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TMP", "TEMP", "TMPDIR"])
     if (process.env[k] !== undefined) env[k] = process.env[k];
-  const child = spawn(python, ["-I", "-B", "-m", "lingshu.dsh_bridge", "review"], {
+  const child = spawn(binary, ["dsh-bridge", "review"], {
     env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
   });
   const { home, account, subject, journal: session, recordScope: scope, stamp } = grant;
@@ -115,8 +130,8 @@ function reviewWindow(python, grant) {
  * 不适用条件：停用旧插件或判断旧进程是否正在写入。 */
 export function legacyConflict(ctx, agent) {
   const old = /(?:^|__)(?:cg|stg|mdcg_.+)$/;
-  return ctx.tools.definitions().some(t => old.test(t.name)) ||
-    (!!agent && ctx.tools.definitions(agent).some(t => old.test(t.name)));
+  return definitions(ctx).some(t => old.test(t.name)) ||
+    (!!agent && definitions(ctx, agent).some(t => old.test(t.name)));
 }
 
 /** 功能名：预查灵枢原生命令冲突。适用条件：宿主支持按名称查看全局注册。
@@ -127,14 +142,14 @@ export function checkCommands(ctx, actions) {
     throw new Error("command_conflict");
 }
 
-/** 功能名：接入原生工具和人工命令。适用条件：宿主安装了命令、会话、工具和已安装灵枢的解释器。
+/** 功能名：接入原生工具和人工命令。适用条件：宿主安装了命令、会话、工具和灵枢原生可执行文件。
  * 子功能：按智能体冻结授权，监听准入后的直接输入，隔离复核页，撤权与卸载时关停连接。
  * 不适用条件：自动认领历史会话、加载旧插件配置或直接向对话追加记忆。 */
-export function mount(ctx, modules, { python, write = false, limit = 8 },
+export function mount(ctx, modules, { binary, write = false, limit = 8 },
                       { eligible = () => true, callbacks = true, install } = {}) {
-  if (typeof python !== "string" || !isAbsolute(python) || typeof write !== "boolean" ||
+  if (typeof binary !== "string" || !isAbsolute(binary) || typeof write !== "boolean" ||
       !Number.isSafeInteger(limit) || limit < 1 || limit > 128) throw new Error("invalid_host");
-  if (legacyConflict(ctx) || ctx.tools.definitions().some(t => /(?:^|__)lingshu_.+$/.test(t.name)))
+  if (legacyConflict(ctx) || definitions(ctx).some(t => /(?:^|__)lingshu_.+$/.test(t.name)))
     throw new Error("legacy_conflict");
   if (callbacks) checkCommands(ctx, ["review"]);
   const bindings = new WeakMap(), latest = new WeakMap(), retired = new WeakSet();
@@ -226,7 +241,7 @@ export function mount(ctx, modules, { python, write = false, limit = 8 },
     const current = () => !signal.aborted && windows.get(agent) === pending && resolve(agent) === grant;
     try {
       if (!pending) {
-        pending = reviewWindow(python, grant);
+        pending = reviewWindow(binary, grant);
         windows.set(agent, pending);
         pending.done.then(() => windows.delete(agent));
       }
@@ -238,7 +253,7 @@ export function mount(ctx, modules, { python, write = false, limit = 8 },
     return denied;
   }
 
-  const manager = attach(ctx, modules, { python, resolve, write, limit,
+  const manager = attach(ctx, modules, { binary, resolve, write, limit,
     managed: true, records: true, requireIssued: true }, keep => {
     if (callbacks) {
       keep(ctx.commands.register({ name: "lingshu-review", description: "在本机打开灵枢的待我复核",
@@ -281,7 +296,7 @@ export async function provide(ctx, { close, ...service }) {
  * 子功能：只接受显式宿主路径和运行开关，由宿主在确认身份后调用 bind。
  * 不适用条件：通过静态配置向任意对话发放权限。 */
 export async function apply(ctx, config) {
-  if (!config || Object.keys(config).some(k => !["dshRoot", "python", "write", "limit"].includes(k)))
+  if (!config || Object.keys(config).some(k => !["dshRoot", "binary", "write", "limit"].includes(k)))
     throw new Error("invalid_config");
   const modules = await hostModules(config.dshRoot);
   await provide(ctx, mount(ctx, modules, config));

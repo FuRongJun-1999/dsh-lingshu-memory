@@ -238,7 +238,7 @@ export function mountHost(ctx, modules, config) {
 /** 功能名：按本机条目装配宿主。适用条件：DSH 已提供智能体注册表、工具、命令及审批服务。
  * 子功能：拒绝未知配置，绑定留在插件内部，仅暴露撤权和受管调阅。不适用条件：装配多个账户或静默切换。 */
 export async function apply(ctx, config) {
-  if (!config || Object.keys(config).some(k => !["dshRoot", "python", "write", "bindingFile", "bindingSha256"].includes(k)))
+  if (!config || Object.keys(config).some(k => !["dshRoot", "binary", "write", "bindingFile", "bindingSha256"].includes(k)))
     throw new Error("invalid_config");
   await provide(ctx, mountHost(ctx, await hostModules(config.dshRoot), config));
 }

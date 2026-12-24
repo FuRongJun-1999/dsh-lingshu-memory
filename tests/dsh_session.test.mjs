@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attach, connect } from "../scripts/dsh_session.mjs";
-import { mount, provide } from "../lingshu/adapters/dsh_plugin.mjs";
+import { mount, provide, legacyConflict } from "../lingshu/adapters/dsh_plugin.mjs";
 import { mountHost } from "../lingshu/adapters/dsh_host.mjs";
 
 /** 功能名：搭建可控的会话分派现场。适用条件：使用合成会话、工具表和授权映射。
@@ -63,6 +63,9 @@ function fixture(options = {}) {
     plugin(_, config) {
       if (!config) return { dispose() {} };
       ++opened;
+      assert.equal(config.command, process.execPath);
+      assert.equal(config.args[0], "dsh-mcp");
+      assert.equal(config.args[1], "--home");
       options.open?.(config.args);
       this.journal = config.args[config.args.indexOf("--session") + 1];
       const pending = Promise.resolve(options.start?.());
@@ -82,9 +85,9 @@ function fixture(options = {}) {
     } };
   }
   const manager = options.host ? mountHost(ctx, { Context }, options.host) : options.plugin ? mount(ctx, { Context }, {
-    python: process.execPath, write: options.write,
+    binary: process.execPath, write: options.write,
   }) : attach(ctx, { Context }, {
-    resolve: agent => grants.get(agent), limit: options.limit ?? 8, python: "python",
+    resolve: agent => grants.get(agent), limit: options.limit ?? 8, binary: process.execPath,
     managed: options.managed, indexed: options.indexed, write: options.write, autoFile: options.autoFile,
     onReview: options.onReview, requireIssued: options.requireIssued, legacy: options.legacy, records: options.records,
   });
@@ -666,6 +669,17 @@ test("安装插件仅在准入后按唯一主题召回，普通查证与核准�
   assert.deepEqual(f.warnings, ["lingshu: recall unavailable"]);
 });
 
+test("新宿主的根工具和底层注册也会触发冲突检查", () => {
+  const ctx = { tools: {
+    getAll: agent => agent?.extra ?? [],
+    names: agent => ({ known: new Set(agent?.registered ?? []) }),
+  } };
+  assert.equal(legacyConflict(ctx), false);
+  assert.ok(legacyConflict(ctx, { extra: [{ name: "mcp__old__cg" }] }));
+  assert.ok(legacyConflict(ctx, { registered: ["mdcg_recall"] }));
+  assert.throws(() => legacyConflict({ tools: {} }), /legacy_conflict/);
+});
+
 test("安装插件拒绝旧工具共表、同号对象、过期授权和隐式写入", async t => {
   assert.throws(() => fixture({ plugin: true, prior: [{ name: "mcp__legacy__cg" }] }), /legacy_conflict/);
   const f = installed(t);
@@ -725,7 +739,7 @@ function localHost(t, answer = () => "allowed-once", options = {}) {
   const { account = "example", subject = "reader", session = "A" } = options;
   const raw = JSON.stringify({ account, format: "lingshu-dsh-binding/1", home,
     recordScope: "session:" + session, session, stamp, subject, write: false });
-  const host = { bindingFile: join(home, "private.lsbind"), python: process.execPath, write: false,
+  const host = { bindingFile: join(home, "private.lsbind"), binary: process.execPath, write: false,
     bindingSha256: createHash("sha256").update(raw).digest("hex") };
   writeFileSync(host.bindingFile, raw);
   const prompts = [], warnings = [];

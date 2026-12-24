@@ -1,20 +1,21 @@
-/** 安装自检。仅由 dsh_bridge check 在临时用户目录内调用，不加载用户 profile。 */
+/** 安装自检。仅由 dsh-bridge check 在临时用户目录内调用，不加载用户 profile。 */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as plugin from "./dsh_plugin.mjs";
+import { definitions } from "./dsh_session.mjs";
 
-const [root, python, home, stamp] = process.argv.slice(2);
+const [root, binary, home, stamp] = process.argv.slice(2);
 assert.equal(home, join(process.cwd(), "synthetic"));
 assert.equal(process.env.DSH_HOME, process.cwd());
 const prepared = JSON.parse(readFileSync(0, "utf8"));
 assert.equal(prepared.name, new URL("./dsh_host.mjs", import.meta.url).href);
 assert.equal(prepared.config.bindingFile, join(process.cwd(), "demo.lsbind"));
 assert.equal(prepared.config.dshRoot, root);
-assert.equal(prepared.config.python, python);
-const { Context, Session, Prompt, Tools, Native } = await plugin.hostModules(root);
+assert.equal(prepared.config.binary, binary);
+const { Context, base: services, Prompt, Tools, Native } = await plugin.hostModules(root);
 const require = createRequire(join(root, "package.json"));
 /** 功能名：定位自检的宿主部件。适用条件：固定安装位置。
  * 子功能：复用原生会话和智能体循环。不适用条件：加载用户配置和外部模型。 */
@@ -95,7 +96,7 @@ async function review(url, id) {
 
 try {
   const { default: Approval } = await load("dsh-user-approval");
-  for (const item of [Session, Prompt, Tools, Native, Commands, Projections, Approval, Agents, offline, Loop]) {
+  for (const item of new Set([...services, Prompt, Tools, Native, Commands, Projections, Approval, Agents, offline, Loop])) {
     const fiber = ctx.plugin(item);
     fibers.push(fiber);
     await fiber;
@@ -105,9 +106,9 @@ try {
     recordInput: false, handler: () => ({ kind: "success", text: "合成" }) });
   try {
     const prior = ctx.commands.find(undefined, "lingshu-review");
-    assert.throws(() => plugin.mount(ctx, {}, { python }), /command_conflict/);
+    assert.throws(() => plugin.mount(ctx, {}, { binary }), /command_conflict/);
     assert.equal(ctx.commands.find(undefined, "lingshu-review"), prior);
-    assert.ok(!ctx.tools.definitions().some(t => t.name.startsWith("lingshu_")));
+    assert.ok(!definitions(ctx).some(t => t.name.startsWith("lingshu_")));
   } finally {
     await drop();
   }
@@ -120,22 +121,22 @@ try {
       return ctx.on(event, ...args);
     },
   };
-  assert.throws(() => plugin.mount(partial, {}, { python }), /listener_failed/);
+  assert.throws(() => plugin.mount(partial, {}, { binary }), /listener_failed/);
   assert.ok(!ctx.commands.find(undefined, "lingshu-review"));
-  assert.ok(!ctx.tools.definitions().some(t => t.name.startsWith("lingshu_")));
+  assert.ok(!definitions(ctx).some(t => t.name.startsWith("lingshu_")));
 
   /** 功能名：计数装配钩子。适用条件：宿主可展示活动钩子。
    * 子功能：直接关闭后应回到原计数。不适用条件：替宿主卸载其他插件。 */
   const countHooks = () => ctx.fiber?.getEffects?.().filter(e => e.label === "lingshu.dispatch").length;
   const before = countHooks();
-  const direct = plugin.mount(ctx, {}, { python });
+  const direct = plugin.mount(ctx, {}, { binary });
   if (before !== undefined) assert.equal(countHooks(), before + 1);
   await direct.close();
   assert.equal(countHooks(), before);
   assert.ok(!ctx.commands.find(undefined, "lingshu-review"));
-  assert.ok(!ctx.tools.definitions().some(t => t.name.startsWith("lingshu_")));
+  assert.ok(!definitions(ctx).some(t => t.name.startsWith("lingshu_")));
 
-  const entry = ctx.plugin(plugin, { dshRoot: root, python, write: true });
+  const entry = ctx.plugin(plugin, { dshRoot: root, binary, write: true });
   fibers.push(entry);
   await entry;
   const writer = await actor("writer"), judge = await actor("reviewer"), other = await actor("other");
@@ -198,7 +199,7 @@ try {
   await assert.rejects(fetch(url, { signal: AbortSignal.timeout(3000), redirect: "error" }),
     err => ["ECONNREFUSED", "ECONNRESET", "UND_ERR_SOCKET"].includes(err.cause?.code));
   await fibers.pop().dispose();
-  assert.ok(!ctx.tools.definitions().some(t => t.name.startsWith("lingshu_")));
+  assert.ok(!definitions(ctx).some(t => t.name.startsWith("lingshu_")));
   assert.ok(!ctx.commands.list(judge).some(c => c.name === "lingshu-review"));
 
   // 第二次加载只使用命令行生成的条目，宿主不再编写绑定代码。
@@ -260,7 +261,7 @@ try {
   await call(writer, "read", { query }, true);
   await fibers.pop().dispose();
   assert.ok(!ctx.commands.list(writer).some(c => c.name.startsWith("lingshu-")));
-  assert.ok(!ctx.tools.definitions().some(t => t.name.startsWith("lingshu_")));
+  assert.ok(!definitions(ctx).some(t => t.name.startsWith("lingshu_")));
   console.log("LINGSHU_HOST_OK");
 } finally {
   for (const fiber of fibers.reverse()) await fiber.dispose();

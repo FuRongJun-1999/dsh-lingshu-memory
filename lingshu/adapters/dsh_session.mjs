@@ -4,6 +4,18 @@ import { join } from "node:path";
 
 const oldReads = new Set(["cg", "mdcg_search", "mdcg_recall", "mdcg_get"]);
 
+/** 功能名：核对宿主工具表。适用条件：原生执行器或分层注册器已装配。
+ * 子功能：核对根工具和下层注册，包含当前智能体可见的其他来源。不适用条件：无工具表时禁止推断环境干净。 */
+export function definitions(ctx, agent) {
+  const tools = ctx.tools;
+  if (typeof tools.definitions === "function") return tools.definitions(agent);
+  if (typeof tools.getAll !== "function") throw new Error("legacy_conflict");
+  const entries = tools.getAll(agent);
+  if (!Array.isArray(entries)) throw new Error("legacy_conflict");
+  const more = typeof tools.names === "function" ? tools.names(agent).known : [];
+  return [...entries, ...Array.from(more, name => ({ name }))];
+}
+
 /** 功能名：核对旧读连接。适用条件：宿主明确选择独立迁移批次。
  * 子功能：限定已签发、只读、无自动复核的连接，固定一份回执和旧号所属域。
  * 不适用条件：将工具参数、旧域或回执视为身份。 */
@@ -92,8 +104,8 @@ function useIndex(write, managed, indexed, autoFile, records, requireIssued, leg
  * 子功能：私有执行器、逐次核对会话及授权、交付前复查、断开时释放插件。
  * 不适用条件：不向全局工具表注册，不接受模型提供的身份，不撤销已经提交的写入。
  */
-export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
-                              { sessions, bound, authorize, python, home, journal, write = false,
+export async function connect({ Context, Session, Prompt, Tools, Native, Mcp, base = [Session] },
+                              { sessions, bound, authorize, binary, home, journal, write = false,
                                 scopeHome, domain, readScopes, managed = false, account, subject,
                                 indexed = false, autoFile = false, writerRole, reviewScope, requireIssued = false, legacy,
                                records = false, recordScope }) {
@@ -153,14 +165,14 @@ export async function connect({ Context, Session, Prompt, Tools, Native, Mcp },
   check(bound, "connect");
   const inner = new Context();
   try {
-    for (const plugin of [Session, Prompt, Tools, Native]) {
+    for (const plugin of [...base, Prompt, Tools, Native]) {
       const fiber = inner.plugin(plugin);
       fibers.push(fiber);
       await fiber;
     }
     const connection = inner.plugin(Mcp, {
-      transport: "stdio", serverName: "lingshu", command: python,
-      args: ["-I", "-B", "-m", "lingshu.dsh_mcp", "--home", home,
+      transport: "stdio", serverName: "lingshu", command: binary,
+      args: ["dsh-mcp", "--home", home,
              "--session", journal ?? id, ...publications, ...cues, ...(write === true ? [records ? "--record-write" : "--write"] : [])],
       startupTimeoutMs: 15000, toolCallTimeoutMs: 10000,
       closeTimeoutMs: 4000, failOnStartupError: true,
@@ -254,14 +266,14 @@ function turnRequest(grant, input) {
  * 子功能：延迟连接，同一智能体复用。原生工具和宿主附加注册共用一次装配，失败或卸载时逆序回收。
  * 不适用条件：不从工具参数、标题、快照或最近使用的会话推断身份。
  */
-export function attach(ctx, modules, { python, resolve, write = false, limit = 8, managed = false,
+export function attach(ctx, modules, { binary, resolve, write = false, limit = 8, managed = false,
                                        indexed = false, autoFile = false, onReview, requireIssued = false, legacy, records = false },
                        install) {
   if (typeof requireIssued !== "boolean" || (requireIssued && !managed)) throw new Error("invalid_access");
   if (onReview !== undefined && (!managed || typeof onReview !== "function")) throw new Error("invalid_access");
   legacyArgs(legacy, requireIssued, onReview);
-  if (legacy && (typeof ctx.tools.definitions !== "function" || ctx.tools.definitions().some(
-    tool => /(?:^|__)(?:cg|stg|mdcg_.+|lingshu_.+)$/.test(tool.name))))
+  if (legacy && definitions(ctx).some(
+    tool => /(?:^|__)(?:cg|stg|mdcg_.+|lingshu_.+)$/.test(tool.name)))
     throw new Error("legacy_conflict");
   indexed = useIndex(write, managed, indexed, autoFile, records, requireIssued, legacy, onReview);
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("invalid_limit");
@@ -335,7 +347,7 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
       entry = { grant };
       active.set(agent, entry);
       entry.ready = connect(modules, {
-        sessions: ctx.sessions, bound: grant.session, python, home: grant.home,
+        sessions: ctx.sessions, bound: grant.session, binary, home: grant.home,
         managed, requireIssued, legacy, account: grant.account, subject: grant.subject,
         records, recordScope: grant.recordScope,
         reviewScope: managed ? grant.reviewScope : undefined,
