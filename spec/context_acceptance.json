@@ -358,7 +358,7 @@
     "tests/test_degrade_guard.py": "b448ccf12d8e96351442a4ba87ed9463d55c9972a975bf8cdfb7ecb71cb51bca",
     "tests/test_dsh_bridge.py": "22637331330ff5dc3285516235367b3b5b44af58f10b0ed9c17d377f6aabecaa",
     "tests/test_dsh_headless.py": "c4cbc07ba4ac5826ee93037bd48b385da3e4872f22e6ae24a67c52f87cc8307b",
-    "tests/test_dsh_installed.py": "5c677885f0e4e7a0d8a1ade3ff8610242a6176c604ba3d4034b52447fe81f89f",
+    "tests/test_dsh_installed.py": "5bbdc9874aa8788c1ecbe99e3b705a76c5292aed4ba32cd9bb26a95a35ecc0b7",
     "tests/test_dsh_mcp.py": "cec8eff6cd7c04f8b11c3e43b66866daa8388940dc45a5eb801ecfcfc54952a3",
     "tests/test_dsh_receipt.py": "ceef3db42439b8e340519d1a34f0688be73422a01541076c26306241aa111d0a",
     "tests/test_dsh_shadow.py": "a0c93a082275ec300bc8d9bfd7c1d4d6bd9bb8dba470d084aef836f0d554614e",

@@ -48,6 +48,26 @@ class Entry(TestCase):
             self.assertIn(".[codex]", err.getvalue())
             self.assertEqual(list(root.iterdir()), [root / "package.json"])
 
+    def test_host_version(self):
+        """功能名：从程序目录读取精确版本。
+        适用条件：两个已适配版本和不完整宿主。
+        子功能：接受两个固定版本，拒绝目录伪装、缺失、损坏及近似版本。
+        不适用条件：真实原生运行另测。
+        """
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "package.json").write_text('{"version":"0.3.0-rc.5"}', encoding="utf8")
+            package = root / "node_modules/@deepseek-ai/dsh/package.json"
+            package.parent.mkdir(parents=True)
+            for invalid in (None, "{", "[]", "{}", '{"version":"0.3.0-rc.50"}'):
+                if invalid is not None:
+                    package.write_text(invalid, encoding="utf8")
+                with self.assertRaisesRegex(Rejected, "version"):
+                    dsh_bridge.host_version(root)
+            for tag in ("0.2.2-rc.5", "0.3.0-rc.5"):
+                package.write_text(canonical({"version": tag}), encoding="utf8")
+                self.assertEqual(dsh_bridge.host_version(root), tag)
+
     def test_scope_parent(self):
         """功能名：初始化独立发布库。适用条件：没有预建父目录。
         子功能：创建完整路径，同名拒绝，不能沿相对父目录创建库。不适用条件：受管范围签发。
@@ -89,6 +109,9 @@ class HostBinding(Account):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         (self.root / "package.json").write_text("{}", encoding="utf8")
+        manifest = self.root / "node_modules/@deepseek-ai/dsh/package.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('{"version":"0.3.0-rc.5"}', encoding="utf8")
         self.path = self.root / "只读 01.lsbind"
         self.fields = dict(
             home=self.home,

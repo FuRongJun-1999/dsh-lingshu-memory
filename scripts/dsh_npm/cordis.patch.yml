@@ -1,0 +1,4 @@
+- insert:
+    - id: furongjun1999-dsh-memory-v1
+      name: '@furongjun1999/dsh-memory'
+      disabled: true

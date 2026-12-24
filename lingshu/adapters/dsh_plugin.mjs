@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { attach, directInput, revision } from "./dsh_session.mjs";
+import { attach, directInput, revision, toolDefinitions } from "./dsh_session.mjs";
 
 export const name = "lingshu-records";
 export const inject = ["sessions", "tools", "commands"];
@@ -14,7 +14,7 @@ const fieldNames = new Set([
 ]);
 
 /** 功能名：从宿主安装位置装载模块。适用条件：可信宿主给出本机绝对安装路径。
- * 子功能：使用同一份 Cordis、原生工具执行器和标准流客户端，不读取会话配置。
+ * 子功能：按精确版本装配会话、投影、工具注册与标准流客户端，不读取会话配置。
  * 不适用条件：从当前工作目录、模型消息或远程地址解析依赖。 */
 export async function hostModules(root) {
   if (typeof root !== "string" || !isAbsolute(root)) throw new Error("invalid_host");
@@ -22,10 +22,22 @@ export async function hostModules(root) {
   /** 功能名：解析指定依赖。适用条件：工具内部固定的包名。
    * 子功能：以文件地址导入宿主依赖。不适用条件：用户提供的任意模块名。 */
   const load = id => import(pathToFileURL(require.resolve("@deepseek-ai/" + id)).href);
+  const { version } = require("./node_modules/@deepseek-ai/dsh/package.json");
+  const modern = version === "0.3.0-rc.5";
+  if (!modern && version !== "0.2.2-rc.5") throw new Error("unsupported_host");
+  const [major, minor, patch] = process.versions.node.split(".").map(Number);
+  if (modern && !((major === 24 && (minor > 22 || (minor === 22 && patch >= 3))) ||
+      major > 26 || (major === 26 && (minor > 13 || (minor === 13 && patch >= 1)))))
+    throw new Error("unsupported_node");
   const [{ Context }, { default: Session }, { default: Prompt }, { default: Tools }, Native, Mcp] =
-    await Promise.all(["cordis", "dsh-session", "dsh-system-prompt", "dsh-tools",
-      "dsh-tool-executor-native", "dsh-mcp-client"].map(load));
-  return { Context, Session, Prompt, Tools, Native, Mcp };
+    await Promise.all(["cordis", modern ? "dsh-session-store" : "dsh-session",
+      "dsh-system-prompt", "dsh-tools",
+      modern ? "dsh-tool-registry-native" : "dsh-tool-executor-native", "dsh-mcp-client"].map(load));
+  const beforePrompt = modern ? [
+    (await load("dsh-session-data-persisted")).default,
+    (await load("dsh-session-projection")).default,
+  ] : [];
+  return { Context, Session, beforePrompt, Prompt, Tools, Native, Mcp };
 }
 
 /** 功能名：固定一个智能体的授权。适用条件：宿主已核身份、登记会话并提供当前签发摘要。
@@ -115,8 +127,8 @@ function reviewWindow(python, grant) {
  * 不适用条件：停用旧插件或判断旧进程是否正在写入。 */
 export function legacyConflict(ctx, agent) {
   const old = /(?:^|__)(?:cg|stg|mdcg_.+)$/;
-  return ctx.tools.definitions().some(t => old.test(t.name)) ||
-    (!!agent && ctx.tools.definitions(agent).some(t => old.test(t.name)));
+  return toolDefinitions(ctx.tools).some(t => old.test(t.name)) ||
+    (!!agent && toolDefinitions(ctx.tools, agent).some(t => old.test(t.name)));
 }
 
 /** 功能名：预查灵枢原生命令冲突。适用条件：宿主支持按名称查看全局注册。
@@ -134,7 +146,7 @@ export function mount(ctx, modules, { python, write = false, limit = 8 },
                       { eligible = () => true, callbacks = true, install } = {}) {
   if (typeof python !== "string" || !isAbsolute(python) || typeof write !== "boolean" ||
       !Number.isSafeInteger(limit) || limit < 1 || limit > 128) throw new Error("invalid_host");
-  if (legacyConflict(ctx) || ctx.tools.definitions().some(t => /(?:^|__)lingshu_.+$/.test(t.name)))
+  if (legacyConflict(ctx) || toolDefinitions(ctx.tools).some(t => /(?:^|__)lingshu_.+$/.test(t.name)))
     throw new Error("legacy_conflict");
   if (callbacks) checkCommands(ctx, ["review"]);
   const bindings = new WeakMap(), latest = new WeakMap(), retired = new WeakSet();

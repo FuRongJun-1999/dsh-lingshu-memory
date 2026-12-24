@@ -20,7 +20,9 @@ from .studio.managed import ManagedStudio
 from .studio.server import Studio
 
 ASSETS = Path(__file__).resolve().parent / "adapters"
+HOST_VERSIONS = ("0.2.2-rc.5", "0.3.0-rc.5")
 HELP = {
+    "version": "请核对宿主安装版本，仅支持 DSH 0.2.2-rc.5 和 0.3.0-rc.5。",
     "node": "未找到 Node，请检查当前解释器进程的 PATH。",
     "host": "请用 --dsh-root 指定含 package.json 的 DSH 安装绝对目录。",
     "plugin": "安装包缺少 DSH 接入文件，请在同一个虚拟环境重新安装。",
@@ -31,6 +33,25 @@ HELP = {
     "binding": "请检查绑定文件、绝对路径、本次会话、范围和读写资格。",
     "stale_access": "签发版已变更。请重新确认身份和权限，另建绑定文件。",
 }
+
+
+def host_version(root: Path) -> str:
+    """功能名：核对 DSH 程序目录的版本。
+    适用条件：安装版自检、绑定准备和 npm 入口。
+    子功能：读取核心包清单，精确匹配已复验的两个候选版。
+    不适用条件：不从路径名称猜测，不扫描用户配置。
+    """
+    check(root.is_absolute() and (root / "package.json").is_file(), "host")
+    try:
+        package = json.loads(
+            (root / "node_modules/@deepseek-ai/dsh/package.json").read_bytes()
+        )
+    except (OSError, ValueError) as exc:
+        raise Rejected("version") from exc
+    check(
+        isinstance(package, dict) and package.get("version") in HOST_VERSIONS, "version"
+    )
+    return package["version"]
 
 
 def profile(root: Path, binding: Path | None = None) -> dict:
@@ -117,6 +138,7 @@ def exercise(root: Path):
     子功能：独立用户目录、临时账户、原生工具、人工命令、核准前后召回与卸载，输出固定结果。
     不适用条件：加载日常配置、访问真实资料、外部模型或执行升级。
     """
+    host_version(root)
     profile(root)
     node = shutil.which("node")
     check(node is not None, "node")
@@ -243,6 +265,7 @@ def main(argv=None):
         if args.action == "check":
             result = exercise(args.dsh_root)
         elif args.action == "prepare":
+            host_version(args.dsh_root)
             profile(args.dsh_root)
             expected = dsh_binding.prepare(
                 args.binding,
@@ -256,6 +279,7 @@ def main(argv=None):
             result = profile(args.dsh_root, args.binding)
             check(result["config"]["bindingSha256"] == expected, "binding_changed")
         else:
+            host_version(args.dsh_root)
             result = profile(args.dsh_root, args.binding)
         print(json.dumps(result, ensure_ascii=True))
         return 0
