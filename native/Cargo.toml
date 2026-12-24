@@ -14,6 +14,10 @@ name = "lingshu-desktop"
 path = "src/desktop/main.rs"
 required-features = ["desktop"]
 
+[[example]]
+name = "studio-fixture"
+path = "tests/fixtures/studio.rs"
+
 [features]
 default = ["desktop"]
 desktop = ["dep:eframe", "dep:resvg", "dep:rfd"]

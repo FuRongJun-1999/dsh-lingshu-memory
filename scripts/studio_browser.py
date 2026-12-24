@@ -49,6 +49,12 @@ class BrowserTests(unittest.TestCase):
         t.start()
         self.addCleanup(t.join, 5)
         self.addCleanup(self.http.shutdown)
+        self.open_context()
+
+    def open_context(self):
+        """功能名：建立浏览器测试上下文。适用条件：测试服务已绑定本机端口。
+        子功能：校验请求来源、页面异常及首屏。不适用条件：不复用日常浏览器或持久化用户状态。
+        """
         self.errors = []
         self.context = self.browser.new_context(
             viewport={"width": 1320, "height": 900},
@@ -144,6 +150,14 @@ class BrowserTests(unittest.TestCase):
                 expect(q("#editor")).to_have_count(0)
                 self.assertEqual(holder.state()["revision"], 1)
 
+    def bind_managed(self, db):
+        """功能名：连接合成受管会话。适用条件：测试账户已签发。
+        子功能：切换待测服务。不适用条件：不切换生产账户。
+        """
+        from lingshu.studio.managed import ManagedStudio
+
+        self.http.session = ManagedStudio(db)
+
     def managed_preview(self):
         """功能名：打开受管页面。适用条件：本机临时账户。
         子功能：同一会话可写与审阅，使用真实服务和目录。不适用条件：正式发证。
@@ -152,7 +166,6 @@ class BrowserTests(unittest.TestCase):
         from lingshu.adapters.issued_access import issue
         from lingshu.adapters.record_store import initialize
         from lingshu.adapters.records import Records
-        from lingshu.studio.managed import ManagedStudio
 
         home = Path(self.stores.enter_context(TemporaryDirectory())).resolve()
         table = dict(
@@ -178,7 +191,7 @@ class BrowserTests(unittest.TestCase):
             title="周三",
             content="\n未确认 <img src=x>",
         )
-        self.http.session = ManagedStudio(db)
+        self.bind_managed(db)
         self.page.goto(self.http.origin + "/")
         expect(self.q(".vm-row")).to_have_count(1)
         paths = self.page.evaluate(
