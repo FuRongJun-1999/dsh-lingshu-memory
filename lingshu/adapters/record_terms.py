@@ -5,8 +5,8 @@ from __future__ import annotations
 import sqlite3
 from itertools import zip_longest
 
-from ..kernel.ledger import loads
 from ..kernel.model import check
+from .record_documents import decode_identity
 
 # 固定分词方式和格式。缺少位置的倒排只负责缩小候选，最终仍须核对连续子串。
 _SCHEMA = (
@@ -80,7 +80,7 @@ def _document(text: str, scope: str, status: str, identity: str) -> str:
     子功能：在另一份字符序列两端和字间插入分隔符，使单字和相邻双字也各占三个字符。
     不适用条件：改变原文字面、保存额外全文或推断分词语义。
     """
-    tags = _area(scope) + _state(status) + _part(loads(identity)["part"])
+    tags = _area(scope) + _state(status) + _part(decode_identity(identity)["part"])
     return tags + text + _PAD + _PAD.join(text) + _PAD
 
 

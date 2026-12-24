@@ -4,7 +4,61 @@ from hashlib import sha256
 
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import Rejected, check
+from ..kernel.records import PARTS
 from . import originals
+
+
+def decode_identity(blob):
+    """功能名：统一解码受管记录身份。适用条件：读取、索引维护和迁入查重。
+    子功能：先核对公共字段、读者上限和旧件来源结构，畸形记录统一拒绝。
+    不适用条件：不恢复身份、不签发授权，不替代行坐标、版本及原件摘要核对。
+    """
+    check(type(blob) is str, "integrity")
+    try:
+        ident = loads(blob)
+    except Rejected as exc:
+        raise Rejected("integrity") from exc
+    check(
+        type(ident) is dict
+        and all(
+            type(ident.get(k)) is str and ident[k]
+            for k in ("id", "scope", "account", "part", "origin")
+        )
+        and ident["part"] in PARTS
+        and type(ident.get("audience")) is list
+        and all(type(s) is str and s for s in ident["audience"])
+        and ("subject" not in ident or type(ident["subject"]) is str),
+        "integrity",
+    )
+    if ident["origin"] == "recorded":
+        check(
+            not any(k in ident for k in ("old_id", "legacy", "run", "source")),
+            "integrity",
+        )
+    else:
+        legacy = ident.get("legacy")
+        check(
+            ident["origin"] == "legacy"
+            and all(
+                type(ident.get(k)) is str and ident[k]
+                for k in ("run", "old_id", "source")
+            )
+            and type(legacy) is dict
+            and type(legacy.get("origin")) is dict
+            and type(legacy["origin"].get("missing")) is list
+            and type(legacy.get("start")) is int
+            and {
+                "layer",
+                "classification",
+                "protection",
+                "history",
+                "issues",
+                "history_gaps",
+            }
+            <= legacy.keys(),
+            "integrity",
+        )
+    return ident
 
 
 def decode_entry(blob):
