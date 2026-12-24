@@ -90,7 +90,7 @@ def capture():
           patch.object(turn_receipt, "resolve_questions", answer)):
         suite = unittest.defaultTestLoader.loadTestsFromNames(
             ("test_project_recall", "test_independent_review", "test_checklist", "test_episodes",
-             "test_value_route"))
+             "test_value_route", "test_value_cache"))
         result = unittest.TextTestRunner(resultclass=TraceResult, verbosity=0).run(suite)
     folder = ROOT / ".work"
     folder.mkdir(exist_ok=True)

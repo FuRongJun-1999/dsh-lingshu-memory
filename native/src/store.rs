@@ -208,6 +208,9 @@ impl Journal {
     pub fn path(&self) -> &Path {
         &self.root
     }
+    pub(crate) fn resolved_file(&self) -> Result<String> {
+        resolved(&self.root.join(FILE))
+    }
     /// 功能名：选择或初始化个人资料库。适用条件：显式指定目录与范围。
     /// 子功能：新库先查空，既有库先查清单，持锁后重放。不适用条件：不接管混合目录或网络路径。
     pub fn select(root: &Path, scope: V, new: bool) -> Result<Self> {

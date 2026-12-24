@@ -1,5 +1,5 @@
 """只用合成目录，在原版和独立 Rust 可执行文件间验证资料格式。"""
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 import argparse
 from http.client import HTTPConnection
 import re
@@ -70,7 +70,9 @@ def check_inbox(executable, original):
     子功能：两端交换新增、订正、回执及项目查询。不适用条件：不访问已安装的客户端。
     """
     import tomllib
+    from lingshu.adapters.journal import FileStore
     from lingshu.adapters.proposal_box import ProposalBox
+    from lingshu.adapters.recall_heat import HeatHistory
 
     event = "原生验收"
     box = ProposalBox(original, event)
@@ -83,11 +85,11 @@ def check_inbox(executable, original):
     binding = tomllib.loads(config.stdout)["mcp_servers"]["lingshu_studio"]
     assert Path(binding["command"]).samefile(executable) and binding["enabled_tools"] == ["recall"]
 
-    def call(name, data):
+    def call(name, data, extra=()):
         """功能名：启动隔离的协议服务。适用条件：测试工具与已核对的参数。
         子功能：在管道内发送一次请求。不适用条件：不改动终端设置。
         """
-        args = binding["args"] if name == "recall" else ["codex-inbox", "serve", *options]
+        args = [*binding["args"], *extra] if name == "recall" else ["codex-inbox", "serve", *options]
         lines = [
             dict(id=1, method="initialize", params=dict(protocolVersion="2025-11-25",
                  capabilities={}, clientInfo=dict(name="probe", version="1"))),
@@ -101,6 +103,9 @@ def check_inbox(executable, original):
         init, tools, reply = map(json.loads, result.stdout.splitlines())
         assert init["id"] == 1
         assert [tool["name"] for tool in tools["result"]["tools"]] == [name]
+        if name == "recall":
+            tool = tools["result"]["tools"][0]
+            assert tool["annotations"]["readOnlyHint"] == ("--heat-dir" not in extra)
         assert not reply["result"]["isError"], reply
         return json.loads(reply["result"]["content"][0]["text"])
 
@@ -113,6 +118,29 @@ def check_inbox(executable, original):
     receipt = box.decide(pending["proposal"], True)
     assert call("propose_memory", data)["status"] == "committed"
     source, = call("recall", dict(queries=[data["title"]]))["sources"]
+    # 原生写入、参考端重读并合并上一时间桶，再用全新标准流连接检查标题热度。
+    with TemporaryDirectory(prefix="合成调阅-") as folder:
+        directory = Path(folder).resolve()
+        extra = ["--value-route", "--show-titles", "--heat-dir", str(directory)]
+        record = call("recall", dict(queries=[data["title"]]), extra)
+        assert record["routing"][0]["heat"] == 0
+        bound = FileStore(original.path.parent, scope, checkpoint=head)
+        log = bound.read()
+        history = HeatHistory(directory, bound, event, ("diary", "library", "contacts"), True)
+        path, = directory.glob("*.json")
+        assert path == history.path
+        raw = path.read_text(encoding="utf8")
+        assert all(word not in raw for word in (event, data["title"], data["body"], source["id"]))
+        at = datetime.fromisoformat(json.loads(raw)["marks"][0][1])
+        key = history.token(source["id"])
+        assert history.sync(log, at) == [(key, at)]
+        earlier = at - timedelta(minutes=15)
+        assert history.sync(log, earlier, [source["id"]]) == [(key, earlier), (key, at)]
+        merged = path.read_bytes()
+        reopened = call("recall", dict(queries=[]), extra)
+        assert reopened["title_hints"] == [data["title"]]
+        assert 0 < reopened["routing"][0]["heat"] < 1
+        assert path.read_bytes() == merged and original.read().head == log.head
     changed = dict(data, head=receipt["head"], target=source["id"], body="先核对封面")
     assert box.propose(changed) == call("propose_memory", changed)
 

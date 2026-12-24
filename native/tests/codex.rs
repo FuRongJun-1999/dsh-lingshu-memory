@@ -105,6 +105,252 @@ fn host_configs() {
     }
     assert_eq!(db.read().unwrap().head, head);
 }
+/// 功能名：核对库外热度选项。适用条件：单独的个人库和宿主配置。
+/// 子功能：仅允许启动者显式启用，拒绝相对路径、库内目录和未建目录。不适用条件：不接触日常宿主。
+#[test]
+fn persistent_heat_config_requires_private_location() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Journal::create(dir.path()).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().to_str().unwrap();
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_lingshu"))
+            .args([
+                "codex-mcp",
+                "--event=核对",
+                "--workspace",
+                dir.path().to_str().unwrap(),
+                "--print-config",
+                "--format",
+                "mcpServers",
+                "--parts",
+                "library",
+                "--with-proposals",
+            ])
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    assert!(!run(&["--heat-dir", target]).status.success());
+    let absent = outside.path().join("尚未建立");
+    for bad in [".", dir.path().to_str().unwrap(), absent.to_str().unwrap()] {
+        assert!(!run(&["--value-route", "--heat-dir", bad]).status.success());
+    }
+    let good = run(&["--value-route", "--heat-dir", target]);
+    assert!(
+        good.status.success(),
+        "{}",
+        String::from_utf8_lossy(&good.stderr)
+    );
+    let cfg: V = serde_json::from_slice(&good.stdout).unwrap();
+    for key in ["lingshu_studio", "lingshu_proposals"] {
+        let a = cfg["mcpServers"][key]["args"].as_array().unwrap();
+        let matched = a.windows(2).any(|p| p[0] == "--heat-dir" && p[1] == target);
+        assert_eq!(matched, key == "lingshu_studio");
+    }
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    let options = json!({"event":"核对","heat_dir":target});
+    assert!(Reader::new(db, parts(), options, None).is_err());
+}
+
+/// 功能名：核对按范围继承的调阅记录。适用条件：独立合成账本、既有的库外目录、两个读取进程。
+/// 子功能：复核隐私、预算、同桶去重、读后合并和锚点分隔。不适用条件：不把热度当作认证。
+#[test]
+fn persistent_heat_partitions_direct_hits_and_merges() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let db = Journal::create(dir.path()).unwrap();
+    let first = db.read().unwrap().head;
+    let changes = [
+        ("version_abc", "纸张", "查询词和正文"),
+        ("version_def", "颜料", "旁证内容"),
+    ]
+    .map(|(id, title, body)| {
+        json!({"op":"add","note":{"id":id,"part":"library","kind":"claim","source":"manual",
+            "event":"画室","title":title,"body":body,"occurred":AT}})
+    });
+    db.write(changes.into(), &first, "seed", AT).unwrap();
+    let head = db.read().unwrap().head;
+    let open = |titles: bool, p: Vec<String>, anchor: Option<&str>, budget: usize| {
+        Reader::new(
+            db.clone(),
+            p,
+            json!({"event":"画室","show_titles":titles,"value_route":true,
+            "heat_dir":outside.path(),"max_bytes":budget}),
+            anchor,
+        )
+        .unwrap()
+    };
+    let now = instant(AT).unwrap();
+    let titles = json!({"queries":[]});
+    let search = json!({"queries":["纸张"]});
+    let mut a = open(true, parts(), None, 8192);
+    let mut b = open(true, parts(), None, 8192);
+    assert_eq!(a.tool()["annotations"]["readOnlyHint"], false);
+    assert!(a.tool()["description"].as_str().unwrap().contains("库外"));
+    assert!(
+        a.batch(&json!({"queries":[],"heat_dir":"越界"}), now)
+            .is_err()
+    );
+    let files = || {
+        fs::read_dir(outside.path())
+            .unwrap()
+            .map(|x| x.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|ext| ext == "json"))
+            .collect::<Vec<_>>()
+    };
+    let cold = a.batch(&titles, now).unwrap();
+    assert_eq!(cold["routing"][0]["heat"], 0);
+    a.batch(&json!({"queries":["未知"]}), now).unwrap();
+    open(true, parts(), None, 256).batch(&search, now).unwrap();
+    assert!(files().is_empty());
+    for _ in 0..2 {
+        assert_eq!(
+            a.batch(&search, now).unwrap()["results"][0]["status"],
+            "found"
+        );
+    }
+    let file = files().pop().unwrap();
+    let data = fs::read_to_string(&file).unwrap();
+    for word in [
+        "画室",
+        "纸张",
+        "查询词",
+        "正文",
+        "manual",
+        "version_abc",
+        "version_def",
+    ] {
+        assert!(!data.contains(word));
+    }
+    let doc: V = serde_json::from_str(&data).unwrap();
+    assert_eq!(doc["marks"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["head"], head);
+    let hot = b.batch(&titles, now).unwrap();
+    assert!(
+        hot["routing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["heat"] == 0.2)
+    );
+    assert_eq!(
+        open(true, parts(), Some(&head), 8192)
+            .batch(&titles, now)
+            .unwrap(),
+        cold
+    );
+    assert_eq!(
+        open(true, vec!["library".into()], None, 8192)
+            .batch(&titles, now)
+            .unwrap(),
+        cold
+    );
+    let mut reversed = parts();
+    reversed.reverse();
+    assert_eq!(
+        open(true, reversed, None, 8192)
+            .batch(&titles, now)
+            .unwrap(),
+        hot
+    );
+    assert_eq!(
+        open(false, parts(), None, 8192)
+            .batch(&search, now)
+            .unwrap()["routing"][0]["heat"],
+        0
+    );
+    assert_eq!(
+        b.batch(&json!({"queries":["颜料"]}), now).unwrap()["results"][0]["status"],
+        "found"
+    );
+    let merged = a.batch(&titles, now).unwrap();
+    assert!(
+        merged["routing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["heat"] == 0.2)
+    );
+    let later = now + chrono::Duration::days(90);
+    let mut cooled = cold.clone();
+    // 已有记录冷却后，参考端按浮点数编码，不同于从未命中的整数零。
+    for row in cooled["routing"].as_array_mut().unwrap() {
+        row["heat"] = json!(0.0);
+    }
+    assert_eq!(a.batch(&titles, later).unwrap(), cooled);
+    let old = fs::read(&file).unwrap();
+    fs::write(&file, b"{}").unwrap();
+    assert!(a.batch(&search, now).is_err());
+    assert_eq!(fs::read(&file).unwrap(), b"{}");
+    fs::write(&file, old).unwrap();
+    assert_eq!(db.read().unwrap().head, head);
+}
+
+/// 功能名：检查命中缓存后的最终交付。适用条件：未改动清单，另一事项的原件遭等长修改并恢复修改时间。
+/// 子功能：即使定位和投影均能复用，损坏原件也要阻断交付，热度文件保持原样。不适用条件：不接入真实资料。
+#[test]
+fn cached_route_rechecks_unrelated_original_before_recording() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let db = Journal::create(root.path()).unwrap();
+    let notes = vec![
+        json!({"op":"add","note":{"id":"lookup","title":"纸张","part":"library","kind":"claim",
+            "event":"画室","body":"彩纸","source":"doc","occurred":AT}}),
+        json!({"op":"add","note":{"id":"other","title":"交接","part":"diary","kind":"event",
+            "event":"远足","body":"封存原件","source":"doc","occurred":AT}}),
+    ];
+    db.write(notes, &db.read().unwrap().head, "seed", AT)
+        .unwrap();
+    let mut reader = Reader::new(
+        db.clone(),
+        parts(),
+        json!({"event":"画室","value_route":true,
+        "heat_dir":outside.path()}),
+        None,
+    )
+    .unwrap();
+    let call = json!({"queries":["纸张"]});
+    let now = instant(AT).unwrap();
+    assert_eq!(
+        reader.batch(&call, now).unwrap()["results"][0]["status"],
+        "found"
+    );
+    let saved = fs::read_dir(outside.path())
+        .unwrap()
+        .map(|item| item.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "json"))
+        .unwrap();
+    let before = fs::read(&saved).unwrap();
+    let shard = fs::read_dir(root.path().join("originals/diary"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let original = fs::read_dir(shard).unwrap().next().unwrap().unwrap().path();
+    let modified = fs::metadata(&original).unwrap().modified().unwrap();
+    let bytes = fs::read(&original).unwrap();
+    let mut damaged = bytes.clone();
+    *damaged.last_mut().unwrap() ^= 1;
+    fs::write(&original, damaged).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&original)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let later = now + chrono::Duration::minutes(20);
+    assert!(reader.batch(&call, later).is_err());
+    assert_eq!(fs::read(&saved).unwrap(), before);
+    fs::write(&original, bytes).unwrap();
+    assert_eq!(
+        reader.batch(&call, later).unwrap()["results"][0]["status"],
+        "found"
+    );
+    assert_ne!(fs::read(&saved).unwrap(), before);
+}
+
 /// 功能名：核对连接内的调阅热度。适用条件：固定时钟、同一合成库和两个独立宿主。
 /// 子功能：同窗去重，标题不计热度，九十天后冷却，默认顺序保持不变。不适用条件：不读写工作台活动库。
 #[test]

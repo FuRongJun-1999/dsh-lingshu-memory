@@ -11,11 +11,16 @@ use chrono::Duration;
 use serde_json::{Value as V, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use uuid::Uuid;
+mod history;
 
 const KEEP: Duration = Duration::days(90);
 const LIFETIME: Duration = Duration::minutes(30);
 const CAPACITY: usize = 256;
 const DAYS: [i64; 6] = [0, 1, 3, 7, 14, 30];
+
+fn bucket(t: Time) -> i64 {
+    t.timestamp().div_euclid(600)
+}
 
 pub(crate) fn initial() -> V {
     json!({"enabled":false,"epoch":"initial","rows":[]})
@@ -571,11 +576,9 @@ fn buckets<'a>(rows: &[&'a V], query: &V) -> BTreeMap<&'a str, Vec<Mark<'a>>> {
                 raw: m,
             };
             let group = groups.entry(k.as_str()).or_default();
-            let batch = |t: Time| t.timestamp().div_euclid(600);
-            if let Some(old) = group
-                .iter_mut()
-                .find(|x| batch(x.time) == batch(time) && (x.kind == "wrong") == (kind == "wrong"))
-            {
+            if let Some(old) = group.iter_mut().find(|x| {
+                bucket(x.time) == bucket(time) && (x.kind == "wrong") == (kind == "wrong")
+            }) {
                 if (weight(kind).unwrap().abs(), time)
                     >= (weight(old.kind).unwrap().abs(), old.time)
                 {
@@ -610,37 +613,75 @@ fn level(marks: &[Mark], now: Time) -> f64 {
     x / (x.abs() + 2.)
 }
 
-/// 单个只读宿主的调阅记录。连接结束即释放，独立于工作台活动库。
+/// 单个读取宿主的调阅记录。默认随连接释放，独立于工作台活动库。
 #[derive(Default)]
-pub(crate) struct Recent(VecDeque<(String, Time)>);
+pub(crate) struct Recent {
+    items: VecDeque<(String, Time)>,
+    history: Option<history::History>,
+}
 
 impl Recent {
-    pub(crate) fn push(&mut self, id: &str, at: Time) {
-        if self.0.len() == CAPACITY {
-            self.0.pop_front();
+    pub(crate) fn bind(
+        dir: &std::path::Path,
+        db: &crate::Journal,
+        event: &str,
+        parts: &[String],
+        titles: bool,
+        checkpoint: Option<&str>,
+    ) -> Result<Self> {
+        Ok(Self {
+            history: Some(history::History::new(
+                dir, db, event, parts, titles, checkpoint,
+            )?),
+            ..Self::default()
+        })
+    }
+    pub(crate) fn reload(&mut self, log: &crate::Ledger, now: Time) -> Result<()> {
+        if let Some(history) = &self.history {
+            self.items = history.sync(log, now, &[])?;
         }
-        self.0.push_back((id.into(), at));
+        Ok(())
+    }
+    pub(crate) fn token(&self, id: &str) -> Option<String> {
+        self.history.as_ref().map(|history| history.token(id))
+    }
+    pub(crate) fn push(&mut self, id: &str, at: Time) {
+        if self.items.len() == CAPACITY {
+            self.items.pop_front();
+        }
+        self.items.push_back((id.into(), at));
     }
 
     /// 功能名：记录已交付的目标。适用条件：宿主已重验账本版本。
     /// 子功能：同包去重，只记直接命中。不适用条件：标题、间接依据和预算落选不计入调阅。
-    pub(crate) fn observe(&mut self, packet: &V, now: Time) {
+    pub(crate) fn observe(&mut self, log: &crate::Ledger, packet: &V, now: Time) -> Result<()> {
         let mut seen = Keys::new();
+        let mut hits = Vec::new();
         for r in packet["results"].as_array().into_iter().flatten() {
             if r["status"] == "found"
                 && let Some(id) = r["id"].as_str()
                 && seen.insert(id.into())
             {
-                self.push(id, now);
+                hits.push(id);
             }
         }
+        if !hits.is_empty() {
+            if let Some(history) = &self.history {
+                self.items = history.sync(log, now, &hits)?;
+            } else {
+                for id in hits {
+                    self.push(id, now);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// 功能名：计算本连接的调阅热度。适用条件：宿主时刻固定。
-    /// 子功能：忽略未来记录，复用工作台的十分钟去重与时间衰减。不适用条件：不落盘或跨连接继承。
+    /// 子功能：忽略未来记录，复用工作台的十分钟去重与时间衰减。不适用条件：不更新工作台热度。
     pub(crate) fn levels(&self, now: Time) -> BTreeMap<String, f64> {
         let rows = self
-            .0
+            .items
             .iter()
             .filter(|(_, at)| *at <= now)
             .map(|(id, at)| {

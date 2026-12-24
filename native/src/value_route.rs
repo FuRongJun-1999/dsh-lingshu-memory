@@ -7,6 +7,7 @@ use crate::{
 use serde_json::{Value as V, json};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Grade {
     priority: u8,
     reason: &'static str,
@@ -60,93 +61,193 @@ fn grade(note: &V, novelty: Option<f64>, reuse: usize, critical: bool) -> Grade 
     Grade { priority, reason }
 }
 
-/// 功能名：按事项评估当前原件。适用条件：部件、时刻与读取范围已经固定。
-/// 子功能：用不同来源统计复用，只有全部可读路径共有的前提继承关键等级。不适用条件：不衡量事实可信度。
-pub(crate) fn assess<'a>(v: &'a View, event: &str) -> HashMap<&'a str, Grade> {
-    let ready = v.event_ids(event);
-    let mut streams = HashMap::<_, Deviation>::new();
-    let mut measurements = vec![];
-    let mut users = HashMap::<&str, HashSet<&str>>::new();
-    let mut required = HashMap::new();
-    let mut critical = HashSet::new();
-    for r in v.rows.iter().filter(|r| ready.contains(r.id())) {
-        let n = &r.note;
-        let group = (val(&n["part"]), val(&n["kind"]), val(&n["origin"]));
-        let d = streams.entry(group).or_default().measure(val(&n["body"]));
-        measurements.push((r, (!d.cold).then_some(d.novelty)));
-        if essential(n) {
-            critical.insert(r.id());
+/// 仅供同一个宿主串行使用。二字索引属于这个范围，不写入工作台或账本。
+#[derive(Default)]
+pub(crate) struct Routing {
+    pub(crate) recent: Recent,
+    pub(crate) window: crate::turns::Window,
+    pub(crate) cache: ValueCache,
+}
+
+#[derive(Default)]
+pub(crate) struct ValueCache {
+    scope: V,
+    event: String,
+    parts: Vec<String>,
+    prefix: Vec<(V, Option<f64>)>,
+    streams: HashMap<(String, String, String), Deviation>,
+    grades: HashMap<String, Grade>,
+    current: bool,
+}
+
+impl ValueCache {
+    pub(crate) fn invalidate(&mut self) {
+        self.current = false;
+    }
+
+    /// 功能名：增量评分。适用条件：时间窗重新投影后先标记失效。
+    /// 子功能：对比整个可读前缀，纯追加只计算新原件的双字，返回本轮计算条数。不适用条件：不以编号或长度代替原件核对。
+    fn evaluate(&mut self, v: &View, event: &str) -> usize {
+        let same = self.scope == v.scope && self.event == event && self.parts == v.parts;
+        if same && self.current {
+            return 0;
         }
-        if r.root() {
-            continue;
+        let ready = v.event_ids(event);
+        let rows = v
+            .rows
+            .iter()
+            .filter(|r| ready.contains(r.id()))
+            .collect::<Vec<_>>();
+        if !same
+            || rows.len() < self.prefix.len()
+            || self
+                .prefix
+                .iter()
+                .zip(&rows)
+                .any(|((note, _), r)| *note != r.note)
+        {
+            *self = Self {
+                scope: v.scope.clone(),
+                event: event.into(),
+                parts: v.parts.clone(),
+                ..Self::default()
+            };
         }
-        let mut common: Option<HashSet<&str>> = None;
-        for path in n["paths"].as_array().unwrap() {
-            let deps = path.as_array().unwrap();
-            if !deps.iter().all(|dep| ready.contains(val(dep))) {
-                continue;
-            }
-            let keys = deps.iter().map(val).collect::<HashSet<_>>();
-            for &dep in &keys {
-                if v.row(dep)
-                    .is_ok_and(|row| row.note["source"] != n["source"])
-                {
-                    users.entry(dep).or_default().insert(val(&n["source"]));
+        let start = self.prefix.len();
+        for r in &rows[start..] {
+            let n = &r.note;
+            let group = (
+                val(&n["part"]).to_owned(),
+                val(&n["kind"]).to_owned(),
+                val(&n["origin"]).to_owned(),
+            );
+            let d = self
+                .streams
+                .entry(group)
+                .or_default()
+                .measure(val(&n["body"]));
+            self.prefix
+                .push((n.clone(), (!d.cold).then_some(d.novelty)));
+        }
+        if start < rows.len() {
+            if rows.iter().any(|r| !r.root()) {
+                self.dependencies(v, &rows, &ready);
+            } else {
+                for (r, (_, novelty)) in rows.iter().zip(&self.prefix).skip(start) {
+                    self.grades.insert(
+                        r.id().to_owned(),
+                        grade(&r.note, *novelty, 0, essential(&r.note)),
+                    );
                 }
             }
-            if let Some(set) = &mut common {
-                set.retain(|k| keys.contains(k));
-            } else {
-                common = Some(keys);
+        }
+        self.current = true;
+        rows.len() - start
+    }
+
+    /// 功能名：重算依赖关系。适用条件：可读序列中出现派生项。
+    /// 子功能：用不同来源统计复用，只有可读路径共有的前提继承关键等级。不适用条件：不衡量事实可信度。
+    fn dependencies(&mut self, v: &View, rows: &[&crate::view::Row], ready: &crate::view::Keys) {
+        let mut users = HashMap::<&str, HashSet<&str>>::new();
+        let mut required = HashMap::new();
+        let mut critical = HashSet::new();
+        for r in rows {
+            let n = &r.note;
+            if essential(n) {
+                critical.insert(r.id());
+            }
+            if r.root() {
+                continue;
+            }
+            let mut common: Option<HashSet<&str>> = None;
+            for path in n["paths"].as_array().unwrap() {
+                let deps = path.as_array().unwrap();
+                if !deps.iter().all(|dep| ready.contains(val(dep))) {
+                    continue;
+                }
+                let keys = deps.iter().map(val).collect::<HashSet<_>>();
+                for &dep in &keys {
+                    if v.row(dep)
+                        .is_ok_and(|row| row.note["source"] != n["source"])
+                    {
+                        users.entry(dep).or_default().insert(val(&n["source"]));
+                    }
+                }
+                if let Some(set) = &mut common {
+                    set.retain(|k| keys.contains(k));
+                } else {
+                    common = Some(keys);
+                }
+            }
+            if let Some(set) = common {
+                required.insert(r.id(), set);
             }
         }
-        if let Some(set) = common {
-            required.insert(r.id(), set);
-        }
-    }
-    let mut pending = critical.iter().copied().collect::<VecDeque<_>>();
-    while let Some(k) = pending.pop_front() {
-        for &dep in required.get(k).into_iter().flatten() {
-            if critical.insert(dep) {
-                pending.push_back(dep);
+        let mut pending = critical.iter().copied().collect::<VecDeque<_>>();
+        while let Some(k) = pending.pop_front() {
+            for &dep in required.get(k).into_iter().flatten() {
+                if critical.insert(dep) {
+                    pending.push_back(dep);
+                }
             }
         }
+        self.grades = rows
+            .iter()
+            .zip(&self.prefix)
+            .map(|(r, (_, novelty))| {
+                let count = users.get(r.id()).map_or(0, HashSet::len);
+                (
+                    r.id().to_owned(),
+                    grade(&r.note, *novelty, count, critical.contains(r.id())),
+                )
+            })
+            .collect();
     }
-    measurements
-        .into_iter()
-        .map(|(r, novelty)| {
-            let count = users.get(r.id()).map_or(0, HashSet::len);
-            (
-                r.id(),
-                grade(&r.note, novelty, count, critical.contains(r.id())),
-            )
-        })
-        .collect()
+}
+
+pub(crate) fn assess(v: &View, event: &str) -> HashMap<String, Grade> {
+    let mut cache = ValueCache::default();
+    cache.evaluate(v, event);
+    cache.grades
 }
 
 pub(crate) type Candidate = (usize, String, Vec<V>);
 
 pub(crate) struct Route<'a> {
     view: &'a View,
-    grades: HashMap<&'a str, Grade>,
+    recent: &'a Recent,
+    grades: &'a HashMap<String, Grade>,
     levels: BTreeMap<String, f64>,
 }
 
 impl<'a> Route<'a> {
-    pub(crate) fn new(view: &'a View, event: &str, recent: &Recent, now: Time) -> Self {
+    pub(crate) fn new(
+        view: &'a View,
+        event: &str,
+        recent: &'a Recent,
+        cache: &'a mut ValueCache,
+        now: Time,
+    ) -> Self {
+        cache.evaluate(view, event);
         Self {
             view,
-            grades: assess(view, event),
+            recent,
+            grades: &cache.grades,
             levels: recent.levels(now),
         }
     }
 
+    fn temperature(&self, id: &str) -> Option<f64> {
+        if self.levels.is_empty() {
+            return None;
+        }
+        let token = self.recent.token(id);
+        self.levels.get(token.as_deref().unwrap_or(id)).copied()
+    }
+
     pub(crate) fn order(&self, id: &str) -> (u8, f64) {
         self.grades.get(id).map_or((0, 0.), |g| {
-            (
-                g.priority.max(1),
-                self.levels.get(id).copied().unwrap_or_default(),
-            )
+            (g.priority.max(1), self.temperature(id).unwrap_or_default())
         })
     }
 
@@ -155,9 +256,8 @@ impl<'a> Route<'a> {
             return json!({"eligibility":"recheck"});
         };
         let heat = self
-            .levels
-            .get(id)
-            .map_or_else(|| json!(0), |n| json!(heat::round(*n)));
+            .temperature(id)
+            .map_or_else(|| json!(0), |n| json!(heat::round(n)));
         let mut info = json!({"grade":g.name(),"reason":g.reason,"heat":heat,
             "eligibility":if hint { "hint" } else { "readable" }});
         if !hint {
@@ -256,5 +356,89 @@ impl<'a> Route<'a> {
             i += 1;
             keep
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Ledger, instant, local_scope};
+
+    const START: &str = "2026-05-01T12:00:00+00:00";
+    fn add(id: &str, event: &str) -> V {
+        json!({"op":"add","note":{"id":id,"title":id,"part":"library","kind":"claim",
+            "body":format!("值班约定 {id}"),"event":event,"source":id,"occurred":START}})
+    }
+
+    /// 功能名：检查五维增量。适用条件：同一批可读原件的重复访问、纯追加及前提撤回。
+    /// 子功能：按实际处理条数对照全量分级，核对新依赖对既有资料的传播。不适用条件：不把运行时间当作工作量。
+    #[test]
+    fn verified_prefix_and_dependency_refresh() {
+        let mut log = Ledger::new(local_scope()).unwrap();
+        let mut cache = ValueCache::default();
+        let mut important = add("c", "画室");
+        important["note"]["paths"] = json!([["a"]]);
+        important["note"]["tags"] = json!(["生存关键"]);
+        let now = instant(START).unwrap();
+        for (index, (changes, count)) in [
+            (vec![add("a", "画室"), add("b", "画室")], 2),
+            (vec![], 0),
+            (vec![add("u", "外部")], 0),
+            (vec![important], 1),
+            (vec![json!({"op":"withdraw","target":"a"})], 1),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if !changes.is_empty() {
+                log.append(
+                    changes,
+                    &log.head.clone(),
+                    &format!("change-{index}"),
+                    START,
+                )
+                .unwrap();
+                cache.invalidate();
+            }
+            let view = View::build(&log, now, now, None, &["library".into()]).unwrap();
+            assert_eq!(cache.evaluate(&view, "画室"), count);
+            assert_eq!(cache.grades, assess(&view, "画室"));
+            if index == 3 {
+                assert_eq!(cache.grades["a"].reason, "critical_dependency");
+            }
+        }
+        assert_eq!(cache.grades.len(), 1);
+        assert!(cache.grades.contains_key("b"));
+    }
+
+    /// 功能名：核对有效期及回拨。适用条件：版本不变的同一读取过程。
+    /// 子功能：跨越截止点后过期，回查先前时刻时重新取得资格。不适用条件：不复用上一次读取的授权。
+    #[test]
+    fn projection_rechecks_time_and_rollback() {
+        let mut log = Ledger::new(local_scope()).unwrap();
+        let mut entry = add("a", "画室");
+        let end = "2026-05-01T12:05:00+00:00";
+        entry["note"]["until"] = end.into();
+        log.append(vec![entry], &log.head.clone(), "t", START)
+            .unwrap();
+        let mut state = Routing::default();
+        let args = json!({"event":"画室","queries":["a"]});
+        for (at, status) in [
+            (START, "found"),
+            (START, "found"),
+            (end, "unknown"),
+            (START, "found"),
+        ] {
+            let result = crate::project::recall_with_recent(
+                &log,
+                &["library".into()],
+                &args,
+                instant(at).unwrap(),
+                None,
+                Some(&mut state),
+            )
+            .unwrap();
+            assert_eq!(result["results"][0]["status"], status);
+        }
     }
 }

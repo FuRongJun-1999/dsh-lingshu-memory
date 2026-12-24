@@ -267,8 +267,9 @@ fn recent(a: &V) -> Result<Keys> {
 }
 
 #[derive(Default)]
-struct Window {
+pub(crate) struct Window {
     view: Option<View>,
+    subject: Option<String>,
     expires: Option<Time>,
     changes: usize,
     hint: Option<String>,
@@ -283,20 +284,48 @@ impl Window {
     }
     fn snapshot(&mut self, log: &Ledger, p: &Policy, at: Time, cost: &mut Cost) -> Result<()> {
         check(log.scope == p.scope, "scope")?;
+        if self.refresh(log, &p.parts, p.subject.as_deref(), at, cost.max_changes)? {
+            cost.reused = true;
+        } else {
+            cost.projected = self.changes;
+        }
+        Ok(())
+    }
+
+    /// 功能名：复用同一时间窗的个人投影。适用条件：调用者已绑定部件和文件账本。
+    /// 子功能：标明是否复用，供增量评分判断是否重查可读前缀。不适用条件：不代替交付前核验。
+    pub(crate) fn personal(
+        &mut self,
+        log: &Ledger,
+        parts: &[String],
+        at: Time,
+    ) -> Result<(&View, bool)> {
+        let reused = self.refresh(log, parts, None, at, usize::MAX)?;
+        Ok((self.view.as_ref().ok_or("scope")?, reused))
+    }
+
+    fn refresh(
+        &mut self,
+        log: &Ledger,
+        parts: &[String],
+        subject: Option<&str>,
+        at: Time,
+        max_changes: usize,
+    ) -> Result<bool> {
         if self.covers(at)
+            && self.subject.as_deref() == subject
             && self
                 .view
                 .as_ref()
-                .is_some_and(|v| v.head == log.head && v.parts == p.parts)
+                .is_some_and(|v| v.head == log.head && v.scope == log.scope && v.parts == parts)
         {
-            check(self.changes <= cost.max_changes, "input_budget")?;
-            cost.reused = true;
+            check(self.changes <= max_changes, "input_budget")?;
             let v = self.view.as_mut().unwrap();
             v.at = at;
             v.known = at;
-            return Ok(());
+            return Ok(true);
         }
-        check(log.commits.len() <= cost.max_changes, "input_budget")?;
+        check(log.commits.len() <= max_changes, "input_budget")?;
         let mut count = 0;
         let mut end = None;
         let mut boundary = |t: Time| {
@@ -307,7 +336,7 @@ impl Window {
         for b in &log.commits {
             let rows = array(&b["changes"])?;
             count += rows.len();
-            check(count <= cost.max_changes, "input_budget")?;
+            check(count <= max_changes, "input_budget")?;
             let t = instant(string(&b["known"])?)?;
             if t > at {
                 boundary(t);
@@ -321,14 +350,14 @@ impl Window {
                 }
             }
         }
-        cost.projected = count;
         *self = Self {
-            view: Some(View::build(log, at, at, p.subject.as_deref(), &p.parts)?),
+            view: Some(View::build(log, at, at, subject, parts)?),
+            subject: subject.map(str::to_owned),
             expires: end,
             changes: count,
             ..Self::default()
         };
-        Ok(())
+        Ok(false)
     }
 }
 

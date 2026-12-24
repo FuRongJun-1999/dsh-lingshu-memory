@@ -2,13 +2,12 @@
 use crate::{
     Ledger, Result, check, checklist,
     codec::*,
-    heat::Recent,
     ledger::references,
     reading::{line, number},
     review::{self, Resolver},
     search::{Query, clean},
     turns::Source,
-    value_route::Route,
+    value_route::{Route, Routing},
     verification,
     view::{Keys, View},
 };
@@ -221,7 +220,7 @@ pub(crate) fn recall_with_recent(
     args: &V,
     now: Time,
     mut resolve: Option<&mut Resolver<'_>>,
-    recent: Option<&Recent>,
+    recent: Option<&mut Routing>,
 ) -> Result<V> {
     check(text(&args["event"], 96), "scope")?;
     source.active()?;
@@ -237,7 +236,17 @@ pub(crate) fn recall_with_recent(
     check(recent.is_none() || resolve.is_none(), "options")?;
     let log = source.full()?;
     check(&log.scope == source.scope(), "scope")?;
-    let v = View::build(&log, now, now, None, parts)?;
+    let single;
+    let (v, ranking) = if let Some(state) = recent {
+        let (view, reused) = state.window.personal(&log, parts, now)?;
+        if !reused {
+            state.cache.invalidate();
+        }
+        (view, Some((&state.recent, &mut state.cache)))
+    } else {
+        single = View::build(&log, now, now, None, parts)?;
+        (&single, None)
+    };
     let results = queries
         .iter()
         .map(|q| json!({"query":q,"status":"budget"}))
@@ -250,14 +259,14 @@ pub(crate) fn recall_with_recent(
     let mut candidates = vec![];
     let mut excerpts = vec![];
     for (i, q) in queries.iter().enumerate() {
-        let hit = lookup(&log, &v, event, q, limit, &mut resolve)?;
+        let hit = lookup(&log, v, event, q, limit, &mut resolve)?;
         if let Some(target) = hit.target {
             candidates.push((i, target, hit.sources))
         } else {
             packet["results"][i]["status"] = hit.status.into();
             if hit.status == "unknown"
                 && resolve.is_none()
-                && let Some(item) = excerpt(&v, event, q)?
+                && let Some(item) = excerpt(v, event, q)?
             {
                 excerpts.push((i, item))
             }
@@ -283,9 +292,9 @@ pub(crate) fn recall_with_recent(
         }
         return Ok(packet);
     }
-    let route = recent
+    let route = ranking
         .filter(|_| show || !candidates.is_empty())
-        .map(|recent| Route::new(&v, event, recent, now));
+        .map(|(recent, cache)| Route::new(v, event, recent, cache, now));
     if let Some(route) = &route {
         route.choose(&mut candidates, &packet, limit);
     }
@@ -316,7 +325,7 @@ pub(crate) fn recall_with_recent(
     }
     if array(&packet["sources"])?.is_empty() {
         if show {
-            titles(&v, event, &mut packet, limit, route.as_ref())
+            titles(v, event, &mut packet, limit, route.as_ref())
         }
     } else if let Some(route) = route {
         route.explain(&mut packet, &[], limit)

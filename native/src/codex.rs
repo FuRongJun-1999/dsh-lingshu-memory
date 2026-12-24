@@ -1,11 +1,12 @@
-//! 单一只读工具的宿主绑定。启动后不允许消息切换工作区、事项、部件或权限。
+//! 单一读取工具的宿主绑定。启动后不允许消息切换工作区、事项、部件、热度目录或权限。
 use crate::{
-    Journal, Result, check,
+    Journal, Ledger, Result, check,
     codec::*,
     heat::Recent,
     mcp::{self, DEFINITIONS},
     project::{self, MAX_KEY_LENGTH, MAX_KEYS},
     session::all_parts,
+    value_route::Routing,
     view::View,
     workflow::{Outcome, Task},
 };
@@ -21,7 +22,8 @@ pub struct Reader {
     name: &'static str,
     label: &'static str,
     limit: usize,
-    recent: Option<Recent>,
+    routing: Option<Routing>,
+    cached: Option<Ledger>,
 }
 const BINDINGS: [(&str, &str); 4] = [
     ("checklist", "check_handoff"),
@@ -47,6 +49,7 @@ impl Reader {
             .collect::<Vec<_>>();
         let show = boolean(&args, "show_titles", false)?;
         let route = boolean(&args, "value_route", false)?;
+        check(args["heat_dir"].is_null() || route, "heat_dir")?;
         let include = boolean(&args, "include_inputs", false)?;
         let questions = boolean(&args, "questions", false)?;
         check(
@@ -71,15 +74,31 @@ impl Reader {
             checkpoint.is_none_or(|h| log.includes(h)),
             "history_changed",
         )?;
+        let recent = if !args["heat_dir"].is_null() {
+            Some(Recent::bind(
+                Path::new(string(&args["heat_dir"])?),
+                &db,
+                string(&args["event"])?,
+                &parts,
+                show,
+                checkpoint,
+            )?)
+        } else {
+            route.then(Recent::default)
+        };
         Ok(Self {
             store: db,
-            head: log.head,
+            head: log.head.clone(),
             parts,
             args,
             name,
             label,
             limit,
-            recent: route.then(Recent::default),
+            routing: recent.map(|recent| Routing {
+                recent,
+                ..Default::default()
+            }),
+            cached: route.then_some(log),
         })
     }
     pub fn name(&self) -> &'static str {
@@ -95,10 +114,14 @@ impl Reader {
             schema["properties"]["queries"] = json!({"type":"array","minItems":usize::from(self.label!="titles"),"maxItems":MAX_KEYS,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":MAX_KEY_LENGTH}})
         }
         let mut description = val(&DEFINITIONS["reader"][self.label]).to_owned();
-        if self.recent.is_some() {
-            description.push_str("额度不足优先关键资料与完整依据。可选 routing 对应 title_hints 或 results 的顺序。grade 是重要度，heat 是当前进程的近期调阅热度，readable 只表示可读，不能推断已独立核实。");
+        let persistent = !self.args["heat_dir"].is_null();
+        if self.routing.is_some() {
+            description.push_str("额度不足优先关键资料与完整依据。可选 routing 对应 title_hints 或 results 的顺序。grade 是重要度，heat 是近期调阅热度，readable 只表示可读，不能推断已独立核实。");
+            if persistent {
+                description.push_str("仅在库外记录命中版本摘要和时间，供同范围后续会话排序。");
+            }
         }
-        json!({"name":self.name,"description":description,"inputSchema":schema,"annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}})
+        json!({"name":self.name,"description":description,"inputSchema":schema,"annotations":{"readOnlyHint":!persistent,"destructiveHint":false,"openWorldHint":false}})
     }
 
     pub fn batch(&mut self, args: &V, now: Time) -> Result<V> {
@@ -110,12 +133,19 @@ impl Reader {
             },
             "queries",
         )?;
-        let log = self.store.read()?;
+        // 发布点只用于选取已验快照，不能取代交付前对整库原件的复读。
+        let log = match self.cached.take() {
+            Some(log) if self.store.published_head().as_ref() == Some(&log.head) => log,
+            _ => self.store.read()?,
+        };
         check(log.includes(&self.head), "history_changed")?;
         self.head = log.head.clone();
         let a = &self.args;
         let mut options = json!({"event":a["event"],"max_bytes":self.limit});
         let packet = if self.name == "recall" {
+            if let Some(state) = &mut self.routing {
+                state.recent.reload(&log, now)?;
+            }
             options["queries"] = args["queries"].clone();
             options["show_titles"] = (self.label == "titles").into();
             project::recall_with_recent(
@@ -124,7 +154,7 @@ impl Reader {
                 &options,
                 now,
                 None,
-                self.recent.as_ref(),
+                self.routing.as_mut(),
             )?
         } else {
             let view = View::build(&log, now, now, None, &self.parts)?;
@@ -165,8 +195,9 @@ impl Reader {
             }
         };
         check(self.store.read()?.head == log.head, "stale_snapshot")?;
-        if let Some(recent) = &mut self.recent {
-            recent.observe(&packet, now);
+        if let Some(state) = &mut self.routing {
+            state.recent.observe(&log, &packet, now)?;
+            self.cached = Some(log);
         }
         Ok(packet)
     }
@@ -237,6 +268,9 @@ impl Reader {
             if args[k] == true {
                 command.push(flag.into())
             }
+        }
+        if let Some(dir) = args["heat_dir"].as_str() {
+            command.extend(["--heat-dir".into(), dir.into()]);
         }
         let exe = executable.to_str().ok_or("options")?;
         let mut servers = vec![("lingshu_studio", command, self.name)];
