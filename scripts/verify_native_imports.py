@@ -6,7 +6,13 @@ import subprocess
 import sys
 import tempfile
 
-from verify_native_workflows import ROOT, canonical
+if not __debug__:
+    raise SystemExit("请启用断言后再运行原生互验")
+
+if __package__:
+    from .verify_native_workflows import ROOT, canonical
+else:
+    from verify_native_workflows import ROOT, canonical
 from test_graph_stage import GraphStage
 from test_legacy_import import SourceCopy, Transfers
 from test_legacy_handoff import HandoffChecks

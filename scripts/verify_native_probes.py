@@ -5,7 +5,7 @@ import unittest
 from verify_native_workflows import ROOT, TraceResult, current, canonical, builtins, MemoryStore
 from lingshu.kernel import View
 from lingshu.plugins import (assets, attention, changes, evidence_skill, inquiry, knowledge,
-                             levels, learning, reconstruction, event_tree)
+                             levels, reconstruction, event_tree)
 
 TESTS = ("test_lingshu_assets", "test_lingshu_attention", "test_lingshu_changes",
          "test_lingshu_levels", "test_lingshu_inquiry", "test_lingshu_knowledge",

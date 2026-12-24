@@ -6,7 +6,13 @@ from pathlib import Path
 import subprocess
 import sys
 
-from verify_native_workflows import ROOT, canonical
+if not __debug__:
+    raise SystemExit("请启用断言后再运行原生互验")
+
+if __package__:
+    from .verify_native_workflows import canonical
+else:
+    from verify_native_workflows import canonical
 from test_dsh_mcp import PrivateDiary, PublishedDiaries
 from test_dsh_receipt import Isolation, authority
 from lingshu.adapters import issued_access

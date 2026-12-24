@@ -5,7 +5,14 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from verify_native_workflows import ROOT, canonical
+
+if not __debug__:
+    raise SystemExit("请启用断言后再运行原生互验")
+
+if __package__:
+    from .verify_native_workflows import canonical
+else:
+    from verify_native_workflows import canonical
 from test_markdown_migration import ManagedMigration
 from test_managed_records import table
 from lingshu.adapters import issued_access, record_index
