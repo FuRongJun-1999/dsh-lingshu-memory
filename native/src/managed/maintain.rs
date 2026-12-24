@@ -47,10 +47,11 @@ impl Doc {
         Ok(id)
     }
 }
+/// 功能名：检查单条历史版本。适用条件：已确定记录身份和存储格式。
+/// 子功能：只对有原件目录的版本解析指针并复核投影。不适用条件：不从缺失的文件猜测正文。
 fn verify_revision(
     docs: &mut Documents,
-    home: &Path,
-    md: bool,
+    originals: Option<&Path>,
     id: &V,
     raw: String,
     version: &str,
@@ -58,7 +59,7 @@ fn verify_revision(
     pointer: &mut V,
 ) -> Result<(V, String)> {
     let mut stored = documents::decode(&V::String(raw))?;
-    let event = if md {
+    let event = if let Some(home) = originals {
         let mut event = stored.clone();
         event.as_object_mut().unwrap().remove("projection");
         docs.resolve(home, id, &mut event)?;
@@ -100,7 +101,7 @@ fn verify_revision(
         "review",
     )?;
     let text = folded(&event)?;
-    if md {
+    if originals.is_some() {
         documents::projection(id, &mut stored, version, &text)?
     }
     Ok((event, text))
@@ -176,8 +177,7 @@ fn inspect(t: &mut Transaction, rebuild: bool, converting: bool) -> Result<V> {
             let version = row.get::<_, String>(1).db()?;
             let (event, text) = verify_revision(
                 &mut t.docs,
-                t.home,
-                t.markdown,
+                t.markdown.then_some(t.home),
                 &id,
                 row.get(2).db()?,
                 &version,

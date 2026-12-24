@@ -187,7 +187,7 @@ impl Filing {
         });
         let mut remove = None;
         for (i, item) in self.objects.iter_mut().enumerate() {
-            ui.push_id(&item.fresh.clone(), |ui| {
+            ui.push_id(item.fresh.clone(), |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(format!("{} {}", cat("object"), i + 1));
                     item.draw(ui, &options["object"], "object");

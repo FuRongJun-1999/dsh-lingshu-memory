@@ -86,6 +86,8 @@ fn blank(status: &str) -> V {
     json!({"status":status,"payload":"","bytes_used":0,"tokens_used":null,"head":null})
 }
 
+type TokenMeter<'a> = dyn FnMut(&str) -> Result<usize> + 'a;
+
 /// 功能名：核对明确题名或原文字词。适用条件：调用方已限定授权范围及视图时点。
 /// 子功能：区分已撤回、历史缺口与争议复核，返回完整可引用原文。不适用条件：不进行跨事项自动推断或授予执行权。
 pub fn prepare(
@@ -93,7 +95,7 @@ pub fn prepare(
     a: &V,
     max_bytes: usize,
     max_tokens: Option<usize>,
-    mut meter: Option<&mut dyn FnMut(&str) -> Result<usize>>,
+    mut meter: Option<&mut TokenMeter<'_>>,
 ) -> Result<V> {
     let event = val(&a["event"]);
     let mode = a.get("mode").map_or("current", val);

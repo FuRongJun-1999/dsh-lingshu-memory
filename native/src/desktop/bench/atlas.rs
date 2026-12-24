@@ -249,11 +249,10 @@ impl Board {
         let start = end.checked_sub_days(Days::new(n - 1)).unwrap_or(end);
         let mut bins = vec![[0usize; 4]; n as usize];
         for row in rows {
-            if let Ok(day) = when(&row["time"]).parse::<NaiveDate>() {
-                if let Some(a) = bins.get_mut(day.signed_duration_since(start).num_days() as usize)
-                {
-                    a[index(row)] += 1
-                }
+            if let Ok(day) = when(&row["time"]).parse::<NaiveDate>()
+                && let Some(a) = bins.get_mut(day.signed_duration_since(start).num_days() as usize)
+            {
+                a[index(row)] += 1
             }
         }
         let max = bins
@@ -361,10 +360,11 @@ impl Board {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
-        if !self.target.is_empty() && self.form.get("event").is_empty() {
-            if let Some(r) = app.desk.card(&self.target) {
-                self.form.set("event", s(&r["event"]))
-            }
+        if !self.target.is_empty()
+            && self.form.get("event").is_empty()
+            && let Some(r) = app.desk.card(&self.target)
+        {
+            self.form.set("event", s(&r["event"]))
         }
         let base = ordered
             .iter()

@@ -308,7 +308,7 @@ pub(crate) fn suggest(v: &View, a: &V) -> Result<V> {
             )
             || !r.confirmed()
             || n["complete"] != true
-            || array(&n["against"])?.len() > 0
+            || !array(&n["against"])?.is_empty()
             || !matches!(kind, "withdraw" | "challenge") && !r.root()
             || contact.is_some_and(|k| !contact_target(n, k, &phrase))
         {

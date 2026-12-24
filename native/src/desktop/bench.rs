@@ -962,6 +962,322 @@ pub(crate) fn choose_record(
     changed
 }
 
+impl Fields {
+    fn integer(&mut self, ui: &mut Ui, k: &str, label: &str, default: u64, max: u64) -> bool {
+        let mut n = self.get(k).parse().unwrap_or(default);
+        ui.label(label);
+        let changed = ui.add(DragValue::new(&mut n).range(0..=max)).changed();
+        self.set(k, n.to_string());
+        changed
+    }
+    fn count(&self, k: &str) -> u64 {
+        self.get(k).parse().unwrap_or_default()
+    }
+    fn check(&mut self, ui: &mut Ui, k: &str, text: &str) -> bool {
+        let mut on = self.checked(k);
+        let changed = ui.checkbox(&mut on, text).changed();
+        if changed {
+            self.toggle(k, on)
+        }
+        changed
+    }
+    fn input(&mut self, ui: &mut Ui, key: &str, msg: &str, hint: &str) -> Response {
+        let response = ui
+            .horizontal(|ui| {
+                ui.add_sized([110., 29.], Label::new(msg));
+                field(ui, key, self.val(key), hint)
+            })
+            .inner;
+        if response.changed() {
+            self.typed.insert(key.to_owned());
+        }
+        response
+    }
+    fn memo(&mut self, ui: &mut Ui, k: &str, hint: &str, lines: usize) -> Response {
+        let response = ui.add(
+            TextEdit::multiline(self.val(k))
+                .id_salt(k)
+                .hint_text(hint)
+                .desired_width(f32::INFINITY)
+                .desired_rows(lines)
+                .margin(Margin::symmetric(11, 9)),
+        );
+        if response.changed() {
+            self.typed.insert(k.to_owned());
+        }
+        response
+    }
+}
+fn many_records(
+    ui: &mut Ui,
+    d: &Reader,
+    key: &str,
+    selected: &mut Vec<String>,
+    rows: &[&V],
+    min: usize,
+    max: usize,
+) -> bool {
+    let mut remove = None;
+    for (i, k) in selected.iter().enumerate() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!(
+                "{}   {}",
+                i + 1,
+                d.card(k).map_or(k.as_str(), title)
+            ));
+            if selected.len() > min && ui.small_button(cat("remove")).clicked() {
+                remove = Some(i)
+            }
+        });
+    }
+    let mut changed = false;
+    if let Some(i) = remove {
+        selected.remove(i);
+        changed = true
+    }
+    if selected.len() < max {
+        let rest = rows
+            .iter()
+            .copied()
+            .filter(|c| !selected.iter().any(|k| c["id"] == *k))
+            .collect::<Vec<_>>();
+        if !rest.is_empty() {
+            let mut key_id = String::new();
+            if choose_record(ui, key, &mut key_id, &rest, false) {
+                selected.push(key_id);
+                changed = true
+            }
+        }
+    }
+    changed
+}
+fn record_text(ui: &mut Ui, t: Paint, text: &str, size: f32) {
+    let mut job = text::LayoutJob::simple(text.to_owned(), song(size), t.ink, ui.available_width());
+    for section in &mut job.sections {
+        section.format.line_height = Some(size * 1.7)
+    }
+    ui.add(Label::new(job).wrap().selectable(true));
+}
+fn language(group: &str, k: &str) -> &'static str {
+    s(&DATA["desktop"]["trustLabels"][group][k])
+}
+pub(crate) fn trust_text(group: &str, k: &str) -> &'static str {
+    let found = language(group, k);
+    if found.is_empty() {
+        label("statuses", k)
+    } else {
+        found
+    }
+}
+
+fn words(page: &str, group: &str, k: &str) -> &'static str {
+    s(&DATA[page][group][k])
+}
+fn tool_error(code: &str) -> &'static str {
+    for (p, k) in [
+        ("job", "errors"),
+        ("episode", "messages"),
+        ("eventTree", "errors"),
+        ("checklist", "warnings"),
+    ] {
+        if let Some(msg) = DATA[p][k][code].as_str() {
+            return msg;
+        }
+    }
+    let msg = label("errors", code);
+    if msg.is_empty() { tr(code) } else { msg }
+}
+fn member(set: &V, k: &str) -> bool {
+    items(set).iter().any(|v| v == k)
+}
+fn by_id<'a>(rows: &'a V, key: &str) -> Option<&'a V> {
+    items(rows).iter().find(|v| v["id"] == key)
+}
+fn tags(ui: &mut Ui, mode: &mut String, pairs: &[(&str, &str)]) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        for &(k, v) in pairs {
+            if ui
+                .selectable_label(*mode == k, RichText::new(v).font(bold(14.)))
+                .clicked()
+                && *mode != k
+            {
+                *mode = k.into();
+                changed = true
+            }
+        }
+    });
+    changed
+}
+impl Fields {
+    fn optional(&self, k: &str) -> V {
+        match self.get(k).trim() {
+            "" => V::Null,
+            v => json!(v),
+        }
+    }
+    fn load(&mut self, data: &V, keys: &[&str]) {
+        for &k in keys {
+            self.set(k, s(&data[k]));
+        }
+    }
+    fn options(&mut self, ui: &mut Ui, k: &str, opts: &[(&str, &str)], hint: &str) -> bool {
+        choose(ui, k, self.val(k), opts, hint)
+    }
+    fn sample(&mut self, ui: &mut Ui, t: Paint, k: &str, caption_key: &str) -> Result<()> {
+        ui.label(tr(caption_key));
+        caption(ui, t, tr("sampleHelp"));
+        if ui.button(tr("pickSample")).clicked()
+            && let Some(p) = rfd::FileDialog::new()
+                .set_title(tr(caption_key))
+                .pick_file()
+        {
+            self.set(k, "");
+            self.set(k, lingshu_native::sample_file(&p)?);
+        }
+        if !self.get(k).is_empty() {
+            ui.add(Label::new(self.get(k)).wrap().selectable(true));
+        }
+        Ok(())
+    }
+    fn batch<'a, T>(&mut self, ui: &mut Ui, t: Paint, k: &str, rows: &'a [T], n: usize) -> &'a [T] {
+        let mut start = self.offset(k, rows.len());
+        if pager(ui, t, &mut start, n, rows.len()) {
+            self.set(k, start.to_string())
+        }
+        &rows[start..(start + n).min(rows.len())]
+    }
+    fn unique(
+        &mut self,
+        ui: &mut Ui,
+        k: &str,
+        values: impl IntoIterator<Item = impl AsRef<str>>,
+        any: &str,
+    ) -> bool {
+        let opts = values
+            .into_iter()
+            .filter(|v| !v.as_ref().is_empty())
+            .map(|v| v.as_ref().to_string())
+            .collect::<BTreeSet<_>>();
+        let opts = std::iter::once(("", any))
+            .chain(opts.iter().map(|v| (v.as_str(), v.as_str())))
+            .collect::<Vec<_>>();
+        self.options(ui, k, &opts, any)
+    }
+}
+impl Board {
+    fn switch_mode(&mut self, name: &str) {
+        self.mode = name.into();
+        self.error = None;
+        self.generation += 1
+    }
+    fn confirm_input(&mut self, q: &V, warning: &str) -> bool {
+        if warning.is_empty() || self.output["confirm"] == *q {
+            self.output = V::Null;
+            true
+        } else {
+            self.output = json!({"confirm":q,"warning":warning});
+            false
+        }
+    }
+    fn confirm_hint(&self, ui: &mut Ui, t: Paint) {
+        if let Some(msg) = self.output["warning"].as_str() {
+            ui.colored_label(
+                t.accent("contacts"),
+                format!("{}  {}", msg, tr("confirmAgain")),
+            );
+        }
+    }
+}
+
+impl Fields {
+    fn list_load(&mut self, k: &str, rows: &V, keys: &[&str]) {
+        self.set(k, items(rows).len().to_string());
+        for (i, row) in items(rows).iter().enumerate() {
+            for key in keys {
+                self.set(&format!("{k}-{i}-{key}"), s(&row[*key]))
+            }
+        }
+    }
+    fn line_value(&self, k: &str, i: usize, name: &str) -> &str {
+        self.get(&format!("{k}-{i}-{name}"))
+    }
+    fn list_values(&self, k: &str, names: &[&str]) -> Vec<V> {
+        (0..self.count(k) as usize)
+            .map(|i| {
+                let mut value = json!({});
+                for key in names {
+                    value[*key] = json!(self.line_value(k, i, key).trim())
+                }
+                value
+            })
+            .collect()
+    }
+    fn line_add(&mut self, k: &str, names: &[&str], initial: &str) {
+        let index = self.count(k);
+        for (i, name) in names.iter().enumerate() {
+            self.set(
+                &format!("{k}-{index}-{name}"),
+                if i == 0 { initial } else { "" },
+            )
+        }
+        self.set(k, (index + 1).to_string())
+    }
+    fn line_remove(&mut self, k: &str, names: &[&str], index: usize) {
+        let n = self.count(k) as usize;
+        if index >= n {
+            return;
+        }
+        for i in index..n - 1 {
+            for key in names {
+                self.set(
+                    &format!("{k}-{i}-{key}"),
+                    self.line_value(k, i + 1, key).to_string(),
+                )
+            }
+        }
+        self.set(k, (n - 1).to_string())
+    }
+}
+fn json_preview(ui: &mut Ui, app: &mut Studio, k: &str, v: &V) {
+    let text = serde_json::to_string_pretty(v).unwrap_or_default();
+    if main_btn(ui, app.t, tr(k)).clicked() {
+        ui.ctx().copy_text(text.clone());
+        app.say(tr("clipboard"))
+    }
+    ScrollArea::vertical()
+        .id_salt(k)
+        .max_height(389.)
+        .show(ui, |ui| {
+            ui.add(
+                Label::new(RichText::new(&text).monospace().size(13.5))
+                    .wrap()
+                    .selectable(true),
+            );
+        });
+}
+
+impl Board {
+    pub(super) fn after_draft(&mut self, d: &Reader) {
+        self.reset(d);
+        match self.page {
+            "notebook" => {
+                if let Some(sid) = d.detail["filing"]["session"]["id"].as_str() {
+                    self.set_book(sid);
+                    self.mode = "log".into();
+                }
+            }
+            "episodes" if d.detail["card"]["kind"] == "trial" => {
+                self.form = Fields::default();
+                self.target = d.id().into();
+                self.mode.clear();
+                self.incoming = json!({"created":true})
+            }
+            _ => (),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1457,322 +1773,6 @@ mod tests {
                     assert_eq!(a.bench.as_ref().unwrap().error, None, "{k}");
                 }
             }
-        }
-    }
-}
-
-impl Fields {
-    fn integer(&mut self, ui: &mut Ui, k: &str, label: &str, default: u64, max: u64) -> bool {
-        let mut n = self.get(k).parse().unwrap_or(default);
-        ui.label(label);
-        let changed = ui.add(DragValue::new(&mut n).range(0..=max)).changed();
-        self.set(k, n.to_string());
-        changed
-    }
-    fn count(&self, k: &str) -> u64 {
-        self.get(k).parse().unwrap_or_default()
-    }
-    fn check(&mut self, ui: &mut Ui, k: &str, text: &str) -> bool {
-        let mut on = self.checked(k);
-        let changed = ui.checkbox(&mut on, text).changed();
-        if changed {
-            self.toggle(k, on)
-        }
-        changed
-    }
-    fn input(&mut self, ui: &mut Ui, key: &str, msg: &str, hint: &str) -> Response {
-        let response = ui
-            .horizontal(|ui| {
-                ui.add_sized([110., 29.], Label::new(msg));
-                field(ui, key, self.val(key), hint)
-            })
-            .inner;
-        if response.changed() {
-            self.typed.insert(key.to_owned());
-        }
-        response
-    }
-    fn memo(&mut self, ui: &mut Ui, k: &str, hint: &str, lines: usize) -> Response {
-        let response = ui.add(
-            TextEdit::multiline(self.val(k))
-                .id_salt(k)
-                .hint_text(hint)
-                .desired_width(f32::INFINITY)
-                .desired_rows(lines)
-                .margin(Margin::symmetric(11, 9)),
-        );
-        if response.changed() {
-            self.typed.insert(k.to_owned());
-        }
-        response
-    }
-}
-fn many_records(
-    ui: &mut Ui,
-    d: &Reader,
-    key: &str,
-    selected: &mut Vec<String>,
-    rows: &[&V],
-    min: usize,
-    max: usize,
-) -> bool {
-    let mut remove = None;
-    for (i, k) in selected.iter().enumerate() {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(format!(
-                "{}   {}",
-                i + 1,
-                d.card(k).map_or(k.as_str(), title)
-            ));
-            if selected.len() > min && ui.small_button(cat("remove")).clicked() {
-                remove = Some(i)
-            }
-        });
-    }
-    let mut changed = false;
-    if let Some(i) = remove {
-        selected.remove(i);
-        changed = true
-    }
-    if selected.len() < max {
-        let rest = rows
-            .iter()
-            .copied()
-            .filter(|c| !selected.iter().any(|k| c["id"] == *k))
-            .collect::<Vec<_>>();
-        if !rest.is_empty() {
-            let mut key_id = String::new();
-            if choose_record(ui, key, &mut key_id, &rest, false) {
-                selected.push(key_id);
-                changed = true
-            }
-        }
-    }
-    changed
-}
-fn record_text(ui: &mut Ui, t: Paint, text: &str, size: f32) {
-    let mut job = text::LayoutJob::simple(text.to_owned(), song(size), t.ink, ui.available_width());
-    for section in &mut job.sections {
-        section.format.line_height = Some(size * 1.7)
-    }
-    ui.add(Label::new(job).wrap().selectable(true));
-}
-fn language(group: &str, k: &str) -> &'static str {
-    s(&DATA["desktop"]["trustLabels"][group][k])
-}
-pub(crate) fn trust_text(group: &str, k: &str) -> &'static str {
-    let found = language(group, k);
-    if found.is_empty() {
-        label("statuses", k)
-    } else {
-        found
-    }
-}
-
-fn words(page: &str, group: &str, k: &str) -> &'static str {
-    s(&DATA[page][group][k])
-}
-fn tool_error(code: &str) -> &'static str {
-    for (p, k) in [
-        ("job", "errors"),
-        ("episode", "messages"),
-        ("eventTree", "errors"),
-        ("checklist", "warnings"),
-    ] {
-        if let Some(msg) = DATA[p][k][code].as_str() {
-            return msg;
-        }
-    }
-    let msg = label("errors", code);
-    if msg.is_empty() { tr(code) } else { msg }
-}
-fn member(set: &V, k: &str) -> bool {
-    items(set).iter().any(|v| v == k)
-}
-fn by_id<'a>(rows: &'a V, key: &str) -> Option<&'a V> {
-    items(rows).iter().find(|v| v["id"] == key)
-}
-fn tags(ui: &mut Ui, mode: &mut String, pairs: &[(&str, &str)]) -> bool {
-    let mut changed = false;
-    ui.horizontal_wrapped(|ui| {
-        for &(k, v) in pairs {
-            if ui
-                .selectable_label(*mode == k, RichText::new(v).font(bold(14.)))
-                .clicked()
-                && *mode != k
-            {
-                *mode = k.into();
-                changed = true
-            }
-        }
-    });
-    changed
-}
-impl Fields {
-    fn optional(&self, k: &str) -> V {
-        match self.get(k).trim() {
-            "" => V::Null,
-            v => json!(v),
-        }
-    }
-    fn load(&mut self, data: &V, keys: &[&str]) {
-        for &k in keys {
-            self.set(k, s(&data[k]));
-        }
-    }
-    fn options(&mut self, ui: &mut Ui, k: &str, opts: &[(&str, &str)], hint: &str) -> bool {
-        choose(ui, k, self.val(k), opts, hint)
-    }
-    fn sample(&mut self, ui: &mut Ui, t: Paint, k: &str, caption_key: &str) -> Result<()> {
-        ui.label(tr(caption_key));
-        caption(ui, t, tr("sampleHelp"));
-        if ui.button(tr("pickSample")).clicked()
-            && let Some(p) = rfd::FileDialog::new()
-                .set_title(tr(caption_key))
-                .pick_file()
-        {
-            self.set(k, "");
-            self.set(k, lingshu_native::sample_file(&p)?);
-        }
-        if !self.get(k).is_empty() {
-            ui.add(Label::new(self.get(k)).wrap().selectable(true));
-        }
-        Ok(())
-    }
-    fn batch<'a, T>(&mut self, ui: &mut Ui, t: Paint, k: &str, rows: &'a [T], n: usize) -> &'a [T] {
-        let mut start = self.offset(k, rows.len());
-        if pager(ui, t, &mut start, n, rows.len()) {
-            self.set(k, start.to_string())
-        }
-        &rows[start..(start + n).min(rows.len())]
-    }
-    fn unique(
-        &mut self,
-        ui: &mut Ui,
-        k: &str,
-        values: impl IntoIterator<Item = impl AsRef<str>>,
-        any: &str,
-    ) -> bool {
-        let opts = values
-            .into_iter()
-            .filter(|v| !v.as_ref().is_empty())
-            .map(|v| v.as_ref().to_string())
-            .collect::<BTreeSet<_>>();
-        let opts = std::iter::once(("", any))
-            .chain(opts.iter().map(|v| (v.as_str(), v.as_str())))
-            .collect::<Vec<_>>();
-        self.options(ui, k, &opts, any)
-    }
-}
-impl Board {
-    fn switch_mode(&mut self, name: &str) {
-        self.mode = name.into();
-        self.error = None;
-        self.generation += 1
-    }
-    fn confirm_input(&mut self, q: &V, warning: &str) -> bool {
-        if warning.is_empty() || self.output["confirm"] == *q {
-            self.output = V::Null;
-            true
-        } else {
-            self.output = json!({"confirm":q,"warning":warning});
-            false
-        }
-    }
-    fn confirm_hint(&self, ui: &mut Ui, t: Paint) {
-        if let Some(msg) = self.output["warning"].as_str() {
-            ui.colored_label(
-                t.accent("contacts"),
-                format!("{}  {}", msg, tr("confirmAgain")),
-            );
-        }
-    }
-}
-
-impl Fields {
-    fn list_load(&mut self, k: &str, rows: &V, keys: &[&str]) {
-        self.set(k, items(rows).len().to_string());
-        for (i, row) in items(rows).iter().enumerate() {
-            for key in keys {
-                self.set(&format!("{k}-{i}-{key}"), s(&row[*key]))
-            }
-        }
-    }
-    fn line_value(&self, k: &str, i: usize, name: &str) -> &str {
-        self.get(&format!("{k}-{i}-{name}"))
-    }
-    fn list_values(&self, k: &str, names: &[&str]) -> Vec<V> {
-        (0..self.count(k) as usize)
-            .map(|i| {
-                let mut value = json!({});
-                for key in names {
-                    value[*key] = json!(self.line_value(k, i, key).trim())
-                }
-                value
-            })
-            .collect()
-    }
-    fn line_add(&mut self, k: &str, names: &[&str], initial: &str) {
-        let index = self.count(k);
-        for (i, name) in names.iter().enumerate() {
-            self.set(
-                &format!("{k}-{index}-{name}"),
-                if i == 0 { initial } else { "" },
-            )
-        }
-        self.set(k, (index + 1).to_string())
-    }
-    fn line_remove(&mut self, k: &str, names: &[&str], index: usize) {
-        let n = self.count(k) as usize;
-        if index >= n {
-            return;
-        }
-        for i in index..n - 1 {
-            for key in names {
-                self.set(
-                    &format!("{k}-{i}-{key}"),
-                    self.line_value(k, i + 1, key).to_string(),
-                )
-            }
-        }
-        self.set(k, (n - 1).to_string())
-    }
-}
-fn json_preview(ui: &mut Ui, app: &mut Studio, k: &str, v: &V) {
-    let text = serde_json::to_string_pretty(v).unwrap_or_default();
-    if main_btn(ui, app.t, tr(k)).clicked() {
-        ui.ctx().copy_text(text.clone());
-        app.say(tr("clipboard"))
-    }
-    ScrollArea::vertical()
-        .id_salt(k)
-        .max_height(389.)
-        .show(ui, |ui| {
-            ui.add(
-                Label::new(RichText::new(&text).monospace().size(13.5))
-                    .wrap()
-                    .selectable(true),
-            );
-        });
-}
-
-impl Board {
-    pub(super) fn after_draft(&mut self, d: &Reader) {
-        self.reset(d);
-        match self.page {
-            "notebook" => {
-                if let Some(sid) = d.detail["filing"]["session"]["id"].as_str() {
-                    self.set_book(sid);
-                    self.mode = "log".into();
-                }
-            }
-            "episodes" if d.detail["card"]["kind"] == "trial" => {
-                self.form = Fields::default();
-                self.target = d.id().into();
-                self.mode.clear();
-                self.incoming = json!({"created":true})
-            }
-            _ => (),
         }
     }
 }

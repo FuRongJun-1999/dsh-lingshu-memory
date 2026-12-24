@@ -170,13 +170,14 @@ fn impact(field: &str, r: &V, ap: &V) -> &'static str {
         "none"
     }
 }
+type Branches = (Vec<V>, Vec<Vec<V>>);
 fn branches(
     book: &Register,
     anchor: &Row,
     ap: &V,
     groups: &[&str],
     outing: &Outing,
-) -> Result<Option<(Vec<V>, Vec<Vec<V>>)>> {
+) -> Result<Option<Branches>> {
     let mut choices = book
         .links
         .iter()

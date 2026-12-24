@@ -87,7 +87,8 @@ pub(crate) fn relative(phrase: &str, origin: NaiveDate) -> Option<(NaiveDate, bo
             } else if let Some(c) = full("date.week", phrase) {
                 let extra = if c[1].starts_with('下') { 7 } else { 0 };
                 weekday(&c[2])? as i64 - origin.weekday().num_days_from_monday() as i64 + extra
-            } else if let Some(c) = full("date.end", phrase) {
+            } else {
+                let c = full("date.end", phrase)?;
                 let delta = if c.get(1).is_some_and(|m| m.as_str().starts_with('下')) {
                     2
                 } else {
@@ -100,8 +101,6 @@ pub(crate) fn relative(phrase: &str, origin: NaiveDate) -> Option<(NaiveDate, bo
                         .pred_opt()?,
                     &c[2] != "最后一天",
                 ));
-            } else {
-                return None;
             }
         }
     };
@@ -149,7 +148,7 @@ pub(crate) fn hint(phrase: &V, origin: NaiveDate, marks: &[V]) -> Result<V> {
             all.push((d, mark, false))
         }
         if let Some(c) = &offset
-            && mark["label"] == &c[1]
+            && mark["label"] == c[1]
         {
             let delta = number(&c[4]) * if &c[2] == "后" { 1 } else { -1 };
             all.push((d + Duration::days(delta), mark, c[3].is_empty()))

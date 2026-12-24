@@ -205,7 +205,7 @@ fn option_list(group: &str, empty: Option<&'static str>) -> Vec<(&'static str, &
     v
 }
 impl Board {
-    fn to_edit(&mut self, k: &str, review: bool) {
+    fn open_plan_editor(&mut self, k: &str, review: bool) {
         self.target = k.into();
         self.form.set("open", "");
         self.form.toggle("measure", review);
@@ -437,7 +437,7 @@ impl Board {
             }
         });
         if create {
-            self.to_edit("@new", false);
+            self.open_plan_editor("@new", false);
             return Ok(());
         }
         ui.add_space(6.);
@@ -465,7 +465,7 @@ impl Board {
                         prev = day
                     }
                     if plan_entry(ui, t, r, slot) {
-                        self.to_edit(s(&r["id"]), false)
+                        self.open_plan_editor(s(&r["id"]), false)
                     }
                 }
             }
@@ -496,7 +496,7 @@ impl Board {
                                 }
                                 for &r in self.form.batch(ui, t, &format!("zone{i}"), &group, 20) {
                                     if plan_entry(ui, t, r, None) {
-                                        self.to_edit(s(&r["id"]), false)
+                                        self.open_plan_editor(s(&r["id"]), false)
                                     }
                                 }
                             });
@@ -755,7 +755,7 @@ impl Board {
             );
             caption(ui, t, &format!("{} {}", today.len(), tr("planCount")));
             if create && ui.button(tr("planToday")).clicked() {
-                self.to_edit("@new", false)
+                self.open_plan_editor("@new", false)
             }
         });
         if today.is_empty() {
@@ -769,7 +769,7 @@ impl Board {
                 records = true
             }
             if plan_entry(ui, t, r, slot) {
-                self.to_edit(s(&r["id"]), false)
+                self.open_plan_editor(s(&r["id"]), false)
             }
         }
         ui.add_space(12.);
@@ -789,7 +789,7 @@ impl Board {
         });
         for &r in unscheduled.iter().take(3) {
             if plan_entry(ui, t, r, None) {
-                self.to_edit(s(&r["id"]), false)
+                self.open_plan_editor(s(&r["id"]), false)
             }
         }
     }
@@ -870,7 +870,7 @@ impl Board {
                         self.form.toggle(&format!("fold:{k}"), !fold)
                     }
                     if plan_entry(ui, t, r, None) {
-                        self.to_edit(k, false)
+                        self.open_plan_editor(k, false)
                     }
                 });
             });
@@ -883,7 +883,7 @@ impl Board {
                 let n = if ui.available_width() > 775. { 3 } else { 1 };
                 ui.columns(n, |cols| {
                     if plan_entry(&mut cols[0], t, r, None) {
-                        self.to_edit(s(&r["id"]), false)
+                        self.open_plan_editor(s(&r["id"]), false)
                     }
                     let ui = &mut cols[1 % n];
                     ui.colored_label(zone_color(t, quadrant(r)), zone_title(quadrant(r)));
@@ -918,7 +918,7 @@ impl Board {
                             )
                         }
                         if items(&r["gaps"]).is_empty() && ui.button(tr("planMeasure")).clicked() {
-                            self.to_edit(s(&r["id"]), true)
+                            self.open_plan_editor(s(&r["id"]), true)
                         }
                     }
                 });
@@ -1110,7 +1110,7 @@ impl Board {
                     self.error = None;
                     self.generation += 1
                 } else {
-                    self.to_edit("", false)
+                    self.open_plan_editor("", false)
                 }
                 leave = true
             }
@@ -1220,7 +1220,7 @@ impl Board {
                 .measure_ui(ui, t, &data["units"], true, spec["sha256"].is_string())?;
             if main_btn(ui, t, tr("planReviewSave")).clicked() {
                 self.commit(app, self.form.assess_plan(row)?)?;
-                self.to_edit(s(&row["id"]), false)
+                self.open_plan_editor(s(&row["id"]), false)
             }
             return Ok(());
         }
@@ -1348,7 +1348,7 @@ impl Board {
                 {
                     self.pick_day(d)
                 }
-                self.to_edit("", false)
+                self.open_plan_editor("", false)
             }
         }
         Ok(())

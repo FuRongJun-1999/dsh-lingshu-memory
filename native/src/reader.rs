@@ -101,7 +101,8 @@ impl Reader {
     pub fn page(&mut self, id: &str) -> Result<()> {
         self.tab = id.into();
         self.phrase.clear();
-        self.fill(&self.id().to_owned())
+        let selected = self.id().to_owned();
+        self.fill(&selected)
     }
     pub fn pin(&mut self) {
         let k = self.id().to_owned();
@@ -147,7 +148,7 @@ impl Reader {
                 "pin" => self.pins.contains(k),
                 "home" => c["time"]
                     .as_str()
-                    .is_some_and(|s| self.state["at"] == &s[..10]),
+                    .is_some_and(|s| self.state["at"] == s[..10]),
                 "diary" | "library" | "contacts" => c["part"] == self.tab,
                 _ => true,
             })
