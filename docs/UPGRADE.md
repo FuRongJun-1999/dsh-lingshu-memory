@@ -1,10 +1,10 @@
 # 灵枢 1.0 的安装、升级和回退
 
-[官方门户](https://github.com/FuRongJun-1999/dsh-memory) · [试测包列表](https://github.com/FuRongJun-1999/dsh-memory/releases) · [工程项目](https://github.com/FuRongJun-1999/dsh-lingshu-memory)
+[官方门户](https://github.com/FuRongJun-1999/dsh-memory) · [查看已发布版本](https://github.com/FuRongJun-1999/dsh-memory/releases) · [工程项目](https://github.com/FuRongJun-1999/dsh-lingshu-memory)
 
 ## 第一步　确认实际运行的程序
 
-门户的 `1.0.6.dev12` 仍为本机试测版。**工程主线 `1.0.6.dev13` 已改用独立 Markdown 原件**，开发版安装和转换请直接看[副本升级](MARKDOWN_ORIGINALS.md)。下方安装命令只适用于门户 dev12。程序、个人工作台账本、受管账户和授权签发版本分别管理。安装新版不导入旧数据、不签发权限、不重启 DSH。安装包不含旧影子运行时。
+本页对应 [1.0.6 本机版](RELEASE_NOTES_1.0.6.md)，以官方门户实际可下载的文件为准。`1.0.6.dev12` 把原文放在旧账本中，dev13 起使用独立 Markdown 原件。旧资料请先看[副本升级](MARKDOWN_ORIGINALS.md)。程序、个人工作台账本、受管账户和授权签发版本分别管理。安装新版不导入旧数据、不签发权限、不重启 DSH。安装包不含旧影子运行时。
 
 Windows 便携版解压到一个新目录，运行其中的灵枢程序。桌面包用于个人工作台，DSH 接入请安装 Python 包。两种包都未签名。请从官方发布页校对独立公布的 SHA-256，再核对各文件。
 
@@ -12,22 +12,22 @@ Windows 便携版解压到一个新目录，运行其中的灵枢程序。桌面
 
 ```powershell
 Get-Command lingshu -All -ErrorAction SilentlyContinue
-python -m venv .venv-lingshu12
-$Py = ".\.venv-lingshu12\Scripts\python.exe"
-& $Py -I -m pip install --no-index --no-deps .\lingshu_memory-1.0.6.dev12-py3-none-any.whl
+python -m venv .venv-lingshu106
+$Py = ".\.venv-lingshu106\Scripts\python.exe"
+& $Py -I -m pip install --no-index --no-deps .\lingshu_memory-1.0.6-py3-none-any.whl
 & $Py -I -B -m lingshu --version
 & $Py -I -B -m lingshu studio --open
 ```
 
-在 Linux 把解释器换成 `.venv-lingshu12/bin/python`。未指定资料库时先用练习资料。如果环境内同时装有旧 npm 命令，可用新版独立命令 `lingshu1`，或继续使用完整解释器路径。应显示 `lingshu-memory 1.0.6.dev12`。旧版的同名 dev11 试验包并不都含有相同的功能。
+在 Linux 把解释器换成 `.venv-lingshu106/bin/python`。未指定资料库时先用练习资料。如果环境内同时装有旧 npm 命令，可用新版独立命令 `lingshu1`，或继续使用完整解释器路径。应显示 `lingshu-memory 1.0.6`。需要接入 DSH 或 Codex 时，在同一环境额外安装可选依赖，运行 `& $Py -I -m pip install ".\lingshu_memory-1.0.6-py3-none-any.whl[codex]"`。仅安装基础包不会安装 MCP。
 
 ## 第二步　按目录选升级路线
 
 | 已有资料 | 操作 | 失败或不确定时 |
 |---|---|---|
 | 无资料 | 在练习模式核对示例，再单独初始化空目录 | 不指向已存在的用户目录 |
-| 个人工作台的 journal.json | 停写，完整备份目录。工程版在副本执行 [personal 转换](MARKDOWN_ORIGINALS.md#个人或单范围工作台)，比对摘要、旧版本和撤回，再试新增和重开 | 退出新版，原程序仍使用原目录 |
-| 受管账户的 managed.sqlite3 与授权文件 | 停止全部写端，分别备份完整账户及持有人凭据。工程版由维护者在副本执行 [managed 转换](MARKDOWN_ORIGINALS.md#受管账户)，按[受管手册](MANAGED_MEMORY.md)与[授权台](LOCAL_ACCESS.md)核验。单独安装 MCP 依赖并按[宿主手册](DSH_INSTALLED.md)复验 | 不让旧客户端写新账户，不自动接管或重签 |
+| 个人工作台的 journal.json | 停写，完整备份目录。在副本执行 [personal 转换](MARKDOWN_ORIGINALS.md#个人或单范围工作台)，比对摘要、旧版本和撤回，再试新增和重开 | 退出新版，原程序仍使用原目录 |
+| 受管账户的 managed.sqlite3 与授权文件 | 停止全部写端，分别备份完整账户及持有人凭据。由维护者在副本执行 [managed 转换](MARKDOWN_ORIGINALS.md#受管账户)，按[受管手册](MANAGED_MEMORY.md)与[授权台](LOCAL_ACCESS.md)核验。单独安装 MCP 依赖并按[宿主手册](DSH_INSTALLED.md)复验 | 不让旧客户端写新账户，不自动接管或重签 |
 | 0.12.x 的 md_cg 目录 | 按[旧库迁入](MANAGED_IMPORT.md)先在冻结副本检查归属和读取范围，获准后分批导入、核对、必要时回退 | 未核准记录只供查证，受保护或归属不明的资料继续暂缓 |
 | 早期 1.0 影子库的 store.json 与 manifest.json | 仅支持[冻结脚本的离线摘录](SINGLE_JOURNAL.md)，需受信任的完整工程克隆 | 不启动旧服务，不混放两种格式 |
 | 无法识别或混合布局 | 停止操作，保留副本，提交脱敏反馈 | 不猜测格式，不重新初始化 |

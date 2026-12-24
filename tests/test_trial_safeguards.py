@@ -4,8 +4,11 @@ import ast
 import os
 import subprocess
 import sys
+import tarfile
+import tomllib
 import unittest
 import warnings
+import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -14,12 +17,93 @@ from lingshu.adapters.journal import FileStore, workspace_notice
 from lingshu.kernel import Scope
 from lingshu.studio.session import Session
 from scripts import check_all
-from scripts.trial_release import sha, verify
+from scripts.trial_release import channel, check_packages, sha, verify
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class Safeguards(unittest.TestCase):
+    def test_local_candidate_requires_exact_opt_in(self) -> None:
+        """功能名：确认本机发行候选必须由构建者显式选择。
+        适用条件：工程版本、命令行和桌面入口对应同一份源码。
+        子功能：对照真实版本，区分开发包、候选号错配和跨系列请求。
+        不适用条件：不用于决定是否在门户正式发布。
+        """
+        from lingshu.desktop import TITLE
+
+        package = tomllib.loads((ROOT / "pyproject.toml").read_text("utf8"))["project"]
+        tag = package["version"]
+        reported = subprocess.check_output(
+            [sys.executable, "-B", "-X", "utf8", "-m", "lingshu", "--version"],
+            shell=False,
+            cwd=ROOT,
+            encoding="utf8",
+        ).strip()
+        self.assertEqual(reported, f"{package['name']} {tag}")
+        self.assertIn(f" {tag} ", TITLE)
+        self.assertEqual(channel("1.0.6.dev13", None), "development")
+        self.assertEqual(channel("1.0.6", "1.0.6"), "local")
+        for value, request in (
+            ("1.0.6", None),
+            ("1.0.6", "1.0.5"),
+            ("1.0.6.dev13", "1.0.6.dev13"),
+            ("1.0.06", "1.0.06"),
+            ("1.0.6rc1", "1.0.6rc1"),
+            ("1.1.0", "1.1.0"),
+        ):
+            with (
+                self.subTest(value=value, request=request),
+                self.assertRaises(ValueError),
+            ):
+                channel(value, request)
+
+    def test_both_packages_must_include_host_and_source(self) -> None:
+        """功能名：发现构建遗漏和内容漂移。
+        适用条件：同一次离线构建的两份最小合成包。
+        子功能：分别漏装宿主资源、改变模块、遗漏说明或混入其他产物。
+        不适用条件：不代替真实安装、Windows 程序或宿主复验。
+        """
+        config = {
+            "project": {"version": "1.0.6"},
+            "tool": {"setuptools": {"py-modules": ["framework.shared"]}},
+        }
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            shared = "framework/shared.py"
+            host = "lingshu/adapters/dsh_host.mjs"
+            files = [shared, "framework/__init__.py", "lingshu/__init__.py", host]
+            docs = ["README.md", "LICENSE", "pyproject.toml"]
+            for name in files + docs:
+                path = root / name
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_bytes(b"source")
+            for mode in ("ok", "missing", "changed", "docs", "extra"):
+                out = root / mode
+                out.mkdir()
+                wheel = out / "lingshu_memory-1.0.6-py3-none-any.whl"
+                with zipfile.ZipFile(wheel, "x") as output:
+                    for name in files:
+                        if mode != "missing" or name != host:
+                            output.write(root / name, name)
+                with tarfile.open(
+                    out / "lingshu_memory-1.0.6.tar.gz", "x:gz"
+                ) as output:
+                    for name in files + docs:
+                        if mode == "docs" and name == "LICENSE":
+                            continue
+                        path = root / name
+                        if mode == "changed" and name == shared:
+                            path = root / "other.py"
+                            path.write_bytes(b"changed")
+                        output.add(path, "lingshu_memory-1.0.6/" + name)
+                if mode == "extra":
+                    (out / "leftover.txt").write_bytes(b"old")
+                if mode == "ok":
+                    self.assertEqual(check_packages(root, out, config), wheel)
+                else:
+                    with self.subTest(mode=mode), self.assertRaises(ValueError):
+                        check_packages(root, out, config)
+
     def test_download_set(self) -> None:
         """功能名：验证公开清单对应的下载集合。
         适用条件：临时合成目录内有独立清单摘要。

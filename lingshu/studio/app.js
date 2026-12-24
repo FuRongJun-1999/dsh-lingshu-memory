@@ -227,7 +227,7 @@ function renderRail() {
   const nav = (k, label = views[k], count = '') =>
     `<button data-action="view" data-id="${k}" class="nav-item ${page === k ? 'selected' : ''}" ${page === k ? 'aria-current="page"' : ''}>${i(k, 19)}${h(label)}<span>${count}</span></button>`;
   $('#rail').innerHTML =
-    `<div class="brand">${logo}<div><b>灵枢</b><small>1.0 试行版</small></div>${mini('menu', 'close', '收起菜单')}</div>
+    `<div class="brand">${logo}<div><b>灵枢</b><small>1.0 本机版</small></div>${mini('menu', 'close', '收起菜单')}</div>
    <nav><p class="eyebrow">工作台</p>${nav('atlas')}${data.working ? nav('working', '工作记忆', data.has_work ? '●' : '') : ''}${data.planner ? nav('planner','计划日历') : ''}${data.events ? nav('events', '事件关系') : ''}${data.episodes ? nav('episodes', '经历核对') : ''}${nav('search', ui.catalog.title)}${nav('heat','常用与最近')}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
    <p class="eyebrow">我的记忆</p>${data.plugins
      .filter((p) => p.enabled)
@@ -1494,7 +1494,7 @@ function render() {
   unmount = () => {};
   renderRail();
   main.className = page === 'map' ? 'map-main' : '';
-  document.title = pageName() + ' · 灵枢 1.0 试行版';
+  document.title = pageName() + ' · 灵枢 1.0 本机版';
   if (!waitingForView()) renderMain();
 }
 
