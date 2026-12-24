@@ -32,7 +32,7 @@ flowchart LR
 
 **计数方法**　在 Windows、Python 3.12 中，从构造范围、重开文件到组装完本次回执，按模块、类和嵌套函数的完整名称去重。只计工作台 Python 源码的函数进入事件。排除生成的构造器、匿名表达式、其他线程、协议和模型内部。先取样，再单独运行反例，反例不会扩大取样范围。已有函数的四项说明见定义处，另两项见下表。出现同名方法时按所属类型区分。
 
-**运行表现**　同一查询进入 104 个依赖定义（含存储范围检查和资料库权限提示），另有 5 个新查询定义在[入口表](CODEX_STUDIO_TESTS.md)复核。新目标引用验证办法和路线，九个编号、每组直接依据、来源、正文与目标批次均命中预先写定的值。完整结果 2,516 个字节，预算仅 2,515 个字节时没有交付残缺正文。这里是可公开复跑的小样本，和实际研发试用库的原文字节数不同。
+**运行表现**　同一查询进入 105 个依赖定义（含存储范围检查和资料库权限提示），另有 5 个新查询定义在[入口表](CODEX_STUDIO_TESTS.md)复核。新目标引用验证办法和路线，九个编号、每组直接依据、来源、正文与目标批次均命中预先写定的值。完整结果 2,516 个字节，预算仅 2,515 个字节时没有交付残缺正文。这里是可公开复跑的小样本，和实际研发试用库的原文字节数不同。
 
 **怎样读表**　“进入”只表示本例经过该定义。涉及完整回放的行报告共同的可观察结果，并未单独证明每个内部步骤的充分性。其他边界分别由脚本内的输入检查、读取器检查及上列单元测试覆盖。脚本会对照实测经过的函数名与表中名单，检查四项注释和两列记录，不替代人工复核或签章。
 
@@ -164,7 +164,7 @@ flowchart LR
 
 ### Markdown 原件与 SQLite 提交目录
 
-工程版 `dev13` 的同一道查询还要经过下列 17 个函数。使用上方第一条命令核对实际调用名，用 `python -B -m unittest discover -s tests -p "test_markdown*.py"` 核对文件、迁移与拒绝路径。源代码见[提交目录](../lingshu/adapters/journal_documents.py)和[原件读写](../lingshu/adapters/originals.py)。
+当前工程版的同一道查询还要经过下列 18 个函数。使用上方第一条命令核对实际调用名，用 `python -B -m unittest discover -s tests -p "test_markdown*.py"` 核对文件、迁移与拒绝路径。源代码见[提交目录](../lingshu/adapters/journal_documents.py)和[原件读写](../lingshu/adapters/originals.py)。
 
 | 函数 | 验证方式 | 运行表现 |
 |---|---|---|
@@ -185,6 +185,7 @@ flowchart LR
 | `lingshu.adapters.originals.ReadTree.finish` | 同一批次复用目录，再把受检目录换成同名副本 | 正常目录可交付，目录身份改变则中止 |
 | `lingshu.adapters.originals._validate` | 给出上级目录、非法摘要和错误长度 | 均拒绝定位 |
 | `lingshu.adapters.originals._private` | 增加硬链接，Linux 另加组读权限和链接目录 | 对应路径被拒绝，未返回正文 |
+| `lingshu.adapters.originals.verify_content` | 从原件读取和分层核验两条路径提交等长改写的字节 | 摘要不符即拒绝，正常正文逐字匹配 |
 | `lingshu.adapters.originals._read_bytes` | 正文等长替换后恢复原修改时间 | 摘要不符，即使时间与长度相同仍拒绝 |
 | `lingshu.adapters.originals.check_address` | 仅有检索列时先检查原件地址 | 合法地址仍须读取原件，目录和摘要格式错误时停止 |
 | `lingshu.adapters.originals.recheck` | 重复查询后更换一份 Markdown | 不能以清单相同为由跳过复读 |
