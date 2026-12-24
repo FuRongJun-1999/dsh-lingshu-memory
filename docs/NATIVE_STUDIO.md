@@ -52,7 +52,9 @@ pwsh -NoProfile -File scripts/verify_native_setup.ps1 -Setup $Setup
 if ($LASTEXITCODE) { throw '隔离验收失败' }
 ```
 
-[构建脚本](../scripts/build_native.ps1)只生成本地文件。安装包包括原生工作台、两份同内容的命令行程序、四个 DSH 适配文件、许可证、清单和卸载程序。[隔离验收](../scripts/verify_native_setup.ps1)使用新目录和独立快捷方式，不向本机登记卸载项。不要把隔离开关用于日常升级。
+[构建脚本](../scripts/build_native.ps1)只生成本地文件。向导、工作台和两份同内容的命令行程序为 x64。本次构建内嵌的 NSIS 安装引擎和卸载程序为 x86，需 Windows x64 的 32 位程序支持。安装目录另含四个 DSH 适配文件、许可证和清单。[隔离验收](../scripts/verify_native_setup.ps1)使用新目录和独立快捷方式，不向本机登记卸载项。不要把隔离开关用于日常升级。
+
+离线回归另需完整 Git 历史和 Git 2.45 以上版本。Git 2.43 缺少 `--no-lazy-fetch`，会在读取冻结归档时中断。选做的[两版旧源码核验](LEGACY_ACTION_MAP.md)使用固定提交与文件摘要，独立于运行时。
 
 ## 合成验收记录与边界
 

@@ -14,7 +14,16 @@ flowchart LR
 
 ## 如何取得完整逐行表
 
-把两份源代码按版本号展开到仓库外的同一目录，保留原始换行。使用 `git archive` 提取指定提交即可，不用安装旧依赖。命令从新仓库根目录执行。下面的 `SOURCE` 是源码父目录，不能指向数据目录。在 Windows PowerShell 5 中可用 `cmd /c` 运行重定向命令以保留 UTF-8，或直接用 Python 的 `subprocess.run` 将标准输出写到以二进制打开的外部文件。
+把两份源代码按版本号展开到独立目录。下面的 `SOURCE` 是源码父目录，不能指向数据目录。无需安装或运行旧代码。
+
+固定的 34 份摘要对应 **CRLF** 换行。使用 LF 默认值导出时，即使提交正确也会收到 `source_digest`。在已含上述两个提交的旧仓库中，可以只为这两次导出指定换行方式，无需修改全局 Git 设置。将两个 ZIP 分别解压到 `SOURCE/0.11.4` 和 `SOURCE/0.12.0`，保留文件名和目录层级，不经编辑器转存。
+
+```sh
+git -c core.autocrlf=true archive --format=zip --output=0.11.4.zip bc324df921cba3ebb72cc0852e3742dc633c81f2
+git -c core.autocrlf=true archive --format=zip --output=0.12.0.zip ce0882ce1963717220749c5a26a3d626bc9e79b3
+```
+
+以下命令从新仓库根目录执行。若摘要仍不匹配，请核对提交和解压路径，保留原有校验值。
 
 ```sh
 python -B -m scripts.legacy_contracts --source SOURCE/0.11.4 --version 0.11.4 > actions-0114.json
