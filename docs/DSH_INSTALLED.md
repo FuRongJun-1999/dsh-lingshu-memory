@@ -2,7 +2,7 @@
 
 适用于在独立环境里核对受管记忆的读写、主动调阅与人工复核。需要已签发的账户和能认证当前智能体的宿主。自检自建临时账户，不需要提供真实资料。全程保留旧库和日常配置。
 
-## 1.0.7 候选的宿主范围
+## 1.0.8 的宿主范围
 
 | DSH | Node | 接入方式 |
 | --- | --- | --- |
@@ -21,7 +21,7 @@
 $Out = Join-Path ([IO.Path]::GetTempPath()) ("lingshu-pack-" + [guid]::NewGuid())
 python -m pip wheel --no-deps --wheel-dir $Out .
 if ($LASTEXITCODE -ne 0) { throw "wheel 构建失败" }
-python -I -X utf8 -B scripts/stage_dsh_npm.py "$Out/lingshu_memory-1.0.7-py3-none-any.whl" "$Out/plugin"
+python -I -X utf8 -B scripts/stage_dsh_npm.py "$Out/lingshu_memory-1.0.8-py3-none-any.whl" "$Out/plugin"
 if ($LASTEXITCODE -ne 0) { throw "源码与安装包核对失败" }
 npm pack --offline --ignore-scripts --pack-destination $Out "$Out/plugin"
 ```

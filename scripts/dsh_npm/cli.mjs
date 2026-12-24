@@ -3,7 +3,7 @@ import { isAbsolute } from "node:path";
 import { parseArgs } from "node:util";
 import { checkedWheel, run } from "./bridge.mjs";
 
-const help = `灵枢 1.0.7 · DSH 受管插件
+const help = `灵枢 1.0.8 · DSH 受管插件
 dsh-memory wheel                                      核对并打印核心包路径
 dsh-memory check --python <绝对路径> --dsh-root <绝对路径>  隔离合成验收
 dsh-memory patch --python <路径> --dsh-root <路径> --binding <绑定文件绝对路径>
@@ -14,7 +14,7 @@ dsh-memory patch --python <路径> --dsh-root <路径> --binding <绑定文件�
 async function main([op = "--help", ...args]) {
   if (args.length === 0) {
     if (op === "--help" || op === "-h") return console.log(help);
-    if (op === "--version" || op === "-v") return console.log("1.0.7");
+    if (op === "--version" || op === "-v") return console.log("1.0.8");
     if (op === "wheel") return console.log(await checkedWheel());
   }
   if (!["check", "patch"].includes(op)) throw new Error("usage");

@@ -6,7 +6,9 @@
 
 灵枢为 AI Agent 提供可追溯、可复核的本地长期记忆。工程版把原文分版写入独立的 Markdown 文件，SQLite 管理索引、版本与回执。获准迁入的旧版 Markdown 保留原始字节，默认标为「未验证」。持有读权的人可以回查原话、版本与复核依据。只有核准过的当前版本才有资格参加受管自动调阅。
 
-**[1.0.7 工程候选与 DSH 双版本试接](docs/DSH_INSTALLED.md)**　支持 DSH 0.2.2-rc.5 与 0.3.0-rc.5。新版请先在隔离目录核验，已发布的 1.0.6 仅适配前者。
+**1.0.8 的两项变化**　旧版单人库若只有会话标识，持有人可[按旧会话分组确认当前归属](docs/MANAGED_IMPORT.md#持有人批量确认当前主体)。仅限符合条件、尚未迁入的原件，同主体获授权会话可查证，初版仍未验证。另修复了 [reading 命令通过预检后报错](https://github.com/FuRongJun-1999/dsh-memory/issues/1156)，无需重建资料库。
+
+**[1.0.8 与 DSH 双版本试接](docs/DSH_INSTALLED.md)**　支持 DSH 0.2.2-rc.5 与 0.3.0-rc.5。新版请先在隔离目录核验，已发布的 1.0.6 仅适配前者。
 
 **[1.0.6 本机版与发布验收](docs/RELEASE_NOTES_1.0.6.md)**　[查找 Markdown 原件与升级已有的 1.0 资料库](docs/MARKDOWN_ORIGINALS.md) · [受管检索索引](docs/MANAGED_SEARCH.md) · [1 万、10 万条同机对照](docs/MARKDOWN_ORIGINALS.md#同机对照)。可下载版本以[门户发布页](https://github.com/FuRongJun-1999/dsh-memory/releases)为准。dev12 使用内联格式。请保留完整备份，先在停写副本上预演。旧格式可查阅，升级后才能用新版写入。
 

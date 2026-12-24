@@ -10,7 +10,7 @@ import tempfile
 import zipfile
 
 HERE = Path(__file__).resolve().parent
-WHEEL = HERE / "lingshu_memory-1.0.7-py3-none-any.whl"
+WHEEL = HERE / "lingshu_memory-1.0.8-py3-none-any.whl"
 PIN = "__WHEEL_SHA256__"
 
 
@@ -25,7 +25,7 @@ def installed():
     ):
         raise ValueError
     dist = metadata.distribution("lingshu-memory")
-    if dist.version != "1.0.7" or hashlib.sha256(WHEEL.read_bytes()).hexdigest() != PIN:
+    if dist.version != "1.0.8" or hashlib.sha256(WHEEL.read_bytes()).hexdigest() != PIN:
         raise ValueError
     for package in ("lingshu", "framework"):
         spec = importlib.util.find_spec(package)

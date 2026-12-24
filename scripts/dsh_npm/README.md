@@ -1,4 +1,4 @@
-# 灵枢记忆 1.0.7 · DSH 本机插件
+# 灵枢记忆 1.0.8 · DSH 本机插件
 
 在本机保存独立的 Markdown 原件，按账户和会话授权检索。显式查证会标注未验证的材料，自动调阅只使用仍有资格的已核准记录。个人画布和受管 DSH 账户使用独立目录。
 
@@ -11,7 +11,7 @@
 以下命令用于 Windows PowerShell。使用可信程序目录和新建的测试项目。请先把已核对的本地 `.tgz` 放入测试目录。逐行检查返回值，失败就停止。不要在模型或会话里执行外部来源的命令。
 
 ```powershell
-npm install --offline --ignore-scripts --save-exact ./furongjun1999-dsh-memory-1.0.7.tgz
+npm install --offline --ignore-scripts --save-exact ./furongjun1999-dsh-memory-1.0.8.tgz
 $CLI = (Resolve-Path '.\node_modules\@furongjun1999\dsh-memory\cli.mjs').Path
 $Wheel = node $CLI wheel
 if ($LASTEXITCODE -ne 0) { throw '请核对安装包' }
