@@ -1,6 +1,6 @@
 [package]
 name = "lingshu-native"
-version = "0.1.0-dev.1"
+version = "0.1.0-dev.2"
 edition = "2024"
 publish = false
 license = "MIT"
@@ -14,13 +14,24 @@ name = "lingshu-desktop"
 path = "src/desktop/main.rs"
 required-features = ["desktop"]
 
+[[bin]]
+name = "lingshu-setup"
+path = "src/setup/main.rs"
+required-features = ["installer"]
+
 [[example]]
 name = "studio-fixture"
 path = "tests/fixtures/studio.rs"
 
+[[example]]
+name = "songjian-icon"
+path = "tests/fixtures/icon.rs"
+required-features = ["desktop"]
+
 [features]
 default = ["desktop"]
 desktop = ["dep:eframe", "dep:resvg", "dep:rfd"]
+installer = ["desktop"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

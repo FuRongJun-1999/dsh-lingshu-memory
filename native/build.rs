@@ -5,6 +5,31 @@ use std::{env, fs, path::PathBuf, process::Command};
 /// 子功能：按打包清单逐个嵌入，提取桌面图标、主题与插图。不适用条件：不遍历私人文件或在运行时解释脚本。
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    println!("cargo:rerun-if-env-changed=LINGSHU_WIN_RESOURCE");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && let Some(resource) = env::var_os("LINGSHU_WIN_RESOURCE")
+    {
+        let resource = fs::canonicalize(resource).expect("无法读取 Windows 图标与版本");
+        println!("cargo:rerun-if-changed={}", resource.display());
+        println!("cargo:rustc-link-arg-bins={}", resource.display());
+    }
+    if env::var_os("CARGO_FEATURE_INSTALLER").is_some() {
+        println!("cargo:rerun-if-env-changed=LINGSHU_SETUP_ENGINE");
+        let engine = env::var_os("LINGSHU_SETUP_ENGINE").map_or_else(Vec::new, |input| {
+            let path = PathBuf::from(input);
+            println!("cargo:rerun-if-changed={}", path.display());
+            let manifest = path.with_file_name("install.ini");
+            println!("cargo:rerun-if-changed={}", manifest.display());
+            let raw = fs::read_to_string(manifest).expect("无法读取安装清单");
+            let version = raw
+                .lines()
+                .find_map(|s| s.strip_prefix("Version="))
+                .expect("缺少数字版本");
+            println!("cargo:rustc-env=LINGSHU_INSTALL_VERSION={version}");
+            fs::read(path).expect("无法读取离线安装内容")
+        });
+        fs::write(out.join("engine.bin"), engine).unwrap();
+    }
     println!("cargo:rerun-if-changed=../pyproject.toml");
     let package = fs::read_to_string("../pyproject.toml").unwrap();
     let list = package

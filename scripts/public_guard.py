@@ -93,7 +93,10 @@ def main():
                 errors.append((rel, "unreviewed_capture"))
             continue
         # 原生工程只开放规定目录内的 Rust 源码和依赖锁，继续执行下方的内容和隐私检查。
-        native = rel in {"native/Cargo.lock", "native/build.rs"} or re.fullmatch(
+        native = rel in {
+            "native/Cargo.lock", "native/build.rs", "native/installer/windows.nsi",
+            "scripts/build_native.ps1", "scripts/verify_native_setup.ps1",
+        } or re.fullmatch(
             r"native/(?:src|tests)/(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*[.]rs", rel
         )
         if not native and p.suffix not in TEXT_SUFFIXES and p.name not in {"LICENSE", ".gitignore", ".gitattributes"} and rel not in DSH_FILES and rel not in STUDIO_FILES and rel not in DESIGN_FILES:

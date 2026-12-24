@@ -1118,6 +1118,17 @@ export const trustLabels = Object.freeze({
   },
 });
 export const desktop = Object.freeze({
+  setupTitle: '灵枢 · 松笺安装向导', setupWelcome: '安装灵枢', setupUpdate: '更新灵枢', setupReady: '准备就绪',
+  setupIntro: '在本机整理日记、图书馆与联系人。程序和资料库分开存放。',
+  setupUser: '当前用户', setupIsolated: '隔离安装', setupDesktop: '创建桌面快捷方式', setupMenu: '添加到开始菜单',
+  setupSafety: '首次打开从练习库开始。你可以另选目录新建或打开资料库，卸载时保留资料。',
+  setupInstall: '开始安装', setupReplace: '核对并更新', setupWait: '正在核对和安装程序…', setupDone: '完成',
+  setupLaunch: '打开灵枢', setupLaunchError: '未能打开工作台，请从安装目录启动。', setupFailure: '安装未完成',
+  setupConflict: '目录包含未知文件、已修改的程序或目录链接。请保留原目录，核对后再试。',
+  setupNewer: '已装版本更新。请使用同版或更新的安装包。', setupRetry: '重新检查',
+  setupBusy: '请先退出灵枢，检查目录权限、同名快捷方式及未完成的升级，再重试。',
+  setupBad: '安装内容不完整或环境不受支持。请核对安装包与系统版本。', setupQuit: '退出',
+  setupInstalled: '你的资料由你选择存放位置。使用「资料库」可以随时切换。', setupLocation: '程序位置',
   evoMessage: '输入原话，先查看涉及的记录，再决定是否修改。', evoReview: '识别变化', evoPick: '选择这条记录',
   evoSave: '确认这次变化', evoImpact: '受影响的依据', evoUnusable: '将无法回读', evoDue: '新的到期时间',
   evoTerms: '每行一个查找条件', evoRelated: '关联事项', evoSteps: '最多查找步数', evoTrace: '查找依据',
