@@ -9,6 +9,8 @@ from ..kernel.review import applies, subjects
 from ..kernel.model import check, text
 from .context import line
 from .matching import clean
+from .importance import assess
+from .value_route import Recent, Route
 
 MAX_KEYS = 6
 MAX_KEY_LENGTH = 64
@@ -119,16 +121,24 @@ def _archive_excerpt(view, event, phrase):
     return row
 
 
-def _titles(view, event, packet, limit):
+def _titles(view, event, packet, limit, route=None):
     """功能名：为忘记原词的使用者提供有限的标题索引。
     适用条件：持有人主动开放标题，且这次没有取得正文。
-    子功能：仅列本事项未归档的可读或争议标题，按最近写入去重，最多八条，计入预算。
+    子功能：仅列本事项未归档的可读或争议标题，可选按等级和热度排，默认按最近写入去重，最多八条，计入预算。
     不适用条件：标题可能只是线索，不提供可引用编号，也不保证列全。
     """
     eligible = view.readable(event)
     titles = []
     packet["title_hints"] = titles
-    for row in reversed(view.history):
+    rows = reversed(view.history)
+    if route:
+        rows = sorted(
+            (row for row in rows if row.note.event == event and row.state == "live"
+             and not row.archived and (row.note.id in eligible or row.note.id in view.disputes)),
+            key=lambda row: route.order(row.note.id), reverse=True,
+        )
+    hints = {}
+    for row in rows:
         n = row.note
         if row.archived or row.state != "live" or n.event != event:
             continue
@@ -143,10 +153,25 @@ def _titles(view, event, packet, limit):
         titles.append(n.title)
         if len(canonical(packet).encode("utf8")) > limit:
             titles.pop()
+            continue
+        hints[n.title] = n.id
         if len(titles) == 8:
             break
     if not titles:
         del packet["title_hints"]
+    elif route:
+        _explain(packet, [hints[t] for t in titles], route, limit)
+
+
+def _explain(packet: dict, ids: list[str], route: Route, limit: int) -> None:
+    """功能名：在剩余额度内解释调阅。
+    适用条件：标题或原件已经选定。
+    子功能：按标题或查询结果的次序提供并列判断，空间不足整段省略。
+    不适用条件：不披露未交付对象，不把调序信息当成原件或独立认证。
+    """
+    packet["routing"] = [route.describe(k, "title_hints" in packet) if k else None for k in ids]
+    if len(canonical(packet).encode()) > limit:
+        del packet["routing"]
 
 
 def reviewed_recall(engine, *, event, queries, now, resolve, max_bytes=8192):
@@ -160,10 +185,10 @@ def reviewed_recall(engine, *, event, queries, now, resolve, max_bytes=8192):
                   _resolve=resolve)
 
 
-def recall(engine, *, event, queries, now, max_bytes=8192, show_titles=False, _resolve=None):
+def recall(engine, *, event, queries, now, max_bytes=8192, show_titles=False, _resolve=None, recent: Recent | None = None):
     """功能名：一次向宿主交付同一事项的多项可引用记忆。
     适用条件：本机持有人指定事项、时钟、只读部件和单次字节预算，查询为不同的短词。
-    子功能：固定快照，逐词查找，共享原件，按完整返回文本计费，发出前重验账本。
+    子功能：固定快照，逐词查找，可选按条件分配完整依据并共享原件，按完整返回文本计费，发出前重验账本。
     不适用条件：不代答、不写入、不保证模型使用。不能跨事项取材或合并旧上下文。
     """
     check(text(event, 96) and not engine.paused, "scope")
@@ -177,6 +202,7 @@ def recall(engine, *, event, queries, now, max_bytes=8192, show_titles=False, _r
         and len(set(queries)) == len(queries),
         "queries",
     )
+    check(recent is None or (isinstance(recent, Recent) and _resolve is None), "options")
     view = engine.snapshot(Horizon(now, now))
     results = [{"query": q, "status": "budget"} for q in queries]
     packet = {"event": event, "head": view.head, "results": results, "sources": []}
@@ -204,6 +230,10 @@ def recall(engine, *, event, queries, now, max_bytes=8192, show_titles=False, _r
                 packet["event"] = None
             return packet
         return {"status": "budget"}
+    route = None
+    if recent is not None and (candidates or show_titles):
+        route = Route(view, assess(view, event), recent.levels(now))
+        candidates = route.choose(candidates, packet, max_bytes)
     included = set()
     for item, target, rows in candidates:
         count = len(packet["sources"])
@@ -222,6 +252,8 @@ def recall(engine, *, event, queries, now, max_bytes=8192, show_titles=False, _r
             del item["excerpt"]
             item["status"] = "budget"
     if show_titles and not packet["sources"]:
-        _titles(view, event, packet, max_bytes)
+        _titles(view, event, packet, max_bytes, route)
+    elif route and packet["sources"]:
+        _explain(packet, [r.get("id") for r in results], route, max_bytes)
     engine.validate(view)
     return packet

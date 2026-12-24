@@ -375,7 +375,7 @@
     "tests/test_graph_boundaries.py": "3ba5888f630512aa403d6cbfdc65d88bcb483c69dca605464392b9ada4a31ecc",
     "tests/test_graph_review.py": "9d6659ef67c82f1fb78c8c3c5926e6d348f32d56a62d84cca12312786827e48c",
     "tests/test_graph_stage.py": "176dac1783aa7e04d3c66fdd6aa95a80ff05eb32b78015fb103cba7e4fe958f6",
-    "tests/test_heat.py": "04e50a4e5e2781e3f6428b37dc63bf95f7189b67d53868af4829742053e02766",
+    "tests/test_heat.py": "5115ca92196e62aad7eca9f66f581d342cc245eec4a3018b8a081c7b25953d50",
     "tests/test_identity_assurance.py": "38991906ccee108473380baca5f0277b7ae67dfe963c426cd401d778ce5149db",
     "tests/test_independent_review.py": "0082c2d10962f66a00f60d0bf9cee7032f91ef6fbb050faf4a27e1e6edefdcb9",
     "tests/test_issued_capacity.py": "98250b32a1db27dfb9bec5b4ca9f969e44c19529835acd83a1e3ee99939aff6a",
@@ -477,6 +477,7 @@
     "tests/test_turn_session.py": "033df857007ba0b7e213144a309fc7652ffa27a3d1e0a45c104d4f4e16440e82",
     "tests/test_turn_sizes.py": "87eea41c127a70f4d937dc1a688943deba5ed81d08a2ea835efdab92c2d2c737",
     "tests/test_turn_window.py": "8704d484b0eb63ca55cce81f219789c13bcb255c124518ea11b7e4b30cbdeff3",
+    "tests/test_value_route.py": "787e5a67419f26c75ae82c22e45548a316b1364bccca13be98eb305c72d00bda",
     "tests/test_working.py": "258ca5b736f0412fa0b8e3b6818765ad34b29d1b323c053e1ace32aaec301b71",
     "tests/test_workspace_index.py": "9c62ff707926e2f9897f96eb88b9fe490012b84b182cacf56c31ccf8ba4ffb0e"
   },

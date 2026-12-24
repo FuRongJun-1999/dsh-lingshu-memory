@@ -17,6 +17,7 @@ from .kernel.model import check, text
 from .plugins import checklist, episodes, turn_receipt, working
 from .plugins.project_recall import MAX_KEY_LENGTH, MAX_KEYS, recall
 from .plugins.search import builtins
+from .plugins.value_route import Recent
 from .studio.mcp import CHECK_TOOL, EPISODE_TOOL, ORDER_TOOL, TOOL, WORK_TOOL, serve
 
 
@@ -60,12 +61,14 @@ def _read_batch(
     participant=None,
     include_inputs=False,
     questions=False,
+    recent: Recent | None = None,
 ):
     """功能名：按一次调用核对两次文件账本。
     适用条件：单人启动器已绑定内置纯检索器，批内无外发或写入。
-    子功能：按绑定选择经历详情、六问或其他查询，序列化后再读账本。变化时整批作废。
+    子功能：按绑定选择经历详情、六问或其他查询，序列化后再读账本。变化时整批作废。只在成功交付前记录进程内热度。
     不适用条件：不用于远程排序、流式交付或跨轮缓存，不能撤销已发出的材料。
     """
+    check(recent is None or all(x is None for x in (pin, job, episode, sheet)), "queries")
     log = store.read()
     engine = Engine(_Batch(log.scope, log), store.scope, registry)
     check(type(include_inputs) is bool and type(questions) is bool, "queries")
@@ -123,16 +126,19 @@ def _read_batch(
             now=now,
             max_bytes=max_bytes,
             show_titles=show_titles,
+            recent=recent,
         )
     output = canonical(packet)
     check(store.read().head == log.head, "stale_snapshot")
+    if recent is not None:
+        recent.observe(packet, now)
     return output
 
 
 def config(args, checkpoint):
     """功能名：为不同本机宿主生成同一范围的 MCP 配置。
     适用条件：已从独立环境安装工作台与可选依赖，已核对资料库及当前摘要。
-    子功能：固定解释器、目录、事项和历史锚点。普通查询可另配独立候选服务。
+    子功能：固定解释器、目录、事项、条件路由和历史锚点。普通查询可另配独立候选服务。
     不适用条件：不写配置文件，不替使用者同意读取，不让模型选择资料库。
     """
     interpreter = [
@@ -164,6 +170,8 @@ def config(args, checkpoint):
     ]
     if args.show_titles:
         command.append("--show-titles")
+    if args.value_route:
+        command.append("--value-route")
     name = TOOL
     if args.checklist is not None:
         command.extend(["--checklist", args.checklist])
@@ -292,7 +300,7 @@ def _work_support(option):
 def main():
     """功能名：组装指定事项的工作台 MCP 服务或打印接入配置。
     适用条件：本机持有人提供已有单人库、可公开给模型的事项和已启用部件。
-    子功能：校验范围及历史，启动只读传输、打印配置、预览和核验，按显式要求执行六问本机补查。
+    子功能：核对路由、范围及历史，启动只读传输、打印配置、预览和核验，按显式要求执行六问本机补查。
     不适用条件：不创建、迁移或修改账本，不提供身份认证，不替用户授权上传资料。
     """
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
@@ -358,6 +366,10 @@ def main():
         action="store_true",
         help="主动允许返回本事项的少量标题线索，可能包含争议标题",
     )
+    parser.add_argument(
+        "--value-route", action="store_true",
+        help="普通查证启用五维分级和进程内调阅热度，不写回资料库",
+    )
     args = parser.parse_args()
     bound = args.checklist is not None
     if args.episode is None and (args.participant is not None or args.include_inputs):
@@ -388,6 +400,8 @@ def main():
         parser.error("复核答卷必须指定 --checklist 或 --episode")
     if args.preview and not (bound or work):
         parser.error("预览必须指定经历、核对单、工作位置或分工单")
+    if args.value_route and (bound or work):
+        parser.error("价值路由仅用于普通事项查询")
     if (bound or work) and args.show_titles:
         parser.error("绑定固定资料时不能另查标题")
     if not (args.preview or reviewing or args.print_guidance):
@@ -480,10 +494,12 @@ def main():
     except (ValueError, OSError, RuntimeError):
         parser.error("请检查现有工作台资料库、范围、历史锚点及预算")
 
+    recent = Recent() if args.value_route else None
+
     def respond(queries):
         """功能名：按启动时绑定的条件取得当前结果。
         适用条件：本机工具传入至多六个不同的关键词，绑定固定材料时不接受参数。
-        子功能：按已固定的交付范围重新读取，区分无效输入、快照变化与运行时不可用。
+        子功能：按已固定的交付范围和调阅策略重新读取，区分无效输入、快照变化与运行时不可用。
         不适用条件：不把异常当成没找到，不传输原始异常文本或部分结果。
         """
         try:
@@ -495,6 +511,7 @@ def main():
                 now=datetime.now(UTC),
                 max_bytes=args.bytes,
                 show_titles=args.show_titles,
+                recent=recent,
                 sheet=args.checklist,
                 pin=args.work_pin,
                 job=args.work_job,
@@ -554,6 +571,7 @@ def main():
                 MAX_KEY_LENGTH,
                 args.show_titles,
                 checklist=bound,
+                value_route=args.value_route,
                 work=work,
                 questions=args.questions,
             )

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
@@ -334,3 +334,98 @@ class Review:
             valid = set(self.by_day.get(day, ()))
             ids = [k for k in ids if k in valid]
         return self.segment(ids)
+
+
+@dataclass(frozen=True)
+class Value:
+    novelty: float | None
+    acquisition: float | None
+    rebuild: float | None
+    reuse_sources: int
+    critical: bool
+    priority: int
+    reason: str
+
+    @property
+    def grade(self) -> str:
+        """功能名：返回可解释的分级。适用条件：当前事项已测量。
+        子功能：把顺序映射为可展示的等级。不适用条件：不代表事实概率。
+        """
+        return ("unknown", "routine", "useful", "high", "critical")[self.priority]
+
+
+def assess(view: View, event: str) -> dict[str, Value]:
+    """功能名：给事项内有完整依据的当前版本逐项估值。
+    适用条件：部件和双时间已固定，只用本事项可读原件。
+    子功能：比较同类前文，折算取得与重建分钟，按来源去重直接复用，沿必经前提传递损失等级。
+    不适用条件：词面差异不等于信息比特，依赖次数不证明外部迁移成功，未标关键不等于无风险。
+    """
+    ready = view.readable(event)
+    streams = defaultdict(Deviation)
+    novelty = {}
+    users = defaultdict(set)
+    required = {}
+    critical = set()
+    for edition in view.history:
+        n = edition.note
+        if n.id not in ready:
+            continue
+        stream = streams[n.part, n.kind, n.origin]
+        d = stream.next(n.id, n.body, n.feeling)
+        novelty[n.id] = None if d.cold else d.novelty
+        if n.role == "duty" or "生存关键" in n.tags:
+            critical.add(n.id)
+        paths = [set(path) for path in n.paths if ready.issuperset(path)]
+        if paths and not n.root:
+            required[n.id] = set.intersection(*paths)
+            for dep in set.union(*paths):
+                if view.live[dep].source != n.source:
+                    users[dep].add(n.source)
+
+    pending = deque(critical)
+    while pending:
+        for dep in required.get(pending.popleft(), ()):
+            if dep not in critical:
+                critical.add(dep)
+                pending.append(dep)
+
+    result = {}
+    for k, info in novelty.items():
+        note = view.live[k]
+        cost = note.cost
+        count = len(users[k])
+        tier, reason = _grade(note, info, count, k in critical)
+        result[k] = Value(
+            info,
+            cost.acquisition,
+            cost.rebuild,
+            count,
+            k in critical,
+            tier,
+            reason,
+        )
+    return result
+
+
+def _grade(note: Note, info: float | None, count: int, critical: bool) -> tuple[int, str]:
+    """功能名：按可核对的优先条件分级。适用条件：同一可读版本的五个维度。
+    子功能：先保护责任、标注和重建代价，首次取得成本只作次级线索。不适用条件：不以缺测认定低价值。
+    """
+    cost = note.cost
+    if critical:
+        return 4, "critical" if note.role == "duty" or "生存关键" in note.tags else "critical_dependency"
+    if "重要" in note.tags:
+        return 3, "marked"
+    if cost.rebuild is not None and cost.rebuild >= 60:
+        return 3, "rebuild"
+    if count:
+        return (3 if count >= 2 else 2), "reuse"
+    if cost.rebuild is not None and cost.rebuild >= 15:
+        return 2, "rebuild"
+    if cost.acquisition is not None and cost.acquisition >= 60:
+        return 2, "acquisition"
+    if info is not None and info >= 0.8:
+        return 2, "novelty"
+    if info is None and cost.rebuild is None and cost.acquisition is None:
+        return 0, "unknown"
+    return 1, "routine"

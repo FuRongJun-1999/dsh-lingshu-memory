@@ -575,10 +575,10 @@ class HeatTests(unittest.TestCase):
         d.now = NOW - timedelta(seconds=1)
         self.assertEqual(d.run("inspect")["active"], [])
 
-    def test_decay_uses_impression_and_reconstruction_with_unknown_separate(self):
+    def test_decay_independent_of_impression_and_reconstruction(self):
         """功能名：将重要度和过去使用分开。
         适用条件：同一时刻相同操作，有的原件缺估价，有的重建昂贵。
-        子功能：起点相同，分别验证印象下界、重建收益和未知的冷却差异。
+        子功能：起点相同，分别验证印象下界、重建收益以及相同的冷却曲线。
         不适用条件：不使用取得成本代替重建成本。
         """
         d = Desk(
@@ -598,8 +598,9 @@ class HeatTests(unittest.TestCase):
         self.assertIsNone(stats["m2"]["importance"])
         self.assertAlmostEqual(stats["m3"]["importance"], 0.9)
         self.assertEqual(stats["m4"]["importance"], 0)
-        self.assertGreater(stats["m1"]["forecast"][2], stats["m2"]["forecast"][2])
-        self.assertGreater(stats["m3"]["forecast"][2], stats["m2"]["forecast"][2])
+        self.assertEqual(stats["m1"]["forecast"], stats["m2"]["forecast"])
+        self.assertEqual(stats["m3"]["forecast"], stats["m2"]["forecast"])
+        self.assertEqual(stats["m3"]["grade"], "high")
         self.assertEqual(stats["m4"]["forecast"], stats["m2"]["forecast"])
 
     def test_paused_drop_and_clear_reject_old_tabs(self):
