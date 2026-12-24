@@ -1576,6 +1576,10 @@ class BrowserTests(unittest.TestCase):
                 "found budget unavailable invalid candidate overridden conditional"
             ),
             "marks": "personal review duty",
+            "songjian": (
+                "reader light dark glass theme all refs same open new practice empty "
+                "local search emptyHint count"
+            ),
             "operations": "new correct change override trial challenge close archive restore withdraw",
             "parameters": "paths costs uses states subject",
             "recall": (

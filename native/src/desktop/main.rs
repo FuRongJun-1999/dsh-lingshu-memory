@@ -175,6 +175,11 @@ impl Studio {
                 self.desk.search()?;
                 self.small_index = true
             }
+            "focus-search" => {
+                self.bench = None;
+                self.focus = true;
+                self.small_index = true;
+            }
             "select" => {
                 self.bench = None;
                 self.small_index = !self.small_index
@@ -279,6 +284,12 @@ impl Studio {
         Ok(())
     }
     fn go(&mut self, id: &str) {
+        if self.bench.as_ref().is_some_and(bench::Board::editing)
+            && !matches!(id, "web" | "tone" | "glass" | "pause")
+        {
+            self.dialog = Dialog::Discard(bench::Leave::Command(id.into()));
+            return;
+        }
         let res = self.action(id);
         self.done(res)
     }
@@ -314,9 +325,7 @@ impl Studio {
             return;
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)) {
-            self.bench = None;
-            self.focus = true;
-            self.small_index = true;
+            self.go("focus-search");
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::N)) && self.can_write() {
             self.go("new")
@@ -355,11 +364,19 @@ impl Studio {
             false
         };
         if self.desk.needs_sync() || external {
-            self.bench = None;
+            let previous = self.bench.take();
             self.return_to = None;
             self.selection = None;
             let x = self.desk.reload();
-            if !matches!(self.dialog, Dialog::None) {
+            if let Some(b) = previous.filter(bench::Board::editing) {
+                self.dialog = if x.is_ok() {
+                    b.recovery(&self.desk)
+                        .map_or(Dialog::None, Dialog::Recovery)
+                } else {
+                    Dialog::None
+                };
+                self.say(tr("modified"))
+            } else if !matches!(self.dialog, Dialog::None) {
                 let unsafe_to_keep = self.desk.state["paused"] != false
                     || matches!(&self.dialog,Dialog::Write(d) if !d.can_keep(&self.desk));
                 if unsafe_to_keep || !matches!(self.dialog, Dialog::Write(_)) {
@@ -375,6 +392,12 @@ impl Studio {
             .is_some_and(|b| !b.valid(&self.desk))
         {
             self.return_to = None
+        }
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.bench.as_ref().is_some_and(bench::Board::editing)
+        {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.dialog = Dialog::Discard(bench::Leave::Exit);
         }
         self.shortcuts(ctx);
         CentralPanel::default()

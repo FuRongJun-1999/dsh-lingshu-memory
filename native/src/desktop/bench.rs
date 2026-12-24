@@ -7,6 +7,7 @@ use std::{
     sync::Arc,
 };
 use uuid::Uuid;
+mod assets;
 mod atlas;
 mod canvas;
 mod catalog;
@@ -15,12 +16,17 @@ use catalog::{Directory, cat};
 use usage::term;
 mod daily;
 mod episodes;
+mod events;
+mod evolution;
 mod handover;
 mod inspect;
+mod life;
 mod map;
 mod notebook;
+mod people;
 mod planner;
 mod preferences;
+mod skills;
 mod working;
 use canvas::{Camera, Graph, Tile};
 const GROUPS: [(&str, [(&str, &str); 6]); 3] = [
@@ -94,8 +100,6 @@ fn dated(id: &str) -> bool {
             | "events"
             | "episodes"
             | "notebook"
-            | "network"
-            | "life"
             | "heat"
             | "recall"
             | "evolution"
@@ -163,6 +167,7 @@ fn stamp_key(d: &Reader) -> V {
 #[derive(Default)]
 struct Fields {
     text: HashMap<String, String>,
+    typed: BTreeSet<String>,
     checks: BTreeSet<String>,
     selected: Vec<String>,
 }
@@ -187,13 +192,19 @@ impl Fields {
         }
     }
 }
-enum Navigate {
+pub(super) enum Navigate {
     Back,
     Open(&'static str, String),
     Close,
     Section(&'static str),
     Read(String),
     Refresh,
+}
+pub(super) enum Leave {
+    Move(Navigate),
+    Command(String),
+    Exit,
+    Edit,
 }
 pub(super) struct Board {
     pub(super) page: &'static str,
@@ -224,6 +235,35 @@ impl Board {
     }
     pub(super) fn valid(&self, d: &Reader) -> bool {
         self.scope == stamp_key(d)
+    }
+    /// 功能名：识别未提交的工作台编辑。适用条件：用户主动打开人物、经历或知识条目编辑器。
+    /// 子功能：统一判断关闭、跳转与刷新。不适用条件：筛选条件和选中项不触发放弃确认。
+    pub(super) fn editing(&self) -> bool {
+        match self.page {
+            "network" | "life" => !self.mode.is_empty(),
+            "evolution" => self.form.checked("editing"),
+            _ => false,
+        }
+    }
+
+    /// 功能名：回收并发更新前的手输文字。适用条件：权限和时点相同，只有账本版本发生变化。
+    /// 子功能：仅保留编辑过的文本，不携带旧证据、标识与确认信息。不适用条件：暂停或配置变化时清空。
+    pub(super) fn recovery(&self, d: &Reader) -> Option<String> {
+        let mut current = stamp_key(d);
+        current[1] = self.scope[1].clone();
+        if !self.editing() || current != self.scope || d.state["paused"] != false || d.historical()
+        {
+            return None;
+        }
+        let text = self
+            .form
+            .typed
+            .iter()
+            .map(|k| self.form.get(k))
+            .filter(|v| !v.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        (!text.is_empty()).then_some(text)
     }
     pub(super) fn back(&mut self) {
         self.go = Some(Navigate::Back)
@@ -274,6 +314,7 @@ impl Board {
         if let Some(result) = self.cache.get(&key) {
             let valid = match result["refresh"]
                 .as_str()
+                .or_else(|| result["next_expiry"].as_str())
                 .and_then(|v| lingshu_native::instant(v).ok())
             {
                 Some(at) => desk.shared.lock().map_err(|_| "unavailable")?.time() < at,
@@ -366,16 +407,11 @@ impl Board {
             "handover" => self.handover(app, ui),
             "notebook" => self.notebook(app, ui),
             "episodes" => self.episodes(app, ui),
-            "events" | "network" | "life" | "skills" | "evolution" => {
-                panel(ui, app.t, |ui| {
-                    heading(ui, app.t, tr(self.page));
-                    caption(ui, app.t, tr("pendingNative"));
-                    if main_btn(ui, app.t, tr("browser")).clicked() {
-                        app.go("web")
-                    }
-                });
-                Ok(())
-            }
+            "events" => self.events(app, ui),
+            "network" => self.people(app, ui),
+            "life" => self.life(app, ui),
+            "skills" => self.skills(app, ui),
+            "evolution" => self.evolution(app, ui),
             _ => Err("request"),
         }
     }
@@ -602,6 +638,29 @@ impl Board {
     }
 }
 impl Studio {
+    /// 功能名：按确认结果退出编辑。适用条件：用户已明确放弃本次编辑。
+    /// 子功能：清除临时版本和预览，再执行原先请求的导航。不适用条件：不保存、回放或改写用户输入。
+    pub(super) fn discard_edit(&mut self, next: Leave) {
+        let Some(b) = self.bench.as_mut().filter(|b| b.editing()) else {
+            return;
+        };
+        if b.page == "evolution" {
+            let event = b.form.get("event").to_owned();
+            b.form = Fields::default();
+            b.form.set("event", event);
+            b.output = V::Null;
+            b.generation += 1;
+        } else {
+            b.end_person_edit();
+        }
+        match next {
+            Leave::Move(action) => b.go = Some(action),
+            Leave::Command(id) => self.go(&id),
+            Leave::Exit => self.ctx.send_viewport_cmd(ViewportCommand::Close),
+            Leave::Edit => (),
+        }
+    }
+
     pub(super) fn bench_ui(&mut self, ui: &mut Ui, r: Rect) {
         let Some(mut b) = self.bench.take() else {
             return;
@@ -610,6 +669,11 @@ impl Studio {
             b = Board::open(b.page, &self.desk);
         }
         b.show(self, ui, r);
+        if b.editing()
+            && let Some(next) = b.go.take()
+        {
+            self.dialog = Dialog::Discard(Leave::Move(next));
+        }
         match b.go.take() {
             Some(Navigate::Close) => return,
             Some(Navigate::Section(k)) => {
@@ -1195,32 +1259,203 @@ mod tests {
         .unwrap();
         assert!(a.desk.card("gauge-result").is_some());
     }
+    /// 功能名：验证事件原件、问题过滤和日历确认。适用条件：出行示例由当前持有人加载。
+    /// 子功能：改期前后分别核验指纹、替换和历史禁写。不适用条件：不访问个人日历。
+    #[test]
+    fn event_review() {
+        let (ctx, mut a) = app();
+        let mut b = Board::open("events", &a.desk);
+        b.example(&mut a, "event_example").unwrap();
+        b.target = "outing-meet".into();
+        b = render_tool(&ctx, &mut a, b);
+        let root = json!({"action":"event_tree","event":"周末看展","message_id":"outing-meet"});
+        let tree = b.work(&a.desk, root.clone()).unwrap();
+        assert_eq!(tree["appointment"]["operation"], "add");
+        assert_eq!(items(&tree["links"]).len(), 2);
+        let confirm = |tree: &V| {
+            json!({"action":"confirm_event","message_id":"outing-meet","event":"周末看展","max_bytes":262144,
+             "replace_id":tree["appointment"]["replace_id"],"fingerprint":tree["appointment"]["fingerprint"]})
+        };
+        b.form.set("question", "门票买了吗？");
+        b = render_tool(&ctx, &mut a, b);
+        assert!(b.cache.values().any(|p| p["status"] == "ok"
+            && p["appointment"].get("fingerprint").is_none()
+            && !items(&p["branches"]).is_empty()));
+        let first = confirm(&tree);
+        b.commit(&mut a, first.clone()).unwrap();
+        b.example(&mut a, "event_example").unwrap();
+        assert!(b.commit(&mut a, first).is_err());
+        let changed = b.work(&a.desk, root.clone()).unwrap();
+        assert_eq!(changed["appointment"]["operation"], "change");
+        b.commit(&mut a, confirm(&changed)).unwrap();
+        b.example(&mut a, "event_example").unwrap();
+        let cancelled = b.work(&a.desk, root).unwrap();
+        assert_eq!(cancelled["appointment"]["operation"], "close");
+        a.desk.view_date("2026-12-23", true).unwrap();
+        assert_eq!(b.commit(&mut a, confirm(&cancelled)), Err("historical"));
+    }
+
+    /// 功能名：核对两个人物页面的共享名录。适用条件：新建隔离练习会话。
+    /// 子功能：创建两人、登记关系、核对路径及旧版拒绝，历史允许查阅但不写入。不适用条件：不使用真实联系人。
+    #[test]
+    fn network_and_life() {
+        let (ctx, mut a) = app();
+        let mut b = Board::open("network", &a.desk);
+        let person = |name: &str| json!({"action":"save_person","name":name});
+        let left = b.commit(&mut a, person("甲方测试")).unwrap()["ids"][0].clone();
+        let right = b.commit(&mut a, person("乙方测试")).unwrap()["ids"][0].clone();
+        let q = json!({"action":"save_relation","left":left,"right":right,"matter":"验收","label":"同行","symmetric":true,"evidence":[],"observation":"两人一同出行"});
+        let saved = b.commit(&mut a, q.clone()).unwrap();
+        b.target = s(&left).into();
+        b.form.set("matter", "验收");
+        b.form.set("destination", s(&right));
+        b = render_tool(&ctx, &mut a, b);
+        assert!(b.cache.values().any(|v| v["graph"]["status"] == "found"
+            && v["graph"]["edges"][0]["edition"] == saved["ids"][0]));
+        let mut edit = q.clone();
+        edit["previous"] = saved["ids"][0].clone();
+        edit["label"] = "同行修订".into();
+        b.commit(&mut a, edit.clone()).unwrap();
+        assert!(b.commit(&mut a, edit).is_err());
+        let mut life = Board::open("life", &a.desk);
+        life.target = s(&left).into();
+        life.commit(&mut a,json!({"action":"record_experience","title":"首次联调","matter":"验收","occurred":"2026-12-23T12:00:00+08:00","origin":"observed","body":"两人完成合成样本联调。","topic":"协作","participants":[{"person":left,"role":"复核人"},{"person":right,"role":"记录人"}]})).unwrap();
+        life = render_tool(&ctx, &mut a, life);
+        assert!(life.cache.values().any(|v| {
+            items(&v["rows"])
+                .iter()
+                .any(|r| r["topic"] == "协作" && r["peer_count"] == 1)
+        }));
+        a.desk.view_date("2026-12-23", true).unwrap();
+        for page in ["network", "life"] {
+            let history = Board::open(page, &a.desk);
+            let mut history = render_tool(&ctx, &mut a, history);
+            assert!(history.cache.values().any(|v| v["people"].is_array()));
+            assert_eq!(
+                history.commit(&mut a, person("不得写入")),
+                Err("historical")
+            );
+        }
+    }
+
+    /// 功能名：核对候选条件、历史只读与演化分支。适用条件：内置练习。
+    /// 子功能：核对用户条件、逐项展开演化视图，检查时点限制。不适用条件：不代为执行清单。
+    #[test]
+    fn skill_and_evolution() {
+        let (ctx, mut a) = app();
+        let b = Board::open("skills", &a.desk);
+        let mut b = render_tool(&ctx, &mut a, b);
+        let skill = items(&a.desk.state["skills"])
+            .iter()
+            .find(|r| r["status"] == "candidate")
+            .unwrap()
+            .clone();
+        let mut q =
+            json!({"op":"skill","name":skill["name"],"version":skill["version"],"values":{}});
+        assert_eq!(b.request(&a.desk, q.clone()).unwrap()["status"], "unknown");
+        for k in items(&skill["conditions"]) {
+            q["values"][s(k)] = true.into();
+        }
+        assert_eq!(
+            b.request(&a.desk, q.clone()).unwrap()["status"],
+            "conditions_met"
+        );
+        for mode in ["change", "trace", "collect", "page", "assets", "attention"] {
+            let mut board = Board::open("evolution", &a.desk);
+            board.mode = mode.into();
+            board.target = "readback".into();
+            let board = render_tool(&ctx, &mut a, board);
+            if matches!(mode, "page" | "assets" | "attention") {
+                assert!(!board.cache.is_empty(), "{mode}");
+            }
+        }
+        a.desk.view_date("2026-12-23", true).unwrap();
+        let mut past = Board::open("skills", &a.desk);
+        assert_eq!(past.request(&a.desk, q), Err("historical"));
+        let evolution = Board::open("evolution", &a.desk);
+        assert!(render_tool(&ctx, &mut a, evolution).cache.is_empty());
+    }
+
+    /// 功能名：逐页检查松笺工作台。适用条件：固定练习会话与两种窗口。
+    /// 子功能：枚举注册表，确保每页可独立分发。不适用条件：不代替真实交互验收。
+    /// 功能名：核对未提交编辑的保护。适用条件：移动页面或浏览器同步。
+    /// 子功能：取消切换后保留编辑，遇到旧版仅保留本人输入，暂停时清除。不适用条件：不自动重放写入。
+    #[test]
+    fn guard_unsubmitted_edits() {
+        let (ctx, mut a) = app();
+        let size = vec2(540., 530.);
+        let mut b = Board::open("network", &a.desk);
+        b.begin_person_edit("person", "", &json!({"caption":"原来的说明"}));
+        b.form.set("name", "我的草稿");
+        b.form.typed.insert("name".into());
+        b.back();
+        a.bench = Some(b);
+        frame(&mut a, &ctx, vec![], size);
+        assert_eq!(a.bench.as_ref().unwrap().page, "network");
+        assert!(!matches!(a.dialog, Dialog::None));
+        a.dialog = Dialog::None;
+        a.go("workbench");
+        assert_eq!(a.bench.as_ref().unwrap().form.get("name"), "我的草稿");
+        a.dialog = Dialog::None;
+        a.desk.request(json!({"op":"work","input":{"action":"save_person","name":"来自浏览器","token":id()}})).unwrap();
+        frame(&mut a, &ctx, vec![], size);
+        assert!(a.bench.is_none());
+        assert!(matches!(&a.dialog, Dialog::Recovery(s) if s == "我的草稿"));
+        let plugins = items(&a.desk.state["plugins"])
+            .iter()
+            .map(|p| &p["id"])
+            .collect::<Vec<_>>();
+        a.desk
+            .request(json!({"op":"configure","enabled":plugins,"paused":true}))
+            .unwrap();
+        frame(&mut a, &ctx, vec![], size);
+        assert!(matches!(a.dialog, Dialog::None));
+    }
+
+    /// 功能名：验证跨页原件回跳和失效人物的选择。适用条件：隔离练习与两名同名人物。
+    /// 子功能：无法定位原人物时要求重新选择，确认丢弃后才切换检索。不适用条件：不猜测应读哪名联系人。
+    #[test]
+    fn choose_again_after_navigation() {
+        let (ctx, mut a) = app();
+        let mut b = Board::open("network", &a.desk);
+        let q = json!({"action":"save_person","name":"同名示例"});
+        let first = b.commit(&mut a, q.clone()).unwrap()["ids"][0].clone();
+        b.commit(&mut a, q).unwrap();
+        b.target = "不在本次视图".into();
+        b = render_tool(&ctx, &mut a, b);
+        assert!(b.target.is_empty());
+        b.target = s(&first).into();
+        b.read("delivery");
+        a.bench = Some(b);
+        let size = vec2(1340., 810.);
+        frame(&mut a, &ctx, vec![], size);
+        assert_eq!(a.desk.id(), "delivery");
+        a.go("resume-tool");
+        let page = a.bench.as_mut().unwrap();
+        assert_eq!(page.target, s(&first));
+        page.begin_person_edit("person", s(&first), &V::Null);
+        a.go("focus-search");
+        let Dialog::Discard(next) = std::mem::take(&mut a.dialog) else {
+            panic!("应先确认放弃编辑")
+        };
+        a.discard_edit(next);
+        assert!(a.bench.is_none() && a.focus);
+    }
+
     #[test]
     fn smoke_pages() {
         let (ctx, mut a) = app();
-        for k in [
-            "hub",
-            "home",
-            "atlas",
-            "map",
-            "catalog",
-            "heat",
-            "traceTool",
-            "reading",
-            "recall",
-            "planner",
-            "working",
-            "handover",
-            "notebook",
-            "episodes",
-            "plugin",
-        ] {
-            a.bench = Some(Board::open(k, &a.desk));
-            for size in [vec2(1340., 810.), vec2(540., 530.)] {
-                for _ in 0..2 {
-                    frame(&mut a, &ctx, vec![], size)
+        for (dark, glass) in [(false, false), (false, true), (true, false), (true, true)] {
+            a.t = Paint::new(dark, glass);
+            a.t.apply(&ctx);
+            for k in ["hub", "home"].into_iter().chain(tools().map(|(k, _)| k)) {
+                a.bench = Some(Board::open(k, &a.desk));
+                for size in [vec2(1340., 810.), vec2(540., 530.)] {
+                    for _ in 0..2 {
+                        frame(&mut a, &ctx, vec![], size)
+                    }
+                    assert_eq!(a.bench.as_ref().unwrap().error, None, "{k}");
                 }
-                assert_eq!(a.bench.as_ref().unwrap().error, None, "{k}");
             }
         }
     }
@@ -1246,21 +1481,30 @@ impl Fields {
         changed
     }
     fn input(&mut self, ui: &mut Ui, key: &str, msg: &str, hint: &str) -> Response {
-        ui.horizontal(|ui| {
-            ui.add_sized([110., 29.], Label::new(msg));
-            field(ui, key, self.val(key), hint)
-        })
-        .inner
+        let response = ui
+            .horizontal(|ui| {
+                ui.add_sized([110., 29.], Label::new(msg));
+                field(ui, key, self.val(key), hint)
+            })
+            .inner;
+        if response.changed() {
+            self.typed.insert(key.to_owned());
+        }
+        response
     }
     fn memo(&mut self, ui: &mut Ui, k: &str, hint: &str, lines: usize) -> Response {
-        ui.add(
+        let response = ui.add(
             TextEdit::multiline(self.val(k))
                 .id_salt(k)
                 .hint_text(hint)
                 .desired_width(f32::INFINITY)
                 .desired_rows(lines)
                 .margin(Margin::symmetric(11, 9)),
-        )
+        );
+        if response.changed() {
+            self.typed.insert(k.to_owned());
+        }
+        response
     }
 }
 fn many_records(
@@ -1332,6 +1576,7 @@ fn tool_error(code: &str) -> &'static str {
     for (p, k) in [
         ("job", "errors"),
         ("episode", "messages"),
+        ("eventTree", "errors"),
         ("checklist", "warnings"),
     ] {
         if let Some(msg) = DATA[p][k][code].as_str() {

@@ -12,6 +12,8 @@ pub enum Dialog {
     Write(Box<Draft>),
     Filing(Box<Filing>),
     Confirm(String),
+    Discard(bench::Leave),
+    Recovery(String),
 }
 impl Dialog {
     fn title(&self) -> &'static str {
@@ -24,6 +26,8 @@ impl Dialog {
             Self::Write(d) => tr(&d.op),
             Self::Filing(_) => label("catalog", "edit"),
             Self::Confirm(k) => label("buttons", k),
+            Self::Discard(_) => tr("netDiscard"),
+            Self::Recovery(_) => tr("modified"),
         }
     }
 }
@@ -36,6 +40,7 @@ impl Studio {
         }
         let mut dlg = std::mem::take(&mut self.dialog);
         let mut close = false;
+        let mut discard = false;
         let mut go = None;
         let mut pick = None;
         let t = self.t;
@@ -367,6 +372,21 @@ impl Studio {
                                 ui.separator();
                             }
                         }
+                        Dialog::Discard(_) => {
+                            ui.label(tr("discardHint"));
+                            discard = bench::main_btn(ui, t, tr("netDiscard")).clicked();
+                        }
+                        Dialog::Recovery(text) => {
+                            ui.label(tr("recoverHint"));
+                            ui.add(
+                                TextEdit::multiline(&mut text.as_str())
+                                    .desired_width(f32::INFINITY),
+                            );
+                            if ui.button(tr("copy")).clicked() {
+                                ctx.copy_text(text.clone());
+                                self.say(tr("copied"));
+                            }
+                        }
                         Dialog::Confirm(k) => {
                             ui.label(s(&self.desk.detail["card"]["title"]));
                             ui.label(label("operations", k));
@@ -416,13 +436,19 @@ impl Studio {
                     }
                 });
         });
-        if let Some(k) = pick {
+        if discard && let Dialog::Discard(next) = dlg {
+            self.discard_edit(next)
+        } else if let Some(k) = pick {
             self.read(&k)
         } else if let Some(id) = go {
             self.dialog = dlg;
             self.go(id)
         } else if !(close
-            || resp.should_close() && !matches!(dlg, Dialog::Write(_) | Dialog::Filing(_)))
+            || resp.should_close()
+                && !matches!(
+                    dlg,
+                    Dialog::Write(_) | Dialog::Filing(_) | Dialog::Recovery(_)
+                ))
         {
             self.dialog = dlg
         }

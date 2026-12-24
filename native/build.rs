@@ -42,10 +42,13 @@ fn main() {
  import * as job from '../lingshu/studio/work-editor.js';
  import * as episode from '../lingshu/studio/episodes.js';
  import * as checklist from '../lingshu/studio/checklist.js';
+ import * as eventTree from '../lingshu/studio/event-tree.js';
+ import * as evolution from '../lingshu/studio/evolution.js';
+ import * as practices from '../lingshu/studio/practices.js';
  const css=readFileSync('../lingshu/studio/theme.css','utf8');
  const colors=Object.fromEntries(Array.from(css.matchAll(/--(pine[a-z-]*):\s*(#[\da-fA-F]{6})\s*;/g),m=>[m[1],m[2]]));
  const icons=Object.fromEntries(Array.from(readFileSync('../lingshu/studio/icons.js','utf8').split('};')[0].matchAll(/^\s*(\w+):/gm),m=>[m[1],icon(m[1],24)]));
- writeFileSync(process.argv[1],JSON.stringify({icons,landscape:landscape(),logo,ui,desktop,colors,schedule,plan,working,job,episode,checklist}));"#;
+ writeFileSync(process.argv[1],JSON.stringify({icons,landscape:landscape(),logo,ui,desktop,colors,schedule,plan,working,job,episode,checklist,eventTree,evolution,practices}));"#;
         let status = Command::new("node")
             .args(["--input-type=module", "-e", js])
             .arg(out.join("songjian.json"))

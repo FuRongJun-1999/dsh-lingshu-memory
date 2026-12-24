@@ -4,7 +4,7 @@ import { indexRecords, pageRows, onExpand, renderOriginal } from './record-list.
 import { whileSaving, confirmAction } from './panel-write.js';
 import { prepareView, mountView } from './pages.js';
 import { icon as i, esc as h, logo, landscape } from './icons.js';
-import { ui, trustLabels } from './locale.js';
+import { ui, trustLabels, desktop } from './locale.js';
 import { mountHeat, mountSignals, rankTag, searchTools, findWithHeat, bindSearch } from './heat.js';
 import { bindLimits, exceptionLabel, summary as recallSummary } from './recall.js';
 import { activeFilters, inherited, mountCatalog, upgradeNote } from './catalog.js';
@@ -959,17 +959,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
   }
 }
 
-const skillStatus = {
-  candidate: '可在原任务试用',
-  ambiguous: '有多种解释',
-  need_examples: '缺正反例',
-  counterexample: '没有吻合的条件组合',
-  failed_check: '独立复核未通过',
-  need_check: '还要独立复核',
-  same_source: '同源材料需复核',
-  disputed: '依据受挑战',
-  schema: '条件定义不一致',
-};
+const skillStatus = desktop.skillStatus;
 let checkedFields = null;
 /** 功能名：检阅方法和技能。适用条件：已取得各版本的试验摘要。
  * 子功能：区分学习、独立核验和换任务试验，允许时逐项核对本次条件。不适用条件：不由条件齐全推定本次交付完成。 */

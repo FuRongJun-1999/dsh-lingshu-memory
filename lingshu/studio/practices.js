@@ -1,7 +1,7 @@
 import { esc as h } from './icons.js';
 import { ui } from './locale.js';
 
-const names = {
+export const names = {
   ready: '可核对使用',
   superseded: '已有新版',
   recheck: '需重新复核',
