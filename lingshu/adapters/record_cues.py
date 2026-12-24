@@ -15,23 +15,46 @@ _WATCH = {
         for action in ("INSERT", "UPDATE", "DELETE")
     },
 }
-_REQUIRED = (
-    "legacy_cues_v1",
-    "legacy_terms_v1",
-    "legacy_pending_v1",
-    "by_legacy_term",
-    *_WATCH,
-)
+_SCHEMA = {
+    "legacy_cues_v1": (
+        "CREATE TABLE legacy_cues_v1("
+        "id TEXT PRIMARY KEY REFERENCES records(id), catalog TEXT NOT NULL, "
+        "weight REAL NOT NULL, stamp TEXT NOT NULL)"
+    ),
+    "legacy_terms_v1": (
+        "CREATE TABLE legacy_terms_v1("
+        "id TEXT NOT NULL REFERENCES legacy_cues_v1(id), scope TEXT NOT NULL, "
+        "prefix TEXT NOT NULL, term TEXT NOT NULL, direct INTEGER NOT NULL, PRIMARY KEY(id,term)) WITHOUT ROWID"
+    ),
+    "legacy_pending_v1": "CREATE TABLE legacy_pending_v1(id TEXT PRIMARY KEY) WITHOUT ROWID",
+    "by_legacy_term": "CREATE INDEX by_legacy_term ON legacy_terms_v1(scope,prefix,term)",
+}
+for _name, (_action, _table, _when) in _WATCH.items():
+    _row = "NEW" if _action == "INSERT" else "OLD"
+    _SCHEMA[_name] = (
+        f"CREATE TRIGGER {_name} AFTER {_action} ON {_table} {_when} "
+        f"BEGIN INSERT OR IGNORE INTO legacy_pending_v1 VALUES({_row}.id); END"
+    )
+
+
+def _schema(db):
+    """功能名：读取旧词目录定义。适用条件：当前事务。
+    子功能：只检查内部表、范围索引和增量登记规则。不适用条件：接受同名替代或执行库中提供的 SQL。
+    """
+    marks = ",".join("?" for _ in _SCHEMA)
+    return dict(
+        db.execute(
+            f"SELECT name,sql FROM sqlite_master WHERE name IN ({marks})",
+            tuple(_SCHEMA),
+        )
+    )
 
 
 def installed(db):
     """功能名：辨认旧词目录的结构。适用条件：已打开受管库。
-    子功能：核对两张表、范围索引和增量登记设施是否齐备。不适用条件：由结构推定每行内容正确。
+    子功能：与编目时的定义逐项对照。不适用条件：由结构推定每行内容正确。
     """
-    marks = ",".join("?" for _ in _REQUIRED)
-    return db.execute(
-        f"SELECT count(*) FROM sqlite_master WHERE name IN ({marks})", _REQUIRED
-    ).fetchone()[0] == len(_REQUIRED)
+    return _schema(db) == _SCHEMA
 
 
 def ready(db):
@@ -48,29 +71,15 @@ def install(db):
     """功能名：初始化可重建的旧词检索表。适用条件：建库或整户重建。
     子功能：分开每条记录的条件和按范围分桶的词项索引。不适用条件：改写原件或在只读查询中升级。
     """
-    db.execute(
-        "CREATE TABLE IF NOT EXISTS legacy_cues_v1("
-        "id TEXT PRIMARY KEY REFERENCES records(id), catalog TEXT NOT NULL, "
-        "weight REAL NOT NULL, stamp TEXT NOT NULL)"
-    )
-    db.execute(
-        "CREATE TABLE IF NOT EXISTS legacy_terms_v1("
-        "id TEXT NOT NULL REFERENCES legacy_cues_v1(id), scope TEXT NOT NULL, "
-        "prefix TEXT NOT NULL, term TEXT NOT NULL, PRIMARY KEY(id,term)) WITHOUT ROWID"
-    )
-    db.execute(
-        "CREATE INDEX IF NOT EXISTS by_legacy_term ON legacy_terms_v1(scope,prefix,term)"
-    )
-
-    db.execute(
-        "CREATE TABLE IF NOT EXISTS legacy_pending_v1(id TEXT PRIMARY KEY) WITHOUT ROWID"
-    )
-    for name, (action, table, when) in _WATCH.items():
-        row = "NEW" if action == "INSERT" else "OLD"
-        db.execute(
-            f"CREATE TRIGGER IF NOT EXISTS {name} AFTER {action} ON {table} {when} "
-            f"BEGIN INSERT OR IGNORE INTO legacy_pending_v1 VALUES({row}.id); END"
-        )
+    actual = _schema(db)
+    for name, sql in _SCHEMA.items():
+        if actual.get(name) == sql:
+            continue
+        if name in actual:
+            check(name in _WATCH or name == "by_legacy_term", "integrity")
+            kind = "TRIGGER" if name in _WATCH else "INDEX"
+            db.execute(f"DROP {kind} {name}")
+        db.execute(sql)
 
 
 def reset(db):
@@ -93,7 +102,8 @@ def _rows(identity, raw):
     key, scope = identity["id"], identity["scope"]
     stamp = digest([key, scope, identity["source"], catalog, weight])
     return (key, catalog, weight, stamp), [
-        (key, scope, term[:2], term) for term in sorted(cues["terms"])
+        (key, scope, term[:2], term, int(term in cues["terms"]))
+        for term in sorted([*cues["terms"], *cues["related"]])
     ]
 
 
@@ -105,7 +115,7 @@ def store(db, identity, raw, *, rebuild=False):
         return
     row, terms = _rows(identity, raw)
     db.execute("INSERT INTO legacy_cues_v1 VALUES(?,?,?,?)", row)
-    db.executemany("INSERT INTO legacy_terms_v1 VALUES(?,?,?,?)", terms)
+    db.executemany("INSERT INTO legacy_terms_v1 VALUES(?,?,?,?,?)", terms)
     db.execute("DELETE FROM legacy_pending_v1 WHERE id=?", (identity["id"],))
 
 
@@ -164,15 +174,16 @@ def candidates(db, scopes, query, needle, visible, *, recent=None):
     if recent is None:
         db.create_function("legacy_overlap", 1, coverage, deterministic=True)
         suffix = (
-            " ORDER BY t.exact DESC,(e.state='verified') DESC, "
+            " ORDER BY t.direct DESC, t.exact DESC,(e.state='verified') DESC, "
             "CASE WHEN t.exact=1 THEN 0 ELSE legacy_overlap(e.folded) END DESC, "
             "t.matches DESC,c.weight DESC,e.seq DESC"
         )
     else:
-        suffix = " AND t.exact=0 AND e.state=? ORDER BY e.seq DESC"
+        suffix = " AND t.direct=1 AND t.exact=0 AND e.state=? ORDER BY e.seq DESC"
     yield from db.execute(
         "SELECT r.id,r.scope,r.identity,r.run,e.entry,e.version,e.folded,e.seq "
-        "FROM (SELECT id, scope, max(term=?) AS exact, count(*) AS matches "
+        "FROM (SELECT id, scope, max(direct) AS direct, max(direct AND term=?) AS exact, "
+        "sum(direct) AS matches "
         "FROM legacy_terms_v1 INDEXED BY by_legacy_term "
         f"WHERE scope IN ({areas}) AND prefix IN ({marks}) AND instr(?,term)>0 "
         "GROUP BY id,scope) t "

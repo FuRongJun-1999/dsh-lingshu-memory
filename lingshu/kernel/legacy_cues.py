@@ -2,16 +2,33 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date
 from unicodedata import normalize
 
-from .legacy_header import parse_header
+from .filing_headers import HEADER, lines_of
+from .legacy_header import content, parse_header
 from .model import check, short
 from .records import _day
 
 _SLOTS = {"observation_position", "observation_tool", "existence_constraint", "weather"}
 _MAX_TERMS = 64
+# 0.12.1 mdcg.SYNONYM_GROUPS_WEIGHTED 中双方权重至少 0.8 的组。
+# “检测”和“识别”等并不等价。只在明确标签上做一次弱联想，不进入主动调阅。
+_RELATED = (
+    ("视觉", "图像", "图片", "画面"),
+    ("语义", "含义", "意思", "意义"),
+    ("识别", "检测"),
+    ("转换", "转化", "变换"),
+    ("实验", "试验"),
+    ("评测", "评估", "benchmark"),
+    ("智能", "智能体"),
+    ("语音", "声音", "音频"),
+    ("对话", "聊天"),
+)
+_CAPTIONS = {"功能名": "function_name", "别名": "aliases", "同义词": "synonyms"}
+_BOUNDARY = re.compile(r"#{1,6}\s*(生效条件|适用条件|不适用条件)\s*[:：]\s*(.+)")
 
 
 def fold(value):
@@ -47,6 +64,50 @@ def _window(value):
     return None
 
 
+def _headings(raw, fm, terms):
+    """功能名：读取旧版条目中的中文编目行。适用条件：可解码旧件的有限正文前缀。
+    子功能：只取完整标题行，跳过围栏与引用。头字段优先，互相矛盾的同名行不补入。
+    不适用条件：从叙述提取事实或把标题中的自然语言前提当作已满足。
+    """
+    if b"#" not in raw:
+        return False, []
+    body = content(raw)
+    if len(body) > 8192:
+        body = body[:8192].rpartition("\n")[0]
+    headings, exclusions = {}, []
+    pending = False
+    for line in lines_of(body):
+        if not line.startswith("#"):
+            continue
+        if restriction := _BOUNDARY.fullmatch(line):
+            pending = True
+            if restriction[1] == "不适用条件":
+                exclusions.append(restriction[2].strip())
+        elif (m := HEADER.fullmatch(line)) and m[1] in _CAPTIONS:
+            headings.setdefault(_CAPTIONS[m[1]], set()).add(m[2].strip())
+    for field, values in headings.items():
+        if fm.get(field) or len(values) != 1:
+            continue
+        value = values.pop()
+        words = [value] if field == "function_name" else re.split("[,，、]", value)
+        if len(words) <= _MAX_TERMS:
+            for word in words:
+                if name := _label(word.strip()):
+                    terms.setdefault(name, []).append(field)
+    return pending, exclusions
+
+
+def _related(terms):
+    """功能名：补充旧词组的单跳联想。适用条件：原件明确登记了完整标签或功能名。
+    子功能：剔除已有词项并固定顺序。不适用条件：改写人物、别名、观测条件或资格。
+    """
+    words = set()
+    for group in _RELATED:
+        if any(set(terms.get(word, ())) & {"tags", "function_name"} for word in group):
+            words.update(group)
+    return sorted(words.difference(terms))
+
+
 def project(raw: bytes) -> dict:
     """功能名：抽取可重建的旧件检索目录。适用条件：已核对摘要和交付资格的旧原件。
     子功能：区分标签、别名、功能、条件和排除项，保留有效重要度，未知条件转人工复核。
@@ -64,10 +125,15 @@ def project(raw: bytes) -> dict:
             for item in items[:_MAX_TERMS]:
                 if term := _label(item):
                     terms.setdefault(term, []).append(name)
+                    if name == "tags" and term.startswith("domain:"):
+                        if domain := _label(term[7:].strip()):
+                            terms.setdefault(domain, []).append("tags")
+    heading_limit, exclusions = _headings(raw, fm, terms)
     conditions = fm.get("condition_space")
     pending = (conditions is not None and type(conditions) is not dict) or any(
         fm.get(key) not in (None, "", [], {}) for key in ("condition", "condition_ref")
     )
+    pending |= heading_limit
     slots, window = {}, None
     if type(conditions) is dict:
         for name, value in conditions.items():
@@ -87,7 +153,7 @@ def project(raw: bytes) -> dict:
     negative = fm.get("non_applicable_conditions", [])
     if type(negative) is str:
         negative = [negative]
-    excluded = []
+    excluded = [label for value in exclusions if (label := _label(value))]
     if type(negative) is list:
         pending |= len(negative) > _MAX_TERMS
         for item in negative[:_MAX_TERMS]:
@@ -102,6 +168,7 @@ def project(raw: bytes) -> dict:
         score = None
     return dict(
         terms=terms,
+        related=_related(terms),
         importance=score,
         slots=slots,
         window=window,
@@ -208,6 +275,8 @@ class Context:
             if contains(self.query, term)
             for field in terms[term]
         }
+        if not matched and any(contains(self.query, t) for t in projection["related"]):
+            matched.add("related")
         return dict(
             fields=sorted(matched),
             conditions=state,

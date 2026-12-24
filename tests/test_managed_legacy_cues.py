@@ -286,9 +286,13 @@ class Catalog(Trial):
         maintain(self.account, rebuild=True)
         self.assertEqual(plan.execute("resume")["status"], "READY")
         (hit,) = self.account.search("新目录词")["hits"]
-        for sql in ("DELETE FROM legacy_terms_v1", "DROP INDEX by_legacy_term"):
+        for sql in (
+            "DELETE FROM legacy_terms_v1",
+            "DROP INDEX by_legacy_term",
+            "DROP TRIGGER queue_legacy_import; CREATE TRIGGER queue_legacy_import AFTER INSERT ON records BEGIN SELECT 1; END;",
+        ):
             with closing(sqlite3.connect(self.home / record_store.FILE)) as db:
-                db.execute(sql)
+                db.executescript(sql)
                 db.commit()
             result = self.account.search("新目录词")
             self.assertEqual(result["legacy_index"], "rebuild_required")
@@ -297,3 +301,69 @@ class Catalog(Trial):
             self.assertEqual(maintain(self.account)["status"], "REBUILD_REQUIRED")
             maintain(self.account, rebuild=True)
             self.assertEqual(self.account.search("新目录词")["hits"], [hit])
+
+    def test_headings(self):
+        """功能名：查旧正文的明确标题行。适用条件：缺少头字段，正文写明功能名、别名或同义词。
+        子功能：识别不适用条件和域标签，排除引用、围栏和互相矛盾的声明。不适用条件：从一句描述补造词表。
+        """
+        common = dict(aliases=[], non_applicable_conditions=[], condition_space={})
+        self.node(
+            "sky",
+            body="# 功能名：夜航定位\n# 同义词：识星、看海图\n# 别名：观星定位\n# 不适用条件：雾霾",
+            **common,
+        )
+        self.node(
+            "example",
+            body="> # 功能名：夜航定位\n~~~text\n# 同义词：看海图\n~~~",
+            **common,
+        )
+        self.node("clash", body="# 功能名：夜航定位\n# 功能名：晨雾标记", **common)
+        self.node("area", tags=["domain:工程学"], **common)
+        self.publish()
+        for query, field in (
+            ("请查夜航定位", "function_name"),
+            ("能看海图吗", "synonyms"),
+            ("如何观星定位", "aliases"),
+        ):
+            (hit,) = self.peer.search(query)["hits"]
+            self.assertEqual(hit["old_id"], "sky")
+            self.assertEqual(hit["legacy_route"]["fields"], [field])
+            self.assertEqual(hit["legacy_route"]["conditions"], "needs_review")
+        self.assertEqual(self.peer.search("工程学的条件")["hits"][0]["old_id"], "area")
+        self.assertFalse(self.peer.search("雾霾时看海图")["hits"])
+
+    def test_related(self):
+        """功能名：限制旧词组联想。适用条件：标签完整、近义联想和已知别名同时出现。
+        子功能：核对明确别名优先，近义不扩身份、条件和弱词，不触发主动调阅，整时窗无须另填。
+        不适用条件：把强相关当成等价或用全时窗推定效力。
+        """
+        params = dict(
+            condition_space={"time_window": [0, 9999999999]},
+            non_applicable_conditions=[],
+        )
+        self.node("visual", tags=["图像"], **params)
+        self.node("direct", aliases=["图片"], **params)
+        self.node("unknown", aliases=["图像"], **params)
+        self.node("condition", condition_space={"existence_constraint": "图像"})
+        self.node("experiment", tags=["实现"], **params)
+        self.publish()
+        query = "如何处理图片"
+        found = self.peer.search(query)["hits"]
+        self.assertEqual([h["old_id"] for h in found], ["direct", "visual"])
+        self.assertEqual(found[1]["legacy_route"]["fields"], ["related"])
+        self.assertFalse(self.peer.search("实验")["hits"])
+        second = found[1]
+        self.judge.submit(
+            "verify",
+            id=second["id"],
+            scope=second["scope"],
+            expected=second["version"],
+            token="independent",
+            basis="人工对照",
+            evidence="observation",
+        )
+        ch = RecordChannel(self.home, "b", "home", "peer", "project:P")
+        self.assertFalse(ch.call("memory_recall", dict(query="图片"))["hits"])
+        self.assertEqual(
+            ch.call("memory_recall", dict(query="图像"))["hits"][0]["old_id"], "visual"
+        )

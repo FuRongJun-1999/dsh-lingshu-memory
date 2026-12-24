@@ -42,7 +42,7 @@ export function badge(row) {
  * 子功能：区分原文和旧词，提示待核条件与旧重要度。不适用条件：展示旧词原值或代替复核。 */
 function routeOf(route) {
   if (!route) return '';
-  const names = {tags: '标签', aliases: '别名', synonyms: '同义词', function_name: '功能名', condition_space: '条件'};
+  const names = {tags: '标签', aliases: '别名', synonyms: '同义词', related: '近义联想', function_name: '功能名', condition_space: '条件'};
   const via = route.via === 'text' ? '原文' : route.fields.map(key => names[key]).join('、');
   const parts = [via + '命中'];
   if (route.conditions === 'needs_review') parts.push('条件待核');

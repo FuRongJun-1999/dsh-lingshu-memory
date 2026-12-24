@@ -1,6 +1,7 @@
 """旧节点头与事件行共用的严格解码器。只接收已取得的字节，不访问文件。"""
 
 import json
+import re
 
 from .model import check
 
@@ -45,3 +46,12 @@ def parse_header(raw):
     子功能：逐个复核所有值，拒绝任何不可表示项。不适用条件：修复或替换原值。
     """
     return {k: decode(v) for k, v in field_lines(raw).items()}
+
+
+def content(raw):
+    """功能名：分离展示正文。适用条件：已解析旧头部的完整原件。
+    子功能：只移除头部分隔，保留正文换行。不适用条件：据此重写原件。
+    """
+    sep = re.search(rb"\r?\n---\r?\n", raw)
+    check(sep is not None, "header")
+    return raw[sep.end() :].decode("utf8")

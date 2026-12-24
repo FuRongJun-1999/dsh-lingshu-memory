@@ -207,7 +207,7 @@ def _ordered(direct, db, scopes, context, needle, indexed, qualify):
     with closing(record_cues.candidates(*params)) as stream:
         for candidate in qualify(stream, True):
             row, _, _, event, _, route = candidate
-            if route["exact"]:
+            if route["exact"] or "related" in route["fields"]:
                 yield candidate
                 continue
             state = event["status"]

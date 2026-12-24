@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 
 from ..kernel.ledger import digest
+from ..kernel.legacy_header import content as content
 from ..kernel.model import check, key, short
 from .legacy_authority import OLD, SHA
 from .legacy_fields import ACTIVE, FIELDS, PROTECTION_SOURCE, protection
@@ -51,17 +52,8 @@ ACCESS_NAME = re.compile(
 )
 
 
-def content(raw):
-    """功能名：分离展示正文。适用条件：已解析旧头部的完整原件。
-    子功能：只移除头部分隔，保留正文换行。不适用条件：据此重写原件。
-    """
-    sep = re.search(rb"\r?\n---\r?\n", raw)
-    check(sep is not None, "header")
-    return raw[sep.end() :].decode("utf8")
-
-
 def readable_title(fm, body):
-    """功能名：生成可追溯的迁入标题。适用条件：持有人采用第二或第三版批准单。
+    """功能名：生成可追溯的迁入标题。适用条件：持有人采用第二至四版批准单。
     子功能：依次检查显式标题、功能名、正文首行和单行文献标签，避开路径和链接。
     不适用条件：读取外部文件、改写原件或从标题推断内容已经核准。
     """
