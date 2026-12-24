@@ -14,7 +14,7 @@ from .kernel.model import check
 from .studio.server import Studio
 from .studio.session import Session
 
-TITLE = "灵枢 1.0.7 · 本机版"
+TITLE = "灵枢 1.0.8 · 本机版"
 SCOPE = LOCAL_SCOPE
 FALLBACK = "未能启动图形窗口。可在终端运行 python -m lingshu studio --open 进入练习。"
 

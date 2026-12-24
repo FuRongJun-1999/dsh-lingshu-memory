@@ -151,6 +151,12 @@ python -I -X utf8 -B scripts/studio_browser.py
 
 隔离模式从安装位置导入，避免恰好读到源码目录里的页面。浏览器测试不会占用现有资料库。上述检查没有验证多设备写入、恶意本机程序、真实身份、掉电、模型主动使用或长期跨任务收益。
 
+## 1.0.8 命令行联测
+
+**验证方式**　用 `python -X utf8 -B -m unittest discover -s tests -p test_cli_dispatch.py` 分进程提交和重放合成记录，再查回执、筛选目录、检索、准备上下文、模拟遗漏、复核交接及预览逐轮建议。阅读计划另见下节。
+
+**运行表现**　重复提交返回原回执，查阅后账本状态不变。只选图书馆时日记未被交付，错误筛选条件返回 `filters`，工作流开库预算不足返回 `input_budget`。另以 Windows 临时工作区检查全部 19 个一级入口，三个本地页面用回环 HTTP 验证，授权台在终端退出且未签发权限。覆盖选定路径，未穷举参数组合或替代真实用户验收。
+
 ## 五　多目标阅读清单与独立枚举
 
 **命令行验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_lingshu_reading.py`。针对[门户 #1156](https://github.com/FuRongJun-1999/dsh-memory/issues/1156)，在临时工作区从命令行提交一条中文消息，检查默认阅读计划、恰好够用和少一字节的预算，复查账本状态。

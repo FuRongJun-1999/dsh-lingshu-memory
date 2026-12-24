@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "464c0ab09803b189a50a865a9c3fe508c2684b685839ef0fb96147ee86276207",
+    "context_acceptance.json": "c83785b5ca7f10707b0c2e9c908ef38198c53ab8ae176411a1b787262da27b8f",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "6d51725b7c77aba38f6d6c23bd8ebd720027fb2c42f59e1ad31d4a5f65bba957",
-  "reason": "登记门户 #1156 阅读计划命令行正预算回归来源，不改变隔离验收判据、结果和演示。"
+  "previous_sha256": "9514a4f9d6890e7b996d8a8be4d6f32b614db38a159df055641850c544a01537",
+  "reason": "登记 1.0.8 命令行跨进程衔接回归来源，不改变隔离验收判据、结果和演示。"
 }
