@@ -15,6 +15,84 @@ fn proposal(head: &str) -> V {
 fn parts() -> Vec<String> {
     vec!["diary".into(), "library".into(), "contacts".into()]
 }
+/// 功能名：核对多宿主配置。适用条件：独立合成库、显式准许经验部件。
+/// 子功能：对照两个服务的固定绑定、可执行文件和白名单，拒绝越界配置。不适用条件：不写入宿主设置。
+#[test]
+fn host_configs() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Journal::create(dir.path()).unwrap();
+    let head = db.read().unwrap().head;
+    let exe = env!("CARGO_BIN_EXE_lingshu");
+    let run = |args: &[&str]| {
+        Command::new(exe)
+            .args([
+                "codex-mcp",
+                "--event=演习",
+                "--workspace",
+                dir.path().to_str().unwrap(),
+            ])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for (format, key) in [("mcpServers", "mcpServers"), ("vscode", "servers")] {
+        let cfg = run(&[
+            "--print-config",
+            "--format",
+            format,
+            "--parts",
+            "library",
+            "--with-proposals",
+        ]);
+        assert!(
+            cfg.status.success(),
+            "{}",
+            String::from_utf8_lossy(&cfg.stderr)
+        );
+        let data: V = serde_json::from_slice(&cfg.stdout).unwrap();
+        let servers = &data[key];
+        assert_eq!(servers.as_object().unwrap().len(), 2);
+        for name in ["lingshu_studio", "lingshu_proposals"] {
+            let item = &servers[name];
+            assert_eq!(item["command"], exe);
+            assert_eq!(item.get("type").is_some(), format == "vscode");
+            if format == "vscode" {
+                assert_eq!(item["type"], "stdio");
+            }
+            let args = item["args"].as_array().unwrap();
+            assert!(args.contains(&json!(head)));
+            assert!(args.contains(&json!("--event=演习")));
+            if name == "lingshu_proposals" {
+                assert_eq!(&args[..2], &[json!("codex-inbox"), json!("serve")]);
+                assert!(!args.contains(&json!("--parts")));
+            } else {
+                assert_eq!(args[0], "codex-mcp");
+            }
+            assert!(!args.contains(&json!("review")));
+        }
+    }
+    let cfg = run(&["--print-config", "--parts", "library", "--with-proposals"]);
+    let text = String::from_utf8(cfg.stdout).unwrap();
+    assert!(text.contains("enabled_tools = [\"recall\"]\nrequired = true"));
+    assert!(text.contains("enabled_tools = [\"propose_memory\"]\nrequired = false"));
+    for args in [
+        vec!["--print-config", "--with-proposals"],
+        vec!["--format", "vscode"],
+        vec!["--print-config", "--format", "invalid"],
+        vec!["--print-config", "--with-proposals", "--parts", "diary"],
+        vec![
+            "--print-config",
+            "--with-proposals",
+            "--parts",
+            "library",
+            "--episode",
+            "e",
+        ],
+    ] {
+        assert!(!run(&args).status.success(), "{args:?}");
+    }
+    assert_eq!(db.read().unwrap().head, head);
+}
 #[test]
 fn separate_staging_and_recover() {
     let root = tempfile::tempdir().unwrap();

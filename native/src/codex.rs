@@ -174,15 +174,14 @@ impl Reader {
             .to_owned())
     }
 
-    /// 功能名：输出本机 TOML 片段。适用条件：已经核对账本及固定绑定。
-    /// 子功能：保留命令、明确的启动参数和单一工具白名单。不适用条件：不写入用户的客户端配置。
-    pub fn config(&mut self, executable: &Path) -> Result<String> {
+    /// 功能名：生成本机宿主配置。适用条件：已核对账本与绑定，候选只用于显式选择经验的普通查询。
+    /// 子功能：固定相同的事项和版本，按格式列出两个独立服务。不适用条件：不写宿主文件，不分发审批入口。
+    pub fn config(&mut self, executable: &Path, format: &str, proposals: bool) -> Result<String> {
         self.validate()?;
         let db = &self.store;
         let args = &self.args;
         let scope = db.scope();
-        let mut command = vec![
-            "codex-mcp".to_owned(),
+        let binding: Vec<String> = vec![
             "--workspace".into(),
             db.path().to_str().ok_or("workspace")?.into(),
             "--project".into(),
@@ -192,10 +191,10 @@ impl Reader {
             format!("--event={}", val(&args["event"])),
             "--checkpoint".into(),
             self.head.clone(),
-            "--bytes".into(),
-            self.limit.to_string(),
-            "--parts".into(),
         ];
+        let mut command = vec!["codex-mcp".to_owned()];
+        command.extend_from_slice(&binding);
+        command.extend(["--bytes".into(), self.limit.to_string(), "--parts".into()]);
         command.extend_from_slice(&self.parts);
         for (flag, k) in [
             ("--checklist", "checklist"),
@@ -217,17 +216,47 @@ impl Reader {
                 command.push(flag.into())
             }
         }
-        let mut lines = vec!["[mcp_servers.lingshu_studio]".into()];
-        for (k, v) in [
-            ("command", json!(executable.to_str().ok_or("options")?)),
-            ("args", json!(command)),
-            ("enabled_tools", json!([self.name])),
-            ("required", json!(true)),
-        ] {
-            lines.push(format!(
-                "{k} = {}",
-                canonical(&v).replace('\x7f', "\\u007f")
-            ))
+        let exe = executable.to_str().ok_or("options")?;
+        let mut servers = vec![("lingshu_studio", command, self.name)];
+        if proposals {
+            check(
+                self.name == "recall" && self.parts.iter().any(|p| p == "library"),
+                "argument",
+            )?;
+            crate::inbox::Inbox::new(db.clone(), string(&args["event"])?, &self.head)?;
+            let mut submit = vec!["codex-inbox".into(), "serve".into()];
+            submit.extend(binding);
+            servers.push(("lingshu_proposals", submit, "propose_memory"));
+        }
+        if format != "toml" {
+            let key = match format {
+                "vscode" => "servers",
+                "mcpServers" => "mcpServers",
+                _ => return Err("argument"),
+            };
+            let mut data = json!({});
+            for (name, params, _) in servers {
+                data[name] = json!({"command":exe,"args":params});
+                if format == "vscode" {
+                    data[name]["type"] = "stdio".into();
+                }
+            }
+            return Ok(canonical(&json!({(key):data})));
+        }
+        let mut lines = vec![];
+        for (name, params, tool) in servers {
+            lines.push(format!("[mcp_servers.{name}]"));
+            for (k, v) in [
+                ("command", json!(exe)),
+                ("args", json!(params)),
+                ("enabled_tools", json!([tool])),
+                ("required", json!(name == "lingshu_studio")),
+            ] {
+                lines.push(format!(
+                    "{k} = {}",
+                    canonical(&v).replace('\x7f', "\\u007f")
+                ));
+            }
         }
         Ok(lines.join("\n"))
     }

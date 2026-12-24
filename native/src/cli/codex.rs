@@ -120,11 +120,18 @@ fn review(inbox: &mut Inbox) -> Result<()> {
     }
     Ok(())
 }
+/// 功能名：选择项目查询或候选入口。适用条件：显式的本机库、事项和受支持的参数。
+/// 子功能：限制配置格式与提案范围，分开查询、提案和持有人复核。不适用条件：不给远端工具审批权。
 pub(super) fn run(inbox: bool, args: &[String]) -> Result<i32> {
     if args == ["--help"] || args == ["-h"] {
         println!(
             "灵枢 · 项目回查\n  codex-mcp --workspace <目录> --event <事项> [--project <项目>] [--owner <持有人>] [--checkpoint <版本>] [--bytes <预算>] [--parts <部件>…]\n  绑定可选 --checklist <清单> 或 --work-pin <工作位置> 或 --work-job <分工单> 或 --episode <经历> [--participant <人物>] [--include-inputs | --questions]\n  不绑定时可用 --show-titles。仅选择一种操作 --print-config 、 --print-guidance 、 --preview 、 --verify-run 、 --resolve-run 。省略时启动只读服务。\n  codex-inbox serve|review --workspace <目录> --project <项目> --owner <持有人> --event <事项> --checkpoint <版本>"
         );
+        if !inbox {
+            println!(
+                "  --print-config [--format toml|mcpServers|vscode] [--with-proposals]，提案仅限普通查询且 --parts 须显式包含 library。"
+            );
+        }
         return Ok(0);
     }
     let mut names = vec!["workspace", "project", "owner", "event", "checkpoint"];
@@ -147,6 +154,7 @@ pub(super) fn run(inbox: bool, args: &[String]) -> Result<i32> {
         return Ok(0);
     }
     names.extend([
+        "format",
         "bytes",
         "parts",
         "work-pin",
@@ -163,7 +171,12 @@ pub(super) fn run(inbox: bool, args: &[String]) -> Result<i32> {
         "resolve-run",
     ];
     let mut flags = modes.to_vec();
-    flags.extend(["questions", "include-inputs", "show-titles"]);
+    flags.extend([
+        "questions",
+        "include-inputs",
+        "show-titles",
+        "with-proposals",
+    ]);
     let a = Options::parse(args, &names, &flags)?;
     let has = |k: &str| a.get(k).is_some();
     check(
@@ -175,6 +188,14 @@ pub(super) fn run(inbox: bool, args: &[String]) -> Result<i32> {
     } else {
         vec!["diary".into(), "library".into(), "contacts".into()]
     };
+    let proposals = has("with-proposals");
+    let format = a.get("format").unwrap_or("toml");
+    check(
+        (!proposals && !has("format") || has("print-config"))
+            && matches!(format, "toml" | "mcpServers" | "vscode")
+            && (!proposals || has("parts") && parts.iter().any(|p| p == "library")),
+        "argument",
+    )?;
     let limit = a.number("bytes", 8192, 65536)?;
     let options = json!({"event":a.req("event")?,"max_bytes":limit,"show_titles":has("show-titles"),"questions":has("questions"),"include_inputs":has("include-inputs"),
         "episode":a.get("episode"),"participant":a.get("participant"),"job":a.get("work-job"),"pin":a.get("work-pin"),"checklist":a.get("checklist")});
@@ -192,7 +213,11 @@ pub(super) fn run(inbox: bool, args: &[String]) -> Result<i32> {
     if has("print-config") {
         println!(
             "{}",
-            reader.config(&std::env::current_exe().map_err(|_| "options")?)?
+            reader.config(
+                &std::env::current_exe().map_err(|_| "options")?,
+                format,
+                proposals
+            )?
         );
     } else if has("print-guidance") {
         println!("{}", reader.guidance()?);
