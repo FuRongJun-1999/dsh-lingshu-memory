@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN" data-layout="B" class="glass">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>灵枢 · 原生桌面设计选样</title>
+<style>%%style%%</style>
+<body>
+<header id="controls">
+<strong>灵枢 <em>/</em> 设计选样</strong>
+<nav id="layout" aria-label="选择模板"><button data-id="A">A　浮光</button><button data-id="B">B　松笺</button><button data-id="C">C　星轨</button></nav>
+<section><nav id="tone" aria-label="色调"><button data-id="light">浅色</button><button data-id="dark">深色</button></nav>
+<button id="glass" aria-pressed="true"><span></span>液态玻璃</button>
+<button id="install">安装预览</button></section>
+</header>
+<div id="scene" aria-hidden="true"><svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+<defs>
+<linearGradient id="silk" x2=".8" y2=".95"><stop stop-color="#fafbff" stop-opacity=".95"/><stop offset=".34" stop-color="#6fa8ff" stop-opacity=".28"/><stop offset=".6" stop-color="#1958c4" stop-opacity=".36"/><stop offset="1" stop-color="#f8fbff" stop-opacity=".15"/></linearGradient>
+<linearGradient id="satin" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#ffe3cf"/><stop offset=".32" stop-color="#f1befa" stop-opacity=".62"/><stop offset=".75" stop-color="#596af7" stop-opacity=".48"/><stop offset="1" stop-color="#fff"/></linearGradient>
+</defs>
+<path fill="url(#silk)" d="M-80 50Q260 1040 780 465T1690 289V1200H-80Z"/>
+<path fill="url(#satin)" d="M-120 900C520 1460 520 -175 1690 145L1700 1200H-160Z"/>
+<path fill="url(#silk)" d="M-10 990C890 1170 782 200 1630 220V1200H-10Z"/>
+<path fill="url(#satin)" d="M560 1160Q1046 1049 1230 658T1700 340L1700 1100Z"/>
+</svg></div>
+<main id="window"></main><dialog></dialog>
+<script type="module">
+%%icons%%
+%%locale%%
+const notes=%%data%%;
+%%ui%%
+</script></body></html>
