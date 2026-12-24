@@ -464,7 +464,7 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
               date_by: { type: "string", enum: ["known", "occurred"] },
               observation_position: { type: "string", maxLength: 128 },
               observation_tool: { type: "string", maxLength: 128 },
-              applicable_on: { type: "string", format: "date" },
+              observed_on: { type: "string", format: "date" },
               purpose: { type: "string", maxLength: 64 },
             } : {}),
             ...(records && ["write", "edit"].includes(operation) ? {

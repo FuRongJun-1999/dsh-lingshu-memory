@@ -9,7 +9,7 @@ from hashlib import sha256
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check, key
 from ..kernel.records import available
-from . import record_documents
+from . import record_cues, record_documents
 from .frozen import Member, checked as original
 from .record_store import append, checked, identity_of, transaction
 
@@ -156,6 +156,7 @@ class Plan:
     ticket: str
     spec: dict
     groups: tuple
+    indexed: bool
 
     @classmethod
     def create(cls, account, scope, checksum, authorization, groups, batch_size):
@@ -187,7 +188,8 @@ class Plan:
             check(
                 prior is None or prior["state"] in ("staging", "visible"), "cancelled"
             )
-        return cls(account, ticket, spec, groups)
+            indexed = db.markdown and record_cues.ready(db)
+        return cls(account, ticket, spec, groups, indexed)
 
     def _receipt(self, db, policy, number, *, insert):
         """功能名：写一批或复验原件。适用条件：当前账户仍有迁入权。
@@ -195,6 +197,9 @@ class Plan:
         不适用条件：从旧标签推定验证结果、以当前修订替代原始迁入。
         """
         group = self.groups[number]
+        indexed = db.markdown and record_cues.ready(db)
+        if self.indexed or "safeguards" in group[0].identity["legacy"]["origin"]:
+            check(indexed, "legacy_index")
         actor = self.account.actor
         check(
             digest([r.identity for r in group]) == self.spec["groups"][number],
@@ -229,6 +234,8 @@ class Plan:
                 check(row is not None, "missing_record")
                 actual, entry = checked(db, row)
                 raw = record_documents.source(db, actual, row["original"])
+                if indexed:
+                    check(record_cues.aligned(db, actual, raw), "legacy_index")
                 check(
                     actual == ident
                     and entry["action"] == "import"

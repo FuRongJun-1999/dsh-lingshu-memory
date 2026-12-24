@@ -5,16 +5,42 @@ from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import Rejected, check
 
 
+# 旧客户端也会写 records，但不认识目录。新旧客户端共用的事务让未编目的编号留下；
+# 对目录的插入、更新、删除也会使它失效。只有同笔重建完一项才清除此项。
+_WATCH = {
+    "queue_legacy_import": ("INSERT", "records", "WHEN NEW.run IS NOT NULL"),
+    **{
+        f"queue_legacy_{part}_{action.lower()}": (action, f"legacy_{part}_v1", "")
+        for part in ("terms", "cues")
+        for action in ("INSERT", "UPDATE", "DELETE")
+    },
+}
+_REQUIRED = (
+    "legacy_cues_v1",
+    "legacy_terms_v1",
+    "legacy_pending_v1",
+    "by_legacy_term",
+    *_WATCH,
+)
+
+
+def installed(db):
+    """功能名：辨认旧词目录的结构。适用条件：已打开受管库。
+    子功能：核对两张表、范围索引和增量登记设施是否齐备。不适用条件：由结构推定每行内容正确。
+    """
+    marks = ",".join("?" for _ in _REQUIRED)
+    return db.execute(
+        f"SELECT count(*) FROM sqlite_master WHERE name IN ({marks})", _REQUIRED
+    ).fetchone()[0] == len(_REQUIRED)
+
+
 def ready(db):
-    """功能名：辨认旧词目录。适用条件：已打开受管库。
-    子功能：区分既有无目录的库和已安装的目录。不适用条件：由表存在推定内容完整。
+    """功能名：快速检查目录是否跟上旧件。适用条件：同一次受管事务。
+    子功能：遇到早期客户端漏编、缺表或目录变动时退回显式字面检索。不适用条件：检查原件或替代整户维护。
     """
     return (
-        db.execute(
-            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN "
-            "('legacy_cues_v1','legacy_terms_v1')"
-        ).fetchone()[0]
-        == 2
+        installed(db)
+        and db.execute("SELECT 1 FROM legacy_pending_v1 LIMIT 1").fetchone() is None
     )
 
 
@@ -36,6 +62,26 @@ def install(db):
         "CREATE INDEX IF NOT EXISTS by_legacy_term ON legacy_terms_v1(scope,prefix,term)"
     )
 
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS legacy_pending_v1(id TEXT PRIMARY KEY) WITHOUT ROWID"
+    )
+    for name, (action, table, when) in _WATCH.items():
+        row = "NEW" if action == "INSERT" else "OLD"
+        db.execute(
+            f"CREATE TRIGGER IF NOT EXISTS {name} AFTER {action} ON {table} {when} "
+            f"BEGIN INSERT OR IGNORE INTO legacy_pending_v1 VALUES({row}.id); END"
+        )
+
+
+def reset(db):
+    """功能名：为整户重建清空旧词投影。适用条件：已持整户维护权并在写事务内。
+    子功能：只清除可重建表和待编编号，失败随整笔事务还原。不适用条件：在普通查询或单批迁入时清空。
+    """
+    install(db)
+    db.execute("DELETE FROM legacy_terms_v1")
+    db.execute("DELETE FROM legacy_cues_v1")
+    db.execute("DELETE FROM legacy_pending_v1")
+
 
 def _rows(identity, raw):
     """功能名：由旧件生成可核对的目录行。适用条件：原件摘要一致。
@@ -55,11 +101,12 @@ def store(db, identity, raw, *, rebuild=False):
     """功能名：追加或重建一件旧词索引。适用条件：迁入或已核验完整历史的维护事务。
     子功能：同一事务更新目录和词表，旧库未升级时保持原有读取能力。不适用条件：审批、再分配或写用户原话。
     """
-    if not rebuild and not ready(db):
+    if not rebuild and not installed(db):
         return
     row, terms = _rows(identity, raw)
     db.execute("INSERT INTO legacy_cues_v1 VALUES(?,?,?,?)", row)
     db.executemany("INSERT INTO legacy_terms_v1 VALUES(?,?,?,?)", terms)
+    db.execute("DELETE FROM legacy_pending_v1 WHERE id=?", (identity["id"],))
 
 
 def aligned(db, identity, raw):

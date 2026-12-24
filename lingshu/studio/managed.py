@@ -102,7 +102,7 @@ class ManagedStudio:
             "date_by",
             "observation_position",
             "observation_tool",
-            "applicable_on",
+            "observed_on",
             "since",
             "through",
             "offset",

@@ -65,7 +65,9 @@ def project(raw: bytes) -> dict:
                 if term := _label(item):
                     terms.setdefault(term, []).append(name)
     conditions = fm.get("condition_space")
-    pending = conditions is not None and type(conditions) is not dict
+    pending = (conditions is not None and type(conditions) is not dict) or any(
+        fm.get(key) not in (None, "", [], {}) for key in ("condition", "condition_ref")
+    )
     slots, window = {}, None
     if type(conditions) is dict:
         for name, value in conditions.items():
@@ -74,6 +76,9 @@ def project(raw: bytes) -> dict:
             if name == "time_window":
                 window = _window(value)
                 pending |= window is None
+                # 旧 nodefile 的全时窗哨兵没有观测日期要求，也不证明知识长期有效。
+                if window == [0, 9_999_999_999]:
+                    window = None
             elif name in _SLOTS and (label := _label(value)):
                 slots[name] = label
                 terms.setdefault(label, []).append("condition_space")
@@ -138,17 +143,19 @@ class Context:
     query: str
     observation_position: str | None = None
     observation_tool: str | None = None
-    applicable_on: str | None = None
+    observed_on: str | None = None
 
     def __post_init__(self):
         """功能名：检查旧知识适用条件。适用条件：宿主或用户明确给出筛选项。
-        子功能：校验观测位置、工具和适用日，统一问句检索键。不适用条件：按查询词替用户推断环境。
+        子功能：校验观测位置、工具和观测日，统一问句检索键。不适用条件：按查询词替用户推断环境。
         """
         for value in (self.observation_position, self.observation_tool):
             check(value is None or _label(value), "condition")
-        if self.applicable_on is not None:
-            _day(self.applicable_on)
-        object.__setattr__(self, "query", fold(self.query)[:512])
+        if self.observed_on is not None:
+            _day(self.observed_on)
+        query = fold(self.query)
+        check(len(query) <= 512, "condition")
+        object.__setattr__(self, "query", query)
 
     def assess(self, projection):
         """功能名：判断原件条件与检索上下文。适用条件：受管旧件仍指向旧内容。
@@ -175,11 +182,11 @@ class Context:
                 return None
         window = projection["window"]
         if window:
-            if self.applicable_on is None:
+            if self.observed_on is None:
                 unresolved = True
             else:
                 day = (
-                    date.fromisoformat(self.applicable_on) - date(1970, 1, 1)
+                    date.fromisoformat(self.observed_on) - date(1970, 1, 1)
                 ).days * 86400
                 if day > window[1] or day + 86400 <= window[0]:
                     return None

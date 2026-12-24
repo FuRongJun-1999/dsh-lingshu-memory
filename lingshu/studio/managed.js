@@ -35,13 +35,13 @@ function layout() {
             <div class="vm-criteria vm-old-filters">
               <label>旧件观测位置<input id="vm-position" maxlength="128" placeholder="如 海岸" autocomplete="off"></label>
               <label>观测工具<input id="vm-tool" maxlength="128" placeholder="如 望远镜" autocomplete="off"></label>
-              <label>旧件适用日 · UTC<input type="date" id="vm-applicable" min="0001-01-01" max="9999-12-31"></label>
+              <label>旧件观测日 · UTC<input type="date" id="vm-observed" min="0001-01-01" max="9999-12-31"></label>
               <small>只排除明确不符的旧件。缺条件时请查原件。</small>
             </div>
             <div class="vm-apply"><button type="button" class="vm-link" data-vm="reset-conditions">清除条件</button>
               <button type="submit" class="vm-primary">应用筛选</button></div>
           </details>
-          <p id="vm-rebuild" role="status" hidden>旧词目录尚未建立，当前只查标题和正文。请整户维护者在副本上重建索引。</p>
+          <p id="vm-rebuild" role="status" hidden>旧词目录缺失或未同步，当前只查标题和正文。请整户维护者在副本上重建索引。</p>
           <p id="vm-upgrade" role="status" hidden>旧格式仅可查阅。请持有人先备份整个目录，再在副本上运行 <code>lingshu1 originals managed plan</code>。</p>
           <div class="vm-filters" role="group" aria-label="验证状态">
             <button type="button" data-vm="filter" value="" aria-pressed="true">全部</button>
@@ -316,12 +316,12 @@ function mountManaged() {
   }
 
   /** 功能名：应用受管目录条件。适用条件：用户提交或清除筛选。
-   * 子功能：闭合日期范围，区分记录日、发生日与适用日，独立保存已应用条件以供翻页。不适用条件：更改身份。 */
+   * 子功能：闭合日期范围，区分记录日、发生日与观测日，独立保存已应用条件以供翻页。不适用条件：更改身份。 */
   function applyConditions(reset = false) {
     const first = $('#vm-since'), last = $('#vm-through'), use = $('#vm-purpose'), by = $('#vm-date-by');
     if (reset) {
       first.value = last.value = use.value = '';
-      $('#vm-position').value = $('#vm-tool').value = $('#vm-applicable').value = '';
+      $('#vm-position').value = $('#vm-tool').value = $('#vm-observed').value = '';
       by.value = 'known';
     }
     if (first.value && last.value && first.value > last.value) {
@@ -346,7 +346,7 @@ function mountManaged() {
     }
     for (const [id, key, label] of [
       ['vm-position', 'observation_position', '位置'], ['vm-tool', 'observation_tool', '工具'],
-      ['vm-applicable', 'applicable_on', '适用日 UTC'],
+      ['vm-observed', 'observed_on', '观测日 UTC'],
     ]) {
       const value = $('#' + id).value.trim();
       if (value) {

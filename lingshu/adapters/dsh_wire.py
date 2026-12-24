@@ -23,7 +23,7 @@ def _properties(name: str, fields: list[str], *, records=False) -> dict:
                 date_by={"type": "string", "enum": ["known", "occurred"]},
                 observation_position={"type": "string", "maxLength": 128},
                 observation_tool={"type": "string", "maxLength": 128},
-                applicable_on={"type": "string", "format": "date"},
+                observed_on={"type": "string", "format": "date"},
                 purpose={"type": "string", "maxLength": 64},
             )
         if name in ("memory_write", "memory_edit"):

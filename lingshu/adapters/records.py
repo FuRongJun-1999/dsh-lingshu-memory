@@ -247,7 +247,7 @@ def _qualified(
     supplied = (
         context.observation_position
         or context.observation_tool
-        or context.applicable_on
+        or context.observed_on
     )
     for row in stream:
         identity = identity_of(row)
@@ -266,6 +266,11 @@ def _qualified(
         if identity["origin"] == "legacy":
             if not indexed and (automatic or supplied):
                 continue
+            if indexed:
+                check(
+                    type(event["content"]) is dict and "md" in event["content"],
+                    "integrity",
+                )
             if (
                 indexed
                 and (supplied or context.query)
@@ -509,7 +514,7 @@ class Records:
         date_by: str = "known",
         observation_position: str | None = None,
         observation_tool: str | None = None,
-        applicable_on: str | None = None,
+        observed_on: str | None = None,
         automatic: bool = False,
         limit: int = 20,
         offset: int = 0,
@@ -542,7 +547,7 @@ class Records:
             # 仅在当前绑定对象里记少量查询摘要和接下来的行号，不缓存正文或资格。
             needle = query.casefold()
             context = Context(
-                query, observation_position, observation_tool, applicable_on
+                query, observation_position, observation_tool, observed_on
             )
             indexed = db.markdown and record_cues.ready(db)
             filters = Filters(since, through, purpose, date_by)
@@ -558,7 +563,7 @@ class Records:
                 date_by,
                 observation_position,
                 observation_tool,
-                applicable_on,
+                observed_on,
                 automatic,
             ]
             cache_key = digest([page, offset, limit])

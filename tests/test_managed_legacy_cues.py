@@ -167,7 +167,7 @@ class Catalog(Trial):
         )
 
     def test_conditions_and_version(self):
-        """功能名：核对位置、工具和适用日。适用条件：明确审批后跨天的旧件。
+        """功能名：核对位置、工具和观测日。适用条件：明确审批后跨天的旧件。
         子功能：秒与毫秒互查，缺条件仅供参考，订正重验不沿用旧词，撤回后无法回读。
         不适用条件：推断未给定的时区和自然语言前提。
         """
@@ -187,7 +187,7 @@ class Catalog(Trial):
             query="海鸟",
             observation_position="海岸",
             observation_tool="镜头",
-            applicable_on="2024-01-02",
+            observed_on="2024-01-02",
         )
         (hit,) = channel.call("memory_read", ask)["hits"]
         self.assertEqual(hit["legacy_route"]["conditions"], "compatible")
@@ -202,12 +202,12 @@ class Catalog(Trial):
         for kwargs in (
             dict(observation_tool="目测"),
             dict(observation_position="内陆"),
-            dict(applicable_on="2024-01-03"),
+            dict(observed_on="2024-01-03"),
         ):
             self.assertFalse(channel.call("memory_read", ask | kwargs)["hits"])
             self.assertFalse(self.peer.search("展览", **kwargs)["hits"])
         with self.assertRaises(Rejected):
-            channel.call("memory_read", dict(ask, applicable_on="2024-02-31"))
+            channel.call("memory_read", dict(ask, observed_on="2024-02-31"))
         edit = self.account.submit(
             "edit",
             token="fix",
@@ -260,8 +260,40 @@ class Catalog(Trial):
         with closing(sqlite3.connect(self.home / record_store.FILE)) as db:
             db.execute("UPDATE legacy_cues_v1 SET weight=0.8")
             db.commit()
-        with self.assertRaisesRegex(Rejected, "integrity"):
-            peer.search("绿色")
+        self.assertEqual(peer.search("绿色")["legacy_index"], "rebuild_required")
         self.assertEqual(maintain(admin)["status"], "REBUILD_REQUIRED")
         maintain(admin, rebuild=True)
         self.assertEqual(peer.search("绿色")["hits"], [hit])
+
+    def test_mixed_versions(self):
+        """功能名：识别早期客户端漏编和目录偏差。适用条件：同一工作副本上先后有不同写入端。
+        子功能：模拟只编正文的旧写入，逐项核对索引缺失、缺行、修复和旧原件回读。
+        不适用条件：证明不同客户端共用一份正在写入的库可任意热切换。
+        """
+        self.node(
+            "item", tags=["新目录词"], condition_space={}, non_applicable_conditions=[]
+        )
+        self.policy = issued_access.issue(
+            self.home, table(revision=2, maintainers=["a"]), expected=self.policy.stamp
+        )
+        self.account = Records(self.home, "home", "owner", "a")
+        with patch("lingshu.adapters.record_cues.store"):
+            plan, _ = self.plan()
+            with self.assertRaisesRegex(Rejected, "legacy_index"):
+                plan.execute("apply")
+        self.assertFalse(self.account.search("展览")["hits"])
+        self.assertEqual(maintain(self.account)["legacy_index"], "stale")
+        maintain(self.account, rebuild=True)
+        self.assertEqual(plan.execute("resume")["status"], "READY")
+        (hit,) = self.account.search("新目录词")["hits"]
+        for sql in ("DELETE FROM legacy_terms_v1", "DROP INDEX by_legacy_term"):
+            with closing(sqlite3.connect(self.home / record_store.FILE)) as db:
+                db.execute(sql)
+                db.commit()
+            result = self.account.search("新目录词")
+            self.assertEqual(result["legacy_index"], "rebuild_required")
+            self.assertFalse(result["hits"])
+            self.assertEqual(self.account.search("展览")["hits"][0]["id"], hit["id"])
+            self.assertEqual(maintain(self.account)["status"], "REBUILD_REQUIRED")
+            maintain(self.account, rebuild=True)
+            self.assertEqual(self.account.search("新目录词")["hits"], [hit])

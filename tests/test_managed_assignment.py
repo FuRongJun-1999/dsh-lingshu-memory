@@ -3,13 +3,15 @@
 import io
 import json
 import secrets
+import sqlite3
+from contextlib import closing
 from contextlib import redirect_stdout
 from hashlib import sha256
 
 from test_managed_import import Trial, markdown
 from test_managed_records import table
 
-from lingshu.adapters import issued_access, managed_batches
+from lingshu.adapters import issued_access, managed_batches, record_store
 from lingshu.adapters.records import Records
 from lingshu.kernel.model import Rejected
 from lingshu.managed_import import main, prepare
@@ -558,3 +560,22 @@ class Inheritance(Trial):
             self.plan_self(confirm_inheritance=True)[1]["holds"], {"dependent_hold": 1}
         )
         self.assertFalse(self.account.search()["hits"])
+
+    def test_missing_catalog(self):
+        """功能名：第四版在缺目录时暂停。适用条件：持有人已逐组确认的旧库副本。
+        子功能：先检查索引与原件能否同行，拒绝无提示导入和格式升级。不适用条件：自动取得整户维护权。
+        """
+        self.legacy("old", immutable=True)
+        with closing(sqlite3.connect(self.home / record_store.FILE)) as db:
+            db.execute("DROP INDEX by_legacy_term")
+        self.invoke("draft-self", "--inherit-protection", "keep")
+        result = self.invoke("dry-run", "--confirm-inheritance", code=2)
+        self.assertEqual(result["status"], "DEFER")
+        self.assertEqual(result["legacy_index"], "rebuild_required")
+        self.assertNotIn("ticket", result)
+        self.assertFalse(self.account.search()["hits"])
+        with closing(sqlite3.connect(self.home / record_store.FILE)) as db:
+            self.assertEqual(
+                db.execute("SELECT format FROM vault").fetchone()[0],
+                record_store.FORMAT,
+            )

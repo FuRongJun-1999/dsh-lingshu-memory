@@ -698,6 +698,10 @@ def prepare(
     plan = managed_batches.Plan.create(
         account, scope, checksum, approval_digest, groups, batch_size
     )
+    if not plan.indexed:
+        report["legacy_index"] = "rebuild_required"
+        if grant.version == EXTENDED:
+            return None, dict(report, status="DEFER")
     return plan, dict(report, status="PLANNED", ticket=plan.ticket, batches=len(groups))
 
 

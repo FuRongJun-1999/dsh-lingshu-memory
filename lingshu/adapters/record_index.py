@@ -93,13 +93,12 @@ def _inspect(db, account, *, rebuild=False, converting=False):
     routes_ready = had_routes and record_buckets.ready(db)
     route_columns = ("," + ",".join(record_buckets.COLUMNS)) if had_routes else ""
     stale_routes = 0
-    had_cues = record_cues.ready(db)
-    stale_cues = legacy_count = 0
+    had_cues = record_cues.installed(db)
+    stale_cues = int(had_cues and not record_cues.ready(db))
+    legacy_count = 0
     if rebuild:
         record_buckets.install(db)
-        record_cues.install(db)
-        db.execute("DELETE FROM legacy_terms_v1")
-        db.execute("DELETE FROM legacy_cues_v1")
+        record_cues.reset(db)
     had_column = has_state(db)
     had_index = any(
         x[1] == "by_state" for x in db.execute("PRAGMA index_list(revisions)")
@@ -184,7 +183,7 @@ def _inspect(db, account, *, rebuild=False, converting=False):
         db.execute("CREATE INDEX IF NOT EXISTS by_state ON revisions(state,seq DESC)")
         db.execute("REINDEX by_state")
         record_terms.rebuild(db)
-        check(record_buckets.ready(db), "integrity")
+        check(record_buckets.ready(db) and record_cues.ready(db), "integrity")
     if had_cues and not rebuild:
         found = db.execute("SELECT count(*) FROM legacy_cues_v1").fetchone()[0]
         stale_cues = max(stale_cues, abs(found - legacy_count))

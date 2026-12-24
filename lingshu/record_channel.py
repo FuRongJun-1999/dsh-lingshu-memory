@@ -164,7 +164,7 @@ class RecordChannel:
                 "purpose",
                 "observation_position",
                 "observation_tool",
-                "applicable_on",
+                "observed_on",
             }
             check(
                 "query" in args
