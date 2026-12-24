@@ -242,7 +242,7 @@ def _skill(view: View, action: str, args: dict) -> dict:
 def _read(engine: Engine, view: View, action: str, args: dict) -> dict:
     """功能名：分派共用快照上的只读请求。
     适用条件：持有人工作流已取得与请求版本相同的视图。
-    子功能：按动作核对参数，加载相应的笔记、查证、关注或技能部件，返回待核对的结果。
+    子功能：按动作核对参数，加载笔记、查证、关注或技能部件，内置核验从日记版本取证。
     不适用条件：不接受未知动作，不直接交付，调用方还要复核快照。
     """
     if action == "notebook":
@@ -300,6 +300,11 @@ def _read(engine: Engine, view: View, action: str, args: dict) -> dict:
         "use_skill",
     ):
         return _skill(view, action, args)
+    elif action == "run_skill":
+        from .plugins import evidence_skill
+
+        _fields(args, ("skill", "event", "request"))
+        result = evidence_skill.from_diary(view, **args)
     elif action == "page":
         from .plugins import knowledge
 

@@ -31,7 +31,7 @@ from .plugins.search import MATCH_MODES, builtins
 def parser():
     """功能名：列出本地持有人可选择的命令与固定策略。
     适用条件：宿主从可信命令行配置资料库、事项和允许通道。
-    子功能：分开逐轮输入与持久配置，登记只读会话、限额和时区选项。
+    子功能：分开内置技能、逐轮输入与持久配置，登记只读会话、限额和时区选项。
     不适用条件：命令行参数不提供远程身份认证。
     """
     p = argparse.ArgumentParser(
@@ -39,6 +39,22 @@ def parser():
     )
     p.add_argument("--version", action="version", version="lingshu-memory 1.0.6.dev13")
     sub = p.add_subparsers(dest="op", required=True)
+    skill = sub.add_parser("skill", help="查找、阅读、自检或运行内置知识和技能，无需工作区")
+    actions = skill.add_subparsers(dest="verb", required=True)
+    actions.add_parser("list", help="列出随包提供的技能")
+    actions.add_parser("find", help="按问题检索方法页").add_argument("phrase")
+    for verb, help_text in (
+        ("show", "查看知识原件、步骤、字段和样例"),
+        ("check", "运行接收端自检"),
+        ("run", "从标准输入读取一份 UTF-8 JSON，核验后输出回执"),
+    ):
+        command = actions.add_parser(verb, help=help_text)
+        command.add_argument("skill_id")
+        if verb == "run":
+            command.add_argument(
+                "--require-result", action="store_true",
+                help="未得到可交付结果时仍输出 JSON，退出码为 3",
+            )
     access = sub.add_parser("access", help="由持有人在独立本机授权台编辑和签发会话权限")
     access.add_argument(
         "--home", required=True, type=Path, help="本机受管账户的绝对目录"
@@ -355,9 +371,22 @@ def _access(a):
 def run(a):
     """功能名：为本人分派本机工作台命令。
     适用条件：参数由本机命令行解析，所有数据命令均有指定目录和身份。
-    子功能：核对范围和快照，分别绑定受管会话和个人工作台，区分限额会话、工作流与普通提交。
+    子功能：隔离随包方法页与个人工作区，核对范围和快照，分别绑定受管会话和个人工作台。
     不适用条件：不为外部模型开放写入，不代替生产身份校验。
     """
+    if a.op == "skill":
+        from .adapters.journal import MemoryStore
+        from .plugins import evidence_book as book
+        from .plugins.evidence_skill import SKILL, run as execute
+
+        if a.verb in ("show", "run", "check"):
+            check(a.skill_id == SKILL, "skill_version")
+        if a.verb == "run":
+            return execute(a.skill_id, _input())
+        if a.verb == "check":
+            return book.selfcheck()
+        library = Engine(MemoryStore(book.BOOK), book.BOOK, builtins())
+        return book.handbook(library, getattr(a, "phrase", ""), detail=a.verb == "show")
     if a.op == "access":
         return _access(a)
     if a.op == "originals":
@@ -557,7 +586,7 @@ def run(a):
 def main():
     """功能名：执行工作台命令并返回进程退出码。
     适用条件：用户已选定子命令，输出端可接收 UTF-8。
-    子功能：解析参数、执行命令，有结果时按规范输出，处理已知错误并向错误流写原因码。
+    子功能：解析参数，按规范输出回执，区分技能暂缓与格式或执行错误。
     不适用条件：不把系统异常原文交给调用者，不将空输出解释为查无记忆。
     """
     args = parser().parse_args()
@@ -565,6 +594,8 @@ def main():
         result = run(args)
         if result is not None:
             sys.stdout.buffer.write((canonical(result) + "\n").encode("utf8"))
+            if getattr(args, "require_result", False) and not result.get("deliverable"):
+                return 3
         return 0
     except (
         Rejected,
