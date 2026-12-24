@@ -504,6 +504,20 @@ class Engine:
             return self._probe.routes.project(log, horizon, self.registry.enabled)
         return View(log, horizon, self.registry.enabled)
 
+    def current_projection(self, now: datetime, window: ProjectionWindow) -> View:
+        """功能名：获取可复用的当前查询投影。
+        适用条件：内部普通调阅已固定宿主时钟，使用同一时点检查已知与生效状态。
+        子功能：索引端口自己管理时窗，普通账本先核对范围再按版本和时间复用。
+        不适用条件：不代替限额读取、历史查询或交付时的版本复核。
+        """
+        horizon = Horizon(now, now)
+        if self._probe is not None:
+            return self.snapshot(horizon)
+        check(type(window) is ProjectionWindow, "budget")
+        return window.snapshot(
+            self._load(), horizon, self.registry.enabled, ReadBudget(max_changes=1048576)
+        )
+
     def schedule_view(
         self, *, expected: str, now: datetime
     ) -> tuple[View, tuple[Upcoming, ...]]:

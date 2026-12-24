@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .adapters.journal import FileStore
 from .adapters.proposal_box import ProposalBox
+from .adapters.recall_heat import HeatHistory
 from .kernel import Engine, Ledger, Rejected, Scope
 from .kernel.ledger import canonical
 from .kernel.model import check, text
@@ -62,15 +63,36 @@ def _read_batch(
     include_inputs=False,
     questions=False,
     recent: Recent | None = None,
+    heat_dir: Path | None = None,
 ):
-    """功能名：按一次调用核对两次文件账本。
+    """功能名：固定检索版本并在交付前完整核验。
     适用条件：单人启动器已绑定内置纯检索器，批内无外发或写入。
-    子功能：按绑定选择经历详情、六问或其他查询，序列化后再读账本。变化时整批作废。只在成功交付前记录进程内热度。
-    不适用条件：不用于远程排序、流式交付或跨轮缓存，不能撤销已发出的材料。
+    子功能：内置路由先查固定发布点，序列化后仍整库重读。变化时整批作废，只有核验通过才记录热度。
+    不适用条件：不用于远程排序、流式交付或复用上次授权，不能撤销已发出的材料。
     """
-    check(recent is None or all(x is None for x in (pin, job, episode, sheet)), "queries")
-    log = store.read()
-    engine = Engine(_Batch(log.scope, log), store.scope, registry)
+    check(
+        recent is None or all(x is None for x in (pin, job, episode, sheet)), "queries"
+    )
+    check(
+        heat_dir is None or recent is not None and type(store) is FileStore, "heat_dir"
+    )
+    history = None
+    probe = None
+    if recent is not None:
+        recent.bind(store, event, registry.enabled, show_titles, heat_dir)
+        if type(store) is FileStore and registry._route is not None:
+            probe = store._search_port()
+    log = (probe or store).read()
+    if heat_dir is not None:
+        history = HeatHistory(heat_dir, store, event, registry.enabled, show_titles)
+        recent.items.clear()
+        recent.items.extend(history.sync(log, now))
+        recent.token = history.token
+    engine = (
+        Engine(store, store.scope, registry)._for_search(probe)
+        if probe
+        else Engine(_Batch(log.scope, log), store.scope, registry)
+    )
     check(type(include_inputs) is bool and type(questions) is bool, "queries")
     check(not questions or (episode is not None and not include_inputs), "queries")
     check(
@@ -130,7 +152,11 @@ def _read_batch(
         )
     output = canonical(packet)
     check(store.read().head == log.head, "stale_snapshot")
-    if recent is not None:
+    if history is not None:
+        targets = [r["id"] for r in packet.get("results", ()) if r["status"] == "found"]
+        if targets:
+            history.sync(log, now, targets)
+    elif recent is not None:
         recent.observe(packet, now)
     return output
 
@@ -172,6 +198,8 @@ def config(args, checkpoint):
         command.append("--show-titles")
     if args.value_route:
         command.append("--value-route")
+        if args.heat_dir is not None:
+            command.extend(["--heat-dir", str(args.heat_dir)])
     name = TOOL
     if args.checklist is not None:
         command.extend(["--checklist", args.checklist])
@@ -370,7 +398,11 @@ def main():
         "--value-route", action="store_true",
         help="普通查证启用五维分级和进程内调阅热度，不写回资料库",
     )
+    parser.add_argument("--heat-dir", type=Path,
+                        help="显式启用跨会话热度，指定库外已建的私人绝对目录")
     args = parser.parse_args()
+    if args.heat_dir is not None and not args.value_route:
+        parser.error("--heat-dir 需要 --value-route")
     bound = args.checklist is not None
     if args.episode is None and (args.participant is not None or args.include_inputs):
         parser.error("指定人物或试验输入需绑定 --episode")
@@ -439,6 +471,8 @@ def main():
         scope = Scope(args.project, args.owner)
         registry = builtins("exact").subset(tuple(args.parts))
         store = FileStore(args.workspace, scope, checkpoint=args.checkpoint)
+        if args.heat_dir is not None:
+            HeatHistory(args.heat_dir, store, args.event, registry.enabled, args.show_titles)
         if args.print_config or args.print_guidance:
             head = store.read().head
             if args.with_proposals:
@@ -512,6 +546,7 @@ def main():
                 max_bytes=args.bytes,
                 show_titles=args.show_titles,
                 recent=recent,
+                heat_dir=args.heat_dir,
                 sheet=args.checklist,
                 pin=args.work_pin,
                 job=args.work_job,
@@ -572,6 +607,7 @@ def main():
                 args.show_titles,
                 checklist=bound,
                 value_route=args.value_route,
+                persistent_heat=args.heat_dir is not None,
                 work=work,
                 questions=args.questions,
             )

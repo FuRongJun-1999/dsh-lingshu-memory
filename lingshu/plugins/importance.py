@@ -360,19 +360,80 @@ def assess(view: View, event: str) -> dict[str, Value]:
     子功能：比较同类前文，折算取得与重建分钟，按来源去重直接复用，沿必经前提传递损失等级。
     不适用条件：词面差异不等于信息比特，依赖次数不证明外部迁移成功，未标关键不等于无风险。
     """
-    ready = view.readable(event)
-    streams = defaultdict(Deviation)
-    novelty = {}
+    return ValueCache().evaluate(view, event)
+
+
+class ValueCache:
+    """只持有一个范围的可读序列。一个缓存由同一服务串行使用。"""
+
+    def __init__(self) -> None:
+        """功能名：初始化五维评分。适用条件：每个读取会话独占。
+        子功能：分开保存可见前缀、双字索引和最终分级。不适用条件：不持久化原文或权限。
+        """
+        self.binding = self.editions = None
+        self.prefix = ()
+        self.streams = defaultdict(Deviation)
+        self.values = {}
+
+    def evaluate(self, view: View, event: str) -> dict[str, Value]:
+        """功能名：增量评估当前可读集合。适用条件：已重新取得通过时间检查的视图。
+        子功能：相同投影直接复用，纯追加复用前文，含依赖时重新传播等级，前缀变化则重算。
+        不适用条件：不以同名、条数或旧权限断言集合相同。
+        """
+        binding = (view.scope, event, view.enabled, view.horizon.subject)
+        if self.binding == binding and self.editions is view.editions:
+            return self.values
+        ready = view.readable(event)
+        notes = tuple(row.note for row in view.history if row.note.id in ready)
+        if self.binding != binding or notes[: len(self.prefix)] != self.prefix:
+            self.__init__()
+        start = len(self.prefix)
+        if len(notes) > start:
+            # 失败后不得将半次追加的位图用于下一轮。
+            self.binding = None
+            fresh = {}
+            for n in notes[start:]:
+                stream = self.streams[n.part, n.kind, n.origin]
+                d = stream.next(n.id, n.body, n.feeling)
+                fresh[n.id] = None if d.cold else d.novelty
+            if any(n.paths for n in notes):
+                novelty = {k: v.novelty for k, v in self.values.items()}
+                novelty.update(fresh)
+                self.values = _dependencies(view, notes, ready, novelty)
+            else:
+                extra = {}
+                for n in notes[start:]:
+                    info = fresh[n.id]
+                    critical = n.role == "duty" or "生存关键" in n.tags
+                    extra[n.id] = Value(
+                        info,
+                        n.cost.acquisition,
+                        n.cost.rebuild,
+                        0,
+                        critical,
+                        *_grade(n, info, 0, critical),
+                    )
+                self.values = {**self.values, **extra}
+        self.prefix = notes
+        self.binding = binding
+        self.editions = view.editions
+        return self.values
+
+
+def _dependencies(
+    view: View,
+    notes: tuple[Note, ...],
+    ready: frozenset[str],
+    novelty: dict[str, float | None],
+) -> dict[str, Value]:
+    """功能名：复核五维估值的关系部分。适用条件：顺序评分已完成，存在有向依据。
+    子功能：重新查齐替代路径、直接使用者和关键前提，兼顾新增依据对旧结论的影响。
+    不适用条件：不按访问热度推断依赖。
+    """
     users = defaultdict(set)
     required = {}
     critical = set()
-    for edition in view.history:
-        n = edition.note
-        if n.id not in ready:
-            continue
-        stream = streams[n.part, n.kind, n.origin]
-        d = stream.next(n.id, n.body, n.feeling)
-        novelty[n.id] = None if d.cold else d.novelty
+    for n in notes:
         if n.role == "duty" or "生存关键" in n.tags:
             critical.add(n.id)
         paths = [set(path) for path in n.paths if ready.issuperset(path)]
