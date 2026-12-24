@@ -472,7 +472,7 @@
     "tests/test_studio_boundary.py": "3754b1662ba55cdf8daa657984485ce96f3bbbfdbc9c4fcca269016b6e0df648",
     "tests/test_studio_wiring.py": "d8bbc80f5f16077409240282870e41ac6dcbf8a7bb79fc695f7a7d99d85cf435",
     "tests/test_term_search.py": "8f85bc03ccadb46e125084e0fd2420f96b5c69b557d42ad3c14d41ebef0354b7",
-    "tests/test_trial_safeguards.py": "ea0b4a14a50fdd87510dccc3bf6f81482dc78d8a0d4db57067487a5f29eb833d",
+    "tests/test_trial_safeguards.py": "e99ebb11db268517affb8d4021edbdf2db74f50452166636227f0338ceb7d42d",
     "tests/test_turn_session.py": "033df857007ba0b7e213144a309fc7652ffa27a3d1e0a45c104d4f4e16440e82",
     "tests/test_turn_sizes.py": "87eea41c127a70f4d937dc1a688943deba5ed81d08a2ea835efdab92c2d2c737",
     "tests/test_turn_window.py": "8704d484b0eb63ca55cce81f219789c13bcb255c124518ea11b7e4b30cbdeff3",

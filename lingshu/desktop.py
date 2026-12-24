@@ -14,7 +14,7 @@ from .kernel.model import check
 from .studio.server import Studio
 from .studio.session import Session
 
-TITLE = "灵枢 1.0 试行版"
+TITLE = "灵枢 1.0.6 · 本机版"
 SCOPE = LOCAL_SCOPE
 FALLBACK = "未能启动图形窗口。可在终端运行 python -m lingshu studio --open 进入练习。"
 
@@ -85,7 +85,7 @@ def _message(error):
             "scope": "范围不同。请用命令行指定 --project 和 --owner。",
             "integrity": "账本校验未通过。请确认文件格式与完整性，再重新打开。",
             "history_changed": "账本在核对时发生了变化。请检查原件后再打开。",
-            "journal_limit": "账本超过 32 MiB，当前试行版无法打开。",
+            "journal_limit": "账本超过 32 MiB，当前工作台无法打开。",
             "original_unavailable": "找不到原件或无法读取。请核对 originals 目录并从完整备份恢复。",
             "original_permissions": "原件路径或权限不符合要求。请检查目录权限与文件链接。",
             "managed_workspace": "这里是受管账户。请使用受管工作台和已签发的会话打开。",
@@ -175,7 +175,7 @@ class Launcher:
         _logo(tk, header).pack(side="left")
         self.label(header, "灵枢记忆工作台", 17, bold=True).pack(side="left", padx=12)
         self.label(
-            header, "1.0 试行版", 10, color=GREEN, bg=MINT, padx=10, pady=4
+            header, "1.0 本机版", 10, color=GREEN, bg=MINT, padx=10, pady=4
         ).pack(side="right")
 
         self.area = tk.Frame(root, bg=CANVAS)

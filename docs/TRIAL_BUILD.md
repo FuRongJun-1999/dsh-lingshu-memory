@@ -1,8 +1,12 @@
-# 灵枢 1.0 试测包的下载核对与本机构建
+# 灵枢 1.0 安装包的下载核对与本机构建
 
-当前试测包请查看[官方门户](https://github.com/FuRongJun-1999/dsh-memory)和[升级步骤](UPGRADE.md)。以下历史摘要不能用于验证新版，请按同一版本发布说明里的摘要核对。
+已发布的安装包请查看[官方门户](https://github.com/FuRongJun-1999/dsh-memory)和[升级步骤](UPGRADE.md)。以下历史摘要不能用于验证新版，请按同一版本发布说明里的摘要核对。
 
-## 下载后，先核对再运行
+## 1.0.6 本机版
+
+先看[发布与验收](RELEASE_NOTES_1.0.6.md)。构建使用提交中的版本号。对于 `1.0.x`，须再明确给出完全相同的 `--local-candidate`，使用 `1.0.x.devN` 时省略该参数。脚本不负责发布或切换宿主。
+
+## 历史 dev10 下载校验示例
 
 [dev10 发布页](https://github.com/FuRongJun-1999/dsh-lingshu-memory/releases/tag/v1.0.6.dev10) 已附 SHA256SUMS.txt。下表只适用于这次发布的附件。Windows 包没有代码签名。若 SmartScreen 提醒，请先停下核对来源和摘要，有疑问就不要运行。相同摘要只说明文件与参照一致，无法独立证明作者身份或构建过程。
 
@@ -28,17 +32,23 @@ python -I -X utf8 -B scripts/trial_release.py verify ../dev10-download --manifes
 
 ```sh
 python -m pip install setuptools==84.2.1
-python -I -X utf8 -B scripts/trial_release.py build ../trial-python
+python -I -X utf8 -B scripts/trial_release.py build ../candidate-python --local-candidate 1.0.6
 ```
 
 ```powershell
 python -m pip install setuptools==84.2.1 pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.11
-python -I -X utf8 -B scripts/trial_release.py build ../trial-windows --windows
+python -I -X utf8 -B scripts/trial_release.py build ../candidate-windows --local-candidate 1.0.6 --windows
 ```
 
-脚本从 Git 提交提取打包输入，输出源码包、wheel、build.json 和 SHA256SUMS.txt，打印本次清单摘要。Windows 模式还从同次 wheel 打包，运行程序自检后生成 zip。将本次摘要另行留存，核对新包时换用新目录和新摘要。构建不生成历史中文指南，不上传，不签名，不保证逐字节复现历史程序。请结合 build.json 中的提交号辨别版本号相同的试测构建。
+脚本从 Git 提交提取打包输入，输出源码包、wheel、build.json 和 SHA256SUMS.txt，打印本次清单摘要。Windows 模式还从同次 wheel 打包，运行程序自检后生成 zip。将本次摘要另行留存，核对新包时换用新目录和新摘要。构建不生成历史中文指南，不上传，不签名，不保证逐字节复现历史程序。`build.json` 的 `commit` 对应工程源码，`channel=local` 仅表示构建目标。另从可信交接渠道取得本次 `SHA256SUMS.txt` 的 SHA-256，用 `python -I -X utf8 -B scripts/trial_release.py verify ../candidate-windows --manifest-sha256 <实际摘要>` 核对整套下载。
 
-## 验证方式与运行表现
+## 构建验收
+
+**验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_trial_safeguards.py`。`channel` 对照开发号和本机候选号，`check_packages` 逐件核对源码包和 wheel 的产品代码、页面、宿主脚本与共享模块。另用真实构建、独立安装和宿主自检确认能运行。
+
+**运行表现**　Windows、Python 3.12.10 下，新增两项回归通过。未指定或错配本机版号、误用开发号和跨系列请求均被拒绝。合成包中删去 DSH 入口、改动共享模块字节、缺少许可文件或混入多余产物均不能通过。既有下载反例保持有效。
+
+## 历史试测记录
 
 - 发布资产。用本地已下载的五份文件逐一核对 GitHub 发布资产摘要，再用上面的 verify 核对清单内四项，均相符。历史 wheel 中 112 份项目文件与提交 `599e774` 对照一致。未据此推断历史 exe 的来源。
 - 本机构建。Windows x64、Python 3.12.10 在干净副本中完成两种 Python 产物及便携包构建，程序自检和输出目录复核通过。未使用个人资料库。

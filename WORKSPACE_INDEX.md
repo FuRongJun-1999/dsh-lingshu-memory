@@ -23,7 +23,7 @@
 - [SECURITY.md](<SECURITY.md>): 漏洞报告边界
 - [WORKSPACE_INDEX.md](<WORKSPACE_INDEX.md>): 本生成索引
 - [pyproject.toml](<pyproject.toml>): 可安装包、lingshu 命令及工作台文本资源
-- [打开灵枢.py](<打开灵枢.py>): 灵枢 1.0 试行版桌面入口
+- [打开灵枢.py](<打开灵枢.py>): 灵枢 1.0 本机版桌面入口
 
 ## 关键入口
 

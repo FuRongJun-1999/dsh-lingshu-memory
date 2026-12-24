@@ -1,4 +1,4 @@
-"""从干净提交离线构建灵枢试用包，或独立核对完整下载目录。不会上传。"""
+"""从干净提交离线构建灵枢本机版或开发包，或独立核对完整下载目录。不会上传。"""
 
 import argparse
 import hashlib
@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
 import zipfile
@@ -126,8 +127,75 @@ def portable(root: Path, wheel: Path, out: Path, tag: str) -> None:
                 z.write(item, name + "/" + item.relative_to(tree).as_posix())
 
 
-def build(destination: Path, windows: bool) -> str:
-    """功能名：从指定的当前提交生成试测资产和可审查记录。
+def channel(version_id: str, requested: str | None) -> str:
+    """功能名：区分开发构建和本机发行候选。
+    适用条件：版本号来自待打包提交，候选号由构建者单独指定。
+    子功能：只允许 1.0 系列，正式格式须与显式候选号逐字相同。
+    不适用条件：不更改包版本，也不提供生产放行或发布权限。
+    """
+    base = r"1\.0\.(?:0|[1-9][0-9]*)"
+    if requested is None and re.fullmatch(base + r"\.dev(?:0|[1-9][0-9]*)", version_id):
+        return "development"
+    if requested == version_id and re.fullmatch(base, version_id):
+        return "local"
+    raise ValueError(
+        "开发构建需要 1.0.x.devN，本机版须用 --local-candidate 指定相同的 1.0.x"
+    )
+
+
+def check_packages(root: Path, artifacts: Path, config: dict) -> Path:
+    """功能名：对照提交逐件核验可安装的源码包与 wheel。
+    适用条件：输入是本次从 Git 提取的文件和本地生成的两份安装包。
+    子功能：核对版本文件名、全部产品代码、工作台与宿主资源、共享模块和源码说明。
+    不适用条件：不解包外部下载，不验证运行结果或证明作者身份。
+    """
+    tag = config["project"]["version"]
+    prefix = f"lingshu_memory-{tag}"
+    wheel = artifacts / f"{prefix}-py3-none-any.whl"
+    source = artifacts / f"{prefix}.tar.gz"
+    if set(artifacts.iterdir()) != {wheel, source}:
+        raise ValueError("产物名称或版本不一致")
+    required = {
+        path.relative_to(root).as_posix()
+        for path in (root / "lingshu").rglob("*")
+        if path.is_file()
+    }
+    modules = config["tool"]["setuptools"]["py-modules"]
+    required.add("framework/__init__.py")
+    required.update(name.replace(".", "/") + ".py" for name in modules)
+    with zipfile.ZipFile(wheel) as archive:
+        names = [
+            n for n in archive.namelist() if not n.startswith(f"{prefix}.dist-info/")
+        ]
+        if sorted(names) != sorted(required) or any(
+            archive.read(name) != (root / name).read_bytes() for name in required
+        ):
+            raise ValueError("wheel 缺件、多件或与源码不一致")
+    originals = required | {"pyproject.toml", "LICENSE", "README.md"}
+    with tarfile.open(source, "r:gz") as bundle:
+        seen = set()
+        for item in bundle:
+            if item.isdir():
+                continue
+            name = item.name.removeprefix(prefix + "/")
+            if not item.isfile() or name == item.name or name in seen:
+                raise ValueError("源码包结构不符")
+            seen.add(name)
+            if name in originals:
+                data = bundle.extractfile(item)
+                if data is None or data.read() != (root / name).read_bytes():
+                    raise ValueError("源码包内容不一致")
+            elif name not in {"PKG-INFO", "setup.cfg"} and not name.startswith(
+                "lingshu_memory.egg-info/"
+            ):
+                raise ValueError("源码包多件")
+        if not originals <= seen:
+            raise ValueError("源码包缺件")
+    return wheel
+
+
+def build(destination: Path, windows: bool, requested: str | None = None) -> str:
+    """功能名：从选定提交生成本机资产和可审查记录。
     适用条件：可信、干净的 Git 检出，使用不存在的仓库外目标目录。
     子功能：只取提交内的打包输入，生成源码包、wheel、可选 Windows 包、来源记录及清单。
     不适用条件：不打包工作目录残留，不上传或签名，不重写已发布版本。
@@ -164,11 +232,9 @@ def build(destination: Path, windows: bool) -> str:
         )
         with zipfile.ZipFile(archive) as z:
             z.extractall(root)
-        tag = tomllib.loads((root / "pyproject.toml").read_text("utf8"))["project"][
-            "version"
-        ]
-        if not re.fullmatch(r"1[.]0[.]\d+[.]dev\d+", tag):
-            raise ValueError("仅用于 1.0 试测版本")
+        config = tomllib.loads((root / "pyproject.toml").read_text("utf8"))
+        tag = config["project"]["version"]
+        track = channel(tag, requested)
         artifacts = root / "artifacts"
         artifacts.mkdir()
         run(
@@ -176,15 +242,11 @@ def build(destination: Path, windows: bool) -> str:
             "-c",
             "from setuptools import build_meta as b; b.build_sdist('artifacts'); b.build_wheel('artifacts')",
         )
-        (wheel,) = artifacts.glob("*.whl")
-        with zipfile.ZipFile(wheel) as z:
-            payload = [p for p in z.namelist() if ".dist-info/" not in p]
-            if not payload or any(
-                z.read(p) != (root / p).read_bytes() for p in payload
-            ):
-                raise ValueError("wheel 与源码不一致")
+        wheel = check_packages(root, artifacts, config)
         metadata = {
+            "repository": "FuRongJun-1999/dsh-lingshu-memory",
             "commit": commit,
+            "channel": track,
             "version": tag,
             "python": platform.python_version(),
             "platform": sys.platform,
@@ -218,6 +280,11 @@ def main() -> None:
     make = commands.add_parser("build")
     make.add_argument("folder", type=Path)
     make.add_argument("--windows", action="store_true")
+    make.add_argument(
+        "--local-candidate",
+        metavar="VERSION",
+        help="明确选择与当前源码版本相同的本机发行候选",
+    )
     check = commands.add_parser("verify")
     check.add_argument("folder", type=Path)
     check.add_argument("--manifest-sha256", required=True)
@@ -225,7 +292,7 @@ def main() -> None:
     if args.action == "verify":
         print("核验通过", verify(args.folder, args.manifest_sha256), "个文件")
     else:
-        print("清单 SHA-256", build(args.folder, args.windows))
+        print("清单 SHA-256", build(args.folder, args.windows, args.local_candidate))
 
 
 if __name__ == "__main__":
