@@ -15,6 +15,7 @@ async def serve(
     show_titles,
     *,
     value_route=False,
+    persistent_heat=False,
     checklist=False,
     work=None,
     questions=False,
@@ -98,8 +99,10 @@ async def serve(
         if value_route:
             description += (
                 "额度不足优先关键资料与完整依据。可选 routing 对应 title_hints 或 results 的顺序。"
-                "grade 是重要度，heat 是当前进程的近期调阅热度，readable 只表示可读，不能推断已独立核实。"
+                "grade 是重要度，heat 是近期调阅热度，readable 只表示可读，不能推断已独立核实。"
             )
+            if persistent_heat:
+                description += "仅在库外记录命中版本摘要和时间，供同范围后续会话排序。"
         schema = {
             "type": "object",
             "required": ["queries"],
@@ -123,7 +126,7 @@ async def serve(
         description=description,
         inputSchema=schema,
         annotations=types.ToolAnnotations(
-            readOnlyHint=True, destructiveHint=False, openWorldHint=False
+            readOnlyHint=not persistent_heat, destructiveHint=False, openWorldHint=False
         ),
     )
 

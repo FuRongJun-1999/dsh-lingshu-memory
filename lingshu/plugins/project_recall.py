@@ -9,7 +9,6 @@ from ..kernel.review import applies, subjects
 from ..kernel.model import check, text
 from .context import line
 from .matching import clean
-from .importance import assess
 from .value_route import Recent, Route
 
 MAX_KEYS = 6
@@ -188,7 +187,7 @@ def reviewed_recall(engine, *, event, queries, now, resolve, max_bytes=8192):
 def recall(engine, *, event, queries, now, max_bytes=8192, show_titles=False, _resolve=None, recent: Recent | None = None):
     """功能名：一次向宿主交付同一事项的多项可引用记忆。
     适用条件：本机持有人指定事项、时钟、只读部件和单次字节预算，查询为不同的短词。
-    子功能：固定快照，逐词查找，可选按条件分配完整依据并共享原件，按完整返回文本计费，发出前重验账本。
+    子功能：核对快照与时间窗口，增量评估可读版本，逐词查找，可选按条件分配完整依据并共享原件，按完整返回文本计费，发出前重验账本。
     不适用条件：不代答、不写入、不保证模型使用。不能跨事项取材或合并旧上下文。
     """
     check(text(event, 96) and not engine.paused, "scope")
@@ -203,7 +202,11 @@ def recall(engine, *, event, queries, now, max_bytes=8192, show_titles=False, _r
         "queries",
     )
     check(recent is None or (isinstance(recent, Recent) and _resolve is None), "options")
-    view = engine.snapshot(Horizon(now, now))
+    if recent is not None:
+        view = engine.current_projection(now, recent.window)
+        recent.restrict(view, event, show_titles)
+    else:
+        view = engine.snapshot(Horizon(now, now))
     results = [{"query": q, "status": "budget"} for q in queries]
     packet = {"event": event, "head": view.head, "results": results, "sources": []}
     if _resolve is not None:
@@ -232,7 +235,7 @@ def recall(engine, *, event, queries, now, max_bytes=8192, show_titles=False, _r
         return {"status": "budget"}
     route = None
     if recent is not None and (candidates or show_titles):
-        route = Route(view, assess(view, event), recent.levels(now))
+        route = Route(view, recent.cache.evaluate(view, event), recent.levels(now), recent.token)
         candidates = route.choose(candidates, packet, max_bytes)
     included = set()
     for item, target, rows in candidates:
