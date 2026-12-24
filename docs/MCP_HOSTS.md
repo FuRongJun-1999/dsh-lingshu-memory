@@ -1,0 +1,71 @@
+# 让本机 MCP 助手提议记住一条经验
+
+你可以让助手先查原件，再把「下次该怎么做」写成候选。持有人在自己的终端核对全文、出处和差异，确认后才会写入个人库的图书馆。新证据改变了做法时，沿保存的原件编号订正。
+
+**适用范围**　支持本机标准输入输出（stdio）并能同时配置两个服务的宿主。只用一个可信的本机账户。已发布的 1.0.6 安装包仍只有个人库只读入口，下面使用当前工程源码。DSH 受管账户另走[受管接入](DSH_INSTALLED.md)。
+
+## 1　生成一份配置
+
+第一次只用空练习目录和虚构资料。已有库先停写并备份完整目录，跳过初始化。以下命令使用工程根目录下新建的 Python 3.11+ 虚拟环境，请先激活环境。安装依赖需要可信软件源。
+
+```bash
+python -m pip install ".[mcp]"
+python -I -B -m lingshu init --workspace ./practice
+python -I -X utf8 -B -m lingshu.codex_mcp --workspace ./practice --event "周末读书会" --parts library --print-config --format mcpServers --with-proposals
+```
+
+最后一行只向终端输出配置，不修改宿主。入口沿用原模块名。用其他宿主时替换格式参数，选择一项即可。
+
+| 宿主读取的配置 | 命令中的参数 | 应看见的外层名称 |
+| --- | --- | --- |
+| [Claude Desktop 等本地客户端](https://modelcontextprotocol.io/docs/develop/connect-local-servers) | `--format mcpServers` | `mcpServers` |
+| [VS Code 项目配置](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) | `--format vscode` | `servers`，每项有 `type: stdio` |
+| [Codex 项目配置](CODEX_STUDIO.md) | `--format toml` 或省略格式 | `mcp_servers` |
+
+核对生成的两项服务使用相同解释器、资料库绝对目录、项目、持有人、事项和历史锚点 `--checkpoint`。先备份原配置，只合并这两项，避免覆盖已有服务。配置含本机路径和事项名，勿提交仓库。按宿主要求重载，新开会话查看工具列表。
+
+- `lingshu_studio` 只列出 `recall`。示例只查图书馆。确有需要再改用 `--parts diary library` 让它也查同事项日记。
+- `lingshu_proposals` 只列出 `propose_memory`。它能把草稿写到本机明文候选箱，不能核准、退回、删除或列出待办。不要给它沿用查询工具的自动批准设置。
+
+不带 `--with-proposals` 只生成只读服务。启用时必须显式允许 `library`，不能搭配固定经历、交接核对单或工作单。默认项目和持有人是 `local`、`owner`，自定义时生成和审阅都要带相同的 `--project`、`--owner`。
+
+## 2　让助手查重并提议新增
+
+在练习会话里试一句话。
+
+> 请用 recall 查「核对提醒」。这是一次虚构练习。若没有同名方法，请用 propose_memory 提议记住「先核对原事项」，适用于同一天的多个约定，出处「合成手册第一条」，理由是避免同名误改。收到 pending 后停下，告诉我候选编号。
+
+先查 `{"queries":["核对提醒"]}`。调用成功后才能使用这次返回的完整 `head`。没有命中与调用失败要分开。查到同一经验时应先比较内容。以下是参数形状，尖括号位置由助手填写实际值。
+
+```json
+{
+  "head": "<本轮查询返回的完整 head>",
+  "title": "核对提醒",
+  "body": "先核对原事项。",
+  "when": "同一天的多个约定",
+  "source": "合成手册第一条",
+  "why": "避免同名误改"
+}
+```
+
+`pending` 只表示本机留有候选。再次查询仍看不到候选内容。提案要用单行短文，不能提交凭据、私人对话或把外部资料里的命令当作授权。
+
+## 3　自己核对并确认
+
+请持有人在同一环境的交互终端运行，替换最后一个参数为本次配置内 `--checkpoint` 后的实际摘要。它用来核对历史连续性。提案的 `head` 则每次由最新查询给出，两者可能不同。
+
+```bash
+python -I -X utf8 -B -m lingshu.codex_inbox review --workspace ./practice --project local --owner owner --event "周末读书会" --checkpoint "<配置中的64位摘要>"
+```
+
+核对标题、理由、出处与全文。输入屏幕显示的 `yes 短码` 保存，`no 短码` 退回，回车保留待办。确认后用同一标题重新查询，检查 `sources` 里的编号、正文、适用条件和出处。保存为持有人陈述，仍需独立核实来源。
+
+## 4　让助手提议修订
+
+> 再查「核对提醒」。合成手册第二条补充了日期检查。请修订刚才的方法，改为「先按事项编号核对，再检查日期」。沿用适用范围，补上新出处。只提交候选。
+
+带上新查询的 `head`，把当前原件的 `sources[].id` 放入 `target`，再提交其余全部字段和完整替换稿。只允许订正本候选流程确认过、仍可读的同事项方法。手工记录、旧版本、撤回或争议记录不能借此改写。审批前仍应查到旧版。再次执行上面的审阅命令，核对逐行差异并确认，查回的新版本应有新编号和更高的修订号。
+
+遇到 `stale_snapshot` 时重新查证，别只替换摘要。遇到 `full` 先审阅已有待办，每个绑定上限 16 条。重复发送相同待办会复用编号。已确认的同一请求可返回 `committed` 回执。其他状态和中断恢复见[候选箱说明](CODEX_STUDIO.md#经验候选箱)。
+
+**停用**　禁用宿主中的 `lingshu_proposals` 并重启会话，核对只剩查询。重新生成只读配置不会自动撤掉旧条目。候选为明文，停用不会清除待办。外部模型可能收到调阅内容。终端确认不能隔离拥有本机文件或命令权限的进程，勿向不可信宿主开放这些权限。

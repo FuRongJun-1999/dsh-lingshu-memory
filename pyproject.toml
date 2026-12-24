@@ -14,6 +14,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
+mcp = ["mcp>=2.3,<3"]
 codex = ["mcp>=2.3,<3"]
 host-auth = ["cryptography>=41,<52"]
 word-search = ["jieba==0.42.1"]
