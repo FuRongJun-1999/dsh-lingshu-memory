@@ -5,13 +5,13 @@ use serde_json::Value as V;
 use serde_json::json;
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    net::{TcpListener, TcpStream},
+    net::{Shutdown, TcpListener, TcpStream},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -118,6 +118,9 @@ impl Server {
                         if code == 200 { "OK" } else { "Error" },
                         data.len()
                     );
+                    if code != 200 {
+                        finish_rejection(out);
+                    }
                     active.fetch_sub(1, Ordering::Relaxed);
                 });
             }
@@ -162,6 +165,24 @@ impl Drop for Server {
 pub(crate) fn equal(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |z, (x, y)| z | (x ^ y)) == 0
 }
+/// 功能名：完成拒绝响应。适用条件：本机客户端仍可能在发送未读正文。
+/// 子功能：先送出响应和写端结束信号，再限时丢弃在途字节，避免 Windows 复位连接。不适用条件：不解析正文或再次调用会话。
+fn finish_rejection(stream: &mut TcpStream) {
+    let deadline = Instant::now() + Duration::from_millis(150);
+    if stream.shutdown(Shutdown::Write).is_err() {
+        return;
+    }
+    let mut buf = [0; 8192];
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+            break;
+        }
+        if !matches!(stream.read(&mut buf), Ok(n) if n > 0) {
+            break;
+        }
+    }
+}
+
 impl Host {
     /// 功能名：限定静态文件与工作台请求。适用条件：单一回环连接。
     /// 子功能：校验主机、同源、会话、长度和字段唯一性，失败仅返回原因码。不适用条件：不接受外部文件路径、分块传输和跨域提交。

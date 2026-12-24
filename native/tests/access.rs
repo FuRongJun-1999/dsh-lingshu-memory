@@ -148,6 +148,10 @@ fn isolated_http_surface() {
     assert!(page.contains("access.js") && !page.contains(token));
     assert!(ask("/index.html", "", "").starts_with("HTTP/1.1 404"));
     assert!(ask("/api", "wrong", r#"{"op":"state"}"#).starts_with("HTTP/1.1 403"));
+    // 超过读缓冲区的正文可能晚于请求头到达，拒绝响应仍需完整送达。
+    let rejected = ask("/api", "wrong", &"x".repeat(64 * 1024));
+    assert!(rejected.starts_with("HTTP/1.1 403"));
+    assert!(rejected.ends_with(r#"{"error":"session"}"#));
     assert!(ask("/api", token, r#"{"op":"state"}"#).contains(r#""account":"demo""#));
     assert!(ask("/api", token, r#"{"op":"approve"}"#).starts_with("HTTP/1.1 400"));
 }
