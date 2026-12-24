@@ -34,6 +34,10 @@ impl Options {
         let mut result = Self::default();
         let mut it = args.iter().peekable();
         while let Some(a) = it.next() {
+            if a == "--" {
+                result.pos.extend(it.cloned());
+                break;
+            }
             if let Some(name) = a.strip_prefix("--") {
                 if let Some((key, value)) = name.split_once('=') {
                     if matches!(key, "read-scope" | "receipt" | "join")
@@ -152,6 +156,79 @@ fn input(limit: u64) -> Result<V> {
 }
 /// 功能名：处理资料库命令。适用条件：用户明确选择命令及目录。
 /// 子功能：校验参数、工作区、历史锚点并执行单一操作。不适用条件：不加载 Python 或外部适配器。
+/// 功能名：打印工作区、技能和宿主命令帮助。适用条件：选项分隔符前有显式帮助请求。
+/// 子功能：按命令复用相同的范围、版本和时间参数，展示读写边界。不适用条件：不调度业务、读取输入或创建目录。
+fn help(op: &str, args: &[String]) -> Result<bool> {
+    if !args
+        .iter()
+        .take_while(|x| *x != "--")
+        .any(|x| matches!(x.as_str(), "-h" | "--help"))
+    {
+        return Ok(false);
+    }
+    let verb = args.first().map(String::as_str).unwrap_or("");
+    let personal = "[--project <项目>] [--owner <持有人>]";
+    let account = "--account <账户> --subject <主体> --session <会话>";
+    let mode = "plan|apply|verify";
+    let usage = match op {
+        "skill" => match verb {
+            "list" => "list\n列出随包提供的技能。".into(),
+            "find" => "find <问题>\n检索内置方法页。".into(),
+            "show" => "show <技能编号>\n查看知识原件、步骤、字段和样例。".into(),
+            "check" => "check <技能编号>\n运行接收端自检。".into(),
+            "run" => "run <技能编号> [--require-result]\n从标准输入读取 UTF-8 JSON。要求结果时，未得到可交付结果会输出回执并以 3 退出。".into(),
+            "-h" | "--help" => "list|find|show|check|run\n内置方法无需工作区。按子命令查看参数。".into(),
+            _ => return Err("argument"),
+        },
+        "originals" => match verb {
+            "personal" => format!("personal {mode}|index --home <绝对目录> [--expect <票据>] {personal}"),
+            "managed" => format!("managed {mode} --home <绝对目录> [--expect <票据>] {account}"),
+            "-h" | "--help" => "personal|managed\n先备份、停写，再对副本运行 plan，其他操作须核对同一票据。".into(),
+            _ => return Err("argument"),
+        },
+        "managed" => format!("--home <目录> {account} [--port <端口>] [--open]\n只打开已签发权限的受管工作台。"),
+        "access" => "--home <绝对目录> --account <账户> --holder <持有人> --key-file <账户外密钥文件> [--new|--enroll|--finish <摘要>] [--open]\n审批由持有人在当前终端完成。".into(),
+        "try-turns" => "[--example]\n在隔离示例中逐行处理消息。".into(),
+        "dsh-bridge" => format!("profile|check --dsh-root <宿主根目录>\n  lingshu dsh-bridge profile --dsh-root <宿主根目录> [--binding <绑定文件>]\n  lingshu dsh-bridge prepare --dsh-root <宿主根目录> --binding <绑定文件> --home <目录> {account} --scope <范围> [--write]\n  lingshu dsh-bridge review"),
+        "dsh-mcp" => format!("--home <目录> [--init | --init-scope <范围> | --write]\n  受管通道 {account} [--record-scope <范围>] [--record-write] [--require-issued]\n  范围通道 --domain <域> --scope-home <目录> --read-scope <范围>\n  旧资料通道 --legacy-ticket <票据> --legacy-tenant <租户>\n  其他选项 [--writer-role <角色>] [--review-scope <范围>] [--indexed] [--auto-file]"),
+        _ => {
+            let (params, note) = match op {
+                "init" => ("", "在专用目录创建空白资料库。"),
+                "studio" => ("[--port <端口>] [--open]", "不指定工作区时打开内存练习库。"),
+                "status" => ("", "复核本地账本和版本。"),
+                "compare" => ("<候选目录>", "预检同范围资料库，不执行合并。"),
+                "lookup" => ("--token <操作标记>", "按原标记查回执。"),
+                "context" => ("--event <事项> --require <编号>… [--optional <编号>…] [--bytes <预算>] [--present-stdin]", "可从标准输入读取本次在场的完整记忆行。"),
+                "work" => ("--expected <版本>", "从标准输入读取一份 JSON，变更须明确确认。"),
+                "turns" => ("--event <事项> --channels <calendar|work|association>…\n  [--related <事项>] [--topic <话题>] [--alias <别称> <题名>] [--subject <对象>]\n  [--zone <时区>] [--plan-zone <时区>] [--max-input-bytes <字节>] [--max-changes <条数>] [--max-candidates <条数>] [--bytes <预算>]", "逐行读取 JSON 消息，只返回建议。"),
+                "submit" => ("--expected <版本> --token <操作标记>", "从标准输入提交一批修改。重试时保留原标记。"),
+                "catalog" => ("[--filters-stdin] [--subject <对象>] [--history] [--saved]", "列出分类、计数和版本编号。"),
+                "find" => ("<检索词> --part <部件> [--bytes <预算>] [--filters-stdin] [--subject <对象>] [--match related|exact|broad] [--limit <条数>] [--inspect]", "检索有依据的材料，可由本人查阅待复核项。"),
+                "omit" => ("<编号>…", "模拟省略记忆。"),
+                "reading" => ("<编号>… [--items <条数>] [--bytes <预算>] [--states <状态数>]", "在预算内准备阅读顺序。"),
+                "handover" => ("<检索词> [--bytes <预算>] [--reads <0至3>] [--signed]", "准备交接资料。"),
+                "skills" => ("", "列出当前资料范围内学到的技能。"),
+                _ => return Ok(false),
+            };
+            let mut options = if op == "studio" { "[--workspace <目录>]" } else { "--workspace <目录>" }.to_owned();
+            options.push_str(&format!(" {personal}"));
+            if op != "init" {
+                options.push_str(" [--checkpoint <已核对版本>]");
+            }
+            let history = matches!(op, "catalog" | "find" | "omit" | "reading" | "handover" | "skills");
+            if history {
+                options.push_str("\n  [--valid-at <时点>] [--known-by <已知时点>]");
+            }
+            if history || matches!(op, "context" | "work" | "turns") {
+                options.push_str(" [--parts <diary|contacts|library>…]");
+            }
+            format!("{params}\n  {options}\n{note}")
+        }
+    };
+    println!("用法  lingshu {op} {usage}\n  -h, --help  查看本页帮助");
+    Ok(true)
+}
+
 fn run(args: &[String]) -> Result<Option<V>> {
     let op = args.first().map(String::as_str).unwrap_or("--help");
     if matches!(op, "--help" | "-h") {
@@ -161,6 +238,9 @@ fn run(args: &[String]) -> Result<Option<V>> {
         return Ok(None);
     }
     let name = op.replace('_', "-");
+    if help(&name, &args[1..])? {
+        return Ok(None);
+    }
     if legacy_cli::NAMES.contains(&name.as_str()) {
         let code = legacy_cli::run(&name, &args[1..]);
         if code != 0 {
@@ -202,7 +282,10 @@ fn run(args: &[String]) -> Result<Option<V>> {
         }
         return Ok(Some(match verb {
             "list" if args.len() == 2 => evidence::handbook("", false)?,
-            "find" if args.len() == 3 => evidence::handbook(&args[2], false)?,
+            "find" if args.len() == 3 && !args[2].starts_with("--") => {
+                evidence::handbook(&args[2], false)?
+            }
+            "find" if args.len() == 4 && args[2] == "--" => evidence::handbook(&args[3], false)?,
             "show" if args.len() == 3 => evidence::handbook("", true)?,
             "check" if args.len() == 3 => evidence::selfcheck()?,
             "run" if args.len() == 3 || args.len() == 4 && args[3] == "--require-result" => {

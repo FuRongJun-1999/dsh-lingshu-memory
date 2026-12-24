@@ -117,6 +117,32 @@ def check_inbox(executable, original):
     assert box.propose(changed) == call("propose_memory", changed)
 
 
+def check_help(executable):
+    """功能名：核对一级和嵌套命令。适用条件：仓库中的原版解析器和编译的本机命令。
+    子功能：逐个检查帮助选项及标准流。不适用条件：不把原版解析器引入安装包。
+    """
+    from lingshu.__main__ import parser as command_parser
+
+    def visit(command, path):
+        """功能名：检查一层帮助。适用条件：已知命令路径。
+        子功能：枚举当前选项后检查嵌套层。不适用条件：不执行操作本身。
+        """
+        if path:
+            output = subprocess.run([str(executable), *path, "--help"], check=True,
+                                    capture_output=True, encoding="utf8", timeout=10)
+            assert not output.stderr and " ".join(["lingshu", *path]) in output.stdout
+            expected = {flag for action in command._actions for flag in action.option_strings
+                        if flag.startswith("--") and flag != "--help"}
+            actual = set(re.findall(r"--[a-z][a-z-]*", output.stdout)) - {"--help"}
+            assert actual == expected, (path, actual ^ expected)
+        for action in command._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for name, child in action.choices.items():
+                    visit(child, [*path, name])
+
+    visit(command_parser(), [])
+
+
 def check_native(executable):
     """功能名：双向交叉验收本机资料。
     适用条件：已编译的 Rust 命令和受信任的原版检出。
@@ -127,6 +153,8 @@ def check_native(executable):
     from lingshu.demo import examples
     from lingshu.kernel import Change, Note
     from lingshu.kernel.ledger import Ledger
+
+    check_help(executable)
 
     def invoke(*args, body=None, valid=True):
         """功能名：执行一次原生命令。适用条件：本次临时资料库。

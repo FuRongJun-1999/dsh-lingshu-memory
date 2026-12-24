@@ -6,6 +6,74 @@ use std::{
     process::{Command, Stdio},
 };
 use tempfile::tempdir;
+
+/// 功能名：验收命令行帮助和参数分隔。适用条件：普通用户未选库或只想看帮助。
+/// 子功能：覆盖全部原入口和两级子命令，拒绝未知命令，不读标准输入或新建资料。不适用条件：不启动外部宿主。
+#[test]
+fn usage_does_not_touch_storage() {
+    let root = tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_lingshu"))
+            .current_dir(root.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for key in [
+        "skill",
+        "access",
+        "originals",
+        "managed",
+        "init",
+        "studio",
+        "status",
+        "compare",
+        "lookup",
+        "context",
+        "work",
+        "turns",
+        "submit",
+        "catalog",
+        "find",
+        "omit",
+        "reading",
+        "handover",
+        "skills",
+        "try-turns",
+        "dsh-mcp",
+        "dsh-bridge",
+    ] {
+        for flag in ["-h", "--help"] {
+            let result = run(&[key, flag]);
+            assert!(
+                result.status.success() && result.stderr.is_empty(),
+                "{key} {flag}"
+            );
+            assert!(
+                String::from_utf8(result.stdout)
+                    .unwrap()
+                    .contains(&format!("lingshu {key}"))
+            );
+        }
+    }
+    let nested = run(&["skill", "run", "-h"]);
+    assert!(
+        String::from_utf8(nested.stdout)
+            .unwrap()
+            .contains("--require-result")
+    );
+    assert!(
+        run(&["init", "--workspace", "样本", "--help"])
+            .status
+            .success()
+    );
+    assert!(root.path().read_dir().unwrap().next().is_none());
+    let bad = run(&["不存在", "--help"]);
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(bad.stdout.is_empty() && !bad.stderr.is_empty());
+    let phrase = run(&["skill", "find", "--", "--help"]);
+    assert!(phrase.status.success() && serde_json::from_slice::<Value>(&phrase.stdout).is_ok());
+}
 /// 功能名：启动真实二进制。适用条件：显式输入与预期状态。
 /// 子功能：检查退出码，解码对应输出。不适用条件：不调用旧程序。
 fn run(dir: &Path, args: &[&str], data: &str, ok: bool) -> Value {
