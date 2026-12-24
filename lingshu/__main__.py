@@ -371,7 +371,7 @@ def _access(a):
 def run(a):
     """功能名：为本人分派本机工作台命令。
     适用条件：参数由本机命令行解析，所有数据命令均有指定目录和身份。
-    子功能：隔离随包方法页与个人工作区，核对范围和快照，分别绑定受管会话和个人工作台。
+    子功能：隔离随包方法页与个人工作区，核对范围和快照，分开传递阅读计划与工作流请求。
     不适用条件：不为外部模型开放写入，不代替生产身份校验。
     """
     if a.op == "skill":
@@ -431,15 +431,15 @@ def run(a):
         return None
     scope = Scope(a.project, a.owner)
     if a.op == "reading":
-        request = reading.Request(tuple(a.ids), a.items, a.bytes, a.states)
-        if early := reading.preflight(request):
+        reading_request = reading.Request(tuple(a.ids), a.items, a.bytes, a.states)
+        if early := reading.preflight(reading_request):
             return asdict(early)
-    request = _input() if a.op == "work" else None
+    work_request = _input() if a.op == "work" else None
     opening = ReadBudget(a.max_input_bytes, a.max_changes) if a.op == "turns" else None
-    if type(request) is dict and request.get("action") == "preview_turn":
+    if type(work_request) is dict and work_request.get("action") == "preview_turn":
         opening = ReadBudget(
-            request.get("max_input_bytes", 8 * 1024 * 1024),
-            request.get("max_changes", 8192),
+            work_request.get("max_input_bytes", 8 * 1024 * 1024),
+            work_request.get("max_changes", 8192),
         )
     store = FileStore(
         a.workspace,
@@ -516,7 +516,7 @@ def run(a):
     if a.op == "work":
         from .workflow import run as workflow
 
-        return workflow(e, request, expected=a.expected, now=now)
+        return workflow(e, work_request, expected=a.expected, now=now)
     if a.op == "context":
         body = sys.stdin.buffer.read(262145) if a.present_stdin else b""
         check(len(body) <= 262144, "size")
@@ -526,7 +526,7 @@ def run(a):
         return asdict(prepare(e, req, now=now, present=body.decode("utf8")))
     h = Horizon(a.valid_at or now, a.known_by or now, getattr(a, "subject", None))
     if a.op == "reading":
-        return asdict(reading.plan(e, request, h))
+        return asdict(reading.plan(e, reading_request, h))
     if a.op == "catalog":
         filters = checked(_input()) if a.filters_stdin else {}
         check(not a.saved or h == Horizon(now, now), "historical")

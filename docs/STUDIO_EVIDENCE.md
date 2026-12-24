@@ -153,6 +153,10 @@ python -I -X utf8 -B scripts/studio_browser.py
 
 ## 五　多目标阅读清单与独立枚举
 
+**命令行验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_lingshu_reading.py`。针对[门户 #1156](https://github.com/FuRongJun-1999/dsh-memory/issues/1156)，在临时工作区从命令行提交一条中文消息，检查默认阅读计划、恰好够用和少一字节的预算，复查账本状态。
+
+**运行表现**　修复前正预算请求被工作流输入覆盖，退出 2 并返回 `request`。修复后返回编号、依赖和开销，不含正文，账本状态不变。另按反馈的 63 字节样本核对，默认和 63 字节均返回 `ready`，62 字节返回 `budget`。零预算仍在打开工作区前返回。
+
 ```bash
 python -X utf8 -B scripts/verify_reading.py
 ```
