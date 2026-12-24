@@ -191,8 +191,10 @@ impl Term {
             identity: r.get(4)?,
         })
     }
+    /// 功能名：构建检索投影。适用条件：受管修订具有有效身份。
+    /// 子功能：先验证身份再取部件及分词。不适用条件：损坏身份不得重建索引。
     fn document(&self) -> Result<String> {
-        let id = strict_json(self.identity.as_bytes())?;
+        let id = documents::decode_identity(&self.identity)?;
         let mut out = area(&self.scope);
         out.push_str(&tag(self.state.as_deref().ok_or("integrity")?, '\x03'));
         out.push_str(&tag(string(&id["part"])?, '\x04'));

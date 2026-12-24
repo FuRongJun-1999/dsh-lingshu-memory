@@ -27,12 +27,10 @@ impl Doc {
             plan: r.get(6)?,
         })
     }
+    /// 功能名：核对维护对象。适用条件：管理员读取受管行。
+    /// 子功能：先核对身份与行坐标，再验证迁入计划和原件。不适用条件：不修复损坏身份。
     fn validate(&self, docs: &mut Documents, home: &Path, markdown: bool) -> Result<V> {
-        let id = strict_json(self.identity.as_bytes())?;
-        check(
-            id["id"] == self.rid && id["scope"] == self.scope && id["run"] == json!(self.run),
-            "identity",
-        )?;
+        let id = documents::identity(&self.identity, &self.rid, &self.scope, self.run.as_deref())?;
         if id["origin"] == "legacy" {
             let plan = self.plan.as_deref().ok_or("source")?;
             check(

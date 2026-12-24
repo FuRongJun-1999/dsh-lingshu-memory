@@ -25,13 +25,10 @@ impl RecordRow {
             seq: r.get(7)?,
         })
     }
+    /// 功能名：取得已核对的记录身份。适用条件：同一事务读出的记录行。
+    /// 子功能：共用来源结构与行坐标校验。不适用条件：不签发访问权限。
     pub(super) fn identity(&self) -> Result<V> {
-        let id = strict_json(self.ident.as_bytes())?;
-        check(
-            id["id"] == self.rid && id["scope"] == self.scope && id["run"] == json!(self.run),
-            "integrity",
-        )?;
-        Ok(id)
+        documents::identity(&self.ident, &self.rid, &self.scope, self.run.as_deref())
     }
 }
 fn commit(rid: &V, e: &V, version: &str, duplicate: bool) -> V {

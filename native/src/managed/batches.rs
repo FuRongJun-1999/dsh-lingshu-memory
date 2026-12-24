@@ -133,6 +133,8 @@ impl<'a> ImportPlan<'a> {
         })?;
         Ok(out)
     }
+    /// 功能名：核对迁入记录是否重号。适用条件：当前批次与已登记的其他批次。
+    /// 子功能：复查来源结构和行坐标再比对旧编号。不适用条件：不修复既有身份。
     fn claims(&self, db: &Connection) -> Result<()> {
         let mut ids = BTreeSet::new();
         let mut selected = BTreeMap::new();
@@ -145,7 +147,7 @@ impl<'a> ImportPlan<'a> {
             )?;
         }
         let mut stmt = db
-            .prepare("SELECT id,run,identity FROM records WHERE run IS NULL OR run<>?")
+            .prepare("SELECT id,run,identity,scope FROM records WHERE run IS NULL OR run<>?")
             .db()?;
         let mut rows = stmt.query([self.ticket()]).db()?;
         while let Some(r) = rows.next().db()? {
@@ -153,10 +155,15 @@ impl<'a> ImportPlan<'a> {
                 !ids.contains(r.get::<_, String>(0).db()?.as_str()),
                 "occupied",
             )?;
-            if r.get::<_, Option<String>>(1).db()?.is_none() {
+            let Some(run) = r.get::<_, Option<String>>(1).db()? else {
                 continue;
-            }
-            let old = strict_json(r.get::<_, String>(2).db()?.as_bytes())?;
+            };
+            let old = documents::identity(
+                &r.get::<_, String>(2).db()?,
+                &r.get::<_, String>(0).db()?,
+                &r.get::<_, String>(3).db()?,
+                Some(&run),
+            )?;
             if let Some(new) = selected.get(string(&old["old_id"])?) {
                 for entry in [&old, *new] {
                     check(

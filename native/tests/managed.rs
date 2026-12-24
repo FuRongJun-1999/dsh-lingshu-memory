@@ -171,6 +171,41 @@ fn search_coverage_and_revocation() {
         Err("unavailable")
     );
 }
+/// 功能名：核对损坏身份拒绝。适用条件：隔离测试库里只有一条受管记录。
+/// 子功能：破坏字段、类型或来源，读取与维护均应识别完整性错误。不适用条件：不操作真实账户。
+#[test]
+fn malformed_identity() {
+    let root = start();
+    let a = actor(root.path(), "a");
+    let admin = actor(root.path(), "d");
+    let item = a.submit("add", &draft()).unwrap();
+    let db = Connection::open(root.path().join("managed.sqlite3")).unwrap();
+    let raw: String = db
+        .query_row("SELECT identity FROM records", [], |r| r.get(0))
+        .unwrap();
+    let mut bad = vec!["{".to_owned(), "[]".to_owned()];
+    for (k, v) in [
+        ("account", json!("")),
+        ("audience", json!([false])),
+        ("subject", json!(null)),
+        ("part", json!("unknown")),
+        ("old_id", json!("x")),
+        ("origin", json!("legacy")),
+    ] {
+        let mut id: V = serde_json::from_str(&raw).unwrap();
+        id[k] = v;
+        bad.push(id.to_string());
+    }
+    for blob in bad {
+        db.execute("UPDATE records SET identity=?", [blob]).unwrap();
+        assert_eq!(
+            a.get(item["id"].as_str().unwrap(), None, None),
+            Err("integrity")
+        );
+        assert_eq!(admin.maintain(false), Err("integrity"));
+    }
+}
+
 #[test]
 fn original_and_projection_tamper() {
     let root = start();

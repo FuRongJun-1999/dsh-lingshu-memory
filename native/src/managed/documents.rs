@@ -2,6 +2,61 @@
 use super::*;
 const MAX: usize = 4 * 1024 * 1024;
 
+/// 功能名：统一校验受管记录身份。适用条件：读取记录、重建索引或检查迁入批次。
+/// 子功能：验证公共字段、读者及旧件来源，损坏统一报完整性错误。不适用条件：不代替当前授权检查。
+pub(super) fn decode_identity(blob: &str) -> Result<V> {
+    let id = strict_json(blob.as_bytes()).map_err(|_| "integrity")?;
+    let nonempty = |v: &V| v.as_str().is_some_and(|s| !s.is_empty());
+    check(
+        ["id", "scope", "account", "part", "origin"]
+            .iter()
+            .all(|k| nonempty(&id[*k]))
+            && model::PARTS.contains(&val(&id["part"]))
+            && id["audience"]
+                .as_array()
+                .is_some_and(|a| a.iter().all(nonempty))
+            && id.get("subject").is_none_or(V::is_string),
+        "integrity",
+    )?;
+    let legacy = &id["legacy"];
+    let valid = match val(&id["origin"]) {
+        "recorded" => ["old_id", "legacy", "run", "source"]
+            .iter()
+            .all(|k| id.get(*k).is_none()),
+        "legacy" => {
+            ["run", "old_id", "source"]
+                .iter()
+                .all(|k| nonempty(&id[*k]))
+                && legacy["origin"]["missing"].is_array()
+                && (legacy["start"].is_i64() || legacy["start"].is_u64())
+                && [
+                    "layer",
+                    "classification",
+                    "protection",
+                    "history",
+                    "issues",
+                    "history_gaps",
+                ]
+                .iter()
+                .all(|k| legacy.get(*k).is_some())
+        }
+        _ => false,
+    };
+    check(valid, "integrity")?;
+    Ok(id)
+}
+
+/// 功能名：按行坐标核对身份。适用条件：记录行包含编号、范围和可选批次。
+/// 子功能：先解码身份再逐项比对。不适用条件：不从损坏行还原正文。
+pub(super) fn identity(blob: &str, rid: &str, scope: &str, run: Option<&str>) -> Result<V> {
+    let id = decode_identity(blob)?;
+    check(
+        id["id"] == rid && id["scope"] == scope && id["run"] == json!(run),
+        "integrity",
+    )?;
+    Ok(id)
+}
+
 pub(crate) fn decode(blob: &V) -> Result<V> {
     let e = strict_json(string(blob)?.as_bytes()).map_err(|_| "integrity")?;
     check(

@@ -521,6 +521,12 @@ fn verify_answer(ask: &V, rows: &[&Evidence], result: &V, q: &V) -> Decision<()>
     }
     Ok(())
 }
+/// 功能名：建立待核验的初始回执。适用条件：已选定内置核验技能。
+/// 子功能：保留输入摘要与未执行的检查项。不适用条件：不代表已通过核验。
+fn initial_receipt(q: &V) -> V {
+    json!({"skill":SKILL,"recipe":crate::assets::identifier(&BOOK["recipe"]),"checks":{"question":null,"coverage":null,"binding":null,"calculation":null,"answer":null},"input_sha256":digest(q),"candidate_checked":false,"deliverable":false})
+}
+
 /// 功能名：按五道检查生成核验回执。适用条件：请求给出了明确问题与来源列表。
 /// 子功能：检查条件、覆盖、绑定、计算、发稿，失败保留已核对的出处与下一步。不适用条件：不推测缺失信息。
 pub fn run(skill: &str, q: &V) -> Result<V> {
@@ -533,7 +539,7 @@ pub fn run(skill: &str, q: &V) -> Result<V> {
     )?;
     let a = &q["ask"];
     let records = array(&q["records"])?;
-    let mut receipt = json!({"skill":SKILL,"recipe":crate::assets::identifier(&BOOK["recipe"]),"checks":{"question":null,"coverage":null,"binding":null,"calculation":null,"answer":null},"input_sha256":digest(q),"candidate_checked":false,"deliverable":false});
+    let mut receipt = initial_receipt(q);
     let mut stage = "question";
     let calculation = (|| -> Decision<V> {
         contract(a)?;
@@ -612,6 +618,8 @@ pub fn run(skill: &str, q: &V) -> Result<V> {
         }
     }
 }
+/// 功能名：按日记原件核验。适用条件：技能版本匹配并提供合法映射。
+/// 子功能：比对来源集合，成功及暂缓均附当前版本与日记依据。不适用条件：缺失原件不得交付推断。
 pub(crate) fn from_diary(t: &Task) -> Result<Outcome> {
     t.fields(&["skill", "event", "request"], &[])?;
     let a = t.args;
@@ -629,7 +637,10 @@ pub(crate) fn from_diary(t: &Task) -> Result<Outcome> {
         "mapping",
     )?;
     if q["complete"] != true || mappings.is_empty() {
-        return Ok(Outcome::Read(run(SKILL, q)?));
+        return Ok(Outcome::Read(merge(
+            run(SKILL, q)?,
+            json!({"head":v.head,"basis":"diary"}),
+        )));
     }
     let ids = mappings
         .iter()
@@ -658,9 +669,11 @@ pub(crate) fn from_diary(t: &Task) -> Result<Outcome> {
         || crate::levels::collect(v, &request)?["status"] != "ready"
         || ids.iter().any(|k| !v.row(k).is_ok_and(|r| r.root()))
     {
-        return Ok(Outcome::Read(
-            json!({"skill":SKILL,"status":"incomplete","reason":"sources","deliverable":false,"refs":[],"next":BOOK["next"]["sources"]}),
-        ));
+        return Ok(Outcome::Read(merge(
+            initial_receipt(q),
+            json!({"status":"incomplete","reason":"sources","refs":[],"next":BOOK["next"]["sources"],"head":v.head,"basis":"diary",
+                "checks":{"question":null,"coverage":null,"binding":false,"calculation":null,"answer":null}}),
+        )));
     }
     let mut records = vec![];
     for m in mappings {
