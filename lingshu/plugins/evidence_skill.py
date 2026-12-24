@@ -188,7 +188,7 @@ def from_diary(view: View, event: str, skill: str, request: dict) -> dict:
         "mapping",
     )
     if request.get("complete") is not True or not mappings:
-        return run(skill, request)
+        return dict(run(skill, request), head=view.head, basis="diary")
     ids = tuple(m["id"] for m in mappings)
     check(ids and keys(ids, 16), "selection")
     q = levels.Request(event, ids, "evidence", max_bytes=65536)
@@ -205,13 +205,21 @@ def from_diary(view: View, event: str, skill: str, request: dict) -> dict:
         or levels.collect(view, q).status != "ready"
         or any(not view.live[k].root for k in ids)
     ):
+        checks = dict.fromkeys(_GATES)
+        checks["binding"] = False
         return {
             "skill": skill,
+            "recipe": RECIPE.id,
+            "checks": checks,
+            "input_sha256": digest(request),
+            "candidate_checked": False,
             "status": "incomplete",
             "reason": "sources",
             "deliverable": False,
             "refs": [],
             "next": _NEXT["sources"],
+            "head": view.head,
+            "basis": "diary",
         }
     records = []
     for entry in mappings:

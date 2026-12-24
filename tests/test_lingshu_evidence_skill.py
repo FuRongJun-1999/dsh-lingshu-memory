@@ -267,6 +267,25 @@ class ConditionalEvidence(unittest.TestCase):
             blocked = workflow.run(e, wrong, **opts)
             self.assertEqual(blocked["reason"], "sources")
             self.assertNotIn("result", blocked)
+            for key in (
+                "recipe",
+                "checks",
+                "input_sha256",
+                "candidate_checked",
+                "head",
+                "basis",
+            ):
+                self.assertIn(key, blocked)
+            self.assertIs(blocked["checks"]["binding"], False)
+            self.assertEqual(blocked["head"], head)
+            self.assertEqual(blocked["basis"], "diary")
+        incomplete = workflow.run(
+            e,
+            dict(req, request=dict(body, complete=False)),
+            **opts,
+        )
+        self.assertEqual(incomplete["head"], head)
+        self.assertEqual(incomplete["basis"], "diary")
         with self.assertRaises(Rejected):
             workflow.run(e, dict(req, request=payload), **opts)
         e.submit((Change("withdraw", "r2"),), token="remove", known=at, expected=head)
