@@ -52,7 +52,7 @@ class RecordChannel:
 
     def _search(self, query, auto, filters, offset=0, snapshot=None):
         """功能名：分离主动调阅和显式查证。适用条件：一个问题和固定范围。
-        子功能：主动只查当前已核准版本，显式检索保留未验证标记，截断给出按号入口。
+        子功能：主动只查条件可用的核准版本，显式保留未验证标记与弱候选续页。
         不适用条件：从命中推断可执行或用摘要代替原件。
         """
         check(text(query, 128), "query")
@@ -63,6 +63,7 @@ class RecordChannel:
             offset=offset,
             snapshot=snapshot,
             verification="verified" if auto else None,
+            automatic=auto,
             **filters,
         )
         for hit in page["hits"]:
@@ -78,9 +79,17 @@ class RecordChannel:
             mode="reviewed_only" if auto else "lookup",
             truncated=page["truncated"],
         )
+        if "legacy_index" in page:
+            result["legacy_index"] = page["legacy_index"]
         if page["truncated"]:
             self._page(
-                result, "search", query, auto, filters, offset + PAGE, page["snapshot"]
+                result,
+                "search",
+                query,
+                auto,
+                filters,
+                offset + len(page["hits"]),
+                page["snapshot"],
             )
         return result
 
@@ -146,7 +155,17 @@ class RecordChannel:
         check(type(name) is str and type(args) is dict, "arguments")
         fields = set(args)
         if name in ("memory_read", "memory_recall"):
-            allowed = {"query", "part", "since", "through", "date_by", "purpose"}
+            allowed = {
+                "query",
+                "part",
+                "since",
+                "through",
+                "date_by",
+                "purpose",
+                "observation_position",
+                "observation_tool",
+                "applicable_on",
+            }
             check(
                 "query" in args
                 and fields <= allowed

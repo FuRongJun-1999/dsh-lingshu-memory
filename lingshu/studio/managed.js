@@ -17,12 +17,12 @@ function layout() {
     <main class="vm-space" id="main">
       <section class="vm-directory" aria-label="记忆目录">
         <form id="vm-search" role="search">
-          <div class="vm-lookup">${i('search',20)}<input type="search" maxlength="128" autocomplete="off" aria-label="搜索标题或正文" placeholder="搜索标题或正文" />
+          <div class="vm-lookup">${i('search',20)}<input type="search" maxlength="128" autocomplete="off" aria-label="搜索标题、正文或旧库线索" placeholder="搜正文、标签、别名或功能名" />
             <button type="submit" title="搜索" aria-label="搜索">${i('arrow')}</button></div>
           <div class="vm-facets"><label>${i('folder',16)}<select id="vm-scope" aria-label="读取范围"></select>${i('down',14)}</label>
             <label>${i('box',16)}<select id="vm-part" aria-label="记忆分类"><option value="">全部分类</option>${choices(Object.entries(parts))}</select>${i('down',14)}</label></div>
           <details id="vm-conditions">
-            <summary><span>日期与用途</span><small id="vm-applied">不限</small>${i('down',14)}</summary>
+            <summary><span>日期、用途与旧件条件</span><small id="vm-applied">不限</small>${i('down',14)}</summary>
             <div class="vm-criteria">
               <label>日期依据<select id="vm-date-by">
                 <option value="known">本版记入日 · UTC</option>
@@ -32,9 +32,16 @@ function layout() {
               <label>起始日<input type="date" id="vm-since" min="0001-01-01" max="9999-12-31"></label>
               <label>截止日<input type="date" id="vm-through" min="0001-01-01" max="9999-12-31"></label>
             </div>
+            <div class="vm-criteria vm-old-filters">
+              <label>旧件观测位置<input id="vm-position" maxlength="128" placeholder="如 海岸" autocomplete="off"></label>
+              <label>观测工具<input id="vm-tool" maxlength="128" placeholder="如 望远镜" autocomplete="off"></label>
+              <label>旧件适用日 · UTC<input type="date" id="vm-applicable" min="0001-01-01" max="9999-12-31"></label>
+              <small>只排除明确不符的旧件。缺条件时请查原件。</small>
+            </div>
             <div class="vm-apply"><button type="button" class="vm-link" data-vm="reset-conditions">清除条件</button>
               <button type="submit" class="vm-primary">应用筛选</button></div>
           </details>
+          <p id="vm-rebuild" role="status" hidden>旧词目录尚未建立，当前只查标题和正文。请整户维护者在副本上重建索引。</p>
           <p id="vm-upgrade" role="status" hidden>旧格式仅可查阅。请持有人先备份整个目录，再在副本上运行 <code>lingshu1 originals managed plan</code>。</p>
           <div class="vm-filters" role="group" aria-label="验证状态">
             <button type="button" data-vm="filter" value="" aria-pressed="true">全部</button>
@@ -136,6 +143,7 @@ function mountManaged() {
     $('#vm-account').textContent = `${subject} · ${session}`;
     $('#vm-account').title = `账户 ${account}　主体 ${subject}　会话 ${session}`;
     $('#vm-upgrade').hidden = state.markdown !== false;
+    $('#vm-rebuild').hidden = state.legacy_index !== 'rebuild_required';
     writable = Object.keys(scopes).filter(s => scopes[s].includes('write'));
     $('[data-vm="add"]').hidden = !writable.length;
     const last = scope.value;
@@ -308,11 +316,12 @@ function mountManaged() {
   }
 
   /** 功能名：应用受管目录条件。适用条件：用户提交或清除筛选。
-   * 子功能：闭合日期范围，明确记录日和发生日，独立保存已应用条件以供翻页。不适用条件：更改身份。 */
+   * 子功能：闭合日期范围，区分记录日、发生日与适用日，独立保存已应用条件以供翻页。不适用条件：更改身份。 */
   function applyConditions(reset = false) {
     const first = $('#vm-since'), last = $('#vm-through'), use = $('#vm-purpose'), by = $('#vm-date-by');
     if (reset) {
       first.value = last.value = use.value = '';
+      $('#vm-position').value = $('#vm-tool').value = $('#vm-applicable').value = '';
       by.value = 'known';
     }
     if (first.value && last.value && first.value > last.value) {
@@ -334,6 +343,16 @@ function mountManaged() {
     if (use.value.trim()) {
       filters.purpose = use.value.trim();
       text.push(filters.purpose);
+    }
+    for (const [id, key, label] of [
+      ['vm-position', 'observation_position', '位置'], ['vm-tool', 'observation_tool', '工具'],
+      ['vm-applicable', 'applicable_on', '适用日 UTC'],
+    ]) {
+      const value = $('#' + id).value.trim();
+      if (value) {
+        filters[key] = value;
+        text.push(label + ' ' + value);
+      }
     }
     const summary = $('#vm-applied');
     summary.textContent = text.join(' / ') || '不限';

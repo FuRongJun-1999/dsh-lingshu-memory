@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from contextlib import ExitStack, closing
 from datetime import datetime, timezone
+from functools import partial
 from heapq import merge
 from operator import itemgetter
 from pathlib import Path
 
+from ..kernel.legacy_cues import Context
 from ..kernel.ledger import digest
 from ..kernel.mandate import delegate
 from ..kernel.model import check, key, text
@@ -20,7 +22,7 @@ from ..kernel.records import (
     present,
     validate_request,
 )
-from . import record_buckets, record_documents, record_terms
+from . import record_buckets, record_cues, record_documents, record_terms
 from .issued_access import load_policy
 from .record_store import (
     VISIBLE,
@@ -64,6 +66,7 @@ def _snapshot(db, actor: Reader) -> tuple[str, int]:
             actor.session,
             actor.stamp,
             high,
+            record_cues.ready(db),
             [list(row) for row in states],
         ]
     ), high
@@ -189,6 +192,96 @@ def _candidates(db, scopes, needle, verification, part, high, ceiling, filters):
         ceiling, floor = floor, 0
         if ceiling:
             terms = record_terms.match(db, needle, scopes, state, part, ceiling, high)
+
+
+def _ordered(direct, db, scopes, context, needle, indexed, qualify):
+    """功能名：依次查找直接证据与目录线索。适用条件：已固定读取快照。
+    子功能：正文优先。句中命中按相关性取三件，再按版本顺序补两件同核验状态的近期记录，继续原序。
+    不适用条件：把目录顺序当热页位置，或从换版先后推断事实发生时间。
+    """
+    yield from qualify(direct, False)
+    if not indexed or not context.query:
+        return
+    params = db, scopes, context.query, needle, VISIBLE
+    reserved = {}
+    with closing(record_cues.candidates(*params)) as stream:
+        for candidate in qualify(stream, True):
+            row, _, _, event, _, route = candidate
+            if route["exact"]:
+                yield candidate
+                continue
+            state = event["status"]
+            first = reserved.setdefault(state, set())
+            if len(first) == 3:
+                # 先过读权和条件再占名额。两路都不读取原件，交付时才复核。
+                with closing(record_cues.candidates(*params, recent=state)) as recent:
+                    for extra in qualify(recent, True):
+                        if extra[0]["seq"] not in first and extra[3]["status"] == state:
+                            first.add(extra[0]["seq"])
+                            yield extra
+                            if len(first) == 5:
+                                break
+            if row["seq"] not in first:
+                if len(first) < 3:
+                    first.add(row["seq"])
+                yield candidate
+
+
+def _qualified(
+    db,
+    actor,
+    policy,
+    part,
+    verification,
+    filters,
+    context,
+    automatic,
+    indexed,
+    stream,
+    supplemental,
+):
+    """功能名：按同一套读权和条件筛选直接命中和目录候选。适用条件：已固定当前授权与搜索上下文。
+    子功能：复核末版和筛选项，旧件订正后不复用旧词，未解条件仅供查证。
+    不适用条件：用目录替代原件复算，或从别名推断身份与核准。
+    """
+    supplied = (
+        context.observation_position
+        or context.observation_tool
+        or context.applicable_on
+    )
+    for row in stream:
+        identity = identity_of(row)
+        if not available(policy, actor, identity):
+            continue
+        if part is not None and part != identity["part"]:
+            continue
+        _, event = checked(db, row, identity=identity, projection=True)
+        if event["status"] == "withdrawn":
+            continue
+        if verification is not None and event["status"] != verification:
+            continue
+        if not filters.accepts(event):
+            continue
+        cues = route = None
+        if identity["origin"] == "legacy":
+            if not indexed and (automatic or supplied):
+                continue
+            if (
+                indexed
+                and (supplied or context.query)
+                and event["content"]["md"] == identity["source"]
+            ):
+                cues = record_cues.lookup(db, identity)
+                route = context.match(cues)
+                if route is None or (
+                    automatic and route["conditions"] == "needs_review"
+                ):
+                    continue
+        if supplemental and (
+            not route or not route["fields"] or (automatic and not route["exact"])
+        ):
+            continue
+        yield row, supplemental, identity, event, cues, route
 
 
 class Records:
@@ -414,6 +507,10 @@ class Records:
         through: str | None = None,
         purpose: str | None = None,
         date_by: str = "known",
+        observation_position: str | None = None,
+        observation_tool: str | None = None,
+        applicable_on: str | None = None,
+        automatic: bool = False,
         limit: int = 20,
         offset: int = 0,
         snapshot: str | None = None,
@@ -423,7 +520,9 @@ class Records:
         不适用条件：把未验证的命中注入自动推理或依赖分页猜测总数。
         """
         check(
-            (query == "" or text(query, 128))
+            type(automatic) is bool
+            and (not automatic or (verification == "verified" and bool(query)))
+            and (query == "" or text(query, 128))
             and type(limit) is int
             and 1 <= limit <= 100
             and type(offset) is int
@@ -433,7 +532,7 @@ class Records:
             and verification in (None, "unverified", "verified"),
             "arguments",
         )
-        with transaction(self.home, self.actor) as (db, policy):
+        with transaction(self.home, self.actor) as (db, policy), ExitStack() as readers:
             scopes = self.actor.scopes(policy)
             if scope is not None:
                 check(scope in scopes, "access")
@@ -442,6 +541,10 @@ class Records:
             check(snapshot is None or snapshot == stamp, "stale_snapshot")
             # 仅在当前绑定对象里记少量查询摘要和接下来的行号，不缓存正文或资格。
             needle = query.casefold()
+            context = Context(
+                query, observation_position, observation_tool, applicable_on
+            )
+            indexed = db.markdown and record_cues.ready(db)
             filters = Filters(since, through, purpose, date_by)
             page = [
                 stamp,
@@ -453,6 +556,10 @@ class Records:
                 through,
                 purpose,
                 date_by,
+                observation_position,
+                observation_tool,
+                applicable_on,
+                automatic,
             ]
             cache_key = digest([page, offset, limit])
             ceiling = high
@@ -468,36 +575,64 @@ class Records:
                 offset = 0
             hits, locations = [], []
             truncated = False
-            for row in (
+            direct = (
                 located
                 if located is not None
-                else _candidates(
-                    db, scopes, needle, verification, part, high, ceiling, filters
+                else readers.enter_context(
+                    closing(
+                        _candidates(
+                            db,
+                            scopes,
+                            needle,
+                            verification,
+                            part,
+                            high,
+                            ceiling,
+                            filters,
+                        )
+                    )
                 )
-            ):
-                identity = identity_of(row)
-                if not available(policy, self.actor, identity):
-                    continue
-                if part is not None and part != identity["part"]:
-                    continue
-                _, event = checked(db, row, identity=identity, projection=True)
-                if event["status"] == "withdrawn":
-                    continue
-                if verification is not None and event["status"] != verification:
-                    continue
-                if not filters.accepts(event):
-                    continue
+            )
+            supplemental = False
+            qualify = partial(
+                _qualified,
+                db,
+                self.actor,
+                policy,
+                part,
+                verification,
+                filters,
+                context,
+                automatic,
+                indexed,
+            )
+            eligible = readers.enter_context(
+                closing(_ordered(direct, db, scopes, context, needle, indexed, qualify))
+            )
+            for row, supplemental, identity, event, cues, route in eligible:
                 if offset:
                     offset -= 1
                     continue
-                locations.append((row["seq"], row["version"]))
+                if not supplemental:
+                    locations.append((row["seq"], row["version"]))
                 if len(hits) == limit:
-                    _remember(self._positions, digest([page, next_offset]), row["seq"])
+                    if not supplemental:
+                        _remember(
+                            self._positions, digest([page, next_offset]), row["seq"]
+                        )
                     truncated = True
                     break
                 if db.markdown:
-                    event = materialize(db, row, identity, event)
-                hits.append(present(identity, event, row["version"]))
-            if hits and not offset:
+                    event = materialize(db, row, identity, event, cues=cues)
+                hit = present(identity, event, row["version"])
+                if route and (supplemental or route["conditions"] != "unspecified"):
+                    hit["legacy_route"] = dict(
+                        route, via="catalog" if supplemental else "text"
+                    )
+                hits.append(hit)
+            if hits and not offset and not supplemental:
                 _remember(self._hot, cache_key, tuple(locations))
-            return dict(hits=hits, truncated=truncated, snapshot=stamp)
+            result = dict(hits=hits, truncated=truncated, snapshot=stamp)
+            if db.markdown and not indexed:
+                result["legacy_index"] = "rebuild_required"
+            return result

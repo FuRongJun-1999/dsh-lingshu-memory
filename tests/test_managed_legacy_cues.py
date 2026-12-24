@@ -1,0 +1,267 @@
+"""在临时授权库中，沿真实迁入、查询、换版与维护路径验证旧目录。"""
+
+from contextlib import closing
+import sqlite3
+from unittest.mock import patch
+
+from test_managed_import import Trial
+from test_managed_records import table
+
+from lingshu.adapters import issued_access, managed_batches, originals, record_store
+from lingshu.adapters.record_index import maintain, migrate
+from lingshu.adapters.records import Records
+from lingshu.kernel.model import Rejected
+from lingshu.record_channel import RecordChannel
+
+
+class Catalog(Trial):
+    def publish(self, **options):
+        """功能名：导入并发布一份旧件清单。适用条件：隔离的完整合成副本。
+        子功能：先按名单预演，再检查实际批次回执。不适用条件：授权读取现实账户。
+        """
+        plan, _ = self.plan(**options)
+        self.assertEqual(plan.execute("apply")["status"], "READY")
+        return plan
+
+    def test_match(self):
+        """功能名：沿受管工具查回旧词。适用条件：词只出现在源头，标题与功能名不同。
+        子功能：逐类核对来源、旧标记、条件排除、字界、单次原文回读、隔离与回退。
+        不适用条件：证明任意同义改写均可命中。
+        """
+        self.node(
+            "one",
+            tags=["远航"],
+            aliases=["T-47"],
+            synonyms=["三桅船"],
+            function_name="数字罗盘",
+            importance=0.61,
+            condition_space={"weather": "晴空", "other": "自定义条件值"},
+        )
+        plan = self.publish()
+        endpoint = RecordChannel(self.home, "b", "home", "peer", "project:P")
+        for query, field in (
+            ("远航", "tags"),
+            ("请看Ｔ-４７", "aliases"),
+            ("三桅船", "synonyms"),
+            ("数字罗盘", "function_name"),
+            ("晴空", "condition_space"),
+        ):
+            with patch.object(originals, "read", wraps=originals.read) as read:
+                (hit,) = endpoint.call("memory_read", dict(query=query))["hits"]
+                self.assertEqual(read.call_count, 1)
+            self.assertEqual(hit["legacy_route"]["fields"], [field])
+            self.assertEqual(hit["legacy_route"]["conditions"], "needs_review")
+            self.assertEqual(hit["verification"], "unverified")
+            self.assertEqual(hit["use"], "reference_only")
+            self.assertNotIn("自定义条件值", str(hit))
+            self.assertFalse(endpoint.call("memory_recall", dict(query=query))["hits"])
+            self.assertFalse(self.foreign.search(query)["hits"])
+        self.assertEqual(
+            self.peer.original(hit["id"])["raw"], self.originals[hit["id"]]
+        )
+        for q in (
+            "节假日",
+            "节假日远航",
+            "T-470",
+            "自定义条件值",
+            "previous",
+            "自定义",
+        ):
+            self.assertFalse(self.peer.search(q)["hits"])
+        for params in (
+            dict(purpose="远航"),
+            dict(part="diary"),
+            dict(since="9999-12-31"),
+        ):
+            self.assertFalse(self.peer.search("远航", **params)["hits"])
+        managed_batches.rollback(self.account, plan.ticket)
+        self.assertFalse(self.peer.search("远航")["hits"])
+
+    def test_pages(self):
+        """功能名：在同等目录匹配间调度。适用条件：正文、别名同时命中，且重要度与写入顺序不同。
+        子功能：核准优先，直接证据优先，过滤后分页，热页复查与独立会话结果一致。
+        不适用条件：把旧分值解释为可信分或因高分跳过复核。
+        """
+        self.node("text", title="特殊线索", aliases=["特殊线索"])
+        for n, weight in enumerate((0.36, 0.51, 0.17, 0.68, 0.01, 0.57, 0.39)):
+            self.node(f"k{n}", tags=["特殊线索"], importance=weight)
+        self.publish()
+        q = "特殊线索"
+        item = self.peer.search(q)["hits"][-1]
+        self.assertEqual(item["old_id"], "k4")
+        self.judge.submit(
+            "verify",
+            id=item["id"],
+            scope=item["scope"],
+            expected=item["version"],
+            token="review",
+            basis="独立对照",
+            evidence="external",
+        )
+        result = self.peer.search(q)
+        self.assertEqual(
+            [x["old_id"] for x in result["hits"]],
+            ["text", "k4", "k3", "k5", "k1", "k6", "k0", "k2"],
+        )
+        self.assertEqual(
+            self.peer.search(q, verification="unverified", limit=1)["hits"][0][
+                "verification"
+            ],
+            "unverified",
+        )
+        for count in (1, 2, 5, 8):
+            for offset in range(0, 9, count):
+                args = dict(limit=count, offset=offset, snapshot=result["snapshot"])
+                page = self.peer.search(q, **args)
+                self.assertEqual(page, self.peer.search(q, **args))
+                self.assertEqual(page["truncated"], offset + count < 8)
+                self.assertEqual(page["hits"], result["hits"][offset : offset + count])
+        self.assertFalse(
+            RecordChannel(self.home, "b", "home", "peer", "project:P").call(
+                "memory_recall", {"query": q}
+            )["hits"]
+        )
+
+    def test_brief_page(self):
+        """功能名：控制句中标签候选。适用条件：标签相同，正文支持度不同。
+        子功能：正文重合先于旧分，首批补近期、翻页不跳号、整词保留页长，宽泛标签不触发主动。
+        不适用条件：由相关度判断正确性。
+        """
+        for i in range(9):
+            self.node(
+                f"n{i}",
+                title="午间停靠" if i == 0 else "航线",
+                importance=(9 - i) / 20,
+                tags=["西港"],
+                condition_space={},
+                non_applicable_conditions=[],
+            )
+        self.publish()
+        ch = RecordChannel(self.home, "b", "home", "peer", "project:P")
+        phrase = dict(query="西港午间停靠")
+        page = ch.call("memory_read", phrase)
+        self.assertEqual(len(page["hits"]), 5)
+        self.assertEqual(page["hits"][0]["old_id"], "n0")
+        hits = list(page["hits"])
+        while page["truncated"]:
+            page = ch.call("memory_next", dict(cursor=page["cursor"]))
+            hits.extend(page["hits"])
+        self.assertEqual(
+            [x["old_id"] for x in hits],
+            ["n0", "n1", "n2", "n8", "n7", "n3", "n4", "n5", "n6"],
+        )
+        self.assertEqual(len(ch.call("memory_read", dict(query="西港"))["hits"]), 5)
+        first = hits[0]
+        self.judge.submit(
+            "verify",
+            token="inspect",
+            id=first["id"],
+            scope=first["scope"],
+            expected=first["version"],
+            basis="独立核对",
+            evidence="log-1",
+        )
+        self.assertFalse(ch.call("memory_recall", phrase)["hits"])
+        self.assertEqual(
+            ch.call("memory_recall", dict(query="西港"))["hits"][0]["old_id"], "n0"
+        )
+
+    def test_conditions_and_version(self):
+        """功能名：核对位置、工具和适用日。适用条件：明确审批后跨天的旧件。
+        子功能：秒与毫秒互查，缺条件仅供参考，订正重验不沿用旧词，撤回后无法回读。
+        不适用条件：推断未给定的时区和自然语言前提。
+        """
+        self.node(
+            "sky",
+            aliases=["海鸟"],
+            condition_space=dict(
+                observation_position="海岸",
+                observation_tool="镜头",
+                time_window=[1704067200, 1704153600000],
+            ),
+            non_applicable_conditions=[],
+        )
+        self.publish()
+        channel = RecordChannel(self.home, "b", "home", "peer", "project:P")
+        ask = dict(
+            query="海鸟",
+            observation_position="海岸",
+            observation_tool="镜头",
+            applicable_on="2024-01-02",
+        )
+        (hit,) = channel.call("memory_read", ask)["hits"]
+        self.assertEqual(hit["legacy_route"]["conditions"], "compatible")
+        self.assertFalse(channel.call("memory_recall", ask)["hits"])
+        target = dict(id=hit["id"], scope=hit["scope"])
+        proof = dict(basis="独立对照", evidence="external")
+        checked = self.judge.submit(
+            "verify", token="review", expected=hit["version"], **target, **proof
+        )
+        self.assertTrue(channel.call("memory_recall", ask)["hits"])
+        self.assertFalse(channel.call("memory_recall", dict(query="海鸟"))["hits"])
+        for kwargs in (
+            dict(observation_tool="目测"),
+            dict(observation_position="内陆"),
+            dict(applicable_on="2024-01-03"),
+        ):
+            self.assertFalse(channel.call("memory_read", ask | kwargs)["hits"])
+            self.assertFalse(self.peer.search("展览", **kwargs)["hits"])
+        with self.assertRaises(Rejected):
+            channel.call("memory_read", dict(ask, applicable_on="2024-02-31"))
+        edit = self.account.submit(
+            "edit",
+            token="fix",
+            expected=checked["version"],
+            title="新版",
+            content="仅保留新说法",
+            **target,
+        )
+        ok = self.judge.submit(
+            "verify", token="recheck", expected=edit["version"], **target, **proof
+        )
+        self.assertFalse(channel.call("memory_read", ask)["hits"])
+        self.assertTrue(channel.call("memory_recall", dict(query="新版"))["hits"])
+        self.account.submit("withdraw", token="close", expected=ok["version"], **target)
+        self.assertFalse(channel.call("memory_read", ask)["hits"])
+        with self.assertRaises(Rejected):
+            self.peer.original(hit["id"])
+
+    def test_backfill(self):
+        """功能名：在旧格式副本重建目录。适用条件：整户维护者核对预演摘要。
+        子功能：识别缺表和索引偏差，拒绝无权或过期操作，保留原件、业务版本与审批状态。
+        不适用条件：从派生词表恢复坏原件。
+        """
+        self.node("a")
+        self.publish()
+        issued_access.issue(
+            self.home, table(revision=2, maintainers=["a"]), expected=self.policy.stamp
+        )
+        admin = Records(self.home, "home", "owner", "a")
+        peer = Records(self.home, "home", "peer", "b")
+        hit = peer.search("绿色")["hits"][0]
+        with closing(sqlite3.connect(self.home / record_store.FILE)) as db:
+            db.execute("DROP TABLE legacy_terms_v1")
+            db.execute("DROP TABLE legacy_cues_v1")
+            db.commit()
+        page = peer.search("绿色")
+        self.assertFalse(page["hits"])
+        self.assertEqual(page["legacy_index"], "rebuild_required")
+        self.assertEqual(peer.search("展览")["hits"][0]["version"], hit["version"])
+        plan = migrate(admin, "plan")
+        self.assertEqual(plan["legacy_index"], "missing")
+        for who, ticket in ((peer, plan["ticket"]), (admin, "0" * 64)):
+            with self.assertRaises(Rejected):
+                migrate(who, "index", ticket)
+        fixed = migrate(admin, "index", plan["ticket"])
+        self.assertEqual(migrate(admin, "verify", plan["ticket"]), fixed)
+        self.assertEqual(peer.search("绿色")["hits"], [hit])
+        with self.assertRaises(Rejected):
+            peer.search("绿色", snapshot=page["snapshot"])
+        with closing(sqlite3.connect(self.home / record_store.FILE)) as db:
+            db.execute("UPDATE legacy_cues_v1 SET weight=0.8")
+            db.commit()
+        with self.assertRaisesRegex(Rejected, "integrity"):
+            peer.search("绿色")
+        self.assertEqual(maintain(admin)["status"], "REBUILD_REQUIRED")
+        maintain(admin, rebuild=True)
+        self.assertEqual(peer.search("绿色")["hits"], [hit])

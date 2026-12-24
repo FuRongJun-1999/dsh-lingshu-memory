@@ -1,8 +1,8 @@
 """旧图静态副本的格式规则。只处理已交付的字节和对象，不访问文件。"""
 
-import json
 import math
 
+from ..kernel.legacy_header import decode as decode
 from ..kernel.model import check
 
 FIELDS = frozenset(
@@ -25,24 +25,6 @@ RELATIONS = frozenset(
         "tension",
     }
 )
-
-
-def _object(pairs):
-    """功能名：还原单个对象。适用条件：键值对仍保留原始次序。子功能：建表并拒绝重名。不适用条件：不认证来源。"""
-    obj = dict(pairs)
-    check(len(obj) == len(pairs), "duplicate")
-    return obj
-
-
-def decode(raw: str):
-    """功能名：复核旧图的一项 JSON 值。
-    适用条件：调用者已经按副本编码读出文本，可来自表头、清单或逐行记录。
-    子功能：拒绝重复键，并复查非有限数和无法编码的孤立代理码。
-    不适用条件：不判断该值符合哪种业务字段，也不执行正文。
-    """
-    obj = json.loads(raw, object_pairs_hook=_object)
-    json.dumps(obj, ensure_ascii=False, allow_nan=False).encode()
-    return obj
 
 
 def nonblank(s: object) -> bool:

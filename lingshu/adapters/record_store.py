@@ -11,7 +11,7 @@ from pathlib import Path
 from ..kernel.ledger import canonical, digest
 from ..kernel.model import Rejected, check
 from ..kernel.records import Reader, available, revision
-from . import originals, record_buckets, record_documents, record_terms
+from . import originals, record_buckets, record_cues, record_documents, record_terms
 from .durability import ExclusiveFileLock, check_directory, check_local_file
 from .issued_access import LOCK, load_policy
 
@@ -171,6 +171,7 @@ def _create_vault(home, account):
             db.executescript("BEGIN IMMEDIATE;" + SCHEMA)
             record_terms.create(db)
             record_buckets.install(db)
+            record_cues.install(db)
             db.execute("INSERT INTO vault VALUES(?,?)", (FORMAT, account))
             db.commit()
         finally:
@@ -269,14 +270,14 @@ def checked(db, row, *, identity=None, projection=False) -> tuple[dict, dict]:
     return ident, materialize(db, row, ident, event)
 
 
-def materialize(db, row, ident, event):
+def materialize(db, row, ident, event, *, cues=None):
     """功能名：在筛选通过后读取受管原文。
     适用条件：授权与版本投影已在同一事务核验。
     子功能：解析独立文件并复算版本与字面索引，内嵌旧版沿用原有校验。
     不适用条件：只按序号或标签取出正文。
     """
     if db.markdown:
-        event = record_documents.resolve(db.reads, ident, event)
+        event = record_documents.resolve(db.reads, ident, event, cues=cues)
     check(
         type(event["content"]) is str
         and digest([ident, event]) == row["version"]
@@ -345,6 +346,8 @@ def append(
                 identity.get("run"),
             ),
         )
+    if original is not None:
+        record_cues.store(db, identity, original)
     entry = revision(actor, action, data, now, previous)
     version = digest([identity, entry])
     ref = None

@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 
+from ..kernel import legacy_cues
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import Rejected, check
 from ..kernel.records import PARTS
@@ -172,7 +173,7 @@ def verify_projection(ident, stored, version, folded):
     check(stamp == digest([ident, stored, version, folded]), "integrity")
 
 
-def resolve(tree, ident, stored):
+def resolve(tree, ident, stored, *, cues=None):
     """功能名：把受管原文放回原有事件。
     适用条件：已通过身份检查或持有维护权。
     子功能：分开旧件和本机文件，按字节偏移读取正文，保留换行、空格和 Unicode。
@@ -192,6 +193,8 @@ def resolve(tree, ident, stored):
     elif stored["action"] == "import":
         raise Rejected("source")
     raw = originals.read(tree, bucket, key, size=size)
+    if cues is not None:
+        check(bucket == "legacy" and legacy_cues.project(raw) == cues, "integrity")
     try:
         return dict(stored, content=raw[start:].decode("utf8"))
     except UnicodeDecodeError as exc:

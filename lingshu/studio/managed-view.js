@@ -37,10 +37,25 @@ export function badge(row) {
   return `<span class="vm-tag ${past ? 'vm-past' : ok ? 'vm-ok' : 'vm-pending'}">${i(ok ? 'check' : 'clock', 14)}${text}</span>`;
 }
 
+/** 功能名：解释旧件的命中来源。适用条件：受管目录已核对原件。
+ * 子功能：区分原文和旧词，提示待核条件与旧重要度。不适用条件：展示旧词原值或代替复核。 */
+function routeOf(route) {
+  if (!route) return '';
+  const names = {tags: '标签', aliases: '别名', synonyms: '同义词', function_name: '功能名', condition_space: '条件'};
+  const via = route.via === 'text' ? '原文' : route.fields.map(key => names[key]).join('、');
+  const parts = [via + '命中'];
+  if (route.conditions === 'needs_review') parts.push('条件待核');
+  if (route.conditions === 'compatible') parts.push('已给条件相符');
+  if (route.importance != null) parts.push('旧重要度 ' + route.importance);
+  const label = h(parts.join(' · '));
+  return `<span class="vm-route" title="${label}">${label}</span>`;
+}
+
 /** 功能名：呈现可读列表。适用条件：已筛选的一页。子功能：标记来源、状态、所属部件与当前选中项。不适用条件：整库统计。 */
 export function rowsOf(hits) {
   return hits.map((r, k) => `<button class="vm-row" data-vm="select" data-row="${k}">
     <span class="vm-row-title">${i(r.part, 17)}<b dir="auto">${h(r.title)}</b>${badge(r)}</span>
+    ${routeOf(r.legacy_route)}
     <span class="vm-excerpt">${h(r.excerpt)}</span>
     ${r.purpose || r.occurred_on ? `<span class="vm-classification">${h([r.purpose, r.occurred_on && '发生于 ' + r.occurred_on].filter(Boolean).join(' · '))}</span>` : ''}
     <span class="vm-row-foot"><span>${r.assigned_subject ? '本人范围 · 旧归属待查' : r.restricted_to_session ? '限本会话 · 旧归属待查' : r.origin === 'legacy' ? '旧库迁入' : parts[r.part]}</span>${when(r.known_at)}</span>
@@ -96,7 +111,8 @@ export function originalOf({item, header, original}) {
   const unknown = info.origin.missing.map(k => identityFields[k]).join('、');
   const auditOnly = info.origin.audit_only?.map(k => identityFields[k]).join('、');
   const issues = [...new Set(info.issues.map(k => labels[k] || '部分旧字段待解释'))];
-  const fields = [['created_at','原始时间'],['role','旧角色'],['condition_space','适用条件'],['non_applicable_conditions','排除条件'],
+  const fields = [['tags','标签'],['aliases','别名'],['synonyms','同义词'],['function_name','功能名'],['importance','旧重要度'],
+    ['created_at','原始时间'],['role','旧角色'],['condition_space','适用条件'],['non_applicable_conditions','排除条件'],
     ['depends_on','依赖'],['edges','关联'],['negative_evidence','反证'],['doc_ref','来源引用'],['verification_state','旧版标记']];
   return `<div class="vm-body">
     <div class="vm-intro vm-pending">${badge(item)}<span>原始资料仅供查证。旧版核验结果不会沿用。</span></div>
