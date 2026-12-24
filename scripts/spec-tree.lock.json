@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "f1d59b1dd50540f8e382a46a0ae7f1f87f38c55bea4cdb1e8df49e0e9ec2eb6a",
+    "context_acceptance.json": "f24f21a3192bf03ae3d4317d6b4c1543f8bfba689b84b42566f192daac530052",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "f04f95769b426605b4dda5e26c1b701129ba3bdd11443b5faee2818fa07beaee",
-  "reason": "复核 #243 受管分桶、修订、初始化和个人预览回归，22 项隔离检查和演示不变。"
+  "previous_sha256": "3c0bb578dcd500c70d1a14df01a796fd8dcc520fd631ea031696c18f38b3e019",
+  "reason": "登记内置核验技能的回归测试，22 项隔离验收、演示和契约均未改变。"
 }

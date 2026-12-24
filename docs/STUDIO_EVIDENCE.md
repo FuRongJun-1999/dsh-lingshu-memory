@@ -2,6 +2,19 @@
 
 [上手教程](MEMORY_STUDIO.md) · [内核和插件](KERNEL_PLUGINS.md) · [功能边界](STUDIO_COVERAGE.md) · [联系人关系网的复跑命令与预期结果](CONTACT_NETWORK_API.md) · [人物经历树的复跑方法](PERSON_LIFE_API.md)
 
+## 条件化证据核验
+
+**验证方式**　在 `95b0f4a` 基线上执行 `python -X utf8 -B -m unittest discover -s tests -p test_lingshu_evidence_skill.py`。在只安装本包的环境运行 [随包自检](EVIDENCE_SKILL.md)。另用合成任务，由未参加前期测评、未继承对话的接收者自行找方法，只提供公开命令入口和材料。原件逐条核对，同一输入重放时同时检查拒答与依据。大批样本与交接日志留在本地。
+
+| 检查对象 | 运行表现 |
+| --- | --- |
+| `evidence_book`、`skill find/show/check` | 接收者从帮助和第一题原问找到清单。安装包的一例成功和五例阻断均通过。 |
+| `evidence_events`、`evidence_math`、`evidence_skill.run` | 10 道受限句式任务的 11 个核验点符合预期，含一次错稿检查。另 3 道中，两道由接收者显式映射后复算，一道因归属和覆盖不确定而暂缓。 |
+| `workflow.run`、`from_diary` | 同一接收者从 9 条合成日记中核对两件事。日期差和冲突处理通过。初测中返回次序影响重复单的主引文，修订后按报告日和编号稳定选择，补测不同排列。 |
+| `skill run --require-result` | 交付、业务暂缓、无效请求分别退出 0、3、2，暂缓不返回数值。 |
+
+这是固定条件下的迁移检查，只有一名接收者。材料完整性、自然语言映射和同名消歧仍需宿主核对。没有重跑模型答题，不能据此推算长对话分数。
+
 ## 保存后立即搜索
 
 **验证方式**　在 `9343060` 基础上，用合成工作台延迟保存成功后的第一次状态响应。关闭面板后按 `/`，输入“纸小河船”并反向选中“小河”。恢复响应，核对输入框仍是同一控件，退格后搜索“纸船”能找到刚写入的日记。另逐个切换项目、持有人、配置、获知日、适用日和暂停状态。可用 `python -X utf8 -B scripts/studio_browser.py BrowserTests.test_saved_state_preserves_in_progress_search BrowserTests.test_reload_discards_draft_when_read_context_changes BrowserTests.test_write_recall_correct_withdraw` 复跑。

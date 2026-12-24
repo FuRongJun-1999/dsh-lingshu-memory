@@ -2,6 +2,10 @@
 
 [记忆全景](<MEMORY_ATLAS.md>) · [先看操作教程](<MEMORY_STUDIO.md>) · [记忆演化接口](MEMORY_EVOLUTION_API.md) · [联系人关系网接口](CONTACT_NETWORK_API.md) · [人物经历树接口](PERSON_LIFE_API.md) · [功能对照](<STUDIO_COVERAGE.md>) · [验证记录](<STUDIO_EVIDENCE.md>)
 
+## 从手册调用内置技能
+
+`lingshu1 skill find "累计和新增怎么算"` 从专用内存图书馆查阅方法。`skill show evidence-v1` 提供原件、论证路线、清单和示例。`skill run` 处理明确提供的材料，个人工作台可通过 `work` 的 `run_skill` 动作从当前快照读取日记。只有内置代码能够执行，持有人的技能清单仍是数据。[用法和边界](EVIDENCE_SKILL.md)
+
 ## 查证原话与自然对话
 
 宿主把同一版本的可读历史交给 `Conversation.extend` 一次。[查证与问候示例](CHAT_RECALL.md) 演示怎样从同一个窗口走三条路。
