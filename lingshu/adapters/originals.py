@@ -189,8 +189,19 @@ def _read_bytes(leaf, key, size):
         raw = os.read(fd, info.st_size + 1)
     finally:
         os.close(fd)
-    check(len(raw) == info.st_size and sha256(raw).hexdigest() == key, "integrity")
+    verify_content(raw, key, info.st_size)
     return raw
+
+
+def verify_content(raw, key, size, expected=None):
+    """功能名：核对原文字节。
+    适用条件：从已核对对象的句柄读取了完整正文。
+    子功能：校验长度与摘要，按需比对检索列的正文后缀。
+    不适用条件：不验证文件系统对象身份或目录权限。
+    """
+    check(len(raw) == size and sha256(raw).hexdigest() == key, "integrity")
+    if expected is not None:
+        check(raw.endswith(expected.encode("utf8")), "integrity")
 
 
 def read(tree: ReadTree, bucket: str, key: str, *, size: int | None = None) -> bytes:

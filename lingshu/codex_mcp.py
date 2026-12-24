@@ -12,7 +12,7 @@ from pathlib import Path
 from .adapters.journal import FileStore
 from .adapters.proposal_box import ProposalBox
 from .adapters.recall_heat import HeatHistory
-from .kernel import Engine, Ledger, Rejected, Scope
+from .kernel import Engine, Horizon, Ledger, Rejected, Scope
 from .kernel.ledger import canonical
 from .kernel.model import check, text
 from .plugins import checklist, episodes, turn_receipt, working
@@ -64,10 +64,11 @@ def _read_batch(
     questions=False,
     recent: Recent | None = None,
     heat_dir: Path | None = None,
+    layered_check: bool = False,
 ):
     """功能名：固定检索版本并在交付前完整核验。
     适用条件：单人启动器已绑定内置纯检索器，批内无外发或写入。
-    子功能：内置路由先查固定发布点，序列化后仍整库重读。变化时整批作废，只有核验通过才记录热度。
+    子功能：默认整库重读，可选逐件查变更并复读当前事项和依据。版本变化整批作废，核验通过才记录热度。
     不适用条件：不用于远程排序、流式交付或复用上次授权，不能撤销已发出的材料。
     """
     check(
@@ -151,7 +152,14 @@ def _read_batch(
             recent=recent,
         )
     output = canonical(packet)
-    check(store.read().head == log.head, "stale_snapshot")
+    if layered_check and probe:
+        probe.certify_event(
+            engine.snapshot(Horizon(now, now)),
+            event,
+            (row["id"] for row in packet.get("sources", ())),
+        )
+    else:
+        check(store.read().head == log.head, "stale_snapshot")
     if history is not None:
         targets = [r["id"] for r in packet.get("results", ()) if r["status"] == "found"]
         if targets:
@@ -198,6 +206,8 @@ def config(args, checkpoint):
         command.append("--show-titles")
     if args.value_route:
         command.append("--value-route")
+        if args.layered_check:
+            command.append("--layered-check")
         if args.heat_dir is not None:
             command.extend(["--heat-dir", str(args.heat_dir)])
     name = TOOL
@@ -395,12 +405,21 @@ def main():
         help="主动允许返回本事项的少量标题线索，可能包含争议标题",
     )
     parser.add_argument(
-        "--value-route", action="store_true",
+        "--value-route",
+        action="store_true",
         help="普通查证启用五维分级和进程内调阅热度，不写回资料库",
     )
-    parser.add_argument("--heat-dir", type=Path,
-                        help="显式启用跨会话热度，指定库外已建的私人绝对目录")
+    parser.add_argument(
+        "--heat-dir", type=Path, help="显式启用跨会话热度，指定库外已建的私人绝对目录"
+    )
+    parser.add_argument(
+        "--layered-check",
+        action="store_true",
+        help="普通查询在本机 NTFS 按原件变更分层核验，不可用时整库逐字重读",
+    )
     args = parser.parse_args()
+    if args.layered_check and not args.value_route:
+        parser.error("--layered-check 需要 --value-route")
     if args.heat_dir is not None and not args.value_route:
         parser.error("--heat-dir 需要 --value-route")
     bound = args.checklist is not None
@@ -547,6 +566,7 @@ def main():
                 show_titles=args.show_titles,
                 recent=recent,
                 heat_dir=args.heat_dir,
+                layered_check=args.layered_check,
                 sheet=args.checklist,
                 pin=args.work_pin,
                 job=args.work_job,

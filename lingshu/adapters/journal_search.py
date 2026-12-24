@@ -10,6 +10,7 @@ from ..kernel.model import check
 from ..kernel.proof import View
 from ..kernel.turn_reads import ProjectionWindow, ReadBudget
 from . import journal_documents, originals
+from .layered_check import Coverage
 
 
 class _Routes:
@@ -24,6 +25,7 @@ class _Routes:
         self.lock = RLock()
         self.projection = ProjectionWindow()
         self.plans = OrderedDict()
+        self.coverage = Coverage()
         self.addresses = {}
         self.related = {}
         cursor = 0
@@ -117,6 +119,28 @@ class SearchPort:
         子功能：先重验相关批次和范围，再按地址复读可见正文与原话，交付前再核对清单。
         不适用条件：替未使用的原件出具健康证明，或过滤掉选中但损坏的文件。
         """
+        batches, positions = self._positions(view, ids)
+        self._certify(view, batches, positions, False)
+
+    def certify_event(self, view, event, ids):
+        """功能名：在交付边界分层校验个人事项。
+        适用条件：本机内置查询已经组包，宿主显式选择增量核验。
+        子功能：逐字重读事项原件、交付来源和依赖，复核全部元数据及其他文件的变更。
+        不适用条件：不能对其他事项出具全量健康证明。
+        """
+        required = set(ids)
+        required.update(
+            k for k, row in view.editions.items() if row.note.event == event
+        )
+        _, positions = self._positions(view, required)
+        self._certify(view, range(len(self.pair.refs)), positions, True)
+
+    def _positions(self, view, ids):
+        """功能名：展开本轮核验地址。
+        适用条件：地址表来自同一发布点。
+        子功能：追溯依据、反证、前版、编目及原话。
+        不适用条件：不能作为授权决定。
+        """
         batches, positions = set(), set()
         for key in view.required_originals(ids):
             offset, index = self.routes.addresses[key]
@@ -126,7 +150,14 @@ class SearchPort:
             row = view.editions.get(key)
             if row is not None and row.utterance is not None:
                 positions.add(offset + 1)
-        sources = tuple(self.pair.sources[i] for i in sorted(positions))
+        return batches, positions
+
+    def _certify(self, view, batches, positions, layered):
+        """功能名：持锁查验指定范围。
+        适用条件：普通查证或整事项交付已确定必验位置。
+        子功能：核对前后发布点、范围、元数据与原件，分层模式额外检查全库文件状态。
+        不适用条件：不能跨快照沿用版本表。
+        """
         with self.store.lock:
             self._pin()
             check(
@@ -138,6 +169,10 @@ class SearchPort:
                 with journal_documents._database(root, self.store.scope) as db:
                     for index in sorted(batches):
                         journal_documents._entry(db, self.pair.refs[index])
-                    if sources:
-                        originals.recheck(root, sources)
+                    if layered:
+                        self.routes.coverage.recheck(root, self.pair.sources, positions)
+                    elif positions:
+                        originals.recheck(
+                            root, tuple(self.pair.sources[i] for i in sorted(positions))
+                        )
             self._pin()
