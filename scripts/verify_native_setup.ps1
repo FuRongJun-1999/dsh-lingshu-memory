@@ -1,11 +1,23 @@
 # 功能名：验收独立的 Windows x64 安装包。适用条件：PowerShell 7、已构建的候选程序和隔离目录。
 # 子功能：核对安装、冲突保护、升级、卸载和资料留存。不适用条件：不写入用户桌面、开始菜单和卸载注册表。
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Setup)
+param(
+    [Parameter(Mandatory)][string]$Setup,
+    [string]$PreviousSetup
+)
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 $setupPath = (Resolve-Path -LiteralPath $Setup).Path
+$candidate = (Get-Item -LiteralPath $setupPath).VersionInfo
+if ($PreviousSetup) {
+    $olderPath = (Resolve-Path -LiteralPath $PreviousSetup).Path
+    $older = (Get-Item -LiteralPath $olderPath).VersionInfo
+    if ($older.ProductName -ne '灵枢 · 松笺' -or $older.ProductName -ne $candidate.ProductName -or
+        $older.FileVersionRaw -lt [version]'0.1.0.2' -or $older.FileVersionRaw -ge $candidate.FileVersionRaw) {
+        throw '跨版本验收需要支持隔离安装、版本较低的松笺安装包'
+    }
+}
 $base = Join-Path (Split-Path $PSScriptRoot -Parent) ".work"
 $root = (New-Item -ItemType Directory -Path (Join-Path $base ("安装 验收-" + [guid]::NewGuid().ToString('N'))) -Force).FullName
 $program = Join-Path $root "Programs/灵枢"
@@ -47,7 +59,40 @@ function Invoke-TestInstall {
 
 $env:Path = $testPath
 if (Get-Command python, python3, py, node -ErrorAction SilentlyContinue) { throw "测试路径中存在额外运行时" }
-Invoke-TestInstall
+if ($PreviousSetup) {
+    Invoke-IsolatedProcess $olderPath @('--isolated', $root, '--silent')
+    if ((Get-Item -LiteralPath $cli).VersionInfo.FileVersionRaw -ne $older.FileVersionRaw) {
+        throw '旧版程序版本不符'
+    }
+} else {
+    Invoke-TestInstall
+}
+New-Item -ItemType Directory -Path (Split-Path $personal -Parent) | Out-Null
+$initial = & $cli init --workspace $personal | ConvertFrom-Json
+if ($LASTEXITCODE -or !$initial.head) { throw '建库失败' }
+$note = @{
+    id = 'upgrade'; part = 'diary'; kind = 'event'; event = '隔离验收'; title = '松笺升级'
+    body = "合成资料，保留第一行。`n第二行"; occurred = '2025-02-01T12:00:00+08:00'; source = 'test'
+}
+$changes = ConvertTo-Json -InputObject @(@{ op = 'add'; note = $note; utterance = '原话' }) -Depth 5 -Compress
+$commit = $changes | & $cli submit --workspace $personal --expected $initial.head --token upgrade | ConvertFrom-Json
+if ($LASTEXITCODE -or !$commit.digest) { throw '写入隔离原件失败' }
+$before = & $cli status --workspace $personal | ConvertFrom-Json
+if ($LASTEXITCODE -or $before.head -ne $commit.digest -or $before.revision -ne 1) { throw '原件版本异常' }
+if ($PreviousSetup) {
+    Invoke-TestInstall
+    $upgraded = (Get-FileHash -LiteralPath $cli).Hash
+    Invoke-IsolatedProcess $olderPath @('--isolated', $root, '--silent') 12
+    if ((Get-FileHash -LiteralPath $cli).Hash -ne $upgraded) { throw '旧安装包覆盖了新版程序' }
+    Write-Output "已验证 $($older.ProductVersion) 升级至 $($candidate.ProductVersion) 和反向降级拒绝。"
+}
+foreach ($binary in $cli, $aliasPath, $desktop) {
+    if ((Get-Item -LiteralPath $binary).VersionInfo.FileVersionRaw -ne $candidate.FileVersionRaw) {
+        throw '安装后的程序版本不符'
+    }
+}
+$lookup = & $aliasPath lookup --workspace $personal --token upgrade | ConvertFrom-Json
+if ($LASTEXITCODE -or $lookup.head -ne $before.head) { throw '安装后未能复读原始回执' }
 $actual = @(Get-ChildItem -LiteralPath $program -File -Recurse | ForEach-Object {
     [IO.Path]::GetRelativePath($program, $_.FullName).Replace('\', '/')
 })
@@ -60,9 +105,6 @@ foreach ($item in $shortcuts) {
     if ($link.TargetPath -ne $desktop) { throw "快捷方式目标不正确" }
 }
 if ((Get-FileHash -LiteralPath $cli).Hash -ne (Get-FileHash -LiteralPath $aliasPath).Hash) { throw '别名不一致' }
-New-Item -ItemType Directory -Path (Split-Path $personal -Parent) | Out-Null
-$before = & $cli init --workspace $personal | ConvertFrom-Json
-if ($LASTEXITCODE -or !$before.head) { throw '建库失败' }
 $history = & $aliasPath status --workspace $personal | ConvertFrom-Json
 if ($LASTEXITCODE -or $history.head -ne $before.head) { throw '重开失败' }
 $launch = [Diagnostics.ProcessStartInfo]::new()
@@ -131,6 +173,8 @@ $reopen = Join-Path $root '再次安装'
 Invoke-IsolatedProcess $setupPath @('--isolated', $reopen, '--silent', '--no-desktop', '--no-start')
 $history = & (Join-Path $reopen 'Programs/灵枢/lingshu.exe') status --workspace $personal | ConvertFrom-Json
 if ($LASTEXITCODE -or $history.head -ne $before.head) { throw '卸载后资料无法重开' }
+$receipt = & (Join-Path $reopen 'Programs/灵枢/lingshu.exe') lookup --workspace $personal --token upgrade | ConvertFrom-Json
+if ($LASTEXITCODE -or $receipt.head -ne $before.head) { throw '重装后原件回执无法复读' }
 Invoke-IsolatedProcess (Join-Path $reopen 'Programs/灵枢/uninstall.exe') @('/S')
 $watch.Restart()
 $cleanProgram = Join-Path $reopen 'Programs/灵枢'
