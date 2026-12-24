@@ -612,6 +612,7 @@ export async function mountPlanner(c) {
       s.term = '';
       s.quad = 0;
     }
+    c.showPendingView();
     c.dismiss();
     await c.load();
     c.notice(message);

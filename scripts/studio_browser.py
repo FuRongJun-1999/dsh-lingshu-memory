@@ -4584,6 +4584,12 @@ class BrowserTests(unittest.TestCase):
     def test_atlas_first_screen_counts_and_cross_component_bands(self):
         self.page.goto("about:blank")
         self.page.goto(self.http.origin + "/")
+        self.check_atlas_counts()
+
+    def check_atlas_counts(self):
+        """功能名：核对总览统计。适用条件：已从入口打开合成练习的总览。
+        子功能：检查分组、跨部件关系、原件和跳转。不适用条件：不规定其他工作台的默认首页。
+        """
         expect(self.q(".atlas-context")).to_contain_text("24 条记忆")
         expect(self.q("[data-atlas-event]")).to_have_count(7)
         expect(self.q("#atlas-notes h3")).to_have_text("周报交接")
@@ -4922,18 +4928,32 @@ class BrowserTests(unittest.TestCase):
         子功能：新建两种时间，改到截止后显示缺口，解除安排确认原件与期限仍在。
         不适用条件：不会自动结案或借用示例。
         """
+        self.check_empty_plan(NOW.date())
+
+    def check_empty_plan(self, today):
+        """功能名：在空库核验跨日安排。适用条件：已知工作台东八区日期。
+        子功能：从同一天计算计划、截止和改期时间，并校验日历日期。不适用条件：不修改服务时钟。
+        """
+        from datetime import timedelta
+
         self._recall_store()
         self.nav("planner")
         expect(self.q("[data-example]")).to_have_count(0)
-        self.q('[data-day="2026-12-17"]').click()
+        day = (today + timedelta(days=2)).isoformat()
+        due = (today + timedelta(days=4)).isoformat()
+        late = (today + timedelta(days=5)).isoformat()
+        expect(self.q('.pl-date[aria-current="date"]')).to_have_attribute("data-day", today.isoformat())
+        if day[:7] != today.isoformat()[:7]:
+            self.q('[data-shift="1"]').click()
+        self.q(f'[data-day="{day}"]').click()
         self.button("新建安排")
         form = self.q("#plan-editor")
         form.locator("[name=title]").fill("寄出 <样稿> & 清单")
         form.locator("[name=event]").fill("年会")
         form.locator("[name=kind]").select_option("promise")
-        form.locator("[name=due]").fill("2026-12-19T12:00")
+        form.locator("[name=due]").fill(f"{due}T12:00")
         form.locator("[name=owner]").fill("甲组")
-        expect(form.locator("[name=day]")).to_have_value("2026-12-17")
+        expect(form.locator("[name=day]")).to_have_value(day)
         self.button("创建安排")
         expect(self.q(".pl-day-list [data-edit]")).to_contain_text("寄出 <样稿> & 清单")
         self.page.reload()
@@ -4941,20 +4961,43 @@ class BrowserTests(unittest.TestCase):
         self.q("[data-tab=agenda]").click()
         expect(self.q(".pl-agenda .pl-entry")).to_have_count(2)
         self.q(".pl-agenda .pl-entry").first.click()
-        form.locator("[name=day]").fill("2026-12-20")
+        form.locator("[name=day]").fill(late)
         expect(form.locator("#pl-order")).to_contain_text("晚于")
-        self.button("保存安排")
-        expect(form).to_have_count(0)
+        pending = []
+
+        def hold_refresh(route):
+            """功能名：暂缓提交后的状态重读。适用条件：保存安排的回执已经返回。
+            子功能：只暂缓状态请求，其余请求照常转发。不适用条件：不修改回执或账本。
+            """
+            if route.request.post_data_json["op"] == "state":
+                pending.append(route)
+            else:
+                route.continue_()
+
+        self.page.route("**/api", hold_refresh)
+        try:
+            with self.page.expect_request(
+                lambda req: req.url.endswith("/api") and req.post_data_json["op"] == "state"
+            ):
+                self.button("保存安排")
+            expect(form).to_have_count(0)
+            self.assertEqual(self.q("#main [data-tab]").count(), 0)
+            expect(self.q("#main [role=status]")).to_be_visible()
+            self.assertEqual(len(pending), 1)
+        finally:
+            for route in pending:
+                route.continue_()
+            self.page.unroute("**/api", hold_refresh)
         self.q("[data-tab=handoff]").click()
         expect(self.q("[data-row]")).to_contain_text("计划晚于截止")
-        expect(self.q("[data-row]")).to_contain_text("2026-12-19 12:00")
+        expect(self.q("[data-row]")).to_contain_text(f"{due} 12:00")
         self.q("[data-edit]").click()
         self.button("解除安排")
         expect(form.locator(".pl-confirm")).to_be_visible()
         self.button("解除安排")
         expect(self.q("[data-row]")).to_contain_text("缺计划日")
-        expect(self.q("[data-row]")).not_to_contain_text("2026-12-20")
-        expect(self.q("[data-row]")).to_contain_text("2026-12-19 12:00")
+        expect(self.q("[data-row]")).not_to_contain_text(late)
+        expect(self.q("[data-row]")).to_contain_text(f"{due} 12:00")
 
     def test_planner_date_tree_and_handoff(self):
         """功能名：在工作树和交接表复用时间和责任筛选。

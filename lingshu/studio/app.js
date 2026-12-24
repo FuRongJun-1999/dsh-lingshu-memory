@@ -1446,6 +1446,12 @@ async function mountContacts(view, serial) {
     if (serial === revision) main.innerHTML = empty('无法打开' + title, '请刷新本机页面后重试。');
   }
 }
+/** 功能名：在重读期间撤下旧页面。适用条件：页面模块或提交后的新快照尚未就绪。
+ * 子功能：复用同一条加载提示，避免旧控件接收无效点击。不适用条件：不提前清空尚未保存的编辑。 */
+function showPendingView() {
+  main.innerHTML = '<p role="status">正在载入页面…</p>';
+}
+
 // 功能名：等待本次导航选中的页面。
 // 适用条件：旧页面已卸载，当前快照和导航状态可用。
 // 子功能：只在需要时装入页面，成功或失败都先核对本次显示序号，再决定是否更新主区。
@@ -1459,7 +1465,7 @@ function waitingForView() {
   const serial = revision, target = page;
   /** 功能名：核对导航。适用条件：页面装入已结束。子功能：比对序号和目标。不适用条件：旧任务不能更新当前页。 */
   const active = () => serial === revision && target === page;
-  main.innerHTML = '<p role="status">正在载入页面…</p>';
+  showPendingView();
   pending.then(() => {
     if (active()) renderMain();
   }, () => {
@@ -1586,7 +1592,7 @@ function renderMain() {
     } else {
       const serial = revision, scope = { ...context(), config: data.config };
       mountView('planner', {
-        main, heading, panel, panelHead, showPanel, dismiss, notice, fail, load, jump,
+        main, heading, panel, panelHead, showPanel, dismiss, notice, fail, load, jump, showPendingView,
         state: planner, demo: data.planner_example, watch: watchDates, working: data.working,
         active: () => revision === serial && page === 'planner' && scope.config === data.config,
         request: input => api('work', { ...scope, input }),
