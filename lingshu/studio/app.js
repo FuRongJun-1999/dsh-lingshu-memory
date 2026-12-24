@@ -4,7 +4,7 @@ import { indexRecords, pageRows, onExpand, renderOriginal } from './record-list.
 import { whileSaving, confirmAction } from './panel-write.js';
 import { prepareView, mountView } from './pages.js';
 import { icon as i, esc as h, logo, landscape } from './icons.js';
-import { ui } from './locale.js';
+import { ui, trustLabels, desktop } from './locale.js';
 import { mountHeat, mountSignals, rankTag, searchTools, findWithHeat, bindSearch } from './heat.js';
 import { bindLimits, exceptionLabel, summary as recallSummary } from './recall.js';
 import { activeFilters, inherited, mountCatalog, upgradeNote } from './catalog.js';
@@ -20,9 +20,9 @@ const { errors, views, labels, origins, statuses, marks } = ui;
 const api = (op, params = {}) => sessionPost({ op, config: data?.config, ...params }, errors);
 let data = null,
   records = [],
-  page = ['#network', '#life', '#home', '#map', '#search', '#notebook', '#planner', '#working', '#episodes', '#events', '#heat'].includes(location.hash)
+  page = ['#reader', '#network', '#life', '#home', '#map', '#search', '#notebook', '#planner', '#working', '#episodes', '#events', '#heat'].includes(location.hash)
     ? location.hash.slice(1)
-    : 'atlas',
+    : document.documentElement.dataset.start === 'reader' ? 'reader' : 'atlas',
   at = '',
   asKnown = '',
   phrase = '',
@@ -116,7 +116,7 @@ const activePart = () => data.plugins.find((p) => navKey(p.id) === page);
 // 适用条件：导航和部件已初始化。
 // 子功能：区分工作记忆、经历核对、计划日历、分类总览和各部件。
 // 不适用条件：不以可见名称判断操作权限。
-const pageName = () => page === 'heat' ? '常用与最近' : page === 'events' ? '事件关系' : page === 'episodes' ? '经历核对' : page === 'working' ? '工作记忆' : page === 'planner' ? '计划日历' : page === 'search' && !phrase ? ui.catalog.title : activePart()?.label || views[page] || '我的记忆';
+const pageName = () => page === 'reader' ? ui.songjian.reader : page === 'heat' ? '常用与最近' : page === 'events' ? '事件关系' : page === 'episodes' ? '经历核对' : page === 'working' ? '工作记忆' : page === 'planner' ? '计划日历' : page === 'search' && !phrase ? ui.catalog.title : activePart()?.label || views[page] || '我的记忆';
 /** 功能名：显示记录类型。适用条件：已知部件和类型号。
  * 子功能：先查部件自有名称，再查通用表，最后保留编号。不适用条件：不根据名称推断处理方式。 */
 const kindLabel = (id, kind) => {
@@ -242,6 +242,10 @@ function renderRail() {
        '',
      )}${data.life ? nav('life') : ''}${data.network ? nav('network') : ''}</nav>
    <div class="rail-foot">${nav('plugin')}<div class="workspace">${tile('local', data.demo ? 'spark' : 'lock')}<div><b>${h(data.demo ? '示例空间' : data.scope.project)}</b><small>${data.paused ? '记忆已暂停' : data.demo ? '合成数据 · 仅本次' : '本地文件 · ' + h(data.scope.owner)}</small></div></div></div>`;
+  $('#rail nav .eyebrow').insertAdjacentHTML('afterend', nav('reader', ui.songjian.reader));
+  $('#rail .brand small').textContent = ui.songjian.local;
+  $('#rail .brand').insertAdjacentHTML('afterend','<div id="appearance"></div>');
+  applyAppearance();
   renderTop();
   const privacy = $('#workspace-privacy');
   privacy.hidden = !data.privacy_notice;
@@ -707,18 +711,7 @@ function notebookContext() {
 function trustPanel(t) {
   /** 功能名：呈现复核时间。适用条件：原时间字符串带日期。子功能：分隔日期、时间与偏移，转义显示。不适用条件：不转换原时区。 */
   const stamp = value => h(value.replace('T', ' ').replace(/([+-]\d\d:\d\d)$/, ' $1'));
-  const local = {
-    eligible: '本事项依据齐全', outside: '本事项内找不齐依据', basis: '缺少可调阅的依据',
-    disputed: '存在争议，暂停使用', excerpt: '旧库摘录，仅供查原话', indirect: '推测或转述，待核实',
-    archived: '已归档', incomplete: '记录不完整',
-  };
-  const reason = {
-    blocked: '暂不复核', historical: '回看时不使用当前凭据', offline: '宿主未接入', idle: '尚未查询',
-    limit: '依据超过 64 条，未复核', missing: '缺少复核记录', mismatch: '版本或范围不匹配',
-    self_review: '来源不能自证', purpose: '复核用途不符', time: '时间顺序不符', expired: '复核已到期',
-    inactive: '凭据已失效', method: '方法未获准', invalid: '复核记录无效', unavailable: '复核服务不可用',
-    verified: '本次调阅复核通过',
-  };
+  const { local, reason } = trustLabels;
   const canCheck = !['blocked','historical','offline','limit'].includes(t.status);
   const count = t.total ? ` · ${t.passed.length}/${t.total}` : '';
   const passed = (t.passed || []).map(p => `<div class="trust-proof">
@@ -966,17 +959,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
   }
 }
 
-const skillStatus = {
-  candidate: '可在原任务试用',
-  ambiguous: '有多种解释',
-  need_examples: '缺正反例',
-  counterexample: '没有吻合的条件组合',
-  failed_check: '独立复核未通过',
-  need_check: '还要独立复核',
-  same_source: '同源材料需复核',
-  disputed: '依据受挑战',
-  schema: '条件定义不一致',
-};
+const skillStatus = desktop.skillStatus;
 let checkedFields = null;
 /** 功能名：检阅方法和技能。适用条件：已取得各版本的试验摘要。
  * 子功能：区分学习、独立核验和换任务试验，允许时逐项核对本次条件。不适用条件：不由条件齐全推定本次交付完成。 */
@@ -1463,6 +1446,12 @@ async function mountContacts(view, serial) {
     if (serial === revision) main.innerHTML = empty('无法打开' + title, '请刷新本机页面后重试。');
   }
 }
+/** 功能名：在重读期间撤下旧页面。适用条件：页面模块或提交后的新快照尚未就绪。
+ * 子功能：复用同一条加载提示，避免旧控件接收无效点击。不适用条件：不提前清空尚未保存的编辑。 */
+function showPendingView() {
+  main.innerHTML = '<p role="status">正在载入页面…</p>';
+}
+
 // 功能名：等待本次导航选中的页面。
 // 适用条件：旧页面已卸载，当前快照和导航状态可用。
 // 子功能：只在需要时装入页面，成功或失败都先核对本次显示序号，再决定是否更新主区。
@@ -1476,7 +1465,7 @@ function waitingForView() {
   const serial = revision, target = page;
   /** 功能名：核对导航。适用条件：页面装入已结束。子功能：比对序号和目标。不适用条件：旧任务不能更新当前页。 */
   const active = () => serial === revision && target === page;
-  main.innerHTML = '<p role="status">正在载入页面…</p>';
+  showPendingView();
   pending.then(() => {
     if (active()) renderMain();
   }, () => {
@@ -1493,6 +1482,7 @@ function render() {
   unmount();
   unmount = () => {};
   renderRail();
+  document.body.classList.toggle('reading-desk', page === 'reader' && !data.paused);
   main.className = page === 'map' ? 'map-main' : '';
   document.title = pageName() + ' · 灵枢 1.0 本机版';
   if (!waitingForView()) renderMain();
@@ -1505,6 +1495,7 @@ function render() {
 function renderMain() {
   main.innerHTML = '';
   if (data.paused || page === 'plugin') plugins();
+  else if (page === 'reader') renderReader().catch(fail);
   else if (page === 'heat') {
     if (isPast()) {
       main.innerHTML = empty('搜索历史只在今天查看', '回看时不记录、不显示也不使用当前热度。', btn('today','回到今天','undo'));
@@ -1601,7 +1592,7 @@ function renderMain() {
     } else {
       const serial = revision, scope = { ...context(), config: data.config };
       mountView('planner', {
-        main, heading, panel, panelHead, showPanel, dismiss, notice, fail, load, jump,
+        main, heading, panel, panelHead, showPanel, dismiss, notice, fail, load, jump, showPendingView,
         state: planner, demo: data.planner_example, watch: watchDates, working: data.working,
         active: () => revision === serial && page === 'planner' && scope.config === data.config,
         request: input => api('work', { ...scope, input }),
@@ -1753,6 +1744,12 @@ async function save(change, token = crypto.randomUUID(), filing = undefined, aut
 // 子功能：按原件打开经历与任务，按需加载阅读与编辑工具。登记试验只预填当前事项，写入后按回执回到登记页。
 // 不适用条件：不能从过期或归档条目发起排期。
 async function action(a, id, continuation) {
+  if (a === 'tone' || a === 'glass') return applyAppearance(a);
+  if ((a === 'read' || a === 'read-ref') && page === 'reader' && byId.has(id)) {
+    if (a === 'read-ref') readerFilter = '';
+    readKey = id;
+    return renderReader();
+  }
   if (a === 'menu') {
     menu(!document.body.classList.contains('menu-open'));
     return;
@@ -2035,4 +2032,70 @@ window.addEventListener('pageshow', (e) => {
     load();
   }
 });
+let readKey = '', readerFilter = '', readerSerial = 0;
+const paper = ui.songjian;
+const appearance = document.documentElement.dataset;
+appearance.tone = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+appearance.glass = 'off';
+try {
+  const saved = JSON.parse(localStorage.getItem('lingshu.appearance') || '{}');
+  if (['dark', 'light'].includes(saved.tone)) appearance.tone = saved.tone;
+  if (saved.glass === 'on') appearance.glass = 'on';
+} catch { /* 本机浏览器禁用存储时只在本次生效。 */ }
+
+/** 功能名：切换松笺外观。适用条件：用户选择本页色调或材质。
+ * 子功能：同步开关状态，偏好只包含外观。不适用条件：不持久化检索或原文。 */
+function applyAppearance(kind) {
+  if (kind === 'glass') appearance.glass = appearance.glass === 'on' ? 'off' : 'on';
+  if (kind === 'tone') appearance.tone = appearance.tone === 'dark' ? 'light' : 'dark';
+  const dark = appearance.tone === 'dark';
+  $('#appearance').innerHTML = `<button type="button" data-action="tone" title="${paper.theme}" aria-pressed="${dark}">${i(dark?'spark':'clock',16)}${dark?paper.dark:paper.light}</button>
+    <button type="button" data-action="glass" aria-pressed="${appearance.glass==='on'}">${i('skills',16)}${paper.glass}</button>`;
+  if (!kind) return;
+  try { localStorage.setItem('lingshu.appearance', JSON.stringify({tone:appearance.tone,glass:appearance.glass})); }
+  catch { /* 隐私模式仍允许当前窗口切换外观。 */ }
+}
+
+/** 功能名：在松笺中查阅记录。适用条件：持有人打开个人工作台。
+ * 子功能：按当前快照查询，选中后逐条读取，原文通过文本节点呈现。不适用条件：旧请求和暂停状态不挂载。 */
+async function renderReader() {
+  const serial = ++readerSerial, rev = revision;
+  const scope = context();
+  const rows = records.filter(current);
+  const found = readerFilter ? await api('find',{...scope,phrase:readerFilter,history:false,mode:'related',order:'all'}) : null;
+  if (rev !== revision || serial !== readerSerial) return;
+  const shown = found ? found.ids.map(key => byId.get(key)).filter(Boolean) : rows;
+  const selected = shown.find(r=>r.id===readKey) || (data.demo && !readerFilter && shown.find(r=>r.id==='delivery')) || shown[0];
+  readKey = selected?.id || '';
+  const d = selected && await api('detail', {...scope,id:readKey,...(found?.subject ? {subject:found.subject} : {})});
+  if (rev !== revision || serial !== readerSerial) return;
+  const refs = [...new Set((d?.card.paths || []).flatMap(path=>path.refs))].map(k=>byId.get(k)).filter(Boolean);
+  const related = refs.length ? refs : rows.filter(r=>r.event===d?.card.event && r.id!==readKey).slice(0,6);
+  const cards = shown.slice(0,100);
+  if (selected && !cards.includes(selected)) cards.unshift(selected);
+  const card = d?.card;
+  main.innerHTML = `<section class="sj-grid"><article class="sj-sheet"><div class="sj-art">${landscape()}</div>
+    ${card ? `<div class="sj-text"><div class="sj-info">${tile(card.part)} ${h(kindLabel(card.part,card.kind))} <span>·</span> ${pretty(card.time)}　${clock(card.time)} ${stateTag(card)}</div>
+      <h1>${h(card.title)}</h1><p class="sj-body"></p>
+      <div class="cluster">${card.tags.map(t=>tag('# '+t)).join('')}</div>
+      ${related.length ? `<section class="sj-refs"><h3>${refs.length?paper.refs:paper.same}　${related.length}</h3>
+      ${related.map(r=>`<button data-action="read-ref" data-id="${h(r.id)}">${tile(r.part)}<span>${h(r.title)}</span><small>${clock(r.time)}</small>${i('right',15)}</button>`).join('')}</section>` : ''}
+      <footer>${i('lock',15)}${data.demo?paper.practice:paper.local}${btn('detail',paper.open,'arrow','link',readKey)}</footer></div>` :
+      empty(paper.empty,paper.emptyHint,'') }
+    </article><div class="sj-index"><h2>${paper.reader}</h2><form id="sj-search">${i('search',17)}<input maxlength="256" aria-label="${paper.search}" placeholder="${paper.search}" type="search" value="${h(readerFilter)}"><button aria-label="${paper.search}">${i('arrow',17)}</button></form>
+    <div class="sj-caption">${readerFilter?views.search:paper.all}<span>${shown.length} ${paper.count}</span></div><div class="sj-items">
+    ${cards.map(r=>`<button data-action="read" aria-pressed="${readKey===r.id}" data-id="${h(r.id)}">${tile(r.part)}<span><b>${h(r.title)}</b><small>${h(r.event)} · ${h(kindLabel(r.part,r.kind))}</small></span><time>${clock(r.time)}</time></button>`).join('')}</div>
+    ${shown.length>100?btn('view',views.all,'arrow','link','all'):''}</div></section>`;
+  if (d) renderOriginal(main.querySelector('.sj-body'), d.body);
+  $('#sj-search').onsubmit = e => {
+    e.preventDefault();
+    readerFilter = e.target.querySelector('input').value.trim();
+    readKey = '';
+    renderReader().catch(fail);
+  };
+  $('#sj-search input').onsearch = e => { if (!e.target.value) $('#sj-search').requestSubmit(); };
+  $('.sj-items [aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+}
+
+
 load(!location.hash);

@@ -1,5 +1,11 @@
 import { esc as h, icon as i } from './icons.js';
 
+const groups = [
+  ['登记的是谁', ['初测人是否为我', '复测人是否为我']],
+  ['能否用我的口吻', ['可自述初测', '可自述复测']],
+  ['结果与权限', ['两次都登记通过', '允许外部行动']],
+];
+const execution = { start: '已开始', finish: '已完成', abort: '已中断', unknown: '未登记' };
 const roles = {
   paper: ['资料', '陈述或消息', 'library'],
   read: ['阅读', '查阅这份资料的观察记录', 'notebook'],
@@ -121,11 +127,6 @@ function timeline(c, links) {
 // 子功能：分组显示人物归属、可用口吻和结果权限，用文字区分未知与否。
 // 不适用条件：不从姓名、文字或其他预览重新推断答案。
 function decisions(answers) {
-  const groups = [
-    ['登记的是谁', ['初测人是否为我', '复测人是否为我']],
-    ['能否用我的口吻', ['可自述初测', '可自述复测']],
-    ['结果与权限', ['两次都登记通过', '允许外部行动']],
-  ];
   return `<div class="ep-questions" role="group" aria-label="经历六问" aria-live="polite">${groups
     .map(([title, fields]) =>
       `<div><strong>${title}</strong><dl>${fields.map((field) => {
@@ -143,7 +144,6 @@ function decisions(answers) {
 // 不适用条件：不能把登记变成执行证明或自动授权。
 function summary(c, packet) {
   const different = packet.comparison === 'disagree';
-  const execution = { start: '已开始', finish: '已完成', abort: '已中断', unknown: '未登记' };
   const person = c.people.get(c.state.participant);
   const names = c.selected.links;
   const performer = c.people.get(names.start?.person);
@@ -579,3 +579,5 @@ export async function mountEpisodes(c) {
   }
   c.watch();
 }
+
+export { groups, execution, roles, persons, claims, messages, split };

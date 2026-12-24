@@ -1,35 +1,7 @@
 import { icon as i, esc as h } from './icons.js';
-import { ui } from './locale.js';
+import { ui, usage } from './locale.js';
 
-const outcomes = {
-  miss: '没有命中',
-  review: '需要核对',
-  limited: '检索受限',
-  ambiguous: '需要消歧',
-  found: '找到原件',
-  solved: '已用上',
-  unsolved: '没解决',
-};
-const signals = {
-  exact: '题名命中',
-  open: '打开原件',
-  mention: '主动提及',
-  associate: '产生联想',
-  used: '这次用上了',
-  wrong: '关联不对',
-};
-const modes = { exact: '精确', related: '关联', broad: '放宽' };
-const sorts = { all: '全部可见', verified: '只看可用', attention: '按关注排序' };
-const layers = { hot: '热', warm: '温', cool: '冷' };
-const warnings = {
-  heat_changed: '使用记录已变化，请刷新后再操作。',
-  heat_data: '使用记录无法核对，已停用热度排序。基础搜索仍可使用。',
-  heat_off: '记录已暂停，刷新后可查看当前状态。',
-  heat_ticket: '这次搜索的反馈已过期，请重新搜索。',
-  heat_limit: '已达到记录上限，请重新搜索或清理历史。',
-  heat_target: '该原件不在本次可反馈的结果中。',
-  heat_query: '此查询无法保存，请缩短查询词或精简筛选。',
-};
+const { outcomes, signals, modes, sorts, layers, grades, warnings } = usage;
 /** 功能名：显示使用时间。适用条件：时间已按页面时区格式化。子功能：取出月日和时分。不适用条件：不推断年份或跨日间隔。 */
 const stamp = (at) => at.slice(5, 10).replace('-', '.') + ' ' + at.slice(11, 16);
 /** 功能名：计算显示百分数。适用条件：已知比例。子功能：换算为百分数并取整。不适用条件：不作为实际排序分。 */
@@ -260,7 +232,7 @@ function activeCard(r, c, days, expanded) {
     <small>${h(stamp(r.at))} · ${signals[r.kind]} · 共 ${r.uses} 次</small>
     <details ${expanded ? 'open' : ''}><summary>使用与冷却</summary>
       ${charts(r, days)}
-      <p>事项内重要度 · ${({ critical: '关键', high: '高', useful: '值得复用', routine: '普通', unknown: '待估' })[r.grade] ?? '待估'}。冷却不会改变等级。</p>
+      <p>事项内重要度 · ${h(grades[r.grade] ?? grades.unknown)}。冷却不会改变等级。</p>
       <button class="jump" data-impact="${h(r.id)}">试算遗忘影响</button>
       <div class="usage-impact" role="status"></div>
       <details class="usage-reset"><summary>重置这条热度</summary>

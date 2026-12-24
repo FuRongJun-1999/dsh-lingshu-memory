@@ -1,0 +1,685 @@
+[
+  {
+    "changes": [
+      {
+        "note": {
+          "body": "收到入队通知 ✓，能够读回 ✓，内容一致 ✓。结果通过。",
+          "event": "文件交付",
+          "id": "test-1",
+          "kind": "trial",
+          "occurred": "2026-12-21T10:01:00+08:00",
+          "origin": "observed",
+          "part": "diary",
+          "source": "test-1",
+          "title": "学习 · 第 1 次交付",
+          "trial": {
+            "inputs": [
+              [
+                "收到入队通知",
+                true
+              ],
+              [
+                "能够读回",
+                true
+              ],
+              [
+                "内容一致",
+                true
+              ]
+            ],
+            "method": "文件交付核验",
+            "passed": true,
+            "split": "learn",
+            "version": "v1"
+          }
+        },
+        "op": "add"
+      },
+      {
+        "note": {
+          "body": "收到入队通知 ×，能够读回 ✓，内容一致 ✓。结果通过。",
+          "event": "文件交付",
+          "id": "test-2",
+          "kind": "trial",
+          "occurred": "2026-12-21T10:02:00+08:00",
+          "origin": "observed",
+          "part": "diary",
+          "source": "test-2",
+          "title": "学习 · 第 2 次交付",
+          "trial": {
+            "inputs": [
+              [
+                "收到入队通知",
+                false
+              ],
+              [
+                "能够读回",
+                true
+              ],
+              [
+                "内容一致",
+                true
+              ]
+            ],
+            "method": "文件交付核验",
+            "passed": true,
+            "split": "learn",
+            "version": "v1"
+          }
+        },
+        "op": "add"
+      },
+      {
+        "note": {
+          "body": "收到入队通知 ✓，能够读回 ×，内容一致 ✓。结果未通过。",
+          "event": "文件交付",
+          "id": "test-3",
+          "kind": "trial",
+          "occurred": "2026-12-21T10:03:00+08:00",
+          "origin": "observed",
+          "part": "diary",
+          "source": "test-3",
+          "title": "学习 · 第 3 次交付",
+          "trial": {
+            "inputs": [
+              [
+                "收到入队通知",
+                true
+              ],
+              [
+                "能够读回",
+                false
+              ],
+              [
+                "内容一致",
+                true
+              ]
+            ],
+            "method": "文件交付核验",
+            "passed": false,
+            "split": "learn",
+            "version": "v1"
+          }
+        },
+        "op": "add"
+      },
+      {
+        "note": {
+          "body": "收到入队通知 ✓，能够读回 ✓，内容一致 ×。结果未通过。",
+          "event": "文件交付",
+          "id": "test-4",
+          "kind": "trial",
+          "occurred": "2026-12-21T10:04:00+08:00",
+          "origin": "observed",
+          "part": "diary",
+          "source": "test-4",
+          "title": "学习 · 第 4 次交付",
+          "trial": {
+            "inputs": [
+              [
+                "收到入队通知",
+                true
+              ],
+              [
+                "能够读回",
+                true
+              ],
+              [
+                "内容一致",
+                false
+              ]
+            ],
+            "method": "文件交付核验",
+            "passed": false,
+            "split": "learn",
+            "version": "v1"
+          }
+        },
+        "op": "add"
+      },
+      {
+        "note": {
+          "body": "收到入队通知 ×，能够读回 ✓，内容一致 ✓。结果通过。",
+          "event": "文件交付",
+          "id": "test-5",
+          "kind": "trial",
+          "occurred": "2026-12-21T10:05:00+08:00",
+          "origin": "observed",
+          "part": "diary",
+          "source": "test-5",
+          "title": "独立复核 · 第 5 次交付",
+          "trial": {
+            "inputs": [
+              [
+                "收到入队通知",
+                false
+              ],
+              [
+                "能够读回",
+                true
+              ],
+              [
+                "内容一致",
+                true
+              ]
+            ],
+            "method": "文件交付核验",
+            "passed": true,
+            "split": "check",
+            "version": "v1"
+          }
+        },
+        "op": "add"
+      },
+      {
+        "note": {
+          "body": "收到入队通知 ✓，能够读回 ✓，内容一致 ×。结果未通过。",
+          "event": "文件交付",
+          "id": "test-6",
+          "kind": "trial",
+          "occurred": "2026-12-21T10:06:00+08:00",
+          "origin": "observed",
+          "part": "diary",
+          "source": "test-6",
+          "title": "独立复核 · 第 6 次交付",
+          "trial": {
+            "inputs": [
+              [
+                "收到入队通知",
+                true
+              ],
+              [
+                "能够读回",
+                true
+              ],
+              [
+                "内容一致",
+                false
+              ]
+            ],
+            "method": "文件交付核验",
+            "passed": false,
+            "split": "check",
+            "version": "v1"
+          }
+        },
+        "op": "add"
+      },
+      {
+        "note": {
+          "body": "收到入队通知 ✓，能够读回 ×，内容一致 ✓。结果未通过。",
+          "event": "文件交付",
+          "id": "test-7",
+          "kind": "trial",
+          "occurred": "2026-12-21T10:07:00+08:00",
+          "origin": "observed",
+          "part": "diary",
+          "source": "test-7",
+          "title": "独立复核 · 第 7 次交付",
+          "trial": {
+            "inputs": [
+              [
+                "收到入队通知",
+                true
+              ],
+              [
+                "能够读回",
+                false
+              ],
+              [
+                "内容一致",
+                true
+              ]
+            ],
+            "method": "文件交付核验",
+            "passed": false,
+            "split": "check",
+            "version": "v1"
+          }
+        },
+        "op": "add"
+      },
+      {
+        "note": {
+          "body": "收到入队通知 ×，能够读回 ✓，内容一致 ✓。结果未通过。",
+          "event": "文件交付",
+          "id": "test-8",
+          "kind": "trial",
+          "occurred": "2026-12-21T10:08:00+08:00",
+          "origin": "observed",
+          "part": "diary",
+          "source": "test-8",
+          "title": "换任务 · 第 8 次交付",
+          "trial": {
+            "inputs": [
+              [
+                "收到入队通知",
+                false
+              ],
+              [
+                "能够读回",
+                true
+              ],
+              [
+                "内容一致",
+                true
+              ]
+            ],
+            "method": "文件交付核验",
+            "passed": false,
+            "split": "transfer",
+            "version": "v1"
+          }
+        },
+        "op": "add"
+      },
+      {
+        "note": {
+          "body": "收到入队通知 ✓，能够读回 ✓，内容一致 ✓。结果通过。",
+          "event": "文件交付",
+          "id": "test-9",
+          "kind": "trial",
+          "occurred": "2026-12-21T10:09:00+08:00",
+          "origin": "observed",
+          "part": "diary",
+          "source": "test-9",
+          "title": "换任务 · 第 9 次交付",
+          "trial": {
+            "inputs": [
+              [
+                "收到入队通知",
+                true
+              ],
+              [
+                "能够读回",
+                true
+              ],
+              [
+                "内容一致",
+                true
+              ]
+            ],
+            "method": "文件交付核验",
+            "passed": true,
+            "split": "transfer",
+            "version": "v1"
+          }
+        },
+        "op": "add"
+      },
+      {
+        "note": {
+          "body": "没有附原件，也没有校验，归档失败。",
+          "event": "资料归档",
+          "id": "shelf-1",
+          "kind": "trial",
+          "occurred": "2026-12-21T10:17:00+08:00",
+          "origin": "observed",
+          "part": "diary",
+          "source": "shelf-1",
+          "title": "归档练习 · 第 1 次",
+          "trial": {
+            "inputs": [
+              [
+                "附上原件",
+                false
+              ],
+              [
+                "完成校验",
+                false
+              ]
+            ],
+            "method": "资料归档",
+            "passed": false,
+            "split": "learn",
+            "version": "v1"
+          }
+        },
+        "op": "add"
+      },
+      {
+        "note": {
+          "body": "附上原件并校验，归档成功。",
+          "event": "资料归档",
+          "id": "shelf-2",
+          "kind": "trial",
+          "occurred": "2026-12-21T10:18:00+08:00",
+          "origin": "observed",
+          "part": "diary",
+          "source": "shelf-2",
+          "title": "归档练习 · 第 2 次",
+          "trial": {
+            "inputs": [
+              [
+                "附上原件",
+                true
+              ],
+              [
+                "完成校验",
+                true
+              ]
+            ],
+            "method": "资料归档",
+            "passed": true,
+            "split": "learn",
+            "version": "v1"
+          }
+        },
+        "op": "add"
+      }
+    ],
+    "known": "2026-12-21T10:30:00+08:00",
+    "token": "example-0"
+  },
+  {
+    "changes": [
+      {
+        "note": {
+          "body": "对方能读回文件且内容一致，或已有独立验收单，才有交付依据。",
+          "event": "周报交接",
+          "id": "rule",
+          "kind": "method",
+          "occurred": "2026-12-23T09:15:00+08:00",
+          "part": "library",
+          "source": "rule",
+          "tags": [
+            "文件交付",
+            "工作"
+          ],
+          "title": "周报交接的核对方法"
+        },
+        "op": "add"
+      },
+      {
+        "note": {
+          "body": "周报交接由小满复核，明天交班后再确认一次。",
+          "due": "2026-12-25T09:00:00+08:00",
+          "event": "周报交接",
+          "id": "owner",
+          "kind": "promise",
+          "occurred": "2026-12-23T11:30:00+08:00",
+          "part": "contacts",
+          "role": "duty",
+          "source": "owner",
+          "tags": [
+            "小满",
+            "工作"
+          ],
+          "title": "小满负责复核周报"
+        },
+        "op": "add"
+      },
+      {
+        "note": {
+          "body": "我到家了。",
+          "event": "昨天报到",
+          "id": "home-old",
+          "kind": "message",
+          "occurred": "2026-12-23T18:00:00+08:00",
+          "part": "diary",
+          "source": "self",
+          "title": "昨晚报到"
+        },
+        "op": "add"
+      },
+      {
+        "note": {
+          "body": "周六读书会下午三点开始，地点还在老书店。",
+          "event": "读书会",
+          "id": "club-old",
+          "kind": "message",
+          "occurred": "2026-12-23T19:00:00+08:00",
+          "part": "diary",
+          "source": "self",
+          "title": "读书会原定三点"
+        },
+        "op": "add"
+      },
+      {
+        "note": {
+          "body": "约好明天进门后回一句消息。",
+          "event": "今天报到",
+          "id": "agreement",
+          "kind": "agreement",
+          "occurred": "2026-12-23T20:00:00+08:00",
+          "part": "contacts",
+          "source": "agreement",
+          "tags": [
+            "家人"
+          ],
+          "title": "明晚到家后报个平安"
+        },
+        "op": "add"
+      }
+    ],
+    "known": "2026-12-23T21:00:00+08:00",
+    "token": "example-1"
+  },
+  {
+    "changes": [
+      {
+        "note": {
+          "body": "收件方从共享目录读回文件，确认能打开。",
+          "event": "周报交接",
+          "id": "readback",
+          "kind": "event",
+          "occurred": "2026-12-24T09:10:00+08:00",
+          "origin": "observed",
+          "part": "diary",
+          "source": "readback",
+          "tags": [
+            "工作",
+            "读回"
+          ],
+          "title": "对方已读回周报"
+        },
+        "op": "add"
+      },
+      {
+        "note": {
+          "body": "读回的正文与交付版本逐字相同。",
+          "event": "周报交接",
+          "id": "same",
+          "kind": "event",
+          "occurred": "2026-12-24T09:16:00+08:00",
+          "origin": "observed",
+          "part": "diary",
+          "source": "same",
+          "tags": [
+            "工作"
+          ],
+          "title": "核对文件内容"
+        },
+        "op": "add"
+      },
+      {
+        "note": {
+          "body": "独立复核人已确认这一版周报。",
+          "event": "周报交接",
+          "id": "signed",
+          "kind": "event",
+          "occurred": "2026-12-24T09:20:00+08:00",
+          "origin": "observed",
+          "part": "diary",
+          "source": "signed",
+          "tags": [
+            "回执"
+          ],
+          "title": "另一份验收回执"
+        },
+        "op": "add"
+      },
+      {
+        "note": {
+          "body": "保留读回与内容核对，或保留独立验收回执。尚未代替本人交班。",
+          "cost": {
+            "acquisition": 12,
+            "chance": 0.6,
+            "maintenance": 0,
+            "rebuild": 30,
+            "verify": 5
+          },
+          "event": "周报交接",
+          "id": "delivery",
+          "kind": "goal",
+          "occurred": "2026-12-24T09:25:00+08:00",
+          "part": "library",
+          "paths": [
+            [
+              "rule",
+              "readback",
+              "same"
+            ],
+            [
+              "rule",
+              "signed"
+            ]
+          ],
+          "source": "delivery",
+          "tags": [
+            "工作",
+            "交班"
+          ],
+          "title": "这版周报有交付依据"
+        },
+        "op": "add"
+      }
+    ],
+    "known": "2026-12-24T09:30:00+08:00",
+    "token": "example-2"
+  },
+  {
+    "changes": [
+      {
+        "note": {
+          "body": "周六读书会下午四点开始，地点还在老书店。",
+          "cost": {
+            "acquisition": null,
+            "chance": null,
+            "maintenance": 0.4,
+            "rebuild": null,
+            "verify": null
+          },
+          "event": "读书会",
+          "feeling": {
+            "deviation": 0.05,
+            "expression": null
+          },
+          "id": "club",
+          "kind": "message",
+          "occurred": "2026-12-24T14:00:00+08:00",
+          "part": "diary",
+          "source": "self",
+          "tags": [
+            "改期",
+            "书店"
+          ],
+          "title": "读书会改到四点"
+        },
+        "op": "change",
+        "target": "club-old"
+      },
+      {
+        "note": {
+          "body": "准备出发前核对最新通知，老通知的时间已变更。",
+          "cost": {
+            "acquisition": 1,
+            "chance": 0.8,
+            "maintenance": 0,
+            "rebuild": 20,
+            "verify": 2
+          },
+          "event": "读书会",
+          "id": "time-goal",
+          "kind": "goal",
+          "occurred": "2026-12-24T14:00:00+08:00",
+          "part": "library",
+          "paths": [
+            [
+              "club"
+            ]
+          ],
+          "source": "time-goal",
+          "title": "确认周六的集合时间"
+        },
+        "op": "add"
+      }
+    ],
+    "known": "2026-12-24T14:00:00+08:00",
+    "token": "example-3"
+  },
+  {
+    "changes": [
+      {
+        "note": {
+          "body": "云朵变成了一头紫色鲸鱼！",
+          "event": "傍晚散步",
+          "feeling": {
+            "deviation": 0.9,
+            "expression": null
+          },
+          "id": "sky",
+          "kind": "message",
+          "occurred": "2026-12-24T18:20:00+08:00",
+          "part": "diary",
+          "role": "personal",
+          "source": "self",
+          "tags": [
+            "晚霞",
+            "散步"
+          ],
+          "title": "傍晚的鲸鱼云"
+        },
+        "op": "add"
+      }
+    ],
+    "known": "2026-12-24T18:20:00+08:00",
+    "token": "example-4"
+  },
+  {
+    "changes": [
+      {
+        "note": {
+          "body": "我到家了。",
+          "event": "今天报到",
+          "feeling": {
+            "deviation": 0,
+            "expression": 0.2
+          },
+          "id": "home",
+          "kind": "message",
+          "occurred": "2026-12-24T22:00:00+08:00",
+          "part": "diary",
+          "source": "self",
+          "tags": [
+            "家人"
+          ],
+          "title": "今天的报平安"
+        },
+        "op": "add"
+      },
+      {
+        "note": {
+          "body": "这次约定和今天的回复都在，可以核对报到。",
+          "event": "今天报到",
+          "id": "home-check",
+          "kind": "agreement",
+          "occurred": "2026-12-24T22:00:00+08:00",
+          "part": "contacts",
+          "paths": [
+            [
+              "agreement",
+              "home"
+            ]
+          ],
+          "role": "duty",
+          "source": "home-check",
+          "title": "今晚已收到报到消息"
+        },
+        "op": "add"
+      }
+    ],
+    "known": "2026-12-24T22:00:00+08:00",
+    "token": "example-5"
+  }
+]

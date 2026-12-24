@@ -1,0 +1,55 @@
+[package]
+name = "lingshu-native"
+version = "0.1.0-dev.4"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[[bin]]
+name = "lingshu"
+path = "src/main.rs"
+
+[[bin]]
+name = "lingshu-desktop"
+path = "src/desktop/main.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "lingshu-setup"
+path = "src/setup/main.rs"
+required-features = ["installer"]
+
+[[example]]
+name = "studio-fixture"
+path = "tests/fixtures/studio.rs"
+
+[[example]]
+name = "songjian-icon"
+path = "tests/fixtures/icon.rs"
+required-features = ["desktop"]
+
+[features]
+default = ["desktop"]
+desktop = ["dep:eframe", "dep:resvg", "dep:rfd"]
+installer = ["desktop"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
+rusqlite = { version = "0.37", features = ["bundled", "limits"] }
+chrono = { version = "0.4", features = ["serde"] }
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
+flate2 = "1"
+unicode-normalization = "0.1"
+regex = "1"
+eframe = { version = "0.33", optional = true, default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+resvg = { version = "0.45", optional = true, default-features = false }
+rfd = { version = "0.15", optional = true }
+fancy-regex = "0.22.0"
+
+[dev-dependencies]
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Globalization", "Win32_Security_Cryptography"] }

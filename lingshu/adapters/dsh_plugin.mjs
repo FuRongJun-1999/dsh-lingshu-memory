@@ -72,12 +72,12 @@ function binding(session, decision, write) {
 /** 功能名：启动独立的人工审阅页。适用条件：宿主命令已确认真实会话，审核权仍由账户校验。
  * 子功能：仅通过私有管道交接绑定和回环地址，断管或超时即停，不将地址放入会话。
  * 不适用条件：将页面转交模型、远程发布或自动提交核准。 */
-function reviewWindow(python, grant) {
+function reviewWindow(binary, grant) {
   const env = {};
   for (const k of ["PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "HOME",
     "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TMP", "TEMP", "TMPDIR"])
     if (process.env[k] !== undefined) env[k] = process.env[k];
-  const child = spawn(python, ["-I", "-B", "-m", "lingshu.dsh_bridge", "review"], {
+  const child = spawn(binary, ["dsh-bridge", "review"], {
     env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
   });
   const { home, account, subject, journal: session, recordScope: scope, stamp } = grant;
@@ -139,12 +139,12 @@ export function checkCommands(ctx, actions) {
     throw new Error("command_conflict");
 }
 
-/** 功能名：接入原生工具和人工命令。适用条件：宿主安装了命令、会话、工具和已安装灵枢的解释器。
+/** 功能名：接入原生工具和人工命令。适用条件：宿主安装了命令、会话、工具和灵枢原生可执行文件。
  * 子功能：按智能体冻结授权，监听准入后的直接输入，隔离复核页，撤权与卸载时关停连接。
  * 不适用条件：自动认领历史会话、加载旧插件配置或直接向对话追加记忆。 */
-export function mount(ctx, modules, { python, write = false, limit = 8 },
+export function mount(ctx, modules, { binary, write = false, limit = 8 },
                       { eligible = () => true, callbacks = true, install } = {}) {
-  if (typeof python !== "string" || !isAbsolute(python) || typeof write !== "boolean" ||
+  if (typeof binary !== "string" || !isAbsolute(binary) || typeof write !== "boolean" ||
       !Number.isSafeInteger(limit) || limit < 1 || limit > 128) throw new Error("invalid_host");
   if (legacyConflict(ctx) || toolDefinitions(ctx.tools).some(t => /(?:^|__)lingshu_.+$/.test(t.name)))
     throw new Error("legacy_conflict");
@@ -238,7 +238,7 @@ export function mount(ctx, modules, { python, write = false, limit = 8 },
     const current = () => !signal.aborted && windows.get(agent) === pending && resolve(agent) === grant;
     try {
       if (!pending) {
-        pending = reviewWindow(python, grant);
+        pending = reviewWindow(binary, grant);
         windows.set(agent, pending);
         pending.done.then(() => windows.delete(agent));
       }
@@ -250,7 +250,7 @@ export function mount(ctx, modules, { python, write = false, limit = 8 },
     return denied;
   }
 
-  const manager = attach(ctx, modules, { python, resolve, write, limit,
+  const manager = attach(ctx, modules, { binary, resolve, write, limit,
     managed: true, records: true, requireIssued: true }, keep => {
     if (callbacks) {
       keep(ctx.commands.register({ name: "lingshu-review", description: "在本机打开灵枢的待我复核",
@@ -293,7 +293,7 @@ export async function provide(ctx, { close, ...service }) {
  * 子功能：只接受显式宿主路径和运行开关，由宿主在确认身份后调用 bind。
  * 不适用条件：通过静态配置向任意对话发放权限。 */
 export async function apply(ctx, config) {
-  if (!config || Object.keys(config).some(k => !["dshRoot", "python", "write", "limit"].includes(k)))
+  if (!config || Object.keys(config).some(k => !["dshRoot", "binary", "write", "limit"].includes(k)))
     throw new Error("invalid_config");
   const modules = await hostModules(config.dshRoot);
   await provide(ctx, mount(ctx, modules, config));

@@ -1,0 +1,538 @@
+[
+  {
+    "tag": "life-demo-restorer",
+    "kind": "person",
+    "payload": {
+      "aliases": [
+        "沈师傅"
+      ],
+      "caption": "古籍修复师",
+      "name": "沈青"
+    }
+  },
+  {
+    "tag": "life-demo-student",
+    "kind": "person",
+    "payload": {
+      "aliases": [],
+      "caption": "学徒",
+      "name": "许禾"
+    }
+  },
+  {
+    "tag": "life-demo-photo",
+    "kind": "person",
+    "payload": {
+      "aliases": [],
+      "caption": "摄影志愿者",
+      "name": "沈青"
+    }
+  },
+  {
+    "tag": "life-demo-self",
+    "kind": "person",
+    "payload": {
+      "aliases": [],
+      "caption": "记录者",
+      "name": "我"
+    }
+  },
+  {
+    "id": "life-demo-book",
+    "part": "diary",
+    "kind": "event",
+    "title": "接下缺页的《花木记》",
+    "body": "沈师傅逐页点数。我在封底的交接单上写下，卷二缺一页，先找旧照片核对。",
+    "event": "旧书修复",
+    "origin": "observed",
+    "role": "normal",
+    "days": 43,
+    "hour": 10
+  },
+  {
+    "tag": "life-demo-book-a",
+    "kind": "experience",
+    "payload": {
+      "matter": "旧书修复",
+      "person": "life-demo-restorer",
+      "role": "接书人",
+      "source": "life-demo-book",
+      "topic": "修复"
+    }
+  },
+  {
+    "tag": "life-demo-book-b",
+    "kind": "experience",
+    "payload": {
+      "matter": "旧书修复",
+      "person": "life-demo-self",
+      "role": "记录人",
+      "source": "life-demo-book",
+      "topic": "修复"
+    }
+  },
+  {
+    "id": "life-demo-negative",
+    "part": "diary",
+    "kind": "event",
+    "title": "找回一张旧底片",
+    "body": "摄影志愿者沈青找到了卷二的旧底片，交给我扫描。底片的右下角只剩半枚印章。",
+    "event": "旧书修复",
+    "origin": "observed",
+    "role": "normal",
+    "days": 42,
+    "hour": 16
+  },
+  {
+    "tag": "life-demo-negative-a",
+    "kind": "experience",
+    "payload": {
+      "matter": "旧书修复",
+      "person": "life-demo-photo",
+      "role": "提供者",
+      "source": "life-demo-negative",
+      "topic": "影像"
+    }
+  },
+  {
+    "tag": "life-demo-negative-b",
+    "kind": "experience",
+    "payload": {
+      "matter": "旧书修复",
+      "person": "life-demo-self",
+      "role": "接收者",
+      "source": "life-demo-negative",
+      "topic": "影像"
+    }
+  },
+  {
+    "id": "life-demo-paper",
+    "part": "diary",
+    "kind": "event",
+    "title": "在窗边比对纸纹",
+    "body": "沈师傅带许禾把两张样纸举到窗边，沿帘纹比对透光处，留下较薄的一张。",
+    "event": "旧书修复",
+    "origin": "observed",
+    "role": "normal",
+    "days": 6,
+    "hour": 9
+  },
+  {
+    "tag": "life-demo-paper-a",
+    "kind": "experience",
+    "payload": {
+      "matter": "旧书修复",
+      "person": "life-demo-restorer",
+      "role": "示范人",
+      "source": "life-demo-paper",
+      "topic": "修复"
+    }
+  },
+  {
+    "tag": "life-demo-paper-b",
+    "kind": "experience",
+    "payload": {
+      "matter": "旧书修复",
+      "person": "life-demo-student",
+      "role": "学习者",
+      "source": "life-demo-paper",
+      "topic": "研习"
+    }
+  },
+  {
+    "tag": "life-demo-teach",
+    "kind": "relation",
+    "payload": {
+      "evidence": [
+        "life-demo-paper"
+      ],
+      "label": "指导",
+      "left": "life-demo-restorer",
+      "matter": "旧书修复",
+      "right": "life-demo-student",
+      "symmetric": false
+    }
+  },
+  {
+    "id": "life-demo-promise",
+    "part": "contacts",
+    "kind": "promise",
+    "title": "答应带一册练习本",
+    "body": "沈师傅说，下次义课会带一本练习册，让大家先在旧纸上练手。",
+    "event": "书坊义课",
+    "origin": "stated",
+    "role": "duty",
+    "days": 2,
+    "hour": 15
+  },
+  {
+    "tag": "life-demo-promise-card",
+    "kind": "contact_item",
+    "payload": {
+      "matter": "书坊义课",
+      "person": "life-demo-restorer",
+      "source": "life-demo-promise"
+    }
+  },
+  {
+    "id": "life-demo-lesson",
+    "part": "diary",
+    "kind": "event",
+    "title": "示范怎样托住书脊",
+    "body": "义课开始，沈师傅把书打开到合适的角度，许禾在书脊两侧垫上软枕。",
+    "event": "书坊义课",
+    "origin": "observed",
+    "role": "normal",
+    "days": 1,
+    "hour": 10
+  },
+  {
+    "tag": "life-demo-lesson-a",
+    "kind": "experience",
+    "payload": {
+      "matter": "书坊义课",
+      "person": "life-demo-restorer",
+      "role": "主讲人",
+      "source": "life-demo-lesson",
+      "topic": "授课"
+    }
+  },
+  {
+    "tag": "life-demo-lesson-b",
+    "kind": "experience",
+    "payload": {
+      "matter": "书坊义课",
+      "person": "life-demo-student",
+      "role": "协助者",
+      "source": "life-demo-lesson",
+      "topic": "研习"
+    }
+  },
+  {
+    "id": "life-demo-sample",
+    "part": "diary",
+    "kind": "event",
+    "title": "试作一页补纸",
+    "body": "沈师傅将补纸贴在练习页边缘。我记下接缝的宽度，留到明天再看。",
+    "event": "旧书修复",
+    "origin": "observed",
+    "role": "normal",
+    "days": 1,
+    "hour": 14
+  },
+  {
+    "tag": "life-demo-sample-a",
+    "kind": "experience",
+    "payload": {
+      "matter": "旧书修复",
+      "person": "life-demo-restorer",
+      "role": "修复人",
+      "source": "life-demo-sample",
+      "topic": "修复"
+    }
+  },
+  {
+    "tag": "life-demo-sample-b",
+    "kind": "experience",
+    "payload": {
+      "matter": "旧书修复",
+      "person": "life-demo-self",
+      "role": "记录人",
+      "source": "life-demo-sample",
+      "topic": "修复"
+    }
+  },
+  {
+    "id": "life-demo-check",
+    "part": "diary",
+    "kind": "event",
+    "title": "晨检补纸接缝",
+    "body": "接缝干后平整。沈师傅用侧光复查，许禾把检查结果添进修复簿。",
+    "event": "旧书修复",
+    "origin": "observed",
+    "role": "normal",
+    "days": 0,
+    "hour": 9
+  },
+  {
+    "tag": "life-demo-check-a",
+    "kind": "experience",
+    "payload": {
+      "matter": "旧书修复",
+      "person": "life-demo-restorer",
+      "role": "复核人",
+      "source": "life-demo-check",
+      "topic": "修复"
+    }
+  },
+  {
+    "tag": "life-demo-check-b",
+    "kind": "experience",
+    "payload": {
+      "matter": "旧书修复",
+      "person": "life-demo-student",
+      "role": "记录人",
+      "source": "life-demo-check",
+      "topic": "研习"
+    }
+  },
+  {
+    "id": "life-demo-guess",
+    "part": "library",
+    "kind": "hypothesis",
+    "title": "每次都会等到次日再检查吗？",
+    "body": "只有今天这一次记录。换一种纸、换一个季节，还需再问。",
+    "event": "旧书修复",
+    "origin": "inferred",
+    "role": "normal",
+    "paths": [
+      [
+        "life-demo-check"
+      ]
+    ],
+    "days": 0,
+    "hour": 11
+  },
+  {
+    "tag": "life-demo-guess-card",
+    "kind": "contact_item",
+    "payload": {
+      "matter": "旧书修复",
+      "person": "life-demo-restorer",
+      "source": "life-demo-guess"
+    }
+  },
+  {
+    "id": "life-demo-scan",
+    "part": "diary",
+    "kind": "event",
+    "title": "两位沈青核对缺页影像",
+    "body": "修复师沈青拿出原书，摄影志愿者沈青调亮扫描图。我将二人核对出的半枚印章位置记入交接簿。",
+    "event": "旧书修复",
+    "origin": "observed",
+    "role": "normal",
+    "days": 0,
+    "hour": 15
+  },
+  {
+    "tag": "life-demo-scan-a",
+    "kind": "experience",
+    "payload": {
+      "matter": "旧书修复",
+      "person": "life-demo-restorer",
+      "role": "校核人",
+      "source": "life-demo-scan",
+      "topic": "修复"
+    }
+  },
+  {
+    "tag": "life-demo-scan-b",
+    "kind": "experience",
+    "payload": {
+      "matter": "旧书修复",
+      "person": "life-demo-photo",
+      "role": "摄影人",
+      "source": "life-demo-scan",
+      "topic": "影像"
+    }
+  },
+  {
+    "tag": "life-demo-scan-c",
+    "kind": "experience",
+    "payload": {
+      "matter": "旧书修复",
+      "person": "life-demo-self",
+      "role": "记录人",
+      "source": "life-demo-scan",
+      "topic": "记录"
+    }
+  },
+  {
+    "tag": "life-demo-pair",
+    "kind": "relation",
+    "payload": {
+      "evidence": [
+        "life-demo-scan"
+      ],
+      "label": "合作",
+      "left": "life-demo-restorer",
+      "matter": "旧书修复",
+      "right": "life-demo-photo",
+      "symmetric": true
+    }
+  },
+  {
+    "tag": "life-demo-scan-card",
+    "kind": "contact_item",
+    "payload": {
+      "matter": "旧书修复",
+      "person": "life-demo-restorer",
+      "source": "life-demo-scan"
+    }
+  },
+  {
+    "filing": {
+      "collections": [
+        "书坊/古籍修复"
+      ],
+      "objects": [
+        {
+          "id": "demo-book",
+          "name": "《花木记》"
+        }
+      ],
+      "purposes": [
+        "交接"
+      ],
+      "session": {
+        "id": "demo-day1",
+        "name": "修复例会"
+      },
+      "tags": []
+    },
+    "source": "life-demo-book"
+  },
+  {
+    "filing": {
+      "collections": [
+        "书坊/影像资料"
+      ],
+      "objects": [
+        {
+          "id": "demo-film",
+          "name": "卷二底片"
+        }
+      ],
+      "purposes": [
+        "溯源"
+      ],
+      "session": {
+        "id": "demo-day1",
+        "name": "修复例会"
+      },
+      "tags": []
+    },
+    "source": "life-demo-negative"
+  },
+  {
+    "filing": {
+      "collections": [
+        "书坊/古籍修复",
+        "教学/修复示范"
+      ],
+      "objects": [
+        {
+          "id": "demo-paper",
+          "name": "补纸样片"
+        }
+      ],
+      "purposes": [
+        "教学"
+      ],
+      "session": {
+        "id": "demo-day1",
+        "name": "修复例会"
+      },
+      "tags": []
+    },
+    "source": "life-demo-paper"
+  },
+  {
+    "filing": {
+      "collections": [
+        "教学/修复示范"
+      ],
+      "objects": [
+        {
+          "id": "demo-book",
+          "name": "《花木记》"
+        }
+      ],
+      "purposes": [
+        "教学"
+      ],
+      "session": {
+        "id": "demo-class",
+        "name": "书坊义课"
+      },
+      "tags": []
+    },
+    "source": "life-demo-lesson"
+  },
+  {
+    "filing": {
+      "collections": [
+        "书坊/古籍修复"
+      ],
+      "objects": [
+        {
+          "id": "demo-paper",
+          "name": "补纸样片"
+        }
+      ],
+      "purposes": [
+        "试验"
+      ],
+      "session": {
+        "id": "demo-day1",
+        "name": "修复例会"
+      },
+      "tags": []
+    },
+    "source": "life-demo-sample"
+  },
+  {
+    "filing": {
+      "collections": [
+        "书坊/古籍修复"
+      ],
+      "objects": [
+        {
+          "id": "demo-paper",
+          "name": "补纸样片"
+        }
+      ],
+      "purposes": [
+        "验收"
+      ],
+      "session": {
+        "id": "demo-day2",
+        "name": "修复例会"
+      },
+      "tags": [
+        "接缝"
+      ]
+    },
+    "source": "life-demo-check"
+  },
+  {
+    "filing": {
+      "collections": [
+        "书坊/古籍修复",
+        "书坊/影像资料"
+      ],
+      "objects": [
+        {
+          "id": "demo-book",
+          "name": "《花木记》"
+        },
+        {
+          "id": "demo-film",
+          "name": "卷二底片"
+        }
+      ],
+      "purposes": [
+        "验收",
+        "溯源"
+      ],
+      "session": {
+        "id": "demo-day2",
+        "name": "修复例会"
+      },
+      "tags": [
+        "印章"
+      ]
+    },
+    "source": "life-demo-scan"
+  }
+]

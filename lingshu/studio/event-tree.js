@@ -357,3 +357,6 @@ export async function mountEvents(c) {
     };
   }
 }
+
+// 编译桌面版时共用同一份状态、分支、操作与拒绝原因。
+export { groups, labels, effects, method, stages, verbs, relations, incoming, phases, registration, errors, gaps };

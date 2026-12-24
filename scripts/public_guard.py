@@ -56,6 +56,11 @@ def dsh_files():
 
 DSH_FILES = dsh_files()
 
+# 仅允许选样的四个文本源文件。成品、浏览器缓存和截图不在公开清单内。
+DESIGN_FILES = frozenset(
+    "docs/design/" + name for name in ("concept.html", "style.css", "preview.js", "render.mjs")
+)
+
 # Exact, manually reviewed capture of Session.practice(). No blanket image
 # exception. The PNG contains only IHDR/IDAT/IEND chunks and no metadata.
 ATLAS_CAPTURE = "docs/memory-atlas.png"
@@ -87,7 +92,14 @@ def main():
             if p.is_symlink() or hashlib.sha256(p.read_bytes()).hexdigest() != ATLAS_SHA256:
                 errors.append((rel, "unreviewed_capture"))
             continue
-        if p.suffix not in TEXT_SUFFIXES and p.name not in {"LICENSE", ".gitignore", ".gitattributes"} and rel not in DSH_FILES and rel not in STUDIO_FILES:
+        # 原生工程只开放规定目录内的 Rust 源码和依赖锁，继续执行下方的内容和隐私检查。
+        native = rel in {
+            "native/Cargo.lock", "native/build.rs", "native/installer/windows.nsi",
+            "scripts/build_native.ps1", "scripts/verify_native_setup.ps1",
+        } or re.fullmatch(
+            r"native/(?:src|tests)/(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*[.]rs", rel
+        )
+        if not native and p.suffix not in TEXT_SUFFIXES and p.name not in {"LICENSE", ".gitignore", ".gitattributes"} and rel not in DSH_FILES and rel not in STUDIO_FILES and rel not in DESIGN_FILES:
             errors.append((rel, "unapproved_file_type"))
             continue
         text = p.read_text(encoding="utf-8")

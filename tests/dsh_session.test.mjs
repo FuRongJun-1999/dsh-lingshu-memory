@@ -11,6 +11,37 @@ import { join } from "node:path";
 import { attach, connect } from "../scripts/dsh_session.mjs";
 import { legacyConflict, mount, provide } from "../lingshu/adapters/dsh_plugin.mjs";
 import { mountHost } from "../lingshu/adapters/dsh_host.mjs";
+import { apply as loadBundle } from "../scripts/dsh_npm/index.mjs";
+import { run as runBundle } from "../scripts/dsh_npm/bridge.mjs";
+import { fileURLToPath } from "node:url";
+
+test("npm 插件拒绝旧解释器、额外配置和相对程序路径", async () => {
+  const base = { dshRoot: tmpdir(), bindingFile: join(tmpdir(), "sample.lsbind"),
+    bindingSha256: "a".repeat(64), write: false };
+  for (const extra of [{ python: process.execPath }, { binary: "lingshu.exe" },
+    { binary: process.execPath, other: true }]) {
+    await assert.rejects(loadBundle({}, { ...base, ...extra }), /invalid_config/);
+  }
+  await assert.rejects(runBundle("lingshu.exe", "check", tmpdir()), /invalid_binary/);
+  await assert.rejects(runBundle(process.execPath, "patch", tmpdir()), /invalid_binding/);
+  await assert.rejects(runBundle(process.execPath, "locate", tmpdir()), /invalid_mode/);
+});
+
+test("npm 命令只接受显式的原生程序、宿主目录和唯一绑定", () => {
+  const cli = fileURLToPath(new URL("../scripts/dsh_npm/cli.mjs", import.meta.url));
+  const invoke = (...args) => childProcess.spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
+  const help = invoke("--help");
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /--binary/);
+  assert.doesNotMatch(help.stdout, /--python|wheel/);
+  for (const args of [["check", "--python", process.execPath], ["check", "--binary", "relative"],
+    ["patch", "--binary", process.execPath], ["check", "--binary", process.execPath, "--binary", process.execPath]]) {
+    const result = invoke(...args, "--dsh-root", tmpdir());
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /--binary/);
+  }
+});
 
 /** 功能名：搭建可控的会话分派现场。适用条件：使用合成会话、工具表和授权映射。
  * 子功能：模拟直连或插件的启动、原生命令、撤下工具和释放连接的时点及错误。不适用条件：真实 DSH 另做本机联调。 */
@@ -63,6 +94,9 @@ function fixture(options = {}) {
     plugin(_, config) {
       if (!config) return { dispose() {} };
       ++opened;
+      assert.equal(config.command, process.execPath);
+      assert.equal(config.args[0], "dsh-mcp");
+      assert.equal(config.args[1], "--home");
       options.open?.(config.args);
       this.journal = config.args[config.args.indexOf("--session") + 1];
       const pending = Promise.resolve(options.start?.());
@@ -82,9 +116,9 @@ function fixture(options = {}) {
     } };
   }
   const manager = options.host ? mountHost(ctx, { Context }, options.host) : options.plugin ? mount(ctx, { Context }, {
-    python: process.execPath, write: options.write,
+    binary: process.execPath, write: options.write,
   }) : attach(ctx, { Context }, {
-    resolve: agent => grants.get(agent), limit: options.limit ?? 8, python: "python",
+    resolve: agent => grants.get(agent), limit: options.limit ?? 8, binary: process.execPath,
     managed: options.managed, indexed: options.indexed, write: options.write, autoFile: options.autoFile,
     onReview: options.onReview, requireIssued: options.requireIssued, legacy: options.legacy, records: options.records,
   });
@@ -666,6 +700,17 @@ test("安装插件仅在准入后按唯一主题召回，普通查证与核准�
   assert.deepEqual(f.warnings, ["lingshu: recall unavailable"]);
 });
 
+test("新宿主的根工具和底层注册也会触发冲突检查", () => {
+  const ctx = { tools: {
+    getAll: agent => agent?.extra ?? [],
+    names: agent => ({ known: new Set(agent?.registered ?? []) }),
+  } };
+  assert.equal(legacyConflict(ctx), false);
+  assert.ok(legacyConflict(ctx, { extra: [{ name: "mcp__old__cg" }] }));
+  assert.ok(legacyConflict(ctx, { registered: ["mdcg_recall"] }));
+  assert.throws(() => legacyConflict({ tools: {} }), /legacy_conflict/);
+});
+
 test("安装插件拒绝旧工具共表、同号对象、过期授权和隐式写入", async t => {
   assert.throws(() => fixture({ plugin: true, prior: [{ name: "mcp__legacy__cg" }] }), /legacy_conflict/);
   const f = installed(t);
@@ -725,7 +770,7 @@ function localHost(t, answer = () => "allowed-once", options = {}) {
   const { account = "example", subject = "reader", session = "A" } = options;
   const raw = JSON.stringify({ account, format: "lingshu-dsh-binding/1", home,
     recordScope: "session:" + session, session, stamp, subject, write: false });
-  const host = { bindingFile: join(home, "private.lsbind"), python: process.execPath, write: false,
+  const host = { bindingFile: join(home, "private.lsbind"), binary: process.execPath, write: false,
     bindingSha256: createHash("sha256").update(raw).digest("hex") };
   writeFileSync(host.bindingFile, raw);
   const prompts = [], warnings = [];
@@ -1210,6 +1255,6 @@ test("0.3 按原生注册表检查全局与当前智能体，不回退到空表"
   assert.equal(legacyConflict({ tools }, agent), true);
   tools.getAll = () => [{ name: "stg" }];
   assert.equal(legacyConflict({ tools }), true);
-  for (const invalid of [{}, { getAll: () => null }])
+  for (const invalid of [{}, { getAll: () => null }, { getAll: () => [], names: () => ({}) }])
     assert.throws(() => legacyConflict({ tools: invalid }), /legacy_conflict/);
 });

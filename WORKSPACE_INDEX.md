@@ -8,6 +8,7 @@
 - docs: 架构、恢复、安全、迁移与ADR
 - framework: 纯参考模型与CCG兼容协议边界（无存储/认证）
 - lingshu: 本地记忆内核、可替换部件、存储适配器和中文工作台
+- native: Rust 记忆内核、松笺原生工作台与本机浏览器服务
 - sandbox_runtime: 显式隔离合成执行，不接生产
 - scripts: 规格、索引、合规和门禁工具
 - spec: 结构化契约真源与冻结锁

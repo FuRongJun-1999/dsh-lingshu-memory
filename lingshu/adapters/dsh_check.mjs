@@ -1,20 +1,21 @@
-/** 安装自检。仅由 dsh_bridge check 在临时用户目录内调用，不加载用户 profile。 */
+/** 安装自检。仅由 dsh-bridge check 在临时用户目录内调用，不加载用户 profile。 */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { toolDefinitions } from "./dsh_session.mjs";
 import * as plugin from "./dsh_plugin.mjs";
 
-const [root, python, home, stamp] = process.argv.slice(2);
+const [root, binary, home, stamp] = process.argv.slice(2);
 assert.equal(home, join(process.cwd(), "synthetic"));
 assert.equal(process.env.DSH_HOME, process.cwd());
 const prepared = JSON.parse(readFileSync(0, "utf8"));
 assert.equal(prepared.name, new URL("./dsh_host.mjs", import.meta.url).href);
 assert.equal(prepared.config.bindingFile, join(process.cwd(), "demo.lsbind"));
 assert.equal(prepared.config.dshRoot, root);
-assert.equal(prepared.config.python, python);
+assert.equal(prepared.config.binary, binary);
 const { Context, Session, beforePrompt, Prompt, Tools, Native } = await plugin.hostModules(root);
 const require = createRequire(join(root, "package.json"));
 /** 功能名：定位自检的宿主部件。适用条件：固定安装位置。
@@ -107,7 +108,7 @@ try {
     recordInput: false, handler: () => ({ kind: "success", text: "合成" }) });
   try {
     const prior = ctx.commands.find(undefined, "lingshu-review");
-    assert.throws(() => plugin.mount(ctx, {}, { python }), /command_conflict/);
+    assert.throws(() => plugin.mount(ctx, {}, { binary }), /command_conflict/);
     assert.equal(ctx.commands.find(undefined, "lingshu-review"), prior);
     assert.ok(!toolDefinitions(ctx.tools).some(t => t.name.startsWith("lingshu_")));
   } finally {
@@ -122,7 +123,7 @@ try {
       return ctx.on(event, ...args);
     },
   };
-  assert.throws(() => plugin.mount(partial, {}, { python }), /listener_failed/);
+  assert.throws(() => plugin.mount(partial, {}, { binary }), /listener_failed/);
   assert.ok(!ctx.commands.find(undefined, "lingshu-review"));
   assert.ok(!toolDefinitions(ctx.tools).some(t => t.name.startsWith("lingshu_")));
 
@@ -130,14 +131,14 @@ try {
    * 子功能：直接关闭后应回到原计数。不适用条件：替宿主卸载其他插件。 */
   const countHooks = () => ctx.fiber?.getEffects?.().filter(e => e.label === "lingshu.dispatch").length;
   const before = countHooks();
-  const direct = plugin.mount(ctx, {}, { python });
+  const direct = plugin.mount(ctx, {}, { binary });
   if (before !== undefined) assert.equal(countHooks(), before + 1);
   await direct.close();
   assert.equal(countHooks(), before);
   assert.ok(!ctx.commands.find(undefined, "lingshu-review"));
   assert.ok(!toolDefinitions(ctx.tools).some(t => t.name.startsWith("lingshu_")));
 
-  const entry = ctx.plugin(plugin, { dshRoot: root, python, write: true });
+  const entry = ctx.plugin(plugin, { dshRoot: root, binary, write: true });
   fibers.push(entry);
   await entry;
   const writer = await actor("writer"), judge = await actor("reviewer"), other = await actor("other");
@@ -204,7 +205,18 @@ try {
   assert.ok(!ctx.commands.list(judge).some(c => c.name === "lingshu-review"));
 
   // 第二次加载只使用命令行生成的条目，宿主不再编写绑定代码。
-  const installed = ctx.plugin(await import(prepared.name), prepared.config);
+  const adapter = await import(prepared.npmEntry ?? prepared.name);
+  if (prepared.npmEntry) {
+    // 使用临时账户核对本地补丁，并确认权限被调换时不能加载插件。
+    const cli = fileURLToPath(new URL("./cli.mjs", prepared.npmEntry));
+    const patch = JSON.parse(execFileSync(process.execPath, [cli, "patch", "--binary", binary,
+      "--dsh-root", root, "--binding", prepared.config.bindingFile],
+    { shell: false, windowsHide: true, timeout: 25000, encoding: "utf8" }));
+    assert.deepEqual(patch, [{ id: "furongjun1999-dsh-memory-v1", disabled: false, config: prepared.config }]);
+    await assert.rejects(adapter.apply(ctx, { ...prepared.config, write: !prepared.config.write }), /binding_rejected/);
+    await assert.rejects(adapter.apply(ctx, { ...prepared.config, bindingSha256: "0".repeat(64) }), /binding_rejected/);
+  }
+  const installed = ctx.plugin(adapter, prepared.config);
   fibers.push(installed);
   await installed;
   assert.equal(ctx.lingshu.bind, undefined);

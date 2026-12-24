@@ -641,3 +641,5 @@ export async function mountWork(c) {
   draw(c);
   c.watch();
 }
+
+export { labels, gaps, reasons, groups, positive, statuses };

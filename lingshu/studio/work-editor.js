@@ -1,6 +1,18 @@
 import { esc as h, icon as i } from './icons.js';
 import { editPlan, assess, sample, errors as planErrors } from './plan-editor.js';
 
+export const bookExample = {
+  purpose: '避免把包装重量当成样书件数',
+  next: '按独立包装复点，并交回清点单',
+  needs: [
+    { role: 'fact', id: 'book-count' },
+    { role: 'rule', id: 'book-rule' },
+  ],
+  candidates: [
+    { kind: 'person', name: '林青', skill: '到场清点' },
+    { kind: 'agent', name: '核对助手', skill: '比对两张清单的差异' },
+  ],
+};
 export const roles = { person: '协作者', program: '程序', agent: '子代理', workflow: '工作流' };
 export const needs = { fact: '现场实录', rule: '方法原件', measure: '数量验收', sample: '样件验收', trial: '初测通过', repeat: '双人复测通过' };
 export const errors = {
@@ -118,20 +130,7 @@ export function editBrief(c) {
   const example = c.demo && w.task.id === 'book-proof';
   const brief =
     w.brief ||
-    (example
-      ? {
-          purpose: '避免把包装重量当成样书件数',
-          next: '按独立包装复点，并交回清点单',
-          needs: [
-            { role: 'fact', id: 'book-count' },
-            { role: 'rule', id: 'book-rule' },
-          ],
-          candidates: [
-            { kind: 'person', name: '林青', skill: '到场清点' },
-            { kind: 'agent', name: '核对助手', skill: '比对两张清单的差异' },
-          ],
-        }
-      : {});
+    (example ? bookExample : {});
   const owners = [...new Set(c.data.items.map((item) => item.owner).filter(Boolean))];
   c.showPanel(
     c.panelHead(active ? '调整工作记忆' : '固定当前任务') +

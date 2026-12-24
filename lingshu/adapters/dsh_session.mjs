@@ -93,7 +93,7 @@ function useIndex(write, managed, indexed, autoFile, records, requireIssued, leg
  * 不适用条件：不向全局工具表注册，不接受模型提供的身份，不撤销已经提交的写入。
  */
 export async function connect({ Context, Session, beforePrompt = [], Prompt, Tools, Native, Mcp },
-                              { sessions, bound, authorize, python, home, journal, write = false,
+                              { sessions, bound, authorize, binary, home, journal, write = false,
                                 scopeHome, domain, readScopes, managed = false, account, subject,
                                 indexed = false, autoFile = false, writerRole, reviewScope, requireIssued = false, legacy,
                                records = false, recordScope }) {
@@ -159,8 +159,8 @@ export async function connect({ Context, Session, beforePrompt = [], Prompt, Too
       await fiber;
     }
     const connection = inner.plugin(Mcp, {
-      transport: "stdio", serverName: "lingshu", command: python,
-      args: ["-I", "-B", "-m", "lingshu.dsh_mcp", "--home", home,
+      transport: "stdio", serverName: "lingshu", command: binary,
+      args: ["dsh-mcp", "--home", home,
              "--session", journal ?? id, ...publications, ...cues, ...(write === true ? [records ? "--record-write" : "--write"] : [])],
       startupTimeoutMs: 15000, toolCallTimeoutMs: 10000,
       closeTimeoutMs: 4000, failOnStartupError: true,
@@ -254,7 +254,7 @@ function turnRequest(grant, input) {
  * 子功能：延迟连接，同一智能体复用。原生工具和宿主附加注册共用一次装配，失败或卸载时逆序回收。
  * 不适用条件：不从工具参数、标题、快照或最近使用的会话推断身份。
  */
-export function attach(ctx, modules, { python, resolve, write = false, limit = 8, managed = false,
+export function attach(ctx, modules, { binary, resolve, write = false, limit = 8, managed = false,
                                        indexed = false, autoFile = false, onReview, requireIssued = false, legacy, records = false },
                        install) {
   if (typeof requireIssued !== "boolean" || (requireIssued && !managed)) throw new Error("invalid_access");
@@ -335,7 +335,7 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
       entry = { grant };
       active.set(agent, entry);
       entry.ready = connect(modules, {
-        sessions: ctx.sessions, bound: grant.session, python, home: grant.home,
+        sessions: ctx.sessions, bound: grant.session, binary, home: grant.home,
         managed, requireIssued, legacy, account: grant.account, subject: grant.subject,
         records, recordScope: grant.recordScope,
         reviewScope: managed ? grant.reviewScope : undefined,
@@ -525,12 +525,15 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
 }
 
 /** 功能名：按可见范围取得宿主工具表。适用条件：DSH 0.2 的 definitions 或 0.3 的 getAll。
- * 子功能：同时供装载和会话内冲突检测，接口缺失时拒绝继续。
+ * 子功能：合并可见工具和底层注册名称，装载及会话检查都拒绝缺失或畸形的工具表。
  * 不适用条件：绕过宿主注册表、假设查不到的工具列表为空。 */
 export function toolDefinitions(tools, agent) {
   const list = tools?.getAll ?? tools?.definitions;
   if (typeof list !== "function") throw new Error("legacy_conflict");
   const result = list.call(tools, agent);
   if (!Array.isArray(result)) throw new Error("legacy_conflict");
-  return result;
+  if (!tools.getAll || typeof tools.names !== "function") return result;
+  const known = tools.names(agent)?.known;
+  if (!known || typeof known[Symbol.iterator] !== "function") throw new Error("legacy_conflict");
+  return [...result, ...Array.from(known, name => ({ name }))];
 }

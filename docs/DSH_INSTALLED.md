@@ -2,7 +2,7 @@
 
 适用于在独立环境里核对受管记忆的读写、主动调阅与人工复核。需要已签发的账户和能认证当前智能体的宿主。自检自建临时账户，不需要提供真实资料。全程保留旧库和日常配置。
 
-## 1.0.7 候选的宿主范围
+## 松笺原生候选的宿主范围
 
 | DSH | Node | 接入方式 |
 | --- | --- | --- |
@@ -13,9 +13,11 @@
 
 **怎样核验**　在每套环境分别运行下方 `check`，用空白 profile 确认插件默认禁用。显式载入只读配置后，未连接时读取应失败，执行 `/lingshu-connect` 并允许一次后可读。换会话和断开后均须拒绝。检查每一步的实际结果，宿主进程退出码为零不足以证明插件已加载。
 
-**本机结果**　Windows、Node 24.22.3、Python 3.12，两个版本的安装版自检和最小命令行 profile 均走通了上述路径。使用合成账户和离线固定回复。自检另覆盖授权写入、核准后的主动调阅和撤回。结果不包含现役配置、真实资料迁入或其他 DSH 版本。
+**原生候选**　安装与试用见[松笺 Windows 说明](NATIVE_STUDIO.md)。直接加载和 npm 加载都固定安装目录下的 `lingshu.exe`，旧 `python` 配置不能混用。新建受信任的测试 profile，保留现役配置。以下命令在 PowerShell 7 中运行。
 
-**本地组包**　在仓库根目录用可信环境执行下列命令。`scripts/dsh_npm` 为模板，组装时会核对 wheel 和源码，并写入摘要。使用新的输出目录，不会发布或安装。
+**旧版对照记录**　Windows、Node 24.22.3、Python 3.12，两个版本的安装版自检和最小命令行 profile 均走通了上述路径。使用合成账户和离线固定回复。自检另覆盖授权写入、核准后的主动调阅和撤回。结果不包含现役配置、真实资料迁入或其他 DSH 版本。
+
+**本地组包**　在仓库根目录用可信环境执行下列命令。维护者用 Python 离线核对对照 wheel 和源码，组装时输出对照包摘要。npm 包仅含 JavaScript 入口、默认禁用的配置、清单、说明和许可证。使用新的输出目录，不会发布或安装。
 
 ```powershell
 $Out = Join-Path ([IO.Path]::GetTempPath()) ("lingshu-pack-" + [guid]::NewGuid())
@@ -30,26 +32,24 @@ npm pack --offline --ignore-scripts --pack-destination $Out "$Out/plugin"
 
 缺少账户授权时，请先由持有人阅读[本机授权台操作说明](LOCAL_ACCESS.md)。签发只设定可用上限，连接审批另做。已登记执行人的账户要让模型写入，应登记 AI 或程序执行人。人类复核账号不能作为模型写入通道。每次换版都需要重新准备绑定文件并确认连接。
 
-在仓库根目录用 Python 3.11 或更新版本创建独立虚拟环境。以下示例用 PowerShell，`$DshRoot` 指向受信任的 DSH 安装根目录，里面有 `package.json` 和本机安装的 `@deepseek-ai` 依赖。选用能运行该版 DSH 的 Node。
+使用[已安装的松笺](NATIVE_STUDIO.md)。`$DshRoot` 指向受信任的 DSH 根目录，其中须有 `package.json` 和已安装的 `node_modules/@deepseek-ai/dsh`。选用能运行该版 DSH 的 Node。
 
 ```powershell
-$Venv = Join-Path ([IO.Path]::GetTempPath()) ("lingshu-" + [guid]::NewGuid())
-python -m venv $Venv
-$Py = Join-Path $Venv "Scripts/python.exe"
-& $Py -m pip install ".[codex]"
+$Bin = (Resolve-Path "$env:LOCALAPPDATA\Programs\灵枢\lingshu.exe").Path
 $DshRoot = (Resolve-Path -LiteralPath "本机的 DSH 安装根目录").Path
-& $Py -I -B -m lingshu.dsh_bridge check --dsh-root $DshRoot
-& $Py -I -B -m lingshu.dsh_bridge profile --dsh-root $DshRoot
+& $Bin dsh-bridge check --dsh-root $DshRoot
+if ($LASTEXITCODE) { throw "原生试接失败" }
+& $Bin dsh-bridge profile --dsh-root $DshRoot
 ```
 
-- `-I` 不会从当前源码目录或 `PYTHONPATH` 找包。若出现 `ModuleNotFoundError`，先检查启动用的同一解释器能否执行 `-I -B -m lingshu.dsh_mcp --help`，再检查 `.[codex]` 中的 MCP 依赖。**当前接入文件随这版源码构建的安装包交付**，仅看版本号不能判断早期下载包是否具备入口。
+- 通过 npm 试接时，先按[本机插件说明](../scripts/dsh_npm/README.md)在独立目录安装已核对的本地包，再运行 `node $CLI check --binary $Bin --dsh-root $DshRoot`。这条路径还会加载实际 npm 入口、核对配置补丁并拒绝误改的权限和摘要。不要同时加载两种入口。
 - `check` 使用全新的本地用户目录、原生会话、工具执行器、智能体循环、命令注册表和标准流客户端。模型端只给固定答复，不装载用户配置。自检在临时账户中模拟人工提交，演练结束后注销工具和命令。成功时返回 `status=PASS`、`synthetic=true` 和 `activation=BLOCK`。失败时不要接日常资料。
 - `profile` 只生成一个条目，不安装到宿主、不写配置、不选择用户。示意如下。按现场输出使用文件地址，保留空格及中文的地址转义。
 
 ```json
 {
   "name": "file:///opt/trial/lingshu/adapters/dsh_plugin.mjs",
-  "config": {"dshRoot": "/opt/dsh", "python": "/opt/trial/bin/python", "write": false}
+  "config": {"dshRoot": "/opt/dsh", "binary": "/opt/trial/lingshu/lingshu", "write": false}
 }
 ```
 
@@ -72,7 +72,7 @@ $DshRoot = (Resolve-Path -LiteralPath "本机的 DSH 安装根目录").Path
 
 ```powershell
 $Binding = Join-Path $Private "trial.lsbind"
-& $Py -I -B -m lingshu.dsh_bridge prepare --dsh-root $DshRoot --binding $Binding `
+& $Bin dsh-bridge prepare --dsh-root $DshRoot --binding $Binding `
     --home $HomeDir --account demo --subject author --session s --scope session:s
 ```
 
@@ -80,12 +80,12 @@ $Binding = Join-Path $Private "trial.lsbind"
 - 只选择一个 `session:会话`、`self:主体`、`project:项目` 或 `shared:组`。实际 DSH 会话编号必须与登记会话一致。没有通配、自动新建身份、凭同一主体认领另一个会话或从旧记录反推授权。会话号相同仍需再次确认。
 - 默认只开 `lingshu_read`、`lingshu_get`、`lingshu_history`、`lingshu_next`。确需写入时，持有人另在 `prepare` 末尾加完整的 `--write`，须具备该范围写权，才会再登记 `lingshu_write`、`lingshu_edit`、`lingshu_withdraw`。单改条目中的 `write` 会被拒绝。新增和订正均为未验证。
 - 重新查看同一文件的条目用 `profile --dsh-root $DshRoot --binding $Binding`。文件摘要与签发版本分别核对，文件变化、丢失或重新签发后不要补抄摘要，应先核实原因。需要更换连接条件时，另建文件并重新装配。单独的 `profile` 不指定绑定文件会生成下节的编程入口。
-- 只把输出的条目交给**独立的宿主环境**。条目中的 `bindingFile`、`bindingSha256` 固定本机文件和内容，`python` 指向这次安装的解释器。不要将路径、会话、主体或签发版作为工具参数。不要让模型自行添加或重写条目。此命令不修改用户的 DSH 配置。
+- 只把输出的条目交给**独立的宿主环境**。条目中的 `bindingFile`、`bindingSha256` 固定本机文件和内容，`binary` 指向本次核对的原生程序。不要将路径、会话、主体或签发版作为工具参数。不要让模型自行添加或重写条目。此命令不修改用户的 DSH 配置。
 
 传给 `ctx.loader.create` 的是单个条目。这两个 DSH 版本的 `cordis.patch.yml` 顶层则是补丁数组。若要核对一份**全新、无旧工具的隔离配置**，以下 PowerShell 只向终端输出增加一个条目的数组，不写文件。保留实际输出中的路径和摘要。不要用它覆盖已有配置。
 
 ```powershell
-$Result = & $Py -I -B -m lingshu.dsh_bridge profile --dsh-root $DshRoot --binding $Binding
+$Result = & $Bin dsh-bridge profile --dsh-root $DshRoot --binding $Binding
 if ($LASTEXITCODE -ne 0) { throw "未能复核连接条件" }
 $Entry = $Result | ConvertFrom-Json
 $Row = @{ id = "lingshu-local"; name = $Entry.name; config = $Entry.config }
@@ -185,9 +185,9 @@ ctx.lingshu.bind(agent, {
 公共发布库使用独立工作台账本，不能在受管 `Records` 的 `recordScope` 中填 `public`。如需单独试验，先为不同用途选择两个全新本地绝对目录。以下命令只适用于隔离的静态通道，显式初始化会创建缺失的父目录，拒绝覆盖已有目标。
 
 ```text
-python -I -B -m lingshu.dsh_mcp --init --home PRIVATE --session demo
-python -I -B -m lingshu.dsh_mcp --init-scope public --home PUBLISHED --domain site
-python -I -B -m lingshu.dsh_mcp --home PRIVATE --session demo --scope-home PUBLISHED --domain site --read-scope public
+& $Bin dsh-mcp --init --home PRIVATE --session demo
+& $Bin dsh-mcp --init-scope public --home PUBLISHED --domain site
+& $Bin dsh-mcp --home PRIVATE --session demo --scope-home PUBLISHED --domain site --read-scope public
 ```
 
 宿主对应 `Channel(private_home, "demo", scope_home=published_home, domain="site", scopes=("public",))`。只有获得公开域读取授权时才附带该通道。两种存储不会互相复制。
@@ -200,7 +200,7 @@ python -I -B -m lingshu.dsh_mcp --home PRIVATE --session demo --scope-home PUBLI
 
 **连接提示复验**　Windows 上用 DSH 0.2.2-rc.5 和合成账户连续运行安装版 `check` 三次。每次均验证 `never` 当场提示、恢复 `ask` 不自动补发、拒绝后可查原因，以及策略通知、运行时提醒和用户原话同轮时只发起一次审批。调度测试 39 项通过，另覆盖超时、审批中改变策略、同编号重建会话和迟到答复。未操作现役会话。
 
-**验证方式**　在干净虚拟环境安装本次构建的包，按首节运行 `check`。源码目录另跑 `node --unhandled-rejections=strict --test tests/dsh_session.test.mjs` 和 `python -B -m unittest discover -s tests -p test_dsh_installed.py`。原生自检用固定回答，覆盖未绑定、隔会话误读、写重试、核准前后、无关输入、撤回、撤权、关页和卸载。可用 `profile` 输出在独立 Cordis 环境通过 `await ctx.loader.create(entry)` 和 `await ctx.loader.await()` 装配，退出时对返回的编号调用 `await ctx.loader.remove(id)`。
+**验证方式**　在独立目录安装本次构建的松笺，按首节运行 `check`。源码目录另跑 `node --unhandled-rejections=strict --test tests/dsh_session.test.mjs` 和 `python -B -m unittest discover -s tests -p test_dsh_installed.py`。原生自检用固定回答，覆盖未绑定、隔会话误读、写重试、核准前后、无关输入、撤回、撤权、关页和卸载。可用 `profile` 输出在独立 Cordis 环境通过 `await ctx.loader.create(entry)` 和 `await ctx.loader.await()` 装配，退出时对返回的编号调用 `await ctx.loader.remove(id)`。
 
 **原生连接复验**　`check` 还会使用第二个条目。插件内部完成绑定，合成应答者先拒绝，再在重新申请后同意。用户原话无法代替斜杠命令。核对无权写入、默认只读、改派、过期、旧工具晚加载和审批中断开可运行上述两组专项测试。若已具备原生加载器，可在隔离环境通过 `ctx.loader.create` 载入 `prepare` 输出并按第 2 步复验。只在合成环境模拟审批。
 
