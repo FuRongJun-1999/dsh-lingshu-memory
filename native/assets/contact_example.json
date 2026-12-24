@@ -1,0 +1,299 @@
+[
+  {
+    "tag": "contact-demo-curator",
+    "kind": "person",
+    "payload": {
+      "aliases": [
+        "林老师"
+      ],
+      "caption": "策展人",
+      "name": "林舟"
+    }
+  },
+  {
+    "tag": "contact-demo-photo",
+    "kind": "person",
+    "payload": {
+      "aliases": [],
+      "caption": "摄影师",
+      "name": "季青"
+    }
+  },
+  {
+    "tag": "contact-demo-design",
+    "kind": "person",
+    "payload": {
+      "aliases": [],
+      "caption": "设计师",
+      "name": "周禾"
+    }
+  },
+  {
+    "tag": "contact-demo-print",
+    "kind": "person",
+    "payload": {
+      "aliases": [],
+      "caption": "印刷联络",
+      "name": "夏遥"
+    }
+  },
+  {
+    "tag": "contact-demo-venue",
+    "kind": "person",
+    "payload": {
+      "aliases": [],
+      "caption": "场地协调",
+      "name": "陈砚"
+    }
+  },
+  {
+    "tag": "contact-demo-volunteer",
+    "kind": "person",
+    "payload": {
+      "aliases": [
+        "小舟"
+      ],
+      "caption": "志愿者",
+      "name": "林舟"
+    }
+  },
+  {
+    "id": "contact-demo-invite",
+    "part": "diary",
+    "kind": "event",
+    "title": "布展拍摄邀请",
+    "body": "策展人林舟邀请季青拍摄星河展览的布展过程。",
+    "event": "星河展览",
+    "origin": "observed",
+    "role": "normal"
+  },
+  {
+    "tag": "contact-demo-link-invite",
+    "kind": "relation",
+    "payload": {
+      "evidence": [
+        "contact-demo-invite"
+      ],
+      "label": "邀请",
+      "left": "contact-demo-curator",
+      "matter": "星河展览",
+      "right": "contact-demo-photo",
+      "symmetric": false
+    }
+  },
+  {
+    "id": "contact-demo-layout",
+    "part": "diary",
+    "kind": "event",
+    "title": "一起排展签",
+    "body": "林舟和周禾合作排版，给每张照片留出两行说明。",
+    "event": "星河展览",
+    "origin": "observed",
+    "role": "normal"
+  },
+  {
+    "tag": "contact-demo-link-layout",
+    "kind": "relation",
+    "payload": {
+      "evidence": [
+        "contact-demo-layout"
+      ],
+      "label": "合作",
+      "left": "contact-demo-curator",
+      "matter": "星河展览",
+      "right": "contact-demo-design",
+      "symmetric": true
+    }
+  },
+  {
+    "id": "contact-demo-review",
+    "part": "diary",
+    "kind": "event",
+    "title": "组照说明缺少日期",
+    "body": "林舟审阅季青提交的组照说明，圈出两处缺失的拍摄日期。",
+    "event": "星河展览",
+    "origin": "observed",
+    "role": "normal"
+  },
+  {
+    "tag": "contact-demo-link-review",
+    "kind": "relation",
+    "payload": {
+      "evidence": [
+        "contact-demo-review"
+      ],
+      "label": "审稿",
+      "left": "contact-demo-curator",
+      "matter": "星河展览",
+      "right": "contact-demo-photo",
+      "symmetric": false
+    }
+  },
+  {
+    "id": "contact-demo-order",
+    "part": "diary",
+    "kind": "event",
+    "title": "印制展签样张",
+    "body": "周禾委托夏遥印制一套展签样张。",
+    "event": "星河展览",
+    "origin": "observed",
+    "role": "normal"
+  },
+  {
+    "tag": "contact-demo-link-order",
+    "kind": "relation",
+    "payload": {
+      "evidence": [
+        "contact-demo-order"
+      ],
+      "label": "委托",
+      "left": "contact-demo-design",
+      "matter": "星河展览",
+      "right": "contact-demo-print",
+      "symmetric": false
+    }
+  },
+  {
+    "id": "contact-demo-visit",
+    "part": "diary",
+    "kind": "event",
+    "title": "展厅机位核对",
+    "body": "季青和陈砚在展厅对照机位图，确认拍摄时段。",
+    "event": "星河展览",
+    "origin": "observed",
+    "role": "normal"
+  },
+  {
+    "tag": "contact-demo-link-visit",
+    "kind": "relation",
+    "payload": {
+      "evidence": [
+        "contact-demo-visit"
+      ],
+      "label": "对接",
+      "left": "contact-demo-photo",
+      "matter": "星河展览",
+      "right": "contact-demo-venue",
+      "symmetric": true
+    }
+  },
+  {
+    "id": "contact-demo-sample",
+    "part": "diary",
+    "kind": "event",
+    "title": "样张送到展厅",
+    "body": "夏遥把首批展签样张交给了陈砚。",
+    "event": "星河展览",
+    "origin": "observed",
+    "role": "normal"
+  },
+  {
+    "tag": "contact-demo-link-sample",
+    "kind": "relation",
+    "payload": {
+      "evidence": [
+        "contact-demo-sample"
+      ],
+      "label": "送样",
+      "left": "contact-demo-print",
+      "matter": "星河展览",
+      "right": "contact-demo-venue",
+      "symmetric": false
+    }
+  },
+  {
+    "id": "contact-demo-book",
+    "part": "diary",
+    "kind": "event",
+    "title": "阅读小组的新书",
+    "body": "志愿者林舟向季青推荐了一本夜空摄影图册。",
+    "event": "阅读小组",
+    "origin": "observed",
+    "role": "normal"
+  },
+  {
+    "tag": "contact-demo-link-book",
+    "kind": "relation",
+    "payload": {
+      "evidence": [
+        "contact-demo-book"
+      ],
+      "label": "推荐",
+      "left": "contact-demo-volunteer",
+      "matter": "阅读小组",
+      "right": "contact-demo-photo",
+      "symmetric": false
+    }
+  },
+  {
+    "id": "contact-demo-profile",
+    "part": "contacts",
+    "kind": "profile",
+    "title": "林舟的分工",
+    "body": "林舟自述「我负责星河展览的选片和展签定稿。」",
+    "event": "星河展览",
+    "origin": "stated",
+    "role": "normal"
+  },
+  {
+    "id": "contact-demo-promise",
+    "part": "contacts",
+    "kind": "promise",
+    "title": "送印前交付展签",
+    "body": "林舟承诺在送印前把核对好的展签交给周禾。",
+    "event": "星河展览",
+    "origin": "stated",
+    "role": "duty"
+  },
+  {
+    "id": "contact-demo-hypothesis",
+    "part": "library",
+    "kind": "hypothesis",
+    "title": "林舟是否每次都核对日期？",
+    "body": "林舟可能会逐张核对拍摄日期。下次交稿时再确认。",
+    "event": "星河展览",
+    "origin": "inferred",
+    "role": "normal",
+    "paths": [
+      [
+        "contact-demo-review"
+      ]
+    ]
+  },
+  {
+    "tag": "contact-demo-card-profile",
+    "kind": "contact_item",
+    "payload": {
+      "matter": "星河展览",
+      "person": "contact-demo-curator",
+      "source": "contact-demo-profile"
+    }
+  },
+  {
+    "tag": "contact-demo-card-promise",
+    "kind": "contact_item",
+    "payload": {
+      "matter": "星河展览",
+      "person": "contact-demo-curator",
+      "source": "contact-demo-promise"
+    }
+  },
+  {
+    "tag": "contact-demo-card-event",
+    "kind": "contact_item",
+    "payload": {
+      "matter": "星河展览",
+      "person": "contact-demo-curator",
+      "source": "contact-demo-review"
+    }
+  },
+  {
+    "tag": "contact-demo-card-hypothesis",
+    "kind": "contact_item",
+    "payload": {
+      "matter": "星河展览",
+      "person": "contact-demo-curator",
+      "source": "contact-demo-hypothesis"
+    }
+  }
+]

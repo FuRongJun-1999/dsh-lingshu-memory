@@ -1,6 +1,18 @@
 import { esc as h, icon as i } from './icons.js';
 import { editPlan, assess, gaps, outcomes, kinds, errors } from './plan-editor.js';
 
+const options = {
+  important: '只看重要',
+  urgent: '只看紧急',
+  late: '已超时',
+  pending: '待处理',
+  undated: '待排日期',
+  gaps: '缺少条件',
+  check: '有验收单',
+  done: '已处理',
+  promise: '约定与承诺',
+  event: '日记事件',
+};
 const tabs = { month: '月历', agenda: '日程表', matrix: '四象限', tree: '工作树', handoff: '交接表' };
 const names = ['全部', '重要且紧急', '重要不紧急', '紧急不重要', '不重要不紧急'];
 const periods = {
@@ -404,18 +416,6 @@ function draw(c) {
 function controls(c) {
   const { root, state: s, data } = c;
   const events = [...new Set(data.items.map((r) => r.event))].sort();
-  const options = {
-    important: '只看重要',
-    urgent: '只看紧急',
-    late: '已超时',
-    pending: '待处理',
-    undated: '待排日期',
-    gaps: '缺少条件',
-    check: '有验收单',
-    done: '已处理',
-    promise: '约定与承诺',
-    event: '日记事件',
-  };
   root.innerHTML = `<div class="pl-tools">
     <div class="pl-tabs" aria-label="切换视图">${Object.entries(tabs)
       .map(([id, label]) => `<button data-tab="${id}">${label}</button>`)
@@ -625,3 +625,5 @@ export async function mountPlanner(c) {
   }
   c.watch(data.refresh);
 }
+
+export { options, tabs, names, periods, advice, kindsOfTime, weekdays };

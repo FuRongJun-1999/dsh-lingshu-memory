@@ -1,0 +1,189 @@
+{
+  "person_life": [
+    [
+      "person"
+    ],
+    [
+      "group",
+      "order",
+      "since",
+      "through",
+      "topic",
+      "matter",
+      "offset",
+      "limit",
+      "locate",
+      "include_inferences"
+    ]
+  ],
+  "life_people": [
+    [
+      "source"
+    ],
+    [
+      "offset",
+      "limit"
+    ]
+  ],
+  "life_sources": [
+    [],
+    [
+      "query",
+      "matter",
+      "offset",
+      "limit"
+    ]
+  ],
+  "life_review": [
+    [
+      "person"
+    ],
+    [
+      "offset",
+      "limit"
+    ]
+  ],
+  "contact_directory": [
+    [],
+    [
+      "query"
+    ]
+  ],
+  "contact_sources": [
+    [],
+    [
+      "person"
+    ]
+  ],
+  "contact_review": [
+    [
+      "person",
+      "matter",
+      "edition"
+    ],
+    []
+  ],
+  "contact_references": [
+    [
+      "source"
+    ],
+    [
+      "offset",
+      "limit"
+    ]
+  ],
+  "contact_view": [
+    [
+      "person",
+      "matter"
+    ],
+    [
+      "include_relations"
+    ]
+  ],
+  "contact_network": [
+    [
+      "matter",
+      "start"
+    ],
+    [
+      "target",
+      "direction",
+      "max_nodes",
+      "max_edges",
+      "max_depth",
+      "max_steps"
+    ]
+  ],
+  "contact_scene": [
+    [
+      "matter",
+      "start"
+    ],
+    [
+      "target",
+      "direction",
+      "max_nodes",
+      "max_edges",
+      "max_depth",
+      "max_steps",
+      "selected"
+    ]
+  ],
+  "save_experience": [
+    [
+      "token",
+      "person",
+      "source",
+      "role",
+      "topic"
+    ],
+    [
+      "previous"
+    ]
+  ],
+  "record_experience": [
+    [
+      "token",
+      "title",
+      "body",
+      "matter",
+      "occurred",
+      "origin",
+      "topic",
+      "participants"
+    ],
+    []
+  ],
+  "save_person": [
+    [
+      "token",
+      "name"
+    ],
+    [
+      "caption",
+      "aliases",
+      "previous"
+    ]
+  ],
+  "save_relation": [
+    [
+      "token",
+      "left",
+      "right",
+      "label",
+      "matter",
+      "symmetric",
+      "evidence"
+    ],
+    [
+      "previous",
+      "until",
+      "observation"
+    ]
+  ],
+  "pin_contact": [
+    [
+      "token",
+      "person",
+      "source"
+    ],
+    [
+      "previous"
+    ]
+  ],
+  "end_relation": [
+    [
+      "token",
+      "edition"
+    ],
+    []
+  ],
+  "remove_contact": [
+    [
+      "token",
+      "edition"
+    ],
+    []
+  ]
+}

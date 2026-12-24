@@ -1,0 +1,251 @@
+//! 单一只读工具的宿主绑定。启动后不允许消息切换工作区、事项、部件或权限。
+use crate::{
+    Journal, Result, check,
+    codec::*,
+    mcp::{self, DEFINITIONS},
+    project::{self, MAX_KEY_LENGTH, MAX_KEYS},
+    session::all_parts,
+    view::View,
+    workflow::{Outcome, Task},
+};
+use chrono::Utc;
+use serde_json::{Value as V, json};
+use std::path::Path;
+
+pub struct Reader {
+    store: Journal,
+    head: String,
+    parts: Vec<String>,
+    args: V,
+    name: &'static str,
+    label: &'static str,
+    limit: usize,
+}
+const BINDINGS: [(&str, &str); 4] = [
+    ("checklist", "check_handoff"),
+    ("pin", "resume_work"),
+    ("job", "read_order"),
+    ("episode", "read_episode"),
+];
+impl Reader {
+    pub fn new(db: Journal, parts: Vec<String>, args: V, checkpoint: Option<&str>) -> Result<Self> {
+        let limit = crate::reading::number(args.get("max_bytes").unwrap_or(&json!(8192)), 65536)?;
+        check(limit >= 256 && text(&args["event"], 96), "options")?;
+        let allowed = all_parts();
+        check(
+            parts
+                .iter()
+                .enumerate()
+                .all(|(i, p)| allowed.contains(p) && !parts[..i].contains(p)),
+            "disabled",
+        )?;
+        let chosen = BINDINGS
+            .iter()
+            .filter(|(k, _)| !args[*k].is_null())
+            .collect::<Vec<_>>();
+        let show = boolean(&args, "show_titles", false)?;
+        let include = boolean(&args, "include_inputs", false)?;
+        let questions = boolean(&args, "questions", false)?;
+        check(chosen.len() <= 1 && (chosen.is_empty() || !show), "options")?;
+        let name = chosen.first().map_or("recall", |item| item.1);
+        check(
+            name == "read_episode" || !questions && !include && args["participant"].is_null(),
+            "queries",
+        )?;
+        check(!questions || !include, "queries")?;
+        let label = if questions {
+            "questions"
+        } else if show {
+            "titles"
+        } else {
+            name
+        };
+        let log = db.read()?;
+        check(
+            checkpoint.is_none_or(|h| log.includes(h)),
+            "history_changed",
+        )?;
+        Ok(Self {
+            store: db,
+            head: log.head,
+            parts,
+            args,
+            name,
+            label,
+            limit,
+        })
+    }
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+    pub fn questions(&self) -> bool {
+        self.label == "questions"
+    }
+    pub fn tool(&self) -> V {
+        let mut schema = json!({"type":"object","properties":{},"additionalProperties":false});
+        if self.name == "recall" {
+            schema["required"] = json!(["queries"]);
+            schema["properties"]["queries"] = json!({"type":"array","minItems":usize::from(self.label!="titles"),"maxItems":MAX_KEYS,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":MAX_KEY_LENGTH}})
+        }
+        json!({"name":self.name,"description":DEFINITIONS["reader"][self.label],"inputSchema":schema,"annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}})
+    }
+
+    pub fn batch(&mut self, args: &V, now: Time) -> Result<V> {
+        check(
+            if self.name == "recall" {
+                exact(args, &["queries"])
+            } else {
+                exact(args, &[])
+            },
+            "queries",
+        )?;
+        let log = self.store.read()?;
+        check(log.includes(&self.head), "history_changed")?;
+        self.head = log.head.clone();
+        let a = &self.args;
+        let mut options = json!({"event":a["event"],"max_bytes":self.limit});
+        let packet = if self.name == "recall" {
+            options["queries"] = args["queries"].clone();
+            options["show_titles"] = (self.label == "titles").into();
+            project::recall(&log, &self.parts, &options, now, None)?
+        } else {
+            let view = View::build(&log, now, now, None, &self.parts)?;
+            let action = match self.name {
+                "read_episode" => {
+                    options = merge(
+                        options,
+                        json!({"id":a["episode"],"participant":a["participant"],"include_inputs":a["include_inputs"]==true,"mode":if self.questions(){"questions"}else{"detail"}}),
+                    );
+                    self.name
+                }
+                "read_order" => {
+                    options["job"] = a["job"].clone();
+                    self.name
+                }
+                "resume_work" => {
+                    options["pin"] = a["pin"].clone();
+                    self.name
+                }
+                "check_handoff" => {
+                    options["id"] = a["checklist"].clone();
+                    "read_checklist"
+                }
+                _ => return Err("binding"),
+            };
+            let task = Task {
+                log: &log,
+                view: &view,
+                parts: &self.parts,
+                args: &options,
+                action,
+                now,
+                replay: false,
+            };
+            match task.run()? {
+                Outcome::Read(v) => v,
+                Outcome::Write(_) => return Err("read_only"),
+            }
+        };
+        check(self.store.read()?.head == log.head, "stale_snapshot")?;
+        Ok(packet)
+    }
+    fn validate(&mut self) -> Result<()> {
+        if self.name == "recall" {
+            let current = self.store.read()?;
+            check(current.includes(&self.head), "history_changed")?;
+            self.head = current.head;
+            return Ok(());
+        }
+        let data = self.batch(&json!({}), Utc::now().fixed_offset())?;
+        match self.name {
+            "read_episode" => check(data["status"] == "recorded", "options"),
+            "read_order" | "resume_work" => check(
+                !matches!(val(&data["status"]), "inactive" | "unavailable" | "budget"),
+                "options",
+            ),
+            _ => Ok(()),
+        }
+    }
+    pub fn guidance(&mut self) -> Result<String> {
+        self.validate()?;
+        Ok(DEFINITIONS["guide"][self.label]
+            .as_str()
+            .ok_or("options")?
+            .to_owned())
+    }
+
+    /// 功能名：输出本机 TOML 片段。适用条件：已经核对账本及固定绑定。
+    /// 子功能：保留命令、明确的启动参数和单一工具白名单。不适用条件：不写入用户的客户端配置。
+    pub fn config(&mut self, executable: &Path) -> Result<String> {
+        self.validate()?;
+        let db = &self.store;
+        let args = &self.args;
+        let scope = db.scope();
+        let mut command = vec![
+            "codex-mcp".to_owned(),
+            "--workspace".into(),
+            db.path().to_str().ok_or("workspace")?.into(),
+            "--project".into(),
+            val(&scope["project"]).into(),
+            "--owner".into(),
+            val(&scope["owner"]).into(),
+            format!("--event={}", val(&args["event"])),
+            "--checkpoint".into(),
+            self.head.clone(),
+            "--bytes".into(),
+            self.limit.to_string(),
+            "--parts".into(),
+        ];
+        command.extend_from_slice(&self.parts);
+        for (flag, k) in [
+            ("--checklist", "checklist"),
+            ("--work-pin", "pin"),
+            ("--work-job", "job"),
+            ("--episode", "episode"),
+            ("--participant", "participant"),
+        ] {
+            if let Some(s) = args[k].as_str() {
+                command.extend([flag.to_owned(), s.to_owned()])
+            }
+        }
+        for (flag, k) in [
+            ("--show-titles", "show_titles"),
+            ("--include-inputs", "include_inputs"),
+            ("--questions", "questions"),
+        ] {
+            if args[k] == true {
+                command.push(flag.into())
+            }
+        }
+        let mut lines = vec!["[mcp_servers.lingshu_studio]".into()];
+        for (k, v) in [
+            ("command", json!(executable.to_str().ok_or("options")?)),
+            ("args", json!(command)),
+            ("enabled_tools", json!([self.name])),
+            ("required", json!(true)),
+        ] {
+            lines.push(format!(
+                "{k} = {}",
+                canonical(&v).replace('\x7f', "\\u007f")
+            ))
+        }
+        Ok(lines.join("\n"))
+    }
+    pub fn respond(&mut self, args: &V) -> mcp::Response {
+        match self.batch(args, Utc::now().fixed_offset()) {
+            Ok(v) => (canonical(&v), false),
+            Err("queries") => mcp::status("invalid_request"),
+            Err("stale_snapshot") => mcp::status("retry"),
+            Err(e @ ("checklist_unavailable" | "work_unavailable")) => mcp::status(e),
+            Err(_) => mcp::status("unavailable"),
+        }
+    }
+    pub fn serve(&mut self) -> Result<()> {
+        mcp::Server::new(
+            "lingshu-studio",
+            env!("CARGO_PKG_VERSION"),
+            vec![self.tool()],
+        )
+        .serve(|_, p| self.respond(p))
+    }
+}

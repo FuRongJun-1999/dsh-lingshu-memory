@@ -395,3 +395,5 @@ export function mountChecklist({main, heading, records, state, demo, request, or
   };
   if (state.event) openEvent(state.event, true);
 }
+
+export { guidance, warnings };

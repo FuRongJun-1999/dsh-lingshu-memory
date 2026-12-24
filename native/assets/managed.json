@@ -1,0 +1,22 @@
+{
+  "schema": "\nCREATE TABLE vault(format TEXT NOT NULL,account TEXT NOT NULL);\nCREATE TABLE records(\n id TEXT PRIMARY KEY, scope TEXT NOT NULL, identity TEXT NOT NULL, original BLOB,\n latest TEXT, run TEXT);\nCREATE TABLE revisions(\n seq INTEGER PRIMARY KEY, id TEXT NOT NULL REFERENCES records(id),\n version TEXT NOT NULL UNIQUE, entry TEXT NOT NULL, folded TEXT NOT NULL, state TEXT);\nCREATE INDEX by_state ON revisions(state,seq DESC);\nCREATE INDEX by_record ON revisions(id,seq DESC);\nCREATE INDEX by_scope ON records(scope);\nCREATE INDEX by_run ON records(run);\nCREATE TABLE receipts(\n request TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, version TEXT NOT NULL REFERENCES revisions(version));\nCREATE TABLE imports(\n ticket TEXT PRIMARY KEY, state TEXT NOT NULL, plan TEXT NOT NULL, finished TEXT);\nCREATE TABLE batches(\n ticket TEXT NOT NULL REFERENCES imports(ticket), number INTEGER NOT NULL, receipt TEXT NOT NULL,\n PRIMARY KEY(ticket,number));\n",
+  "visible": "e.seq=(SELECT max(v.seq) FROM revisions v WHERE v.id=r.id) AND (r.run IS NULL OR EXISTS(SELECT 1 FROM imports i WHERE i.ticket=r.run AND i.state='visible'))",
+  "terms": "CREATE VIRTUAL TABLE record_terms_v1 USING fts5(terms,content='',detail=none,tokenize='trigram case_sensitive 1')",
+  "indexes": {
+    "route_identity": "CREATE INDEX route_identity ON revisions(route_scope,seq DESC)",
+    "route_by_known": "CREATE INDEX route_by_known ON revisions(route_scope,route_known,seq DESC)",
+    "route_by_event": "CREATE INDEX route_by_event ON revisions(route_scope,route_event,seq DESC) WHERE route_event<>''",
+    "route_by_purpose": "CREATE INDEX route_by_purpose ON revisions(route_scope,route_purpose,seq DESC) WHERE route_purpose<>''",
+    "route_incomplete": "CREATE INDEX route_incomplete ON revisions(seq) WHERE route_scope IS NULL OR route_part IS NULL OR route_known IS NULL OR route_event IS NULL OR route_purpose IS NULL OR route_witness IS NULL OR route_witness IS NOT (length(route_scope)||':'||route_scope||length(route_part)||':'||route_part||length(route_known)||':'||route_known||length(route_event)||':'||route_event||length(route_purpose)||':'||route_purpose)",
+    "route_changed": "CREATE TRIGGER route_changed AFTER UPDATE OF route_scope,route_part,route_known,route_event,route_purpose,route_witness,seq,id,entry,version ON revisions WHEN OLD.route_scope IS NOT NULL AND NEW.route_scope IS NOT NULL BEGIN UPDATE revisions SET route_scope=NULL WHERE seq=NEW.seq; END"
+  },
+  "columns": [
+    "route_scope",
+    "route_part",
+    "route_known",
+    "route_event",
+    "route_purpose",
+    "route_witness"
+  ],
+  "missing": "route_scope IS NULL OR route_part IS NULL OR route_known IS NULL OR route_event IS NULL OR route_purpose IS NULL OR route_witness IS NULL OR route_witness IS NOT (length(route_scope)||':'||route_scope||length(route_part)||':'||route_part||length(route_known)||':'||route_known||length(route_event)||':'||route_event||length(route_purpose)||':'||route_purpose)"
+}
