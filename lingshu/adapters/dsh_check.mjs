@@ -1,9 +1,10 @@
 /** 安装自检。仅由 dsh-bridge check 在临时用户目录内调用，不加载用户 profile。 */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { toolDefinitions } from "./dsh_session.mjs";
 import * as plugin from "./dsh_plugin.mjs";
 
@@ -204,7 +205,18 @@ try {
   assert.ok(!ctx.commands.list(judge).some(c => c.name === "lingshu-review"));
 
   // 第二次加载只使用命令行生成的条目，宿主不再编写绑定代码。
-  const installed = ctx.plugin(await import(prepared.name), prepared.config);
+  const adapter = await import(prepared.npmEntry ?? prepared.name);
+  if (prepared.npmEntry) {
+    // 使用临时账户核对本地补丁，并确认权限被调换时不能加载插件。
+    const cli = fileURLToPath(new URL("./cli.mjs", prepared.npmEntry));
+    const patch = JSON.parse(execFileSync(process.execPath, [cli, "patch", "--binary", binary,
+      "--dsh-root", root, "--binding", prepared.config.bindingFile],
+    { shell: false, windowsHide: true, timeout: 25000, encoding: "utf8" }));
+    assert.deepEqual(patch, [{ id: "furongjun1999-dsh-memory-v1", disabled: false, config: prepared.config }]);
+    await assert.rejects(adapter.apply(ctx, { ...prepared.config, write: !prepared.config.write }), /binding_rejected/);
+    await assert.rejects(adapter.apply(ctx, { ...prepared.config, bindingSha256: "0".repeat(64) }), /binding_rejected/);
+  }
+  const installed = ctx.plugin(adapter, prepared.config);
   fibers.push(installed);
   await installed;
   assert.equal(ctx.lingshu.bind, undefined);

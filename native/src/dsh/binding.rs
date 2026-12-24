@@ -147,6 +147,9 @@ fn asset_root(exe: &Path) -> Result<PathBuf> {
 /// 功能名：打印宿主配置。适用条件：已选择本机 DSH 程序目录和可选的独立绑定。
 /// 子功能：指向当前 Rust 程序及本地适配文件。不适用条件：不安装到宿主、不启用旧账户、不替用户接收审批。
 pub fn profile(root: &Path, binding: Option<&Path>) -> Result<V> {
+    if binding.is_some() {
+        host_version(root)?;
+    }
     check(
         root.is_absolute() && root.join("package.json").is_file(),
         "host",
@@ -250,8 +253,31 @@ pub fn host_version(root: &Path) -> Result<()> {
 /// 功能名：执行隔离装配。适用条件：已安装受支持的宿主。
 /// 子功能：先验版本再创建临时账户，查验撤权及卸载。不适用条件：不载入现役配置。
 pub fn exercise(root: &Path) -> Result<V> {
+    exercise_package(root, None)
+}
+
+/// 功能名：演练本机安装包或 npm 入口。适用条件：持有人选择的受信任目录。
+/// 子功能：限定包名、入口与安装位置，在合成账户中走同一轮审批。不适用条件：下载包或执行用户配置。
+pub fn exercise_package(root: &Path, package: Option<&Path>) -> Result<V> {
     use std::process::{Command, Stdio};
     host_version(root)?;
+    let entry = package
+        .map(|dir| {
+            check(dir.is_absolute(), "npm_package")?;
+            let raw = store::bounded(&dir.join("package.json"), LIMIT, false)
+                .map_err(|_| "npm_package")?;
+            let manifest = strict_json(&raw).map_err(|_| "npm_package")?;
+            let entry = dir.join("index.mjs");
+            check(
+                manifest["name"] == "@furongjun1999/dsh-memory"
+                    && manifest["main"] == "./index.mjs"
+                    && entry.is_file()
+                    && !entry.is_symlink(),
+                "npm_package",
+            )?;
+            uri(Path::new(&store::resolved(&entry)?))
+        })
+        .transpose()?;
     profile(root, None)?;
     let exe = std::env::current_exe().map_err(|_| "plugin")?;
     let script = asset_root(&exe)?.join("dsh_check.mjs");
@@ -274,7 +300,10 @@ pub fn exercise(root: &Path) -> Result<V> {
         "project:demo",
         true,
     )?;
-    let data = profile(root, Some(&binding))?;
+    let mut data = profile(root, Some(&binding))?;
+    if let Some(entry) = entry {
+        data["npmEntry"] = V::String(entry);
+    }
     let mut cmd = Command::new("node");
     cmd.arg(script)
         .arg(root)

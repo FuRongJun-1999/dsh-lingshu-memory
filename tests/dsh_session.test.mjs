@@ -11,6 +11,37 @@ import { join } from "node:path";
 import { attach, connect } from "../scripts/dsh_session.mjs";
 import { legacyConflict, mount, provide } from "../lingshu/adapters/dsh_plugin.mjs";
 import { mountHost } from "../lingshu/adapters/dsh_host.mjs";
+import { apply as loadBundle } from "../scripts/dsh_npm/index.mjs";
+import { run as runBundle } from "../scripts/dsh_npm/bridge.mjs";
+import { fileURLToPath } from "node:url";
+
+test("npm 插件拒绝旧解释器、额外配置和相对程序路径", async () => {
+  const base = { dshRoot: tmpdir(), bindingFile: join(tmpdir(), "sample.lsbind"),
+    bindingSha256: "a".repeat(64), write: false };
+  for (const extra of [{ python: process.execPath }, { binary: "lingshu.exe" },
+    { binary: process.execPath, other: true }]) {
+    await assert.rejects(loadBundle({}, { ...base, ...extra }), /invalid_config/);
+  }
+  await assert.rejects(runBundle("lingshu.exe", "check", tmpdir()), /invalid_binary/);
+  await assert.rejects(runBundle(process.execPath, "patch", tmpdir()), /invalid_binding/);
+  await assert.rejects(runBundle(process.execPath, "locate", tmpdir()), /invalid_mode/);
+});
+
+test("npm 命令只接受显式的原生程序、宿主目录和唯一绑定", () => {
+  const cli = fileURLToPath(new URL("../scripts/dsh_npm/cli.mjs", import.meta.url));
+  const invoke = (...args) => childProcess.spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
+  const help = invoke("--help");
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /--binary/);
+  assert.doesNotMatch(help.stdout, /--python|wheel/);
+  for (const args of [["check", "--python", process.execPath], ["check", "--binary", "relative"],
+    ["patch", "--binary", process.execPath], ["check", "--binary", process.execPath, "--binary", process.execPath]]) {
+    const result = invoke(...args, "--dsh-root", tmpdir());
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /--binary/);
+  }
+});
 
 /** 功能名：搭建可控的会话分派现场。适用条件：使用合成会话、工具表和授权映射。
  * 子功能：模拟直连或插件的启动、原生命令、撤下工具和释放连接的时点及错误。不适用条件：真实 DSH 另做本机联调。 */

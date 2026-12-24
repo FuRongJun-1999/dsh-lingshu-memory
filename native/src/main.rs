@@ -189,7 +189,7 @@ fn help(op: &str, args: &[String]) -> Result<bool> {
         "managed" => format!("--home <目录> {account} [--port <端口>] [--open]\n只打开已签发权限的受管工作台。"),
         "access" => "--home <绝对目录> --account <账户> --holder <持有人> --key-file <账户外密钥文件> [--new|--enroll|--finish <摘要>] [--open]\n审批由持有人在当前终端完成。".into(),
         "try-turns" => "[--example]\n在隔离示例中逐行处理消息。".into(),
-        "dsh-bridge" => format!("profile|check --dsh-root <宿主根目录>\n  lingshu dsh-bridge profile --dsh-root <宿主根目录> [--binding <绑定文件>]\n  lingshu dsh-bridge prepare --dsh-root <宿主根目录> --binding <绑定文件> --home <目录> {account} --scope <范围> [--write]\n  lingshu dsh-bridge review"),
+        "dsh-bridge" => format!("check --dsh-root <宿主根目录> [--npm-root <可信插件包目录>]\n  lingshu dsh-bridge profile --dsh-root <宿主根目录> [--binding <绑定文件>]\n  lingshu dsh-bridge prepare --dsh-root <宿主根目录> --binding <绑定文件> --home <目录> {account} --scope <范围> [--write]\n  lingshu dsh-bridge review"),
         "dsh-mcp" => format!("--home <目录> [--init | --init-scope <范围> | --write]\n  受管通道 {account} [--record-scope <范围>] [--record-write] [--require-issued]\n  范围通道 --domain <域> --scope-home <目录> --read-scope <范围>\n  旧资料通道 --legacy-ticket <票据> --legacy-tenant <租户>\n  其他选项 [--writer-role <角色>] [--review-scope <范围>] [--indexed] [--auto-file]"),
         _ => {
             let (params, note) = match op {

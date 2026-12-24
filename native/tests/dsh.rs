@@ -87,6 +87,11 @@ fn unsupported_host_version() {
         fs::write(nested.join("package.json"), text).unwrap();
         assert_eq!(binding::exercise(dir.path()), Err("version"));
     }
+    fs::write(nested.join("package.json"), r#"{"version":"0.3.0-rc.5"}"#).unwrap();
+    assert_eq!(
+        binding::exercise_package(dir.path(), Some(dir.path())),
+        Err("npm_package")
+    );
 }
 
 #[test]

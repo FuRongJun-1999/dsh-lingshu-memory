@@ -19,6 +19,8 @@ fn bridge(args: &[String]) -> Result<Option<V>> {
     let mut flags = vec![];
     if action != "check" {
         names.push("binding")
+    } else {
+        names.push("npm-root")
     }
     if action == "prepare" {
         names.extend(["home", "account", "subject", "session", "scope"]);
@@ -29,7 +31,7 @@ fn bridge(args: &[String]) -> Result<Option<V>> {
     let root = Path::new(a.req("dsh-root")?);
     let data = match action {
         "profile" => binding::profile(root, a.get("binding").map(Path::new))?,
-        "check" => binding::exercise(root)?,
+        "check" => binding::exercise_package(root, a.get("npm-root").map(Path::new))?,
         "prepare" => {
             binding::host_version(root)?;
             binding::profile(root, None)?;
