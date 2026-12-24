@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "f4497af037ad397e3f3425e9a68d23d8bf484107556a486b2015518dbf02a7ce",
+    "context_acceptance.json": "65af6ee9411b3ea655baade7178bdc2c22e3e8e0aa020b674749c2db045d250a",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "2e7af2403853d0c8b035fa2377c7bf4255e92766a945b29ff0a0ab53eb541f3b",
-  "reason": "登记个人事项分层原件核验的回归来源，不改变隔离验收判据、结果和演示。"
+  "previous_sha256": "fec9d8931ea6fc558f253077248c3afd41a64b1846b4879dbe8d4f0616ba5936",
+  "reason": "登记持有人批量确认旧件归属及跨会话继承的回归来源，不改变隔离验收判据、结果和演示。"
 }

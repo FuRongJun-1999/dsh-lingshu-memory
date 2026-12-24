@@ -99,6 +99,28 @@ def rollback(account, ticket):
         )
 
 
+def occupied_unknown(account, refs):
+    """功能名：从本人待核范围扣除同号旧件。适用条件：已核对持有人，旧域未知。
+    子功能：匹配候选编号，含未完成、撤回和回退占位，不取原文。写入仍需事务内查重。
+    不适用条件：枚举其他会话的内容或重新分配已有记录。
+    """
+    actor = account.actor
+    with transaction(account.home, actor) as (db, policy):
+        check(
+            policy.governance is not None
+            and policy.governance["holder"] == actor.operator
+            and actor.allowed(policy, "self:" + actor.subject, "import"),
+            "holder",
+        )
+        return {
+            ref
+            for row in db.execute(
+                "SELECT id,scope,run,identity FROM records WHERE run IS NOT NULL"
+            )
+            if (ref := identity_of(row)["old_id"]) in refs
+        }
+
+
 def _check_claims(db, ticket, groups):
     """功能名：阻止未知旧域的同号重投。适用条件：预演和最后开放读取的事务。
     子功能：任一方旧域缺失时同号占位跨批保留，撤回、回退或更换归属均不能另投。
