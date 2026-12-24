@@ -234,10 +234,24 @@ impl Drop for Sandbox {
         }
     }
 }
-/// 功能名：在隔离目录内检查本机宿主适配。适用条件：已安装含完整依赖的 Node 宿主。
-/// 子功能：仅用虚构账户、离线响应和本次创建的目录，验证审批、断管和撤回。不适用条件：不接入真实模型或修改宿主配置。
+/// 功能名：核验 DSH 精确版本。适用条件：可信的宿主绝对安装目录。
+/// 子功能：仅读取嵌套核心包声明并拒绝缺失和近似版本。不适用条件：不采信根目录清单或会话资料。
+pub fn host_version(root: &Path) -> Result<()> {
+    check(root.is_absolute(), "host")?;
+    let path = root.join("node_modules/@deepseek-ai/dsh/package.json");
+    let raw = store::bounded(&path, 1024 * 1024, false).map_err(|_| "version")?;
+    let package = strict_json(&raw).map_err(|_| "version")?;
+    check(
+        matches!(val(&package["version"]), "0.2.2-rc.5" | "0.3.0-rc.5"),
+        "version",
+    )
+}
+
+/// 功能名：执行隔离装配。适用条件：已安装受支持的宿主。
+/// 子功能：先验版本再创建临时账户，查验撤权及卸载。不适用条件：不载入现役配置。
 pub fn exercise(root: &Path) -> Result<V> {
     use std::process::{Command, Stdio};
+    host_version(root)?;
     profile(root, None)?;
     let exe = std::env::current_exe().map_err(|_| "plugin")?;
     let script = asset_root(&exe)?.join("dsh_check.mjs");

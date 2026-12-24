@@ -6,6 +6,8 @@ use lingshu_native::{
     managed::Channel as Records,
 };
 
+/// 功能名：解析宿主入口。适用条件：本机自检、准备或人工复核。
+/// 子功能：绑定落盘前先验版本与路径。不适用条件：不代替账户授权。
 fn bridge(args: &[String]) -> Result<Option<V>> {
     let action = args.first().ok_or("argument")?.as_str();
     if action == "review" {
@@ -29,6 +31,7 @@ fn bridge(args: &[String]) -> Result<Option<V>> {
         "profile" => binding::profile(root, a.get("binding").map(Path::new))?,
         "check" => binding::exercise(root)?,
         "prepare" => {
+            binding::host_version(root)?;
             binding::profile(root, None)?;
             let file = Path::new(a.req("binding")?);
             let expected = binding::prepare(

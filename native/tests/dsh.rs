@@ -71,6 +71,24 @@ fn private_identity_and_idempotent_retry() {
     );
 }
 
+/// 功能名：限制宿主版本。适用条件：临时空目录或伪装版本。
+/// 子功能：在自检启动 Node 之前检查嵌套包版本，拒绝相近版本。不适用条件：实际宿主联调单独执行。
+#[test]
+fn unsupported_host_version() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"version":"0.3.0-rc.5"}"#,
+    )
+    .unwrap();
+    let nested = dir.path().join("node_modules/@deepseek-ai/dsh");
+    fs::create_dir_all(&nested).unwrap();
+    for text in ["{", "[]", "{}", r#"{"version":"0.3.0-rc.50"}"#] {
+        fs::write(nested.join("package.json"), text).unwrap();
+        assert_eq!(binding::exercise(dir.path()), Err("version"));
+    }
+}
+
 #[test]
 fn binding_requires_independent_file_and_current_grant() {
     let dir = tempfile::tempdir().unwrap();
