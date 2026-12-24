@@ -444,7 +444,14 @@ fn compare_codex() {
                 proofs.push(json!([subject, receipt]));
                 Ok(receipt.clone())
             };
-            let output = project::recall(
+            let recent = row["recent"].as_array().map(|records| {
+                let mut recent = crate::heat::Recent::default();
+                for record in records {
+                    recent.push(val(&record[0]), instant(val(&record[1])).unwrap());
+                }
+                recent
+            });
+            let output = project::recall_with_recent(
                 &source,
                 &parts,
                 o,
@@ -454,6 +461,7 @@ fn compare_codex() {
                 } else {
                     None
                 },
+                recent.as_ref(),
             );
             if let Some(msg) = oracle::diff(&row["proofs"], &json!(proofs), "") {
                 errors.push(format!("差异 {} 复核主体 {}", i + 1, msg))

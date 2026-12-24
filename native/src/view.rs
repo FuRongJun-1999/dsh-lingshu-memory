@@ -577,38 +577,69 @@ impl View {
 fn round6(n: f64) -> f64 {
     (n * 1e6).round_ties_even() / 1e6
 }
-/// 功能名：估算陈述类消息的新颖度。适用条件：历史顺序的日记卡片。
-/// 子功能：二元字符倒排，重合并列取最近，按原权重组合偏差。不适用条件：不从外在表达推断感受。
-fn score(rows: &mut [Row]) {
-    let mut index: HashMap<String, Vec<usize>> = HashMap::new();
-    let mut seq = Vec::<String>::new();
-    for r in rows.iter_mut().filter(|r| {
-        r.note["part"] == "diary" && r.note["kind"] == "message" && r.note["origin"] == "stated"
-    }) {
-        let chars = r.note["body"]
-            .as_str()
-            .unwrap()
+#[derive(Default)]
+pub(crate) struct Deviation {
+    index: HashMap<String, Vec<usize>>,
+    count: usize,
+}
+
+pub(crate) struct Impression {
+    pub novelty: f64,
+    pub cold: bool,
+    previous: Option<usize>,
+    shared: usize,
+    total: usize,
+}
+
+impl Deviation {
+    /// 功能名：逐条计算同类前文的新颖度。适用条件：一条按历史顺序输入的可见消息流。
+    /// 子功能：相邻双字去重，重合并列时取最近一次。不适用条件：不跨流合并或推断语义。
+    pub(crate) fn measure(&mut self, body: &str) -> Impression {
+        let chars = body
             .chars()
-            .filter(|c| !c.is_whitespace())
+            .filter(|c| !c.is_whitespace() && !matches!(c, '\u{1c}'..='\u{1f}'))
             .collect::<Vec<_>>();
-        let grams = chars
+        let mut grams = chars
             .windows(chars.len().clamp(1, 2))
             .map(|s| s.iter().collect::<String>())
             .collect::<HashSet<_>>();
+        if grams.is_empty() {
+            grams.insert(String::new());
+        }
         let mut count = HashMap::<usize, usize>::new();
         for g in &grams {
-            let entries = index.entry(g.clone()).or_default();
+            let entries = self.index.entry(g.clone()).or_default();
             for &pos in entries.iter() {
                 *count.entry(pos).or_default() += 1
             }
-            entries.push(seq.len())
+            entries.push(self.count)
         }
         let (best, prev) = count
             .into_iter()
             .map(|(i, n)| (n, i))
             .max()
             .unwrap_or_default();
-        let novelty = (grams.len() - best) as f64 / grams.len() as f64;
+        self.count += 1;
+        Impression {
+            novelty: (grams.len() - best) as f64 / grams.len() as f64,
+            cold: self.count == 1,
+            previous: (best > 0).then_some(prev),
+            shared: best,
+            total: grams.len(),
+        }
+    }
+}
+
+/// 功能名：估算陈述类消息的新颖度。适用条件：历史顺序的日记卡片。
+/// 子功能：复用同类前文的倒排统计，按原权重组合偏差。不适用条件：不从外在表达推断感受。
+fn score(rows: &mut [Row]) {
+    let mut stream = Deviation::default();
+    let mut seq = Vec::<String>::new();
+    for r in rows.iter_mut().filter(|r| {
+        r.note["part"] == "diary" && r.note["kind"] == "message" && r.note["origin"] == "stated"
+    }) {
+        let impression = stream.measure(val(&r.note["body"]));
+        let novelty = impression.novelty;
         let dev = &r.note["feeling"]["deviation"];
         let low = novelty * 0.7 + (1. - 0.7) * dev.as_f64().unwrap_or_default();
         let high = if dev.is_null() {
@@ -617,7 +648,7 @@ fn score(rows: &mut [Row]) {
             low
         };
         if r.live() {
-            r.card["score"] = json!({"novelty":novelty,"previous":if best==0{None}else{seq.get(prev)},"cold":seq.is_empty(),"shared":best,"total":grams.len(),"low":round6(low*100.),"high":round6(high*100.),"deviation":dev})
+            r.card["score"] = json!({"novelty":novelty,"previous":impression.previous.and_then(|i|seq.get(i)),"cold":impression.cold,"shared":impression.shared,"total":impression.total,"low":round6(low*100.),"high":round6(high*100.),"deviation":dev})
         }
         seq.push(r.id().to_string())
     }

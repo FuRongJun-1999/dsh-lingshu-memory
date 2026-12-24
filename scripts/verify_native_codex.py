@@ -4,6 +4,7 @@ import sys
 import unittest
 from unittest.mock import patch
 from verify_native_workflows import ROOT, MemoryStore, TraceResult, canonical, current, Rejected
+from lingshu import codex_mcp
 from lingshu.plugins import project_recall, turn_receipt
 from lingshu.codex_mcp import _Batch
 
@@ -25,9 +26,12 @@ def capture():
         log = engine.store._log if type(engine.store) is MemoryStore else engine.store.ledger
         options = kw.copy()
         provider = options.pop("_resolve", None)
+        recent = options.pop("recent", None)
         proofs = []
         data = dict(kind="read", case=current.get(), ledger=log.head, options=options,
                     parts=list(engine.registry.readers), proofs=proofs, reviewed=provider is not None)
+        if recent is not None:
+            data["recent"] = list(recent.items)
         if provider is not None:
             def lookup(subject):
                 """功能名：观察独立复核。适用条件：原始宿主回调。
@@ -81,10 +85,12 @@ def capture():
         return observe(resolve, "resolve", *args, **kw)
 
     with (patch.object(project_recall, "recall", read),
+          patch.object(codex_mcp, "recall", read),
           patch.object(turn_receipt, "verify", check_log),
           patch.object(turn_receipt, "resolve_questions", answer)):
         suite = unittest.defaultTestLoader.loadTestsFromNames(
-            ("test_project_recall", "test_independent_review", "test_checklist", "test_episodes"))
+            ("test_project_recall", "test_independent_review", "test_checklist", "test_episodes",
+             "test_value_route"))
         result = unittest.TextTestRunner(resultclass=TraceResult, verbosity=0).run(suite)
     folder = ROOT / ".work"
     folder.mkdir(exist_ok=True)

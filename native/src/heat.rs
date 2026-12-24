@@ -4,6 +4,7 @@ use crate::{
     codec::*,
     search::clean,
     session::{Session, bindings},
+    value_route::{Grade, assess},
     view::{Keys, View},
 };
 use chrono::Duration;
@@ -221,7 +222,7 @@ fn classify(out: &V, q: &V, v: &View) -> &'static str {
         "miss"
     }
 }
-fn round(n: f64) -> f64 {
+pub(crate) fn round(n: f64) -> f64 {
     format!("{n:.5}").parse().unwrap()
 }
 fn signal(v: &View, k: &str, kind: &str, now: Time) -> Result<V> {
@@ -376,7 +377,7 @@ impl Session {
                 })
                 .collect::<Keys>();
             self.certify(v, &required)?;
-            return Ok(merge(self.status(&s), report(&seen, now)));
+            return Ok(merge(self.status(&s), report(v, &seen, now)));
         }
         let visible_ids = seen
             .iter()
@@ -595,15 +596,10 @@ fn level(marks: &[Mark], now: Time) -> f64 {
             continue;
         }
         let t = -(delta.num_microseconds().unwrap() as f64) / 1e6;
-        let stretch = if matches!(m.kind, "wrong" | "associate") {
-            1.
-        } else {
-            1. + 0.5 * m.raw["importance"].as_f64().unwrap_or_default()
-        };
         let value = weight(m.kind).unwrap()
             * (0.5 * (t / 1800.).exp2()
-                + 0.32 * (t / (259200. * stretch)).exp2()
-                + 0.18 * (t / (2592000. * stretch)).exp2());
+                + 0.32 * (t / 259200.).exp2()
+                + 0.18 * (t / 2592000.).exp2());
         if m.kind == "associate" {
             weak += value
         } else {
@@ -612,6 +608,51 @@ fn level(marks: &[Mark], now: Time) -> f64 {
     }
     let x = net + weak.min(0.1);
     x / (x.abs() + 2.)
+}
+
+/// 单个只读宿主的调阅记录。连接结束即释放，独立于工作台活动库。
+#[derive(Default)]
+pub(crate) struct Recent(VecDeque<(String, Time)>);
+
+impl Recent {
+    pub(crate) fn push(&mut self, id: &str, at: Time) {
+        if self.0.len() == CAPACITY {
+            self.0.pop_front();
+        }
+        self.0.push_back((id.into(), at));
+    }
+
+    /// 功能名：记录已交付的目标。适用条件：宿主已重验账本版本。
+    /// 子功能：同包去重，只记直接命中。不适用条件：标题、间接依据和预算落选不计入调阅。
+    pub(crate) fn observe(&mut self, packet: &V, now: Time) {
+        let mut seen = Keys::new();
+        for r in packet["results"].as_array().into_iter().flatten() {
+            if r["status"] == "found"
+                && let Some(id) = r["id"].as_str()
+                && seen.insert(id.into())
+            {
+                self.push(id, now);
+            }
+        }
+    }
+
+    /// 功能名：计算本连接的调阅热度。适用条件：宿主时刻固定。
+    /// 子功能：忽略未来记录，复用工作台的十分钟去重与时间衰减。不适用条件：不落盘或跨连接继承。
+    pub(crate) fn levels(&self, now: Time) -> BTreeMap<String, f64> {
+        let rows = self
+            .0
+            .iter()
+            .filter(|(_, at)| *at <= now)
+            .map(|(id, at)| {
+                let at = stamp(*at);
+                json!({"at":at, "marks":{(id):{"at":at,"kind":"exact"}}})
+            })
+            .collect::<Vec<_>>();
+        buckets(&rows.iter().collect::<Vec<_>>(), &V::Null)
+            .into_iter()
+            .map(|(id, marks)| (id.into(), level(&marks, now)))
+            .collect()
+    }
 }
 
 fn flush<'a>(segment: &mut Vec<(&'a str, f64, bool)>, output: &mut Vec<&'a str>) {
@@ -684,7 +725,7 @@ pub(crate) fn rank(v: &View, rows: &[&V], q: &V, out: &mut V, hits: &[V]) -> Res
     out["boost"] = info;
     Ok(())
 }
-fn report(rows: &[&V], now: Time) -> V {
+fn report(v: &View, rows: &[&V], now: Time) -> V {
     let mut recent = vec![];
     let mut groups = Vec::<Vec<usize>>::new();
     let mut positions = HashMap::new();
@@ -750,5 +791,18 @@ fn report(rows: &[&V], now: Time) -> V {
             .total_cmp(&a["level"].as_f64().unwrap())
     });
     active.truncate(60);
+    let mut grades = HashMap::new();
+    for item in &mut active {
+        let id = val(&item["id"]);
+        let grade = v.row(id).ok().and_then(|r| {
+            let event = val(&r.note["event"]);
+            grades
+                .entry(event)
+                .or_insert_with(|| assess(v, event))
+                .get(id)
+                .map(Grade::name)
+        });
+        item["grade"] = grade.unwrap_or("unknown").into();
+    }
     json!({"recent":recent,"frequent":frequent,"gaps":gaps,"active":active,"days":DAYS})
 }

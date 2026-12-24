@@ -42,6 +42,7 @@ fn host_configs() {
             format,
             "--parts",
             "library",
+            "--value-route",
             "--with-proposals",
         ]);
         assert!(
@@ -60,6 +61,10 @@ fn host_configs() {
                 assert_eq!(item["type"], "stdio");
             }
             let args = item["args"].as_array().unwrap();
+            assert_eq!(
+                args.contains(&json!("--value-route")),
+                name == "lingshu_studio"
+            );
             assert!(args.contains(&json!(head)));
             assert!(args.contains(&json!("--event=演习")));
             if name == "lingshu_proposals" {
@@ -70,6 +75,13 @@ fn host_configs() {
             }
             assert!(!args.contains(&json!("review")));
         }
+    }
+    for flag in ["--checklist", "--work-pin", "--work-job", "--episode"] {
+        assert!(
+            !run(&["--print-config", "--value-route", flag, "x"])
+                .status
+                .success()
+        );
     }
     let cfg = run(&["--print-config", "--parts", "library", "--with-proposals"]);
     let text = String::from_utf8(cfg.stdout).unwrap();
@@ -93,6 +105,203 @@ fn host_configs() {
     }
     assert_eq!(db.read().unwrap().head, head);
 }
+/// 功能名：核对连接内的调阅热度。适用条件：固定时钟、同一合成库和两个独立宿主。
+/// 子功能：同窗去重，标题不计热度，九十天后冷却，默认顺序保持不变。不适用条件：不读写工作台活动库。
+#[test]
+fn value_route_is_scoped_to_verified_batches() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = Journal::create(temp.path()).unwrap();
+    let mut changes = vec![];
+    for (id, title) in [("key", "关键步骤"), ("first", "起点"), ("last", "终点")] {
+        changes.push(
+            json!({"op":"add","note":{"id":id,"title":title,"source":"doc",
+            "body":"演习","part":"library","kind":"claim","event":"核对","occurred":AT,
+            "tags":if id=="key"{vec!["生存关键"]}else{vec![]}}}),
+        );
+    }
+    db.write(changes, &db.read().unwrap().head, "initial", AT)
+        .unwrap();
+    let head = db.read().unwrap().head;
+    let open = |route| {
+        Reader::new(
+            db.clone(),
+            parts(),
+            json!({"event":"核对","show_titles":true,"value_route":route}),
+            Some(&head),
+        )
+        .unwrap()
+    };
+    let mut reader = open(true);
+    let now = instant(AT).unwrap();
+    let titles = json!({"queries":[]});
+    let default = open(false).batch(&titles, now).unwrap();
+    assert_eq!(default["title_hints"], json!(["终点", "起点", "关键步骤"]));
+    assert!(default.get("routing").is_none());
+    assert!(
+        reader.tool()["description"]
+            .as_str()
+            .unwrap()
+            .contains("不能推断已独立核实")
+    );
+    let cold = reader.batch(&titles, now).unwrap();
+    assert_eq!(cold["title_hints"], json!(["关键步骤", "终点", "起点"]));
+    assert_eq!(cold["routing"][0]["grade"], "critical");
+    assert_eq!(cold, reader.batch(&titles, now).unwrap());
+    for _ in 0..5 {
+        let packet = reader
+            .batch(&json!({"queries":["起点","不存在"]}), now)
+            .unwrap();
+        assert_eq!(packet["routing"][0]["eligibility"], "readable");
+        assert!(packet["routing"][1].is_null());
+    }
+    let hot = reader.batch(&titles, now).unwrap();
+    assert_eq!(hot["title_hints"], json!(["关键步骤", "起点", "终点"]));
+    assert_eq!(hot["routing"][1]["heat"], 0.2);
+    assert_eq!(hot["routing"][1]["eligibility"], "hint");
+    assert!(hot["routing"][1].get("belief").is_none());
+    assert_eq!(open(true).batch(&titles, now).unwrap(), cold);
+    assert_eq!(
+        reader
+            .batch(&titles, now - chrono::Duration::seconds(1))
+            .unwrap()["title_hints"],
+        V::Null
+    );
+    assert_eq!(
+        reader
+            .batch(&titles, now + chrono::Duration::days(90))
+            .unwrap()["title_hints"],
+        cold["title_hints"]
+    );
+    assert_eq!(db.read().unwrap().head, head);
+}
+
+/// 功能名：验证关键前提和复用计数。适用条件：同一事项含多条可达路径和重复来源。
+/// 子功能：关键等级只沿共有前提传递，重建与取得分档，跨事项引用不计入复用。不适用条件：不把引用当成独立核验。
+#[test]
+fn value_route_tracks_only_required_dependencies() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = Journal::create(temp.path()).unwrap();
+    let mut changes = vec![];
+    for id in [
+        "root", "x", "y", "z", "p", "w", "single", "a", "b", "c", "other",
+    ] {
+        let mut note = json!({"id":id,"title":id,"source":"doc","body":"同文",
+            "part":"library","kind":"claim","event":"核对","occurred":AT});
+        match id {
+            "x" => note["paths"] = json!([["root"]]),
+            "y" => note["cost"] = json!({"acquisition":900}),
+            "z" => note["cost"] = json!({"rebuild":60}),
+            "p" => {
+                note["tags"] = json!(["生存关键"]);
+                note["paths"] = json!([["x", "y"], ["x", "z"]]);
+            }
+            "a" | "b" | "c" | "other" => {
+                note["source"] = if id == "c" { "b" } else { id }.into();
+                note["paths"] = if id == "a" {
+                    json!([["w"]])
+                } else {
+                    json!([["w", "single"]])
+                };
+                if id == "other" {
+                    note["event"] = "外部".into();
+                }
+            }
+            _ => {}
+        }
+        changes.push(json!({"op":"add","note":note}));
+    }
+    db.write(changes, &db.read().unwrap().head, "initial", AT)
+        .unwrap();
+    let mut reader = Reader::new(
+        db,
+        parts(),
+        json!({"event":"核对","value_route":true}),
+        None,
+    )
+    .unwrap();
+    let packet = reader
+        .batch(
+            &json!({"queries":["root","x","y","z","p","w"]}),
+            instant(AT).unwrap(),
+        )
+        .unwrap();
+    let desc = &packet["routing"];
+    for i in [0, 1] {
+        assert_eq!(desc[i]["reason"], "critical_dependency");
+    }
+    assert_eq!(desc[2]["grade"], "useful");
+    assert_eq!(desc[2]["reason"], "acquisition");
+    assert_eq!(desc[3]["grade"], "high");
+    assert_eq!(desc[3]["reason"], "rebuild");
+    assert_eq!(desc[4]["reason"], "critical");
+    assert_eq!(desc[5]["reason"], "reuse");
+    assert_eq!(desc[5]["grade"], "high");
+    let single = reader
+        .batch(&json!({"queries":["single"]}), instant(AT).unwrap())
+        .unwrap();
+    assert_eq!(single["routing"][0]["grade"], "useful");
+    assert_eq!(single["routing"][0]["reason"], "reuse");
+}
+
+/// 功能名：核对组合交付的字节边界。适用条件：两个查询共享依据，另有更大的独立目标。
+/// 子功能：按完整序列化包计算上限，少一字节时保留完整证据，说明不得挤占原件。不适用条件：不估算令牌数。
+#[test]
+fn value_route_respects_shared_proof_budget() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = Journal::create(temp.path()).unwrap();
+    let entries = [
+        ("x", "长资料", "甲".repeat(100)),
+        ("p", "共同依据", "转义\"\n".to_owned()),
+        ("a", "短资料甲", "一".to_owned()),
+        ("b", "短资料乙", "二".to_owned()),
+    ];
+    let changes = entries
+        .into_iter()
+        .map(|(id, title, body)| {
+            let paths = if matches!(id, "a" | "b") {
+                json!([["p"]])
+            } else {
+                json!([])
+            };
+            json!({"op":"add","note":{"id":id,"title":title,"source":"doc","body":body,
+            "part":"library","kind":"claim","event":"核对","occurred":AT,"paths":paths}})
+        })
+        .collect();
+    db.write(changes, &db.read().unwrap().head, "initial", AT)
+        .unwrap();
+    let read = |route: bool, limit: usize| {
+        let args = json!({"event":"核对","value_route":route,"max_bytes":limit});
+        Reader::new(db.clone(), parts(), args, None)
+            .unwrap()
+            .batch(
+                &json!({"queries":["长资料","短资料甲","短资料乙"]}),
+                instant(AT).unwrap(),
+            )
+            .unwrap()
+    };
+    let mut expected = read(false, 8192);
+    expected["results"][0] = json!({"query":"长资料","status":"budget"});
+    expected["sources"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["id"] != "x");
+    assert_eq!(expected["sources"].as_array().unwrap().len(), 3);
+    let limit = canonical(&expected).len();
+    assert_eq!(read(false, limit)["sources"][0]["id"], "x");
+    assert_eq!(read(true, limit), expected);
+    let cut = read(true, limit - 1);
+    assert!(canonical(&cut).len() < limit);
+    assert_eq!(
+        cut["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["status"] == "found")
+            .count(),
+        1
+    );
+}
+
 #[test]
 fn separate_staging_and_recover() {
     let root = tempfile::tempdir().unwrap();

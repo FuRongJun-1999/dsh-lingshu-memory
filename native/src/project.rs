@@ -2,11 +2,13 @@
 use crate::{
     Ledger, Result, check, checklist,
     codec::*,
+    heat::Recent,
     ledger::references,
     reading::{line, number},
     review::{self, Resolver},
     search::{Query, clean},
     turns::Source,
+    value_route::Route,
     verification,
     view::{Keys, View},
 };
@@ -149,16 +151,28 @@ fn excerpt(v: &View, event: &str, q: &str) -> Result<Option<V>> {
     Ok(Some(row))
 }
 
-fn titles(v: &View, event: &str, packet: &mut V, limit: usize) {
+fn titles(v: &View, event: &str, packet: &mut V, limit: usize, route: Option<&Route<'_>>) {
     let eligible = v.event_ids(event);
     let mut titles = vec![];
-    for r in v.rows.iter().rev() {
-        if !r.active()
-            || r.note["event"] != event
-            || !eligible.contains(r.id()) && !v.disputes.contains_key(r.id())
-        {
-            continue;
-        }
+    let mut hints = vec![];
+    let mut rows = v
+        .rows
+        .iter()
+        .rev()
+        .filter(|r| {
+            r.active()
+                && r.note["event"] == event
+                && (eligible.contains(r.id()) || v.disputes.contains_key(r.id()))
+        })
+        .collect::<Vec<_>>();
+    if let Some(route) = route {
+        rows.sort_by(|a, b| {
+            let (pa, ha) = route.order(a.id());
+            let (pb, hb) = route.order(b.id());
+            pb.cmp(&pa).then_with(|| hb.total_cmp(&ha))
+        });
+    }
+    for r in rows {
         let title = val(&r.note["title"]);
         if titles.contains(&title)
             || title.trim() != title
@@ -170,7 +184,9 @@ fn titles(v: &View, event: &str, packet: &mut V, limit: usize) {
         packet["title_hints"] = json!(titles);
         if canonical(packet).len() > limit {
             titles.pop();
+            continue;
         }
+        hints.push(r.id());
         if titles.len() == 8 {
             break;
         }
@@ -178,7 +194,10 @@ fn titles(v: &View, event: &str, packet: &mut V, limit: usize) {
     if titles.is_empty() {
         packet.as_object_mut().unwrap().remove("title_hints");
     } else {
-        packet["title_hints"] = json!(titles)
+        packet["title_hints"] = json!(titles);
+        if let Some(route) = route {
+            route.explain(packet, &hints, limit)
+        }
     }
 }
 
@@ -189,7 +208,20 @@ pub fn recall(
     parts: &[String],
     args: &V,
     now: Time,
+    resolve: Option<&mut Resolver<'_>>,
+) -> Result<V> {
+    recall_with_recent(source, parts, args, now, resolve, None)
+}
+
+/// 功能名：按宿主绑定策略调阅证据。适用条件：普通查证允许携带本连接的近期记录。
+/// 子功能：先核对资格，再按预算选取完整组合并复验版本。不适用条件：独立核验不能启用调序。
+pub(crate) fn recall_with_recent(
+    source: &dyn Source,
+    parts: &[String],
+    args: &V,
+    now: Time,
     mut resolve: Option<&mut Resolver<'_>>,
+    recent: Option<&Recent>,
 ) -> Result<V> {
     check(text(&args["event"], 96), "scope")?;
     source.active()?;
@@ -202,6 +234,7 @@ pub fn recall(
     })
     .map_err(|_| "queries")?;
     check(show || !queries.is_empty(), "queries")?;
+    check(recent.is_none() || resolve.is_none(), "options")?;
     let log = source.full()?;
     check(&log.scope == source.scope(), "scope")?;
     let v = View::build(&log, now, now, None, parts)?;
@@ -250,6 +283,12 @@ pub fn recall(
         }
         return Ok(packet);
     }
+    let route = recent
+        .filter(|_| show || !candidates.is_empty())
+        .map(|recent| Route::new(&v, event, recent, now));
+    if let Some(route) = &route {
+        route.choose(&mut candidates, &packet, limit);
+    }
     let mut included = Keys::new();
     for (i, id, rows) in candidates {
         let mut next = packet.clone();
@@ -275,8 +314,12 @@ pub fn recall(
             packet["results"][i]["status"] = "budget".into()
         }
     }
-    if show && array(&packet["sources"])?.is_empty() {
-        titles(&v, event, &mut packet, limit)
+    if array(&packet["sources"])?.is_empty() {
+        if show {
+            titles(&v, event, &mut packet, limit, route.as_ref())
+        }
+    } else if let Some(route) = route {
+        route.explain(&mut packet, &[], limit)
     }
     validate()?;
     Ok(packet)

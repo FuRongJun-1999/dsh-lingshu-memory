@@ -2,6 +2,7 @@
 use crate::{
     Journal, Result, check,
     codec::*,
+    heat::Recent,
     mcp::{self, DEFINITIONS},
     project::{self, MAX_KEY_LENGTH, MAX_KEYS},
     session::all_parts,
@@ -20,6 +21,7 @@ pub struct Reader {
     name: &'static str,
     label: &'static str,
     limit: usize,
+    recent: Option<Recent>,
 }
 const BINDINGS: [(&str, &str); 4] = [
     ("checklist", "check_handoff"),
@@ -44,9 +46,13 @@ impl Reader {
             .filter(|(k, _)| !args[*k].is_null())
             .collect::<Vec<_>>();
         let show = boolean(&args, "show_titles", false)?;
+        let route = boolean(&args, "value_route", false)?;
         let include = boolean(&args, "include_inputs", false)?;
         let questions = boolean(&args, "questions", false)?;
-        check(chosen.len() <= 1 && (chosen.is_empty() || !show), "options")?;
+        check(
+            chosen.len() <= 1 && (chosen.is_empty() || !show && !route),
+            "options",
+        )?;
         let name = chosen.first().map_or("recall", |item| item.1);
         check(
             name == "read_episode" || !questions && !include && args["participant"].is_null(),
@@ -73,6 +79,7 @@ impl Reader {
             name,
             label,
             limit,
+            recent: route.then(Recent::default),
         })
     }
     pub fn name(&self) -> &'static str {
@@ -87,7 +94,11 @@ impl Reader {
             schema["required"] = json!(["queries"]);
             schema["properties"]["queries"] = json!({"type":"array","minItems":usize::from(self.label!="titles"),"maxItems":MAX_KEYS,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":MAX_KEY_LENGTH}})
         }
-        json!({"name":self.name,"description":DEFINITIONS["reader"][self.label],"inputSchema":schema,"annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}})
+        let mut description = val(&DEFINITIONS["reader"][self.label]).to_owned();
+        if self.recent.is_some() {
+            description.push_str("额度不足优先关键资料与完整依据。可选 routing 对应 title_hints 或 results 的顺序。grade 是重要度，heat 是当前进程的近期调阅热度，readable 只表示可读，不能推断已独立核实。");
+        }
+        json!({"name":self.name,"description":description,"inputSchema":schema,"annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}})
     }
 
     pub fn batch(&mut self, args: &V, now: Time) -> Result<V> {
@@ -107,7 +118,14 @@ impl Reader {
         let packet = if self.name == "recall" {
             options["queries"] = args["queries"].clone();
             options["show_titles"] = (self.label == "titles").into();
-            project::recall(&log, &self.parts, &options, now, None)?
+            project::recall_with_recent(
+                &log,
+                &self.parts,
+                &options,
+                now,
+                None,
+                self.recent.as_ref(),
+            )?
         } else {
             let view = View::build(&log, now, now, None, &self.parts)?;
             let action = match self.name {
@@ -147,6 +165,9 @@ impl Reader {
             }
         };
         check(self.store.read()?.head == log.head, "stale_snapshot")?;
+        if let Some(recent) = &mut self.recent {
+            recent.observe(&packet, now);
+        }
         Ok(packet)
     }
     fn validate(&mut self) -> Result<()> {
@@ -209,6 +230,7 @@ impl Reader {
         }
         for (flag, k) in [
             ("--show-titles", "show_titles"),
+            ("--value-route", "value_route"),
             ("--include-inputs", "include_inputs"),
             ("--questions", "questions"),
         ] {

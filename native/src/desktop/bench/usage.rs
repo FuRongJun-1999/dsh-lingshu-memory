@@ -234,7 +234,11 @@ impl Board {
                         caption(
                             ui,
                             t,
-                            &format!("{}  {}", tr("heatImportance"), percent(&r["importance"])),
+                            &format!(
+                                "{}  {}",
+                                tr("heatImportance"),
+                                term("grades", s(&r["grade"]))
+                            ),
                         );
                         ui.horizontal_wrapped(|ui| {
                             if ui.button(tr("heatImpact")).clicked() {

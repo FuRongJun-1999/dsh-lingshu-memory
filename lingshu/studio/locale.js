@@ -1093,6 +1093,7 @@ export const usage = Object.freeze({
   modes: { exact: '精确', related: '关联', broad: '放宽' },
   sorts: { all: '全部可见', verified: '只看可用', attention: '按关注排序' },
   layers: { hot: '热', warm: '温', cool: '冷' },
+  grades: { critical: '关键', high: '高', useful: '值得复用', routine: '普通', unknown: '待估' },
   warnings: {
   heat_changed: '使用记录已变化，请刷新后再操作。',
   heat_data: '使用记录无法核对，已停用热度排序。基础搜索仍可使用。',
@@ -1221,8 +1222,8 @@ export const desktop = Object.freeze({
   recent: '最近', frequent: '常用', gaps: '缺口', activeMemories: '活跃记忆', recentHint: '点击搜索词，沿用原来的筛选和预算重新查询。', frequentHint: '同词同条件查询至少两次，按次数显示前 12 项。', gapsHint: '反复没命中或标为没解决的查询，标为用上后重新计数。',
   heatChart: '使用与冷却', heatEstimate: '不再使用时的热度预测', heatImpact: '试算遗忘影响', heatReset: '重置这条热度', heatResetHint: '仅移除当前部件组合中这条原件的使用和错配反馈。保留搜索词和原件。',
   heatHelp: '如何计算与保存热度', heatGuide: '最多保留 256 次搜索或直接标注，满 90 天退出显示和排序，下次写入时清理。只保留查询条件和标注，不保存结果正文。同一原件在每个 10 分钟时段只计最强正向使用。错配反馈只影响相同检索。暂停后停止记录和加权，已有使用自然冷却。',
-  heatDecay: '按半小时、3 天和 30 天三个尺度衰减。印象或重建费用高时冷却稍慢。没有明确标为错配的结果最多后退一位。热度不改变事实判断。',
-  heatLogHint: '选中结果会记为打开。', heatCount: '次', heatImportance: '上次使用时的重要度参考', heatBlank: '打开检索结果并标注使用情况后，可在这里查看热度。', heatTrial: '试搜「资料」', heatWord: '资料',
+  heatDecay: '热度按半小时、3 天和 30 天三个尺度衰减。冷却不会改变重要度。没有明确标为错配的结果最多后退一位。热度不改变事实判断。',
+  heatLogHint: '选中结果会记为打开。', heatCount: '次', heatImportance: '事项内重要度', heatBlank: '打开检索结果并标注使用情况后，可在这里查看热度。', heatTrial: '试搜「资料」', heatWord: '资料',
   heatDirect: '使用反馈', confirmClear: '确认清空', confirmReset: '确认重置', recentRemove: '移除本次搜索与反馈', heatBad: '当前使用记录无法核对。基础搜索仍可用。', heatPlain: '只重查，不新增使用记录。',
   submitSearch: '查找', searchExact: '仅查标题、事项、标签或原话中的连续片段。', searchBroad: '单字重合也可进入候选，请核对原文。',
   searchFailed: '有部件未完成检索。', filterField: '筛选分类值', searchUsage: '结合热度', searchPlain: '原始顺序', logSearch: '记下这次搜索', ticket: '已记入最近搜索', noTicket: '仅重查，未新增历史',

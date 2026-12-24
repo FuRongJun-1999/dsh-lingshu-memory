@@ -1761,6 +1761,9 @@ mod tests {
     #[test]
     fn smoke_pages() {
         let (ctx, mut a) = app();
+        for grade in ["unknown", "routine", "useful", "high", "critical"] {
+            assert!(!term("grades", grade).is_empty(), "{grade}");
+        }
         for (dark, glass) in [(false, false), (false, true), (true, false), (true, true)] {
             a.t = Paint::new(dark, glass);
             a.t.apply(&ctx);

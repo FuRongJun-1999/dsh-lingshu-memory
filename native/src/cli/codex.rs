@@ -125,7 +125,7 @@ fn review(inbox: &mut Inbox) -> Result<()> {
 pub(super) fn run(inbox: bool, args: &[String]) -> Result<i32> {
     if args == ["--help"] || args == ["-h"] {
         println!(
-            "灵枢 · 项目回查\n  codex-mcp --workspace <目录> --event <事项> [--project <项目>] [--owner <持有人>] [--checkpoint <版本>] [--bytes <预算>] [--parts <部件>…]\n  绑定可选 --checklist <清单> 或 --work-pin <工作位置> 或 --work-job <分工单> 或 --episode <经历> [--participant <人物>] [--include-inputs | --questions]\n  不绑定时可用 --show-titles。仅选择一种操作 --print-config 、 --print-guidance 、 --preview 、 --verify-run 、 --resolve-run 。省略时启动只读服务。\n  codex-inbox serve|review --workspace <目录> --project <项目> --owner <持有人> --event <事项> --checkpoint <版本>"
+            "灵枢 · 项目回查\n  codex-mcp --workspace <目录> --event <事项> [--project <项目>] [--owner <持有人>] [--checkpoint <版本>] [--bytes <预算>] [--parts <部件>…]\n  绑定可选 --checklist <清单> 或 --work-pin <工作位置> 或 --work-job <分工单> 或 --episode <经历> [--participant <人物>] [--include-inputs | --questions]\n  不绑定时可用 --show-titles 和 --value-route。后者按五维价值及本次连接内的调阅热度分配预算，不写回资料库。仅选择一种操作 --print-config 、 --print-guidance 、 --preview 、 --verify-run 、 --resolve-run 。省略时启动只读服务。\n  codex-inbox serve|review --workspace <目录> --project <项目> --owner <持有人> --event <事项> --checkpoint <版本>"
         );
         if !inbox {
             println!(
@@ -175,6 +175,7 @@ pub(super) fn run(inbox: bool, args: &[String]) -> Result<i32> {
         "questions",
         "include-inputs",
         "show-titles",
+        "value-route",
         "with-proposals",
     ]);
     let a = Options::parse(args, &names, &flags)?;
@@ -197,7 +198,7 @@ pub(super) fn run(inbox: bool, args: &[String]) -> Result<i32> {
         "argument",
     )?;
     let limit = a.number("bytes", 8192, 65536)?;
-    let options = json!({"event":a.req("event")?,"max_bytes":limit,"show_titles":has("show-titles"),"questions":has("questions"),"include_inputs":has("include-inputs"),
+    let options = json!({"event":a.req("event")?,"max_bytes":limit,"show_titles":has("show-titles"),"value_route":has("value-route"),"questions":has("questions"),"include_inputs":has("include-inputs"),
         "episode":a.get("episode"),"participant":a.get("participant"),"job":a.get("work-job"),"pin":a.get("work-pin"),"checklist":a.get("checklist")});
     let store = Journal::select(Path::new(a.req("workspace")?), a.scope(), false)?;
     let mut reader = Reader::new(store, parts, options, a.get("checkpoint"))?;

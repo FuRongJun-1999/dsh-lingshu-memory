@@ -1,7 +1,7 @@
 import { icon as i, esc as h } from './icons.js';
 import { ui, usage } from './locale.js';
 
-const { outcomes, signals, modes, sorts, layers, warnings } = usage;
+const { outcomes, signals, modes, sorts, layers, grades, warnings } = usage;
 /** 功能名：显示使用时间。适用条件：时间已按页面时区格式化。子功能：取出月日和时分。不适用条件：不推断年份或跨日间隔。 */
 const stamp = (at) => at.slice(5, 10).replace('-', '.') + ' ' + at.slice(11, 16);
 /** 功能名：计算显示百分数。适用条件：已知比例。子功能：换算为百分数并取整。不适用条件：不作为实际排序分。 */
@@ -232,7 +232,7 @@ function activeCard(r, c, days, expanded) {
     <small>${h(stamp(r.at))} · ${signals[r.kind]} · 共 ${r.uses} 次</small>
     <details ${expanded ? 'open' : ''}><summary>使用与冷却</summary>
       ${charts(r, days)}
-      <p>事项内重要度 · ${({ critical: '关键', high: '高', useful: '值得复用', routine: '普通', unknown: '待估' })[r.grade] ?? '待估'}。冷却不会改变等级。</p>
+      <p>事项内重要度 · ${h(grades[r.grade] ?? grades.unknown)}。冷却不会改变等级。</p>
       <button class="jump" data-impact="${h(r.id)}">试算遗忘影响</button>
       <div class="usage-impact" role="status"></div>
       <details class="usage-reset"><summary>重置这条热度</summary>
