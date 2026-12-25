@@ -364,7 +364,7 @@
     "tests/test_dsh_headless.py": "c4cbc07ba4ac5826ee93037bd48b385da3e4872f22e6ae24a67c52f87cc8307b",
     "tests/test_dsh_installed.py": "5bbdc9874aa8788c1ecbe99e3b705a76c5292aed4ba32cd9bb26a95a35ecc0b7",
     "tests/test_dsh_mcp.py": "cec8eff6cd7c04f8b11c3e43b66866daa8388940dc45a5eb801ecfcfc54952a3",
-    "tests/test_dsh_personal.py": "f49bb34b1708598eb887ec293797724a42518ae22adde6bc85627e5d3cfbf97e",
+    "tests/test_dsh_personal.py": "ca56cb51e7c52a55f02bddb16daf7be428f8a40cd2b0d37295ce0b090baeb5e9",
     "tests/test_dsh_receipt.py": "ceef3db42439b8e340519d1a34f0688be73422a01541076c26306241aa111d0a",
     "tests/test_dsh_shadow.py": "a0c93a082275ec300bc8d9bfd7c1d4d6bd9bb8dba470d084aef836f0d554614e",
     "tests/test_dsh_wire.py": "c1721e7891a20dbeaea7e9863e5bb704c796bf5c59ae0c54ae09016ea52fa160",
