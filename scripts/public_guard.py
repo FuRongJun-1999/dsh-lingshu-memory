@@ -29,7 +29,7 @@ def studio_files():
     with (ROOT / "pyproject.toml").open("rb") as stream:
         names = tomllib.load(stream)["tool"]["setuptools"]["package-data"]["lingshu.studio"]
     if not names or len(names) != len(set(names)) or any(
-        not re.fullmatch(r"(?:index|managed|access)[.]html|[a-z][a-z0-9-]*[.](?:css|js)", name)
+        not re.fullmatch(r"(?:index|managed|access|unified)[.]html|[a-z][a-z0-9-]*[.](?:css|js)", name)
         for name in names
     ):
         raise ValueError("Invalid studio asset list")

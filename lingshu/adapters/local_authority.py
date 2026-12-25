@@ -31,6 +31,32 @@ def _location(home, path):
     check(not path.resolve().is_relative_to(home.resolve()), "key_path")
 
 
+def check_joint_reader(store, workspace, owner, key_file):
+    """功能名：复核持有人双库查阅。适用条件：可信终端显式挂载两个本机目录。
+    子功能：检查本人范围、人类执行人、持有人凭据和授权版本，排除任务委派。
+    不适用条件：不允许同名自动挂载、扩大受众或借复核权查看个人资料。
+    """
+    actor = store.actor
+    with record_store.transaction(store.home, actor) as (_, policy):
+        info = policy.governance
+        check(
+            info is not None
+            and actor.operator_kind == "human"
+            and owner == actor.subject == actor.operator == info["holder"]
+            and "self:" + actor.subject in actor.scopes(policy)
+            and actor.session not in info.get("duties", {}),
+            "access",
+        )
+        _location(store.home, key_file)
+        _location(workspace, key_file)
+        check(
+            not workspace.resolve().is_relative_to(store.home.resolve())
+            and not store.home.resolve().is_relative_to(workspace.resolve()),
+            "selection",
+        )
+        issued_access.prove_holder(info, _read_key(key_file))
+
+
 def _read_key(path):
     """功能名：从本机文件取持有人密钥。适用条件：已登记持有人重新打开授权台。
     子功能：限制长度，拒绝链接和开放给其他系统用户的 Unix 密钥。不适用条件：明文聊天密码或在线凭据。
