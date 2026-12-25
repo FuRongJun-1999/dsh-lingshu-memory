@@ -49,7 +49,7 @@ def mandate(table, rights):
         check(
             sid in sessions
             and type(entry) is dict
-            and set(entry) - {"sources"} == {"binding", "write"}
+            and set(entry) - {"sources", "ingest"} == {"binding", "write"}
             and type(entry["binding"]) is str
             and re.fullmatch("[0-9a-f]{64}", entry["binding"])
             and type(entry["write"]) is bool,
@@ -64,6 +64,13 @@ def mandate(table, rights):
             "personal",
         )
         pid = sessions[sid]
+        if "ingest" in entry:
+            check(
+                entry["ingest"] is True
+                and sources
+                and sid in rights.get("self:" + pid, {}).get("write", ()),
+                "personal",
+            )
         check(
             all(
                 sessions.get(old) == pid

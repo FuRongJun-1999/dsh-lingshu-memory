@@ -233,16 +233,19 @@ def personal_command(args):
             "binding",
         )
         dsh_binding.check_local_file(args.binding)
-        check(args.history or not args.history_source, "personal")
+        check(
+            args.history or args.import_history or not args.history_source, "personal"
+        )
     stamp, table, data = dsh_personal.draft(
         holder,
         args.session,
         host=args.dsh_root if enable else None,
         profile=args.profile_dir if enable else None,
         write=enable and args.write,
+        ingest=enable and args.import_history,
         history=(
             [item.split("=", 1) for item in args.history_source]
-            if enable and args.history
+            if enable and (args.history or args.import_history)
             else None
         ),
     )
@@ -266,7 +269,12 @@ def personal_command(args):
         file=sys.stderr,
     )
     if enable:
-        if args.history:
+        if args.import_history:
+            print(
+                "自动导入下列来源的全部合格对话文字，持久保存原文和未验证情景。新窗口可按需调阅，无需逐条确认。撤权停止调阅，不擦除本机文件。",
+                file=sys.stderr,
+            )
+        if args.history or args.import_history:
             print(
                 "允许同模板窗口主动提供对话。接收方每次选定一份并审批后，模型可以只读调阅用户和助手文字。",
                 file=sys.stderr,
@@ -323,6 +331,11 @@ def main(argv=None):
                 "--history",
                 action="store_true",
                 help="允许本人选择已获准的旧对话只读接续",
+            )
+            cmd.add_argument(
+                "--import-history",
+                action="store_true",
+                help="自动保存明确指定的全部历史来源到受管情景日记（须有本人库写权，不授予助手一般写权）",
             )
             cmd.add_argument(
                 "--history-source",

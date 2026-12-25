@@ -42,7 +42,8 @@ function ceiling({ bindingFile, bindingSha256, write, dshRoot }) {
   const { account, format, home, recordScope, session, stamp, subject } = value ?? {};
   if (format === "lingshu-dsh-personal/1") {
     const {source, operator, profile, nonce} = value;
-    const fixed = {account, dshRoot, format, history: value.history, home, nonce, operator, profile, recordScope, source, subject, write};
+    const fixed = {account, dshRoot, format, history: value.history, home, ingest: value.ingest, nonce, operator, profile, recordScope, source, subject, write};
+    if (value.ingest !== undefined && (value.ingest !== true || !value.history?.length)) throw new Error("invalid_binding");
     if (value.history !== undefined && !Array.isArray(value.history)) throw new Error("invalid_binding");
     if (![account, source, subject, operator].every(id => typeof id === "string" && key.test(id)) ||
         ![home, dshRoot, profile].every(p => typeof p === "string" && isAbsolute(p)) ||
@@ -94,7 +95,8 @@ export function mountHost(ctx, modules, config) {
           (personal.history && !Array.isArray(entry.sources)) ||
           info.operators[source] !== operator || !["ai","service"].includes(info.principals[operator]) ||
           !table.identities.includes(subject) || Object.hasOwn(info.duties ?? {}, source) ||
-          (write && !table.rights?.[grant.recordScope]?.write?.includes(source)) ||
+          (personal.ingest && entry.ingest !== true) ||
+          ((write || personal.ingest) && !table.rights?.[grant.recordScope]?.write?.includes(source)) ||
           Object.hasOwn(table.sessions, agent.id) || retired.includes(agent.id))
         throw new Error("access");
     });
@@ -187,8 +189,8 @@ export function mountHost(ctx, modules, config) {
     if (bound) {
       const last = failures.get(agent);
       const reason = last?.history && last.live === agent.session ? "上次接续未完成。" + last.reason : "";
-      const mode = grant.write ? "灵枢已连接，允许读写。" : "灵枢已连接，只读。";
-      return { kind: "success", text: mode + reason };
+      const mode = grant.write ? "灵枢已连接，允许读写。" : personal?.ingest ? "灵枢已连接，常规工具只读。" : "灵枢已连接，只读。";
+      return { kind: "success", text: mode + reason + (history?.diary?.status(agent) ?? "") };
     }
     const block = blocked(agent.session);
     if (block && action === "connect") {
@@ -263,11 +265,12 @@ export function mountHost(ctx, modules, config) {
         explain(req, before ?? (signal.aborted ? "本轮已取消。" : denied.text));
         return decision;
       }
-      const mode = grant.write ? "读取、写入、订正、撤回" : "只读";
+      const mode = grant.write ? "读取、写入、订正、撤回" : personal?.ingest ? "常规工具只读" : "只读";
       const person = displayId(grant.account + "/" + grant.subject);
       const scope = displayId(grant.recordScope);
       const actor = personal ? displayId(personal.operator) : "";
       const resume = req.selection?.source.name;
+      const archive = personal?.ingest;
       const outcome = await ctx.approval.request({
         agent, toolName: resume ? "lingshu-resume" : "lingshu-connect", signal: AbortSignal.any([signal, req.stop.signal]),
         reason: resume ? "Read selected history in this window." : "Connect the current session to the operator-selected memory scope.",
@@ -277,10 +280,10 @@ export function mountHost(ctx, modules, config) {
           en: "Allow " + actor + " for " + person + " to read user and assistant text from " + resume +
             " in this window until released? Retrieved quotes can remain in chat.",
         } : {
-          en: (personal ? "Personal template · operator " + actor + " · up to 8h. " : "") + "Connect " + person + " to " + scope +
+          en: (archive ? "Import and search all approved user and assistant text in the local diary. " : "") + (personal ? "Personal template · operator " + actor + " · up to 8h. " : "") + "Connect " + person + " to " + scope +
             (grant.write ? " (read/write)" : " (read only)") +
             " for this live session until disconnected? Tool results can remain in chat history.",
-          zh: (personal ? "个人库模板 · 执行人 " + actor + " · 最长 8 小时。" : "") + "允许当前会话以 " + person + " 连接 " + scope +
+          zh: (archive ? "自动保存并可查询持有人指定来源的全部合格用户和助手文字，仅作未核验情景。" : "") + (personal ? "个人库模板 · 执行人 " + actor + " · 最长 8 小时。" : "") + "允许当前会话以 " + person + " 连接 " + scope +
             "（" + mode + "），持续到断开、撤权或本次会话结束？查到的内容可能保留在会话历史中。",
         },
       });
@@ -298,6 +301,7 @@ export function mountHost(ctx, modules, config) {
         const lease = Object.freeze({path: bindingFile, fingerprint: bindingSha256, stamp: req.stamp,
           until: Date.now() + duration, deadline: performance.now() + duration});
         service.bind(agent, { ...grant, stamp: req.stamp, personal: lease });
+        await history?.diary?.sync(agent, signal);
       }
       return decision;
     } catch (error) {
@@ -315,7 +319,7 @@ export function mountHost(ctx, modules, config) {
     if (personal?.history) history = installHistory(ctx, personal, resolve, keep, schedule, agent => {
       const pending = waiting.get(agent);
       if (pending?.selection) cancel(pending);
-    });
+    }, config.python);
     for (const [action, description] of Object.entries(descriptions))
       keep(ctx.commands.register({ name: "lingshu-" + action, description, recordInput: false,
         handler: invocation => command(action, invocation) }));

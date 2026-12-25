@@ -42,7 +42,9 @@ def history_sources(sources):
     return ids
 
 
-def draft(holder, source, *, host=None, profile=None, write=False, history=None):
+def draft(
+    holder, source, *, host=None, profile=None, write=False, history=None, ingest=False
+):
     """功能名：生成一次性授权草案。适用条件：本机持有人已登记个人库执行人。
     子功能：冻结来源、宿主和读写上限；不指定宿主时只撤销该模板。不适用条件：代签、委派任务或扩大原权。"""
     state = holder.state()
@@ -102,9 +104,18 @@ def draft(holder, source, *, host=None, profile=None, write=False, history=None)
                 "personal",
             )
         data["history"] = history
+    check(type(ingest) is bool, "personal")
+    if ingest:
+        check(
+            history and source in policy.rights.get(scope, {}).get("write", ()),
+            "personal",
+        )
+        data["ingest"] = True
     templates[source] = dict(
         binding=hashlib.sha256(canonical(data).encode()).hexdigest(), write=write
     )
+    if ingest:
+        templates[source]["ingest"] = True
     if history is not None:
         templates[source]["sources"] = [sid for _, sid in history]
     return policy.stamp, table, data
@@ -123,7 +134,7 @@ def read_binding(path: Path):
         type(d) is dict
         and d.get("format") == FORMAT
         and canonical(d).encode() == raw
-        and set(d) - {"history"}
+        and set(d) - {"history", "ingest"}
         == {
             "account",
             "format",
@@ -150,6 +161,8 @@ def read_binding(path: Path):
     )
     if "history" in d:
         history_sources(d["history"])
+    if "ingest" in d:
+        check(d["ingest"] is True and d.get("history"), "binding")
     return d, hashlib.sha256(raw).hexdigest()
 
 

@@ -42,10 +42,14 @@ def stage(wheel: Path, output: Path):
             raise ValueError("metadata")
         for path in (
             "lingshu/dsh_bridge.py",
+            "lingshu/dsh_diary.py",
+            "lingshu/plugins/scene_filing.py",
             "lingshu/adapters/dsh_plugin.mjs",
             "lingshu/adapters/dsh_session.mjs",
             "lingshu/adapters/dsh_check.mjs",
-            "lingshu/adapters/dsh_history.mjs", "lingshu/adapters/dsh_host.mjs",
+            "lingshu/adapters/dsh_diary.mjs",
+            "lingshu/adapters/dsh_history.mjs",
+            "lingshu/adapters/dsh_host.mjs",
         ):
             if archive.read(path) != (ROOT / path).read_bytes():
                 raise ValueError("bridge")

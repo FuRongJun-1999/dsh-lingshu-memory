@@ -57,6 +57,7 @@ EXACT = {
     "lingshu.codex_inbox": "launcher",
     "lingshu.dsh_mcp": "launcher",
     "lingshu.dsh_bridge": "launcher",
+    "lingshu.dsh_diary": "session",
     "lingshu.record_channel": "session",
     "lingshu.dsh_read": "workflow",
     "lingshu.adapters.dsh_wire": "dsh_wire",
