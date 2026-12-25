@@ -300,6 +300,83 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("#vm-items")).to_contain_text("没有符合条件的记录")
         self.assertEqual(db.search()["hits"], [])
 
+    def test_managed_self_view_by_holder(self):
+        """功能名：持有人从空白账户登记原则，到宿主只读查看。
+        适用条件：合成账户，本人与实际裁决人分开。
+        子功能：用页面建原件、核准、选择、限制场合、修订、撤权清屏。
+        不适用条件：不读取真实密钥或模拟线上的登录认证。
+        """
+        from tempfile import TemporaryDirectory
+        from lingshu.adapters.local_authority import LocalAuthority
+        from lingshu.adapters.records import Records
+        from lingshu.adapters.self_view import read_self
+        from lingshu.studio.managed import ManagedStudio
+
+        folder = Path(self.stores.enter_context(TemporaryDirectory())).resolve()
+        home, key = folder / "demo", folder / "demo.key"
+        home.mkdir(mode=0o700)
+        auth = LocalAuthority(home, "demo", "lin", key, mode="new")
+        rows = [
+            dict(
+                session=sid,
+                operator=op,
+                subject="atlas",
+                subject_kind="ai",
+                operator_kind=kind,
+                maintain=False,
+                grants={"self:atlas": rights, "session:" + sid: []},
+            )
+            for sid, op, kind, rights in (
+                ("desk", "lin", "human", ["write", "review"]),
+                ("host", "atlas", "ai", []),
+            )
+        ]
+        auth.confirm(auth.preview(None, dict(rows=rows, retire=[]))[0], None)
+        desk = Records(home, "demo", "atlas", "desk")
+        host = Records(home, "demo", "atlas", "host")
+        self.http.session = ManagedStudio(desk, holder_key_file=key)
+        self.page.goto(self.http.origin + "/")
+        launch = self.page.get_by_role("button", name="自我六问", exact=True)
+        sq = self.q("dialog.sq")
+        values = sq.locator("[data-open=values]")
+        launch.click()
+        values.click()
+        sq.locator("[data-sq=prepare]").click()
+        box = self.q("#vm-box")
+        expect(box.locator("[name=part]")).to_have_value("library")
+        expect(box.locator("[name=scope]")).to_have_value("self:atlas")
+        expect(box.locator("[name=purpose]")).to_have_value("价值原则")
+        box.locator("[name=title]").fill("先核对证据")
+        box.locator("[name=content]").fill("原件与摘要有分歧时请人核对。")
+        box.locator("[type=submit]").click()
+        self.q("[data-vm=verify]").click()
+        box.locator("[name=basis]").fill("合成复核")
+        box.locator("[name=evidence]").fill("逐项核对过")
+        box.locator("[type=submit]").click()
+        expect(self.q(".vm-intro.vm-ok")).to_be_visible()
+        self.assertEqual(read_self(host)["questions"][1]["status"], "unknown")
+        launch.click()
+        for action, when in (("more", "演示"), ("edit", "校对")):
+            values.click()
+            sq.locator(f"[data-sq={action}]").click()
+            sq.locator("[data-sq=choose]").click()
+            form = sq.locator("#sq-confirm")
+            box_checked = form.locator("[name=agreed]")
+            box_checked.check()
+            form.locator("[name=condition]").fill(when)
+            expect(box_checked).not_to_be_checked()
+            box_checked.check()
+            form.locator("button:not([type])").click()
+            expect(sq.locator("[role=status]")).to_contain_text("回执")
+            expect(values).to_contain_text("先核对证据")
+            self.assertEqual(read_self(host, when)["questions"][1]["status"], "confirmed")
+            self.assertEqual(read_self(host)["questions"][1]["entries"], [])
+        self.assertEqual(read_self(host, "演示")["questions"][1]["entries"], [])
+        stamp = desk.actor.stamp
+        auth.confirm(auth.preview(stamp, dict(rows=rows[1:], retire=["desk"]))[0], stamp)
+        expect(self.q("main.vm-stop")).to_be_visible(timeout=12000)
+        expect(self.q("body")).not_to_contain_text("先核对证据")
+
     def test_managed_date_and_purpose(self):
         """功能名：用目录交叉筛选受管记忆。
         适用条件：真实本机页面、合成账户和已登记标签。
