@@ -240,5 +240,13 @@ def write_draft(path, raw):
     子功能：拒绝覆盖已有文件，以本机私有文件模式创建。不适用条件：覆盖原件或签发审批。
     """
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-    with os.fdopen(_open_local(path, flags), "wb") as stream:
-        stream.write(raw)
+    fd = _open_local(path, flags)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            check(stream.write(raw) == len(raw), "write")
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        # 只删本次独占新建的文件，避免残留截断草稿堵住同路径重试。
+        Path(path).unlink(missing_ok=True)
+        raise

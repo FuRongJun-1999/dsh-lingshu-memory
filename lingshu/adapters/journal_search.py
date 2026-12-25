@@ -119,6 +119,7 @@ class SearchPort:
         子功能：先重验相关批次和范围，再按地址复读可见正文与原话，交付前再核对清单。
         不适用条件：替未使用的原件出具健康证明，或过滤掉选中但损坏的文件。
         """
+        check(self.pair is not None and self.routes is not None, "stale_snapshot")
         batches, positions = self._positions(view, ids)
         self._certify(view, batches, positions, False)
 
@@ -128,6 +129,7 @@ class SearchPort:
         子功能：逐字重读事项原件、交付来源和依赖，复核全部元数据及其他文件的变更。
         不适用条件：不能对其他事项出具全量健康证明。
         """
+        check(self.pair is not None and self.routes is not None, "stale_snapshot")
         required = set(ids)
         required.update(
             k for k, row in view.editions.items() if row.note.event == event

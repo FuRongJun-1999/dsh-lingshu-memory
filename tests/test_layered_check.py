@@ -9,8 +9,9 @@ import unittest
 from unittest.mock import patch
 
 from test_project_recall import EVENT, NOW, entry
-from lingshu.adapters import ntfs_version, originals
+from lingshu.adapters import frozen, ntfs_version, originals
 from lingshu.adapters.journal import FileStore
+from lingshu.adapters.journal_search import SearchPort
 from lingshu.adapters.layered_check import MAX_AGE, SWEEP
 from lingshu.codex_mcp import _read_batch
 from lingshu.kernel import Change, Scope, Rejected
@@ -288,3 +289,24 @@ class Layers(unittest.TestCase):
         self.assertEqual(result["results"][0]["status"], "disputed")
         self.assertFalse(result["sources"])
         self.assertEqual(len(self.loaded), 5)
+
+    def test_unpinned_certify_and_draft_write(self):
+        """功能名：未固定快照与草稿短写都以 Rejected 关闭。
+        适用条件：SearchPort 未 read 即 certify；草稿写入失败。
+        子功能：不抛 AttributeError，失败不留残文件堵重试。
+        不适用条件：不覆盖已有草稿。
+        """
+        port = SearchPort(self.store)
+        with self.assertRaisesRegex(Rejected, "stale_snapshot"):
+            port.certify_event(None, "同案", ())
+        with self.assertRaisesRegex(Rejected, "stale_snapshot"):
+            port.certify(None, ())
+        target = self.root / "draft.json"
+        with self.assertRaises(TypeError):
+            frozen.write_draft(target, "not-bytes")
+        self.assertFalse(target.exists())
+        frozen.write_draft(target, b"{}")
+        self.assertEqual(target.read_bytes(), b"{}")
+        with self.assertRaises(FileExistsError):
+            frozen.write_draft(target, b"[]")
+        self.assertEqual(target.read_bytes(), b"{}")
