@@ -69,6 +69,7 @@ class Events:
         self.refs = defaultdict(list)
         self.audit_only = defaultdict(dict)
         self.conflicts = set()
+        self.audit_claims = set()
         self.session_missing = set()
         self.incomplete = set()
         self.restricted = set()
@@ -113,10 +114,15 @@ class Events:
         """
         if ref not in self.selected:
             for key, mark in self.audit_only.pop(ref, {}).items():
-                if (strict and not declared(header.get(key))) or (
-                    declared(header.get(key)) and digest(header[key]) != mark
-                ):
+                if declared(header.get(key)):
+                    if digest(header[key]) != mark:
+                        self.conflicts.add(ref)
+                elif strict:
                     self.conflicts.add(ref)
+                else:
+                    # 头部缺项时审计单方声明不能替原件补归属，候选提名须排除，
+                    # 否则同一清单在 dry-run 会整单暂缓。
+                    self.audit_claims.add(ref)
 
     def record(self, group, row, member, line, sha):
         """功能名：定位历史原行。适用条件：扫描器已检查一行。
@@ -274,6 +280,7 @@ def examine(files, consent=None, *, candidates=None, preview=None):
         | awaiting_custody
         | graph.duplicates
         | events.conflicts
+        | (events.audit_claims if candidates is not None else set())
         | events.incomplete
         | events.restricted
     )
@@ -297,7 +304,9 @@ def examine(files, consent=None, *, candidates=None, preview=None):
             issue = "retained"
         elif ref in events.restricted:
             issue = "audit_restriction"
-        elif ref in events.conflicts:
+        elif ref in events.conflicts or (
+            candidates is not None and ref in events.audit_claims
+        ):
             issue = "audit_identity"
         elif ref in events.incomplete:
             issue = "history_hold"
@@ -434,7 +443,9 @@ def _draft_self(args, account):
         session = fm.get("session")
         if rule and rule["session"] in MISSING:
             session = None
-        eligible = rule is not None if options else names_match(fm, allow_missing=False)
+        eligible = (
+            rule is not None if options else names_match(fm, allow_missing=False)
+        ) and not declared(fm.get("author"))
         if not eligible:
             skipped["other_attribution"] += 1
         elif protection(fm) == "undeclared" and args.protection_source is None:

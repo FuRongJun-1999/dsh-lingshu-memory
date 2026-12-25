@@ -426,7 +426,7 @@
     "tests/test_lingshu_store.py": "3bdc97b7463ae1886156679c332c7d511ff322ca65d01aefaa603256a77763a1",
     "tests/test_lingshu_studio.py": "f87e78e6c8ab457727a74bf05dcb65560fd924a43966a717441cb3d1a7d9812f",
     "tests/test_lingshu_trial.py": "64de343e1575b3d4894172d99a61e0d40c89f6f9cb154cc5282573f73ecd1dec",
-    "tests/test_managed_assignment.py": "05fbc39c170900121cd0f50e2f297a7c532b8ded2780d797dd33db1b6f48d9bf",
+    "tests/test_managed_assignment.py": "afaa8536f27ca156738c4f2379478a388394249c2ba376bee5d4b274b4b6281c",
     "tests/test_managed_buckets.py": "e6b9333b5fc2a8d1f60b122502327b15ed0fb4520da516d997dfd2c4b44f1067",
     "tests/test_managed_channel.py": "b2a810ee5fef3a49773d7529e9226c0e56650ea254bb61941215110eb3cc527a",
     "tests/test_managed_cue_order.py": "13441b91603cefbbdb7f07d3ff4ca27774ec97f65398f99d317ce4b6f714f5d8",
