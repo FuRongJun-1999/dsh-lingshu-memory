@@ -8,7 +8,13 @@ let token = location.hash.slice(1);
 history.replaceState(null, '', location.pathname);
 document.querySelector('#logo').innerHTML = logo;
 document.querySelector('#lock').innerHTML = i('lock',15) + ' 锁定';
+import {posts,admits,permitsLevel} from './duty.js';
+
 const reasons = {
+  duty: '请核对岗位、任务编号与密级。',
+  duty_change: '已签发的任务不能移除或改派，请登记新会话。',
+  duty_right: '请先取消与岗位冲突的写入、复核、迁入或维护权限。任务会话不能维护整户。',
+  duty_ceiling: '请重新选择此岗位可用的密级。',
   audience: '已超过首批成员上限。请为新增的协作关系使用新范围。',
   principal: '请为所有旧会话补全主体和执行人类别，或明确停用。',
   kind_conflict: '同一编号的身份类别必须一致。持有人只能登记为人类。',
@@ -98,13 +104,14 @@ function show(content) {
 }
 
 /** 功能名：计算草案改动。适用条件：已加载可信账户视图。
- * 子功能：对照原行，记录待停用、编辑及新增的不同编号。不适用条件：代替最终逐权比较。 */
+ * 子功能：对照任务与原行，记录待停用、编辑及新增的不同编号。不适用条件：代替最终逐权比较。 */
 function pending() {
   const ids = new Set(retired.keys());
   const prior = new Map(base.rows.map(r => [r.session, r]));
   for (const r of draft) {
     const original = prior.get(r.session);
-    if (!original || Object.keys(original).some(key => key !== 'grants' && original[key] !== r[key]) ||
+    if (!original || ['task','level','role'].some(k=>original.duty?.[k]!==r.duty?.[k]) ||
+      Object.keys(original).some(key => key !== 'grants' && key !== 'duty' && original[key] !== r[key]) ||
       Object.keys(original.grants).length !== Object.keys(r.grants).length ||
       Object.keys(r.grants).some(s => String(original.grants[s]) !== String(r.grants[s]))) ids.add(r.session);
   }
@@ -197,7 +204,7 @@ function enroll(data) {
     }
     for (const scope of Object.keys(grants)) grants[scope] = grants[scope].filter(k => k === 'write');
   }
-  const next = {session:id,subject,subject_kind,operator,operator_kind,grants,maintain:Boolean(editing && prior.maintain && operator_kind === 'human')};
+  const next = {session:id,subject,subject_kind,operator,operator_kind,grants,...(editing && prior.duty ? {duty:prior.duty} : {}),maintain:Boolean(editing && prior.maintain && operator_kind === 'human')};
   if (editing) draft[draft.indexOf(prior)] = next;
   else draft.push(next);
   selected = id;
@@ -262,7 +269,7 @@ async function close() {
 }
 
 /** 功能名：响应授权页按钮。适用条件：已加载当前版，用户选择会话或发起有明确范围的操作。
- * 子功能：隔离登记、移除、停用和送审前预览。不适用条件：直接批准或构造后台签发参数。 */
+ * 子功能：隔离登记、任务、移除、停用和送审前预览。不适用条件：直接批准或构造后台签发参数。 */
 async function act(button) {
   const {act, id, scope} = button.dataset;
   const row = draft.find(r => r.session === selected);
@@ -272,6 +279,8 @@ async function act(button) {
     return;
   }
   if (act === 'close') return close();
+  if (act === 'duty') return show(view.dutyForm(row,before));
+  if (act === 'unduty' && !before?.duty) {delete row.duty; return render();}
   if (act === 'explain') return show(view.explain(base));
   if (act === 'reset') return show(view.panel('放弃本页全部更改？','<p>还原到上次签发版，未送审的编辑将丢失。</p>','reset','放弃更改'));
   if (act === 'add' || act === 'edit') {
@@ -313,11 +322,18 @@ function syncSelf(row) {
 }
 
 /** 功能名：处理本次编辑和送审。适用条件：必填字段通过浏览器初检。
- * 子功能：明确更新草稿或送交服务端已冻结提案的编号。不适用条件：传递密钥和终端决定。 */
+ * 子功能：明确更新任务及授权草稿或送交服务端已冻结提案的编号。不适用条件：传递密钥和终端决定。 */
 async function submit(form) {
   const data = new FormData(form);
   const row = draft.find(r => r.session === selected);
   switch (form.dataset.form) {
+    case 'duty': {
+      const role=data.get('post'),level=data.get('level');
+      if(!level) throw new Error('duty_ceiling');
+      if(row.maintain || Object.values(row.grants).flat().some(k=>!admits(role,k))) throw new Error('duty_right');
+      row.duty={task:data.get('task'),role,level};
+      break;
+    }
     case 'enroll': enroll(data); break;
     case 'reset': reset(); break;
     case 'group': {
@@ -352,10 +368,17 @@ async function submit(form) {
 }
 
 /** 功能名：响应权限勾选。适用条件：用户明确选择本页范围、身份与动作。
- * 子功能：同步同主体个人库读取，关闭时去除对应操作权，并保留键盘焦点。不适用条件：静默修改其他主体。 */
+ * 子功能：显示岗位限制，同步同主体个人库读取，关闭时去除对应操作权，并保留键盘焦点。不适用条件：静默修改其他主体。 */
 function change(el) {
   const {change, scope} = el.dataset;
   if (!change) return;
+  if (change === 'post') {
+    const field=el.form.elements.level;
+    for(const option of field.options) option.disabled=!permitsLevel(el.value,option.value);
+    if(!permitsLevel(el.value,field.value)) field.selectedIndex=-1;
+    modal.querySelector('#duty-hint').textContent=posts[el.value][1];
+    return;
+  }
   if (change === 'same' || change === 'known') {
     const field = document.querySelector(change === 'same' ? '#delegate' : '#new-group');
     field.hidden = field.disabled = change === 'same' ? el.checked : Boolean(el.value);

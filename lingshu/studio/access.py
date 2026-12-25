@@ -6,6 +6,7 @@ from time import monotonic
 
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.mandate import KINDS
+from ..kernel.duties import ROLES, LEVEL_NAMES, FULL_WRITE
 from ..kernel.model import Rejected, check
 
 LIFETIME = 15 * 60
@@ -15,7 +16,7 @@ VERBS = {"write": "写入/订正/撤回", "review": "核准/重开", "import": "
 
 def _line(row):
     """功能名：转述一份会话授权。适用条件：持有人终端确认冻结的原案。
-    子功能：列明归属、执行者、全部可读范围和操作权。不适用条件：显示记忆或透露密钥。
+    子功能：列明岗位、任务、密级、归属、执行者、全部可读范围和操作权。不适用条件：显示记忆或透露密钥。
     """
     if not row:
         return "未登记"
@@ -26,13 +27,21 @@ def _line(row):
         + KINDS.get(row["operator_kind"], "未分类")
         + "）"
     )
+    task = row.get("duty")
+    verbs = VERBS if not task or task["role"] in FULL_WRITE else dict(VERBS, write="仅追加日记")
     scopes = []
     for scope, rights in sorted(row["grants"].items()):
         scopes.append(
-            scope + " [" + "、".join(["读取", *(VERBS[r] for r in rights)]) + "]"
+            scope + " [" + "、".join(["读取", *(verbs[r] for r in rights)]) + "]"
         )
+    limit = (
+        f"任务 {task['task']} / 岗位 {ROLES[task['role']]} / 读取上限与获权写入级别 {LEVEL_NAMES[task['level']]} / "
+        if task
+        else ""
+    )
     return (
-        f"主体 {owner} / 执行人 {actor} / "
+        limit
+        + f"主体 {owner} / 执行人 {actor} / "
         + "，".join(scopes)
         + (" / 维护索引" if row["maintain"] else "")
     )

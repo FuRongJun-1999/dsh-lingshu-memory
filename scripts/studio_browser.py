@@ -233,6 +233,105 @@ class BrowserTests(unittest.TestCase):
         expect(q("dialog.xp article")).to_contain_text("该版本已提名")
         expect(q('[data-x="extract"]')).to_have_count(0)
 
+    def test_desk_modes(self):
+        """功能名：切换个人导航。适用条件：本机示例和窄屏。
+        子功能：首选、取消、改选、二级菜单和恢复，核对没有修改原件。不适用条件：签发任务。
+        """
+        p, q = self.page, self.q
+        first = self.session.store.read().head
+        p.goto(self.http.origin + "/")
+        q("#desk-first button").click()
+        expect(q("#desk-settings [name=layout]")).to_have_count(4)
+        p.keyboard.press("Escape")
+        expect(q("#desk-first")).to_be_visible()
+        for key, target in (("work","skills"),("partner","life"),("personal","notebook"),("team","handover")):
+            q("#rail [data-desk=settings]").click()
+            q(f'[name=layout][value={key}]').check()
+            q("#desk-settings [type=submit]").click()
+            expect(q("#desk-first")).to_be_hidden()
+            expect(q(f"#rail [data-id={target}]")).to_be_visible()
+            expect(q("#rail [data-id=diary]")).to_be_visible()
+        p.reload()
+        expect(q("#rail [data-id=handover]")).to_be_visible()
+        p.set_viewport_size({"width":390,"height":844})
+        q("#top [data-action=menu]").click()
+        q("#rail [data-desk=settings]").click()
+        self.assertTrue(q("#desk-settings").evaluate("e=>e.scrollWidth<=e.clientWidth"))
+        p.keyboard.press("Escape")
+        q("#rail [data-desk=more]").click()
+        q("#desk-more [data-id=planner]").click()
+        expect(q("#rail [data-id=planner]")).to_have_attribute("aria-current","page")
+        expect(q("#desk-more")).to_be_hidden()
+        self.assertEqual(self.session.store.read().head, first)
+
+    def test_duty_console(self):
+        """功能名：持有人限定任务并验证实际页面。适用条件：独立启动的合成授权台。
+        子功能：测试草稿与终端确认、角色上限、仅追加日记和窄屏。不适用条件：真实身份与旧库。
+        """
+        from tempfile import TemporaryDirectory
+        from lingshu.adapters.local_authority import LocalAuthority
+        from lingshu.adapters.records import Records
+        from lingshu.studio.access import AccessConsole
+        from lingshu.studio.managed import ManagedStudio
+        from lingshu.studio.server import access_server
+
+        parent = Path(self.stores.enter_context(TemporaryDirectory())).resolve()
+        home, key = parent / "vault", parent / "holder.key"
+        home.mkdir()
+        notices = []
+        holder = LocalAuthority(home, "demo", "lin", key, mode="new")
+        console = AccessConsole(holder, notices.append)
+        with access_server(console) as url:
+            page = self.browser.new_page(viewport={"width":1240,"height":880})
+            self.addCleanup(page.close)
+            page.on("pageerror", lambda error:self.errors.append(str(error)))
+            page.set_default_timeout(5000)
+            q = page.locator
+            page.goto(url)
+            q("aside [data-act=add]").click()
+            q("[name=session]").fill("desk")
+            q("[name=subject]").fill("atlas")
+            q("[name=subject_kind]").select_option("ai")
+            q("[name=same]").check()
+            q("dialog button[type=submit]").click()
+            q("[data-act=duty]").click()
+            expect(q("[name=post] option")).to_have_count(8)
+            expect(q("[name=level] option")).to_have_count(5)
+            self.assertTrue(q("[name=level] option[value=secret]").evaluate("e=>e.disabled"))
+            q("[name=post]").select_option("designer")
+            q("[name=level]").select_option("secret")
+            q("[name=post]").select_option("reflect")
+            expect(q("[name=level]")).to_have_value("")
+            q("[name=level]").select_option("internal")
+            q("[name=task]").fill("book-7")
+            page.set_viewport_size({"width":390,"height":844})
+            self.assertTrue(q("dialog").evaluate("d=>d.scrollWidth<=d.clientWidth+1"))
+            q("dialog button[type=submit]").click()
+            q("[value=write]").first.check()
+            q("#preview").click()
+            expect(q("article")).to_contain_text("book-7")
+            q("[name=ack]").check()
+            q("dialog button[type=submit]").click()
+            ticket = q(".ticket code").inner_text()
+            self.assertIn("仅追加日记", notices[-1])
+            self.assertFalse(key.exists())
+            console.decide("approve " + ticket)
+            expect(q("#dialog-title")).to_contain_text("已生效")
+            page.close()
+        self.http.session = ManagedStudio(Records(home,"demo","atlas","desk"))
+        self.page.goto(self.http.origin+"/")
+        expect(self.q("#vm-duty")).to_contain_text("反思 · 任务 book-7 · 内部")
+        expect(self.q("[data-vm=self]")).to_be_hidden()
+        self.q("[data-vm=add]").click()
+        box = self.q("#vm-box")
+        expect(box.locator("[name=part] option")).to_have_count(1)
+        box.locator("[name=title]").fill("回顾书目")
+        box.locator("[name=content]").fill("计划整理本月的读书记录。")
+        box.locator("button[type=submit]").click()
+        expect(self.q("#vm-box")).to_be_hidden()
+        expect(self.q(".vm-head h1")).to_have_text("回顾书目")
+        expect(self.q("[data-vm=edit]")).to_be_hidden()
+
     def test_holder_console(self):
         """功能名：安装版持有人授权台验收。适用条件：真实浏览器与一次性合成账户。
         子功能：同页重开、浏览器登记、个人库联动、终端拒绝和签发、停用与锁定。不适用条件：真实身份与现役环境。
@@ -835,10 +934,18 @@ class BrowserTests(unittest.TestCase):
     def nav(self, where):
         if self.page.viewport_size["width"] <= 1000:
             self.q("#top [data-action=menu]").click()
-        self.q(f'.nav-item[data-id="{where}"]').click()
+        entry = self.q(f'.nav-item[data-id="{where}"]')
+        if not entry.is_visible():
+            self.q("#rail [data-desk=more]").click()
+        entry.click()
 
     def button(self, label):
-        self.page.get_by_role("button", name=label, exact=True).click()
+        button = self.page.get_by_role("button", name=label, exact=True)
+        if label in ("自我六问", "经验复盘"):
+            self.q("#rail [data-desk=more]").wait_for(state="attached")
+            if not button.is_visible():
+                self.q("#rail [data-desk=more]").click()
+        button.click()
 
     def edit_new(self, part, kind, title, body, event):
         self.q("[data-action=new]").click()
@@ -3735,6 +3842,7 @@ class BrowserTests(unittest.TestCase):
         )
         # Another tab changes the configuration while this one still has a selection.
         other = self.page_at_home()
+        other.locator("#rail [data-desk=more]").click()
         other.locator(".nav-item[data-id=plugin]").click()
         other.locator("[data-enable=contacts]").uncheck()
         expect(other.locator(".nav-item[data-id=network]")).to_have_count(0)
@@ -3754,6 +3862,7 @@ class BrowserTests(unittest.TestCase):
         draft = "这次还要拍展签。\n分两天拍，先核对。"
         self.q(".net-dialog [name=observation]").fill(draft)
         other = self.page_at_home()
+        other.locator("#rail [data-desk=more]").click()
         other.locator('.nav-item[data-id="network"]').click()
         other.locator("[data-net=add]").click()
         other.locator(".net-dialog [name=name]").fill("场务")

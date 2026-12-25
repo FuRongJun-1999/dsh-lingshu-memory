@@ -208,3 +208,8 @@ article p { margin: 3px 0 !important; }
   .content input[type=text], select { font-size: 16px; padding-inline: 7px; }
   .status { margin-left: 3px; }
 }
+
+.post-summary {display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:16px 0;padding:14px 16px;background:#eef6f1;color:#184c41;border-radius:12px}
+.post-summary div {flex:1 1 210px;overflow-wrap:anywhere}
+.post-summary small {display:block;margin-top:4px;font-size:13px}
+.duty-pair { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:12px }

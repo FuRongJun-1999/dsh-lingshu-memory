@@ -135,7 +135,10 @@ class ManagedStudio:
                 result,
                 markdown=allowed["markdown"],
                 subject=store.actor.subject,
-                self_view=scope is None and store.actor.operator is not None
+                **({"duty": allowed["duty"]} if "duty" in allowed else {}),
+                self_view="duty" not in allowed
+                and scope is None
+                and store.actor.operator is not None
                 and "self:" + store.actor.subject in allowed["scopes"],
                 session=store.actor.session,
                 account=store.actor.account,

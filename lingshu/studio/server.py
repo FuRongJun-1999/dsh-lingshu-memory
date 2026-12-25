@@ -16,12 +16,16 @@ MAX_ACCESS_BODY = 2_097_152
 ACCESS_ASSETS = {
     "access.html": "text/html",
     "access.css": "text/css",
+    "duty.js": "text/javascript",
     "access.js": "text/javascript",
     "access-view.js": "text/javascript",
     "icons.js": "text/javascript",
 }
 
 ASSETS = {
+    "duty.js": "text/javascript",
+    "desk.js": "text/javascript",
+    "desk.css": "text/css",
     "app.js": "text/javascript",
     "managed.js": "text/javascript",
     "experience.js": "text/javascript",

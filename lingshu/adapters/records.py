@@ -10,6 +10,7 @@ from itertools import chain
 from operator import itemgetter
 from pathlib import Path
 
+from ..kernel import duties
 from ..kernel.legacy_cues import Context
 from ..kernel.ledger import digest
 from ..kernel.mandate import delegate
@@ -254,7 +255,7 @@ def _qualified(
     automatic=False,
 ):
     """功能名：按同一套读权和条件筛选直接命中和目录候选。适用条件：已固定当前授权与搜索上下文。
-    子功能：复核末版和筛选项，旧件订正后不复用旧词，未解条件仅供查证。
+    子功能：复核末版和筛选项，旧件订正后不复用旧词，未解条件和错误处置件仅供查证。
     不适用条件：用目录替代原件复算，或从别名推断身份与核准。
     """
     supplied = (
@@ -263,6 +264,8 @@ def _qualified(
     for row in stream:
         identity = identity_of(row)
         if not available(policy, actor, identity):
+            continue
+        if automatic and identity.get("classification", {}).get("level") == "restricted":
             continue
         if part is not None and part != identity["part"]:
             continue
@@ -379,7 +382,7 @@ class Records:
     def capabilities(self) -> dict:
         """功能名：识别当前磁盘格式和实际可用操作。
         适用条件：受管会话已固定身份。
-        子功能：保持旧格式查阅，只有升级后才交付可变更操作。
+        子功能：保持旧格式查阅，只有升级后才交付可变更操作及已签发的任务限制。
         不适用条件：改变已签发权限或在浏览器发起升级。
         """
         with transaction(self.home, self.actor) as (db, policy):
@@ -391,11 +394,14 @@ class Records:
                 ]
                 for scope in self.actor.scopes(policy)
             }
-            return dict(scopes=scopes, markdown=db.markdown)
+            result = dict(scopes=scopes, markdown=db.markdown)
+            if task := duties.duty(policy.governance, self.actor.session):
+                result["duty"] = dict(task)
+            return result
 
     def submit(self, action: str, **data) -> dict:
         """功能名：提交受管写入、修订、审阅或撤回。适用条件：宿主在本次调用授予相应操作。
-        子功能：按账户、主体和会话隔离令牌，核对资格和版本，新增时固定已登记记忆主体并保留回执。
+        子功能：按账户、主体和会话隔离令牌，核对岗位、任务、密级和版本，新增时固定主体、记录密级并保留回执。
         不适用条件：静态写入器、凭旧核验自动升级或持过期身份重领回执。
         """
         validate_request(action, data)
@@ -405,6 +411,7 @@ class Records:
         fingerprint = digest([action, data])
         with transaction(self.home, actor, writing=True) as (db, policy):
             check(actor.allowed(policy, scope, ACTIONS[action]), "access")
+            task = duties.duty(policy.governance, actor.session)
             prior = db.execute(
                 "SELECT a.fingerprint,e.id,e.entry,e.version,e.folded,r.scope,r.run,r.identity "
                 "FROM receipts a JOIN revisions e ON e.version=a.version "
@@ -414,6 +421,7 @@ class Records:
             if prior is not None:
                 check(prior["fingerprint"] == fingerprint, "token_conflict")
                 identity = identity_of(prior)
+                duties.mutation(task, identity, action, actor.session)
                 current(
                     db, actor, policy, identity["id"], include_closed=True, scope=scope
                 )
@@ -429,6 +437,11 @@ class Records:
                     part=data["part"],
                     audience=actor.audience(policy, scope),
                 )
+                if task:
+                    identity["classification"] = dict(
+                        task=task["task"], level=task["level"],
+                        **({"session":actor.session} if task["level"]=="private" else {})
+                    )
                 if actor.operator is not None:
                     identity["subject"] = actor.subject
                 check(available(policy, actor, identity), "unavailable")
@@ -437,8 +450,16 @@ class Records:
                     db, actor, policy, data["id"], scope=scope
                 )
                 check(version == data["expected"], "stale_snapshot")
+            duties.mutation(task, identity, action, actor.session)
             entry, version = append(
-                db, actor, identity, action, data, datetime.now(timezone.utc), previous
+                db,
+                actor,
+                identity,
+                action,
+                data,
+                datetime.now(timezone.utc),
+                previous,
+                position=task["role"] if task else None,
             )
             db.execute(
                 "INSERT INTO receipts VALUES(?,?,?)", (request, fingerprint, version)
@@ -531,6 +552,11 @@ class Records:
                     dict(
                         version=row["version"],
                         actor=event["actor"],
+                        **(
+                            {"position": event["position"]}
+                            if "position" in event
+                            else {}
+                        ),
                         **(
                             {
                                 "subject": identity.get("subject"),

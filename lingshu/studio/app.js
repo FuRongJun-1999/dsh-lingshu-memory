@@ -1,3 +1,4 @@
+import { layoutRail } from './desk.js';
 import { sessionPost } from './transport.js';
 import { quickFind } from './quick-find.js';
 import { indexRecords, pageRows, onExpand, renderOriginal } from './record-list.js';
@@ -242,6 +243,17 @@ function renderRail() {
        '',
      )}${data.life ? nav('life') : ''}${data.network ? nav('network') : ''}</nav>
    <div class="rail-foot">${nav('plugin')}<div class="workspace">${tile('local', data.demo ? 'spark' : 'lock')}<div><b>${h(data.demo ? '示例空间' : data.scope.project)}</b><small>${data.paused ? '记忆已暂停' : data.demo ? '合成数据 · 仅本次' : '本地文件 · ' + h(data.scope.owner)}</small></div></div></div>`;
+  const current = data;
+  layoutRail(data.navigation, ['atlas','working'].includes(page) && !data.paused && !isPast(), async (mode, expected) => {
+    try {
+      const result = await api('navigation', {mode, expected, config:current.config});
+      if (data !== current) return;
+      data.navigation = result;
+      menu(false, false);
+      renderRail();
+      notice('已更新常用入口');
+    } catch (error) { fail(error); }
+  });
   renderTop();
   const privacy = $('#workspace-privacy');
   privacy.hidden = !data.privacy_notice;
@@ -2037,6 +2049,7 @@ document.addEventListener('change', (ev) => {
   }
 });
 document.addEventListener('keydown', (ev) => {
+  if ($('#desk-more').open || $('#desk-settings').open) return;
   if (ev.key === 'Escape' && document.body.classList.contains('menu-open')) {
     menu(false);
     return;
