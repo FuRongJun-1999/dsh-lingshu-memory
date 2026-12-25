@@ -116,18 +116,20 @@ class SearchPort:
     def certify(self, view, ids):
         """功能名：在交付边界复核本次所需材料。
         适用条件：完整投影已决定可见版本、争议组及证据依赖。
-        子功能：先重验相关批次和范围，再按地址复读可见正文与原话，交付前再核对清单。
+        子功能：拒绝未固定的快照，重验批次与范围，按地址复读可见原话，交付前核对清单。
         不适用条件：替未使用的原件出具健康证明，或过滤掉选中但损坏的文件。
         """
+        check(self.pair is not None and self.routes is not None, "stale_snapshot")
         batches, positions = self._positions(view, ids)
         self._certify(view, batches, positions, False)
 
     def certify_event(self, view, event, ids):
         """功能名：在交付边界分层校验个人事项。
         适用条件：本机内置查询已经组包，宿主显式选择增量核验。
-        子功能：逐字重读事项原件、交付来源和依赖，复核全部元数据及其他文件的变更。
+        子功能：拒绝未固定的快照，重读事项原件、交付来源与依赖，复核元数据及其他变更。
         不适用条件：不能对其他事项出具全量健康证明。
         """
+        check(self.pair is not None and self.routes is not None, "stale_snapshot")
         required = set(ids)
         required.update(
             k for k, row in view.editions.items() if row.note.event == event

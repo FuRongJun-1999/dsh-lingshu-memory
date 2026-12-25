@@ -15,7 +15,12 @@ from . import record_buckets, record_cue_order
 # 旧客户端也会写 records，但不认识目录。新旧客户端共用的事务让未编目的编号留下；
 # 对目录的插入、更新、删除也会使它失效。只有同笔重建完一项才清除此项。
 _WATCH = {
-    "queue_legacy_import": ("INSERT", "records", "WHEN NEW.run IS NOT NULL"),
+    # 版本随既有触发器一起核对。未按完整正文检查条件的旧目录须先重建。
+    "queue_legacy_import": (
+        "INSERT",
+        "records",
+        "WHEN NEW.run IS NOT NULL /* legacy_cues/2 */",
+    ),
     **{
         f"queue_legacy_{part}_{action.lower()}": (action, f"legacy_{part}_v1", "")
         for part in ("terms", "cues")

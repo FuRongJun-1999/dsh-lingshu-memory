@@ -10,6 +10,7 @@ from test_managed_records import table
 from lingshu.adapters import issued_access, managed_batches, originals, record_store
 from lingshu.adapters.record_index import maintain, migrate
 from lingshu.adapters.records import Records
+from lingshu.kernel.legacy_cues import Context, project
 from lingshu.kernel.model import Rejected
 from lingshu.record_channel import RecordChannel
 
@@ -399,3 +400,109 @@ class Catalog(Trial):
         self.assertEqual(
             ch.call("memory_recall", dict(query="图像"))["hits"][0]["old_id"], "visual"
         )
+
+    def test_heading_window(self):
+        """功能名：区分编目窗口和原文边界。
+        适用条件：限制标题可位于前缀内、截断点或后文。
+        子功能：检查围栏、引用、长列表和尾部别名。
+        不适用条件：把普通叙述猜作条件。
+        """
+        head = '---\nid: "a"\n---\n'
+        for start in (60, 8189, 8192, 9000):
+            prefix = "# 功能名：夜航定位\n".ljust(start - 1, "字") + "\n"
+            text = head + prefix + "# 不适用条件：雾霾\n"
+            cues = project(text.encode())
+            self.assertEqual(cues["excluded"], ["雾霾"])
+            self.assertIsNone(Context("雾霾").assess(cues))
+            self.assertEqual(Context("夜航").assess(cues), "needs_review")
+            self.assertIn("夜航定位", cues["terms"])
+        sample = head + "~~~\n" + "字" * 9000 + "\n# 不适用条件：误读\n~~~\n"
+        sample += "> # 生效条件：误读\n# 别名：后文别名\n"
+        plain = project(sample.encode())
+        self.assertFalse(plain["pending"])
+        self.assertNotIn("后文别名", plain["terms"])
+        for key in ("生效条件", "适用条件"):
+            self.assertTrue(
+                project((sample + "# " + key + "：白天").encode())["pending"]
+            )
+        many = project(
+            (head + "# 不适用条件：前项\n" * 65 + "# 不适用条件：末项").encode()
+        )
+        self.assertIsNone(Context("末项").assess(many))
+
+    def test_late_conditions_after_review(self):
+        """功能名：末尾排除项贯穿检索、详情和主动调阅。
+        适用条件：已有独立复核，原始正文的后半段仍有限制。
+        子功能：换版前的目录要求重建，重建后保留证据和限制。
+        不适用条件：从核准事实推断已满足所有条件。
+        """
+        self.node(
+            "a",
+            condition_space={},
+            non_applicable_conditions=[],
+            body="夜航定位\n" + "甲" * 9000 + "\n# 不适用条件：雾霾\n",
+        )
+        self.publish()
+        (hit,) = self.peer.search("夜航定位")["hits"]
+        self.judge.submit(
+            "verify",
+            token="review",
+            basis="独立对照",
+            evidence="external",
+            expected=hit["version"],
+            id=hit["id"],
+            scope=hit["scope"],
+        )
+        channel = RecordChannel(self.home, "b", "home", "peer", "project:P")
+        self.assertFalse(channel.call("memory_recall", dict(query="夜航定位"))["hits"])
+        self.assertFalse(self.peer.search("雾霾")["hits"])
+        self.assertEqual(self.peer.get(hit["id"])["use"], "reference_only")
+        issued_access.issue(
+            self.home, table(revision=2, maintainers=["a"]), expected=self.policy.stamp
+        )
+        admin = Records(self.home, "home", "owner", "a")
+        with closing(sqlite3.connect(self.home / record_store.FILE)) as db:
+            db.execute("DROP TRIGGER queue_legacy_import")
+            db.execute(
+                "CREATE TRIGGER queue_legacy_import AFTER INSERT ON records "
+                "WHEN NEW.run IS NOT NULL BEGIN INSERT OR IGNORE INTO "
+                "legacy_pending_v1 VALUES(NEW.id); END"
+            )
+            db.commit()
+        self.assertEqual(admin.search("夜航")["legacy_index"], "rebuild_required")
+        self.assertFalse(
+            admin.search("夜航", automatic=True, verification="verified")["hits"]
+        )
+        ticket = migrate(admin, "plan")["ticket"]
+        self.assertEqual(migrate(admin, "index", ticket)["written"], 0)
+        self.assertEqual(migrate(admin, "verify", ticket)["legacy_index"], "ready")
+        self.assertFalse(admin.search("雾霾")["hits"])
+        self.assertEqual(admin.get(hit["id"])["verification"], "verified")
+        self.assertEqual(admin.original(hit["id"])["raw"], self.originals[hit["id"]])
+
+    def test_missing_empty_catalog(self):
+        """功能名：空库同样检查旧词目录。
+        适用条件：已完成 Markdown 初始化，旧词相关表缺失。
+        子功能：查阅、维护、预演均提示补建，原票重建后才可核对通过。
+        不适用条件：以记录数为零推断索引完好。
+        """
+        issued_access.issue(
+            self.home, table(revision=2, maintainers=["a"]), expected=self.policy.stamp
+        )
+        admin = Records(self.home, "home", "owner", "a")
+        with closing(sqlite3.connect(self.home / record_store.FILE)) as db:
+            for part in ("terms", "cues", "pending"):
+                db.execute(f"DROP TABLE legacy_{part}_v1")
+            db.commit()
+        self.assertEqual(admin.search("空")["legacy_index"], "rebuild_required")
+        self.assertEqual(maintain(admin)["status"], "REBUILD_REQUIRED")
+        plan = migrate(admin, "plan")
+        self.assertEqual(plan["legacy_index"], "missing")
+        with self.assertRaisesRegex(Rejected, "incomplete"):
+            migrate(admin, "verify", plan["ticket"])
+        result = migrate(admin, "index", plan["ticket"])
+        self.assertEqual(result, migrate(admin, "verify", plan["ticket"]))
+        self.assertEqual(
+            (result["status"], result["legacy_index"]), ("MATCHED", "ready")
+        )
+        self.assertEqual(maintain(admin)["status"], "OK")

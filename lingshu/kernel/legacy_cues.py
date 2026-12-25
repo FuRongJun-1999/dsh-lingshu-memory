@@ -14,6 +14,8 @@ from .records import _day
 
 _SLOTS = {"observation_position", "observation_tool", "existence_constraint", "weather"}
 _MAX_TERMS = 64
+# 原先 8192 字的前缀装不下 1024 个完整排除标题。长文超过此数仍为待核。
+_MAX_EXCLUSIONS = 1024
 # 0.12.1 mdcg.SYNONYM_GROUPS_WEIGHTED 中双方权重至少 0.8 的组。
 # “检测”和“识别”等并不等价。只在明确标签上做一次弱联想，不进入主动调阅。
 _RELATED = (
@@ -65,25 +67,28 @@ def _window(value):
 
 
 def _headings(raw, fm, terms):
-    """功能名：读取旧版条目中的中文编目行。适用条件：可解码旧件的有限正文前缀。
-    子功能：只取完整标题行，跳过围栏与引用。头字段优先，互相矛盾的同名行不补入。
+    """功能名：读取旧件编目与适用边界。
+    适用条件：可解码的旧件，正文可能包含围栏或引用。
+    子功能：全篇查适用限制，只有前 8192 字内的完整标题能补充头部缺少的编目词。
     不适用条件：从叙述提取事实或把标题中的自然语言前提当作已满足。
     """
     if b"#" not in raw:
         return False, []
     body = content(raw)
-    if len(body) > 8192:
-        body = body[:8192].rpartition("\n")[0]
-    headings, exclusions = {}, []
     pending = False
+    exclusions = []
+    # 解析完整的行和围栏状态。即使限制行跨过编目上限，也不能放宽主动调阅。
     for line in lines_of(body):
-        if not line.startswith("#"):
-            continue
-        if restriction := _BOUNDARY.fullmatch(line):
+        if line.startswith("#") and (restriction := _BOUNDARY.fullmatch(line)):
             pending = True
             if restriction[1] == "不适用条件":
                 exclusions.append(restriction[2].strip())
-        elif (m := HEADER.fullmatch(line)) and m[1] in _CAPTIONS:
+                if len(exclusions) == _MAX_EXCLUSIONS:
+                    break
+    prefix = body if len(body) <= 8192 else body[:8192].rpartition("\n")[0]
+    headings = {}
+    for line in lines_of(prefix):
+        if line.startswith("#") and (m := HEADER.fullmatch(line)) and m[1] in _CAPTIONS:
             headings.setdefault(_CAPTIONS[m[1]], set()).add(m[2].strip())
     for field, values in headings.items():
         if fm.get(field) or len(values) != 1:

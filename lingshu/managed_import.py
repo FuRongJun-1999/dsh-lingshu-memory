@@ -69,6 +69,7 @@ class Events:
         self.refs = defaultdict(list)
         self.audit_only = defaultdict(dict)
         self.conflicts = set()
+        self.audit_claims = set()
         self.session_missing = set()
         self.incomplete = set()
         self.restricted = set()
@@ -108,15 +109,20 @@ class Events:
 
     def compare_unselected(self, ref: str, header: dict, *, strict=False) -> None:
         """功能名：复核未选入的上游原件。适用条件：可解析的旧头部。
-        子功能：只比较有明确声明的字段，保留冲突编号供依赖检查，随即丢弃批外声明摘要。
+        子功能：区别头部与审计冲突、仅审计有归属两种情形。供草稿和依赖检查后丢弃摘要。
         不适用条件：缺失的旧身份不能用操作员补齐。
         """
         if ref not in self.selected:
             for key, mark in self.audit_only.pop(ref, {}).items():
-                if (strict and not declared(header.get(key))) or (
-                    declared(header.get(key)) and digest(header[key]) != mark
-                ):
+                if declared(header.get(key)):
+                    if digest(header[key]) != mark:
+                        self.conflicts.add(ref)
+                elif strict:
                     self.conflicts.add(ref)
+                else:
+                    # 头部缺项时审计单方声明不能替原件补归属，候选提名须排除，
+                    # 否则同一清单在 dry-run 会整单暂缓。
+                    self.audit_claims.add(ref)
 
     def record(self, group, row, member, line, sha):
         """功能名：定位历史原行。适用条件：扫描器已检查一行。
@@ -201,7 +207,7 @@ def _safeguards(fm, selected, preview, placeholder):
 
 def examine(files, consent=None, *, candidates=None, preview=None):
     """功能名：复核全清单并计算候选上限。适用条件：冻结副本和已核清单。
-    子功能：逐文件核字节，汇合批内外同号、撤回、身份、依赖及审计异常，单列会话占位计数。
+    子功能：逐文件核字节，汇合批内外同号、撤回、依赖与审计异常。草稿排除审计单方归属。
     不适用条件：从汇总数字推断已经获得任何人的读取权限。
     """
     selected = consent.items if consent else {}
@@ -274,6 +280,7 @@ def examine(files, consent=None, *, candidates=None, preview=None):
         | awaiting_custody
         | graph.duplicates
         | events.conflicts
+        | (events.audit_claims if candidates is not None else set())
         | events.incomplete
         | events.restricted
     )
@@ -297,7 +304,9 @@ def examine(files, consent=None, *, candidates=None, preview=None):
             issue = "retained"
         elif ref in events.restricted:
             issue = "audit_restriction"
-        elif ref in events.conflicts:
+        elif ref in events.conflicts or (
+            candidates is not None and ref in events.audit_claims
+        ):
             issue = "audit_identity"
         elif ref in events.incomplete:
             issue = "history_hold"
@@ -380,7 +389,7 @@ def _holder(account, policy, key_file):
 
 def _draft_self(args, account):
     """功能名：生成按旧会话分组的本人范围待核清单。适用条件：本机持有人查验冻结副本。
-    子功能：剔除禁止项、混合归属和已撤回项，逐件固定旧号和摘要，独占写出库外文件。
+    子功能：筛掉归属不明、占用、已撤回项及其下游依赖，逐件固定旧号和摘要，独占写出。
     不适用条件：确认历史身份、批量核准内容、授予新权限或直接写入记忆。
     """
     actor = account.actor
@@ -419,12 +428,10 @@ def _draft_self(args, account):
         )
     files = frozen.inventory(root, args.manifest, args.sha256)
     candidates = {}
-    report, _, events, _, _ = examine(files, candidates=candidates, preview=options)
+    report, _, events, graph, _ = examine(files, candidates=candidates, preview=options)
     occupied = managed_batches.occupied_unknown(account, candidates)
-    groups = defaultdict(list)
-    rules = {}
+    selected = {}
     skipped = Counter()
-    decisions = Counter()
     for ref, member in candidates.items():
         if ref in occupied:
             skipped["occupied"] += 1
@@ -434,7 +441,9 @@ def _draft_self(args, account):
         session = fm.get("session")
         if rule and rule["session"] in MISSING:
             session = None
-        eligible = rule is not None if options else names_match(fm, allow_missing=False)
+        eligible = (
+            rule is not None if options else names_match(fm, allow_missing=False)
+        ) and not declared(fm.get("author"))
         if not eligible:
             skipped["other_attribution"] += 1
         elif protection(fm) == "undeclared" and args.protection_source is None:
@@ -442,13 +451,23 @@ def _draft_self(args, account):
         elif _denied(policy, scope, ref, _stable_id(None, ref), True):
             skipped["withdrawn"] += 1
         else:
-            key = (session or "", digest(rule) if rule else "")
-            groups[key].append(dict(id=ref, sha256=member.sha256))
-            if rule:
-                rules[key] = rule
-                decisions[rule["retention"]] += 1
-                if rule["missing_session_ref"]:
-                    decisions["missing_session"] += 1
+            selected[ref] = (session, rule)
+    # 预览时可能为整批假定了承接资格。去掉不能提名的上游后再分组和计数。
+    affected = graph.affected(candidates.keys() - selected.keys())
+    groups = defaultdict(list)
+    rules = {}
+    decisions = Counter()
+    for ref, (session, rule) in selected.items():
+        if ref in affected:
+            skipped["dependent_hold"] += 1
+            continue
+        key = (session or "", digest(rule) if rule else "")
+        groups[key].append(dict(id=ref, sha256=candidates[ref].sha256))
+        if rule:
+            rules[key] = rule
+            decisions[rule["retention"]] += 1
+            if rule["missing_session_ref"]:
+                decisions["missing_session"] += 1
     count = sum(map(len, groups.values()))
     result = dict(
         report,
