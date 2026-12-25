@@ -676,6 +676,7 @@ class Records:
                         automatic,
                         part,
                         filters,
+                        page_end=offset + limit,
                         constrained=any(
                             (observation_position, observation_tool, observed_on)
                         ),

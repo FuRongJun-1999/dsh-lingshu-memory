@@ -219,6 +219,7 @@ def candidates(
     filters,
     *,
     recent=None,
+    page_end=0,
     constrained=False,
 ):
     """功能名：按旧词补充原文字面未命中的候选。适用条件：当前事务的受管范围和明确问句。
@@ -278,7 +279,7 @@ def candidates(
     front = set()
     if keys:
         with closing(
-            record_cue_order.prefix(db, keys, query, state, pairs, recent)
+            record_cue_order.prefix(db, keys, query, state, pairs, recent, page_end)
         ) as prefix:
             for row in _confirmed(db, prefix, criteria, params, coverage):
                 front.add(row["seq"])

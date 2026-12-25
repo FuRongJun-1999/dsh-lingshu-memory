@@ -186,6 +186,7 @@ def prefix(
     state: str | None,
     pairs: set[str],
     recent: str | None,
+    page_end: int,
 ) -> Iterator[tuple[int, str, int | None]]:
     """功能名：给出可复核的候选首段。适用条件：同一快照中的高频目录词。
     子功能：返回修订位置、匹配范围和应达到的重合上界。整问与近期顺序不使用重合分。
@@ -197,6 +198,10 @@ def prefix(
             with closing(_recent(db, areas, query, state)) as cursor:
                 for seq, scope, _ in cursor:
                     yield seq, scope, None
+        return
+    # 还要多看一条才能确定是否有下一页。深页直接完整排序，避免先排一次首段。
+    # 近期补位最多只需五个合格位置，仍可单独使用上面的近期索引。
+    if page_end >= _WINDOW:
         return
     available = {
         row[1] for row in db.execute("PRAGMA index_list(revisions)") if not row[4]

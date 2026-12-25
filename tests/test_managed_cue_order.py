@@ -93,8 +93,13 @@ class Frequent(Trial):
         self.assertTrue(first["truncated"])
         self.assertEqual(self.compare("北岬", limit=3), ["n001", "n256", "n255"])
         self.assertEqual(self.compare("北岬船票", limit=1), ["n256"])
-        for offset in (0, 100, 127, 128, 200, 256):
+        for offset in (0, 27, 100, 127, 128, 200, 256):
             self.compare(q, snapshot=first["snapshot"], offset=offset, limit=100)
+        with patch.object(record_cue_order, "_priority", side_effect=AssertionError):
+            for offset in (28, 128):
+                self.compare(
+                    "北岬", snapshot=first["snapshot"], offset=offset, limit=100
+                )
 
     def test_resume(self):
         """功能名：补齐被条件挡住的记录。适用条件：高分均不合适或近期段为空。
