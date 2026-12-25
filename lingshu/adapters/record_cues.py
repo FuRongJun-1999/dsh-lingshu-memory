@@ -1,9 +1,15 @@
 """只给获准迁入的旧原件建立派生目录。索引可重建，绝不提供正文或授予资格。"""
 
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import closing
+
 from ..kernel import legacy_cues
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import Rejected, check
-from . import record_buckets
+from . import record_buckets, record_cue_order
 
 
 # 旧客户端也会写 records，但不认识目录。新旧客户端共用的事务让未编目的编号留下；
@@ -156,12 +162,25 @@ def lookup(db, identity):
         raise Rejected("integrity") from exc
 
 
-def _words(scopes, query, automatic):
+def _words(scopes, query, automatic, *, restricted=None):
     """功能名：挑选词表的查法。适用条件：非空规范问句与已绑定范围。
-    子功能：主动只查明示整词，短问枚举完整片段走等值索引，长问才按前缀收窄再核对。
+    子功能：状态稀疏先查编号，主动只查明示整词，短问按片段等值查找，长问按前缀收窄。
     不适用条件：按未授权范围查词，或把片段相同当作交付依据。
     """
     areas = ",".join("?" for _ in scopes)
+    if restricted is not None:
+        # IN 去重同一原件的多次复核，范围在查词前及查词时各核对一次。
+        predicate = (
+            "l.term=? AND l.direct=1"
+            if automatic or len(query) == 1
+            else "length(l.term)>1 AND instr(?,l.term)>0"
+        )
+        return (
+            "legacy_terms_v1 l WHERE l.id IN (SELECT v.id FROM revisions v "
+            f"CROSS JOIN records h ON h.id=v.id WHERE v.state=? AND h.scope IN ({areas})) "
+            f"AND +l.scope IN ({areas}) AND {predicate} ",
+            [restricted, *scopes, *scopes, query],
+        )
     source = "legacy_terms_v1 AS l INDEXED BY by_legacy_term "
     if automatic or len(query) == 1:
         return (
@@ -171,13 +190,7 @@ def _words(scopes, query, automatic):
         )
     if len(query) <= 16:
         # 最多 120 个不重复片段。用完整键定位，避免翻遍同一编号前缀下的所有原件。
-        words = sorted(
-            {
-                query[i:j]
-                for i in range(len(query) - 1)
-                for j in range(i + 2, len(query) + 1)
-            }
-        )
+        words = record_cue_order.fragments(query)
         rows = ",".join("(?,?)" for _ in words)
         return (
             f"(VALUES {rows}) AS w CROSS JOIN "
@@ -225,26 +238,47 @@ def candidates(
         is None
     ):
         return
-    source, args = _words(scopes, query, automatic)
+    small = record_cue_order.rare_state(db, state)
+    keys = [] if small else record_cue_order.dense(db, scopes, query, automatic)
     criteria = ["instr(e.folded,?)=0", visible]
-    args.append(needle)
+    params = [needle]
     if state:
         criteria.append("e.state=?")
-        args.append(state)
-    if (part or filters.active) and record_buckets.ready(db):
-        conditions, params = record_buckets.predicates(scopes, part, filters)
+        params.append(state)
+    if (part or filters.active) and (keys or record_buckets.ready(db)):
+        conditions, bound = record_buckets.predicates(scopes, part, filters)
+        # 只有高频词值得先查整个目标桶是否为空。非空不代表命中，仍要逐项核对。
+        if (
+            keys
+            and not db.execute(
+                "SELECT 1 FROM revisions e WHERE "
+                + " AND ".join(conditions)
+                + " LIMIT 1",
+                bound,
+            ).fetchone()
+        ):
+            return
         criteria.extend(conditions)
-        args.extend(params)
+        params.extend(bound)
     pairs = {
         query[i : i + 2] for i in range(len(query) - 1) if query[i : i + 2].isalnum()
     }
 
-    def coverage(folded):
+    def coverage(folded: str) -> int:
         """功能名：检查命中目录词之外的原文重合。适用条件：已在范围内按完整旧词找到候选。
         子功能：按不重复的相邻双字计数，整问命中另排在前。不适用条件：用正文重合推定核准或身份。
         """
         return sum(pair in folded for pair in pairs)
 
+    front = set()
+    if keys:
+        with closing(
+            record_cue_order.prefix(db, keys, query, state, pairs, recent)
+        ) as prefix:
+            for row in _confirmed(db, prefix, criteria, params, coverage):
+                front.add(row["seq"])
+                yield row
+    source, args = _words(scopes, query, automatic, restricted=state if small else None)
     if recent is None:
         db.create_function("legacy_overlap", 1, coverage, deterministic=True)
         suffix = (
@@ -261,10 +295,12 @@ def candidates(
         "CROSS JOIN legacy_cues_v1 c INDEXED BY by_legacy_weight ON c.id=r.id "
         "CROSS JOIN revisions e ON e.version=r.latest AND e.id=r.id "
         "WHERE " + " AND ".join(criteria) + suffix,
-        (query, *args),
+        (query, *args, *params),
     )
     try:
         for (seq,) in ranked:
+            if seq in front:
+                continue
             yield db.execute(
                 "SELECT r.id,r.scope,r.identity,r.run,e.entry,e.version,e.folded,e.seq "
                 "FROM revisions e JOIN records r ON r.id=e.id WHERE e.seq=?",
@@ -272,3 +308,31 @@ def candidates(
             ).fetchone()
     finally:
         ranked.close()
+
+
+def _confirmed(
+    db: sqlite3.Connection,
+    prefix: Iterator[tuple[int, str, int | None]],
+    criteria: list[str],
+    params: list[str],
+    coverage: Callable[[str], int],
+) -> Iterator[sqlite3.Row]:
+    """功能名：核实试排名次。适用条件：已固定授权、版本与完整排序的筛选项。
+    子功能：回查当前修订和来源范围，逐条用实际双字重合数核对名次。
+    不适用条件：重合数未达上界时立即停在该处，由完整排序继续。
+    """
+    where = " AND ".join(criteria)
+    for seq, scope, upper in prefix:
+        raw = db.execute(
+            "SELECT r.id,r.scope,r.identity,r.run,e.entry,e.version,e.folded,e.seq "
+            "FROM revisions e JOIN records r ON r.id=e.id AND r.latest=e.version "
+            "WHERE e.seq=? AND r.scope=? AND r.run IS NOT NULL AND " + where,
+            (seq, scope, *params),
+        ).fetchone()
+        if raw is None:
+            continue
+        # 乐观顺序中下一项达到自己的上界时，后面没有候选能超过它。
+        # 首次无法证明就接回全序，已经过上层核验的地址不再交第二次。
+        if upper is not None and coverage(raw["folded"]) != upper:
+            break
+        yield raw

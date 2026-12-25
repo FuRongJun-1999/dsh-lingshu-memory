@@ -17,6 +17,7 @@ _INSERT = "INSERT INTO record_terms_v1(rowid,terms) VALUES(?,?)"
 _PAD = "\x01"
 _MAX_TERMS = 12
 _GROUP = 64
+_PAIR_BUDGET = 16_384
 
 
 def supported(db: sqlite3.Connection) -> bool:
@@ -202,3 +203,55 @@ def rebuild(db: sqlite3.Connection) -> None:
     db.execute("INSERT INTO record_terms_v1(record_terms_v1) VALUES('optimize')")
     db.execute("INSERT INTO record_terms_v1(record_terms_v1) VALUES('integrity-check')")
     check(coverage(db) == "ready", "integrity")
+
+
+def overlap_bound(
+    db: sqlite3.Connection, scopes: tuple[str, ...], pairs: set[str]
+) -> tuple[int, dict[int, int]] | None:
+    """功能名：估计各修订与问句重合的双字数上界。适用条件：固定事务、分桶就绪。
+    子功能：稀疏双字只对可能命中的序号计分。常见双字给所有候选计分，组尾按原投影补算。
+    不适用条件：索引缺行、覆盖不明或尾段过长时不能用来定序。
+    """
+    if not pairs:
+        return 0, {}
+    head = _head(db)
+    if not head:
+        return None
+    high = db.execute("SELECT max(seq) FROM revisions").fetchone()[0]
+    if not 0 <= high - head < _GROUP:
+        return None
+    # 最大行号不保证中间连续。倒排 rowid 唯一，正行数等于最大正行号才覆盖整个前段。
+    if (
+        db.execute("SELECT count(*) FROM record_terms_v1 WHERE rowid>0").fetchone()[0]
+        != head
+    ):
+        return None
+    marks = ",".join("?" for _ in scopes)
+    tail = list(
+        db.execute(
+            f"SELECT seq,folded FROM revisions WHERE seq>? AND route_scope IN ({marks})",
+            (head, *scopes),
+        )
+    )
+    allowed = " OR ".join(dict.fromkeys(_literal(_area(s)) for s in scopes))
+    common, extra = 0, {}
+    remaining = _PAIR_BUDGET
+    for pair in sorted(pairs):
+        match = _literal(_PAD.join(pair)) + " AND (" + allowed + ")"
+        # 只需一个保守上界。范围尾字相同、非末版和不相关原件至多高估，不可用于授权。
+        # 每题最多跟踪 16,384 个倒排位置，避免把全库共用片段搬进内存。
+        cap = min(remaining, max(128, head // 4))
+        hits = db.execute(
+            "SELECT rowid FROM record_terms_v1 WHERE record_terms_v1 MATCH ? LIMIT ?",
+            (match, cap + 1),
+        ).fetchall()
+        if len(hits) > cap:
+            common += 1
+            continue
+        remaining -= len(hits)
+        for (seq,) in hits:
+            extra[seq] = extra.get(seq, 0) + 1
+        for seq, text in tail:
+            if pair in text:
+                extra[seq] = extra.get(seq, 0) + 1
+    return common, extra
