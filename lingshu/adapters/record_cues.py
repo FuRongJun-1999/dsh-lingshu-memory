@@ -219,6 +219,7 @@ def candidates(
     filters,
     *,
     recent=None,
+    constrained=False,
 ):
     """功能名：按旧词补充原文字面未命中的候选。适用条件：当前事务的受管范围和明确问句。
     子功能：先核对索引中的状态与范围，按相关性或修订顺序排候选序号，需要时才取完整投影。
@@ -239,7 +240,11 @@ def candidates(
     ):
         return
     small = record_cue_order.rare_state(db, state)
-    keys = [] if small else record_cue_order.dense(db, scopes, query, automatic)
+    keys = (
+        []
+        if small
+        else record_cue_order.dense(db, scopes, query, automatic, constrained)
+    )
     criteria = ["instr(e.folded,?)=0", visible]
     params = [needle]
     if state:

@@ -10,6 +10,7 @@ from . import record_buckets, record_terms
 
 # 页长最多 100，另给近期补位、换版及条件核验留少量位置。用完就接回完整排序。
 _WINDOW = 128
+_SAMPLE = 16 * _WINDOW
 _MAX_KEYS = 16
 _Term = tuple[str, str, str]
 _SOURCE = "legacy_terms_v1 AS l INDEXED BY by_legacy_term "
@@ -30,10 +31,14 @@ def fragments(query: str) -> list[str]:
 
 
 def dense(
-    db: sqlite3.Connection, scopes: tuple[str, ...], query: str, automatic: bool
+    db: sqlite3.Connection,
+    scopes: tuple[str, ...],
+    query: str,
+    automatic: bool,
+    constrained: bool,
 ) -> list[_Term]:
     """功能名：定位高频明示词。适用条件：已有可见范围和旧词目录。
-    子功能：查清所有匹配的范围和明示词。至少有一个键命中两倍试排长度才分段。
+    子功能：查清所有匹配的范围和明示词。指定观测条件时提高分段门槛。
     不适用条件：长问、范围或命中键过多、仅命中弱联想时仍走完整排序。
     """
     # 至多 496 个片段。超过限制仍按原查询执行，不裁切词项。
@@ -52,9 +57,11 @@ def dense(
     if len(matches) > _MAX_KEYS:
         return []
     points = [(scope, word[:2], word) for scope, word in matches]
+    # 有观测条件时首段可能整段被排除。能一次取样查完的小组直接完整排序。
+    threshold = _SAMPLE if constrained else 2 * _WINDOW
     sql = "SELECT 1 FROM " + _SOURCE + _POINT + "LIMIT 1 OFFSET ?"
     if any(
-        db.execute(sql, (*key, 2 * _WINDOW - 1)).fetchone() for key in points
+        db.execute(sql, (*key, threshold - 1)).fetchone() for key in points
     ) and record_buckets.ready(db):
         return points
     return []
@@ -104,7 +111,7 @@ def _floor(db: sqlite3.Connection, key: _Term) -> float | None:
         "SELECT c.weight FROM (SELECT l.id FROM " + _SOURCE + _POINT + "LIMIT ?) p "
         "CROSS JOIN legacy_cues_v1 c INDEXED BY by_legacy_weight ON c.id=p.id "
         "ORDER BY c.weight DESC LIMIT 1 OFFSET ?",
-        (*key, 16 * _WINDOW, _WINDOW - 1),
+        (*key, _SAMPLE, _WINDOW - 1),
     ).fetchone()
     return row[0] if row else None
 

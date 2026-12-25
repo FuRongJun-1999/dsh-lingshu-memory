@@ -30,6 +30,7 @@ class Frequent(Trial):
         """
         if size < 128:
             self.enterContext(patch.object(record_cue_order, "_WINDOW", 8))
+            self.enterContext(patch.object(record_cue_order, "_SAMPLE", 16))
             self.enterContext(patch.object(record_terms, "_GROUP", 8))
         for i in range(size):
             self.node(
@@ -106,6 +107,11 @@ class Frequent(Trial):
             ["n001", "n002", "n000"],
         )
         self.assertFalse(self.compare("北岬", observation_position="城内"))
+        with (
+            patch.object(record_cue_order, "_SAMPLE", 64),
+            patch.object(record_cue_order, "_priority", side_effect=AssertionError),
+        ):
+            self.assertFalse(self.compare("北岬", observation_position="城内"))
         for q in ("北岬联系", "北岬视觉", "北岬ＭＰ４", "关于北岬" + "的" * 36, "视觉"):
             self.compare(q, limit=10)
         self.assertFalse(self.compare("北岬", part="diary"))
