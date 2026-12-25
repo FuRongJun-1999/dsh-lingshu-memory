@@ -95,7 +95,7 @@ function card(q, managed) {
  * 适用条件：由已绑定的本机工作台提供读取和确认端口。
  * 子功能：按场合复查，显式选择版本、比较改动和确认裁决。关闭、失权或原件变化后清空。
  * 不适用条件：不从页面接受主体、口令、密钥或更大的权限。 */
-export function openSelf({call, events, start, create, finish}) {
+export function openSelf({call, events, start, demo, create, finish}) {
   const managed=!events;
   const dialog=document.createElement('dialog');
   dialog.className='sq';
@@ -225,6 +225,8 @@ export function openSelf({call, events, start, create, finish}) {
       ${!removing?`<section class="sq-entry sq-proposed"><small>即将采用的依据</small>${answer(selected)}</section>`:''}
       ${!removing && facet!=='identity'?`<label class="sq-limit">适用场合<input name="condition" value="${h(initial)}"
            maxlength="64" placeholder="留空表示通用"> 仅在场合完全相同时额外采用。</label>`:''}
+      ${!managed && !demo && facet==='identity' && !board.editor.anchored && !removing ?
+          '<p class="sq-warning"><b>请先备份整个资料库。</b>保存六问后，不支持此格式的旧版工作台将无法打开这个个人库。请先升级所有读写端。</p>':''}
       <p class="sq-warning">${warning}
         ${!managed && facet==='identity' && prior?'更换或解除本人后，其余五问均须重新确认。':''}</p>
       <label class="sq-check"><input type="checkbox" name="agreed" required> 我已核对人物、原件版本和适用范围</label>

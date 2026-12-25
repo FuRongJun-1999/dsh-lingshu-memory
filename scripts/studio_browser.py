@@ -5539,6 +5539,57 @@ class BrowserTests(unittest.TestCase):
         expect(self.q(".ep-conflict")).to_contain_text("分歧")
         expect(self.q(".ep-step")).to_have_count(7)
 
+    def test_self_view_file_upgrade_notice(self):
+        """功能名：首次在个人文件库确认本人前提示升级。
+        适用条件：已有一件事和一个联系人，尚未写入六问。
+        子功能：预览显示备份提醒，取消不改账本，确认后重启可读。
+        不适用条件：练习区不需要文件升级。
+        """
+        from tempfile import TemporaryDirectory
+        from lingshu.adapters.journal import FileStore, LOCAL_SCOPE
+        from lingshu.kernel import Change, Horizon, Note
+        from lingshu.plugins.contact_records import Person, annotate
+
+        home = self.stores.enter_context(TemporaryDirectory())
+        store = FileStore(home, LOCAL_SCOPE, create=True)
+        service = Session(store, clock=lambda: NOW)
+        engine = service.engine()
+        view = engine.snapshot(Horizon(NOW, NOW))
+        engine.submit(
+            (
+                annotate(view, "person", Person("合成书童", "整理书架", ())),
+                Change("add", note=Note(
+                    "row", "diary", "event", "核对", "按书名核对", "书目", NOW, "demo"
+                )),
+            ),
+            token="fixture",
+            known=NOW,
+            expected=view.head,
+        )
+        before = store.read().head
+        self.http.session = service
+        self.page.reload()
+        self.button("自我六问")
+        sq = self.q("dialog.sq")
+        sq.locator("[data-open=identity]").click()
+        for leave in (True, False):
+            sq.locator("[data-sq=more]").click()
+            sq.locator("[data-sq=choose]").click()
+            form = sq.locator("#sq-confirm")
+            expect(form).to_contain_text("备份整个资料库")
+            expect(form).to_contain_text("旧版工作台")
+            self.assertEqual(store.read().head, before)
+            if leave:
+                form.locator("[data-sq=detail]").click()
+        form.locator("[name=agreed]").check()
+        form.locator("button:not([type])").click()
+        expect(sq.locator("[role=status]")).to_contain_text("回执")
+        self.assertNotEqual(store.read().head, before)
+        self.http.session = Session(FileStore(home, LOCAL_SCOPE), clock=lambda: NOW)
+        self.page.reload()
+        self.button("自我六问")
+        expect(sq.locator("[data-open=identity]")).to_contain_text("合成书童")
+
     def test_self_view_actor_revision_and_limits(self):
         """功能名：六问人物、经历与分歧的界面复核。
         适用条件：合成的三人经历，其中初测和复测相反。
@@ -5562,6 +5613,7 @@ class BrowserTests(unittest.TestCase):
             sq.locator("[data-sq=edit]" if edit else "[data-sq=more]").click()
             sq.locator(".sq-entry").filter(has_text=title).locator("[data-sq=choose]").click()
             form = sq.locator("#sq-confirm")
+            expect(form).not_to_contain_text("备份整个资料库")
             send = form.locator("button:not([type])")
             expect(send).to_be_disabled()
             form.locator("[name=agreed]").check()

@@ -1776,7 +1776,7 @@ async function action(a, id, continuation) {
     const { openSelf } = await import('./self-view.js');
     if (revision!==opened || !data || data.config!==config || document.querySelector('dialog[open]')) return;
     return openSelf({
-      events, start, call: (op,params,event)=>api(op,{config,event,params}),
+      events, start, demo:data.demo, call: (op,params,event)=>api(op,{config,event,params}),
       finish: (event,changed)=>{ selfEvent=event; if (changed) load(); },
       create: (guide,event)=>{
         if (guide[4]==='network' && !data.network || guide[4]==='episodes' && !data.episodes)
