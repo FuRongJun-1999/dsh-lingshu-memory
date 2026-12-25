@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "d64db3320edab9b9f9503159da3c471648ba596ee44ae70a6308bc986a6bdf28",
+    "context_acceptance.json": "38ac5f7169131d90ad9228a0b54a8f41b71e77f6234aa5d45fae0b3a61560b08",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "44df3b80aa367fd0e6674127835478dcd5f4011bfece87e20064bab0c41ae86f",
-  "reason": "登记受管高频旧标签的合成测量与排序回归两份新来源。原有 22 项检查、演示、判据和结论未变。"
+  "previous_sha256": "4448c0cffac70de496409110d85966ec0c8aad3569cef66cb37165b602df75c8",
+  "reason": "登记 draft-self 提名修复新增回归测试对应的验收摘要"
 }
