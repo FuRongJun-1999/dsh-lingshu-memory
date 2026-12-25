@@ -207,7 +207,7 @@ class Session:
     def summary(self, *, instant=None):
         """功能名：列出当前工作台能使用的部件和管理入口。
         适用条件：本机工作台持有经过选择的部件表。
-        子功能：检查经历核对、工作现场、日程入口、笔记和交接核对能力，过滤普通录入不能选择的控制种类。
+        子功能：检查经验复盘、经历核对、工作现场、日程入口、笔记和交接核对能力，过滤普通录入不能选择的控制种类。
         不适用条件：不从同名部件推断功能齐全，不代表宿主正在读取。
         """
         events = (
@@ -238,6 +238,8 @@ class Session:
             ))),
             "events": events,
             "event_example": next_phase,
+            "experience": not self.paused and "library" in self.enabled
+            and {"retrospect", "nomination"} <= set(self.catalog.readers["library"].kinds),
             "self_view": not self.paused and "library" in self.enabled
             and "self_pin" in self.catalog.readers["library"].kinds,
             "paused": self.paused,
@@ -332,7 +334,7 @@ class Session:
     def request(self, args):
         """功能名：按会话设置和时点分派本机请求。
         适用条件：已选择当前资料库和可用部件。
-        子功能：检查暂停、配置与时间，换配置时清理旧搜索回执，按动作装入相应部件。
+        子功能：检查暂停、配置与时间，换配置时清理旧搜索回执，复盘只受理当前事项。
         不适用条件：不允许正式空间加载示例，也不允许回看时提交排期。
         """
         with self._lock:
@@ -344,6 +346,7 @@ class Session:
                 *_EXAMPLES,
                 "catalog_edit",
                 self_view.CONFIRM,
+                "experience_edit",
                 "work",
                 "state",
             ):
@@ -398,6 +401,12 @@ class Session:
                     "options": [str(t.on) for t in what.options],
                 }
             e = self.engine(args.get("mode", "related") if op == "find" else "related")
+            if op in ("experience", "experience_edit"):
+                from ..plugins.experience_actions import run
+
+                check(set(args) == {"op", "config", "event", "params"}, "request")
+                editable = getattr(self.store, "markdown", True)
+                return run(e, args["event"], op, args["params"], self.now(), editable=editable)
             if op in self_view.ACTIONS:
                 from ..plugins.self_view import run
 
