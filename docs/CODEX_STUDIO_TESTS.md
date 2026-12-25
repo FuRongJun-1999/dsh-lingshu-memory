@@ -32,6 +32,7 @@
 | `lingshu/studio/mcp.py` | `serve`、`list_tools`、`call_tool` | 官方 SDK 客户端初始化、枚举、调用，尝试写入与额外指定事项 | 版本和包一致，只列一个只读工具，未开放写入与切换范围 |
 | `scripts/verify_codex_studio.py` | `cli`、`seed`、`revise` | 命令行建库和提议，工作台会话接口按原件确认，命令行读回 | 三个候选中按原编号选中交付时间，确认前摘要未变，确认后工作台可见新编号 |
 | `scripts/verify_codex_studio.py` | `verify` | 复用同一标准输入输出连接，连续查询三个阶段 | 返回文本依次为 870、947、581 字节，第三次不再返回旧时间 |
+| `scripts/verify_codex_studio.py` | `verify_evidence` | 隔离安装后调用标准输入输出，按摘要查两路，再撤回唯一原件 | 仅列出只读 `recall_evidence`，四种非法调用均拒绝。原件与摘要各一、来源吻合，未核准时暂缓。撤回后两路均为空 |
 | `scripts/verify_codex_studio.py` | `score`、`live` | 显式启用四次临时会话，独立核对工具事件、当前摘要、答值和编号 | 逐组运行表现见第四、九、十一节。按项核对回执的反例见第十、十一节 |
 | `scripts/verify_codex_studio.py` | `replay_receipts` | 固定正确答案更换回执或正文，再固定回执查答卷格式，按第三节离线复跑 | 9 个负例均拒绝，完整回执通过。见第十、十一节 |
 | `tests/test_project_recall.py` | `entry`、`fixture`、`ask` | 固定内存范围、时钟和预先写定的中文内容 | 无网络、无模型即可复现各组边界 |
