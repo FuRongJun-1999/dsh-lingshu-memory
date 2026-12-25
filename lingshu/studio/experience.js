@@ -1,9 +1,12 @@
 import { esc as h, icon as i } from './icons.js';
-import { button, ref, originals, lesson } from './experience-controls.js';
+import { button, originals, lesson } from './experience-controls.js';
 import { comparison, difference, hints, tier, useRule } from './experience-policy.js';
 
-const tabs = {lessons:'教训', sources:'原件', pending:'待裁定', promoted:'参考规则', rejected:'已驳回', preferences:'偏好差异'};
+import { gapCard, gapForm, sourceCard, sourceTools, resolution, summary, compose, answer } from './experience-report.js';
+
+const tabs = {lessons:'教训', sources:'原件', pending:'待裁定', promoted:'参考规则', rejected:'已驳回', preferences:'偏好差异', gaps:'能力缺口'};
 const empty = {
+  gaps:'没有待查的问题。工具失败、知识过期或宿主缺功能时，可从原件登记。',
   preferences:'同一事项、对象和标题下，内容不同的偏好将列在这里。',
   lessons:'第一次复盘，从一份能核对的原件开始。',
   sources:'没有可用的原件。请核对事项、部件和原件状态。',
@@ -14,12 +17,11 @@ const empty = {
 
 /** 功能名：按阶段展示一条记录。适用条件：已取得单页结果。
  * 子功能：区分原件、复盘、待审与裁决结果，保留人工依据与去向。不适用条件：直接运行规则。 */
-function card(r, section, editable, canUse) {
+function card(r, section, result, gap, ids) {
+  const {editable,rules_enabled:canUse}=result;
   if (section==='preferences') return difference(r);
-  if (section==='sources') return `<article><div class="xp-line">
-    ${r.corrected?'<span class="xp-tag">纠正</span>':''}<strong>${h(r.title)}</strong></div>
-    ${ref(r)}<footer>${button('view','查看原件',r.id)}
-    ${editable?button('record','从这条复盘',r.id,'xp-primary'):''}</footer></article>`;
+  if (section==='gaps') return gapCard(r,editable);
+  if (section==='sources') return sourceCard(r,result,gap,ids);
   if (section==='lessons') return `<article>${lesson(r)}
     <footer>${button('view','回查原件',r.target)}
     ${editable ? button('withdraw','撤下复盘',r.id) + (r.can_nominate ? button('nominate','提名为规则',r.id,'xp-primary'):'<span>已有提名</span>') : ''}</footer></article>`;
@@ -68,6 +70,8 @@ export function openExperience({events, demo, call, finish}) {
   d.setAttribute('aria-labelledby','xp-title');
   document.body.append(d);
   let event=events[0], section='lessons', term='', result, head, target='', proof, selected;
+  const citations=new Set();
+  let resolving=null;
   let serial=0, busy=false, changed=false, checking=false, timer;
   /** 功能名：查询本页所选事项。适用条件：工作台固定持有人和配置。
    * 子功能：将只读任务送到经验查询入口。不适用条件：登记复盘或提交裁决。 */
@@ -88,21 +92,26 @@ export function openExperience({events, demo, call, finish}) {
    * 子功能：分开教训与原件搜索，显示待审量及分页返回。不适用条件：把浏览记成采纳。 */
   function list(note='') {
     const {total,items,offset,editable}=result;
-    const titleHint={sources:'查标题、正文或编号', preferences:'查偏好标题'};
-    const visible=Object.entries(tabs).filter(([tab])=>tab!=='preferences'||result.preferences_enabled);
+    const titleHint={sources:'查标题、正文或编号', preferences:'查偏好标题',gaps:'查标题、现象或类别'};
+    const visible=Object.entries(tabs).filter(([tab])=>(tab!=='preferences'||result.preferences_enabled) &&
+      (tab!=='gaps'||result.gaps_enabled));
     const guide={
+      gaps:'登记工具失败、知识过期或宿主缺少的功能。用本事项后来取得的原件复验。',
       preferences:'选择联系人里的偏好。可用标签“对象：林舟”“场合：出差”区分适用范围。未标对象的内容单独比较。',
       promoted:'30 天未用停止提示，90 天未用标为归档。随时可查原件，实际使用后可登记引用。',
     };
     const next=offset+items.length;
     show(`<div class="xp-toolbar"><label>事项<select id="xp-event">${events.map(e=>`<option ${e===event?'selected':''} value="${h(e)}">${h(e)}</option>`).join('')}</select></label>
-      ${editable?button('sources','从原件复盘','','xp-primary'):'<span>旧库仅可查阅</span>'}</div>
+      ${button('week','本周变化')}
+      ${section==='gaps'&&editable?button('gap','登记缺口','','xp-primary'):
+        editable?button('sources','从原件复盘','','xp-primary'):'<span>旧库仅可查阅</span>'}</div>
       <div class="xp-tabs" aria-label="复盘分类">${visible.map(([k,v])=>`<button data-x="tab" data-id="${k}" aria-pressed="${k===section}">${v}${k==='pending' && result.pending?`<em>${result.pending}</em>`:''}</button>`).join('')}</div>
       ${note?`<p class="xp-note" role="status">${h(note)}</p>`:''}
       ${guide[section]?`<p class="xp-guide">${guide[section]}</p>`:''}
       <form id="xp-find"><input name="query" aria-label="查找" maxlength="128" placeholder="${titleHint[section]||'只查教训，不查反思'}" value="${h(term)}">
       <button class="xp-btn">查找</button><small>共 ${total} 条</small></form>
-      ${items.map(r=>card(r,section,editable,result.rules_enabled)).join('')||`<div class="xp-empty">${i('library',28)}<p>${term?'未找到匹配内容。':empty[section]}</p></div>`}
+      ${section==='sources'?`<div id="xp-selection">${sourceTools(resolving,citations)}</div>`:''}
+      ${items.map(r=>card(r,section,result,resolving,citations)).join('')||`<div class="xp-empty">${i('library',28)}<p>${term?'未找到匹配内容。':empty[section]}</p></div>`}
       <footer>${offset?button('page','上一页',String(Math.max(0,offset-12))):''}
       ${next<total?button('page','下一页',String(next)):''}</footer>`,'经验复盘',false);
   }
@@ -110,7 +119,7 @@ export function openExperience({events, demo, call, finish}) {
   /** 功能名：显示拒绝并阻止误重试。适用条件：请求失败或窗口过期。
    * 子功能：清除过期资料，表单输入错误保留草稿。不适用条件：自行重复写操作。 */
   function fail(error) {
-    const hints={rule_use:'请填写本次实际使用的用途。',preference:'请明确选择一条并填写裁定理由。',lesson:'请完整填写类别、条件和三段复盘。', duplicate_lesson:'这份原件已经登记过同类复盘。',
+    const hints={gap:'请核对标题、问题类型和现象。', gap_evidence:'请返回选择缺口登记之后的新原件。',reply:'请先填写答复。', rule_use:'请填写本次实际使用的用途。',preference:'请明确选择一条并填写裁定理由。',lesson:'请完整填写类别、条件和三段复盘。', duplicate_lesson:'这份原件已经登记过同类复盘。',
       nomination:'请核对待裁定条目和依据。', already_nominated:'同一教训已有提名。'};
     if (hints[error.code] && d.querySelector('form:not(#xp-find)')) {
       const msg=d.querySelector('#xp-warning');
@@ -118,7 +127,12 @@ export function openExperience({events, demo, call, finish}) {
       msg.scrollIntoView({block:'nearest'});
       return;
     }
+    if (error.code==='citation_budget') {
+      return show('<p>所选原文超出预算，未生成部分答复。请返回减少选择。</p>','引用过多');
+    }
     head=null;
+    resolving=null;
+    citations.clear();
     proof=result=null;
     show(`<p role="alert">资料变化、暂不可用或回执未能核对。请重新读取，先确认是否已经保存。</p>${button('back','重新读取')}`,'需要复核',false);
   }
@@ -137,7 +151,8 @@ export function openExperience({events, demo, call, finish}) {
    * 子功能：分页绑定首次读取的快照，换页前清除旧内容。不适用条件：把两次分页并成一次裁决。 */
   function open(tab=section, query='', offset=0, note='') {
     const params={task:'board', section:tab, query, offset};
-    if (offset) params.head=head;
+    if (tab!=='sources') { resolving=null; citations.clear(); }
+    if (offset || resolving || citations.size) params.head=head;
     section=tab;
     term=query;
     show('<p role="status">正在核对来源…</p>','经验复盘',false);
@@ -198,6 +213,29 @@ export function openExperience({events, demo, call, finish}) {
         show(originals([r.before,r].filter(Boolean)),'原件对照'):show(editor(r),'登记复盘'));
     }
     const row=result.items.find(r=>r.id===id);
+    if (x==='week') return load({task:'week',head},data=>show(summary(data.week),'本周变化'));
+    if (x==='resolve' && row) {
+      resolving=row;
+      return open('sources');
+    }
+    if (x==='gap') {
+      target=id||null;
+      if (!id) return show(gapForm(null),'登记缺口');
+      return load({task:'source',head,id},r=>show(gapForm(r),'登记缺口'));
+    }
+    if (x==='receipt' && resolving) {
+      target=id;
+      return load({task:'source',head,id},r=>show(resolution(resolving,r),'核对复验依据'));
+    }
+    if (x==='clear') {
+      citations.clear();
+      return list();
+    }
+    if (x==='compose' && citations.size) {
+      show('<p>正在核对全部引用…</p>','核对引用');
+      return load({task:'originals',head,ids:[...citations]},data=>show(compose(data.originals),'核对引用'));
+    }
+    if (x==='select-reply') return d.querySelector('#xp-copy').select();
     if (x==='use' && row) {
       target=id;
       return show(useRule(row),'登记实际引用');
@@ -227,7 +265,27 @@ export function openExperience({events, demo, call, finish}) {
    * 子功能：重取对应来源，重置旧选择。不适用条件：沿用旧的审批摘要。 */
   d.onchange=ev=>{
     if (busy) return;
-    if (ev.target.id==='xp-event') { event=ev.target.value; return open(section); }
+    if (ev.target.id==='xp-event') {
+      event=ev.target.value;
+      resolving=null;
+      citations.clear();
+      return open(section);
+    }
+    if (ev.target.name==='cite') {
+      const {checked,value}=ev.target;
+      const warn=d.querySelector('#xp-warning');
+      warn.textContent='';
+      if (checked && citations.size>=8) {
+        ev.target.checked=false;
+        warn.textContent='一次最多选择八份原件。';
+        warn.scrollIntoView({block:'nearest'});
+        return;
+      }
+      if (checked) citations.add(value);
+      else citations.delete(value);
+      d.querySelector('#xp-selection').innerHTML=sourceTools(null,citations);
+      return;
+    }
     if (ev.target.id==='xp-choice') return preview(target,ev.target.value);
   };
 
@@ -238,6 +296,11 @@ export function openExperience({events, demo, call, finish}) {
     if (busy) return;
     const form=ev.target, data=Object.fromEntries(new FormData(form));
     if (form.id==='xp-find') return open(section,data.query.trim());
+    if (form.id==='xp-gap') return save('gap',{...data,evidence:target},'gaps','已记录缺口，等待复验。');
+    if (form.id==='xp-resolve' && resolving)
+      return save('resolve',{id:resolving.id,result:data.result,evidence:target},'gaps','已附复验依据和结论。');
+    if (form.id==='xp-reply' && citations.size)
+      return load({task:'reply',head,ids:[...citations],response:data.response},data=>show(answer(data),'本次答复'));
     if (form.id==='xp-record') return save('record',{target,...data},'lessons','已保存复盘，仅供回查。');
     if (form.id==='xp-use') return save('rule_use',{rule:target,basis:data.basis},'promoted','已登记本次引用。');
     if (form.id==='xp-prefer' && proof && data.selection)
@@ -250,7 +313,7 @@ export function openExperience({events, demo, call, finish}) {
   /** 功能名：拦截文本框回车。适用条件：审批表单。
    * 子功能：只允许显式点击或聚焦裁决按钮确认。不适用条件：搜索框和多行文本。 */
   d.onkeydown=ev=>{
-    if (ev.key==='Enter' && ev.target.matches('#xp-decision input, #xp-use input, #xp-prefer input')) ev.preventDefault();
+    if (ev.key==='Enter' && ev.target.matches('#xp-decision input, #xp-use input, #xp-prefer input, #xp-resolve input')) ev.preventDefault();
   };
 
   /** 功能名：重新检查窗口版本。适用条件：可见窗口处于空闲。

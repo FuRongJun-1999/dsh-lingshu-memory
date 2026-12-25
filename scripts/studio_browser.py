@@ -149,6 +149,45 @@ class BrowserTests(unittest.TestCase):
         expect(q("#xp-prefer article").last).to_contain_text("上次选定")
         expect(q("#xp-prefer input:checked")).to_have_count(0)
 
+    def test_experience_report(self):
+        """功能名：核对引用清单、缺口记录与周报。
+        适用条件：隔离工作台有两份可用原件。
+        子功能：只附选中一份，保留文本且不写答卷，新增记录不计入普通原件。
+        不适用条件：评定生成式回答是否正确。
+        """
+        from lingshu.kernel import Note
+        self._recall_store(
+            Note("first", "diary", "event", "旧进度", "制版", "印书", NOW, "log-1"),
+            Note("last", "diary", "event", "新进度", "装订", "印书", NOW, "log-2"),
+        )
+        initial = self.session.store.read().head
+        self.button("经验复盘")
+        self.button("原件")
+        q = self.q
+        q('[name="cite"][value="last"]').check()
+        self.button("核对引用并作答")
+        expect(q("#xp-reply details")).to_have_count(1)
+        q("#xp-reply textarea").fill("已到装订。")
+        self.button("附上出处")
+        expect(q("#xp-copy")).to_be_visible()
+        answer = q("#xp-copy").input_value()
+        self.assertIn("装订", answer)
+        self.assertIn("来源 log-2", answer)
+        self.assertNotIn("log-1", answer)
+        self.assertEqual(self.session.store.read().head, initial)
+        self.button("返回列表")
+        q('[data-x="gap"][data-id="last"]').click()
+        q('#xp-gap [name=kind]').select_option("missing_feature")
+        q('#xp-gap [name=title]').fill("没有核对入口")
+        q('#xp-gap [name=detail]').fill("期望对照原件")
+        self.button("保存缺口")
+        expect(q(".xp .xp-count")).to_have_text("待复验")
+        expect(q(".xp article")).to_contain_text("FEATURE_REQUESTS")
+        self.button("本周变化")
+        expect(q(".xp-stats b")).to_have_text(["2", "0", "0", "0"])
+        self.page.set_viewport_size(dict(width=375, height=812))
+        self.assertTrue(q("dialog.xp").evaluate("d=>d.scrollWidth<=d.clientWidth+1"))
+
     def test_holder_console(self):
         """功能名：安装版持有人授权台验收。适用条件：真实浏览器与一次性合成账户。
         子功能：同页重开、浏览器登记、个人库联动、终端拒绝和签发、停用与锁定。不适用条件：真实身份与现役环境。

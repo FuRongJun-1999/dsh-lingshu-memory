@@ -18,6 +18,7 @@ LIBRARY = Shelf(
         "retrospect",
         "nomination",
         "rule_use",
+        "capability_gap",
         "saved_search",
         "checklist",
         "excerpt",

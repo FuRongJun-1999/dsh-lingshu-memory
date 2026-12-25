@@ -17,6 +17,7 @@ from .model import (
     Rejected,
     Scope,
     check,
+    instant,
     key,
     keys,
     number,
@@ -515,7 +516,10 @@ class Engine:
             return self.snapshot(horizon)
         check(type(window) is ProjectionWindow, "budget")
         return window.snapshot(
-            self._load(), horizon, self.registry.enabled, ReadBudget(max_changes=1048576)
+            self._load(),
+            horizon,
+            self.registry.enabled,
+            ReadBudget(max_changes=1048576),
         )
 
     def schedule_view(
@@ -537,6 +541,41 @@ class Engine:
             Upcoming(n.id, n.kind, n.title, n.event, n.occurred, n.due, n.until)
             for n in scheduled(log, now, eligible)
         )
+
+    def activity_view(
+        self, event: str, since: datetime, now: datetime
+    ) -> tuple[View, dict]:
+        """功能名：在单一视图内统计事项变更。
+        适用条件：本机持有人查看截至现在、按获知时间划分的登记活动。
+        子功能：只统计本事项历史中仍可核对的普通版本。新增、纠正、转入归档分开计数，恢复后再归档另计。
+        不适用条件：统计已撤回、部件停用、另一事项或管理记录，不交付隐藏原文。
+        """
+        check(
+            text(event, 96) and instant(since) and instant(now) and since <= now,
+            "period",
+        )
+        log = self._load()
+        view = View(log, Horizon(now, now), self.registry.enabled)
+        counted = {row.note.id: row for row in view.history if row.note.event == event}
+        totals = {"added": 0, "corrected": 0, "archived": 0}
+        archived = set()
+        for commit in log.commits:
+            if commit.known > now:
+                continue
+            recent = commit.known >= since
+            for change in commit.changes:
+                if change.op == "archive" and change.target in counted:
+                    if recent and change.target not in archived:
+                        totals["archived"] += 1
+                    archived.add(change.target)
+                elif change.op == "restore":
+                    archived.discard(change.target)
+                elif recent and change.note and change.note.id in counted:
+                    if change.op == "add":
+                        totals["added"] += 1
+                    elif change.op == "correct" and counted[change.note.id].corrected:
+                        totals["corrected"] += 1
+        return view, totals
 
     def empty_head(self) -> str:
         """功能名：核实首次初始化所需要的空账本版本。
