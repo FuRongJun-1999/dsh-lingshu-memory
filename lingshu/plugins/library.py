@@ -17,6 +17,7 @@ LIBRARY = Shelf(
         "self_pin",
         "retrospect",
         "nomination",
+        "rule_use",
         "saved_search",
         "checklist",
         "excerpt",
