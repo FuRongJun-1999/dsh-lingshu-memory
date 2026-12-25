@@ -579,3 +579,28 @@ class Inheritance(Trial):
                 db.execute("SELECT format FROM vault").fetchone()[0],
                 record_store.FORMAT,
             )
+
+    def test_draft_skips_author_and_audit_claim(self):
+        """功能名：草稿不静默提名署名或审计单方声明的旧件。
+        适用条件：同会话混有 author 声明件与审计补 owner 件。
+        子功能：两类都不进草稿，持有人另查后仍可手动列入。
+        不适用条件：从 author 推断归属或据审计声明授予读取权。
+        """
+        self.legacy("mine", session="s1")
+        self.legacy("theirs", session="s1", author="someone-else")
+        self.legacy("claimed", session="s1")
+        self.put(
+            "_audit.jsonl",
+            b'{"op":"add","id":"claimed","t":115,"session":"s1",'
+            b'"owner":"someone-else"}\n',
+        )
+        draft = self.invoke("draft-self")
+        self.assertEqual(draft["proposed"], 1)
+        self.assertEqual(draft["skipped"], {"other_attribution": 1})
+        self.assertEqual(draft["candidates"].get("audit_identity"), 1)
+        form = json.loads(self.approval.read_bytes())
+        ids = [m["id"] for g in form["items"] for m in g["members"]]
+        self.assertEqual(ids, ["mine"])
+        plan, report = self.plan_self()
+        self.assertTrue(plan)
+        self.assertEqual(report["status"], "PLANNED")
