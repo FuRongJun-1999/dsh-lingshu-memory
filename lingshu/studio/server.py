@@ -24,6 +24,8 @@ ACCESS_ASSETS = {
 ASSETS = {
     "app.js": "text/javascript",
     "managed.js": "text/javascript",
+    "self-view.js": "text/javascript",
+    "self-view.css": "text/css",
     "managed.html": "text/html",
     "transport.js": "text/javascript",
     "managed-view.js": "text/javascript",

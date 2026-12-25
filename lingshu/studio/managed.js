@@ -13,6 +13,7 @@ function layout() {
   return `<div class="vm-shell">
     <header class="vm-top"><div class="vm-brand">${logo}<strong>灵枢</strong><span>受管记忆</span></div>
       <div class="vm-account">${i('lock',16)}<span id="vm-account">核对账户中</span></div>
+      <button class="sq-start" data-vm="self" hidden>${i('contacts',17)} 自我六问</button>
       <button class="vm-primary" data-vm="add" hidden>${i('plus')} 新增记忆</button></header>
     <main class="vm-space" id="main">
       <section class="vm-directory" aria-label="记忆目录">
@@ -146,6 +147,7 @@ function mountManaged() {
     $('#vm-rebuild').hidden = state.legacy_index !== 'rebuild_required';
     writable = Object.keys(scopes).filter(s => scopes[s].includes('write'));
     $('[data-vm="add"]').hidden = !writable.length;
+    $('[data-vm="self"]').hidden = !state.self_view;
     const last = scope.value;
     scope.disabled = !!state.review_scope;
     const ranges = Object.keys(scopes).map(s => [s, scopeLabel(s)]);
@@ -246,7 +248,7 @@ function mountManaged() {
 
   /** 功能名：展开确认表单。适用条件：已取得当前版本和操作权。
    * 子功能：固定目标和版本，单独确认，保存后重新检索。不适用条件：跳过服务端权限与版本复查。 */
-  function openDialog(action) {
+  function openDialog(action, defaults=null) {
     if (!state || submitting || (action !== 'add' && (!item?.current || view !== 'get'))) return;
     const target = item;
     if (action === 'edit' && target.content.length > 16000) {
@@ -265,6 +267,11 @@ function mountManaged() {
       </footer></form>`;
     const form = box.querySelector('form'), error = box.querySelector('.vm-error');
     form.dataset.action = action;
+    if (action === 'add' && defaults) {
+      form.elements.scope.value = 'self:' + state.subject;
+      form.elements.part.value = defaults[2];
+      form.elements.purpose.value = defaults[1];
+    }
     if (action === 'edit') form.elements.content.value = target.content;
     form.onsubmit = async e => {
       e.preventDefault();
@@ -414,7 +421,7 @@ function mountManaged() {
       refresh();
     }
   };
-  document.body.addEventListener('click', e => {
+  document.body.addEventListener('click', async e => {
     const el = e.target.closest('[data-vm]');
     if (!active || !el || el.disabled || submitting) return;
     const op = el.dataset.vm;
@@ -423,6 +430,18 @@ function mountManaged() {
     if (op === 'clear') { clear(); refresh(); }
     if (op === 'reset-conditions') { applyConditions(true); refresh(); }
     if (!state) return;
+    if (op === 'self' && state.self_view) {
+      const epoch = serial;
+      try {
+        const { openSelf } = await import('./self-view.js');
+        if (!active || epoch!==serial || !state || document.querySelector('dialog[open]')) return;
+        const canWrite=writable.includes('self:'+state.subject);
+        openSelf({call, create:canWrite ? defaults=>openDialog('add',defaults) : null});
+      } catch {
+        if (active) notify('六问页面未能打开，请刷新后重试。');
+      }
+      return;
+    }
     if (op === 'select') show(state.hits[Number(el.dataset.row)].id, 'get', undefined, true);
     if (op === 'next') refresh(offset + 12);
     if (op === 'prev') refresh(offset - 12);

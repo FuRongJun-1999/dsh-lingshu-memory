@@ -104,6 +104,8 @@ export function detailOf(item, rights) {
       <dt>本版记入</dt><dd>${when(item.known_at)} · ${actions[item.action]}</dd>
       <dt>版本</dt><dd title="${h(item.version)}"><code>${h(item.version.slice(0, 12))}</code></dd></dl>
       ${old ? `<button class="vm-link" data-vm="original">查看原件与条件 ${i('right',15)}</button>` : ''}
+      ${!past && ok && !old && item.scope.startsWith('self:') && item.part==='library' && item.purpose==='方法' ?
+        `<p>核准「实测通过」原件时，复制以下方法引用</p><code class="sq-reference">${h(item.id)}@${h(item.version)}</code>` : ''}
       <details><summary>编号与完整摘要</summary><p>新编号　${h(item.id)}</p><p>版本　${h(item.version)}</p><p>来源　${h(item.source)}</p></details>
     </section></div>
     <footer class="vm-ops">${buttons || '<span>当前范围为只读</span>'}</footer>`;

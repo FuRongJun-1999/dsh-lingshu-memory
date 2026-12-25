@@ -14,6 +14,7 @@ LIBRARY = Shelf(
         "filing",
         "schedule",
         "workpoint",
+        "self_pin",
         "saved_search",
         "checklist",
         "excerpt",

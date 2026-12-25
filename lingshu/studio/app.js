@@ -49,7 +49,7 @@ let snapshotTime = 0,
   notebook = {};
 let checklistView = null, planner = {}, working = {}, episodeView = {}, eventView = {};
 let searchIntent=null, useHeat=true, usageView={};
-let trail = [];
+let trail = [], selfEvent = '';
 let { byId, caption, batchLabel, clearIndex } = indexRecords(records);
 let revision = 0, timer, detailSerial = 0;
 /** 功能名：初始化卸载回调。适用条件：尚未挂载任何页面。子功能：允许首次切页走统一清理流程。不适用条件：实际页面需自行登记释放动作。 */
@@ -228,7 +228,7 @@ function renderRail() {
     `<button data-action="view" data-id="${k}" class="nav-item ${page === k ? 'selected' : ''}" ${page === k ? 'aria-current="page"' : ''}>${i(k, 19)}${h(label)}<span>${count}</span></button>`;
   $('#rail').innerHTML =
     `<div class="brand">${logo}<div><b>灵枢</b><small>1.0 本机版</small></div>${mini('menu', 'close', '收起菜单')}</div>
-   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${data.working ? nav('working', '工作记忆', data.has_work ? '●' : '') : ''}${data.planner ? nav('planner','计划日历') : ''}${data.events ? nav('events', '事件关系') : ''}${data.episodes ? nav('episodes', '经历核对') : ''}${nav('search', ui.catalog.title)}${nav('heat','常用与最近')}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
+   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${data.self_view && !isPast() ? `<button data-action="self-view" class="nav-item">${i('contacts',19)}自我六问</button>` : ''}${data.working ? nav('working', '工作记忆', data.has_work ? '●' : '') : ''}${data.planner ? nav('planner','计划日历') : ''}${data.events ? nav('events', '事件关系') : ''}${data.episodes ? nav('episodes', '经历核对') : ''}${nav('search', ui.catalog.title)}${nav('heat','常用与最近')}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
    <p class="eyebrow">我的记忆</p>${data.plugins
      .filter((p) => p.enabled)
      .map((p) =>
@@ -1767,6 +1767,25 @@ async function action(a, id, continuation) {
     return load();
   }
   if (!data) return;
+  if (a === 'self-view' && data.self_view && !isPast()) {
+    menu(false);
+    const events = [...new Set(records.filter(r=>listed(r)).map(r=>r.event))];
+    if (!events.length) return notice('请先记一笔，选定六问所属的事项。');
+    const start = [episodeView.event, selfEvent, working.event].find(k=>events.includes(k));
+    const config = data.config, opened = revision;
+    const { openSelf } = await import('./self-view.js');
+    if (revision!==opened || !data || data.config!==config || document.querySelector('dialog[open]')) return;
+    return openSelf({
+      events, start, call: (op,params,event)=>api(op,{config,event,params}),
+      finish: (event,changed)=>{ selfEvent=event; if (changed) load(); },
+      create: (guide,event)=>{
+        if (guide[4]==='network' && !data.network || guide[4]==='episodes' && !data.episodes)
+          return notice('请先在部件设置中启用联系人和日记。');
+        if (guide[4]==='episodes') episodeView={event};
+        navigate(guide[4]);
+      },
+    });
+  }
   if (a === 'resume') return openBook({session:id});
   if (a === 'event-item' && data.events && !isPast() && byId.get(id)?.readable && current(byId.get(id))) {
     const selected = byId.get(id);
@@ -2013,7 +2032,7 @@ document.addEventListener('keydown', (ev) => {
   if (
     ev.key === '/' &&
     !document.body.classList.contains('menu-open') &&
-    !panel.open &&
+    !panel.open && !document.querySelector('dialog.sq[open]') &&
     !ev.target.closest('input,textarea,select') &&
     $('#find input')
   ) {

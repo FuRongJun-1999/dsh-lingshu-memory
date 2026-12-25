@@ -453,7 +453,7 @@ class BrowserTests(unittest.TestCase):
         ))
         self.assertIn("/app.js", scripts)
         self.assertFalse(scripts & {
-            "/planner.js", "/working.js", "/atlas.js", "/episodes.js",
+            "/planner.js", "/working.js", "/atlas.js", "/episodes.js", "/self-view.js",
             "/forms.js", "/reading.js", "/notebook-editor.js",
             "/event-tree.js", "/map.js", "/evolution.js", "/notebook.js",
             "/checklist.js", "/work-editor.js", "/plan-editor.js", "/evidence-graph.js",
@@ -5461,6 +5461,49 @@ class BrowserTests(unittest.TestCase):
         self.q("#ep-form [type=submit]").click()
         expect(self.q(".ep-conflict")).to_contain_text("分歧")
         expect(self.q(".ep-step")).to_have_count(7)
+
+    def test_self_view_actor_revision_and_limits(self):
+        """功能名：六问人物、经历与分歧的界面复核。
+        适用条件：合成的三人经历，其中初测和复测相反。
+        子功能：明确选中人物、核对回执、拒绝能力推断，换人后不沿用旧经历。
+        不适用条件：不代表对真实人物的判断。
+        """
+        self._episode_example()
+        self.button("自我六问")
+        sq = self.q("dialog.sq")
+        expect(sq.locator("[data-open]")).to_have_count(6)
+        sq.locator("select[name=event]").select_option(label="雨量杯校准")
+        expect(sq.locator("[data-open=identity]")).to_be_visible()
+
+        def select(facet, title, edit=False):
+            """功能名：通过界面确认一个版本。
+            适用条件：有唯一相符的标题。
+            子功能：未确认时提交不可用。
+            不适用条件：不直接调用后台写入。
+            """
+            sq.locator(f"[data-open={facet}]").click()
+            sq.locator("[data-sq=edit]" if edit else "[data-sq=more]").click()
+            sq.locator(".sq-entry").filter(has_text=title).locator("[data-sq=choose]").click()
+            form = sq.locator("#sq-confirm")
+            send = form.locator("button:not([type])")
+            expect(send).to_be_disabled()
+            form.locator("[name=agreed]").check()
+            send.click()
+            expect(sq.locator("[role=status]")).to_contain_text("回执")
+
+        select("identity", "苏桐")
+        select("actions", "完成第一轮测量")
+        sq.locator("[data-open=skills]").click()
+        sq.locator("[data-sq=more]").click()
+        expect(sq).to_contain_text("没有符合条件的原件")
+        sq.locator("[data-sq=home]").click()
+        select("identity", "乔安", True)
+        expect(sq.locator("[data-open=actions]")).to_contain_text("待复核")
+        expect(sq).not_to_contain_text("完成第一轮测量")
+        self.page.set_viewport_size({"width": 360, "height": 740})
+        self.assertTrue(sq.evaluate("e => e.scrollWidth <= e.clientWidth"))
+        sq.locator("[data-sq=close]").click()
+        expect(sq).to_have_count(0)
 
     def test_episode_first_trial_from_empty_workspace(self):
         """功能名：在空白工作台从初次试验到保存第一份经历。

@@ -108,6 +108,10 @@ def parser():
         managed.add_argument("--" + k, required=True)
     managed.add_argument("--port", type=int, default=0)
     managed.add_argument("--open", action="store_true")
+    managed.add_argument(
+        "--holder-key-file", type=Path,
+        help="仅本机持有人选用。提供库外授权密钥的绝对路径，允许确认或修订本人范围的六问",
+    )
     for cmd, description in {
         "init": "创建空白资料库",
         "studio": "打开工作台，默认使用内存示例",
@@ -409,7 +413,10 @@ def run(a):
         from .studio.server import serve
 
         check(0 <= a.port <= 65535, "port")
-        service = ManagedStudio(Records(a.home, a.account, a.subject, a.session))
+        service = ManagedStudio(
+            Records(a.home, a.account, a.subject, a.session),
+            holder_key_file=a.holder_key_file,
+        )
         serve(service, a.port, a.open)
         return
     if a.op == "studio":
