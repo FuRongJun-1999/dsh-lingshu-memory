@@ -25,6 +25,8 @@ ASSETS = {
     "app.js": "text/javascript",
     "managed.js": "text/javascript",
     "experience.js": "text/javascript",
+    "experience-controls.js": "text/javascript",
+    "experience-policy.js": "text/javascript",
     "experience.css": "text/css",
     "self-view.js": "text/javascript",
     "self-view.css": "text/css",

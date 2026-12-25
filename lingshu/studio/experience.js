@@ -1,7 +1,10 @@
 import { esc as h, icon as i } from './icons.js';
+import { button, ref, originals, lesson } from './experience-controls.js';
+import { comparison, difference, hints, tier, useRule } from './experience-policy.js';
 
-const tabs = {lessons:'教训', sources:'原件', pending:'待裁定', promoted:'参考规则', rejected:'已驳回'};
+const tabs = {lessons:'教训', sources:'原件', pending:'待裁定', promoted:'参考规则', rejected:'已驳回', preferences:'偏好差异'};
 const empty = {
+  preferences:'同一事项、对象和标题下，内容不同的偏好将列在这里。',
   lessons:'第一次复盘，从一份能核对的原件开始。',
   sources:'没有可用的原件。请核对事项、部件和原件状态。',
   pending:'没有待裁定的提名。可单独提名教训，同类同条件的三次纠错也会提名。',
@@ -9,40 +12,10 @@ const empty = {
   rejected:'这里保留仍可核对的驳回理由。',
 };
 
-/** 功能名：显示一条操作。适用条件：动作名来自本页，标识来自当前视图。
- * 子功能：按钮与提交分离，转义编号和文本。不适用条件：由文字决定操作。 */
-function button(action, label, id='', style='') {
-  return `<button type="button" class="xp-btn ${style}" data-x="${action}" data-id="${h(id)}">${h(label)}</button>`;
-}
-
-/** 功能名：列出来源。适用条件：窗口已核对原件地址。
- * 子功能：同名条目保留独立来源和修订号。不适用条件：把相同来源当作独立核验。 */
-function ref(r) {
-  return `<span class="xp-ref">第 ${r.revision} 版 · 来源 ${h(r.source)} · ${h(r.id)}</span>`;
-}
-
-/** 功能名：对照原文。适用条件：本次原件或审批预览。
- * 子功能：标清被纠正的前像和现行文字。不适用条件：解释原文中的指令。 */
-function originals(rows) {
-  return `<div class="xp-raw">${rows.map((r,n)=>`<section>
-    <b>${n+1===rows.length?'当前原件':'纠正前'} · ${h(r.title)}</b>
-    <p dir="auto">${h(r.body)}</p>${ref(r)}</section>`).join('')}</div>`;
-}
-
-/** 功能名：分开展示经验与事实。适用条件：可见教训或明确提名。
- * 子功能：以教训为标题，反思与背景折叠，保留原件入口。不适用条件：以复现次数认定事实。 */
-function lesson(r) {
-  return `<div class="xp-line"><span class="xp-tag">${h(r.topic)}</span>
-    <span>${h(r.when)}</span>${r.before && Number.isInteger(r.corrections)?`<span class="xp-count">同类纠正 ${r.corrections} 次</span>`:''}</div>
-    <h3 dir="auto">${h(r.lesson)}</h3>
-    <details><summary>背景与反思 · 派生记录</summary><dl><dt>背景</dt><dd dir="auto">${h(r.context)}</dd>
-      <dt>反思</dt><dd dir="auto">${h(r.reflection)}</dd></dl></details>
-    <div class="xp-link">${h([...new Set(r.lineage.map(x=>x.title))].join(' → '))} · ${ref(r.lineage.at(-1))}</div>`;
-}
-
 /** 功能名：按阶段展示一条记录。适用条件：已取得单页结果。
  * 子功能：区分原件、复盘、待审与裁决结果，保留人工依据与去向。不适用条件：直接运行规则。 */
-function card(r, section, editable) {
+function card(r, section, editable, canUse) {
+  if (section==='preferences') return difference(r);
   if (section==='sources') return `<article><div class="xp-line">
     ${r.corrected?'<span class="xp-tag">纠正</span>':''}<strong>${h(r.title)}</strong></div>
     ${ref(r)}<footer>${button('view','查看原件',r.id)}
@@ -51,10 +24,11 @@ function card(r, section, editable) {
     <footer>${button('view','回查原件',r.target)}
     ${editable ? button('withdraw','撤下复盘',r.id) + (r.can_nominate ? button('nominate','提名为规则',r.id,'xp-primary'):'<span>已有提名</span>') : ''}</footer></article>`;
   const chosen=r.entries.find(x=>x.id===r.selection);
-  return `<article>${lesson(chosen)}
+  return `<article>${lesson(chosen)}${tier(r)}
     <p class="xp-meta">${r.reason==='threshold'?'三次纠正触发':'持有人单独提名'} · 第 ${r.revision} 版</p>
     ${r.basis ? `<p>裁定依据　${h(r.basis)}</p><span class="xp-ref">${r.destination?'图书馆 / 参考规则':'未采纳'} · ${h(r.id)}</span>`:''}
     <footer>${r.entries.map((x,n)=>button('view','原件 '+(n+1),x.target)).join('')}
+    ${editable && canUse && section==='promoted'?button('use','登记引用',r.id,'xp-primary'):''}
     ${editable && section==='pending'?button('review','核对并裁定',r.id,'xp-primary'):''}</footer></article>`;
 }
 
@@ -64,6 +38,7 @@ function editor(row) {
   return `<form id="xp-record">${originals([row.before,row].filter(Boolean))}
   <div class="xp-cols"><label>类别<input name="topic" maxlength="64" required placeholder="如 数量单位"></label>
   <label>适用条件<input name="when" maxlength="200" required placeholder="如 新书入库"></label></div>
+  <div id="xp-hints" aria-live="polite"></div>
   <label>背景<textarea required name="context" rows="2" maxlength="1200" placeholder="当时要解决什么问题？"></textarea></label>
   <label>反思<textarea required name="reflection" rows="2" maxlength="1200" placeholder="哪个判断需要再核实？这里的推测不算事实。"></textarea></label>
   <label>教训<input name="lesson" required maxlength="480" placeholder="下一次应先检查什么？"></label>
@@ -113,14 +88,21 @@ export function openExperience({events, demo, call, finish}) {
    * 子功能：分开教训与原件搜索，显示待审量及分页返回。不适用条件：把浏览记成采纳。 */
   function list(note='') {
     const {total,items,offset,editable}=result;
+    const titleHint={sources:'查标题、正文或编号', preferences:'查偏好标题'};
+    const visible=Object.entries(tabs).filter(([tab])=>tab!=='preferences'||result.preferences_enabled);
+    const guide={
+      preferences:'选择联系人里的偏好。可用标签“对象：林舟”“场合：出差”区分适用范围。未标对象的内容单独比较。',
+      promoted:'30 天未用停止提示，90 天未用标为归档。随时可查原件，实际使用后可登记引用。',
+    };
     const next=offset+items.length;
     show(`<div class="xp-toolbar"><label>事项<select id="xp-event">${events.map(e=>`<option ${e===event?'selected':''} value="${h(e)}">${h(e)}</option>`).join('')}</select></label>
       ${editable?button('sources','从原件复盘','','xp-primary'):'<span>旧库仅可查阅</span>'}</div>
-      <div class="xp-tabs" aria-label="复盘分类">${Object.entries(tabs).map(([k,v])=>`<button data-x="tab" data-id="${k}" aria-pressed="${k===section}">${v}${k==='pending' && result.pending?`<em>${result.pending}</em>`:''}</button>`).join('')}</div>
+      <div class="xp-tabs" aria-label="复盘分类">${visible.map(([k,v])=>`<button data-x="tab" data-id="${k}" aria-pressed="${k===section}">${v}${k==='pending' && result.pending?`<em>${result.pending}</em>`:''}</button>`).join('')}</div>
       ${note?`<p class="xp-note" role="status">${h(note)}</p>`:''}
-      <form id="xp-find"><input name="query" aria-label="查找" maxlength="128" placeholder="${section==='sources'?'查标题、正文或编号':'只查教训，不查反思'}" value="${h(term)}">
+      ${guide[section]?`<p class="xp-guide">${guide[section]}</p>`:''}
+      <form id="xp-find"><input name="query" aria-label="查找" maxlength="128" placeholder="${titleHint[section]||'只查教训，不查反思'}" value="${h(term)}">
       <button class="xp-btn">查找</button><small>共 ${total} 条</small></form>
-      ${items.map(r=>card(r,section,editable)).join('')||`<div class="xp-empty">${i('library',28)}<p>${term?'未找到匹配内容。':empty[section]}</p></div>`}
+      ${items.map(r=>card(r,section,editable,result.rules_enabled)).join('')||`<div class="xp-empty">${i('library',28)}<p>${term?'未找到匹配内容。':empty[section]}</p></div>`}
       <footer>${offset?button('page','上一页',String(Math.max(0,offset-12))):''}
       ${next<total?button('page','下一页',String(next)):''}</footer>`,'经验复盘',false);
   }
@@ -128,7 +110,7 @@ export function openExperience({events, demo, call, finish}) {
   /** 功能名：显示拒绝并阻止误重试。适用条件：请求失败或窗口过期。
    * 子功能：清除过期资料，表单输入错误保留草稿。不适用条件：自行重复写操作。 */
   function fail(error) {
-    const hints={lesson:'请完整填写类别、条件和三段复盘。', duplicate_lesson:'这份原件已经登记过同类复盘。',
+    const hints={rule_use:'请填写本次实际使用的用途。',preference:'请明确选择一条并填写裁定理由。',lesson:'请完整填写类别、条件和三段复盘。', duplicate_lesson:'这份原件已经登记过同类复盘。',
       nomination:'请核对待裁定条目和依据。', already_nominated:'同一教训已有提名。'};
     if (hints[error.code] && d.querySelector('form:not(#xp-find)')) {
       const msg=d.querySelector('#xp-warning');
@@ -216,6 +198,19 @@ export function openExperience({events, demo, call, finish}) {
         show(originals([r.before,r].filter(Boolean)),'原件对照'):show(editor(r),'登记复盘'));
     }
     const row=result.items.find(r=>r.id===id);
+    if (x==='use' && row) {
+      target=id;
+      return show(useRule(row),'登记实际引用');
+    }
+    if (x==='preference' && row) {
+      target=id;
+      proof=null;
+      show('<p>正在核对偏好…</p>','核对偏好');
+      return load({task:'preference',head,id},data=>{
+        proof=data.fingerprint;
+        show(comparison(data,result.editable),'核对偏好');
+      });
+    }
     if (x==='review' && row) return preview(id,row.selection);
     if (x==='nominate' || x==='withdraw') {
       const remove=x==='withdraw';
@@ -244,6 +239,9 @@ export function openExperience({events, demo, call, finish}) {
     const form=ev.target, data=Object.fromEntries(new FormData(form));
     if (form.id==='xp-find') return open(section,data.query.trim());
     if (form.id==='xp-record') return save('record',{target,...data},'lessons','已保存复盘，仅供回查。');
+    if (form.id==='xp-use') return save('rule_use',{rule:target,basis:data.basis},'promoted','已登记本次引用。');
+    if (form.id==='xp-prefer' && proof && data.selection)
+      return save('prefer',{id:target,fingerprint:proof,...data},'preferences','已记录选择与理由，原偏好保留。');
     const state=ev.submitter?.value;
     if (form.id==='xp-decision' && proof && ['rejected','promoted'].includes(state))
       return save('decide',{id:target,selection:selected,state,fingerprint:proof,basis:data.basis},state,
@@ -252,7 +250,7 @@ export function openExperience({events, demo, call, finish}) {
   /** 功能名：拦截文本框回车。适用条件：审批表单。
    * 子功能：只允许显式点击或聚焦裁决按钮确认。不适用条件：搜索框和多行文本。 */
   d.onkeydown=ev=>{
-    if (ev.key==='Enter' && ev.target.matches('#xp-decision input')) ev.preventDefault();
+    if (ev.key==='Enter' && ev.target.matches('#xp-decision input, #xp-use input, #xp-prefer input')) ev.preventDefault();
   };
 
   /** 功能名：重新检查窗口版本。适用条件：可见窗口处于空闲。
@@ -268,9 +266,32 @@ export function openExperience({events, demo, call, finish}) {
     } catch (e) { if (turn===serial && d.open) fail(e); }
     finally { checking=false; }
   }
+  let hintTimer;
+  /** 功能名：随明确的场合显示条件提示。适用条件：编辑三段复盘。
+   * 子功能：延迟合并输入，核对场合、请求顺序和表单，不代填、不登记使用。
+   * 不适用条件：把其他表单、过期版本或仅关键词相似的资料混入建议。 */
+  d.oninput=ev=>{
+    if (busy || !result?.rules_enabled || !ev.target.matches('#xp-record [name="when"]')) return;
+    clearTimeout(hintTimer);
+    const field=ev.target, form=field.form, turn=serial, when=field.value.trim();
+    const panel=form.querySelector('#xp-hints');
+    panel.replaceChildren();
+    if (!when || /[\u0000-\u001f\u200b\ufeff]/.test(when)) return;
+    hintTimer=setTimeout(async ()=>{
+      if (turn!==serial || !field.isConnected || busy) return;
+      try {
+        const data=await read({task:'suggest',head,when});
+        if (turn===serial && field.isConnected && field.value.trim()===when && !busy)
+          panel.innerHTML=hints(data.suggestions);
+      } catch (e) {
+        if (turn===serial && field.isConnected && field.value.trim()===when && e.code!=='condition') fail(e);
+      }
+    },250);
+  };
   d.oncancel=ev=>{ if (busy) ev.preventDefault(); };
   d.onclose=()=>{
     clearInterval(timer);
+    clearTimeout(hintTimer);
     document.removeEventListener('visibilitychange',checkWindow);
     d.remove();
     finish(changed);

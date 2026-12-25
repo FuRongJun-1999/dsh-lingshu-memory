@@ -111,6 +111,44 @@ class BrowserTests(unittest.TestCase):
         self.button("原件 3")
         expect(q(".xp-raw section")).to_have_count(2)
 
+        self.button("返回列表")
+        self.button("登记引用")
+        q("#xp-use input").fill("用于复核入库单")
+        self.button("确认已引用")
+        expect(q(".xp-tier")).to_contain_text("已登记 1 次引用")
+        self.button("从原件复盘")
+        q('[data-x="record"]').first.click()
+        q('#xp-record [name="when"]').fill("入库")
+        expect(q("#xp-hints")).to_contain_text("先核对单位")
+        q('#xp-record [name="when"]').fill("入库前")
+        expect(q("#xp-hints")).to_be_empty()
+
+    def test_experience_preferences(self):
+        """功能名：确认偏好差异的裁定需明确选择。
+        适用条件：同一事项下有通用和具体偏好。
+        子功能：持有人可以选择建议之外的原件，核对留痕与再次进入。
+        不适用条件：登记临时例外或改动权限。
+        """
+        from lingshu.kernel import Note
+        self._recall_store(
+            Note("cab", "contacts", "preference", "出行方式", "出租车", "拜访", NOW, "visit"),
+            Note("rail", "contacts", "preference", "出行方式", "列车", "拜访", NOW, "trip", tags=("场合：出差",)),
+        )
+        self.button("经验复盘")
+        self.button("偏好差异")
+        self.button("核对偏好")
+        q = self.q
+        expect(q("#xp-prefer article")).to_have_count(2)
+        expect(q("#xp-prefer article").first).to_contain_text("建议优先")
+        expect(q("#xp-prefer input:checked")).to_have_count(0)
+        q('#xp-prefer input[value="cab"]').check()
+        q('#xp-prefer [name="basis"]').fill("同行有长者")
+        self.button("确认选择")
+        expect(q(".xp-note")).to_contain_text("原偏好保留")
+        self.button("核对偏好")
+        expect(q("#xp-prefer article").last).to_contain_text("上次选定")
+        expect(q("#xp-prefer input:checked")).to_have_count(0)
+
     def test_holder_console(self):
         """功能名：安装版持有人授权台验收。适用条件：真实浏览器与一次性合成账户。
         子功能：同页重开、浏览器登记、个人库联动、终端拒绝和签发、停用与锁定。不适用条件：真实身份与现役环境。

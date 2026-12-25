@@ -9,6 +9,7 @@ CONTACTS = Shelf(
         "promise",
         "profile",
         "preference",
+        "preference_choice",
         "agreement",
         "attention",
         "person",

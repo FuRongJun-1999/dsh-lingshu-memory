@@ -373,6 +373,7 @@
     "tests/test_evidence_pack.py": "222b07df5a34acd070e6ecd52c893d102291348c78785693156a84915758c7ba",
     "tests/test_evidence_review.py": "fac7d8eb7f08f88f3208c07a4221764f3475a6b15dac50584b45528ba5fc1990",
     "tests/test_experience.py": "8b7f318b0d01a073a4ac55250aeec11617f4900a4a3df83bc6456a3e9876f244",
+    "tests/test_experience_governance.py": "c77e7ad6ee28209d68b1657146e22e41dd003ffce59865767a53fcaef95eeec6",
     "tests/test_explicit_verification.py": "c88cc9510bd6a54c226d29e973e240bd50d403a9f88d82a1be4cdd3feca8ef97",
     "tests/test_f5_review.py": "a65160331b933ba081c0b97fa46dfdebbf31b60f8032d1f73ca36c292f43e700",
     "tests/test_feedback_boundaries.py": "232c3e56ceb5140506d072b41e8cc8cf2d74f2089b12d68c89f8fe7496c4cab0",

@@ -11,6 +11,8 @@ from ..kernel.model import check, key, text
 from ..kernel.parts import EditBasis
 from .experience import Experience
 from .experience_records import citation, normalized
+from .preference_review import CHOICE, PREFERENCE, Preferences
+from .rule_usage import Rules
 
 PAGE = 12
 
@@ -56,14 +58,20 @@ def page(items: list, offset: int) -> dict:
     return dict(total=len(items), items=items[offset : offset + PAGE], offset=offset)
 
 
-def board(book: Experience, section: str, query: str, offset: int) -> dict:
+def board(
+    book: Experience, rules: Rules, section: str, query: str, offset: int
+) -> dict:
     """功能名：查询当前来源、教训、提名及规则。
     适用条件：持有人打开本事项的经验工作区。
-    子功能：教训只匹配 LESSON，提名保留状态、版本、去向及人工依据。
+    子功能：教训只匹配 LESSON，提名保留状态与使用层级，偏好按同题分组。
     不适用条件：把反思用作检索词或向模型注入控制记录。
     """
     check(query == "" or text(query, 128), "query")
     term = normalized(query)
+    if section == "preferences":
+        preferences = Preferences(book)
+        check(preferences.enabled, "unavailable")
+        return page(preferences.summary(term), offset)
     if section == "sources":
         choices = [
             {**citation(row), "corrected": row.corrected}
@@ -103,13 +111,15 @@ def board(book: Experience, section: str, query: str, offset: int) -> dict:
     out = page(choices, offset)
     for choice in out["items"]:
         choice["entries"] = [item(book, k) for k in choice["members"]]
+        if section == "promoted":
+            choice["usage"] = rules.states[choice["id"]]
     return out
 
 
-def _read(book: Experience, params: dict) -> dict:
+def _read(book: Experience, rules: Rules, params: dict) -> dict:
     """功能名：分派一次经验查询。
     适用条件：本机当前会话、页码、原文或审批预览。
-    子功能：读详情与后续页前核对首次打开的头版本。
+    子功能：读取场合提示、偏好差异、详情和后续页前核对首次打开的头版本。
     不适用条件：用浏览器提供的任意时间更改当前判断。
     """
     task = params.get("task")
@@ -121,8 +131,12 @@ def _read(book: Experience, params: dict) -> dict:
         )
         if "head" in params or params["offset"] != 0:
             check(params.get("head") == book.view.head, "stale_snapshot")
-        return board(book, params["section"], params["query"], params["offset"])
+        return board(book, rules, params["section"], params["query"], params["offset"])
     check(params.get("head") == book.view.head, "stale_snapshot")
+    if task == "suggest" and set(params) == {"task", "head", "when"}:
+        return dict(suggestions=rules.suggest(params["when"]))
+    if task == "preference" and set(params) == {"task", "head", "id"}:
+        return Preferences(book).detail(params["id"])
     if task == "source" and set(params) == {"task", "id", "head"}:
         return source(book, params["id"])
     if task == "preview" and set(params) == {"task", "id", "selection", "head"}:
@@ -135,9 +149,13 @@ def _edit(
 ) -> tuple[Change, ...]:
     """功能名：生成一次经用户选择的管理变更。
     适用条件：持有人提交本机表单。
-    子功能：登记、提名、裁定或撤下复盘。撤下仅限当前事项的复盘版本。
+    子功能：登记复盘及规则引用，单独确认偏好分歧。撤下仅限当前事项的复盘版本。
     不适用条件：对普通原件、其他提名或权限做通用写入。
     """
+    if task == "rule_use":
+        return (Rules(book).mark(token, at, data),)
+    if task == "prefer":
+        return (Preferences(book).decide(token, at, data),)
     if task == "record":
         return book.record(token, at, data)
     if task == "decide":
@@ -193,13 +211,21 @@ def run(
         )
     view = engine.snapshot(Horizon(now, now))
     book = Experience(view, event)
-    result = _read(book, params)
+    rules = Rules(book)
+    result = _read(book, rules, params)
     engine.validate(view)
     return dict(
         head=view.head,
         editable=editable,
+        preferences_enabled={PREFERENCE, CHOICE} <= view.enabled,
+        rules_enabled=rules.enabled,
         availability=digest(
-            [sorted(book.sources), list(book.lessons), list(book.nominations)]
+            [
+                sorted(book.sources),
+                list(book.lessons),
+                list(book.nominations),
+                rules.states,
+            ]
         ),
         pending=sum(d.state == "pending" for d in book.nominations.values()),
         **result,
