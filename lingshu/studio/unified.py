@@ -6,6 +6,7 @@ from uuid import uuid4
 from ..adapters.journal import inspect_head
 from ..adapters.local_authority import check_joint_reader
 from ..kernel.ledger import canonical, loads
+from ..kernel.material import Material
 from ..kernel.model import Rejected, check, text
 
 
@@ -152,15 +153,14 @@ class UnifiedDesk:
         else:
             check(not args, "invalid")
             result = session.request(dict(op="detail", id=rid, **common))
-            output = dict(
-                item=dict(
-                    result["card"],
-                    version=rid,
-                    content=result["body"],
-                    utterance=result["utterance"],
-                    trust=result["trust"],
-                )
+            item = dict(
+                result["card"],
+                version=rid,
+                content=result["body"],
+                utterance=result["utterance"],
+                trust=result["trust"],
             )
+            output = Material.personal(item, view.editions[rid]).detail()
         engine.validate(view)
         return output
 
@@ -195,9 +195,8 @@ class UnifiedDesk:
             check(args == {"original": True} and args["original"] is True, "invalid")
             item = store.original(rid)
             check(item["version"] == version, "stale_snapshot")
-            item["content"] = item.pop("raw").decode("utf-8-sig")
-            return dict(item=item)
-        return dict(item=store.get(rid, version=version))
+            return Material.legacy(item).detail()
+        return store.material(rid, version=version).detail()
 
     def _dispatch(self, body):
         """功能名：限定只读协议。适用条件：通过会话标记的本机请求。

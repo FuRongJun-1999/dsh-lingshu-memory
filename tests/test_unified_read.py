@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -12,6 +13,7 @@ from lingshu.adapters.local_authority import LocalAuthority, check_joint_reader
 from lingshu.adapters.records import Records
 from lingshu.kernel import Change, Note, Rejected, Scope
 from lingshu.kernel.ledger import canonical, loads
+from lingshu.kernel.material import Material, reconcile
 from lingshu.studio.managed import ManagedStudio
 from lingshu.studio.session import Session
 from lingshu.studio.unified import UnifiedDesk
@@ -371,7 +373,13 @@ class Twins(TestCase):
                         id="A",
                     )
                 )
-                item = self.read("get", ref=hits[0]["ref"])["item"]
+                detail = self.read("get", ref=hits[0]["ref"])
+                item = detail["item"]
+                view = old.engine().snapshot(old._horizon(dict(op="find"), old.now()))
+                copy = Material.personal(item, view.editions["A"])
+                self.assertEqual(detail["material"], copy.describe())
+                self.assertEqual(copy.verify_copy("p1", copy.pack("p1")), (item, None))
+                self.assertEqual(copy.version.occurred, note.occurred.isoformat())
                 self.assertEqual(item["content"], original["body"])
                 self.assertEqual(item["utterance"], original["utterance"])
                 for k in (
@@ -414,3 +422,161 @@ class Twins(TestCase):
         self.select("managed")
         self.select("personal")
         self.deny(self.request("get", ref=old["ref"]))
+
+    def test_exact_text_and_raw_bytes(self):
+        """功能名：核对原文。适用条件：正文和旧件同文。子功能：保留编码、空格、换行。不适用条件：真实旧件。"""
+        rid = self.a["id"]
+        first = self.m.material(rid)
+        text = self.note.body
+        raw = b"\xef\xbb\xbf" + text.encode()
+        legacy = Material.legacy(
+            dict(
+                id=rid,
+                version=first.version.version,
+                raw=raw,
+                verification="unverified",
+                use="reference_only",
+                legacy={"unknown": [None, False, 0, "e\u0301"]},
+            )
+        )
+        self.assertEqual(first.original.sha256, sha256(text.encode()).hexdigest())
+        self.assertEqual(legacy.original.sha256, sha256(raw).hexdigest())
+        self.assertNotEqual(first.coordinate, legacy.coordinate)
+        self.assertEqual(legacy.detail()["item"]["content"], text)
+        decoded, data = legacy.verify_copy("s1", legacy.pack("s1"))
+        self.assertEqual(data, raw)
+        self.assertEqual(decoded["legacy"]["unknown"][-1], "e\u0301")
+        self.assertNotIn("file", legacy.detail())
+        self.assertNotIn("raw", legacy.detail()["item"])
+        self.assertEqual(legacy.evidence.use, "reference_only")
+
+    def test_readonly_batch(self):
+        """功能名：核对清单。适用条件：两版受管记忆。子功能：乱序、漏重、串库、篡改。不适用条件：签发新授权。"""
+        rid = self.a["id"]
+        original = self.m.material(rid)
+        self.m.submit(
+            "verify",
+            token="v",
+            id=rid,
+            scope="self:lin",
+            expected=self.a["version"],
+            basis="核对合成凭单",
+            evidence="ticket-123",
+        )
+        current = self.m.material(rid)
+        prior = self.m.material(rid, version=self.a["version"])
+        live = [prior, current]
+        a, b = [(m.coordinate, m.pack("s1")) for m in live]
+        self.assertEqual(reconcile("s1", live, [b, a]), 2)
+        for copies in (
+            [a],
+            [b, b],
+            [a, b, a],
+            [(a[0], b[1]), b],
+            [a, (b[0], b[1].replace(b"ticket-123", b"ticket-124"))],
+        ):
+            with self.assertRaises(Rejected):
+                reconcile("s1", live, copies)
+        with self.assertRaises(Rejected):
+            reconcile("s1", [current], [a, b])
+        with self.assertRaises(Rejected):
+            reconcile("s2", live, [a, b])
+        with self.assertRaises(Rejected):
+            prior.verify_copy("s1", original.pack("s1"))
+        self.assertEqual(current.version.previous, prior.version.version)
+        self.assertEqual(current.evidence.reviewed_version, prior.version.version)
+        self.assertEqual(prior.evidence.use, "reference_only")
+        with self.assertRaises(Rejected):
+            Material.managed(current.detail()["item"], "other")
+
+    def test_revised_review(self):
+        """功能名：保留核验的适用版本。适用条件：订正后。子功能：核对旧版用途与当前状态。不适用条件：自动核准。"""
+        rid = self.a["id"]
+        args = dict(id=rid, scope="self:lin")
+        v = self.m.submit(
+            "verify",
+            token="v",
+            expected=self.a["version"],
+            basis="合成凭单",
+            evidence="ticket-123",
+            **args,
+        )
+        self.m.submit(
+            "edit",
+            token="e",
+            expected=v["version"],
+            title="改期",
+            content="鹭湾改期",
+            **args,
+        )
+        old = self.m.material(rid, version=v["version"])
+        latest = self.m.material(rid)
+        self.assertEqual(old.evidence.verification, "verified")
+        self.assertEqual(old.evidence.use, "reference_only")
+        self.assertEqual(latest.version.previous, v["version"])
+        self.assertEqual(latest.evidence.verification, "unverified")
+        self.assertIsNone(latest.evidence.reviewed_version)
+        self.m.submit("withdraw", token="w", expected=latest.version.version, **args)
+        for version in (None, v["version"], self.a["version"]):
+            with self.assertRaises(Rejected):
+                self.m.material(rid, version=version)
+
+    def test_revoke_during_managed_material(self):
+        """功能名：交付复核。适用条件：合成持有人中途失权。子功能：详情和说明一起拦截。不适用条件：真实撤权。"""
+        self.select("managed")
+        ref = self.read("search", query="鹭湾")["hits"][0]["ref"]
+        load = self.m.material
+
+        def during(*args, **kwargs):
+            """功能名：模拟并发撤权。适用条件：已核版本。子功能：换代。不适用条件：操作实际账户。"""
+            material = load(*args, **kwargs)
+            self.revoke()
+            return material
+
+        with patch.object(self.m, "material", during):
+            self.deny(self.request("get", ref=ref))
+        with self.assertRaises(Rejected):
+            load(self.a["id"])
+
+    def test_filtered_paths(self):
+        """功能名：核对多路径。适用条件：合成证明。子功能：保留并列依据并过滤撤回。不适用条件：扩展原读权。"""
+        for k in ("B", "C"):
+            self.put(Change("add", note=replace(self.note, id=k, source="source" + k)))
+        self.put(
+            Change("add", note=replace(self.note, id="D", paths=(("A", "B"), ("C",))))
+        )
+        self.select("personal")
+        for hidden in (False, True):
+            hits = self.read("search", query="鹭湾", history=True)["hits"]
+            ref = next(h["ref"] for h in hits if h["id"] == "D")
+            detail = self.read("get", ref=ref)
+            paths = [p["refs"] for p in detail["item"]["paths"]]
+            self.assertIn(["C"], paths)
+            if hidden:
+                self.assertNotIn("B", sum(paths, []))
+            else:
+                self.assertIn(["A", "B"], paths)
+                self.put(Change("withdraw", target="B"))
+            self.assertIsNone(detail["material"]["evidence"]["verification"])
+
+    def test_native_replay(self):
+        """功能名：个人库空目录重放。适用条件：隔离合成库。子功能：保持提交、撤回和原文。不适用条件：复制授权。"""
+        self.put(Change("correct", "A", replace(self.note, id="B", body="鹭湾改期")))
+        self.put(Change("withdraw", target="A"))
+        source = self.p.read()
+        target = FileStore(self.folder.parent / "empty", source.scope, create=True)
+        for commit in source.commits:
+            target.write(
+                commit.changes,
+                expected=target.read().head,
+                token=commit.token,
+                known=commit.known,
+            )
+            self.assertEqual(target.read().head, commit.digest)
+        self.assertEqual(source.dump(), target.read().dump())
+        self.desk = UnifiedDesk(Session(target), self.m, self.key)
+        self.select("personal")
+        hits = self.read("search", query="鹭湾", history=True)["hits"]
+        self.assertEqual([h["id"] for h in hits], ["B"])
+        detail = self.read("get", ref=hits[0]["ref"])
+        self.assertIsNone(detail["material"]["version"]["previous"])

@@ -119,7 +119,7 @@ async function detail(ref, original=false) {
   const target=$('detail');
   target.replaceChildren();
   $('history').replaceChildren();
-  const {item}=await call('get', original ? {ref,original} : {ref});
+  const {item,material}=await call('get', original ? {ref,original} : {ref});
   badge(target,item);
   add(target,'h3',item.title || '旧库原件');
   add(target,'pre',item.content);
@@ -150,7 +150,14 @@ async function detail(ref, original=false) {
   for (const p of item.paths||[]) add(target,'small','依据　'+nameOf(p.state)+' · '+p.refs.map(x=>x||'缺失').join(' + '));
   if(item.review) add(target,'small','核验依据　'+item.review.basis+' · '+item.review.evidence);
   if(item.origin==='legacy' && item.current) button(target,'查旧库原件',()=>detail(ref,true));
-  if(meta.childElementCount>1) target.append(meta);
+  const {original:bytes,version:v,evidence}=material;
+  if(v.previous) add(meta,'small','前一版本　'+v.previous);
+  if(evidence.reviewed_version) add(meta,'small','核准所依据的版本　'+evidence.reviewed_version);
+  if(v.precision==='datetime') add(meta,'small','原记录发生时间　'+v.occurred);
+  const label=bytes.form==='legacy_file'?'旧文件（含原始编码标记）':'正文（UTF-8）';
+  add(meta,'small',label+' · '+bytes.size+' 字节 · SHA-256 '+bytes.sha256);
+  add(meta,'small','摘要用于核对字节是否一致。能否采信，请查看本版依据和审阅状态。');
+  target.append(meta);
   if(original) button(target,'返回受管记录',()=>detail(ref));
   button(target,source==='personal'?'查看订正与变化链':'查看版本历史',()=>versions(ref));
   if(innerWidth<760) target.scrollIntoView({block:'start'});

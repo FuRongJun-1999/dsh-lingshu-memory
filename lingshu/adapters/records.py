@@ -14,6 +14,7 @@ from ..kernel import duties
 from ..kernel.legacy_cues import Context
 from ..kernel.ledger import digest
 from ..kernel.mandate import delegate
+from ..kernel.material import Material
 from ..kernel.model import check, key, text
 from ..kernel.records import (
     ACTIONS,
@@ -517,6 +518,19 @@ class Records:
         子功能：先核最新撤回，再按编号与版次精确定位，历史版本始终只供参考。
         不适用条件：从已撤回正文或其他记录借用已核验结论。
         """
+        return self._read_version(rid, version, scope)[0]
+
+    def material(self, rid: str, *, version: str | None = None, scope: str | None = None) -> Material:
+        """功能名：调阅受管证据。适用条件：已绑定账户的当前或历史版。
+        子功能：与原详情共用一次事务，取该版真实前身。不适用条件：复活撤回件或借用其他版本的审阅。
+        """
+        item, previous = self._read_version(rid, version, scope)
+        return Material.managed(item, previous)
+
+    def _read_version(self, rid, version, scope):
+        """功能名：定位可读版次。适用条件：已签发账户。
+        子功能：先核现状再读指定版，前身只从已核对的版本行取得。不适用条件：按时间猜测版本。
+        """
         check(key(rid) and (version is None or key(version)), "identifier")
         with transaction(self.home, self.actor) as (db, policy):
             indexed = db.markdown and record_cues.ready(db)
@@ -536,7 +550,7 @@ class Records:
             _describe(result, route, "id")
             if not result["current"]:
                 result["use"] = "reference_only"
-            return result
+            return result, entry["previous"]
 
     def history(
         self, rid: str, *, limit=20, before: str | None = None, scope: str | None = None
