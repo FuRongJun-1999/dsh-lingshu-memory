@@ -93,6 +93,14 @@ class Frequent(Trial):
         self.assertTrue(first["truncated"])
         self.assertEqual(self.compare("北岬", limit=3), ["n001", "n256", "n255"])
         self.assertEqual(self.compare("北岬船票", limit=1), ["n256"])
+        # “船票”非常常见，最重的 n001 没有这两个字。其后同组有足够的确定命中。
+        if fts:
+            with patch.object(record_cues, "_words", side_effect=AssertionError):
+                self.assertEqual(
+                    self.peer.search("北岬船票", limit=1)["hits"][0]["old_id"], "n256"
+                )
+        # “晴朗”稀少，“船票”常见。上界较高的一组未达上界，可能仍在同分时胜出。
+        self.assertEqual(self.compare("北岬晴朗船票", limit=1), ["n001"])
         for offset in (0, 27, 100, 127, 128, 200, 256):
             self.compare(q, snapshot=first["snapshot"], offset=offset, limit=100)
         with patch.object(record_cue_order, "_priority", side_effect=AssertionError):
@@ -154,6 +162,9 @@ class Frequent(Trial):
         )
         self.assertEqual(self.compare(q, limit=2), ["n000", "n001"])
         self.assertEqual(self.compare("北岬航向", limit=2), ["n000", "n001"])
+        # 未核准件达到重合上界，也不能越过实际重合较少的已核准件。
+        with patch.object(record_terms, "_PAIR_BUDGET", 0):
+            self.assertEqual(self.compare("北岬晴朗", limit=1), ["n000"])
         self.assertEqual(self.peer.search(q, **auto)["hits"][0]["id"], last["id"])
         self.account.submit(
             "withdraw", token="stop", expected=review["version"], **target

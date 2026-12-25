@@ -325,20 +325,29 @@ def _confirmed(
 ) -> Iterator[sqlite3.Row]:
     """功能名：核实试排名次。适用条件：已固定授权、版本与完整排序的筛选项。
     子功能：回查当前修订和来源范围，逐条用实际双字重合数核对名次。
-    不适用条件：重合数未达上界时立即停在该处，由完整排序继续。
+    不适用条件：有低于上界的待定项时，不能跨核准状态或上界继续交付。
     """
     where = " AND ".join(criteria)
+    pending = None
     for seq, scope, upper in prefix:
         raw = db.execute(
-            "SELECT r.id,r.scope,r.identity,r.run,e.entry,e.version,e.folded,e.seq "
+            "SELECT r.id,r.scope,r.identity,r.run,e.entry,e.version,e.folded,e.seq,e.state "
             "FROM revisions e JOIN records r ON r.id=e.id AND r.latest=e.version "
             "WHERE e.seq=? AND r.scope=? AND r.run IS NOT NULL AND " + where,
             (seq, scope, *params),
         ).fetchone()
         if raw is None:
             continue
-        # 乐观顺序中下一项达到自己的上界时，后面没有候选能超过它。
-        # 首次无法证明就接回全序，已经过上层核验的地址不再交第二次。
-        if upper is not None and coverage(raw["folded"]) != upper:
+        # 同一核准状态和上界内，实际达到上界的一定排在未达到的前面。
+        # 低于上界的先留给完整排序。一旦换组，待定项可能反超，不能越过它们。
+        group = (raw["state"], upper)
+        if pending is not None and pending != group:
             break
+        if upper is not None:
+            actual = coverage(raw["folded"])
+            if actual > upper:
+                break
+            if actual < upper:
+                pending = group
+                continue
         yield raw
