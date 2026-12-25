@@ -102,6 +102,13 @@ def parser():
         else:
             for label in ("account", "subject", "session"):
                 item.add_argument("--" + label, required=True)
+    united = sub.add_parser("unified", help="持有人在同一页只读查阅两个已有库")
+    for k in ("home", "workspace", "holder-key-file"):
+        united.add_argument("--" + k, type=Path, required=True)
+    for k in ("account", "subject", "session", "project", "owner"):
+        united.add_argument("--" + k, required=True)
+    united.add_argument("--port", type=int, default=0)
+    united.add_argument("--open", action="store_true")
     managed = sub.add_parser("managed", help="打开一份已签发的受管记忆工作台")
     managed.add_argument("--home", type=Path, required=True)
     for k in ("account", "subject", "session"):
@@ -407,6 +414,19 @@ def run(a):
         return migrate(
             Records(a.home, a.account, a.subject, a.session), a.mode, a.expect
         )
+    if a.op == "unified":
+        from .adapters.local_authority import check_joint_reader
+        from .adapters.records import Records
+        from .studio.server import serve
+        from .studio.session import Session
+        from .studio.unified import UnifiedDesk
+
+        check(0 <= a.port <= 65535, "port")
+        records = Records(a.home, a.account, a.subject, a.session)
+        check_joint_reader(records, a.workspace, a.owner, a.holder_key_file)
+        personal = Session(FileStore(a.workspace, Scope(a.project, a.owner)))
+        serve(UnifiedDesk(personal, records, a.holder_key_file), a.port, a.open)
+        return
     if a.op == "managed":
         from .adapters.records import Records
         from .studio.managed import ManagedStudio

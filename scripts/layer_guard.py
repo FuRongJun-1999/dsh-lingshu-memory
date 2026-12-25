@@ -85,6 +85,7 @@ EXACT = {
     "lingshu.studio.proposals": "studio_wire",
     "lingshu.studio.session": "session",
     "lingshu.studio.managed": "session",
+    "lingshu.studio.unified": "session",
     "lingshu.studio.access": "session",
     "framework.attestation": "shared",
     "framework.scalars": "shared",

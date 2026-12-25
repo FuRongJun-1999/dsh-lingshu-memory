@@ -13,6 +13,7 @@ from webbrowser import open as open_browser
 
 MAX_BODY = 262_144
 MAX_ACCESS_BODY = 2_097_152
+READ_ASSETS = {"unified.html": "text/html", "unified.js": "text/javascript", "unified.css": "text/css"}
 ACCESS_ASSETS = {
     "access.html": "text/html",
     "access.css": "text/css",
@@ -161,7 +162,11 @@ class StudioHandler(BaseHTTPRequestHandler):
             return self.reject(403, "host")
         name = "index.html" if self.path == "/" else self.path[1:]
         dedicated = getattr(self.server, "dedicated", False) is True
-        if dedicated:
+        unified = getattr(self.server.session, "unified_read", False) is True
+        if unified:
+            if self.path == "/":
+                name = "unified.html"
+        elif dedicated:
             if self.path == "/":
                 name = "access.html"
         elif name in ("index.html", "managed.html"):
@@ -170,7 +175,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 if getattr(self.server.session, "managed_records", False) is True
                 else "index.html"
             )
-        assets = ACCESS_ASSETS if dedicated else ASSETS
+        assets = READ_ASSETS if unified else ACCESS_ASSETS if dedicated else ASSETS
         if name not in assets:
             return self.reject(404, "unknown")
         try:
@@ -300,9 +305,12 @@ def serve(session, port=0, launch=False):
     不适用条件：不选择资料库或变更目录权限。
     """
     with Studio(session, port) as server:
-        print(server.origin + "/", flush=True)
+        url = server.origin + "/"
+        if getattr(session, "unified_read", False) is True:
+            url += "#" + server.secret
+        print(url, flush=True)
         if launch:
-            open_browser(server.origin + "/")
+            open_browser(url)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

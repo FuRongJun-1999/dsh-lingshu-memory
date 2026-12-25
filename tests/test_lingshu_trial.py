@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from lingshu.demo import ZONE
-from lingshu.studio.server import ACCESS_ASSETS, ASSETS
+from lingshu.studio.server import ACCESS_ASSETS, ASSETS, READ_ASSETS
 from lingshu.studio.session import Session
 from scripts import public_guard
 
@@ -110,7 +110,9 @@ class TrialTests(unittest.TestCase):
             },
         )
         self.assertNotIn("data-files", dist)
-        assets = set(ASSETS) | set(ACCESS_ASSETS)
+        assets = set(ASSETS) | set(ACCESS_ASSETS) | set(READ_ASSETS)
+        self.assertEqual(set(READ_ASSETS), {"unified.html", "unified.css", "unified.js"})
+        self.assertTrue(set(READ_ASSETS).isdisjoint(set(ASSETS) | set(ACCESS_ASSETS)))
         self.assertEqual(assets, set(dist["package-data"]["lingshu.studio"]))
         self.assertEqual(
             {"lingshu/studio/" + n for n in assets}, public_guard.STUDIO_FILES
