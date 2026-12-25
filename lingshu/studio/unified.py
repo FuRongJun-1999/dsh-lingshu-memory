@@ -4,6 +4,7 @@ from threading import Lock
 from uuid import uuid4
 
 from ..adapters.journal import inspect_head
+from ..adapters.shared_journal import SharedJournal
 from ..adapters.local_authority import check_joint_reader
 from ..kernel.ledger import canonical, loads
 from ..kernel.material import Material
@@ -73,6 +74,10 @@ class UnifiedDesk:
         子功能：从个人原库取范围与目录，复核受管绑定。不适用条件：不接受客户端自报的持有人。
         """
         store = self.personal.store
+        if isinstance(store, SharedJournal):
+            check(store.managed is self.managed and store.key_file == self.key_file, "access")
+            store.check_access()
+            return
         check_joint_reader(
             self.managed, store.path.parent, store.scope.owner, self.key_file
         )
@@ -241,13 +246,12 @@ class UnifiedDesk:
         if action == "watch":
             check(not args, "invalid")
             if self.snapshot and self.source == "personal":
-                check(
-                    inspect_head(
-                        self.personal.store.path.parent, self.personal.store.scope
-                    )
-                    == self.snapshot,
-                    "stale_snapshot",
+                store = self.personal.store
+                current = (
+                    store.check_access() if isinstance(store, SharedJournal)
+                    else inspect_head(store.path.parent, store.scope)
                 )
+                check(current == self.snapshot, "stale_snapshot")
             return dict(active=True)
         if action == "search":
             check(text(args["query"], 128), "invalid")

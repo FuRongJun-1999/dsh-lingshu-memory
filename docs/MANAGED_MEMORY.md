@@ -118,3 +118,56 @@ python -m lingshu unified --workspace ./personal --project local --owner lin --h
 这一步不证明清单之外的记录完整。不可读历史、撤回、提交、旧回执及未知扩展字段仍须从原账本保存，不能从查询结果反建。不要复制持有人凭据或用旧会话恢复授权。双库入口不搬库，也不接管 DSH。
 
 运行 `python -m unittest discover -s tests -p test_unified_read.py` 可复验双库详情、个人账本重放、漏件与重号、同文不同条件、换版、撤回及交付前撤权。
+
+## 共用底层存储与导回
+
+这是可选的本机隔离试迁入口。普通 `unified --workspace` 仍按两个目录分别读。共库入口将一个明确指定的个人账本放到一个已有受管账户中。受管版次、来源和授权仍在原处。个人提交使用同一个 `managed.sqlite3` 中独立的 `personal_root` 和 `personal_batches`，正文和来源原话共用按内容寻址的 `originals/`。两个入口使用同一把账户锁。
+
+个人资料不加入受管搜索、日记自动召回或 DSH 工具。共库个人区仍要求本人持有人凭据和已批准的本人范围。变更还要有本人范围写权，复核权不能代替写权。一个账户只能接收一个绑定范围。共库只读页没有写入按钮。
+
+### 第一步　停写并准备隔离环境
+
+先备份，使用受信任的本机独占目录。用隔离的个人库和已独立授权的受管 Markdown 库。所有路径均用绝对路径，个人库、受管目录、凭据和导回目录分开。现有个人账本不能超过默认 32 MiB。受管内联旧格式需先通过独立原件升级，待处理的受管导入批次需先结束。
+
+示例用 PowerShell 展示调用顺序，核对每一步的退出码和回执后再继续。把示例中的路径、账户和会话改为隔离环境已登记的值。
+
+```powershell
+$binding = @('--home','D:\trial\account','--account','demo','--subject','lin','--session','desk',
+    '--holder-key-file','D:\trial\keys\holder.key','--owner','lin','--project','local')
+$source = 'D:\trial\personal'
+python -m lingshu storage @binding plan --workspace $source
+```
+
+核对 `planned`、提交数和末端摘要。预演不会把个人记录加入受管目录。旧目录使用原有锁。不要通过复制会话授权表来开通身份。
+
+### 第二步　迁入并核对
+
+```powershell
+python -m lingshu storage @binding apply --workspace $source --expect '<本次 plan 的 expect>'
+python -m lingshu storage @binding verify --workspace $source
+python -m lingshu unified @binding --shared-store --open
+```
+
+迁入时完整重放提交，包含已撤回、控制和归档记录。写入原件后按清单重新读取，核对提交链和原件地址。重复提交返回 `already_active`，不覆盖后续修改。核对时要求旧账本逐字等于当前历史的原始前缀，`added` 单独列出之后的提交数。旧源变化则暂停，查明分叉后再决定去向。只选共库入口无法阻止另一个应用继续写旧目录，试迁期间需保持旧库停写。
+
+受信任的本机程序可将 `SharedJournal(records, scope, key_file)` 作为个人账本端口使用，沿用 `read`、`read_bounded`、`write`。新提交复用原令牌、冲突、预期版本和撤回规则。受管操作仍使用原有 `Records`。原有个人工作台、Codex、MCP 和 DSH 配置不会自动改指向。
+
+### 第三步　把最新个人账本导回独立目录
+
+停止两侧写入，再做一次核对。导回必须使用最新回执和一个不存在的目录。不要直接启用试迁前的个人库。
+
+```powershell
+python -m lingshu storage @binding verify --workspace $source
+python -m lingshu storage @binding rollback --target 'D:\trial\returned' --expect '<最新 verify 的 expect>'
+python -m lingshu status --workspace 'D:\trial\returned' --owner lin --project local
+```
+
+导回先生成并核对个人目录，暂停共库个人区，然后才发布独立目录清单。`returned` 表示可以对照新目录。受管侧保留现有写入、核准、撤权和原有读取限制。共库中留有已停用的提交和原件，未物理擦除。导回后的个人库恢复原本的本机文件访问模式，只能交给持有人独占保存，受管会话的后续撤权无法收回已经导出的明文。
+
+- 中断后执行 `storage @binding verify` 查看状态。若仍为 `verified`，共库个人区仍有效。不要使用残留目录，重新核对后选新的空路径。
+- 若为 `returning`，使用当前授权、回执及原目标路径重新执行 `rollback`。不得将未完成目录作为正常个人库。目录损坏时先停止操作并保留副本。
+- 再迁入时只允许包含上次导回末端的同一条历史。重新启用后需要重开工作台，旧连接失效。
+
+### 验证边界
+
+`python -m unittest discover -s tests -p test_shared_journal.py` 覆盖共库写入、旧版重放、跨主体拒绝、缺失权限、部分发布、源库分叉及原件损坏。共库个人区目前优先全链核验，未承诺大型库性能。辅助缓存、待审批文件和宿主插件状态不随个人账本迁入。未验证真实掉电、多机写入和生产切换。
