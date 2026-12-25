@@ -51,7 +51,7 @@ const manager = attach(ctx, modules, {
 | `lingshu_edit` | `token, id, expected, title, content` | `expected` 为刚核对的版本。修改后回到未验证 |
 | `lingshu_withdraw` | `token, id, expected` | 整条停止交付，含历史。不删除备份 |
 
-受管查证 `lingshu_read` 和 MCP 的 `memory_read`、`memory_recall` 保留必填的 `query`，可增加 `part`、`purpose`、`since`、`through` 和 `date_by`。例如 `{"query":"展览","purpose":"校对","date_by":"occurred","since":"2026-04-01","through":"2026-04-30"}`。续页继承条件，调用者不能选择身份或扩大范围。新增、订正时可带 `purpose`、`occurred_on`。日期含首尾，缺失、清除和记入日的规则见[受管工作台](MANAGED_MEMORY.md#在受管工作台查原件)。
+受管查证 `lingshu_read` 和 MCP 的 `memory_read`、`memory_recall` 保留必填的 `query`，可增加 `part`、`purpose`、`since`、`through` 和 `date_by`。例如 `{"query":"展览","purpose":"校对","date_by":"occurred","since":"2026-04-01","through":"2026-04-30"}`。旧原件还可按 `observation_position`、`observation_tool`、`observed_on` 核对观测位置、工具和 UTC 观测日。请同时看 `verification` 和 `use`，已核准的旧件也可能只供本次查证。详见[旧件线索](MANAGED_SEARCH.md#按旧件线索查证)。续页继承条件，调用者不能选择身份或扩大范围。新增、订正时可带 `purpose`、`occurred_on`。日期含首尾，缺失、清除和记入日的规则见[受管工作台](MANAGED_MEMORY.md#在受管工作台查原件)。
 
 MCP 直接接入时工具前缀为 `memory_`。`manager.recall` 和 `manager.preload` 单独使用 `memory_recall`，只返回本范围当前已核准的内容。预加载闭包使用时重新查询。禁止用普通搜索结果补齐自动调阅空缺。宿主若无法核对版本或身份，停止交付并重建连接。
 
