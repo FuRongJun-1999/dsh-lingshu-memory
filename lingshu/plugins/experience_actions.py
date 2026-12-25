@@ -9,7 +9,9 @@ from ..kernel import Change, Engine, Horizon
 from ..kernel.ledger import digest
 from ..kernel.model import check, key, text
 from ..kernel.parts import EditBasis
+from .capability_gaps import GAP, Gaps
 from .experience import Experience
+from .experience_report import attach, originals, weekly
 from .experience_records import citation, normalized
 from .preference_review import CHOICE, PREFERENCE, Preferences
 from .rule_usage import Rules
@@ -63,11 +65,13 @@ def board(
 ) -> dict:
     """功能名：查询当前来源、教训、提名及规则。
     适用条件：持有人打开本事项的经验工作区。
-    子功能：教训只匹配 LESSON，提名保留状态与使用层级，偏好按同题分组。
+    子功能：教训只匹配 LESSON，提名保留状态与使用层级，偏好按同题分组，缺口按类别检索。
     不适用条件：把反思用作检索词或向模型注入控制记录。
     """
     check(query == "" or text(query, 128), "query")
     term = normalized(query)
+    if section == "gaps":
+        return page(Gaps(book).find(term), offset)
     if section == "preferences":
         preferences = Preferences(book)
         check(preferences.enabled, "unavailable")
@@ -119,7 +123,7 @@ def board(
 def _read(book: Experience, rules: Rules, params: dict) -> dict:
     """功能名：分派一次经验查询。
     适用条件：本机当前会话、页码、原文或审批预览。
-    子功能：读取场合提示、偏好差异、详情和后续页前核对首次打开的头版本。
+    子功能：读取引用清单、场合提示、偏好差异、详情和后续页前核对首次打开的头版本。
     不适用条件：用浏览器提供的任意时间更改当前判断。
     """
     task = params.get("task")
@@ -133,6 +137,10 @@ def _read(book: Experience, rules: Rules, params: dict) -> dict:
             check(params.get("head") == book.view.head, "stale_snapshot")
         return board(book, rules, params["section"], params["query"], params["offset"])
     check(params.get("head") == book.view.head, "stale_snapshot")
+    if task == "originals" and set(params) == {"task", "head", "ids"}:
+        return dict(originals=originals(book, params["ids"]))
+    if task == "reply" and set(params) == {"task", "head", "ids", "response"}:
+        return attach(book, params["ids"], params["response"])
     if task == "suggest" and set(params) == {"task", "head", "when"}:
         return dict(suggestions=rules.suggest(params["when"]))
     if task == "preference" and set(params) == {"task", "head", "id"}:
@@ -149,9 +157,13 @@ def _edit(
 ) -> tuple[Change, ...]:
     """功能名：生成一次经用户选择的管理变更。
     适用条件：持有人提交本机表单。
-    子功能：登记复盘及规则引用，单独确认偏好分歧。撤下仅限当前事项的复盘版本。
+    子功能：登记复盘、规则引用和能力缺口，单独确认偏好分歧。撤下仅限当前事项的复盘版本。
     不适用条件：对普通原件、其他提名或权限做通用写入。
     """
+    if task == "gap":
+        return (Gaps(book).open(token, at, data),)
+    if task == "resolve":
+        return (Gaps(book).resolve(token, data),)
     if task == "rule_use":
         return (Rules(book).mark(token, at, data),)
     if task == "prefer":
@@ -178,7 +190,7 @@ def run(
 ) -> dict:
     """功能名：串联复盘的读取和幂等提交。
     适用条件：已绑定本机持有人及启用的部件。
-    子功能：读取前后校验版本，写入按原头和令牌重放，二次校验后提交。
+    子功能：周报和引用只读，读取前后校验版本，写入按原头和令牌重放，二次校验后提交。
     不适用条件：受管账户、历史查询、免确认授权或旧格式写入。
     """
     check(
@@ -209,16 +221,24 @@ def run(
         return asdict(
             engine.submit_edit(build, expected=params["head"], token=token, known=now)
         )
-    view = engine.snapshot(Horizon(now, now))
-    book = Experience(view, event)
-    rules = Rules(book)
-    result = _read(book, rules, params)
+    if params.get("task") == "week":
+        check(set(params) == {"task", "head"}, "request")
+        book, rules, report = weekly(engine, event, now)
+        view = book.view
+        check(params["head"] == view.head, "stale_snapshot")
+        result = dict(week=report)
+    else:
+        view = engine.snapshot(Horizon(now, now))
+        book = Experience(view, event)
+        rules = Rules(book)
+        result = _read(book, rules, params)
     engine.validate(view)
     return dict(
         head=view.head,
         editable=editable,
         preferences_enabled={PREFERENCE, CHOICE} <= view.enabled,
         rules_enabled=rules.enabled,
+        gaps_enabled=GAP in view.enabled,
         availability=digest(
             [
                 sorted(book.sources),
