@@ -17,7 +17,7 @@ import { mountHost } from "../lingshu/adapters/dsh_host.mjs";
 function fixture(options = {}) {
   const tools = new Map(), sessions = new Map(), grants = new Map();
   const commands = new Map(), agents = new Map(), cleanup = [];
-  let disposed, unload, preStep, opened = 0, closed = 0, calls = 0;
+  let created, disposed, unload, preStep, opened = 0, closed = 0, calls = 0;
   const ctx = {
     sessions,
     agents,
@@ -28,6 +28,10 @@ function fixture(options = {}) {
     } },
     logger: { warn: message => options.warnings?.push(message) },
     on(name, fn) {
+      if (name === "session/created") {
+        created = fn;
+        return () => { created = undefined; };
+      }
       if (name === "agent/pre-step") {
         preStep = fn;
         return () => { preStep = undefined; };
@@ -94,6 +98,8 @@ function fixture(options = {}) {
     const agent = { session };
     if (options.host) {
       session.header = Object.freeze({ id, isSeeded: false });
+      session.firstLiveSeq = 0;
+      if (options.restored !== id) created?.(session);
       agent.id = id;
       agents.set(id, agent);
     }
@@ -719,14 +725,33 @@ test("新轮即使含附件或多条原话也扣留迟到的召回，撤权后�
  * 子功能：按生成条目固定内容，接收无参命令，记录审批请求。不适用条件：生产账户和真实审批。 */
 function localHost(t, answer = () => "allowed-once", options = {}) {
   const home = mkdtempSync(join(tmpdir(), "ls-host-"));
-  const head = '{"synthetic":true}', stamp = createHash("sha256").update(head).digest("hex");
+  const { account = "example", subject = "reader", session = "A", personal } = options;
+  const sha = text => createHash("sha256").update(text).digest("hex");
+  let head = '{"synthetic":true}';
+  const raw = personal ? JSON.stringify({ account, dshRoot: home, format: "lingshu-dsh-personal/1",
+    home, nonce: "a".repeat(48), operator: "robot", profile: home, recordScope: "self:" + subject,
+    source: "anchor", subject, write: false }) : JSON.stringify({
+    account, format: "lingshu-dsh-binding/1", home,
+    recordScope: "session:" + session, session, stamp: sha(head), subject, write: false });
+  if (personal) {
+    const old = process.env.LINGSHU_DSH_PROFILE;
+    process.env.LINGSHU_DSH_PROFILE = home;
+    t.after(() => {
+      if (old === undefined) delete process.env.LINGSHU_DSH_PROFILE;
+      else process.env.LINGSHU_DSH_PROFILE = old;
+    });
+    head = JSON.stringify({ retired: ["off"], table: { account, identities: [subject],
+      sessions: { anchor: subject, occupied: "kira" }, governance: {
+        operators: { anchor: "robot" }, principals: { robot: "ai" },
+        personal: { anchor: { binding: sha(raw), write: false } },
+      } } });
+  }
+  const stamp = sha(head);
   writeFileSync(join(home, "read-access.json"), JSON.stringify({ format: "issued-access/1", revision: 1, stamp }));
   writeFileSync(join(home, "read-access.head.json"), head);
-  const { account = "example", subject = "reader", session = "A" } = options;
-  const raw = JSON.stringify({ account, format: "lingshu-dsh-binding/1", home,
-    recordScope: "session:" + session, session, stamp, subject, write: false });
   const host = { bindingFile: join(home, "private.lsbind"), python: process.execPath, write: false,
     bindingSha256: createHash("sha256").update(raw).digest("hex") };
+  if (personal) host.dshRoot = home;
   writeFileSync(host.bindingFile, raw);
   const prompts = [], warnings = [];
   const f = fixture({ plugin: true, host, stamp, warnings, ...options,
@@ -1212,4 +1237,114 @@ test("0.3 按原生注册表检查全局与当前智能体，不回退到空表"
   assert.equal(legacyConflict({ tools }), true);
   for (const invalid of [{}, { getAll: () => null }])
     assert.throws(() => legacyConflict({ tools: invalid }), /legacy_conflict/);
+});
+
+test("个人库模板仅给新窗口一次申请，拒绝或断开后不自动重试", async t => {
+  const f = localHost(t, req => req.agent.id === "A" ? "rejected" : "allowed-once", { personal: true });
+  const b = f.bind("B", "B");
+  await f.turn(b, [human("cmd", "/help")]);
+  await f.turn(b, [human("one"), human("two")]);
+  assert.equal(f.prompts.length, 0);
+  await Promise.all([f.turn(), f.turn(b)]);
+  assert.equal(f.prompts.length, 2);
+  assert.match(f.prompts[0].displayReason.zh, /robot.*self:reader/);
+  await assert.rejects(f.read(f.agent));
+  await f.read(b);
+  await f.command("disconnect", b);
+  await f.turn(b);
+  await f.turn();
+  await assert.rejects(f.read(b));
+  assert.equal(f.prompts.length, 2);
+  assert.equal((await f.command("connect", b)).kind, "success");
+  await f.turn(b);
+  await f.read(b);
+  assert.equal(f.prompts.length, 3);
+  process.env.LINGSHU_DSH_PROFILE = join(f.home, "another");
+  await assert.rejects(f.read(b));
+  process.env.LINGSHU_DSH_PROFILE = f.home;
+  await assert.rejects(f.read(b));
+});
+
+test("个人库模板拒绝旧对象、派生会话、登记号和停用号", async t => {
+  const f = localHost(t, undefined, { personal: true, restored: "restored" });
+  for (const id of ["anchor", "occupied", "off", "restored", "fork", "old", "seed", "child", "origin"]) {
+    const agent = f.bind(id, id);
+    const extra = { fork: { parentSession: "X" }, seed: { isSeeded: true },
+      child: { delegationDepth: 1 }, origin: { origin: "import" } };
+    agent.session.header = { ...agent.session.header, ...extra[id] };
+    if (id === "old") agent.session.firstLiveSeq = 5;
+    await f.turn(agent);
+    assert.equal((await f.command("connect", agent)).kind, "error");
+    await assert.rejects(f.read(agent));
+  }
+  assert.equal(f.prompts.length, 0);
+});
+
+test("个人库模板遇到 never 或审批中失效不能连接", async t => {
+  let policy = "never";
+  const f = localHost(t, () => {
+    writeFileSync(join(f.home, "read-access.head.json"), "{}");
+    return "allowed-once";
+  }, { personal: true, policy: () => policy });
+  await f.turn();
+  assert.equal(f.prompts.length, 0);
+  assert.ok(f.warnings.length);
+  policy = "ask";
+  await f.turn();
+  assert.equal(f.prompts.length, 0);
+  await f.command("connect");
+  await f.turn();
+  assert.equal(f.prompts.length, 1);
+  await assert.rejects(f.read(f.agent));
+});
+
+test("个人库模板同号重建不能继承，两个对象都不能凭旧批准读取", async t => {
+  const f = localHost(t, undefined, { personal: true });
+  await f.turn();
+  await f.read(f.agent);
+  const next = f.bind(f.agent.id, f.agent.id);
+  await assert.rejects(f.read(f.agent));
+  await assert.rejects(f.read(next));
+  await f.turn(next);
+  await f.read(next);
+  assert.equal(f.prompts.length, 2);
+  await assert.rejects(f.read(f.agent));
+});
+
+test("保留二十个个人库窗口，只轮换空闲进程，重用原审批前再次核权", async t => {
+  const f = localHost(t, undefined, { personal: true });
+  const agents = [];
+  for (let i = 0; i < 20; i++) {
+    const a = f.bind("W" + i, "W" + i);
+    agents.push(a);
+    await f.turn(a);
+    await f.read(a);
+  }
+  assert.deepEqual(f.stats(), [20, 20, 12]);
+  await f.read(agents[0]);
+  assert.deepEqual(f.stats(), [21, 21, 13]);
+  assert.equal(f.prompts.length, 20);
+  writeFileSync(join(f.home, "read-access.head.json"), "{}");
+  await assert.rejects(f.read(agents[1]));
+});
+
+test("全部个人库进程忙时不打断在途请求", async t => {
+  let release;
+  const pending = new Promise(r => { release = r; });
+  const f = localHost(t, undefined, { personal: true, respond: () => pending });
+  const work = [];
+  try {
+    for (let i = 0; i < 8; i++) {
+      const a = f.bind("W" + i, "W" + i);
+      await f.turn(a);
+      work.push(f.read(a));
+    }
+    await f.turn();
+    await assert.rejects(f.read(f.agent), /memory_unavailable/);
+    assert.equal(f.stats()[2], 0);
+  } finally {
+    release();
+    await Promise.all(work);
+  }
+  await f.read(f.agent);
 });

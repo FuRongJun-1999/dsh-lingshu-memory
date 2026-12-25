@@ -19,7 +19,7 @@ def mandate(table, rights):
     info = table["governance"]
     check(
         type(info) is dict
-        and set(info) - {"duties"}
+        and set(info) - {"duties", "personal"}
         == {"holder", "fingerprint", "principals", "operators", "at"}
         and key(info["holder"])
         and type(info["fingerprint"]) is str
@@ -43,6 +43,29 @@ def mandate(table, rights):
         "principal",
     )
     duties.validate_assignments(info, table, rights)
+    templates = info.get("personal", {})
+    check(type(templates) is dict, "personal")
+    for sid, entry in templates.items():
+        check(
+            sid in sessions
+            and type(entry) is dict
+            and set(entry) == {"binding", "write"}
+            and type(entry["binding"]) is str
+            and re.fullmatch("[0-9a-f]{64}", entry["binding"])
+            and type(entry["write"]) is bool,
+            "personal",
+        )
+        pid = sessions[sid]
+        check(
+            pid in table["identities"]
+            and not duties.duty(info, sid)
+            and people[operators[sid]] in ("ai", "service")
+            and (
+                not entry["write"]
+                or sid in rights.get("self:" + pid, {}).get("write", ())
+            ),
+            "personal",
+        )
     manual = set(table.get("maintainers", []))
     for roles in rights.values():
         manual.update(roles.get("review", ()))

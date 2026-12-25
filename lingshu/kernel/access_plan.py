@@ -168,6 +168,23 @@ def compile_plan(base, draft, *, holder, fingerprint, at):
     table["identities"].update(
         set(base["identities"]) - set(table["sessions"].values())
     )
+    # 改岗、停用或缩减原登记的个人库资格，自动移除模板。恢复资格不复活旧绑定。
+    retained = {}
+    for sid, entry in old.get("personal", {}).items():
+        pid = table["sessions"].get(sid)
+        if (
+            pid == base["sessions"][sid]
+            and info["operators"][sid] == old["operators"][sid]
+            and pid in table["identities"]
+            and not duties.duty(info, sid)
+            and (
+                not entry["write"]
+                or sid in table["rights"].get("self:" + pid, {}).get("write", ())
+            )
+        ):
+            retained[sid] = entry
+    if retained:
+        info["personal"] = retained
     table["identities"] = sorted(table["identities"])
     return table
 

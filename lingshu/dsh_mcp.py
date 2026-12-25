@@ -634,6 +634,10 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--home", type=Path, required=True)
     p.add_argument("--session")
+    p.add_argument("--personal-file", type=Path, help=argparse.SUPPRESS)
+    p.add_argument("--personal-digest", help=argparse.SUPPRESS)
+    p.add_argument("--personal-stamp", help=argparse.SUPPRESS)
+    p.add_argument("--personal-until", type=int, help=argparse.SUPPRESS)
     p.add_argument("--indexed", action="store_true", help="启用原文与编目联合检索")
     p.add_argument(
         "--auto-file", action="store_true", help="可写私库自动补编目并开启联合检索"
@@ -663,6 +667,23 @@ def main():
     group.add_argument("--init-scope")
     group.add_argument("--write", action="store_true")
     a = p.parse_args()
+    personal = None
+    lease = (a.personal_file, a.personal_digest, a.personal_stamp, a.personal_until)
+    if any(v is not None for v in lease):
+        if (
+            not all(lease)
+            or not a.record_scope
+            or not a.subject
+            or a.record_scope != "self:" + a.subject
+        ):
+            p.error("个人连接缺少现场确认或范围不符")
+        personal = dict(
+            path=a.personal_file,
+            fingerprint=a.personal_digest,
+            stamp=a.personal_stamp,
+            until=a.personal_until,
+            write=a.record_write,
+        )
     if a.record_scope is not None or a.record_write:
         if (
             not a.record_scope
@@ -689,6 +710,7 @@ def main():
                 a.subject,
                 a.record_scope,
                 writable=a.record_write,
+                personal=personal,
             )
         except (ValueError, TypeError, OSError, RuntimeError):
             p.error("受管账户或操作权不可用")

@@ -1,4 +1,4 @@
-"""本机持有人为一个已登记的 DSH 会话准备连接条件。实际连接还须由宿主确认。"""
+"""本机持有人为固定会话或个人库模板准备连接条件。实际连接还须由宿主确认。"""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ FORMAT = "lingshu-dsh-binding/1"
 LIMIT = 16384
 
 
-def _check_actor(home, account, subject, session, scope, write):
+def check_actor(home, account, subject, session, scope, write):
     """功能名：核对本次连接条件。适用条件：持有人已确定可信的本机会话和受管范围。
     子功能：按现行签发版与账本核对身份和读写能力，返回本版摘要。
     不适用条件：代办登录、签发授权、将复核权或导入权交给模型。
@@ -43,7 +43,7 @@ def prepare(
         "binding",
     )
     check_local_file(path)
-    stamp = _check_actor(home, account, subject, session, scope, write)
+    stamp = check_actor(home, account, subject, session, scope, write)
     raw = canonical(
         dict(
             format=FORMAT,
@@ -56,6 +56,12 @@ def prepare(
             write=write,
         )
     ).encode("utf-8")
+    return create(path, raw)
+
+
+def create(path, raw):
+    """功能名：独占创建绑定。适用条件：已核对的本机库外位置。
+    子功能：保存规范字节并返回摘要。不适用条件：覆盖已有文件或签发会话。"""
     check(len(raw) <= LIMIT, "binding")
     try:
         fd = os.open(
@@ -72,7 +78,7 @@ def prepare(
     return hashlib.sha256(raw).hexdigest()
 
 
-def descriptor(path: Path) -> dict:
+def descriptor(path: Path, host=None) -> dict:
     """功能名：生成宿主可核对的绑定引用。适用条件：持有人交给安装命令的本机独立文件。
     子功能：严格解析、复查当前签发和账本，配置中只给文件定位、内容摘要与工具写开关。
     不适用条件：按改动时间认定内容相同，或为旧文件自动续签。
@@ -83,6 +89,10 @@ def descriptor(path: Path) -> dict:
         raw = stream.read(LIMIT + 1)
     check(len(raw) <= LIMIT, "binding")
     data = loads(raw.decode("utf-8"))
+    from . import dsh_personal
+
+    if type(data) is dict and data.get("format") == dsh_personal.FORMAT:
+        return dsh_personal.descriptor(path, host)
     check(
         type(data) is dict
         and data.keys()
@@ -101,7 +111,7 @@ def descriptor(path: Path) -> dict:
         and raw == canonical(data).encode("utf-8"),
         "binding",
     )
-    stamp = _check_actor(
+    stamp = check_actor(
         Path(data["home"]),
         data["account"],
         data["subject"],

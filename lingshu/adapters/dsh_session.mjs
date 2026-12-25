@@ -18,7 +18,7 @@ function legacyArgs(legacy, requireIssued, review) {
 
 /** 功能名：核对交付时授权。适用条件：账户专用本地目录。
  * 子功能：核对持久版本与表摘要，任一单独变化时暂停。不适用条件：不认证宿主或批准读者。 */
-export function revision(home, requireIssued) {
+export function revision(home, requireIssued, inspect = undefined) {
   const file = join(home, "read-access.json"), head = join(home, "read-access.head.json");
   const info = lstatSync(file), version = lstatSync(head, { throwIfNoEntry: false });
   if (!info.isFile() || info.nlink !== 1 || info.size > 65536) throw new Error("access_unavailable");
@@ -35,6 +35,7 @@ export function revision(home, requireIssued) {
       !Number.isSafeInteger(seal.revision) || seal.revision < 1 ||
       JSON.stringify({format: seal.format, revision: seal.revision, stamp}) !== raw.toString("utf8"))
     throw new Error("access_unavailable");
+  let verified = body;
   if (createHash("sha256").update(body).digest("hex") !== stamp) {
     const pointer = JSON.parse(body.toString("utf8"));
     const bytes = pointer?.bytes;
@@ -44,9 +45,10 @@ export function revision(home, requireIssued) {
     const path = join(home, "read-access.state." + (seal.revision % 2) + ".json");
     const state = lstatSync(path);
     if (!state.isFile() || state.nlink !== 1 || state.size !== bytes ||
-        createHash("sha256").update(readFileSync(path)).digest("hex") !== stamp ||
+        createHash("sha256").update(verified = readFileSync(path)).digest("hex") !== stamp ||
         !readFileSync(head).equals(body)) throw new Error("access_unavailable");
   }
+  if (inspect) inspect(JSON.parse(verified));
   return stamp;
 }
 
@@ -96,7 +98,7 @@ export async function connect({ Context, Session, beforePrompt = [], Prompt, Too
                               { sessions, bound, authorize, python, home, journal, write = false,
                                 scopeHome, domain, readScopes, managed = false, account, subject,
                                 indexed = false, autoFile = false, writerRole, reviewScope, requireIssued = false, legacy,
-                               records = false, recordScope }) {
+                               records = false, recordScope, personal }) {
   const publications = publicationArgs({ scopeHome, domain, readScopes });
   indexed = useIndex(write, managed, indexed, autoFile, records, requireIssued, legacy, reviewScope);
   if (records ? typeof recordScope !== "string" || !recordScope || writerRole !== undefined : recordScope !== undefined)
@@ -105,6 +107,12 @@ export async function connect({ Context, Session, beforePrompt = [], Prompt, Too
   if (typeof requireIssued !== "boolean" || (requireIssued && !managed)) throw new Error("invalid_access");
   if (requireIssued) cues.push("--require-issued");
   if (records) cues.push("--record-scope=" + recordScope);
+  if (personal !== undefined) {
+    if (!records || !requireIssued || recordScope !== "self:" + subject ||
+        !Object.isFrozen(personal) || !(personal.until > Date.now())) throw new Error("invalid_access");
+    cues.push("--personal-file=" + personal.path, "--personal-digest=" + personal.fingerprint,
+      "--personal-stamp=" + personal.stamp, "--personal-until=" + personal.until);
+  }
   cues.push(...legacyArgs(legacy, requireIssued, reviewScope));
   if (reviewScope !== undefined) {
     if (!managed || typeof reviewScope !== "string" || !reviewScope) throw new Error("invalid_access");
@@ -330,14 +338,25 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
     if (!valid(agent, grant) || (exec.expectedGrant && exec.expectedGrant !== grant) ||
         (["write", "edit", "withdraw"].includes(operation) && (!write || grant.write !== true)))
       throw new Error("session_denied");
+    if (!entry && grant.personal && active.size + closing.size >= limit) {
+      // 只回收个人模板的空闲进程。授权仍绑定原对象，翻页位置随原进程失效。
+      const idle = [...active].find(([, other]) => other.grant.personal && !other.busy);
+      if (idle) {
+        await disconnect(idle[0], false);
+        if (exec.signal?.aborted || !valid(agent, grant) || resolve(agent) !== grant)
+          throw new Error("session_denied");
+        entry = active.get(agent);
+        if (entry && entry.grant !== grant) throw new Error("session_denied");
+      }
+    }
     if (!entry) {
       if (active.size + closing.size >= limit) throw new Error("session_capacity");
-      entry = { grant };
+      entry = { grant, busy: 0 };
       active.set(agent, entry);
       entry.ready = connect(modules, {
         sessions: ctx.sessions, bound: grant.session, python, home: grant.home,
         managed, requireIssued, legacy, account: grant.account, subject: grant.subject,
-        records, recordScope: grant.recordScope,
+        records, recordScope: grant.recordScope, personal: grant.personal,
         reviewScope: managed ? grant.reviewScope : undefined,
         indexed, autoFile: autoFile && grant.write === true,
         writerRole: write && grant.write === true ? grant.writerRole : undefined,
@@ -347,6 +366,7 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
           valid(agent, grant) && resolve(agent) === grant,
       });
     }
+    entry.busy++;
     try {
       const link = await entry.ready;
       if (exec.signal?.aborted) throw new Error("cancelled");
@@ -360,6 +380,13 @@ export function attach(ctx, modules, { python, resolve, write = false, limit = 8
       if (active.get(agent) === entry && error?.message !== "memory_unavailable" &&
           error?.message !== "cancelled") void disconnect(agent, error?.message === "session_denied");
       throw error;
+    } finally {
+      entry.busy--;
+      // 保持最近使用顺序，不移除已替换的同名现场。
+      if (grant.personal && active.get(agent) === entry) {
+        active.delete(agent);
+        active.set(agent, entry);
+      }
     }
   }
 

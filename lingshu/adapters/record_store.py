@@ -14,6 +14,7 @@ from ..kernel.records import Reader, available, retention_of, revision
 from . import originals, record_buckets, record_cues, record_documents, record_terms
 from .durability import ExclusiveFileLock, check_directory, check_local_file
 from .issued_access import LOCK, load_policy
+from .dsh_personal import PersonalReader
 
 FILE = "managed.sqlite3"
 INLINE = "lingshu-managed/1"
@@ -208,6 +209,8 @@ def transaction(home: Path, actor: Reader, *, writing=False, upgrading=False):
         with ExclusiveFileLock(home / LOCK):
             policy = load_policy(home, require_issued=True)
             actor.check(policy)
+            if isinstance(actor, PersonalReader):
+                actor.check_file()
             db = _open(home, False)
             try:
                 if not writing:
@@ -221,6 +224,8 @@ def transaction(home: Path, actor: Reader, *, writing=False, upgrading=False):
                 yield db, policy
                 db.reads.finish()
                 actor.check(load_policy(home, require_issued=True))
+                if isinstance(actor, PersonalReader):
+                    actor.check_file()
                 db.pending.flush()
                 db.commit()
                 actor.check(load_policy(home, require_issued=True))

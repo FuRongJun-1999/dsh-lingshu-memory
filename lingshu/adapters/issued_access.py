@@ -41,6 +41,7 @@ class Policy:
     rights: dict[str, dict[str, frozenset[str]]] = field(default_factory=dict)
     maintainers: frozenset[str] = frozenset()
     governance: dict | None = None
+    retired: frozenset[str] = frozenset()
 
     @property
     def capacity(self):
@@ -246,7 +247,7 @@ def _seal(envelope):
         and retired.isdisjoint(resolved.sessions),
         "access",
     )
-    resolved = replace(resolved, ceilings={k: _keys(v) for k, v in ceilings.items()})
+    resolved = replace(resolved, retired=retired, ceilings={k: _keys(v) for k, v in ceilings.items()})
     return resolved, {"format": VERSION, "stamp": stamp, "revision": resolved.revision}
 
 

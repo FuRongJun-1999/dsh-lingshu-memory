@@ -24,7 +24,7 @@ from ..kernel.records import (
     present,
     validate_request,
 )
-from . import record_buckets, record_cues, record_documents, record_terms
+from . import dsh_personal, record_buckets, record_cues, record_documents, record_terms
 from .issued_access import load_policy
 from .record_store import (
     VISIBLE,
@@ -265,7 +265,10 @@ def _qualified(
         identity = identity_of(row)
         if not available(policy, actor, identity):
             continue
-        if automatic and identity.get("classification", {}).get("level") == "restricted":
+        if (
+            automatic
+            and identity.get("classification", {}).get("level") == "restricted"
+        ):
             continue
         if part is not None and part != identity["part"]:
             continue
@@ -344,7 +347,15 @@ def _describe(hit, route, via):
 class Records:
     """由可信宿主创建并绑定一个现场身份。权限有变即要求重新绑定。"""
 
-    def __init__(self, home: Path | str, account: str, subject: str, session: str):
+    def __init__(
+        self,
+        home: Path | str,
+        account: str,
+        subject: str,
+        session: str,
+        *,
+        personal=None,
+    ):
         """功能名：绑定一份受管读写会话。适用条件：上层已确认实际操作人和账户。
         子功能：统一目录类型，要求已签发授权、主体匹配并固定当前版，分页位置仅限本对象。
         不适用条件：外部调用者自行挑选身份。
@@ -355,12 +366,16 @@ class Records:
         home = Path(home)
         policy = load_policy(home, require_issued=True)
         self.home = home
-        self.actor = Reader(
-            account,
-            subject,
-            session,
-            policy.stamp,
-            *delegate(policy.governance, session),
+        self.actor = (
+            dsh_personal.reader(home, account, subject, session, policy, **personal)
+            if personal is not None
+            else Reader(
+                account,
+                subject,
+                session,
+                policy.stamp,
+                *delegate(policy.governance, session),
+            )
         )
         self.actor.check(policy)
         self._positions: dict[str, int] = {}
@@ -439,8 +454,13 @@ class Records:
                 )
                 if task:
                     identity["classification"] = dict(
-                        task=task["task"], level=task["level"],
-                        **({"session":actor.session} if task["level"]=="private" else {})
+                        task=task["task"],
+                        level=task["level"],
+                        **(
+                            {"session": actor.session}
+                            if task["level"] == "private"
+                            else {}
+                        ),
                     )
                 if actor.operator is not None:
                     identity["subject"] = actor.subject
