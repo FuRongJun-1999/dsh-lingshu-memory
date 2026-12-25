@@ -20,11 +20,18 @@ CHARS = 6000
 class RecordChannel:
     """范围和操作上限来自受信任的宿主，不接受会话消息覆盖。"""
 
-    def __init__(self, home, session, account, subject, scope, *, writable=False):
+    def __init__(
+        self, home, session, account, subject, scope, *, writable=False, personal=None
+    ):
         """功能名：绑定一个受管范围。适用条件：已认证的账户、主体和会话。
         子功能：复核签发权限，按宿主开关限制读写，隔离游标。不适用条件：跨会话复用连接。
         """
-        self.store = Records(home, account, subject, session)
+        if personal is not None:
+            check(
+                scope == "self:" + subject and personal.get("write") is writable,
+                "access",
+            )
+        self.store = Records(home, account, subject, session, personal=personal)
         check(
             not writable or self.store.actor.operator_kind != "human", "human_operator"
         )

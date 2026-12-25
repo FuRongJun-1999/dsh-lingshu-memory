@@ -31,7 +31,7 @@ function pinned(file, digest) {
 /** 功能名：固定本次宿主的授权上限。适用条件：安装命令已核验同一私有文件和指定账本。
  * 子功能：严格核对独立字段、规范字节、会话范围和写入开关。
  * 不适用条件：读取旧 profile、从提示或工具参数补全身份。 */
-function ceiling({ bindingFile, bindingSha256, write }) {
+function ceiling({ bindingFile, bindingSha256, write, dshRoot }) {
   if (typeof bindingFile !== "string" || !isAbsolute(bindingFile) ||
       typeof bindingSha256 !== "string" || !/^[a-f0-9]{64}$/.test(bindingSha256))
     throw new Error("invalid_config");
@@ -39,6 +39,17 @@ function ceiling({ bindingFile, bindingSha256, write }) {
   let value;
   try { value = JSON.parse(bytes); } catch { throw new Error("invalid_binding"); }
   const { account, format, home, recordScope, session, stamp, subject } = value ?? {};
+  if (format === "lingshu-dsh-personal/1") {
+    const {source, operator, profile, nonce} = value;
+    const fixed = {account, dshRoot, format, home, nonce, operator, profile, recordScope, source, subject, write};
+    if (![account, source, subject, operator].every(id => typeof id === "string" && key.test(id)) ||
+        ![home, dshRoot, profile].every(p => typeof p === "string" && isAbsolute(p)) ||
+        typeof write !== "boolean" || recordScope !== "self:" + subject ||
+        typeof nonce !== "string" || !/^[0-9a-f]{48}$/.test(nonce) ||
+        profile !== process.env.LINGSHU_DSH_PROFILE || !bytes.equals(Buffer.from(JSON.stringify(fixed))))
+      throw new Error("invalid_binding");
+    return { personal: Object.freeze(fixed), grant: Object.freeze({ account, home, recordScope, subject, write }) };
+  }
   const fixed = { account, format, home, recordScope, session, stamp, subject, write };
   if (format !== "lingshu-dsh-binding/1" || typeof home !== "string" || !isAbsolute(home) ||
       ![account, session, subject].every(id => typeof id === "string" && key.test(id)) ||
@@ -60,26 +71,51 @@ function displayId(value) {
  * 子功能：核对原生注册对象，按申请、准入、确认三步绑定。断开、卸载与换版使待决申请失效。
  * 不适用条件：共享登录、自动同意审批、委派子会话、从快照继承连接或认证外部用户。 */
 export function mountHost(ctx, modules, config) {
-  const { session, grant } = ceiling(config);
+  const { session, grant, personal } = ceiling(config);
   const { bindingFile, bindingSha256 } = config;
   const failures = new WeakMap();
-  let pending, stopped = false;
+  const waiting = new Map(), offered = new WeakSet(), fresh = new WeakSet();
+  let stopped = false;
+
+  /** 功能名：复核个人模板。适用条件：独占配置、签发过的个人库与新的顶层会话。
+   * 子功能：在同一份验过摘要的授权表内核对模板、执行人、登记和停用名单。
+   * 不适用条件：靠主体名、工作路径或恢复的会话取得权限。 */
+  function current(agent) {
+    if (!personal) return revision(grant.home, true);
+    const { source, subject, account, operator, write, profile } = personal;
+    if (process.env.LINGSHU_DSH_PROFILE !== profile) throw new Error("profile");
+    return revision(grant.home, true, ({table, retired}) => {
+      const info = table.governance, entry = info?.personal?.[source];
+      if (!entry || entry.binding !== bindingSha256 || entry.write !== write ||
+          table.account !== account || table.sessions[source] !== subject ||
+          info.operators[source] !== operator || !["ai","service"].includes(info.principals[operator]) ||
+          !table.identities.includes(subject) || Object.hasOwn(info.duties ?? {}, source) ||
+          (write && !table.rights?.[grant.recordScope]?.write?.includes(source)) ||
+          Object.hasOwn(table.sessions, agent.id) || retired.includes(agent.id))
+        throw new Error("access");
+    });
+  }
 
   /** 功能名：核对正在使用的智能体。适用条件：准备申请、同意后、交付前。
    * 子功能：双注册表同时指向同一对原对象，拒绝分叉、委派和替换。不适用条件：仅看持久编号。 */
   function eligible(agent) {
     const live = agent?.session, head = live?.header;
-    return !stopped && agent?.id === session && live?.id === session && head?.id === session &&
+    const sid = personal ? agent?.id : session;
+    return !stopped && typeof sid === "string" && key.test(sid) && agent?.id === sid &&
+      (!personal || (fresh.has(live) && live.firstLiveSeq === 0 && process.env.LINGSHU_DSH_PROFILE === personal.profile)) &&
+      live?.id === sid && head?.id === sid &&
       head.isSeeded === false && head.parentSession === undefined && head.origin === undefined &&
-      (head.delegationDepth ?? 0) === 0 && ctx.agents.get(session) === agent &&
-      ctx.sessions.get(session) === live && !!pinned(bindingFile, bindingSha256);
+      (head.delegationDepth ?? 0) === 0 && ctx.agents.get(sid) === agent &&
+      ctx.sessions.get(sid) === live && !!pinned(bindingFile, bindingSha256);
   }
 
   /** 功能名：复核申请前提。适用条件：发起或结束一次审批。
    * 子功能：不可用、换版、旧工具共存时拒绝。不适用条件：对未知账户尝试试读。 */
-  function ready(agent) {
+  function ready(agent, stamp = grant.stamp) {
     try {
-      return eligible(agent) && !legacyConflict(ctx, agent) && revision(grant.home, true) === grant.stamp;
+      if (!eligible(agent) || legacyConflict(ctx, agent)) return false;
+      const now = current(agent);
+      return stamp === undefined ? !!personal : now === stamp;
     } catch { return false; }
   }
 
@@ -97,7 +133,7 @@ export function mountHost(ctx, modules, config) {
   /** 功能名：保留本次连接失败的提示。适用条件：原智能体及其会话仍在等待同一个申请。
    * 子功能：只记录固定原因，供状态命令查询。不适用条件：向模型注入通知或继承旧会话结果。 */
   function explain(req, reason) {
-    if (pending !== req || req.agent.session !== req.live || stopped) return;
+    if (waiting.get(req.agent) !== req || req.agent.session !== req.live || stopped) return;
     failures.set(req.agent, { live: req.live, reason });
     try { ctx.logger.warn("灵枢未连接。" + reason + retry); }
     catch { /* 状态命令仍可查询。日志故障不能阻止取消或超时。 */ }
@@ -106,15 +142,16 @@ export function mountHost(ctx, modules, config) {
   /** 功能名：结束等待。适用条件：本次申请被取消、过期或已处理。
    * 子功能：先作废现场再终止审批。不适用条件：迟到结果影响下一次申请。 */
   function cancel(request) {
-    if (!request || pending !== request) return;
-    pending = undefined;
+    if (!request || waiting.get(request.agent) !== request) return;
+    waiting.delete(request.agent);
     request.stop.abort();
   }
 
   /** 功能名：断开当前会话。适用条件：本机命令或宿主撤权。
    * 子功能：取消待决审批，回收旧连接和旧预加载。不适用条件：撤销已落库的业务操作。 */
   async function revoke(agent) {
-    if (pending?.agent === agent) cancel(pending);
+    cancel(waiting.get(agent));
+    if (agent?.session) offered.add(agent.session);
     failures.delete(agent);
     await service.revoke(agent);
   }
@@ -124,16 +161,18 @@ export function mountHost(ctx, modules, config) {
    * 不适用条件：在轮次外签发授权、处理模型发言或保存命令参数。 */
   async function command(action, { agent, signal, rawInput }) {
     if (signal.aborted || rawInput.trim() || stopped) return denied;
+    const pending = waiting.get(agent);
     if (action === "disconnect") {
       const live = agent?.session;
-      const waiting = !!live && pending?.agent === agent && pending.live === live;
+      const cancelling = !!live && pending?.agent === agent && pending.live === live;
       const registered = service.isRegistered(agent);
       // 换绑后仍须回收该智能体的旧现场，不能承诺旧现场未被清理。
       await revoke(agent);
       if (registered) return { kind: "success", text: "已断开本会话的灵枢连接。" };
-      if (waiting) return { kind: "success", text: "已取消本会话的灵枢连接申请。" };
+      if (cancelling) return { kind: "success", text: "已取消本会话的灵枢连接申请。" };
       return { kind: "error", text: "本会话没有待处理的申请或连接。已清理该智能体的旧状态。" };
     }
+    if (action === "connect" && agent?.session) offered.add(agent.session);
     const bound = service.isBound(agent);
     if (!ready(agent)) {
       if (pending?.agent === agent) cancel(pending);
@@ -157,20 +196,43 @@ export function mountHost(ctx, modules, config) {
     }
     failures.delete(agent);
     cancel(pending);
-    const request = { agent, live: agent.session, stop: new AbortController(), asking: false };
-    pending = request;
+    if (!schedule(agent)) return denied;
+    return { kind: "success", text: "请在两分钟内发一条纯文字，并在 DSH 审批框确认。未确认前无权读取。未弹窗或连接失败时用 /lingshu-status 查看原因。" };
+  }
+
+  /** 功能名：登记单个现场的申请。适用条件：已核对模板或固定绑定。
+   * 子功能：保存本轮授权版本和两分钟期限，互不取消并行窗口。不适用条件：持久续签。 */
+  function schedule(agent) {
+    let stamp;
+    try {
+      if (!eligible(agent) || legacyConflict(ctx, agent)) return false;
+      stamp = current(agent);
+      if (!personal && grant.stamp !== stamp) return false;
+    } catch { return false; }
+    const request = { agent, live: agent.session, stamp, stop: new AbortController(), asking: false };
+    waiting.set(agent,request);
     AbortSignal.timeout(120000).addEventListener("abort", () => {
       explain(request, "申请已超过两分钟。");
       cancel(request);
     }, { once: true, signal: request.stop.signal });
-    return { kind: "success", text: "请在两分钟内发一条纯文字，并在 DSH 审批框确认。未确认前无权读取。未弹窗或连接失败时用 /lingshu-status 查看原因。" };
+    return true;
   }
 
   /** 功能名：在原生对话轮中请求一次连接。适用条件：本人申请后第一条准入的直接文字。
    * 子功能：忽略非本人来源的通知，重核唯一原话、会话、策略和授权版。仅接受本轮一次明确同意。
    * 不适用条件：审批命令自身、附件、改写、工具输出或静默重试。 */
   async function confirm({ agent, messages, signal }, next) {
-    const req = pending;
+    const live = agent?.session;
+    const first = personal && live && !offered.has(live) && directInput(messages);
+    if (first && !first.query.trimStart().startsWith("/")) {
+      offered.add(live);
+      const reason = blocked(live);
+      if (reason || !schedule(agent)) {
+        failures.set(agent, { live, reason: reason ?? denied.text });
+        if (reason) ctx.logger.warn("灵枢未连接。" + reason + retry);
+      }
+    }
+    const req = waiting.get(agent);
     if (!req || req.agent !== agent || req.asking ||
         !messages.some(m => m?.role === "user" && m.source?.kind === "user")) return next();
     req.asking = true;
@@ -179,38 +241,45 @@ export function mountHost(ctx, modules, config) {
     try {
       decision = await next();
       const admitted = decision.kind === "enter" && directInput(decision.messages);
-      if (pending !== req || agent.session !== req.live) return decision;
+      if (waiting.get(agent) !== req || agent.session !== req.live) return decision;
       if (!input || admitted?.id !== input.id || admitted.query !== input.query) {
         explain(req, "未能确认唯一一条准入前后一致的原话。重新申请后请单独发一条纯文字。");
         return decision;
       }
       const before = blocked(req.live);
-      if (before || signal.aborted || !ready(agent)) {
+      if (before || signal.aborted || !ready(agent, req.stamp)) {
         explain(req, before ?? (signal.aborted ? "本轮已取消。" : denied.text));
         return decision;
       }
-      const mode = grant.write ? "读写" : "只读";
+      const mode = grant.write ? "读取、写入、订正、撤回" : "只读";
       const person = displayId(grant.account + "/" + grant.subject);
       const scope = displayId(grant.recordScope);
+      const actor = personal ? displayId(personal.operator) : "";
       const outcome = await ctx.approval.request({
         agent, toolName: "lingshu-connect", signal: AbortSignal.any([signal, req.stop.signal]),
         reason: "Connect the current session to the operator-selected memory scope.",
         displayReason: {
-          en: "Connect " + person + " to " + scope +
+          en: (personal ? "Personal template · operator " + actor + " · up to 8h. " : "") + "Connect " + person + " to " + scope +
             (grant.write ? " (read/write)" : " (read only)") +
             " for this live session until disconnected? Tool results can remain in chat history.",
-          zh: "允许当前会话以 " + person + " 连接 " + scope +
+          zh: (personal ? "个人库模板 · 执行人 " + actor + " · 最长 8 小时。" : "") + "允许当前会话以 " + person + " 连接 " + scope +
             "（" + mode + "），持续到断开、撤权或本次会话结束？查到的内容可能保留在会话历史中。",
         },
       });
-      if (pending !== req || agent.session !== req.live) return decision;
+      if (waiting.get(agent) !== req || agent.session !== req.live) return decision;
       const after = blocked(req.live);
       if (after) explain(req, after);
       else if (signal.aborted || outcome === "cancelled") explain(req, "本次审批已取消。");
       else if (outcome === "rejected") explain(req, "本次连接申请被拒绝。");
       else if (outcome !== "allowed-once") explain(req, unavailable);
-      else if (!ready(agent)) explain(req, denied.text);
-      else service.bind(agent, grant);
+      else if (!ready(agent, req.stamp)) explain(req, denied.text);
+      else if (!personal) service.bind(agent, grant);
+      else {
+        const duration = 8 * 3600 * 1000;
+        const lease = Object.freeze({path: bindingFile, fingerprint: bindingSha256, stamp: req.stamp,
+          until: Date.now() + duration, deadline: performance.now() + duration});
+        service.bind(agent, { ...grant, stamp: req.stamp, personal: lease });
+      }
       return decision;
     } catch (error) {
       explain(req, decision ? unavailable : "本轮未通过宿主准入。");
@@ -228,9 +297,15 @@ export function mountHost(ctx, modules, config) {
       keep(ctx.commands.register({ name: "lingshu-" + action, description, recordInput: false,
         handler: invocation => command(action, invocation) }));
     keep(ctx.on("agent/pre-step", confirm, { prepend: true }));
-    keep(ctx.on("agent/disposed", ({ agent }) => { if (pending?.agent === agent) cancel(pending); }));
-    keep(ctx.on("session/disposed", live => { if (pending?.live === live) cancel(pending); }));
-    keep(() => { stopped = true; cancel(pending); });
+    if (personal) keep(ctx.on("session/created", live => {
+      if (live.firstLiveSeq === 0) fresh.add(live);
+    }));
+    keep(ctx.on("agent/disposed", ({ agent }) => cancel(waiting.get(agent))));
+    keep(ctx.on("session/disposed", live => {
+      fresh.delete(live);
+      for (const req of waiting.values()) if (req.live === live) cancel(req);
+    }));
+    keep(() => { stopped = true; for (const req of waiting.values()) cancel(req); });
   } });
   return { revoke, close: service.close, preload: service.preload, recall: service.recall };
 }

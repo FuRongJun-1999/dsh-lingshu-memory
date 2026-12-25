@@ -28,6 +28,8 @@ HELP = {
     "plugin": "安装包缺少 DSH 接入文件，请在同一个虚拟环境重新安装。",
     "native_check": "原生自检未通过，请核对 DSH 依赖、Node 版本和当前解释器的 MCP 安装。",
     "withdraw": "撤回后仍有可交付条目，请停止试接。",
+    "personal": "请在持有人终端核对模板、个人库范围和 AI 或程序执行人，已有模板需先撤销。",
+    "confirmation": "未确认，授权未变更。",
     "binding_exists": "目标文件已存在。请为新绑定指定另一条本机路径。",
     "binding_changed": "生成期间文件已改变。未交付条目，请检查文件后重新准备。",
     "binding": "请检查绑定文件、绝对路径、本次会话、范围和读写资格。",
@@ -72,7 +74,9 @@ def profile(root: Path, binding: Path | None = None) -> dict:
         ),
         "plugin",
     )
-    access = {"write": False} if binding is None else dsh_binding.descriptor(binding)
+    access = (
+        {"write": False} if binding is None else dsh_binding.descriptor(binding, root)
+    )
     return {
         "name": plugin.as_uri(),
         "config": {"dshRoot": str(root), "python": sys.executable, **access},
@@ -210,12 +214,95 @@ def exercise(root: Path):
     return dict(status="PASS", synthetic=True, host="isolated", activation="BLOCK")
 
 
+def personal_command(args):
+    """功能名：本机持有人启停 DSH 的个人库模板。适用条件：可信终端、已登记执行人。
+    子功能：复核独立密钥、显示真实上限、确认后签发，不写宿主配置。不适用条件：无人值守、自动接管账户。"""
+    from .adapters import dsh_personal
+    from .adapters.local_authority import LocalAuthority
+    from .kernel.ledger import canonical, digest
+
+    check(sys.stdin.isatty() and args.home.is_absolute(), "personal")
+    holder = LocalAuthority(args.home, args.account, args.holder, args.holder_key_file)
+    enable = args.action == "personal"
+    if enable:
+        host_version(args.dsh_root)
+        profile(args.dsh_root)
+        check(
+            args.binding.is_absolute()
+            and not args.binding.resolve().is_relative_to(args.home.resolve()),
+            "binding",
+        )
+        dsh_binding.check_local_file(args.binding)
+    stamp, table, data = dsh_personal.draft(
+        holder,
+        args.session,
+        host=args.dsh_root if enable else None,
+        profile=args.profile_dir if enable else None,
+        write=enable and args.write,
+    )
+    if enable:
+        check(
+            dsh_binding.check_actor(
+                args.home,
+                args.account,
+                data["subject"],
+                args.session,
+                data["recordScope"],
+                data["write"],
+            )
+            == stamp,
+            "stale_access",
+        )
+    code = digest(table)[:12]
+    info = table["governance"]
+    print(
+        f"账户 {args.account} · 模板来源 {args.session} · 主体 {table['sessions'][args.session]} · 执行人 {info['operators'][args.session]}",
+        file=sys.stderr,
+    )
+    if enable:
+        mode = "读取、写入、订正、撤回" if args.write else "只读"
+        print(
+            f"仅限独占的本机 DSH {args.dsh_root}，配置目录 {args.profile_dir}。\n每个普通新会话首次直接输入时请求一次确认，仅 {data['recordScope']} · {mode} · 最长 8 小时。",
+            file=sys.stderr,
+        )
+    else:
+        print(
+            "撤销此模板，关联的自动接入立即停用。保留原有登记与记忆。", file=sys.stderr
+        )
+    print(
+        f"此次签发会使旧连接及固定版绑定失效。核对后输入 approve {code}",
+        file=sys.stderr,
+        flush=True,
+    )
+    try:
+        check(input() == "approve " + code, "confirmation")
+    except (KeyboardInterrupt, EOFError):
+        raise Rejected("confirmation") from None
+    if enable:
+        dsh_binding.create(args.binding, canonical(data).encode())
+    holder.confirm(table, stamp)
+    return profile(args.dsh_root, args.binding) if enable else {"status": "revoked"}
+
+
 def main(argv=None):
     """功能名：定位、验证接入包或接收人工复核通道。适用条件：已安装的本地包。
     子功能：提示缺少的依赖，区分自检和现役接入。不适用条件：改变宿主安装或提供生产登录。
     """
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
+    for action, label in (
+        ("personal", "持有人为普通 DSH 新会话批准个人库模板"),
+        ("revoke-personal", "停用本机个人库模板"),
+    ):
+        cmd = sub.add_parser(action, help=label, allow_abbrev=False)
+        for flag in ("home", "holder-key-file"):
+            cmd.add_argument("--" + flag, type=Path, required=True)
+        for flag in ("account", "holder", "session"):
+            cmd.add_argument("--" + flag, required=True)
+        if action == "personal":
+            for flag in ("dsh-root", "profile-dir", "binding"):
+                cmd.add_argument("--" + flag, type=Path, required=True)
+            cmd.add_argument("--write", action="store_true")
     for name, description in (
         ("profile", "输出供宿主编程接入的条目，指定 --binding 则复查原生连接条目"),
         ("check", "使用临时合成账户验证绑定、审批和原生工具"),
@@ -252,6 +339,9 @@ def main(argv=None):
     sub.add_parser("review", help="仅供宿主专用管道启动")
     args = parser.parse_args(argv)
     try:
+        if args.action == "revoke-personal":
+            print(json.dumps(personal_command(args)))
+            return 0
         if args.action == "review":
             review_page()
             return 0
@@ -262,7 +352,9 @@ def main(argv=None):
             parser.error("当前解释器缺少可用的 MCP，请在同一个虚拟环境安装 .[codex]")
         if not callable(Server) or not callable(stdio_server):
             parser.error("MCP 接口不可用，请在同一个虚拟环境安装 .[codex]")
-        if args.action == "check":
+        if args.action == "personal":
+            result = personal_command(args)
+        elif args.action == "check":
             result = exercise(args.dsh_root)
         elif args.action == "prepare":
             host_version(args.dsh_root)

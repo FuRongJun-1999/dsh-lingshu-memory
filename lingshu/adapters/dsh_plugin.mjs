@@ -10,7 +10,7 @@ export const inject = ["sessions", "tools", "commands"];
 
 const key = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/;
 const fieldNames = new Set([
-  "account", "subject", "home", "recordScope", "stamp", "write", "routes", "onRecall", "openReview",
+  "account", "subject", "home", "recordScope", "stamp", "write", "personal", "routes", "onRecall", "openReview",
 ]);
 
 /** 功能名：从宿主安装位置装载模块。适用条件：可信宿主给出本机绝对安装路径。
@@ -65,7 +65,7 @@ function binding(session, decision, write) {
   });
   return Object.freeze({
     session, journal: session.id, home, account, subject, recordScope, stamp,
-    write: decision.write === true, routes: Object.freeze(frozen), onRecall, openReview,
+    personal: decision.personal, write: decision.write === true, routes: Object.freeze(frozen), onRecall, openReview,
   });
 }
 
@@ -161,6 +161,7 @@ export function mount(ctx, modules, { python, write = false, limit = 8 },
     try {
       if (!stopped && grant && !retired.has(grant.session) && agent.session === grant.session &&
           grant.journal === grant.session.id && ctx.sessions.get(grant.journal) === grant.session &&
+          (!grant.personal || (Date.now() < grant.personal.until && performance.now() < grant.personal.deadline)) &&
           !legacyConflict(ctx, agent) && eligible(agent) === true &&
           revision(grant.home, true) === grant.stamp) return grant;
     } catch { /* 无法核对时停用本次绑定。 */ }
@@ -177,6 +178,9 @@ export function mount(ctx, modules, { python, write = false, limit = 8 },
     if (stopped || !session || retired.has(session) || ctx.sessions.get(session.id) !== session ||
         bindings.has(agent) || windows.has(agent) || legacyConflict(ctx, agent) ||
         eligible(agent) !== true) throw new Error("session_denied");
+    if (decision?.personal !== undefined && (callbacks || !Object.isFrozen(decision.personal) ||
+        decision.personal.stamp !== decision.stamp || decision.recordScope !== "self:" + decision.subject))
+      throw new Error("invalid_binding");
     bindings.set(agent, binding(session, decision, write));
   }
 
