@@ -7,7 +7,7 @@
 <span class="badge">仅限本机 · 只读</span></header>
 <main>
 <section id="boundary"><h1>查找记忆</h1><p id="identity"></p></section>
-<nav aria-label="选择记忆库"><button id="personal">个人库</button><button id="managed">受管库</button></nav>
+<nav aria-label="选择记忆库"><button id="personal">个人库</button><button id="managed">受管库</button><div id="tools" hidden><button id="receipt" hidden>最近回执</button><button id="create" hidden>＋ 新增记忆</button></div></nav>
 <form><div class="line"><input id="query" type="search" maxlength="128" required autocomplete="off" placeholder="输入关键词，查找标题或原文" aria-label="检索词"><button class="primary">查找</button></div>
 <div id="pFilters"><label>生效截至 <input id="at" type="date"></label><label>获知截至 <input id="known" type="date"></label><label><input id="past" type="checkbox"> 包含历史版本</label></div>
 <div id="mFilters" hidden><label>可读范围 <select id="scope"></select></label><label>核验状态 <select id="verification"><option value="">全部状态</option><option value="verified">已核验</option><option value="unverified">未核验</option></select></label></div></form>
@@ -15,4 +15,4 @@
 <div class="columns"><section><h2>查找结果</h2><div id="hits"></div><div id="pages"></div></section>
 <article><h2>原文与依据</h2><div id="detail"></div><div id="history"></div></article></div>
 <footer>仅在选定的库内查找。浏览历史不会恢复撤回的材料，也不会改变核验状态。</footer>
-</main></body></html>
+</main><dialog id="editor" aria-labelledby="stepTitle"></dialog></body></html>

@@ -1,11 +1,15 @@
-"""双库只读投影。调用现有工作台查询和记录接口，不构造合并账本。"""
+"""双库调阅与可选的持有人确认。调用现有工作台查询和记录接口，不构造合并账本。"""
 
 from threading import Lock
+from time import monotonic
 from uuid import uuid4
 
+from . import edit_flow
 from ..adapters.journal import inspect_head
 from ..adapters.shared_journal import SharedJournal
-from ..adapters.local_authority import check_joint_reader
+from ..adapters.local_authority import check_holder, check_joint_reader
+from ..adapters.record_store import transaction
+from ..kernel import Horizon
 from ..kernel.ledger import canonical, loads
 from ..kernel.material import Material
 from ..kernel.model import Rejected, check, text
@@ -58,10 +62,11 @@ class UnifiedDesk:
 
     unified_read = True
 
-    def __init__(self, personal, managed, key_file):
+    def __init__(self, personal, managed, key_file, *, edit=False):
         """功能名：固定两个原入口。适用条件：启动者已经完成本机绑定。
         子功能：保存服务端对象、授权复核和串行锁。不适用条件：由页面提交身份、路径、授权或原始操作。
         """
+        self.edit = edit is True
         self.personal = personal
         self.managed = managed
         self.key_file = key_file
@@ -75,7 +80,10 @@ class UnifiedDesk:
         """
         store = self.personal.store
         if isinstance(store, SharedJournal):
-            check(store.managed is self.managed and store.key_file == self.key_file, "access")
+            check(
+                store.managed is self.managed and store.key_file == self.key_file,
+                "access",
+            )
             store.check_access()
             return
         check_joint_reader(
@@ -87,6 +95,7 @@ class UnifiedDesk:
         子功能：清除旧查询和版本票据。不适用条件：撤回已交付的副本。
         """
         self.ticket = self.source = self.snapshot = None
+        self.pending = self.last = None
         self.refs = {}
         self.dates = {}
 
@@ -166,6 +175,9 @@ class UnifiedDesk:
                 trust=result["trust"],
             )
             output = Material.personal(item, view.editions[rid]).detail()
+            if self.edit and not self.dates and edit_flow.can_correct(view, rid):
+                if self._options():
+                    output["allowed"] = ["edit"]
         engine.validate(view)
         return output
 
@@ -201,10 +213,151 @@ class UnifiedDesk:
             item = store.original(rid)
             check(item["version"] == version, "stale_snapshot")
             return Material.legacy(item).detail()
-        return store.material(rid, version=version).detail()
+        output = store.material(rid, version=version).detail()
+        if self.edit:
+            output["allowed"] = edit_flow.managed_actions(
+                self._options(), output["item"]
+            )
+        return output
+
+    def _options(self):
+        """功能名：列出本窗口实际可用动作。适用条件：持有人显式启用编辑。
+        子功能：取原有范围、写权、复核权和格式的交集。不适用条件：将按钮显示当作授权。
+        """
+        caps = self.managed.capabilities()
+        if self.source == "personal":
+            scope = "self:" + self.personal.store.scope.owner
+            if not getattr(self.personal.store, "markdown", True):
+                return {}
+            return (
+                {scope: ["write"]} if "write" in caps["scopes"].get(scope, ()) else {}
+            )
+        return {
+            s: [r for r in rights if r in ("write", "review")]
+            for s, rights in caps["scopes"].items()
+            if "review" in rights or "write" in rights
+        }
+
+    def _target(self, args):
+        """功能名：绑定本页目标。适用条件：已查阅的当前版。
+        子功能：限定本窗口引用，历史查询与过时快照不可改。不适用条件：按外部编号定位。
+        """
+        ref = args.pop("ref")
+        check(
+            type(ref) is str and ref in self.refs and self.snapshot and not self.dates,
+            "stale_snapshot",
+        )
+        return self.refs[ref]
+
+    def _propose(self, params):
+        """功能名：冻结待确认内容。适用条件：已启用编辑的当前窗口。
+        子功能：限定一种动作，一次预览，五分钟内有效。不适用条件：入库、自动调阅或后台审批。
+        """
+        check(self.pending is None, "invalid")
+        token = "entry-" + uuid4().hex
+        action = params.pop("action")
+        target = None if action == "add" else self._target(params)
+        rights = self._options()
+        if self.source == "personal":
+            session = self.personal
+            now = session.now()
+            engine = session.engine()
+            view = engine.snapshot(Horizon(now, now))
+            if target:
+                check(self.snapshot == view.head, "stale_snapshot")
+            data, head, preview = edit_flow.personal(
+                view,
+                target,
+                rights,
+                session.config,
+                session.store.scope.owner,
+                now,
+                action,
+                params,
+                token,
+            )
+            engine.validate(view)
+        else:
+            head = self.managed.snapshot()
+            item = None
+            if target:
+                check(self.snapshot == head, "stale_snapshot")
+                rid, version = target
+                item = self.managed.get(rid, version=version)
+                check(item["current"], "stale_snapshot")
+            data, head, preview = edit_flow.managed(
+                head,
+                item,
+                rights,
+                action,
+                params,
+                token,
+            )
+        if action == "edit":
+            check(
+                any(preview["before"][k] != v for k, v in preview["after"].items()),
+                "unchanged",
+            )
+        self.snapshot = head
+        self.pending = edit_flow.Proposal(
+            token, action, canonical(data), head, monotonic() + 300
+        )
+        return dict(proposal=token, action=action, **preview)
+
+    def _decide(self, params):
+        """功能名：裁定或查回执。适用条件：同一窗口持有未失效的提案。
+        子功能：只提交服务端冻结件，驳回不写，重复确认只回原结果。不适用条件：以回执代替当前授权和最新事实。
+        """
+        token = params["proposal"]
+        choice = params["decision"]
+        check(
+            set(params) == {"proposal", "decision"} and choice in ("approve", "reject"),
+            "invalid",
+        )
+        if self.last and token == self.last["proposal"]:
+            check(choice == self.last["decision"], "invalid")
+            return dict(receipt=self.last, replayed=True)
+        p = self.pending
+        check(p and p.token == token and monotonic() <= p.expires, "stale_snapshot")
+        receipt = dict(proposal=token, decision=choice, action=p.action)
+        if choice == "approve":
+            data = loads(p.payload)
+            if self.source == "personal":
+                ack = self._write_personal(data)
+                receipt.update(
+                    id=token,
+                    version=token,
+                    revision=ack["revision"],
+                    committed_state="personal_entry",
+                )
+            else:
+                ack = self.managed._submit(
+                    p.action, data, binding=(self.key_file, p.snapshot)
+                )
+                receipt.update(ack)
+        self.pending = None
+        self.last = receipt
+        self.snapshot = None
+        self.refs.clear()
+        self.dates = {}
+        return dict(receipt=receipt, replayed=False)
+
+    def _write_personal(self, data):
+        """功能名：通过原个人入口记账。适用条件：持有本人写权，确认内容固定。
+        子功能：共库复用受管事务，双目录持有签发锁再交原入口校验。不适用条件：核准事实或对外签发。
+        """
+        session = self.personal
+        if isinstance(session.store, SharedJournal):
+            return session.request(data)
+        m = self.managed
+        owner = session.store.scope.owner
+        with transaction(m.home, m.actor) as (_, policy):
+            check_holder(m, policy, owner, self.key_file)
+            check(m.actor.allowed(policy, "self:" + owner, "write"), "access")
+            return session.request(data)
 
     def _dispatch(self, body):
-        """功能名：限定只读协议。适用条件：通过会话标记的本机请求。
+        """功能名：限定统一窗口协议。适用条件：通过会话标记的本机请求。
         子功能：拒绝额外字段，选库和检索均替换旧引用。不适用条件：透传任意 op、动作或过滤条件。
         """
         check(type(body) is dict, "invalid")
@@ -220,6 +373,10 @@ class UnifiedDesk:
             self.source = body["source"]
             self.ticket = uuid4().hex
             scope = self.personal.store.scope
+            rights = self._options() if self.edit else {}
+            actions = ["search", "get", "history"]
+            if rights:
+                actions.extend(["propose", "decide", "receipt"])
             return dict(
                 ticket=self.ticket,
                 account=actor.account,
@@ -229,8 +386,9 @@ class UnifiedDesk:
                 project=scope.project,
                 owner=scope.owner,
                 scopes=list(self.managed.scopes()),
-                actions=["search", "get", "history"],
-                readonly=True,
+                actions=actions,
+                rights=rights,
+                readonly=not rights,
                 filters=(
                     ["at", "known", "history"]
                     if self.source == "personal"
@@ -243,18 +401,33 @@ class UnifiedDesk:
         args = body["params"]
         check(type(args) is dict, "invalid")
         rid = version = None
+        if action in ("propose", "decide", "receipt"):
+            check(self.edit, "access")
+            if action == "propose":
+                return self._propose(args)
+            if action == "decide":
+                return self._decide(args)
+            check(
+                set(args) == {"proposal"}
+                and self.last
+                and args["proposal"] == self.last["proposal"],
+                "unavailable",
+            )
+            return dict(receipt=self.last)
         if action == "watch":
             check(not args, "invalid")
             if self.snapshot and self.source == "personal":
                 store = self.personal.store
                 current = (
-                    store.check_access() if isinstance(store, SharedJournal)
+                    store.check_access()
+                    if isinstance(store, SharedJournal)
                     else inspect_head(store.path.parent, store.scope)
                 )
                 check(current == self.snapshot, "stale_snapshot")
             return dict(active=True)
         if action == "search":
             check(text(args["query"], 128), "invalid")
+            self.pending = None
             self.refs.clear()
         else:
             check(action in ("get", "history"), "invalid")
@@ -274,7 +447,7 @@ class UnifiedDesk:
         return self._managed(action, args, rid, version)
 
     def request_json(self, payload):
-        """功能名：封装一次读请求。适用条件：服务端固定双库绑定。
+        """功能名：封装一次窗口请求。适用条件：服务端固定双库绑定。
         子功能：串行分派，交付前复查快照、授权和持有人，拒绝时不返回部分正文。不适用条件：取代原件校验。
         """
         with self.lock:

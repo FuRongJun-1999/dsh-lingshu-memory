@@ -102,7 +102,8 @@ def parser():
         else:
             for label in ("account", "subject", "session"):
                 item.add_argument("--" + label, required=True)
-    united = sub.add_parser("unified", help="持有人在同一页只读查阅两个已有库")
+    united = sub.add_parser("unified", help="持有人同页查阅两个已有库，默认只读")
+    united.add_argument("--edit", action="store_true", help="允许按原授权预览和确认变更")
     storage = sub.add_parser("storage", help="个人账本迁入受管存储或导回独立目录")
     for command in (united, storage):
         for k in ("home", "holder-key-file"):
@@ -450,7 +451,7 @@ def run(a):
         else:
             check_joint_reader(records, a.workspace, a.owner, a.holder_key_file)
             personal = Session(FileStore(a.workspace, shared.scope))
-        serve(UnifiedDesk(personal, records, a.holder_key_file), a.port, a.open)
+        serve(UnifiedDesk(personal, records, a.holder_key_file, edit=a.edit), a.port, a.open)
         return
     if a.op == "managed":
         from .adapters.records import Records

@@ -420,12 +420,24 @@ class Records:
         子功能：按账户、主体和会话隔离令牌，核对岗位、任务、密级和版本，新增时固定主体、记录密级并保留回执。
         不适用条件：静态写入器、凭旧核验自动升级或持过期身份重领回执。
         """
+        return self._submit(action, data)
+
+    def _submit(self, action, data, *, binding=None):
+        """功能名：按原权限提交。适用条件：受管动作或持有人预览后的确认。
+        子功能：在写事务内重验可选的持有人绑定与预览快照。不适用条件：从用户命令传入授权选项。
+        """
         validate_request(action, data)
         scope = data["scope"]
         actor = self.actor
         request = digest([actor.account, actor.subject, actor.session, data["token"]])
         fingerprint = digest([action, data])
         with transaction(self.home, actor, writing=True) as (db, policy):
+            if binding is not None:
+                from .local_authority import check_holder
+
+                key_file, expected = binding
+                check_holder(self, policy, actor.subject, key_file)
+                check(_snapshot(db, actor)[0] == expected, "stale_snapshot")
             check(actor.allowed(policy, scope, ACTIONS[action]), "access")
             task = duties.duty(policy.governance, actor.session)
             prior = db.execute(
