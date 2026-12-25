@@ -300,6 +300,83 @@ class BrowserTests(unittest.TestCase):
         expect(self.q("#vm-items")).to_contain_text("没有符合条件的记录")
         self.assertEqual(db.search()["hits"], [])
 
+    def test_managed_self_view_by_holder(self):
+        """功能名：持有人从空白账户登记原则，到宿主只读查看。
+        适用条件：合成账户，本人与实际裁决人分开。
+        子功能：用页面建原件、核准、选择、限制场合、修订、撤权清屏。
+        不适用条件：不读取真实密钥或模拟线上的登录认证。
+        """
+        from tempfile import TemporaryDirectory
+        from lingshu.adapters.local_authority import LocalAuthority
+        from lingshu.adapters.records import Records
+        from lingshu.adapters.self_view import read_self
+        from lingshu.studio.managed import ManagedStudio
+
+        folder = Path(self.stores.enter_context(TemporaryDirectory())).resolve()
+        home, key = folder / "demo", folder / "demo.key"
+        home.mkdir(mode=0o700)
+        auth = LocalAuthority(home, "demo", "lin", key, mode="new")
+        rows = [
+            dict(
+                session=sid,
+                operator=op,
+                subject="atlas",
+                subject_kind="ai",
+                operator_kind=kind,
+                maintain=False,
+                grants={"self:atlas": rights, "session:" + sid: []},
+            )
+            for sid, op, kind, rights in (
+                ("desk", "lin", "human", ["write", "review"]),
+                ("host", "atlas", "ai", []),
+            )
+        ]
+        auth.confirm(auth.preview(None, dict(rows=rows, retire=[]))[0], None)
+        desk = Records(home, "demo", "atlas", "desk")
+        host = Records(home, "demo", "atlas", "host")
+        self.http.session = ManagedStudio(desk, holder_key_file=key)
+        self.page.goto(self.http.origin + "/")
+        launch = self.page.get_by_role("button", name="自我六问", exact=True)
+        sq = self.q("dialog.sq")
+        values = sq.locator("[data-open=values]")
+        launch.click()
+        values.click()
+        sq.locator("[data-sq=prepare]").click()
+        box = self.q("#vm-box")
+        expect(box.locator("[name=part]")).to_have_value("library")
+        expect(box.locator("[name=scope]")).to_have_value("self:atlas")
+        expect(box.locator("[name=purpose]")).to_have_value("价值原则")
+        box.locator("[name=title]").fill("先核对证据")
+        box.locator("[name=content]").fill("原件与摘要有分歧时请人核对。")
+        box.locator("[type=submit]").click()
+        self.q("[data-vm=verify]").click()
+        box.locator("[name=basis]").fill("合成复核")
+        box.locator("[name=evidence]").fill("逐项核对过")
+        box.locator("[type=submit]").click()
+        expect(self.q(".vm-intro.vm-ok")).to_be_visible()
+        self.assertEqual(read_self(host)["questions"][1]["status"], "unknown")
+        launch.click()
+        for action, when in (("more", "演示"), ("edit", "校对")):
+            values.click()
+            sq.locator(f"[data-sq={action}]").click()
+            sq.locator("[data-sq=choose]").click()
+            form = sq.locator("#sq-confirm")
+            box_checked = form.locator("[name=agreed]")
+            box_checked.check()
+            form.locator("[name=condition]").fill(when)
+            expect(box_checked).not_to_be_checked()
+            box_checked.check()
+            form.locator("button:not([type])").click()
+            expect(sq.locator("[role=status]")).to_contain_text("回执")
+            expect(values).to_contain_text("先核对证据")
+            self.assertEqual(read_self(host, when)["questions"][1]["status"], "confirmed")
+            self.assertEqual(read_self(host)["questions"][1]["entries"], [])
+        self.assertEqual(read_self(host, "演示")["questions"][1]["entries"], [])
+        stamp = desk.actor.stamp
+        auth.confirm(auth.preview(stamp, dict(rows=rows[1:], retire=["desk"]))[0], stamp)
+        expect(self.q("main.vm-stop")).to_be_visible(timeout=12000)
+        expect(self.q("body")).not_to_contain_text("先核对证据")
+
     def test_managed_date_and_purpose(self):
         """功能名：用目录交叉筛选受管记忆。
         适用条件：真实本机页面、合成账户和已登记标签。
@@ -453,7 +530,7 @@ class BrowserTests(unittest.TestCase):
         ))
         self.assertIn("/app.js", scripts)
         self.assertFalse(scripts & {
-            "/planner.js", "/working.js", "/atlas.js", "/episodes.js",
+            "/planner.js", "/working.js", "/atlas.js", "/episodes.js", "/self-view.js",
             "/forms.js", "/reading.js", "/notebook-editor.js",
             "/event-tree.js", "/map.js", "/evolution.js", "/notebook.js",
             "/checklist.js", "/work-editor.js", "/plan-editor.js", "/evidence-graph.js",
@@ -5461,6 +5538,101 @@ class BrowserTests(unittest.TestCase):
         self.q("#ep-form [type=submit]").click()
         expect(self.q(".ep-conflict")).to_contain_text("分歧")
         expect(self.q(".ep-step")).to_have_count(7)
+
+    def test_self_view_file_upgrade_notice(self):
+        """功能名：首次在个人文件库确认本人前提示升级。
+        适用条件：已有一件事和一个联系人，尚未写入六问。
+        子功能：预览显示备份提醒，取消不改账本，确认后重启可读。
+        不适用条件：练习区不需要文件升级。
+        """
+        from tempfile import TemporaryDirectory
+        from lingshu.adapters.journal import FileStore, LOCAL_SCOPE
+        from lingshu.kernel import Change, Horizon, Note
+        from lingshu.plugins.contact_records import Person, annotate
+
+        home = self.stores.enter_context(TemporaryDirectory())
+        store = FileStore(home, LOCAL_SCOPE, create=True)
+        service = Session(store, clock=lambda: NOW)
+        engine = service.engine()
+        view = engine.snapshot(Horizon(NOW, NOW))
+        engine.submit(
+            (
+                annotate(view, "person", Person("合成书童", "整理书架", ())),
+                Change("add", note=Note(
+                    "row", "diary", "event", "核对", "按书名核对", "书目", NOW, "demo"
+                )),
+            ),
+            token="fixture",
+            known=NOW,
+            expected=view.head,
+        )
+        before = store.read().head
+        self.http.session = service
+        self.page.reload()
+        self.button("自我六问")
+        sq = self.q("dialog.sq")
+        sq.locator("[data-open=identity]").click()
+        for leave in (True, False):
+            sq.locator("[data-sq=more]").click()
+            sq.locator("[data-sq=choose]").click()
+            form = sq.locator("#sq-confirm")
+            expect(form).to_contain_text("备份整个资料库")
+            expect(form).to_contain_text("旧版工作台")
+            self.assertEqual(store.read().head, before)
+            if leave:
+                form.locator("[data-sq=detail]").click()
+        form.locator("[name=agreed]").check()
+        form.locator("button:not([type])").click()
+        expect(sq.locator("[role=status]")).to_contain_text("回执")
+        self.assertNotEqual(store.read().head, before)
+        self.http.session = Session(FileStore(home, LOCAL_SCOPE), clock=lambda: NOW)
+        self.page.reload()
+        self.button("自我六问")
+        expect(sq.locator("[data-open=identity]")).to_contain_text("合成书童")
+
+    def test_self_view_actor_revision_and_limits(self):
+        """功能名：六问人物、经历与分歧的界面复核。
+        适用条件：合成的三人经历，其中初测和复测相反。
+        子功能：明确选中人物、核对回执、拒绝能力推断，换人后不沿用旧经历。
+        不适用条件：不代表对真实人物的判断。
+        """
+        self._episode_example()
+        self.button("自我六问")
+        sq = self.q("dialog.sq")
+        expect(sq.locator("[data-open]")).to_have_count(6)
+        sq.locator("select[name=event]").select_option(label="雨量杯校准")
+        expect(sq.locator("[data-open=identity]")).to_be_visible()
+
+        def select(facet, title, edit=False):
+            """功能名：通过界面确认一个版本。
+            适用条件：有唯一相符的标题。
+            子功能：未确认时提交不可用。
+            不适用条件：不直接调用后台写入。
+            """
+            sq.locator(f"[data-open={facet}]").click()
+            sq.locator("[data-sq=edit]" if edit else "[data-sq=more]").click()
+            sq.locator(".sq-entry").filter(has_text=title).locator("[data-sq=choose]").click()
+            form = sq.locator("#sq-confirm")
+            expect(form).not_to_contain_text("备份整个资料库")
+            send = form.locator("button:not([type])")
+            expect(send).to_be_disabled()
+            form.locator("[name=agreed]").check()
+            send.click()
+            expect(sq.locator("[role=status]")).to_contain_text("回执")
+
+        select("identity", "苏桐")
+        select("actions", "完成第一轮测量")
+        sq.locator("[data-open=skills]").click()
+        sq.locator("[data-sq=more]").click()
+        expect(sq).to_contain_text("没有符合条件的原件")
+        sq.locator("[data-sq=home]").click()
+        select("identity", "乔安", True)
+        expect(sq.locator("[data-open=actions]")).to_contain_text("待复核")
+        expect(sq).not_to_contain_text("完成第一轮测量")
+        self.page.set_viewport_size({"width": 360, "height": 740})
+        self.assertTrue(sq.evaluate("e => e.scrollWidth <= e.clientWidth"))
+        sq.locator("[data-sq=close]").click()
+        expect(sq).to_have_count(0)
 
     def test_episode_first_trial_from_empty_workspace(self):
         """功能名：在空白工作台从初次试验到保存第一份经历。

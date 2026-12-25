@@ -1,7 +1,9 @@
 """本机受管记忆工作台。每个服务仅持有一个由启动者绑定的身份。"""
 
 from threading import Lock
+from ..adapters import self_view
 from ..adapters.records import Records
+from ..kernel.self_view import ACTIONS as SELF_ACTIONS
 from ..kernel.ledger import canonical, loads
 from ..kernel.model import Rejected, check, key
 from ..plugins.legacy_fields import parse_header
@@ -12,7 +14,9 @@ class ManagedStudio:
 
     managed_records = True
 
-    def __init__(self, store: Records, *, review_scope: str | None = None):
+    def __init__(
+        self, store: Records, *, review_scope: str | None = None, holder_key_file=None
+    ):
         """功能名：固定会话。适用条件：本机宿主已认证并选择唯一会话。
         子功能：核对受管库和审阅范围，按请求串行操作。不适用条件：由浏览器选择身份。
         """
@@ -23,6 +27,10 @@ class ManagedStudio:
                 and "review" in store.scopes().get(review_scope, ()),
                 "access",
             )
+        if holder_key_file is not None:
+            check(review_scope is None, "access")
+            self_view.check_holder(store, holder_key_file)
+        self.holder_key_file = holder_key_file
         self.review_scope = review_scope
         self._lock = Lock()
         store.snapshot()
@@ -55,6 +63,8 @@ class ManagedStudio:
                     "original_unavailable",
                     "original_permissions",
                     "markdown_upgrade_required",
+                    "holder_key",
+                    "key_path",
                     "account",
                 ):
                     return "unavailable", b""
@@ -69,6 +79,8 @@ class ManagedStudio:
                     "clock",
                     "date",
                     "purpose",
+                    "unchanged",
+                    "duplicate",
                 ):
                     return reason, b""
                 return "invalid", b""
@@ -91,6 +103,9 @@ class ManagedStudio:
         """
         store = self.store
         scope = self.review_scope
+        if action in SELF_ACTIONS:
+            check(scope is None, "access")
+            return self_view.run(store, action, params, self.holder_key_file)
         if action == "watch" and not params:
             return dict(snapshot=store.snapshot())
         if action == "list" and set(params) <= {
@@ -120,6 +135,8 @@ class ManagedStudio:
                 result,
                 markdown=allowed["markdown"],
                 subject=store.actor.subject,
+                self_view=scope is None and store.actor.operator is not None
+                and "self:" + store.actor.subject in allowed["scopes"],
                 session=store.actor.session,
                 account=store.actor.account,
                 scopes=allowed["scopes"] if scope is None else {scope: ["review"]},

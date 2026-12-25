@@ -21,7 +21,7 @@ def control_kind(part, kind):
         return True
     if part == "diary" and kind in ("episode", "event_link"):
         return True
-    if part == "library" and kind in ("saved_search", "excerpt", "bookmark", "checklist", "workpoint"):
+    if part == "library" and kind in ("saved_search", "excerpt", "bookmark", "checklist", "workpoint", "self_pin"):
         return True
     return kind in ("asset", "attention") or (
         part == "contacts"

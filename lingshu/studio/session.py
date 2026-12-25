@@ -8,7 +8,7 @@ from threading import RLock
 from uuid import uuid4
 
 from ..adapters.activity import ActivityStore
-from ..kernel import Engine, Horizon, Query, Scope
+from ..kernel import Engine, Horizon, Query, Scope, self_view
 from ..kernel.ledger import canonical, change_from, loads, sequence
 from ..kernel.model import Rejected, check, control_kind, key, parse_time
 from ..plugins import catalog_actions, heat, heat_actions, work_records
@@ -238,6 +238,8 @@ class Session:
             ))),
             "events": events,
             "event_example": next_phase,
+            "self_view": not self.paused and "library" in self.enabled
+            and "self_pin" in self.catalog.readers["library"].kinds,
             "paused": self.paused,
             "chat_level": self.chat_level,
             "chat_limits": dict(BUDGETS),
@@ -341,6 +343,7 @@ class Session:
                 "write",
                 *_EXAMPLES,
                 "catalog_edit",
+                self_view.CONFIRM,
                 "work",
                 "state",
             ):
@@ -395,6 +398,12 @@ class Session:
                     "options": [str(t.on) for t in what.options],
                 }
             e = self.engine(args.get("mode", "related") if op == "find" else "related")
+            if op in self_view.ACTIONS:
+                from ..plugins.self_view import run
+
+                check(set(args) == {"op", "config", "event", "params"}, "request")
+                editable = getattr(self.store, "markdown", True)
+                return run(e, args["event"], op, args["params"], self.now(), editable=editable)
             if op == "write":
                 return self._write(e, args)
             now = self.now()

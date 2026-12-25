@@ -114,6 +114,7 @@ jobs:
           python -m pip install --only-binary=:all: "mcp>=2.3,<3"
           python -I -X utf8 -B scripts/verify_codex_studio.py
           python -I -X utf8 -B scripts/verify_mcp_hosts.py
+          python -I -X utf8 -B scripts/verify_self_view.py
           python -I -X utf8 -B scripts/verify_codex_checklist.py
           python -I -X utf8 -B scripts/verify_working.py --mcp
           python -I -X utf8 -B scripts/verify_episodes.py --mcp
