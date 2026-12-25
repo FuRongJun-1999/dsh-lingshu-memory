@@ -304,8 +304,30 @@ def _qualified(
         yield row, supplemental, identity, event, cues, route
 
 
+def _detail(db, actor, policy, row, indexed):
+    """功能名：按指定版次核对原件与适用条件。适用条件：先核对当前可见版本，再查同号旧版。
+    子功能：每版只使用自身指向的旧原件及相应条件，订正后分开判定。不适用条件：绕过当前撤回。
+    """
+    selected = next(
+        _qualified(
+            db,
+            actor,
+            policy,
+            (row,),
+            context=Context(""),
+            indexed=indexed,
+        ),
+        None,
+    )
+    check(selected is not None, "unavailable")
+    _, _, identity, entry, cues, route = selected
+    if db.markdown:
+        entry = materialize(db, row, identity, entry, cues=cues)
+    return identity, entry, route
+
+
 def _describe(hit, route, via):
-    """功能名：区分版本核准与本次适用性。适用条件：已核读的当前受管记录。
+    """功能名：区分版本核准与本次适用性。适用条件：已核读的受管记录。
     子功能：列表和按号查证均保留条件待核，弱联想只供参考。不适用条件：修改核准或历史。
     """
     if route and (route["fields"] or route["conditions"] != "unspecified"):
@@ -456,22 +478,9 @@ class Records:
         """
         check(key(rid) and (version is None or key(version)), "identifier")
         with transaction(self.home, self.actor) as (db, policy):
+            indexed = db.markdown and record_cues.ready(db)
             row = head_row(db, rid, scope)
-            selected = next(
-                _qualified(
-                    db,
-                    self.actor,
-                    policy,
-                    (row,),
-                    context=Context(""),
-                    indexed=db.markdown and record_cues.ready(db),
-                ),
-                None,
-            )
-            check(selected is not None, "unavailable")
-            _, _, identity, entry, cues, route = selected
-            if db.markdown:
-                entry = materialize(db, row, identity, entry, cues=cues)
+            identity, entry, route = _detail(db, self.actor, policy, row, indexed)
             head = row["version"]
             if version is not None and version != head:
                 row = db.execute(
@@ -480,12 +489,11 @@ class Records:
                     (rid, version),
                 ).fetchone()
                 check(row is not None, "unavailable")
-                identity, entry = checked(db, row)
+                identity, entry, route = _detail(db, self.actor, policy, row, indexed)
             result = present(identity, entry, version or head, detail=True)
             result["current"] = result["version"] == head
-            if result["current"]:
-                _describe(result, route, "id")
-            else:
+            _describe(result, route, "id")
+            if not result["current"]:
                 result["use"] = "reference_only"
             return result
 
