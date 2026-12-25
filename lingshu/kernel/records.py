@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 
+from . import duties
 from .ledger import digest
 from .mandate import delegate
 from .model import Rejected, check, key, parse_time, short, text
@@ -118,10 +119,12 @@ def retention_of(identity: dict) -> str | None:
 
 def available(policy, reader: Reader, identity: dict) -> bool:
     """功能名：判断当前读权和撤回。适用条件：一份受管记录的原始范围。
-    子功能：同时查稳定编号、旧编号和原读者上限。不适用条件：授权访问已撤回正文。
+    子功能：同时查任务、密级、稳定编号、旧编号和原读者上限。不适用条件：授权访问已撤回正文。
     """
     scope = identity["scope"]
     if identity["account"] != reader.account or scope not in reader.scopes(policy):
+        return False
+    if not duties.readable(duties.duty(policy.governance, reader.session), identity, reader.session):
         return False
     if (
         scope.startswith(("project:", "shared:"))
@@ -342,7 +345,7 @@ def revision(
 
 def present(identity: dict, entry: dict, version: str, *, detail=False) -> dict:
     """功能名：构造一条有核验标记的受管材料。适用条件：读权和当前可见版本已确认。
-    子功能：明确来源、用途、状态与实际审阅，详情仅给当前获准阅读的材料。
+    子功能：明确任务密级、来源、用途、状态与实际审阅，详情仅给当前获准阅读的材料。
     不适用条件：从已核实推断不受时间、条件或许可约束。
     """
     check(entry["status"] in ("unverified", "verified"), "unavailable")
@@ -353,12 +356,18 @@ def present(identity: dict, entry: dict, version: str, *, detail=False) -> dict:
         "id": identity["id"],
         "version": version,
         "scope": identity["scope"],
+        **(
+            {"classification": dict(identity["classification"])}
+            if "classification" in identity
+            else {}
+        ),
+        **({"position": entry["position"]} if "position" in entry else {}),
         "part": identity["part"],
         "origin": origin,
         "title": entry["title"],
         "content": entry["content"],
         "verification": entry["status"],
-        "use": "reviewed" if reviewed else "reference_only",
+        "use": "reviewed" if reviewed and identity.get("classification", {}).get("level") != "restricted" else "reference_only",
         "known_at": entry["at"],
         **{k: entry[k] for k in ("purpose", "occurred_on") if k in entry},
         "source": identity.get("source") or digest(identity),

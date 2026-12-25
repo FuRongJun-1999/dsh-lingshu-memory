@@ -1,3 +1,4 @@
+import { identify,notesOnly } from './duty.js';
 import { sessionPost } from './transport.js';
 import { icon as i, esc as h, logo } from './icons.js';
 import { parts, actions, scopeLabel, when, rowsOf, detailOf, originalOf, timelineOf } from './managed-view.js';
@@ -43,6 +44,7 @@ function layout() {
               <button type="submit" class="vm-primary">应用筛选</button></div>
           </details>
           <p id="vm-rebuild" role="status" hidden>旧词目录缺失或未同步，当前只查标题和正文。请整户维护者在副本上重建索引。</p>
+          <p id="vm-duty" hidden></p>
           <p id="vm-upgrade" role="status" hidden>旧格式仅可查阅。请持有人先备份整个目录，再在副本上运行 <code>lingshu1 originals managed plan</code>。</p>
           <div class="vm-filters" role="group" aria-label="验证状态">
             <button type="button" data-vm="filter" value="" aria-pressed="true">全部</button>
@@ -138,11 +140,18 @@ function mountManaged() {
   }
 
   /** 功能名：更新目录与页脚。适用条件：本次查询已经完成。
-   * 子功能：标记本页件数和核准进度，锁定宿主指定的审阅范围。不适用条件：用本页推算总量。 */
+   * 子功能：标记岗位、任务密级、本页件数和核准进度，锁定宿主指定的审阅范围。不适用条件：用本页推算总量。 */
   function drawList() {
     const {subject, account, session, scopes, hits, truncated} = state;
     $('#vm-account').textContent = `${subject} · ${session}`;
     $('#vm-account').title = `账户 ${account}　主体 ${subject}　会话 ${session}`;
+    $('#vm-duty').hidden=!state.duty;
+    if (state.duty) {
+      const options = Object.values(scopes).flat();
+      const write = options.includes('write') ? (notesOnly(state.duty) ? '仅追加日记' : '同级写入') : '';
+      const rights = [write, options.includes('review') ? '同级复核' : ''].filter(Boolean);
+      $('#vm-duty').textContent = identify(state.duty) + ' · ' + (rights.join('、') || '只读');
+    } else $('#vm-duty').textContent = '';
     $('#vm-upgrade').hidden = state.markdown !== false;
     $('#vm-rebuild').hidden = state.legacy_index !== 'rebuild_required';
     writable = Object.keys(scopes).filter(s => scopes[s].includes('write'));
@@ -177,7 +186,7 @@ function mountManaged() {
   }
 
   /** 功能名：按需查阅。适用条件：已有目录快照。
-   * 子功能：按号查当前、历史、旧原件，过时响应丢弃。不适用条件：跨权限继续浏览缓存。 */
+   * 子功能：按岗位收起不可用操作，按号查当前、历史、旧原件，过时响应丢弃。不适用条件：跨权限继续浏览缓存。 */
   async function show(id, kind = 'get', version, expand = false, older = false) {
     if (!active || !state) return;
     const epoch = ++serial;
@@ -197,7 +206,10 @@ function mountManaged() {
       view = kind;
       if (kind === 'get') {
         item = response.item;
-        drawArticle(detailOf(item, state.scopes[item.scope]));
+        const rights=state.scopes[item.scope];
+        const permitted=!state.duty ? rights : state.duty.level!==item.classification?.level ? [] :
+          rights.filter(k=>k!=='write'||!notesOnly(state.duty));
+        drawArticle(detailOf(item, permitted));
       } else if (kind === 'history') {
         history = (older ? history : []).concat(response.versions);
         drawArticle(timelineOf(history, response.truncated));
@@ -260,6 +272,7 @@ function mountManaged() {
     box.innerHTML = `<form autocomplete="off">
       <header><h2 id="vm-dialog-title">${title}</h2><button type="button" data-vm="cancel" aria-label="关闭">${i('close')}</button></header>
       ${action !== 'add' ? `<strong>${h(target.title)}</strong>` : ''}
+      ${state.duty ? `<p>${h(identify(state.duty))} · 此次操作仅适用于当前任务。</p>` : ''}
       ${fields(action,target,writable,scope.value,part.value)}
       <p class="vm-error" role="alert" hidden></p><footer>
         <button type="button" data-vm="cancel">取消</button>
@@ -267,6 +280,9 @@ function mountManaged() {
       </footer></form>`;
     const form = box.querySelector('form'), error = box.querySelector('.vm-error');
     form.dataset.action = action;
+    if(action==='add' && notesOnly(state.duty)) {
+      form.elements.part.innerHTML=choices([['diary',parts.diary]],'diary');
+    }
     if (action === 'add' && defaults) {
       form.elements.scope.value = 'self:' + state.subject;
       form.elements.part.value = defaults[2];

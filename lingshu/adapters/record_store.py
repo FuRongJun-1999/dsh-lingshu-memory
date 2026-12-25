@@ -335,10 +335,11 @@ def append(
     previous=None,
     *,
     original: bytes | None = None,
+    position: str | None = None,
 ) -> tuple[dict, str]:
     """功能名：在同一事务创建原件或追加版本。
     适用条件：上层已检查对应动作的资格。
-    子功能：承接不可覆盖约束，绑定原始字节和归属，在同一事务更新修订、词表和末端。
+    子功能：承接不可覆盖约束，绑定原始字节、任职与归属，在同一事务更新修订、词表和末端。
     不适用条件：原地修改正文或自行签发操作权限。
     """
     check(db.markdown, "markdown_upgrade_required")
@@ -370,6 +371,8 @@ def append(
     if original is not None:
         record_cues.store(db, identity, original)
     entry = revision(actor, action, data, now, previous)
+    if position is not None:
+        entry["position"] = position
     version = digest([identity, entry])
     ref = None
     if action in ("verify", "reopen"):

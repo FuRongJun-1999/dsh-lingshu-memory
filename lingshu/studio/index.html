@@ -26,6 +26,7 @@
     <link rel="stylesheet" href="/checklist.css" />
     <link rel="stylesheet" href="/self-view.css" />
     <link rel="stylesheet" href="/experience.css" />
+    <link rel="stylesheet" href="/desk.css" />
     <script type="module" src="/app.js"></script>
   </head>
   <body>
@@ -37,9 +38,12 @@
         <header id="top"></header>
         <aside id="workspace-privacy" class="caution" role="status" hidden></aside>
         <section id="time-ribbon" aria-label="历史回看范围" aria-live="polite" hidden></section>
+        <section id="desk-first" aria-label="首次选择" hidden></section>
         <main id="main" tabindex="-1"><p class="muted">正在核对当前资料库…</p></main>
       </div>
     </div>
+    <dialog id="desk-more" aria-labelledby="desk-more-title"></dialog>
+    <dialog id="desk-settings" aria-labelledby="desk-title"></dialog>
     <dialog id="panel" aria-labelledby="panel-title"></dialog>
     <dialog id="confirm" aria-labelledby="confirm-title"></dialog>
     <div id="notice" role="status" aria-live="polite"></div>

@@ -2,6 +2,7 @@
 
 import re
 
+from . import duties
 from .model import check, key, parse_time
 
 KINDS = {"human": "人类", "ai": "AI", "designer": "AI 设计者", "service": "程序"}
@@ -10,7 +11,7 @@ ACTIONS = ("write", "review", "import")
 
 def mandate(table, rights):
     """功能名：校验授权裁决与执行人。适用条件：受管签发表可选的持有人登记。
-    子功能：持有人须登记为人类，每个会话都要有主体和执行人，人工操作不得交给自动角色。
+    子功能：持有人须登记为人类，每个会话都要有主体和执行人，核实任务密级与动作，人工操作不得交给自动角色。
     不适用条件：由人名、会话编号、用户画像或登记标签推断本人到场。
     """
     if "governance" not in table:
@@ -18,7 +19,8 @@ def mandate(table, rights):
     info = table["governance"]
     check(
         type(info) is dict
-        and set(info) == {"holder", "fingerprint", "principals", "operators", "at"}
+        and set(info) - {"duties"}
+        == {"holder", "fingerprint", "principals", "operators", "at"}
         and key(info["holder"])
         and type(info["fingerprint"]) is str
         and re.fullmatch("[0-9a-f]{64}", info["fingerprint"]),
@@ -40,6 +42,7 @@ def mandate(table, rights):
         and all(pid in people for pid in sessions.values()),
         "principal",
     )
+    duties.validate_assignments(info, table, rights)
     manual = set(table.get("maintainers", []))
     for roles in rights.values():
         manual.update(roles.get("review", ()))
@@ -50,7 +53,7 @@ def mandate(table, rights):
 
 def continuity(old, current):
     """功能名：防止改版偷换裁决人。适用条件：上一版已登记持有人。
-    子功能：固定密钥指纹、人员类别和存续会话执行人，停用后仍保留人员类别。
+    子功能：固定密钥指纹、人员类别和存续会话的执行人及任务，停用后仍保留人员类别。
     不适用条件：密钥找回、换届或接管其他持有人的账户。
     """
     check(
@@ -59,6 +62,16 @@ def continuity(old, current):
         and old["principals"].items() <= current["principals"].items(),
         "holder",
     )
+    # 进入任务后不能退回普通读取或原号改派；保留空表使旧读取端继续拒绝未知格式。
+    if "duties" in old:
+        check("duties" in current, "duty_change")
+        for sid, previous in old["duties"].items():
+            if sid in current["operators"]:
+                choice = duties.duty(current, sid)
+                check(
+                    choice is not None and choice["task"] == previous["task"],
+                    "duty_change",
+                )
     for sid, actor in old["operators"].items():
         check(current["operators"].get(sid, actor) == actor, "operator_change")
 

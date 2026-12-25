@@ -30,10 +30,11 @@ _SCHEMA = """CREATE TABLE IF NOT EXISTS self_decisions (
 def _scope(actor, policy):
     """功能名：锁定当前受管主体。
     适用条件：使用已签发的会话查询自我范围。
-    子功能：查本会话的主体与实际操作人，拒绝缺失治理或本人范围。
+    子功能：排除任务会话，查本会话的主体与实际操作人，拒绝缺失治理或本人范围。
     不适用条件：不以项目权限、相同姓名或持有密钥推断读权。
     """
     scope = "self:" + actor.subject
+    check(actor.session not in (policy.governance or {}).get("duties", {}), "access")
     check(policy.governance is not None and scope in actor.scopes(policy), "access")
     return scope
 

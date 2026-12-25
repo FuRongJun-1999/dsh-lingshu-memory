@@ -2,7 +2,7 @@
 
 from hashlib import sha256
 
-from ..kernel import legacy_cues
+from ..kernel import duties, legacy_cues
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import Rejected, check
 from ..kernel.records import PARTS
@@ -11,7 +11,7 @@ from . import originals
 
 def decode_identity(blob):
     """功能名：统一解码受管记录身份。适用条件：读取、索引维护和迁入查重。
-    子功能：先核对公共字段、读者上限和旧件来源结构，畸形记录统一拒绝。
+    子功能：先核对公共字段、任务密级、读者上限和旧件来源结构，畸形记录统一拒绝。
     不适用条件：不恢复身份、不签发授权，不替代行坐标、版本及原件摘要核对。
     """
     check(type(blob) is str, "integrity")
@@ -31,6 +31,9 @@ def decode_identity(blob):
         and ("subject" not in ident or type(ident["subject"]) is str),
         "integrity",
     )
+    if "classification" in ident:
+        check(ident["origin"] == "recorded", "integrity")
+        duties.validate_label(ident["classification"])
     if ident["origin"] == "recorded":
         check(
             not any(k in ident for k in ("old_id", "legacy", "run", "source")),

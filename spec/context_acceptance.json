@@ -487,6 +487,7 @@
     "tests/test_storage_contract.py": "1cd63c9eda72a9ac0a2536f294e56772230e675ba37a97ecc6135ba812e6097b",
     "tests/test_studio_boundary.py": "3754b1662ba55cdf8daa657984485ce96f3bbbfdbc9c4fcca269016b6e0df648",
     "tests/test_studio_wiring.py": "d8bbc80f5f16077409240282870e41ac6dcbf8a7bb79fc695f7a7d99d85cf435",
+    "tests/test_task_roles.py": "932601bf049b8f7fb609db2194107e513a2a7754669fe75e822e823d31c1d2a8",
     "tests/test_term_search.py": "8f85bc03ccadb46e125084e0fd2420f96b5c69b557d42ad3c14d41ebef0354b7",
     "tests/test_trial_safeguards.py": "4ec8b6c793a90893e77080a603faa12bcb2eeca911bb1fbfbd72663c81a9a3ad",
     "tests/test_turn_session.py": "033df857007ba0b7e213144a309fc7652ffa27a3d1e0a45c104d4f4e16440e82",

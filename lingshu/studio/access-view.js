@@ -1,5 +1,7 @@
 import { icon as i, esc as h } from './icons.js';
 
+import {posts,levels,admits,identify,permitsLevel,notesOnly} from './duty.js';
+
 const types = { human: '人类', ai: 'AI', designer: 'AI 设计者', service: '程序' };
 const icons = { session: 'message', self: 'contacts', project: 'folder', shared: 'network' };
 const names = { session: '本次会话', self: '个人库', project: '项目', shared: '共享' };
@@ -72,7 +74,7 @@ function empty() {
 }
 
 /** 功能名：呈现单个范围的读写资格。适用条件：编辑当前会话的职责。
- * 子功能：固定读权，限制人工动作，为每项权限提供可访问名称。不适用条件：改变历史记录的原读者上限。 */
+ * 子功能：固定读权，限制岗位与人工动作，为每项权限提供可访问名称。不适用条件：改变历史记录的原读者上限。 */
 function permission(row, scope, human) {
   const kind = scope.split(':')[0];
   const title = names[kind];
@@ -82,9 +84,9 @@ function permission(row, scope, human) {
       <span><b>${title}</b><code>${h(scope)}</code></span></div></th>
     <td><span class="read" aria-label="允许读取">${i('check',17)}</span></td>
     ${Object.entries(verbs).map(([key, label]) => {
-      const blocked = !human && key !== 'write';
+      const blocked = (!human && key !== 'write') || !admits(row.duty?.role,key);
       const name = h(scope + ' ' + label);
-      return `<td><label class="box" title="${blocked ? '仅登记为人类的执行人可获此权' : name}">
+      return `<td><label class="box" title="${blocked ? '该岗位或执行人类别不可获得此权' : name}">
         <input type="checkbox" data-change="right" data-scope="${h(scope)}" value="${key}"
           aria-label="${name}" ${rights.includes(key) ? 'checked' : ''} ${blocked ? 'disabled' : ''}></label></td>`;
     }).join('')}
@@ -92,7 +94,7 @@ function permission(row, scope, human) {
 }
 
 /** 功能名：绘制权限编辑区。适用条件：选定一个会话，或尚无会话。
- * 子功能：分开归属和操作人，解释组联动、人工职责与不可逆停用。不适用条件：绕过签发器直接改写账本。 */
+ * 子功能：分开工作身份、归属和操作人，解释组联动、人工职责与不可逆停用。不适用条件：绕过签发器直接改写账本。 */
 export function editor(row, original, count) {
   if (!row) return empty();
   const human = row.operator_kind === 'human';
@@ -114,6 +116,11 @@ export function editor(row, original, count) {
       ${fixed ? `<span class="fixed" title="主体和执行人已固定，换人请新建会话">${i('lock',15)} 已固定</span>` :
         `<button data-act="edit" class="link">${i('edit',15)} ${row.operator ? '编辑身份' : '补全身份'}</button>`}
     </div>
+    <div class="post-summary">
+      <div><b>${h(identify(row.duty))}</b><small>${row.duty ? posts[row.duty.role][1] : '可单独限定岗位、任务和可读密级。'}</small></div>
+      <button class="quiet" data-act="duty">${row.duty ? '调整岗位' : '限定任务'}</button>
+      ${row.duty && !original?.duty ? '<button data-act="unduty" class="link">取消本次限定</button>' : ''}
+    </div>
     <div class="line title"><h3>读取范围与操作权</h3>
       <button class="quiet" data-act="group">${i('plus',16)} 添加项目或共享</button></div>
     <label class="personal"><input type="checkbox" role="switch" data-change="self" ${self ? 'checked' : ''}>
@@ -122,9 +129,9 @@ export function editor(row, original, count) {
       <thead><tr><th scope="col">记忆范围</th><th scope="col">读取</th><th scope="col">写入</th><th scope="col">复核</th><th scope="col">迁入</th><th scope="col" aria-label="移除"></th></tr></thead>
       <tbody>${lines.map(s => permission(row,s,human)).join('')}</tbody>
     </table></div>
-    <p class="help">${i('duty',16)} 写入包含订正与撤回。${human ? '复核包含核准与重开。' : '复核、迁入和维护仅限登记为人类的执行人。'}</p>
+    <p class="help">${i('duty',16)} ${row.duty ? '任务内只可同级写入，受岗位限制。' : '写入包含订正与撤回。'}${human ? '复核包含核准与重开。' : '复核、迁入和维护仅限登记为人类的执行人。'}</p>
     ${same ? '<p class="warn">此会话可写入和复核同一范围。本人核准不能计作独立复核。</p>' : ''}
-    <label class="maintain"><input type="checkbox" data-change="maintain" ${row.maintain ? 'checked' : ''} ${human ? '' : 'disabled'}>
+    <label class="maintain"><input type="checkbox" data-change="maintain" ${row.maintain ? 'checked' : ''} ${human && !row.duty ? '' : 'disabled'}>
       允许维护整户索引 <span class="sub">单独授权 · 不增加正文读权</span></label>`;
 }
 
@@ -133,6 +140,22 @@ export function editor(row, original, count) {
 function field(name, label, value, sample, fixed=false) {
   return `<label>${label}<input name="${name}" type="text" required maxlength="96" value="${h(value)}"
     pattern="[a-zA-Z0-9][a-zA-Z0-9_.\\-]{0,95}" placeholder="${sample}" ${fixed ? 'readonly' : ''}></label>`;
+}
+
+/** 功能名：预览任务限制。适用条件：持有人在授权草稿选择一个会话。
+ * 子功能：明确岗位、任务、密级以及对既有读权的影响。不适用条件：自动推断级别、迁移未分级旧件或自动签发。 */
+export function dutyForm(row,original) {
+  const v=row.duty || {role:'guest',task:'',level:'internal'};
+  return panel('岗位与任务',`
+    <p>本次只限定会话 <b>${h(row.session)}</b>，原有操作权仍需单独勾选。</p>
+    ${field('task','任务编号',v.task,'例如 book-7',Boolean(original?.duty))}
+    <div class="duty-pair">
+      <label>工作岗位<select name="post" data-change="post">${Object.entries(posts).map(([k,[name]])=>`<option value="${k}" ${k===v.role?'selected':''}>${name}</option>`).join('')}</select></label>
+      <label>可读上限及写入密级<select name="level" required>${Object.entries(levels).map(([k,name])=>`<option value="${k}" ${k===v.level?'selected':''} ${!permitsLevel(v.role,k)?'disabled':''}>${name}</option>`).join('')}</select></label>
+    </div>
+    <p id="duty-hint" class="tip" aria-live="polite">${posts[v.role][1]}</p>
+    <p>仅能读取原范围内同任务、不高于所选密级的记录。公开级也受原读者名单限制。受限用于错误处置，只供查证。私人件仅原会话可读。</p>
+    <p class="warn">本机明文保存，密级只限制应用内访问。签发后普通记录和自我六问不可见。换任务需新会话。</p>`,'duty','保存到草稿');
 }
 
 /** 功能名：选择登记类别。适用条件：由持有人明确分类。
@@ -202,13 +225,13 @@ export function explain(state) {
 }
 
 /** 功能名：展开变更前后的完整权限。适用条件：后端已回传逐会话核对结果。
- * 子功能：列出个人库联动、写入、复核、迁入及索引维护。不适用条件：替用户概括掉未变化的关键权利。 */
+ * 子功能：列出岗位、任务、密级、个人库联动、写入、复核、迁入及索引维护。不适用条件：替用户概括掉未变化的关键权利。 */
 function summary(row) {
   const operator = row.operator ?
     `${h(row.operator)}（${types[row.operator_kind]}）` : '未登记';
-  return `<p>主体 ${h(row.subject)}（${types[row.subject_kind] || '待分类'}） · 执行人 ${operator}</p>
+  return `<p>主体 ${h(row.subject)}（${types[row.subject_kind] || '待分类'}） · 执行人 ${operator}</p>${row.duty ? `<p class="tip">${h(identify(row.duty))} · ${posts[row.duty.role][1]} 只在本任务向下读、同级写。普通记录不带入。</p>` : ''}
     ${Object.entries(row.grants).map(([scope, rr]) =>
-      `<div><code>${h(scope)}</code>　${['读取',...rr.map(r => verbs[r])].join('、')}</div>`).join('')}
+      `<div><code>${h(scope)}</code>　${['读取',...rr.map(r => r==='write' && notesOnly(row.duty) ? '仅追加日记' : verbs[r])].join('、')}</div>`).join('')}
     ${row.maintain ? '<div>维护整户索引</div>' : ''}`;
 }
 

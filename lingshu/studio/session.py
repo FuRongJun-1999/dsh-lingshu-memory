@@ -8,6 +8,7 @@ from threading import RLock
 from uuid import uuid4
 
 from ..adapters.activity import ActivityStore
+from ..adapters.navigation import Navigation
 from ..kernel import Engine, Horizon, Query, Scope, self_view
 from ..kernel.ledger import canonical, change_from, loads, sequence
 from ..kernel.model import Rejected, check, control_kind, key, parse_time
@@ -143,6 +144,7 @@ class Session:
         check(review_resolver is None or (not demo and callable(review_resolver)), "review_provider")
         self._review_resolver = review_resolver
         self.store = store
+        self.navigation = Navigation(store, demo)
         self.demo = demo
         self._builtin_search = registry is None
         self.searches = (
@@ -230,6 +232,7 @@ class Session:
             )
         return {
             "config": self.config,
+            "navigation": self.navigation.view(),
             "upgrade_required": not getattr(self.store, "markdown", True),
             "privacy_notice": " ".join(filter(None, (
                 getattr(self.store, "privacy_notice", ""),
@@ -353,6 +356,10 @@ class Session:
                 self._contacts.clear()
                 if op != "state":
                     self._directory_index.clear()
+            if op == "navigation":
+                check(set(args) == {"op", "config", "mode", "expected"}, "request")
+                check(self.config == args["config"], "stale_settings")
+                return self.navigation.choose(args["mode"], args["expected"])
             if op == "configure":
                 check(
                     set(args) - {"chat_level"} == {"op", "config", "enabled", "paused"}

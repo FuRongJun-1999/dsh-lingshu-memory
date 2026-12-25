@@ -46,7 +46,7 @@ py-modules = [
 [tool.setuptools.package-data]
 "lingshu.adapters" = ["dsh_session.mjs", "dsh_plugin.mjs", "dsh_host.mjs", "dsh_check.mjs"]
 "lingshu.studio" = [
-  "access.html", "access.js", "access-view.js", "access.css",
+  "desk.css", "desk.js", "duty.js", "access.html", "access.js", "access-view.js", "access.css",
   "app.js", "managed.html", "managed.js", "managed-view.js", "managed.css", "transport.js", "pages.js", "panel-write.js", "record-list.js", "atlas.css", "atlas.js", "catalog.css", "catalog.js",
   "checklist.css", "checklist.js",
   "contact-list.css", "contact-list.js", "contact-map.css", "contact-map.js", "contact-view.js",

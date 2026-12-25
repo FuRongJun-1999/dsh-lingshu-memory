@@ -2,6 +2,7 @@ import { icon as i, esc as h } from './icons.js';
 
 export const parts = { library: '图书馆', diary: '日记', contacts: '联系人' };
 export const actions = { add: '新增记忆', import: '从旧库迁入', edit: '订正', verify: '核准', reopen: '重新核验', withdraw: '撤回' };
+import { levels, posts } from './duty.js';
 const kinds = { self: '本人', session: '会话', project: '项目', shared: '共享' };
 const actors = { human: '登记人类', ai: 'AI', designer: 'AI 设计者', service: '程序' };
 const layers = { knowledge: '知识', contextual: '经历', structural: '结构' };
@@ -57,6 +58,7 @@ export function rowsOf(hits) {
   return hits.map((r, k) => `<button class="vm-row" data-vm="select" data-row="${k}">
     <span class="vm-row-title">${i(r.part, 17)}<b dir="auto">${h(r.title)}</b>${badge(r)}</span>
     ${r.retention ? `<span class="vm-policy">${h(protection[r.retention])}</span>` : ''}
+    ${r.classification ? `<span class="vm-classification">${levels[r.classification.level]} · ${posts[r.position]?.[0]||'待核对'}</span>` : ''}
     ${routeOf(r.legacy_route)}
     <span class="vm-excerpt">${h(r.excerpt)}</span>
     ${r.purpose || r.occurred_on ? `<span class="vm-classification">${h([r.purpose, r.occurred_on && '发生于 ' + r.occurred_on].filter(Boolean).join(' · '))}</span>` : ''}
@@ -79,6 +81,7 @@ export function detailOf(item, rights) {
   const past = !item.current, old = item.origin === 'legacy';
   const ok = item.verification === 'verified';
   const guidance = past ? '历史版本，仅供回看。当前版本可能已经改变。' :
+    item.classification?.level === 'restricted' ? '错误处置记录，只供查证。核准后也不会进入主动调阅。' :
     ok && item.use === 'reference_only' ? '此版本已审阅，适用条件待核。按号查阅仅供参考。' :
     ok ? '此版本已审阅。使用前请核对适用条件。' : '仅供查证。不会进入主动调阅，也不能用作已验证事实。';
   const edits = rights.includes('write'), approve = rights.includes('review');
@@ -92,7 +95,7 @@ export function detailOf(item, rights) {
     ${decision(item.review)}
     ${item.reason ? `<p class="vm-reason">重新核验原因　${h(item.reason)}</p>` : ''}
     <section class="vm-source"><h3>${i('link',16)} 来源与版本</h3>
-      <dl><dt>读取范围</dt><dd>${h(scopeLabel(item.scope))}</dd>
+      <dl>${item.classification ? `<dt>任务与密级</dt><dd>${h(item.classification.task)} · ${levels[item.classification.level]}</dd><dt>本版岗位</dt><dd>${posts[item.position]?.[0]||'待核对'}</dd>` : ''}<dt>读取范围</dt><dd>${h(scopeLabel(item.scope))}</dd>
       ${item.retention ? `<dt>继承保护</dt><dd>${h(protection[item.retention])} · ${item.retention === 'immutable' ? '不能订正原条目，可另建记录' : '订正另立版本，原件保留'}。撤回后停止交付。</dd>` : ''}
       ${item.legacy_session_incomplete ? '<dt>原会话</dt><dd>原件或增写审计缺少会话归属。持有人仅确认当前保管范围。</dd>' : ''}
       ${item.operator ? `<dt>记忆主体</dt><dd>${h(item.subject || '原记录未登记')}</dd>
@@ -142,7 +145,7 @@ export function originalOf({item, header, original}) {
 export function timelineOf(rows, more) {
   return `<div class="vm-body"><p class="vm-help">按本库记入时间倒序排列。旧版本仅供查证。</p>
     <ol class="vm-timeline">${rows.map((r,k) => `<li><div><b>${actions[r.action]}${r.current ? ' · 当前版本' : ''}</b>${badge(r)}</div>
-      <small>${r.operator ? `记忆主体 ${h(r.subject || '原记录未登记')} · 执行人 ${h(r.operator)}（${h(actors[r.operator_kind])}） · ` : ''}会话主体 ${h(r.actor)} · ${when(r.at)}</small>
+      <small>${r.position ? posts[r.position][0]+' · ' : ''}${r.operator ? `记忆主体 ${h(r.subject || '原记录未登记')} · 执行人 ${h(r.operator)}（${h(actors[r.operator_kind])}） · ` : ''}会话主体 ${h(r.actor)} · ${when(r.at)}</small>
       ${r.reason ? `<p>${h(r.reason)}</p>` : ''}${decision(r.review)}
       <button class="vm-link" data-vm="version" data-row="${k}">查看此版 ${i('right',15)}</button></li>`).join('')}</ol>
     ${more ? '<button class="vm-link" data-vm="older">加载更早版本</button>' : ''}</div>`;

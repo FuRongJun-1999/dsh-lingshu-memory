@@ -1,5 +1,6 @@
 """将有限的授权编辑项编译回现有签发表。页面不能指定账户、持有人、版号或撤回清单。"""
 
+from . import duties
 from .mandate import ACTIONS, KINDS
 from .model import check, key
 
@@ -34,7 +35,7 @@ def empty(account):
 
 def rows(table):
     """功能名：投影逐会话的实际权利。适用条件：经检查的签发表或空白底稿。
-    子功能：列出本人库联动和项目、共享成员，旧版未登记的人物留空。
+    子功能：列出任务岗位、密级、本人库联动和项目、共享成员，旧版未登记的人物留空。
     不适用条件：展示被撤回的编号、密钥摘要、记忆正文或未登记身份的推测结果。
     """
     info = table.get("governance", {})
@@ -51,6 +52,8 @@ def rows(table):
             grants={"session:" + sid: []},
             maintain=sid in table.get("maintainers", ()),
         )
+        if item := duties.duty(info, sid):
+            out[sid]["duty"] = dict(item)
         if subject in table["identities"]:
             out[sid]["grants"]["self:" + subject] = []
     for prefix, field in GROUPS.items():
@@ -102,7 +105,7 @@ def _grants(table, row):
 
 def compile_plan(base, draft, *, holder, fingerprint, at):
     """功能名：把明确选择编译为下一版。适用条件：宿主固定账户、版次、密钥指纹和裁决人。
-    子功能：保留公开设置、撤回和停用范围，校验显式停用清单与同主体会话的联动。
+    子功能：保留公开设置、撤回和停用范围，校验工作身份、显式停用清单与同主体会话的联动。
     不适用条件：接收整张原表、凭遗漏字段撤权或替代签发层的上限与前版核验。
     """
     check(
@@ -130,10 +133,12 @@ def compile_plan(base, draft, *, holder, fingerprint, at):
     )
     for field in GROUPS.values():
         table[field] = {name: [] for name in base[field]}
+    if "duties" in old:
+        info["duties"] = {}
     for item in draft["rows"]:
         check(
             type(item) is dict
-            and set(item) == ROW
+            and set(item) - {"duty"} == ROW
             and key(item["session"])
             and type(item["maintain"]) is bool,
             "draft",
@@ -146,6 +151,9 @@ def compile_plan(base, draft, *, holder, fingerprint, at):
         info["operators"][sid] = item["operator"]
         if item["maintain"]:
             table["maintainers"].append(sid)
+        if "duty" in item:
+            duties.validate(item["duty"])
+            info.setdefault("duties", {})[sid] = dict(item["duty"])
         _grants(table, item)
     check(
         sorted(draft["retire"])
