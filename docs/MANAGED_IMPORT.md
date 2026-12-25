@@ -5,9 +5,9 @@
 ```mermaid
 flowchart TD
     A[静止副本和外部清单] --> B[核对全部字节及跨批历史]
-    B --> C{保护 撤回 身份冲突}
+    B --> C{未承接保护 撤回 身份冲突}
     C -->|有| H[暂缓 保留原件]
-    C -->|无| D{持有人逐件批准及当前迁入权}
+    C -->|无| D{持有人批准明确名单及当前迁入权}
     D -->|不足| H
     D -->|齐备| E[分批提交 暂不交付]
     E --> F{全部批次与原件相符}
@@ -38,7 +38,7 @@ flowchart TD
 ```
 
 - `stamp` 取当前签发版本摘要，`readers` 必须恰好等于当前范围名单。`old` 是独立核对的旧归属。与已知归属冲突直接拒绝。第一、二版缺失或占位时仅允许 `session:当前会话`。能够独立证实旧归属时每件给出 `attestation`。只核清现时保管资格时，改按[受限保管](#保持过去的身份未知)保留空值。旧原值和缺失字段原样保留，不能按批次猜测。
-- 缺显式保护声明时，需核实实际使用了[对应保护规则](MIGRATION_ACCESS.md)，批准单顶层另给 `protection_source`，取 `lingshu.plugins.legacy_fields.PROTECTION_SOURCE`。现有规则只处理能够确定为非保护的公开或内部材料。私人、秘密、密级不明、受保护、自我、身份锚点、密文、已撤回及其明确依赖继续暂缓。已知撤回不因另见恢复动作而解除。
+- 缺显式保护声明时，需核实实际使用了[对应保护规则](MIGRATION_ACCESS.md)，批准单顶层另给 `protection_source`，取 `lingshu.plugins.legacy_fields.PROTECTION_SOURCE`。前三版清单仅接受可确定为非保护的公开或内部材料。持有人另有[保护承接入口](#另行承接保护与缺失会话)。私人、秘密、密级不明、自我、身份锚点、密文、已撤回及其明确依赖继续暂缓。已知撤回不因另见恢复动作而解除。
 - 缺少增写日志或旧证明，保留 `unknown` 或缺口。出现无法定位的异常事件，或遇到编号无法核清的旧伴随件时，还须逐件提供独立核对现时读取资格的依据引用 `eligibility`。这两种引用都要求持有人事先核实，不可自拟占位。已知禁止项不能被它们覆盖。未知字段原样留存，无法判断的权限字段暂缓。
 
 ## 同一份保管决定覆盖多件原件
@@ -59,12 +59,12 @@ flowchart TD
 
 1. 只有旧归属五项完全一致且至少一项未知，两个依据都明确覆盖每件原件，才能合在一组。宿主按持有人确认的名单填入旧号和完整文件摘要，再单独固定整单摘要。可混排多个组和原来的逐件条目。总量按展开后的件数计算，拒绝重复号、重复摘要、目录通配和成员自行覆盖条件。
 2. 展开后仍逐件核对保护、历史、归属、撤回及依赖。一件暂缓则整单不写。受限保管只交给指定会话，归属仍为未知，初版仍为未验证。`Records.original` 的 `legacy.origin.group` 保留组摘要和从 1 开始的成员序号。
-3. 旧增写审计的 `session` 完全等于 `unattributed` 或 `unassigned` 时，计入 `conditions.audit_session_missing`。没有受限保管决定时该项暂缓，其依赖也须等待。两版批准单的受限保管都保留这条缺口及原行坐标。实际冲突仍报 `audit_identity`。此例外只限受管迁入中 `audit` 的 `add`，不适用于其他字段、动作、`*` 或[旧版转述的会话见证](MIGRATION_ACCESS.md)。
+3. 旧增写审计的 `session` 完全等于 `unattributed` 或 `unassigned` 时，计入 `conditions.audit_session_missing`。没有受限保管或[第四版缺项决定](#另行承接保护与缺失会话)时该项暂缓，其依赖也须等待。两版批准单的受限保管都保留这条缺口及原行坐标。实际冲突仍报 `audit_identity`。此例外只限受管迁入中 `audit` 的 `add`，不适用于其他字段、动作、`*` 或[旧版转述的会话见证](MIGRATION_ACCESS.md)。
 4. 第二版依次采用可用的标题、功能名、正文首个非空行、单行文献标签，最后回落到“旧库记录”。正文只取前 2048 字符内的首行，展示标题最多 96 字符，不跟随引用。标题取材位置见 `legacy.origin.title_source`。第一版沿用原有标题算法，以便原票续跑和独立核对。不要为换标题重投已导入的原件。
 
 ## 持有人批量确认当前主体
 
-同一个人有几十段旧会话，现在希望换个窗口也能查阅。持有人可以确认这些原件现在归哪个主体、谁有资格读，过去的身份缺项原样保留。第三版清单 `managed-consent/3` 仅处理**尚未迁入，有明确旧 session，缺 tenant、actor、owner、workspace 四项**的原件。程序名不能证明归属。已知归属混杂、旧会话缺失或历史冲突须另查。旧 `custody` 不转交，`attestation` 不扩权。
+同一个人有几十段旧会话，现在希望换个窗口也能查阅。持有人可以确认这些原件现在归哪个主体、谁有资格读，过去的身份缺项原样保留。第三版清单 `managed-consent/3` 仅处理**尚未迁入，有明确旧 session，缺 tenant、actor、owner、workspace 四项**的原件。程序名不能证明归属。已知归属混杂或历史冲突须另查。旧会话缺失时请先核对[缺项规则](#另行承接保护与缺失会话)。旧 `custody` 不转交，`attestation` 不扩权。
 
 1. 在[本机授权台](LOCAL_ACCESS.md)登记人类持有人。选择一个执行人为持有人的会话，记忆主体可以另有人选。启用本人范围，给操作会话单独授予 `self:主体` 的 `import` 权限。先确认**该主体当前和今后获授权的所有本人范围会话都可读**，包括其他执行人操作的该主体会话。只同意当前窗口时继续用受限保管。
 2. 先运行 `python -m lingshu.managed_import --help` 确认有 `draft-self`。下文 SOURCE、HOST 是下一节定义的参数组。提供真实的决定引用和当前阅读资格依据，生成库外待核文件。缺显式保护声明时，只有核实旧保护规则后才可追加 `--protection-source 对应规则摘要`，否则这类件会跳过。
@@ -82,7 +82,33 @@ python -m lingshu.managed_import verify SOURCE HOST SELF --ticket 计划号
 
 迁入后查阅显示 `assigned_subject`，旧归属仍为 `attribution=unknown`。原件详情保留缺项、决定引用、持有人、授权版和批准摘要。初版为 `unverified`，只供显式查证，不参与自动调阅。写入和核准仍需各自权限。撤回旧号或稳定号会阻断所有继承会话。
 
-**验证方式和运行表现**　运行 `python -m unittest discover -s tests -p test_managed_assignment.py`。5 项合成测试通过，覆盖删减名单、密钥和执行人不符、换版、分批中断、未验证召回隔离、既有保管拒转交、撤回及回退。另在 48 个合成旧会话的 3,699 件原件上分 15 批核对，已有和新增同主体会话各查回 3,699 件，原件逐字节一致，其他主体与主动召回均为零。
+**验证方式和运行表现**　运行 `python -m unittest discover -s tests -p test_managed_assignment.py`。1.0.8 的 5 项合成测试通过，覆盖删减名单、密钥和执行人不符、换版、分批中断、未验证召回隔离、既有保管拒转交、撤回及回退。另在 48 个合成旧会话的 3,699 件原件上分 15 批核对，已有和新增同主体会话各查回 3,699 件，原件逐字节一致，其他主体与主动召回均为零。
+
+## 另行承接保护与缺失会话
+
+先决定**这批旧件以后由谁保管**。第四版清单 `managed-consent/4` 延用上节的持有人、本人范围、迁入权和逐件摘要，仅处理尚未迁入的旧件。旧域、行为人、所有人、工作区须均为空，不能另有项目归属。原来只由一个会话保管的资料继续只给那个会话。前三版清单没有新增权限。
+
+| 旧件的情况 | 在 `draft-self` 时单独提供 | 迁入后 |
+| --- | --- | --- |
+| 显式保护，或按已知旧规则判定受保护 | `--inherit-protection 承接决定引用` 和 `--protection-source 旧规则摘要` | `retention=retained` 或 `score`。订正另立版本，原件可追溯 |
+| `immutable=true` | 同上，并先核实目标客户端 | `retention=immutable`。拒绝订正，仍可撤回以停止交付 |
+| 旧会话缺键、空值、`unassigned`、`unattributed`，或增写审计的会话为这两种占位 | `--missing-session 现时保管决定引用` | `legacy_session_incomplete=true`，旧归属仍未知，不补造过去的会话 |
+| 同时落入两类 | 两项决定都需给出 | 分开核对、分别留痕。缺一项就不能迁入该件 |
+
+**使用前先留好停写备份。** 旧规则摘要须与实际核对的 [保护规则](MIGRATION_ACCESS.md) 对应。草稿和预演若有 `requires_guarded_format=true`，请先让全部客户端具备读取 `lingshu-managed/3` 的能力。**首件不可覆盖记录即使只在暂存批次中，也会将格式从 `/2` 升为 `/3`**，防止旧客户端绕过订正限制。已发布的 1.0.8 会拒绝打开整户。`rollback` 只撤销交付，保留原件与占位，不降格式。需要回旧程序时另行启用已核对的升级前备份，先核对期间新增资料。普通编目和索引重建不触发这次格式变化。
+
+下面同时申请两项例外。按需省去未获授权的选项。`SOURCE`、`HOST` 见下节，`SELF` 见上节。以终端输出的 `inheritance` 和清单中的 `safeguards` 核对分组。原会话、保护类别或缺项不同会分开，组内逐件列明编号和摘要。`missing_session` 可与保护重叠，不能将计数直接相加。核对 `skipped`、暂缓原因、每组决定和成员，移除未获准项，再固定最终批准文件摘要。
+
+```text
+python -m lingshu.managed_import draft-self SOURCE HOST --approval 待核文件 --holder-key 持有人密钥文件 --owner-ref 决定引用 --eligibility 阅读资格依据 --protection-source 旧规则摘要 --inherit-protection 承接决定引用 --missing-session 现时保管决定引用
+python -m lingshu.managed_import dry-run SOURCE HOST SELF --confirm-inheritance
+python -m lingshu.managed_import apply SOURCE HOST SELF --confirm-inheritance --ticket 计划号 --verify-stored
+python -m lingshu.managed_import verify SOURCE HOST SELF --confirm-inheritance --ticket 计划号
+```
+
+中断后把 `apply` 换成 `resume`。第四版在预演、提交、续跑和复验时都要显式确认。仅生成草稿不会导入。会话通配符、已知冲突、保护判据不明、受限密级、身份层、撤回和不满足依赖的原件仍受阻。决定不会代替独立内容核准，也不会变成密钥、作者证明或更宽的分享许可。
+
+**验证方式和运行表现**　同上运行 `test_managed_assignment.py`，本次共 8 项。另用隔离安装包构造互不重叠的 576 件保护样本和 869 件会话缺项样本，按 54 组、6 批核对。前 512 件暂存不可见，续跑后同主体授权会话可查 1,445 件，逐件字节一致。重放新增、另一主体命中、自动调阅和整单回退后可见数均为 0。实际分组取决于每份原件，不可按样本数推断用户的库。
 
 ## 分批、复核与回退
 
@@ -132,7 +158,7 @@ python -m lingshu.managed_import rollback HOST --ticket 计划号
 
 受管旧库请先在停写的工作副本上执行 [Markdown 格式升级](MARKDOWN_ORIGINALS.md#受管账户)。转换时逐字保留迁入的旧 Markdown 到 `originals/legacy/`，原件的初始信任等级、批次及回退状态不因格式变化而变更。下方重建操作用于升级后的库。
 
-检索只用派生目录缩小范围。交付前仍须检查本版权限、撤回、当前指针、版本摘要和核验记录。没有状态列或倒排索引的早期文件仍能查阅。重建只修复标题与正文的检索文本、状态列与索引、可用的全文候选目录，以及仍指向同一完整链中旧版本的指针。若原件、版本链或历史有损坏，停止并从受保管的备份核对。
+检索只用派生目录缩小范围。交付前仍须检查本版权限、撤回、当前指针、版本摘要和核验记录。没有状态列或倒排索引的早期文件仍能查阅。重建只修复标题与正文的检索文本、状态列与索引、可用的全文候选目录、[旧件检索目录](MANAGED_SEARCH.md#按旧件线索查证)，以及仍指向同一完整链中旧版本的指针。若原件、版本链或历史有损坏，停止并从受保管的备份核对。
 
 维护能统计整户资料。仅当保管人明确指定某个已签发会话负责整户维护，才在[授权表](MANAGED_MEMORY.md#先绑定身份)的下一版增加 `maintainers=["s"]`。发布新授权后重新绑定 `Records`，在可信本机运行，禁止把维护权交给模型或根据读写权推断。
 
@@ -142,8 +168,8 @@ from lingshu.adapters.records import Records
 
 account = Records(home, "demo", "author", "s")  # 已获维护权的示例会话
 result = maintain(account)
-if "terms_before" not in result:
-    raise RuntimeError("当前安装版没有全文候选目录，请先核对工程版本")
+if "terms_before" not in result or "legacy_index" not in result:
+    raise RuntimeError("当前安装版缺少所需的候选目录，请先核对工程版本")
 if result["status"] == "REBUILD_REQUIRED":
     maintain(account, rebuild=True)
     result = maintain(account)

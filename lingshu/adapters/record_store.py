@@ -10,14 +10,15 @@ from pathlib import Path
 
 from ..kernel.ledger import canonical, digest
 from ..kernel.model import Rejected, check
-from ..kernel.records import Reader, available, revision
-from . import originals, record_buckets, record_documents, record_terms
+from ..kernel.records import Reader, available, retention_of, revision
+from . import originals, record_buckets, record_cues, record_documents, record_terms
 from .durability import ExclusiveFileLock, check_directory, check_local_file
 from .issued_access import LOCK, load_policy
 
 FILE = "managed.sqlite3"
 INLINE = "lingshu-managed/1"
 FORMAT = "lingshu-managed/2"
+GUARDED = "lingshu-managed/3"
 SCHEMA = """
 CREATE TABLE vault(format TEXT NOT NULL,account TEXT NOT NULL);
 CREATE TABLE records(
@@ -69,6 +70,7 @@ class Connection(sqlite3.Connection):
     """只在本次已加锁操作中持有原件根目录及存储格式。"""
 
     markdown: bool
+    guarded: bool
     reads: originals.ReadTree
     pending: originals.Pending
 
@@ -76,15 +78,18 @@ class Connection(sqlite3.Connection):
 def _bind(db: Connection, account: str) -> None:
     """功能名：核对受管库归属与格式。
     适用条件：已从授权表确定账户。
-    子功能：区分旧版内联正文和独立 Markdown，拒绝陌生标记。
+    子功能：区分旧版内联、独立 Markdown 与承接不可覆盖保护的库，拒绝陌生标记。
     不适用条件：猜测格式或改变身份。
     """
     rows = db.execute("SELECT format,account FROM vault LIMIT 2").fetchall()
     check(
-        len(rows) == 1 and rows[0][1] == account and rows[0][0] in (INLINE, FORMAT),
+        len(rows) == 1
+        and rows[0][1] == account
+        and rows[0][0] in (INLINE, FORMAT, GUARDED),
         "account",
     )
-    db.markdown = rows[0][0] == FORMAT
+    db.guarded = rows[0][0] == GUARDED
+    db.markdown = rows[0][0] != INLINE
 
 
 def _open(home: Path, create: bool) -> Connection:
@@ -171,6 +176,7 @@ def _create_vault(home, account):
             db.executescript("BEGIN IMMEDIATE;" + SCHEMA)
             record_terms.create(db)
             record_buckets.install(db)
+            record_cues.install(db)
             db.execute("INSERT INTO vault VALUES(?,?)", (FORMAT, account))
             db.commit()
         finally:
@@ -262,6 +268,8 @@ def checked(db, row, *, identity=None, projection=False) -> tuple[dict, dict]:
     """
     ident = identity if identity is not None else identity_of(row)
     event = record_documents.decode_entry(row["entry"])
+    if retention_of(ident) == "immutable":
+        check(db.guarded and event["action"] != "edit", "integrity")
     if db.markdown:
         record_documents.verify_projection(ident, event, row["version"], row["folded"])
         if projection:
@@ -269,14 +277,14 @@ def checked(db, row, *, identity=None, projection=False) -> tuple[dict, dict]:
     return ident, materialize(db, row, ident, event)
 
 
-def materialize(db, row, ident, event):
+def materialize(db, row, ident, event, *, cues=None):
     """功能名：在筛选通过后读取受管原文。
     适用条件：授权与版本投影已在同一事务核验。
     子功能：解析独立文件并复算版本与字面索引，内嵌旧版沿用原有校验。
     不适用条件：只按序号或标签取出正文。
     """
     if db.markdown:
-        event = record_documents.resolve(db.reads, ident, event)
+        event = record_documents.resolve(db.reads, ident, event, cues=cues)
     check(
         type(event["content"]) is str
         and digest([ident, event]) == row["version"]
@@ -286,11 +294,9 @@ def materialize(db, row, ident, event):
     return event
 
 
-def current(db, actor: Reader, policy, rid: str, *, include_closed=False, scope=None):
-    """功能名：取一条当前版本。
-    适用条件：按稳定编号查受管账本。
-    子功能：读取前核对成员上限、导入可见状态和两个编号的撤回。
-    不适用条件：区分越权与不存在。
+def head_row(db, rid: str, scope=None):
+    """功能名：定位待核的当前修订。适用条件：持有受管读事务。
+    子功能：固定范围、发布状态和最新版本。不适用条件：代替当前读者、撤回与原件核对。
     """
     row = db.execute(
         "SELECT r.id,r.scope,r.identity,r.run,e.entry,e.version,e.folded,e.seq "
@@ -299,10 +305,20 @@ def current(db, actor: Reader, policy, rid: str, *, include_closed=False, scope=
         (rid,),
     ).fetchone()
     check(row is not None, "unavailable")
-    ident = identity_of(row)
     check(
-        scope is None or (type(scope) is str and scope == ident["scope"]), "unavailable"
+        scope is None or (type(scope) is str and scope == row["scope"]), "unavailable"
     )
+    return row
+
+
+def current(db, actor: Reader, policy, rid: str, *, include_closed=False, scope=None):
+    """功能名：取一条当前版本。
+    适用条件：按稳定编号查受管账本。
+    子功能：读取前核对成员上限、导入可见状态和两个编号的撤回。
+    不适用条件：区分越权与不存在。
+    """
+    row = head_row(db, rid, scope)
+    ident = identity_of(row)
     check(available(policy, actor, ident), "unavailable")
     _, event = checked(db, row, identity=ident)
     check(include_closed or event["status"] != "withdrawn", "unavailable")
@@ -322,11 +338,17 @@ def append(
 ) -> tuple[dict, str]:
     """功能名：在同一事务创建原件或追加版本。
     适用条件：上层已检查对应动作的资格。
-    子功能：绑定原始字节和归属，同步追加修订与可用的候选索引，按前版更新末端。
+    子功能：承接不可覆盖约束，绑定原始字节和归属，在同一事务更新修订、词表和末端。
     不适用条件：原地修改正文或自行签发操作权限。
     """
     check(db.markdown, "markdown_upgrade_required")
     rid = identity["id"]
+    if retention_of(identity) == "immutable":
+        check(action != "edit", "immutable")
+        if action == "import" and not db.guarded:
+            # 旧客户端无法执行不可覆盖约束。首件与格式标记同批提交，不在查阅或预演时升级。
+            db.execute("UPDATE vault SET format=?", (GUARDED,))
+            db.guarded = True
     if previous is None:
         check((action == "import") == (original is not None), "source")
         if original is not None:
@@ -345,6 +367,8 @@ def append(
                 identity.get("run"),
             ),
         )
+    if original is not None:
+        record_cues.store(db, identity, original)
     entry = revision(actor, action, data, now, previous)
     version = digest([identity, entry])
     ref = None

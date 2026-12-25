@@ -43,7 +43,7 @@ class Trial(Copy):
         self.items = []
         self.originals = {}
 
-    def node(self, ref, *, layer="knowledge", choose=True, **changes):
+    def node(self, ref, *, layer="knowledge", choose=True, body=None, **changes):
         """功能名：合成未核声明。适用条件：已有明确出处。
         子功能：插入未知字段、旧认证、条件、引用、反证和多种换行。不适用条件：外部来源验真。
         """
@@ -66,6 +66,8 @@ class Trial(Copy):
         )
         fm.update(changes)
         raw = markdown(**fm).replace(b"\n", b"\r\n") + ("展览 " + ref + "\n\n").encode()
+        if body is not None:
+            raw = raw.replace(b"private-body-marker", body.encode())
         self.put(layer + "/" + ref + ".md", raw)
         if choose:
             self.items.append(

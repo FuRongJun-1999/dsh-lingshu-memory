@@ -3,6 +3,7 @@
 from dataclasses import replace
 import re
 
+from ..kernel.filing_headers import HEADER, lines_of
 from ..kernel.model import short
 
 # 每条规则包含触发词、用途、同一主题下可能使用的其他问法。
@@ -18,26 +19,9 @@ _TOPICS = (
     (r"合同续签|续签合同|合同续约", "合同管理", ("续约", "续签")),
     (r"工单转派|任务改派|任务转派", "任务交接", ("更换负责人", "任务移交")),
 )
-_HEADER = re.compile(r"#{0,6}\s*(功能名|用途|别名|同义词)\s*[:：]\s*(.+)")
 _NEGATIVE = re.compile(
     r"(?:不|不用|无需|不必|不再|取消|禁止|没有|并非|不是|不要|未|无须)\s*$"
 )
-
-
-def _lines(body):
-    """功能名：取可编目行。适用条件：普通文字。
-    子功能：忽略引用行和围栏代码。不适用条件：不执行文本中的操作或解析完整 Markdown。
-    """
-    fence = None
-    for line in body.splitlines():
-        line = line.strip()
-        if line.startswith(("```", "~~~")):
-            if fence is None:
-                fence = line[:3]
-            elif line.startswith(fence):
-                fence = None
-        elif line and not fence and not line.startswith(">"):
-            yield line
 
 
 def complete_filing(note, filing):
@@ -47,8 +31,8 @@ def complete_filing(note, filing):
     """
     headers = {}
     lines = []
-    for line in _lines(note.body):
-        match = _HEADER.fullmatch(line)
+    for line in lines_of(note.body):
+        match = HEADER.fullmatch(line)
         if match:
             name = "别名" if match[1] == "同义词" else match[1]
             headers.setdefault(name, set()).add(match[2].strip())

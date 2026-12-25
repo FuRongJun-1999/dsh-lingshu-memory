@@ -21,6 +21,9 @@ def _properties(name: str, fields: list[str], *, records=False) -> dict:
                 since={"type": "string", "format": "date"},
                 through={"type": "string", "format": "date"},
                 date_by={"type": "string", "enum": ["known", "occurred"]},
+                observation_position={"type": "string", "maxLength": 128},
+                observation_tool={"type": "string", "maxLength": 128},
+                observed_on={"type": "string", "format": "date"},
                 purpose={"type": "string", "maxLength": 64},
             )
         if name in ("memory_write", "memory_edit"):

@@ -3,13 +3,15 @@
 import io
 import json
 import secrets
+import sqlite3
+from contextlib import closing
 from contextlib import redirect_stdout
 from hashlib import sha256
 
 from test_managed_import import Trial, markdown
 from test_managed_records import table
 
-from lingshu.adapters import issued_access, managed_batches
+from lingshu.adapters import issued_access, managed_batches, record_store
 from lingshu.adapters.records import Records
 from lingshu.kernel.model import Rejected
 from lingshu.managed_import import main, prepare
@@ -367,3 +369,213 @@ class Inheritance(Trial):
         managed_batches.rollback(self.account, custody.ticket)
         with self.assertRaisesRegex(Rejected, "occupied"):
             self.plan_self()
+
+    def denied_one(self, reader, rid):
+        """功能名：只拒绝被撤回的原件。适用条件：同一读者另有可读资料。
+        子功能：列表不交付此件，按号、原件与历史一并拒绝。不适用条件：全库无访问权。
+        """
+        self.assertNotIn(rid, {h["id"] for h in reader.search()["hits"]})
+        for get in (reader.get, reader.original, reader.history):
+            with self.assertRaises(Rejected):
+                get(rid)
+
+    def test_separate_decisions(self):
+        """功能名：分开承接保护和缺失会话。适用条件：持有人已授权本人范围。
+        子功能：比对默认、两种单独依据与组合，核对不可覆盖、只读跨会话、原件、分批回执和撤回。
+        不适用条件：推断旧作者、发证或自动核准。
+        """
+        inputs = {
+            "ordinary": self.legacy("ordinary"),
+            "absent": self.legacy("absent", None),
+            "marked": self.legacy("marked", protected=True),
+            "high": self.legacy("high", importance=0.7),
+            "both": self.legacy("both", "unassigned", immutable=True, aliases=["北塔"]),
+            "audit": self.legacy("audit", protected=True),
+        }
+        self.put(
+            "_audit.jsonl",
+            b'{"op":"add","id":"audit","t":115,"protected":true,"session":"unattributed"}\n',
+        )
+        protect = ("--inherit-protection", "keep-policy")
+        missing = ("--missing-session", "review-source")
+        for n, (args, wanted) in enumerate(
+            (((), 1), (protect, 3), (missing, 2), (protect + missing, 6))
+        ):
+            self.approval = self.lab / f"set-{n}"
+            draft = self.invoke("draft-self", *args)
+            self.assertEqual((draft["proposed"], draft["written"]), (wanted, 0))
+        self.assertEqual(
+            draft["inheritance"],
+            dict(ordinary=2, retained=2, score=1, immutable=1, missing_session=3),
+        )
+        self.assertTrue(draft["requires_guarded_format"])
+        self.assertEqual(self.invoke("dry-run", code=2)["status"], "RECHECK")
+        with self.assertRaises(Rejected):
+            self.plan_self(confirm_inheritance=True, holder_key=None)
+        params = ["--confirm-inheritance", "--batch-size", "2"]
+        preview = self.invoke("dry-run", *params)
+        self.assertEqual(preview["inheritance"], draft["inheritance"])
+        self.assertTrue(preview["requires_guarded_format"])
+        args = [*params, "--ticket", preview["ticket"]]
+        self.assertEqual(
+            self.invoke("apply", *args, "--stop-after", "1")["status"], "STAGED"
+        )
+        self.assertFalse(self.foreign.search("北塔")["hits"])
+        self.assertEqual(
+            self.invoke("resume", *args, "--verify-stored")["stored"], "MATCHED"
+        )
+        self.assertEqual(self.invoke("apply", *args)["written"], 0)
+        self.assertEqual(self.invoke("verify", *args)["status"], "MATCHED")
+        got = {h["old_id"]: h for h in self.foreign.search()["hits"]}
+        self.assertEqual(set(got), set(inputs))
+        for ref, hit in got.items():
+            self.assertEqual(hit["verification"], "unverified")
+            self.assertEqual(hit["use"], "reference_only")
+            self.assertEqual(hit["attribution"], "unknown")
+            self.assertEqual(self.foreign.original(hit["id"])["raw"], inputs[ref])
+            self.assertEqual(
+                bool(hit.get("legacy_session_incomplete")),
+                ref in ("absent", "audit", "both"),
+            )
+            self.denied(self.peer, hit["id"])
+        self.assertEqual(got["high"]["retention"], "score")
+        self.assertEqual(got["marked"]["retention"], "retained")
+        self.assertEqual(got["both"]["retention"], "immutable")
+        self.assertEqual(self.foreign.search("北塔")["hits"][0]["old_id"], "both")
+        with self.assertRaises(Rejected):
+            self.foreign.submit(
+                "edit",
+                scope="self:owner",
+                id=got["marked"]["id"],
+                expected=got["marked"]["version"],
+                token="unauthorized",
+                title="新标题",
+                content="新文",
+            )
+        for ref in ("marked", "both"):
+            h = got[ref]
+            target = dict(id=h["id"], scope=h["scope"], expected=h["version"])
+            edit = dict(**target, token="update-" + ref, title="新标题", content="新文")
+            if ref == "both":
+                with self.assertRaisesRegex(Rejected, "immutable"):
+                    self.account.submit("edit", **edit)
+                self.account.submit("withdraw", token="stop", **target)
+                self.denied_one(self.foreign, h["id"])
+                self.assertFalse(self.foreign.search("北塔")["hits"])
+            else:
+                self.account.submit("edit", **edit)
+                self.assertEqual(self.foreign.original(h["id"])["raw"], inputs[ref])
+                self.assertEqual(len(self.foreign.history(h["id"])), 2)
+        stale = self.foreign
+        self.config["withdrawn"] = {
+            "project:P": ["high"],
+            "session:a": [got["audit"]["id"]],
+        }
+        self.issue()
+        with self.assertRaises(Rejected):
+            stale.search()
+        for ref in ("high", "audit"):
+            self.denied_one(self.foreign, got[ref]["id"])
+
+    def test_safeguards_are_bound(self):
+        """功能名：按真实原件复算承接类型。适用条件：持有人可编辑草稿，但不得降低原有保护。
+        子功能：改变分组、移除依赖、旧规则、密级、历史归属或审计占位，整批拒绝或暂缓。
+        不适用条件：加载真实用户清单。
+        """
+        self.legacy("p", immutable=True)
+        self.legacy("child", depends_on=["p"])
+        self.legacy("no", "unattributed")
+        self.legacy("cross", None)
+        self.legacy("clash", None, protected=True)
+        self.legacy("inactive", protected=True, lifecycle_state="archived")
+        self.legacy("bad", protected=True, immutable=1)
+        self.legacy("wild", "*", protected=True)
+        self.legacy("untrusted", protected=True, untrusted=True)
+        self.legacy("secret", sensitivity="secret", protected=True)
+        self.legacy("identity", self_state=True, protected=True)
+        self.legacy("claimed", None, owner="other")
+        self.legacy("grant", None, protected=True, grantor="other")
+        self.legacy("mismatch", protected=True)
+        self.legacy(
+            "placeholder",
+            importance=0.8,
+            importance_source="hint",
+            importance_confirmed_by="*",
+        )
+        self.legacy("ambiguous", "unknown", protected=True)
+        self.put(
+            "_audit.jsonl",
+            b'{"op":"add","t":51,"id":"cross","session":"actual"}\n'
+            b'{"op":"add","t":52,"id":"clash","session":"unattributed","actor":"other"}\n'
+            b'{"op":"add","t":53,"id":"mismatch","immutable":true}\n',
+        )
+        args = ("--inherit-protection", "preserve", "--missing-session", "current")
+        self.invoke("draft-self", *args, "--protection-source", "0" * 64, code=2)
+        self.invoke("draft-self", "--missing-session", "*", code=2)
+        draft = self.invoke("draft-self", *args)
+        self.assertEqual(draft["proposed"], 3)
+        original = json.loads(self.approval.read_bytes())
+        members = {i["members"][0]["id"]: i for i in original["items"]}
+        self.assertEqual(members.keys(), {"p", "child", "no"})
+        self.assertEqual(
+            self.plan_self(confirm_inheritance=True)[1]["status"], "PLANNED"
+        )
+        for change in (
+            dict(retention="retained"),
+            dict(retention="ordinary", protection_ref=None),
+            dict(audit_placeholder=True, missing_session_ref="other"),
+        ):
+            revised = dict(members["p"], safeguards=members["p"]["safeguards"] | change)
+            form = dict(original, items=[revised])
+            self.approval.write_text(json.dumps(form), encoding="utf8")
+            self.assertIsNone(self.plan_self(confirm_inheritance=True)[0])
+        for ref in (
+            "secret",
+            "grant",
+            "identity",
+            "wild",
+            "untrusted",
+            "clash",
+            "cross",
+            "bad",
+            "mismatch",
+            "placeholder",
+            "ambiguous",
+            "inactive",
+            "claimed",
+        ):
+            row = next(
+                row for row in self.rows if row["path"] == "knowledge/" + ref + ".md"
+            )
+            injected = dict(members["p"], members=[dict(id=ref, sha256=row["sha256"])])
+            self.approval.write_text(
+                json.dumps(dict(original, items=[members["no"], injected])),
+                encoding="utf8",
+            )
+            self.assertIsNone(self.plan_self(confirm_inheritance=True)[0], ref)
+        self.approval.write_text(
+            json.dumps(dict(original, items=[members["child"]])), encoding="utf8"
+        )
+        self.assertEqual(
+            self.plan_self(confirm_inheritance=True)[1]["holds"], {"dependent_hold": 1}
+        )
+        self.assertFalse(self.account.search()["hits"])
+
+    def test_missing_catalog(self):
+        """功能名：第四版在缺目录时暂停。适用条件：持有人已逐组确认的旧库副本。
+        子功能：先检查索引与原件能否同行，拒绝无提示导入和格式升级。不适用条件：自动取得整户维护权。
+        """
+        self.legacy("old", immutable=True)
+        with closing(sqlite3.connect(self.home / record_store.FILE)) as db:
+            db.execute("DROP INDEX by_legacy_term")
+        self.invoke("draft-self", "--inherit-protection", "keep")
+        result = self.invoke("dry-run", "--confirm-inheritance", code=2)
+        self.assertEqual(result["status"], "DEFER")
+        self.assertEqual(result["legacy_index"], "rebuild_required")
+        self.assertNotIn("ticket", result)
+        self.assertFalse(self.account.search()["hits"])
+        with closing(sqlite3.connect(self.home / record_store.FILE)) as db:
+            self.assertEqual(
+                db.execute("SELECT format FROM vault").fetchone()[0],
+                record_store.FORMAT,
+            )

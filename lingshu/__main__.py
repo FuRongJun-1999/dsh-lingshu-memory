@@ -89,7 +89,7 @@ def parser():
     ):
         item = kinds.add_parser(kind, description=title, help=title, allow_abbrev=False)
         modes = ("plan", "apply", "verify")
-        item.add_argument("mode", choices=modes + ("index",) if kind == "personal" else modes)
+        item.add_argument("mode", choices=modes + ("index",))
         item.add_argument(
             "--home", required=True, type=Path, help="停写后工作副本的本机绝对目录"
         )

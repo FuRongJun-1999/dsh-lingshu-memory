@@ -4,7 +4,8 @@ from hashlib import sha256
 
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check
-from . import record_buckets, record_documents, record_terms
+from ..kernel.records import retention_of
+from . import record_buckets, record_cues, record_documents, record_terms
 from .record_store import FORMAT, folded, has_state, identity_of, transaction
 
 
@@ -15,6 +16,7 @@ def _source(db, row):
     不适用条件：从展示文本重造原始字节。
     """
     ident = identity_of(row)
+    raw = None
     if ident["origin"] == "legacy":
         check(
             row["run"] is not None
@@ -22,7 +24,7 @@ def _source(db, row):
             and digest(loads(row["plan"])) == row["run"],
             "source",
         )
-        record_documents.source(db, ident, row["original"])
+        raw = record_documents.source(db, ident, row["original"])
     else:
         check(
             ident["origin"] == "recorded"
@@ -30,7 +32,7 @@ def _source(db, row):
             and row["run"] is None,
             "origin",
         )
-    return ident
+    return ident, raw
 
 
 def _revision(db, row, ident, previous, pointer):
@@ -54,6 +56,8 @@ def _revision(db, row, ident, previous, pointer):
     )
     first = "import" if ident["origin"] == "legacy" else "add"
     action = event["action"]
+    if retention_of(ident) == "immutable":
+        check(db.guarded and action != "edit", "integrity")
     check(
         action == first
         if previous is None
@@ -89,8 +93,12 @@ def _inspect(db, account, *, rebuild=False, converting=False):
     routes_ready = had_routes and record_buckets.ready(db)
     route_columns = ("," + ",".join(record_buckets.COLUMNS)) if had_routes else ""
     stale_routes = 0
+    had_cues = record_cues.installed(db)
+    stale_cues = int(had_cues and not record_cues.ready(db))
+    legacy_count = 0
     if rebuild:
         record_buckets.install(db)
+        record_cues.reset(db)
     had_column = has_state(db)
     had_index = any(
         x[1] == "by_state" for x in db.execute("PRAGMA index_list(revisions)")
@@ -104,7 +112,13 @@ def _inspect(db, account, *, rebuild=False, converting=False):
     )
     for doc in docs:
         records += 1
-        ident = _source(db, doc)
+        ident, raw = _source(db, doc)
+        if raw is not None:
+            legacy_count += 1
+            if rebuild:
+                record_cues.store(db, ident, raw, rebuild=True)
+            elif not had_cues or not record_cues.aligned(db, ident, raw):
+                stale_cues += 1
         check(ident["account"] == account.actor.account, "account")
         previous = pointer = None
         known = closed = False
@@ -169,9 +183,13 @@ def _inspect(db, account, *, rebuild=False, converting=False):
         db.execute("CREATE INDEX IF NOT EXISTS by_state ON revisions(state,seq DESC)")
         db.execute("REINDEX by_state")
         record_terms.rebuild(db)
-        check(record_buckets.ready(db), "integrity")
+        check(record_buckets.ready(db) and record_cues.ready(db), "integrity")
+    if had_cues and not rebuild:
+        found = db.execute("SELECT count(*) FROM legacy_cues_v1").fetchone()[0]
+        stale_cues = max(stale_cues, abs(found - legacy_count))
     clean = (
-        had_column
+        not stale_cues
+        and had_column
         and had_index
         and not (stale_rows or stale_heads)
         and (not had_routes or (routes_ready and not stale_routes))
@@ -195,6 +213,13 @@ def _inspect(db, account, *, rebuild=False, converting=False):
             else "stale"
         ),
         stale_buckets=stale_routes,
+        legacy_index="rebuilt"
+        if rebuild
+        else "missing"
+        if not had_cues
+        else "stale"
+        if stale_cues
+        else "ready",
     )
 
 
@@ -239,15 +264,16 @@ def _fingerprint(db, actor):
 def migrate(account, mode, expected=None):
     """功能名：将独立工作副本升级为 Markdown 受管库。
     适用条件：同一授权版的整户维护者。
-    子功能：预演、按摘要提交、逐件复验。中断后可用同一摘要继续，只复用逐字匹配的原件。
+    子功能：预演、按摘要提交、重建目录、逐件复验。中断后可用同一摘要继续，只复用逐字匹配的原件。
     不适用条件：自动迁入旧影子库、开放新读者、恢复已撤回内容或自动切换现役宿主。
     """
     check(
-        mode in ("plan", "apply", "verify") and (mode == "plan") == (expected is None),
+        mode in ("plan", "apply", "verify", "index")
+        and (mode == "plan") == (expected is None),
         "mode",
     )
     with transaction(
-        account.home, account.actor, writing=mode == "apply", upgrading=True
+        account.home, account.actor, writing=mode in ("apply", "index"), upgrading=True
     ) as (db, _):
         before = _inspect(db, account)
         check(not before["stale_heads"], "missing_head")
@@ -255,6 +281,11 @@ def migrate(account, mode, expected=None):
         check(counts["versions"] == before["revisions"], "integrity")
         check(mode == "plan" or stamp == expected, "stale_snapshot")
         written = 0
+        if mode == "index":
+            check(db.markdown, "markdown_upgrade_required")
+            _inspect(db, account, rebuild=True)
+            before = _inspect(db, account)
+            check(_fingerprint(db, account.actor) == (stamp, counts), "mismatch")
         if mode == "apply" and not db.markdown:
             _inspect(db, account, rebuild=True, converting=True)
             written = before["documents"]
@@ -267,6 +298,7 @@ def migrate(account, mode, expected=None):
             markdown=db.markdown,
             ticket=stamp,
             written=written,
+            legacy_index=before["legacy_index"],
             records=before["records"],
             revisions=before["revisions"],
             documents=before["documents"],

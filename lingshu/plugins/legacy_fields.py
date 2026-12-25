@@ -7,7 +7,7 @@ import math
 import re
 from collections import Counter
 
-from ..kernel.model import check
+from ..kernel.legacy_header import field_lines, parse_header as parse_header
 from . import graph_format
 
 ACTIVE = ("knowledge", "contextual", "structural")
@@ -137,30 +137,6 @@ def disposition(layer):
     return "unclassified_defer"
 
 
-def _lines(raw):
-    """功能名：按旧节点逐行还原头部。适用条件：UTF-8 和 JSON 单行字段。
-    子功能：只解析首个完整闭合头，保留空值，拒绝重复键、非标准值和未闭合头。
-    不适用条件：把异常值猜作文本、读取正文或打开字段指向的文件。
-    """
-    front, sep, _ = raw.replace(b"\r\n", b"\n").partition(b"\n---\n")
-    check(sep, "header")
-    lines = front.decode("utf-8-sig").split("\n")
-    check(len(lines) > 1 and lines[0] == "---", "header")
-    values = {}
-    for line in lines[1:]:
-        name, colon, value = line.partition(":")
-        check(colon and name.strip() == name and name and name not in values, "field")
-        values[name] = value
-    return values
-
-
-def parse_header(raw):
-    """功能名：严格读取旧节点头。适用条件：完整原件或包含完整头的前缀。
-    子功能：逐个复核所有值，拒绝任何不可表示项。不适用条件：修复或替换原值。
-    """
-    return {k: graph_format.decode(v) for k, v in _lines(raw).items()}
-
-
 def _nonfinite(value):
     """功能名：区分非有限数值。适用条件：严格解析已经失败的单个字段。
     子功能：仅供诊断计数，覆盖子对象和数组。不适用条件：取值、归一化或授权。
@@ -181,7 +157,7 @@ def _partial(raw):
     """
     stats, flags = Counter(header_defer=1), Counter()
     try:
-        pairs = _lines(raw)
+        pairs = field_lines(raw)
     except ValueError:
         return stats, Counter(), flags
     for name, value in pairs.items():
