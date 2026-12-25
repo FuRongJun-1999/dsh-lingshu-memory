@@ -1,6 +1,8 @@
 """本机个人库模板：新会话共享获准的个人原件，不继承原会话权限。"""
 
 from hashlib import sha256
+from contextlib import closing
+import sqlite3
 import time
 import unittest
 from pathlib import Path
@@ -8,7 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from lingshu.adapters import dsh_binding, dsh_personal, originals
-from lingshu.dsh_diary import dispatch
+from lingshu.dsh_diary import _index, dispatch
 from lingshu.adapters.local_authority import LocalAuthority
 from lingshu.adapters.records import Records
 from lingshu.kernel.ledger import canonical
@@ -422,3 +424,183 @@ class PersonalTests(unittest.TestCase):
         leaf.write_bytes(leaf.read_bytes()[:-1])
         with self.assertRaises(Rejected):
             dispatch(exact)
+
+    def test_conditional_recall(self):
+        """功能名：按组合线索找原话。适用条件：同一短句。
+        子功能：核对旧话题词表、必要词、否定及边界。不适用条件：自由语义理解。"""
+        req = self.diary()
+        body = "要是下暴雨，就把木棉排练改到周六。"
+        samples = [
+            body,
+            "天气预报有大雨。木棉排练在室内。",
+            "排练另行通知。",
+            "主要是今天下雨。",
+            "只要求按时到场。",
+            "假如断了电，机房需要检查。",
+            "只要网络中断，展台就暂停。",
+            "倘若停电，演出延期。",
+        ]
+        dispatch(dict(req, rows=[message(i, s) for i, s in enumerate(samples, 1)]))
+        for query, index in (
+            ("下雨天排练", 0),
+            ("暴雨排练", 0),
+            ("雨天 木棉排练", 0),
+            ("停电机房", 5),
+            ("断网展台", 6),
+            ("断电演出", 7),
+        ):
+            hits = dispatch(dict(req, args={"query": query}))["hits"]
+            self.assertEqual([h["text"] for h in hits], [samples[index]], query)
+            self.assertEqual(hits[0]["conditions"], [samples[index]])
+            self.assertEqual(hits[0]["matched_by"], "association")
+            self.assertEqual(hits[0]["use"], "reference_only")
+        for q in ("主要是", "只要求"):
+            self.assertFalse(
+                dispatch(dict(req, args={"query": q}))["hits"][0]["conditions"]
+            )
+        for q in ("下雨天室内", "下雨天演出", "下雨天不排练", "小雨排练"):
+            self.assertFalse(dispatch(dict(req, args={"query": q}))["hits"])
+
+    def test_diary_projection_upgrade(self):
+        """功能名：升级旧派生列。适用条件：未登记版本的首版日记。
+        子功能：核对编号、位置、原件字节、跨窗、增量及损坏回退。不适用条件：忽略旧完整性。"""
+        req = self.diary()
+        rows = [
+            message(1, "要是下暴雨，就把木棉排练改到周六。"),
+            message(2, "好", "assistant"),
+        ]
+        with (
+            patch("lingshu.dsh_diary._upgrade"),
+            patch(
+                "lingshu.dsh_diary._index", side_effect=lambda *a: _index(*a, version=1)
+            ),
+        ):
+            dispatch(dict(req, rows=rows))
+        originals_before = {
+            p: p.read_bytes() for p in (self.home / "originals").rglob("*.md")
+        }
+        with closing(sqlite3.connect(self.home / "managed.sqlite3")) as db:
+            db.execute("DROP TABLE dsh_filing")
+            prior = db.execute("SELECT * FROM dsh_occurrence ORDER BY seq").fetchall()
+            old = db.execute(
+                "SELECT summary FROM dsh_scene WHERE role='user'"
+            ).fetchone()[0]
+            self.assertNotIn("条件待核", old)
+            db.execute("UPDATE dsh_scene SET summary='{}' WHERE role='user'")
+            db.commit()
+            with self.assertRaises(Rejected):
+                dispatch(dict(req, rows=rows))
+            db.execute("UPDATE dsh_scene SET summary=? WHERE role='user'", (old,))
+            db.commit()
+            with self.assertRaises(Rejected):
+                dispatch(dict(req, rows=[rows[0], message(2, "改写", "assistant")]))
+            self.assertEqual(
+                db.execute(
+                    "SELECT summary FROM dsh_scene WHERE role='user'"
+                ).fetchone()[0],
+                old,
+            )
+            self.assertEqual(dispatch(dict(req, rows=rows))["added"], 0)
+            self.assertEqual(
+                db.execute("SELECT * FROM dsh_occurrence ORDER BY seq").fetchall(),
+                prior,
+            )
+            self.assertEqual(
+                originals_before,
+                {p: p.read_bytes() for p in (self.home / "originals").rglob("*.md")},
+            )
+            hit = dispatch(
+                dict(req, session="other-window", args={"id": prior[0][-1]})
+            )["hits"][0]
+            self.assertEqual(hit["conditions"], [rows[0]["text"]])
+            self.assertEqual(hit["verification"], "unverified")
+            with patch.object(originals, "read", side_effect=AssertionError):
+                self.assertEqual(dispatch(dict(req, rows=rows))["added"], 0)
+            self.assertEqual(
+                dispatch(dict(req, rows=rows + [message(3, rows[0]["text"])]))["added"],
+                1,
+            )
+            db.execute("UPDATE dsh_filing SET version=99")
+            db.commit()
+            with self.assertRaises(Rejected):
+                dispatch(dict(req, rows=rows + [message(3, rows[0]["text"])]))
+
+    def test_diary_cancel_candidate(self):
+        """功能名：双向回查省略宾语的取消。适用条件：相邻用户原话。
+        子功能：核对时间窗、角色、待核标记和邻文损坏。不适用条件：自动结案。"""
+        req = self.diary()
+        rows = [
+            message(1, "木棉排练改到周四。"),
+            message(2, "收到", "assistant"),
+            message(3, "临时取消，日期待定。"),
+        ]
+        rows[2]["time"] = rows[0]["time"] + 1500000
+        dispatch(dict(req, rows=rows))
+        prior = dispatch(dict(req, args={"query": "木棉"}))["hits"][0]
+        self.assertEqual(prior["related"]["relation"], "possible_cancellation")
+        change = dispatch(dict(req, args={"query": "临时取消"}))["hits"][0]
+        self.assertEqual(change["change_hint"], "cancel_candidate")
+        self.assertEqual(change["related"]["text"], rows[0]["text"])
+        self.assertEqual(change["related"]["use"], "reference_only")
+        leaf = next(
+            p
+            for p in (self.home / "originals/diary").rglob("*.md")
+            if p.read_bytes().endswith(rows[2]["text"].encode())
+        )
+        leaf.write_bytes(leaf.read_bytes()[:-1])
+        with self.assertRaises(Rejected):
+            dispatch(dict(req, args={"id": prior["id"]}))
+
+    def test_diary_uncertain_cancel(self):
+        """功能名：限制相邻候选。适用条件：否定、提问、多义、超时和角色变化。
+        子功能：禁止越界联结和把否认当取消。不适用条件：完整事件推理。"""
+        req = self.diary()
+        rows = [
+            message(1, "周四有排练和会议。"),
+            message(2, "临时取消。"),
+            message(3, "是否取消？"),
+            message(4, "没有取消。"),
+            message(5, "周五会议。"),
+            message(6, "取消。"),
+            message(7, "周三演出。"),
+            message(8, "临时取消！", "assistant"),
+        ]
+        for r in rows[5:]:
+            r["time"] += 1500000
+        dispatch(dict(req, rows=rows))
+        hits = dispatch(dict(req, args={"query": "取消"}))["hits"]
+        self.assertEqual(len(hits), 5)
+        for hit in hits:
+            self.assertNotIn("related", hit)
+            if hit["seq"] in (3, 4):
+                self.assertNotIn(hit["change_hint"], ("cancel", "cancel_candidate"))
+
+    def test_diary_retrieval_limits(self):
+        """功能名：核对长文和分页。适用条件：多次命中和折叠后码点变化。
+        子功能：组合命中回读尾部、逐页拼回、直述优先。不适用条件：假定摘要包含全文。"""
+        req = self.diary()
+        body = "ß" * 4500 + "🌲要是有大雨，木棉排练延期。"
+        rows = [message(1, body)] + [message(i, f"场馆{i}号") for i in range(2, 8)]
+        dispatch(dict(req, rows=rows))
+        hit = dispatch(dict(req, args={"query": "下雨天排练"}))["hits"][0]
+        self.assertIn("木棉排练", hit["text"])
+        self.assertEqual(hit["condition_status"], "unknown")
+        text = ""
+        while len(text) < len(body):
+            part = dispatch(dict(req, args={"id": hit["id"], "offset": len(text)}))[
+                "hits"
+            ][0]
+            self.assertTrue(0 < len(part["text"]) <= 1600)
+            text += part["text"]
+        self.assertEqual(text, body)
+        items = dispatch(dict(req, args={"query": "场馆"}))
+        self.assertTrue(items["truncated"])
+        self.assertEqual([x["seq"] for x in items["hits"]], [7, 6, 5, 4, 3])
+        dispatch(dict(req, rows=rows + [message(8, "下雨天排练另行通知。")]))
+        self.assertEqual(
+            [
+                h["seq"]
+                for h in dispatch(dict(req, args={"query": "下雨天排练"}))["hits"]
+            ],
+            [8],
+        )

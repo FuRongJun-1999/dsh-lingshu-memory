@@ -10,7 +10,8 @@ from .adapters.issued_access import load_policy
 from .adapters.record_store import folded, transaction
 from .kernel.ledger import canonical, digest, loads
 from .kernel.model import check, text
-from .plugins.scene_filing import describe
+from .plugins.scene_filing import describe, event_cue
+from .plugins.scene_query import SceneQuery
 
 MAX_REQUEST = 64 * 1024 * 1024
 SHA = re.compile("[0-9a-f]{64}")
@@ -20,6 +21,8 @@ def _setup(db):
     """功能名：登记情景。适用条件：获准的首次导入。
     子功能：分离去重后的文字及每次出现的位置，约束同位置的唯一性。
     不适用条件：通用知识、已核验索引、自我或其他来源的共享记录。"""
+    db.execute("""CREATE TABLE IF NOT EXISTS dsh_filing(
+        scope TEXT PRIMARY KEY, version INTEGER NOT NULL) WITHOUT ROWID""")
     db.execute("""CREATE TABLE IF NOT EXISTS dsh_scene(
         scope TEXT, id TEXT, role TEXT, parts TEXT, summary TEXT, folded TEXT,
         PRIMARY KEY(scope,id)) WITHOUT ROWID""")
@@ -29,10 +32,10 @@ def _setup(db):
         FOREIGN KEY(scope,id) REFERENCES dsh_scene(scope,id)) WITHOUT ROWID""")
 
 
-def _index(scope, role, body):
+def _index(scope, role, body, *, version=2):
     """功能名：构造可复算的情景索引。适用条件：同一主体、执行人和会话。
     子功能：给相同发言去重，线索可检索，保留原文。不适用条件：相似即合并或跨角色背书。"""
-    summary = describe(role, body)
+    summary = describe(role, body, version=version)
     fields = [
         summary["summary"],
         summary["function_name"],
@@ -79,6 +82,26 @@ def _put(db, scope, row):
     return rid, fresh
 
 
+def _upgrade(db, scope, prior):
+    """功能名：按来源升级整理规则。适用条件：宿主已批准该来源，处于导入事务。
+    子功能：按旧算法复验每份原件及派生列，再更新摘要和索引。失败时连同本轮追加一并回退。
+    不适用条件：用重新提取掩盖损坏、改动编号或核验状态、跨来源批量升级。"""
+    version = db.execute(
+        "SELECT version FROM dsh_filing WHERE scope=?", (scope,)
+    ).fetchone()
+    if version:
+        check(version[0] == 2, "integrity")
+        return
+    for rid in {row["id"] for row in prior}:
+        body, role, _ = _read(db, scope, rid, version=1)
+        _, summary, index = _index(scope, role, body)
+        db.execute(
+            "UPDATE dsh_scene SET summary=?, folded=? WHERE scope=? AND id=?",
+            (summary, index, scope, rid),
+        )
+    db.execute("INSERT INTO dsh_filing VALUES(?,2)", (scope,))
+
+
 def _ingest(db, scope, rows):
     """功能名：全量对账和增量登记。适用条件：持有人明确批准整份来源。
     子功能：检查顺序、摘要、历史前缀及完整性，追加遗漏项，返回新增和总量。
@@ -90,6 +113,7 @@ def _ingest(db, scope, rows):
         (scope,),
     ).fetchall()
     check(len(prior) <= len(rows), "history_changed")
+    _upgrade(db, scope, prior)
     seen = {}
     new = size = 0
     last = (-1, -1)
@@ -135,7 +159,7 @@ def _ingest(db, scope, rows):
     )
 
 
-def _read(db, scope, rid):
+def _read(db, scope, rid, *, version=2):
     """功能名：交付前复核。适用条件：已获准来源中的命中。
     子功能：读取所需原件，重建标题线索及内容键，检测原文或投影偏差。
     不适用条件：直接把检索列当作原件。"""
@@ -150,10 +174,69 @@ def _read(db, scope, rid):
         for key, offset in parts
     )
     check(
-        _index(scope, row["role"], body) == (rid, row["summary"], row["folded"]),
+        _index(scope, row["role"], body, version=version)
+        == (rid, row["summary"], row["folded"]),
         "integrity",
     )
     return body, row["role"], loads(row["summary"])
+
+
+def _codepoint(body, offset):
+    """功能名：还原码点。适用条件：大小写折叠改变长度。
+    子功能：定位原文偏移。不适用条件：按字节切割。"""
+    for i, char in enumerate(body):
+        offset -= len(char.casefold())
+        if offset < 0:
+            return i
+    return len(body)
+
+
+def _neighbor(db, row, summary, original):
+    """功能名：相邻取消待核。适用条件：同来源、用户单块发言、间隔不超过二十五分钟。
+    子功能：按实际出现位置双向查找，复核邻文，返回待核引文。跳过重复答复和多事项歧义。
+    不适用条件：用先后次序确认归属，替用户取消、撤回或修改知识。"""
+    backward = summary["change_hint"] == "cancel_candidate"
+    if not backward and not event_cue(summary, original):
+        return None
+    scope, seq = row["scope"], row["seq"]
+    if row["block"] or row["repeats"] != 1:
+        return None
+    op, order = ("<", "DESC") if backward else (">", "ASC")
+    nearest = db.execute(
+        f"""SELECT o.* FROM dsh_occurrence o JOIN dsh_scene s USING(scope,id)
+        WHERE o.scope=? AND s.role='user' AND o.seq {op} ?
+        ORDER BY o.seq {order},o.block LIMIT 1""",
+        (scope, seq),
+    ).fetchone()
+    if not nearest or nearest["block"]:
+        return None
+    elapsed = (row["at"] - nearest["at"]) * (1 if backward else -1)
+    if (
+        not 0 <= elapsed <= 1500000
+        or db.execute(
+            "SELECT 1 FROM dsh_occurrence WHERE scope=? AND seq IN (?,?) AND block<>0",
+            (scope, seq, nearest["seq"]),
+        ).fetchone()
+    ):
+        return None
+    body, role, other = _read(db, scope, nearest["id"])
+    if backward:
+        if not event_cue(other, body):
+            return None
+    elif other["change_hint"] != "cancel_candidate":
+        return None
+    return dict(
+        relation="possible_target" if backward else "possible_cancellation",
+        verification="unverified",
+        use="reference_only",
+        role=role,
+        seq=nearest["seq"],
+        block=nearest["block"],
+        time=nearest["at"],
+        sha256=sha256(body.encode()).hexdigest(),
+        text=body[:240],
+        partial=len(body) > 240,
+    )
 
 
 def _find(db, sources, args):
@@ -174,15 +257,26 @@ def _find(db, sources, args):
         check(type(args["id"]) is str and SHA.fullmatch(args["id"]), "id")
         clause, param = "s.id=?", args["id"]
     slots = ",".join("?" for _ in sources)
-    rows = db.execute(
-        f"""WITH ranked AS (
+    sql = """WITH ranked AS (
         SELECT o.*, count(*) OVER(PARTITION BY o.scope,o.id) AS repeats,
         row_number() OVER(PARTITION BY o.scope,o.id ORDER BY seq DESC,block DESC) AS rank
         FROM dsh_occurrence o JOIN dsh_scene s USING(scope,id)
-        WHERE o.scope IN ({slots}) AND {clause})
-        SELECT * FROM ranked WHERE rank=1 ORDER BY at DESC,seq DESC,block DESC,id LIMIT 6""",
-        (*sources, param),
-    ).fetchall()
+        WHERE o.scope IN ({}) AND {})
+        SELECT * FROM ranked WHERE rank=1 ORDER BY at DESC,seq DESC,block DESC,id LIMIT 6"""
+    rows = db.execute(sql.format(slots, clause), (*sources, param)).fetchall()
+    route = "literal" if query else "id"
+    if query and not rows:
+        plan = SceneQuery(query)
+        if plan.patterns:
+            # 只匹配原话部分，不能把编目字段与正文拼成一句。先以固定词缩小候选。
+            db.create_function(
+                "scene_position", 1, lambda value: plan.locate(value.partition("\n")[2])
+            )
+            fallback = "CASE WHEN instr(s.folded, ?) THEN scene_position(s.folded)>=0 ELSE 0 END"
+            rows = db.execute(
+                sql.format(slots, fallback), (*sources, plan.anchor)
+            ).fetchall()
+            route = "association"
     hits = []
     for row in rows[:5]:
         scope, rid = row["scope"], row["id"]
@@ -190,12 +284,24 @@ def _find(db, sources, args):
         check(offset < len(body), "offset")
         if query:
             # 长文命中尽量把证据放在窗口中心；别名命中时保留开头。
-            offset = max(0, body.find(query) - 100)
+            folded_body = body.casefold()
+            pos = (
+                plan.locate(folded_body)
+                if route == "association"
+                else folded_body.find(param)
+            )
+            if route == "association":
+                check(pos >= 0, "integrity")
+            if len(body) != len(folded_body) and pos > 0:
+                pos = _codepoint(body, pos)
+            offset = max(0, pos - 100)
         end = min(len(body), offset + (320 if query else 1600))
         hits.append(
             dict(
                 id=rid,
                 source=sources[scope],
+                matched_by=route,
+                filing_version=2,
                 role=role,
                 seq=row["seq"],
                 block=row["block"],
@@ -212,6 +318,10 @@ def _find(db, sources, args):
                 text=body[offset:end],
             )
         )
+        if role == "user":
+            link = _neighbor(db, row, summary, body)
+            if link:
+                hits[-1]["related"] = link
     return dict(hits=hits, truncated=len(rows) > 5, time_unit="unix_ms")
 
 
