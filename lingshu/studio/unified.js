@@ -38,6 +38,11 @@ function empty() {
 }
 // 功能名：清理页面上下文。适用条件：切库或异常。子功能：清空查询和票据。不适用条件：撤销授权。
 function clearPage() {
+  dismiss();
+  rights={};
+  lastProposal=null;
+  $('tools').hidden=$('create').hidden=$('receipt').hidden=true;
+  document.querySelector('.badge').textContent='仅限本机 · 只读';
   empty();
   $('scope').replaceChildren();
   $('identity').replaceChildren();
@@ -49,13 +54,13 @@ function lock(text) {
   clearPage();
   status(text, true);
   closed = true;
-  document.querySelectorAll('button,input,select').forEach(el => el.disabled=true);
+  document.querySelectorAll('button,input,select,textarea').forEach(el => el.disabled=true);
 }
 // 功能名：串行查阅。适用条件：同一窗口。子功能：失效立即清屏，禁止把旧响应画到新窗口。不适用条件：重试写入。
 async function run(fn) {
   if (busy || closed) return;
   busy = true;
-  document.querySelectorAll('button,input,select').forEach(el=>el.disabled=true);
+  document.querySelectorAll('button,input,select,textarea').forEach(el=>el.disabled=true);
   try { await fn(); }
   catch (e) {
     clearPage();
@@ -66,7 +71,7 @@ async function run(fn) {
         : '无法核对条件、原件或授权。已清空结果，请检查后重新选择记忆库。',true);
     }
   } finally {
-    if (!closed) document.querySelectorAll('button,input,select').forEach(el=>el.disabled=false);
+    if (!closed) document.querySelectorAll('button,input,select,textarea').forEach(el=>el.disabled=false);
     busy = false;
   }
 }
@@ -88,6 +93,10 @@ async function choose(which) {
   for (const k of ['personal','managed']) $(k).setAttribute('aria-pressed',String(k===source));
   const info=await call('open');
   ticket=info.ticket;
+  rights=info.rights;
+  $('tools').hidden=info.readonly;
+  $('create').hidden=!Object.values(rights).some(v=>v.includes('write'));
+  if(!info.readonly) document.querySelector('.badge').textContent='仅限本机 · 持有人确认';
   $('identity').textContent='持有人 '+info.operator+'　·　主体 '+info.subject+'　·　会话 '+info.session+
     (personal ? '　·　项目 '+info.project : '　·　账户 '+info.account);
   $('scope').add(new Option('全部已授权范围',''));
@@ -119,7 +128,7 @@ async function detail(ref, original=false) {
   const target=$('detail');
   target.replaceChildren();
   $('history').replaceChildren();
-  const {item,material}=await call('get', original ? {ref,original} : {ref});
+  const {item,material,allowed=[]}=await call('get', original ? {ref,original} : {ref});
   badge(target,item);
   add(target,'h3',item.title || '旧库原件');
   add(target,'pre',item.content);
@@ -158,6 +167,7 @@ async function detail(ref, original=false) {
   add(meta,'small',label+' · '+bytes.size+' 字节 · SHA-256 '+bytes.sha256);
   add(meta,'small','摘要用于核对字节是否一致。能否采信，请查看本版依据和审阅状态。');
   target.append(meta);
+  for(const action of allowed) button(target,nameOf(action),()=>compose(action,ref,item));
   if(original) button(target,'返回受管记录',()=>detail(ref));
   button(target,source==='personal'?'查看订正与变化链':'查看版本历史',()=>versions(ref));
   if(innerWidth<760) target.scrollIntoView({block:'start'});
@@ -224,6 +234,132 @@ document.querySelector('form').onsubmit=e=>{
     await search();
   });
 };
+let rights={}, lastProposal;
+const effects={personal_entry:'仅记入个人库，条件尚不完整，不视为已核验。',unverified:'保存后为未核验，仅供查证。原核准不沿用。',verified:'核准只针对下方版本。后续订正需重新核验。'};
+// 功能名：清空审批窗口。适用条件：退出、拒绝或切库。子功能：移除输入和原文。不适用条件：撤销提交。
+function dismiss() {
+  $('editor').close();
+  $('editor').replaceChildren();
+}
+// 功能名：打开独立步骤。适用条件：持有人编辑模式。子功能：标明库、步骤和主体。不适用条件：切换身份。
+function step(title, caption) {
+  const box=$('editor');
+  box.replaceChildren();
+  add(box,'small',(source==='personal'?'个人库':'受管库')+'　/　'+caption,'crumb');
+  add(box,'h2',title).id='stepTitle';
+  if(!box.open) box.showModal();
+  box.scrollTop=0;
+  return box;
+}
+// 功能名：填写变更。适用条件：窗口允许的动作。子功能：区分个人事件、受管范围和复核材料。不适用条件：直接提交。
+function compose(action, ref, item) {
+  const box=step(nameOf(action)+'记忆','1 填写　·　2 核对　·　3 回执');
+  const edit=action==='edit', personal=source==='personal';
+  const fields={};
+  // 功能名：添加必填项。适用条件：固定字段。子功能：限制长度并关联标签。不适用条件：替代后端检查。
+  function field(key, label, max, options) {
+    const wrap=add(box,'label',label);
+    const el=add(wrap,options?'select':max>512?'textarea':'input','');
+    if(options) for(const k of options) el.add(new Option(key==='scope'?scopeOf(k):nameOf(k),k));
+    else {
+      el.maxLength=max;
+      el.autocomplete='off';
+      if(edit) el.value=item[key];
+    }
+    el.id='entry-'+key;
+    el.required=true;
+    fields[key]=el;
+  }
+  if(action==='add') {
+    if(personal) field('event','所属事件',96);
+    else field('scope','写入范围',0,Object.keys(rights).filter(s=>rights[s].includes('write')));
+    field('part','分类',0,['diary','library','contacts']);
+  } else add(box,'p',item.title+' · '+(personal?item.event:scopeOf(item.scope)));
+  if(action==='add'||edit) {
+    field('title','标题',96);
+    field('content','正文',16000);
+    add(box,'small',personal?'作为本人自述记账。订正保留原事件和发生时间。':'保存后仍需单独核验。');
+  } else {
+    add(box,'pre',item.content);
+    field('basis',action==='verify'?'核验依据':'重开原因',1024);
+    if(action==='verify') field('evidence','独立证据出处',512);
+  }
+  const bar=add(box,'div','','bar');
+  const warning=add(box,'p','','error');
+  button(bar,'取消',dismiss);
+  button(bar,'预览差异',async()=>{
+    const args=ref?{action,ref}:{action};
+    for(const [k,el] of Object.entries(fields)) {
+      el.disabled=false;
+      if(!el.reportValidity()||!el.value.trim()) {el.focus();return;}
+      args[k]=edit && el.value===item[k].replace(/\r\n?/g,'\n') ? item[k] : el.value;
+      el.disabled=true;
+    }
+    if(edit && args.title===item.title && args.content===item.content) {
+      warning.textContent='请修改标题或正文后再预览。';
+      return;
+    }
+    preview(await call('propose',args));
+  }).className='primary';
+}
+// 功能名：核对冻结版本。适用条件：服务端返回完整候选。子功能：并列前后内容与核验后果。不适用条件：修改待批正文。
+function preview(d) {
+  const box=step('核对'+nameOf(d.action)+'内容','1 填写　·　2 核对　·　3 回执');
+  add(box,'p',[scopeOf(d.scope),nameOf(d.part),d.event].filter(Boolean).join('　·　'));
+  add(box,'p',effects[d.effect],'notice');
+  const pair=add(box,'div','','pair');
+  if(d.before) {
+    const old=add(pair,'section','');
+    add(old,'small','当前版本　'+nameOf(d.before.verification||''));
+    add(old,'strong',d.before.title);
+    add(old,'pre',d.before.content);
+    add(old,'small','版本 '+d.before.version);
+  }
+  const next=add(pair,'section','');
+  if(d.after.content) {
+    add(next,'small','待保存');
+    add(next,'strong',d.after.title);
+    add(next,'pre',d.after.content);
+  } else {
+    add(next,'small',d.action==='verify'?'核验依据':'重开原因');
+    add(next,'pre',d.after.basis);
+    if(d.after.evidence) add(next,'p','出处　'+d.after.evidence);
+  }
+  add(box,'small','仅本次预览有效。五分钟内确认，驳回不会写入。');
+  const bar=add(box,'div','','bar');
+  for(const choice of ['reject','approve']) {
+    const b=button(bar,choice==='reject'?'驳回':'确认'+nameOf(d.action),async()=>{
+      const data=await call('decide',{proposal:d.proposal,decision:choice});
+      empty();
+      query=null;
+      lastProposal=d.proposal;
+      $('receipt').hidden=false;
+      showReceipt(data.receipt);
+    });
+    if(choice==='approve') b.className='primary';
+  }
+}
+// 功能名：展示本次裁定。适用条件：当前窗口的最近回执。子功能：区分记账与核准。不适用条件：代替重新读取。
+function showReceipt(r) {
+  const ok=r.decision==='approve';
+  const title=ok?nameOf(r.action)+'已完成':'已驳回，未写入';
+  const box=step(title,'3 操作回执');
+  status(title+'。需要查看当前状态时请重新查找。');
+  if(ok) {
+    add(box,'p',effects[r.committed_state],'notice');
+    add(box,'small','记录　'+r.id);
+    add(box,'small','版本　'+r.version);
+  }
+  add(box,'small','提案　'+r.proposal);
+  add(box,'small','在当前窗口保留最近一张回执，切换记忆库后清空。');
+  button(add(box,'div','','bar'),'完成',dismiss).className='primary';
+}
+$('editor').oncancel=e=>{
+  if(busy||$('editor').querySelector('.pair')) e.preventDefault();
+  else dismiss();
+};
+$('create').onclick=()=>run(()=>compose('add'));
+$('receipt').onclick=()=>run(async()=>showReceipt((await call('receipt',{proposal:lastProposal})).receipt));
 window.addEventListener('pagehide',()=>lock('页面已离开，请重新启动。'));
 if(/^[a-f0-9]{64}$/.test(secret)) {
   run(()=>choose('personal'));
