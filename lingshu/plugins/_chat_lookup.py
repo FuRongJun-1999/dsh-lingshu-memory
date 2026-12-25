@@ -36,10 +36,10 @@ _CUES = (
 )
 
 
-def _rank(ix: Index, q: Query) -> list[int]:
+def _rank(ix: Index, q: Query, *, alternatives=_CUES) -> list[int]:
     """功能名：从原话选取查证候选。
     适用条件：同一读者、同一时点的完整可见前缀。
-    子功能：按整轮 BM25 和用户侧关联线索选取最多 160 条，再按稀有词和有上限的新近程度重排。
+    子功能：按整轮 BM25 和调用入口提供的用户侧关联线索选取最多 160 条，再按稀有词和有上限的新近程度重排。
     不适用条件：词面相似和时间先后不能裁定真伪，也不代表事件已经发生。
     """
     if not ix.total_terms:
@@ -61,7 +61,7 @@ def _rank(ix: Index, q: Query) -> list[int]:
             rare[pos] = rare.get(pos, 0.0) + part * weight
     # 每轮只取最强的关联线索，避免一串同类词挤掉原问。
     cues = {}
-    for pattern, terms in _CUES:
+    for pattern, terms in alternatives:
         if re.search(pattern, q.text):
             for term in terms:
                 hits = ix.posts.get(term, ())

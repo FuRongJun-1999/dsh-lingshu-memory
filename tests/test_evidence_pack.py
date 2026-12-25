@@ -10,7 +10,7 @@ from dataclasses import replace
 from itertools import product
 from unittest.mock import patch
 
-from framework import evidence_pack
+from framework import evidence_delivery, evidence_pack
 from framework.model import Edge, Model
 from scripts.evidence_pack_demo import ACTOR, QUERY, example, run
 
@@ -439,7 +439,7 @@ class PackTests(unittest.TestCase):
 
 class MutationTests(unittest.TestCase):
     def test_each_guard_has_a_behavioral_counterexample(self):
-        code = inspect.getsource(evidence_pack)
+        sources = [inspect.getsource(m) for m in (evidence_pack, evidence_delivery)]
         variants = (
             (
                 'source.get("source_id") != p["source_id"]',
@@ -504,17 +504,17 @@ class MutationTests(unittest.TestCase):
         )
         for old, new, test in variants:
             with self.subTest(old=old):
-                self.assertEqual(code.count(old), 1)
+                self.assertEqual(sum(code.count(old) for code in sources), 1)
+                code = next(src for src in sources if old in src)
                 scope = {}
                 # Fixed edits to this checkout's module only, never a record or external code.
                 exec(  # noqa: S102
                     compile(code.replace(old, new), evidence_pack.__file__, "exec"),
                     scope,
                 )
-                with (
-                    patch.object(evidence_pack, "EvidenceView", scope["EvidenceView"]),
-                    patch.object(evidence_pack, "receipt", scope["receipt"]),
-                ):
+                # Keep each original behavioral counterexample live after sharing the allocator.
+                names = ("EvidenceView", "receipt") if "EvidenceView" in scope else ("deliver", "_conflicts")
+                with patch.multiple(evidence_pack, **{name: scope[name] for name in names}):
                     result = unittest.TextTestRunner(stream=io.StringIO()).run(PackTests("test_" + test))
                 self.assertFalse(result.errors, result.errors)
                 self.assertTrue(result.failures, "mutant survived")
