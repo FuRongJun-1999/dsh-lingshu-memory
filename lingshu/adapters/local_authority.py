@@ -38,23 +38,31 @@ def check_joint_reader(store, workspace, owner, key_file):
     """
     actor = store.actor
     with record_store.transaction(store.home, actor) as (_, policy):
-        info = policy.governance
-        check(
-            info is not None
-            and actor.operator_kind == "human"
-            and owner == actor.subject == actor.operator == info["holder"]
-            and "self:" + actor.subject in actor.scopes(policy)
-            and actor.session not in info.get("duties", {}),
-            "access",
-        )
-        _location(store.home, key_file)
+        check_holder(store, policy, owner, key_file)
         _location(workspace, key_file)
         check(
             not workspace.resolve().is_relative_to(store.home.resolve())
             and not store.home.resolve().is_relative_to(workspace.resolve()),
             "selection",
         )
-        issued_access.prove_holder(info, _read_key(key_file))
+
+
+def check_holder(store, policy, owner, key_file):
+    """功能名：锁内复核本人资格。适用条件：受管事务已核对当前授权版本。
+    子功能：核对实际人、主体、持有人、本人范围和独立凭据。不适用条件：推断写权或任务委派。
+    """
+    actor = store.actor
+    info = policy.governance
+    check(
+        info is not None
+        and actor.operator_kind == "human"
+        and owner == actor.subject == actor.operator == info["holder"]
+        and "self:" + actor.subject in actor.scopes(policy)
+        and actor.session not in info.get("duties", {}),
+        "access",
+    )
+    _location(store.home, key_file)
+    issued_access.prove_holder(info, _read_key(key_file))
 
 
 def _read_key(path):

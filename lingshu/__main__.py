@@ -103,10 +103,24 @@ def parser():
             for label in ("account", "subject", "session"):
                 item.add_argument("--" + label, required=True)
     united = sub.add_parser("unified", help="持有人在同一页只读查阅两个已有库")
-    for k in ("home", "workspace", "holder-key-file"):
-        united.add_argument("--" + k, type=Path, required=True)
-    for k in ("account", "subject", "session", "project", "owner"):
-        united.add_argument("--" + k, required=True)
+    storage = sub.add_parser("storage", help="个人账本迁入受管存储或导回独立目录")
+    for command in (united, storage):
+        for k in ("home", "holder-key-file"):
+            command.add_argument("--" + k, type=Path, required=True)
+        for k in ("account", "subject", "session", "project", "owner"):
+            command.add_argument("--" + k, required=True)
+    source = united.add_mutually_exclusive_group(required=True)
+    source.add_argument("--workspace", type=Path)
+    source.add_argument("--shared-store", action="store_true", help="查阅同一账户内已迁入的个人区")
+    stages = storage.add_subparsers(dest="stage", required=True)
+    stages.add_parser("plan").add_argument("--workspace", type=Path, required=True)
+    apply = stages.add_parser("apply")
+    apply.add_argument("--workspace", type=Path, required=True)
+    apply.add_argument("--expect", required=True)
+    stages.add_parser("verify").add_argument("--workspace", type=Path)
+    rollback = stages.add_parser("rollback")
+    rollback.add_argument("--target", type=Path, required=True)
+    rollback.add_argument("--expect", required=True)
     united.add_argument("--port", type=int, default=0)
     united.add_argument("--open", action="store_true")
     managed = sub.add_parser("managed", help="打开一份已签发的受管记忆工作台")
@@ -414,17 +428,28 @@ def run(a):
         return migrate(
             Records(a.home, a.account, a.subject, a.session), a.mode, a.expect
         )
-    if a.op == "unified":
+    if a.op in ("storage", "unified"):
+        from .adapters.shared_journal import SharedJournal
         from .adapters.local_authority import check_joint_reader
         from .adapters.records import Records
         from .studio.server import serve
         from .studio.session import Session
         from .studio.unified import UnifiedDesk
 
-        check(0 <= a.port <= 65535, "port")
         records = Records(a.home, a.account, a.subject, a.session)
-        check_joint_reader(records, a.workspace, a.owner, a.holder_key_file)
-        personal = Session(FileStore(a.workspace, Scope(a.project, a.owner)))
+        shared = SharedJournal(records, Scope(a.project, a.owner), a.holder_key_file)
+        if a.op == "storage":
+            if a.stage == "verify":
+                return shared.verify(a.workspace)
+            if a.stage == "rollback":
+                return shared.rollback(a.target, expect=a.expect)
+            return shared.transfer(a.workspace, expect=getattr(a, "expect", None))
+        check(0 <= a.port <= 65535, "port")
+        if a.shared_store:
+            personal = Session(shared)
+        else:
+            check_joint_reader(records, a.workspace, a.owner, a.holder_key_file)
+            personal = Session(FileStore(a.workspace, shared.scope))
         serve(UnifiedDesk(personal, records, a.holder_key_file), a.port, a.open)
         return
     if a.op == "managed":

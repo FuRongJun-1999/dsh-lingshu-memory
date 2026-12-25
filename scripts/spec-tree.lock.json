@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "6bc10fbecc2dc6a5e5f8ac7ba6b296eb4322186b1e7d8c48af6f23cc8098b0db",
+    "context_acceptance.json": "566629a8ac5359a6af154fcf93b06b4a793c0ddcc27a1997f4ce58af9d794ff4",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "e446e5e8536a032b1bce492b8ce37de4930caf2a2c48da0efbe7658b592ee11d",
-  "reason": "登记统一原件、版本及证据对账的测试源摘要。22 项隔离判据、断言、样例与结果不变。"
+  "previous_sha256": "8daacca04826f609d88af9bf055656f69f7949b065d9f3b9534857ec18c16ea2",
+  "reason": "登记共库转入、隔离、增量与回退的测试源摘要。22 项隔离判据、断言、样例与结果不变。"
 }

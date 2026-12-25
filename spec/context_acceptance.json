@@ -478,6 +478,7 @@
     "tests/test_security_mutations.py": "8548c637dce9356de1a212759b617a2993ccddd7f5d43d16aca5cb537e95e0cf",
     "tests/test_self_managed.py": "4e0ac5e4c89d1e907d1f6760a0929aa71bda68ee6469dea9e8ab45755f77721d",
     "tests/test_self_personal.py": "ae6f0ec639c39303f591d6c33b7a4b2a4f79e0f52b10a77b21c754b1bda4c8f7",
+    "tests/test_shared_journal.py": "68901c0699c914acd79fe8022175681022ea84a531bab7c572d1a36406dcafb0",
     "tests/test_shared_recall.py": "6935827209236beed0c78ad18333be6895d3b300ed5843ed8ff2d2e63ab620b6",
     "tests/test_source_boundary.py": "bbba9557378adacf1ed6cff9a56c1735d2713634766357d4babdd62491d6581f",
     "tests/test_source_boundary_mutations.py": "20f6b24da7d0bced4d072c4a3827eb2c252dfc318ee644a7befbc86085e866a1",

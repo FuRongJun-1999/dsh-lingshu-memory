@@ -309,7 +309,7 @@ def _refs(rows, limit):
     return total
 
 
-def _entry(db, ref):
+def _entry(db, ref, *, shared=False):
     """功能名：核对一笔目录原始字节。
     适用条件：已计入本次读取额度的清单行。
     子功能：用精确长度限定 SQLite 读取并重算摘要。
@@ -317,7 +317,9 @@ def _entry(db, ref):
     """
     key, n, _ = ref
     row = db.execute(
-        "SELECT entry FROM batches WHERE key=? AND length(entry)=?", (key, n)
+        "SELECT entry FROM personal_batches WHERE key=? AND length(entry)=?"
+        if shared else "SELECT entry FROM batches WHERE key=? AND length(entry)=?",
+        (key, n),
     ).fetchone()
     check(
         row and type(row[0]) is bytes and sha256(row[0]).hexdigest() == key, "integrity"
@@ -346,14 +348,14 @@ def _warm(root, scope, cached, budget):
     return cached
 
 
-def _load_batch(tree, db, ref, sources, *, limit=None):
+def _load_batch(tree, db, ref, sources, *, limit=None, shared=False):
     """功能名：还原一次完整提交。
     适用条件：清单已绑定范围且已扣输入额度。
     子功能：核对每项地址和剩余字节。按需检索时标记须与原件逐字比较的字段。
     不适用条件：从其他批次、标题或缓存推测遗失的正文。
     """
     remaining = ref[2]
-    batch = loads(_entry(db, ref))
+    batch = loads(_entry(db, ref, shared=shared))
     values = None if tree is not None else journal_text.fields(db, ref, limit)
     position = 0
     for box, field in _pieces(batch):
