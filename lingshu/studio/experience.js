@@ -94,6 +94,8 @@ export function openExperience({events, demo, call, finish}) {
   document.body.append(d);
   let event=events[0], section='lessons', term='', result, head, target='', proof, selected;
   let serial=0, busy=false, changed=false, checking=false, timer;
+  /** 功能名：查询本页所选事项。适用条件：工作台固定持有人和配置。
+   * 子功能：将只读任务送到经验查询入口。不适用条件：登记复盘或提交裁决。 */
   const read = params => call('experience',params,event);
 
   /** 功能名：更新单个窗口。适用条件：已检查本轮请求序号。
