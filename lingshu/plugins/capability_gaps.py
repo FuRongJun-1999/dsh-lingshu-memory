@@ -115,7 +115,7 @@ class Gaps:
             )
         ]
 
-    def open(self, token: str, at: datetime, data: dict) -> Change:
+    def register(self, token: str, at: datetime, data: dict) -> Change:
         """功能名：登记待核错误或功能请求。
         适用条件：持有人明确提交，所附来源可回查。
         子功能：固定原始描述和来源版本。没有证据时仍可记录问题。

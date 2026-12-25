@@ -161,7 +161,7 @@ def _edit(
     不适用条件：对普通原件、其他提名或权限做通用写入。
     """
     if task == "gap":
-        return (Gaps(book).open(token, at, data),)
+        return (Gaps(book).register(token, at, data),)
     if task == "resolve":
         return (Gaps(book).resolve(token, data),)
     if task == "rule_use":
