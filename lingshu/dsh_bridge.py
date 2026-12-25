@@ -233,12 +233,18 @@ def personal_command(args):
             "binding",
         )
         dsh_binding.check_local_file(args.binding)
+        check(args.history or not args.history_source, "personal")
     stamp, table, data = dsh_personal.draft(
         holder,
         args.session,
         host=args.dsh_root if enable else None,
         profile=args.profile_dir if enable else None,
         write=enable and args.write,
+        history=(
+            [item.split("=", 1) for item in args.history_source]
+            if enable and args.history
+            else None
+        ),
     )
     if enable:
         check(
@@ -260,6 +266,16 @@ def personal_command(args):
         file=sys.stderr,
     )
     if enable:
+        if args.history:
+            print(
+                "允许同模板窗口主动提供对话。接收方每次选定一份并审批后，模型可以只读调阅用户和助手文字。",
+                file=sys.stderr,
+            )
+            for label, sid in data["history"]:
+                print(
+                    f"本人确认同一 DSH 配置下的旧会话 {sid} 可供续接，公开短名 {label}",
+                    file=sys.stderr,
+                )
         mode = "读取、写入、订正、撤回" if args.write else "只读"
         print(
             f"仅限独占的本机 DSH {args.dsh_root}，配置目录 {args.profile_dir}。\n每个普通新会话首次直接输入时请求一次确认，仅 {data['recordScope']} · {mode} · 最长 8 小时。",
@@ -303,6 +319,18 @@ def main(argv=None):
             for flag in ("dsh-root", "profile-dir", "binding"):
                 cmd.add_argument("--" + flag, type=Path, required=True)
             cmd.add_argument("--write", action="store_true")
+            cmd.add_argument(
+                "--history",
+                action="store_true",
+                help="允许本人选择已获准的旧对话只读接续",
+            )
+            cmd.add_argument(
+                "--history-source",
+                action="append",
+                default=[],
+                metavar="短名=会话号",
+                help="另行批准已登记的同主体同执行人旧会话，可重复",
+            )
     for name, description in (
         ("profile", "输出供宿主编程接入的条目，指定 --binding 则复查原生连接条目"),
         ("check", "使用临时合成账户验证绑定、审批和原生工具"),

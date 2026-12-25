@@ -182,7 +182,16 @@ def compile_plan(base, draft, *, holder, fingerprint, at):
                 or sid in table["rights"].get("self:" + pid, {}).get("write", ())
             )
         ):
-            retained[sid] = entry
+            retained[sid] = dict(entry)
+            # 来源停用、换人或转为任务后永久移出本次模板。其他来源不受牵连。
+            if "sources" in entry:
+                retained[sid]["sources"] = [
+                    old_sid
+                    for old_sid in entry["sources"]
+                    if table["sessions"].get(old_sid) == pid
+                    and info["operators"][old_sid] == info["operators"][sid]
+                    and not duties.duty(info, old_sid)
+                ]
     if retained:
         info["personal"] = retained
     table["identities"] = sorted(table["identities"])

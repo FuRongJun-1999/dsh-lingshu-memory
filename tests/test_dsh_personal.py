@@ -197,3 +197,67 @@ class PersonalTests(unittest.TestCase):
         self.edit()
         with self.assertRaises(Rejected):
             dsh_personal.draft(self.a, "manual", host=self.root, profile=self.root)
+
+    def test_history_opt_in(self):
+        """功能名：旧会话须独立批准。适用条件：同主体的个人库。
+        子功能：核对普通模板无续接、跨主体、执行人、任务和畸形短名拒绝。不适用条件：凭会话号自动批准。"""
+        self.rows.append(dict(row("otherbot"), operator="otherAI"))
+        self.rows.append(
+            dict(row("task"), duty=dict(task="books", level="internal", role="guest"))
+        )
+        for r in self.rows[2:]:
+            r["grants"] = {"session:" + r["session"]: [], SELF: []}
+        self.edit()
+        kwargs = dict(host=self.root, profile=self.root)
+        stamp, table, data = dsh_personal.draft(self.a, "anchor", **kwargs)
+        self.assertNotIn("history", data)
+        self.assertNotIn("sources", table["governance"]["personal"]["anchor"])
+        for ids in (
+            [["旧件", "other"]],
+            [["旧件", "otherbot"]],
+            [["旧件", "task"]],
+            [["旧件", "gone"]],
+            [["旧件", "unknown"]],
+            [["标题\n", "anchor"]],
+            [["a", "anchor"], ["b", "anchor"]],
+            [["a", "anchor"], ["a", "otherbot"]],
+            [["无编号"]],
+            "bad",
+            [["甲", "a"]] * 33,
+        ):
+            with self.subTest(ids=ids), self.assertRaises(Rejected):
+                dsh_personal.draft(self.a, "anchor", history=ids, **kwargs)
+        self.assertEqual(self.a.state()["stamp"], stamp)
+
+    def test_history_retire_source(self):
+        """功能名：按来源撤权。适用条件：模板有两个已核准的来源。
+        子功能：停用其一，保留个人库及另一来源，旧授权和改动的文件均失效。不适用条件：更改旧会话。"""
+        old = row("old")
+        old["grants"].pop("project:shared")
+        self.rows.append(old)
+        self.edit()
+        history = [["手记", "old"], ["图书", "anchor"]]
+        stamp, table, data = dsh_personal.draft(
+            self.a, "anchor", host=self.root, profile=self.root, history=history
+        )
+        self.assertEqual(
+            table["governance"]["personal"]["anchor"]["sources"], ["old", "anchor"]
+        )
+        fp = dsh_binding.create(self.file, canonical(data).encode())
+        self.a.confirm(table, stamp)
+        self.assertEqual(
+            dsh_binding.descriptor(self.file, self.root)["bindingSha256"], fp
+        )
+        self.rows.pop()
+        self.edit(["old"])
+        updated, _ = dsh_personal.authority(self.home)
+        self.assertEqual(
+            updated["governance"]["personal"]["anchor"]["sources"], ["anchor"]
+        )
+        self.assertEqual(
+            dsh_binding.descriptor(self.file, self.root)["bindingSha256"], fp
+        )
+        data["history"] = []
+        self.file.write_bytes(canonical(data).encode())
+        with self.assertRaises(Rejected):
+            dsh_binding.descriptor(self.file, self.root)

@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
+import { installHistory } from "./dsh_history.mjs";
 import { directInput, revision } from "./dsh_session.mjs";
 import { checkCommands, hostModules, legacyConflict, mount, provide } from "./dsh_plugin.mjs";
 
@@ -41,7 +42,8 @@ function ceiling({ bindingFile, bindingSha256, write, dshRoot }) {
   const { account, format, home, recordScope, session, stamp, subject } = value ?? {};
   if (format === "lingshu-dsh-personal/1") {
     const {source, operator, profile, nonce} = value;
-    const fixed = {account, dshRoot, format, home, nonce, operator, profile, recordScope, source, subject, write};
+    const fixed = {account, dshRoot, format, history: value.history, home, nonce, operator, profile, recordScope, source, subject, write};
+    if (value.history !== undefined && !Array.isArray(value.history)) throw new Error("invalid_binding");
     if (![account, source, subject, operator].every(id => typeof id === "string" && key.test(id)) ||
         ![home, dshRoot, profile].every(p => typeof p === "string" && isAbsolute(p)) ||
         typeof write !== "boolean" || recordScope !== "self:" + subject ||
@@ -73,6 +75,7 @@ function displayId(value) {
 export function mountHost(ctx, modules, config) {
   const { session, grant, personal } = ceiling(config);
   const { bindingFile, bindingSha256 } = config;
+  let history;
   const failures = new WeakMap();
   const waiting = new Map(), offered = new WeakSet(), fresh = new WeakSet();
   let stopped = false;
@@ -88,6 +91,7 @@ export function mountHost(ctx, modules, config) {
       const info = table.governance, entry = info?.personal?.[source];
       if (!entry || entry.binding !== bindingSha256 || entry.write !== write ||
           table.account !== account || table.sessions[source] !== subject ||
+          (personal.history && !Array.isArray(entry.sources)) ||
           info.operators[source] !== operator || !["ai","service"].includes(info.principals[operator]) ||
           !table.identities.includes(subject) || Object.hasOwn(info.duties ?? {}, source) ||
           (write && !table.rights?.[grant.recordScope]?.write?.includes(source)) ||
@@ -134,8 +138,8 @@ export function mountHost(ctx, modules, config) {
    * 子功能：只记录固定原因，供状态命令查询。不适用条件：向模型注入通知或继承旧会话结果。 */
   function explain(req, reason) {
     if (waiting.get(req.agent) !== req || req.agent.session !== req.live || stopped) return;
-    failures.set(req.agent, { live: req.live, reason });
-    try { ctx.logger.warn("灵枢未连接。" + reason + retry); }
+    failures.set(req.agent, { live: req.live, reason, history: !!req.selection });
+    try { ctx.logger.warn(req.selection ? "旧会话接续未完成。" + reason + "请重新选择来源。" : "灵枢未连接。" + reason + retry); }
     catch { /* 状态命令仍可查询。日志故障不能阻止取消或超时。 */ }
   }
 
@@ -153,6 +157,7 @@ export function mountHost(ctx, modules, config) {
     cancel(waiting.get(agent));
     if (agent?.session) offered.add(agent.session);
     failures.delete(agent);
+    history?.clear(agent);
     await service.revoke(agent);
   }
 
@@ -178,7 +183,13 @@ export function mountHost(ctx, modules, config) {
       if (pending?.agent === agent) cancel(pending);
       return denied;
     }
-    if (bound) return { kind: "success", text: grant.write ? "灵枢已连接，允许读写。" : "灵枢已连接，只读。" };
+    if (bound && pending?.selection) return { kind: "success", text: "等待本次旧会话接续确认。可用 /lingshu-release 取消。" };
+    if (bound) {
+      const last = failures.get(agent);
+      const reason = last?.history && last.live === agent.session ? "上次接续未完成。" + last.reason : "";
+      const mode = grant.write ? "灵枢已连接，允许读写。" : "灵枢已连接，只读。";
+      return { kind: "success", text: mode + reason };
+    }
     const block = blocked(agent.session);
     if (block && action === "connect") {
       if (pending?.agent === agent) cancel(pending);
@@ -202,14 +213,15 @@ export function mountHost(ctx, modules, config) {
 
   /** 功能名：登记单个现场的申请。适用条件：已核对模板或固定绑定。
    * 子功能：保存本轮授权版本和两分钟期限，互不取消并行窗口。不适用条件：持久续签。 */
-  function schedule(agent) {
+  function schedule(agent, selection) {
     let stamp;
     try {
       if (!eligible(agent) || legacyConflict(ctx, agent)) return false;
       stamp = current(agent);
       if (!personal && grant.stamp !== stamp) return false;
     } catch { return false; }
-    const request = { agent, live: agent.session, stamp, stop: new AbortController(), asking: false };
+    failures.delete(agent);
+    const request = { agent, live: agent.session, stamp, selection, stop: new AbortController(), asking: false };
     waiting.set(agent,request);
     AbortSignal.timeout(120000).addEventListener("abort", () => {
       explain(request, "申请已超过两分钟。");
@@ -255,10 +267,16 @@ export function mountHost(ctx, modules, config) {
       const person = displayId(grant.account + "/" + grant.subject);
       const scope = displayId(grant.recordScope);
       const actor = personal ? displayId(personal.operator) : "";
+      const resume = req.selection?.source.name;
       const outcome = await ctx.approval.request({
-        agent, toolName: "lingshu-connect", signal: AbortSignal.any([signal, req.stop.signal]),
-        reason: "Connect the current session to the operator-selected memory scope.",
-        displayReason: {
+        agent, toolName: resume ? "lingshu-resume" : "lingshu-connect", signal: AbortSignal.any([signal, req.stop.signal]),
+        reason: resume ? "Read selected history in this window." : "Connect the current session to the operator-selected memory scope.",
+        displayReason: resume ? {
+          zh: "允许 " + person + " 的执行人 " + actor + " 在本窗口只读调阅「" + resume +
+            "」中的用户原话与助手答复？可多次查询。交付内容可能留在聊天中。用 /lingshu-release 停止。",
+          en: "Allow " + actor + " for " + person + " to read user and assistant text from " + resume +
+            " in this window until released? Retrieved quotes can remain in chat.",
+        } : {
           en: (personal ? "Personal template · operator " + actor + " · up to 8h. " : "") + "Connect " + person + " to " + scope +
             (grant.write ? " (read/write)" : " (read only)") +
             " for this live session until disconnected? Tool results can remain in chat history.",
@@ -273,6 +291,7 @@ export function mountHost(ctx, modules, config) {
       else if (outcome === "rejected") explain(req, "本次连接申请被拒绝。");
       else if (outcome !== "allowed-once") explain(req, unavailable);
       else if (!ready(agent, req.stamp)) explain(req, denied.text);
+      else if (req.selection) history.accept(req.selection);
       else if (!personal) service.bind(agent, grant);
       else {
         const duration = 8 * 3600 * 1000;
@@ -292,7 +311,11 @@ export function mountHost(ctx, modules, config) {
 
   const descriptions = { connect: "申请连接灵枢", status: "查看灵枢连接状态", disconnect: "取消申请或断开灵枢" };
   checkCommands(ctx, Object.keys(descriptions));
-  const service = mount(ctx, modules, config, { eligible, callbacks: false, install: keep => {
+  const service = mount(ctx, modules, config, { eligible, callbacks: false, install: (keep, resolve) => {
+    if (personal?.history) history = installHistory(ctx, personal, resolve, keep, schedule, agent => {
+      const pending = waiting.get(agent);
+      if (pending?.selection) cancel(pending);
+    });
     for (const [action, description] of Object.entries(descriptions))
       keep(ctx.commands.register({ name: "lingshu-" + action, description, recordInput: false,
         handler: invocation => command(action, invocation) }));
