@@ -310,3 +310,56 @@ class Layers(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             frozen.write_draft(target, b"[]")
         self.assertEqual(target.read_bytes(), b"{}")
+
+    def test_incomplete_and_unsynced_draft(self):
+        """功能名：按写入进度切分草稿，失败后原路径仍可用。
+        适用条件：仅使用本测试的新路径，模拟部分写入、停滞和同步失败。
+        子功能：核对重试字节，确认旧文件不被清理。
+        不适用条件：承诺掉电时的落盘顺序。
+        """
+        target = self.root / "retry.json"
+        write = os.write
+        data = b'{"draft":true}'
+
+        def interrupted(fd, raw):
+            """功能名：模拟驱动只接收一段。适用条件：此处首段以左花括号起头。
+            子功能：真实写出第一字节后停滞。不适用条件：生产 I/O。
+            """
+            return write(fd, raw[:1]) if raw[0] == data[0] else 0
+
+        with patch("os.write", interrupted), self.assertRaises(OSError):
+            frozen.write_draft(target, data)
+        self.assertFalse(target.exists())
+        with patch("os.fsync", side_effect=OSError), self.assertRaises(OSError):
+            frozen.write_draft(target, data)
+        self.assertFalse(target.exists())
+        with patch("os.write", side_effect=lambda fd, raw: write(fd, raw[:2])):
+            frozen.write_draft(target, data)
+        self.assertEqual(target.read_bytes(), data)
+        with self.assertRaises(FileExistsError):
+            frozen.write_draft(target, b"new")
+        self.assertEqual(target.read_bytes(), data)
+
+    def test_replaced_draft(self):
+        """功能名：异常清理前核对文件身份。
+        适用条件：在写盘关闭后，另一文件已移到该位置。
+        子功能：保留后来者，向上报告原写入失败。
+        不适用条件：允许多个主体共享草稿目录。
+        """
+        target = self.root / "replaced.json"
+        other = self.root / "second.json"
+        other.write_bytes(b"second")
+        close = os.close
+
+        def replaced(fd):
+            """功能名：注入关闭后的同名替换。适用条件：测试私有目录。
+            子功能：保留两份原件后触发异常。不适用条件：修改实际清单。
+            """
+            close(fd)
+            target.rename(self.root / "first.json")
+            other.rename(target)
+            raise OSError("close")
+
+        with patch("os.close", replaced), self.assertRaisesRegex(OSError, "close"):
+            frozen.write_draft(target, b"first")
+        self.assertEqual(target.read_bytes(), b"second")

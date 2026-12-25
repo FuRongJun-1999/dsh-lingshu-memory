@@ -80,7 +80,7 @@ def _revision(db, row, ident, previous, pointer):
 def _inspect(db, account, *, rebuild=False, converting=False):
     """功能名：在同一次锁内扫描版本。
     适用条件：已核对整户维护权。
-    子功能：逐记录重放，可修复派生列，或将旧版内联内容分离到独立原件并验证。
+    子功能：逐记录重放，空库也核对旧词目录，可修复派生列或分离并验证内联原件。
     不适用条件：自选权限、丢弃暂存和已撤回记忆，或跳过坏行继续迁移。
     """
     check(
@@ -188,7 +188,8 @@ def _inspect(db, account, *, rebuild=False, converting=False):
         found = db.execute("SELECT count(*) FROM legacy_cues_v1").fetchone()[0]
         stale_cues = max(stale_cues, abs(found - legacy_count))
     clean = (
-        not stale_cues
+        had_cues
+        and not stale_cues
         and had_column
         and had_index
         and not (stale_rows or stale_heads)

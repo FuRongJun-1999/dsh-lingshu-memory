@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..kernel.model import check
-from .durability import _open_local
+from .durability import _open_local, _write_all
 
 CHUNK = 1024 * 1024
 LINE = 16 * 1024
@@ -237,16 +237,24 @@ def checked_lines(member, on_line, limit=CHUNK):
 
 def write_draft(path, raw):
     """功能名：独占写出离线清单。适用条件：上层已核对持有人和库外输出目录。
-    子功能：拒绝覆盖已有文件，以本机私有文件模式创建。不适用条件：覆盖原件或签发审批。
+    子功能：独占创建，按实际进度写完并同步。失败后只清理仍指向新建文件的路径。
+    不适用条件：覆盖已有文件、应对不可信目录的并发替换或签发审批。
     """
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     fd = _open_local(path, flags)
+    opened = None
     try:
-        with os.fdopen(fd, "wb") as stream:
-            check(stream.write(raw) == len(raw), "write")
-            stream.flush()
-            os.fsync(stream.fileno())
+        try:
+            opened = os.fstat(fd)
+            _write_all(fd, raw)
+            check(os.fstat(fd).st_size == len(raw), "write")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
     except BaseException:
-        # 只删本次独占新建的文件，避免残留截断草稿堵住同路径重试。
-        Path(path).unlink(missing_ok=True)
+        try:
+            if opened is not None and os.path.samestat(opened, path.lstat()):
+                path.unlink()
+        except FileNotFoundError:
+            pass
         raise

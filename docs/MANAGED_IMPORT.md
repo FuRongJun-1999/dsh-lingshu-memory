@@ -78,7 +78,9 @@ python -m lingshu.managed_import apply SOURCE HOST SELF --ticket 计划号 --ver
 python -m lingshu.managed_import verify SOURCE HOST SELF --ticket 计划号
 ```
 
-`DRAFT` 的 `proposed` 是候选数，`groups` 是旧会话数，`skipped` 单列归属不匹配、缺保护依据、撤回或已占用的旧号计数。没有候选时返回 `NO_SELECTION`，不写文件。预演还会逐件核对审计，有冲突即整单暂缓。此入口仅在受信本机终端使用，不向模型开放，持有人应独占密钥文件和终端。
+`DRAFT` 的 `proposed` 是最终候选数，`groups` 按旧会话和承接条件分组。旧件有明确 `author` 署名时不自动提名。仅审计声明了归属时，在 `candidates.audit_identity` 单列，不能拿它代填原件。`skipped` 列出归属不匹配、缺保护依据、撤回或已占用的件数。再沿依赖向后查，受影响的其余记录计入 `skipped.dependent_hold`，不会让无关分支陪同暂缓。没有候选时返回 `NO_SELECTION`，不写文件。手工改过名单仍需预演，预演逐件核对审计和依赖，有冲突即整单暂缓。
+
+草稿独占新建，成功前核对长度并同步文件。若出现写入错误，先确认输出位置，切勿覆盖已有清单。此入口只在受信本机终端使用，不向模型开放，持有人应独占密钥文件、草稿目录和终端。
 
 迁入后查阅显示 `assigned_subject`，旧归属仍为 `attribution=unknown`。原件详情保留缺项、决定引用、持有人、授权版和批准摘要。初版为 `unverified`，只供显式查证，不参与自动调阅。写入和核准仍需各自权限。撤回旧号或稳定号会阻断所有继承会话。
 
@@ -204,3 +206,9 @@ print(result["terms_before"])  # ready 可用，unavailable 时仍按原路径�
 本路径的列表和按号查询返回 `attribution=unknown`、`restricted_to_session=true`。即使同一主体也不能换会话查看。指定审阅人以后可就内容单独登记依据，核准不补造历史归属、不转为共享。执行 `python -m unittest discover -s tests -p test_managed_custody.py` 验收。合成演练中，旧身份空值保持原状，显式查证能读，未经核准的自动调阅为空。缺授权、混入受保护资料、跨会话、同号撤回与更换归属重投均被拒绝。
 
 **验证方式和运行表现**　保管专项 10 项通过。另执行 `python -m unittest discover -s tests -p test_managed_import.py`，受管迁入 17 项通过。`goals` 与 `hippocampus` 中同号副本会阻断导入，留存件坏头和目录外无法核号的附件会显示缺口。不同动作记录的两份归属声明冲突时零写入，声明一致仍保留未知归属。旧库导入另用 `python -m unittest discover -s tests -p test_legacy_import.py` 验证，20 项通过，含改名重号、编号不明、头部超过前缀和普通附件对照。另用 `test_legacy_sidecars.py` 对照盘点与导入，两者对 7 个大小写、目录和相似后缀样例的判定一致。
+
+## 草稿与预演的回归
+
+**验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_managed_assignment.py`，再将文件名换为 `test_layered_check.py`。前者核对 `Events.compare_unselected`、`examine` 和 `_draft_self`，后者检查 `frozen.write_draft`、`SearchPort.certify` 及 `certify_event`。
+
+**运行表现**　Windows、Python 3.12 合成测试分别通过 11 项和 13 项。在 `7fe9634` 上，审核草稿误提名两件，未固定快照直接引发属性错误。修订后仅提名一件，未固定快照统一返回 `stale_snapshot`。另一份草稿跳过一件已撤回的保护件与两级依赖，剩余无关分支预演通过。部分写入可续写，停滞和同步错误后能重试，已有文件与被替换的文件均保留。未操作真实旧库，未测试断电。

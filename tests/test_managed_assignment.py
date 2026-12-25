@@ -604,3 +604,45 @@ class Inheritance(Trial):
         plan, report = self.plan_self()
         self.assertTrue(plan)
         self.assertEqual(report["status"], "PLANNED")
+
+    def test_draft_respects_transitive_holds_after_selection(self):
+        """功能名：最终名单只包含可一并预演的依赖分支。
+        适用条件：已撤回的保护件，有直接、间接依赖和另一条无关分支。
+        子功能：核对跳过原因、分组、保护计数和原样预演。
+        不适用条件：自动批准或忽略手工改动后的依赖检查。
+        """
+        self.legacy("a", protected=True)
+        self.legacy("b", depends_on=["a"], immutable=True)
+        self.legacy("c", session="second", depends_on=["b"])
+        self.legacy("ok")
+        self.legacy("same", session="second", depends_on=["ok"])
+        self.config["withdrawn"] = {"project:P": ["a"]}
+        self.issue()
+        report = self.invoke("draft-self", "--inherit-protection", "keep")
+        self.assertEqual((report["proposed"], report["groups"]), (2, 2))
+        self.assertEqual(report["skipped"], {"withdrawn": 1, "dependent_hold": 2})
+        self.assertFalse(report["requires_guarded_format"])
+        self.assertEqual(sum(report["inheritance"].values()), 2)
+        groups = json.loads(self.approval.read_bytes())["items"]
+        self.assertEqual(
+            {m["id"] for g in groups for m in g["members"]}, {"ok", "same"}
+        )
+        plan, dry = self.plan_self(confirm_inheritance=True)
+        self.assertIsNotNone(plan)
+        self.assertEqual((dry["status"], dry["holds"]), ("PLANNED", {}))
+        self.assertFalse(self.account.search()["hits"])
+
+    def test_no_selection_after_author_filtered(self):
+        """功能名：有署名的上游退出草稿时连同依赖一起暂缓。
+        适用条件：同一批仅有署名件及其依赖。
+        子功能：无可提名时不写空清单。
+        不适用条件：替持有人决定历史归属。
+        """
+        self.legacy("mine", author="someone")
+        self.legacy("depends", depends_on=["mine"])
+        draft = self.invoke("draft-self", code=2)
+        self.assertEqual(draft["status"], "NO_SELECTION")
+        self.assertEqual(
+            draft["skipped"], {"other_attribution": 1, "dependent_hold": 1}
+        )
+        self.assertFalse(self.approval.exists())
