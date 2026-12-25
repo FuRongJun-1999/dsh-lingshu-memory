@@ -41,12 +41,12 @@ STUDIO_FILES = studio_files()
 
 def dsh_files():
     """功能名：限定公开的宿主脚本。适用条件：核对源码与安装包声明。
-    子功能：只接受逐项列明的四个接入文件、独立 npm 包入口和原有测试入口。
+    子功能：只接受逐项列明的五个接入文件、独立 npm 包入口和原有测试入口。
     不适用条件：按扩展名或路径模式放行其他脚本。
     """
     with (ROOT / "pyproject.toml").open("rb") as stream:
         names = tomllib.load(stream)["tool"]["setuptools"]["package-data"]["lingshu.adapters"]
-    if sorted(names) != ["dsh_check.mjs", "dsh_host.mjs", "dsh_plugin.mjs", "dsh_session.mjs"]:
+    if sorted(names) != ["dsh_check.mjs", "dsh_history.mjs", "dsh_host.mjs", "dsh_plugin.mjs", "dsh_session.mjs"]:
         raise ValueError("Invalid DSH asset list")
     return frozenset("lingshu/adapters/" + name for name in names) | {
         "scripts/dsh_session.mjs", "tests/dsh_session.test.mjs",

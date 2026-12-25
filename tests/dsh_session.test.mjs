@@ -27,6 +27,12 @@ function fixture(options = {}) {
       return () => { commands.delete(command.name); };
     } },
     logger: { warn: message => options.warnings?.push(message) },
+    inject(needs, install) {
+      assert.deepEqual(needs, ["sessionQuery"]);
+      let release;
+      install({ sessionQuery: options.provider, effect: start => { release = start(); } });
+      return { dispose: release };
+    },
     on(name, fn) {
       if (name === "session/created") {
         created = fn;
@@ -729,7 +735,7 @@ function localHost(t, answer = () => "allowed-once", options = {}) {
   const sha = text => createHash("sha256").update(text).digest("hex");
   let head = '{"synthetic":true}';
   const raw = personal ? JSON.stringify({ account, dshRoot: home, format: "lingshu-dsh-personal/1",
-    home, nonce: "a".repeat(48), operator: "robot", profile: home, recordScope: "self:" + subject,
+    history: options.history, home, nonce: "a".repeat(48), operator: "robot", profile: home, recordScope: "self:" + subject,
     source: "anchor", subject, write: false }) : JSON.stringify({
     account, format: "lingshu-dsh-binding/1", home,
     recordScope: "session:" + session, session, stamp: sha(head), subject, write: false });
@@ -743,7 +749,7 @@ function localHost(t, answer = () => "allowed-once", options = {}) {
     head = JSON.stringify({ retired: ["off"], table: { account, identities: [subject],
       sessions: { anchor: subject, occupied: "kira" }, governance: {
         operators: { anchor: "robot" }, principals: { robot: "ai" },
-        personal: { anchor: { binding: sha(raw), write: false } },
+        personal: { anchor: { binding: sha(raw), write: false, sources: options.history?.map(pair => pair[1]) } },
       } } });
   }
   const stamp = sha(head);
@@ -1347,4 +1353,161 @@ test("全部个人库进程忙时不打断在途请求", async t => {
     await Promise.all(work);
   }
   await f.read(f.agent);
+});
+
+/** 功能名：模拟只读历史。适用条件：P1 本机窗口和隔离查询服务。
+ * 子功能：给出含提醒、替换、工具和混合内容的表层，可控制源端版本和读取时机。不适用条件：模拟持久库真实性。 */
+async function historyFixture(t, approve) {
+  const header = { id: "anchor", version: 4, isSeeded: false, createdAt: 1700000000000 };
+  const event = (seq, type, data) => ({ seq, time: 1700000000000 + seq, type, surfaceOp: "append", data });
+  const assistant = { role: "assistant", source: { kind: "model" },
+    content: [{ type: "reasoning", text: "不可见推理" }, { type: "text", text: "我打算去核对，尚未完成。" }] };
+  const events = [
+    event(0, "system/message", { text: "不可见指令" }),
+    event(1, "user/message", human("a", "周二有空吗？")),
+    event(2, "user/message", { ...human("b", "不可见提醒"), source: { kind: "runtime-context" } }),
+    event(3, "assistant/message", { message: assistant }),
+    event(4, "tool/result", { text: "不可见工具" }),
+    { ...event(5, "user/message", human("c", "不可见摘要")), surfaceOp: { op: "replace" } },
+    event(6, "user/message", human("d", "改成星期四。")),
+    event(7, "assistant/message", { message: assistant, interrupted: true }),
+    event(8, "user/message", { ...human("x"), content: [{ type: "text", text: "不可见混合" }, { type: "file" }] }),
+  ];
+  const reads = [];
+  const provider = {
+    list: [{ header, persisted: true }, { header: { ...header, id: "notAllowed", title: "未选标题" }, live: true }],
+    async listSessions() { return this.list; },
+    async readSurface(id) {
+      reads.push(id);
+      await this.hold?.();
+      return { session: { ...header, id }, inheritedEventCount: this.prefix ?? 0,
+        capturedThroughSeq: 8, events: structuredClone(events) };
+    },
+  };
+  const f = localHost(t, approve, { personal: true, history: [["展馆", "anchor"], ["其他", "occupied"]], provider });
+  await f.turn();
+  const quote = (args = {}, agent = f.agent) => f.tools.get("lingshu_excerpt").execute(args, { agent });
+  const select = async () => {
+    assert.equal((await f.command("resume", f.agent, "展馆")).kind, "success");
+    await f.turn();
+  };
+  return { ...f, provider, reads, events, header, quote, select };
+}
+
+test("P1 默认不开放旧对话，P2 既不把目录交给模型也不靠编号选源", async t => {
+  const f = localHost(t, undefined, { personal: true });
+  assert.ok(!f.commands.has("lingshu-resume") && !f.tools.has("lingshu_excerpt"));
+});
+
+test("按短名批准一个来源，再按原话或事件定位；未选标题、指令、工具、提醒、推理和替换不可见", async t => {
+  const f = await historyFixture(t);
+  const menu = await f.command("resume");
+  assert.match(menu.text, /展馆/);
+  assert.doesNotMatch(menu.text, /其他|未选标题|anchor|星期四/);
+  assert.equal((await f.command("resume", f.agent, "notAllowed")).kind, "error");
+  assert.deepEqual(f.reads, []);
+  await assert.rejects(f.quote());
+  await f.select();
+  assert.equal(f.prompts.at(-1).toolName, "lingshu-resume");
+  const hit = await f.quote({ query: "打算" });
+  assert.equal(hit.verification, "unverified");
+  assert.equal(hit.use, "reference_only");
+  assert.deepEqual(hit.passages.map(p => p.seq), [1, 3, 6]);
+  assert.equal(hit.passages[1].role, "assistant");
+  assert.equal(hit.passages[1].block, 1);
+  assert.equal(hit.passages[1].sha256, createHash("sha256").update(hit.passages[1].text).digest("hex"));
+  assert.doesNotMatch(JSON.stringify(hit), /不可见|anchor|未选标题/);
+  assert.equal((await f.quote({ query: "不可见" })).status, "no_match");
+  assert.equal((await f.quote({ seq: 6, radius: 0 })).passages[0].text, "改成星期四。");
+  assert.equal((await f.quote({ before: 6, radius: 0 })).passages[0].seq, 3);
+  const b = f.bind("B", "B");
+  await f.turn(b);
+  await assert.rejects(f.quote({}, b));
+  await assert.rejects(f.quote({ session: "notAllowed" }));
+  assert.ok(f.reads.every(id => id === "anchor"));
+});
+
+test("长段落按码点对齐，原文变化使旧选择失效，恢复原文字节也不续用", async t => {
+  const f = await historyFixture(t);
+  const text = "🌲".repeat(2500) + "尾声";
+  f.events[6].data.content[0].text = text;
+  await f.select();
+  const [a] = (await f.quote({ query: "尾声", radius: 0 })).passages;
+  assert.ok(a.text.endsWith("尾声"));
+  const read = async offset => (await f.quote({ seq: 6, block: 0, offset, radius: 0 })).passages[0];
+  const first = await read(0);
+  assert.equal(first.text + (await read(first.end)).text, text);
+  f.events[6].data.content[0].text = "更正";
+  await assert.rejects(f.quote());
+  f.events[6].data.content[0].text = text;
+  await assert.rejects(f.quote());
+});
+
+test("拒绝、换号、分支、改版和回退标记不会继承读位", async t => {
+  const f = await historyFixture(t, req => req.toolName === "lingshu-resume" ? "rejected" : "allowed-once");
+  await f.select();
+  await assert.rejects(f.quote());
+  assert.match((await f.command("status")).text, /接续未完成/);
+  for (const attr of [{ isSeeded: true }, { origin: "subagent" }, { parentSession: "other" }]) {
+    const prior = { ...f.header };
+    f.provider.list[0].header = { ...prior, ...attr };
+    assert.equal((await f.command("resume", f.agent, "展馆")).kind, "error");
+    f.provider.list[0].header = prior;
+  }
+  f.provider.prefix = 3;
+  assert.equal((await f.command("resume", f.agent, "展馆")).kind, "error");
+  f.provider.prefix = 0;
+  f.provider.list[0].formatStatus = "migration-required";
+  assert.equal((await f.command("resume", f.agent, "展馆")).kind, "error");
+  f.provider.list[0].formatStatus = "current";
+  f.provider.list.push({ header: { id: "later", origin: "rewind", parentSession: "anchor" } });
+  assert.equal((await f.command("resume", f.agent, "展馆")).kind, "error");
+  assert.equal(f.prompts.length, 2);
+});
+
+test("在途请求中取消、重建、断开、换版、回退或失去来源，旧结果均不能交付", async t => {
+  for (const kind of ["stop", "rebuild", "disconnect", "revoke", "rewind", "offline"]) {
+    await t.test(kind, async sub => {
+      const f = await historyFixture(sub);
+      await f.select();
+      f.provider.hold = async () => {
+        if (kind === "stop") await f.command("release");
+        if (kind === "rebuild") f.bind("A", "A");
+        if (kind === "disconnect") await f.command("disconnect");
+        if (kind === "revoke") writeFileSync(join(f.home, "read-access.head.json"), "{}");
+        if (kind === "rewind") f.provider.list.push({ header: { id: "rewound", origin: "rewind", parentSession: "anchor" } });
+        if (kind === "offline") f.provider.list = [];
+      };
+      await assert.rejects(f.quote());
+      await assert.rejects(f.quote());
+    });
+  }
+});
+
+test("从静态来源换到临时来源，旧请求晚到也不能交付或清掉新选择", async t => {
+  const f = await historyFixture(t);
+  const b = f.bind("B", "B");
+  await f.turn(b);
+  f.provider.list.push({ header: { ...f.header, id: "B" }, live: true });
+  assert.equal((await f.command("offer", b, "新话题")).kind, "success");
+  await f.select();
+  const entered = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  f.provider.hold = () => {
+    entered.resolve();
+    return pending.promise;
+  };
+  const prior = assert.rejects(f.quote());
+  await entered.promise;
+  f.provider.hold = undefined;
+  assert.equal((await f.command("resume", f.agent, "新话题")).kind, "success");
+  await assert.rejects(f.quote());
+  await f.turn();
+  pending.resolve();
+  await prior;
+  assert.equal((await f.quote()).source, "新话题");
+  assert.equal(f.reads.at(-1), "B");
+  await f.command("unshare", b);
+  assert.equal((await f.command("offer", b, "新话题")).kind, "success");
+  await assert.rejects(f.quote());
 });

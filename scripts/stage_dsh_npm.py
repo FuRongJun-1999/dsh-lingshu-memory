@@ -45,7 +45,7 @@ def stage(wheel: Path, output: Path):
             "lingshu/adapters/dsh_plugin.mjs",
             "lingshu/adapters/dsh_session.mjs",
             "lingshu/adapters/dsh_check.mjs",
-            "lingshu/adapters/dsh_host.mjs",
+            "lingshu/adapters/dsh_history.mjs", "lingshu/adapters/dsh_host.mjs",
         ):
             if archive.read(path) != (ROOT / path).read_bytes():
                 raise ValueError("bridge")

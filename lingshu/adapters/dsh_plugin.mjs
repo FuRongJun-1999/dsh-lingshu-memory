@@ -270,7 +270,7 @@ export function mount(ctx, modules, { python, write = false, limit = 8 },
       stopped = true;
       return Promise.all(Array.from(windows.values(), page => page.close()));
     });
-    install?.(keep);
+    install?.(keep, resolve);
   });
   return { bind, revoke, close: manager.close, preload: manager.preload, recall: manager.recall,
     isBound: agent => !!resolve(agent),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 import time
 from dataclasses import dataclass
@@ -20,7 +21,28 @@ FORMAT = "lingshu-dsh-personal/1"
 TTL = 8 * 3600
 
 
-def draft(holder, source, *, host=None, profile=None, write=False):
+def history_sources(sources):
+    """功能名：限定可供本人选择的旧会话。适用条件：持有人显式启用只读续接。
+    子功能：只收非敏感短名与会话号，限制数量并去重。不适用条件：从聊天标题或路径推定身份。"""
+    check(type(sources) is list and len(sources) <= 32, "personal")
+    names, ids = set(), set()
+    for pair in sources:
+        check(type(pair) is list and len(pair) == 2, "personal")
+        label, sid = pair
+        check(
+            type(label) is str
+            and re.fullmatch(r"[a-zA-Z0-9_一-鿿-]{1,24}", label)
+            and key(sid)
+            and label not in names
+            and sid not in ids,
+            "personal",
+        )
+        names.add(label)
+        ids.add(sid)
+    return ids
+
+
+def draft(holder, source, *, host=None, profile=None, write=False, history=None):
     """功能名：生成一次性授权草案。适用条件：本机持有人已登记个人库执行人。
     子功能：冻结来源、宿主和读写上限；不指定宿主时只撤销该模板。不适用条件：代签、委派任务或扩大原权。"""
     state = holder.state()
@@ -70,9 +92,21 @@ def draft(holder, source, *, host=None, profile=None, write=False):
         write=write,
         nonce=secrets.token_hex(24),
     )
+    if history is not None:
+        for sid in history_sources(history):
+            check(
+                policy.sessions.get(sid) == subject
+                and delegate(info, sid) == (operator, kind)
+                and sid in policy.audiences.get(scope, ())
+                and sid not in info.get("duties", {}),
+                "personal",
+            )
+        data["history"] = history
     templates[source] = dict(
         binding=hashlib.sha256(canonical(data).encode()).hexdigest(), write=write
     )
+    if history is not None:
+        templates[source]["sources"] = [sid for _, sid in history]
     return policy.stamp, table, data
 
 
@@ -89,7 +123,7 @@ def read_binding(path: Path):
         type(d) is dict
         and d.get("format") == FORMAT
         and canonical(d).encode() == raw
-        and set(d)
+        and set(d) - {"history"}
         == {
             "account",
             "format",
@@ -114,6 +148,8 @@ def read_binding(path: Path):
         and type(d["write"]) is bool,
         "binding",
     )
+    if "history" in d:
+        history_sources(d["history"])
     return d, hashlib.sha256(raw).hexdigest()
 
 
@@ -126,7 +162,9 @@ def require_template(policy, source, fingerprint, account, subject, operator, wr
         policy.issued
         and policy.account == account
         and policy.sessions.get(source) == subject
-        and entry == {"binding": fingerprint, "write": write}
+        and entry is not None
+        and entry["binding"] == fingerprint
+        and entry["write"] is write
         and info["operators"][source] == operator,
         "access",
     )

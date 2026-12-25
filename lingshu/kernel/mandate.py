@@ -49,15 +49,29 @@ def mandate(table, rights):
         check(
             sid in sessions
             and type(entry) is dict
-            and set(entry) == {"binding", "write"}
+            and set(entry) - {"sources"} == {"binding", "write"}
             and type(entry["binding"]) is str
             and re.fullmatch("[0-9a-f]{64}", entry["binding"])
             and type(entry["write"]) is bool,
             "personal",
         )
+        sources = entry.get("sources", [])
+        check(
+            type(sources) is list
+            and len(sources) <= 32
+            and all(map(key, sources))
+            and len(set(sources)) == len(sources),
+            "personal",
+        )
         pid = sessions[sid]
         check(
-            pid in table["identities"]
+            all(
+                sessions.get(old) == pid
+                and operators[old] == operators[sid]
+                and not duties.duty(info, old)
+                for old in sources
+            )
+            and pid in table["identities"]
             and not duties.duty(info, sid)
             and people[operators[sid]] in ("ai", "service")
             and (
