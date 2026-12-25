@@ -178,7 +178,7 @@ def compile_plan(base, draft, *, holder, fingerprint, at):
             and pid in table["identities"]
             and not duties.duty(info, sid)
             and (
-                not entry["write"]
+                not (entry["write"] or entry.get("ingest"))
                 or sid in table["rights"].get("self:" + pid, {}).get("write", ())
             )
         ):
@@ -192,6 +192,8 @@ def compile_plan(base, draft, *, holder, fingerprint, at):
                     and info["operators"][old_sid] == info["operators"][sid]
                     and not duties.duty(info, old_sid)
                 ]
+                if entry.get("ingest") and not retained[sid]["sources"]:
+                    del retained[sid]
     if retained:
         info["personal"] = retained
     table["identities"] = sorted(table["identities"])

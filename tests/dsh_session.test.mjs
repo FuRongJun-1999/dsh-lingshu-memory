@@ -735,7 +735,7 @@ function localHost(t, answer = () => "allowed-once", options = {}) {
   const sha = text => createHash("sha256").update(text).digest("hex");
   let head = '{"synthetic":true}';
   const raw = personal ? JSON.stringify({ account, dshRoot: home, format: "lingshu-dsh-personal/1",
-    history: options.history, home, nonce: "a".repeat(48), operator: "robot", profile: home, recordScope: "self:" + subject,
+    history: options.history, home, ingest: options.ingest, nonce: "a".repeat(48), operator: "robot", profile: home, recordScope: "self:" + subject,
     source: "anchor", subject, write: false }) : JSON.stringify({
     account, format: "lingshu-dsh-binding/1", home,
     recordScope: "session:" + session, session, stamp: sha(head), subject, write: false });
@@ -747,9 +747,10 @@ function localHost(t, answer = () => "allowed-once", options = {}) {
       else process.env.LINGSHU_DSH_PROFILE = old;
     });
     head = JSON.stringify({ retired: ["off"], table: { account, identities: [subject],
+      rights: options.ingest ? { ["self:" + subject]: { write: ["anchor"] } } : undefined,
       sessions: { anchor: subject, occupied: "kira" }, governance: {
         operators: { anchor: "robot" }, principals: { robot: "ai" },
-        personal: { anchor: { binding: sha(raw), write: false, sources: options.history?.map(pair => pair[1]) } },
+        personal: { anchor: { binding: sha(raw), write: false, ingest: options.ingest, sources: options.history?.map(pair => pair[1]) } },
       } } });
   }
   const stamp = sha(head);
@@ -1510,4 +1511,27 @@ test("从静态来源换到临时来源，旧请求晚到也不能交付或清�
   await f.command("unshare", b);
   assert.equal((await f.command("offer", b, "新话题")).kind, "success");
   await assert.rejects(f.quote());
+});
+
+test("P2 只读时无日记工具，P3 连接被拒时一次原话也不读", async t => {
+  const p2 = await historyFixture(t);
+  assert.ok(!p2.tools.has("lingshu_diary"));
+  const f = localHost(t, () => "rejected", {
+    personal: true, history: [["场馆", "anchor"]], ingest: true, provider: p2.provider,
+  });
+  await f.turn();
+  assert.match(f.prompts[0].displayReason.zh, /自动保存/);
+  assert.deepEqual(p2.reads, []);
+  await assert.rejects(f.tools.get("lingshu_diary").execute({ query: "周一" }, { agent: f.agent }));
+});
+
+test("自动整理只认持有人指定来源，不把会话缺失误报成已导入", async t => {
+  const provider = { async listSessions() { return []; } };
+  const f = localHost(t, undefined, {
+    personal: true, history: [["场馆", "anchor"]], ingest: true, provider,
+  });
+  await f.turn();
+  assert.match((await f.command("status")).text, /可用来源 0.1/);
+  await assert.rejects(f.tools.get("lingshu_diary").execute({ query: "周一" }, { agent: f.agent }));
+  assert.ok(!f.tools.has("lingshu_write"));
 });

@@ -1,5 +1,6 @@
 /** DSH 本机接续。候选和选择仅在当前宿主内有效，正文留在 DSH。 */
 import { createHash } from "node:crypto";
+import { installDiary } from "./dsh_diary.mjs";
 import { revision } from "./dsh_session.mjs";
 import { checkCommands } from "./dsh_plugin.mjs";
 
@@ -17,7 +18,7 @@ function requireRead(ok) {
 /** 功能名：投影可引用原话。适用条件：DSH 已按当前表层折叠替换关系。
  * 子功能：只收直接人类纯文字和完整模型答复中的文字块，保留序号、时间和原始块边界。
  * 不适用条件：系统提醒、继承、压缩摘要、工具结果、推理、附件和中断输出。 */
-function passages(view) {
+function passages(view, includeMixed) {
   requireRead(view.inheritedEventCount === 0 && Array.isArray(view.events) &&
     view.events.length <= 100000);
   const rows = [];
@@ -31,7 +32,7 @@ function passages(view) {
     if (message?.role !== (user ? "user" : "assistant") ||
         message.source?.kind !== (user ? "user" : "model") ||
         (!user && data.interrupted) || !Array.isArray(message.content)) continue;
-    if (user && message.content.some(x => x?.type !== "text")) continue;
+    if (user && !includeMixed && message.content.some(x => x?.type !== "text")) continue;
     requireRead(Number.isSafeInteger(seq) && seq > last && seq <= view.capturedThroughSeq &&
       Number.isSafeInteger(time) && time >= 0);
     last = seq;
@@ -87,7 +88,7 @@ const properties = {
 
 /** 功能名：装配同一模板下的只读接续。适用条件：持有人已单独批准，用户命令与模型工具分开。
  * 子功能：管理临时提供、选择、停止、即时撤销和交付复核。不适用条件：外部登录、导入或让模型列会话。 */
-export function installHistory(ctx, personal, resolve, keep, schedule, stop) {
+export function installHistory(ctx, personal, resolve, keep, schedule, stop, python) {
   const offers = new Map(), selected = new WeakMap(), latest = new WeakMap();
   let active;
   const fixed = new Map(personal.history);
@@ -157,7 +158,7 @@ export function installHistory(ctx, personal, resolve, keep, schedule, stop) {
     valid(entry);
     requireRead(!signal?.aborted && hash(view.session) === header && await checkSource(entry, signal) === header);
     valid(entry);
-    const rows = passages(view);
+    const rows = passages(view, entry.diary);
     const version = hash([header, rows.map(({ seq, block, role, time, sha256 }) => [seq, block, role, time, sha256])]);
     requireRead(rows.length && (!source.version || source.version === version) &&
       (!entry.version || entry.version === version));
@@ -287,5 +288,7 @@ export function installHistory(ctx, personal, resolve, keep, schedule, stop) {
     for (const [name, src] of offers) if (src.grant.session === session) offers.delete(name);
   }));
   keep(() => offers.clear());
-  return { accept, clear };
+  const diary = personal.ingest ? installDiary(ctx, keep, python, fixed,
+    agent => ({ grant: resolve(agent), provider: active }), valid, inspect) : undefined;
+  return { accept, clear, diary };
 }

@@ -46,7 +46,7 @@ def dsh_files():
     """
     with (ROOT / "pyproject.toml").open("rb") as stream:
         names = tomllib.load(stream)["tool"]["setuptools"]["package-data"]["lingshu.adapters"]
-    if sorted(names) != ["dsh_check.mjs", "dsh_history.mjs", "dsh_host.mjs", "dsh_plugin.mjs", "dsh_session.mjs"]:
+    if sorted(names) != ["dsh_check.mjs", "dsh_diary.mjs", "dsh_history.mjs", "dsh_host.mjs", "dsh_plugin.mjs", "dsh_session.mjs"]:
         raise ValueError("Invalid DSH asset list")
     return frozenset("lingshu/adapters/" + name for name in names) | {
         "scripts/dsh_session.mjs", "tests/dsh_session.test.mjs",
