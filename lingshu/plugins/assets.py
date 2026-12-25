@@ -300,14 +300,13 @@ def placement(view, recipe, report, *, mode):
     return Placement(action, current.id, old.version)
 
 
-def pin(engine, recipe, *, mode, previous, fingerprint, expected, token, now):
-    """功能名：保存已确认的技能新版本或同版新依据。
-    适用条件：持有人提供清单、使用模式、当前版、复核指纹、操作标记与预期账本版本。
-    子功能：重新核对视图、证据和登记方案，在确需变更时提交控制记录。
-    不适用条件：不接受调用者自报的登记结论，不在原版本内修改步骤或模式。
+def approval_change(view, recipe, *, mode, previous, fingerprint, now):
+    """功能名：复核后准备一项技能登记。
+    适用条件：持有人已经在固定版本预览，调用方按相同版本提交。
+    子功能：复算本机试验与版次计划，生成与原技能入口相同的单项变更，供连同裁定原子提交。
+    不适用条件：本函数不写账本，不确认用户身份或代替点击确认。
     """
-    view = engine.snapshot(Horizon(now, now))
-    check(view.head == expected, "stale_snapshot")
+    check(view.horizon == Horizon(now, now), "stale_snapshot")
     report = audit(view, recipe, mode=mode)
     check(report.status == "review" and report.fingerprint == fingerprint, "unreviewed")
     plan = placement(view, recipe, report, mode=mode)
@@ -331,7 +330,20 @@ def pin(engine, recipe, *, mode, previous, fingerprint, expected, token, now):
         role="control",
         complete=False,
     )
-    change = Change("change" if previous else "add", previous, note)
+    return Change("change" if previous else "add", previous, note)
+
+
+def pin(engine, recipe, *, mode, previous, fingerprint, expected, token, now):
+    """功能名：保存已确认的技能新版本或同版新依据。
+    适用条件：持有人提供清单、使用模式、当前版、复核指纹、操作标记与预期账本版本。
+    子功能：重新核对视图、证据和登记方案，在确需变更时提交控制记录。
+    不适用条件：不接受调用者自报的登记结论，不在原版本内修改步骤或模式。
+    """
+    view = engine.snapshot(Horizon(now, now))
+    check(view.head == expected, "stale_snapshot")
+    change = approval_change(
+        view, recipe, mode=mode, previous=previous, fingerprint=fingerprint, now=now
+    )
     return engine.submit((change,), expected=expected, token=token, known=now)
 
 
