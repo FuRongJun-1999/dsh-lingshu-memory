@@ -95,6 +95,66 @@ def seed(directory):
     return config
 
 
+async def verify_evidence(directory):
+    """功能名：从已安装的只读工具查回两个通道。
+    适用条件：合成原件、单层摘要、另一事项的同名原件。
+    子功能：检查工具面、来源绑定、完整预算、撤回生效和只读性。
+    不适用条件：不配置用户项目，不向外部模型提交测试正文。
+    """
+    name = "recall_evidence"
+    first = cli(directory, "init")["head"]
+    rows = []
+    for key, title, body in (
+        ("sign", "签收联", "已收到样书。"),
+        ("brief", "验算摘要", "样书已签收。"),
+        ("other", "验算摘要", "无关的异地材料。"),
+    ):
+        derived = key == "brief"
+        note = dict(
+            id=key, title=title, body=body, source=key,
+            part="library" if derived else "diary", kind="claim" if derived else "message",
+            event="另一事项" if key == "other" else EVENT, occurred="2025-01-01T00:00:00+08:00",
+        )
+        if derived:
+            note["paths"] = [["sign"]]
+        rows.append({"op": "add", "note": note})
+    head = cli(directory, "submit", "--expected", first, "--token", "source", data=rows)["digest"]
+    raw = subprocess.check_output(
+        [*BASE, "lingshu.codex_mcp", "--workspace", str(directory), "--event", EVENT,
+         "--evidence-pack", "--bytes", "8192", "--print-config"], timeout=30,
+    )
+    config = tomllib.loads(raw.decode("utf8"))["mcp_servers"]["lingshu_studio"]
+    assert config["enabled_tools"] == [name]
+    server = StdioServerParameters(command=config["command"], args=config["args"])
+    async with stdio_client(server) as streams, ClientSession(*streams) as client:
+        await client.initialize()
+        tool, = (await client.list_tools()).tools
+        assert tool.name == name and tool.annotations.read_only_hint
+        assert tool.input_schema["properties"]["queries"]["maxItems"] == 1
+        good = {"queries": ["验算摘要"]}
+        for bad in ({"queries": []}, {"queries": KEYS}, dict(good, event="另一事项")):
+            assert (await client.call_tool(name, bad)).is_error
+        assert (await client.call_tool("recall", good)).is_error
+        result = await client.call_tool(name, good)
+        assert not result.is_error
+        content = result.content[0].text
+        assert len(content.encode("utf8")) <= 8192 and "异地" not in content
+        packet = loads(content)
+        original, = packet["raw"]
+        brief, = packet["derived"]
+        assert original["body"] == "已收到样书。"
+        assert brief["provenance"]["derived_from"] == [original["provenance"]["locator"]]
+        assert packet["decision"] == "DEFER" and packet["truth_assurance"] == "not_claimed"
+        assert cli(directory, "status")["head"] == head
+        cli(directory, "submit", "--expected", head, "--token", "stop",
+            data=[{"op": "withdraw", "target": "sign"}])
+        result = await client.call_tool(name, good)
+        assert not result.is_error
+        packet = loads(result.content[0].text)
+        assert not packet["raw"] and not packet["derived"] and "raw_unavailable" in packet["coverage_gaps"]
+    print("evidence-pack/1.0 MCP PASS")
+
+
 def revise(directory):
     """功能名：模拟持有人确认改期。
     适用条件：使用本次书坊示例，旧时间仍生效。
@@ -500,5 +560,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp) / "书坊 练习"
         asyncio.run(verify(directory, seed(directory)))
+        asyncio.run(verify_evidence(Path(tmp) / "证据 练习"))
         if args.codex:
             live(Path(tmp), args.codex, args.model, explicit=args.explicit_recall)

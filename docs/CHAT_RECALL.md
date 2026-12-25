@@ -167,6 +167,44 @@ assert not chat.review(key, "早安，刚起床。", now=now).reminders
 
 第 23 轮先作为临时对话参与本次核对。退出后原先的窗口不变。最后一次追加才让后续查询也看见取消。真实更正须先进入宿主认可的记录，窗口只在内存里存在。
 
+## 试用原话和自动整理两路查证
+
+拿同一份已授权对话，给 `lookup` 传入 `evidence=Quota()` 即可试用。省略此参数保持原行为。以下示例在工程版安装包上运行，不写入文件库，不调用模型。
+
+```python
+from datetime import datetime
+from lingshu.plugins.answer_review import Turn
+from lingshu.plugins.chat_recall import Conversation
+from lingshu.plugins.evidence import Quota
+
+scope = "demo"
+when = datetime.fromisoformat("2026-01-02T12:00:00+08:00")
+chat = Conversation(scope)
+chat.extend(scope, (
+    Turn(1, "2026-01-02T10:00:00+08:00", "我打算周五送样书。", "我猜已经送到了。"),
+    Turn(2, "2026-01-02T10:05:00+08:00", "改到周六送样书，还没送。"),
+))
+question = "样书送到了吗"
+answer = chat.lookup(scope, question, now=when, evidence=Quota())
+if answer.status == "ready":
+    packet = answer.evidence
+    print(packet["decision"], packet["coverage_gaps"])
+    print(answer.prompt)
+    for item in packet["raw"]:
+        p = item["provenance"]
+        assert chat.expand_evidence(scope, question, p, now=when) == item["body"]
+else:
+    print(answer.status)
+```
+
+**验证方式**　检查两条用户原话、助手推测、改期和跨轮索引。核对 `answer.receipt` 的整包、两路和包头字节。可用 [专项测试](../tests/test_delivery.py) 复核原件换版、限制轮次和预算不足的情况。
+
+**运行表现**　示例返回 `ready` 和 `DEFER`，可读到用户说“还没送”。索引只提示两轮都提到样书。按出处展开每条原话，内容一致。发言时间不代表送达时间。两路材料都进包，仍缺独立的立场核验。
+
+- 接入只作用于显式 `lookup`。账本和窗口的权限仍由宿主负责。换读者、换会话授权、撤权和修订后必须重建可见前缀。来自外部的文字都按引文处理。
+- `answer.prompt` 是可交给模型的实际文本，含判读说明和缺口，默认不超过 3,200 字符。原件供核对，摘句和跨轮索引供定位。原话按发言方单独登记。没有可交付包时先处理 `status`，不能用以前的结果兜底。
+- `answer.evidence` 与回执保留在宿主侧。[双通道契约](EVIDENCE_PACK.md#实际入口) 的字节预算和展示字符预算分别检查。`used_turns` 只计算交付原轮。单条摘句可用 `parent=True` 查回父原话，跨轮索引要分别按各原件出处回查。回查是再次读取，追加给模型前要重新计量。
+
 ## 如何接入
 
 1. 每个窗口只给一个可信宿主串行使用。宿主先核对身份、用途、事项、权限、有效时间、获知时间和当前版本。绑定值由宿主生成。换人、撤权、删改原文、换版本或换时区时丢弃旧窗口，重新加载可见前缀。绑定值不能认证身份。

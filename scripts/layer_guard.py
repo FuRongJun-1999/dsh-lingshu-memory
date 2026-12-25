@@ -87,6 +87,7 @@ EXACT = {
     "framework.attestation": "shared",
     "framework.scalars": "shared",
     "framework.date_hint": "shared",
+    "framework.evidence_delivery": "shared",
     "framework.review_bundle": "shared",
     "shadow_runtime.durability": "disk",
     "lingshu.adapters.durability": "disk",

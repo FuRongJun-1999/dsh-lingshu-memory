@@ -10,6 +10,8 @@ from ._chat_association import Association, checking, choose, restricted
 from ._chat_attention import calendar_only, plan
 from ._chat_index import Due, Index, Query
 from ._chat_lookup import evidence
+from ._chat_evidence import assemble, reopen
+from .evidence import Quota
 from ._chat_terms import terms
 from .answer_review import Turn, _instant
 from .chat_dates import _ACK, Lunar, Mention, cues
@@ -68,6 +70,8 @@ class Recall:
     associations: tuple[Association, ...] = ()
     disputed_turns: tuple[int, ...] = ()
     omitted_due: tuple[int, ...] = ()
+    evidence: dict | None = None
+    receipt: dict | None = None
 
 
 def _hints(ix: Index, q: Query, items: list[Due]) -> str:
@@ -117,6 +121,7 @@ class _Packet:
         self.tried = False
         self.lines = {}
         self.labels = {}
+        self.replies = set()
 
     def add(self, i: int, kind: str, both: bool = False):
         """功能名：加入一个来源。适用条件：原件在本次范围内。子功能：去重并检查剩余预算。不适用条件：不拆开用户原话。"""
@@ -130,6 +135,8 @@ class _Packet:
         if len(line) <= self.left:
             self.lines[i] = line
             self.labels[i] = kind
+            if both and row.assistant:
+                self.replies.add(row.turn)
             self.left -= len(line) + 1
 
     def render(self, header, sections):
@@ -144,7 +151,7 @@ class _Packet:
         return "\n".join(groups)
 
 
-def _calendar(ix: Index, q: Query, limit: int) -> Recall:
+def _calendar(ix: Index, q: Query, limit: int, *, replies: set[int] | None = None) -> Recall:
     """功能名：为现成检索入口提供到期材料。适用条件：未接入整个对话窗口的宿主。子功能：原件优先于近况和关联材料。不适用条件：无时标时不提供常规正文。"""
     if q.blocked:
         return Recall("quiet")
@@ -185,6 +192,8 @@ def _calendar(ix: Index, q: Query, limit: int) -> Recall:
     if len(text) > limit:
         return Recall("budget")
     used = tuple(ix.rows[i].turn for i in sorted(pack.lines))
+    if replies is not None:
+        replies.update(pack.replies)
     return Recall(
         "ready",
         text,
@@ -387,20 +396,49 @@ class Conversation:
         now: datetime,
         max_chars: int = 3200,
         only: frozenset[int] | None = None,
+        evidence: Quota | None = None,
     ) -> Recall:
         """功能名：为主动查证检索可定位的原文。
         适用条件：宿主已授权本次历史查询，并提供当前读者和版本的绑定。
-        子功能：先核对当日请求，未出日期卡时可按已核对的原轮集合收窄材料。
+        子功能：先核对当日请求，按指定原轮收窄材料。显式提供证据配额时同时交付两通道、判读说明和回执。
         不适用条件：不在日常闲聊时自动调用，不把材料当结论，不发起通知。
         """
+        if evidence is not None and type(evidence) is not Quota:
+            raise ValueError("evidence")
         if only is not None and (
             type(only) is not frozenset
             or not all(type(t) is int and t > 0 for t in only)
         ):
             raise ValueError("only")
         return self._read(
-            binding, question, now=now, max_chars=max_chars, lookup=True, only=only
+            binding, question, now=now, max_chars=max_chars, lookup=True, only=only, quota=evidence
         )
+
+    def expand_evidence(
+        self,
+        binding: str,
+        question: str,
+        provenance: dict,
+        *,
+        now: datetime,
+        parent: bool = False,
+        max_chars: int = 3200,
+        only: frozenset[int] | None = None,
+        evidence: Quota = Quota(),
+    ) -> str | None:
+        """功能名：重新检索再回查对话证据。
+        适用条件：宿主已重验当前读者、授权前缀和用途，可单独请求一条已交付摘句的原文。
+        子功能：按本轮范围重查来源，旧版、撤回、未命中或不在本轮包内均不返回。
+        不适用条件：单条回查独立于模型组包额度，不可直接追加到受限材料，不代替宿主授权。
+        """
+        if type(evidence) is not Quota:
+            raise ValueError("evidence")
+        current = self.lookup(
+            binding, question, now=now, only=only, max_chars=max_chars, evidence=evidence,
+        )
+        if current.status != "ready" or current.evidence is None:
+            return None
+        return reopen(self._index, binding, current.evidence, provenance, parent)
 
     def _read(
         self,
@@ -413,6 +451,7 @@ class Conversation:
         dates_only: bool = False,
         lookup: bool = False,
         only: frozenset[int] | None = None,
+        quota: Quota | None = None,
     ) -> Recall:
         """功能名：统一读取边界。适用条件：已选入口。子功能：校验绑定、时序与预算，撤销临时轮。不适用条件：不跨会话共享。"""
         if _binding(binding) != self._binding:
@@ -444,18 +483,44 @@ class Conversation:
         self._busy = True
         try:
             self._append(recent, cutoff)
-            if not len(ix):
+            if not len(ix) and quota is None:
                 return Recall("empty")
             query = Query.parse(question, now, cut)
             if lookup or dates_only:
-                card = _calendar(ix, query, max_chars)
+                replies = set()
+                card = _calendar(ix, query, max_chars, replies=replies) if len(ix) else Recall("empty")
+                scheduled = card.status == "ready"
                 if only is not None and not only.issuperset(card.used_turns):
                     # 不从日程卡拆走关联的改期或取消依据。
                     return Recall("incomplete")
-                if dates_only or card.status != "empty":
+                if dates_only or card.status not in ("empty", "ready"):
                     return card
-                found, ids = evidence(ix, query, max_chars, only=only)
-                return Recall(found.status, found.evidence + found.guidance, ids)
+                if card.status == "empty" and (only is not None or quota is None):
+                    found, ids = evidence(ix, query, max_chars, only=only)
+                    card = Recall(found.status, found.evidence + found.guidance, ids)
+                    if card.status != "ready" and (quota is None or card.status != "empty"):
+                        return card
+                if quota is None:
+                    return card
+                if card.omitted_due:
+                    return Recall("incomplete")
+                try:
+                    result = assemble(
+                        binding, ix, query, quota, max_chars,
+                        card.used_turns if scheduled or only is not None or not len(ix) else None,
+                        replies=replies if scheduled else None, deadlines=card.reminders, only=only,
+                    )
+                except ValueError as exc:
+                    if str(exc) != "ENVELOPE_DOES_NOT_FIT":
+                        raise
+                    return Recall("budget")
+                delivery, prompt, turns = result
+                packet = delivery.packet
+                status = "ready" if turns or packet["derived"] else (
+                    "budget" if "budget_truncated" in packet["coverage_gaps"] else "empty"
+                )
+                return Recall(status, prompt if status == "ready" else "", turns, card.reminders,
+                              evidence=delivery.packet, receipt=delivery.receipt)
             result = _assemble(ix, query, max_chars)
             if max_chars > BUDGETS["low"]:
                 return supplement(ix, query, result, max_chars, _HEADER)

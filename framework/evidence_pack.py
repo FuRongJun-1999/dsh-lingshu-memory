@@ -6,6 +6,7 @@ snapshot lifetime. No caller-supplied role or score can authorize a read.
 
 from copy import deepcopy
 
+from framework.evidence_delivery import _statement, _unverified, _conflicts, deliver, inventory
 from framework.api import _json_domain, _validate
 from framework.contracts import (
     _load_cached_schema,
@@ -15,7 +16,7 @@ from framework.contracts import (
 from framework.read_edges import read_edges
 from framework.review_bundle import identifier
 from framework.security import context_shape, integer
-from framework.spec import canonical, digest
+from framework.spec import canonical
 
 ROLES = {"human": "user", "agent": "assistant", "document": "document", "tool": "tool"}
 DERIVED = ("summary", "profile", "status")
@@ -44,77 +45,6 @@ def _provenance(value, schema):
         or not all(identifier(p["node_id"]) for p in [value["locator"], *sources])
     ):
         raise ValueError("UNVERIFIED_SOURCE")
-
-
-def _statement(p):
-    return p["position"] != "uncertain" and p["speech"] == "statement" and p["role"] != "assistant"
-
-
-def _unverified(p):
-    return p["position"] == "uncertain" or (
-        p["source_kind"] == "raw" and not _statement(p) and p["speech"] != "superseded"
-    )
-
-
-def _conflicts(rows, nodes=None):
-    positions = {}
-    active = {}
-    for row in rows:
-        p = row["provenance"]
-        if _statement(p) or (p["source_kind"] == "derived" and p["position"] != "uncertain"):
-            positions.setdefault(p["anchor"], set()).add(p["position"])
-            active[p["locator"]["node_id"]] = p["anchor"]
-    # Preserve a registered contradiction even if both labels predict the same side.
-    edges = {
-        anchor
-        for key, anchor in active.items()
-        if nodes is not None
-        for e in nodes[key].edges
-        if e.relation == "contradicting" and active.get(e.target) == anchor
-    }
-    return edges | {key for key, sides in positions.items() if len(sides) > 1}
-
-
-def _take(records, limit):
-    """Independent canonical UTF-8 allotment per lane, including its separators."""
-    chosen = []
-    for row in records:
-        cost = len(canonical(row)) + bool(chosen)
-        if cost <= limit and len(chosen) < 64:
-            chosen.append(row)
-            limit -= cost
-    return chosen
-
-
-def _project(schema, nodes, anchors, raw, derived, gaps, disputed):
-    # If a cutoff would suppress one side, withhold both. Keep the truncation gap.
-    conflicts = _conflicts(raw + derived, nodes)
-    incomplete = disputed - conflicts
-    raw = [r for r in raw if r["provenance"]["anchor"] not in incomplete]
-    derived = [r for r in derived if r["provenance"]["anchor"] not in incomplete]
-    covered = {r["provenance"]["anchor"] for r in raw if _statement(r["provenance"])}
-    missing = [key for key in anchors if key not in covered]
-    gaps = set(gaps)
-    if not raw:
-        gaps.add("raw_unavailable")
-    if missing:
-        gaps.add("missing_anchor")
-    if conflicts:
-        gaps.add("conflict")
-    props = schema["properties"]
-    packet = {k: props[k]["const"] for k in ("version", "truth_assurance", "reading_contract")}
-    return dict(
-        packet,
-        anchors=list(anchors),
-        raw=raw,
-        derived=derived,
-        raw_available=bool(raw),
-        missing_anchors=missing,
-        conflicts=[k for k in anchors if k in conflicts],
-        coverage_gaps=sorted(gaps),
-        coverage_certified=not gaps,
-        decision="DEFER" if gaps else "COVERED",
-    )
 
 
 class EvidenceView:
@@ -219,27 +149,16 @@ class EvidenceView:
             p = row["provenance"]
             if p["anchor"] not in anchors:
                 continue
-            if _unverified(p):
-                gaps.add("unverified")
             lanes[p["source_kind"]].append((-score, key, row))
 
         raw, derived = ([r for _, _, r in sorted(lanes[k])] for k in CHANNELS)
-        disputed = _conflicts(raw + derived, self.view.nodes)
-        left = _take(raw, min(raw_bytes, total_bytes))
-        right = _take(derived, min(derived_bytes, total_bytes))
-        if len(left) < len(raw) or len(right) < len(derived):
-            gaps.add("budget_truncated")
-        while True:
-            packet = _project(self.schema, self.view.nodes, anchors, left, right, gaps, disputed)
-            if len(canonical(packet)) <= total_bytes:
-                _json_domain(packet)
-                _validate(packet, self.schema, self.schema)
-                return packet
-            # Even the reading contract, provenance, gaps and separators cost bytes.
-            if not left and not right:
-                raise ValueError("ENVELOPE_DOES_NOT_FIT")
-            (right or left).pop()
-            gaps.add("budget_truncated")
+        packet = deliver(
+            anchors, raw, derived, nodes=self.view.nodes, gaps=gaps,
+            total_bytes=total_bytes, raw_bytes=raw_bytes, derived_bytes=derived_bytes,
+        )
+        _json_domain(packet)
+        _validate(packet, self.schema, self.schema)
+        return packet
 
     def expand(self, provenance):
         """A receipt grants no access. Match all provenance fields on a fresh view."""
@@ -333,17 +252,6 @@ def receipt(packet):
         or (any(map(_unverified, items)) and "unverified" not in gaps)
     ):
         raise ValueError("INVALID_COVERAGE")
-    sizes = {k: len(canonical(packet[k])) - 2 for k in CHANNELS}
-    total = len(canonical(packet))
-    result = {
-        "version": packet["version"],
-        "truth_assurance": packet["truth_assurance"],
-        "packet_sha": digest(packet),
-        "items": items,
-        "total_bytes": total,
-        "raw_bytes": sizes["raw"],
-        "derived_bytes": sizes["derived"],
-        "envelope_bytes": total - sum(sizes.values()),
-    }
+    result = inventory(packet)
     _validate(result, schema["$defs"]["receipt"], schema)
     return result

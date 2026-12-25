@@ -16,10 +16,12 @@ from .kernel import Engine, Horizon, Ledger, Rejected, Scope
 from .kernel.ledger import canonical
 from .kernel.model import check, text
 from .plugins import checklist, episodes, turn_receipt, working
+from .plugins.evidence import Quota
+from .plugins.project_evidence import recall_evidence
 from .plugins.project_recall import MAX_KEY_LENGTH, MAX_KEYS, recall
 from .plugins.search import builtins
 from .plugins.value_route import Recent
-from .studio.mcp import CHECK_TOOL, EPISODE_TOOL, ORDER_TOOL, TOOL, WORK_TOOL, serve
+from .studio.mcp import EVIDENCE_TOOL, CHECK_TOOL, EPISODE_TOOL, ORDER_TOOL, TOOL, WORK_TOOL, serve
 
 
 @dataclass(frozen=True)
@@ -65,12 +67,22 @@ def _read_batch(
     recent: Recent | None = None,
     heat_dir: Path | None = None,
     layered_check: bool = False,
+    evidence_pack: bool = False,
 ):
     """功能名：固定检索版本并在交付前完整核验。
     适用条件：单人启动器已绑定内置纯检索器，批内无外发或写入。
-    子功能：默认整库重读，可选逐件查变更并复读当前事项和依据。版本变化整批作废，核验通过才记录热度。
+    子功能：双通道或普通读取默认整库重验，普通查询可选分层重验。版本变化整批作废，核验通过才记录热度。
     不适用条件：不用于远程排序、流式交付或复用上次授权，不能撤销已发出的材料。
     """
+    check(type(evidence_pack) is bool, "queries")
+    if evidence_pack:
+        check(
+            all(x is None for x in (sheet, pin, job, episode, recent, heat_dir))
+            and not show_titles and not layered_check
+            and type(queries) is list and len(queries) == 1 and text(queries[0], MAX_KEY_LENGTH),
+            "queries",
+        )
+        check(type(max_bytes) is int and 1024 <= max_bytes <= 65536, "budget")
     check(
         recent is None or all(x is None for x in (pin, job, episode, sheet)), "queries"
     )
@@ -99,7 +111,12 @@ def _read_batch(
     check(
         episode is not None or (participant is None and not include_inputs), "queries"
     )
-    if episode is not None:
+    if evidence_pack:
+        packet = recall_evidence(
+            engine, store.scope, event, queries[0], horizon=Horizon(now, now),
+            quota=Quota(max_bytes, max_bytes * 3 // 4, max_bytes // 4),
+        ).packet
+    elif episode is not None:
         check(
             all(item is None for item in (sheet, pin, job, queries))
             and not show_titles,
@@ -211,7 +228,10 @@ def config(args, checkpoint):
         if args.heat_dir is not None:
             command.extend(["--heat-dir", str(args.heat_dir)])
     name = TOOL
-    if args.checklist is not None:
+    if getattr(args, "evidence_pack", False):
+        name = EVIDENCE_TOOL
+        command.append("--evidence-pack")
+    elif args.checklist is not None:
         command.extend(["--checklist", args.checklist])
         name = CHECK_TOOL
     elif args.work_pin is not None:
@@ -338,7 +358,7 @@ def _work_support(option):
 def main():
     """功能名：组装指定事项的工作台 MCP 服务或打印接入配置。
     适用条件：本机持有人提供已有单人库、可公开给模型的事项和已启用部件。
-    子功能：核对路由、范围及历史，启动只读传输、打印配置、预览和核验，按显式要求执行六问本机补查。
+    子功能：核对路由、双通道、范围及历史，启动只读传输、打印配置、预览和核验，按显式要求执行六问本机补查。
     不适用条件：不创建、迁移或修改账本，不提供身份认证，不替用户授权上传资料。
     """
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
@@ -399,6 +419,8 @@ def main():
     mode.add_argument(
         "--print-config", action="store_true", help="核对现有库并打印项目配置后退出"
     )
+    source.add_argument("--evidence-pack", action="store_true",
+                        help="仅提供同一事项的双通道证据查证，至少 1024 字节")
     parser.add_argument(
         "--show-titles",
         action="store_true",
@@ -418,6 +440,10 @@ def main():
         help="普通查询在本机 NTFS 按原件变更分层核验，不可用时整库逐字重读",
     )
     args = parser.parse_args()
+    if args.evidence_pack and (
+        args.show_titles or args.value_route or args.with_proposals or args.bytes < 1024
+    ):
+        parser.error("双通道查证至少需 1024 字节，不与标题、热度或提案服务混用")
     if args.layered_check and not args.value_route:
         parser.error("--layered-check 需要 --value-route")
     if args.heat_dir is not None and not args.value_route:
@@ -467,6 +493,9 @@ def main():
             and not _work_support("--with-proposals")
         ):
             parser.error("请先在隔离解释器中安装包含候选服务的工程版")
+        if (args.print_config and args.evidence_pack and not sys.flags.isolated
+                and not _work_support("--evidence-pack")):
+            parser.error("请先在隔离解释器中安装支持双通道的版本")
         if args.print_config and work and not sys.flags.isolated:
             option = {
                 WORK_TOOL: "--work-pin",
@@ -488,7 +517,7 @@ def main():
     try:
         check(text(args.event, 96) and 256 <= args.bytes <= 65536, "options")
         scope = Scope(args.project, args.owner)
-        registry = builtins("exact").subset(tuple(args.parts))
+        registry = builtins("related" if args.evidence_pack else "exact").subset(tuple(args.parts))
         store = FileStore(args.workspace, scope, checkpoint=args.checkpoint)
         if args.heat_dir is not None:
             HeatHistory(args.heat_dir, store, args.event, registry.enabled, args.show_titles)
@@ -567,6 +596,7 @@ def main():
                 recent=recent,
                 heat_dir=args.heat_dir,
                 layered_check=args.layered_check,
+                evidence_pack=args.evidence_pack,
                 sheet=args.checklist,
                 pin=args.work_pin,
                 job=args.work_job,
@@ -626,6 +656,7 @@ def main():
                 MAX_KEY_LENGTH,
                 args.show_titles,
                 checklist=bound,
+                evidence_pack=args.evidence_pack,
                 value_route=args.value_route,
                 persistent_heat=args.heat_dir is not None,
                 work=work,
