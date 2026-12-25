@@ -78,7 +78,7 @@ python -X utf8 -B -m unittest discover -s tests -p test_managed_cue_order.py
 python -X utf8 -B tests/measure_legacy_tags.py --rows 10000 100000 --rounds 12
 ```
 
-**运行表现**　在 Windows、Python 3.12.10、SQLite 3.49.1 上分别建 1 万和 10 万件受管合成库。基线 `bd9fc73` 和 `81d3c81` 交替使用同一份库，每次新建读者，计 `search(limit=5)` 首查中位数，未清操作系统文件缓存。主场景各 12 对，附加的地点筛选和范围外问句各 6 对。原件列计每次实际读取的 Markdown 份数，两个规模相同。
+**运行表现**　在 Windows、Python 3.12.10、SQLite 3.49.1 上分别建 1 万和 10 万件受管合成库。基线 `bd9fc73` 和 `81d3c81` 交替使用同一份库，每次新建读者，计 `search(limit=5)` 首查中位数，未清操作系统文件缓存。下表各场景分别测 12 对，只有最后一行附加地点筛选测 6 对。原件列计每次实际读取的 Markdown 份数，两个规模相同。
 
 | 首次检索 | 1 万条，原版 → 新版（毫秒） | 10 万条，原版 → 新版（毫秒） | 原件，原版 → 新版 |
 | --- | ---: | ---: | ---: |
