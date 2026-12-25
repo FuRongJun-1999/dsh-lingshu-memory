@@ -29,14 +29,15 @@ class Experience:
     def __init__(self, view: View, event: str):
         """功能名：按当前原件重放复盘与提名。
         适用条件：个人工作台已固定事项和图书馆部件。
-        子功能：逐条重查来源，按明确的类别和条件归组，保留驳回记录以避免反复提名。
+        子功能：按编号稳定枚举合格来源，按类别与条件归组，保留驳回记录以避免反复提名。
         不适用条件：将复盘转入事实池或替代持有人授权。
         """
         check(short(event, 96) and {REVIEW, DRAFT} <= view.enabled, "unavailable")
         self.view, self.event = view, event
+        # 可读编号是集合。先固定次序，确保同版并列的原件、试验和偏好重启后仍在同一页。
         self.sources = {
             k: view.editions[k]
-            for k in view.readable(event)
+            for k in sorted(view.readable(event))
             if view.live[k].root and not view.live[k].against
         }
         self.lessons: dict[str, Lesson] = {}

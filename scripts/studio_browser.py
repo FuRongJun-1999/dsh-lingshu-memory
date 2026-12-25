@@ -188,6 +188,51 @@ class BrowserTests(unittest.TestCase):
         self.page.set_viewport_size(dict(width=375, height=812))
         self.assertTrue(q("dialog.xp").evaluate("d=>d.scrollWidth<=d.clientWidth+1"))
 
+    def test_experience_harvest(self):
+        """功能名：通过个人工作台形成待审技能，核对后明确批准。
+        适用条件：四个独立来源，足以复核这项简单规律。
+        子功能：先看原件和摘录，核对草稿、留出记录与必填裁定，确认不会自动换版。
+        不适用条件：代持有人在正式库作决定。
+        """
+        from lingshu.kernel import Horizon, Note, Trial
+        from lingshu.plugins import assets
+        self._recall_store(*(
+            Note(f"trial-{n}", "diary", "trial", "样张检查",
+                 "1. 核对原样\n2. 送交校对", "图册", NOW, f"check-{n}", origin="observed",
+                 trial=Trial("样张核验", "v1", split, (("图文齐全", result),), result))
+            for n, (split, result) in enumerate((
+                ("learn", True), ("learn", False), ("check", True), ("check", False)
+            ))
+        ))
+        self.button("经验复盘")
+        self.button("技能草稿")
+        self.button("从成功试验提取")
+        self.button("摘录步骤")
+        q = self.q
+        expect(q('#xp-skill textarea[name="steps"]')).to_have_value("核对原样\n送交校对")
+        q('#xp-skill [name="boundary"]').fill("仅限本地图册")
+        self.button("仅保存草稿")
+        expect(q(".xp-note")).to_contain_text("尚未生效")
+        self.assertFalse(assets.catalog(self.session.engine().snapshot(Horizon(NOW, NOW))))
+        self.button("核对试验")
+        expect(q("dialog.xp .xp-raw")).to_have_count(4)
+        expect(q(".xp-hints")).to_contain_text("图文齐全")
+        self.page.set_viewport_size(dict(width=375, height=812))
+        self.assertTrue(q("dialog.xp").evaluate("d=>d.scrollWidth<=d.clientWidth+1"))
+        basis = q('#xp-skill-decision [name="basis"]')
+        basis.fill("两组各有独立正反例")
+        self.button("批准为本机技能")
+        expect(basis).to_be_visible()
+        q('#xp-skill-decision [name="reviewed"]').check()
+        basis.press("Enter")
+        expect(basis).to_be_visible()
+        self.button("批准为本机技能")
+        expect(q(".xp-note")).to_contain_text("已登记本机技能")
+        expect(q("dialog.xp article")).to_contain_text("已批准 · 本机可用")
+        self.button("从成功试验提取")
+        expect(q("dialog.xp article")).to_contain_text("该版本已提名")
+        expect(q('[data-x="extract"]')).to_have_count(0)
+
     def test_holder_console(self):
         """功能名：安装版持有人授权台验收。适用条件：真实浏览器与一次性合成账户。
         子功能：同页重开、浏览器登记、个人库联动、终端拒绝和签发、停用与锁定。不适用条件：真实身份与现役环境。

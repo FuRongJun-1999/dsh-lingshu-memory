@@ -15,6 +15,7 @@ from .experience_report import attach, originals, weekly
 from .experience_records import citation, normalized
 from .preference_review import CHOICE, PREFERENCE, Preferences
 from .rule_usage import Rules
+from .skill_nomination import REQUIRED as SKILL_PARTS, Nominations
 
 PAGE = 12
 
@@ -63,13 +64,21 @@ def page(items: list, offset: int) -> dict:
 def board(
     book: Experience, rules: Rules, section: str, query: str, offset: int
 ) -> dict:
-    """功能名：查询当前来源、教训、提名及规则。
+    """功能名：查询当前来源、教训、规则、偏好、缺口与技能提名。
     适用条件：持有人打开本事项的经验工作区。
     子功能：教训只匹配 LESSON，提名保留状态与使用层级，偏好按同题分组，缺口按类别检索。
     不适用条件：把反思用作检索词或向模型注入控制记录。
     """
     check(query == "" or text(query, 128), "query")
     term = normalized(query)
+    if section in ("skills", "trials"):
+        nominations = Nominations(book)
+        return page(
+            nominations.find(term)
+            if section == "skills"
+            else nominations.origins(term),
+            offset,
+        )
     if section == "gaps":
         return page(Gaps(book).find(term), offset)
     if section == "preferences":
@@ -123,7 +132,7 @@ def board(
 def _read(book: Experience, rules: Rules, params: dict) -> dict:
     """功能名：分派一次经验查询。
     适用条件：本机当前会话、页码、原文或审批预览。
-    子功能：读取引用清单、场合提示、偏好差异、详情和后续页前核对首次打开的头版本。
+    子功能：读取引用清单、场合提示、偏好差异、技能依据和后续页前核对首次打开的头版本。
     不适用条件：用浏览器提供的任意时间更改当前判断。
     """
     task = params.get("task")
@@ -145,6 +154,15 @@ def _read(book: Experience, rules: Rules, params: dict) -> dict:
         return dict(suggestions=rules.suggest(params["when"]))
     if task == "preference" and set(params) == {"task", "head", "id"}:
         return Preferences(book).detail(params["id"])
+    if task in ("skill_seed", "skill_preview") and set(params) == {
+        "task",
+        "id",
+        "head",
+    }:
+        nominations = Nominations(book)
+        if task == "skill_seed":
+            return nominations.seed(params["id"])
+        return nominations.preview(params["id"])
     if task == "source" and set(params) == {"task", "id", "head"}:
         return source(book, params["id"])
     if task == "preview" and set(params) == {"task", "id", "selection", "head"}:
@@ -157,9 +175,13 @@ def _edit(
 ) -> tuple[Change, ...]:
     """功能名：生成一次经用户选择的管理变更。
     适用条件：持有人提交本机表单。
-    子功能：登记复盘、规则引用和能力缺口，单独确认偏好分歧。撤下仅限当前事项的复盘版本。
+    子功能：登记复盘、规则引用、能力缺口或技能提名，单独确认偏好、技能与复盘裁定。
     不适用条件：对普通原件、其他提名或权限做通用写入。
     """
+    if task == "propose_skill":
+        return (Nominations(book).propose(token, at, data),)
+    if task == "skill_decision":
+        return Nominations(book).decide(token, at, data)
     if task == "gap":
         return (Gaps(book).register(token, at, data),)
     if task == "resolve":
@@ -239,6 +261,7 @@ def run(
         preferences_enabled={PREFERENCE, CHOICE} <= view.enabled,
         rules_enabled=rules.enabled,
         gaps_enabled=GAP in view.enabled,
+        skills_enabled=SKILL_PARTS <= view.enabled,
         availability=digest(
             [
                 sorted(book.sources),

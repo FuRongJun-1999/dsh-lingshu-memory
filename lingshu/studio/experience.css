@@ -93,3 +93,8 @@ dialog.xp { width:min(842px,96vw); background:#f8faf7; color:var(--ink); }
 .xp .xp-body details { overflow-wrap:anywhere; }
 .xp .xp-ref { display:block; }
 #xp-reply details { padding:10px 0; border-bottom:1px solid var(--line); }
+
+.xp .xp-steps { padding-left:1.8em; list-style:decimal; line-height:1.7; }
+.xp .xp-steps li, .xp .xp-hints, .xp .xp-line { overflow-wrap:anywhere; }
+.xp .xp-line { flex-wrap:wrap; }
+.xp :is(#xp-skill-decision,#xp-skill) label { margin-top:12px; }

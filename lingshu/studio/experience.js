@@ -4,8 +4,12 @@ import { comparison, difference, hints, tier, useRule } from './experience-polic
 
 import { gapCard, gapForm, sourceCard, sourceTools, resolution, summary, compose, answer } from './experience-report.js';
 
-const tabs = {lessons:'教训', sources:'原件', pending:'待裁定', promoted:'参考规则', rejected:'已驳回', preferences:'偏好差异', gaps:'能力缺口'};
+import { skillCard, skillForm, skillReview } from './experience-skills.js';
+
+const tabs = {lessons:'教训', sources:'原件', pending:'待裁定', promoted:'参考规则', rejected:'已驳回', preferences:'偏好差异', gaps:'能力缺口',skills:'技能草稿'};
 const empty = {
+  skills:'还没有技能草稿。先从本事项的一次成功学习试验摘录步骤。',
+  trials:'没有可用的成功学习例。请到「方法与技能 → 登记试验」，事先分组选择“学习”，如实登记结果。',
   gaps:'没有待查的问题。工具失败、知识过期或宿主缺功能时，可从原件登记。',
   preferences:'同一事项、对象和标题下，内容不同的偏好将列在这里。',
   lessons:'第一次复盘，从一份能核对的原件开始。',
@@ -19,6 +23,7 @@ const empty = {
  * 子功能：区分原件、复盘、待审与裁决结果，保留人工依据与去向。不适用条件：直接运行规则。 */
 function card(r, section, result, gap, ids) {
   const {editable,rules_enabled:canUse}=result;
+  if (section==='skills'||section==='trials') return skillCard(r,section==='trials',editable);
   if (section==='preferences') return difference(r);
   if (section==='gaps') return gapCard(r,editable);
   if (section==='sources') return sourceCard(r,result,gap,ids);
@@ -92,10 +97,12 @@ export function openExperience({events, demo, call, finish}) {
    * 子功能：分开教训与原件搜索，显示待审量及分页返回。不适用条件：把浏览记成采纳。 */
   function list(note='') {
     const {total,items,offset,editable}=result;
-    const titleHint={sources:'查标题、正文或编号', preferences:'查偏好标题',gaps:'查标题、现象或类别'};
+    const titleHint={skills:'查方法或步骤',trials:'查试验标题或方法',sources:'查标题、正文或编号', preferences:'查偏好标题',gaps:'查标题、现象或类别'};
     const visible=Object.entries(tabs).filter(([tab])=>(tab!=='preferences'||result.preferences_enabled) &&
-      (tab!=='gaps'||result.gaps_enabled));
+      (tab!=='gaps'||result.gaps_enabled) && (tab!=='skills'||result.skills_enabled));
     const guide={
+      trials:'只列本事项的成功学习例。检查组和换任务的材料不参与摘录。',
+      skills:'一次成功可以提名。先核对学习例和独立复核，再由你决定是否登记为本机技能。',
       gaps:'登记工具失败、知识过期或宿主缺少的功能。用本事项后来取得的原件复验。',
       preferences:'选择联系人里的偏好。可用标签“对象：林舟”“场合：出差”区分适用范围。未标对象的内容单独比较。',
       promoted:'30 天未用停止提示，90 天未用标为归档。随时可查原件，实际使用后可登记引用。',
@@ -103,9 +110,11 @@ export function openExperience({events, demo, call, finish}) {
     const next=offset+items.length;
     show(`<div class="xp-toolbar"><label>事项<select id="xp-event">${events.map(e=>`<option ${e===event?'selected':''} value="${h(e)}">${h(e)}</option>`).join('')}</select></label>
       ${button('week','本周变化')}
-      ${section==='gaps'&&editable?button('gap','登记缺口','','xp-primary'):
+      ${section==='trials'?button('tab','返回技能草稿','skills'):
+        section==='skills'&&editable?button('tab','从成功试验提取','trials','xp-primary'):
+        section==='gaps'&&editable?button('gap','登记缺口','','xp-primary'):
         editable?button('sources','从原件复盘','','xp-primary'):'<span>旧库仅可查阅</span>'}</div>
-      <div class="xp-tabs" aria-label="复盘分类">${visible.map(([k,v])=>`<button data-x="tab" data-id="${k}" aria-pressed="${k===section}">${v}${k==='pending' && result.pending?`<em>${result.pending}</em>`:''}</button>`).join('')}</div>
+      <div class="xp-tabs" aria-label="复盘分类">${visible.map(([k,v])=>`<button data-x="tab" data-id="${k}" aria-pressed="${k===(section==='trials'?'skills':section)}">${v}${k==='pending' && result.pending?`<em>${result.pending}</em>`:''}</button>`).join('')}</div>
       ${note?`<p class="xp-note" role="status">${h(note)}</p>`:''}
       ${guide[section]?`<p class="xp-guide">${guide[section]}</p>`:''}
       <form id="xp-find"><input name="query" aria-label="查找" maxlength="128" placeholder="${titleHint[section]||'只查教训，不查反思'}" value="${h(term)}">
@@ -119,7 +128,7 @@ export function openExperience({events, demo, call, finish}) {
   /** 功能名：显示拒绝并阻止误重试。适用条件：请求失败或窗口过期。
    * 子功能：清除过期资料，表单输入错误保留草稿。不适用条件：自行重复写操作。 */
   function fail(error) {
-    const hints={gap:'请核对标题、问题类型和现象。', gap_evidence:'请返回选择缺口登记之后的新原件。',reply:'请先填写答复。', rule_use:'请填写本次实际使用的用途。',preference:'请明确选择一条并填写裁定理由。',lesson:'请完整填写类别、条件和三段复盘。', duplicate_lesson:'这份原件已经登记过同类复盘。',
+    const hints={recipe:'请填写适用限制，步骤每行一项且不重复，最多 12 步，每步不超过 240 字。',decision:'请核对裁定依据。',duplicate:'本版已有草稿，请返回技能草稿查询。',gap:'请核对标题、问题类型和现象。', gap_evidence:'请返回选择缺口登记之后的新原件。',reply:'请先填写答复。', rule_use:'请填写本次实际使用的用途。',preference:'请明确选择一条并填写裁定理由。',lesson:'请完整填写类别、条件和三段复盘。', duplicate_lesson:'这份原件已经登记过同类复盘。',
       nomination:'请核对待裁定条目和依据。', already_nominated:'同一教训已有提名。'};
     if (hints[error.code] && d.querySelector('form:not(#xp-find)')) {
       const msg=d.querySelector('#xp-warning');
@@ -213,6 +222,19 @@ export function openExperience({events, demo, call, finish}) {
         show(originals([r.before,r].filter(Boolean)),'原件对照'):show(editor(r),'登记复盘'));
     }
     const row=result.items.find(r=>r.id===id);
+    if (x==='extract' && row && result.editable && row.available) {
+      target=id;
+      return load({task:'skill_seed',head,id},data=>show(skillForm(data),'提名技能草稿'));
+    }
+    if (x==='check-skill' && row) {
+      target=id;
+      proof=null;
+      show('<p>正在核对学习与独立复核材料…</p>','核对技能');
+      return load({task:'skill_preview',head,id},data=>{
+        proof=data.fingerprint;
+        show(skillReview(data,result.editable),'核对技能');
+      });
+    }
     if (x==='week') return load({task:'week',head},data=>show(summary(data.week),'本周变化'));
     if (x==='resolve' && row) {
       resolving=row;
@@ -305,7 +327,14 @@ export function openExperience({events, demo, call, finish}) {
     if (form.id==='xp-use') return save('rule_use',{rule:target,basis:data.basis},'promoted','已登记本次引用。');
     if (form.id==='xp-prefer' && proof && data.selection)
       return save('prefer',{id:target,fingerprint:proof,...data},'preferences','已记录选择与理由，原偏好保留。');
+    if (form.id==='xp-skill') {
+      const steps=data.steps.trim().split(/\r?\n/).map(x=>x.trim());
+      return save('propose_skill',{target,steps,boundary:data.boundary.trim()},'skills','已保存草稿，尚未生效。');
+    }
     const state=ev.submitter?.value;
+    if (form.id==='xp-skill-decision' && proof && data.reviewed && ['rejected','approved'].includes(state))
+      return save('skill_decision',{id:target,state,fingerprint:proof,basis:data.basis.trim()},'skills',
+        state==='approved'?'已登记本机技能。使用时仍会核对条件与依据。':'已驳回，不生成技能。');
     if (form.id==='xp-decision' && proof && ['rejected','promoted'].includes(state))
       return save('decide',{id:target,selection:selected,state,fingerprint:proof,basis:data.basis},state,
         state==='promoted'?'已加入图书馆的参考规则。':'已记录驳回依据。');
@@ -313,7 +342,7 @@ export function openExperience({events, demo, call, finish}) {
   /** 功能名：拦截文本框回车。适用条件：审批表单。
    * 子功能：只允许显式点击或聚焦裁决按钮确认。不适用条件：搜索框和多行文本。 */
   d.onkeydown=ev=>{
-    if (ev.key==='Enter' && ev.target.matches('#xp-decision input, #xp-use input, #xp-prefer input, #xp-resolve input')) ev.preventDefault();
+    if (ev.key==='Enter' && ev.target.matches('#xp-decision input, #xp-skill-decision input, #xp-use input, #xp-prefer input, #xp-resolve input')) ev.preventDefault();
   };
 
   /** 功能名：重新检查窗口版本。适用条件：可见窗口处于空闲。
