@@ -68,6 +68,49 @@ class BrowserTests(unittest.TestCase):
         self.page = self.page_at_home()
         self.q = self.page.locator
 
+    def test_experience_review(self):
+        """功能名：在安装版从纠正前像形成参考规则。
+        适用条件：浏览器与隔离个人账本，三份可读的真实纠正。
+        子功能：逐件从原文登记，预览三组前后差异，人工批准后重开并检查窄屏。
+        不适用条件：不授予宿主审批能力。
+        """
+        from lingshu.adapters.journal import MemoryStore
+        from lingshu.kernel import Change, Note, Scope
+
+        s = self.http.session = Session(MemoryStore(Scope("books", "local")), clock=lambda: NOW)
+        for idx in range(3):
+            ref = f"prior-{idx}"
+            first = Note(ref, "diary", "event", f"书目 {idx}", "公斤", "称量", NOW, f"origin-{idx}")
+            last = Note(f"new-{idx}", "diary", "event", first.title, "克", first.event, NOW, first.source)
+            for change in (Change("add", note=first), Change("correct", ref, last)):
+                s.engine().submit((change,), expected=s.store.read().head, token=change.note.id, known=NOW)
+        self.page.reload()
+        self.button("经验复盘")
+        q = self.q
+        for idx in range(3):
+            self.button("从原件复盘")
+            q(f'[data-x="record"][data-id="new-{idx}"]').click()
+            expect(q(".xp-raw")).to_contain_text("公斤")
+            for k, v in dict(topic="重量", when="入库", context="签收", reflection="可能误读", lesson="先核对单位").items():
+                q(f'#xp-record [name="{k}"]').fill(v)
+            self.button("保存复盘")
+            expect(q(".xp-note")).to_be_visible()
+        self.button("核对并裁定")
+        expect(q("#xp-decision .xp-count")).to_have_text(["同类纠正 3 次"] * 3)
+        q("#xp-decision input").fill("检查三组原件")
+        q("#xp-decision input").press("Enter")
+        expect(q("#xp-decision")).to_be_visible()
+        self.button("采纳为参考规则")
+        expect(q(".xp-note")).to_contain_text("已加入")
+        self.page.reload()
+        self.button("经验复盘")
+        self.button("参考规则")
+        expect(q(".xp h3")).to_have_text("先核对单位")
+        self.page.set_viewport_size(dict(width=375, height=812))
+        self.assertTrue(q("dialog.xp").evaluate("d=>d.scrollWidth<=d.clientWidth+1"))
+        self.button("原件 3")
+        expect(q(".xp-raw section")).to_have_count(2)
+
     def test_holder_console(self):
         """功能名：安装版持有人授权台验收。适用条件：真实浏览器与一次性合成账户。
         子功能：同页重开、浏览器登记、个人库联动、终端拒绝和签发、停用与锁定。不适用条件：真实身份与现役环境。
@@ -530,7 +573,7 @@ class BrowserTests(unittest.TestCase):
         ))
         self.assertIn("/app.js", scripts)
         self.assertFalse(scripts & {
-            "/planner.js", "/working.js", "/atlas.js", "/episodes.js", "/self-view.js",
+            "/planner.js", "/working.js", "/atlas.js", "/episodes.js", "/self-view.js", "/experience.js",
             "/forms.js", "/reading.js", "/notebook-editor.js",
             "/event-tree.js", "/map.js", "/evolution.js", "/notebook.js",
             "/checklist.js", "/work-editor.js", "/plan-editor.js", "/evidence-graph.js",

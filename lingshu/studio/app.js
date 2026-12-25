@@ -220,7 +220,7 @@ function renderTop() {
 }
 // 功能名：按可用部件渲染工作台导航。
 // 适用条件：已取得当前会话配置。
-// 子功能：按部件挂接工作记忆、经历核对和日历，暂停时收起对应入口。
+// 子功能：按部件挂接复盘、工作记忆、经历核对和日历，暂停时收起对应入口。
 // 不适用条件：不从导航推断任务数或验收进度。
 function renderRail() {
   /** 功能名：生成侧栏入口。适用条件：页面标识已登记。子功能：输出图标、名称、可选数量和当前页标记。不适用条件：不凭按钮允许读写。 */
@@ -228,7 +228,7 @@ function renderRail() {
     `<button data-action="view" data-id="${k}" class="nav-item ${page === k ? 'selected' : ''}" ${page === k ? 'aria-current="page"' : ''}>${i(k, 19)}${h(label)}<span>${count}</span></button>`;
   $('#rail').innerHTML =
     `<div class="brand">${logo}<div><b>灵枢</b><small>1.0 本机版</small></div>${mini('menu', 'close', '收起菜单')}</div>
-   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${data.self_view && !isPast() ? `<button data-action="self-view" class="nav-item">${i('contacts',19)}自我六问</button>` : ''}${data.working ? nav('working', '工作记忆', data.has_work ? '●' : '') : ''}${data.planner ? nav('planner','计划日历') : ''}${data.events ? nav('events', '事件关系') : ''}${data.episodes ? nav('episodes', '经历核对') : ''}${nav('search', ui.catalog.title)}${nav('heat','常用与最近')}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
+   <nav><p class="eyebrow">工作台</p>${nav('atlas')}${data.self_view && !isPast() ? `<button data-action="self-view" class="nav-item">${i('contacts',19)}自我六问</button>` : ''}${data.experience && !isPast() ? `<button data-action="experience" class="nav-item">${i('evolution',19)}经验复盘</button>` : ''}${data.working ? nav('working', '工作记忆', data.has_work ? '●' : '') : ''}${data.planner ? nav('planner','计划日历') : ''}${data.events ? nav('events', '事件关系') : ''}${data.episodes ? nav('episodes', '经历核对') : ''}${nav('search', ui.catalog.title)}${nav('heat','常用与最近')}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
    <p class="eyebrow">我的记忆</p>${data.plugins
      .filter((p) => p.enabled)
      .map((p) =>
@@ -1750,7 +1750,7 @@ async function save(change, token = crypto.randomUUID(), filing = undefined, aut
 }
 // 功能名：把工作台按钮交给对应页面。
 // 适用条件：点击带本机动作的按钮。
-// 子功能：按原件打开经历与任务，按需加载阅读与编辑工具。登记试验只预填当前事项，写入后按回执回到登记页。
+// 子功能：按原件打开复盘、经历与任务，按需加载阅读与编辑工具。登记试验只预填当前事项，写入后按回执回到登记页。
 // 不适用条件：不能从过期或归档条目发起排期。
 async function action(a, id, continuation) {
   if (a === 'menu') {
@@ -1767,6 +1767,18 @@ async function action(a, id, continuation) {
     return load();
   }
   if (!data) return;
+  if (a === 'experience' && data.experience && !isPast()) {
+    menu(false);
+    const events = [...new Set(records.filter(r => listed(r)).map(r => r.event))];
+    if (!events.length) return notice('请先记一笔，再从原件复盘。');
+    const config = data.config, opened = revision;
+    const { openExperience } = await import('./experience.js');
+    if (revision !== opened || !data || data.config !== config || document.querySelector('dialog[open]')) return;
+    return openExperience({
+      events, demo: data.demo, call: (op, params, event) => api(op, {config, event, params}),
+      finish: changed => { if (changed) load(); },
+    });
+  }
   if (a === 'self-view' && data.self_view && !isPast()) {
     menu(false);
     const events = [...new Set(records.filter(r=>listed(r)).map(r=>r.event))];

@@ -709,6 +709,7 @@ class Edition:
     utterance: str | None = None
     override_of: str | None = None
     subject: str | None = None
+    corrected: bool = False
 
 
 def scheduled(log: Ledger, now: datetime, enabled: frozenset[tuple[str, str]]):
@@ -745,7 +746,7 @@ def scheduled(log: Ledger, now: datetime, enabled: frozenset[tuple[str, str]]):
 def project(log: Ledger, horizon: Horizon):
     """功能名：按生效与获知时间还原版本状态。
     适用条件：已有通过核验的提交历史和两个时间截点。
-    子功能：逐批区分换版、结案、到期和临时例外，遇撤回追溯隐藏，归档单独标注。
+    子功能：逐批区分纠错、更改、结案、到期和临时例外，遇撤回追溯隐藏，归档单独标注。
     不适用条件：归档不等于反证，旧编号不会自动引用新版的正文。
     """
     hidden = set()
@@ -769,14 +770,14 @@ def project(log: Ledger, horizon: Horizon):
             if c.op == "override":
                 if c.note.occurred <= horizon.valid_at:
                     temporary[c.note.id] = c
-                    rows.append((c.note, commit.known, rev, None, c.utterance))
+                    rows.append((c.note, commit.known, rev, None, c.utterance, False))
                 continue
             if c.note and c.target:
                 successor[c.target] = c.note.id
             if c.note is not None and c.note.occurred <= horizon.valid_at:
                 if c.target:
                     replaced.add(c.target)
-                rows.append((c.note, commit.known, rev, c.target, c.utterance))
+                rows.append((c.note, commit.known, rev, c.target, c.utterance, c.op == "correct"))
             if c.op == "close" and commit.known <= horizon.valid_at:
                 closed.update(_descendants(c.target, successor))
     # Withdrawal is retroactive. Only resolve windows after seeing the full
@@ -785,7 +786,7 @@ def project(log: Ledger, horizon: Horizon):
     defaults = (
         {
             n.id: _preference_key(n, prior, utterance)
-            for n, _, _, prior, utterance in rows
+            for n, _, _, prior, utterance, _ in rows
             if n.part == "contacts" and n.kind == "preference" and n.id not in temporary
         }
         if temporary
@@ -803,7 +804,7 @@ def project(log: Ledger, horizon: Horizon):
         ):
             active[target] = k
     result = []
-    for n, known, rev, prior, utterance in rows:
+    for n, known, rev, prior, utterance, corrected in rows:
         exception = temporary.get(n.id)
         if n.id in hidden or (exception and exception.target in hidden):
             continue
@@ -831,6 +832,7 @@ def project(log: Ledger, horizon: Horizon):
                 utterance if prior not in hidden else None,
                 exception.target if exception else None,
                 exception.subject if exception else None,
+                corrected and prior not in hidden,
             )
         )
     return tuple(result)
