@@ -574,7 +574,7 @@ class Records:
         snapshot: str | None = None,
     ) -> dict:
         """功能名：按当前权限查询受管记忆。适用条件：已绑定的显式查询。
-        子功能：核对范围和快照，连续翻页可从上次边界开始。复核当前读权、部件和状态后再截断。
+        子功能：核对范围和快照，按观测条件选择目录查询路径，复核当前读权、版次、部件和条件后再截断。
         不适用条件：把未验证的命中注入自动推理或依赖分页猜测总数。
         """
         check(
@@ -676,6 +676,10 @@ class Records:
                         automatic,
                         part,
                         filters,
+                        page_end=offset + limit,
+                        constrained=any(
+                            (observation_position, observation_tool, observed_on)
+                        ),
                     )
                 eligible = readers.enter_context(
                     closing(_ordered(direct, lookup, qualify))
