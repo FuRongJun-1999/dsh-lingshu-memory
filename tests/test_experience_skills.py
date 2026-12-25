@@ -356,3 +356,50 @@ class SkillDraftCases(TestCase):
         self.assertEqual(s.store.read().head, p["head"])
         self.assertEqual(browse(s, "skills")["total"], 0)
         self.assertFalse(assets.catalog(s.engine().snapshot(Horizon(cutoff, cutoff))))
+
+    def test_fixed_snapshot_has_stable_pages(self):
+        """功能名：复验同批原件、成功试验和偏好分组的续页。
+        适用条件：同一快照中登记顺序固定，进程间集合枚举顺序不同。
+        子功能：人为反转资格集合的遍历次序，跨两次枚举拼页，检查全部编号和顺序。
+        不适用条件：将已变更的快照继续用于旧分页。
+        """
+        from unittest.mock import patch
+
+        from test_experience_governance import preference
+        from lingshu.kernel import View
+
+        s = Session(MemoryStore(Scope("demo", "reader")), clock=lambda: NOW)
+        submit(
+            s,
+            *(observation(f"trial-{i:02}", method=f"印制{i}") for i in range(13)),
+            *(
+                preference(f"item-{i:02}", str(i), tags=(f"对象：第{i // 2:02}组",))
+                for i in range(26)
+            ),
+        )
+        head = s.store.read().head
+        original = View.readable
+
+        def reversed_ids(view, event=None, **options):
+            """功能名：控制同一资格集合的枚举次序。
+            适用条件：仅改变本事项的返回顺序。
+            子功能：保留原始可读性计算。不适用条件：伪造检索命中。
+            """
+            keys = original(view, event, **options)
+            return sorted(keys, reverse=True) if event == EVENT else keys
+
+        for section, count, field in (
+            ("sources", 39, "id"),
+            ("trials", 13, "id"),
+            ("preferences", 13, "person"),
+        ):
+            with self.subTest(section=section):
+                with patch.object(View, "readable", reversed_ids):
+                    first = browse(s, section, head=head)
+                items = list(first["items"])
+                for i in range(12, count, 12):
+                    items.extend(browse(s, section, head=head, offset=i)["items"])
+                values = [r[field] for r in items]
+                self.assertEqual(first["total"], count)
+                self.assertEqual(len(set(values)), count)
+                self.assertEqual(values, sorted(values))
