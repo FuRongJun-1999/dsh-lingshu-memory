@@ -6,11 +6,13 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts.legacy_contracts import fixed_sources, inventory
 from scripts.legacy_routes import (
     ALIASES,
     DESTINATIONS,
+    GIT_PINS,
     PINS,
     destination,
     parameter_plan,
@@ -23,13 +25,18 @@ class Contracts(unittest.TestCase):
         """功能名：检查双版本来源。适用条件：无需下载。子功能：钉住有差异的文件。
         不适用条件：验证源码是否曾被装载。
         """
-        older, newer = PINS.values()
-        self.assertEqual(len(older), 17)
-        self.assertEqual(older.keys(), newer.keys())
-        self.assertEqual(
-            {k for k in older if older[k] != newer[k]},
-            {"package.json", MCP, "md_cg/mdcos.py", "md_cg/security.py"},
-        )
+        self.assertEqual(PINS.keys(), GIT_PINS.keys())
+        for manifest in (PINS, GIT_PINS):
+            older, newer = manifest["0.11.4"], manifest["0.12.0"]
+            self.assertEqual(len(older), 17)
+            self.assertEqual(older.keys(), newer.keys())
+            self.assertEqual(
+                {k for k in older if older[k] != newer[k]},
+                {"package.json", MCP, "md_cg/mdcos.py", "md_cg/security.py"},
+            )
+        for version, windows in PINS.items():
+            self.assertEqual(windows.keys(), GIT_PINS[version].keys())
+            self.assertNotEqual(windows, GIT_PINS[version])
         self.assertEqual((len(DESTINATIONS), len(ALIASES)), (40, 31))
         for name in ALIASES:
             self.assertTrue(all(destination("mdcg_" + name, "", "")))
@@ -50,6 +57,53 @@ class Contracts(unittest.TestCase):
             path.write_bytes(b"not-source")
             with self.assertRaisesRegex(ValueError, "^source_digest$"):
                 fixed_sources(Path(root), "0.11.4")
+
+    def test_snapshot_tracks_whole_tree_and_actual_bytes(self):
+        """功能名：区分原始归档和原先登记的签出。
+        适用条件：离线双文件夹具，只有换行方式不同。
+        子功能：两套完整来源各自可用，报告实读摘要。混搭、单行变化和改字均拒绝。
+        不适用条件：不证明旧工具运行或真实旧库可迁。
+        """
+        version = "0.11.4"
+        archive = {
+            "package.json": b'{"version":"0.11.4"}\n',
+            "sample.py": b"a = 1\nb = 2\n",
+        }
+        checkout = {name: raw.replace(b"\n", b"\r\n") for name, raw in archive.items()}
+        pins = [
+            {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()}
+            for files in (archive, checkout)
+        ]
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.dict("scripts.legacy_contracts.GIT_PINS", {version: pins[0]}),
+            patch.dict("scripts.legacy_contracts.PINS", {version: pins[1]}),
+            patch("scripts.legacy_contracts.matrix", return_value={}),
+        ):
+            root = Path(folder)
+            for files, hashes in zip((archive, checkout), pins):
+                for name, raw in files.items():
+                    (root / name).write_bytes(raw)
+                report = inventory(root, version)
+                self.assertEqual(report["source_sha256"], hashes)
+                self.assertEqual(report["activation"], "BLOCK")
+                self.assertEqual(report["runtime_equivalence"], "NOT_RUN")
+                self.assertIsInstance(
+                    fixed_sources(root, version)["sample.py"], ast.Module
+                )
+            for edited in (
+                archive["sample.py"],
+                b"a = 1\nb = 2\r\n",
+                b"a = 1\r\nb = 3\r\n",
+            ):
+                (root / "sample.py").write_bytes(edited)
+                with (
+                    self.subTest(edited=edited),
+                    patch("scripts.legacy_contracts.ast.parse") as parse,
+                    self.assertRaisesRegex(ValueError, "^source_digest$"),
+                ):
+                    inventory(root, version)
+                parse.assert_not_called()
 
     def test_conditional_reads_and_branch_only_actions(self):
         """功能名：检查动作分支。适用条件：同名多段、别名、未声明动作。
@@ -101,7 +155,15 @@ if op == 'read':
         if not root:
             self.skipTest("set LINGSHU_M1_SOURCE to both pinned source trees")
         for ver, total, item in (("0.11.4", 1200, 250), ("0.12.0", 40000, 2000)):
-            report = inventory(Path(root) / ver, ver)
+            source = Path(root) / ver
+            report = inventory(source, ver)
+            self.assertEqual(
+                report["source_sha256"],
+                {
+                    key: hashlib.sha256((source / key).read_bytes()).hexdigest()
+                    for key in PINS[ver]
+                },
+            )
             rows = report["rows"]
             self.assertEqual(len(rows), 429)
             self.assertEqual(report["counts"]["cg"], 313)

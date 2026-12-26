@@ -13,6 +13,7 @@ from scripts.legacy_routes import (
     ALIASES,
     DELEGATES,
     DESTINATIONS,
+    GIT_PINS,
     PINS,
     SOURCES,
     destination,
@@ -21,24 +22,39 @@ from scripts.legacy_routes import (
 from scripts.legacy_syntax import MCP, actions, branches, facts, literal, ref, schema
 
 
-def fixed_sources(root: Path, version: str):
-    """功能名：固定旧版路由及测试源码。适用条件：对应提交的原始字节。
-    子功能：逐文件比对摘要，读取已核对的同一份字节。不适用条件：运行旧服务、读取记忆库。
+def _source_snapshot(root: Path, version: str):
+    """功能名：核对一整套旧源码的原始字节。
+    适用条件：固定提交的 Git 原件或已登记的 Windows 签出。
+    子功能：每读一份便排除不匹配的清单，全部通过才解析同一份字节并返回实际摘要。
+    不适用条件：不转换换行，不接受混搭，不导入旧代码或访问记忆库。
     """
     sources = {}
-    for path, expected in PINS[version].items():
+    candidates = [PINS[version], GIT_PINS[version]]
+    if candidates[0].keys() != candidates[1].keys():
+        raise ValueError("source_digest")
+    for path in PINS[version]:
         with (root / path).open("rb") as stream:
             raw = stream.read(4 * 1024 * 1024 + 1)
-        if hashlib.sha256(raw).hexdigest() != expected:
+        digest = hashlib.sha256(raw).hexdigest()
+        candidates = [pins for pins in candidates if pins[path] == digest]
+        if not candidates:
             raise ValueError("source_digest")
         sources[path] = raw
     if json.loads(sources["package.json"])["version"] != version:
         raise ValueError("version")
-    return {
+    trees = {
         path: ast.parse(raw.decode("utf-8"), filename=path)
         for path, raw in sources.items()
         if path.endswith(".py")
     }
+    return trees, dict(candidates[0])
+
+
+def fixed_sources(root: Path, version: str):
+    """功能名：读取核过来源的旧语法树。适用条件：只需要树的既有调用方。
+    子功能：按整套摘要核对并取树。不适用条件：需要附带摘要时使用 inventory。
+    """
+    return _source_snapshot(root, version)[0]
 
 
 def assignment(tree, name):
@@ -325,14 +341,15 @@ def inventory(root: Path, version: str):
     """功能名：绑定版本与盘点结果。适用条件：源码和测试齐备。
     子功能：记录证据、静态判定和关闭状态。不适用条件：授权迁移或接通旧工具。
     """
+    trees, observed = _source_snapshot(root, version)
     return {
         "format": "legacy-actions-v1",
         "version": version,
         "commit": SOURCES[version],
-        "source_sha256": PINS[version],
+        "source_sha256": observed,
         "runtime_equivalence": "NOT_RUN",
         "activation": "BLOCK",
-        **matrix(fixed_sources(root, version)),
+        **matrix(trees),
     }
 
 
