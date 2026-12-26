@@ -127,6 +127,7 @@ def _resolve(match: re.Match, origin: date) -> tuple[date, float] | None:
     return None
 
 
+_SENTENCE_END = re.compile(r"[。！？!?；;\n]")
 _NOTIFY = re.compile(
     r"记得提醒|提醒我|到时.{0,4}提|替我记|你记一下|帮我记|给我记|你记着|别忘了|别忘记|记牢|提我一|记个事|叫醒"
 )
@@ -203,7 +204,8 @@ def _replaced(user: str, end: int) -> bool:
         return False
     gap = user[end : move.start()]
     return not (
-        re.search(r"[。！？!?；;\n]|另(?:外)? *$", gap)
+        _SENTENCE_END.search(gap)
+        or re.search(r"另(?:外)? *$", gap)
         or _WHEN.search(gap)
         or _TIMES.search(gap)
     )
@@ -212,7 +214,7 @@ def _replaced(user: str, end: int) -> bool:
 def _mentions(user: str, origin: date, assistant: str = "") -> tuple[Mention, ...]:
     """功能名：为原话建立日历候选。
     适用条件：可读且仍符合用途的单轮对话。
-    子功能：取出时标，复核改期是否确认，排除已替换日期和超出支持范围的连续“下”字。
+    子功能：核对跨句相对提醒与改期，排除已替换日期和超出支持范围的连续“下”字。
     不适用条件：不确认约定，不登记提醒，不处理外部操作或自动通知。
     """
     best = {}
@@ -237,9 +239,24 @@ def _mentions(user: str, origin: date, assistant: str = "") -> tuple[Mention, ..
             continue
         before = user[max(0, a - 14) : a]
         after = user[b : b + 12]
+        # “上星期五出差。提醒我明天面试”中，历史限定只管前一句。
+        # 仅放开明确提醒的相对时标，保留月日的历法歧义和整轮取消检查。
+        date_prefix = before
+        if (m["tom"] or m["days"] or m["week"]) and _SENTENCE_END.search(before):
+            left = _SENTENCE_END.split(before)[-1].strip()
+            # 新句须直接请求提醒。有引号时仍按原来范围检查，避免将引文当作新约。
+            direct = left in ("提醒我", "请提醒我", "请你提醒我") or (
+                not left and re.match(r" *(?:上午|下午|中午|晚上)?请?提醒我去", after)
+            )
+            if (
+                direct
+                and not _QUESTION.match(user, b)
+                and not re.search(r"""[“”‘’「」『』"'`]""", user)
+            ):
+                date_prefix = left
         if re.search(
             r"农历|阴历|腊月|正月|去年|前年|上个?月(?:份)?$|上个?$|上上个?$|每个?$|周前$|上星期|第$",
-            before,
+            date_prefix,
         ):
             continue
         if re.match("前[一二两三四五六七八九十0-9]|(之后|以后)才|[到至]", after):
