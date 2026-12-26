@@ -580,6 +580,21 @@ class Inheritance(Trial):
                 record_store.FORMAT,
             )
 
+    def test_draft_skips_irregular_and_audit_authors(self):
+        """功能名：区分署名与可作身份的字段。适用条件：持有人草稿。
+        子功能：格式异常和单方署名均不能自动提名。空值和占位不冒充身份。不适用条件：自动确认归属。
+        """
+        for ident, author in (("padded", " someone "), ("array", ["someone"]),
+                              ("long", "x" * 300), ("empty", " "), ("missing", "unknown")):
+            self.legacy(ident, author=author)
+        self.legacy("claimed")
+        self.put("_audit.jsonl", b'{"op":"add","id":"claimed","t":115,"author":"someone"}\n')
+        draft = self.invoke("draft-self")
+        form = json.loads(self.approval.read_bytes())
+        ids = {m["id"] for g in form["items"] for m in g["members"]}
+        self.assertEqual(ids, {"empty", "missing"})
+        self.assertEqual(draft["skipped"], {"other_attribution": 4})
+
     def test_draft_skips_author_and_audit_claim(self):
         """功能名：草稿不静默提名署名或审计单方声明的旧件。
         适用条件：同会话混有 author 声明件与审计补 owner 件。

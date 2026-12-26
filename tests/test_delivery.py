@@ -256,6 +256,23 @@ class LedgerDelivery(unittest.TestCase):
         )
         self.assertEqual(query(self.host).packet, empty)
 
+    def test_suppressed_dispute_body_match(self):
+        """功能名：处理跨部件的残缺争议。适用条件：仅在正文命中。
+        子功能：不认证单边覆盖，不输出争议内容，排除无关争议。不适用条件：推测停用侧的正文。
+        """
+        hidden = replace(note("B", "对方", "隐去内容"), part="contacts", kind="profile")
+        for body, expected in (("周报尚未签收。", "DEFER"), ("另件待定。", "COVERED")):
+            other = note("A", "签收记录", body, against=("B",))
+            full = engine(hidden, other, note("C"))
+            host = Engine(full.store, SCOPE, full.registry.subset(("diary", "library")))
+            packet = query(host, resolve=inspect_claim).packet
+            self.assertEqual(packet["decision"], expected)
+            self.assertNotIn("隐去内容", canonical(packet))
+            if expected == "DEFER":
+                self.assertIn("conflict", packet["coverage_gaps"])
+                self.assertFalse(packet["coverage_certified"] or packet["raw"])
+                self.assertNotIn(body, canonical(packet))
+
     def test_disputes_and_reviews(self):
         """功能名：保留矛盾。
         适用条件：库内反证或两份复核立场不同。
@@ -371,6 +388,15 @@ class WindowDelivery(unittest.TestCase):
             "我猜你付过45元。",
         )
         self.chat = history(self.first)
+
+    def test_question_validation_before_lookup(self):
+        """功能名：统一非法问题回执。适用条件：显式查证。
+        子功能：查得到与查不到的输入都在入口拒绝。不适用条件：屏蔽正常空白。
+        """
+        for q in ("书坊\x0c", "书坊\x01", "不存在的词\x0c", "问" * 129 + "\ud800"):
+            with self.subTest(q=ascii(q)), self.assertRaisesRegex(ValueError, "^question$"):
+                self.chat.lookup("one", q, now=NOW, evidence=Quota())
+        self.assertEqual(self.chat.lookup("one", "书坊", now=NOW, evidence=Quota()).status, "ready")
 
     def test_wire_replay_and_roles(self):
         """功能名：区分发言和事实。

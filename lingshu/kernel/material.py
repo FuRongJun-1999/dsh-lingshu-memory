@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass
 from hashlib import sha256
 
 from .ledger import canonical, loads
-from .model import check
+from .model import Rejected, check
 
 
 @dataclass(frozen=True)
@@ -126,7 +126,7 @@ class Material:
     @classmethod
     def legacy(cls, source):
         """功能名：接入旧件查档。适用条件：原库已批准查当前绑定的原始文件。
-        子功能：保留字节，页面另行解码。不适用条件：将旧文件当成当前修订正文。
+        子功能：逐字节保留，严格解码供页面查阅，非法编码按完整性错误拒绝。不适用条件：将旧文件当成当前修订正文。
         """
         item = dict(source)
         raw = item.pop("raw")
@@ -134,7 +134,11 @@ class Material:
             item["verification"] == "unverified" and item["use"] == "reference_only",
             "integrity",
         )
-        item["content"] = raw.decode("utf-8-sig")
+        check(type(raw) is bytes, "integrity")
+        try:
+            item["content"] = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raise Rejected("integrity") from None
         return cls(
             Original.measure("legacy_file", raw),
             Version(

@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from ..kernel.model import text as valid_text
 from ._chat_budget import BUDGETS, addresses, supplement
 from ._chat_attention import _PEOPLE, _EXPLICIT
 from ._chat_association import Association, checking, choose, restricted
@@ -453,12 +454,12 @@ class Conversation:
         only: frozenset[int] | None = None,
         quota: Quota | None = None,
     ) -> Recall:
-        """功能名：统一读取边界。适用条件：已选入口。子功能：校验绑定、时序与预算，撤销临时轮。不适用条件：不跨会话共享。"""
+        """功能名：统一读取边界。适用条件：已选入口。子功能：校验绑定、问题字符、时序与预算，撤销临时轮。不适用条件：不跨会话共享。"""
         if _binding(binding) != self._binding:
             return Recall("stale")
         if self._busy:
             raise RuntimeError("busy")
-        if type(question) is not str or not question.strip() or len(question) > 3200:
+        if not valid_text(question, 3200):
             raise ValueError("question")
         if (
             type(now) is not datetime
