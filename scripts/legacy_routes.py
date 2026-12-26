@@ -4,6 +4,7 @@ SOURCES = {
     "0.11.4": "bc324df921cba3ebb72cc0852e3742dc633c81f2",
     "0.12.0": "ce0882ce1963717220749c5a26a3d626bc9e79b3",
 }
+# 早期已登记的 Windows 签出，保留 CRLF 的逐文件摘要。
 BASE = {
     "md_cg/mdcg.py": "cdbe9a6bf4cc9ea8b112ccd62eb7dcd149d09c56f3d1dd470f37e66647d30ab6",
     "md_cg/security.py": "0d2f76ca79806d251a3e4212a6f4c75124bc386aa38c58f13b2e00fbdfdf0f1f",
@@ -31,6 +32,37 @@ PINS = {
         "package.json": "30ef424b19a8613d31c8bee2de3cb2ba62080ab2ee15d249830556b060507271",
         "md_cg/mcp_server.py": "47df5f370e2b3cf9b06c50ff02f02d608ef14a079ff0a8a0245826f86b55f0ba",
         "md_cg/mdcos.py": "bbad1b8a7490bde4807c9734a7e8d0e5ec617f44cec6401c32a9b4d1678c9eff",
+    },
+}
+
+# 同一提交的原始 Git 对象（LF）。不能与上面的清单逐文件混用。
+GIT_BASE = {
+    "md_cg/mdcg.py": "73d96b82b6593dbc358bfa6deb43cc044432acd572c5fefd230d33b046cd7914",
+    "md_cg/security.py": "c7922f7dbe659e1bf5db266936492a64c25f6aed8807169a6744b83abda8d7d3",
+    "package.json": "42fdd3ffc63ac24eec80e77d0dac588b13a039ecdf61e87284833370cdc13aa6",
+    "md_cg/op_table.py": "ae2969c6c7bf055112f0006fca524b781db198455f2d491e996216549bbf1ca1",
+    "md_cg/mcp_server.py": "8aad94e402c8af66e6ddcaa194577189839b36cbdd975ceac02b644ac75b2035",
+    "md_cg/mdcos.py": "a8b4835794d048fa7a0195d8e3a8900d16dad85bb5edc3e24e38e7a2ad9d7163",
+    "md_cg/nodefile.py": "2198b8ba1cf222ff00ad5ae35fe9e74931154fbc14eee26dc5f9a952793d1534",
+    "md_cg/protocol.py": "d38909db2efacacfb16c15a50926f06d2556a99a48a1c8272fb0eb7e1a918059",
+    "md_cg/whitebox.py": "aba3123f91d2092a78c7b119ad96842dd5a5b8403346276bbf668beebff4b4ff",
+    "md_cg/stg.py": "42ad24f6cbd95244be7406a45c6500e06e44983d89012d7a03a9e55d45c275b9",
+    "md_cg/sources.py": "661324acf29211251107f2e90da3cf3083ce11dcd5985c479531043e498cbd72",
+    "md_cg/export.py": "e20bd8e6c11bda6630c6eeef0a136662f758a082a37e618f49cd48ae1a35110d",
+    "md_cg/test_action_derive.py": "d0b01f572c704c6e77ab979bcfef41a1c9f4df6b2f8d7d9594175170712df0ef",
+    "md_cg/test_p2_mcp.py": "00dbf756227e7fbad3490a5a1d8a8707322c81cdf9783ae43154b772d0ea08c3",
+    "md_cg/test_protocol.py": "dbae8ad4133f9357941bc3d2a32cde38041d07d229c54c8a8d5ac3812f60e7e8",
+    "md_cg/test_tool_face.py": "666b6c0b5be3b1627cb677829276724ae70726e075c699bc82eda5befd0b4809",
+    "md_cg/test_issue434_stg_mcp_cycle_guard.py": "450080f8c793c01099e8aaf721f1d413de9f85978a5c1b3f052dac731873ac01",
+}
+GIT_PINS = {
+    "0.11.4": GIT_BASE,
+    "0.12.0": {
+        **GIT_BASE,
+        "md_cg/security.py": "6e4470699cc6d2b1b66b7034309ee04aaf6b8a88755c628e2141cab56b55190b",
+        "package.json": "8942eb1ee2873986b916759e930b4bc8bb6024940c2ea580f74975be7457b8ab",
+        "md_cg/mcp_server.py": "0809dc17ae4f16b7ad612b16f7bfea60bac747df84501f9167ba531f878bd0bf",
+        "md_cg/mdcos.py": "eeaca78eeceb5f5672caed2249b6a4d85413aca84debb4165e89307619faff7c",
     },
 }
 
