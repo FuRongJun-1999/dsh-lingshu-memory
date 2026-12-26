@@ -4,6 +4,8 @@ import argparse
 import gc
 import json
 import sys
+from collections import Counter
+from contextlib import ExitStack
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -16,12 +18,14 @@ from unittest.mock import patch
 if not sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lingshu.adapters import journal, originals, shared_journal as shared
+from lingshu.adapters import journal, ntfs_version, originals, shared_journal as shared
 from lingshu.adapters.local_authority import LocalAuthority
 from lingshu.adapters.records import Records
 from lingshu.kernel import Change, Note, Rejected, Scope
 from lingshu.kernel.ledger import Ledger, canonical, digest, loads
 from lingshu.kernel.model import check
+from lingshu.kernel import parts
+from lingshu.plugins import importance, term_search
 from lingshu.studio.session import Session
 from lingshu.studio.unified import UnifiedDesk
 
@@ -156,7 +160,13 @@ def measure(root, count, rounds):
             params=dict(query="木棉厅排练"),
         )
         payload = canonical(body).encode()
-        stats = [query(desk, payload) for _ in range(rounds)]
+        stats = []
+        for _ in range(rounds):
+            sample_stats, ref = query(desk, payload)
+            stats.append(sample_stats)
+        body.update(op="get", params=dict(ref=ref))
+        details = [query(desk, canonical(body).encode())[0] for _ in range(2)]
+        check(details[0]["digest"] == details[1]["digest"], "changed_detail")
         check(
             store.check_access() == head and len({s["digest"] for s in stats}) == 1,
             "changed_result",
@@ -168,6 +178,7 @@ def measure(root, count, rounds):
             head=head,
             median_ms=median(s["ms"] for s in stats),
             samples=stats,
+            details=details,
         )
 
 
@@ -176,36 +187,51 @@ def query(desk, payload):
     子功能：保留真实校验，分线程安全计数，去掉随机定位符后摘要对比。不适用条件：物理磁盘读数。
     """
     lock = Lock()
-    read = originals._read_bytes
-    reads = 0
+    counts = Counter()
 
-    def counted(*args, **kwargs):
-        """功能名：统计原件读取。适用条件：含末次并行复读。
-        子功能：每次成功读完记一笔。不适用条件：代替摘要核验。
+    def watch(obj, name, label, position=None):
+        """功能名：记录原路径的实际调用。适用条件：隔离单请求。
+        子功能：按次数或输入集合大小计量。不适用条件：替换校验或打分结果。
         """
-        nonlocal reads
-        result = read(*args, **kwargs)
-        with lock:
-            reads += 1
-        return result
+        original = getattr(obj, name)
+
+        def counted(*args, **kwargs):
+            """功能名：保留实际返回值。适用条件：已知调用签名。
+            子功能：兼容原件并发复核。不适用条件：统计失败的部分结果。
+            """
+            result = original(*args, **kwargs)
+            with lock:
+                counts[label] += 1 if position is None else len(args[position])
+            return result
+
+        stack.enter_context(patch.object(obj, name, counted))
 
     gc.collect()
-    with (
-        patch.object(originals, "_read_bytes", counted),
-        patch.object(shared, "_restore", wraps=shared._restore) as restore,
-    ):
+    with ExitStack() as stack:
+        watch(originals, "verify_content", "reads")
+        watch(ntfs_version.Probe, "inspect", "versions")
+        watch(shared, "_restore", "restores")
+        watch(parts, "_propose", "eligible", 2)
+        watch(term_search, "_rank", "rank", 1)
+        watch(parts, "_reopen", "hot")
+        watch(importance.Deviation, "next", "scores")
         start = perf_counter()
         err, raw = desk.request_json(payload)
         ms = (perf_counter() - start) * 1000
     check(err is None, "query")
     reply = loads(raw)
-    for hit in reply["hits"]:
-        del hit["ref"]
-    ids = {h["id"] for h in reply["hits"]}
-    check("B" in ids and not ids.intersection({"E", "day-0-1"}), "response")
-    return dict(
-        ms=round(ms, 2), reads=reads, restores=restore.call_count, digest=digest(reply)
-    )
+    ref = None
+    if "hits" in reply:
+        for hit in reply["hits"]:
+            handle = hit.pop("ref")
+            if hit["id"] == "B":
+                ref = handle
+            check(hit["id"] not in ("E", "day-0-1"), "response")
+        check(ref is not None, "response")
+    else:
+        check("周六" in reply["item"]["content"], "detail")
+    fields = ("reads", "versions", "restores", "eligible", "rank", "hot", "scores")
+    return dict(ms=round(ms, 2), digest=digest(reply), **{k: counts[k] for k in fields}), ref
 
 
 def main():

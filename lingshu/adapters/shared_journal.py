@@ -5,7 +5,8 @@ from pathlib import Path
 
 from ..kernel.ledger import Ledger, canonical, digest, loads
 from ..kernel.model import Scope, check
-from . import journal_documents as docs, originals
+from . import journal_documents as docs
+from .journal_search import SearchPort, _Routes
 from .durability import ExclusiveFileLock, atomic_write_text, check_directory
 from .journal import FileStore, MAX_BYTES, check_layout, _marker
 from .local_authority import check_holder, check_joint_reader
@@ -110,20 +111,51 @@ def _append(db, log, refs, base, generation):
     return marker
 
 
-class _RequestReader:
-    """一次内置查阅的只读端口。没有写入、限额读取或跨请求缓存。"""
+class SharedWindow:
+    """单个串行工作台的上一次成功发布点。仅保留加速数据，不保存读权。"""
 
-    def __init__(self, store, log, refs, base, sources):
-        """功能名：固定已核验的个人快照。适用条件：当前持有人已完成整链重放。
-        子功能：绑定本次身份、代次、清单和原件地址。不适用条件：凭版本号创建快照。
+    def __init__(self):
+        """功能名：建立空窗口。适用条件：本机内置查询。
+        子功能：限定一份快照和绑定。不适用条件：多连接共用。
         """
-        self.store = store
-        self.scope = log.scope
-        self._log = log
+        self.binding = self.pair = self.routes = self.base = None
+
+
+class _RequestReader(SearchPort):
+    """一次有效的共库读端口。清单和访问检查由受管事务承担。"""
+
+    def __init__(self, store, db, window):
+        """功能名：固定本轮的个人视图。适用条件：已在账户锁内重验持有人。
+        子功能：同一绑定和完整发布点复用定位，变化后全链重放。不适用条件：复用先前授权。
+        """
+        super().__init__(store)
+        self.scope = store.scope
         self._binding = self._identity()
-        self._root = ("active", docs._marker(log.scope, log.head, refs), base)
-        self._refs = refs
-        self._sources = sources
+        self.mandatory = set()
+        state, marker, base = self._root = _root(db)
+        check(state == "active", "returned")
+        self.same_binding = window.binding == self._binding
+        if self.same_binding and window.pair.marker == marker:
+            check(base == window.base, "integrity")
+            self.pair, self.routes = window.pair, window.routes
+            check(store._pin == self.pair.log.head, "stale_snapshot")
+        else:
+            sources = []
+            log, refs, base = store._active(db, sources=sources)
+            size = len(marker) + sum(n + m for _, n, m in refs)
+            self.pair = docs.Snapshot(marker, log, tuple(map(tuple, refs)), size, tuple(sources))
+            self.routes = _Routes(self.pair)
+        self._log = self.pair.log
+
+    def certify(self, view, ids):
+        """功能名：登记本轮必读原件。适用条件：内置查询、详情及历史已选定。
+        子功能：沿前版、争议、反证和编目扩展，交付前集中复核。不适用条件：提前交付。
+        """
+        check(
+            self._log is not None and view.head == self._log.head and view.scope == self.scope,
+            "stale_snapshot",
+        )
+        self.mandatory.update(self._positions(view, ids)[1])
 
     def _identity(self):
         """功能名：取得本次绑定。适用条件：已选定共库。
@@ -131,11 +163,11 @@ class _RequestReader:
         """
         store = self.store
         m = store.managed
-        return m, m.home, m.actor, store.key_file, store.scope, store._generation
+        return store, m, m.home, m.actor, store.key_file, store.scope, store._generation
 
     def _check(self, *, delivery):
         """功能名：复核请求内快照。适用条件：复用或交付前。
-        子功能：每次重新验权并比对完整发布点，交付时另验全部批次和原件。
+        子功能：每次重新验权并比对完整发布点，交付时重验全部批次并按层核对原件。
         不适用条件：依据文件时间、索引或仅命中原件放行。
         """
         log = self._log
@@ -146,10 +178,12 @@ class _RequestReader:
                 "stale_snapshot",
             )
             if delivery:
-                _count(db, self._refs)
-                for ref in self._refs:
+                _count(db, self.pair.refs)
+                for ref in self.pair.refs:
                     docs._entry(db, ref, shared=True)
-                originals.recheck(self.store.managed.home, self._sources)
+                self.routes.coverage.recheck(
+                    self.store.managed.home, self.pair.sources, self.mandatory
+                )
         check(self._binding == self._identity(), "stale_snapshot")
         return log
 
@@ -219,21 +253,27 @@ class SharedJournal:
         return log, refs, base
 
     @contextmanager
-    def _request_reader(self):
-        """功能名：在单次个人查阅中复用核验结果。适用条件：内置检索、详情和历史。
-        子功能：首读整链，排序时释放账户锁，成功退出前逐件复核，异常时丢弃。
-        不适用条件：跨请求复用、外部插件、限额调阅和修改。
+    def _request_reader(self, window=None):
+        """功能名：在单次个人查阅中重验并复用定位。适用条件：串行内置查询。
+        子功能：归还前分层复核，失败丢弃缓存，排序期间不持账户锁。
+        不适用条件：外部插件、限额调阅、写入或用缓存签发资格。
         """
-        sources = []
-        with self._open() as db:
-            log, refs, base = self._active(db, sources=sources)
-            reader = _RequestReader(self, log, refs, base, sources)
-        self._pin = log.head
+        window = window or SharedWindow()
+        reader = None
         try:
+            with self._open() as db:
+                reader = _RequestReader(self, db, window)
+            self._pin = reader.pair.log.head
             yield reader
             reader._check(delivery=True)
+            window.pair, window.routes = reader.pair, reader.routes
+            window.base, window.binding = reader._root[2], reader._binding
+        except BaseException:
+            window.__init__()
+            raise
         finally:
-            reader._log = None
+            if reader is not None:
+                reader._log = None
 
     def check_access(self):
         """功能名：复查工作台绑定。适用条件：只读窗口。

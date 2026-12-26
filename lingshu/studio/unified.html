@@ -9,7 +9,13 @@
 <section id="boundary"><h1>查找记忆</h1><p id="identity"></p></section>
 <nav aria-label="选择记忆库"><button id="personal">个人库</button><button id="managed">受管库</button><div id="tools" hidden><button id="receipt" hidden>最近回执</button><button id="create" hidden>＋ 新增记忆</button></div></nav>
 <form><div class="line"><input id="query" type="search" maxlength="128" required autocomplete="off" placeholder="输入关键词，查找标题或原文" aria-label="检索词"><button class="primary">查找</button></div>
-<div id="pFilters"><label>生效截至 <input id="at" type="date"></label><label>获知截至 <input id="known" type="date"></label><label><input id="past" type="checkbox"> 包含历史版本</label></div>
+<div id="pFilters"><label>生效截至 <input id="at" type="date"></label><label>获知截至 <input id="known" type="date"></label><label><input id="past" type="checkbox"> 包含历史版本</label>
+<details><summary>按人物、用途和发生日筛选</summary>
+<label>人物编号 <input id="person" maxlength="128"></label>
+<label>编目用途 <input id="purpose" maxlength="48"></label>
+<label>发生自 <input id="since" type="date"></label>
+<label>发生至 <input id="through" type="date"></label>
+</details></div>
 <div id="mFilters" hidden><label>可读范围 <select id="scope"></select></label><label>核验状态 <select id="verification"><option value="">全部状态</option><option value="verified">已核验</option><option value="unverified">未核验</option></select></label></div></form>
 <p id="status" role="status" aria-live="polite"></p>
 <div class="columns"><section><h2>查找结果</h2><div id="hits"></div><div id="pages"></div></section>

@@ -128,9 +128,14 @@ async function detail(ref, original=false) {
   const target=$('detail');
   target.replaceChildren();
   $('history').replaceChildren();
-  const {item,material,allowed=[]}=await call('get', original ? {ref,original} : {ref});
+  const request=source==='personal' ? {ref,importance:true} : original ? {ref,original} : {ref};
+  const {item,material,importance,allowed=[]}=await call('get',request);
   badge(target,item);
   add(target,'h3',item.title || '旧库原件');
+  if(importance) {
+    const grade=['未定','常规','有用','重要','关键'][importance.priority];
+    add(target,'small','事项重要度 · '+grade+'（仅供调度，可信状态另见上方）');
+  }
   add(target,'pre',item.content);
   if (item.utterance!=null) {
     add(target,'strong','原话');
@@ -230,7 +235,14 @@ document.querySelector('form').onsubmit=e=>{
     if(!ticket) {status('请先重新选择记忆库。',true);return;}
     query={query:$('query').value};
     for(const k of source==='personal'?['at','known']:['scope','verification']) if($(k).value) query[k]=$(k).value;
-    if(source==='personal') query.history=$('past').checked;
+    if(source==='personal') {
+      query.history=$('past').checked;
+      const filters={},include={};
+      for(const k of ['person','purpose']) if($(k).value.trim()) include[k]=[$(k).value.trim()];
+      for(const k of ['since','through']) if($(k).value) filters[k]=$(k).value;
+      if(Object.keys(include).length) filters.include=include;
+      if(Object.keys(filters).length) query.filters=filters;
+    }
     await search();
   });
 };

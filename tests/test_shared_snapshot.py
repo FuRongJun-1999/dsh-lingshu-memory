@@ -1,4 +1,4 @@
-"""共库个人区只在一次内置读取内复用。所有变更都发生在临时合成库。"""
+"""共库个人区仅在相同绑定、发布点和有效资格下复用。所有变更都发生在临时合成库。"""
 
 import os
 import sqlite3
@@ -10,8 +10,10 @@ from unittest.mock import patch
 
 import test_unified_read as fixture
 from lingshu.adapters import originals, record_store, shared_journal as shared
+from lingshu.adapters.layered_check import Coverage
 from lingshu.adapters.records import Records
-from lingshu.kernel import Change, Rejected
+from lingshu.kernel import Change, Rejected, parts
+from lingshu.plugins import importance, term_search
 from lingshu.kernel.ledger import canonical
 from lingshu.kernel.turn_reads import ReadBudget
 from lingshu.plugins.catalog_records import Filing, file_change
@@ -81,30 +83,31 @@ class SharedSnapshot(TestCase):
         self.assertIsNone(t.desk.snapshot)
         self.assertEqual(t.desk.refs, {})
 
-    def test_one_replay_two_reads_per_original(self):
+    def test_one_replay_and_full_fallback_per_request(self):
         """功能名：核对多部件读取量。适用条件：两个正文和两份原话。
-        子功能：逐次统计搜索、详情、历史和空命中，不能复用上一轮。不适用条件：物理磁盘计数。
+        子功能：逐次统计搜索、详情、历史和空命中，无连续日志则逐轮全核。不适用条件：物理磁盘计数。
         """
         self.mount()
         t = self.t
         with (
             patch.object(shared, "_restore", wraps=shared._restore) as restore,
-            patch.object(originals, "_read_bytes", wraps=originals._read_bytes) as read,
+            patch("lingshu.adapters.ntfs_version.journal", return_value=None),
+            patch.object(originals, "verify_content", wraps=originals.verify_content) as read,
         ):
             ref = t.read("search", query="鹭湾")["hits"][0]["ref"]
             self.assertEqual(t.read("get", ref=ref)["item"]["content"], t.note.body)
             self.assertEqual(t.read("history", ref=ref)["versions"][0]["id"], "A")
             self.assertEqual(t.read("search", query="找不到")["hits"], [])
             self.assertEqual(self.find(self.session)["ids"], ["A"])
-            self.assertEqual(restore.call_count, 5)
-            self.assertEqual(read.call_count, 5 * 2 * 4)
+            self.assertEqual(restore.call_count, 1)
+            self.assertEqual(read.call_count, (1 + 5) * 4)
             t.select("managed")
             t.read("search", query="鹭湾")
-            self.assertEqual(restore.call_count, 5)
+            self.assertEqual(restore.call_count, 1)
 
     def test_filing_and_horizon(self):
         """功能名：核对编目和历史截止点。适用条件：内置关联排序重新装配。
-        子功能：三次请求各重放一次，使用其自身双时间。不适用条件：跨日沿用命中。
+        子功能：三次请求共用底账，使用其自身双时间。不适用条件：跨日沿用命中。
         """
         t = self.t
         t.put(file_change(t.p.scope, "label", t.note, Filing(function_name="排练登记")))
@@ -113,7 +116,7 @@ class SharedSnapshot(TestCase):
             for params in ({}, {"known": "2025-12-31"}, {"at": "2025-12-31"}):
                 hits = t.read("search", query="鹭湾", **params)["hits"]
                 self.assertEqual([x["id"] for x in hits], [] if params else ["A"])
-            self.assertEqual(restore.call_count, 3)
+            self.assertEqual(restore.call_count, 1)
 
     def test_changed_unrelated_original(self):
         """功能名：检查未命中原话。适用条件：已撤回、等长覆盖并还原时间。
@@ -298,7 +301,7 @@ class SharedSnapshot(TestCase):
         子功能：撤去持有人凭据后不能交付本人数据。不适用条件：认证外部宿主。
         """
         self.mount()
-        original = originals.recheck
+        original = Coverage.recheck
 
         def loss(*args):
             """功能名：模拟查阅中失去资格。适用条件：合成凭据。
@@ -307,7 +310,7 @@ class SharedSnapshot(TestCase):
             original(*args)
             self.t.key.write_bytes(bytes(32))
 
-        with patch.object(originals, "recheck", loss):
+        with patch.object(Coverage, "recheck", loss):
             with self.assertRaises(Rejected):
                 self.find(self.session)
 
@@ -337,3 +340,102 @@ class SharedSnapshot(TestCase):
                         with self.assertRaisesRegex(Rejected, "historical"):
                             self.session.request({**args, **options})
                         restore.assert_not_called()
+
+    def test_hot_route_and_exact_fallback(self):
+        """功能名：实测双字桶和热定位。适用条件：同一投影。
+        子功能：命中沿用定位，限额回退不丢结果。不适用条件：用答复缓存代替重验。
+        """
+        self.mount()
+        with (
+            patch.object(term_search, "_rank", wraps=term_search._rank) as rank,
+            patch.object(parts, "_reopen", wraps=parts._reopen) as hot,
+        ):
+            cold = self.find(self.session)
+            self.assertEqual(sum(len(c.args[1]) for c in rank.call_args_list), 1)
+            rank.reset_mock()
+            self.assertEqual(self.find(self.session), cold)
+            self.assertTrue(hot.called)
+            rank.assert_not_called()
+            self.session._pairs.remaining = 1
+            self.session._pairs.indexed.clear()
+            self.session._shared_window.routes.plans.clear()
+            self.assertEqual(self.find(self.session), cold)
+            self.assertEqual(sum(len(c.args[1]) for c in rank.call_args_list), 2)
+
+    def test_personal_catalog_only(self):
+        """功能名：按目录缩小候选。适用条件：统一页个人来源。
+        子功能：用途与日界相交，空桶不能借旧结果；受管区拒绝个人筛选。不适用条件：推测人物。
+        """
+        t = self.t
+        t.put(file_change(t.p.scope, "f", t.note, Filing(purposes=("演出",))))
+        self.mount()
+        filters = dict(include=dict(purpose=["演出"]), through="2026-01-02")
+        self.assertEqual(len(t.read("search", query="鹭湾", filters=filters)["hits"]), 1)
+        for other in (dict(through="2025-12-31"), dict(include=dict(person=["other"]))):
+            self.assertFalse(t.read("search", query="鹭湾", filters=other)["hits"])
+        t.select("managed")
+        t.deny(t.request("search", query="鹭湾", filters=filters))
+
+    def test_five_dimensions_and_prefix(self):
+        """功能名：核对增算与完整计算。适用条件：两条同事项日记。
+        子功能：分开印象与五维评价，追加只算新增，撤回前缀后重算。不适用条件：曝光历史版本。
+        """
+        self.mount()
+        t = self.t
+        def show():
+            """功能名：查看重要度。适用条件：合成工作台。
+            子功能：用正常票据查回。不适用条件：预先知道新记录编号。
+            """
+            ref = t.read("search", query="鹭湾")["hits"][0]["ref"]
+            return t.read("get", ref=ref, importance=True)
+
+        calls = []
+        original = importance.Deviation.next
+        def counted(stream, ident, *args):
+            """功能名：记录实际评分。适用条件：原算法运行。
+            子功能：区分新增和重复。不适用条件：替代评分结果。
+            """
+            calls.append(ident)
+            return original(stream, ident, *args)
+
+        with patch.object(importance.Deviation, "next", counted):
+            first = show()
+            self.assertIn("priority", first["importance"])
+            self.assertEqual(len(calls), 4)
+            calls.clear()
+            self.assertEqual(show(), first)
+            self.assertEqual(calls, [])
+            self.store.write((Change("add", note=replace(t.note, id="Y", body="另一场")),),
+                             expected=self.head, token="append", known=t.now)
+            show()
+            self.assertEqual(calls, ["Y", "Y"])
+            calls.clear()
+            self.store.write((Change("withdraw", "Z"),), expected=self.store.check_access(),
+                             token="hide", known=t.now)
+            current = show()
+            self.assertIn("A", calls)
+        self.session = Session(self.store)
+        t.desk = UnifiedDesk(self.session, t.m, t.key, edit=True)
+        t.select("personal")
+        self.assertEqual(current, show())
+
+    def test_warm_unrelated_and_revoke(self):
+        """功能名：复查热定位的可信边界。适用条件：确认已复用同一发布点。
+        子功能：改写无关原话并还原时间、随后撤权，均拒绝。不适用条件：模拟凭据签发。
+        """
+        self.mount()
+        self.find(self.session)
+        self.find(self.session)
+        path = next(p for p in (self.t.home / "originals" / "utterance").rglob("*.md")
+                    if "另一本" in p.read_text("utf8"))
+        stat, raw = path.stat(), path.read_bytes()
+        path.write_bytes(b"x" * len(raw))
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        with self.assertRaisesRegex(Rejected, "integrity"):
+            self.find(self.session)
+        self.assertIsNone(self.session._shared_window.pair)
+        path.write_bytes(raw)
+        self.find(self.session)
+        self.t.revoke()
+        with self.assertRaises(Rejected):
+            self.find(self.session)

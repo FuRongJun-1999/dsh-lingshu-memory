@@ -21,7 +21,62 @@ __all__ = [
 ]
 
 
-def builtins(mode="related", *, filings=None, _projected=False):
+class PairBuckets:
+    """按已授权文档延迟建立关联检索双字桶。只保留一个投影。"""
+
+    def __init__(self):
+        """功能名：初始化双字桶。适用条件：内置关联排序。
+        子功能：限制总地址和词项数。不适用条件：持久索引或跨投影复用。
+        """
+        self.editions = None
+        self.postings = {}
+        self.indexed = set()
+        self.remaining = 4_000_000
+
+    def bind(self, editions):
+        """功能名：绑定投影。适用条件：已经按人物聚焦。
+        子功能：投影更换立即清空。不适用条件：凭发布时间猜测可见性。
+        """
+        if self.editions is not editions:
+            self.__init__()
+            self.editions = editions
+        return self
+
+    def select(self, phrase, docs):
+        """功能名：按关联检索的必要条件取并集。适用条件：本轮允许排序的文档。
+        子功能：逐字段建桶，保留原顺序；超限回到原算法。不适用条件：偏好、别名或争议组裁定。
+        """
+        from .term_search import terms
+
+        pairs = {t for t in terms(clean(phrase)) if len(t) == 2}
+        if not pairs or not docs or self.remaining <= 0:
+            return docs
+        for doc in docs:
+            if doc.id in self.indexed:
+                continue
+            words = set()
+            for field in (*names_of(doc), doc.body):
+                if len(field) > 131072:
+                    return docs
+                words.update(tokens(field))
+            self.remaining -= len(words)
+            if self.remaining <= 0 or len(self.postings) + len(words) > 131072:
+                self.postings.clear()
+                self.indexed.clear()
+                self.remaining = 0
+                return docs
+            for word in words:
+                if word not in self.postings:
+                    self.postings[word] = []
+                self.postings[word].append(doc.id)
+            self.indexed.add(doc.id)
+        ids = set()
+        for pair in pairs:
+            ids.update(self.postings.get(pair, ()))
+        return tuple(d for d in docs if d.id in ids)
+
+
+def builtins(mode="related", *, filings=None, _projected=False, _buckets=None):
     """功能名：为三类记忆装配内置检索器。
     适用条件：使用关联、连续匹配或宽泛匹配模式之一。
     子功能：按模式选定排序办法，为日记、图书馆和联系人登记普通及复核入口。
@@ -42,7 +97,8 @@ def builtins(mode="related", *, filings=None, _projected=False):
         子功能：检查目标和偏好方向，关联模式按本次编目补待查候选。
         不适用条件：不因偏好改变事实依据，也不绕过部件范围。
         """
-        matches = assess(phrase, docs, ranker(phrase, docs, at), expand=mode != "exact")
+        pool = _buckets.select(phrase, docs) if _buckets is not None and mode == "related" else docs
+        matches = assess(phrase, docs, ranker(phrase, pool, at), expand=mode != "exact")
         if not filings or mode != "related" or not phrase:
             return matches
         from .recall_cues import CueQuery
