@@ -1,5 +1,6 @@
 """双库调阅与可选的持有人确认。调用现有工作台查询和记录接口，不构造合并账本。"""
 
+from contextlib import ExitStack
 from threading import Lock
 from time import monotonic
 from uuid import uuid4
@@ -107,24 +108,23 @@ class UnifiedDesk:
         self.refs[ref] = (item["id"], item["version"])
         return dict(item, ref=ref)
 
-    def _personal(self, action, args, rid):
+    def _personal(self, action, args, rid, stack):
         """功能名：个人库只读调阅。适用条件：已绑定持有人，已选择个人来源。
         子功能：沿用 find、detail、双时间投影和最终原件复核。不适用条件：不直接读取索引或管理记录。
         """
         session = self.personal
-        engine = session.engine()
         now = session.now()
         if action == "search":
             check(set(args) <= {"query", "at", "known", "history"}, "invalid")
             self.dates = {k: args[k] for k in ("at", "known") if k in args}
         horizon = session._horizon(dict(op="find", **self.dates), now)
-        view = engine.snapshot(horizon)
+        view, inspect = stack.enter_context(session._read_view(horizon, now))
         if action != "search":
             check(self.snapshot == view.head, "stale_snapshot")
         self.snapshot = view.head
         common = dict(head=view.head, config=session.config, **self.dates)
         if action == "search":
-            result = session.request(
+            result = inspect(
                 dict(
                     op="find",
                     phrase=args["query"],
@@ -166,7 +166,7 @@ class UnifiedDesk:
             )
         else:
             check(not args, "invalid")
-            result = session.request(dict(op="detail", id=rid, **common))
+            result = inspect(dict(op="detail", id=rid, **common))
             item = dict(
                 result["card"],
                 version=rid,
@@ -178,7 +178,6 @@ class UnifiedDesk:
             if self.edit and not self.dates and edit_flow.can_correct(view, rid):
                 if self._options():
                     output["allowed"] = ["edit"]
-        engine.validate(view)
         return output
 
     def _managed(self, action, args, rid, version):
@@ -356,7 +355,7 @@ class UnifiedDesk:
             check(m.actor.allowed(policy, "self:" + owner, "write"), "access")
             return session.request(data)
 
-    def _dispatch(self, body):
+    def _dispatch(self, body, stack):
         """功能名：限定统一窗口协议。适用条件：通过会话标记的本机请求。
         子功能：拒绝额外字段，选库和检索均替换旧引用。不适用条件：透传任意 op、动作或过滤条件。
         """
@@ -443,7 +442,7 @@ class UnifiedDesk:
                 else:
                     check(set(args) <= {"before"}, "invalid")
         if self.source == "personal":
-            return self._personal(action, args, rid)
+            return self._personal(action, args, rid, stack)
         return self._managed(action, args, rid, version)
 
     def request_json(self, payload):
@@ -453,10 +452,11 @@ class UnifiedDesk:
         with self.lock:
             try:
                 self.check_access()
-                result = self._dispatch(loads(payload.decode("utf8")))
-                output = canonical(dict(source=self.source, **result)).encode("utf8")
-                if self.source == "managed" and self.snapshot:
-                    check(self.managed.snapshot() == self.snapshot, "stale_snapshot")
+                with ExitStack() as stack:
+                    result = self._dispatch(loads(payload.decode("utf8")), stack)
+                    output = canonical(dict(source=self.source, **result)).encode("utf8")
+                    if self.source == "managed" and self.snapshot:
+                        check(self.managed.snapshot() == self.snapshot, "stale_snapshot")
                 self.check_access()
                 return None, output
             except Rejected as exc:
