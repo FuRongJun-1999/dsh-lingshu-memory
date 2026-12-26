@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import date, datetime, time
 from threading import RLock
@@ -9,6 +10,7 @@ from uuid import uuid4
 
 from ..adapters.activity import ActivityStore
 from ..adapters.navigation import Navigation
+from ..adapters.shared_journal import SharedJournal
 from ..kernel import Engine, Horizon, Query, Scope, self_view
 from ..kernel.ledger import canonical, change_from, loads, sequence
 from ..kernel.model import Rejected, check, control_kind, key, parse_time
@@ -318,6 +320,49 @@ class Session:
         )
         return Horizon(valid, known, subject)
 
+    def _shared_reads(self):
+        """功能名：限定可复用的入口。适用条件：本机个人查阅。
+        子功能：只接受共库原生存储和内置部件。不适用条件：外部查询实现、独立目录和限额读取。
+        """
+        return self._builtin_search and type(self.store) is SharedJournal
+
+    @contextmanager
+    def _read_view(self, horizon, now, *, base=None):
+        """功能名：固定一次个人调阅。适用条件：查询、详情或历史。
+        子功能：同一配置和双时间共用视图，先完成结果组装再复查版本与原件。
+        不适用条件：写入、审批、跨请求缓存或从网络接收快照。
+        """
+        if not self._shared_reads():
+            engine = self.engine()
+            view = engine.snapshot(horizon)
+            yield view, self.request
+            engine.validate(view)
+            return
+
+        with self._lock:
+            if base is None:
+                base = self.engine()
+            base.check_active(self.store.scope)
+            config = self.config
+            with self.store._request_reader() as reader:
+                engine = Engine(reader, base.scope, base.registry)
+                view = engine.snapshot(horizon)
+
+                def inspect(args):
+                    """功能名：在已选视图内执行。适用条件：本轮内置查找或详情。
+                    子功能：核对配置和账本版本后走原有查询逻辑。不适用条件：再次分派其他操作。
+                    """
+                    op = args["op"]
+                    check(op in ("find", "detail"), "request")
+                    check(args.get("config") == config, "stale_settings")
+                    check(args.get("head") == view.head, "stale_snapshot")
+                    engine.validate(view)
+                    return self._inspect(args, op, engine, view, horizon, now)
+
+                yield view, inspect
+                check(self.store is reader.store and config == self.config, "stale_settings")
+                engine.validate(view)
+
     def request_json(self, payload: bytes) -> tuple[str | None, bytes]:
         """功能名：处理一份完整的工作台消息。
         适用条件：本机传输层已核验会话、来源及长度，交入完整的 UTF-8 字节。
@@ -584,6 +629,10 @@ class Session:
                         for p, r in leaves
                     ],
                 }
+            # 排序、历史时点等前置条件已经核对。快照只改变查阅方式。
+            if op in ("find", "detail") and self._shared_reads():
+                with self._read_view(horizon, now, base=e) as (_, inspect):
+                    return inspect(args)
             if self._builtin_search and (
                 op in ("find", "state")
                 or op == "heat"
@@ -969,13 +1018,10 @@ class Session:
                 else:
                     filings = Files(view, allowed=allowed).items
                 if filings:
-                    if e._probe is None:
-                        e = self.engine(filings=filings)
-                    else:
-                        registry = builtins(filings=filings, _projected=True)
-                        e = Engine(
-                            self.store, e.scope, registry.subset(self.enabled)
-                        )._for_search(e._probe)
+                    # 编目只是更换排序依据，不能在查询途中改回未经绑定的存储端口。
+                    registry = builtins(filings=filings, _projected=e._probe is not None)
+                    ranked = Engine(e.store, e.scope, registry.subset(self.enabled))
+                    e = ranked if e._probe is None else ranked._for_search(e._probe)
             results = [(p, e.in_view(p, query, view, within=selection)) for p in parts]
             e._certify(view, (r for _, r in results))
             hits = [h for p, r in results for h in r.hits]

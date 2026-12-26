@@ -5,7 +5,7 @@ from pathlib import Path
 
 from ..kernel.ledger import Ledger, canonical, digest, loads
 from ..kernel.model import Scope, check
-from . import journal_documents as docs
+from . import journal_documents as docs, originals
 from .durability import ExclusiveFileLock, atomic_write_text, check_directory
 from .journal import FileStore, MAX_BYTES, check_layout, _marker
 from .local_authority import check_holder, check_joint_reader
@@ -24,9 +24,9 @@ def _installed(db):
     return count == 2
 
 
-def _restore(db, scope, budget=None):
-    """功能名：按清单恢复全链。适用条件：已获准的个人账本。
-    子功能：核对发布点、原件和前后顺序，包含撤回及控制记录。不适用条件：从可见搜索命中重建历史。
+def _root(db):
+    """功能名：读取唯一发布点。适用条件：当前账户的只读或写入事务。
+    子功能：限定状态、清单格式和长度。不适用条件：仅凭发布点交付原文。
     """
     check(_installed(db), "missing_store")
     rows = db.execute("SELECT state,marker,base FROM personal_root LIMIT 2").fetchall()
@@ -37,6 +37,24 @@ def _restore(db, scope, budget=None):
         "integrity",
     )
     check(len(marker) <= MAX_BYTES, "journal_limit")
+    return state, marker, base
+
+
+def _count(db, refs):
+    """功能名：核对批次数。适用条件：已获取受限清单。
+    子功能：拒绝多余或缺失批次。不适用条件：替代逐批摘要检查。
+    """
+    check(
+        db.execute("SELECT count(*) FROM personal_batches").fetchone()[0] == len(refs),
+        "integrity",
+    )
+
+
+def _restore(db, scope, budget=None, *, sources=None):
+    """功能名：按清单恢复全链。适用条件：已获准的个人账本。
+    子功能：核对发布点、原件和前后顺序，包含撤回及控制记录。不适用条件：从可见搜索命中重建历史。
+    """
+    state, marker, base = _root(db)
     if budget:
         budget.reserve(len(marker))
     header = docs._manifest(marker, scope, MAX_BYTES)
@@ -45,11 +63,13 @@ def _restore(db, scope, budget=None):
     if budget:
         budget.reserve(size)
         check(len(refs) <= budget.max_changes, "input_budget")
-    check(
-        db.execute("SELECT count(*) FROM personal_batches").fetchone()[0] == len(refs),
-        "integrity",
+    _count(db, refs)
+    events = (
+        docs._load_batch(
+            db.reads, db, ref, sources if sources is not None else [], shared=True
+        )
+        for ref in refs
     )
-    events = (docs._load_batch(db.reads, db, ref, [], shared=True) for ref in refs)
     log = Ledger._replay(
         scope,
         head,
@@ -88,6 +108,56 @@ def _append(db, log, refs, base, generation):
     )
     check(_restore(db, log.scope)[1].dump() == data, "integrity")
     return marker
+
+
+class _RequestReader:
+    """一次内置查阅的只读端口。没有写入、限额读取或跨请求缓存。"""
+
+    def __init__(self, store, log, refs, base, sources):
+        """功能名：固定已核验的个人快照。适用条件：当前持有人已完成整链重放。
+        子功能：绑定本次身份、代次、清单和原件地址。不适用条件：凭版本号创建快照。
+        """
+        self.store = store
+        self.scope = log.scope
+        self._log = log
+        self._binding = self._identity()
+        self._root = ("active", docs._marker(log.scope, log.head, refs), base)
+        self._refs = refs
+        self._sources = sources
+
+    def _identity(self):
+        """功能名：取得本次绑定。适用条件：已选定共库。
+        子功能：区分相同末端的不同会话、凭据和回迁代次。不适用条件：替代持有人认证。
+        """
+        store = self.store
+        m = store.managed
+        return m, m.home, m.actor, store.key_file, store.scope, store._generation
+
+    def _check(self, *, delivery):
+        """功能名：复核请求内快照。适用条件：复用或交付前。
+        子功能：每次重新验权并比对完整发布点，交付时另验全部批次和原件。
+        不适用条件：依据文件时间、索引或仅命中原件放行。
+        """
+        log = self._log
+        check(log is not None and self._binding == self._identity(), "stale_snapshot")
+        with self.store._open() as db:
+            check(
+                self.store._pin == log.head and _root(db) == self._root,
+                "stale_snapshot",
+            )
+            if delivery:
+                _count(db, self._refs)
+                for ref in self._refs:
+                    docs._entry(db, ref, shared=True)
+                originals.recheck(self.store.managed.home, self._sources)
+        check(self._binding == self._identity(), "stale_snapshot")
+        return log
+
+    def read(self):
+        """功能名：复用账本。适用条件：同一内置查询。
+        子功能：沿用引擎逐部件的版本与权限复查。不适用条件：交付、写入或新请求。
+        """
+        return self._check(delivery=False)
 
 
 class SharedJournal:
@@ -139,14 +209,31 @@ class SharedJournal:
             yield db
             check_holder(m, policy, self.scope.owner, self.key_file)
 
-    def _active(self, db, budget=None):
+    def _active(self, db, budget=None, *, sources=None):
         """功能名：核实当前分支。适用条件：持锁访问。
         子功能：拒绝回退后读取和不包含已读版本的历史。不适用条件：跨机器选主。
         """
-        state, log, refs, base = _restore(db, self.scope, budget)
+        state, log, refs, base = _restore(db, self.scope, budget, sources=sources)
         check(state == "active", "returned")
         check(self._pin is None or log.includes(self._pin), "history_changed")
         return log, refs, base
+
+    @contextmanager
+    def _request_reader(self):
+        """功能名：在单次个人查阅中复用核验结果。适用条件：内置检索、详情和历史。
+        子功能：首读整链，排序时释放账户锁，成功退出前逐件复核，异常时丢弃。
+        不适用条件：跨请求复用、外部插件、限额调阅和修改。
+        """
+        sources = []
+        with self._open() as db:
+            log, refs, base = self._active(db, sources=sources)
+            reader = _RequestReader(self, log, refs, base, sources)
+        self._pin = log.head
+        try:
+            yield reader
+            reader._check(delivery=True)
+        finally:
+            reader._log = None
 
     def check_access(self):
         """功能名：复查工作台绑定。适用条件：只读窗口。
