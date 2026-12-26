@@ -49,19 +49,22 @@ function passages(view, includeMixed) {
 }
 
 /** 功能名：按原文定位并截取邻文。适用条件：一份已确认且版本未变的会话。
- * 子功能：字面检索、按事件和块定位、默认取末段，按 Unicode 码点标注边界。
+ * 子功能：字面检索、按事件和块定位、默认取末段，按 Unicode 码点标注边界；参数错误返回空标记。
  * 不适用条件：模糊推断、返回全卷或从工具参数切换会话。 */
 function excerpt(rows, args) {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return null;
   const { query, seq, block, offset, radius = 1, before } = args;
-  requireRead(Object.keys(args).every(k => Object.hasOwn(properties, k)) &&
+  const validArgs = Object.keys(args).every(k => Object.hasOwn(properties, k)) &&
     Object.keys(args).every(k => k === "query" ? typeof query === "string" && query.trim() &&
       query.length <= 128 : Number.isSafeInteger(args[k]) && args[k] >= 0) &&
     radius <= 2 && (seq === undefined ? offset === undefined && block === undefined :
-      query === undefined && before === undefined));
+      query === undefined && before === undefined);
+  if (!validArgs) return null;
   const index = seq === undefined
     ? rows.findLastIndex(r => (before === undefined || r.seq < before) && (!query || r.text.includes(query)))
     : rows.findIndex(r => r.seq === seq && (block === undefined || r.block === block));
   if (index < 0) return { status: "no_match", passages: [] };
+  if (offset !== undefined && offset >= Array.from(rows[index].text).length) return null;
   const first = Math.max(0, index - radius);
   const selected = rows.slice(first, index + radius + 1).map((r, i) => {
     const focus = first + i === index;
@@ -180,19 +183,19 @@ export function installHistory(ctx, personal, resolve, keep, schedule, stop, pyt
   }
 
   /** 功能名：只由用户选择旧会话。适用条件：本人在已连接窗口直接发出命令。
-   * 子功能：只显示允许的短名，阻止同名覆盖，切换前先取消原读位和未完成审批。
+   * 子功能：停止和收回忽略尾随参数，只显示允许的短名，切换前先取消原读位和未完成审批。
    * 不适用条件：向当前聊天输出旧标题、正文、文件路径或整户编号表。 */
   async function command(action, { agent, rawInput, signal }) {
     const name = rawInput.trim();
     /** 功能名：构建命令回执。适用条件：命令成功。子功能：只含提示与短名。不适用条件：交付原文。 */
     const ok = text => ({ kind: "success", text });
-    if (action === "release" && !name) {
+    if (action === "release") {
       stop(agent);
       latest.delete(agent);
       selected.delete(agent);
       return ok("已停止本窗口的旧对话调阅。已交付的文字仍可能保留在聊天中。");
     }
-    if (action === "unshare" && !name) {
+    if (action === "unshare") {
       unshare(agent);
       latest.delete(agent);
       return ok("已停止本窗口的临时提供。");
@@ -270,17 +273,18 @@ export function installHistory(ctx, personal, resolve, keep, schedule, stop, pyt
     async execute(args, { agent, signal }) {
       const entry = selected.get(agent);
       try {
-        requireRead(entry && args && Object.keys(args).every(k => Object.hasOwn(properties, k)));
+        requireRead(entry);
         const { rows, version, created } = await inspect(entry, signal);
+        // 参数错误只影响本次定位。来源异常、失权或换版仍清除旧选择。
         const result = excerpt(rows, args);
         valid(entry);
         requireRead(selected.get(agent) === entry && !signal?.aborted);
-        return { source: entry.source.name, source_created_at: created, version, verification: "unverified",
+        if (result) return { source: entry.source.name, source_created_at: created, version, verification: "unverified",
           use: "reference_only", time_unit: "unix_ms", ...result };
       } catch {
         if (entry && selected.get(agent) === entry) selected.delete(agent);
-        throw new Error("history_unavailable");
       }
+      throw new Error("history_unavailable");
     },
   }));
   keep(ctx.on("agent/disposed", ({ agent }) => clear(agent)));

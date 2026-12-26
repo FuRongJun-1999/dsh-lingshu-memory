@@ -429,6 +429,9 @@ class Twins(TestCase):
         first = self.m.material(rid)
         text = self.note.body
         raw = b"\xef\xbb\xbf" + text.encode()
+        with self.assertRaisesRegex(Rejected, "^integrity$"):
+            Material.legacy(dict(raw=b"\xff\xfe header\nbody", verification="unverified",
+                                 use="reference_only", id="bad", version=1))
         legacy = Material.legacy(
             dict(
                 id=rid,

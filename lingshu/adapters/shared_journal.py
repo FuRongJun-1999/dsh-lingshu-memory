@@ -41,6 +41,14 @@ def _root(db):
     return state, marker, base
 
 
+def _require_active(state):
+    """功能名：区分导回中断和已完成。适用条件：已核对唯一发布点。
+    子功能：未完成时提示续作，完成后禁止再开旧区。不适用条件：确认独立目录可用。
+    """
+    check(state != "returning", "return_pending")
+    check(state == "active", "returned")
+
+
 def _count(db, refs):
     """功能名：核对批次数。适用条件：已获取受限清单。
     子功能：拒绝多余或缺失批次。不适用条件：替代逐批摘要检查。
@@ -133,7 +141,7 @@ class _RequestReader(SearchPort):
         self._binding = self._identity()
         self.mandatory = set()
         state, marker, base = self._root = _root(db)
-        check(state == "active", "returned")
+        _require_active(state)
         self.same_binding = window.binding == self._binding
         if self.same_binding and window.pair.marker == marker:
             check(base == window.base, "integrity")
@@ -248,7 +256,7 @@ class SharedJournal:
         子功能：拒绝回退后读取和不包含已读版本的历史。不适用条件：跨机器选主。
         """
         state, log, refs, base = _restore(db, self.scope, budget, sources=sources)
-        check(state == "active", "returned")
+        _require_active(state)
         check(self._pin is None or log.includes(self._pin), "history_changed")
         return log, refs, base
 
@@ -280,12 +288,9 @@ class SharedJournal:
         子功能：检查账户和个人区是否仍在用。不适用条件：用状态标记代替正文核对。
         """
         with self._open() as db:
-            check(_installed(db), "missing_store")
-            rows = db.execute(
-                "SELECT state,marker FROM personal_root LIMIT 2"
-            ).fetchall()
-            check(len(rows) == 1 and rows[0][0] == "active", "returned")
-            return docs.inspect(rows[0][1], self.scope, MAX_BYTES)
+            state, marker, _ = _root(db)
+            _require_active(state)
+            return docs.inspect(marker, self.scope, MAX_BYTES)
 
     def read(self):
         """功能名：完整读取。适用条件：本机持有人。子功能：核对历史。不适用条件：共享搜索。"""

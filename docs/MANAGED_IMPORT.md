@@ -78,7 +78,7 @@ python -m lingshu.managed_import apply SOURCE HOST SELF --ticket 计划号 --ver
 python -m lingshu.managed_import verify SOURCE HOST SELF --ticket 计划号
 ```
 
-`DRAFT` 的 `proposed` 是最终候选数，`groups` 按旧会话和承接条件分组。旧件有明确 `author` 署名时不自动提名。仅审计声明了归属时，在 `candidates.audit_identity` 单列，不能拿它代填原件。`skipped` 列出归属不匹配、缺保护依据、撤回或已占用的件数。再沿依赖向后查，受影响的其余记录计入 `skipped.dependent_hold`，不会让无关分支陪同暂缓。没有候选时返回 `NO_SELECTION`，不写文件。手工改过名单仍需预演，预演逐件核对审计和依赖，有冲突即整单暂缓。
+`DRAFT` 的 `proposed` 是最终候选数，`groups` 按旧会话和承接条件分组。旧头部或可定位的审计行有 `author` 时，除空值、空白和已知占位符外一律不自动提名，格式异常也计入 `skipped.other_attribution`。署名不能证明主体归属，确需迁入的旧件要由持有人另行核实并明确列入清单。仅审计声明了身份字段时，在 `candidates.audit_identity` 单列，不能拿它代填原件。`skipped` 列出归属不匹配、缺保护依据、撤回或已占用的件数。再沿依赖向后查，受影响的其余记录计入 `skipped.dependent_hold`，不会让无关分支陪同暂缓。没有候选时返回 `NO_SELECTION`，不写文件。手工改过名单仍需预演，预演逐件核对审计和依赖，有冲突即整单暂缓。
 
 草稿独占新建，成功前核对长度并同步文件。若出现写入错误，先确认输出位置，切勿覆盖已有清单。此入口只在受信本机终端使用，不向模型开放，持有人应独占密钥文件、草稿目录和终端。
 

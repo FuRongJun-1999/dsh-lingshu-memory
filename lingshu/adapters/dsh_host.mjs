@@ -163,11 +163,11 @@ export function mountHost(ctx, modules, config) {
     await service.revoke(agent);
   }
 
-  /** 功能名：接收本机连接命令。适用条件：本人在绑定会话单独发出无参命令。
+  /** 功能名：接收本机连接命令。适用条件：本人直接发出命令，仅断开时忽略尾随参数。
    * 子功能：先登记两分钟内的一次申请，查状态不暴露账户，允许在授权失效时断开。
    * 不适用条件：在轮次外签发授权、处理模型发言或保存命令参数。 */
   async function command(action, { agent, signal, rawInput }) {
-    if (signal.aborted || rawInput.trim() || stopped) return denied;
+    if (signal.aborted || stopped || (action !== "disconnect" && rawInput.trim())) return denied;
     const pending = waiting.get(agent);
     if (action === "disconnect") {
       const live = agent?.session;

@@ -27,6 +27,7 @@ from .plugins.legacy_fields import (
 from .plugins.legacy_inheritance import (
     EXTENDED,
     MISSING,
+    PLACEHOLDERS,
     PROTECTED,
     names_match,
     retention,
@@ -58,6 +59,19 @@ HOLD_FLAGS = {
 LIMIT = 4 * frozen.CHUNK
 
 
+def _authored(value):
+    """功能名：识别不宜自动认领的署名。适用条件：旧头部或可定位的审计声明。
+    子功能：仅缺省、空白及已知占位可忽略，非字符串等异常值也须人工复查。
+    不适用条件：由署名推断身份、变更权限或替持有人批准。
+    """
+    if value is None:
+        return False
+    if type(value) is not str:
+        return True
+    name = value.strip().casefold()
+    return bool(name) and name not in PLACEHOLDERS
+
+
 class Events:
     """只留选中原件的历史坐标。批外归属仅在本次核对时使用摘要。"""
 
@@ -70,6 +84,7 @@ class Events:
         self.audit_only = defaultdict(dict)
         self.conflicts = set()
         self.audit_claims = set()
+        self.authored = set()
         self.session_missing = set()
         self.incomplete = set()
         self.restricted = set()
@@ -81,6 +96,8 @@ class Events:
         子功能：旧增写的专用会话占位单列，保管缺项仅存摘要，两个相异声明必须暂缓。
         不适用条件：从占位推定会话、据单条审计授予归属或读取权。
         """
+        if _authored(row.get("author")):
+            self.authored.add(ref)
         selected = self.selected.get(ref)
         for key in OLD:
             value = row.get(key)
@@ -443,7 +460,7 @@ def _draft_self(args, account):
             session = None
         eligible = (
             rule is not None if options else names_match(fm, allow_missing=False)
-        ) and not declared(fm.get("author"))
+        ) and ref not in events.authored and not _authored(fm.get("author"))
         if not eligible:
             skipped["other_attribution"] += 1
         elif protection(fm) == "undeclared" and args.protection_source is None:

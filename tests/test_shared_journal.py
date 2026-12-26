@@ -194,7 +194,13 @@ class Shared(TestCase):
             self.bind().rollback(self.dest.with_name("elsewhere"), expect=token)
         fresh = self.bind()
         self.assertEqual(fresh.verify()["status"], "returning")
-        fresh.rollback(self.dest, expect=token)
+        for status, reason in (("returning", "return_pending"), ("returned", "returned")):
+            self.assertEqual(fresh.verify()["status"], status)
+            for check_state in (lambda: fresh.verify(t.folder), fresh.check_access, fresh.read):
+                with self.subTest(state=status), self.assertRaisesRegex(Rejected, "^" + reason + "$"):
+                    check_state()
+            if status == "returning":
+                fresh.rollback(self.dest, expect=token)
         self.assertEqual(
             FileStore(self.dest, t.p.scope).read().dump(), t.p.read().dump()
         )

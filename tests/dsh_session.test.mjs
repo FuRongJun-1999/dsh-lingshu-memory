@@ -1428,6 +1428,37 @@ test("按短名批准一个来源，再按原话或事件定位；未选标题�
   assert.ok(f.reads.every(id => id === "anchor"));
 });
 
+test("停止类命令忽略尾随参数，仍收回本窗口的选择、提供和连接", async t => {
+  const f = await historyFixture(t);
+  await f.select();
+  assert.equal((await f.command("release", f.agent, "now")).kind, "success");
+  await assert.rejects(f.quote());
+  const b = f.bind("B", "B");
+  await f.turn(b);
+  f.provider.list.push({ header: { ...f.header, id: "B" }, live: true });
+  assert.equal((await f.command("offer", b, "借阅")).kind, "success");
+  assert.match((await f.command("resume")).text, /借阅/);
+  assert.equal((await f.command("unshare", b, "now")).kind, "success");
+  assert.doesNotMatch((await f.command("resume")).text, /借阅/);
+  await f.select();
+  assert.equal((await f.command("disconnect", f.agent, "now")).kind, "success");
+  await assert.rejects(f.quote());
+  assert.equal((await f.command("resume")).kind, "error");
+});
+
+test("摘录参数错误可重试，来源变更仍需重批", async t => {
+  const f = await historyFixture(t);
+  await f.select();
+  for (const args of [{ seq: 6, offset: 99999 }, { radius: 3 }, { bogus: true }]) {
+    await assert.rejects(f.quote(args));
+    assert.equal((await f.quote()).status, "found");
+  }
+  f.events[6].data.content[0].text = "换版";
+  await assert.rejects(f.quote({ seq: 6, offset: 99999 }));
+  f.events[6].data.content[0].text = "改成星期四。";
+  await assert.rejects(f.quote());
+});
+
 test("长段落按码点对齐，原文变化使旧选择失效，恢复原文字节也不续用", async t => {
   const f = await historyFixture(t);
   const text = "🌲".repeat(2500) + "尾声";

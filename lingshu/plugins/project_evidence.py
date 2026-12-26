@@ -7,6 +7,7 @@ from framework.evidence_delivery import canonical
 
 from ..kernel import Engine, Horizon, Query, Scope, Selection
 from ..kernel.model import Rejected, check, text
+from ..kernel.parts import document
 from ..kernel.proof import View
 from ..kernel.review import Receipt, ReviewSubject, applies, subjects
 from .evidence import Delivery, Quota, _item, _pack
@@ -157,6 +158,30 @@ def _rows(
     return list(originals.values()), derived, held
 
 
+def _suppressed_match(engine, view, phrase, contested):
+    """功能名：复查因争议组不完整而未参与排序的线索。
+    适用条件：同一事项内有可见争议件，另一成员未启用。
+    子功能：只用内置复核排序器检查可见侧，无法判定时暂缓，仅返回缺口信号。
+    不适用条件：向外部插件、复核者或答卷交付残缺争议组。
+    """
+    pending = {}
+    incomplete = {}
+    for key in sorted(contested):
+        group = view.disputes[key]
+        if group not in incomplete:
+            incomplete[group] = not group <= view.live.keys()
+        if incomplete[group]:
+            row = view.editions[key]
+            pending.setdefault(row.note.part, []).append(document(row.note, row.subject))
+    for part, docs in pending.items():
+        if engine.registry._route is None:
+            return True
+        rank = engine.registry.readers[part].review_rank
+        if rank is None or rank(phrase, tuple(docs), view.horizon.valid_at):
+            return True
+    return False
+
+
 def recall_evidence(
     engine: Engine,
     scope: Scope,
@@ -198,6 +223,7 @@ def recall_evidence(
             dispute
             or blocked
             or any(clean(view.live[k].title) == clean(phrase) for k in contested)
+            or _suppressed_match(engine, view, phrase, contested)
         )
         # 争议组可能涉及已停用部件。不能尝试以另一通道取回其中一方。
         gaps = []
