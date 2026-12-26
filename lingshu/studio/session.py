@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from ..adapters.activity import ActivityStore
 from ..adapters.navigation import Navigation
-from ..adapters.shared_journal import SharedJournal
+from ..adapters.shared_journal import SharedJournal, SharedWindow
 from ..kernel import Engine, Horizon, Query, Scope, self_view
 from ..kernel.ledger import canonical, change_from, loads, sequence
 from ..kernel.model import Rejected, check, control_kind, key, parse_time
@@ -19,7 +19,8 @@ from ..plugins._chat_budget import BUDGETS
 from ..plugins.catalog import Catalog, CatalogIndex, checked
 from ..plugins.catalog_records import Files, Filing, check_headings, file_change
 from ..plugins.contact_records import NETWORK_KINDS as CONTACT_KINDS
-from ..plugins.importance import Review
+from ..plugins.importance import ImpressionCache, Review, ValueCache
+from ..plugins.search import PairBuckets
 from ..plugins.learning import learn
 from ..plugins.network import ContactIndex
 from ..plugins.planning_rules import ZONE
@@ -159,6 +160,10 @@ class Session:
         self._lock = RLock()
         self._contacts = ContactIndex()
         self._directory_index = CatalogIndex()
+        self._shared_window = SharedWindow()
+        self._impressions = ImpressionCache()
+        self._event_values = ValueCache()
+        self._pairs = PairBuckets()
         self._activity_store = ActivityStore(store)
         self._tickets = {}
         self.paused = False
@@ -327,10 +332,10 @@ class Session:
         return self._builtin_search and type(self.store) is SharedJournal
 
     @contextmanager
-    def _read_view(self, horizon, now, *, base=None):
+    def _read_view(self, horizon, now, *, base=None, delivery=None):
         """功能名：固定一次个人调阅。适用条件：查询、详情或历史。
         子功能：同一配置和双时间共用视图，先完成结果组装再复查版本与原件。
-        不适用条件：写入、审批、跨请求缓存或从网络接收快照。
+        不适用条件：写入、审批、复用授权或从网络接收快照。
         """
         if not self._shared_reads():
             engine = self.engine()
@@ -344,8 +349,13 @@ class Session:
                 base = self.engine()
             base.check_active(self.store.scope)
             config = self.config
-            with self.store._request_reader() as reader:
-                engine = Engine(reader, base.scope, base.registry)
+            with self.store._request_reader(self._shared_window) as reader:
+                if not reader.same_binding:
+                    self._impressions = ImpressionCache()
+                    self._event_values = ValueCache()
+                    self._pairs = PairBuckets()
+                    self._directory_index.clear()
+                engine = base._for_search(reader)
                 view = engine.snapshot(horizon)
 
                 def inspect(args):
@@ -360,6 +370,8 @@ class Session:
                     return self._inspect(args, op, engine, view, horizon, now)
 
                 yield view, inspect
+                if delivery:
+                    reader.certify(view, delivery)
                 check(self.store is reader.store and config == self.config, "stale_settings")
                 engine.validate(view)
 
@@ -943,7 +955,7 @@ class Session:
             )
             if "preview" in args:
                 check(
-                    args["preview"] is True and e._probe is not None
+                    args["preview"] is True and e._probe is not None and not self._shared_reads()
                     and order == "verified" and not query.history and filters is None
                     and horizon == Horizon(now, now)
                     and 0 < query.limit <= 6 and 2 <= query.max_bytes <= 8192,
@@ -998,9 +1010,10 @@ class Session:
                     if not selection.ids.isdisjoint(ids)
                 }
                 parts = tuple(p for p in self.enabled if p in present)
+            filings = None
+            related = self._builtin_search and args.get("mode", "related") == "related"
             if (
-                self._builtin_search
-                and args.get("mode", "related") == "related"
+                related
                 and order == "all"
                 and query.phrase
                 and not query.history
@@ -1017,11 +1030,15 @@ class Session:
                     }
                 else:
                     filings = Files(view, allowed=allowed).items
-                if filings:
-                    # 编目只是更换排序依据，不能在查询途中改回未经绑定的存储端口。
-                    registry = builtins(filings=filings, _projected=e._probe is not None)
-                    ranked = Engine(e.store, e.scope, registry.subset(self.enabled))
-                    e = ranked if e._probe is None else ranked._for_search(e._probe)
+            buckets = None
+            if related and self._shared_reads() and e._probe is not None:
+                buckets = self._pairs.bind(view.editions)
+            if filings or buckets is not None:
+                registry = builtins(
+                    filings=filings or None, _projected=e._probe is not None, _buckets=buckets
+                )
+                ranked = Engine(e.store, e.scope, registry.subset(self.enabled))
+                e = ranked if e._probe is None else ranked._for_search(e._probe)
             results = [(p, e.in_view(p, query, view, within=selection)) for p in parts]
             e._certify(view, (r for _, r in results))
             hits = [h for p, r in results for h in r.hits]
@@ -1101,7 +1118,6 @@ class Session:
                 "omitted": sum(r.omitted for p, r in results),
                 "failed": [p for p, r in results if r.status == "invalid"],
             }
-        review = Review(view)
         if op == "detail":
             from ..plugins.trust import inspect_chain
 
@@ -1109,6 +1125,13 @@ class Session:
             check(key(k) and k in view.editions, "missing_target")
             row = view.editions[k]
             n = row.note
+            if self._shared_reads() and e._probe is not None:
+                review = Review(view, _cache=self._impressions, _event=n.event)
+                required = {k, *review.by_event[n.event]}
+                required.update(d.previous for d in review.scores.values() if d.previous)
+                e._probe.certify(view, required)
+            else:
+                review = Review(view)
             return {
                 "head": view.head,
                 "card": _card(row, view, review, view.readable()),
@@ -1139,6 +1162,7 @@ class Session:
                     )
                 ),
             }
+        review = Review(view)
         if op == "omit":
             selected = sequence(args["ids"])
             check(len(selected) <= 4096 and all(key(k) for k in selected), "selection")

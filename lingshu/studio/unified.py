@@ -1,6 +1,7 @@
 """双库调阅与可选的持有人确认。调用现有工作台查询和记录接口，不构造合并账本。"""
 
 from contextlib import ExitStack
+from dataclasses import asdict
 from threading import Lock
 from time import monotonic
 from uuid import uuid4
@@ -10,6 +11,7 @@ from ..adapters.journal import inspect_head
 from ..adapters.shared_journal import SharedJournal
 from ..adapters.local_authority import check_holder, check_joint_reader
 from ..adapters.record_store import transaction
+from ..plugins.importance import assess
 from ..kernel import Horizon
 from ..kernel.ledger import canonical, loads
 from ..kernel.material import Material
@@ -115,10 +117,11 @@ class UnifiedDesk:
         session = self.personal
         now = session.now()
         if action == "search":
-            check(set(args) <= {"query", "at", "known", "history"}, "invalid")
+            check(set(args) <= {"query", "at", "known", "history", "filters"}, "invalid")
             self.dates = {k: args[k] for k in ("at", "known") if k in args}
         horizon = session._horizon(dict(op="find", **self.dates), now)
-        view, inspect = stack.enter_context(session._read_view(horizon, now))
+        required = set()
+        view, inspect = stack.enter_context(session._read_view(horizon, now, delivery=required))
         if action != "search":
             check(self.snapshot == view.head, "stale_snapshot")
         self.snapshot = view.head
@@ -129,6 +132,7 @@ class UnifiedDesk:
                     op="find",
                     phrase=args["query"],
                     history=args.get("history", False),
+                    **({"filters": args["filters"]} if "filters" in args else {}),
                     **common,
                 )
             )
@@ -157,6 +161,7 @@ class UnifiedDesk:
         elif action == "history":
             rows = _chain(view, rid)
             start = args.get("offset", 0)
+            required.update(row.note.id for row in rows[start : start + 12])
             output = dict(
                 versions=[
                     self._ref(_personal_card(row, view))
@@ -165,7 +170,7 @@ class UnifiedDesk:
                 truncated=len(rows) > start + 12,
             )
         else:
-            check(not args, "invalid")
+            check(not args or (set(args) == {"importance"} and args["importance"] is True), "invalid")
             result = inspect(dict(op="detail", id=rid, **common))
             item = dict(
                 result["card"],
@@ -175,6 +180,15 @@ class UnifiedDesk:
                 trust=result["trust"],
             )
             output = Material.personal(item, view.editions[rid]).detail()
+            if args and rid in view.readable():
+                event = view.editions[rid].note.event
+                values = (
+                    session._event_values.evaluate(view, event)
+                    if session._shared_reads() else assess(view, event)
+                )
+                if rid in values:
+                    required.update(values)
+                    output["importance"] = asdict(values[rid])
             if self.edit and not self.dates and edit_flow.can_correct(view, rid):
                 if self._options():
                     output["allowed"] = ["edit"]
@@ -389,7 +403,7 @@ class UnifiedDesk:
                 rights=rights,
                 readonly=not rights,
                 filters=(
-                    ["at", "known", "history"]
+                    ["at", "known", "history", "filters"]
                     if self.source == "personal"
                     else ["scope", "verification"]
                 ),

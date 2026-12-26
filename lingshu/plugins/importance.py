@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import date
 from fractions import Fraction
@@ -239,7 +239,7 @@ def consequences(view: View, removed: frozenset[str]) -> Impact:
     )
 
 
-def _check_score(result: Impression, note: Note, seen: set[str]) -> None:
+def _check_score(result: Impression, note: Note, seen: Collection[str]) -> None:
     """功能名：核对替换评分器返回的印象。
     适用条件：已有当前原话和此前参加评分的编号集合。
     子功能：核对区间、原始偏差、首次标记、计数与先前来源，拒绝用外在表现填充未知偏差。
@@ -270,7 +270,7 @@ def _check_score(result: Impression, note: Note, seen: set[str]) -> None:
 class Review:
     """只回顾一份快照。分数不能用来授予资格、设定情绪或批准披露。"""
 
-    def __init__(self, view: View, *, scorer=None):
+    def __init__(self, view: View, *, scorer=None, _cache=None, _event=None):
         """功能名：为当前视图建立消息印象及日期、事项索引。
         适用条件：输入为一份持有人视图，可替换整条消息流的评分器。
         子功能：按本次可见历史先后评分并核对输出，只为在用版本记分，按查看时区和事项分组。
@@ -282,9 +282,16 @@ class Review:
         self.by_event = defaultdict(list)
         scorer = Deviation() if scorer is None else scorer
         seen = set()
+        if _cache is not None:
+            _cache.prepare(view, _event)
         for entry in view.history:
             n = entry.note
-            if _message(n):
+            if _cache is not None:
+                if entry.state != "live" or n.event != _event:
+                    continue
+                if _message(n):
+                    self.scores[n.id] = _cache.values[n.id]
+            elif _message(n):
                 result = scorer.next(n.id, n.body, n.feeling)
                 _check_score(result, n, seen)
                 seen.add(n.id)
@@ -363,7 +370,56 @@ def assess(view: View, event: str) -> dict[str, Value]:
     return ValueCache().evaluate(view, event)
 
 
-class ValueCache:
+class _Prefix:
+    """同一个服务串行持有一个可重用的评分前缀。"""
+
+    def _resume(self, binding, notes):
+        """功能名：定位可续算的消息。适用条件：同范围、同一有序前缀。
+        子功能：前缀变化则重建，开始计算前作废旧绑定。不适用条件：跳过当前可见性判断。
+        """
+        if self.binding != binding or notes[: len(self.prefix)] != self.prefix:
+            self.__init__()
+        self.binding = None
+        return len(self.prefix)
+
+
+class ImpressionCache(_Prefix):
+    """详情保留跨事项的先前自述，对当前事项最后一条之后的消息不做预测。"""
+
+    def __init__(self):
+        """功能名：清空详情印象。适用条件：单一授权窗口。
+        子功能：分开历史印象与当前可读五维价值。不适用条件：跨用户保留评分。
+        """
+        self.binding = None
+        self.prefix = ()
+        self.stream = Deviation()
+        self.values = {}
+
+    def prepare(self, view, event):
+        """功能名：计算事项所需的印象前缀。适用条件：持有人详情。
+        子功能：既往自述含旧版，按实际顺序增算；短查询不缩掉已核对的相同前缀。
+        不适用条件：用同名事项替代消息内容或把评分当权限。
+        """
+        binding = view.scope, view.enabled, view.horizon.subject
+        notes = []
+        end = 0
+        for row in view.history:
+            if _message(row.note):
+                notes.append(row.note)
+                if row.note.event == event and row.state == "live":
+                    end = len(notes)
+        notes = tuple(notes[:end])
+        if self.binding == binding and self.prefix[:end] == notes:
+            return
+        start = self._resume(binding, notes)
+        for n in notes[start:]:
+            result = self.stream.next(n.id, n.body, n.feeling)
+            _check_score(result, n, self.values)
+            self.values[n.id] = result
+        self.prefix, self.binding = notes, binding
+
+
+class ValueCache(_Prefix):
     """只持有一个范围的可读序列。一个缓存由同一服务串行使用。"""
 
     def __init__(self) -> None:
@@ -385,12 +441,8 @@ class ValueCache:
             return self.values
         ready = view.readable(event)
         notes = tuple(row.note for row in view.history if row.note.id in ready)
-        if self.binding != binding or notes[: len(self.prefix)] != self.prefix:
-            self.__init__()
-        start = len(self.prefix)
+        start = self._resume(binding, notes)
         if len(notes) > start:
-            # 失败后不得将半次追加的位图用于下一轮。
-            self.binding = None
             fresh = {}
             for n in notes[start:]:
                 stream = self.streams[n.part, n.kind, n.origin]
