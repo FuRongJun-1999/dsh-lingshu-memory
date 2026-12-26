@@ -22,6 +22,47 @@ def opened(*rows, lunar=None):
 
 
 class DateCues(unittest.TestCase):
+    def test_history_in_another_sentence(self):
+        """功能名：限定历史修饰范围。适用条件：下一句明确要求相对日期提醒。
+        子功能：查原文位置、到期调阅、旧日期和取消。不适用条件：不推断隐含的约定。
+        """
+        origin = date(2026, 1, 1)
+        for prefix, request, phrase, day in (
+            ("上星期五出差。", "提醒我明天去面试。", "明天", 2),
+            ("去年出差！", "明天提醒我去面试。", "明天", 2),
+            ("前年出差；", "提醒我下周一还书。", "下周一", 5),
+            ("我生日按农历。\n", "提醒我三天后还书。", "三天后", 4),
+        ):
+            with self.subTest(prefix=prefix):
+                text = prefix + request
+                (hint,) = cues(text, origin)
+                self.assertEqual(
+                    (hint.start, hint.phrase, hint.on),
+                    (text.index(phrase), phrase, date(2026, 1, day)),
+                )
+        text = "上星期五出差。" + APPOINTMENT.user
+        chat = opened(Turn(11, WHEN, text, APPOINTMENT.assistant))
+        for dates_only in (False, True):
+            result = chat.review(KEY, HELLO, now=NOW, dates_only=dates_only)
+            (item,) = result.reminders
+            self.assertEqual((item.turn, item.hint.on), (11, NOW.date()))
+            self.assertIn(text, result.prompt)
+        for text in (
+            "去年1月2日去面试。提醒我上星期五的事。",
+            "去年出差。提醒我明天去面试的事取消了。",
+            "上星期五出差。明天不用提醒我面试。",
+            "我生日按农历。提醒我八月十五去聚餐。",
+            "她去年说过。她说“提醒我明天面试”。",
+            "去年出差。比如提醒我明天去取书。",
+            "去年出差。我妈让我提醒我爸明天去面试。",
+            "去年出差。提醒我明天去面试？",
+            "上星期五出差。并未说提醒我明天去面试。",
+            "上星期出差。假如提醒我明天去面试呢？",
+            "去年消息里写着“好。提醒我明天去面试。”",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(cues(text, origin))
+
     def test_explicit_calendar_offsets(self):
         """功能名：日期偏移。适用条件：公历。子功能：跨年、历史排除和改期。不适用条件：不猜农历。"""
         origin = date(2026, 1, 1)
