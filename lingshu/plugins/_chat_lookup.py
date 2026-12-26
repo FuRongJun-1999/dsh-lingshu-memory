@@ -6,7 +6,7 @@ from math import fsum, log, log1p
 import re
 
 from ._chat_association import _CORRECT, _WITHDRAW, restricted
-from ._chat_attention import calendar_pause
+from ._chat_attention import _closures, calendar_pause
 from ._chat_index import Index, Query
 from ._chat_terms import atoms
 from .answer_review import Review, Turn, _pairs, prepare
@@ -129,12 +129,37 @@ def _events(ix: Index, q: Query, order: list[int]) -> list[int]:
     return sorted(scores, key=scores.get, reverse=True)
 
 
+def _coupled(ix: Index, pos: int) -> int | None:
+    """功能名：定位紧邻的改口或撤回。
+    适用条件：无断号且间隔在二十五分钟内。
+    子功能：定向查证与双通道沿用相同线索，排除明确的计算用语后继续检查改口。
+    不适用条件：不据此判定谁的说法正确。
+    """
+    if pos >= len(ix) or ix.rows[pos + 1].turn != ix.rows[pos].turn + 1:
+        return None
+    if (ix.time[pos + 1] - ix.time[pos]).total_seconds() > 1500:
+        return None
+    following = ix.rows[pos + 1]
+    # “算了一笔费用”表示计算。仅剔除紧跟明确计量宾语的动词，仍检查同条里的其他撤回。
+    changes = re.sub(
+        r"算了(?=一[笔遍]|[几两三四五六七八九\d]+[笔遍]|账目|总价)", "", following.user
+    )
+    # 一句里可能既有计算又有“不去了”。只对剔除了计算用语的句子再查日程线索。
+    if (
+        _CORRECT.search(changes)
+        or _WITHDRAW.search(changes)
+        or (changes != following.user and any(_closures(following.user)))
+    ):
+        return pos + 1
+    return None
+
+
 def evidence(
     ix: Index, q: Query, limit: int, *, only: frozenset[int] | None = None
 ) -> tuple[Review, tuple[int, ...]]:
     """功能名：在字符上限内交付可核对的原话。
     适用条件：宿主主动查证，时间和绑定已通过检查。
-    子功能：近期和命中分配独立位置，优先保留用户原文，按原轮去重并复核展示顺序。
+    子功能：指定原轮时暂缓漏掉紧邻变更的请求。其余按原轮去重，分配近况和命中预算。
     不适用条件：无匹配或放不下匹配时不单独交付无关近况，不把助手意见当作用户陈述。
     """
     explicit = not calendar_pause(q)
@@ -151,15 +176,8 @@ def evidence(
             return Review("budget"), ()
         # 相邻更正可能只说“改到周四”。不能因其缺少原问中的星期就单独交付旧说法。
         for i in positions:
-            if i >= len(ix) or ix.rows[i + 1].turn != ix.rows[i].turn + 1:
-                continue
-            next_row = ix.rows[i + 1]
-            if (
-                next_row.turn in only
-                or (ix.time[i + 1] - ix.time[i]).total_seconds() > 1500
-            ):
-                continue
-            if _CORRECT.search(next_row.user) or _WITHDRAW.search(next_row.user):
+            following = _coupled(ix, i)
+            if following is not None and ix.rows[following].turn not in only:
                 return Review("incomplete"), ()
         rows = tuple(ix.rows[i] for i in positions)
         result = prepare(

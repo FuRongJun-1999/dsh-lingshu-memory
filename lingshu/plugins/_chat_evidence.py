@@ -11,10 +11,10 @@ from heapq import nlargest
 
 from framework.evidence_delivery import READING_CONTRACT, canonical
 
-from ._chat_association import _CORRECT, _WITHDRAW, restricted
+from ._chat_association import restricted
 from ._chat_attention import calendar_pause
 from ._chat_index import Index, Query
-from ._chat_lookup import _ASSISTANT, _CUES, _events, _rank
+from ._chat_lookup import _ASSISTANT, _CUES, _coupled, _events, _rank
 from ._chat_terms import _TOPICS, atoms, terms
 from .answer_review import Turn
 from .evidence import Delivery, Quota, _item, _pack
@@ -228,26 +228,6 @@ def _positions(ix: Index, q: Query) -> tuple[list[int], list[int]]:
     )
     seeds = list(dict.fromkeys(ranked[:9] + recent + early + ranked[9:]))
     return seeds, order
-
-
-def _coupled(ix: Index, pos: int) -> int | None:
-    """功能名：定位紧邻的改口或撤回。
-    适用条件：无断号且间隔在二十五分钟内。
-    子功能：只用原话中的显式修正词连组。
-    不适用条件：不据此判定谁的说法正确。
-    """
-    if pos >= len(ix) or ix.rows[pos + 1].turn != ix.rows[pos].turn + 1:
-        return None
-    following = ix.rows[pos + 1]
-    # “算了一笔费用”表示计算。仅剔除紧跟明确计量宾语的动词，仍检查同条里的其他撤回。
-    changes = re.sub(
-        r"算了(?=一[笔遍]|[几两三四五六七八九\d]+[笔遍]|账目|总价)", "", following.user
-    )
-    if (ix.time[pos + 1] - ix.time[pos]).total_seconds() <= 1500 and (
-        _CORRECT.search(changes) or _WITHDRAW.search(changes)
-    ):
-        return pos + 1
-    return None
 
 
 def _originals(

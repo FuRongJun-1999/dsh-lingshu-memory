@@ -270,6 +270,26 @@ class ContextReview(unittest.TestCase):
         with self.assertRaises(Rejected):
             self.ask(q, a, b, c, mode="lookup")
 
+    def test_compound_lookup_keeps_original_after_calculation(self):
+        """功能名：复核受管查证里的计算用语。
+        适用条件：先有符合人物、日期和项目的原话，随后只谈计算。
+        子功能：只交付匹配的原件，保持引用用途，撤权后拒绝旧引用。
+        不适用条件：不核准记忆，也不授予读取邻轮的权限。
+        """
+        q = "周五苏年主持的灯塔评审在哪里？"
+        a = self.add("a1", "周五苏年主持灯塔评审，在南厅。", ago=90)
+        b = self.add("b1", "算了两遍，还是这个结果。", ago=80)
+        head = self.engine.store.read().head
+        packet = self.ask(q, a, b, mode="lookup")
+        self.assertEqual(packet["status"], "candidates")
+        self.assertEqual([h["id"] for h in packet["hits"]], [a])
+        self.assertEqual(packet["use"], "reference_only")
+        self.assertEqual(self.engine.store.read().head, head)
+        self.lab.table.update(revision=2, withdrawn={"public": ["a1"]})
+        self.lab.publish()
+        with self.assertRaises(Rejected):
+            self.ask(q, a, b, mode="lookup")
+
     def test_compound_does_not_drop_adjacent_correction_or_oversized_original(self):
         """功能名：交付缺口。适用条件：更正仅出现于后续原话。子功能：孤立旧说法或原件太大时暂缓。不适用条件：不自动裁决改期。"""
         q = "周五苏年主持的灯塔评审在哪里？"

@@ -622,6 +622,38 @@ class WindowDelivery(unittest.TestCase):
         self.assertFalse(without.evidence["derived"])
         self.assertEqual(r.used_turns, without.used_turns)
 
+    def test_selected_turn_keeps_reckoning_separate_from_withdrawal(self):
+        """功能名：核对指定轮的紧邻变更。
+        适用条件：只选择首轮，分别用普通和双通道查证。
+        子功能：计算不阻断原件，另有撤回或改期仍暂缓，断号或超时不连组。
+        不适用条件：不从算账推断预算已经支付。
+        """
+        for text, seconds, number, expected in (
+            ("算了两遍，还是这个结果。", 1500, 12, "ready"),
+            ("算了一笔费用。", 60, 12, "ready"),
+            ("算了，别买了。", 1500, 12, "incomplete"),
+            ("算了两遍，还是取消了。", 60, 12, "incomplete"),
+            ("算了两遍，我不去了。", 60, 12, "incomplete"),
+            ("算了一笔费用，原计划延期。", 60, 12, "incomplete"),
+            ("更正，改成50元，重新算了一遍。", 60, 12, "incomplete"),
+            ("取消了。", 1501, 12, "ready"),
+            ("取消了。", 60, 13, "ready"),
+        ):
+            first = replace(self.first, time=(NOW - timedelta(seconds=seconds)).isoformat())
+            chat = history(first, Turn(number, NOW.isoformat(), text))
+            for quota in (None, Quota()):
+                with self.subTest(text=text, seconds=seconds, number=number, quota=quota):
+                    packet = chat.lookup(
+                        "one", "书坊", now=NOW, only=frozenset({11}), evidence=quota
+                    )
+                    self.assertEqual(packet.status, expected)
+                    self.assertNotIn(text, packet.prompt)
+                    if expected == "ready":
+                        self.assertEqual(packet.used_turns, (11,))
+                        self.assertIn(first.user, packet.prompt)
+                    else:
+                        self.assertEqual(packet, Recall("incomplete"))
+
     def test_reckoning_is_not_withdrawal(self):
         """功能名：把计算和撤销分开。
         适用条件：上一句有原约，紧接的口语含计算或撤销表达。
