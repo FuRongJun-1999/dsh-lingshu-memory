@@ -25,6 +25,8 @@ class _Routes:
         self.lock = RLock()
         self.projection = ProjectionWindow()
         self.plans = OrderedDict()
+        self._wide_ids = self._wide_key = None
+        self.persona_index = None
         self.coverage = Coverage()
         self.addresses = {}
         self.related = {}
@@ -55,7 +57,21 @@ class _Routes:
             view = self.projection.snapshot(log, horizon, enabled, budget)
             if not budget.reused:
                 self.plans.clear()
+                self._wide_ids = self._wide_key = None
             return view
+
+    def wide_key(self, view, ids):
+        """功能名：为当前大筛选集分配内存标识。适用条件：同一投影的不可变编号集。
+        子功能：只留一份大集合，完整相等才复用。换集重新分配，旧计划不可命中。
+        不适用条件：不凭长度、散列、对象地址或上次授权判断可见性。
+        """
+        with self.lock:
+            current = self.projection.view
+            if current is None or view.editions is not current.editions:
+                return None
+            if ids is not self._wide_ids and ids != self._wide_ids:
+                self._wide_ids, self._wide_key = ids, object()
+            return self._wide_key
 
     def plan(self, view, key, value=None):
         """功能名：查询或登记一组精确定位。

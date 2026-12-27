@@ -1,8 +1,10 @@
 """在既有 Engine 排序之前缩小候选。资料范围由已发布的版本决定。"""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from types import MappingProxyType
 from uuid import uuid4
 
 from .identities import Context, resolve
@@ -35,16 +37,30 @@ class Route:
         return self.area == "common" or (self.area == "work" and (cross or self.job == who.job))
 
 
-def routes(store, log) -> dict[str, Route]:
+@dataclass
+class _Index:
+    """仅绑定当前文件端口的已验证清单。重读归属表后才能使用。"""
+
+    registry: dict
+    assigned: Mapping[str, Route]
+    editions: object = None
+    key: tuple = ()
+    ids: frozenset[str] = frozenset()
+
+
+def routes(store, log) -> Mapping[str, Route]:
     """功能名：沿原提交链恢复版本归属。适用条件：持锁取得已核对账本。
-    子功能：按不可变编号验证登记，桌面订正沿用前身归属，漏项停止交付。
+    子功能：每次查登记表，仅在同一账本及归属完全一致时复用已验索引，桌面订正沿用前身归属。
     不适用条件：不把缺失的 AI 元数据当作公开记录。
     """
     with catalog(store) as db:
-        registry = {rid: Route(sid, job, area, name)
+        registry = {rid: (sid, job, area, name)
                     for rid, sid, job, area, name in db.execute(
                         "SELECT r.id,r.sid,r.job,r.area,j.name FROM requests r "
                         "JOIN jobs j ON j.id=r.job WHERE r.state IN ('saved','publishing')")}
+    cache = store._routes if store._cached is not None and store._cached.log is log else None
+    if cache is not None and cache.persona_index is not None and cache.persona_index.registry == registry:
+        return cache.persona_index.assigned
     result = {}
     human = Route("", "", "common", "本机人工")
     for commit in log.commits:
@@ -53,12 +69,16 @@ def routes(store, log) -> dict[str, Route]:
                 continue
             rid = change.note.id
             if rid.startswith("ai."):
-                route = registry.get(rid)
-                check(route and route.identifier(rid.split(".")[1]) == rid, "integrity")
+                check(rid in registry, "integrity")
+                route = Route(*registry[rid])
+                check(route.identifier(rid.split(".")[1]) == rid, "integrity")
             else:
                 route = result[change.target] if change.target else human
             result[rid] = route
-    return result
+    assigned = MappingProxyType(result)
+    if cache is not None:
+        cache.persona_index = _Index(registry, assigned)
+    return assigned
 
 
 def usable(view, rid: str, enabled=None) -> bool:
@@ -82,6 +102,24 @@ def usable(view, rid: str, enabled=None) -> bool:
     return True
 
 
+def _within(search, view, assigned, who, cross):
+    """功能名：限定当前请求的候选。适用条件：已重验身份、原件归属及时间投影。
+    子功能：仅在同版本、同投影、同会话、同工作、同跨查选项和同部件集时复用编号集。
+    不适用条件：不能替代最后的原件、授权、时间与归属检查。
+    """
+    cache = search._probe.routes.persona_index if search._probe is not None else None
+    key = who, cross, view.enabled, view.horizon.subject
+    if (cache is not None and assigned is cache.assigned and cache.editions is view.editions
+            and cache.key == key):
+        return Selection(view, cache.ids)
+    ids = frozenset(k for k in view.live if assigned[k].allows(who, cross)
+                    and usable(view, k, search.registry.readers))
+    within = Selection(view, ids)
+    if cache is not None and assigned is cache.assigned:
+        cache.editions, cache.key, cache.ids = view.editions, key, ids
+    return within
+
+
 def recall(engine: Engine, conversation: str, query: str, *, cross: bool = False,
            limit: int = 8, budget: int = 16384) -> dict:
     """功能名：按工作范围查证原文。适用条件：本实例会话与明确的关键词。
@@ -102,9 +140,8 @@ def recall(engine: Engine, conversation: str, query: str, *, cross: bool = False
         now = datetime.now(UTC)
         view = search.focus(search.snapshot(Horizon(now, now)), query)
         check(view is not None, "clarify")
-        ids = frozenset(k for k in view.live if assigned[k].allows(who, cross)
-                        and usable(view, k, engine.registry.readers))
-        within = Selection(view, ids)
+        within = _within(search, view, assigned, who, cross)
+        ids = within.ids
         hits, pages = [], []
         truncated = False
         for part in engine.registry.readers:
@@ -132,11 +169,14 @@ def recall(engine: Engine, conversation: str, query: str, *, cross: bool = False
             output.append(entry)
         search._certify(view, pages)
         verified = search._load()
-        check(verified.head == log.head and routes(store, verified) == assigned, "stale_snapshot")
+        check(verified.head == log.head, "stale_snapshot")
+        current = routes(store, verified)
+        check(current is assigned or current == assigned, "stale_snapshot")
         engine.check_active(store.scope)
         end = datetime.now(UTC)
         fresh = search.snapshot(Horizon(end, end, view.horizon.subject))
-        check(fresh.head == view.head and all(usable(fresh, r["id"], engine.registry.readers) for r in output),
+        check(fresh.head == view.head and all(current[r["id"]].allows(who, cross)
+              and usable(fresh, r["id"], engine.registry.readers) for r in output),
               "stale_snapshot")
         with catalog(store) as db:
             check(who == resolve(db, conversation), "stale_snapshot")

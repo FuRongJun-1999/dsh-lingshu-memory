@@ -1,11 +1,12 @@
 """跨工作台、请求重放和字节预算对照。"""
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
-from lingshu.adapters.instance import open_instance
-from lingshu.kernel import Engine, Horizon, Query, Rejected
+from lingshu.adapters.instance import catalog, open_instance
+from lingshu.kernel import Change, Engine, Horizon, Note, Query, Rejected, parts
 from lingshu.kernel.ledger import canonical
 from lingshu.persona import Persona
 from lingshu.studio.session import Session
@@ -86,6 +87,65 @@ class ControlTests(TestCase):
                          dict(status="budget", items=[], truncated=True))
         returned = self.host.agent("recall", dict(ask, cross=True))
         self.assertEqual([r["content"] for r in returned["items"]], ["丁" * 600])
+
+    def test_large_equal_sized_windows(self):
+        """功能名：核对大集合的重复查阅与换窗。适用条件：两个等大的范围只差一条私有内容。
+        子功能：检验同窗复用、交替查阅、跨查和变更后的重排。不适用条件：不以命中缓存代替原件检查。
+        """
+        self.host.switch("full", 0)
+        a = self.who
+        b = self.host.agent("identity", dict(task="演示"))["conversation"]
+        for handle, value in ((a, "甲"), (b, "乙")):
+            self.host.agent("remember", dict(conversation=handle, area="session", title="隔窗灯号", content=value))
+        store = self.host.store
+        now = datetime.now(UTC)
+        changes = tuple(Change("add", note=Note(f"bg-{i}", "diary", "message", "底稿", f"普通记录{i}",
+                                                 "背景", now, "sample")) for i in range(4096))
+        store.write(changes, expected=store.read().head, token="background", known=now)
+        with patch.object(parts, "_propose", wraps=parts._propose) as rank:
+            for handle, value in ((a, "甲"), (b, "乙"), (a, "甲")):
+                query = dict(conversation=handle, query="隔窗灯号")
+                row, = self.host.agent("recall", query)["items"]
+                self.assertEqual(row["content"], value)
+                before = rank.call_count
+                self.assertGreater(before, 0)
+                self.assertEqual(self.host.agent("recall", dict(query, cross=True))["items"], [row])
+                self.assertEqual(self.host.agent("recall", query)["items"], [row])
+                self.assertEqual(before, rank.call_count)
+            self.host.agent("forget", dict(conversation=a, target=row["id"]))
+            self.assertFalse(self.host.agent("recall", query)["items"])
+            self.assertEqual(self.host.agent("recall", dict(query, conversation=b))["items"][0]["content"], "乙")
+
+    def test_cached_route_does_not_hide_changed_owner(self):
+        """功能名：归属元数据改变后拒绝交付。适用条件：检索已有热定位但正文未改。
+        子功能：只改合成登记表，不推进账本，核对私有记录不能提升为共同记忆。不适用条件：不修复损坏资料。
+        """
+        self.host.switch("full", 0)
+        rid = self.host.agent("remember", dict(self.data, area="session"))["id"]
+        query = dict(conversation=self.who, query="雨雪约定")
+        for _ in range(2):
+            self.assertEqual(self.host.agent("recall", query)["items"][0]["id"], rid)
+        with catalog(self.desk.store, write=True) as db:
+            db.execute("UPDATE requests SET area='common' WHERE id=?", (rid,))
+        with self.assertRaisesRegex(Rejected, "integrity"):
+            self.host.agent("recall", query)
+
+    def test_expiry_invalidates_selection(self):
+        """功能名：检验热查跨越到期边界。适用条件：同一账本同一会话，不发生新提交。
+        子功能：在到期前反复查询，到期后立即不能交付。不适用条件：不改变物理时钟。
+        """
+        now = datetime.now(UTC)
+        end = now + timedelta(days=1)
+        store = self.host.store
+        note = Note("short", "diary", "message", "限时展览", "仅今天", "展览", now, "sample", until=end)
+        store.write((Change("add", note=note),), expected=store.read().head, token="short", known=now)
+        query = dict(conversation=self.who, query="限时展览")
+        with patch("lingshu.adapters.persona_read.datetime") as clock:
+            clock.now.return_value = now
+            for _ in range(2):
+                self.assertEqual(self.host.agent("recall", query)["items"][0]["id"], note.id)
+            clock.now.return_value = end
+            self.assertFalse(self.host.agent("recall", query)["items"])
 
     def test_retry_and_final_envelope(self):
         """功能名：验证提交重连及最终字节开销。适用条件：待审、保存和重放。

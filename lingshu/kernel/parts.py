@@ -322,11 +322,11 @@ class EditBasis:
     replay: bool
 
 
-def _route_key(registry, part, query, view, within):
+def _route_key(registry, part, query, view, within, wide_key=None):
     """功能名：界定一条可复用的检索定位。
     适用条件：内置排序器，投影、持有人和账本由文件端口绑定。
     子功能：区分问句、时效、预算、模式和精确筛选集，不留存原始查询文字。
-    不适用条件：外部排序、超大子集或检索计划中的特殊约束。
+    不适用条件：外部排序、端口不能精确区分的大集合或检索计划中的特殊约束。
     """
     if registry._route is None:
         return None
@@ -337,7 +337,9 @@ def _route_key(registry, part, query, view, within):
         elif len(within.ids) <= 4096:
             subset = within.ids
         else:
-            return None
+            subset = wide_key(view, within.ids) if wide_key is not None else None
+            if subset is None:
+                return None
     return (
         registry._route(query.phrase),
         part,
@@ -846,7 +848,8 @@ class Engine:
             check(type(within) is Selection and within.view is view, "selection")
         route = instant = rerank = None
         if self._probe is not None and slot is None:
-            route = _route_key(self.registry, part, query, view, within)
+            route = _route_key(self.registry, part, query, view, within,
+                               getattr(self._probe.routes, "wide_key", None))
             if route is not None:
                 if route[0][2]:
                     instant = view.horizon.valid_at.isoformat()
