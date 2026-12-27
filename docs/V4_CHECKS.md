@@ -2,6 +2,18 @@
 
 **候选状态**　仅供合成资料试用。首轮只测到的内容和最终打包复核分开记录，判断当前覆盖以最后一次复验为准。标题写「未通过」的阶段即使具备实测字段，也不能作为勾选凭据。
 
+## 暂停交接
+
+2026-12-28 已核对留存记录。[任务树](V4_TASKS.md) 已登记 32/38 项，首项 P8.3，详见[剩余六项](V4_TASKS.md#剩余六项)。本页保留历史读数。同一编号有多次记录时，按代码版本和具体场景判断。严格检查仍应阻止发布。
+
+| 阶段 | 实现与对应版本 | 已有证据及边界 |
+|---|---|---|
+| 初版 | [3187ad5](https://github.com/FuRongJun-1999/dsh-lingshu-memory/commit/3187ad57b4784470b9391f7f54ca4c4904451775) 的文件树与原本地 `4d17a16` 相同 | 30 项阶段验收、13 道总检查、原工作台 183 项和旧包联验证据属于此前候选。 |
+| 续作 | [d8dcc73](https://github.com/FuRongJun-1999/dsh-lingshu-memory/commit/d8dcc73ea3333aa3d884a68a59a3e6b0b49521e5) 保存了原本地 `c8ff3cd` 的代码和测试 | Windows 包、DSH 会话、P9 及 P10 专项依次开展。P9.2、P9.3 新增两项通过。各阶段未共用同一份最终安装件。 |
+| 交接 | [草稿 PR #300](https://github.com/FuRongJun-1999/dsh-lingshu-memory/pull/300) | 仅整理工程进度。门户另有本地文档修改，未随此 PR 提交。原始日志、临时实例、试用包和本机设置不入库。 |
+
+### 核验入口
+
 | 代码位置 | 验证方式与运行表现 |
 |---|---|
 | `instance.open_instance`、`desktop.session_for`、`connection.configuration` | P1、P8。重复打开同目录，另建独立人格，再用破损清单、缺失或错配的 MCP 程序检查拒绝分支。 |
@@ -9,6 +21,8 @@
 | `Persona.agent`、`decide`、`batch`、`switch`、`_reconcile` | P4、P6。默认待批，切换开关后创建、订正、提炼、合并与撤回，旧决定及写入中断分别注入。 |
 | `persona_mcp.serve`、`Session.request`、`mountPersona` | P5、P7、P8。独立标准流、单连接多会话、窄屏操作与解压后的真实调用。 |
 | `upgrade.inventory`、`rehearse` | P9。逐项核对旧副本和临时预演，故意改变来源、保留未决件或打断预演，限制数据不自动迁入。 |
+| `transition.plan`、`prepare`、`activate`、`protected_current`、`rollback`、`Launcher.upgrade` | P9.2、P9.3。见 [迁移测试](../tests/test_v4_transition.py)，核对分主体、原授权、备份、冻结和中断后的增量恢复。 |
+| `Persona.configure`、`_sync`、`_dispatch`、`Session.request` | P10.1。见 [跨连接开关与请求重放](../tests/test_v4_control.py) 及 [旧场景复验](../tests/test_v4_preserve.py)。 |
 | `v4_tasks.check_tree` | P0。检查遗漏、证据、顺序及严格模式。额外逐条模拟勾选 8 个只有部分记录的项目，全部被拒。 |
 
 [任务树](V4_TASKS.md) · [回归表](V4_BASELINE.md)。所有模拟审批只在临时合成实例内进行，未操作现役配置或审批。使用 Windows、Python 3.12，除另注外均从工程根执行。完整记录保存在本机，仓库只放复跑方法与结果。验收范围按小节列出的条目界定。
@@ -171,7 +185,7 @@
 
 - 版本环境　2026-12-27，4d17a16 上的候选，Windows 10，Node 24.22.3，DSH headless，模型端仅本机回环。
 - 复跑命令　用 `python -X utf8 -B -m scripts.v4_windows 新目录` 构建，核对摘要后解压。对包目录跑 `scripts/v4_installed.py`、`python -m scripts.v4_recovery 解压目录 --previous 前一试用包目录`，另跑 `python -m scripts.v4_dsh Node路径 DSH安装根目录 试用包.zip`。
-- 实测结果　本机新建临时用户和应用目录，程序 PATH 只留 System32，无系统 Python 或终端依赖。打包程序与 MCP 真实联调 7.11 秒。错配格式、损坏页面时两个进程均以 12 退出，逐文件复核未改数据，上一版可重开。DSH 0.3.0-rc.5 两次独立会话从 ZIP 到复述随机值 9.91 秒。最初误把宿主后台请求当成主会话，拆开后通过。
+- 实测结果　开发机上为子进程指定临时用户目录和应用目录，打包程序 PATH 只留 System32。试用包 SHA-256 为 `d3f683b42c24425e124e4112a670cdf4bf4cfe56b1baed967108e90557513baf`。打包程序与 MCP 联调 7.11 秒。错配格式、损坏页面时两个进程均以 12 退出，逐文件复核未改数据，上一版可重开。DSH 0.3.0-rc.5 两次独立会话从 ZIP 到复述随机值 9.91 秒。最初误把宿主后台请求当成主会话，拆开后通过。模型端使用本机脚本应答器。
 - 未覆盖　开发机上隔离进程的自动化记录。尚无独立干净 Windows 计算机和首次使用者的计时，不能据此签发干净机结论。
 
 ## P9.2 逐主体迁入与受众复核
@@ -187,3 +201,17 @@
 - 复跑命令　同 P9.2 并执行 `python -X utf8 -B -c "from scripts.windows_trial import first_use; raise SystemExit(first_use())"`。
 - 实测结果　备份、切换、回退三处模拟公布前中断，可继续。旧写入、双侧分叉及原件破坏均停止。回退验证旧格式新增 1 批，完整副本另保留会话私有 1 批和待审 1 项，冻结后旧连接拒绝操作。实际 Tk 按钮配合临时选框走完 2 次向导，返回 0。
 - 未覆盖　模拟应用中断，未做物理断电测试。旧受管回退数据不复制凭据、旧授权或密钥，仍需原权限环境。旧格式无法表示的增量可在 return/complete 中完整续用。
+
+## 未通过 P10.1 专项复验与中断位置
+
+- 版本环境　2026-12-27，Windows，Python 3.12，续作代码，合成实例。次日复核中断前输出。
+- 复跑命令　`python -X utf8 -B -m unittest discover -s tests -p 'test_v4_*.py' -v`。浏览器单独运行 `python -X utf8 -B scripts/studio_browser.py`，总检查见前文。
+- 实测结果　首次专项有 1 个错误和 1 个失败。补回练习入口夹具，确认禁用的目标对调用端显示为 `stale_target` 后修正断言。复跑 31 项通过，用时 7.897 秒。其中一个测试在新实例复用 23 个旧场景，不能累加为 54 项。浏览器仅留下 `test_add_two_alternatives` 和 `test_archive_keeps_evidence_and_challenge_keeps_other_route` 两项 ERROR，缺少完整堆栈。Linux 本轮无可判定输出。
+- 未覆盖　不能推断浏览器错误原因。仍需在同一候选完成浏览器、跨平台、完整总检查和 F01–F46 逐项对照。中断后未恢复上述运行。
+
+## 未通过 P10.3 一万条完成，十万条中断
+
+- 版本环境　2026-12-27，Windows，Python 3.12，续作代码。旧入口默认上限 32 MiB，单人格入口改为 64 MiB，旧版指南尚未同步。
+- 复跑命令　在独立测试环境分开运行 `python -X utf8 -B -m scripts.v4_scale 10000` 和 `python -X utf8 -B -m scripts.v4_scale 100000`。
+- 实测结果　一万条两条路径均命中 `day-0`。旧引擎首查 0.398 秒、热查 0.007 秒，进程驻留 61,382,656 字节。单人格首查 0.416 秒、热查 0.022 秒，进程驻留 61,255,680 字节。破坏原件后单人格查阅返回 `integrity`。十万条仅记录样本为 45,781,673 字节，没有写完、查询或损坏验证的结论。
+- 未覆盖　单次读数中热查较慢。仍缺十万条本轮完整对照及 Ornn8 2.2 同题交付、回答、误用和成本。早期手动扩大容量的测试与本轮条件不同。
