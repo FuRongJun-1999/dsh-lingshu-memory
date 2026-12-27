@@ -124,7 +124,7 @@ export function editor(row, original, count) {
     <div class="line title"><h3>读取范围与操作权</h3>
       <button class="quiet" data-act="group">${i('plus',16)} 添加项目或共享</button></div>
     <label class="personal"><input type="checkbox" role="switch" data-change="self" ${self ? 'checked' : ''}>
-      <span><b>允许读取个人库</b><small>${self ? '已开启' : '已关闭'} · 切换影响同主体的 ${count} 个会话 · self:${h(row.subject)}</small></span></label>
+      <span><b>允许读取个人库</b><small>${self ? '已开启' : '已关闭'} · 受管账户内，切换影响同主体的 ${count} 个会话 · self:${h(row.subject)}</small></span></label>
     <div class="matrix"><table>
       <thead><tr><th scope="col">记忆范围</th><th scope="col">读取</th><th scope="col">写入</th><th scope="col">复核</th><th scope="col">迁入</th><th scope="col" aria-label="移除"></th></tr></thead>
       <tbody>${lines.map(s => permission(row,s,human)).join('')}</tbody>
@@ -161,7 +161,8 @@ export function dutyForm(row,original) {
 /** 功能名：选择登记类别。适用条件：由持有人明确分类。
  * 子功能：强制选择并提示未知类别。不适用条件：按名字推断类别。 */
 function role(name, value) {
-  return `<label>身份类别<select name="${name}" required>
+  return `<label>身份类别<select name="${name}" required
+    aria-label="${name === 'subject_kind' ? '记忆主体' : '实际执行人'}的身份类别" aria-describedby="identity-help">
     <option value="">请选择</option>${Object.entries(types).map(([id, label]) =>
     `<option value="${id}" ${id === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>`;
 }
@@ -187,11 +188,13 @@ export function enrollment(row, fixed) {
     ${field('session','会话编号',row?.session,'例如 dsh-notes',fixed)}
     <div class="fields">${field('subject','记忆主体 · 记忆属于谁',row?.subject,'例如 atlas',fixed)}
       ${role('subject_kind',row?.subject_kind)}</div>
-    <label class="together"><input type="checkbox" name="same" data-change="same" ${same ? 'checked' : ''}>主体亲自操作</label>
+    <p id="identity-help" class="sub">普通助手选 AI，负责设计的 AI 选「AI 设计者」。真人选人类，自动脚本选程序。类别由持有人登记，登录身份仍由宿主核实。</p>
+    <label class="together"><input type="checkbox" name="same" data-change="same" aria-describedby="same-help" ${same ? 'checked' : ''}>主体亲自操作</label>
+    <p id="same-help" class="sub">勾选后沿用主体的编号和类别。助手代写或由人复核时，请取消勾选并填写实际操作者。同一编号只能有一种类别。</p>
     <fieldset class="fields" id="delegate" ${same ? 'disabled hidden' : ''}>
       ${field('operator','实际执行人 · 谁来操作',row?.operator,'例如 designer-1')}
       ${role('operator_kind',row?.operator_kind)}</fieldset>
-    <p class="help">签发后主体与执行人固定。AI 设计者只有被明确授予的操作权。换人需登记新会话。</p>`,
+    <p class="help">签发后归属与执行人固定。换人要新建会话。独立复核请另选人类执行人，只给所需范围的复核权。</p>`,
     'enroll','保存到草稿');
 }
 
