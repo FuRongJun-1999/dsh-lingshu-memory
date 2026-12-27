@@ -2,6 +2,8 @@
 
 import sys
 import os
+import json
+from hashlib import sha256
 from datetime import date
 from pathlib import Path
 from importlib.resources import files
@@ -10,6 +12,46 @@ from tempfile import TemporaryDirectory
 from lingshu import desktop
 from lingshu.demo import examples
 from lingshu.studio.server import ASSETS
+
+
+def compatible(folder: Path) -> bool:
+    """功能名：启动前检查安装件。适用条件：本机构建的单人格试用目录。
+    子功能：比对格式、存储代号、两个程序和资源摘要。不适用条件：不能替代签名验真。
+    """
+    from lingshu.adapters.instance import PROJECT
+
+    try:
+        metadata = json.loads((folder / "_internal/bundle.json").read_text(encoding="utf8"))
+        if not isinstance(metadata, dict) or metadata.get("format") != 1 or metadata.get("schema") != PROJECT:
+            return False
+        contents = metadata.get("files")
+        required = {"灵枢.exe", "lingshu-mcp.exe", "_internal/lingshu-mcp.sha256",
+                    "_internal/lingshu/studio/index.html", "_internal/lingshu/studio/persona.js"}
+        if not isinstance(contents, dict) or not required.issubset(contents):
+            return False
+        for label, expected in contents.items():
+            path = folder / label
+            if (not path.resolve().is_relative_to(folder.resolve()) or not path.is_file()
+                    or sha256(path.read_bytes()).hexdigest() != expected):
+                return False
+        return True
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+def isolated_studio() -> int:
+    """功能名：同包工作台联验。适用条件：隔离测试进程在标准输入等待关闭。
+    子功能：只在新建临时目录开服，回传地址用于本次浏览器检查，断开即回收。
+    不适用条件：不接收外部实例目录，不能代替首次使用者计时。
+    """
+    with TemporaryDirectory(prefix="灵枢 临时联验 ") as tmp:
+        service = desktop.LocalStudio()
+        try:
+            print(service.start("new_instance", Path(tmp) / "sample"), flush=True)
+            sys.stdin.readline()
+        finally:
+            service.stop()
+    return 0
 
 
 def first_use() -> int:
@@ -43,6 +85,22 @@ def first_use() -> int:
                     shell.url = ""
                     shell.menu()
                     browser.reset_mock()
+            from tkinter import filedialog, messagebox
+            from lingshu.adapters.journal import local_store
+            single = Path(folder)/"旧副本"
+            single.mkdir(mode=0o700)
+            local_store(single, create=True)
+            plan = Path(folder)/"灵枢升级"
+            button = next(b for b in shell.area.winfo_children()
+                          if isinstance(b, tk.Button) and b.cget("text") == "旧版升级与回退")
+            with (patch.object(filedialog, "askdirectory", side_effect=[single, folder, single, plan]),
+                  patch.object(messagebox, "askyesnocancel", side_effect=[True, True, False]),
+                  patch.object(messagebox, "askokcancel", return_value=True),
+                  patch.object(messagebox, "showinfo") as show, patch.object(messagebox, "showerror") as error):
+                button.invoke()
+                button.invoke()
+                if error.called or show.call_count != 2 or not (plan/"return/complete/journal.json").exists():
+                    return 5
             return 0
         finally:
             shell.service.stop()
@@ -100,7 +158,16 @@ def smoke() -> int:
 
 
 if __name__ == "__main__":
+    if (getattr(sys, "frozen", False) and Path(__file__).stem == "windows_trial"
+            and not compatible(Path(sys.executable).parent)):
+        if Path(sys.executable).stem == "灵枢" and not sys.argv[1:]:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, "安装文件缺失或版本不一致。请完整解压到新目录，"
+                                             "或重新打开保留的上一个版本。本次未打开资料。", desktop.TITLE, 0x30)
+        raise SystemExit(12)
     if Path(sys.executable).stem == "lingshu-mcp":
+        if sys.argv[1:] == ["--v4-test-studio"]:
+            raise SystemExit(isolated_studio())
         from lingshu.persona_mcp import main
         raise SystemExit(main())
     if sys.argv[1:] == ["--v4-self-test"] and sys.platform == "win32":

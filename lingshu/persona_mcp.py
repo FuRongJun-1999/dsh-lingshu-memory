@@ -54,6 +54,9 @@ def schema(name: str) -> dict:
     if name not in ("memory_status", "identity"):
         fields = {"conversation": HANDLE, **fields}
         required = ["conversation", *required]
+        if name != "recall":
+            fields["request_id"] = {**RID, "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$",
+                                    "description": "可选。重试同一提交时复用，另一次操作换新值。由客户端生成。"}
     return dict(type="object", properties=fields, required=required, additionalProperties=False)
 
 

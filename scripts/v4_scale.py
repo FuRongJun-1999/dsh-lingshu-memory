@@ -29,23 +29,24 @@ def measure(root, count):
                       for i in range(start, min(start + 4000, count)))
         log, _ = log.append(batch, expected=log.head, token=f"batch-{start}", known=now)
     size = len(log.dump().encode())
-    print(json.dumps(dict(count=count, bytes=size, default=MAX_BYTES)), flush=True)
+    print(json.dumps(dict(count=count, bytes=size, legacy_limit=MAX_BYTES, persona_limit=base._capacity)), flush=True)
     if size > MAX_BYTES:
         try:
-            with base.lock:
-                base._save(log)
+            legacy = FileStore(root, log.scope)
+            with legacy.lock:
+                legacy._save(log)
         except Rejected as error:
             assert str(error) == "journal_limit"
         else:
             raise AssertionError("default limit")
     limit = max(MAX_BYTES, 64 * 1024 * 1024 if size > MAX_BYTES else 0)
-    source = FileStore(root, log.scope, logical_limit=limit)
+    source = base
     with source.lock:
         source._save(log)
     print("saved", count, flush=True)
     for label in ("original_engine", "persona"):
         started = perf_counter()
-        store = FileStore(root, log.scope, logical_limit=limit)
+        store = open_instance(root) if label == "persona" else FileStore(root, log.scope, logical_limit=limit)
         agent = Persona(store)
         handle = agent.agent("identity", dict(task="演示"))["conversation"]
         elapsed = round(perf_counter() - started, 3)

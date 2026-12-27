@@ -101,14 +101,18 @@ def _pending(root):
 
 
 def _files(root):
-    """功能名：只选旧单人账本文件。适用条件：已停写的离线备份。
+    """功能名：只选旧账本文件。适用条件：已停写的离线备份。
     子功能：排除密钥、设置、锁和待审箱，原件只接受真实 Markdown 文件。不适用条件：不能复制任意目录。
     """
     marker = root / "journal.json"
     check_local_file(marker)
-    check(marker.is_file() and marker.stat().st_size <= MAX_BYTES, "missing_journal")
-    yield marker
-    database = root / "journal.sqlite3"
+    if (root / record_store.FILE).exists():
+        check(not marker.exists() and not (root / "journal.sqlite3").exists(), "mixed")
+        database = record_store.path_for(root)
+    else:
+        check(marker.is_file() and marker.stat().st_size <= MAX_BYTES, "missing_journal")
+        yield marker
+        database = root / "journal.sqlite3"
     if database.exists():
         _require_offline(database)
         originals._private(database.lstat(), False)
@@ -136,7 +140,7 @@ def _fingerprint(root):
 
 
 def _copy(root, destination):
-    """功能名：建立隔离验证副本。适用条件：源是显式指定的旧单人备份。
+    """功能名：建立隔离验证副本。适用条件：源是显式指定的旧账本备份。
     子功能：只允许新目录，逐项核对前后摘要。不适用条件：不覆盖原件或接管活动目录。
     """
     check(destination.is_absolute() and not destination.exists()

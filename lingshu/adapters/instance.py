@@ -9,7 +9,7 @@ from ..kernel import Scope
 from ..kernel.ledger import loads
 from ..kernel.model import check
 from .durability import check_directory, check_local_file
-from .journal import FileStore, MAX_BYTES, _marker
+from .journal import FileStore, MAX_BYTES, _marker, check_layout
 from .journal_documents import _database
 
 PROJECT = "lingshu-persona-v1"
@@ -46,7 +46,7 @@ def open_instance(directory: str | Path, *, create: bool = False) -> FileStore:
         check(isinstance(data, dict) and isinstance(data.get("scope"), dict), "scope")
         check(data["scope"].get("project") == PROJECT, "migration_required")
         scope = Scope(PROJECT, data["scope"].get("owner"))
-    store = FileStore(root, scope, create=create)
+    store = FileStore(root, scope, create=create, logical_limit=64 * 1024 * 1024)
     with store.lock, _database(root, scope, writing=create, initial=create) as db:
         if create:
             for statement in SCHEMA:
@@ -64,5 +64,6 @@ def catalog(store: FileStore, *, write: bool = False):
     """
     check(store.scope.project == PROJECT, "scope")
     with store.lock, _database(store.path.parent, store.scope, writing=write) as db:
+        check_layout(store.path.parent)
         check(db.execute("SELECT id FROM persona LIMIT 2").fetchall() == [(store.scope.owner,)], "scope")
         yield db

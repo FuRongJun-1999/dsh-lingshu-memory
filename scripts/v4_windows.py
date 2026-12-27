@@ -1,5 +1,6 @@
 """隔离候选目录，启动器和 stdio 共用一套运行时，不覆盖发行包。"""
 import argparse
+import json
 from hashlib import sha256
 from pathlib import Path
 import subprocess
@@ -55,6 +56,11 @@ def main():
     folder = dest / "灵枢V4试用"
     checksum = sha256((folder / "lingshu-mcp.exe").read_bytes()).hexdigest()
     (folder / "_internal" / "lingshu-mcp.sha256").write_text(checksum, encoding="ascii")
+    inventory = {p.relative_to(folder).as_posix(): sha256(p.read_bytes()).hexdigest()
+                 for p in sorted(folder.rglob("*")) if p.is_file()}
+    (folder / "_internal" / "bundle.json").write_text(
+        json.dumps(dict(format=1, schema="lingshu-persona-v1", files=inventory), sort_keys=True),
+        encoding="utf8")
     package(folder)
 
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict
 from datetime import date, datetime, time
 from threading import RLock
@@ -172,6 +172,8 @@ class Session:
         self.chat_level = "low"
         self.enabled = tuple(self.catalog.readers)
         self.config = uuid4().hex
+        if self.persona is not None:
+            self.paused, self.enabled, self._settings_revision = self.persona.settings()
         self._loaded_examples: set[str] = set()
         self._start = self.clock()
         if demo:
@@ -400,7 +402,15 @@ class Session:
         子功能：检查暂停、配置与时间，换配置时清理旧搜索回执，复盘只受理当前事项。
         不适用条件：不允许正式空间加载示例，也不允许回看时提交排期。
         """
-        with self._lock:
+        with self._lock, (self.store.lock if self.persona is not None else nullcontext()):
+            if self.persona is not None:
+                paused, names, revision = self.persona.settings()
+                if revision != self._settings_revision:
+                    self.paused, self.enabled, self._settings_revision = paused, names, revision
+                    self.config = uuid4().hex
+                    self._tickets.clear()
+                    self._directory_index.clear()
+                    self._contacts.clear()
             check(type(args) is dict and type(args.get("op")) is str, "request")
             op = args["op"]
             if op in (
@@ -431,6 +441,8 @@ class Session:
                 check(type(args["paused"]) is bool, "paused")
                 level = args.get("chat_level", self.chat_level)
                 check(type(level) is str and level in BUDGETS, "budget")
+                if self.persona is not None:
+                    self._settings_revision = self.persona.configure(args["paused"], names, self._settings_revision)
                 self.chat_level = level
                 self.enabled = names
                 self.paused = args["paused"]

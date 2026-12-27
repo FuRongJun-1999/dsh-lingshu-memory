@@ -64,6 +64,22 @@ def _arguments(action: str, data: dict) -> None:
               and len(set(basis)) == len(basis) and text(data["condition"], 512), "basis")
 
 
+def _settings(db):
+    """功能名：读取实例开关。适用条件：已打开实例目录。
+    子功能：未设置过的兼容旧试用包使用初始值。不可解析的设置拒绝使用。
+    不适用条件：不影响旧个人库。
+    """
+    row = db.execute("SELECT ref FROM decisions WHERE action='configure' ORDER BY seq DESC LIMIT 1").fetchone()
+    if row is None:
+        return False, tuple(builtins("related").readers), 0
+    value = loads(row[0])
+    check(isinstance(value, dict) and type(value.get("paused")) is bool and type(value.get("enabled")) is list
+          and type(value.get("version")) is int and value["version"] > 0, "integrity")
+    names = tuple(value["enabled"])
+    builtins("related").subset(names)
+    return value["paused"], names, value["version"]
+
+
 def _prepare(engine, who, action, data, now, rid=None):
     """功能名：用当前视图准备提交。适用条件：初次提议或本机批准。
     子功能：复查目标、范围和前提，沿用订正的原始归属，提炼只引用可见现行工作成果。
@@ -74,6 +90,9 @@ def _prepare(engine, who, action, data, now, rid=None):
     view = engine.snapshot(Horizon(now, now))
     assigned = routes(engine.store, log)
     part = data.get("part", "diary")
+    enabled = engine.registry.readers
+    if action in ("remember", "reflect"):
+        check(("library" if action == "reflect" or part == "self" else part) in enabled, "disabled")
     area = "common" if action == "reflect" or part == "self" else data.get("area", "work")
     route = Route(who.sid, who.job, area, who.name)
     target = data.get("target")
@@ -81,6 +100,7 @@ def _prepare(engine, who, action, data, now, rid=None):
         check(target in view.live and assigned[target].allows(who, False)
               and not view.editions[target].archived, "stale_target")
         old = view.live[target]
+        check(old.part in enabled, "disabled")
         check(old.kind == KINDS.get(old.part) and old.role == "normal"
               and not old.archive_only and not old.against and target not in view.disputes, "protected")
         route = replace(route, area=assigned[target].area)
@@ -105,7 +125,7 @@ def _prepare(engine, who, action, data, now, rid=None):
         if action == "reflect":
             for ref in data["basis"]:
                 check(ref in view.live and assigned[ref].allows(who, False)
-                      and assigned[ref].area != "session" and usable(view, ref), "stale_basis")
+                      and assigned[ref].area != "session" and usable(view, ref, enabled), "stale_basis")
             paths = (tuple(data["basis"]),)
             tags = ("工作提炼",)
             part, event = "library", "共同经验"
@@ -166,12 +186,48 @@ class Persona:
             _audit(db, "switch", mode)
             return dict(mode=mode, revision=rev + 1)
 
+    def settings(self):
+        """功能名：同步本机工作台设置。适用条件：一次请求开始。
+        子功能：获取暂停、可用部件及设置版次。不适用条件：不提供给 AI 修改。
+        """
+        with catalog(self.store) as db:
+            return _settings(db)
+
+    def configure(self, paused, enabled, version):
+        """功能名：保存工作台开关。适用条件：持有人操作已核对的设置页。
+        子功能：校验当前版次，单事务记录开关。不适用条件：不改变审批模式。
+        """
+        check(type(paused) is bool, "paused")
+        builtins("related").subset(enabled)
+        with catalog(self.store, write=True) as db:
+            check(version == _settings(db)[2], "stale_settings")
+            _audit(db, "configure", canonical(dict(paused=paused, enabled=enabled, version=version+1)))
+        return version+1
+
+    def _sync(self):
+        """功能名：在同一把锁下校验暂停和部件。适用条件：工具操作或本机批准。
+        子功能：必要时重建启用范围。不适用条件：不沿用上一窗口的缓存授权。
+        """
+        paused, names, _ = self.settings()
+        check(not paused, "paused")
+        if tuple(self.engine.registry.readers) != names:
+            self.engine = Engine(self.store, self.store.scope, builtins("related").subset(names))
+
     def agent(self, tool: str, args: dict) -> dict:
         """功能名：分派 AI 工具。适用条件：标准 MCP 已解析参数。
         子功能：分离身份与检索，持锁读取实时开关，所有变更先固化草稿，再决定是否直接提交。
         不适用条件：禁止模型自批、读待办、切换模式或自行指定归属工作。
         """
         check(type(args) is dict and type(tool) is str, "arguments")
+        with self.store.lock:
+            if tool != "memory_status":
+                self._sync()
+            return self._dispatch(tool, args)
+
+    def _dispatch(self, tool, args):
+        """功能名：执行一次请求。适用条件：已同步持久开关并持有文件锁。
+        子功能：可选请求号按会话去重，重连时返回原回执。不适用条件：不允许同号替换载荷。
+        """
         data = dict(args)
         if tool == "identity":
             return identity(self.store, **data)
@@ -183,11 +239,24 @@ class Persona:
         if tool == "recall":
             return recall(self.engine, handle, **data)
         check(tool in WRITES, "operation")
+        request = data.pop("request_id", None)
+        check(request is None or key(request), "request_id")
         with self.store.lock:
             self._reconcile()
             with catalog(self.store) as db:
                 who = resolve(db, handle)
                 mode, revision = _mode(db)
+                if request:
+                    nonce = digest([who.sid, request])
+                    signature = digest([tool, data, who.job])
+                    replay = db.execute("SELECT ref FROM decisions WHERE action=?", ("retry."+nonce,)).fetchone()
+                    if replay:
+                        previous = loads(replay[0])
+                        check(previous["signature"] == signature, "request_conflict")
+                        row = db.execute("SELECT state FROM requests WHERE id=? AND sid=?",
+                                         (previous["rid"], who.sid)).fetchone()
+                        check(row and row[0] in ("pending", "saved", "rejected"), "integrity")
+                        return dict(status=row[0], id=previous["rid"])
             now = datetime.now(UTC)
             rid, route, changes, head = _prepare(self.engine, who, tool, data, now)
             actor = "automatic" if mode == "full" else None
@@ -196,6 +265,8 @@ class Persona:
                 db.execute("INSERT INTO requests VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                            (rid, who.sid, who.job, route.area, tool, changes[0].target, canonical(data),
                             state, actor, now.isoformat(), digest([rid, data]), revision))
+                if request:
+                    _audit(db, "retry."+nonce, canonical(dict(rid=rid, signature=signature)))
             if actor:
                 self._publish(rid, changes, head, now)
             return dict(status="saved" if actor else "pending", id=rid)
@@ -237,6 +308,7 @@ class Persona:
                 data.update(edits)
             now = datetime.now(UTC)
             who = Context(sid, job, current[0], "approval")
+            self._sync()
             _, _, changes, head = _prepare(self.engine, who, action, data, now, rid)
             with catalog(self.store, write=True) as db:
                 db.execute("UPDATE requests SET state='publishing',actor=? WHERE id=?",

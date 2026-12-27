@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import sys
 import webbrowser
 from pathlib import Path
 from threading import Thread
 
+from .adapters import transition
 from .adapters.connection import default_home
 from .adapters.instance import open_instance
 from .adapters.journal import LOCAL_SCOPE, local_store
@@ -102,6 +104,7 @@ def _message(error):
             "original_permissions": "原件路径或权限不符合要求。请检查目录权限与文件链接。",
             "managed_workspace": "这里是受管账户。请使用受管工作台和已签发的会话打开。",
             "migration_required": "这是旧版资料。请保留原目录，用副本预演升级。",
+            "upgrade_frozen": "此入口已冻结。请在旧版升级与回退中完成回退，使用已核对的完整副本。",
             "created_offline": "资料库已创建，但本机服务未启动。请稍后选择打开已有资料库。",
             "listen": "无法启动本机服务。请检查本机端口后再试。",
         }.get(str(error), "未能启动工作台，请检查资料库后重试。")
@@ -289,6 +292,89 @@ class Launcher:
         self.notice.configure(
             text="记忆明文保存在本机。请使用独享账户，避开共享和同步目录。", fg=MUTED
         )
+        self.button(self.area, "旧版升级与回退", self.upgrade).pack(anchor="e", pady=(6, 0))
+
+    def upgrade(self):
+        """功能名：引导升级。适用条件：持有人已另备停写副本。
+        子功能：显示盘点、归属、备份、切换和回退结果，所有正式步骤需要点选。
+        不适用条件：不替换日常配置、不改原目录，不能代替旧受众授权。
+        """
+        from tkinter import filedialog, messagebox
+
+        title = "旧版升级与回退"
+
+        def select(hint):
+            """功能名：选择现有目录。适用条件：本机图形向导。
+            子功能：取消时退出本次操作。不适用条件：不自动查找文件夹。
+            """
+            chosen = filedialog.askdirectory(parent=self.root, mustexist=True, title=hint)
+            return Path(chosen) if chosen else None
+
+        new = messagebox.askyesnocancel(title, "是否从停写副本开始新升级？",
+                    detail="选“否”继续上次升级或回退。请先关闭正在写入的旧程序和服务。"
+                           "只用已备份的独享本机目录，资料以明文保存。", parent=self.root)
+        if new is None:
+            return
+        root = select("选取停写的旧版副本（请勿选择日常目录）")
+        if not root:
+            return
+        try:
+            if new:
+                report = transition.plan(root)
+                owner = None
+                for name, count in sorted(report["owners"].items()):
+                    kind = "个人" if report["kind"] == "personal" else "受限"
+                    detail = ("将原个人记录作为本人格共同记忆，其他工作也能查阅。" if kind == "个人"
+                              else "每个旧主体单独成一个人格。受限历史只归档，普通 AI 检索不可读。"
+                                   "完整备份含原账户所有主体，请妥善保管。")
+                    choice = messagebox.askyesnocancel(
+                        title, f"第 1 步 · {kind}资料，迁入 {name} 的 {count} 版记录？",
+                        detail=detail + "\n选“否”查看下一位。选“取消”停止。", parent=self.root)
+                    if choice is None:
+                        return
+                    if choice:
+                        owner = name
+                        break
+                if not owner:
+                    return
+                parent = select("选择升级文件夹的存放位置（须在旧副本之外）")
+                if not parent:
+                    return
+                dest = parent/"灵枢升级"
+                if not messagebox.askokcancel(title, "第 2 步 · 确认在这里建立独立备份？",
+                                             detail=str(dest), parent=self.root):
+                    return
+                transition.prepare(root, dest, reviewed=report, owner=owner)
+            else:
+                dest = select("选择原来的“灵枢升级”文件夹")
+                if not dest:
+                    return
+            if (dest/"instance").exists():
+                if not messagebox.askokcancel(title, "确认冻结新入口并带增量回退？",
+                        detail="先关闭新实例。完整副本保留审批及私有内容。旧版只接收能保持原范围的连续增量。"
+                               "原副本和宿主配置不变。", parent=self.root):
+                    return
+                result = transition.rollback(root, dest)
+                detail = (f"旧格式新增 {result['replayed']} 批，另有 {result['preserved']} 批只在完整副本，"
+                          f"待处理 {result['pending']} 项。\n完整副本 {dest/'return/complete'}\n"
+                          f"旧格式 {dest/'return/previous'}\n受管资料仍需旧授权。只选一侧接续，勿并行写入。")
+                messagebox.showinfo(title, "回退核对通过，原新入口已冻结", detail=detail, parent=self.root)
+                return
+            if not messagebox.askokcancel(title, "第 3 步 · 备份已保存，复核后切换到新实例？",
+                    detail=f"{dest}\n取消可稍后继续。切换后从“打开已有记忆”进入并复制新配置。", parent=self.root):
+                return
+            active = transition.activate(root, dest)
+            messagebox.showinfo(title, "迁入核对通过，默认由人类批准", detail=(
+                f"打开已有记忆时选择 {active['path']}\n请停止旧库写入，保留原副本以便回退。"), parent=self.root)
+        except (OSError, ValueError, RuntimeError, sqlite3.Error, KeyError, TypeError) as exc:
+            reasons = {"review_required": "发现待审、重复、限制或归属不明，请先在旧版核对。",
+                       "history_changed": "两侧出现变化，已停止切换。请保留所有副本并重新核对。",
+                       "backup_changed": "备份校验失败，不能继续。请核对原始副本。",
+                       "already_returned": "已经回退，请查看 return 下的完整副本。",
+                       "selection": "请另选旧副本之外的空位置，勿覆盖已有升级文件夹。"}
+            messagebox.showerror(title, "升级已暂停", detail=reasons.get(str(exc),
+                "请检查副本完整性、位置及停写状态。保留所有目录，若在冻结后中断，选“否”继续回退。"),
+                parent=self.root)
 
     def choose(self, mode):
         """功能名：选择练习或本机文件库。

@@ -61,7 +61,7 @@ def routes(store, log) -> dict[str, Route]:
     return result
 
 
-def usable(view, rid: str) -> bool:
+def usable(view, rid: str, enabled=None) -> bool:
     """功能名：排除失效的原件和依赖。适用条件：当前时点显式查原文。
     子功能：检查现行版本、归档、争议和所有前提，过期版本不沿用上次结论。
     不适用条件：不能据此把内容标为已核准。
@@ -74,7 +74,8 @@ def usable(view, rid: str) -> bool:
             continue
         seen.add(key)
         note = view.live.get(key)
-        if (note is None or key in view.disputes or view.editions[key].archived
+        if (note is None or (enabled is not None and note.part not in enabled)
+                or key in view.disputes or view.editions[key].archived
                 or note.archive_only or note.kind == "hypothesis" or note.against):
             return False
         todo.extend(note.references)
@@ -101,7 +102,8 @@ def recall(engine: Engine, conversation: str, query: str, *, cross: bool = False
         now = datetime.now(UTC)
         view = search.focus(search.snapshot(Horizon(now, now)), query)
         check(view is not None, "clarify")
-        ids = frozenset(k for k in view.live if assigned[k].allows(who, cross) and usable(view, k))
+        ids = frozenset(k for k in view.live if assigned[k].allows(who, cross)
+                        and usable(view, k, engine.registry.readers))
         within = Selection(view, ids)
         hits, pages = [], []
         truncated = False
@@ -112,6 +114,7 @@ def recall(engine: Engine, conversation: str, query: str, *, cross: bool = False
             hits.extend(page.hits)
             truncated |= bool(page.omitted)
         output = []
+        budget -= len(canonical(dict(status="found", items=[], truncated=False)).encode("utf8")) - 1
         for hit in sorted(hits, key=lambda h: (-h.score, h.document.id)):
             rid = hit.document.id
             check(rid in ids, "scope")
@@ -133,7 +136,8 @@ def recall(engine: Engine, conversation: str, query: str, *, cross: bool = False
         engine.check_active(store.scope)
         end = datetime.now(UTC)
         fresh = search.snapshot(Horizon(end, end, view.horizon.subject))
-        check(fresh.head == view.head and all(usable(fresh, r["id"]) for r in output), "stale_snapshot")
+        check(fresh.head == view.head and all(usable(fresh, r["id"], engine.registry.readers) for r in output),
+              "stale_snapshot")
         with catalog(store) as db:
             check(who == resolve(db, conversation), "stale_snapshot")
         return dict(status="found" if output else "budget" if truncated else "unknown",

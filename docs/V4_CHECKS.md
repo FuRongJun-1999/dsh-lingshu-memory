@@ -166,3 +166,24 @@
 - 复跑命令　将 `LINGSHU_M1_SOURCE` 指向原测试所需的两份固定旧源码副本，安装测试依赖。运行 `python -X utf8 -B scripts/check_all.py`、`python -I -X utf8 -B scripts/verify_shadow_archive.py`、`python -X utf8 -B -m scripts.verify_studio_sources`、`ruff check .` 及 `python -X utf8 -B scripts/v4_tasks.py --strict`。
 - 实测结果　Windows 13 道总检查全部通过，1,871 项用时 269.321 秒，1,866 项通过、5 项因平台跳过，后者在 Ubuntu 补测通过。另跑封存 504 项，491 项通过、13 项跳过，与主线有重合。静态检查、工作台脚本说明和两仓相对链接通过。初次失败来自新增七个测试文件的清单漂移，核对所有原样例和 22 项原判据完全一致后补登记摘要并保留上版清单。启动器版本号缺失已修复。打包组件缺失、错配会拒绝生成配置。严格验收返回 1，尚缺 8 项。
 - 未覆盖　仅判定本机试用范围通过。完整工作任务树仍有缺口，未替换现役版本，未授权或执行外部发布、真实库迁移或模型费用操作。
+
+## 未通过 P8.3 Windows 包与 DSH 首次启动
+
+- 版本环境　2026-12-27，4d17a16 上的候选，Windows 10，Node 24.22.3，DSH headless，模型端仅本机回环。
+- 复跑命令　用 `python -X utf8 -B -m scripts.v4_windows 新目录` 构建，核对摘要后解压。对包目录跑 `scripts/v4_installed.py`、`python -m scripts.v4_recovery 解压目录 --previous 前一试用包目录`，另跑 `python -m scripts.v4_dsh Node路径 DSH安装根目录 试用包.zip`。
+- 实测结果　本机新建临时用户和应用目录，程序 PATH 只留 System32，无系统 Python 或终端依赖。打包程序与 MCP 真实联调 7.11 秒。错配格式、损坏页面时两个进程均以 12 退出，逐文件复核未改数据，上一版可重开。DSH 0.3.0-rc.5 两次独立会话从 ZIP 到复述随机值 9.91 秒。最初误把宿主后台请求当成主会话，拆开后通过。
+- 未覆盖　开发机上隔离进程的自动化记录。尚无独立干净 Windows 计算机和首次使用者的计时，不能据此签发干净机结论。
+
+## P9.2 逐主体迁入与受众复核
+
+- 版本环境　2026-12-27，4d17a16 上的候选，Windows，Python 3.12。
+- 复跑命令　`python -X utf8 -B -m unittest discover -s tests -p 'test_v4_*.py' -v`，重点核对 test_v4_upgrade 与 test_v4_transition。
+- 实测结果　29 项通过，其中 8 项升级测试。个人副本对照订正、反证、原话、撤回及时间。旧受管两人分别生成两个独立人格，在原权限下核对原件，错人、撤权、错版均拒绝。共库日记全链与受限历史同实例封存，撤回件不可读，完全访问不放宽受众。
+- 未覆盖　仅含合成副本。旧受众没有等价身份时只在同库保留历史，不能直接当作共同记忆检索。核对受限原件需原入口仍授权。未接管在用目录。
+
+## P9.3 备份、切换和带增量回退
+
+- 版本环境　2026-12-27，4d17a16 上的候选，Windows，Python 3.12。
+- 复跑命令　同 P9.2 并执行 `python -X utf8 -B -c "from scripts.windows_trial import first_use; raise SystemExit(first_use())"`。
+- 实测结果　备份、切换、回退三处模拟公布前中断，可继续。旧写入、双侧分叉及原件破坏均停止。回退验证旧格式新增 1 批，完整副本另保留会话私有 1 批和待审 1 项，冻结后旧连接拒绝操作。实际 Tk 按钮配合临时选框走完 2 次向导，返回 0。
+- 未覆盖　模拟应用中断，未做物理断电测试。旧受管回退数据不复制凭据、旧授权或密钥，仍需原权限环境。旧格式无法表示的增量可在 return/complete 中完整续用。

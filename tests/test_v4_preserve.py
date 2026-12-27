@@ -11,6 +11,20 @@ from lingshu.persona import Persona
 from lingshu.studio.session import Session
 
 CASES = (
+    "test_lingshu_changes.ChangeReviewTests.test_reschedule_does_not_rewrite_previous_date",
+    "test_lingshu_changes.ChangeReviewTests.test_cancellation_retains_history_and_duty_closure",
+    "test_lingshu_kernel.Core.test_close_only_the_current_obligation",
+    "test_lingshu_studio.SessionTests.test_current_and_as_known_corrections_and_overriding_withdrawal",
+    "test_lingshu_catalog.FilingContract.test_boolean_selection_and_contextual_counts",
+    "test_heat.HeatTests.test_submit_retry_and_compare",
+    "test_episodes.EpisodeTests.test_roles_and_change_of_speaker",
+    "test_reconstruction.ReconstructionTests.test_time_line",
+    "test_feedback_boundaries.FeedbackTests.test_only_readable_targets_after_withdrawal_or_archive",
+    "test_lingshu_network.ContactTests.test_inline_observation_commits_once_and_withdrawal_is_separate",
+    "test_lingshu_notebook.NotebookTests.test_done_is_personal_and_does_not_close_a_duty",
+    "test_planner.PlannerTests.test_deadline_order_and_close",
+    "test_checklist.ChecklistTests.test_change_requires_explicit_approval",
+    "test_working.WorkTests.test_explicit_position_persists_and_browsing_is_inert",
     "test_lingshu_changes.ChangeReviewTests.test_recognition_impact_and_no_write",
     "test_lingshu_inquiry.InquiryTests.test_gap_traces_revision_chain_and_objection_without_replacing",
     "test_lingshu_levels.LevelTests.test_workflow_selection_and_freshness",
@@ -33,6 +47,8 @@ class RetainedTests(TestCase):
                 store = open_instance(Path(folder), create=True)
                 mod, suite, case = name.split(".")
                 module = import_module(mod)
+                if hasattr(module, "SCOPE"):
+                    stack.enter_context(patch.object(module, "SCOPE", store.scope))
                 stack.enter_context(patch.object(module, "Scope", return_value=store.scope))
                 stack.enter_context(patch.object(module, "MemoryStore", return_value=store))
                 if hasattr(module, "Session"):
@@ -41,6 +57,7 @@ class RetainedTests(TestCase):
                         子功能：保留原时钟及参数并安装人格入口。不适用条件：不改变原测试期待。
                         """
                         return Session(port, persona=Persona(port), **kw)
+                    studio.practice = Session.practice
                     stack.enter_context(patch.object(module, "Session", studio))
                 getattr(module, suite)(case).debug()
                 reopened = open_instance(Path(folder))
