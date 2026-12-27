@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { isAbsolute } from "node:path";
 import { parseArgs } from "node:util";
-import { checkedWheel, run } from "./bridge.mjs";
+import { checkedWheel, coreHelp, run } from "./bridge.mjs";
 
 const help = `灵枢 1.0.9 · DSH 受管插件
 dsh-memory wheel                                      核对并打印核心包路径
@@ -31,7 +31,7 @@ main(process.argv.slice(2)).catch(error => {
   const messages = new Map([
     ["package_conflict", "DSH 会优先解析另一份同名包，或无法核对其位置。请先核对宿主和测试 profile 的安装来源，保留旧环境。"],
     ["wheel_mismatch", "随包核心摘要不符，停止使用。"],
-    ["core_mismatch", "请在全新 Python 3.11+ 虚拟环境安装随包 wheel 和 [codex] 依赖。"],
+    ["core_mismatch", coreHelp],
     ["binding_rejected", "绑定不可用，请核对路径、身份、权限及当前签发版本。"],
     ["environment_check_failed", "请核对可信解释器、DSH 0.2.2-rc.5 或 0.3.0-rc.5 安装根目录、Node 版本与依赖。"]
   ]);

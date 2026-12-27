@@ -1272,6 +1272,23 @@ test("个人库模板仅给新窗口一次申请，拒绝或断开后不自动�
   await assert.rejects(f.read(b));
 });
 
+test("个人模板加载时区分启动标记和绑定错误，不回显目录或内容", async t => {
+  const f = localHost(t, undefined, { personal: true });
+  for (const wrong of [undefined, join(f.home, "elsewhere")]) {
+    if (wrong === undefined) delete process.env.LINGSHU_DSH_PROFILE;
+    else process.env.LINGSHU_DSH_PROFILE = wrong;
+    assert.throws(() => mountHost({}, {}, f.host), error => {
+      assert.match(error.message, /LINGSHU_DSH_PROFILE/);
+      assert.ok(!error.message.includes(f.home));
+      assert.doesNotMatch(error.message, /private\.lsbind|elsewhere|robot/);
+      return true;
+    });
+    assert.throws(() => mountHost({}, {}, { ...f.host, write: true }), /invalid_binding/);
+    await assert.rejects(f.read(f.agent));
+  }
+  assert.equal(f.prompts.length, 0);
+});
+
 test("个人库模板拒绝旧对象、派生会话、登记号和停用号", async t => {
   const f = localHost(t, undefined, { personal: true, restored: "restored" });
   for (const id of ["anchor", "occupied", "off", "restored", "fork", "old", "seed", "child", "origin"]) {
@@ -1281,7 +1298,9 @@ test("个人库模板拒绝旧对象、派生会话、登记号和停用号", as
     agent.session.header = { ...agent.session.header, ...extra[id] };
     if (id === "old") agent.session.firstLiveSeq = 5;
     await f.turn(agent);
-    assert.equal((await f.command("connect", agent)).kind, "error");
+    const result = await f.command("connect", agent);
+    assert.equal(result.kind, "error");
+    assert.match(result.text, /新顶层窗口.*固定绑定/);
     await assert.rejects(f.read(agent));
   }
   assert.equal(f.prompts.length, 0);

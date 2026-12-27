@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 export const wheel = fileURLToPath(new URL("./lingshu_memory-1.0.9-py3-none-any.whl", import.meta.url));
 const helper = fileURLToPath(new URL("./runtime.py", import.meta.url));
 const digest = "__WHEEL_SHA256__";
+export const coreHelp = "core_mismatch · 请核对插件配置中的 Python。更新插件不会更新 Python 核心。请用全新 Python 3.11+ 虚拟环境安装 dsh-memory wheel 指向的随包核心和 [codex] 依赖，再运行 dsh-memory check。";
 
 /** 功能名：核对随包核心。适用条件：安装前或核对环境时。
  * 子功能：锁定已复验的 wheel 字节。不适用条件：代替发行者认证。 */

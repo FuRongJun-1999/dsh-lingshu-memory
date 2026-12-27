@@ -49,8 +49,10 @@ function ceiling({ bindingFile, bindingSha256, write, dshRoot }) {
         ![home, dshRoot, profile].every(p => typeof p === "string" && isAbsolute(p)) ||
         typeof write !== "boolean" || recordScope !== "self:" + subject ||
         typeof nonce !== "string" || !/^[0-9a-f]{48}$/.test(nonce) ||
-        profile !== process.env.LINGSHU_DSH_PROFILE || !bytes.equals(Buffer.from(JSON.stringify(fixed))))
+        !bytes.equals(Buffer.from(JSON.stringify(fixed))))
       throw new Error("invalid_binding");
+    if (profile !== process.env.LINGSHU_DSH_PROFILE)
+      throw new Error("invalid_binding · 请在专用 DSH 启动进程设置 LINGSHU_DSH_PROFILE，须与签发时的绝对路径逐字一致。");
     return { personal: Object.freeze(fixed), grant: Object.freeze({ account, home, recordScope, subject, write }) };
   }
   const fixed = { account, format, home, recordScope, session, stamp, subject, write };
@@ -183,6 +185,8 @@ export function mountHost(ctx, modules, config) {
     const bound = service.isBound(agent);
     if (!ready(agent)) {
       if (pending?.agent === agent) cancel(pending);
+      if (personal) return { kind: "error", text: denied.text +
+        "个人模板仅接受从未登记的新顶层窗口。已登记会话请单独使用获准的固定绑定。" };
       return denied;
     }
     if (bound && pending?.selection) return { kind: "success", text: "等待本次旧会话接续确认。可用 /lingshu-release 取消。" };
