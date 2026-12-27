@@ -63,6 +63,67 @@ class DateCues(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertFalse(cues(text, origin))
 
+    def test_arrival_is_not_an_interval(self):
+        """功能名：复核“到”字后的动作。适用条件：直接要求相对日期提醒。
+        子功能：核对时标位置、按日调阅与取消。不适用条件：不改变提醒门槛。
+        """
+        for text, phrase, day in (
+            ("提醒我明天到医院复查。", "明天", 2),
+            ("请提醒我明天到期续费", "明天", 2),
+            ("请你提醒我后天到站。", "后天", 3),
+            ("提醒我下周一到车站接妹妹。", "下周一", 5),
+            ("提醒我三天后到图书馆还书。", "三天后", 4),
+        ):
+            with self.subTest(text=text):
+                chat = opened(Turn(11, WHEN, text))
+                now = NOW.replace(day=day)
+                msg = chat.review(KEY, HELLO, now=now, dates_only=True)
+                (item,) = msg.reminders
+                self.assertEqual((item.turn, item.hint.on), (11, now.date()))
+                self.assertEqual(
+                    (item.hint.phrase, item.hint.start), (phrase, text.index(phrase))
+                )
+                self.assertIn(text, msg.prompt)
+        # 接人有日期，强度不足时依然不主动调阅。
+        pickup = "提醒我明天到车站接妹妹。"
+        self.assertEqual([m.on for m in cues(pickup, date(2026, 1, 1))], [NOW.date()])
+        self.assertFalse(
+            opened(Turn(11, WHEN, pickup)).review(KEY, HELLO, now=NOW).reminders
+        )
+        chat = opened(Turn(11, WHEN, "提醒我明天到医院复查。"))
+        self.assertFalse(chat.lookup("other", HELLO, now=NOW).prompt)
+        chat.extend(KEY, (Turn(13, WHEN, "医院复查取消了。"),))
+        self.assertFalse(chat.lookup(KEY, HELLO, now=NOW).reminders)
+
+    def test_do_not_guess_range_start(self):
+        """功能名：保留区间过滤。适用条件：相对时标紧跟到或至。
+        子功能：区分区间起点、末尾、引文、假设、否认与转述。不适用条件：不替代历法换算。
+        """
+        origin = date(2026, 1, 1)
+        for text in (
+            "提醒我明天到后天到医院复查。",
+            "提醒我明天至周日值班。",
+            "提醒我明天到期末都要还书。",
+            "提醒我明天到下个月复诊。",
+            "提醒我明天到站台等通知。",
+            "提醒我明天到车站接谁？",
+            "提醒我明天到期吗？",
+            "提醒我明天到医院复查，后来取消了。",
+            "如果提醒我明天到站。",
+            "别提醒我明天到医院复查。",
+            "她说：提醒我明天到站。",
+            "她写着“好。提醒我明天到站。”",
+            "这只是假设。提醒我明天到站。",
+            "上星期五搬家。提醒我明天到车站接妹妹。",
+            "她说              提醒我明天到期。",
+        ):
+            with self.subTest(text=text):
+                self.assertNotIn("明天", [m.phrase for m in cues(text, origin)])
+        self.assertEqual(
+            [m.on for m in cues("提醒我明天到后天值班。", origin)],
+            [date(2026, 1, 3)],
+        )
+
     def test_explicit_calendar_offsets(self):
         """功能名：日期偏移。适用条件：公历。子功能：跨年、历史排除和改期。不适用条件：不猜农历。"""
         origin = date(2026, 1, 1)

@@ -6,7 +6,7 @@ import re
 from typing import Literal
 
 from ._chat_index import Index, Query, equivalent_terms
-from ._chat_terms import _BOUND, _LOW, _REVISE, _STOP, terms
+from ._chat_terms import _BOUND, _LOW, _PERSON, _REVISE, _STOP, terms
 from .chat_dates import _DOUBT, _VOID
 from .turn_signals import _negated
 
@@ -26,9 +26,6 @@ _KIN = {
 }
 _PARENT = re.compile(r"父亲|母亲|爸爸|妈妈|老爸|老妈|爸|妈")
 _PREFIX = re.compile(r"[\s，。！？、；,:：!?]|改给|给|替|帮|为|请问|关于|招待")
-_PERSON = re.compile(
-    r"师父|师傅|老师|同事|同学|室友|邻居|客户|朋友|妈妈|爸爸|父亲|母亲|姐姐|妹妹|弟弟|哥哥|爷爷|奶奶|外婆|外公"
-)
 _UNSURE = re.compile(r"听说|好像|没准|猜[的测]|假设|也许|有可能|未确认|没证实|[?？]")
 _STORY = re.compile(r"编故事|故事|设定|续写|接着编|接着写|往下编|剧情|小说|角色|主人公")
 _REPORTED = re.compile(

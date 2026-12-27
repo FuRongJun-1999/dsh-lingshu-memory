@@ -341,7 +341,7 @@
     "tests/test_ccg_compat.py": "48c607413d58ee44fab7d8fdcd54e72b820aa9083d10f0adca2772597b51958f",
     "tests/test_chat_budget.py": "2c4ce0e2058fc2cee3b23e4c2b9ec6dc10440e5d68b860384c92a4dfff37f66c",
     "tests/test_chat_lookup.py": "83158e990c0e18432418aee29659148b9e99f20523c50507d8f3c9be19f2ad03",
-    "tests/test_chat_recall.py": "bda6d135eb5a25d9074ecbbbff265569af22560be1d94a1e77aff50a0d9c685d",
+    "tests/test_chat_recall.py": "25750eb542872b0cfa0e39fb50d641a7d5fefd37b6c4017602667d55f3b55e70",
     "tests/test_checklist.py": "211aaa0c70289ec1cd13e096f41ebd351d46900c1a800d11279af65944ca64fa",
     "tests/test_cli_dispatch.py": "bb7cf8b2b581690fe4ebdc3c7f386924ad08781525cdba1660009c7fc629a14b",
     "tests/test_codex_inbox.py": "d26acc99fa27178cde5f4d8bfd3adf0be280ea8c88f16702852570ef46f99727",
