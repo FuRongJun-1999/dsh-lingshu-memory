@@ -1,4 +1,5 @@
 import { layoutRail } from './desk.js';
+import { mountPersona, personaPages } from './persona.js';
 import { sessionPost } from './transport.js';
 import { quickFind } from './quick-find.js';
 import { indexRecords, pageRows, onExpand, renderOriginal } from './record-list.js';
@@ -27,6 +28,7 @@ let data = null,
   at = '',
   asKnown = '',
   phrase = '',
+  workFilter = '',
   history = false,
   grouped = true,
   focus = '',
@@ -117,7 +119,7 @@ const activePart = () => data.plugins.find((p) => navKey(p.id) === page);
 // 适用条件：导航和部件已初始化。
 // 子功能：区分工作记忆、经历核对、计划日历、分类总览和各部件。
 // 不适用条件：不以可见名称判断操作权限。
-const pageName = () => page === 'heat' ? '常用与最近' : page === 'events' ? '事件关系' : page === 'episodes' ? '经历核对' : page === 'working' ? '工作记忆' : page === 'planner' ? '计划日历' : page === 'search' && !phrase ? ui.catalog.title : activePart()?.label || views[page] || '我的记忆';
+const pageName = () => Object.hasOwn(personaPages, page) ? personaPages[page][0] : page === 'heat' ? '常用与最近' : page === 'events' ? '事件关系' : page === 'episodes' ? '经历核对' : page === 'working' ? '工作记忆' : page === 'planner' ? '计划日历' : page === 'search' && !phrase ? ui.catalog.title : activePart()?.label || views[page] || '我的记忆';
 /** 功能名：显示记录类型。适用条件：已知部件和类型号。
  * 子功能：先查部件自有名称，再查通用表，最后保留编号。不适用条件：不根据名称推断处理方式。 */
 const kindLabel = (id, kind) => {
@@ -244,7 +246,7 @@ function renderRail() {
      )}${data.life ? nav('life') : ''}${data.network ? nav('network') : ''}</nav>
    <div class="rail-foot">${nav('plugin')}<div class="workspace">${tile('local', data.demo ? 'spark' : 'lock')}<div><b>${h(data.demo ? '示例空间' : data.scope.project)}</b><small>${data.paused ? '记忆已暂停' : data.demo ? '合成数据 · 仅本次' : '本地文件 · ' + h(data.scope.owner)}</small></div></div></div>`;
   const current = data;
-  layoutRail(data.navigation, ['atlas','working'].includes(page) && !data.paused && !isPast(), async (mode, expected) => {
+  layoutRail(data.navigation, !data.persona && ['atlas','working'].includes(page) && !data.paused && !isPast(), async (mode, expected) => {
     try {
       const result = await api('navigation', {mode, expected, config:current.config});
       if (data !== current) return;
@@ -254,6 +256,15 @@ function renderRail() {
       notice('已更新常用入口');
     } catch (error) { fail(error); }
   });
+  if (data.persona) {
+    $('#rail .workspace b').textContent = '本机记忆';
+    $('#rail .workspace small').textContent = data.paused ? '记忆已暂停' : '单人格 · 本机保存';
+    $('#rail .brand small').textContent = '记忆工作台';
+    if (!data.paused && !isPast()) {
+      $('#rail nav').insertAdjacentHTML('afterbegin', Object.entries(personaPages).map(([id,[label,pic]]) =>
+        `<button data-action="view" data-id="${id}" class="nav-item ${page === id ? 'selected' : ''}">${i(pic,19)}${label}</button>`).join(''));
+    }
+  }
   renderTop();
   const privacy = $('#workspace-privacy');
   privacy.hidden = !data.privacy_notice;
@@ -290,6 +301,7 @@ function openCatalog(term) {
 function navigate(next) {
   menu(false, false);
   if (next !== 'search') history = false;
+  if (next !== 'search') workFilter = '';
   if (page !== next) window.scrollTo(0, 0);
   page = next;
   dismiss();
@@ -325,7 +337,8 @@ async function load(initial = false) {
     if (d.head !== data?.head) notebook.selected = new Set();
     if (!d.planner || planner.config !== d.config || d.at !== d.known)
       planner = { config: d.config };
-    if (!data && !location.hash && d.working && d.has_work) page = 'working';
+    if (!data && !location.hash && d.persona) page = 'persona';
+    else if (!data && !location.hash && d.working && d.has_work) page = 'working';
     if (!d.working || d.config !== data?.config || d.at !== data?.at || d.known !== data?.known)
       working = {};
     if (!d.episodes || d.config !== data?.config || d.at !== data?.at || d.known !== data?.known)
@@ -595,6 +608,17 @@ async function list(serial) {
     if (result.review_outside && (browse || activeFilters(filters)))
       extra += `<p class="caution" role="status">${ui.catalog.outside}</p>`;
     if (result.failed?.length) extra += '<p class="caution">有插件未完成检索。</p>';
+    if (data.persona && !isPast()) {
+      const assignments = await api('instance', {command:'work_index', input:{head:data.head}});
+      if (serial !== revision) return;
+      const jobs = new Map(Object.values(assignments).map(item=>[item.job,item.name]));
+      if (!jobs.has(workFilter)) workFilter = '';
+      if (workFilter) shown = shown.filter(row=>assignments[row.id]?.job === workFilter);
+      extra = `<label class="v4-search">筛选检索结果中的工作
+        <select id="work-filter"><option value="">全部工作</option>
+        ${[...jobs].map(([k,v])=>`<option value="${h(k)}" ${k===workFilter?'selected':''}>${h(v)}</option>`).join('')}
+        </select></label>` + extra;
+    }
   }
   const desc = {
     diary: '经历、原话、感受和试验结果，按获知顺序排列。',
@@ -1517,6 +1541,12 @@ function render() {
 function renderMain() {
   main.innerHTML = '';
   if (data.paused || page === 'plugin') plugins();
+  else if (data.persona && Object.hasOwn(personaPages, page) && !isPast()) {
+    const serial = revision;
+    mountPersona({main, page, api, notice, load, active: () => serial === revision}).catch(error => {
+      if (serial === revision) fail(error);
+    });
+  }
   else if (page === 'heat') {
     if (isPast()) {
       main.innerHTML = empty('搜索历史只在今天查看', '回看时不记录、不显示也不使用当前热度。', btn('today','回到今天','undo'));
@@ -2033,6 +2063,10 @@ document.addEventListener('change', (ev) => {
   if (el.id === 'as-known') {
     asKnown = el.checked ? data.at : '';
     load();
+  }
+  if (el.id === 'work-filter') {
+    workFilter = el.value;
+    return render();
   }
   if (el.id === 'history') {
     history = el.checked;

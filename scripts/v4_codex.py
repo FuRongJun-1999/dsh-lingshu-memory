@@ -1,0 +1,161 @@
+"""仅在临时 CODEX_HOME 内用 Codex 应用服务直调七个工具。无模型请求。"""
+import argparse
+from pathlib import Path
+import json
+import os
+import queue
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Thread
+from time import monotonic, sleep
+
+from lingshu.adapters.connection import configuration
+from lingshu.adapters.instance import open_instance
+from lingshu.persona import Persona
+
+
+def exercise(executable, tmp, bundle=None):
+    """功能名：验证 Codex 实际接入。适用条件：已安装可执行程序。
+    子功能：写临时连接配置、起本机应用服务、跨线程比对工具。不适用条件：不使用日常登录或访问外部模型。
+    """
+    env = {k: v for k, v in os.environ.items() if k.upper() in {
+        "SYSTEMROOT", "WINDIR", "PATH", "TEMP", "TMP", "PATHEXT", "COMSPEC", "SYSTEMDRIVE"}}
+    env.update(CODEX_HOME=str(tmp), HOME=str(tmp), USERPROFILE=str(tmp), LOCALAPPDATA=str(tmp))
+    root = tmp / "试用"
+    owner = Persona(open_instance(root, create=True))
+    config = '''model_provider = "offline"
+model = "local"
+[model_providers.offline]
+name = "local"
+base_url = "http://127.0.0.1:1/v1"
+wire_api = "responses"
+[analytics]
+enabled = false
+'''
+    def entry(directory):
+        """功能名：生成单个实例的连接。适用条件：临时目录已经初始化。
+        子功能：检查打包输出或源码配置。不适用条件：不改写已安装用户的配置。
+        """
+        if bundle:
+            return subprocess.check_output([bundle.resolve() / "lingshu-mcp.exe", "--instance", directory,
+                                            "--print-config", "toml"], cwd=tmp, env=env, encoding="utf8",
+                                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=15)
+        return configuration(directory, "toml")
+
+    secondary = tmp / "另一人格"
+    open_instance(secondary, create=True)
+    wire = entry(root) + entry(secondary).replace("[mcp_servers.lingshu]", "[mcp_servers.second]")
+    (tmp / "config.toml").write_text(config + wire, encoding="utf8")
+    messages = queue.Queue()
+    proc = subprocess.Popen([executable, "app-server"], cwd=tmp, env=env, text=True, encoding="utf8",
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+    def collect():
+        """功能名：收取应用服务回复。适用条件：已启动隔离进程。
+        子功能：按行解码并投递到队列，结束发送标记。不适用条件：不写入真实对话。
+        """
+        for line in proc.stdout:
+            messages.put(json.loads(line))
+        messages.put(None)
+    collector = Thread(target=collect, daemon=True)
+    collector.start()
+    serial = 0
+
+    def invoke(method, **params):
+        """功能名：对应请求和响应。适用条件：临时应用协议连接。
+        子功能：按序号等待并限时拦截未预期反向请求。不适用条件：不自动批准宿主请求。
+        """
+        nonlocal serial
+        serial += 1
+        request = dict(method=method, params=params)
+        if method != "initialized":
+            request["id"] = serial
+        print(json.dumps(request), file=proc.stdin, flush=True)
+        deadline = monotonic() + 30
+        while "id" in request:
+            if monotonic() >= deadline:
+                raise TimeoutError(method)
+            item = messages.get(timeout=max(1, deadline-monotonic()))
+            assert item is not None, "process stopped"
+            if item.get("id") == serial and "method" not in item:
+                assert "error" not in item, (method, item.get("error"))
+                return item["result"]
+            if "method" in item and "id" in item:
+                raise RuntimeError("Unexpected server request " + item["method"])
+
+    def start():
+        """功能名：新开测试线程。适用条件：本机应用服务已握手。
+        子功能：使用临时线程发现唯一服务及七个工具。不适用条件：不发起模型轮次。
+        """
+        result = invoke("thread/start", ephemeral=True, cwd=str(tmp))
+        thread = result["thread"]["id"]
+        rows = invoke("mcpServerStatus/list", threadId=thread, serverName="lingshu", detail="full")["data"]
+        assert len(rows) == 1 and len(rows[0]["tools"]) == 7, [(r["name"], len(r["tools"])) for r in rows]
+        return thread
+
+    def tool(thread, method, *, server="lingshu", **kwargs):
+        """功能名：调用实际助手工具。适用条件：已知临时线程及工具参数。
+        子功能：核对失败标记并读取返回文本。不适用条件：不通过应用服务器修改开关。
+        """
+        print("calling", method, flush=True)
+        reply = invoke("mcpServer/tool/call", threadId=thread, server=server, tool=method, arguments=kwargs)
+        assert not reply.get("isError"), method
+        return json.loads(reply["content"][0]["text"])
+    try:
+        invoke("initialize", clientInfo=dict(name="v4_qa", title="Test", version="1"),
+               capabilities=dict(experimentalApi=True))
+        invoke("initialized")
+        first = start()
+        print("PASS Codex discovery", flush=True)
+        a = tool(first, "identity", task="庭院")["conversation"]
+        assert tool(first, "remember", conversation=a, title="雨天", content="改到大厅")["status"] == "pending"
+        assert not tool(first, "recall", conversation=a, query="雨天")["items"]
+        owner.batch(owner.dashboard()["pending"], True)
+        owner.switch("full", 0)
+        assert tool(first, "remember", conversation=a, title="仅本次", content="私有", area="session")["status"] == "saved"
+        second = start()
+        b = tool(second, "identity", task="庭院")["conversation"]
+        assert tool(second, "recall", conversation=b, query="雨天")["items"][0]["content"] == "改到大厅"
+        assert not tool(second, "recall", conversation=b, query="仅本次", cross=True)["items"]
+        c = tool(second, "identity", task="展览")["conversation"]
+        assert not tool(second, "recall", conversation=c, query="雨天")["items"]
+        assert tool(second, "recall", conversation=c, query="雨天", cross=True)["items"][0]["task"] == "庭院"
+        owner.switch("ask", 1)
+        assert tool(first, "memory_status")["mode"] == "ask"
+        other = tool(second, "identity", task="庭院", server="second")["conversation"]
+        assert not tool(second, "recall", conversation=other, query="雨天", cross=True, server="second")["items"]
+        assert tool(second, "memory_status", server="second")["persona"] != owner.store.scope.owner
+        print("PASS independent persona on second MCP server", flush=True)
+        for thread in (first, second):
+            invoke("thread/unsubscribe", threadId=thread)
+        print("PASS Codex temporary threads x2, approval, switch, scoped recall and cross-read")
+    finally:
+        proc.stdin.close()
+        try:
+            proc.wait(timeout=7)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            proc.wait(timeout=5)
+        collector.join(timeout=2)
+        if not collector.is_alive():
+            proc.stdout.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("codex", type=Path)
+    parser.add_argument("--bundle", type=Path)
+    args = parser.parse_args()
+    tmp = TemporaryDirectory(prefix="灵枢 Codex ")
+    try:
+        exercise(args.codex, Path(tmp.name), args.bundle)
+    finally:
+        for attempt in range(81):
+            try:
+                tmp.cleanup()
+                break
+            except PermissionError:
+                if attempt == 80:
+                    raise
+                sleep(0.25)

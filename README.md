@@ -1,5 +1,7 @@
 # 灵枢记忆 · 1.0 工程开发仓库
 
+单人格改造开工先读 [工作任务树](docs/V4_TASKS.md) 和 [验收记录](docs/V4_CHECKS.md)。[本机试用指南](docs/V4_TRIAL.md) 仅适用于 V4 候选包，正式版下载和既有资料暂沿用下方说明。
+
 **[官方门户与下载](https://github.com/FuRongJun-1999/dsh-memory)** · [安装、升级和回退](docs/UPGRADE.md) · [当前架构](docs/ARCHITECTURE_1.0.md) · [提交改进](CONTRIBUTING.md)
 
 **从一张图找回一件事。** 日记保存经历，图书馆整理方法和结论，联系人记录人物与约定。在全景里选「周报交接」，就能同时看到昨天的承诺、今天的回执和交付依据。

@@ -1,0 +1,182 @@
+"""单人格工作台浏览器回归。仅使用隔离实例，模拟本机人类和助手。"""
+import argparse
+import json
+import re
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from playwright.sync_api import expect, sync_playwright
+
+from lingshu.adapters.instance import open_instance
+from lingshu.desktop import LocalStudio
+from lingshu.persona import Persona
+
+
+def exercise(browser, root, width, output):
+    """功能名：检查统一工作台。适用条件：隔离实例及指定视口。
+    子功能：打开浏览器、逐步操作并核对实际记忆。不适用条件：不访问外部页面。
+    """
+    studio = LocalStudio()
+    url = studio.start("new_instance", root)
+    page = browser.new_page(viewport={"width": width, "height": 900})
+    page.set_default_timeout(4500)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def visit(name):
+        """功能名：打开工作台功能。适用条件：已加载本机页面。
+        子功能：按宽度展开侧栏并查找更多功能。不适用条件：不直接调用页面内部函数。
+        """
+        if width < 800:
+            page.locator("#top [data-action=menu]").click()
+        target = page.locator(f"#rail [data-id={name}]")
+        if not target.count():
+            page.locator("#rail [data-desk=more]").click()
+            target = page.locator(f"#desk-more [data-id={name}], #desk-more [data-action={name}]")
+        target.click()
+
+    def check_view(label):
+        """功能名：核对布局和错误。适用条件：浏览器处于待测页面。
+        子功能：按需截图并核对视口宽度及脚本异常。不适用条件：不取代人工检查可读性。
+        """
+        if output:
+            page.screenshot(path=output / f"{label}-{width}.png", full_page=True, animations="disabled")
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), label
+        assert not errors, errors
+
+    try:
+        page.goto(url)
+        expect(page.locator("[data-v4=ask]")).to_be_disabled()
+        check_view("start")
+        app = Persona(open_instance(root))
+        a = app.agent("identity", {"task": "读书会"})["conversation"]
+        b = app.agent("identity", {"task": "庭院"})["conversation"]
+        for title, content, handle in (("雨天见面", "三点", a), ("别处", "四点", b), ("旧说法", "<em>内容</em>", b)):
+            result = app.agent("remember", dict(conversation=handle, title=title, content=content))
+            assert result["status"] == "pending"
+        visit("inbox")
+        expect(page.locator(".pr-card")).to_have_count(3)
+        assert not page.locator(".pr-card em").count()
+        check_view("inbox")
+        card = page.locator(".pr-card").first
+        card.locator("summary").click()
+        card.locator("textarea").fill("四点在大厅")
+        card.locator("[data-v4=edit]").click()
+        expect(page.locator(".pr-card")).to_have_count(2)
+        assert app.agent("recall", dict(conversation=a, query="雨天见面"))["items"][0]["content"] == "四点在大厅"
+        page.locator("input[type=checkbox]").first.check()
+        page.locator("[data-v4=many]").click()
+        expect(page.locator(".pr-card")).to_have_count(1)
+        page.locator(".pr-card [data-v4=deny]").click()
+        expect(page.locator(".pr-card")).to_have_count(0)
+        visit("persona")
+        expect(page.locator(".pr-row")).to_have_count(2)
+        page.locator("[data-v4=full]").click()
+        expect(page.locator("[data-v4=full]")).to_be_disabled()
+        assert app.agent("memory_status", {})["mode"] == "full"
+        page.locator("[data-v4=ask]").click()
+        expect(page.locator("[data-v4=ask]")).to_be_disabled()
+        check_view("home")
+        page.locator(".pr-row").filter(has_text="雨天见面").click()
+        expect(page.locator("#panel .original")).to_contain_text("四点在大厅")
+        expect(page.locator("#panel .trust-panel")).to_be_visible()
+        check_view("detail")
+        page.keyboard.press("Escape")
+        visit("identities")
+        page.locator(".pr select").select_option("读书会")
+        expect(page.locator(".pr-row")).to_have_count(1)
+        page.locator(".pr details summary").click()
+        page.locator(".pr details input").first.fill("日常")
+        page.locator("[data-v4=correct]").first.click()
+        expect(page.locator(".pr select")).to_contain_text("日常")
+        assert app.agent("identity", dict(conversation=b))["task"] == "日常"
+        check_view("jobs")
+        visit("connect")
+        page.locator(".pr select").select_option("toml")
+        expect(page.locator(".pr textarea")).to_have_value(re.compile(r"\[mcp_servers\.lingshu\]"))
+        check_view("connect")
+        for name in ("atlas", "diary", "library", "contacts", "search", "planner", "episodes", "life",
+                     "self-view", "experience", "evolution", "skills", "handover"):
+            visit(name)
+            if name in ("self-view", "experience"):
+                expect(page.locator("dialog[open]")).to_be_visible()
+                check_view(name)
+                page.keyboard.press("Escape")
+                expect(page.locator("dialog[open]")).to_have_count(0)
+                continue
+            expect(page.locator("#rail .selected")).to_have_attribute("data-id", name)
+            check_view(name)
+        if width < 800:
+            page.locator("#top [data-action=menu]").click()
+        page.locator("#rail [data-desk=settings]").click()
+        expect(page.locator("#desk-settings")).to_be_visible()
+        check_view("settings")
+        page.keyboard.press("Escape")
+        if width < 800:
+            page.keyboard.press("Escape")
+        visit("persona")
+        page.locator(".pr-row").filter(has_text="雨天见面").click()
+        page.locator("#panel [data-action=correct]").click()
+        page.locator("#panel [name=body]").fill("傍晚在大厅")
+        page.locator("#panel button[type=submit]").last.click()
+        expect(page.locator("#panel")).not_to_be_visible()
+        expect(page.locator(".pr-row").filter(has_text="本机人工")).to_have_count(1)
+        assert app.agent("recall", dict(conversation=a, query="雨天见面"))["items"][0]["content"] == "傍晚在大厅"
+        visit("search")
+        picker = page.locator("#work-filter")
+        picker.select_option(label="读书会")
+        expect(page.locator(".record")).to_have_count(1)
+        expect(page.locator(".record").first).to_contain_text("雨天见面")
+        page.locator("#history").check()
+        expect(page.locator(".record")).to_have_count(2)
+        check_view("history")
+        page.locator("#history").uncheck()
+        expect(page.locator(".record")).to_have_count(1)
+        page.locator(".record").click()
+        page.locator("#panel [data-action=archive]").click()
+        page.locator("#confirm [value=yes]").click()
+        expect(page.locator("#panel")).not_to_be_visible()
+        assert not app.agent("recall", dict(conversation=a, query="雨天见面"))["items"]
+        page.locator("#history").check()
+        page.locator(".record").filter(has_text="归档").first.click()
+        page.locator("#panel [data-action=restore]").click()
+        page.locator("#confirm [value=yes]").click()
+        expect(page.locator("#panel")).not_to_be_visible()
+        assert app.agent("recall", dict(conversation=a, query="雨天见面"))["items"]
+        visit("persona")
+        page.locator(".pr-row").filter(has_text="雨天见面").click()
+        page.locator("#panel [data-action=withdraw]").click()
+        page.locator("#confirm [value=yes]").click()
+        expect(page.locator("#panel")).not_to_be_visible()
+        assert not app.agent("recall", dict(conversation=a, query="雨天见面"))["items"]
+        assert not errors, errors
+        print(json.dumps({"width": width, "approved": 2, "rejected": 1, "task": "corrected",
+                          "mode": "ask", "errors": errors}))
+    except Exception:
+        if output:
+            page.screenshot(path=output / f"failure-{width}.png", full_page=True)
+        print(page.locator("body").inner_text()[:500], errors)
+        raise
+    finally:
+        page.close()
+        studio.stop()
+
+
+def main():
+    """功能名：运行双宽度浏览器验收。适用条件：已安装 Chromium 测试环境。
+    子功能：各建临时实例，检查后关闭浏览器。不适用条件：不测试真实手机。
+    """
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path)
+    out = parser.parse_args().output
+    with sync_playwright() as pw, TemporaryDirectory() as tmp:
+        browser = pw.chromium.launch()
+        try:
+            for width in (1366, 390):
+                exercise(browser, Path(tmp) / str(width), width, out)
+        finally:
+            browser.close()
+
+
+if __name__ == "__main__":
+    main()

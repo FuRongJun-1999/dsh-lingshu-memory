@@ -8,25 +8,36 @@ import webbrowser
 from pathlib import Path
 from threading import Thread
 
+from .adapters.connection import default_home
+from .adapters.instance import open_instance
 from .adapters.journal import LOCAL_SCOPE, local_store
+from .persona import Persona
 from .kernel import Rejected
 from .kernel.model import check
 from .studio.server import Studio
 from .studio.session import Session
 
-TITLE = "灵枢 1.0.9 · 本机版"
+TITLE = "灵枢 1.0.9 · 单人格试用版"
 SCOPE = LOCAL_SCOPE
 FALLBACK = "未能启动图形窗口。可在终端运行 python -m lingshu studio --open 进入练习。"
 
 
 def session_for(mode: str, folder: str | Path | None = None) -> Session:
     """功能名：为桌面选择练习会话或文件会话。
-    适用条件：练习不带路径，打开和新建需要用户明确选择目录。
-    子功能：练习在内存初始化，其余交给本机账本适配器后装配工作台。
+    适用条件：练习不带路径，单人格默认使用本机目录，也可选择独立目录。
+    子功能：空目录建立实例，已有目录校验后打开，兼容入口保持独立。
     不适用条件：不启动浏览器或监听端口，不为宿主工具授予读取资格。
     """
     if mode == "practice" and folder is None:
         return Session.practice()
+    if mode in ("instance", "new_instance", "open_instance"):
+        check(folder is not None or mode == "instance", "selection")
+        root = default_home() if folder is None else Path(folder)
+        create = mode == "new_instance" or (
+            mode == "instance" and (not root.exists() or root.is_dir() and not any(root.iterdir()))
+        )
+        store = open_instance(root, create=create)
+        return Session(store, persona=Persona(store))
     check(mode in ("create", "open") and folder is not None, "selection")
     return Session(local_store(folder, create=mode == "create"))
 
@@ -82,13 +93,15 @@ def _message(error):
             "not_empty": "文件夹已有内容。请新建一个专用空文件夹，或选择打开已有资料库。",
             "already_initialized": "资料库已经存在。请选择打开已有资料库。",
             "missing_journal": "没有找到 journal.json。请直接选择这个文件所在的文件夹。",
-            "scope": "范围不同。请用命令行指定 --project 和 --owner。",
+            "scope": "资料与当前实例不匹配。请检查所选目录或使用原版本打开旧资料。",
+            "json": "清单损坏。请保留原件并核对备份。",
             "integrity": "账本校验未通过。请确认文件格式与完整性，再重新打开。",
             "history_changed": "账本在核对时发生了变化。请检查原件后再打开。",
             "journal_limit": "账本超过 32 MiB，当前工作台无法打开。",
             "original_unavailable": "找不到原件或无法读取。请核对 originals 目录并从完整备份恢复。",
             "original_permissions": "原件路径或权限不符合要求。请检查目录权限与文件链接。",
             "managed_workspace": "这里是受管账户。请使用受管工作台和已签发的会话打开。",
+            "migration_required": "这是旧版资料。请保留原目录，用副本预演升级。",
             "created_offline": "资料库已创建，但本机服务未启动。请稍后选择打开已有资料库。",
             "listen": "无法启动本机服务。请检查本机端口后再试。",
         }.get(str(error), "未能启动工作台，请检查资料库后重试。")
@@ -175,7 +188,7 @@ class Launcher:
         _logo(tk, header).pack(side="left")
         self.label(header, "灵枢记忆工作台", 17, bold=True).pack(side="left", padx=12)
         self.label(
-            header, "1.0 本机版", 10, color=GREEN, bg=MINT, padx=10, pady=4
+            header, "单人格试用", 10, color=GREEN, bg=MINT, padx=10, pady=4
         ).pack(side="right")
 
         self.area = tk.Frame(root, bg=CANVAS)
@@ -249,41 +262,32 @@ class Launcher:
             child.destroy()
 
     def menu(self):
-        """功能名：列出三种本机入口。适用条件：尚无运行中服务。
-        子功能：将练习、新建和打开各自绑定到选择动作，说明默认范围。
-        不适用条件：菜单不选择其他项目或持有人。
+        """功能名：显示首次使用和独立实例入口。适用条件：尚无运行中服务。
+        子功能：默认一键启用，另可选择目录和隔离练习。
+        不适用条件：不迁移原资料或启用完全访问。
         """
         self.clear()
         for mode, name, hint, action in (
+            ("instance", "我的灵枢", "首次使用自动创建，默认由你批准记忆变更。", "开始使用"),
+            ("open_instance", "打开已有记忆", "选择已有实例。旧版资料可沿用原工作台。", "打开文件夹"),
+            ("new_instance", "另一个人格", "在空目录创建独立实例，记忆互不相通。", "新建实例"),
             (
                 "practice",
                 "先用示例练习",
                 "合成资料只在内存中，结束服务时清空。",
                 "进入练习",
             ),
-            (
-                "create",
-                "新建资料库",
-                "在本机专用空文件夹中明文保存记录。",
-                "选择空文件夹",
-            ),
-            (
-                "open",
-                "打开已有资料库",
-                "选择包含 journal.json 的完整资料库文件夹。",
-                "选择文件夹",
-            ),
         ):
             box = self.panel()
             button = self.button(
-                box, action, lambda m=mode: self.choose(m), primary=mode == "practice"
+                box, action, lambda m=mode: self.choose(m), primary=mode == "instance"
             )
             button.configure(width=13)
             button.pack(side="right", padx=(26, 0))
             self.label(box, name, 12, bold=True).pack(anchor="w")
             self.label(box, hint, 10, color=MUTED).pack(anchor="w", pady=(4, 0))
         self.notice.configure(
-            text="默认范围为 local / owner。自定义项目或持有人请使用命令行。", fg=MUTED
+            text="记忆明文保存在本机。请使用独享账户，避开共享和同步目录。", fg=MUTED
         )
 
     def choose(self, mode):
@@ -295,8 +299,10 @@ class Launcher:
         from tkinter import filedialog, messagebox
 
         folder = None
-        if mode != "practice":
-            create = mode == "create"
+        if mode == "instance":
+            folder = str(default_home())
+        elif mode != "practice":
+            create = mode in ("create", "new_instance")
             folder = filedialog.askdirectory(
                 parent=self.root,
                 mustexist=True,
@@ -318,8 +324,17 @@ class Launcher:
         try:
             self.url = self.service.start(mode, folder)
         except (OSError, RuntimeError, Rejected) as exc:
-            self.notice.configure(text=_message(exc), fg=RED)
-            return
+            if mode == "open_instance" and str(exc) == "migration_required" and messagebox.askyesno(
+                TITLE, "检测到旧版资料。沿用旧版工作台打开？不会转换资料或接入新 MCP。", parent=self.root
+            ):
+                try:
+                    self.url = self.service.start("open", folder)
+                except (OSError, RuntimeError, Rejected) as old_error:
+                    self.notice.configure(text=_message(old_error), fg=RED)
+                    return
+            else:
+                self.notice.configure(text=_message(exc), fg=RED)
+                return
         self.practice = mode == "practice"
         self.running(folder)
         self.browse()

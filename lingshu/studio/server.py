@@ -24,6 +24,8 @@ ACCESS_ASSETS = {
 }
 
 ASSETS = {
+    "persona.js": "text/javascript",
+    "persona.css": "text/css",
     "duty.js": "text/javascript",
     "desk.js": "text/javascript",
     "desk.css": "text/css",

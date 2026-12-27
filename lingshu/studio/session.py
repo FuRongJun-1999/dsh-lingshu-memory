@@ -133,7 +133,7 @@ def _wire(x):
 class Session:
     """配置仅在当前工作台内生效，材料变更统一交账本提交。"""
 
-    def __init__(self, store, *, demo=False, registry=None, clock=None, review_resolver=None):
+    def __init__(self, store, *, demo=False, registry=None, clock=None, review_resolver=None, persona=None):
         """功能名：在已选存储上建立独立的工作台会话。
         适用条件：宿主先绑定账本，可选传入检索器、时钟和复核来源。
         子功能：建立部件表、实例锁、索引、配置和回执，只为专用内存练习库装入示例。
@@ -145,6 +145,8 @@ class Session:
 
             check(type(store) is MemoryStore and store.scope.project == "example", "practice_store")
         check(review_resolver is None or (not demo and callable(review_resolver)), "review_provider")
+        check(persona is None or (not demo and persona.store is store), "scope")
+        self.persona = persona
         self._review_resolver = review_resolver
         self.store = store
         self.navigation = Navigation(store, demo)
@@ -239,6 +241,7 @@ class Session:
             )
         return {
             "config": self.config,
+            **({"persona": True} if self.persona is not None else {}),
             "navigation": self.navigation.view(),
             "upgrade_required": not getattr(self.store, "markdown", True),
             "privacy_notice": " ".join(filter(None, (
@@ -454,6 +457,9 @@ class Session:
             check(not self.paused, "paused")
             if op != "state":
                 check(args.get("config") == self.config, "stale_settings")
+            if op == "instance":
+                check(self.persona is not None and set(args) == {"op", "config", "command", "input"}, "operation")
+                return self.persona.local(args["command"], args["input"])
             if op == "clock":
                 return {"now": self.now().isoformat()}
             if op == "hint":

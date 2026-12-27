@@ -1,6 +1,7 @@
 """未签名的本机工作台入口。仅显式自检使用临时合成资料。"""
 
 import sys
+import os
 from datetime import date
 from pathlib import Path
 from importlib.resources import files
@@ -9,6 +10,43 @@ from tempfile import TemporaryDirectory
 from lingshu import desktop
 from lingshu.demo import examples
 from lingshu.studio.server import ASSETS
+
+
+def first_use() -> int:
+    """功能名：核验首次启动。适用条件：Windows 的临时应用目录。
+    子功能：点击两次开始使用并核对默认权限与同一人格。不适用条件：不启动系统浏览器或访问日常目录。
+    """
+    import tkinter as tk
+    from unittest.mock import patch
+    from lingshu.adapters.connection import configuration
+
+    with TemporaryDirectory(prefix="灵枢 桌面测试 ") as folder, patch.dict(os.environ, {"LOCALAPPDATA": folder}):
+        root = tk.Tk()
+        root.withdraw()
+        shell = desktop.Launcher(root)
+        path = Path(folder) / "Lingshu" / "default"
+        try:
+            with patch.object(desktop.webbrowser, "open", return_value=True) as browser:
+                previous = None
+                for _ in range(2):
+                    panel = shell.area.winfo_children()[0]
+                    next(b for b in panel.winfo_children() if b.cget("text") == "开始使用").invoke()
+                    if not shell.url or not path.is_dir() or not browser.called:
+                        return 2
+                    session = desktop.session_for("open_instance", path)
+                    if session.persona.dashboard()["mode"] != "ask" or not configuration(path):
+                        return 3
+                    if previous and previous != session.store.scope:
+                        return 4
+                    previous = session.store.scope
+                    shell.service.stop()
+                    shell.url = ""
+                    shell.menu()
+                    browser.reset_mock()
+            return 0
+        finally:
+            shell.service.stop()
+            root.destroy()
 
 
 def smoke() -> int:
@@ -62,4 +100,9 @@ def smoke() -> int:
 
 
 if __name__ == "__main__":
+    if Path(sys.executable).stem == "lingshu-mcp":
+        from lingshu.persona_mcp import main
+        raise SystemExit(main())
+    if sys.argv[1:] == ["--v4-self-test"] and sys.platform == "win32":
+        raise SystemExit(first_use())
     raise SystemExit(smoke() if sys.argv[1:] == ["--self-test"] else desktop.main())

@@ -8,6 +8,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 ENV = dict(os.environ, PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1')
 
 COMMANDS = [
+    [sys.executable, '-B', 'scripts/v4_tasks.py'],
     [sys.executable, '-B', '-m', 'scripts.verify_codex_path'],
     [sys.executable, '-B', 'scripts/spec_tools.py', 'check'],
     [sys.executable, '-B', 'scripts/spec_tree.py'],
