@@ -2,7 +2,6 @@
 import argparse
 import asyncio
 import json
-import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -12,7 +11,10 @@ from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from playwright.async_api import async_playwright, expect
 
-
+if __package__:
+    from .v4_qa import CPU_BROWSER, sandbox
+else:
+    from v4_qa import CPU_BROWSER, sandbox
 
 async def run(entry, page, env):
     """功能名：验证打包服务。适用条件：已启动同版合成工作台。
@@ -66,10 +68,7 @@ async def main():
     folder = parser.parse_args().bundle.resolve()
     start = monotonic()
     with TemporaryDirectory(prefix="灵枢 免安装 ") as tmp:
-        env = {k: v for k, v in os.environ.items() if k.upper() in
-               {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "PATHEXT", "COMSPEC"}}
-        env.update(PATH=str(Path(os.environ["SYSTEMROOT"]) / "System32"), TEMP=tmp, TMP=tmp,
-                   HOME=tmp, USERPROFILE=tmp, LOCALAPPDATA=tmp, APPDATA=tmp)
+        env = sandbox(tmp)
         def launch(program, *args):
             """功能名：在隔离目录启动试用程序。适用条件：测试已提供包目录。
             子功能：重设应用目录、隐藏窗口并检查退出状态。不适用条件：不执行日常启动操作。
@@ -94,7 +93,7 @@ async def main():
             url = (await asyncio.wait_for(studio.stdout.readline(), timeout=30)).decode("ascii").strip()
             assert url.startswith("http://127.0.0.1:")
             async with async_playwright() as playwright:
-                browser = await playwright.chromium.launch()
+                browser = await playwright.chromium.launch(args=CPU_BROWSER)
                 page = await browser.new_page()
                 page.set_default_timeout(5500)
                 await page.add_init_script("""Object.defineProperty(navigator, 'clipboard', {

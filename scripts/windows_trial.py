@@ -25,7 +25,7 @@ def compatible(folder: Path) -> bool:
         if not isinstance(metadata, dict) or metadata.get("format") != 1 or metadata.get("schema") != PROJECT:
             return False
         contents = metadata.get("files")
-        required = {"灵枢.exe", "lingshu-mcp.exe", "_internal/lingshu-mcp.sha256",
+        required = {"灵枢.exe", "lingshu-mcp.exe", "_internal/lingshu-mcp.sha256", "先读我.txt", "LICENSE.txt",
                     "_internal/lingshu/studio/index.html", "_internal/lingshu/studio/persona.js"}
         if not isinstance(contents, dict) or not required.issubset(contents):
             return False
@@ -44,13 +44,24 @@ def isolated_studio() -> int:
     子功能：只在新建临时目录开服，回传地址用于本次浏览器检查，断开即回收。
     不适用条件：不接收外部实例目录，不能代替首次使用者计时。
     """
-    with TemporaryDirectory(prefix="灵枢 临时联验 ") as tmp:
-        service = desktop.LocalStudio()
+    import tkinter as tk
+    from unittest.mock import patch
+
+    with TemporaryDirectory(prefix="灵枢 临时联验 ") as tmp, patch.dict(os.environ, {"LOCALAPPDATA": tmp}):
+        root = tk.Tk()
+        root.withdraw()
+        shell = desktop.Launcher(root)
         try:
-            print(service.start("new_instance", Path(tmp) / "sample"), flush=True)
+            with patch.object(desktop.webbrowser, "open", return_value=True) as browser:
+                panel = shell.area.winfo_children()[0]
+                next(b for b in panel.winfo_children() if b.cget("text") == "开始使用").invoke()
+                if not shell.url or not browser.called or not (Path(tmp) / "Lingshu/default").is_dir():
+                    return 2
+            print(shell.url, flush=True)
             sys.stdin.readline()
         finally:
-            service.stop()
+            shell.service.stop()
+            root.destroy()
     return 0
 
 

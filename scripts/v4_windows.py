@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import sleep
 from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +23,17 @@ app = COLLECT(gui, stdio, a.binaries, a.datas, name="灵枢V4试用", upx=False)
 """
 
 
+def source_id():
+    """功能名：计算候选源码摘要。适用条件：打包或复核同版说明。
+    子功能：按相对路径及内容绑定程序、资源、构建入口和离线说明。不适用条件：不代替依赖清单和签名。
+    """
+    inputs = [ROOT / name for name in ("scripts/windows_trial.py", "scripts/v4_windows.py",
+                                        "docs/V4_TRIAL.md", "LICENSE", "pyproject.toml")]
+    inputs.extend(p for p in (ROOT / "lingshu").rglob("*") if p.suffix in {".py", ".html", ".css", ".js"})
+    index = {p.relative_to(ROOT).as_posix(): sha256(p.read_bytes()).hexdigest() for p in inputs}
+    return sha256(json.dumps(index, sort_keys=True).encode()).hexdigest()
+
+
 def package(folder):
     """功能名：生成隔离试用包。适用条件：同一检出的启动器和指南。
     子功能：添加离线说明与许可证，打包后计算校验值。不适用条件：不覆盖已有压缩包或签名。
@@ -30,6 +42,13 @@ def package(folder):
     source = (ROOT / "docs/V4_TRIAL.md").read_text(encoding="utf8").split("\n\n[工作任务树]")[0]
     (folder / "先读我.txt").write_text(source.replace("**", "").replace("`", ""), encoding="utf-8-sig")
     (folder / "LICENSE.txt").write_bytes((ROOT / "LICENSE").read_bytes())
+    inventory = {p.relative_to(folder).as_posix(): sha256(p.read_bytes()).hexdigest()
+                 for p in sorted(folder.rglob("*")) if p.is_file()}
+    source_hash = source_id()
+    (folder / "_internal" / "bundle.json").write_text(
+        json.dumps(dict(format=1, schema="lingshu-persona-v1", source=source_hash, files=inventory), sort_keys=True),
+        encoding="utf8")
+    print("source", source_hash, "files", len(inventory))
     dest = folder.parent / "灵枢-单人格-Windows-试用.zip"
     with ZipFile(dest, "x", compression=ZIP_DEFLATED) as archive:
         for path in sorted(folder.rglob("*")):
@@ -48,19 +67,26 @@ def main():
     parser.add_argument("output", type=Path)
     dest = parser.parse_args().output.resolve()
     dest.mkdir(parents=True, exist_ok=False)
-    with TemporaryDirectory() as tmp:
+    work = TemporaryDirectory()
+    try:
+        tmp = work.name
         file = Path(tmp) / "v4_windows.spec"
         file.write_text(SPEC.format(root=repr(str(ROOT))), encoding="utf8")
         subprocess.run([sys.executable, "-X", "utf8", "-m", "PyInstaller", "--distpath", dest,
                         "--workpath", tmp, file], cwd=ROOT, check=True)
+    finally:
+        # Windows 可能在构建子进程退出后短暂占用刚生成的可执行文件。
+        for delay in (0, 0.25, 0.5, 1, 2, 4):
+            sleep(delay)
+            try:
+                work.cleanup()
+                break
+            except PermissionError:
+                if delay == 4:
+                    raise
     folder = dest / "灵枢V4试用"
     checksum = sha256((folder / "lingshu-mcp.exe").read_bytes()).hexdigest()
     (folder / "_internal" / "lingshu-mcp.sha256").write_text(checksum, encoding="ascii")
-    inventory = {p.relative_to(folder).as_posix(): sha256(p.read_bytes()).hexdigest()
-                 for p in sorted(folder.rglob("*")) if p.is_file()}
-    (folder / "_internal" / "bundle.json").write_text(
-        json.dumps(dict(format=1, schema="lingshu-persona-v1", files=inventory), sort_keys=True),
-        encoding="utf8")
     package(folder)
 
 

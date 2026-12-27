@@ -215,3 +215,10 @@
 - 复跑命令　在独立测试环境分开运行 `python -X utf8 -B -m scripts.v4_scale 10000` 和 `python -X utf8 -B -m scripts.v4_scale 100000`。
 - 实测结果　一万条两条路径均命中 `day-0`。旧引擎首查 0.398 秒、热查 0.007 秒，进程驻留 61,382,656 字节。单人格首查 0.416 秒、热查 0.022 秒，进程驻留 61,255,680 字节。破坏原件后单人格查阅返回 `integrity`。十万条仅记录样本为 45,781,673 字节，没有写完、查询或损坏验证的结论。
 - 未覆盖　单次读数中热查较慢。仍缺十万条本轮完整对照及 Ornn8 2.2 同题交付、回答、误用和成本。早期手动扩大容量的测试与本轮条件不同。
+
+## P8.3 Windows 免安装与首次接入
+
+- 版本环境　2026-12-28，接续 `1f47041`，Windows 10、Python 3.12.10、PyInstaller 6.22.3、Node 24.22.3、DSH 0.3.0-rc.5。首轮干净索引快照 `d9e5042`，打包输入 SHA-256 `34f339cf96751f9d5301541da495951b28f91932047f3241205271f7ee6cb65c`，ZIP SHA-256 `8718e9c77a44b64c8ef0e2cff8ead822a96f846b8b2546dade231c76ab4f181b`。
+- 复跑命令　在构建环境执行 `python -m scripts.v4_windows 新目录`。测试环境安装 MCP SDK、Playwright Chromium、psutil。依次运行 `python -m scripts.v4_bundle_check 包.zip`、`python -m scripts.v4_installed 解压目录`、`python -m scripts.v4_recovery 解压目录 --previous 前一试用包目录`、`python -m scripts.v4_dsh Node路径 DSH安装根目录 包.zip --web`，去掉 `--web` 另跑 headless。
+- 实测结果　构建临时文件占用改为有限重试。修正截图变量遮蔽和换窗时阻塞页面的等待方式后复跑。核对 1163 个文件、许可证和随包说明。Tk 默认入口、两次重开、批准与重连联验 6.34 秒。篡改版本、说明或页面时两个入口均以 12 拒绝，实例逐文件摘要未变，旧试用程序可重开。空白 DSH Web 使用逐项复制并实点测试连接，发现七工具，批准前查不到、批准后换窗取回随机值 12.41 秒。另起 headless 10.48 秒。
+- 未覆盖　按本轮确认，使用同一台 Windows 的全新 DSH 环境，未测独立裸机或真人用时。软件包进程 PATH 只留 System32，宿主另加 Node。脚本解压并触发打包的 Tk 按钮，接管浏览器打开和剪贴板，Web 表单由自动化填写，headless 自动转入连接配置。浏览器禁用 GPU，全程只用合成资料及固定协议应答，无模型调用。未测签名、杀毒软件放行与真实资料切换。

@@ -13,14 +13,17 @@ from lingshu.adapters.connection import configuration
 from lingshu.adapters.instance import open_instance
 from lingshu.persona import Persona
 
+if __package__:
+    from .v4_qa import sandbox
+else:
+    from v4_qa import sandbox
 
 def exercise(executable, tmp, bundle=None):
     """功能名：验证 Codex 实际接入。适用条件：已安装可执行程序。
     子功能：写临时连接配置、起本机应用服务、跨线程比对工具。不适用条件：不使用日常登录或访问外部模型。
     """
-    env = {k: v for k, v in os.environ.items() if k.upper() in {
-        "SYSTEMROOT", "WINDIR", "PATH", "TEMP", "TMP", "PATHEXT", "COMSPEC", "SYSTEMDRIVE"}}
-    env.update(CODEX_HOME=str(tmp), HOME=str(tmp), USERPROFILE=str(tmp), LOCALAPPDATA=str(tmp))
+    env = sandbox(tmp)
+    env.update(CODEX_HOME=str(tmp), PATH=os.environ["PATH"])
     root = tmp / "试用"
     owner = Persona(open_instance(root, create=True))
     config = '''model_provider = "offline"

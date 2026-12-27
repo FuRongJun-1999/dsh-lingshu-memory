@@ -39,31 +39,59 @@ function card(row,n) {
       <button class="btn" data-v4="deny">拒绝</button></div></article>`;
 }
 
+/** 功能名：复制单项连接信息。适用条件：已生成只读字段或完整配置。
+ * 子功能：剪贴板不可用时选中原文。不适用条件：不读取现有剪贴板或替用户执行命令。 */
+async function copySetting(output, notice) {
+  if (!output.value) return;
+  try { await navigator.clipboard.writeText(output.value); notice('配置已复制'); }
+  catch { output.select(); notice('请用系统复制快捷键复制已选文字'); }
+}
+
+/** 功能名：分行复制同一份 MCP 配置。适用条件：客户端按名称、命令和参数分别添加服务。
+ * 子功能：按参数原始顺序显示，不加引号或额外转义。不适用条件：不生成宿主专属参数。 */
+function showFields(box, text, notice) {
+  const {command, args} = JSON.parse(text).mcpServers.lingshu;
+  box.innerHTML = '<p>在助手里选「本地命令」或「stdio」。每个参数单独添加一行，无需加引号。</p>';
+  const rows = [['名称', 'lingshu'], ['启动命令', command], ...args.map((arg, i) => [`第 ${i+1} 个参数`, arg])];
+  for (const [label, value] of rows) {
+    const row = document.createElement('div');
+    row.className = 'pr-field';
+    row.innerHTML = `<label>${label}<input readonly></label><button class="btn" aria-label="复制${label}">复制</button>`;
+    const input = row.querySelector('input');
+    input.value = value;
+    row.querySelector('button').onclick = () => copySetting(input, notice);
+    box.append(row);
+  }
+}
+
 /** 功能名：连接助手。适用条件：本机已安装。
  * 子功能：按格式生成与复制配置，延迟应答不覆盖新选择。不适用条件：不改宿主文件。 */
 async function connect(root, request, notice, active) {
   root.innerHTML = `<h1>连接 AI</h1><p>复制一份配置，添加到助手的 MCP 设置中。连接同一实例的助手共享人格。</p>
     <div class="pr-card"><div class="pr-bar"><select aria-label="客户端配置格式">
-      <option value="mcpServers">通用 JSON</option><option value="toml">Codex · TOML</option><option value="vscode">VS Code · JSON</option>
+      <option value="mcpServers">通用 JSON</option><option value="fields">按字段复制 · 本地命令</option>
+      <option value="toml">Codex · TOML</option><option value="vscode">VS Code · JSON</option>
     </select><button class="btn primary">${icon('copy')}复制 MCP 配置</button></div>
-    <textarea rows="11" readonly aria-label="MCP 配置"></textarea></div>
+    <div class="pr-fields"></div><textarea rows="11" readonly aria-label="MCP 配置"></textarea></div>
     <h2>第一次使用</h2><ol><li>在助手中启用这份配置，按需重载。</li>
     <li>让 AI 记录一条约定。首次使用时，到「待我批准」查看内容。</li>
     <li>开新窗口，继续同一工作，再问一次约定。</li></ol>
     <p>配置包含本机路径，请妥善保管。发送给外部模型的内容可能离开本机。</p>`;
   const style = root.querySelector('select'), output = root.querySelector('textarea');
+  const fields = root.querySelector('.pr-fields'), copy = root.querySelector('button');
+  copy.onclick = () => copySetting(output, notice);
   style.onchange = async () => {
-    const choice = style.value;
+    const choice = style.value, separate = choice === 'fields';
     output.value = '';
+    fields.replaceChildren();
+    copy.disabled = true;
+    copy.hidden = output.hidden = separate;
     try {
-      const result = await request('config', {style:choice});
-      if (active() && style.value === choice) output.value = result.text;
-    } catch { notice('缺少运行组件，请检查安装包是否完整'); }
-  };
-  root.querySelector('button').onclick = async () => {
-    if (!output.value) return;
-    try { await navigator.clipboard.writeText(output.value); notice('配置已复制'); }
-    catch { output.select(); notice('请用系统复制快捷键复制已选文字'); }
+      const result = await request('config', {style:separate ? 'mcpServers' : choice});
+      if (!active() || style.value !== choice) return;
+      if (separate) showFields(fields, result.text, notice);
+      else { output.value = result.text; copy.disabled = false; }
+    } catch { if (active() && style.value === choice) notice('缺少运行组件，请检查安装包是否完整'); }
   };
   await style.onchange();
 }

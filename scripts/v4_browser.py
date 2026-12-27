@@ -11,6 +11,10 @@ from lingshu.adapters.instance import open_instance
 from lingshu.desktop import LocalStudio
 from lingshu.persona import Persona
 
+if __package__:
+    from .v4_qa import CPU_BROWSER
+else:
+    from v4_qa import CPU_BROWSER
 
 def exercise(browser, root, width, output):
     """功能名：检查统一工作台。适用条件：隔离实例及指定视口。
@@ -92,7 +96,21 @@ def exercise(browser, root, width, output):
         assert app.agent("identity", dict(conversation=b))["task"] == "日常"
         check_view("jobs")
         visit("connect")
+        config_text = page.locator(".pr textarea")
+        expect(config_text).to_have_value(re.compile(r'"mcpServers"'))
+        entry = json.loads(config_text.input_value())["mcpServers"]["lingshu"]
+        page.locator(".pr select").select_option("fields")
+        expect(config_text).to_be_hidden()
+        fields = page.locator(".pr-field input")
+        values = ["lingshu", entry["command"], *entry["args"]]
+        expect(fields).to_have_count(len(values))
+        for row, value in enumerate(values):
+            expect(fields.nth(row)).to_have_value(value)
+            assert not fields.nth(row).is_editable()
+        check_view("fields")
         page.locator(".pr select").select_option("toml")
+        expect(fields).to_have_count(0)
+        expect(config_text).to_be_visible()
         expect(page.locator(".pr textarea")).to_have_value(re.compile(r"\[mcp_servers\.lingshu\]"))
         check_view("connect")
         for name in ("atlas", "diary", "library", "contacts", "search", "planner", "episodes", "life",
@@ -170,7 +188,7 @@ def main():
     parser.add_argument("--output", type=Path)
     out = parser.parse_args().output
     with sync_playwright() as pw, TemporaryDirectory() as tmp:
-        browser = pw.chromium.launch()
+        browser = pw.chromium.launch(args=CPU_BROWSER)
         try:
             for width in (1366, 390):
                 exercise(browser, Path(tmp) / str(width), width, out)

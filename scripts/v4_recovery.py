@@ -2,7 +2,6 @@
 import argparse
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 from shutil import copytree
 import subprocess
@@ -11,6 +10,10 @@ from tempfile import TemporaryDirectory
 from lingshu.adapters.instance import open_instance
 from lingshu.persona import Persona
 
+if __package__:
+    from .v4_qa import sandbox
+else:
+    from v4_qa import sandbox
 
 def main():
     """功能名：检查回退。适用条件：仅合成实例及两个独立程序目录。
@@ -25,10 +28,7 @@ def main():
     with TemporaryDirectory(prefix="灵枢 更新 ") as tmp:
         root = Path(tmp)/"数据"
         bad = Path(tmp)/"更新"
-        env = {k: v for k, v in os.environ.items() if k.upper() in
-               {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "PATHEXT", "COMSPEC"}}
-        env.update(PATH=str(Path(env["SYSTEMROOT"])/"System32"), TEMP=tmp, TMP=tmp, HOME=tmp,
-                   USERPROFILE=tmp, LOCALAPPDATA=tmp, APPDATA=tmp)
+        env = sandbox(tmp)
 
         def invoke(folder, code, *options):
             """功能名：启动指定版本。适用条件：已指定沙盒路径。
@@ -53,12 +53,17 @@ def main():
         manifest.write_text(json.dumps(dict(json.loads(version), schema="future")), encoding="utf8")
         invoke(bad, 12)
         manifest.write_bytes(version)
+        guide = bad/"先读我.txt"
+        original = guide.read_bytes()
+        guide.write_bytes(b"mismatched instructions")
+        invoke(bad, 12)
+        guide.write_bytes(original)
         (bad/"_internal/lingshu/studio/persona.js").write_bytes(b"incomplete")
         invoke(bad, 12)
         assert fingerprint == {p: sha256(p.read_bytes()).digest() for p in root.rglob("*") if p.is_file()}
         invoke(old, 0)
         assert Persona(open_instance(root)).dashboard() == before
-        print("PASS incompatible schema, damaged asset, untouched instance, previous program reopened")
+        print("PASS incompatible schema, mismatched guide, damaged asset, untouched instance, previous program reopened")
 
 
 if __name__ == "__main__":

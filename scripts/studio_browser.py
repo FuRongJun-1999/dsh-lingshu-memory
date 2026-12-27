@@ -30,7 +30,12 @@ class BrowserTests(unittest.TestCase):
         pw = sync_playwright().start()
         cls.addClassCleanup(pw.stop)
         cls.browser = pw.chromium.launch(
-            channel=os.environ.get("LINGSHU_BROWSER_CHANNEL") or None
+            channel=os.environ.get("LINGSHU_BROWSER_CHANNEL") or None,
+            # 隔离安装的 wheel 用 -I 验收，不从源码树导入辅助模块。
+            args=["--disable-gpu", "--disable-gpu-compositing", "--disable-gpu-rasterization",
+                  "--disable-accelerated-video-decode", "--disable-accelerated-video-encode",
+                  "--disable-webgl", "--disable-webgpu", "--disable-software-rasterizer",
+                  "--disable-features=Vulkan,WebGPU", "--disable-background-networking"],
         )
         cls.addClassCleanup(cls.browser.close)
 
