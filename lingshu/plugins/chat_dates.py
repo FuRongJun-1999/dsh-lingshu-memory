@@ -10,6 +10,7 @@ from datetime import date, timedelta
 
 from framework.date_hint import date_hint
 
+from ._chat_terms import _PERSON
 from ._negation import DIRECT_DENIAL
 
 # 由宿主提供纯历法换算。整数参数依次为普通农历年、月、日。
@@ -128,6 +129,12 @@ def _resolve(match: re.Match, origin: date) -> tuple[date, float] | None:
 
 
 _SENTENCE_END = re.compile(r"[。！？!?；;\n]")
+_REQUEST = ("提醒我", "请提醒我", "请你提醒我")
+# 只匹配完整动作到原话末尾。“到期末”“到站台”不能截成“到期”“到站”。
+_DATED_ACTION = re.compile(
+    r"到(?:站|期(?:续费|缴费)?|医院复(?:查|诊)|图书馆还书|"
+    rf"(?:火?车站|地铁站|机场)接(?:人|机|站|{_PERSON.pattern}))[。！!]?\s*"
+)
 _NOTIFY = re.compile(
     r"记得提醒|提醒我|到时.{0,4}提|替我记|你记一下|帮我记|给我记|你记着|别忘了|别忘记|记牢|提我一|记个事|叫醒"
 )
@@ -214,7 +221,7 @@ def _replaced(user: str, end: int) -> bool:
 def _mentions(user: str, origin: date, assistant: str = "") -> tuple[Mention, ...]:
     """功能名：为原话建立日历候选。
     适用条件：可读且仍符合用途的单轮对话。
-    子功能：核对跨句相对提醒与改期，排除已替换日期和超出支持范围的连续“下”字。
+    子功能：核对跨句相对提醒与改期，区分完整到期、到站和到场动作与区间起点。
     不适用条件：不确认约定，不登记提醒，不处理外部操作或自动通知。
     """
     best = {}
@@ -242,10 +249,11 @@ def _mentions(user: str, origin: date, assistant: str = "") -> tuple[Mention, ..
         # “上星期五出差。提醒我明天面试”中，历史限定只管前一句。
         # 仅放开明确提醒的相对时标，保留月日的历法歧义和整轮取消检查。
         date_prefix = before
-        if (m["tom"] or m["days"] or m["week"]) and _SENTENCE_END.search(before):
+        relative = m["tom"] or m["days"] or m["week"]
+        if relative and _SENTENCE_END.search(before):
             left = _SENTENCE_END.split(before)[-1].strip()
             # 新句须直接请求提醒。有引号时仍按原来范围检查，避免将引文当作新约。
-            direct = left in ("提醒我", "请提醒我", "请你提醒我") or (
+            direct = left in _REQUEST or (
                 not left and re.match(r" *(?:上午|下午|中午|晚上)?请?提醒我去", after)
             )
             if (
@@ -259,7 +267,14 @@ def _mentions(user: str, origin: date, assistant: str = "") -> tuple[Mention, ..
             date_prefix,
         ):
             continue
-        if re.match("前[一二两三四五六七八九十0-9]|(之后|以后)才|[到至]", after):
+        if re.match("前[一二两三四五六七八九十0-9]|(之后|以后)才|至", after):
+            continue
+        # “明天到后天”仍是区间。核对完整前缀，避免把引文或上句的权重带入新候选。
+        if after.startswith("到") and not (
+            relative
+            and _DATED_ACTION.fullmatch(user, b)
+            and user[:a].strip() in _REQUEST
+        ):
             continue
         if (
             not _MOVED.search(before)
