@@ -8,7 +8,12 @@ from tempfile import TemporaryDirectory
 from lingshu.adapters.instance import open_instance
 from lingshu.persona import Persona
 
-PROBE = """
+if __package__:
+    from .v4_qa import dsh_env
+else:
+    from v4_qa import dsh_env
+
+BASE = """
 import {createRequire} from "node:module";
 import {pathToFileURL} from "node:url";
 import {join} from "node:path";
@@ -23,6 +28,9 @@ const {Client} = await local("@modelcontextprotocol/client");
 const {StdioClientTransport} = await local("@modelcontextprotocol/client/stdio");
 const host = new McpClientHost(new Context());
 const names = ["identity","recall","remember","memory_status","forget","reflect","update_memory"].sort();
+"""
+
+PROBE = BASE + """
 const {lingshu} = JSON.parse(execFileSync(exe, ["--instance", root, "--init", "--print-config", "mcpServers"],
   {encoding:"utf-8",windowsHide:true})).mcpServers;
 const config = host.validate({...lingshu,serverName:"lingshu",transport:"stdio"}, ["lingshu"]);
@@ -43,27 +51,7 @@ try {
 """
 
 
-NATIVE = """
-import {readFileSync} from "node:fs";
-const state = JSON.parse(readFileSync(0, "utf8"));
-const {lingshu} = JSON.parse(execFileSync(exe, ["--instance", root, "--print-config", "mcpServers"],
-  {encoding:"utf-8",windowsHide:true})).mcpServers;
-const config = host.validate({...lingshu,serverName:"lingshu",transport:"stdio"}, ["lingshu"]);
-const ctx = new Context();
-const tools = new Map();
-ctx.provide("tools");
-ctx.set("tools", {register(def) { tools.set(def.name,def); return ()=>tools.delete(def.name); }});
-const bridge = new McpClientHost(ctx);
-const instance = bridge.mount(config);
-try {
-  await instance.ready;
-  assert.equal(tools.size,7);
-  const invoke = async (name,args={})=>{
-    const tool = tools.get("mcp__lingshu__"+name);
-    const reply = await tool.execute(args,{signal:AbortSignal.timeout(8000)});
-    return JSON.parse(reply.content[0].text);
-  };
-
+STEPS = """
   const current = await invoke("memory_status");
   assert.equal(current.mode, state.phase==="full" ? "full" : "ask");
   if(state.phase==="ask"){
@@ -92,14 +80,59 @@ try {
     const independent = await invoke("identity",{task:"会场"});
     assert.deepEqual((await invoke("recall",{query:"雨天",conversation:independent.conversation,cross:true})).items,[]);
   }
+"""
+
+NATIVE = BASE + """
+import {readFileSync} from "node:fs";
+const state = JSON.parse(readFileSync(0, "utf8"));
+const {lingshu} = JSON.parse(execFileSync(exe, ["--instance", root, "--print-config", "mcpServers"],
+  {encoding:"utf-8",windowsHide:true})).mcpServers;
+const config = host.validate({...lingshu,serverName:"lingshu",transport:"stdio"}, ["lingshu"]);
+const ctx = new Context();
+const tools = new Map();
+ctx.provide("tools");
+ctx.set("tools", {register(def) { tools.set(def.name,def); return ()=>tools.delete(def.name); }});
+const bridge = new McpClientHost(ctx);
+const instance = bridge.mount(config);
+try {
+  await instance.ready;
+  assert.equal(tools.size,7);
+  const invoke = async (name,args={})=>{
+    const tool = tools.get("mcp__lingshu__"+name);
+    const reply = await tool.execute(args,{signal:AbortSignal.timeout(8000)});
+    return JSON.parse(reply.content[0].text);
+  };
+
+""" + STEPS + """
 } finally { await instance.dispose(); }
 assert.equal(tools.size,0);
 process.stdout.write(JSON.stringify(state));
 """
 
 
-def native(args, folder):
-    """功能名：用 DSH 原生工具调用验证两个合成实例。适用条件：独立测试目录及已安装客户端。
+SDK = BASE + """
+import {readFileSync} from "node:fs";
+const state = JSON.parse(readFileSync(0, "utf8"));
+const {lingshu} = JSON.parse(execFileSync(exe, ["--instance", root, "--print-config", "mcpServers"],
+  {encoding:"utf-8",windowsHide:true})).mcpServers;
+const client = new Client({name:"lingshu-matrix",version:"1"}, {capabilities:{}});
+await client.connect(new StdioClientTransport(lingshu));
+try {
+  assert.deepEqual((await client.listTools()).tools.map(t=>t.name).sort(),names);
+  const invoke = async (name,args={})=>{
+    const response = await client.callTool({name,arguments:args});
+    const value = JSON.parse(response.content[0].text);
+    if (response.isError) throw new Error(value.reason);
+    return value;
+  };
+""" + STEPS + """
+} finally { await client.close(); }
+process.stdout.write(JSON.stringify(state));
+"""
+
+
+def exercise(args, folder, label, code):
+    """功能名：用 DSH 原生工具或 JS SDK验证两个合成实例。适用条件：独立测试目录及已安装客户端。
     子功能：临时收集实际注册的定义，逐阶段复连、批准、撤权、核对跨查及断开。
     不适用条件：不加载真实宿主账户、对话记录或模型服务。
     """
@@ -107,21 +140,21 @@ def native(args, folder):
     other = folder / "B"
     owner = Persona(open_instance(main, create=True))
     open_instance(other, create=True)
-    code = PROBE.partition("const {lingshu}")[0] + NATIVE
+    env = dsh_env(folder, args.node.resolve(), 0)
     state = {}
     for phase in ("ask", "full", "revoked", "independent"):
         root = other if phase == "independent" else main
         result = subprocess.run([args.node.resolve(), "--input-type=module", "-e", code,
                                  args.client_root.resolve(), args.bundle.resolve() / "lingshu-mcp.exe", root],
                                 input=json.dumps(dict(state, phase=phase)), stdout=subprocess.PIPE, cwd=folder,
-                                encoding="utf8", timeout=35, check=True)
+                                encoding="utf8", env=env, timeout=35, check=True)
         state = json.loads(result.stdout)
         if phase == "ask":
             owner.batch(owner.dashboard()["pending"], True)
             owner.switch("full", 0)
         elif phase == "full":
             owner.switch("ask", 1)
-        print("PASS DSH client", phase)
+        print("PASS", label, phase)
 
 
 if __name__ == "__main__":
@@ -131,6 +164,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with TemporaryDirectory(prefix="灵枢 主机联验 ") as tmp:
         subprocess.run([args.node.resolve(), "--input-type=module", "-e", PROBE, args.client_root.resolve(),
-                        args.bundle.resolve() / "lingshu-mcp.exe", tmp], cwd=tmp, timeout=40, check=True)
-    with TemporaryDirectory(prefix="灵枢 原生工具 ") as tmp:
-        native(args, Path(tmp))
+                        args.bundle.resolve() / "lingshu-mcp.exe", Path(tmp)/"probe"], cwd=tmp,
+                       env=dsh_env(Path(tmp), args.node.resolve(), 0), timeout=40, check=True)
+    for label, program in (("DSH client", NATIVE), ("JS SDK", SDK)):
+        with TemporaryDirectory(prefix="灵枢 原生工具 ") as tmp:
+            exercise(args, Path(tmp), label, program)

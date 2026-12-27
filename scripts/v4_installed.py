@@ -16,7 +16,7 @@ if __package__:
 else:
     from v4_qa import CPU_BROWSER, sandbox
 
-async def run(entry, page, env):
+async def run(entry, second, page, env):
     """功能名：验证打包服务。适用条件：已启动同版合成工作台。
     子功能：实连两次并从浏览器批准、切换和交叉查询。不适用条件：不操作日常应用。
     """
@@ -30,6 +30,14 @@ async def run(entry, page, env):
         result = await client.call_tool(name, data)
         assert not result.is_error, result.content
         return json.loads(result.content[0].text)
+
+    async def reject(name, why, **data):
+        """功能名：核验明确拒绝。适用条件：隔离的标准客户端。
+        子功能：同时检查协议错误标志和业务原因。不适用条件：不把断开当作拒绝。
+        """
+        result = await client.call_tool(name, data)
+        assert result.is_error
+        assert json.loads(result.content[0].text) == dict(status="rejected", reason=why)
 
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
         await client.initialize()
@@ -54,9 +62,47 @@ async def run(entry, page, env):
         assert not (await call("recall", conversation=other, query="仅本次", cross=True))["items"]
         assert (await call("recall", conversation=other, query="雨天约定"))["items"][0]["id"] == request["id"]
         assert (await call("recall", conversation=handle, query="仅本次"))["items"]
+        another = (await call("identity", task="外场"))["conversation"]
+        assert not (await call("recall", conversation=another, query="雨天约定"))["items"]
+        shared = await call("recall", conversation=another, query="雨天约定", cross=True)
+        assert shared["items"][0]["task"] == "跨进程"
+        assert not (await call("recall", conversation=another, query="仅本次", cross=True))["items"]
         await page.locator("[data-v4=ask]").click()
         await expect(page.locator("[data-v4=ask]")).to_be_disabled()
         assert (await call("forget", conversation=other, target=request["id"]))["status"] == "pending"
+        first_id = (await call("memory_status"))["persona"]
+        await page.locator("#rail [data-desk=more]").click()
+        await page.locator("#desk-more [data-id=plugin]").click()
+        pause = page.locator("[data-action=pause]")
+        await pause.click()
+        await expect(pause).to_contain_text("恢复记忆")
+        await reject("identity", "paused", task="新工作")
+        await reject("recall", "paused", conversation=handle, query="雨天约定")
+        await reject("remember", "paused", conversation=handle, title="暂停", content="禁止写入")
+        await pause.click()
+        await expect(pause).to_contain_text("暂停记忆")
+        diary = page.locator("[data-enable=diary]")
+        for enabled in (False, True):
+            previous = await diary.element_handle()
+            await diary.click()
+            await previous.wait_for_element_state("hidden")
+            assert await diary.is_checked() == enabled
+            rows = (await call("recall", conversation=handle, query="雨天约定"))["items"]
+            if enabled:
+                assert rows[0]["id"] == request["id"]
+            else:
+                assert not rows
+                await reject("remember", "disabled", conversation=handle, title="停用", content="禁止写入")
+        print("PASS cross-work, ask restored, pause/resume, disable/restore on live stdio")
+    independent = StdioServerParameters(**second, env=env)
+    async with stdio_client(independent) as streams, ClientSession(*streams) as client:
+        await client.initialize()
+        assert (await call("memory_status"))["persona"] != first_id
+        stale = await client.call_tool("identity", dict(conversation=handle))
+        assert stale.is_error and json.loads(stale.content[0].text)["status"] == "rejected"
+        independent_id = (await call("identity", task="跨进程"))["conversation"]
+        assert not (await call("recall", conversation=independent_id, query="雨天约定", cross=True))["items"]
+        print("PASS separate persona, foreign handle refused")
 
 
 async def main():
@@ -110,7 +156,7 @@ async def main():
                     await client.initialize()
                     assert len((await client.list_tools()).tools) == 7
                 await page.locator("#rail [data-id=persona]").click()
-                await run(copied, page, env)
+                await run(copied, entry, page, env)
                 await browser.close()
         finally:
             studio.stdin.close()

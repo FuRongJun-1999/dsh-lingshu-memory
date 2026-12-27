@@ -69,6 +69,28 @@ class TransitionTests(TestCase):
         with self.assertRaises(Rejected):
             move.protected_current(recovered, t.m, t.a["id"])
 
+    def test_protected_handover_stays_restricted(self):
+        """功能名：核对受限交接原文迁入。适用条件：同一旧账户中的两位持有人。
+        子功能：查验迁前版本、迁后受众、跨工作隔离与旧授权撤回。不适用条件：不把受限交接公开成普通记忆。
+        """
+        case, outsider = self.shared()
+        t = case.t
+        row = t.m.submit("add", scope="self:lin", token="handover", part="diary",
+                         title="会场交接单", content="检查入口并转交备用门卡")
+        store = self.create(t.home, "lin")
+        _, item, version = move.protected_current(store, t.m, row["id"])
+        self.assertEqual((item["content"], version), ("检查入口并转交备用门卡", row["version"]))
+        with self.assertRaises(Rejected):
+            move.protected_current(store, outsider, row["id"])
+        persona = Persona(store)
+        persona.switch("full", 0)
+        who = persona.agent("identity", dict(task="会场交接单"))["conversation"]
+        result = persona.agent("recall", dict(conversation=who, query="备用门卡", cross=True))
+        self.assertFalse(result["items"])
+        t.revoke()
+        with self.assertRaises(Rejected):
+            move.protected_current(store, t.m, row["id"])
+
     def test_shared_versions_withdrawn_not_public(self):
         """功能名：核对共库受众和撤回。适用条件：受限原文与个人记录同题。
         子功能：逐笔对照隔离表、个人原话和原始撤回，完全访问也不得检索。不适用条件：不开放审批旁路。

@@ -39,7 +39,8 @@ const connect = Socket.prototype.connect;
 Socket.prototype.connect = function (...args) {
   const first = Array.isArray(args[0]) ? args[0][0] : args[0];
   const opts = typeof first === 'object' ? first : {port:first, host:args[1]};
-  if (!opts.path && !(opts.host === '127.0.0.1' && Number(opts.port) === PORT)) {
+  const pipe = typeof opts.path === 'string' && opts.port == null;
+  if (!pipe && !(opts.host === '127.0.0.1' && Number(opts.port) === PORT)) {
     return this.destroy(new Error('offline fixture only'));
   }
   return connect.apply(this, args);

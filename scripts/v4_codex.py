@@ -2,7 +2,6 @@
 import argparse
 from pathlib import Path
 import json
-import os
 import queue
 import subprocess
 from tempfile import TemporaryDirectory
@@ -23,7 +22,7 @@ def exercise(executable, tmp, bundle=None):
     子功能：写临时连接配置、起本机应用服务、跨线程比对工具。不适用条件：不使用日常登录或访问外部模型。
     """
     env = sandbox(tmp)
-    env.update(CODEX_HOME=str(tmp), PATH=os.environ["PATH"])
+    env.update(CODEX_HOME=str(tmp))
     root = tmp / "试用"
     owner = Persona(open_instance(root, create=True))
     config = '''model_provider = "offline"
@@ -126,6 +125,8 @@ enabled = false
         assert tool(second, "recall", conversation=c, query="雨天", cross=True)["items"][0]["task"] == "庭院"
         owner.switch("ask", 1)
         assert tool(first, "memory_status")["mode"] == "ask"
+        assert tool(first, "remember", conversation=a, title="权限收回后", content="仅为待办")["status"] == "pending"
+        assert not tool(second, "recall", conversation=b, query="权限收回后")["items"]
         other = tool(second, "identity", task="庭院", server="second")["conversation"]
         assert not tool(second, "recall", conversation=other, query="雨天", cross=True, server="second")["items"]
         assert tool(second, "memory_status", server="second")["persona"] != owner.store.scope.owner

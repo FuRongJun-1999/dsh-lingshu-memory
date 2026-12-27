@@ -1,10 +1,11 @@
 """跨工作台、请求重放和字节预算对照。"""
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from lingshu.adapters.instance import open_instance
-from lingshu.kernel import Rejected
+from lingshu.kernel import Engine, Horizon, Query, Rejected
 from lingshu.kernel.ledger import canonical
 from lingshu.persona import Persona
 from lingshu.studio.session import Session
@@ -59,6 +60,32 @@ class ControlTests(TestCase):
                                             condition="雨雪", basis=[rid]))
         self.desk.request(dict(op="configure", paused=False, enabled=active, config=self.desk.config))
         self.assertEqual(self.host.agent("recall", lookup)["items"][0]["id"], rid)
+
+    def test_chinese_terms_and_task_gaps(self):
+        """功能名：对照新旧检索的中文分词和任务缺口。适用条件：同一账本，先单工作再添加其它工作。
+        子功能：比较原排序、预算不足、完全无匹配及跨工作私有数据。不适用条件：不通过扩大范围填满结果。
+        """
+        self.host.switch("full", 0)
+        for title, body in (("临时会场", "在Ｃ区北门等候，遇雨改到大厅"),
+                            ("北门", "确认等候时间"), ("图书借阅", "周二归还")):
+            self.host.agent("remember", dict(conversation=self.who, title=title, content=body))
+        engine = Engine(self.host.store, self.host.store.scope, self.host.engine.registry)
+        now = datetime.now(UTC)
+        for phrase in ("北门", "北门等候", "Ｃ区", "c区", "遇雨", "图书借阅"):
+            with self.subTest(phrase=phrase):
+                old = engine.search("diary", Query(phrase, 8, 262144, inspect=True), Horizon(now, now))
+                new = self.host.agent("recall", dict(conversation=self.who, query=phrase))
+                self.assertTrue(old.hits)
+                self.assertEqual([h.document.id for h in old.hits], [r["id"] for r in new["items"]])
+        other = self.host.agent("identity", dict(task="独立项目"))["conversation"]
+        self.host.agent("remember", dict(conversation=other, title="验收口令", content="隐含甲", area="session"))
+        self.host.agent("remember", dict(conversation=other, title="验收口令", content="丁" * 600))
+        ask = dict(conversation=self.who, query="验收口令")
+        self.assertEqual(self.host.agent("recall", ask), dict(status="unknown", items=[], truncated=False))
+        self.assertEqual(self.host.agent("recall", dict(ask, cross=True, budget=256)),
+                         dict(status="budget", items=[], truncated=True))
+        returned = self.host.agent("recall", dict(ask, cross=True))
+        self.assertEqual([r["content"] for r in returned["items"]], ["丁" * 600])
 
     def test_retry_and_final_envelope(self):
         """功能名：验证提交重连及最终字节开销。适用条件：待审、保存和重放。

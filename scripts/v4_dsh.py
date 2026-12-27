@@ -78,6 +78,60 @@ class LocalReply(BaseHTTPRequestHandler):
             self.send_error(400)
 
 
+def extended(page, chat, checkpoint, sample):
+    """功能名：复核真实宿主的工作边界和撤权。适用条件：同一测试实例首条已批准。
+    子功能：跨工作显式取证、私有记录隔离、旧待办不自动批准。不适用条件：不访问历史窗口或切换日常设置。
+    """
+    def steps(task, calls):
+        """功能名：组织固定协议回合。适用条件：所有参数属于本次合成聊天。
+        子功能：仅用本会话返回值传递身份。不适用条件：不将标识输入宿主消息。
+        """
+        def next_call(results):
+            """功能名：响应当前一步。适用条件：单一顺序回话。
+            子功能：用真实工具回执连接后续操作。不适用条件：不推断模型决策。
+            """
+            if not results:
+                return "identity", dict(task=task)
+            if len(results) > len(calls):
+                return None, "已检查" + str(len(calls)) + "项"
+            name, args = calls[len(results)-1]
+            return name, dict(args, conversation=results[0]["conversation"])
+        return next_call
+
+    page.locator("#rail [data-id=persona]").click()
+    page.locator("[data-v4=full]").click()
+    expect(page.locator("[data-v4=full]")).to_be_disabled()
+    _, private = chat("会场工作。这条只在当前会话记录，值为蓝牌。", steps("会场", [
+        ("remember", dict(title="通行凭证", content="蓝牌", area="session")),
+        ("recall", dict(query="通行凭证"))]))
+    assert private[1]["status"] == "saved" and private[2]["items"][0]["content"] == "蓝牌"
+    _, checks = chat("接待工作。先查本工作雨天约定，再明确跨工作查雨天和通行凭证。", steps("接待", [
+        ("recall", dict(query="雨天")), ("recall", dict(query="雨天", cross=True)),
+        ("recall", dict(query="通行凭证", cross=True))]))
+    assert not checks[1]["items"] and not checks[3]["items"]
+    item, = checks[2]["items"]
+    assert item["content"] == sample and item["task"] == "会场"
+    checkpoint("full access, scoped read, explicit cross-work with source, private note withheld")
+    page.locator("[data-v4=ask]").click()
+    expect(page.locator("[data-v4=ask]")).to_be_disabled()
+    _, after = chat("会场工作。请记住设备交接需要复核。", steps("会场", [
+        ("remember", dict(title="设备交接", content="需复核")), ("recall", dict(query="设备交接"))]))
+    assert after[1]["status"] == "pending" and not after[2]["items"]
+    page.locator("[data-v4=full]").click()
+    expect(page.locator("[data-v4=full]")).to_be_disabled()
+    page.locator("#rail [data-id=inbox]").click()
+    expect(page.locator(".pr-card")).to_contain_text("设备交接")
+    page.locator("[data-v4=deny]").click()
+    expect(page.locator(".pr-card")).to_have_count(0)
+    _, denied = chat("会场工作。核对被拒的设备交接事项。", steps("会场", [
+        ("recall", dict(query="设备交接"))]))
+    assert not denied[1]["items"]
+    page.locator("#rail [data-id=persona]").click()
+    page.locator("[data-v4=ask]").click()
+    expect(page.locator("[data-v4=ask]")).to_be_disabled()
+    checkpoint("revoked, no back approval, denial confirmed in sixth chat")
+
+
 def drive(args, folder, host):
     """功能名：创建一次性真实宿主。适用条件：本机已安装 DSH、Node 和浏览器。
     子功能：由试用包复制单份服务配置，启动各个全新会话。不适用条件：不读取日常配置和凭据。
@@ -192,6 +246,8 @@ def drive(args, folder, host):
             assert elapsed < 300
             print("PASS DSH", "Web" if args.web else "headless", "2 sessions, first recall in",
                   round(elapsed, 2), "s, synthetic responder")
+            if args.extended:
+                extended(page, chat, checkpoint, sample)
     finally:
         studio.stdin.close()
         assert studio.wait(timeout=15) == 0
@@ -205,6 +261,7 @@ def main():
     for key in ("node", "dsh", "zip"):
         parser.add_argument(key, type=lambda p: Path(p).resolve())
     parser.add_argument("--web", action="store_true", help="通过空白 DSH 网页实际添加服务并发送对话")
+    parser.add_argument("--extended", action="store_true", help="接着复核跨工作、私有记忆和撤权")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="灵枢 DSH ") as tmp, ThreadingHTTPServer(("127.0.0.1", 0), LocalReply) as host:
         Thread(target=host.serve_forever, daemon=True).start()

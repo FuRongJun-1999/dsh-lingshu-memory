@@ -7,6 +7,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from time import sleep
+import tomllib
 from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,7 +30,10 @@ def source_id():
     """
     inputs = [ROOT / name for name in ("scripts/windows_trial.py", "scripts/v4_windows.py",
                                         "docs/V4_TRIAL.md", "LICENSE", "pyproject.toml")]
-    inputs.extend(p for p in (ROOT / "lingshu").rglob("*") if p.suffix in {".py", ".html", ".css", ".js"})
+    modules = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["tool"]["setuptools"]["py-modules"]
+    inputs.extend(ROOT / (module.replace(".", "/") + ".py") for module in modules)
+    inputs.append(ROOT / "framework/__init__.py")
+    inputs.extend(p for p in (ROOT / "lingshu").rglob("*") if p.suffix in {".py", ".html", ".css", ".js", ".mjs"})
     index = {p.relative_to(ROOT).as_posix(): sha256(p.read_bytes()).hexdigest() for p in inputs}
     return sha256(json.dumps(index, sort_keys=True).encode()).hexdigest()
 

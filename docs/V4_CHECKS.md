@@ -222,3 +222,17 @@
 - 复跑命令　在构建环境执行 `python -m scripts.v4_windows 新目录`。测试环境安装 MCP SDK、Playwright Chromium、psutil。依次运行 `python -m scripts.v4_bundle_check 包.zip`、`python -m scripts.v4_installed 解压目录`、`python -m scripts.v4_recovery 解压目录 --previous 前一试用包目录`、`python -m scripts.v4_dsh Node路径 DSH安装根目录 包.zip --web`，去掉 `--web` 另跑 headless。
 - 实测结果　构建临时文件占用改为有限重试。修正截图变量遮蔽和换窗时阻塞页面的等待方式后复跑。核对 1163 个文件、许可证和随包说明。Tk 默认入口、两次重开、批准与重连联验 6.34 秒。篡改版本、说明或页面时两个入口均以 12 拒绝，实例逐文件摘要未变，旧试用程序可重开。空白 DSH Web 使用逐项复制并实点测试连接，发现七工具，批准前查不到、批准后换窗取回随机值 12.41 秒。另起 headless 10.48 秒。
 - 未覆盖　按本轮确认，使用同一台 Windows 的全新 DSH 环境，未测独立裸机或真人用时。软件包进程 PATH 只留 System32，宿主另加 Node。脚本解压并触发打包的 Tk 按钮，接管浏览器打开和剪贴板，Web 表单由自动化填写，headless 自动转入连接配置。浏览器禁用 GPU，全程只用合成资料及固定协议应答，无模型调用。未测签名、杀毒软件放行与真实资料切换。
+
+## P10.1 新旧功能逐项对照
+
+- 版本环境　2026-12-28，在 `99e0663` 上增补回归夹具。改造前基线 `fe10db8` 独立导出，候选打包源码摘要 `6347048408a244f136100ea076b66983d6e6f79e82bfd897ff1fa6340ab3cc1c`。Windows 10、Python 3.12.10、Ubuntu 22.04 临时 Python 3.11.0rc1，浏览器关闭 GPU。
+- 复跑命令　先单跑 `python scripts/studio_browser.py BrowserTests.test_add_two_alternatives BrowserTests.test_archive_keeps_evidence_and_challenge_keeps_other_route -v`，再去掉用例名。运行 `python -m scripts.v4_matrix --baseline 旧源码`、`python -m unittest discover -s tests -p "test_v4_*.py" -v`、`python scripts/check_all.py`、`python -I scripts/verify_shadow_archive.py`、`python -m scripts.verify_studio_sources`、`node --test --test-concurrency=1 tests/dsh_session.test.mjs`、`python -m scripts.v4_browser`、`python -m scripts.v4_installed 解压目录`。在 Linux 补跑 Windows 跳过的 5 项。独立安装同树 wheel 后按 `.github/workflows/spec.yml` 顺序运行阅读至热度、原 MCP 及 Codex 离线专项。
+- 实测结果　原两例单跑及整套 183 项通过。13 道总检查全过，Windows 1882 项中 1877 通过、5 项 POSIX 跳过，在 Ubuntu 补验 5/5。V4 专项 Windows 36/36。新旧各 40 个模块、543 项通过、3 项平台跳过，用例名和状态完全相同。[逐项对照](V4_BASELINE.md) 覆盖 F01–F45。新实例补齐事件重建 9 分支、长期热度、日历边界、中文检索、核对单例外、材料缺口和受限交接。首次定位管理入口遗漏「更多」，修正后实连验证暂停、禁用日记、恢复、撤权及旧连接。DSH 旧插件 68/68，原 wheel 专项 21 组通过，1366 与 390 像素无页面异常。
+- 未覆盖　F46 多机同步从未提供。Linux 临时环境缺 MCP SDK，单人格 35 通过 1 跳过，已在 Windows 实跑。封存实现另计 504 项中 491 通过、13 跳过。旧角色、发布、历史导入及自动日记按兼容入口回归，不将它们宣称为新增 AI 工具。不含生产断电、真实授权或用户数据迁移。
+
+## P10.2 同包宿主与连接权限
+
+- 版本环境　2026-12-28，Windows，ZIP `9b93009cfad6f10847ead6f454f1f0b8b840663ed5d5476a1d045afa38049227`，与 P10.1 的打包输入一致。Node 24.22.3、DSH 与原生客户端 0.3.0-rc.5、JS SDK 2.2.0、Python SDK 2.3.0、Codex CLI 0.177.4。
+- 复跑命令　依次执行 `python -m scripts.v4_dsh Node路径 DSH安装根目录 包.zip --web --extended`、`python -m scripts.v4_client Node路径 DSH安装根目录 解压目录`、`python -m scripts.v4_codex 程序路径 --bundle 解压目录`、去掉 `--web` 的 DSH 联验、`python -m scripts.v4_installed 解压目录`。
+- 实测结果　DSH Web 通过四次复制将服务加到空白宿主，实点测试连接共七工具。Web 和 headless 各六个新聊天，批准前不可见，新窗取回随机约定，分别 11.16、7.97 秒。完全访问下的私有内容留在原会话，跨工作明确查证才显示成果及出处。撤权后写入待批，再切回完全访问不追批，拒绝后未交付。原生客户端与 JS SDK 各四阶段，逐次重连并释放，拒绝另一人格的凭据。真实 Codex 应用服务两个临时线程和两个独立服务通过。Python SDK 跨进程重连、部件开关和异人格拒绝通过。
+- 未覆盖　DSH 仅固定协议应答，无推理。Codex 仅用临时目录调用应用服务的工具接口，无对话模型请求。未用日常账户，未覆盖其他版本的宿主界面、真实模型选取工具的准确率或操作系统用户之间的隔离。
