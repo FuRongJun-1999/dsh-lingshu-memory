@@ -288,7 +288,14 @@
 | 对象 | 实测结果 | 如何判断 |
 |---|---|---|
 | 主线 | 13 道检查通过。Windows 单元测试用时 280.312 秒，1885 项中 1880 通过、5 项平台跳过，Ubuntu 逐项补齐 5/5。 | 权限位、目录权限、原件与发布中断等平台项在支持的文件系统复测。 |
-| 专项与界面 | V4 专项 Windows 39/39。Ubuntu 38 通过，缺可选 MCP SDK 的一项已在 Windows 通过。宽 1366 及 390 的界面均无错误。DSH 会话 68/68。 | 重新验证批准、拒绝、订正、停用、跨查、私有范围、撤回和合成升级回退。专项属于主线，不能叠加。 |
+| 专项与界面 | V4 专项 Windows、Ubuntu 均通过 39/39。Ubuntu 的 SDK 补测过程见下。宽 1366 及 390 的界面均无错误。DSH 会话 68/68。 | 重新验证批准、拒绝、订正、停用、跨查、私有范围、撤回和合成升级回退。专项属于主线，不能叠加。 |
 | 旧功能 | [F01–F45](V4_BASELINE.md) 两侧各 543 通过、3 个相同的平台跳过，已在 Ubuntu 补验。安装后工作台 183/183，用时 142.579 秒，另通过 21 组兼容检查。 | 旧导入和专用工作流保留兼容路径。F46 多机同步从未提供。新入口未给 AI 增加人工审批工具。 |
 | 封存回归 | 固定 `823efd2b` 的 504 项中 Windows 491 通过、13 跳过。Windows 单独重现 8 项符号链接、4 项权限、1 项 ctime 跳过。对同摘要源码在 Ubuntu 临时目录以非特权用户补验 13/13。 | 用 `scripts.shadow_archive.snapshot` 验固定导出。在旧版 `test_cli`、`test_input_boundaries`、`test_mcp` 和 `test_status_matrix` 中选带 `skipTest` 或 `skipUnless` 的 13 个用例，分别用 `unittest -v` 执行。 |
 | 台账 | 主线 1885 加封存 504，按模块、类和用例名扣除重合 16 项，合计 2373。 | 重合项为 `test_layer_guard` 8、`test_migration_gate` 5、`test_storage_contract` 3。不同平台的补测和重复回归不再加总。 |
+
+### Ubuntu 的 MCP 补测
+
+- 版本环境　从 `0977f28` 导出到空目录，仅验收记录与 `a58a852` 不同。Ubuntu 22.04、临时 Python 3.11.0rc1、MCP SDK 2.3.0，非特权用户，未使用模型或 GPU。
+- 复跑命令　在该解释器自身的依赖目录安装项目声明的 MCP 可选依赖。先用 `python -I -c "from mcp.server.lowlevel import Server"` 确认隔离启动可导入，再运行 `python -X utf8 -B -m unittest discover -s tests -p 'test_v4*.py' -v`。对照组只把 SDK 放在 `PYTHONPATH`，用有无 `-I` 的解释器分别检查 `importlib.util.find_spec("mcp")`。
+- 实测结果　最初未装 SDK，38 项通过、1 项跳过。只放到 `PYTHONPATH` 时，父进程能找到 SDK，隔离子进程找不到，`test_v4_mcp.MCPTests.test_wire` 报连接关闭。改用临时解释器自己的依赖目录后，两次完整复跑均为 39/39，分别用时 17.275 和 16.550 秒。另跑 5 项平台补测均通过。保持原来的隔离参数，未修改工程代码。
+- 未覆盖　这里是标准流协议和配置等价性补测，未在 Ubuntu 运行 Windows 安装件。临时解释器记录有依赖的取消参数弃用提醒和合成测试目录的明文权限提示。
