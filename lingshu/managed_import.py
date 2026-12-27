@@ -790,7 +790,7 @@ def run(args):
 
 def main(argv=None):
     """功能名：受管迁入命令。适用条件：本地受信任操作员。
-    子功能：一次一份范围和持有人决定，区分同次落库核对和独立全量复验。
+    子功能：核对一份批准单，区分同次与独立复验，提示审计冲突与保管边界。
     不适用条件：网络服务、签发授权和直接接收模型指令。
     """
 
@@ -856,7 +856,15 @@ def main(argv=None):
                     help="整单提交后重新打开账本核对本次计划，不重扫外部副本",
                 )
     try:
-        result = run(parser.parse_args(argv))
+        args = parser.parse_args(argv)
+        result = run(args)
+        bucket = "candidates" if args.command == "draft-self" else "holds"
+        if result.get(bucket, {}).get("audit_identity"):
+            result["audit_identity_help"] = (
+                "核对原件头部与历次审计。仅审计有身份声明时，不能靠手填清单归入本人范围。"
+                "如已独立核实当前保管和阅读资格，可另评估单会话受限保管。"
+                "声明相互冲突时仍须暂缓。详见 docs/MANAGED_IMPORT.md。"
+            )
         print(json.dumps(result, ensure_ascii=True, sort_keys=True))
         return int(result["status"] in ("DEFER", "RECHECK", "NO_SELECTION")) * 2
     except (OSError, ValueError, OverflowError, KeyError, RuntimeError, TypeError):
