@@ -40,6 +40,7 @@
 | `tests/test_project_recall.py` | `test_whole_proof_and_byte_limit`、`test_hidden_path_and_alternative` | 删除一字节或归档唯一本地依据 | 不能拆散原件组，不能改取另一事项的原件 |
 | `tests/test_project_recall.py` | `test_bad_requests_and_partial_read`、`test_titles_require_opt_in_and_respect_scope` | 非法输入、标题边界、大项与小项组合 | 无效参数被拒，小项未被排挤，目录不越范围 |
 | `tests/test_project_recall.py` | `test_changed_snapshot`、`interrupt` | 读取最后一个部件后注入撤回 | 触发 `stale_snapshot`，不交付旧答案 |
+| `tests/test_project_recall.py` | `test_print_config_failure_stage` | 用两个空库对照三个配置格式的预算、范围和历史锚点 | 30 组中 9 组生成可解析配置，21 组拒绝且标准输出为空、错误不含私有值，原账本字节不变 |
 | `tests/test_project_recall.py` | `test_cards_have_evidence_rows` | 解析本表及五个新增模块中的函数和内部函数 | 检查注释四项非空、文档两项可定位。只保证记录结构 |
 
 ## 三　离线复跑

@@ -55,6 +55,74 @@ def ask(engine, *queries, **options):
 
 
 class ProjectRecallTests(unittest.TestCase):
+    def test_print_config_failure_stage(self):
+        """功能名：定位配置生成在哪一步停止。
+        适用条件：合成个人库、确定范围与原锚点，模拟支持的 SDK 版本。
+        子功能：核对三种配置、预算边界、错误范围及异库锚点，失败不输出配置或私有值。
+        不适用条件：证明真实宿主加载、恢复历史或通过认证。
+        """
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        import json
+        import tempfile
+        import tomllib
+
+        from lingshu import codex_mcp
+        from lingshu.adapters.journal import FileStore
+
+        with tempfile.TemporaryDirectory() as lab:
+            path = Path(lab) / "private-data"
+            scope = Scope("project-one", "reader-one")
+            head = FileStore(path, scope, create=True).read().head
+            other = FileStore(Path(lab) / "other", Scope("b", "c"), create=True).read().head
+            self.assertNotEqual(head, other)
+            before = (path / "journal.json").read_bytes()
+            for fmt, parse, key in (
+                ("toml", tomllib.loads, "mcp_servers"),
+                ("mcpServers", json.loads, "mcpServers"),
+                ("vscode", json.loads, "servers"),
+            ):
+                for opts, message in (
+                    ([], ""),
+                    (["--bytes", "256"], ""),
+                    (["--bytes", "65536"], ""),
+                    (["--bytes", "255"], "--bytes"),
+                    (["--bytes", "65537"], "--bytes"),
+                    (["--event", " "], "--event"),
+                    (["--evidence-pack", "--bytes", "1023"], "1024"),
+                    (["--project", "wrong-project"], "--project"),
+                    (["--owner", "someone"], "--owner"),
+                    (["--checkpoint", other], "保留原 --checkpoint"),
+                ):
+                    argv = [
+                        "config", "--print-config", "--format", fmt,
+                        "--workspace", str(path), "--event", "private-event",
+                        "--project", "project-one", "--owner", "reader-one",
+                        "--checkpoint", head, *opts,
+                    ]
+                    out, err = StringIO(), StringIO()
+                    with (
+                        self.subTest(fmt=fmt, options=opts),
+                        patch("sys.argv", argv),
+                        patch.object(codex_mcp, "version", return_value="2.4.1"),
+                        redirect_stdout(out),
+                        redirect_stderr(err),
+                    ):
+                        if message:
+                            with self.assertRaises(SystemExit) as raised:
+                                codex_mcp.main()
+                            self.assertEqual(raised.exception.code, 2)
+                            self.assertFalse(out.getvalue())
+                            self.assertIn(message, err.getvalue().splitlines()[-1])
+                            for value in (head, other, "private-event", str(path),
+                                          "wrong-project", "someone"):
+                                self.assertNotIn(value, err.getvalue())
+                        else:
+                            self.assertEqual(codex_mcp.main(), 0)
+                            server, = parse(out.getvalue())[key].values()
+                            self.assertIn(head, server["args"])
+                    self.assertEqual((path / "journal.json").read_bytes(), before)
+
     def test_scope_time_and_ambiguity(self):
         """功能名：同名时不误用别的项目或随意挑选。
         适用条件：异事项、到期和同名记录同时存在。
