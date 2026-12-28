@@ -19,6 +19,15 @@ function recent(rows) {
     ${icon('right',16)}</button>`).join('');
 }
 
+/** 功能名：提供单项编辑操作。适用条件：可修改的待批原件或人物卡。
+ * 子功能：修改过字段时可直接还原原申请。不适用条件：还原不得发起任何审批或存储请求。 */
+function editActions(inactive) {
+  return `<div class="pr-bar">
+    <button class="btn primary" data-v4="edit" ${inactive?'disabled':''}>保存修改并批准</button>
+    <button type="button" class="btn" data-restore-draft hidden>还原修改</button>
+  </div>`;
+}
+
 /** 功能名：预览新人物卡。适用条件：本机待批申请已通过人物页字段校验。
  * 子功能：分别展示姓名、备注、别名和保存位置，允许批准前编辑。不适用条件：不新增普通联系人记录或覆盖同名人物。 */
 function personDraft(d, inactive) {
@@ -30,7 +39,7 @@ function personDraft(d, inactive) {
       <label>姓名或代称<input name="name" required maxlength="48" value="${h(d.name)}"></label>
       <label>备注（选填）<input name="caption" maxlength="64" value="${h(d.caption || '')}"></label>
       <label>别名（每行一个，最多 12 个）<textarea name="aliases" maxlength="640">${h((d.aliases || []).join('\n'))}</textarea></label>
-      <button class="btn primary" data-v4="edit" ${inactive?'disabled':''}>保存修改并批准</button>
+      ${editActions(inactive)}
     </details>`;
 }
 
@@ -52,7 +61,7 @@ function card(row,n) {
       <details><summary>修改后批准</summary>
         <input aria-label="修改标题" maxlength="96" value="${h(d.title)}">
         <textarea aria-label="修改正文" maxlength="16000">${h(d.content)}</textarea>
-        <button class="btn primary" data-v4="edit" ${row.inactive?'disabled':''}>保存修改并批准</button>
+        ${editActions(row.inactive)}
       </details>`}
     ${d.merge ? `<p>合并后将同时撤回下列 ${d.merge.length} 条旧笔记。原件和历史仍保留。</p>` : ''}
     ${row.sources.map(s => `<details><summary>${d.merge?'合并撤回':'依据'} · ${h(s.title)}</summary><p>${h(s.content)}</p><small>${h(s.id)}</small></details>`).join('')}
@@ -81,6 +90,12 @@ function showPending(root, pending) {
   root.querySelector('.pr-empty').hidden = !!pending.length;
 }
 
+/** 功能名：判断本项是否有未保存改动。适用条件：当前待批卡片。
+ * 子功能：对照初次填入的申请内容，忽略选择框。不适用条件：不比较别的卡片。 */
+function draftChanged(row) {
+  return [...row.querySelectorAll('details input, details textarea')].some(field => field.value !== field.defaultValue);
+}
+
 /** 功能名：读取持有人正在修改的字段。适用条件：单项点按保存修改并批准。
  * 子功能：人物卡按行拆分别名，普通提案读取题文。不适用条件：不能修改记录类型、编号或工作归属。 */
 function draftEdits(row) {
@@ -101,12 +116,12 @@ async function decide(root, button, api, notice) {
   const chosen = row ? [row] : [...root.querySelectorAll('[data-row]')].filter(x => x.querySelector('input:checked'));
   if (!chosen.length || chosen.length > 100) return notice('请勾选 1 到 100 项');
   if (cmd === 'accept' || cmd === 'many') {
-    const edited = chosen.find(x => [...x.querySelectorAll('details input, details textarea')]
-      .some(field => field.value !== field.defaultValue));
+    const edited = chosen.find(draftChanged);
     if (edited) {
       edited.querySelector('details').open = true;
+      edited.querySelector('[data-restore-draft]').hidden = false;
       edited.querySelector('[data-v4=edit]').focus();
-      return notice('这项有未保存的修改。请点「保存修改并批准」，或先还原修改。');
+      return notice('这项有未保存的修改。请点「保存修改并批准」或「还原修改」。');
     }
   }
   const items = chosen.map(x => ({
@@ -143,7 +158,7 @@ async function decide(root, button, api, notice) {
 }
 
 /** 功能名：让待批数量和列表自动跟上助手。适用条件：未暂停的单人格工作台正在查看今天。
- * 子功能：其他页面只查数量，待批页按版本查变化，回到前台立即检查，离页取消定时和监听。
+ * 子功能：待批页按版本刷新，保留编辑并可逐项还原。回到前台立即检查，离页取消定时和监听。
  * 不适用条件：不重试写操作，不让旧回复覆盖审批结果或其他页面。 */
 export function watchApprovals({main, page, api, active, notice, load, fail}) {
   const root = page === 'inbox' ? document.createElement('div') : null;
@@ -159,9 +174,23 @@ export function watchApprovals({main, page, api, active, notice, load, fail}) {
       <div class="pr-list"></div><p class="pr-empty" hidden>暂无待处理的变更。</p>`;
     main.append(root);
     root.querySelector('[data-refresh]').onclick = () => refresh(true);
+    root.oninput = event => {
+      const row = event.target.closest('[data-row]');
+      const restore = row?.querySelector('[data-restore-draft]');
+      if (restore) restore.hidden = !draftChanged(row);
+    };
     root.onclick = async event => {
+      if (!active() || root.hasAttribute('aria-busy')) return;
+      const restore = event.target.closest('[data-restore-draft]');
+      if (restore) {
+        const fields = restore.closest('details').querySelectorAll('input, textarea');
+        for (const field of fields) field.value = field.defaultValue;
+        restore.hidden = true;
+        fields[0].focus();
+        return;
+      }
       const button = event.target.closest('[data-v4]');
-      if (!button || !active() || root.hasAttribute('aria-busy')) return;
+      if (!button) return;
       generation++;
       root.setAttribute('aria-busy','true');
       try {

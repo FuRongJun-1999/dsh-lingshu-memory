@@ -19,7 +19,7 @@ from scripts.v4_safety_dsh import connector
 
 def exercise(args, browser, folder, width):
     """功能名：联动 DSH 与工作台。适用条件：每次运行新建专用目录和两端连接。
-    子功能：检查取消后的自动刷新、保留编辑、人物卡、联系人提示和单次人类决定。
+    子功能：检查取消后的刷新、保留和还原单项编辑、人物卡、联系人提示和单次人类决定。
     不适用条件：只操作本进程创建的合成申请，不读取个人工作台或启动模型。
     """
     with ExitStack() as stack:
@@ -83,9 +83,33 @@ def exercise(args, browser, folder, width):
             for name in ("沈青", "古籍修复师", "青师傅、小沈"):
                 expect(draft).to_contain_text(name)
             draft.locator("summary").click()
-            draft.locator("[name=caption]").fill("古籍修复与装帧")
-            draft.locator("[name=aliases]").fill("青师傅\n装帧师")
+            reset = draft.get_by_role("button", name="还原修改", exact=True)
+            expect(reset).to_be_hidden()
+            draft.locator("[name=name]").fill("误填姓名")
+            draft.locator("[name=caption]").fill("误填备注")
+            draft.locator("[name=aliases]").fill("误填别名")
             draft.locator("input[type=checkbox]").check()
+            note = cards.filter(has_text="集合点")
+            note.locator("summary").click()
+            note.get_by_label("修改标题").fill("仅供检验")
+            note.get_by_label("修改正文").fill("本项不能被别的按钮覆盖")
+            expect(reset).to_be_visible()
+            reset.click()
+            expect(reset).to_be_hidden()
+            expect(draft.locator("[name=name]")).to_have_value("沈青")
+            expect(draft.locator("[name=caption]")).to_have_value("古籍修复师")
+            expect(draft.locator("[name=aliases]")).to_have_value("青师傅\n小沈")
+            expect(draft.locator("input[type=checkbox]")).to_be_checked()
+            expect(note.get_by_label("修改正文")).to_have_value("本项不能被别的按钮覆盖")
+            draft.locator("[name=caption]").fill("古籍修复与装帧")
+            note.get_by_role("button", name="还原修改", exact=True).click()
+            expect(note.get_by_label("修改标题")).to_have_value(wrong["title"])
+            expect(note.get_by_label("修改正文")).to_have_value(wrong["content"])
+            expect(draft.locator("[name=caption]")).to_have_value("古籍修复与装帧")
+            assert owner.pending()["count"] == 2 and not owner.dashboard()["records"]
+            print("PASS", width, "reset one edit, original fields restored, other draft and selection preserved, no decision")
+            draft.locator("[name=aliases]").fill("青师傅\n装帧师")
+            expect(reset).to_be_visible()
             assert call("forget", conversation=who, target=a["id"], pending_only=True)["status"] == "cancelled"
             expect(cards).to_have_count(1)
             expect(badge).to_have_text("1")
@@ -97,6 +121,7 @@ def exercise(args, browser, folder, width):
             page.locator("[data-v4=many]").click()
             expect(draft.locator("[data-v4=edit]")).to_be_focused()
             assert owner.pending()["count"] == 1
+            expect(draft.get_by_role("button", name="还原修改", exact=True)).to_be_visible()
             capture("person-edit")
             draft.locator("[data-v4=edit]").click()
             expect(cards).to_have_count(0)

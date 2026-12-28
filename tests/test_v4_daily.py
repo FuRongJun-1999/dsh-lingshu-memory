@@ -203,7 +203,8 @@ class DailyTests(TestCase):
         子功能：检验错误码、字段、中文示例、合法标识和已有目录的范围冲突。不适用条件：不自动修改原标识。
         """
         workspace = self.root / "old"
-        workspace.mkdir()
+        # 单独核对 CLI 错误回执。宽权限目录的独立提醒由 test_posix_permissions_are_advisory 覆盖。
+        workspace.mkdir(mode=0o700)
         for field, bad in (("project", "读书会测评"), ("project", "-wrong"), ("owner", "中文用户"),
                            ("owner", "a" * 97)):
             result = subprocess.run([sys.executable, "-B", "-X", "utf8", "-m", "lingshu", "init", "--workspace",
