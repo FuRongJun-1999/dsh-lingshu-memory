@@ -4,8 +4,10 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from hashlib import sha256
 import json
 from pathlib import Path
+from shutil import copytree
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -13,7 +15,7 @@ from lingshu.adapters.connection import configuration
 from lingshu.adapters.instance import open_instance
 from lingshu.kernel import Change, Note
 from lingshu.persona import Persona
-from scripts.v4_qa import dsh_env
+from scripts.v4_qa import dsh_env, sandbox
 
 BRIDGE = r"""
 import {createRequire} from 'node:module';
@@ -21,7 +23,7 @@ import {pathToFileURL} from 'node:url';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 import assert from 'node:assert/strict';
-const [dir, raw] = process.argv.slice(1);
+const [dir, raw, scenario] = process.argv.slice(1);
 const installed = createRequire(join(dir,'package.json'));
 const local = name => import(pathToFileURL(installed.resolve(name)));
 const {Context} = await local('@deepseek-ai/cordis');
@@ -41,20 +43,26 @@ if (mod.McpClientHost) {
 const send = value=>process.stdout.write(JSON.stringify(value)+'\n');
 const timeout = setTimeout(()=>process.exit(90),60000);
 try {
-  await live.ready;
-  const names=['identity','memory_status','recall','remember','update_memory','reflect','forget'];
-  assert.deepEqual([...tools.keys()].sort(),names.map(n=>'mcp__lingshu__'+n).sort());
-  send({ready:true});
-  for await (const line of createInterface({input:process.stdin,terminal:false,crlfDelay:Infinity})){
-    const [name, args] = JSON.parse(line);
-    try {
-      const tool = tools.get('mcp__lingshu__'+name);
-      const reply = await tool.execute(args,{signal:AbortSignal.timeout(12000)});
-      send(JSON.parse(reply.content[0].text));
-    } catch (error) {
-      const r=JSON.parse(error.message);
-      assert.ok(r.status==='rejected' || r.status==='invalid_request');
-      send(r);
+  if (scenario === 'refusal') {
+    await live.ready.catch(() => undefined);
+    assert.equal(tools.size,0);
+    send({ready:false});
+  } else {
+    await live.ready;
+    const names=['identity','memory_status','recall','remember','update_memory','reflect','forget'];
+    assert.deepEqual([...tools.keys()].sort(),names.map(n=>'mcp__lingshu__'+n).sort());
+    send({ready:true});
+    for await (const line of createInterface({input:process.stdin,terminal:false,crlfDelay:Infinity})){
+      const [name, args] = JSON.parse(line);
+      try {
+        const tool = tools.get('mcp__lingshu__'+name);
+        const reply = await tool.execute(args,{signal:AbortSignal.timeout(12000)});
+        send(JSON.parse(reply.content[0].text));
+      } catch (error) {
+        const r=JSON.parse(error.message);
+        assert.ok(r.status==='rejected' || r.status==='invalid_request');
+        send(r);
+      }
     }
   }
 } finally { await live.dispose(); clearTimeout(timeout); }
@@ -63,7 +71,7 @@ assert.equal(tools.size,0);
 
 
 @contextmanager
-def connector(args, root: Path, entry=None):
+def connector(args, root: Path, entry=None, *, refusal=False):
     """功能名：隔离挂载七个实际 DSH 工具。适用条件：提供已装好的宿主目录。
     子功能：选用源码或已解压的服务程序，通过管道顺序收发，退出时销毁测试主目录。
     不适用条件：不加载日常配置、联网、记录会话值或自动批准。
@@ -74,7 +82,8 @@ def connector(args, root: Path, entry=None):
             entry = {"command": str(args.bundle / "lingshu-mcp.exe"), "args": ["--instance", str(root)]}
     with TemporaryDirectory(prefix="dsh-client-") as folder:
         env = dsh_env(Path(folder), args.node, 0)
-        proc = subprocess.Popen([args.node, "--input-type=module", "-e", BRIDGE, args.client, json.dumps(entry)],
+        scenario = "refusal" if refusal else "normal"
+        proc = subprocess.Popen([args.node, "--input-type=module", "-e", BRIDGE, args.client, json.dumps(entry), scenario],
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=folder, encoding="utf8",
                                 env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
@@ -87,8 +96,8 @@ def connector(args, root: Path, entry=None):
             return json.loads(proc.stdout.readline())
 
         try:
-            assert json.loads(proc.stdout.readline()) == {"ready": True}
-            yield call
+            assert json.loads(proc.stdout.readline()) == {"ready": not refusal}
+            yield None if refusal else call
         finally:
             proc.stdin.close()
             try:
@@ -223,6 +232,41 @@ def matching(args, root: Path) -> None:
     print("PASS #306 matching, choice, pending, approved, same title, limit=1, dispute and restore, private, cross, restart")
 
 
+def inventory(args, folder):
+    """功能名：通过 Windows 安装件核对残留与恢复。适用条件：提供已核对的解压目录。
+    子功能：在独立副本挂载，加入普通文本后核对两个进程拒绝及 DSH 无工具，再移除文本重接。
+    不适用条件：不运行来源不明的程序，不修改原安装件或日常资料。
+    """
+    bundle = copytree(args.bundle, folder / "程序")
+    root = folder / "合成实例"
+    owner = Persona(open_instance(root, create=True))
+    entry = {"command": str(bundle / "lingshu-mcp.exe"), "args": ["--instance", str(root)]}
+    with connector(args, root, entry) as call:
+        status = call("memory_status")
+        assert status["mode"] == "ask"
+    old = bundle / "_internal/上次解压的残留.txt"
+    old.write_text("普通文本", encoding="utf8")
+
+    def snapshot():
+        """功能名：比较本次实例的全部原文件。适用条件：进程已退出。
+        子功能：按路径、内容摘要核对。不适用条件：不跟踪访问时间。
+        """
+        return {p.relative_to(root): sha256(p.read_bytes()).digest() for p in root.rglob("*") if p.is_file()}
+
+    before = snapshot()
+    for exe, flags in (("灵枢.exe", ["--self-test"]), ("lingshu-mcp.exe", entry["args"])):
+        result = subprocess.run([bundle / exe, *flags], cwd=folder, env=sandbox(folder), timeout=30,
+                                input=b"", capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        assert result.returncode == 12 and not result.stdout
+    with connector(args, root, entry, refusal=True) as call:
+        assert call is None
+    assert snapshot() == before and owner.dashboard()["mode"] == "ask"
+    old.unlink()
+    with connector(args, root, entry) as call:
+        assert call("memory_status") == status
+    print("PASS #304 normal, extra text blocks GUI and stdio before use, DSH empty, files unchanged, clean reconnect")
+
+
 def main():
     """功能名：顺序执行选定用例。适用条件：本机已准备 DSH 和 Node。
     子功能：新建临时目录，逐组重置测试材料。不适用条件：不写宿主目录或复用真实实例。
@@ -231,11 +275,13 @@ def main():
     parser.add_argument("node", type=Path)
     parser.add_argument("client", type=Path)
     parser.add_argument("--bundle", type=Path)
-    parser.add_argument("--issue", choices=["303", "306"])
+    parser.add_argument("--issue", choices=["303", "306", "304"])
     args = parser.parse_args()
     args.node, args.client = args.node.resolve(strict=True), args.client.resolve(strict=True)
     if args.bundle:
         args.bundle = args.bundle.resolve(strict=True)
+    elif args.issue == "304":
+        parser.error("#304 需要 --bundle 指定解压目录")
     manifest = args.client / "node_modules/@deepseek-ai/dsh-mcp-client/package.json"
     print("DSH client", json.loads(manifest.read_text(encoding="utf8"))["version"],
           "bundle" if args.bundle else "source", flush=True)
@@ -244,6 +290,8 @@ def main():
             credentials(args, Path(folder) / "session")
         if args.issue in (None, "306"):
             matching(args, Path(folder) / "jobs")
+        if args.bundle and args.issue in (None, "304"):
+            inventory(args, Path(folder) / "inventory")
 
 
 if __name__ == "__main__":

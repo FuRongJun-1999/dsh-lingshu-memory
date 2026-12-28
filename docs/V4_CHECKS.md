@@ -1,5 +1,12 @@
 # V4 逐项实测与接续
 
+## P8.3 P11.3 工程 #304 解压残留
+
+- 版本环境　Windows 独立打包环境 Python 3.12.10、PyInstaller 6.22.3、MCP SDK 2.3.0，接 `543b36c`。中间测试包摘要 `ded2b312995fc99e122d284fb62a2cb76d084e27b112fa55386fa2299255d5f4`。
+- 复跑命令　`python -X utf8 -B -m unittest discover -s tests -p test_v4_release.py`、`python -X utf8 -B -m scripts.v4_windows <新目录>`、`python -X utf8 -B -m scripts.v4_bundle_check <ZIP>`，逐个宿主执行 `python -X utf8 -B -m scripts.v4_safety_dsh <Node> <DSH目录> --issue 304 --bundle <解压目录>`。
+- 实测结果　旧检查在两个新用例中失败。修订后发行回归 12 项通过，清单 1,167 件与 ZIP 一致。三版 DSH 客户端均正常接入，隔离副本加入无害残留文本后两个启动程序均返回 12，工具数为零，实例文件逐字节未变，清除该测试文本后重接成功。另核对错版、缺件、重解析点、重复键、大小写、路径别名与只改程序和清单但配对摘要不符。
+- 未覆盖　未签名。运行时配对只能发现残留和不一致，不能证明本机整包或所有清单都未被替换。这里的中间包未对外分发，最终安装件待 #302 后重建。
+
 ## P2.1 P2.2 P2.3 P3.1 P3.3 P4.3 P5.1 P7.3 工程 #306 续接与核对
 
 - 版本环境　Windows Python 3.12.10，接 `57df011`。三版 DSH MCP 客户端同 #303，独立临时目录，合成工作名与笔记。

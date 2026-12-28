@@ -130,8 +130,18 @@ class ReleaseTests(unittest.TestCase):
             trial_release.check_versions(root, VERSION)
 
     def test_bundle_refuses_same_schema_different_build(self):
+        """功能名：验证基线与旧版。适用条件：合成安装包。
+        子功能：先排除错版再校验原包。不适用条件：不执行二进制。
+        """
+        root, files, manifest = self.bundle()
+        info = dict(format=1, schema=PROJECT, files=files)
+        for data in (info, dict(info, version="1.0.9")):
+            manifest.write_text(json.dumps(data), encoding="utf8")
+            self.assertFalse(windows_trial.compatible(root))
+
+    def bundle(self):
         """功能名：防止解压错配。适用条件：同一资料结构的多个程序包。
-        子功能：文件内容全对时仍拒绝旧版号和缺失版本。不适用条件：不验证代码签名。
+        子功能：按实际字节建立一份当前版本的清单，先检查正常路径。不适用条件：不验证代码签名。
         """
         root = Path(self.enterContext(TemporaryDirectory()))
         files = {}
@@ -139,15 +149,72 @@ class ReleaseTests(unittest.TestCase):
                      "LICENSE.txt", "_internal/lingshu/studio/index.html", "_internal/lingshu/studio/persona.js"):
             file = root / name
             file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_bytes(name.encode())
+            file.write_bytes(files["lingshu-mcp.exe"].encode() if name.endswith(".sha256") else name.encode())
             files[name] = sha256(file.read_bytes()).hexdigest()
-        info = dict(format=1, schema=PROJECT, files=files)
         manifest = root / "_internal/bundle.json"
-        for data in (info, dict(info, version="1.0.9")):
-            manifest.write_text(json.dumps(data), encoding="utf8")
-            self.assertFalse(windows_trial.compatible(root))
-        manifest.write_text(json.dumps(dict(info, version=VERSION)), encoding="utf8")
+        info = dict(format=1, version=VERSION, schema=PROJECT, files=files)
+        manifest.write_text(json.dumps(info), encoding="utf8")
         self.assertTrue(windows_trial.compatible(root))
+        return root, files, manifest
+
+    def test_extraction_requires_exact_inventory(self):
+        """功能名：核对真实解压目录。适用条件：有一份自洽的合成配对清单。
+        子功能：拒绝未登记文件、缺件、大小写错配、非规范路径、重复键或服务配对摘要变化。
+        不适用条件：不提供发行签名，也不运行样本。
+        """
+        root, files, manifest = self.bundle()
+        leftover = root / "_internal/旧版残留.txt"
+        leftover.write_text("旧版", encoding="utf8")
+        self.assertFalse(windows_trial.compatible(root))
+        leftover.unlink()
+        correct = manifest.read_text(encoding="utf8")
+        for name in ("_internal\\lingshu-mcp.sha256", "./LICENSE.txt", "license.txt",
+                     "_internal/../LICENSE.txt", "_internal/bundle.json", "unused"):
+            with self.subTest(name=name):
+                info = json.loads(correct)
+                info["files"][name] = files["LICENSE.txt"]
+                manifest.write_text(json.dumps(info), encoding="utf8")
+                self.assertFalse(windows_trial.compatible(root))
+        for bad in ('{"version": "1.0.9", ' + correct[1:], correct.replace('"format": 1', '"format": true')):
+            manifest.write_text(bad, encoding="utf8")
+            self.assertFalse(windows_trial.compatible(root))
+        manifest.write_text(correct, encoding="utf8")
+        self.assertTrue(windows_trial.compatible(root))
+        service = root / "lingshu-mcp.exe"
+        service.unlink()
+        self.assertFalse(windows_trial.compatible(root))
+        service.write_bytes(b"other test data")
+        manifest.write_text(correct.replace(files[service.name], sha256(service.read_bytes()).hexdigest()), encoding="utf8")
+        self.assertFalse(windows_trial.compatible(root))
+
+    def test_redirected_entries_never_count_as_package_files(self):
+        """功能名：拒绝重定向。适用条件：从根、内部目录、清单到普通文件。
+        子功能：跨平台模拟 Windows 重解析点，另查本机能建立的链接。不适用条件：不改真实安装目录。
+        """
+        import stat
+        from types import SimpleNamespace
+
+        root, _, manifest = self.bundle()
+        original = Path.lstat
+
+        def redirected(path):
+            """功能名：模拟文件系统重定向。适用条件：被选中的合成路径。
+            子功能：仅替换属性位。不适用条件：不创建系统挂载点。
+            """
+            info = original(path)
+            if path == chosen:
+                return SimpleNamespace(st_mode=info.st_mode, st_nlink=1,
+                                       st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            return info
+
+        for chosen in (root, root / "_internal", manifest, root / "LICENSE.txt"):
+            with self.subTest(target=chosen.name), patch.object(Path, "lstat", redirected):
+                self.assertFalse(windows_trial.compatible(root))
+        self.assertTrue(windows_trial.compatible(root))
+        if os.name != "nt":
+            alias = Path(self.enterContext(TemporaryDirectory())) / "link"
+            alias.symlink_to(root, target_is_directory=True)
+            self.assertFalse(windows_trial.compatible(alias))
 
 
 class PersonalUpgradeTests(unittest.TestCase):
