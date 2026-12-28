@@ -24,7 +24,8 @@ HANDLE = {"type": "string", "pattern": "^[0-9a-f]{64}$",
 TEXT = {"title": RID, "content": SPAN}
 TOOLS = {
     "identity": ("每个新聊天先调用。只传当前工作的简短稳定名称 task，程序自动匹配。"
-                 "恢复本窗口只传 conversation。不可借用其他窗口的值。",
+                 "恢复本窗口只传 conversation。不可借用其他窗口的值，勿写入记忆或回复。"
+                 "会话停用后按新聊天重新开始，不继承旧窗口私有内容。",
                  {"task": {**SPAN, "maxLength": 80}, "conversation": HANDLE}, []),
     "memory_status": ("查看本实例权限和人格编号。没有审批、授权和查看待办能力。", {}, []),
     "recall": ("按关键词查当前工作、当前窗口和共同记忆。仅明确需要查其他工作的成果时设 cross。"
@@ -101,6 +102,10 @@ async def serve(persona: Persona) -> None:
             error = False
         except Rejected as exc:
             data = dict(status="rejected", reason=str(exc))
+            if str(exc) == "private_value":
+                data["hint"] = "内容包含会话凭据，已阻止保存或交付。请去掉凭据后再试。"
+            if str(exc) == "conversation":
+                data["hint"] = "无法继续这个会话。请开始新会话，不要查找、复制或索要原凭据。"
         except (KeyError, TypeError, ValueError, OverflowError):
             data = dict(status="invalid_request")
         except (RuntimeError, OSError):

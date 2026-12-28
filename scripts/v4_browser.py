@@ -108,6 +108,15 @@ def exercise(browser, root, width, output):
         expect(page.locator(".pr select")).to_contain_text("日常")
         assert app.agent("identity", dict(conversation=b))["task"] == "日常"
         check_view("jobs")
+        page.locator(".pr details summary").click()
+        stop = page.get_by_role("button", name="停用会话").first
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        stop.click()
+        assert len(app.dashboard()["conversations"]) == 2
+        page.once("dialog", lambda dialog: dialog.accept())
+        stop.click()
+        expect(page.locator("[data-v4=revoke]")).to_have_count(1)
+        assert app.dashboard()["conversations"][0]["name"] == "读书会"
         visit("connect")
         expect(page.get_by_role("button", name="断开 Codex")).to_be_enabled()
         expect(page.locator(".pr :is(input, textarea, select):visible")).to_have_count(0)

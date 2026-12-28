@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from .adapters.assistant import setup
 from .adapters.connection import configuration
-from .adapters.identities import Context, correct_job, identity, resolve
+from .adapters.identities import Context, contains_handle, correct_job, identity, resolve, revoke
 from .adapters.instance import catalog
 from .kernel import Change, Engine, Horizon, Note, Rejected
 from .kernel.ledger import canonical, digest, loads
@@ -140,6 +140,9 @@ def _prepare(engine, who, action, data, now, rid=None):
         note = Note(rid, "library" if part == "self" else part, KINDS[part],
                     data["title"], body, event, now, rid, tags=tags, paths=paths, complete=False)
         change = Change("add", note=note)
+    if change.note:
+        with catalog(engine.store) as db:
+            check(not contains_handle(db, who.name, change.note.title, change.note.body), "private_value")
     changes = [change]
     for other in data.get("merge", []):
         check(other in view.live and assigned[other].allows(who, False)
@@ -337,7 +340,7 @@ class Persona:
 
     def local(self, command: str, data: dict):
         """功能名：处理本机工作台操作。适用条件：已核验来源和工作台会话标记。
-        子功能：分派开关、待批查询、审批、身份修正和本机助手接入。不适用条件：不接受任意方法、路径或启动命令。
+        子功能：分派开关、待批查询、审批、会话停用、身份修正和本机助手接入。不适用条件：不接受任意方法、路径或启动命令。
         """
         check(type(data) is dict, "arguments")
         if command == "dashboard" and not data:
@@ -354,6 +357,9 @@ class Persona:
             return self.switch(**data)
         if command == "batch":
             return self.batch(**data)
+        if command == "revoke" and set(data) == {"sid", "expected"}:
+            revoke(self.store, **data)
+            return {"status": "revoked"}
         if command == "correct":
             correct_job(self.store, **data)
             return {"status": "corrected"}
@@ -365,7 +371,7 @@ class Persona:
 
     def pending(self, since: str | None = None) -> dict:
         """功能名：刷新本机待批列表。适用条件：工作台已检查会话、配置和暂停状态。
-        子功能：侧栏只计数，列表按编号与草稿摘要检测等量替换，仅变化时取原文。
+        子功能：侧栏只计数，列表按编号、草稿摘要和会话有效性检查变化，只有变化时取原文。
         不适用条件：不按时间或数量推测内容相同，不产生批准或修改权限。
         """
         check(since is None or (type(since) is str and len(since) in (0, 64)), "arguments")
@@ -375,7 +381,9 @@ class Persona:
             with catalog(self.store) as db:
                 if since is None:
                     return dict(count=db.execute("SELECT COUNT(*) FROM requests WHERE state='pending'").fetchone()[0])
-                entries = db.execute("SELECT id,stamp FROM requests WHERE state='pending' ORDER BY created,rowid").fetchall()
+                entries = db.execute(
+                    "SELECT r.id,r.stamp,NOT EXISTS(SELECT 1 FROM conversations c WHERE c.id=r.sid AND c.job=r.job) "
+                    "FROM requests r WHERE state='pending' ORDER BY r.created,r.rowid").fetchall()
             version = digest(entries)
             result = dict(count=len(entries), version=version)
             if version != since:
@@ -388,10 +396,12 @@ class Persona:
         子功能：逐条核对草稿，按需读取现行原文和提炼依据。不适用条件：不能用卡片替代批准时的重验。
         """
         with catalog(self.store) as db:
-            rows = db.execute("SELECT r.id,r.stamp,j.name,r.area,r.action,r.draft FROM requests r "
+            rows = db.execute("SELECT r.id,r.stamp,j.name,r.area,r.action,r.draft,"
+                              "NOT EXISTS(SELECT 1 FROM conversations c WHERE c.id=r.sid AND c.job=r.job) "
+                              "FROM requests r "
                               "JOIN jobs j ON j.id=r.job WHERE state='pending' ORDER BY r.created,r.rowid").fetchall()
         pending = []
-        for rid, stamp, name, area, action, raw in rows:
+        for rid, stamp, name, area, action, raw, inactive in rows:
             data = loads(raw)
             check(digest([rid, data]) == stamp, "integrity")
             refs = data.get("basis", data.get("merge", []))
@@ -402,6 +412,7 @@ class Persona:
             old = live.get(data.get("target"))
             basis = [dict(id=k, title=live[k].title, content=live[k].body) for k in refs if k in live]
             pending.append(dict(id=rid, stamp=stamp, task=name, area=area, action=action, data=data,
+                                inactive=bool(inactive),
                                 before=dict(title=old.title, content=old.body) if old else None, sources=basis))
         return pending
 
@@ -419,7 +430,7 @@ class Persona:
                 jobs = [dict(sid=sid, job=job, name=name, reason=reason, created=at)
                         for sid, job, name, reason, at in db.execute(
                             "SELECT c.id,j.id,j.name,c.reason,c.created FROM conversations c "
-                            "JOIN jobs j ON c.job=j.id ORDER BY c.created DESC")]
+                            "JOIN jobs j ON c.job=j.id WHERE length(c.id)=64 ORDER BY c.created DESC")]
                 actors = dict(db.execute("SELECT id,actor FROM requests WHERE state='saved'"))
             # 没有本实例申请回执的历史原件可能来自旧助手，不能据此声称人工操作。
             check(all(actor in ("automatic", "approved", "edited") for actor in actors.values()), "integrity")

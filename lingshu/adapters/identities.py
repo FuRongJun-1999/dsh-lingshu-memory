@@ -12,6 +12,40 @@ from uuid import uuid4
 from ..kernel.model import check, text
 from .instance import catalog
 
+_PRIVATE = re.compile(r"(?=([a-f0-9]{64}))")
+_REVOKED = "revoked."
+
+
+def contains_handle(db, *fields: str) -> bool:
+    """功能名：识别混入文字的本实例会话凭据。适用条件：持有管理事务。
+    子功能：对可能的值核对在用及已停用摘要，含全角、大小写和相邻字符，保留普通文件摘要。
+    不适用条件：不猜其他实例的密钥，不把原值写入查询或日志。
+    """
+    known = None
+    for field in fields:
+        if len(field) < 64 and field.isascii():
+            continue
+        for candidate in _PRIVATE.finditer(unicodedata.normalize("NFKC", field).casefold()):
+            if known is None:
+                known = {row[0].removeprefix(_REVOKED) for row in db.execute("SELECT id FROM conversations")}
+            if sha256(candidate[1].encode("ascii")).hexdigest() in known:
+                return True
+    return False
+
+
+def revoke(store, sid: str, expected: str) -> None:
+    """功能名：本机停用所选窗口。适用条件：持有人点选并确认当前工作。
+    子功能：原子移出有效凭据集合，保留识别旧值的摘要、历史归属及审计，待批仍可拒绝。
+    不适用条件：不复活旧值，也不把原窗口的私有记忆交给新聊天。
+    """
+    check(type(sid) is str and re.fullmatch("[0-9a-f]{64}", sid) and type(expected) is str, "arguments")
+    with catalog(store, write=True) as db:
+        count = db.execute("UPDATE conversations SET id=? WHERE id=? AND job=?",
+                           (_REVOKED + sid, sid, expected)).rowcount
+        check(count == 1, "stale_snapshot")
+        db.execute("INSERT INTO decisions(action,ref,at) VALUES('revoke',?,?)",
+                   (sid, datetime.now(UTC).isoformat()))
+
 
 @dataclass(frozen=True)
 class Context:
@@ -37,6 +71,7 @@ def _match(db, task: str) -> tuple[str, str]:
     不适用条件：不按近似拼写合并不同编号项目。
     """
     name = _normalize(task)
+    check(not contains_handle(db, task), "private_value")
     jobs = db.execute("SELECT id,normalized FROM jobs ORDER BY id").fetchall()
     exact = [job for job, label in jobs if label == name]
     if exact:
@@ -60,6 +95,7 @@ def resolve(db, handle: str) -> Context:
     row = db.execute("SELECT c.id,j.id,j.name,c.reason FROM conversations c "
                      "JOIN jobs j ON c.job=j.id WHERE c.id=?", (sid,)).fetchone()
     check(row is not None, "conversation")
+    check(not contains_handle(db, row[2]), "private_value")
     return Context(*row)
 
 
@@ -85,6 +121,7 @@ def correct_job(store, sid: str, task: str, expected: str) -> None:
     子功能：重验旧归属、重新匹配并记回执，既存版本保留历史来源。
     不适用条件：不追改历史或继承待审写入。
     """
+    check(type(sid) is str and re.fullmatch("[0-9a-f]{64}", sid), "arguments")
     with catalog(store, write=True) as db:
         job, _ = _match(db, task)
         count = db.execute("UPDATE conversations SET job=?,reason='corrected' WHERE id=? AND job=?",

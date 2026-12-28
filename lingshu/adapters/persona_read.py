@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime
 from types import MappingProxyType
 from uuid import uuid4
 
-from .identities import Context, resolve
+from .identities import Context, contains_handle, resolve
 from .instance import catalog
 from ..kernel import Engine, Horizon, Query, Selection
 from ..kernel.ledger import canonical, digest
@@ -248,6 +248,9 @@ def recall(engine: Engine, conversation: str, query: str, *, cross: bool = False
         check(view is not None, "clarify")
         ids, pools = _within(search, view, assigned, who, cross, channel)
         pages, entries = _entries(search, view, pools, ids, assigned, query, limit)
+        # 旧安装件可能把会话凭据写成了普通原文。保持本机原件不变，整条不交给助手。
+        with catalog(store) as db:
+            entries = [row for row in entries if not contains_handle(db, canonical(row))]
         packet = _pack(entries, limit, budget, any(page.omitted for page in pages))
         output = packet["items"]
         search._certify(view, pages)

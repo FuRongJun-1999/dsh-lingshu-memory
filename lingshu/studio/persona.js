@@ -22,7 +22,8 @@ function recent(rows) {
  * 子功能：按请求号标记卡片，转义原版、新版和依据。不适用条件：序号只供显示，不能指定批准目标。 */
 function card(row,n) {
   const d = row.data;
-  return `<article class="pr-card" data-row="${h(row.id)}" data-stamp="${h(row.stamp)}">
+  return `<article class="pr-card" data-row="${h(row.id)}" data-stamp="${h(row.stamp)}" data-inactive="${!!row.inactive}">
+    ${row.inactive ? '<p role="status">这个会话已停用或更换工作，不能再批准这项申请。你可以拒绝它。</p>' : ''}
     <label><input type="checkbox" aria-label="选择第 ${n+1} 项"> ${actions[row.action]} · ${h(row.task)} · ${areas[row.area]}</label>
     ${row.before ? `<div class="pr-old">原文 · ${h(row.before.title)}<p>${h(row.before.content)}</p></div>` : ''}
     ${row.action === 'forget' ? '<p>撤回后不再交付这条记忆。</p>' :
@@ -32,11 +33,11 @@ function card(row,n) {
       <details><summary>修改后批准</summary>
         <input aria-label="修改标题" maxlength="96" value="${h(d.title)}">
         <textarea aria-label="修改正文" maxlength="16000">${h(d.content)}</textarea>
-        <button class="btn primary" data-v4="edit">保存修改并批准</button>
+        <button class="btn primary" data-v4="edit" ${row.inactive?'disabled':''}>保存修改并批准</button>
       </details>`}
     ${d.merge ? `<p>合并后将同时撤回下列 ${d.merge.length} 条旧笔记。原件和历史仍保留。</p>` : ''}
     ${row.sources.map(s => `<details><summary>${d.merge?'合并撤回':'依据'} · ${h(s.title)}</summary><p>${h(s.content)}</p><small>${h(s.id)}</small></details>`).join('')}
-    <div class="pr-actions"><button class="btn primary" data-v4="accept">批准</button>
+    <div class="pr-actions"><button class="btn primary" data-v4="accept" ${row.inactive?'disabled':''}>批准</button>
       <button class="btn" data-v4="deny">拒绝</button></div></article>`;
 }
 
@@ -44,9 +45,10 @@ function card(row,n) {
  * 子功能：移除已处理项，新项追加，保留同一草稿的输入、展开、光标和勾选。不适用条件：不把旧选择移给同位置的新提案。 */
 function showPending(root, pending) {
   const list = root.querySelector('.pr-list');
-  const rows = new Map(pending.map(x => [x.id, x.stamp]));
+  const rows = new Map(pending.map(x => [x.id, x]));
   for (const node of [...list.children]) {
-    if (rows.get(node.dataset.row) !== node.dataset.stamp) node.remove();
+    const item = rows.get(node.dataset.row);
+    if (item?.stamp !== node.dataset.stamp || String(!!item.inactive) !== node.dataset.inactive) node.remove();
     else rows.delete(node.dataset.row);
   }
   for (const item of pending) {
@@ -74,7 +76,8 @@ async function decide(root, button, api, notice) {
   const accept = ['accept','edit','many'].includes(cmd);
   const result = await api('instance',{command:'batch',input:{items,accept}});
   const blocked = result.filter(x => x.status === 'blocked');
-  if (blocked.length) notice(`${blocked.length} 项未处理，请核对版本、依据和归属`);
+  if (blocked.some(x => x.reason === 'private_value')) notice('内容里有会话凭据。请删除这段私密内容，再批准。');
+  else if (blocked.length) notice(`${blocked.length} 项未处理，请核对版本、依据和归属`);
   else if (result.some(x => x.status !== (accept ? 'saved' : 'rejected'))) notice('有项目已在其他窗口处理，列表已更新。');
 }
 
@@ -319,7 +322,7 @@ async function connect(root, request, notice, active) {
 }
 
 /** 功能名：挂载本机单人格控制页。适用条件：已有 Studio 临时会话，非历史日期。
- * 子功能：按页处理开关、工作归属和配置，退出后丢弃旧请求。
+ * 子功能：按页处理开关、归属、停用与配置，退出后丢弃旧请求。
  * 不适用条件：待批列表由独立的自动刷新入口管理。 */
 export async function mountPersona({main, page, api, notice, load, active}) {
   const root = document.createElement('div');
@@ -350,8 +353,10 @@ export async function mountPersona({main, page, api, notice, load, active}) {
     root.innerHTML = `<h1>工作身份</h1><p>会话按任务自动匹配。纠正仅影响后续记录，原有记忆保留出处。</p>
       <select aria-label="按工作筛选"><option value="">全部工作</option>${jobs.map(k=>`<option>${h(k)}</option>`).join('')}</select>
       <details><summary>会话与匹配依据 · ${conversations.length}</summary>
+      <p>会话凭据泄露时，请停用对应会话。新聊天会自动换用新凭据，旧聊天的私有内容仍由你保管。</p>
       ${conversations.map((item,n)=>`<div class="pr-bar" data-row="${n}"><span>${h(item.name)} · ${reasons[item.reason]}<small>${h(new Date(item.created).toLocaleString('zh-CN'))}</small></span>
-      <input value="${h(item.name)}" aria-label="调整工作" maxlength="80"><button class="btn" data-v4="correct">纠正</button></div>`).join('')}</details>
+      <input value="${h(item.name)}" aria-label="调整工作" maxlength="80"><button class="btn" data-v4="correct">纠正</button>
+      <button class="btn" data-v4="revoke">停用会话</button></div>`).join('')}</details>
       <h2>工作记录</h2><div class="pr-history">${recent(records)}</div>`;
     const picker = root.querySelector('select');
     picker.onchange = () => {
@@ -366,6 +371,11 @@ export async function mountPersona({main, page, api, notice, load, active}) {
     try {
       if (cmd === 'ask' || cmd === 'full') {
         await request('switch', {mode:cmd, expected:state.revision});
+      } else if (cmd === 'revoke') {
+        const who = conversations[+row.dataset.row];
+        if (!window.confirm(`停用「${who.name}」在 ${new Date(who.created).toLocaleString('zh-CN')} 开启的会话？旧凭据立即失效，已有记忆保留。未处理的申请只能拒绝。这个操作不能撤销。`)) return;
+        await request('revoke', {sid:who.sid, expected:who.job});
+        notice('会话已停用。请在助手里新开聊天。');
       } else if (cmd === 'correct') {
         const who = conversations[+row.dataset.row];
         await request('correct', {sid:who.sid, expected:who.job, task:row.querySelector('input').value});
