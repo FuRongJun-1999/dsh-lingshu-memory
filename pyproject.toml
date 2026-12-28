@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lingshu-memory"
-version = "1.0.9"
-description = "灵枢 1.0 本机版 · 本地记忆画布、日记、图书馆与联系人"
+version = "1.0.10"
+description = "灵枢本机版 · 单人格记忆工作台、标准 MCP 与本机批准"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -14,8 +14,8 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-mcp = ["mcp>=2.3,<3"]
-codex = ["mcp>=2.3,<3"]
+mcp = ["mcp>=2.3,<3", "PyYAML>=6.0.3,<7"]
+codex = ["mcp>=2.3,<3", "PyYAML>=6.0.3,<7"]
 host-auth = ["cryptography>=41,<52"]
 word-search = ["jieba==0.42.1"]
 isolated-memory = ["jsonschema>=4.18,<5", "rfc3339-validator>=0.1.4,<1"]
@@ -27,6 +27,7 @@ target-version = "py311"
 select = ["E9", "F63", "F7", "F82", "F401"]
 
 [project.scripts]
+lingshu-mcp = "lingshu.persona_mcp:main"
 lingshu = "lingshu.__main__:main"
 lingshu1 = "lingshu.__main__:main"
 
@@ -46,6 +47,7 @@ py-modules = [
 [tool.setuptools.package-data]
 "lingshu.adapters" = ["dsh_session.mjs", "dsh_plugin.mjs", "dsh_diary.mjs", "dsh_history.mjs", "dsh_host.mjs", "dsh_check.mjs"]
 "lingshu.studio" = [
+  "persona.js", "persona.css",
   "unified.html", "unified.css", "unified.js",
   "desk.css", "desk.js", "duty.js", "access.html", "access.js", "access-view.js", "access.css",
   "app.js", "managed.html", "managed.js", "managed-view.js", "managed.css", "transport.js", "pages.js", "panel-write.js", "record-list.js", "atlas.css", "atlas.js", "catalog.css", "catalog.js",

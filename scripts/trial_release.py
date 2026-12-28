@@ -76,7 +76,7 @@ def run(cwd: Path, *args: str) -> None:
 def portable(root: Path, wheel: Path, out: Path, tag: str) -> None:
     """功能名：从同次 wheel 生成 Windows 便携包。
     适用条件：Windows x64 构建环境有 Tk 和 PyInstaller。
-    子功能：提取已构建内容，核对全部页面资源，运行冻结程序自检后压缩。
+    子功能：从已核对的 wheel 组装双程序试用包，核对资源、程序自检和配对清单。
     不适用条件：不声称与历史发行的图标、签名或二进制逐字节一致。
     """
     if (
@@ -88,43 +88,30 @@ def portable(root: Path, wheel: Path, out: Path, tag: str) -> None:
     stage = root / "stage"
     with zipfile.ZipFile(wheel) as z:
         z.extractall(stage)
-    shutil.copyfile(root / "scripts/windows_trial.py", stage / "entry.py")
-    run(
-        stage,
-        "-m",
-        "PyInstaller",
-        "--onedir",
-        "--windowed",
-        "--noupx",
-        "--name",
-        "灵枢",
-        "--paths",
-        str(stage),
-        "--add-data",
-        "lingshu/studio:lingshu/studio",
-        "--log-level",
-        "WARN",
-        "entry.py",
-    )
-    tree = stage / "dist/灵枢"
+    for name in ("scripts/windows_trial.py", "scripts/v4_windows.py", "docs/V4_TRIAL.md",
+                 "pyproject.toml", "LICENSE"):
+        target = stage / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / name, target)
+    package = f"lingshu-{tag}-windows-x64"
+    built = stage / "windows"
+    run(stage, "scripts/v4_windows.py", str(built))
+    tree = built / package
     for src in (stage / "lingshu/studio").iterdir():
         if src.suffix in {".css", ".js", ".html"} and sha(src) != sha(
             tree / "_internal/lingshu/studio" / src.name
         ):
             raise RuntimeError("冻结的界面文件不一致")
-    subprocess.run(
-        [str(tree / "灵枢.exe"), "--self-test"],
-        cwd=tree,
-        shell=False,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-        check=True,
-        timeout=60,
-    )
-    name = f"lingshu-{tag}-windows-x64"
-    with zipfile.ZipFile(out / (name + ".zip"), "x", zipfile.ZIP_DEFLATED) as z:
-        for item in sorted(tree.rglob("*")):
-            if item.is_file():
-                z.write(item, name + "/" + item.relative_to(tree).as_posix())
+    for name, option in (("灵枢.exe", "--self-test"), ("灵枢.exe", "--v4-self-test"),
+                         ("lingshu-mcp.exe", "--version")):
+        check = subprocess.run([str(tree / name), option], cwd=tree, shell=False, capture_output=True,
+                               creationflags=subprocess.CREATE_NO_WINDOW, check=True, timeout=60)
+        if option == "--version" and check.stdout.strip() != f"lingshu-mcp {tag}".encode():
+            raise ValueError("配套服务版本不一致")
+    archive = built / (package + ".zip")
+    if sha(archive) + "  " + archive.name != archive.with_suffix(".sha256").read_text("utf8").strip():
+        raise ValueError("Windows 包摘要不匹配")
+    shutil.copyfile(archive, out / archive.name)
 
 
 def channel(version_id: str, requested: str | None) -> str:
@@ -223,10 +210,24 @@ def check_packages(root: Path, artifacts: Path, config: dict) -> Path:
     return wheel
 
 
+def check_versions(root: Path, tag: str) -> None:
+    """功能名：打包前核对同批版本。适用条件：从可信提交提取构建输入。
+    子功能：同时检查 Python 运行时、Windows 说明和 DSH 包清单，含不带 Windows 的构建。
+    不适用条件：不判断某个版本在远端是否已经发布。
+    """
+    runtime = (root / "lingshu/adapters/release.py").read_text("utf8").splitlines()
+    heading = (root / "docs/V4_TRIAL.md").read_text("utf8").splitlines()[0]
+    npm = json.loads((root / "scripts/dsh_npm/package.json").read_bytes())
+    wheels = [name for name in npm["files"] if name.endswith(".whl")]
+    if (f'VERSION = "{tag}"' not in runtime or tag not in heading.split() or npm["version"] != tag
+            or wheels != [f"lingshu_memory-{tag}-py3-none-any.whl"]):
+        raise ValueError("项目、运行时、DSH 包与试用指南版本不一致")
+
+
 def build(destination: Path, windows: bool, requested: str | None = None) -> str:
     """功能名：从选定提交生成本机资产和可审查记录。
     适用条件：可信、干净的 Git 检出，使用不存在的仓库外目标目录。
-    子功能：只取提交内的打包输入，生成源码包、wheel、可选 Windows 包、来源记录及清单。
+    子功能：从提交提取构建输入，先核对各入口版本，再生成安装件、来源记录及清单。
     不适用条件：不打包工作目录残留，不上传或签名，不重写已发布版本。
     """
     out = destination.resolve()
@@ -253,7 +254,10 @@ def build(destination: Path, windows: bool, requested: str | None = None) -> str
                 "pyproject.toml",
                 "LICENSE",
                 "README.md",
+                "scripts/dsh_npm/package.json",
                 "scripts/windows_trial.py",
+                "scripts/v4_windows.py",
+                "docs/V4_TRIAL.md",
             ],
             cwd=ROOT,
             shell=False,
@@ -264,6 +268,7 @@ def build(destination: Path, windows: bool, requested: str | None = None) -> str
         config = tomllib.loads((root / "pyproject.toml").read_text("utf8"))
         tag = config["project"]["version"]
         track = channel(tag, requested)
+        check_versions(root, tag)
         artifacts = root / "artifacts"
         artifacts.mkdir()
         run(

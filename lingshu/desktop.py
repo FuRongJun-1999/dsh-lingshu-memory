@@ -3,30 +3,45 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import sys
 import webbrowser
 from pathlib import Path
 from threading import Thread
 
+from .adapters.release import VERSION
+from .adapters import quick_upgrade, transition
+from .adapters.connection import default_home
+from .adapters.instance import open_instance
+from .adapters.startup import storage_hint
 from .adapters.journal import LOCAL_SCOPE, local_store
+from .persona import Persona
 from .kernel import Rejected
 from .kernel.model import check
 from .studio.server import Studio
 from .studio.session import Session
 
-TITLE = "灵枢 1.0.9 · 本机版"
+TITLE = f"灵枢 {VERSION} · 单人格试用版"
 SCOPE = LOCAL_SCOPE
 FALLBACK = "未能启动图形窗口。可在终端运行 python -m lingshu studio --open 进入练习。"
 
 
 def session_for(mode: str, folder: str | Path | None = None) -> Session:
     """功能名：为桌面选择练习会话或文件会话。
-    适用条件：练习不带路径，打开和新建需要用户明确选择目录。
-    子功能：练习在内存初始化，其余交给本机账本适配器后装配工作台。
+    适用条件：练习不带路径，单人格默认使用本机目录，也可选择独立目录。
+    子功能：空目录建立实例，已有目录校验后打开，兼容入口保持独立。
     不适用条件：不启动浏览器或监听端口，不为宿主工具授予读取资格。
     """
     if mode == "practice" and folder is None:
         return Session.practice()
+    if mode in ("instance", "new_instance", "open_instance"):
+        check(folder is not None or mode == "instance", "selection")
+        root = default_home() if folder is None else Path(folder)
+        create = mode == "new_instance" or (
+            mode == "instance" and (not root.exists() or root.is_dir() and not any(root.iterdir()))
+        )
+        store = open_instance(root, create=create)
+        return Session(store, persona=Persona(store))
     check(mode in ("create", "open") and folder is not None, "selection")
     return Session(local_store(folder, create=mode == "create"))
 
@@ -73,7 +88,7 @@ class LocalStudio:
 
 def _message(error):
     """功能名：给出可操作的开库提示。适用条件：桌面启动遇到预期失败。
-    子功能：区分选择、校验、占用和监听问题，对未知原因给通用提示。
+    子功能：区分选择、校验、受限目录、真正的等待超时和端口问题。
     不适用条件：不直接展示内部异常、原件或系统路径。
     """
     if isinstance(error, Rejected):
@@ -82,19 +97,20 @@ def _message(error):
             "not_empty": "文件夹已有内容。请新建一个专用空文件夹，或选择打开已有资料库。",
             "already_initialized": "资料库已经存在。请选择打开已有资料库。",
             "missing_journal": "没有找到 journal.json。请直接选择这个文件所在的文件夹。",
-            "scope": "范围不同。请用命令行指定 --project 和 --owner。",
+            "scope": "资料与当前实例不匹配。请检查所选目录或使用原版本打开旧资料。",
+            "json": "清单损坏。请保留原件并核对备份。",
             "integrity": "账本校验未通过。请确认文件格式与完整性，再重新打开。",
             "history_changed": "账本在核对时发生了变化。请检查原件后再打开。",
             "journal_limit": "账本超过 32 MiB，当前工作台无法打开。",
             "original_unavailable": "找不到原件或无法读取。请核对 originals 目录并从完整备份恢复。",
             "original_permissions": "原件路径或权限不符合要求。请检查目录权限与文件链接。",
             "managed_workspace": "这里是受管账户。请使用受管工作台和已签发的会话打开。",
+            "migration_required": "这是旧版资料。请保留原目录，用副本预演升级。",
+            "upgrade_frozen": "此入口已冻结。请在旧版升级与回退中完成回退，使用已核对的完整副本。",
             "created_offline": "资料库已创建，但本机服务未启动。请稍后选择打开已有资料库。",
             "listen": "无法启动本机服务。请检查本机端口后再试。",
         }.get(str(error), "未能启动工作台，请检查资料库后重试。")
-    if isinstance(error, RuntimeError):
-        return "资料库可能正被占用。请稍后重试。"
-    return "无法启动工作台。请检查本机文件夹、读写权限与本机端口。"
+    return storage_hint(error) or "未能打开工作台。请保留原资料，重新打开灵枢后再试。"
 
 
 CANVAS = "#f7f8f5"
@@ -175,7 +191,7 @@ class Launcher:
         _logo(tk, header).pack(side="left")
         self.label(header, "灵枢记忆工作台", 17, bold=True).pack(side="left", padx=12)
         self.label(
-            header, "1.0 本机版", 10, color=GREEN, bg=MINT, padx=10, pady=4
+            header, "单人格试用", 10, color=GREEN, bg=MINT, padx=10, pady=4
         ).pack(side="right")
 
         self.area = tk.Frame(root, bg=CANVAS)
@@ -249,54 +265,241 @@ class Launcher:
             child.destroy()
 
     def menu(self):
-        """功能名：列出三种本机入口。适用条件：尚无运行中服务。
-        子功能：将练习、新建和打开各自绑定到选择动作，说明默认范围。
-        不适用条件：菜单不选择其他项目或持有人。
+        """功能名：显示开始使用和按步骤恢复的入口。适用条件：未运行工作台。
+        子功能：首选本机已切换的记忆，独立默认实例及其他旧版入口仍可点开。
+        不适用条件：不扫描旧资料目录或改写助手。
         """
         self.clear()
+        try:
+            dest = quick_upgrade.location()
+            stage = quick_upgrade.phase(dest)
+        except (OSError, ValueError, Rejected, KeyError, RuntimeError, TypeError):
+            dest, stage = None, "error"
+        self.upgrade_state = dest, stage
+        primary = ("instance", "我的灵枢", "打开后点选 DSH 或 Codex，记忆更改默认由你批准。", "开始使用")
+        if stage == "active":
+            primary = ("upgraded", "升级后的记忆", "继续打开这份记忆和已经连接的助手。", "开始使用")
+        elif stage == "returned":
+            primary = ("previous", "已退回 1.0.9 格式", "打开旧版工作台。新版完整记录仍在本机保留。", "打开旧版记忆")
+        elif stage in ("prepared", "frozen", "cleanup", "error"):
+            action = {"prepared": "继续升级", "frozen": "继续回退", "cleanup": "完成断开",
+                      "error": "重新检查"}[stage]
+            primary = ("continue", "上次的升级", "原资料已保留。请先核对上次操作的进度。", action)
         for mode, name, hint, action in (
-            (
-                "practice",
-                "先用示例练习",
-                "合成资料只在内存中，结束服务时清空。",
-                "进入练习",
-            ),
-            (
-                "create",
-                "新建资料库",
-                "在本机专用空文件夹中明文保存记录。",
-                "选择空文件夹",
-            ),
-            (
-                "open",
-                "打开已有资料库",
-                "选择包含 journal.json 的完整资料库文件夹。",
-                "选择文件夹",
-            ),
+            primary,
+            ("open_instance", "打开已有记忆", "选择已有实例。旧版资料可沿用原工作台。", "打开文件夹"),
+            ("new_instance", "另一个人格", "在空目录创建独立实例，记忆互不相通。", "新建实例"),
+            ("practice", "先用示例练习", "合成资料只在内存中，结束服务时清空。", "进入练习"),
         ):
             box = self.panel()
-            button = self.button(
-                box, action, lambda m=mode: self.choose(m), primary=mode == "practice"
-            )
+            button = self.button(box, action, lambda m=mode: self.choose(m), primary=mode == primary[0])
             button.configure(width=13)
             button.pack(side="right", padx=(26, 0))
             self.label(box, name, 12, bold=True).pack(anchor="w")
             self.label(box, hint, 10, color=MUTED).pack(anchor="w", pady=(4, 0))
         self.notice.configure(
-            text="默认范围为 local / owner。自定义项目或持有人请使用命令行。", fg=MUTED
+            text="记忆明文保存在本机。请使用独享账户，避开共享和同步目录。", fg=MUTED
         )
+        footer = self.tk.Frame(self.area, bg=CANVAS)
+        footer.pack(fill="x", pady=(6, 0))
+        action = {"empty": "从 1.0.9 升级", "active": "退回 1.0.9", "returned": "再次升级"}.get(stage)
+        if action:
+            self.button(footer, action, self.personal_upgrade).pack(side="left")
+        if stage != "empty":
+            self.button(footer, "独立默认实例", lambda: self.choose("instance")).pack(side="left", padx=6)
+        self.button(footer, "其他升级选项", self.upgrade).pack(side="right")
+
+    def personal_upgrade(self):
+        """功能名：个人资料的按钮式升级和回退。适用条件：用户已关闭旧程序及助手。
+        子功能：仅首次点选旧资料，自动安排独立位置、复核进度，异常时保留所有副本。
+        不适用条件：不自动接管其他身份、第三方服务或启用完全访问。
+        """
+        from tkinter import filedialog, messagebox
+
+        title = "升级与回退"
+        dest, stage = self.upgrade_state
+        try:
+            if dest is None or dest != quick_upgrade.location() or stage != quick_upgrade.phase(dest):
+                raise Rejected("history_changed")
+            if stage in ("empty", "returned"):
+                if stage == "empty":
+                    chosen = filedialog.askdirectory(parent=self.root, mustexist=True,
+                                                     title="选择旧版个人记忆文件夹（请先关闭旧版和助手）")
+                    if not chosen:
+                        return
+                    root = Path(chosen)
+                else:
+                    root = dest / "return/previous"
+                    dest = dest.with_name(str(int(dest.name) + 1))
+                report = quick_upgrade.review(root)
+                if not messagebox.askokcancel(
+                    title, f"备份这份旧记忆的 {report['versions']} 版记录？",
+                    detail=f"{root}\n请先关闭旧版和助手，只使用已停写的测试资料。程序会在本机另存备份，保留原件。",
+                    parent=self.root,
+                ):
+                    return
+                quick_upgrade.prepare(root, dest, report)
+                stage = "prepared"
+            if stage == "prepared":
+                if messagebox.askokcancel(
+                    title, "备份已核对。升级并打开这份记忆？",
+                    detail="旧个人记录会成为这个人格的共同记忆，连接后助手也可查阅。默认由人批准更改。"
+                           "取消后可点「继续升级」。", parent=self.root,
+                ):
+                    transition.activate(quick_upgrade.selected(dest), dest)
+                    self.menu()
+                    self.choose("upgraded")
+                else:
+                    self.menu()
+                return
+            self.return_personal(dest, stage)
+        except (OSError, ValueError, RuntimeError, Rejected, sqlite3.Error, KeyError, TypeError) as exc:
+            detail = {
+                "managed_workspace": "这里是受管或共用资料，请使用「其他升级选项」核对原有权限。",
+                "missing_journal": "没有找到旧版个人记忆。请选择旧版保存记忆的文件夹。",
+                "review_required": "资料有待审、重复、归属不明或属于其他版本。请先用原程序核对。",
+                "history_changed": "资料或操作进度已改变。请保留两侧文件，不要同时写入。",
+                "backup_changed": "备份校验未通过。已停止切换，请保留原件和备份。",
+                "busy_assistant": "资料已回退，助手设置被占用或有变化。请退出助手后点「完成断开」重试。",
+            }.get(str(exc), "请保留原件和备份，确认旧版及助手已关闭、原资料位置未改变后重试。")
+            self.menu()
+            messagebox.showerror(title, "本次操作已暂停", detail=detail, parent=self.root)
+
+    def return_personal(self, dest: Path, stage: str):
+        """功能名：退回已选的个人资料。适用条件：停写并明确确认，或上次确认后中断。
+        子功能：保留完整快照，恢复可兼容增量，断开仅本实例的托管连接，打开旧版工作台。
+        不适用条件：不启动外部程序，不把私有、待批或受限内容放进旧版。
+        """
+        from tkinter import messagebox
+
+        if stage in ("active", "frozen"):
+            if not messagebox.askokcancel(
+                "退回 1.0.9", "退回旧版格式并断开这份记忆的助手连接？",
+                detail="请先退出助手。将冻结升级后的记忆，完整保留新版资料和待批内容。"
+                       "只有能保留原可见范围的连续更改才带回旧版。", parent=self.root,
+            ):
+                return
+            transition.rollback(quick_upgrade.selected(dest), dest)
+        quick_upgrade.finish(dest)
+        result = transition._read(dest / "return/result.json")
+        self.menu()
+        messagebox.showinfo("退回 1.0.9", "回退完成，将打开旧版工作台", detail=(
+            f"带回 {result['replayed']} 批。另有 {result['preserved']} 批仅在新版完整副本，"
+            f"待处理 {result['pending']} 项。\n请只在一侧继续写入。\n旧版副本：{dest / 'return/previous'}\n"
+            f"新版完整副本：{dest / 'return/complete'}"), parent=self.root)
+        self.choose("previous")
+
+    def upgrade(self):
+        """功能名：引导升级。适用条件：持有人已另备停写副本。
+        子功能：高级入口保留盘点、归属、备份、切换和回退，所有正式步骤需要点选。
+        不适用条件：不替换日常配置、不改原目录，不能代替旧受众授权。
+        """
+        from tkinter import filedialog, messagebox
+
+        title = "其他升级选项"
+
+        def select(hint):
+            """功能名：选择现有目录。适用条件：本机图形向导。
+            子功能：取消时退出本次操作。不适用条件：不自动查找文件夹。
+            """
+            chosen = filedialog.askdirectory(parent=self.root, mustexist=True, title=hint)
+            return Path(chosen) if chosen else None
+
+        new = messagebox.askyesnocancel(title, "是否从停写副本开始新升级？",
+                    detail="选“否”继续上次升级或回退。请先关闭正在写入的旧程序和服务。"
+                           "只用已备份的独享本机目录，资料以明文保存。", parent=self.root)
+        if new is None:
+            return
+        root = select("选取停写的旧版副本（请勿选择日常目录）")
+        if not root:
+            return
+        try:
+            if new:
+                report = transition.plan(root)
+                owner = None
+                for name, count in sorted(report["owners"].items()):
+                    kind = "个人" if report["kind"] == "personal" else "受限"
+                    detail = ("将原个人记录作为本人格共同记忆，其他工作也能查阅。" if kind == "个人"
+                              else "每个旧主体单独成一个人格。受限历史只归档，普通 AI 检索不可读。"
+                                   "完整备份含原账户所有主体，请妥善保管。")
+                    choice = messagebox.askyesnocancel(
+                        title, f"第 1 步 · {kind}资料，迁入 {name} 的 {count} 版记录？",
+                        detail=detail + "\n选“否”查看下一位。选“取消”停止。", parent=self.root)
+                    if choice is None:
+                        return
+                    if choice:
+                        owner = name
+                        break
+                if not owner:
+                    return
+                parent = select("选择升级文件夹的存放位置（须在旧副本之外）")
+                if not parent:
+                    return
+                dest = parent/"灵枢升级"
+                if not messagebox.askokcancel(title, "第 2 步 · 确认在这里建立独立备份？",
+                                             detail=str(dest), parent=self.root):
+                    return
+                transition.prepare(root, dest, reviewed=report, owner=owner)
+            else:
+                dest = select("选择原来的“灵枢升级”文件夹")
+                if not dest:
+                    return
+            if (dest/"instance").exists():
+                if not messagebox.askokcancel(title, "确认冻结新入口并带增量回退？",
+                        detail="先关闭新实例。完整副本保留审批及私有内容。旧版只接收能保持原范围的连续增量。"
+                               "原副本和宿主配置不变。", parent=self.root):
+                    return
+                result = transition.rollback(root, dest)
+                detail = (f"旧格式新增 {result['replayed']} 批，另有 {result['preserved']} 批只在完整副本，"
+                          f"待处理 {result['pending']} 项。\n完整副本 {dest/'return/complete'}\n"
+                          f"旧格式 {dest/'return/previous'}\n受管资料仍需旧授权。只选一侧接续，勿并行写入。")
+                messagebox.showinfo(title, "回退核对通过，原新入口已冻结", detail=detail, parent=self.root)
+                return
+            if not messagebox.askokcancel(title, "第 3 步 · 备份已保存，复核后切换到新实例？",
+                    detail=f"{dest}\n取消可稍后继续。切换后从“打开已有记忆”进入，再点选要连接的助手。", parent=self.root):
+                return
+            active = transition.activate(root, dest)
+            messagebox.showinfo(title, "迁入核对通过，默认由人类批准", detail=(
+                f"打开已有记忆时选择 {active['path']}\n请停止旧库写入，保留原副本以便回退。"), parent=self.root)
+        except (OSError, ValueError, RuntimeError, sqlite3.Error, KeyError, TypeError) as exc:
+            reasons = {"review_required": "发现待审、重复、限制或归属不明，请先在旧版核对。",
+                       "history_changed": "两侧出现变化，已停止切换。请保留所有副本并重新核对。",
+                       "backup_changed": "备份校验失败，不能继续。请核对原始副本。",
+                       "already_returned": "已经回退，请查看 return 下的完整副本。",
+                       "selection": "请另选旧副本之外的空位置，勿覆盖已有升级文件夹。"}
+            messagebox.showerror(title, "升级已暂停", detail=reasons.get(str(exc),
+                "请检查副本完整性、位置及停写状态。保留所有目录，若在冻结后中断，选“否”继续回退。"),
+                parent=self.root)
 
     def choose(self, mode):
         """功能名：选择练习或本机文件库。
         适用条件：在桌面启动窗口选择资料范围。
-        子功能：确认明文存储、访问权限及同步风险，再委托工作台打开。
+        子功能：按已确认的升级状态打开对应副本，其他目录由用户选择并确认。
         不适用条件：不修改文件夹访问控制列表。
         """
         from tkinter import filedialog, messagebox
 
         folder = None
-        if mode != "practice":
-            create = mode == "create"
+        manual_open = mode == "open_instance"
+        if mode == "continue":
+            self.personal_upgrade()
+            return
+        if mode in ("upgraded", "previous"):
+            dest, stage = self.upgrade_state
+            expected = "active" if mode == "upgraded" else "returned"
+            try:
+                check(stage == expected and dest == quick_upgrade.location()
+                      and quick_upgrade.phase(dest) == stage, "history_changed")
+            except (ValueError, OSError, Rejected, KeyError, TypeError):
+                self.menu()
+                self.notice.configure(text="操作进度有变化，请核对后再打开。", fg=RED)
+                return
+            folder = str(dest / ("instance" if mode == "upgraded" else "return/previous"))
+            mode = "open_instance" if mode == "upgraded" else "open"
+        elif mode == "instance":
+            folder = str(default_home())
+        elif mode != "practice":
+            create = mode in ("create", "new_instance")
             folder = filedialog.askdirectory(
                 parent=self.root,
                 mustexist=True,
@@ -318,8 +521,17 @@ class Launcher:
         try:
             self.url = self.service.start(mode, folder)
         except (OSError, RuntimeError, Rejected) as exc:
-            self.notice.configure(text=_message(exc), fg=RED)
-            return
+            if manual_open and str(exc) == "migration_required" and messagebox.askyesno(
+                TITLE, "检测到旧版资料。沿用旧版工作台打开？不会转换资料或接入新 MCP。", parent=self.root
+            ):
+                try:
+                    self.url = self.service.start("open", folder)
+                except (OSError, RuntimeError, Rejected) as old_error:
+                    self.notice.configure(text=_message(old_error), fg=RED)
+                    return
+            else:
+                self.notice.configure(text=_message(exc), fg=RED)
+                return
         self.practice = mode == "practice"
         self.running(folder)
         self.browse()

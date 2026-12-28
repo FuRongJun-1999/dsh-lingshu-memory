@@ -1,4 +1,12 @@
-# 灵枢记忆 · 1.0 工程开发仓库
+# 灵枢记忆 · 1.0.10 单人格本机版
+
+[下载 Windows x64 便携包](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.0.10/lingshu-1.0.10-windows-x64.zip) · [首次使用](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/V4_TRIAL.md#第一次使用) · [升级或退回 1.0.9](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/V4_TRIAL.md#升级和退回) · [发布文件与校验值](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.0.10)
+
+把 ZIP **全部提取**到桌面的新文件夹，双击 **灵枢.exe**，点 **开始使用**，再点 **连接 DSH** 或 **连接 Codex**。有多套 DSH 时选平时使用的那套。彻底退出助手并重新打开，新建聊天检查灵枢工具和记忆权限。默认 **人类批准**。无需安装 npm、Python 或手工填写连接参数。
+
+本次分发与人工复测的 pack-3 完全相同。启动窗口仍显示「单人格试用版」，包内「先读我」保留构建时的说明。请按[本版说明](docs/RELEASE_NOTES_1.0.10.md)确认文件和功能边界。已在使用同一份 pack-3 时不用重装。
+
+继续开发前先读 [工作任务树](docs/V4_TASKS.md) 和 [验收记录](docs/V4_CHECKS.md)。
 
 **[官方门户与下载](https://github.com/FuRongJun-1999/dsh-memory)** · [安装、升级和回退](docs/UPGRADE.md) · [当前架构](docs/ARCHITECTURE_1.0.md) · [提交改进](CONTRIBUTING.md)
 
@@ -124,7 +132,7 @@ python -X utf8 -B -m lingshu studio --open
 
 [从一句话到可复用的方法](docs/MEMORY_STUDIO.md) · **[人物经历树图解](docs/PERSON_LIFE.md)** · [经历树接口](docs/PERSON_LIFE_API.md) · **[联系人关系网图解](docs/CONTACT_NETWORK.md)** · [关系网接口](docs/CONTACT_NETWORK_API.md) · **[六步记忆演化图解](docs/MEMORY_EVOLUTION.md)** · [演化接口](docs/MEMORY_EVOLUTION_API.md) · [内核与插件接口](docs/KERNEL_PLUGINS.md) · [查证原话、自动联想与日期核对](docs/CHAT_RECALL.md) · [逐项功能对照](docs/STUDIO_COVERAGE.md) · [实验与复跑](docs/STUDIO_EVIDENCE.md)
 
-在独立环境运行 `python -m pip install .` 后，可用 `lingshu-desktop` 打开选择窗口，或用 `lingshu studio --open` 进入练习。门户 Windows 便携包无需另装 Python。**不要把已转为 Markdown 的库交给旧程序。** 下列说明只用于核对转存前的历史格式。 首次保存[经历核对](docs/EPISODES.md)或新版工作说明后，请使用 `dev9` 及更新版本。首次固定工作位置后，`dev7` 及更早版本无法读取新库。首次写入日程后，`dev6` 及更早版本无法读取新库。保存第一张[交接核对单](docs/CODEX_CHECKLIST.md)后，`dev5` 及更早版本无法读取新库。停用不会恢复旧格式。`dev3` 和 `dev4` 使用相同的工作台格式。首次写入笔记或阅读位置后，`1.0.6.dev2` 无法解析新记录。
+维护者在独立环境运行 `python -m pip install ".[mcp]"` 后，可用 `lingshu-desktop` 打开选择窗口，或用 `lingshu studio --open` 进入练习。门户 Windows 便携包无需另装 Python。**不要把已转为 Markdown 的库交给旧程序。** 下列说明只用于核对转存前的历史格式。 首次保存[经历核对](docs/EPISODES.md)或新版工作说明后，请使用 `dev9` 及更新版本。首次固定工作位置后，`dev7` 及更早版本无法读取新库。首次写入日程后，`dev6` 及更早版本无法读取新库。保存第一张[交接核对单](docs/CODEX_CHECKLIST.md)后，`dev5` 及更早版本无法读取新库。停用不会恢复旧格式。`dev3` 和 `dev4` 使用相同的工作台格式。首次写入笔记或阅读位置后，`1.0.6.dev2` 无法解析新记录。
 
 > **请先用示例**　关闭本机服务会清空示例。要保留本地数据，请按教程另建专用目录。工作台供单人本机使用，数据以明文保存，仅按确认计划离线导入符合条件的旧库原件，不自动调用模型或外发消息。宿主身份核验、掉电恢复、多机同步和生产运行时均未验收。
 

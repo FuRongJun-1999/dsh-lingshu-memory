@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict
 from datetime import date, datetime, time
 from threading import RLock
@@ -133,7 +133,7 @@ def _wire(x):
 class Session:
     """配置仅在当前工作台内生效，材料变更统一交账本提交。"""
 
-    def __init__(self, store, *, demo=False, registry=None, clock=None, review_resolver=None):
+    def __init__(self, store, *, demo=False, registry=None, clock=None, review_resolver=None, persona=None):
         """功能名：在已选存储上建立独立的工作台会话。
         适用条件：宿主先绑定账本，可选传入检索器、时钟和复核来源。
         子功能：建立部件表、实例锁、索引、配置和回执，只为专用内存练习库装入示例。
@@ -145,6 +145,8 @@ class Session:
 
             check(type(store) is MemoryStore and store.scope.project == "example", "practice_store")
         check(review_resolver is None or (not demo and callable(review_resolver)), "review_provider")
+        check(persona is None or (not demo and persona.store is store), "scope")
+        self.persona = persona
         self._review_resolver = review_resolver
         self.store = store
         self.navigation = Navigation(store, demo)
@@ -170,6 +172,8 @@ class Session:
         self.chat_level = "low"
         self.enabled = tuple(self.catalog.readers)
         self.config = uuid4().hex
+        if self.persona is not None:
+            self.paused, self.enabled, self._settings_revision = self.persona.settings()
         self._loaded_examples: set[str] = set()
         self._start = self.clock()
         if demo:
@@ -239,6 +243,7 @@ class Session:
             )
         return {
             "config": self.config,
+            **({"persona": True} if self.persona is not None else {}),
             "navigation": self.navigation.view(),
             "upgrade_required": not getattr(self.store, "markdown", True),
             "privacy_notice": " ".join(filter(None, (
@@ -397,7 +402,15 @@ class Session:
         子功能：检查暂停、配置与时间，换配置时清理旧搜索回执，复盘只受理当前事项。
         不适用条件：不允许正式空间加载示例，也不允许回看时提交排期。
         """
-        with self._lock:
+        with self._lock, (self.store.lock if self.persona is not None else nullcontext()):
+            if self.persona is not None:
+                paused, names, revision = self.persona.settings()
+                if revision != self._settings_revision:
+                    self.paused, self.enabled, self._settings_revision = paused, names, revision
+                    self.config = uuid4().hex
+                    self._tickets.clear()
+                    self._directory_index.clear()
+                    self._contacts.clear()
             check(type(args) is dict and type(args.get("op")) is str, "request")
             op = args["op"]
             if op in (
@@ -428,6 +441,8 @@ class Session:
                 check(type(args["paused"]) is bool, "paused")
                 level = args.get("chat_level", self.chat_level)
                 check(type(level) is str and level in BUDGETS, "budget")
+                if self.persona is not None:
+                    self._settings_revision = self.persona.configure(args["paused"], names, self._settings_revision)
                 self.chat_level = level
                 self.enabled = names
                 self.paused = args["paused"]
@@ -454,6 +469,9 @@ class Session:
             check(not self.paused, "paused")
             if op != "state":
                 check(args.get("config") == self.config, "stale_settings")
+            if op == "instance":
+                check(self.persona is not None and set(args) == {"op", "config", "command", "input"}, "operation")
+                return self.persona.local(args["command"], args["input"])
             if op == "clock":
                 return {"now": self.now().isoformat()}
             if op == "hint":

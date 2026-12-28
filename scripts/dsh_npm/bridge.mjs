@@ -6,7 +6,10 @@ import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-export const wheel = fileURLToPath(new URL("./lingshu_memory-1.0.9-py3-none-any.whl", import.meta.url));
+import manifest from "./package.json" with { type: "json" };
+
+export const version = manifest.version;
+export const wheel = fileURLToPath(new URL(`./lingshu_memory-${version}-py3-none-any.whl`, import.meta.url));
 const helper = fileURLToPath(new URL("./runtime.py", import.meta.url));
 const digest = "__WHEEL_SHA256__";
 

@@ -17,7 +17,7 @@ PIN = "__WHEEL_SHA256__"
 def stage(wheel: Path, output: Path):
     """功能名：组装与 Python 核心同版本的 npm 候选。
     适用条件：可信构建输出、仓库完整、新建目标。
-    子功能：核对两份版本声明、wheel 元数据和接入模块，将实测摘要写入入口。
+    子功能：核对两份版本声明、运行时版本、wheel 元数据和接入模块，将实测摘要写入入口。
     不适用条件：不验证签名或依赖，不执行安装、发布或替换现有目录。
     """
     raw = (SOURCE / "package.json").read_bytes()
@@ -40,7 +40,12 @@ def stage(wheel: Path, output: Path):
         )
         if meta["Version"] != version or meta["Name"] != "lingshu-memory":
             raise ValueError("metadata")
+        if f'VERSION = "{version}"' not in archive.read("lingshu/adapters/release.py").decode("utf8").splitlines():
+            raise ValueError("runtime version")
         for path in (
+            "lingshu/__init__.py",
+            "lingshu/adapters/release.py",
+            "lingshu/persona_mcp.py",
             "lingshu/dsh_bridge.py",
             "lingshu/dsh_diary.py",
             "lingshu/plugins/scene_filing.py",

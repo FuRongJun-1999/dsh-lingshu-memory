@@ -1,0 +1,276 @@
+"""核对发行身份和启动器自动升级。只使用临时主目录和合成资料。"""
+from datetime import UTC, datetime
+from hashlib import sha256
+from importlib.util import find_spec
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import tomllib
+import unittest
+from unittest.mock import patch
+
+from lingshu.adapters import assistant, transition
+from lingshu.adapters.instance import PROJECT, open_instance
+from lingshu.adapters.journal import local_store
+from lingshu.adapters.release import VERSION
+from lingshu.kernel import Change, Note, Rejected
+from lingshu.persona import Persona
+from scripts import trial_release, windows_trial
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_candidate_distinct_and_consistent(self):
+        """功能名：拒绝再把单人格程序装成 1.0.9。适用条件：从工程检出运行。
+        子功能：比对安装清单、两个命令行、桌面和插件声明。不适用条件：不代替安装后握手。
+        """
+        from lingshu.desktop import TITLE
+
+        tag = tomllib.loads((ROOT / "pyproject.toml").read_text("utf8"))["project"]["version"]
+        self.assertGreater(tuple(map(int, tag.split(".")[:3])), (1, 0, 9))
+        self.assertEqual(VERSION, tag)
+        self.assertIn(f" {tag} ", TITLE)
+        for module in ("lingshu", "lingshu.persona_mcp"):
+            text = subprocess.check_output([sys.executable, "-X", "utf8", "-B", "-m", module, "--version"],
+                                           cwd=ROOT, encoding="utf8", timeout=30)
+            self.assertEqual(text.strip().split()[-1], tag)
+        manifest = json.loads((ROOT / "scripts/dsh_npm/package.json").read_text("utf8"))
+        self.assertEqual(manifest["version"], tag)
+        self.assertEqual([n for n in manifest["files"] if n.endswith(".whl")],
+                         [f"lingshu_memory-{tag}-py3-none-any.whl"])
+        self.assertIn(tag, (ROOT / "docs/V4_TRIAL.md").read_text("utf8").splitlines()[0])
+
+    def test_trial_must_not_move_the_desktop_test_to_another_drive(self):
+        """功能名：阻止首次启动自检换到其他可写位置。适用条件：测试应用目录存在或不可创建。
+        子功能：用目录身份核对不同路径写法，再用文件挡住目录，要求失败且不在别处开库。不适用条件：不访问日常目录。
+        """
+        import os
+        from unittest.mock import patch
+        from scripts import windows_trial
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        # Windows 临时目录可能含 8.3 短名。跨平台再用同一目录的另一种写法验证。
+        for location in (root, root / ".." / root.name):
+            with self.subTest(location=location), patch.dict(os.environ, {"LOCALAPPDATA": str(location)}):
+                with windows_trial.trial_home("临时联验 ") as tmp:
+                    self.assertTrue(Path(tmp).parent.samefile(root))
+                self.assertEqual(list(root.iterdir()), [])
+        blocked = root / "blocked"
+        blocked.write_bytes(b"fixture")
+        with patch.dict(os.environ, {"LOCALAPPDATA": str(blocked)}):
+            with self.assertRaises(OSError), windows_trial.trial_home("桌面测试 "):
+                self.fail("不可写目录不能继续自检")
+            self.assertEqual(blocked.read_bytes(), b"fixture")
+            self.assertEqual(list(root.iterdir()), [blocked])
+        with (patch.dict(os.environ, {"LOCALAPPDATA": "relative"}), self.assertRaises(OSError),
+              windows_trial.trial_home("桌面测试 ")):
+            self.fail("相对路径不能继续自检")
+
+    def test_trial_denial_does_not_retry_random_names(self):
+        """功能名：验证受限程序被拒绝写入后立即结束。适用条件：目录存在但系统不允许新建。
+        子功能：模拟 Windows 可写性预判为真而实际创建被拒，核对只申请一次。不适用条件：不改变真实权限。
+        """
+        import os
+        from unittest.mock import patch
+        from scripts import windows_trial
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        with (patch.dict(os.environ, {"LOCALAPPDATA": str(root)}), patch("tempfile.TMP_MAX", 3),
+              patch("os.mkdir", side_effect=PermissionError(13, "denied")) as attempt,
+              self.assertRaises(PermissionError), windows_trial.trial_home("联验 ")):
+            self.fail("拒绝时不能打开工作台")
+        self.assertEqual(attempt.call_count, 1)
+        self.assertEqual(list(root.iterdir()), [])
+
+    def test_trial_cleanup_checks_directory_identity(self):
+        """功能名：防止回收位置已变化的联验目录。适用条件：合成实例和模拟的文件标识变化。
+        子功能：核对越界名称被拒，回收前标识不符时保留文件。不适用条件：不操作真实的重定向路径。
+        """
+        import os
+        from unittest.mock import patch
+        from scripts import windows_trial
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        with patch.dict(os.environ, {"LOCALAPPDATA": str(root)}):
+            with self.assertRaises(OSError), windows_trial.trial_home("../意外的目录"):
+                self.fail("不应在测试根目录外创建文件")
+            with (patch("os.path.samestat", return_value=False), self.assertRaises(OSError),
+                  windows_trial.trial_home("临时联验 ") as tmp):
+                marker = Path(tmp) / "marker"
+                marker.write_bytes(b"fixture")
+            self.assertEqual(marker.read_bytes(), b"fixture")
+
+    def test_build_refuses_stale_inputs(self):
+        """功能名：阻止任何一种构建混入旧文件。适用条件：使用提交中的真实输入逐件制造版本错配。
+        子功能：运行时、门户共用指南、DSH 清单或内附 wheel 任一不同即须中断。不适用条件：不操作下载或发布。
+        """
+        root = Path(self.enterContext(TemporaryDirectory()))
+        files = ("lingshu/adapters/release.py", "docs/V4_TRIAL.md", "scripts/dsh_npm/package.json")
+        for name in files:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes((ROOT / name).read_bytes())
+        trial_release.check_versions(root, VERSION)
+        for name in files:
+            with self.subTest(name=name):
+                path = root / name
+                correct = path.read_text(encoding="utf8")
+                path.write_text(correct.replace(VERSION, "1.0.9", 1), encoding="utf8")
+                with self.assertRaisesRegex(ValueError, "版本不一致"):
+                    trial_release.check_versions(root, VERSION)
+                path.write_text(correct, encoding="utf8")
+        path = root / files[-1]
+        wrong = json.loads(path.read_text(encoding="utf8"))
+        wrong["files"].append("lingshu_memory-1.0.9-py3-none-any.whl")
+        path.write_text(json.dumps(wrong), encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "版本不一致"):
+            trial_release.check_versions(root, VERSION)
+
+    def test_bundle_refuses_same_schema_different_build(self):
+        """功能名：防止解压错配。适用条件：同一资料结构的多个程序包。
+        子功能：文件内容全对时仍拒绝旧版号和缺失版本。不适用条件：不验证代码签名。
+        """
+        root = Path(self.enterContext(TemporaryDirectory()))
+        files = {}
+        for name in ("灵枢.exe", "lingshu-mcp.exe", "_internal/lingshu-mcp.sha256", "先读我.txt",
+                     "LICENSE.txt", "_internal/lingshu/studio/index.html", "_internal/lingshu/studio/persona.js"):
+            file = root / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(name.encode())
+            files[name] = sha256(file.read_bytes()).hexdigest()
+        info = dict(format=1, schema=PROJECT, files=files)
+        manifest = root / "_internal/bundle.json"
+        for data in (info, dict(info, version="1.0.9")):
+            manifest.write_text(json.dumps(data), encoding="utf8")
+            self.assertFalse(windows_trial.compatible(root))
+        manifest.write_text(json.dumps(dict(info, version=VERSION)), encoding="utf8")
+        self.assertTrue(windows_trial.compatible(root))
+
+
+class PersonalUpgradeTests(unittest.TestCase):
+    def setUp(self):
+        """功能名：建立旧版样本。适用条件：临时旧目录和空白主目录。
+        子功能：写入一条旧约定，隔离助手和所有升级位置。不适用条件：不遍历日常主目录。
+        """
+        from lingshu.adapters import quick_upgrade
+        self.flow = quick_upgrade
+        self.temp = Path(self.enterContext(TemporaryDirectory(prefix="升级 核对 "))).resolve()
+        self.enterContext(patch.dict(os.environ, {k: str(self.temp / name) for k, name in
+                         (("DSH_HOME", "DSH"), ("CODEX_HOME", "Codex"), ("LOCALAPPDATA", "app"),
+                          ("USERPROFILE", "app"), ("HOME", "app"))}))
+        self.old = self.temp / "1.0.9 资料"
+        self.old.mkdir(mode=0o700)
+        self.source = local_store(self.old, create=True)
+        self.add("first", "集合地点")
+        self.base = self.source.read().dump()
+        self.dest = quick_upgrade.location()
+        self.assertTrue(self.dest.is_relative_to(self.temp))
+
+    def add(self, key, title):
+        """功能名：模拟已提交的旧版记录。适用条件：独立本机账本。
+        子功能：以最新版本为前提追加记录。不适用条件：不修改待审内容。
+        """
+        now = datetime(2026, 1, 1, tzinfo=UTC)
+        note = Note(key, "diary", "message", title, "周三在大厅", "安排", now, "source")
+        self.source.write((Change("add", note=note, utterance="周三来"),),
+                          expected=self.source.read().head, known=now, token=key)
+
+    def prepare(self):
+        """功能名：模拟点选一次旧目录并确认。适用条件：原资料已停止写入。
+        子功能：检查备份及重启时的定位。不适用条件：不能推断未知身份。
+        """
+        self.assertEqual(self.flow.phase(self.dest), "empty")
+        self.flow.prepare(self.old, self.dest, self.flow.review(self.old))
+        self.assertEqual(self.flow.phase(self.dest), "prepared")
+        self.assertEqual(self.flow.selected(self.dest), self.old)
+        self.assertEqual(local_store(self.dest / "original").read().dump(), self.base)
+
+    def test_stop_resume_and_return(self):
+        """功能名：停止后接续升级和回退。适用条件：个人副本。
+        子功能：不再次选目录，检查默认批准、完整快照、冻结和旧格式。不适用条件：不测试旧程序写新格式。
+        """
+        self.prepare()
+        upgrade = self.flow
+        active = transition.activate(upgrade.selected(self.dest), self.dest)["path"]
+        self.assertEqual(upgrade.phase(self.dest), "active")
+        person = Persona(open_instance(active))
+        self.assertEqual(person.dashboard()["mode"], "ask")
+        result = transition.rollback(upgrade.selected(self.dest), self.dest)
+        self.assertEqual(result["replayed"], 0)
+        self.assertEqual(upgrade.phase(self.dest), "cleanup")
+        upgrade.finish(self.dest)
+        self.assertEqual(upgrade.phase(self.dest), "returned")
+        self.assertEqual(local_store(self.dest / "return/previous").read().dump(), self.base)
+        self.assertEqual(self.source.read().dump(), self.base)
+        self.assertTrue((self.dest / "return/complete/journal.json").is_file())
+        with self.assertRaises(Rejected):
+            self.flow.prepare(self.old, self.dest, self.flow.review(self.old))
+
+    def test_damaged_snapshot_cannot_retire_assistant(self):
+        """功能名：完整副本异常时保留回退现场。适用条件：回退已冻结但尚未断开。
+        子功能：核对快照变化时不改助手、旧资料和完成标记，恢复后可重试。不适用条件：不自动修复损坏的文件。
+        """
+        self.prepare()
+        transition.activate(self.old, self.dest)
+        transition.rollback(self.old, self.dest)
+        path = self.dest / "return/complete/journal.json"
+        good = path.read_bytes()
+        path.write_bytes(good[:-1])
+        with patch.object(assistant, "retire") as detach:
+            with self.assertRaisesRegex(Rejected, "backup_changed"):
+                self.flow.finish(self.dest)
+            detach.assert_not_called()
+        self.assertEqual(self.flow.phase(self.dest), "cleanup")
+        self.assertEqual(self.source.read().dump(), self.base)
+        path.write_bytes(good)
+        self.flow.finish(self.dest)
+        self.assertEqual(self.flow.phase(self.dest), "returned")
+
+    def test_source_fork_and_locator_tamper(self):
+        """功能名：检测源分叉及回执损坏。适用条件：已备份，尚未切换。
+        子功能：检查外部写入、替换定位和保留副本。不适用条件：不自动合并历史。
+        """
+        self.prepare()
+        self.add("second", "另一次约定")
+        with self.assertRaisesRegex(Rejected, "history_changed"):
+            transition.activate(self.flow.selected(self.dest), self.dest)
+        self.assertFalse((self.dest / "instance").exists())
+        transition._write(self.dest / "selected.json", {"path": str(self.temp / "elsewhere")})
+        with self.assertRaises((Rejected, OSError)):
+            self.flow.selected(self.dest)
+        self.assertEqual(local_store(self.dest / "original").read().dump(), self.base)
+
+    @unittest.skipUnless(find_spec("mcp") and find_spec("yaml"), "requires both assistant extras")
+    def test_only_retire_upgraded_connection_and_retry(self):
+        """功能名：只撤销本次接入。适用条件：两个助手对应不同人格。
+        子功能：模拟占用、中止、重启及重试。其他设置逐字保留。不适用条件：不接管第三方同名项。
+        """
+        self.prepare()
+        active = transition.activate(self.old, self.dest)["path"]
+        path = self.temp / "DSH/cordis.patch.yml"
+        path.parent.mkdir()
+        initial = "# 既有设置\r\n[]\r\n".encode()
+        path.write_bytes(initial)
+        self.assertEqual(assistant.setup(active, dict(host="dsh", action="connect"))["state"], "ready")
+        other = self.temp / "other"
+        open_instance(other, create=True)
+        assistant.setup(other, dict(host="codex", action="connect"))
+        codex = self.temp / "Codex/config.toml"
+        before = codex.read_bytes()
+        with self.assertRaises(Rejected):
+            self.flow.finish(self.dest)
+        transition.rollback(self.old, self.dest)
+        lock = path.with_suffix(".yml.lock")
+        lock.write_bytes(b"occupied")
+        with self.assertRaises((OSError, Rejected)):
+            self.flow.finish(self.dest)
+        self.assertEqual(self.flow.phase(self.dest), "cleanup")
+        self.assertNotEqual(path.read_bytes(), initial)
+        lock.unlink()
+        self.flow.finish(self.dest)
+        self.assertEqual(self.flow.phase(self.dest), "returned")
+        self.assertEqual(path.read_bytes(), initial)
+        self.assertEqual(codex.read_bytes(), before)

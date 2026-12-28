@@ -1,0 +1,267 @@
+import { esc as h, icon } from './icons.js';
+
+export const personaPages = {
+  persona: ['首页', 'home'], inbox: ['待我批准', 'check'], identities: ['工作身份', 'working'], connect: ['连接 AI', 'plugin'],
+};
+const areas = {common:'人格共同', work:'工作', session:'本会话'};
+const actions = {remember:'新增', update_memory:'订正', forget:'撤回', reflect:'提炼经验'};
+const reasons = {new:'新工作', exact:'同名工作', resume:'继续原任务', ambiguous:'多项匹配，独立记录', corrected:'手动纠正'};
+const actors = {automatic:'AI 自主', approved:'经批准', edited:'批准前修改', human:'本机人工'};
+
+/** 功能名：列出本机记忆。适用条件：本机人类打开首页或工作页。
+ * 子功能：附带时间、出处，沿用原件详情。不适用条件：不能使用候选编号。 */
+function recent(rows) {
+  if (!rows.length) return '<p class="pr-empty">还没有记忆。连接 AI 后试着说「记住，下雨时在一楼大厅见」。</p>';
+  return rows.map(row => `<button class="pr-row" data-action="detail" data-id="${h(row.id)}">
+    ${icon(row.part,20)}<span><b>${h(row.title)}</b><small>${h(row.task)} · ${areas[row.area]} · ${actors[row.actor]}</small></span>
+    <time>${h(new Date(row.time).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}))}</time>
+    ${icon('right',16)}</button>`).join('');
+}
+
+/** 功能名：展示提案和批准前编辑。适用条件：本机未决变更。
+ * 子功能：原版、新版和依据逐一转义。不适用条件：不能编辑归属和目标。 */
+function card(row,n) {
+  const d = row.data;
+  return `<article class="pr-card" data-row="${n}">
+    <label><input type="checkbox" aria-label="选择第 ${n+1} 项"> ${actions[row.action]} · ${h(row.task)} · ${areas[row.area]}</label>
+    ${row.before ? `<div class="pr-old">原文 · ${h(row.before.title)}<p>${h(row.before.content)}</p></div>` : ''}
+    ${row.action === 'forget' ? '<p>撤回后不再交付这条记忆。</p>' :
+      `<h3>${h(d.title)}</h3><p>${h(d.content)}</p>
+      ${d.condition ? `<p>适用条件　${h(d.condition)}</p>` : ''}
+      <details><summary>修改后批准</summary>
+        <input aria-label="修改标题" maxlength="96" value="${h(d.title)}">
+        <textarea aria-label="修改正文" maxlength="16000">${h(d.content)}</textarea>
+        <button class="btn primary" data-v4="edit">保存修改并批准</button>
+      </details>`}
+    ${d.merge ? `<p>合并后将同时撤回下列 ${d.merge.length} 条旧笔记。原件和历史仍保留。</p>` : ''}
+    ${row.sources.map(s => `<details><summary>${d.merge?'合并撤回':'依据'} · ${h(s.title)}</summary><p>${h(s.content)}</p><small>${h(s.id)}</small></details>`).join('')}
+    <div class="pr-actions"><button class="btn primary" data-v4="accept">批准</button>
+      <button class="btn" data-v4="deny">拒绝</button></div></article>`;
+}
+
+/** 功能名：选择要使用的助手。适用条件：首页或连接页。
+ * 子功能：先说明共享范围，分开呈现两款助手的状态。不适用条件：不默认授权全部助手。 */
+function assistantPanel() {
+  return `<section class="pr-setup" aria-label="连接助手">
+    <h2>选择你用的助手</h2>
+    <p>点一下就能设置好。两个助手可以共用一份记忆。</p>
+    <div class="pr-assistants">${['dsh','codex'].map(host=>`<div data-assistant="${host}">
+      <button type="button" class="btn primary" disabled>正在检查…</button>
+      <small role="status"></small></div>`).join('')}</div>
+    <small>连接后，助手可以查询记忆。发给在线模型的内容可能离开本机。</small>
+  </section>`;
+}
+
+/** 功能名：处理本机接入按钮。适用条件：已选择工作台的当前实例。
+ * 子功能：核对现状、安装、明确确认后切换或断开。不适用条件：不把落盘当成助手已在线。 */
+async function bindAssistants(root, request, active, manage) {
+  for (const box of root.querySelectorAll('[data-assistant]')) {
+    const host = box.dataset.assistant, name = host === 'dsh' ? 'DSH' : 'Codex';
+    const messages = {
+      available: '', ready: host === 'dsh' ? '请彻底退出再重开 DSH。在新对话里查看灵枢工具，确认已接入。' : '现在打开 Codex。如果已打开，请退出后重新打开。',
+      existing: '已有相同连接，原设置已保留。',
+      elsewhere: '已连接另一个人格。切换只影响之后打开的助手。',
+      moved: '灵枢的位置变了，点一下更新连接。',
+      repair: '之前连到了系统默认版。若你用的是上面的网页版，点一下修复。',
+      changed: '设置刚刚有变化，请重新检查。',
+      busy: '设置正在使用中，请稍后重试。',
+      conflict: '已有同名连接或设置无法识别。已保留原设置，可重新检查。',
+      runtime: '找不到完整的灵枢程序。请重新解压整个试用包后再试。',
+      unavailable: '暂时无法读写设置，请退出助手后重试。',
+    };
+    /** 功能名：提交选定的本机动作。适用条件：用户点击或进入页面。
+     * 子功能：仅传固定选项和服务端签发的短期确认值，成功后复核各套状态。不适用条件：不重试未确认的变更。 */
+    const run = async (action, choice = {}) => {
+      const {target, stamp, label} = choice, title = label ? `${name}（${label}）` : name;
+      if (action === 'disconnect' && !window.confirm(`断开 ${title} 与灵枢的连接？记忆会保留。请退出并重开助手使更改生效。`)) return;
+      if (action === 'switch' && !window.confirm(`让 ${title} 改用当前灵枢？原记忆会保留。请退出并重开助手使更改生效。`)) return;
+      if (action === 'repair' && !window.confirm(`连接 ${title} 并移除灵枢在系统默认版添加的这条连接？记忆和其他设置都会保留。`)) return;
+      for (const button of box.querySelectorAll('button')) {
+        button.disabled = true;
+        button.textContent = action === 'status' ? `正在检查 ${name}…` : '正在处理…';
+      }
+      let result;
+      try {
+        const data = {host, action};
+        if (action !== 'status' && target) data.target = target;
+        if (['switch','disconnect','repair'].includes(action)) data.stamp = stamp;
+        result = await request('assistant', data);
+        if (data.target && ['ready','available','existing'].includes(result.state)) {
+          result = await request('assistant', {host, action:'status'});
+        }
+      } catch { result = {state:'unavailable'}; }
+      if (!active()) return;
+      box.replaceChildren();
+      const items = result.choices || [result];
+      box.dataset.state = items[0].state;
+      for (const item of items) {
+        const {state} = item, suffix = item.label ? `（${item.label}）` : '';
+        const row = document.createElement('div');
+        row.dataset.state = state;
+        if (item.label === '系统默认版') {
+          const other = document.createElement('details'), summary = document.createElement('summary');
+          summary.textContent = '我用的是系统默认版 DSH';
+          other.open = item.target === target;
+          other.append(summary, row);
+          box.append(other);
+        } else box.append(row);
+        const button = document.createElement('button'), note = document.createElement('small');
+        row.append(button, note);
+        button.type = 'button';
+        note.setAttribute('role', 'status');
+        const ready = state === 'ready' || state === 'existing';
+        const change = state === 'elsewhere' || state === 'moved';
+        const remove = manage && state === 'ready';
+        const next = remove ? 'disconnect' : change ? 'switch' : ['available','repair'].includes(state) ?
+          (state === 'repair' ? 'repair' : 'connect') : 'status';
+        button.className = ready ? 'btn' : 'btn primary';
+        button.disabled = ready && !remove;
+        button.textContent = (remove ? `断开 ${name}` : ready ? `✓ ${name} 已设置` :
+          state === 'available' ? `连接 ${name}` : state === 'repair' ? '修复 DSH 连接' :
+          change ? `${state === 'moved' ? '更新' : '切换'} ${name} 连接` : `重新检查 ${name}`) + suffix;
+        note.textContent = action === 'disconnect' && target === item.target && state === 'available' ?
+          '已断开。退出并重开助手后生效，记忆仍保留。' : messages[state] || '';
+        button.onclick = () => run(next, item);
+      }
+    };
+    await run('status');
+    if (!active()) return;
+  }
+}
+
+/** 功能名：复制单项连接信息。适用条件：已生成只读字段或完整配置。
+ * 子功能：剪贴板不可用时选中原文。不适用条件：不读取现有剪贴板或替用户执行命令。 */
+async function copySetting(output, notice) {
+  if (!output.value) return;
+  try { await navigator.clipboard.writeText(output.value); notice('配置已复制'); }
+  catch { output.select(); notice('请用系统复制快捷键复制已选文字'); }
+}
+
+/** 功能名：分行复制同一份 MCP 配置。适用条件：客户端按名称、命令和参数分别添加服务。
+ * 子功能：按参数原始顺序显示，不加引号或额外转义。不适用条件：不生成宿主专属参数。 */
+function showFields(box, text, notice) {
+  const {command, args} = JSON.parse(text).mcpServers.lingshu;
+  box.innerHTML = '<p>在助手里选「本地命令」或「stdio」。每个参数单独添加一行，无需加引号。</p>';
+  const rows = [['名称', 'lingshu'], ['启动命令', command], ...args.map((arg, i) => [`第 ${i+1} 个参数`, arg])];
+  for (const [label, value] of rows) {
+    const row = document.createElement('div');
+    row.className = 'pr-field';
+    row.innerHTML = `<label>${label}<input readonly></label><button class="btn" aria-label="复制${label}">复制</button>`;
+    const input = row.querySelector('input');
+    input.value = value;
+    row.querySelector('button').onclick = () => copySetting(input, notice);
+    box.append(row);
+  }
+}
+
+/** 功能名：连接助手。适用条件：本机已安装。
+ * 子功能：管理两个助手，展开高级选项后按格式复制。不适用条件：不向其他程序提供自动配置。 */
+async function connect(root, request, notice, active) {
+  root.innerHTML = `<h1>连接 AI</h1>${assistantPanel()}
+    <h2>试着记一件事</h2><ol><li>在助手里说「帮我记住，下雨时在一楼大厅见」。</li>
+    <li>默认需要你同意。到「待我批准」看过内容，点「批准」。</li>
+    <li>在助手中新开一个会话，继续同一工作，问「下雨时在哪儿见？」</li></ol>
+    <details class="pr-advanced"><summary>其他助手与高级选项</summary>
+    <p>只在其他客户端需要时选用下列格式。配置包含本机路径，请妥善保管。</p>
+    <div class="pr-card"><div class="pr-bar"><select aria-label="客户端配置格式">
+      <option value="mcpServers">通用 JSON</option><option value="fields">按字段复制 · 本地命令</option>
+      <option value="toml">Codex · TOML</option><option value="vscode">VS Code · JSON</option>
+    </select><button class="btn primary">${icon('copy')}复制 MCP 配置</button></div>
+    <div class="pr-fields"></div><textarea rows="11" readonly aria-label="MCP 配置"></textarea></div>
+    </details>`;
+  const advanced = root.querySelector('.pr-advanced');
+  const style = root.querySelector('select'), output = root.querySelector('textarea');
+  const fields = root.querySelector('.pr-fields'), copy = advanced.querySelector('.pr-bar button');
+  copy.onclick = () => copySetting(output, notice);
+  style.onchange = async () => {
+    const choice = style.value, separate = choice === 'fields';
+    output.value = '';
+    fields.replaceChildren();
+    copy.disabled = true;
+    copy.hidden = output.hidden = separate;
+    try {
+      const result = await request('config', {style:separate ? 'mcpServers' : choice});
+      if (!active() || style.value !== choice) return;
+      if (separate) showFields(fields, result.text, notice);
+      else { output.value = result.text; copy.disabled = false; }
+    } catch { if (active() && style.value === choice) notice('缺少运行组件，请检查安装包是否完整'); }
+  };
+  advanced.ontoggle = () => {
+    if (advanced.open && !output.value && style.value !== 'fields') style.onchange();
+  };
+  await bindAssistants(root, request, active, true);
+}
+
+/** 功能名：挂载本机单人格控制页。适用条件：已有 Studio 临时会话，非历史日期。
+ * 子功能：按页处理开关、工作归属、审批和配置；退出后丢弃旧请求。
+ * 不适用条件：不替代服务端重验。 */
+export async function mountPersona({main, page, api, notice, load, active}) {
+  const root = document.createElement('div');
+  root.className = 'pr';
+  root.innerHTML = '<p>正在核对当前记忆…</p>';
+  main.append(root);
+  /** 功能名：传送本机指令。适用条件：已打开实例。子功能：附工作台配置。不适用条件：不自动重试。 */
+  const request = (command, input={}) => api('instance', {command, input});
+  if (page === 'connect') return connect(root, request, notice, active);
+  const state = await request('dashboard');
+  if (!active()) return;
+  const {mode, records, conversations, pending} = state;
+  const jobs = [...new Set([...conversations.map(x=>x.name), ...records.map(x=>x.task).filter(t=>t!=='本机人工')])];
+  if (page === 'persona') {
+    root.innerHTML = `<div class="pr-bar"><h1>我的灵枢</h1>
+      <button class="btn" data-action="view" data-id="connect">${icon('plugin')}连接 AI</button></div>
+      ${assistantPanel()}
+      <section class="pr-permission"><div><h2>记忆权限</h2>
+      <p>${mode==='ask'?'AI 可以查询记忆。每次更改都由你批准。':'AI 可以直接更改记忆。原有待办仍需你处理。'}</p></div>
+      <div class="pr-switch" role="group" aria-label="记忆权限">
+      ${['ask','full'].map(m=>`<button data-v4="${m}" aria-pressed="${m===mode}" ${m===mode?'disabled':''}>${m==='ask'?'人类批准':'完全访问'}</button>`).join('')}</div></section>
+      <div class="pr-stats">${[['全部记忆',records.length,'atlas'],['工作身份',jobs.length,'identities'],['待我批准',pending.length,'inbox']].map(([name,n,id])=>
+        `<button data-action="view" data-id="${id}"><span>${name} ${icon('right',15)}</span><b>${n}</b></button>`).join('')}</div>
+      <div class="pr-bar"><h2>最近记忆</h2><button class="btn" data-action="reload">${icon('refresh')}刷新</button></div>
+      ${recent(records.slice(0,10))}`;
+    void bindAssistants(root, request, active, false);
+  } else if (page === 'inbox') {
+    root.innerHTML = `<div class="pr-bar"><h1>待我批准 · ${pending.length}</h1><button class="btn" data-action="reload">刷新</button></div>
+      <p>批准后才会写入。保存不代表已核实内容，修改请用「保存修改并批准」。</p>
+      ${pending.length ? `<div class="pr-actions"><button class="btn" data-v4="many">批准所选</button>
+      <button class="btn" data-v4="reject">拒绝所选</button></div>${pending.map(card).join('')}` : '<p class="pr-empty">暂无待处理的变更。</p>'}`;
+  } else {
+    root.innerHTML = `<h1>工作身份</h1><p>会话按任务自动匹配。纠正仅影响后续记录，原有记忆保留出处。</p>
+      <select aria-label="按工作筛选"><option value="">全部工作</option>${jobs.map(k=>`<option>${h(k)}</option>`).join('')}</select>
+      <details><summary>会话与匹配依据 · ${conversations.length}</summary>
+      ${conversations.map((item,n)=>`<div class="pr-bar" data-row="${n}"><span>${h(item.name)} · ${reasons[item.reason]}<small>${h(new Date(item.created).toLocaleString('zh-CN'))}</small></span>
+      <input value="${h(item.name)}" aria-label="调整工作" maxlength="80"><button class="btn" data-v4="correct">纠正</button></div>`).join('')}</details>
+      <h2>工作记录</h2><div class="pr-history">${recent(records)}</div>`;
+    const picker = root.querySelector('select');
+    picker.onchange = () => {
+      root.querySelector('.pr-history').innerHTML = recent(records.filter(r=>!picker.value || r.task===picker.value));
+    };
+  }
+  root.onclick = async event => {
+    const button = event.target.closest('[data-v4]');
+    if (!button || !active() || root.hasAttribute('aria-busy')) return;
+    const cmd = button.dataset.v4, row = button.closest('[data-row]');
+    root.setAttribute('aria-busy','true');
+    try {
+      if (cmd === 'ask' || cmd === 'full') {
+        await request('switch', {mode:cmd, expected:state.revision});
+      } else if (cmd === 'correct') {
+        const who = conversations[+row.dataset.row];
+        await request('correct', {sid:who.sid, expected:who.job, task:row.querySelector('input').value});
+      } else {
+        const chosen = row ? [row] : [...root.querySelectorAll('[data-row]')].filter(x=>x.querySelector('input:checked'));
+        if (!chosen.length || chosen.length>100) return notice('请勾选 1 到 100 项');
+        const items = chosen.map(x=>{
+          const {id, stamp} = pending[+x.dataset.row];
+          const edits = cmd==='edit' ? {title:x.querySelector('details input').value,content:x.querySelector('textarea').value} : undefined;
+          return {id,stamp,edits};
+        });
+        const result = await request('batch',{items,accept:['accept','edit','many'].includes(cmd)});
+        const blocked = result.filter(x=>x.status==='blocked');
+        if (blocked.length) notice(`${blocked.length} 项未处理，请核对版本、依据和归属`);
+      }
+      if (active()) await load();
+    } catch { notice('操作未确认，请刷新后核对版本和当前状态'); }
+    finally { root.removeAttribute('aria-busy'); }
+  };
+}

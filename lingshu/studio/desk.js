@@ -58,7 +58,7 @@ export function layoutRail(pref, firstVisit, save) {
         <label><input type="radio" name="layout" value="${key}" ${key===(pref.mode||'personal')?'checked':''}>
         ${icon(pic,24)}<strong>${name}</strong><small>${desc}</small>
         <span>${keys.map(k=>railLabel(k)).join(' · ')}</span></label>`).join('')}</div>
-        <p class="desk-note">${icon('lock',17)}只调整导航。岗位、任务和密级由持有人在独立授权台确认。</p>
+        <p class="desk-note">${icon('lock',17)}这里仅调整导航顺序，不改变记忆权限。</p>
         <div class="desk-save"><small>${storage[pref.storage]}</small><button class="btn primary" type="submit">保存模式</button></div>
       </form>`;
     settings.querySelector('form').onsubmit = async e => {

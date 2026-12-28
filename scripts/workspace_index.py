@@ -14,6 +14,9 @@ DIR_ROLES = {"lingshu": "本地记忆内核、可替换部件、存储适配器�
 ROOT_FILES = {"打开灵枢.py": "灵枢 1.0 本机版桌面入口", "README.md": "项目入口与状态", "pyproject.toml": "可安装包、lingshu 命令及工作台文本资源", "LICENSE": "MIT许可", "CONTRIBUTING.md": "贡献与验证纪律", "SECURITY.md": "漏洞报告边界", "WORKSPACE_INDEX.md": "本生成索引", ".gitignore": "本地产物排除", ".gitattributes": "文本格式"}
 
 
+ROOT_FILES["AGENTS.md"] = "V4 开工顺序与逐项验收"
+
+
 def rendered():
     dirs = {p.name for p in ROOT.iterdir() if p.is_dir() and p.name != ".git"}
     files = {p.name for p in ROOT.iterdir() if p.is_file() and p.name != ".git"} | {"WORKSPACE_INDEX.md"}
@@ -27,6 +30,7 @@ def rendered():
     if dirs != set(DIR_ROLES) or files != set(ROOT_FILES):
         raise ValueError("unregistered or missing roots: " + repr((dirs ^ set(DIR_ROLES), files ^ set(ROOT_FILES))))
     lines = ["# 工作区索引（生成）", "", "先按职责定位文件；新增根目录/文件须改本脚本登记后重生成。", "", "## 目录", ""]
+    lines[3:3] = ["**开工必读**　[V4 工作任务树](docs/V4_TASKS.md) · [实测记录](docs/V4_CHECKS.md)", ""]
     lines += ["- " + name + ": " + role for name, role in sorted(DIR_ROLES.items())]
     lines += ["", "## 根文件", ""]
     lines += ["- [" + name + "](<" + name + ">): " + role for name, role in sorted(ROOT_FILES.items())]

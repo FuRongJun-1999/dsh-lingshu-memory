@@ -26,7 +26,7 @@
 
 ## 未关闭的审查项
 
-- [test_shadow_runtime.py](../tests/test_shadow_runtime.py) 的崩溃注入只覆盖 intent/token/md/meta 阶段；manifest/index 有 fault hook，但没有本轮故障注入用例。不能据现有结果声称这些崩溃边界可自动前滚。
+- [test_shadow_runtime.py](https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/c4bebf80643b8500304c897d58900209d7c565f4/tests/test_shadow_runtime.py#L79-L82) 的崩溃注入只覆盖 intent/token/md/meta 阶段；manifest/index 有 fault hook，但没有本轮故障注入用例。不能据现有结果声称这些崩溃边界可自动前滚。
 - _govern_locked 的 forget/restore/change_policy/correct_revision 与 Write 的 intent/WAL 恢复协议不等价；治理写中途崩溃的恢复与整个库可用性仍需单独设计和测试，本轮未扩展此事务面。
 - meta 校验目前严格验证键集和无密钥摘要，不对每个metadata值字段做完整类型/值域校验。摘要用于发现未重算损坏，不是认证或抵抗完全控制目录的重写。
 - 本轮补齐 correct_revision 旧meta写回的 fault_hook；其他治理崩溃阶段不因此视为已覆盖。

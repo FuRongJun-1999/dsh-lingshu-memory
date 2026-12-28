@@ -1,6 +1,8 @@
 # 工作区索引（生成）
 
 先按职责定位文件；新增根目录/文件须改本脚本登记后重生成。
+**开工必读**　[V4 工作任务树](docs/V4_TASKS.md) · [实测记录](docs/V4_CHECKS.md)
+
 
 ## 目录
 
@@ -17,6 +19,7 @@
 
 - [.gitattributes](<.gitattributes>): 文本格式
 - [.gitignore](<.gitignore>): 本地产物排除
+- [AGENTS.md](<AGENTS.md>): V4 开工顺序与逐项验收
 - [CONTRIBUTING.md](<CONTRIBUTING.md>): 贡献与验证纪律
 - [LICENSE](<LICENSE>): MIT许可
 - [README.md](<README.md>): 项目入口与状态
