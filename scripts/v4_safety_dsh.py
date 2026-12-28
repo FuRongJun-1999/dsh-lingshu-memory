@@ -338,6 +338,41 @@ def retirement(args, folder: Path):
     print("PASS #305 real connection, alias, home changes, busy, Codex detached, retry, original and pending, frozen")
 
 
+def shipping(args, folder: Path):
+    """功能名：验证交付件中没有联验开关。适用条件：已核对入口字节码的本次 Windows 包。
+    子功能：两程序都拒绝旧选项，不创建测试目录，DSH 拒绝无效挂载后仍可连接普通七工具。
+    不适用条件：不向未核实的历史程序传入可能主动操作的开关。
+    """
+    from scripts.v4_windows import check_entry
+
+    folder.mkdir()
+    env = sandbox(folder)
+    for program in ("灵枢.exe", "lingshu-mcp.exe"):
+        exe = args.bundle / program
+        check_entry(exe)
+        for flag in ("--v4-test-studio", "--v4-test-upgrade", "--v4-self-test"):
+            reply = subprocess.run([exe, flag], cwd=folder, env=env, input=b"", capture_output=True, timeout=30,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            assert reply.returncode == 2 and not reply.stdout and not list(folder.iterdir()), (program, flag)
+    result = subprocess.run([args.bundle / "灵枢.exe", "--self-test"], cwd=folder, env=env,
+                            input=b"", capture_output=True, timeout=30,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    assert result.returncode == 0 and not list(folder.iterdir())
+    root = folder / "empty"
+    rejected = {"command": str(args.bundle / "lingshu-mcp.exe"), "args": ["--v4-test-upgrade"]}
+    with connector(args, root, rejected, refusal=True) as call:
+        assert call is None and not root.exists()
+    owner = Persona(open_instance(root, create=True))
+    with connector(args, root) as call:
+        assert call("memory_status")["mode"] == "ask"
+        who = call("identity", task="外部验收")["conversation"]
+        assert call("remember", conversation=who, title="隔离检查", content="样本")["status"] == "pending"
+        assert call("recall", conversation=who, query="隔离检查")["status"] == "pending"
+    state = owner.dashboard()
+    assert len(state["pending"]) == 1 and not state["records"] and state["mode"] == "ask"
+    print("PASS #302 frozen entry x2, six flags refused, no writes, DSH refusal, seven tools, no approval")
+
+
 def main():
     """功能名：顺序执行选定用例。适用条件：本机已准备 DSH 和 Node。
     子功能：新建临时目录，逐组重置测试材料。不适用条件：不写宿主目录或复用真实实例。
@@ -346,13 +381,13 @@ def main():
     parser.add_argument("node", type=Path)
     parser.add_argument("client", type=Path)
     parser.add_argument("--bundle", type=Path)
-    parser.add_argument("--issue", choices=["303", "306", "304", "305"])
+    parser.add_argument("--issue", choices=["303", "306", "304", "305", "302"])
     args = parser.parse_args()
     args.node, args.client = args.node.resolve(strict=True), args.client.resolve(strict=True)
     if args.bundle:
         args.bundle = args.bundle.resolve(strict=True)
-    elif args.issue == "304":
-        parser.error("#304 需要 --bundle 指定解压目录")
+    elif args.issue in ("304", "302"):
+        parser.error(f"#{args.issue} 需要 --bundle 指定解压目录")
     manifest = args.client / "node_modules/@deepseek-ai/dsh-mcp-client/package.json"
     print("DSH client", json.loads(manifest.read_text(encoding="utf8"))["version"],
           "bundle" if args.bundle else "source", flush=True)
@@ -365,6 +400,8 @@ def main():
             inventory(args, Path(folder) / "inventory")
         if args.issue in (None, "305"):
             retirement(args, Path(folder) / "rollback")
+        if args.bundle and args.issue in (None, "302"):
+            shipping(args, Path(folder) / "entry")
 
 
 if __name__ == "__main__":

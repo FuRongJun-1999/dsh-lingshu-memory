@@ -211,12 +211,12 @@ def run(args, root, host, app, browser):
 
 
 def main():
-    """功能名：执行包级升级实测。适用条件：验证过来源的旧版 Python 环境、当前包及 DSH。
+    """功能名：用同源独立启动器与实包服务执行升级实测。适用条件：验证过来源的旧版 Python 环境、当前包及 DSH。
     子功能：支持独立 DSH 网页版，限制测试目录、浏览器和子进程，结束后回收。不适用条件：不能指向真实记忆或连接配置。
     """
     from playwright.sync_api import sync_playwright
     from .v4_dsh import LocalReply
-    from .v4_qa import CPU_BROWSER, sandbox
+    from .v4_qa import CPU_BROWSER, qa_command, sandbox
 
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("node", "dsh", "bundle", "previous_python"):
@@ -228,7 +228,7 @@ def main():
           ThreadingHTTPServer(("127.0.0.1", 0), LocalReply) as host, sync_playwright() as pw):
         root = Path(tmp)
         Thread(target=host.serve_forever, daemon=True).start()
-        app = subprocess.Popen([args.bundle / "lingshu-mcp.exe", "--v4-test-upgrade"], cwd=root,
+        app = subprocess.Popen(qa_command(args.bundle / "lingshu-mcp.exe", "upgrade"), cwd=root,
                                env=sandbox(root), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                encoding="utf8", creationflags=subprocess.CREATE_NO_WINDOW)
         try:

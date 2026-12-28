@@ -46,6 +46,22 @@ python -I -X utf8 -B scripts/trial_release.py build ../candidate-windows --local
 
 脚本从 Git 提交提取打包输入，输出源码包、wheel、build.json 和 SHA256SUMS.txt，打印本次清单摘要。Windows 模式还从同次 wheel 生成包含桌面、标准 MCP 和离线说明的 `lingshu-1.0.10-windows-x64.zip`，自检并核对服务版本。运行 `python -X utf8 -B -m scripts.v4_bundle_check ../candidate-windows/lingshu-1.0.10-windows-x64.zip` 复核配对及同版源码。在单独目录执行 `python -I -X utf8 -B scripts/stage_dsh_npm.py ../candidate-windows/lingshu_memory-1.0.10-py3-none-any.whl ../candidate-npm` 可准备保留的 DSH 兼容包，禁止混用旧轮子。将本次摘要另行留存，核对新包时换用新目录和新摘要。构建不生成历史中文指南，不上传，不签名，不保证逐字节复现历史程序。`build.json` 的 `commit` 对应工程源码，`channel=local` 仅表示构建目标。另从可信交接渠道取得本次 `SHA256SUMS.txt` 的 SHA-256，用 `python -I -X utf8 -B scripts/trial_release.py verify ../candidate-windows --manifest-sha256 <实际摘要>` 核对整套下载。
 
+## 本次草稿的独立联验程序
+
+以下步骤只面向维护者，适用于 [工程 PR #307](https://github.com/FuRongJun-1999/dsh-lingshu-memory/pull/307)。公开的 1.0.10 pack-3 未更新。交付构建在写清单前检查 GUI 和 MCP 的冻结入口。程序保留只读的资源和内存练习自检。所有模拟点击、确认和临时写库联验只由单独构建的测试程序执行。该程序不能放进交付目录、安装包、发布素材或普通用户的接入配置。
+
+在独立 Windows 构建环境中，先核对本轮 ZIP 和对应检出。用新的空目录解压。以下 PowerShell 示例假设解压目录位于 `../unpacked`，验收程序放在同级的 `../validation`。测试进程还要具备 Playwright、Chromium、MCP 和 PyInstaller。单独构建程序与交付件必须来自同一份源码。
+
+```powershell
+$bundle = (Resolve-Path ../unpacked/lingshu-1.0.10-windows-x64).Path
+python -B -X utf8 -m scripts.v4_qa_build $bundle ../validation
+$env:LINGSHU_QA_DRIVER = (Resolve-Path ../validation/lingshu-qa/lingshu-qa.exe).Path
+python -B -X utf8 -m scripts.v4_installed $bundle
+python -B -X utf8 -m scripts.v4_safety_dsh $node $dsh --bundle $bundle
+```
+
+`$node` 与 `$dsh` 指向已核实的本机 Node 程序和对应 DSH 目录。只有联验脚本读取上述测试程序位置，传给产品的隔离环境不带它。工作台按钮由独立冻结的同源启动器驱动，配置指向交付目录中的实际 MCP。真实桌面程序另验安装检查、只读自检和旧参数拒绝。测试不能替代使用者亲自双击和审阅确认框。
+
 ## 构建验收
 
 **验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_trial_safeguards.py`。`channel` 对照开发号和本机候选号，`check_packages` 逐件核对源码包和 wheel 的产品代码、页面、宿主脚本与共享模块。另用真实构建、独立安装和宿主自检确认能运行。

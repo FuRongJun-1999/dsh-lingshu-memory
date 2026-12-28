@@ -102,7 +102,7 @@ def portable(root: Path, wheel: Path, out: Path, tag: str) -> None:
             tree / "_internal/lingshu/studio" / src.name
         ):
             raise RuntimeError("冻结的界面文件不一致")
-    for name, option in (("灵枢.exe", "--self-test"), ("灵枢.exe", "--v4-self-test"),
+    for name, option in (("灵枢.exe", "--self-test"),
                          ("lingshu-mcp.exe", "--version")):
         check = subprocess.run([str(tree / name), option], cwd=tree, shell=False, capture_output=True,
                                creationflags=subprocess.CREATE_NO_WINDOW, check=True, timeout=60)

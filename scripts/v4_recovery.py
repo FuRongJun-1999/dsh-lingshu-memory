@@ -34,7 +34,7 @@ def main():
             """功能名：启动指定版本。适用条件：已指定沙盒路径。
             子功能：核对窗口和服务进程退出码。不适用条件：不启动日常工作台。
             """
-            for exe, params in (("灵枢.exe", ["--v4-self-test"]),
+            for exe, params in (("灵枢.exe", ["--self-test"]),
                                 ("lingshu-mcp.exe", ["--instance", root, *options, "--print-config", "mcpServers"])):
                 proc = subprocess.run([folder/exe, *params], capture_output=True, env=env, cwd=tmp,
                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=35)

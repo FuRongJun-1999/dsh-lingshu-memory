@@ -13,10 +13,10 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 from playwright.async_api import async_playwright, expect
 
 if __package__:
-    from .v4_qa import CPU_BROWSER, sandbox
+    from .v4_qa import CPU_BROWSER, qa_command, sandbox
     from .v4_windows import version_id
 else:
-    from v4_qa import CPU_BROWSER, sandbox
+    from v4_qa import CPU_BROWSER, qa_command, sandbox
     from v4_windows import version_id
 
 async def run(entry, second, page, env):
@@ -130,20 +130,23 @@ async def main():
 
         blocked = Path(tmp) / "不可用的应用目录"
         blocked.write_bytes(b"fixture")
-        denied = subprocess.run([folder / "灵枢.exe", "--v4-self-test"], capture_output=True,
+        first = qa_command(folder / "灵枢.exe", "first")
+        denied = subprocess.run(first, capture_output=True,
                                 cwd=tmp, env=dict(env, LOCALAPPDATA=str(blocked)),
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=30)
         assert denied.returncode == 10 and blocked.read_bytes() == b"fixture", denied.returncode
         assert not (Path(tmp) / "Lingshu").exists()
-        print("PASS blocked application folder fails the GUI check without fallback")
+        print("PASS blocked application folder stops the independent QA check without fallback")
         launch("灵枢.exe", "--self-test")
-        launch("灵枢.exe", "--v4-self-test")
+        subprocess.run(first, cwd=tmp, env=env, check=True, timeout=65,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        print("PASS independent QA driver, first use, reopen and backup")
         root = Path(tmp) / "首个实例"
         config = launch("lingshu-mcp.exe", "--instance", root, "--init", "--print-config", "mcpServers")
         entry = json.loads(config)["mcpServers"]["lingshu"]
         assert Path(entry["command"]) == folder / "lingshu-mcp.exe"
         studio = await asyncio.create_subprocess_exec(
-            entry["command"], "--v4-test-studio", stdin=asyncio.subprocess.PIPE,
+            *qa_command(Path(entry["command"]), "studio"), stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, cwd=tmp, env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:

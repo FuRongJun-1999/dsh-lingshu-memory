@@ -44,30 +44,41 @@ class ReleaseTests(unittest.TestCase):
                          [f"lingshu_memory-{tag}-py3-none-any.whl"])
         self.assertIn(tag, (ROOT / "docs/V4_TRIAL.md").read_text("utf8").splitlines()[0])
 
+    def test_no_test_driver_in_shipping_entry(self):
+        """功能名：限制交付构建的入口。适用条件：检查本次打包脚本和产品入口。
+        子功能：禁止联验开关、自动确认、测试模块或依赖测试目录的写入流程。不适用条件：不代替实包进程检查。
+        """
+        entry = (ROOT / "scripts/windows_trial.py").read_text(encoding="utf8")
+        for marker in ("--v4-test-", "--v4-self-test", "unittest.mock", "askokcancel", "isolated_studio",
+                       "isolated_upgrade", "first_use", "trial_home", "windows_qa", "LINGSHU_QA"):
+            with self.subTest(name=marker):
+                self.assertNotIn(marker, entry)
+        self.assertNotIn("windows_qa", (ROOT / "scripts/v4_windows.py").read_text(encoding="utf8"))
+
     def test_trial_must_not_move_the_desktop_test_to_another_drive(self):
         """功能名：阻止首次启动自检换到其他可写位置。适用条件：测试应用目录存在或不可创建。
         子功能：用目录身份核对不同路径写法，再用文件挡住目录，要求失败且不在别处开库。不适用条件：不访问日常目录。
         """
         import os
         from unittest.mock import patch
-        from scripts import windows_trial
+        from scripts import windows_qa
 
         root = Path(self.enterContext(TemporaryDirectory()))
         # Windows 临时目录可能含 8.3 短名。跨平台再用同一目录的另一种写法验证。
         for location in (root, root / ".." / root.name):
             with self.subTest(location=location), patch.dict(os.environ, {"LOCALAPPDATA": str(location)}):
-                with windows_trial.trial_home("临时联验 ") as tmp:
+                with windows_qa.trial_home("临时联验 ") as tmp:
                     self.assertTrue(Path(tmp).parent.samefile(root))
                 self.assertEqual(list(root.iterdir()), [])
         blocked = root / "blocked"
         blocked.write_bytes(b"fixture")
         with patch.dict(os.environ, {"LOCALAPPDATA": str(blocked)}):
-            with self.assertRaises(OSError), windows_trial.trial_home("桌面测试 "):
+            with self.assertRaises(OSError), windows_qa.trial_home("桌面测试 "):
                 self.fail("不可写目录不能继续自检")
             self.assertEqual(blocked.read_bytes(), b"fixture")
             self.assertEqual(list(root.iterdir()), [blocked])
         with (patch.dict(os.environ, {"LOCALAPPDATA": "relative"}), self.assertRaises(OSError),
-              windows_trial.trial_home("桌面测试 ")):
+              windows_qa.trial_home("桌面测试 ")):
             self.fail("相对路径不能继续自检")
 
     def test_trial_denial_does_not_retry_random_names(self):
@@ -76,12 +87,12 @@ class ReleaseTests(unittest.TestCase):
         """
         import os
         from unittest.mock import patch
-        from scripts import windows_trial
+        from scripts import windows_qa
 
         root = Path(self.enterContext(TemporaryDirectory()))
         with (patch.dict(os.environ, {"LOCALAPPDATA": str(root)}), patch("tempfile.TMP_MAX", 3),
               patch("os.mkdir", side_effect=PermissionError(13, "denied")) as attempt,
-              self.assertRaises(PermissionError), windows_trial.trial_home("联验 ")):
+              self.assertRaises(PermissionError), windows_qa.trial_home("联验 ")):
             self.fail("拒绝时不能打开工作台")
         self.assertEqual(attempt.call_count, 1)
         self.assertEqual(list(root.iterdir()), [])
@@ -92,14 +103,14 @@ class ReleaseTests(unittest.TestCase):
         """
         import os
         from unittest.mock import patch
-        from scripts import windows_trial
+        from scripts import windows_qa
 
         root = Path(self.enterContext(TemporaryDirectory()))
         with patch.dict(os.environ, {"LOCALAPPDATA": str(root)}):
-            with self.assertRaises(OSError), windows_trial.trial_home("../意外的目录"):
+            with self.assertRaises(OSError), windows_qa.trial_home("../意外的目录"):
                 self.fail("不应在测试根目录外创建文件")
             with (patch("os.path.samestat", return_value=False), self.assertRaises(OSError),
-                  windows_trial.trial_home("临时联验 ") as tmp):
+                  windows_qa.trial_home("临时联验 ") as tmp):
                 marker = Path(tmp) / "marker"
                 marker.write_bytes(b"fixture")
             self.assertEqual(marker.read_bytes(), b"fixture")
