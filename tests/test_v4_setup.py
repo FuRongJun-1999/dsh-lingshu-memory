@@ -253,3 +253,183 @@ class SetupTests(unittest.TestCase):
             with self.assertRaises(Rejected):
                 self.call(host, action, **extra)
         self.assertFalse(self.codex.parent.exists() or self.dsh.parent.exists())
+
+    def independent(self, *, stale=False, owner=None):
+        """功能名：建立独立网页版。适用条件：模拟图形程序未继承启动器的主目录。
+        子功能：限定临时用户目录，按需还原误写默认版的受管段。不适用条件：不读取或写入真实 DSH。
+        """
+        self.enterContext(patch.dict(os.environ, {"USERPROFILE": str(self.base), "HOME": str(self.base),
+                                                  "DSH_HOME": ""}))
+        self.default = self.base / ".dsh/cordis.patch.yml"
+        self.web = self.base / "dsh-home/cordis.patch.yml"
+        self.profile = self.web.parent / "profiles/web"
+        self.profile.mkdir(parents=True)
+        meta = {"name": "dsh-profile-web", "dsh": {"profile": {"bundles": ["web"]}}}
+        (self.profile / "package.json").write_text(json.dumps(meta), encoding="utf8")
+        (self.profile / "cordis.yml").write_bytes(b"- id: app\n")
+        if stale:
+            self.default.parent.mkdir()
+            old = json.loads(configuration(owner or self.root))["mcpServers"]["lingshu"]
+            old["command"] = str(self.base / "old" / "lingshu-mcp.exe")
+            original = assistant.inspect("dsh", "# default\r\n")
+            self.default.write_bytes(original.insert("dsh", old).encode())
+
+    def test_separate_web_only_and_no_guess_after_change(self):
+        """功能名：一键接到独立网页版。适用条件：只有一个启动器生成的网页环境。
+        子功能：目标缺失、陈旧或伪造时不回落到默认版，复点不重复。不适用条件：不允许传入客户端路径。
+        """
+        self.independent()
+        first, = self.call("dsh", "status")["choices"]
+        self.assertEqual(first["state"], "available")
+        self.assertNotIn(str(self.base), json.dumps(first, ensure_ascii=False))
+        self.assertFalse(self.web.exists() or self.default.parent.exists())
+        self.assertEqual(self.call("dsh")["state"], "changed")
+        self.assertEqual(self.call("dsh", target="0"*64)["state"], "changed")
+        self.assertEqual(self.call("dsh", owner=self.b, target=first["target"])["state"], "changed")
+        with self.assertRaises(Rejected):
+            self.call("dsh", target=str(self.web), path=str(self.web))
+        with self.assertRaises(Rejected):
+            self.call("codex", target=first["target"])
+        ready = self.call("dsh", target=first["target"])
+        self.assertEqual(ready["state"], "ready")
+        original = self.web.read_bytes()
+        self.assertEqual(self.call("dsh", target=first["target"]), ready)
+        self.assertEqual(self.web.read_bytes(), original)
+        self.assertFalse(self.default.parent.exists())
+        self.assertEqual(self.call("dsh", "disconnect", stamp=ready["stamp"],
+                                   target=first["target"])["state"], "available")
+        (self.profile / "cordis.yml").unlink()
+        self.assertEqual(self.call("dsh", target=first["target"])["state"], "changed")
+        self.assertFalse(self.web.exists() or self.default.parent.exists())
+
+    def test_repair_old_default_then_retire(self):
+        """功能名：修复同人格的错位连接。适用条件：旧试用包已写入默认版。
+        子功能：确认前不写，保留两个位置的其他设置，冻结后撤回独立版连接。不适用条件：不操作实际升级。
+        """
+        self.independent(stale=True)
+        before = self.default.read_bytes()
+        patch_file = self.profile / "cordis.patch.yml"
+        patch_file.write_bytes(b"- id: profile\n")
+        self.web.write_bytes(b"# custom\n")
+        first, default = self.call("dsh", "status")["choices"]
+        self.assertEqual((first["state"], default["state"]), ("repair", "moved"))
+        self.assertEqual(self.default.read_bytes(), before)
+        self.assertEqual(self.web.read_bytes(), b"# custom\n")
+        token = dict(target=first["target"], stamp=first["stamp"])
+        self.assertEqual(self.call("dsh", "repair", **token)["state"], "ready")
+        self.assertEqual(self.default.read_bytes(), b"# default\r\n")
+        self.assertEqual(self.web.read_bytes().count(b"lingshu-mcp\""), 1)
+        self.assertEqual(self.call("dsh", "repair", **token)["state"], "changed")
+        first, default = self.call("dsh", "status")["choices"]
+        self.assertEqual((first["state"], default["state"]), ("ready", "available"))
+        (self.root / "v4-frozen.json").write_bytes(b"{}")
+        assistant.retire(self.root)
+        self.assertEqual(self.web.read_bytes(), b"# custom\n")
+        self.assertEqual(patch_file.read_bytes(), b"- id: profile\n")
+        self.assertFalse(self.codex.exists())
+
+    def test_repair_protect_other_owner_manual_and_profile(self):
+        """功能名：防止跨人格搬移。适用条件：默认版有其他人格、自建服务或网页重名。
+        子功能：只显示各自可行的动作，不同实例的凭据不可混用。不适用条件：不替用户解决自建配置冲突。
+        """
+        self.independent(stale=True, owner=self.base / "人格 乙")
+        before = self.default.read_bytes()
+        first, default = self.call("dsh", "status")["choices"]
+        self.assertEqual((first["state"], default["state"]), ("available", "elsewhere"))
+        self.assertEqual(self.call("dsh", "repair", target=first["target"], stamp=default["stamp"])["state"],
+                         "changed")
+        self.assertEqual(self.default.read_bytes(), before)
+        self.default.write_bytes(b"- id: unrelated\n")
+        first, default = self.call("dsh", "status")["choices"]
+        self.assertEqual((first["state"], default["state"]), ("available", "available"))
+        foreign = b"- id: mcp-manager\n  config: {servers: {lingshu: {}}}\n"
+        (self.profile / "cordis.patch.yml").write_bytes(foreign)
+        self.assertEqual(self.call("dsh", target=first["target"])["state"], "conflict")
+        self.assertEqual(self.default.read_bytes(), b"- id: unrelated\n")
+        self.assertFalse(self.web.exists())
+
+    def test_repair_stale_locks_and_undo(self):
+        """功能名：处理接入期间的冲突。适用条件：旧位置被改、目标被占用或撤旧失败。
+        子功能：复查双快照，模拟第二步失败，验证逐字回滚。不适用条件：不运行并行压力测试。
+        """
+        self.independent(stale=True)
+        before = self.default.read_bytes()
+        item = self.call("dsh", "status")["choices"][0]
+        token = dict(target=item["target"], stamp=item["stamp"])
+        for file in (self.web, self.default):
+            original = file.read_bytes() if file.exists() else None
+            file.write_bytes((original or b"") + b"# changed\n")
+            self.assertEqual(self.call("dsh", "repair", **token)["state"], "changed")
+            self.assertTrue(file.read_bytes().endswith(b"# changed\n"))
+            if original is None:
+                file.unlink()
+            else:
+                file.write_bytes(original)
+            lock = file.with_name(file.name + ".lock")
+            lock.write_bytes(b"99\n")
+            self.assertEqual(self.call("dsh", "repair", **token)["state"], "busy")
+            self.assertEqual(lock.read_bytes(), b"99\n")
+            lock.unlink()
+        save = assistant._save
+
+        def fail_old(path, *args):
+            """功能名：注入撤旧失败。适用条件：目标已经写入。
+            子功能：仅让原位置拒绝写入。不适用条件：不修改真实权限。
+            """
+            if path == self.default:
+                raise OSError("fixture")
+            save(path, *args)
+
+        with patch.object(assistant, "_save", fail_old):
+            self.assertEqual(self.call("dsh", "repair", **token)["state"], "unavailable")
+        self.assertFalse(self.web.exists())
+        self.assertEqual(self.default.read_bytes(), before)
+        self.assertEqual(self.call("dsh", "repair", **token)["state"], "ready")
+
+    def test_explicit_home_and_untrusted_markers(self):
+        """功能名：优先遵循明确指定的 DSH。适用条件：同时存在独立安装或无效标记。
+        子功能：显式主目录不探测，拒绝非本人、异常链接和非 DSH 环境。不适用条件：不读取脚本内容。
+        """
+        self.independent()
+        with patch.dict(os.environ, {"DSH_HOME": str(self.dsh.parent)}), \
+                patch.object(assistant, "web_homes", side_effect=AssertionError):
+            self.assertEqual(self.call("dsh")["state"], "ready")
+            self.assertTrue(self.dsh.exists())
+        with patch("lingshu.adapters.dsh_home._owned", return_value=False):
+            self.assertEqual(self.call("dsh", "status"), {"state": "available"})
+        manifest = self.profile / "package.json"
+        manifest.write_bytes(b'{"name":"other"}')
+        self.assertEqual(self.call("dsh", "status"), {"state": "available"})
+        os.link(manifest, self.base / "alias")
+        self.assertEqual(self.call("dsh", "status"), {"state": "unavailable"})
+        self.assertFalse(self.default.exists() or self.web.exists())
+
+    def test_multi_web_choice_bound_to_path(self):
+        """功能名：多套网页版按按钮区分。适用条件：两个独立主目录和一套默认版。
+        子功能：只改所点位置，两个相同连接也不能套用断开确认，只移除所选服务。不适用条件：不依靠文件时间猜用途。
+        """
+        self.independent(stale=True)
+        second = self.base / "other/dsh-home/cordis.patch.yml"
+        web = second.parent / "profiles/web"
+        web.mkdir(parents=True)
+        for marker in ("package.json", "cordis.yml"):
+            (web / marker).write_bytes((self.profile / marker).read_bytes())
+        locations = [(self.web.parent, "D 盘网页版"), (second.parent, "E 盘网页版")]
+        with patch("lingshu.adapters.dsh_home._locations", return_value=locations):
+            first, other, default = self.call("dsh", "status")["choices"]
+            self.assertNotEqual(first["target"], other["target"])
+            self.assertEqual(self.call("dsh", "repair", stamp=other["stamp"], target=first["target"])["state"],
+                             "changed")
+            self.assertFalse(self.web.exists() or second.exists())
+            self.assertEqual(self.call("dsh", "repair", stamp=first["stamp"], target=first["target"])["state"],
+                             "ready")
+            self.assertTrue(self.web.is_file())
+            self.assertFalse(second.exists())
+            ready = self.call("dsh", target=other["target"])
+            self.assertEqual(self.web.read_bytes(), second.read_bytes())
+            self.assertEqual(self.call("dsh", "disconnect", stamp=ready["stamp"], target=first["target"])["state"],
+                             "changed")
+            self.assertEqual(self.call("dsh", "disconnect", stamp=ready["stamp"], target=other["target"])["state"],
+                             "available")
+            self.assertTrue(self.web.is_file())
+            self.assertFalse(second.exists())

@@ -35,8 +35,8 @@ def _url(process):
 
 
 @contextmanager
-def web_page(cli, env, folder, browser):
-    """功能名：启动全新 DSH 网页。适用条件：Windows 及单独的临时用户目录。
+def web_page(cli, env, folder, browser, *, restart=False):
+    """功能名：启动或重开 DSH 网页。适用条件：Windows 及单独的临时用户目录。
     子功能：指定空白文档目录，禁止打开系统浏览器，退出后回收此次进程树。不适用条件：不缝入 MCP 配置。
     """
     patch = folder / "workspace.yml"
@@ -55,7 +55,8 @@ def web_page(cli, env, folder, browser):
         page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(
             "http://" + origin + "/") else route.abort())
         page.goto(url, wait_until="domcontentloaded")
-        page.get_by_role("button", name="继续", exact=True).click()
+        if not restart:
+            page.get_by_role("button", name="继续", exact=True).click()
         expect(page.get_by_role("treeitem", name="默认工作区")).to_be_visible(timeout=20000)
         assert (folder / "deepseek-harness/default-workspace").is_dir()
         yield page

@@ -1,6 +1,6 @@
 # 灵枢记忆 · 1.0.10 本机候选
 
-**1.0.10 尚未发布。** 已有 Windows 试用包时，将原压缩包完整解压到桌面的新文件夹，打开 **灵枢.exe**，点 **开始使用 → 连接 DSH** 或 **连接 Codex**，再打开助手。已打开的助手退出重开一次。[四步试用](docs/V4_TRIAL.md#第一次使用) · [从 1.0.9 升级和退回](docs/V4_TRIAL.md#升级和退回) · [下载已发布的 1.0.9](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/INSTALL.md#先确认包的用途)。两个版本请分别解压。
+**1.0.10 尚未发布。** 已有 Windows 试用包时，将原压缩包完整解压到桌面的新文件夹，打开 **灵枢.exe**，点 **开始使用 → 连接 DSH** 或 **连接 Codex**。有多套 DSH 时选平时打开的那套，看到 **修复 DSH 连接** 可点一下并确认。重开助手，在新对话里检查灵枢工具。[四步试用](docs/V4_TRIAL.md#第一次使用) · [从 1.0.9 升级和退回](docs/V4_TRIAL.md#升级和退回) · [下载已发布的 1.0.9](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/INSTALL.md#先确认包的用途)。两个版本请分别解压。
 
 继续开发前先读 [工作任务树](docs/V4_TASKS.md) 和 [验收记录](docs/V4_CHECKS.md)。
 

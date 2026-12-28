@@ -15,8 +15,11 @@
 .pr-assistants .btn { justify-content: center; width: 100%; min-height: 44px; font-size: 16px; }
 .pr-assistants small { line-height: 1.6; }
 .pr-assistants small:empty { display: none; }
-.pr-assistants [data-state=ready] small, .pr-assistants [data-state=existing] small { color: var(--green); }
-.pr-assistants [data-state=ready] button:disabled, .pr-assistants [data-state=existing] button:disabled {
+.pr-assistants summary { cursor: pointer; margin: 8px 0; font-size: 14px; }
+.pr-assistants [data-assistant] > div + div { margin-top: 10px; }
+.pr-assistants .btn { white-space: normal; overflow-wrap: anywhere; }
+.pr-assistants [data-assistant] [data-state=ready] small, .pr-assistants [data-assistant] [data-state=existing] small { color: var(--green); }
+.pr-assistants [data-assistant] [data-state=ready] button:disabled, .pr-assistants [data-assistant] [data-state=existing] button:disabled {
   color: var(--green); opacity: 1; background: var(--foam); cursor: default;
 }
 .pr-advanced { padding-top: 18px; border-top: 1px solid var(--line); }

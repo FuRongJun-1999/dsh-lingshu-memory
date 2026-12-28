@@ -139,7 +139,7 @@ def extended(page, chat, checkpoint, sample):
 
 def drive(args, folder, host):
     """功能名：创建一次性真实宿主。适用条件：本机已安装 DSH、Node 和浏览器。
-    子功能：从同名版本目录定位程序，通过首页点一次连接，再启动各个全新会话。不适用条件：不读取日常配置和凭据。
+    子功能：从同名版本目录定位程序，支持启动器指定独立目录，通过首页点一次连接再重开会话。不适用条件：不读取日常配置和凭据。
     """
     start = monotonic()
 
@@ -161,18 +161,27 @@ def drive(args, folder, host):
             browser = pw.chromium.launch(args=CPU_BROWSER)
             stack.callback(browser.close)
             page = browser.new_page()
-            click_assistant(page, url, "DSH")
-            assert (home / ".dsh/cordis.patch.yml").is_file() and not (home / ".codex").exists()
-            checkpoint("one click, only DSH settings created")
             env = dsh_env(folder, args.node, host.server_port)
-            env.update(DSH_HOME=str(home / ".dsh"), USERPROFILE=str(home), HOME=str(home))
+            selected = home / ("dsh-home" if args.separate_home else ".dsh")
+            env.update(DSH_HOME=str(selected), USERPROFILE=str(home), HOME=str(home))
             cli = [args.node, args.dsh/"node_modules/@deepseek-ai/dsh/lib/bin.js"]
             if args.web:
                 if __package__:
                     from .v4_dsh_web import submit, web_page
                 else:
                     from v4_dsh_web import submit, web_page
-                web = stack.enter_context(web_page(cli, env, folder, browser))
+            if args.separate_home:
+                with web_page(cli, env, folder, browser):
+                    assert (selected / "profiles/web/package.json").is_file()
+                    assert not (selected / "cordis.patch.yml").exists()
+                checkpoint("separate DSH_HOME, initialized Web and exited")
+            click_assistant(page, url, "DSH", label="（用户目录网页版）" if args.separate_home else "")
+            assert (selected / "cordis.patch.yml").is_file() and not (home / ".codex").exists()
+            if args.separate_home:
+                assert not (home / ".dsh/cordis.patch.yml").exists()
+            checkpoint("one click, only selected DSH settings created")
+            if args.web:
+                web = stack.enter_context(web_page(cli, env, folder, browser, restart=args.separate_home))
                 checkpoint("blank DSH Web workspace, no connector form")
             sample = "西门"+secrets.token_hex(4)
             def chat(prompt, plan):
@@ -246,9 +255,12 @@ def main():
     for key in ("node", "dsh", "zip"):
         parser.add_argument(key, type=lambda p: Path(p).resolve())
     parser.add_argument("--web", action="store_true", help="用空白 DSH 网页确认服务自动加载并发送对话")
+    parser.add_argument("--separate-home", action="store_true", help="先用独立主目录启动 DSH 网页版，退出后接入并重开")
     parser.add_argument("--extended", action="store_true", help="接着复核跨工作、私有记忆和撤权")
     parser.add_argument("--codex", type=Path, help="关闭 DSH 后，用同一实例验证 Codex 接入、共享与断开")
     args = parser.parse_args()
+    if args.separate_home and not args.web:
+        parser.error("--separate-home requires --web")
     if args.codex and not args.extended:
         parser.error("--codex requires --extended to create a session-only control")
     with TemporaryDirectory(prefix="灵枢 DSH ") as tmp, ThreadingHTTPServer(("127.0.0.1", 0), LocalReply) as host:

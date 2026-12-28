@@ -1,7 +1,7 @@
 """本机工作台的助手接入。只接受固定动作，文件位置与服务命令由本机决定。"""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 import json
 import os
@@ -13,6 +13,7 @@ from ..kernel import Rejected
 from ..kernel.model import check
 from .assistant_document import BEGIN, check_profile, inspect
 from .connection import configuration
+from .dsh_home import web_homes
 from .durability import _open_local, atomic_write_text, check_directory
 
 
@@ -118,6 +119,40 @@ def _save(path, old, new, host):
         raise FileExistsError("changed")
 
 
+def _stamp(*parts):
+    """功能名：绑定本次点击。适用条件：本进程给出的助手选项和确认。
+    子功能：区分实例、程序、目标地址和文件快照。不适用条件：不存地址或长期授权。
+    """
+    return sha256(_SALT + json.dumps(parts, sort_keys=True).encode()).hexdigest()
+
+
+def _targets(host, root):
+    """功能名：汇总可点击的助手。适用条件：用户未指定独立 DSH 主目录时识别已安装的网页版。
+    子功能：明确指定时沿用原路径，有多套时按名称分别展示。不适用条件：不猜正在使用哪一套，不向多个位置批量写入。
+    """
+    default = _location(host, root)
+    if host != "dsh" or os.environ.get("DSH_HOME", "").strip():
+        return {default: ""}
+    found = {folder / default.name: label for folder, label in web_homes(root, _read)}
+    if not found:
+        return {default: ""}
+    _directories(default.parent)
+    if default.parent.is_dir():
+        found[default] = "系统默认版"
+    return found
+
+
+def _verified(doc, entry, host):
+    """功能名：校验新连接。适用条件：灵枢准备添加或替换自身段。
+    子功能：反向解析并比对可还原的原文。不适用条件：不修改其他条目。
+    """
+    new = doc.insert(host, entry)
+    check_doc = inspect(host, new)
+    if not check_doc.managed or check_doc.entry != entry or check_doc.base != doc.base:
+        raise ValueError("cannot verify")
+    return new
+
+
 def _apply(path, host, action, stamp, root, entry):
     """功能名：决定接入动作。适用条件：已生成当前实例的固定启动参数。
     子功能：区分原有服务、换实例和移动目录，变更须核对当前快照。不适用条件：不接管用户自建服务。
@@ -132,7 +167,7 @@ def _apply(path, host, action, stamp, root, entry):
     elif not doc.managed:
         return {"state": "existing" if doc.entry == entry else "conflict"}
     else:
-        token = sha256(_SALT + host.encode() + old.encode()).hexdigest()
+        token = _stamp(str(path), old, entry)
         state = "ready" if doc.entry == entry else "elsewhere"
         if state == "elsewhere" and doc.entry["args"][-2:] == ["--instance", str(root)]:
             state = "moved"
@@ -144,13 +179,67 @@ def _apply(path, host, action, stamp, root, entry):
         new = doc.base
         result = {"state": "available"}
     else:
-        new = doc.insert(host, entry)
-        check_doc = inspect(host, new)
-        if not check_doc.managed or check_doc.entry != entry or check_doc.base != doc.base:
-            raise ValueError("cannot verify")
-        result = dict(state="ready", stamp=sha256(_SALT + host.encode() + new.encode()).hexdigest())
+        new = _verified(doc, entry, host)
+        result = dict(state="ready", stamp=_stamp(str(path), new, entry))
     _save(path, old, new, host)
     return result
+
+
+def _repair_info(default, path, root, entry):
+    """功能名：识别可搬回的旧连接。适用条件：默认版是本实例受管连接，独立版尚无连接。
+    子功能：绑定两边原文，允许在已写新位置但尚未撤掉旧位置时继续修复。不适用条件：不搬用户自建、被改过或其他人格的连接。
+    """
+    before, old = _read(default), _read(path)
+    source, dest = inspect("dsh", before), inspect("dsh", old)
+    if not source.managed or source.entry["args"][-2:] != ["--instance", str(root)]:
+        return None
+    if dest.entry is not None and not (dest.managed and dest.entry == entry and source.entry != entry):
+        return None
+    stamp = _stamp(str(default), before, str(path), old, entry)
+    return stamp, before, source, old, dest
+
+
+def _choices(paths, root, entry):
+    """功能名：分开反馈每套 DSH。适用条件：识别到独立网页版。
+    子功能：只返回短名称和临时凭据，旧连接可修复时明确给出动作。不适用条件：不将设置成功显示为已上线。
+    """
+    default = _location("dsh", root)
+    choices = []
+    for path, label in paths.items():
+        try:
+            result = _apply(path, "dsh", "status", None, root, entry)
+            if path != default and default in paths and result["state"] in ("available", "ready"):
+                info = _repair_info(default, path, root, entry)
+                if info:
+                    result = dict(state="repair", stamp=info[0])
+        except (ValueError, RecursionError):
+            result = {"state": "conflict"}
+        except (OSError, RuntimeError):
+            result = {"state": "unavailable"}
+        choices.append(dict(result, label=label, target=_stamp(str(path), entry)))
+    return dict(state="choose", choices=choices)
+
+
+def _repair(default, path, stamp, root, entry):
+    """功能名：按确认修复 DSH 接入。适用条件：持有两把锁，用户选择了独立网页版。
+    子功能：先装好并回读目标，再撤掉原受管段，撤销失败时尽量还原目标。不适用条件：不覆盖外部更改，不碰记忆。
+    """
+    _profiles(default.parent)
+    _profiles(path.parent)
+    info = _repair_info(default, path, root, entry)
+    if not info or info[0] != stamp:
+        return {"state": "changed"}
+    _, before, source, old, dest = info
+    new = _verified(dest, entry, "dsh") if dest.entry is None else old
+    if new != old:
+        _save(path, old, new, "dsh")
+    try:
+        _save(default, before, source.base, "dsh")
+    except (OSError, ValueError, RecursionError):
+        if new != old and _read(default) != source.base:
+            _save(path, new, old, "dsh")
+        raise
+    return {"state": "ready"}
 
 
 def retire(root: Path) -> None:
@@ -160,15 +249,15 @@ def retire(root: Path) -> None:
     """
     check((root / "v4-frozen.json").is_file(), "selection")
     for host in ("dsh", "codex"):
-        path = _location(host, root)
-        old = _read(path)
-        if not old or BEGIN not in old:
-            continue
-        doc = inspect(host, old)
-        if not doc.managed or doc.entry["args"][-2:] != ["--instance", str(root)]:
-            continue
-        with _locked(path):
-            _save(path, old, doc.base, host)
+        for path in _targets(host, root):
+            old = _read(path)
+            if not old or BEGIN not in old:
+                continue
+            doc = inspect(host, old)
+            if not doc.managed or doc.entry["args"][-2:] != ["--instance", str(root)]:
+                continue
+            with _locked(path):
+                _save(path, old, doc.base, host)
 
 
 def setup(root: Path, data: dict) -> dict:
@@ -176,22 +265,51 @@ def setup(root: Path, data: dict) -> dict:
     子功能：限定宿主和动作，拒绝为已冻结的实例接入，返回状态或短期确认凭据。不适用条件：不接收路径、命令、配置正文或权限选项。
     """
     host, action, stamp = data.get("host"), data.get("action"), data.get("stamp")
-    change = action in ("switch", "disconnect")
-    check(host in ("dsh", "codex") and action in ("status", "connect", "switch", "disconnect")
-          and (set(data) == {"host", "action", "stamp"} and type(stamp) is str and len(stamp) == 64
-               if change else set(data) == {"host", "action"}), "arguments")
+    target = data.get("target")
+    keys = {"host", "action"}
+    check(host in ("dsh", "codex") and action in ("status", "connect", "switch", "disconnect", "repair"),
+          "arguments")
+    if "target" in data:
+        check(host == "dsh" and action != "status" and type(target) is str and len(target) == 64,
+              "arguments")
+        keys.add("target")
+    if action == "repair":
+        check(target is not None, "arguments")
+    if action in ("switch", "disconnect", "repair"):
+        check(type(stamp) is str and len(stamp) == 64, "arguments")
+        keys.add("stamp")
+    check(set(data) == keys, "arguments")
     try:
-        path = _location(host, root)
+        paths = _targets(host, root)
         entry = json.loads(configuration(root))["mcpServers"]["lingshu"]
+        path = next(iter(paths))
         if action == "status":
+            if paths[path]:
+                return _choices(paths, root, entry)
             return _apply(path, host, action, stamp, root, entry)
+        if paths[path]:
+            path = next((p for p in paths if _stamp(str(p), entry) == target), None)
+            if path is None:
+                return {"state": "changed"}
+        elif target is not None:
+            return {"state": "changed"}
         if action != "disconnect" and not getattr(sys, "frozen", False):
             from mcp.server import stdio
             if not stdio.stdio_server:
                 raise ImportError
-        with _locked(path):
+        with ExitStack() as locks:
+            default = _location(host, root)
+            if action == "repair":
+                if path == default or default not in paths:
+                    return {"state": "changed"}
+                locks.enter_context(_locked(default))
+            locks.enter_context(_locked(path))
             if action != "disconnect" and os.path.lexists(root / "v4-frozen.json"):
                 return {"state": "unavailable"}
+            if paths != _targets(host, root):
+                return {"state": "changed"}
+            if action == "repair":
+                return _repair(default, path, stamp, root, entry)
             return _apply(path, host, action, stamp, root, entry)
     except FileExistsError:
         return {"state": "busy"}

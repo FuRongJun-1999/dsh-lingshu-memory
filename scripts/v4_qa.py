@@ -83,7 +83,7 @@ def trial_studio(exe, folder):
             process.stdout.close()
 
 
-def click_assistant(page, url, name):
+def click_assistant(page, url, name, *, label=""):
     """功能名：只点击一次连接。适用条件：首次打开的工作台。
     子功能：禁用剪贴板，核对零输入、零粘贴、一次点击和默认批准。不适用条件：不预装服务或填写宿主表单。
     """
@@ -98,7 +98,7 @@ def click_assistant(page, url, name):
     page.goto(url)
     expect(page.locator("[data-v4=ask]")).to_be_disabled()
     expect(page.locator(".pr :is(input,textarea,select):visible")).to_have_count(0)
-    page.get_by_role("button", name="连接 " + name, exact=True).click()
+    page.get_by_role("button", name="连接 " + name + label, exact=True).click()
     expect(page.locator(f"[data-assistant={name.lower()}]")).to_have_attribute("data-state", "ready")
     expect(page.locator("[data-v4=ask]")).to_be_disabled()
     assert page.evaluate("window.setupActions") == ["click"]

@@ -57,43 +57,72 @@ function assistantPanel() {
 async function bindAssistants(root, request, active, manage) {
   for (const box of root.querySelectorAll('[data-assistant]')) {
     const host = box.dataset.assistant, name = host === 'dsh' ? 'DSH' : 'Codex';
-    const button = box.querySelector('button'), note = box.querySelector('small');
     const messages = {
-      available: '', ready: `现在打开 ${name}。如果已打开，请退出后重新打开。`,
+      available: '', ready: host === 'dsh' ? '请彻底退出再重开 DSH。在新对话里查看灵枢工具，确认已接入。' : '现在打开 Codex。如果已打开，请退出后重新打开。',
       existing: '已有相同连接，原设置已保留。',
       elsewhere: '已连接另一个人格。切换只影响之后打开的助手。',
       moved: '灵枢的位置变了，点一下更新连接。',
+      repair: '之前连到了系统默认版。若你用的是上面的网页版，点一下修复。',
       changed: '设置刚刚有变化，请重新检查。',
       busy: '设置正在使用中，请稍后重试。',
       conflict: '已有同名连接或设置无法识别。已保留原设置，可重新检查。',
       runtime: '找不到完整的灵枢程序。请重新解压整个试用包后再试。',
       unavailable: '暂时无法读写设置，请退出助手后重试。',
     };
-    /** 功能名：核对单个助手。适用条件：本机用户操作或进入页面。
-     * 子功能：只提交固定选项，分别反馈结果和后续操作。不适用条件：不重试未确认的变更。 */
-    const run = async (action, stamp) => {
-      if (action === 'disconnect' && !window.confirm(`断开 ${name} 与灵枢的连接？记忆会保留。请退出并重开助手使更改生效。`)) return;
-      if (action === 'switch' && !window.confirm(`让 ${name} 改用当前灵枢？原记忆会保留。请退出并重开助手使更改生效。`)) return;
-      button.disabled = true;
-      button.textContent = action === 'status' ? `正在检查 ${name}…` : '正在处理…';
+    /** 功能名：提交选定的本机动作。适用条件：用户点击或进入页面。
+     * 子功能：仅传固定选项和服务端签发的短期确认值，成功后复核各套状态。不适用条件：不重试未确认的变更。 */
+    const run = async (action, choice = {}) => {
+      const {target, stamp, label} = choice, title = label ? `${name}（${label}）` : name;
+      if (action === 'disconnect' && !window.confirm(`断开 ${title} 与灵枢的连接？记忆会保留。请退出并重开助手使更改生效。`)) return;
+      if (action === 'switch' && !window.confirm(`让 ${title} 改用当前灵枢？原记忆会保留。请退出并重开助手使更改生效。`)) return;
+      if (action === 'repair' && !window.confirm(`连接 ${title} 并移除灵枢在系统默认版添加的这条连接？记忆和其他设置都会保留。`)) return;
+      for (const button of box.querySelectorAll('button')) {
+        button.disabled = true;
+        button.textContent = action === 'status' ? `正在检查 ${name}…` : '正在处理…';
+      }
       let result;
       try {
-        result = await request('assistant', stamp ? {host, action, stamp} : {host, action});
+        const data = {host, action};
+        if (action !== 'status' && target) data.target = target;
+        if (['switch','disconnect','repair'].includes(action)) data.stamp = stamp;
+        result = await request('assistant', data);
+        if (data.target && ['ready','available','existing'].includes(result.state)) {
+          result = await request('assistant', {host, action:'status'});
+        }
       } catch { result = {state:'unavailable'}; }
       if (!active()) return;
-      const {state} = result;
-      box.dataset.state = state;
-      const ready = state === 'ready' || state === 'existing';
-      const change = state === 'elsewhere' || state === 'moved';
-      const remove = manage && state === 'ready';
-      const next = remove ? 'disconnect' : change ? 'switch' : state === 'available' ? 'connect' : 'status';
-      button.classList.toggle('primary', !ready);
-      button.disabled = ready && !remove;
-      button.textContent = remove ? `断开 ${name}` : ready ? `✓ ${name} 已设置` :
-        state === 'available' ? `连接 ${name}` : change ? `${state === 'moved' ? '更新' : '切换'} ${name} 连接` : `重新检查 ${name}`;
-      note.textContent = action === 'disconnect' && state === 'available' ? '已断开。退出并重开助手后生效，记忆仍保留。' :
-        action === 'status' && state === 'ready' ? `打开 ${name} 时会自动加载。` : messages[state] || '';
-      button.onclick = () => run(next, remove || change ? result.stamp : null);
+      box.replaceChildren();
+      const items = result.choices || [result];
+      box.dataset.state = items[0].state;
+      for (const item of items) {
+        const {state} = item, suffix = item.label ? `（${item.label}）` : '';
+        const row = document.createElement('div');
+        row.dataset.state = state;
+        if (item.label === '系统默认版') {
+          const other = document.createElement('details'), summary = document.createElement('summary');
+          summary.textContent = '我用的是系统默认版 DSH';
+          other.open = item.target === target;
+          other.append(summary, row);
+          box.append(other);
+        } else box.append(row);
+        const button = document.createElement('button'), note = document.createElement('small');
+        row.append(button, note);
+        button.type = 'button';
+        note.setAttribute('role', 'status');
+        const ready = state === 'ready' || state === 'existing';
+        const change = state === 'elsewhere' || state === 'moved';
+        const remove = manage && state === 'ready';
+        const next = remove ? 'disconnect' : change ? 'switch' : ['available','repair'].includes(state) ?
+          (state === 'repair' ? 'repair' : 'connect') : 'status';
+        button.className = ready ? 'btn' : 'btn primary';
+        button.disabled = ready && !remove;
+        button.textContent = (remove ? `断开 ${name}` : ready ? `✓ ${name} 已设置` :
+          state === 'available' ? `连接 ${name}` : state === 'repair' ? '修复 DSH 连接' :
+          change ? `${state === 'moved' ? '更新' : '切换'} ${name} 连接` : `重新检查 ${name}`) + suffix;
+        note.textContent = action === 'disconnect' && target === item.target && state === 'available' ?
+          '已断开。退出并重开助手后生效，记忆仍保留。' : messages[state] || '';
+        button.onclick = () => run(next, item);
+      }
     };
     await run('status');
     if (!active()) return;
