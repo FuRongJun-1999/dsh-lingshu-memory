@@ -273,7 +273,7 @@ class Persona:
 
     def _dispatch(self, tool, args):
         """功能名：执行一次请求。适用条件：已同步持久开关并持有文件锁。
-        子功能：可选请求号按会话去重，已取消的申请不会重提。仅取消待批的请求绝不进入撤回原件流程。不适用条件：不允许同号替换载荷。
+        子功能：状态同步返回暂停开关。可选请求号按会话去重，已取消的申请不会重提。仅取消待批的请求绝不进入撤回原件流程。不适用条件：不允许同号替换载荷。
         """
         data = dict(args)
         if tool == "identity":
@@ -281,7 +281,7 @@ class Persona:
         if tool == "memory_status":
             check(not data, "arguments")
             with catalog(self.store) as db:
-                return dict(mode=_mode(db)[0], persona=self.store.scope.owner)
+                return dict(mode=_mode(db)[0], persona=self.store.scope.owner, paused=_settings(db)[0])
         handle = data.pop("conversation", None)
         if tool == "recall":
             return recall(self.engine, handle, **data)

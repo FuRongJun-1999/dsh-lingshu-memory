@@ -1,5 +1,12 @@
 # V4 逐项实测与接续
 
+## P5.1 P7.2 · 工程 #308 暂停、标识与文字提示
+
+- 版本环境　Windows，Python 3.12。`persona.Persona._dispatch`、`persona_mcp.serve`、`__main__.parser / main`、`persona_read.recall / _packet` 只在既有交付上标字样，`forms.js mountForm` 解释期限试算。
+- 复跑命令　`python -m scripts.v4_daily_dsh NODE DSH --issue 308` 的 `feedback`，`python -m scripts.v4_daily_browser NODE DSH` 的 `exercise`。`python -m unittest discover -s tests -p test_v4_daily.py`，同法 `test_date_hint.py`、`test_v4_control.py`、`test_v4_session_safety.py`。
+- 实测结果　三版 DSH 状态、恢复、可见性通过。暂停时 `paused=true`，哪怕切为完全访问仍拒绝读写，恢复后待批保留。1366 / 390 宽实点暂停和恢复；今天、本周一、367 天后、空输入、未知短语和明天分流，已选期限不被覆盖。7+10+12+7 项通过。旧 CLI 非法标识标出 project 或 owner，不回显输入，保留 scope 与退出 2；合法标识正常开库。仅相关结果不含隔壁会话原件，字节限额仍生效。
+- 未覆盖　资料字样说明不保证事实准确、全覆盖或回答质量。按本轮要求不做检索性能和算法评测，既有排序和过滤策略不变。
+
 ## P4.1 P4.3 P7.1 · 门户 #1179 和 #1178 取消申请与建卡
 
 - 版本环境　2026-12-29，Windows，独立新实例。`persona._cancel_pending / _arguments / _prepare / Persona._dispatch / _receipt / decide`、`persona_read.routes`、`persona_mcp.schema / serve`。前端 `persona.js` 的 `personDraft / card / draftEdits / decide / watchApprovals`、`app.action`、`network` 的打开流程。

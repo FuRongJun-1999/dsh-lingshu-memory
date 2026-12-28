@@ -15,7 +15,7 @@ from .adapters.release import VERSION
 from .adapters.journal import FileStore
 from .kernel import Engine, Horizon, Query, Rejected, Scope
 from .kernel.ledger import canonical, change_from, compare, loads, sequence
-from .kernel.model import check, parse_time
+from .kernel.model import check, key, parse_time
 from .kernel.parts import Result
 from .kernel.turn_reads import ReadBudget
 from .plugins import reading
@@ -27,6 +27,8 @@ from .plugins.importance import Review
 from .plugins.learning import learn
 from .plugins.planning_rules import ZONE
 from .plugins.search import MATCH_MODES, builtins
+
+_ID_FORMAT = "用 1 到 96 个英文字母或数字，也可在首位之后使用点、短横线或下划线。"
 
 
 def parser():
@@ -98,8 +100,8 @@ def parser():
             "--expect", help="除 plan 外均须原样传入 plan 输出的 ticket"
         )
         if kind == "personal":
-            item.add_argument("--project", default="local")
-            item.add_argument("--owner", default="owner")
+            item.add_argument("--project", default="local", help="项目标识。" + _ID_FORMAT + "例如 reading_club。")
+            item.add_argument("--owner", default="owner", help="持有人标识。" + _ID_FORMAT)
         else:
             for label in ("account", "subject", "session"):
                 item.add_argument("--" + label, required=True)
@@ -156,8 +158,8 @@ def parser():
         a.add_argument(
             "--workspace", type=Path, required=cmd != "studio", help="专用目录"
         )
-        a.add_argument("--project", default="local")
-        a.add_argument("--owner", default="owner")
+        a.add_argument("--project", default="local", help="项目标识。" + _ID_FORMAT + "例如 reading_club。")
+        a.add_argument("--owner", default="owner", help="持有人标识。" + _ID_FORMAT)
         if cmd != "init":
             a.add_argument("--checkpoint", help="必须包含的已核对账本摘要")
         if cmd == "compare":
@@ -640,7 +642,7 @@ def run(a):
 def main():
     """功能名：执行工作台命令并返回进程退出码。
     适用条件：用户已选定子命令，输出端可接收 UTF-8。
-    子功能：解析参数，按规范输出回执，区分技能暂缓与格式或执行错误。
+    子功能：解析参数，按规范输出回执，标明格式错误的项目或持有人字段，区分技能暂缓与执行错误。
     不适用条件：不把系统异常原文交给调用者，不将空输出解释为查无记忆。
     """
     args = parser().parse_args()
@@ -661,7 +663,14 @@ def main():
         OSError,
     ) as exc:
         code = str(exc) if type(exc) is Rejected else "invalid_or_unavailable"
-        print(json.dumps({"error": code}), file=sys.stderr)
+        error = {"error": code}
+        if code == "scope":
+            for field, label, example in (("project", "项目", "reading_club"), ("owner", "持有人", "owner")):
+                if hasattr(args, field) and not key(getattr(args, field)):
+                    error.update(field=field, hint=f"{label}标识 --{field} 格式不对。请" + _ID_FORMAT +
+                                 f"例如 {example}。打开已有资料时，请沿用创建时的标识。")
+                    break
+        print(json.dumps(error, ensure_ascii=False), file=sys.stderr)
         return 2
 
 

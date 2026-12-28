@@ -130,6 +130,43 @@ def exercise(args, browser, folder, width):
             page.get_by_role("button", name="查看人物卡 · 沈青", exact=True).click()
             expect(page.locator("#net-controls [name=start] option")).to_have_count(2)
             expect(page.locator("#net-inspector")).to_contain_text("第二位修复师")
+        visit("contacts")
+        page.locator("[data-action=new]").click()
+        page.locator("#write [name=part]").select_option("contacts")
+        page.locator("#write [name=kind]").select_option("promise")
+        phrase = page.locator("#write [name=phrase]")
+        hint = page.locator("#hint")
+        due = page.locator("#write [name=due]")
+        for text, example in (("今天", "超出试算范围"), ("本周一", "366 天"), ("367天后", "超出试算范围"),
+                              ("改天吧", "没能识别日期"), ("", "请填写"), ("明天", "候选日期")):
+            phrase.fill(text)
+            page.locator("#calc-day").click()
+            expect(hint).to_contain_text(example)
+            expect(due).to_have_value("")
+        day = hint.locator("button").inner_text()
+        hint.locator("button").click()
+        expect(due).to_have_value(day + "T09:00")
+        phrase.fill("有空再约")
+        page.locator("#calc-day").click()
+        expect(hint).to_contain_text("下周五")
+        expect(due).to_have_value(day + "T09:00")
+        capture("date-help")
+        page.keyboard.press("Escape")
+        if width < 800:
+            page.locator("#top [data-action=menu]").click()
+        page.locator("#rail [data-desk=more]").click()
+        page.locator("#desk-more [data-id=plugin]").click()
+        with connector(args, root) as call:
+            assert call("memory_status")["paused"] is False
+            page.get_by_role("button", name="暂停记忆", exact=True).click()
+            restore = page.get_by_role("button", name="恢复记忆", exact=True)
+            expect(restore).to_be_visible()
+            assert call("memory_status")["paused"] is True
+            restore.click()
+            expect(page.get_by_role("button", name="暂停记忆", exact=True)).to_be_visible()
+            assert call("memory_status")["paused"] is False
+        assert not errors, errors
+        print(f"PASS {width} #308 date hints, manual confirmation, pause and resume via DSH")
         print(f"PASS {width} #1179 live removal, preserve edits, approve corrected once, #1178 person page and contacts")
 
 

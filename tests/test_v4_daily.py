@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+import json
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from lingshu.adapters.instance import catalog, open_instance
 from lingshu.adapters.persona_read import routes
 from lingshu.kernel import Horizon, Rejected
+from lingshu.kernel.ledger import canonical
 from lingshu.plugins.network import Network
 from lingshu.persona import Persona
 
@@ -186,3 +190,55 @@ class DailyTests(TestCase):
         self.assertEqual(self.desk.pending(), dict(count=0))
         self.assertEqual(self.people(), {})
         self.assertEqual(self.desk.dashboard()["records"], [])
+
+    def test_cli_scope_guidance(self):
+        """功能名：定位旧命令行的非法标识。适用条件：临时目录、UTF-8 标准错误输出。
+        子功能：检验错误码、字段、中文示例、合法标识和已有目录的范围冲突。不适用条件：不自动修改原标识。
+        """
+        workspace = self.root / "old"
+        workspace.mkdir()
+        for field, bad in (("project", "读书会测评"), ("project", "-wrong"), ("owner", "中文用户"),
+                           ("owner", "a" * 97)):
+            result = subprocess.run([sys.executable, "-B", "-X", "utf8", "-m", "lingshu", "init", "--workspace",
+                                     str(workspace), f"--{field}={bad}"], capture_output=True, encoding="utf8")
+            self.assertEqual(result.returncode, 2)
+            report = json.loads(result.stderr)
+            self.assertEqual((report["error"], report["field"]), ("scope", field))
+            self.assertIn("--" + field, report["hint"])
+            self.assertIn("96", report["hint"])
+            self.assertNotIn(bad, result.stderr)
+            self.assertFalse(list(workspace.iterdir()))
+        for cmd, project, rc in (("init", "reading_club", 0), ("status", "reading_club", 0), ("status", "different", 2)):
+            result = subprocess.run([sys.executable, "-B", "-X", "utf8", "-m", "lingshu", cmd, "--workspace",
+                                     str(workspace), "--project", project], capture_output=True, encoding="utf8")
+            self.assertEqual(result.returncode, rc)
+            if rc:
+                self.assertEqual(json.loads(result.stderr), {"error": "scope"})
+
+    def test_paused_and_matching_descriptions(self):
+        """功能名：显示实时暂停和原文字样。适用条件：另一个本机端修改开关。
+        子功能：保留权限、恢复后可读，大小写和局部相关分别提示，严格遵守原有字节限额。不适用条件：不评估排名或回答。
+        """
+        status = self.api.agent("memory_status", {})
+        self.assertIs(status["paused"], False)
+        _, enabled, version = self.desk.settings()
+        version = self.desk.configure(True, enabled, version)
+        self.assertEqual(self.api.agent("memory_status", {}), dict(status, paused=True))
+        self.desk.switch("full", 0)
+        self.assertEqual(self.api.agent("memory_status", {}), dict(status, paused=True, mode="full"))
+        with self.assertRaisesRegex(Rejected, "paused"):
+            self.api.agent("remember", self.note)
+        self.desk.configure(False, enabled, version)
+        self.assertEqual(self.api.agent("memory_status", {}), dict(status, mode="full"))
+        self.api.agent("remember", dict(self.note, title="Book 约定", content="古籍修复"))
+        for query, kind in (("book", "literal"), ("古籍修复", "literal"), ("古籍修复周一", "related")):
+            data = dict(conversation=self.who, query=query)
+            packet = self.api.agent("recall", data)
+            item, = packet["items"]
+            self.assertEqual(item["match"], kind)
+            self.assertEqual("仅供参考" in packet["reading_policy"], kind == "related")
+            exact = len(canonical(packet).encode("utf8"))
+            self.assertEqual(self.api.agent("recall", dict(data, budget=exact)), packet)
+            small = self.api.agent("recall", dict(data, budget=exact-1))
+            self.assertLess(len(canonical(small).encode("utf8")), exact)
+            self.assertTrue(small["truncated"])

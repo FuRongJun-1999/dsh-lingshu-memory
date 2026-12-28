@@ -97,6 +97,42 @@ def person(args, root: Path) -> None:
     print("PASS portal #1178 real cards, aliases, credentials, approval/replay, same name, contacts separate, disabled")
 
 
+def feedback(args, root: Path) -> None:
+    """功能名：核对暂停状态和交付说明。适用条件：独立合成实例，两个会话。
+    子功能：跨进程暂停、恢复，核对相关题文不会被当作私有原文。不适用条件：不比较检索性能或排名。
+    """
+    owner = Persona(open_instance(root, create=True))
+    with connector(args, root) as call:
+        status = call("memory_status")
+        assert status["paused"] is False and status["mode"] == "ask"
+        who = call("identity", task="修补班")["conversation"]
+        pending = call("remember", conversation=who, title="待审核", content="保持原样")
+        _, names, version = owner.settings()
+        version = owner.configure(True, names, version)
+        assert call("memory_status") == dict(status, paused=True)
+        for tool, fields in (("identity", dict(task="新聊天")),
+                             ("recall", dict(conversation=who, query="修复")),
+                             ("remember", dict(conversation=who, title="暂停", content="未提交")),
+                             ("forget", dict(conversation=who, target=pending["id"], pending_only=True))):
+            result = call(tool, **fields)
+            assert result["reason"] == "paused" and "暂停" in result["hint"]
+        owner.switch("full", 0)
+        assert call("memory_status") == dict(status, paused=True, mode="full")
+        owner.configure(False, names, version)
+        assert call("memory_status") == dict(status, paused=False, mode="full")
+        assert owner.pending()["count"] == 1
+        two = call("identity", task="修补班", resume=True)["conversation"]
+        private = call("remember", conversation=who, area="session", title="古籍修复周一", content="私有样本")
+        public = call("remember", conversation=who, area="common", title="借阅登记", content="古籍修复")
+        literal, = call("recall", conversation=two, query="古籍修复")["items"]
+        assert literal["match"] == "literal" and literal["id"] == public["id"]
+        result = call("recall", conversation=two, query="古籍修复周一", cross=True)
+        item, = result["items"]
+        assert item["match"] == "related" and item["id"] == public["id"]
+        assert private["id"] not in str(result) and "私有样本" not in str(result) and "仅供参考" in result["reading_policy"]
+    print("PASS engine #308 paused ask/full, resume, pending retained, literal vs related, no private result")
+
+
 def main():
     """功能名：选择日常复验场景。适用条件：本机已有 Node、DSH 和可选的解压包。
     子功能：逐项新建合成目录，逐个释放客户端。不适用条件：不加载真实助手配置、模型或外部资料。
@@ -105,7 +141,7 @@ def main():
     parser.add_argument("node", type=Path)
     parser.add_argument("client", type=Path)
     parser.add_argument("--bundle", type=Path)
-    cases = {"1179": cancel, "1178": person}
+    cases = {"1179": cancel, "1178": person, "308": feedback}
     parser.add_argument("--issue", choices=cases)
     args = parser.parse_args()
     args.node, args.client = args.node.resolve(strict=True), args.client.resolve(strict=True)

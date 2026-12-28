@@ -247,6 +247,8 @@ def _packet(items, truncated, pending=False):
            for i in items if i["channel"] == "derived"):
         gaps.append("raw_not_included")
     policy = _POLICY
+    if any(item.get("match") == "related" for item in items):
+        policy += "标为 related 的材料仅供参考，题目和正文没有完整查询字样。"
     if any(item.get("needs_check") for item in items):
         policy += "同题记录有不同说法，请核对原件，不要自行选一个当结论。"
     return dict(status="found", items=items, truncated=truncated, reading_policy=policy,
@@ -281,7 +283,7 @@ def _pack(entries, limit, budget, omitted, pending=False):
 def recall(engine: Engine, conversation: str, query: str, *, cross: bool = False,
            limit: int = 8, budget: int = 16384, channel: str = "all") -> dict:
     """功能名：按工作范围查证原文。适用条件：本实例会话与明确的关键词。
-    子功能：原始资格先于排名，多部件共用最终限额，交付前重核时间、来源和当前归属。
+    子功能：只按可见题文标明完整字样或仅相关，多部件共用最终限额，交付前重核时间、来源和当前归属。
     不适用条件：不返回候选、已失效的演化结果或他人会话正文。
     """
     check(text(query, 256) and type(cross) is bool and channel in ("all", "raw", "derived"), "query")
@@ -304,6 +306,11 @@ def recall(engine: Engine, conversation: str, query: str, *, cross: bool = False
         # 旧安装件可能把会话凭据写成了普通原文。保持本机原件不变，整条不交给助手。
         with catalog(store) as db:
             entries = [row for row in entries if not contains_handle(db, canonical(row))]
+        # 只说明已选题文里是否有完整查询字样。不从其他会话、隐藏依据或标签推断。
+        phrase = query.strip().casefold()
+        for row in entries:
+            literal = phrase in row["title"].casefold() or phrase in row["content"].casefold()
+            row["match"] = "literal" if literal else "related"
         packet = _pack(entries, limit, budget, any(page.omitted for page in pages), pending)
         output = packet["items"]
         search._certify(view, pages)
