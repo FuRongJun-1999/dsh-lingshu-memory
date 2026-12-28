@@ -139,7 +139,7 @@ def extended(page, chat, checkpoint, sample):
 
 def drive(args, folder, host):
     """功能名：创建一次性真实宿主。适用条件：本机已安装 DSH、Node 和浏览器。
-    子功能：从同名版本目录定位程序，支持启动器指定独立目录，通过首页点一次连接再重开会话。不适用条件：不读取日常配置和凭据。
+    子功能：从同名版本目录定位程序，支持启动器指定独立目录，通过首页连接或确认修复再重开会话。不适用条件：不读取日常配置和凭据。
     """
     start = monotonic()
 
@@ -170,12 +170,19 @@ def drive(args, folder, host):
                     from .v4_dsh_web import submit, web_page
                 else:
                     from v4_dsh_web import submit, web_page
+            if args.repair:
+                click_assistant(page, url, "DSH")
+                page.close()
+                page = browser.new_page()
+                assert (home / ".dsh/cordis.patch.yml").is_file()
+                checkpoint("pre-existing default connection created by the UI")
             if args.separate_home:
                 with web_page(cli, env, folder, browser):
                     assert (selected / "profiles/web/package.json").is_file()
                     assert not (selected / "cordis.patch.yml").exists()
                 checkpoint("separate DSH_HOME, initialized Web and exited")
-            click_assistant(page, url, "DSH", label="（用户目录网页版）" if args.separate_home else "")
+            click_assistant(page, url, "DSH", label="（用户目录网页版）" if args.separate_home else "",
+                            repair=args.repair)
             assert (selected / "cordis.patch.yml").is_file() and not (home / ".codex").exists()
             if args.separate_home:
                 assert not (home / ".dsh/cordis.patch.yml").exists()
@@ -244,21 +251,24 @@ def drive(args, folder, host):
                 from .v4_codex import connect
             else:
                 from v4_codex import connect
-            connect(args.codex.resolve(), url, home, exe.parent, True, sample)
+            connect(args.codex.resolve(), url, home, exe.parent, True, sample, separate_home=args.separate_home)
 
 
 def main():
     """功能名：运行离线联调。适用条件：同版压缩包。
-    子功能：临时启动回环测试端。不适用条件：不访问远端模型。
+    子功能：核对独立启动和旧连接复验参数，临时启动回环测试端。不适用条件：不访问远端模型。
     """
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("node", "dsh", "zip"):
         parser.add_argument(key, type=lambda p: Path(p).resolve())
     parser.add_argument("--web", action="store_true", help="用空白 DSH 网页确认服务自动加载并发送对话")
     parser.add_argument("--separate-home", action="store_true", help="先用独立主目录启动 DSH 网页版，退出后接入并重开")
+    parser.add_argument("--repair", action="store_true", help="先在默认目录用按钮连接，再确认修复到独立网页版")
     parser.add_argument("--extended", action="store_true", help="接着复核跨工作、私有记忆和撤权")
     parser.add_argument("--codex", type=Path, help="关闭 DSH 后，用同一实例验证 Codex 接入、共享与断开")
     args = parser.parse_args()
+    if args.repair and not args.separate_home:
+        parser.error("--repair requires --separate-home")
     if args.separate_home and not args.web:
         parser.error("--separate-home requires --web")
     if args.codex and not args.extended:

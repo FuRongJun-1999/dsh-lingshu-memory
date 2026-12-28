@@ -37,12 +37,13 @@ def _url(process):
 @contextmanager
 def web_page(cli, env, folder, browser, *, restart=False):
     """功能名：启动或重开 DSH 网页。适用条件：Windows 及单独的临时用户目录。
-    子功能：指定空白文档目录，禁止打开系统浏览器，退出后回收此次进程树。不适用条件：不缝入 MCP 配置。
+    子功能：重开时复用启动器的 web 简写，禁止打开系统浏览器，退出后回收此次进程树。不适用条件：不缝入 MCP 配置。
     """
     patch = folder / "workspace.yml"
     patch.write_text(json.dumps([dict(id="workspace-controller",
                                       config=dict(documentsDirectory=str(folder)))]), encoding="utf8")
-    process = subprocess.Popen([*cli, "--profile", "web", "--patch", patch, "--no-open",
+    profile = ["web"] if restart else ["--profile", "web"]
+    process = subprocess.Popen([*cli, *profile, "--patch", patch, "--no-open",
                                 "--host", "127.0.0.1", "--port", "0"],
                                cwd=folder, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, encoding="utf8", errors="replace",

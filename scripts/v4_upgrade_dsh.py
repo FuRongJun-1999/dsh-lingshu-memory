@@ -100,7 +100,7 @@ def exercise(page, web, host):
 
 def run(args, root, host, app, browser):
     """功能名：从空白配置走完带数据的升级与回退。适用条件：隔离的 Windows 实测。
-    子功能：验证旧程序、真实按钮、原件和回退两份资料以及重启助手后的服务清单。
+    子功能：验证旧程序、真实按钮、原件和回退两份资料以及默认或独立 DSH 重开后的服务清单。
     不适用条件：只用临时文件，不读取已有助手资料，不测试真实审批人或签名。
     """
     from playwright.sync_api import expect
@@ -153,12 +153,19 @@ def run(args, root, host, app, browser):
     note = Note("notice", "diary", "message", "公告", "新公告", "同事", when, "review")
     store.write((Change("add", note=note),), token="new-1", known=when, expected=store.read().head)
     page = browser.new_page()
-    click_assistant(page, upgraded, "DSH")
-    assert (home / ".dsh/cordis.patch.yml").is_file()
+    selected = home / ("dsh-home" if args.separate_home else ".dsh")
     env = dsh_env(root, args.node, host.server_port)
-    env.update(DSH_HOME=str(home / ".dsh"), USERPROFILE=str(home), HOME=str(home))
+    env.update(DSH_HOME=str(selected), USERPROFILE=str(home), HOME=str(home))
     cli = [args.node, args.dsh / "node_modules/@deepseek-ai/dsh/lib/bin.js"]
-    with web_page(cli, env, root, browser) as web:
+    if args.separate_home:
+        with web_page(cli, env, root, browser):
+            assert (selected / "profiles/web/package.json").is_file()
+            assert not (selected / "cordis.patch.yml").exists()
+    click_assistant(page, upgraded, "DSH", label="（用户目录网页版）" if args.separate_home else "")
+    assert (selected / "cordis.patch.yml").is_file()
+    if args.separate_home:
+        assert not (home / ".dsh/cordis.patch.yml").exists()
+    with web_page(cli, env, root, browser, restart=args.separate_home) as web:
         token, sample = exercise(page, web, host)
     snapshot = store.read().dump()
     assert sample in snapshot and "会话专属青牌" in snapshot
@@ -167,7 +174,8 @@ def run(args, root, host, app, browser):
     page.goto(respond("return"))
     expect(page.locator("#rail [data-id=diary]")).to_be_visible()
     page.close()
-    assert not (home / ".dsh/cordis.patch.yml").exists() and not (home / ".codex").exists()
+    assert not (selected / "cordis.patch.yml").exists() and not (home / ".codex").exists()
+    assert not (home / ".dsh/cordis.patch.yml").exists()
     report = _read(result / "result.json")
     print("replayed, preserved, pending", report["replayed"], report["preserved"], report["pending"])
     assert (report["replayed"], report["preserved"], report["pending"]) == (1, 2, 1)
@@ -189,6 +197,12 @@ def run(args, root, host, app, browser):
     print("PASS cancelled then confirmed rollback, reopened old view, original intact, full snapshot and visibility")
     host.replies, host.error, host.finished, host.disconnected = [], "", Queue(), True
     host.plan = lambda _: (None, "已断开")
+    if args.separate_home:
+        from .v4_dsh_web import submit
+        with web_page(cli, env, root, browser, restart=True) as web:
+            assert submit(web, "核对回退后的工具", host) == "已断开"
+        print("PASS independent DSH Web restarted after rollback, zero Lingshu tools")
+        host.finished = Queue()
     p = subprocess.run([*cli, "--profile", "headless", "--approval-policy", "never", "检查助手工具"],
                        env=env, capture_output=True, encoding="utf8", errors="replace", timeout=65, **options)
     assert p.returncode == 0 and not host.error and not host.finished.empty(), (p.returncode, host.error)
@@ -198,7 +212,7 @@ def run(args, root, host, app, browser):
 
 def main():
     """功能名：执行包级升级实测。适用条件：验证过来源的旧版 Python 环境、当前包及 DSH。
-    子功能：限制测试目录、浏览器和子进程，结束后回收。不适用条件：不能指向真实记忆或连接配置。
+    子功能：支持独立 DSH 网页版，限制测试目录、浏览器和子进程，结束后回收。不适用条件：不能指向真实记忆或连接配置。
     """
     from playwright.sync_api import sync_playwright
     from .v4_dsh import LocalReply
@@ -207,6 +221,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("node", "dsh", "bundle", "previous_python"):
         parser.add_argument(name, type=lambda p: Path(p).resolve())
+    parser.add_argument("--separate-home", action="store_true", help="从独立主目录打开 DSH 并在回退后复核断开")
     args = parser.parse_args()
     start = monotonic()
     with (TemporaryDirectory(prefix="灵枢 版本联调 ") as tmp,

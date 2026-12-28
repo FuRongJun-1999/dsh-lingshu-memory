@@ -87,12 +87,13 @@ def exercise(executable, tmp, bundle=None, fresh=False):
         connect(executable, url, home, bundle, fresh)
 
 
-def connect(executable, url, home, bundle, fresh, shared=None):
+def connect(executable, url, home, bundle, fresh, shared=None, *, separate_home=False):
     """功能名：点击接入后运行客户端。适用条件：隔离的工作台已启动。
-    子功能：复用同一工作台核对另一助手的已批记忆，检查断开后其余设置。不适用条件：不复用助手会话。
+    子功能：复用同一工作台核对默认或独立 DSH 的已批记忆，检查断开后其余设置。不适用条件：不复用助手会话。
     """
     exe = bundle.resolve() / "lingshu-mcp.exe" if bundle else None
-    dsh = home / ".dsh/cordis.patch.yml"
+    dsh = home / ("dsh-home" if separate_home else ".dsh") / "cordis.patch.yml"
+    label = "（用户目录网页版）" if separate_home else ""
     original = dsh.read_bytes() if shared else None
     env = offline(home)
     path = home / ".codex/config.toml"
@@ -130,8 +131,8 @@ def connect(executable, url, home, bundle, fresh, shared=None):
             assert dsh.read_bytes() == original if shared else not dsh.parent.exists()
             if shared:
                 page.once("dialog", lambda dialog: dialog.accept())
-                page.get_by_role("button", name="断开 DSH", exact=True).click()
-                expect(page.get_by_role("button", name="连接 DSH", exact=True)).to_be_enabled()
+                page.get_by_role("button", name="断开 DSH" + label, exact=True).click()
+                expect(page.get_by_role("button", name="连接 DSH" + label, exact=True)).to_be_enabled()
                 assert not dsh.exists()
             print("PASS disconnect restored original settings", flush=True)
         finally:
