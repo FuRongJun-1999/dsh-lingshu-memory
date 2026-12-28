@@ -145,7 +145,7 @@ export function mountForm({
       : `<details class="block" id="evidence"><summary>成立条件与原始依据</summary>
    <p class="tiny" lang="${h(help.language)}">${h(help.parameters.paths)}</p>
    <div id="paths"></div><button type="button" class="btn" id="append-path">${i('plus', 15)}增加一组依据</button>
-   <label class="check"><input type="checkbox" name="unclear" ${previous?.card.complete === false ? 'checked' : ''}>还有依赖没有查清</label></details>`
+   <label class="check"><input type="checkbox" name="unclear" ${previous?.card.complete === false ? 'checked' : ''}>内容或依据还需要核实</label></details>`
   }
   <details id="write-filing" class="block" ${part.filing ? '' : 'hidden'}>
     <summary>${h(help.catalog.edit)} · ${h(help.catalog.moreInfo)}</summary>

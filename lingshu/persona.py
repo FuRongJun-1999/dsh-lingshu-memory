@@ -332,11 +332,13 @@ class Persona:
 
     def local(self, command: str, data: dict):
         """功能名：处理本机工作台操作。适用条件：已核验来源和工作台会话标记。
-        子功能：分派开关、审批、身份修正和本机助手接入。不适用条件：不接受任意方法、路径或启动命令。
+        子功能：分派开关、待批查询、审批、身份修正和本机助手接入。不适用条件：不接受任意方法、路径或启动命令。
         """
         check(type(data) is dict, "arguments")
         if command == "dashboard" and not data:
             return self.dashboard()
+        if command == "pending" and data.keys() <= {"since"}:
+            return self.pending(**data)
         if command == "work_index" and set(data) == {"head"}:
             with self.store.lock:
                 log = self.store.read()
@@ -356,6 +358,48 @@ class Persona:
             return {"text": configuration(self.store.path.parent, data["style"])}
         raise Rejected("operation")
 
+    def pending(self, since: str | None = None) -> dict:
+        """功能名：刷新本机待批列表。适用条件：工作台已检查会话、配置和暂停状态。
+        子功能：侧栏只计数，列表按编号与草稿摘要检测等量替换，仅变化时取原文。
+        不适用条件：不按时间或数量推测内容相同，不产生批准或修改权限。
+        """
+        check(since is None or (type(since) is str and len(since) in (0, 64)), "arguments")
+        with self.store.lock:
+            if since == "":
+                self._reconcile()
+            with catalog(self.store) as db:
+                if since is None:
+                    return dict(count=db.execute("SELECT COUNT(*) FROM requests WHERE state='pending'").fetchone()[0])
+                entries = db.execute("SELECT id,stamp FROM requests WHERE state='pending' ORDER BY created,rowid").fetchall()
+            version = digest(entries)
+            result = dict(count=len(entries), version=version)
+            if version != since:
+                result["pending"] = self._cards() if entries else []
+                check(len(result["pending"]) == len(entries), "integrity")
+            return result
+
+    def _cards(self, view=None) -> list[dict]:
+        """功能名：组装待批准的卡片。适用条件：持有同一实例锁，首页或列表读取变更。
+        子功能：逐条核对草稿，按需读取现行原文和提炼依据。不适用条件：不能用卡片替代批准时的重验。
+        """
+        with catalog(self.store) as db:
+            rows = db.execute("SELECT r.id,r.stamp,j.name,r.area,r.action,r.draft FROM requests r "
+                              "JOIN jobs j ON j.id=r.job WHERE state='pending' ORDER BY r.created,r.rowid").fetchall()
+        pending = []
+        for rid, stamp, name, area, action, raw in rows:
+            data = loads(raw)
+            check(digest([rid, data]) == stamp, "integrity")
+            refs = data.get("basis", data.get("merge", []))
+            if view is None and ("target" in data or refs):
+                now = datetime.now(UTC)
+                view = self.engine.snapshot(Horizon(now, now))
+            live = view.live if view is not None else {}
+            old = live.get(data.get("target"))
+            basis = [dict(id=k, title=live[k].title, content=live[k].body) for k in refs if k in live]
+            pending.append(dict(id=rid, stamp=stamp, task=name, area=area, action=action, data=data,
+                                before=dict(title=old.title, content=old.body) if old else None, sources=basis))
+        return pending
+
     def dashboard(self) -> dict:
         """功能名：取得本机工作与待办。适用条件：仅在已核对来源的工作台。
         子功能：读取真实现行版、原文、依据、匹配原因和操作人。不适用条件：不向 MCP 枚举待办。
@@ -371,18 +415,8 @@ class Persona:
                         for sid, job, name, reason, at in db.execute(
                             "SELECT c.id,j.id,j.name,c.reason,c.created FROM conversations c "
                             "JOIN jobs j ON c.job=j.id ORDER BY c.created DESC")]
-                rows = db.execute("SELECT r.id,r.stamp,j.name,r.area,r.action,r.draft FROM requests r "
-                                  "JOIN jobs j ON j.id=r.job WHERE state='pending' ORDER BY created").fetchall()
                 actors = dict(db.execute("SELECT id,actor FROM requests WHERE state='saved'"))
-            pending = []
-            for rid, stamp, name, area, action, raw in rows:
-                data = loads(raw)
-                check(digest([rid, data]) == stamp, "integrity")
-                old = view.live.get(data.get("target"))
-                basis = [dict(id=k, title=view.live[k].title, content=view.live[k].body)
-                         for k in data.get("basis", data.get("merge", [])) if k in view.live]
-                pending.append(dict(id=rid, stamp=stamp, task=name, area=area, action=action, data=data,
-                                    before=dict(title=old.title, content=old.body) if old else None, sources=basis))
+            pending = self._cards(view)
             records = [dict(id=k, title=n.title, task=assigned[k].name, area=assigned[k].area,
                             actor=actors.get(k, "human"), part=n.part, time=view.editions[k].known.isoformat())
                        for k, n in view.live.items() if not view.editions[k].archived]

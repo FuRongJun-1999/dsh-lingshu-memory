@@ -139,7 +139,7 @@ def extended(page, chat, checkpoint, sample):
 
 def drive(args, folder, host):
     """功能名：创建一次性真实宿主。适用条件：本机已安装 DSH、Node 和浏览器。
-    子功能：从同名版本目录定位程序，支持启动器指定独立目录，通过首页连接或确认修复再重开会话。不适用条件：不读取日常配置和凭据。
+    子功能：从首页连接实际助手，先打开空待批页，再由新会话提交，核对自动出现与批准后找回。不适用条件：不读取日常配置和凭据。
     """
     start = monotonic()
 
@@ -230,12 +230,17 @@ def drive(args, folder, host):
                     return "recall", dict(conversation=results[0]["conversation"], query="雨天")
                 return None, results[1]["items"][0]["content"]
 
+            page.locator("#rail [data-id=inbox]").click()
+            expect(page.locator(".pr-empty")).to_be_visible()
             answer, a = chat("请记住会场雨天在"+sample+"集合", first)
             assert answer == "pending" and a[2]["items"] == []
             checkpoint("first DSH chat, pending and invisible")
-            page.locator("#rail [data-id=inbox]").click()
+            expect(page.locator(".pr-card")).to_contain_text(sample)
+            expect(page.locator("#rail [data-id=inbox] span")).to_have_text("1")
+            checkpoint("DSH proposal appeared in already-open inbox without refresh")
             page.locator("[data-v4=accept]").click()
             expect(page.locator(".pr-card")).to_have_count(0)
+            expect(page.locator(".pr-empty")).to_be_visible()
             checkpoint("approval click")
             answer, b = chat("会场雨天在哪里集合？", again)
             assert answer == sample and b[0]["conversation"] != a[0]["conversation"]

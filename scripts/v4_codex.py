@@ -122,7 +122,7 @@ def connect(executable, url, home, bundle, fresh, shared=None, *, separate_home=
             assert servers["lingshu"]["args"][-2:] == ["--instance", str(root)]
             if bundle:
                 assert Path(servers["lingshu"]["command"]) == exe
-            verify(executable, home, env, Persona(open_instance(root)), fresh, shared)
+            verify(executable, home, env, Persona(open_instance(root)), fresh, shared, page)
             page.locator("#rail [data-id=connect]").click()
             page.once("dialog", lambda dialog: dialog.accept())
             page.get_by_role("button", name="断开 Codex", exact=True).click()
@@ -139,9 +139,9 @@ def connect(executable, url, home, bundle, fresh, shared=None, *, separate_home=
             browser.close()
 
 
-def verify(executable, tmp, env, owner, fresh, shared):
+def verify(executable, tmp, env, owner, fresh, shared, page):
     """功能名：通过 Codex 核对工具。适用条件：临时用户已从工作台点击连接。
-    子功能：仅对当前进程关闭遥测并指向不可用的应答地址，核对双线程和可选第二人格。不适用条件：不发起模型轮次。
+    子功能：仅在离线进程直调工具，通过已打开的工作台核对自动待批和保存提示，复查双线程与第二人格。不适用条件：不发起模型轮次。
     """
     options = ["-c", 'model_provider="offline"', "-c", 'model="no-inference"', "-c", "analytics.enabled=false",
                "-c", 'model_providers.offline={name="offline",base_url="http://127.0.0.1:1/v1",wire_api="responses"}']
@@ -213,9 +213,20 @@ def verify(executable, tmp, env, owner, fresh, shared):
             assert not tool(first, "recall", conversation=proof, query="通行凭证", cross=True)["items"]
             print("PASS shared persona DSH to Codex, chat-only note withheld", flush=True)
         a = tool(first, "identity", task="庭院")["conversation"]
-        assert tool(first, "remember", conversation=a, title="庭院安排", content="改到大厅")["status"] == "pending"
+        page.locator("#rail [data-id=inbox]").click()
+        expect(page.locator(".pr-empty")).to_be_visible()
+        assert tool(first, "remember", conversation=a, title="庭院安排", part="library", content="改到大厅")["status"] == "pending"
         assert not tool(first, "recall", conversation=a, query="庭院安排")["items"]
-        owner.batch(owner.dashboard()["pending"], True)
+        expect(page.locator(".pr-card")).to_contain_text("庭院安排")
+        page.locator(".pr-card [data-v4=accept]").click()
+        expect(page.locator(".pr-empty")).to_be_visible()
+        page.locator("#rail [data-id=library]").click()
+        saved = page.locator(".record").filter(has_text="庭院安排")
+        expect(saved).to_contain_text("已保存 · 待核实")
+        saved.click()
+        expect(page.locator("#panel .trust-panel")).to_contain_text("已保存")
+        page.keyboard.press("Escape")
+        print("PASS Codex live inbox, one approval, saved but not verified", flush=True)
         owner.switch("full", owner.dashboard()["revision"])
         replies = []
         while True:

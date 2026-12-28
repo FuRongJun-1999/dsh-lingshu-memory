@@ -1,5 +1,5 @@
 import { layoutRail } from './desk.js';
-import { mountPersona, personaPages } from './persona.js';
+import { mountPersona, personaPages, watchApprovals } from './persona.js';
 import { sessionPost } from './transport.js';
 import { quickFind } from './quick-find.js';
 import { indexRecords, pageRows, onExpand, renderOriginal } from './record-list.js';
@@ -18,8 +18,8 @@ const $ = (s) => document.querySelector(s),
   panel = $('#panel');
 const { errors, views, labels, origins, statuses, marks } = ui;
 /** 功能名：向本机提交一次操作。适用条件：会话已取得页面标记。
- * 子功能：发送配置和参数，读回结果或带错误码的提示。不适用条件：不重试写入，不代替服务端核验。 */
-const api = (op, params = {}) => sessionPost({ op, config: data?.config, ...params }, errors);
+ * 子功能：发送配置和参数，允许取消后台读取，保留错误码。不适用条件：不重试写入，不代替服务端核验。 */
+const api = (op, params = {}, signal) => sessionPost({ op, config: data?.config, ...params }, errors, signal);
 let data = null,
   records = [],
   page = ['#network', '#life', '#home', '#map', '#search', '#notebook', '#planner', '#working', '#episodes', '#events', '#heat'].includes(location.hash)
@@ -54,7 +54,7 @@ let checklistView = null, planner = {}, working = {}, episodeView = {}, eventVie
 let searchIntent=null, useHeat=true, usageView={};
 let trail = [], selfEvent = '';
 let { byId, caption, batchLabel, clearIndex } = indexRecords(records);
-let revision = 0, timer, detailSerial = 0;
+let revision = 0, timer, detailSerial = 0, stopApprovals;
 /** 功能名：初始化卸载回调。适用条件：尚未挂载任何页面。子功能：允许首次切页走统一清理流程。不适用条件：实际页面需自行登记释放动作。 */
 let unmount = () => {};
 /** 功能名：取当前双时间与版本。适用条件：已有会话状态。子功能：带上账本头、适用日和获知日。不适用条件：不刷新页面或查权。 */
@@ -102,11 +102,29 @@ const mini = (act, icon, label, id = '') =>
   `<button type="button" class="ib" aria-label="${h(label)}" title="${h(label)}" data-action="${act}" data-id="${h(id)}">${i(icon)}</button>`;
 /** 功能名：生成状态标记。适用条件：类别样式由页面提供。子功能：将可见文字转义后包入标签。不适用条件：不接收正文中的样式声明。 */
 const tag = (text, cls = '') => `<span class="tag ${cls}">${h(text)}</span>`;
+/** 功能名：解释已保存记忆的使用限制。适用条件：当前视图中尚未核实的原件。
+ * 子功能：优先说明反证、失效和争议，再解释保存与核实的区别。不适用条件：不改变原件、权限或核准状态。 */
+function verification(r) {
+  if (r.objections.length || ['conflict','refuted'].includes(r.belief))
+    return {label:'内容有争议', note:'有其他记录提出了不同说法。请先查看下方的反证。'};
+  if (r.paths.length && r.paths.every(p => p.state === 'missing' || p.refs.some(id => byId.get(id)?.archived)))
+    return {label:'缺少可用依据', note:'引用的材料可能已更新、撤回、归档或无法查看。请先核对下方的依据。'};
+  if (r.paths.length && r.paths.every(p => p.refs.some(id => byId.get(id)?.objections.length)))
+    return {label:'依据有争议', note:'这条记忆引用的材料存在不同说法。请先打开下方的依据，核对原文和反证。'};
+  if (!data.persona) return {label:statuses.incomplete, note:'这条记录的内容或依据还需要核实，使用前请核对原文。'};
+  return {label:'已保存 · 待核实', tone:'', note:'这条记忆已保存，无需再次批准。内容尚未核实，' +
+    (r.paths.length ? '使用前请核对下方的依据。' : '重要事项请先核对原文。')};
+}
+
 /** 功能名：区分记录所处状态。适用条件：本次卡片含争议和读取口径。
- * 子功能：依次提示争议、归档、用途限制和可读情况。不适用条件：仅有依据不代表可公开原文。 */
+ * 子功能：先提示争议和归档，将已保存待核实与失效分开。不适用条件：仅有依据不代表可公开原文。 */
 const stateTag = (r) => {
   if (r.dispute) return tag(`${ui.recall.group} ${r.dispute}`, 'amber');
   if (r.archived) return tag('已归档');
+  if (r.use === 'incomplete') {
+    const {label, tone = 'amber'} = verification(r);
+    return tag(label, tone);
+  }
   if (r.use !== 'ready') return tag(statuses[r.use] || r.use, 'amber');
   return r.readable ? tag(statuses[r.belief], 'good') : tag('有据 · 调阅受限', 'amber');
 };
@@ -262,7 +280,7 @@ function renderRail() {
     $('#rail .brand small').textContent = '记忆工作台';
     if (!data.paused && !isPast()) {
       $('#rail nav').insertAdjacentHTML('afterbegin', Object.entries(personaPages).map(([id,[label,pic]]) =>
-        `<button data-action="view" data-id="${id}" class="nav-item ${page === id ? 'selected' : ''}">${i(pic,19)}${label}</button>`).join(''));
+        `<button data-action="view" data-id="${id}" class="nav-item ${page === id ? 'selected' : ''}">${i(pic,19)}${label}${id==='inbox'?'<span></span>':''}</button>`).join(''));
     }
   }
   renderTop();
@@ -310,15 +328,17 @@ function navigate(next) {
 }
 // 功能名：按最新账本和部件装入页面。
 // 适用条件：页面启动或提交后重读。
-// 子功能：首次打开有固定任务的资料库时回到工作记忆，切换配置或回看时清除旧选择。
+// 子功能：审批后原位更新记忆快照，切换配置或回看时清除旧选择。
 // 不适用条件：不在重载时自动确认任何原件。
-async function load(initial = false) {
+async function load(initial = false, keepInbox = false) {
   $('#frame').classList.remove('quick-open');
-  const serial = ++revision;
+  if (!keepInbox) stopApprovals?.();
+  const serial = keepInbox ? revision : ++revision;
   const started = performance.now();
   try {
     const d = await api('state', { ...(initial ? { initial: true } : {}), ...(at ? { at } : {}), ...(asKnown ? { known: asKnown } : {}) });
     if (serial !== revision) return;
+    const retain = keepInbox && page === 'inbox' && d.persona && !d.paused && d.config === data?.config;
     if (initial && d.directory_changes) {
       quickFind(main, d, api, load);
       return;
@@ -366,9 +386,17 @@ async function load(initial = false) {
     if (data.paused) page = 'plugin';
     if (data.plugins.some((p) => navKey(p.id) === page && !p.enabled)) page = 'home';
     if (focus && !byId.has(focus)) focus = '';
+    if (retain && !isPast()) {
+      for (const p of data.plugins.filter(p=>p.enabled)) {
+        const count = $('#rail [data-id="' + CSS.escape(navKey(p.id)) + '"] span');
+        if (count) count.textContent = records.filter(r=>r.part===p.id && listed(r)).length;
+      }
+      return;
+    }
     render();
   } catch (e) {
     if (serial !== revision) return;
+    if (keepInbox) throw e;
     unmount();
     dismiss();
     records = [];
@@ -492,7 +520,7 @@ function home() {
     <time>${clock(r.time)}</time><span class="track">${tile(r.part, r.role === 'personal' ? 'heart' : r.part)}</span>
     <span class="grow"><strong>${h(r.title)}</strong>
     <small>${h(grouped ? r.event : partName(r))}${group.length > 1 ? ' · ' + group.length + ' 条关联记忆' : ''}${r.score ? ' · 印象 ' + scoreLabel(r.score) : ''}</small></span>
-    ${warn ? tag(statuses[warn.use], 'amber') : group.some((t) => t.role === 'duty') ? tag('责任依据', 'amber') : r.role === 'personal' ? tag('珍藏', 'violet') : tag(kindLabel(r.part, r.kind), r.part)}${i('right', 15)}</button>`;
+    ${warn ? stateTag(warn) : group.some((t) => t.role === 'duty') ? tag('责任依据', 'amber') : r.role === 'personal' ? tag('珍藏', 'violet') : tag(kindLabel(r.part, r.kind), r.part)}${i('right', 15)}</button>`;
   };
   const score = peak ? scoreLabel(peak.score) : '—';
   main.innerHTML = `<section class="landscape">${landscape()}
@@ -622,7 +650,7 @@ async function list(serial) {
   }
   const desc = {
     diary: '经历、原话、感受和试验结果，按获知顺序排列。',
-    library: '查看主张、方法与目标依赖的每一套依据。',
+    library: '查看保存的知识和经验。标有「待核实」的内容，使用前请先核对。',
     contacts: '自述、约定、偏好与尚未结案的承诺。',
   };
   const withheld = page === 'search' &&
@@ -738,15 +766,16 @@ function notebookContext() {
 
 // 功能名：显示本条记忆的调阅门槛和独立复核快照。
 // 适用条件：已打开一个可见版本。
-// 子功能：区分缺证与未接入，按失败位置回查依据。
+// 子功能：区分内容尚未核实、缺少依据和未接入，按失败位置回查依据。
 // 不适用条件：不接受页面提交的证明。
-function trustPanel(t) {
+function trustPanel(t, record) {
+  if (t.local === 'incomplete') return `<p>${h(verification(record).note)}</p>`;
   /** 功能名：呈现复核时间。适用条件：原时间字符串带日期。子功能：分隔日期、时间与偏移，转义显示。不适用条件：不转换原时区。 */
   const stamp = value => h(value.replace('T', ' ').replace(/([+-]\d\d:\d\d)$/, ' $1'));
   const local = {
     eligible: '本事项依据齐全', outside: '本事项内找不齐依据', basis: '缺少可调阅的依据',
     disputed: '存在争议，暂停使用', excerpt: '旧库摘录，仅供查原话', indirect: '推测或转述，待核实',
-    archived: '已归档', incomplete: '记录不完整',
+    archived: '已归档',
   };
   const reason = {
     blocked: '暂不复核', historical: '回看时不使用当前凭据', offline: '宿主未接入', idle: '尚未查询',
@@ -814,7 +843,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
       (
         route,
         index,
-      ) => `<div class="route"><div class="spread"><b>依据 ${index + 1}</b>${tag(route.state === 'clear' && !route.readable ? '齐全 · 调阅受限' : statuses[route.state], route.readable ? 'good' : 'amber')}</div>
+      ) => `<div class="route"><div class="spread"><b>依据 ${index + 1}</b>${tag(route.state === 'clear' && !route.readable ? '齐全 · 调阅受限' : route.state === 'challenged' ? '需要核对' : statuses[route.state], route.readable ? 'good' : 'amber')}</div>
   <div class="cluster">${route.refs.map(jump).join('<span class="muted">和</span>')}</div></div>`,
     )
     .join('<div class="or">或者</div>');
@@ -836,7 +865,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
  ${data.working && writable && offerTools && r.kind === 'goal' && r.readable ? btn('work-item','工作记忆','working','subtle',id) : ''}
  ${data.planner && writable && offerTools && ['goal','promise','agreement','event'].includes(r.kind) ? btn('plan-item','安排日期','planner','subtle',id) : ''}
  <div class="original"></div>
- <section class="trust-panel" aria-label="记忆可信状态" aria-live="polite">${trustPanel(d.trust)}</section>
+ <section class="trust-panel" aria-label="记忆可信状态" aria-live="polite">${trustPanel(d.trust,r)}</section>
  ${data.heat?.enabled && writable && !history && offerTools && r.readable && !candidate ? '<div id="heat-actions"></div>' : ''}
  ${data.notebook && writable && (offerTools || d.notes) ? '<div id="note-tools"></div>' : ''}
  ${d.utterance ? `<details class="block"><summary>查看变更时的原话</summary><p class="raw-message">${h(d.utterance)}</p></details>` : ''}
@@ -861,7 +890,8 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
  ${r.prior ? `<div class="cluster">上一版 ${jump(r.prior)}</div>` : ''}
  <section class="block">
  <div class="spread"><h2 class="detail-heading">证据与使用</h2>${onCanvas ? btn('focus', '看关系', 'map', 'link', id) : ''}</div>
- <p>${h(statuses[r.belief])} · ${h(candidate ? statuses.candidate : r.use === 'ready' && !r.readable ? '依据仍在，当前无法完整调阅' : statuses[r.use])}。${candidate ? '' : r.paths.length ? '一组内的条件需同时满足。' : r.use === 'ready' ? '依据为这条直接记录，仍须核实适用范围。' : '保留原话，不能据此直接行动。'}</p>
+ ${r.use === 'incomplete' && !candidate ? '<p>可查看原文，不能直接当作已经核实的事实。</p>' :
+ `<p>${h(statuses[r.belief])} · ${h(candidate ? statuses.candidate : r.use === 'ready' && !r.readable ? '依据仍在，当前无法完整调阅' : statuses[r.use])}。${candidate ? '' : r.paths.length ? '一组内的条件需同时满足。' : r.use === 'ready' ? '依据为这条直接记录，仍须核实适用范围。' : '保留原话，不能据此直接行动。'}</p>`}
  ${displayPaths}${r.paths.length && available ? btn('reading', '按预算复核', 'paper', '', id) : ''}${r.objections.length ? `<p class="danger-text">有反证</p>${references(r.objections)}` : ''}
  ${r.against.length ? `<p>这条记录反驳了</p>${references(r.against)}` : ''}
  ${supporting.length ? `<p>依赖这条记录的结论</p>${references(supporting.map((x) => x.id))}` : ''}
@@ -899,7 +929,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
     try {
       const updated = await api('detail', { ...readContext(), id, inspect_review: true });
       if (serial === detailSerial && stillCurrent() && trust.isConnected) {
-        trust.innerHTML = trustPanel(updated.trust);
+        trust.innerHTML = trustPanel(updated.trust,updated.card);
       }
     } catch (error) {
       if (serial === detailSerial && trust.isConnected) {
@@ -1526,6 +1556,7 @@ function waitingForView() {
 // 不适用条件：不在后台刷新时提交草稿。
 function render() {
   revision++;
+  stopApprovals?.();
   unmount();
   unmount = () => {};
   renderRail();
@@ -1536,10 +1567,15 @@ function render() {
 
 // 功能名：挂载当前页面主区。
 // 适用条件：当前页面已准备好，或只需要显示状态提示。
-// 子功能：依照本次快照装入页面、登记卸载和到期检查。
+// 子功能：按快照装入页面，当前单人格工作台同步待批状态，登记卸载和到期检查。
 // 不适用条件：不重画导航栏，保留用户在等待期间输入的搜索词。
 function renderMain() {
   main.innerHTML = '';
+  if (data.persona && !data.paused && !isPast()) {
+    const serial = revision;
+    stopApprovals = watchApprovals({main, page, api, load, fail, notice, active: () => serial === revision});
+    if (page === 'inbox') return;
+  }
   if (data.paused || page === 'plugin') plugins();
   else if (data.persona && Object.hasOwn(personaPages, page) && !isPast()) {
     const serial = revision;

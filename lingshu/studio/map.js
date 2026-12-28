@@ -4,10 +4,10 @@ import { graph, acrossColumns, disrupted } from './evidence-graph.js';
 const words = {
   ready: '有依据',
   missing: '待补依据',
-  incomplete: '依赖未全',
+  incomplete: '内容待核实',
   review: '须复核',
   clear: '齐全',
-  challenged: '受挑战',
+  challenged: '需核对',
   superseded: '旧版',
   expired: '已到期',
   closed: '已结案',
@@ -77,6 +77,7 @@ function noteStatus(r, removed, lost) {
   if (lost.has(r.id)) return '试算失据';
   if (r.belief === 'conflict') return '有冲突';
   if (r.belief === 'refuted') return '有反证';
+  if (r.use === 'incomplete' && r.paths.length && r.paths.every(p => p.state === 'missing')) return '缺少依据';
   if (r.use === 'ready' && !r.readable) return r.archived ? '调阅受限' : '有据 · 调阅受限';
   return words[r.use];
 }
