@@ -47,7 +47,8 @@ class MCPTests(TestCase):
             self.assertEqual({tool.name for tool in (await client.list_tools()).tools},
                              {"identity", "recall", "remember", "memory_status", "update_memory", "forget", "reflect"})
             self.assertEqual((await invoke("memory_status"))["mode"], "ask")
-            a, b = [(await invoke("identity", task="合成工作"))["conversation"] for _ in range(2)]
+            a = (await invoke("identity", task="合成工作"))["conversation"]
+            b = (await invoke("identity", task="合成工作", resume=True))["conversation"]
             draft = await invoke("remember", conversation=a, title="雨天", content="大厅")
             self.assertEqual(draft["status"], "pending")
             self.assertEqual((await invoke("recall", conversation=b, query="雨天"))["items"], [])

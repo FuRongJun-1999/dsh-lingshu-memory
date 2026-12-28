@@ -117,6 +117,23 @@ def exercise(browser, root, width, output):
         stop.click()
         expect(page.locator("[data-v4=revoke]")).to_have_count(1)
         assert app.dashboard()["conversations"][0]["name"] == "读书会"
+        separate = app.agent("identity", {"task": "读书会"})
+        ambiguous = app.agent("identity", {"task": "继续读书会"})
+        assert separate["reason"] == "separate" and ambiguous["reason"] == "ambiguous"
+        ask = {"conversation": ambiguous["conversation"], "query": "雨天见面"}
+        assert not app.agent("recall", ask)["items"]
+        visit("persona")
+        visit("identities")
+        row = page.locator(".pr-bar[data-row]").filter(has_text="请点选要继续的工作")
+        row.get_by_role("button", name="选择已有工作").click()
+        picker = row.get_by_role("combobox", name="要继续的工作")
+        target = next(c for c in app.dashboard()["choices"] if c["name"] == "读书会")
+        picker.select_option(target["job"])
+        check_view("choice")
+        row.get_by_role("button", name="继续这项工作").click()
+        expect(row).to_have_count(0)
+        assert app.agent("recall", ask)["items"][0]["content"] == "四点在大厅"
+        assert not app.agent("recall", dict(ask, conversation=separate["conversation"]))["items"]
         visit("connect")
         expect(page.get_by_role("button", name="断开 Codex")).to_be_enabled()
         expect(page.locator(".pr :is(input, textarea, select):visible")).to_have_count(0)

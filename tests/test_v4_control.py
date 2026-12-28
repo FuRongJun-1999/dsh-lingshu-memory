@@ -109,7 +109,7 @@ class ControlTests(TestCase):
         """
         self.host.switch("full", 0)
         other = self.host.agent("identity", dict(task="别的工作"))["conversation"]
-        peer = self.host.agent("identity", dict(task="演示"))["conversation"]
+        peer = self.host.agent("identity", dict(task="演示", resume=True))["conversation"]
         data = dict(conversation=self.who, title="观察记录", part="library", content="封签在蓝箱里。")
         private = self.host.agent("remember", dict(data, area="session"))["id"]
         rid = self.host.agent("remember", data)["id"]
@@ -322,7 +322,7 @@ class ControlTests(TestCase):
         """
         self.host.switch("full", 0)
         a = self.who
-        b = self.host.agent("identity", dict(task="演示"))["conversation"]
+        b = self.host.agent("identity", dict(task="演示", resume=True))["conversation"]
         for handle, value in ((a, "甲"), (b, "乙")):
             self.host.agent("remember", dict(conversation=handle, area="session", title="隔窗灯号", content=value))
         store = self.host.store
@@ -387,7 +387,7 @@ class ControlTests(TestCase):
             fresh.agent("remember", dict(self.data, content="改为南门"))
         fresh.batch(fresh.dashboard()["pending"], True)
         self.assertEqual(self.host.agent("remember", self.data), dict(a, status="saved"))
-        other = fresh.agent("identity", dict(task="演示"))["conversation"]
+        other = fresh.agent("identity", dict(task="演示", resume=True))["conversation"]
         self.assertNotEqual(fresh.agent("remember", dict(self.data, conversation=other))["id"], a["id"])
         lookup = dict(conversation=other, query="雨雪")
         result = fresh.agent("recall", lookup)

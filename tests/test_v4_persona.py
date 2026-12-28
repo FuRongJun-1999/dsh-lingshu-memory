@@ -23,7 +23,7 @@ class PersonaTests(TestCase):
         self.host = Persona(open_instance(self.root, create=True))
         self.desk = Persona(open_instance(self.root))
         self.a, self.b, self.c = [self.host.agent("identity", dict(task=k))["conversation"]
-                                 for k in ("开发", "研究", "开发")]
+                                 for k in ("开发", "研究", "继续开发")]
 
     def write(self, conv, value, area="work", part="diary"):
         """功能名：提交同题内容。适用条件：已分配会话。

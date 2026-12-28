@@ -102,7 +102,7 @@ def extended(page, chat, checkpoint, sample):
     page.locator("#rail [data-id=persona]").click()
     page.locator("[data-v4=full]").click()
     expect(page.locator("[data-v4=full]")).to_be_disabled()
-    _, private = chat("会场工作。这条只在当前会话记录，值为蓝牌。", steps("会场", [
+    _, private = chat("继续会场工作。这条只在当前会话记录，值为蓝牌。", steps("继续会场", [
         ("remember", dict(title="通行凭证", content="蓝牌", area="session")),
         ("recall", dict(query="通行凭证"))]))
     assert private[1]["status"] == "saved" and private[2]["items"][0]["content"] == "蓝牌"
@@ -115,7 +115,7 @@ def extended(page, chat, checkpoint, sample):
     checkpoint("full access, scoped read, explicit cross-work with source, private note withheld")
     page.locator("[data-v4=ask]").click()
     expect(page.locator("[data-v4=ask]")).to_be_disabled()
-    _, after = chat("会场工作。请记住设备交接需要复核。", steps("会场", [
+    _, after = chat("继续会场工作。请记住设备交接需要复核。", steps("继续会场", [
         ("remember", dict(title="设备交接", content="需复核")), ("recall", dict(query="设备交接"))]))
     assert after[1]["status"] == "pending" and not after[2]["items"]
     page.locator("[data-v4=full]").click()
@@ -124,7 +124,7 @@ def extended(page, chat, checkpoint, sample):
     expect(page.locator(".pr-card")).to_contain_text("设备交接")
     page.locator("[data-v4=deny]").click()
     expect(page.locator(".pr-card")).to_have_count(0)
-    _, denied = chat("会场工作。核对被拒的设备交接事项。", steps("会场", [
+    _, denied = chat("继续会场工作。核对被拒的设备交接事项。", steps("继续会场", [
         ("recall", dict(query="设备交接"))]))
     assert not denied[1]["items"]
     checkpoint("revoked, no back approval, denial confirmed in sixth chat")
@@ -225,7 +225,7 @@ def drive(args, folder, host):
                 子功能：只从工具响应产生复述。不适用条件：不利用上一窗历史。
                 """
                 if not results:
-                    return "identity", dict(task="会场")
+                    return "identity", dict(task="会场", resume=True)
                 if len(results) == 1:
                     return "recall", dict(conversation=results[0]["conversation"], query="雨天")
                 return None, results[1]["items"][0]["content"]
@@ -242,7 +242,7 @@ def drive(args, folder, host):
             expect(page.locator(".pr-card")).to_have_count(0)
             expect(page.locator(".pr-empty")).to_be_visible()
             checkpoint("approval click")
-            answer, b = chat("会场雨天在哪里集合？", again)
+            answer, b = chat("继续会场工作。雨天在哪里集合？", again)
             assert answer == sample and b[0]["conversation"] != a[0]["conversation"]
             checkpoint("new chat retrieved the random value")
             elapsed = monotonic()-start

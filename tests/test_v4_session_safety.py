@@ -99,3 +99,87 @@ class SessionSafetyTests(TestCase):
         result = self.host.agent("recall", dict(conversation=self.one, query="合成旧件"))
         self.assertEqual(len(result["items"]), 0)
         self.assertEqual(self.desk.store.read().commits[0].changes[0].note, note)
+        self.post(title="合成旧件", content="可查证的说明")
+        self.desk.batch(self.desk.dashboard()["pending"], True)
+        for count in (1, 4):
+            visible, = self.host.agent("recall", dict(conversation=self.one, query="合成旧件", limit=count))["items"]
+            self.assertEqual(visible["content"], "可查证的说明")
+            self.assertFalse(visible.get("needs_check"))
+
+    def test_plain_name_is_not_proof_of_continuation(self):
+        """功能名：同名隔离和明确续接。适用条件：旧工作存在已批准记录。
+        子功能：新窗口隔离、重开、歧义与本机选择均按实际归属验证。不适用条件：不靠名称猜私有窗口。
+        """
+        self.post()
+        self.desk.batch(self.desk.dashboard()["pending"], True)
+        active = self.host.agent("identity", {"task": "花园", "resume": True})
+        self.assertEqual(active["reason"], "resume")
+        self.assertEqual(len(self.host.agent("recall", dict(conversation=active["conversation"], query="种植"))["items"]), 1)
+        other = self.host.agent("identity", {"task": "花园"})
+        self.assertEqual(other["reason"], "separate")
+        self.assertNotEqual(other["task"], "花园")
+        self.assertFalse(self.host.agent("recall", dict(conversation=other["conversation"], query="种植"))["items"])
+        self.post(conversation=other["conversation"], content="水仙")
+        self.desk.batch(self.desk.dashboard()["pending"], True)
+        ambiguous = self.host.agent("identity", {"task": "继续花园"})
+        self.assertEqual(ambiguous["reason"], "ambiguous")
+        query = dict(conversation=ambiguous["conversation"], query="种植")
+        self.assertFalse(self.host.agent("recall", query)["items"])
+        state = self.desk.dashboard()
+        row = next(c for c in state["conversations"] if c["reason"] == "ambiguous")
+        target = next(c for c in state["conversations"] if c["reason"] == "separate")
+        choice = dict(sid=row["sid"], expected=row["job"], target=target["job"])
+        with self.assertRaises(Rejected):
+            self.host.agent("correct", choice)
+        self.desk.local("correct", choice)
+        item, = Persona(open_instance(self.path)).agent("recall", query)["items"]
+        self.assertEqual(item["content"], "水仙")
+        self.assertFalse(item.get("needs_check"))
+        with self.assertRaisesRegex(Rejected, "stale_snapshot"):
+            self.desk.local("correct", choice)
+
+    def test_picking_a_job_leaves_no_empty_duplicate(self):
+        """功能名：点选工作后忽略空的临时归属。适用条件：临时工作尚无记录或待办。
+        子功能：以后明确续接可直达，已调整的临时名可重新使用。不适用条件：不能忽略已有申请的工作。
+        """
+        other = self.host.agent("identity", {"task": "花园"})
+        rows = self.desk.dashboard()["conversations"]
+        original = next(c for c in rows if c["name"] == "花园")
+        spare = next(c for c in rows if c["name"] == other["task"])
+        self.desk.local("correct", dict(sid=spare["sid"], expected=spare["job"], target=original["job"]))
+        self.assertEqual(self.host.agent("identity", dict(task="花园", resume=True))["reason"], "resume")
+        self.assertEqual(self.host.agent("identity", dict(task=other["task"]))["reason"], "new")
+        self.assertEqual(self.host.agent("identity", dict(task="再调整"))["reason"], "new")
+        row = next(c for c in self.desk.dashboard()["conversations"] if c["name"] == "再调整")
+        self.desk.local("correct", dict(sid=row["sid"], expected=row["job"], target=original["job"]))
+        self.assertEqual(self.host.agent("identity", dict(task="再调整"))["reason"], "new")
+
+    def test_saved_approval_vs_pending_and_same_title(self):
+        """功能名：区分保存和事实核实。适用条件：同题多条原件。
+        子功能：只提示本会话同题待批，不暴露正文，隔离范围外的同题不产生警告。
+        不适用条件：提示不同说法不等于判定真假。
+        """
+        self.post()
+        query = dict(conversation=self.one, query="种植")
+        self.assertEqual(self.host.agent("recall", query), dict(status="pending", items=[], truncated=False))
+        self.assertEqual(self.host.agent("recall", dict(query, conversation=self.two, cross=True))["status"], "unknown")
+        self.desk.batch(self.desk.dashboard()["pending"], True)
+        item, = self.host.agent("recall", query)["items"]
+        self.assertEqual((item["use"], item["saved_by"]), ("incomplete", "approved"))
+        self.post(content="郁金香")
+        early = self.host.agent("recall", query)
+        self.assertTrue(early["pending"])
+        self.assertNotIn("郁金香", str(early))
+        self.assertFalse(early["items"][0].get("needs_check"))
+        self.desk.batch(self.desk.dashboard()["pending"], True)
+        both = self.host.agent("recall", query)
+        self.assertEqual({r["content"] for r in both["items"]}, {"郁金香", "兰花"})
+        self.assertTrue(all(r.get("needs_check") for r in both["items"]))
+        limited = self.host.agent("recall", dict(query, limit=1))
+        self.assertTrue(limited["items"][0]["needs_check"])
+        self.assertIn("同题", limited["reading_policy"])
+        self.desk.switch("full", 0)
+        self.post(conversation=self.two, content="仙人掌")
+        only, = self.host.agent("recall", dict(query, conversation=self.two))["items"]
+        self.assertEqual(only["saved_by"], "automatic")
+        self.assertFalse(only.get("needs_check"))

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+from datetime import UTC, datetime
 import json
 from pathlib import Path
 import subprocess
@@ -10,6 +11,7 @@ from tempfile import TemporaryDirectory
 
 from lingshu.adapters.connection import configuration
 from lingshu.adapters.instance import open_instance
+from lingshu.kernel import Change, Note
 from lingshu.persona import Persona
 from scripts.v4_qa import dsh_env
 
@@ -143,6 +145,84 @@ def credentials(args, root: Path) -> None:
     print("PASS #303 both modes, six blocked writes, revoke, stalled approval, reconnect, private scope")
 
 
+def matching(args, root: Path) -> None:
+    """功能名：核对同名隔离和明确续接。适用条件：独立新实例、DSH 注册的七工具。
+    子功能：区分待批与待核实、同题不同文、同名与近名、点选、跨查和重连。
+    不适用条件：不由测试器替模型判断两段自然语言是否冲突。
+    """
+    owner = Persona(open_instance(root, create=True))
+    title = "例会安排"
+    with connector(args, root) as call:
+        first = call("identity", task="读书会")["conversation"]
+        peer = call("identity", task="读书会", resume=True)["conversation"]
+        assert first != peer
+
+        def read(who, **opts):
+            """功能名：核查相同标题。适用条件：测试连接仍打开。
+            子功能：只读本次指定窗口。不适用条件：不依赖排序猜测命中。
+            """
+            return call("recall", conversation=who, query=title, **opts)
+
+        def approve():
+            """功能名：提交合成工作台的一次决定。适用条件：只有一个合成待办。
+            子功能：从临时实例读取当前卡片核对回执。不适用条件：不操作个人工作台。
+            """
+            row, = owner.dashboard()["pending"]
+            assert owner.batch([row], True)[0]["status"] == "saved"
+
+        assert call("remember", conversation=first, title=title, content="周三")["status"] == "pending"
+        assert read(first) == {"status": "pending", "items": [], "truncated": False}
+        assert read(peer)["status"] == "unknown"
+        approve()
+        item, = read(peer)["items"]
+        assert (item["use"], item["saved_by"], item["content"]) == ("incomplete", "approved", "周三")
+        assert call("remember", conversation=peer, title=title, content="周五")["status"] == "pending"
+        half = read(peer)
+        assert half["pending"] and "周五" not in str(half) and len(half["items"]) == 1
+        approve()
+        both = read(first)["items"]
+        assert {item["content"] for item in both} == {"周三", "周五"} and all(i["needs_check"] for i in both)
+        one = read(peer, limit=1)
+        assert len(one["items"]) == 1 and one["items"][0]["needs_check"] and "同题" in one["reading_policy"]
+        now = datetime.now(UTC)
+        objection = Note("counter", "library", "claim", "合成反证", "已登记争议", "复核", now, "test",
+                         against=(item["id"],))
+        owner.engine.submit((Change("add", note=objection),), expected=owner.store.read().head,
+                            known=now, token="dispute")
+        remaining, = read(first)["items"]
+        assert remaining["content"] == "周五" and not remaining.get("needs_check")
+        owner.engine.submit((Change("withdraw", "counter"),), expected=owner.store.read().head,
+                            known=datetime.now(UTC), token="retract")
+        assert len(read(peer)["items"]) == 2
+        assert call("remember", conversation=first, area="session", title=title, content="本窗")["status"] == "pending"
+        approve()
+        separate = call("identity", task="读书会")
+        near = call("identity", task="读书会2")
+        unclear = call("identity", task="继续读书会")
+        assert (separate["reason"], near["reason"], unclear["reason"]) == ("separate", "new", "ambiguous")
+        for row in (separate, near, unclear):
+            assert not read(row["conversation"])["items"]
+        current = unclear["conversation"]
+        assert len(read(near["conversation"], cross=True)["items"]) == 2
+        choices = owner.dashboard()["conversations"]
+        active = next(c for c in choices if c["reason"] == "ambiguous")
+        target = next(c for c in choices if c["name"] == "读书会")
+        owner.local("correct", dict(sid=active["sid"], expected=active["job"], target=target["job"]))
+        assert len(read(current)["items"]) == 2 and len(read(first)["items"]) == 3
+        assert not read(separate["conversation"])["items"]
+        spare = next(c for c in choices if c["reason"] == "separate")
+        owner.local("correct", dict(sid=spare["sid"], expected=spare["job"], target=target["job"]))
+        assert call("identity", task="读书会", resume=True)["reason"] == "resume"
+        assert call("update_memory", conversation=first, title=title, content="周日",
+                    target=item["id"])["status"] == "pending"
+        assert "周日" not in str(read(first))
+    with connector(args, root) as call:
+        assert call("identity", conversation=current)["reason"] == "corrected"
+        restored = call("recall", conversation=current, query=title)["items"]
+        assert {row["content"] for row in restored} == {"周三", "周五"}
+    print("PASS #306 matching, choice, pending, approved, same title, limit=1, dispute and restore, private, cross, restart")
+
+
 def main():
     """功能名：顺序执行选定用例。适用条件：本机已准备 DSH 和 Node。
     子功能：新建临时目录，逐组重置测试材料。不适用条件：不写宿主目录或复用真实实例。
@@ -151,7 +231,7 @@ def main():
     parser.add_argument("node", type=Path)
     parser.add_argument("client", type=Path)
     parser.add_argument("--bundle", type=Path)
-    parser.add_argument("--issue", choices=["303"])
+    parser.add_argument("--issue", choices=["303", "306"])
     args = parser.parse_args()
     args.node, args.client = args.node.resolve(strict=True), args.client.resolve(strict=True)
     if args.bundle:
@@ -160,7 +240,10 @@ def main():
     print("DSH client", json.loads(manifest.read_text(encoding="utf8"))["version"],
           "bundle" if args.bundle else "source", flush=True)
     with TemporaryDirectory(prefix="safety-") as folder:
-        credentials(args, Path(folder) / "session")
+        if args.issue in (None, "303"):
+            credentials(args, Path(folder) / "session")
+        if args.issue in (None, "306"):
+            matching(args, Path(folder) / "jobs")
 
 
 if __name__ == "__main__":

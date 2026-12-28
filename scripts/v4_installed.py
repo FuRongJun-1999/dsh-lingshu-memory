@@ -61,7 +61,7 @@ async def run(entry, second, page, env):
         assert (await call("remember", conversation=handle, title="私有", content="仅本次", area="session"))["status"] == "saved"
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
         await client.initialize()
-        other = (await call("identity", task="跨进程"))["conversation"]
+        other = (await call("identity", task="跨进程", resume=True))["conversation"]
         assert not (await call("recall", conversation=other, query="仅本次", cross=True))["items"]
         assert (await call("recall", conversation=other, query="雨天约定"))["items"][0]["id"] == request["id"]
         assert (await call("recall", conversation=handle, query="仅本次"))["items"]

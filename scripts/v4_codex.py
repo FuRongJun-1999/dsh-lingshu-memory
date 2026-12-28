@@ -237,7 +237,7 @@ def verify(executable, tmp, env, owner, fresh, shared, page):
         print("PASS Codex all seven tools called, updated text, reflection and withdrawal", flush=True)
         assert tool(first, "remember", conversation=a, title="仅本次", content="私有", area="session")["status"] == "saved"
         second = start()
-        b = tool(second, "identity", task="庭院")["conversation"]
+        b = tool(second, "identity", task="庭院", resume=True)["conversation"]
         assert tool(second, "recall", conversation=b, query="庭院安排")["items"][0]["content"] == "改到大厅"
         assert not tool(second, "recall", conversation=b, query="仅本次", cross=True)["items"]
         c = tool(second, "identity", task="展览")["conversation"]

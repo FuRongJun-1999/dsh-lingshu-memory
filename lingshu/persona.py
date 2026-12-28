@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from .adapters.assistant import setup
 from .adapters.connection import configuration
-from .adapters.identities import Context, contains_handle, correct_job, identity, resolve, revoke
+from .adapters.identities import Context, contains_handle, correct_job, identity, job_choices, resolve, revoke
 from .adapters.instance import catalog
 from .kernel import Change, Engine, Horizon, Note, Rejected
 from .kernel.ledger import canonical, digest, loads
@@ -431,6 +431,7 @@ class Persona:
                         for sid, job, name, reason, at in db.execute(
                             "SELECT c.id,j.id,j.name,c.reason,c.created FROM conversations c "
                             "JOIN jobs j ON c.job=j.id WHERE length(c.id)=64 ORDER BY c.created DESC")]
+                choices = [dict(job=job, name=name, created=created) for job, _, name, created in job_choices(db)]
                 actors = dict(db.execute("SELECT id,actor FROM requests WHERE state='saved'"))
             # 没有本实例申请回执的历史原件可能来自旧助手，不能据此声称人工操作。
             check(all(actor in ("automatic", "approved", "edited") for actor in actors.values()), "integrity")
@@ -440,5 +441,5 @@ class Persona:
                             actor=actors.get(k, "human" if assigned[k].sid else "local"),
                             part=n.part, time=view.editions[k].known.isoformat())
                        for k, n in view.live.items() if not view.editions[k].archived]
-            return dict(mode=mode, revision=rev, conversations=jobs, pending=pending,
+            return dict(mode=mode, revision=rev, conversations=jobs, choices=choices, pending=pending,
                         records=sorted(records, key=lambda r: r["time"], reverse=True))
