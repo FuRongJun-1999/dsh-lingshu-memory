@@ -14,6 +14,7 @@ from .instance import catalog
 
 _PRIVATE = re.compile(r"(?=([a-f0-9]{64}))")
 _REVOKED = "revoked."
+_UNSET = object()
 
 
 def contains_handle(db, *fields: str) -> bool:
@@ -75,30 +76,34 @@ def job_choices(db):
                       "GROUP BY j.id ORDER BY MIN(c.created) DESC")
 
 
-def _match(db, task: str, *, resume: bool = False, correcting: bool = False) -> tuple[str, str]:
+def _match(db, task: str, *, resume=_UNSET, correcting: bool = False) -> tuple[str, str]:
     """功能名：只按明确续接复用工作。适用条件：已持有实例管理事务。
     子功能：同名另开，不同工作名分配可辨识的显示名，唯一明确匹配才自动续接。
     不适用条件：不把日期、近似名称、模糊前缀或模型自报的编号当作续接依据。
     """
-    _normalize(task)
+    name = _normalize(task)
     check(not contains_handle(db, task), "private_value")
     title = task.strip()
-    if not correcting and not resume:
-        cue = re.match(r"^(?:(?:请|帮我)\s*)*(?:继续|接着|续接|接续)\s*(?:(?:昨天|上次|之前)的?)?\s*", title)
-        if cue and title[cue.end():].strip():
-            resume, title = True, title[cue.end():].strip()
-    name = _normalize(title)
     # 分隔符不能出现在合法输入中。旧库的 normalized 列只有一段，无需迁移或重写原件。
     jobs = [(job, label.partition("\n")[0], _normalize(display)) for job, label, display, _ in job_choices(db)]
     exact = [job for job, family, display in jobs if name in (family, display)]
-    if (resume or correcting) and len(exact) == 1:
+    key = name
+    # 显式布尔值始终使用完整工作名。兼容旧客户端的续接语也不能改写新工作或覆盖完整同名。
+    if not correcting and resume is _UNSET and not exact:
+        cue = re.match(r"^(?:(?:请|帮我)\s*)*(?:继续|接着|续接|接续)\s*(?:(?:昨天|上次|之前)的?)?\s*", title)
+        if cue and (rest := title[cue.end():].strip()):
+            resume, key = True, _normalize(rest)
+            matches = [job for job, family, display in jobs if key in (family, display)]
+            if matches:
+                title, name, exact = rest, key, matches
+    if (resume is True or correcting) and len(exact) == 1:
         return exact[0], "resume"
     if correcting:
         check(not exact, "choose_job")
-    partial = resume and not exact and any(
-        len(family) >= 2 and any(name.startswith(family + sep) for sep in (" ", "的", "，", ":"))
+    partial = resume is True and not exact and any(
+        len(family) >= 2 and any(key.startswith(family + sep) for sep in (" ", "的", "，", ":"))
         for _, family, _ in jobs)
-    reason = "ambiguous" if partial or (resume and exact) else "separate" if exact else "new"
+    reason = "ambiguous" if partial or (resume is True and exact) else "separate" if exact else "new"
     job = uuid4().hex
     if exact:
         taken = {display for _, _, display in jobs}
@@ -130,13 +135,13 @@ def resolve(db, handle: str) -> Context:
 
 
 def identity(store, *, task: str | None = None, conversation: str | None = None,
-             resume: bool = False) -> dict:
+             resume=_UNSET) -> dict:
     """功能名：开始或恢复一个工作会话。适用条件：首次给出任务，续接交回此前返回值。
     子功能：新窗口独立取随机值，仅存摘要，记录匹配依据，恢复不允许偷换任务。
     不适用条件：不识别现实用户或从对话正文恢复他人的窗口。
     """
     check((task is None) != (conversation is None), "conversation")
-    check(type(resume) is bool and (not resume or task is not None), "arguments")
+    check(resume is _UNSET or (type(resume) is bool and task is not None), "arguments")
     with catalog(store, write=task is not None) as db:
         if task is not None:
             job, reason = _match(db, task, resume=resume)

@@ -208,10 +208,13 @@ def verify(executable, tmp, env, owner, fresh, shared, page):
         first = start()
         print("PASS Codex discovery", flush=True)
         if shared:
-            proof = tool(first, "identity", task="会场")["conversation"]
+            proof = tool(first, "identity", task="会场", resume=True)["conversation"]
             assert tool(first, "recall", conversation=proof, query="雨天")["items"][0]["content"] == shared
             assert not tool(first, "recall", conversation=proof, query="通行凭证", cross=True)["items"]
-            print("PASS shared persona DSH to Codex, chat-only note withheld", flush=True)
+            isolated = tool(first, "identity", task="会场")["conversation"]
+            assert not tool(first, "recall", conversation=isolated, query="雨天")["items"]
+            assert tool(first, "recall", conversation=proof, query="雨天")["items"][0]["content"] == shared
+            print("PASS explicit DSH to Codex resume, private note withheld, same name isolated", flush=True)
         a = tool(first, "identity", task="庭院")["conversation"]
         page.locator("#rail [data-id=inbox]").click()
         expect(page.locator(".pr-empty")).to_be_visible()

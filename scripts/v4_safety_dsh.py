@@ -230,11 +230,18 @@ def matching(args, root: Path) -> None:
         assert call("update_memory", conversation=first, title=title, content="周日",
                     target=item["id"])["status"] == "pending"
         assert "周日" not in str(read(first))
+        literal = call("identity", task="继续教育")
+        assert (literal["task"], literal["reason"]) == ("继续教育", "new")
+        assert call("identity", task="教育")["reason"] == "new"
+        assert call("identity", task="继续教育", resume=True)["task"] == "继续教育"
+        assert call("identity", task="继续教育")["reason"] == "separate"
+        forced = call("identity", task="接着读书会", resume=False)
+        assert forced["task"] == "接着读书会" and not read(forced["conversation"])["items"]
     with connector(args, root) as call:
         assert call("identity", conversation=current)["reason"] == "corrected"
         restored = call("recall", conversation=current, query=title)["items"]
         assert {row["content"] for row in restored} == {"周三", "周五"}
-    print("PASS #306 matching, choice, pending, approved, same title, limit=1, dispute and restore, private, cross, restart")
+    print("PASS #306 matching, literal prefix, choice, pending, approved, same title, limit=1, dispute and restore, private, cross, restart")
 
 
 def inventory(args, folder):

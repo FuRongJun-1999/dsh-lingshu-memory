@@ -1,5 +1,12 @@
 # V4 逐项实测与接续
 
+## P2.1 P2.2 P10.2 工程 #306 名称与跨助手补测
+
+- 版本环境　Windows，接 `1fa9951`。源码使用三版 DSH，跨助手对照使用上一轮本地候选与 0.3.0-rc.5 独立网页版。
+- 复跑命令　`python -B -m unittest discover -s tests -p "test_v4*.py"`、逐宿主执行 `python -B -m scripts.v4_safety_dsh <Node> <DSH目录> --issue 306`，再执行 `python -B -m scripts.v4_dsh <Node> <DSH目录> <ZIP> --web --extended --separate-home --repair --codex <Codex>`。
+- 实测结果　首轮 `identity` 会把新工作「继续教育」改为「教育」，第二次同名以及传 `resume=false` 都会复用。新增用例先失败，修订 `_match` 后 89 项和三版 DSH 通过。完整名称优先，明确另开不解释前缀。跨助手原脚本只传同名而取不到工作记录，`v4_codex.verify` 已拆成明确续接能读、仅凭同名不能读、原窗口仍能读，三项实测通过。
+- 未覆盖　仅省略参数的旧调用兼容续接语。工作名本身像指令且可能指向已有工作时，由客户端传 `resume=false`。此处不代替最终包回归。
+
 ## P8.3 P9.3 P10.2 P11.3 工程 #302 分离交付与自动联验
 
 - 版本环境　Windows Python 3.12.10，PyInstaller 6.22.3 独立构建，接 `362c655`。同批 GUI、MCP 与单独冻结的验收程序，三版 DSH。
