@@ -41,6 +41,16 @@ def compatible(folder: Path) -> bool:
         return False
 
 
+def trial_home(prefix: str) -> TemporaryDirectory:
+    """功能名：在指定的应用数据目录内隔离联验。适用条件：测试进程有绝对的本机应用目录。
+    子功能：显式传入创建位置，拒绝写入时直接失败。不适用条件：不退回程序目录或系统临时目录。
+    """
+    base = Path(os.environ.get("LOCALAPPDATA", ""))
+    if not base.is_absolute() or base.anchor.startswith(("//", "\\\\")):
+        raise OSError("需要本机应用数据目录")
+    return TemporaryDirectory(prefix=prefix, dir=base)
+
+
 def isolated_studio() -> int:
     """功能名：同包工作台联验。适用条件：隔离测试进程在标准输入等待关闭。
     子功能：在临时主目录开服，隔离两个助手，回传本次地址和临时位置，断开即回收。
@@ -49,7 +59,7 @@ def isolated_studio() -> int:
     import tkinter as tk
     from unittest.mock import patch
 
-    with TemporaryDirectory(prefix="灵枢 临时联验 ") as tmp, patch.dict(os.environ, {
+    with trial_home("灵枢 临时联验 ") as tmp, patch.dict(os.environ, {
         "LOCALAPPDATA": tmp, "USERPROFILE": tmp, "HOME": tmp, "DSH_HOME": "", "CODEX_HOME": "",
     }):
         root = tk.Tk()
@@ -89,7 +99,7 @@ def isolated_upgrade() -> int:
             raise ValueError("missing button")
         buttons[0].invoke()
 
-    with TemporaryDirectory(prefix="灵枢 旧版联验 ") as tmp, patch.dict(os.environ, {
+    with trial_home("灵枢 旧版联验 ") as tmp, patch.dict(os.environ, {
         "LOCALAPPDATA": tmp, "USERPROFILE": tmp, "HOME": tmp, "DSH_HOME": "", "CODEX_HOME": "",
     }):
         print(json.dumps(tmp), flush=True)
@@ -138,13 +148,17 @@ def isolated_upgrade() -> int:
 
 def first_use() -> int:
     """功能名：核验首次启动。适用条件：Windows 的临时应用目录。
-    子功能：点击两次开始使用并核对默认权限、同一人格及高级回退。不适用条件：不启动系统浏览器或访问日常目录。
+    子功能：验证应用目录可写，两次打开同一人格并核对权限及高级回退。不适用条件：不启动系统浏览器或访问日常目录。
     """
     import tkinter as tk
     from unittest.mock import patch
     from lingshu.adapters.connection import configuration
 
-    with TemporaryDirectory(prefix="灵枢 桌面测试 ") as folder, patch.dict(os.environ, {"LOCALAPPDATA": folder}):
+    try:
+        home = trial_home("灵枢 桌面测试 ")
+    except OSError:
+        return 10
+    with home as folder, patch.dict(os.environ, {"LOCALAPPDATA": folder}):
         root = tk.Tk()
         root.withdraw()
         shell = desktop.Launcher(root)
@@ -192,7 +206,7 @@ def first_use() -> int:
 def smoke() -> int:
     """功能名：核对解压后的 Windows 试用包。
     适用条件：构建者显式指定自检，系统可启动 Tk。
-    子功能：检查页面资源、合成原件与提交索引、重开前后账本和练习检索。
+    子功能：在应用目录检查页面资源、合成原件与提交索引、重开前后账本和练习检索。
     不适用条件：不打开已有个人资料或启动默认浏览器。
     """
     import tkinter as tk
@@ -203,7 +217,11 @@ def smoke() -> int:
         for name in ASSETS:
             if not files("lingshu.studio").joinpath(name).read_bytes():
                 raise RuntimeError("工作台资源缺失")
-        with TemporaryDirectory() as folder:
+        try:
+            temp = trial_home("灵枢 资源自检 ")
+        except OSError:
+            return 10
+        with temp as folder:
             created = desktop.session_for("create", folder)
             store = created.store
             for index, (known, changes) in enumerate(examples(date(2026, 12, 1))):

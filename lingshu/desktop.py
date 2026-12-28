@@ -13,6 +13,7 @@ from .adapters.release import VERSION
 from .adapters import quick_upgrade, transition
 from .adapters.connection import default_home
 from .adapters.instance import open_instance
+from .adapters.startup import storage_hint
 from .adapters.journal import LOCAL_SCOPE, local_store
 from .persona import Persona
 from .kernel import Rejected
@@ -87,7 +88,7 @@ class LocalStudio:
 
 def _message(error):
     """功能名：给出可操作的开库提示。适用条件：桌面启动遇到预期失败。
-    子功能：区分选择、校验、占用和监听问题，对未知原因给通用提示。
+    子功能：区分选择、校验、受限目录、真正的等待超时和端口问题。
     不适用条件：不直接展示内部异常、原件或系统路径。
     """
     if isinstance(error, Rejected):
@@ -109,9 +110,7 @@ def _message(error):
             "created_offline": "资料库已创建，但本机服务未启动。请稍后选择打开已有资料库。",
             "listen": "无法启动本机服务。请检查本机端口后再试。",
         }.get(str(error), "未能启动工作台，请检查资料库后重试。")
-    if isinstance(error, RuntimeError):
-        return "资料库可能正被占用。请稍后重试。"
-    return "无法启动工作台。请检查本机文件夹、读写权限与本机端口。"
+    return storage_hint(error) or "未能打开工作台。请保留原资料，重新打开灵枢后再试。"
 
 
 CANVAS = "#f7f8f5"

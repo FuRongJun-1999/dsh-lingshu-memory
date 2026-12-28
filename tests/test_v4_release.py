@@ -44,6 +44,29 @@ class ReleaseTests(unittest.TestCase):
                          [f"lingshu_memory-{tag}-py3-none-any.whl"])
         self.assertIn(tag, (ROOT / "docs/V4_TRIAL.md").read_text("utf8").splitlines()[0])
 
+    def test_trial_must_not_move_the_desktop_test_to_another_drive(self):
+        """功能名：阻止首次启动自检换到其他可写位置。适用条件：测试应用目录存在或不可创建。
+        子功能：确认实际申请位置，再用文件挡住目录，要求失败且不在别处开库。不适用条件：不访问日常目录。
+        """
+        import os
+        from unittest.mock import patch
+        from scripts import windows_trial
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        with patch.dict(os.environ, {"LOCALAPPDATA": str(root)}):
+            with windows_trial.trial_home("临时联验 ") as tmp:
+                self.assertEqual(Path(tmp).parent, root)
+            self.assertEqual(list(root.iterdir()), [])
+        blocked = root / "blocked"
+        blocked.write_bytes(b"fixture")
+        with patch.dict(os.environ, {"LOCALAPPDATA": str(blocked)}):
+            with self.assertRaises(OSError):
+                windows_trial.trial_home("桌面测试 ")
+            self.assertEqual(blocked.read_bytes(), b"fixture")
+            self.assertEqual(list(root.iterdir()), [blocked])
+        with patch.dict(os.environ, {"LOCALAPPDATA": "relative"}), self.assertRaises(OSError):
+            windows_trial.trial_home("桌面测试 ")
+
     def test_build_refuses_stale_inputs(self):
         """功能名：阻止任何一种构建混入旧文件。适用条件：使用提交中的真实输入逐件制造版本错配。
         子功能：运行时、门户共用指南、DSH 清单或内附 wheel 任一不同即须中断。不适用条件：不操作下载或发布。

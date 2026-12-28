@@ -45,6 +45,91 @@ class InstanceTests(TestCase):
             open_instance(old)
         self.assertEqual(before, earlier.path.read_bytes())
 
+    def test_denied_directory_and_lock_are_not_busy(self):
+        """功能名：区分拒绝写入和实际占锁。适用条件：独立默认实例和模拟拒绝。
+        子功能：先拦截新建，再阻止打开原锁，核对提示及三份原件。不适用条件：不改目录授权或读取用户资料。
+        """
+        from lingshu.desktop import _message
+        from lingshu.adapters.durability import LockBusyError
+
+        root = self.folder.parent / "不可泄露的路径"
+        denied = PermissionError(13, "私密错误", str(root))
+        with patch.object(Path, "mkdir", side_effect=denied), self.assertRaises(PermissionError) as failed:
+            session_for("instance", root)
+        self.assertFalse(root.exists())
+        text = _message(failed.exception)
+        self.assertIn("读写", text)
+        self.assertNotIn("端口", text)
+        self.assertNotIn("私密", text)
+        self.assertNotIn(root.name, text)
+        before = {p.name: p.read_bytes() for p in self.folder.iterdir()}
+        with (patch("lingshu.adapters.durability._open_local", side_effect=denied),
+              self.assertRaisesRegex(LockBusyError, "LOCK_UNAVAILABLE") as failed):
+            session_for("instance", self.folder)
+        text = _message(failed.exception)
+        self.assertIn("读写", text)
+        self.assertNotIn("占用", text)
+        self.assertNotIn(root.name, text)
+        self.assertEqual(before, {p.name: p.read_bytes() for p in self.folder.iterdir()})
+        self.assertEqual(self.store.scope, session_for("instance", self.folder).store.scope)
+
+    def test_windows_denial_has_the_same_safe_recovery_in_both_programs(self):
+        """功能名：核对受限程序首次创建和重开的提示。适用条件：模拟系统拒绝写入及低完整性令牌。
+        子功能：桌面和 MCP 都给出同一解压操作，保留原锁及账本。不适用条件：不调低真实文件权限。
+        """
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from lingshu import persona_mcp
+        from lingshu.adapters.durability import LockBusyError
+        from lingshu.desktop import _message
+
+        unavailable = self.folder.parent / "不应创建"
+        denied = PermissionError(13, "私密错误", str(unavailable))
+        before = {p.name: p.read_bytes() for p in self.folder.iterdir()}
+        with patch("lingshu.adapters.startup._below_medium", return_value=True):
+            expected = _message(denied)
+            self.assertIn("Windows", expected)
+            self.assertIn("重新解压", expected)
+            self.assertIn("桌面", expected)
+            self.assertNotIn("占用", expected)
+            self.assertNotIn("端口", expected)
+            self.assertNotIn("私密", expected)
+            self.assertNotIn(unavailable.name, expected)
+            with (patch("lingshu.adapters.durability._open_local", side_effect=denied),
+                  self.assertRaises(LockBusyError) as failed):
+                session_for("instance", self.folder)
+            self.assertEqual(_message(failed.exception), expected)
+            for flag, path, location in [
+                (["--init"], unavailable, "pathlib.Path.mkdir"),
+                (["--print-config", "mcpServers"], self.folder, "lingshu.adapters.durability._open_local"),
+            ]:
+                with (patch(location, side_effect=denied), redirect_stderr(StringIO()) as err,
+                      redirect_stdout(StringIO()) as out):
+                    self.assertEqual(persona_mcp.main(["--instance", str(path), *flag]), 1)
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertEqual(err.getvalue().strip(), "灵枢未启动，" + expected)
+            self.assertNotIn("解压", _message(Rejected("integrity")))
+            self.assertNotIn("解压", _message(LockBusyError("LOCK_BUSY")))
+        self.assertFalse(unavailable.exists())
+        self.assertEqual(before, {p.name: p.read_bytes() for p in self.folder.iterdir()})
+
+    def test_real_lock_contention_and_unrelated_errors(self):
+        """功能名：保留真正的锁等待与端口错误。适用条件：合成实例的独立锁句柄。
+        子功能：持锁后尝试第二次加锁、释放后重开，单独核对其他运行时异常。不适用条件：不串改锁或模拟硬件故障。
+        """
+        from lingshu.adapters.durability import ExclusiveFileLock, LockBusyError
+        from lingshu.desktop import _message
+
+        second = ExclusiveFileLock(self.folder / "journal.lock", timeout_s=0.05)
+        with self.store.lock, self.assertRaisesRegex(LockBusyError, "^LOCK_BUSY$") as failed:
+            with second:
+                self.fail("第二个独立句柄不能同时写入")
+        self.assertIn("占用", _message(failed.exception))
+        with second:
+            self.assertTrue((self.folder / "journal.lock").is_file())
+        self.assertNotIn("占用", _message(RuntimeError("不可显示")))
+        self.assertIn("端口", _message(Rejected("listen")))
+
     def test_default_and_independent_launcher(self):
         """功能名：核对启动器路径。适用条件：替换默认家目录。
         子功能：首用、重开、另建及破损清单逐项断言。不适用条件：不实际写入应用数据目录。

@@ -110,7 +110,7 @@ async def run(entry, second, page, env):
 
 async def main():
     """功能名：验收解压目录。适用条件：本机提供测试浏览器和 SDK。
-    子功能：自检、核对握手版本、联调再关闭工作台。不适用条件：不替代独立新手。
+    子功能：验证默认位置受阻时自检失败，再验证正常自检、服务握手和工作台联调。不适用条件：不替代独立新手。
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
@@ -128,6 +128,14 @@ async def main():
             assert result.returncode == 0, result.stderr[-500:]
             return result.stdout
 
+        blocked = Path(tmp) / "不可用的应用目录"
+        blocked.write_bytes(b"fixture")
+        denied = subprocess.run([folder / "灵枢.exe", "--v4-self-test"], capture_output=True,
+                                cwd=tmp, env=dict(env, LOCALAPPDATA=str(blocked)),
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=30)
+        assert denied.returncode == 10 and blocked.read_bytes() == b"fixture", denied.returncode
+        assert not (Path(tmp) / "Lingshu").exists()
+        print("PASS blocked application folder fails the GUI check without fallback")
         launch("灵枢.exe", "--self-test")
         launch("灵枢.exe", "--v4-self-test")
         root = Path(tmp) / "首个实例"

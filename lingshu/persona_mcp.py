@@ -12,6 +12,7 @@ if __name__ == "__main__" and not __package__:
 from lingshu.adapters.release import VERSION
 from lingshu.adapters.connection import configuration, default_home
 from lingshu.adapters.instance import open_instance
+from lingshu.adapters.startup import storage_hint
 from lingshu.kernel import Rejected
 from lingshu.kernel.ledger import canonical
 from lingshu.persona import Persona
@@ -108,7 +109,7 @@ async def serve(persona: Persona) -> None:
 
 def main(argv=None) -> int:
     """功能名：查询版本、启动或生成连接配置。适用条件：已选本机目录或显式初始化。
-    子功能：查版本不打开目录，启动时打开唯一实例、生成配置或运行标准流。不适用条件：不打开工作台或签发授权。
+    子功能：查版本不打开目录，启动时打开唯一实例、生成配置或运行标准流，拒绝写入时区分目录限制和锁冲突。不适用条件：不打开工作台或签发授权。
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version=f"lingshu-mcp {VERSION}")
@@ -126,7 +127,9 @@ def main(argv=None) -> int:
             asyncio.run(serve(Persona(store)))
         return 0
     except (OSError, Rejected, RuntimeError, ImportError) as exc:
-        reason = str(exc) if isinstance(exc, Rejected) else "请检查安装环境和本机资料目录"
+        reason = str(exc) if isinstance(exc, Rejected) else storage_hint(exc) or "请检查安装环境和本机资料目录"
+        if hasattr(sys.stderr, "reconfigure") and not sys.stderr.isatty():
+            sys.stderr.reconfigure(encoding="utf-8")
         print("灵枢未启动，" + reason, file=sys.stderr)
         return 1
 
