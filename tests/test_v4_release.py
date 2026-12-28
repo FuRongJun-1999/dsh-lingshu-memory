@@ -46,17 +46,19 @@ class ReleaseTests(unittest.TestCase):
 
     def test_trial_must_not_move_the_desktop_test_to_another_drive(self):
         """功能名：阻止首次启动自检换到其他可写位置。适用条件：测试应用目录存在或不可创建。
-        子功能：确认实际申请位置，再用文件挡住目录，要求失败且不在别处开库。不适用条件：不访问日常目录。
+        子功能：用目录身份核对不同路径写法，再用文件挡住目录，要求失败且不在别处开库。不适用条件：不访问日常目录。
         """
         import os
         from unittest.mock import patch
         from scripts import windows_trial
 
         root = Path(self.enterContext(TemporaryDirectory()))
-        with patch.dict(os.environ, {"LOCALAPPDATA": str(root)}):
-            with windows_trial.trial_home("临时联验 ") as tmp:
-                self.assertEqual(Path(tmp).parent, root)
-            self.assertEqual(list(root.iterdir()), [])
+        # Windows 临时目录可能含 8.3 短名。跨平台再用同一目录的另一种写法验证。
+        for location in (root, root / ".." / root.name):
+            with self.subTest(location=location), patch.dict(os.environ, {"LOCALAPPDATA": str(location)}):
+                with windows_trial.trial_home("临时联验 ") as tmp:
+                    self.assertTrue(Path(tmp).parent.samefile(root))
+                self.assertEqual(list(root.iterdir()), [])
         blocked = root / "blocked"
         blocked.write_bytes(b"fixture")
         with patch.dict(os.environ, {"LOCALAPPDATA": str(blocked)}):

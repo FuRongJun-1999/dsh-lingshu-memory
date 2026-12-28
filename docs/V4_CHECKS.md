@@ -454,6 +454,7 @@
 |---|---|
 | 桌面与 MCP | `adapters.startup.storage_hint` 和 `_below_medium` 只在访问被拒后查询当前 Windows 令牌。`desktop._message` 和 `persona_mcp.main` 区分写入拒绝与真实等待超时。实际占锁、非锁运行时异常与端口错误分别覆盖。 |
 | 打包自检 | `v4_installed.main` 以文件挡住测试应用目录，原包仍返回 0。中间包在低完整性下尝试临时目录超过 24 秒，弃用。`windows_trial.trial_home` 供 `first_use`、`smoke`、`isolated_studio`、`isolated_upgrade` 共用。指定目录只新建一次，清理前校验目录身份。新包两个自检拒写均返回 10，正常目录均通过。 |
+| Windows 路径别名 | [较早提交的 Windows 检查](https://github.com/FuRongJun-1999/dsh-lingshu-memory/actions/runs/52229935012/job/161515218280)中，临时目录使用 8.3 短名，自检解析为长名，测试按拼写比较而失败。在本机用真实短名复现。`test_trial_must_not_move_the_desktop_test_to_another_drive` 改用 `Path.samefile` 核对实际父目录，另测等价路径。短名下运行通过，故意改为另一可写目录时两种写法均被拒绝。10 项安装与升级测试通过，仅同步本次测试来源摘要。程序、指南与交付物未变。 |
 | 无参数真实程序 | 新建和同版源码预建后打开分别接入独立的 DSH 0.3.0-rc.5 网页。点一次连接，待批查不到、批准后新聊天查回随机值，自动化分别 11.44 和 7.97 秒。预建组启动的是实际交付目录，另解压同包作对照。 |
 | Windows 打开动作 | 在隔离用户环境下用 `ShellExecuteEx` 的 `open` 动作启动，无命令行参数。两次进程等级均为 8192。空白新建 9.50 秒，同版预建后重开 9.11 秒，均从启动测试到 DSH 批准后换聊天查回。没有操作用户的资源管理器窗口。 |
 | 安装件联调 | DSH 0.3.0-rc.5、0.2.2-rc.5 网页从解压至换聊天找回分别 9.86、10.91 秒。两个宿主各点一次连接，配置输入、复制、手工命令均为零。DSH 与 Codex 各实调七项工具，复核默认人类批准、完全访问、撤权不追批、私有与跨工作边界、跨端查回及断开还原。 |
