@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "7c628b2f38ad2106504fdcd9bbfaae1396838b347b43a7c2722dc1b52047de85",
+    "context_acceptance.json": "1d9c39b70370b69a565d850307c76c1e99edd8bed5a082e708be5408db13e1fe",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "72de45884dc37faf217aba8c1a7561075bd9b07aa231a3d805b3404af3d4b3d5",
-  "reason": "补入经验订正原申请与最终正文的防误存回归。实测只变更一份会话安全测试的来源摘要，22 项检查、三个演示及判定不变。"
+  "previous_sha256": "d871ff80c8326e9701cec9deab03d7ba7f211d5bb522b4083e1a837e227f8b02",
+  "reason": "新增日常待批、人物卡、状态提示和回退预览回归。隔离报告仅增加一份测试来源，22 项检查、3 个演示及判定不变。"
 }

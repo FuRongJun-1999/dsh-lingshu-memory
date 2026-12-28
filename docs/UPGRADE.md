@@ -2,6 +2,10 @@
 
 > **1.0.10 单人格版**　首次点 **开始使用**。旧个人记忆点 **从 1.0.9 升级**，程序自动安排备份和回退位置。请先看[升级和退回](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/V4_TRIAL.md#升级和退回)。下文保留历史安装包的核对和故障恢复方法。
 
+**试用分支，尚未发布**　[回退前逐项核对](V4_TRIAL.md#升级和退回)列出带回旧版、仅新版和待批准三种去向。快捷回退会打开旧版副本。高级入口仅生成副本，受限资料沿用原授权。请只在一份副本中继续记录。
+
+旧命令行的 `--project` 和 `--owner` 是内部标识。各用 1 到 96 个英文字母或数字，首位后可用点、短横线和下划线，例如 `reading_club`。已有资料沿用原标识。普通用户在工作台直接使用中文工作名，无需填写这两个参数。
+
 [官方门户](https://github.com/FuRongJun-1999/dsh-memory) · [查看已发布版本](https://github.com/FuRongJun-1999/dsh-memory/releases) · [工程项目](https://github.com/FuRongJun-1999/dsh-lingshu-memory)
 
 ## 第一步　确认实际运行的程序
