@@ -254,19 +254,65 @@ class SetupTests(unittest.TestCase):
                 self.call(host, action, **extra)
         self.assertFalse(self.codex.parent.exists() or self.dsh.parent.exists())
 
+    def web_profile(self, web):
+        """功能名：生成本人安装的 DSH 网页标记。适用条件：新建的临时测试目录。
+        子功能：对照 Windows 默认归属，在创建时明确指定当前账户，验证所有标记。不适用条件：不接管已有文件或改变系统权限。
+        """
+        from lingshu.adapters import dsh_home
+
+        self.assertTrue(web.resolve().is_relative_to(self.base))
+        folders = (web.parent.parent, web.parent, web)
+        meta = {"name": "dsh-profile-web", "dsh": {"profile": {"bundles": ["web"]}}}
+        files = {web / "package.json": json.dumps(meta).encode(), web / "cordis.yml": b"- id: app\n"}
+        if os.name == "nt":
+            from contextlib import closing
+            import win32api
+            import win32file
+            import win32security as security
+
+            with closing(security.OpenProcessToken(win32api.GetCurrentProcess(), 8)) as token:
+                user, _ = security.GetTokenInformation(token, security.TokenUser)
+            # 提权测试机创建的目录可能默认归管理员组。这个对照仍须按真实所有者判定。
+            control = folders[0].with_name("默认归属对照")
+            comparison = control / "profiles/web"
+            comparison.mkdir(parents=True)
+            for path, raw in files.items():
+                (comparison / path.name).write_bytes(raw)
+            descriptor = security.GetNamedSecurityInfo(str(control), security.SE_FILE_OBJECT,
+                                                       security.OWNER_SECURITY_INFORMATION)
+            owner = descriptor.GetSecurityDescriptorOwner()
+            admins = security.CreateWellKnownSid(security.WinBuiltinAdministratorsSid, None)
+            with patch.object(dsh_home, "_locations", return_value=[(control, "对照")]):
+                found = list(dsh_home.web_homes(self.root, assistant._read))
+            self.assertEqual(found, [(control, "对照")] if owner == user else [])
+            print("DSH control: current user =", owner == user, "administrators =", owner == admins,
+                  "detected =", bool(found))
+            attrs = security.SECURITY_ATTRIBUTES()
+            attrs.SECURITY_DESCRIPTOR.SetSecurityDescriptorOwner(user, False)
+            for folder in folders:
+                win32file.CreateDirectory(str(folder), attrs)
+            for path, raw in files.items():
+                with closing(win32file.CreateFile(str(path), win32file.GENERIC_WRITE, 0, attrs,
+                                                  win32file.CREATE_NEW, win32file.FILE_ATTRIBUTE_NORMAL, None)) as handle:
+                    win32file.WriteFile(handle, raw)
+        else:
+            web.mkdir(parents=True)
+            for path, raw in files.items():
+                path.write_bytes(raw)
+        self.assertTrue(dsh_home._owned((*folders, *files)))
+        for path, raw in files.items():
+            self.assertEqual(path.read_bytes(), raw)
+
     def independent(self, *, stale=False, owner=None):
         """功能名：建立独立网页版。适用条件：模拟图形程序未继承启动器的主目录。
-        子功能：限定临时用户目录，按需还原误写默认版的受管段。不适用条件：不读取或写入真实 DSH。
+        子功能：限定临时用户与网页标记的归属，按需还原误写默认版的受管段。不适用条件：不读取或写入真实 DSH。
         """
         self.enterContext(patch.dict(os.environ, {"USERPROFILE": str(self.base), "HOME": str(self.base),
                                                   "DSH_HOME": ""}))
         self.default = self.base / ".dsh/cordis.patch.yml"
         self.web = self.base / "dsh-home/cordis.patch.yml"
         self.profile = self.web.parent / "profiles/web"
-        self.profile.mkdir(parents=True)
-        meta = {"name": "dsh-profile-web", "dsh": {"profile": {"bundles": ["web"]}}}
-        (self.profile / "package.json").write_text(json.dumps(meta), encoding="utf8")
-        (self.profile / "cordis.yml").write_bytes(b"- id: app\n")
+        self.web_profile(self.profile)
         if stale:
             self.default.parent.mkdir()
             old = json.loads(configuration(owner or self.root))["mcpServers"]["lingshu"]
@@ -411,9 +457,8 @@ class SetupTests(unittest.TestCase):
         self.independent(stale=True)
         second = self.base / "other/dsh-home/cordis.patch.yml"
         web = second.parent / "profiles/web"
-        web.mkdir(parents=True)
-        for marker in ("package.json", "cordis.yml"):
-            (web / marker).write_bytes((self.profile / marker).read_bytes())
+        second.parent.parent.mkdir()
+        self.web_profile(web)
         locations = [(self.web.parent, "D 盘网页版"), (second.parent, "E 盘网页版")]
         with patch("lingshu.adapters.dsh_home._locations", return_value=locations):
             first, other, default = self.call("dsh", "status")["choices"]

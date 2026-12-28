@@ -539,3 +539,5 @@
 ## 托管 Windows 的目录归属
 
 第一轮候选 `0b2174a` 在 GitHub Windows 上有 5 项新用例未取得独立网页版选项。[Python 3.11 日志](https://github.com/FuRongJun-1999/dsh-lingshu-memory/actions/runs/52239816326/job/161546500315)和 [3.13 日志](https://github.com/FuRongJun-1999/dsh-lingshu-memory/actions/runs/52239816326/job/161546500403)都在取 `choices` 时失败。Ubuntu 和工作台通过。保留本机实包的正、反例。先查合成目录是否确属运行账户，不放宽产品的归属校验，不将他人的目录当作本人的安装。
+
+`tests/test_v4_setup.py` 的 `SetupTests.web_profile` 在 Windows 先按系统默认方式建一套临时网页标记，独立读取所有者，再按本人或非本人核对实际发现结果。第二套标记在创建时指定当前用户，检查目录、原文和所有者。这个差异只限新建的测试夹具，未更改产品中的检查或已有对象。本机普通账户默认所有者与用户相同，实测识别成功，接入测试 15 项通过。托管环境结果须另查原始日志，未用跳过或改写预期处理。
