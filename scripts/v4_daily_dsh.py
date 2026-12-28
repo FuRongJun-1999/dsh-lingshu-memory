@@ -7,8 +7,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from lingshu.adapters import quick_upgrade, transition
 from lingshu.adapters.instance import open_instance
-from lingshu.kernel import Horizon
+from lingshu.adapters.journal import local_store
+from lingshu.desktop import _return_details
+from lingshu.kernel import Change, Horizon, Note, Rejected
 from lingshu.persona import Persona
 from lingshu.plugins.network import Network
 from scripts.v4_safety_dsh import connector
@@ -133,6 +136,56 @@ def feedback(args, root: Path) -> None:
     print("PASS engine #308 paused ask/full, resume, pending retained, literal vs related, no private result")
 
 
+def returning(args, root: Path) -> None:
+    """功能名：通过 DSH 复现已批准的共同和工作两条增量。适用条件：合成的旧个人库。
+    子功能：逐项核对去向、待批变化、过期预览、原目录和两个可读副本。不适用条件：不操作实际助手连接。
+    """
+    old, dest = root.parent / "original", root.parent / "upgrade"
+    old.mkdir(mode=0o700)
+    store = local_store(old, create=True)
+    now = datetime.now(UTC)
+    note = Note("earlier", "diary", "message", "原约定", "周三", "读书会", now, "test")
+    store.write((Change("add", note=note),), expected=store.read().head, known=now, token="before")
+    initial = transition._fingerprint(old)
+    quick_upgrade.prepare(old, dest, quick_upgrade.review(old))
+    active = transition.activate(old, dest)["path"]
+    owner = Persona(open_instance(active))
+    with connector(args, active) as call:
+        who = call("identity", task="读书会")["conversation"]
+        for area, title in (("common", "共同约定"), ("work", "工作约定")):
+            assert call("remember", conversation=who, title=title, content="周四", area=area)["status"] == "pending"
+        approved = owner.batch(owner.dashboard()["pending"], True)
+        assert len(approved) == 2 and all(r["status"] == "saved" for r in approved)
+        first = transition.rollback_preview(old, dest)
+        assert (first["replayed"], first["preserved"], first["pending"]) == (0, 2, 0)
+        assert [i["title"] for i in first["items"]] == ["共同约定", "工作约定"]
+        assert all(i["destination"] == "preserved" for i in first["items"])
+        draft = call("remember", conversation=who, title="临时补充", content="晚些再审")
+        assert draft["status"] == "pending"
+        try:
+            transition.rollback(old, dest, expected=first["stamp"])
+        except Rejected as exc:
+            assert str(exc) == "preview_changed"
+        else:
+            raise AssertionError("accepted stale preview")
+        assert quick_upgrade.phase(dest) == "active"
+        revised = transition.rollback_preview(old, dest)
+        assert revised["pending"] == 1 and "临时补充" in _return_details(revised)
+        assert call("forget", conversation=who, target=draft["id"], pending_only=True)["status"] == "cancelled"
+    preview = transition.rollback_preview(old, dest)
+    assert preview["items"] == first["items"] and preview["pending"] == 0
+    result = transition.rollback(old, dest, expected=preview["stamp"])
+    assert all(result[k] == preview[k] for k in result)
+    assert transition._fingerprint(old) == initial
+    assert len(local_store(dest / "return/previous").read().commits) == 1
+    full = dest / "return/complete"
+    assert len(open_instance(full).read().commits) == 3
+    with connector(args, full) as call:
+        for title in ("原约定", "共同约定", "工作约定"):
+            assert title in {i["title"] for i in call("recall", conversation=who, query=title)["items"]}
+    print("PASS engine #308 rollback 0/2/0, per-item preview, stale approval blocked, previous 1, complete 3 via DSH")
+
+
 def main():
     """功能名：选择日常复验场景。适用条件：本机已有 Node、DSH 和可选的解压包。
     子功能：逐项新建合成目录，逐个释放客户端。不适用条件：不加载真实助手配置、模型或外部资料。
@@ -154,6 +207,9 @@ def main():
         if args.issue in (None, issue):
             with TemporaryDirectory(prefix="daily-") as folder:
                 run(args, Path(folder) / "instance")
+    if args.issue in (None, "308"):
+        with TemporaryDirectory(prefix="daily-return-") as folder:
+            returning(args, Path(folder) / "instance")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,12 @@
 # V4 逐项实测与接续
 
+## P9.3 · 工程 #308 回退前逐笔核对
+
+- 版本环境　独立的 Windows 测试目录。`transition.rollback_preview / _return_copy / _return_items / rollback`，`desktop._return_details / _return_paths / Launcher.confirm_return / return_personal / upgrade / menu / choose / running`。
+- 复跑命令　`python -m scripts.v4_daily_dsh NODE DSH --issue 308` 内的 `returning`。另跑 `test_v4_daily.py`、`test_v4_upgrade.py`、`test_v4_transition.py`，在独立测试程序 `scripts.windows_qa.first_use / isolated_upgrade / preview_click` 点清单、取消、确认、打开两个副本。
+- 实测结果　三版 DSH 的旧个人样本各有 1 批。共同、工作各批准 1 批，回退前逐条预告只在新版，实际带回 0、仅新版 2、待批 0。旧版仍 1 批、新版 3 批，DSH 重开完整副本读到 3 条。新增或移除待批均使旧预览失效。单测 10+4+5 项通过，含一批多条、撤回、人物、冻结后续做、受限主体。临时启动器先取消再确认，另留 1 项待批，按钮分别打开旧版与新版完整副本，默认仍打开旧版。
+- 未覆盖　以上用合成旧格式资料和本机源码。正式 1.0.9 程序与 Windows 候选另行记录。临时副本需要空间，不模拟磁盘物理故障，不迁移真实资料。
+
 ## P5.1 P7.2 · 工程 #308 暂停、标识与文字提示
 
 - 版本环境　Windows，Python 3.12。`persona.Persona._dispatch`、`persona_mcp.serve`、`__main__.parser / main`、`persona_read.recall / _packet` 只在既有交付上标字样，`forms.js mountForm` 解释期限试算。

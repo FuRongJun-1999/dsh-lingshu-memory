@@ -1,6 +1,7 @@
 """单人格待批修正、人物卡与状态的日常操作回归。"""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 import json
 from pathlib import Path
@@ -8,10 +9,16 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
+
+import test_v4_transition
+from lingshu.adapters import transition
+from lingshu.adapters.journal import local_store
+from lingshu.desktop import _return_details
 
 from lingshu.adapters.instance import catalog, open_instance
 from lingshu.adapters.persona_read import routes
-from lingshu.kernel import Horizon, Rejected
+from lingshu.kernel import Change, Horizon, Rejected
 from lingshu.kernel.ledger import canonical
 from lingshu.plugins.network import Network
 from lingshu.persona import Persona
@@ -242,3 +249,109 @@ class DailyTests(TestCase):
             small = self.api.agent("recall", dict(data, budget=exact-1))
             self.assertLess(len(canonical(small).encode("utf8")), exact)
             self.assertTrue(small["truncated"])
+
+
+class ReturnTests(TestCase):
+    def setUp(self):
+        """功能名：准备个人与受限升级前的样本。适用条件：复用原来的独立合成账本夹具。
+        子功能：测试结束按夹具清理资料。不适用条件：不读取日常目录。
+        """
+        self.case = test_v4_transition.TransitionTests()
+        self.addCleanup(self.case.doCleanups)
+        self.case.setUp()
+        self.old, self.dest = self.case.origin, self.case.dest
+
+    def test_preview_destinations_and_stale_pending(self):
+        """功能名：核对回退去向及过期确认。适用条件：先写普通原件，后写共同、工作和待批。
+        子功能：批次和每项对齐，待批单独变化也要重看，取消申请与正文不进入清单。不适用条件：不改原件。
+        """
+        store = self.case.create(self.old)
+        owner = Persona(store)
+        original = transition._fingerprint(self.old)
+        before = transition._fingerprint(self.dest / "instance")
+        self.assertEqual(transition.rollback_preview(self.old, self.dest)["items"], [])
+        self.assertEqual(before, transition._fingerprint(self.dest / "instance"))
+        now, note = self.case.t.now, self.case.t.note
+        store.write((Change("add", note=replace(note, id="local1", title="首条")),
+                     Change("add", note=replace(note, id="local2", title="次条"))),
+                    expected=store.read().head, token="local", known=now)
+        who = owner.agent("identity", {"task": "装裱"})["conversation"]
+        for area in ("common", "work"):
+            owner.agent("remember", dict(conversation=who, title=area + "约定", content="正文不应出现在清单", area=area))
+        self.assertTrue(all(r["status"] == "saved" for r in owner.batch(owner.dashboard()["pending"], True)))
+        first = transition.rollback_preview(self.old, self.dest)
+        self.assertEqual((first["replayed"], first["preserved"], first["pending"]), (1, 2, 0))
+        self.assertEqual([r["title"] for r in first["items"]], ["首条", "次条", "common约定", "work约定"])
+        self.assertEqual([r["batch"] for r in first["items"]], [1, 1, 2, 3])
+        self.assertEqual([r["destination"] for r in first["items"]], ["replayed"]*2 + ["preserved"]*2)
+        self.assertNotIn("正文不应出现在清单", str(first))
+        self.assertNotIn(who, str(first))
+        pending = owner.agent("remember", dict(conversation=who, part="person", name="沈青"))
+        self.assertEqual(first["head"], store.read().head)
+        with self.assertRaisesRegex(Rejected, "preview_changed"):
+            transition.rollback(self.old, self.dest, expected=first["stamp"])
+        self.assertFalse((self.dest / "instance/v4-frozen.json").exists())
+        self.assertFalse((self.dest / "return").exists())
+        second = transition.rollback_preview(self.old, self.dest)
+        self.assertIn("人物卡 · 沈青", _return_details(second))
+        self.assertEqual((second["pending"], second["items"][-1]["destination"]), (1, "pending"))
+        owner.agent("forget", dict(conversation=who, target=pending["id"], pending_only=True))
+        with self.assertRaisesRegex(Rejected, "preview_changed"):
+            transition.rollback(self.old, self.dest, expected=second["stamp"])
+        current = transition.rollback_preview(self.old, self.dest)
+        self.assertNotIn("沈青", str(current))
+        recovered = transition.rollback(self.old, self.dest, expected=current["stamp"])
+        self.assertEqual(recovered, {key: current[key] for key in recovered})
+        self.assertNotIn("约定", str(recovered))
+        self.assertEqual(transition._fingerprint(self.old), original)
+        self.assertEqual(transition._fingerprint(self.dest / "return/complete"), current["snapshot"])
+        self.assertEqual(len(local_store(self.dest / "return/previous").read().commits), 2)
+        self.assertEqual(len(open_instance(self.dest / "return/complete").read().commits), 4)
+
+    def test_preview_frozen_retry_and_title(self):
+        """功能名：核对撤回、同名人物和中断后续做。适用条件：先由助手申请，批准后回退。
+        子功能：清单列目标题名，普通提交不能越过不兼容批次，冻结后可以重新预演。不适用条件：不替用户批准日常记忆。
+        """
+        store = self.case.create(self.old)
+        owner = Persona(store)
+        owner.switch("full", 0)
+        who = owner.agent("identity", dict(task="读书会"))["conversation"]
+        owner.agent("remember", dict(conversation=who, part="person", name="沈青"))
+        owner.agent("remember", dict(conversation=who, part="person", name="沈青"))
+        owner.agent("forget", dict(conversation=who, target="one"))
+        store.write((Change("add", note=replace(self.case.t.note, id="later", title="后续本机记录")),),
+                    expected=store.read().head, token="later", known=datetime.now(UTC))
+        owner.switch("ask", 1)
+        owner.agent("forget", dict(conversation=who, target="later"))
+        view = transition.rollback_preview(self.old, self.dest)
+        self.assertEqual((view["replayed"], view["preserved"], view["pending"]), (0, 4, 1))
+        labels = _return_details(view)
+        self.assertEqual(labels.count("人物卡 · 沈青"), 2)
+        self.assertIn("撤回《旧约定》", labels)
+        self.assertIn("撤回《后续本机记录》", labels)
+        self.assertIn("尚未生效", labels)
+        self.assertIn("不会改变旧版", labels)
+        with patch.object(transition, "_publish", side_effect=OSError), self.assertRaises(OSError):
+            transition.rollback(self.old, self.dest, expected=view["stamp"])
+        retry = transition.rollback_preview(self.old, self.dest)
+        self.assertTrue(retry["frozen"])
+        self.assertEqual(retry["items"], view["items"])
+        self.assertNotEqual(retry["stamp"], view["stamp"])
+        transition.rollback(self.old, self.dest, expected=retry["stamp"])
+        self.assertEqual(len(local_store(self.dest / "return/previous").read().commits), 1)
+
+    def test_preview_never_includes_restricted_history(self):
+        """功能名：核对高级回退的目录和旧权限。适用条件：合成的双主体受限账户。
+        子功能：不列出任何旧受限历史，拒绝冒用旧预览标记。不适用条件：不替原持有人授予权限。
+        """
+        shared, _ = self.case.shared()
+        old = shared.t.home
+        self.case.create(old, "lin")
+        view = transition.rollback_preview(old, self.dest)
+        self.assertEqual(view["items"], [])
+        self.assertNotIn("另一份", str(view))
+        self.assertNotIn(shared.t.note.body, str(view))
+        with self.assertRaisesRegex(Rejected, "preview_changed"):
+            transition.rollback(old, self.dest, expected="stale")
+        transition.rollback(old, self.dest, expected=view["stamp"])
+        self.assertEqual(transition._fingerprint(old), transition._fingerprint(self.dest / "return/previous"))

@@ -122,6 +122,43 @@ LINE = "#dfe7e1"
 RED = "#a03537"
 
 
+def _return_details(review: dict) -> str:
+    """功能名：解释每笔增量在两侧的去向。适用条件：已验证的离线回退预览。
+    子功能：按批次列标题和动作，标明未生效的申请与旧版仍可见的历史差别。
+    不适用条件：不按共同或工作字样推断兼容性，不向助手交付标题。
+    """
+    operations = {"add": "新增", "correct": "订正", "change": "换版", "override": "例外", "close": "结案",
+                  "archive": "归档", "restore": "恢复", "withdraw": "撤回", "remember": "新增",
+                  "reflect": "提炼", "update_memory": "订正", "forget": "撤回"}
+    areas = {"work": "工作", "common": "共同", "session": "会话", "local": "本机"}
+    destinations = {"replayed": "旧版和新版都有", "preserved": "只在新版完整副本",
+                    "pending": "待批准，仅在新版，尚未生效"}
+    lines = []
+    for row in review["items"]:
+        title = "".join(c if c.isprintable() else " " for c in row["title"])
+        batch = f"第 {row['batch']} 批 · " if row["batch"] else ""
+        lines.append(f"【{destinations[row['destination']]}】{batch}{areas.get(row['area'], '本机')} · "
+                     f"{operations[row['action']]}《{title}》")
+    if not lines:
+        return "升级后没有新增变更或待批申请。\n"
+    if review["pending"] > sum(item["destination"] == "pending" for item in review["items"]):
+        lines.append("有已保存的申请待补回执。打开新版完整副本时会核对，无需再次批准。")
+    if review["preserved"]:
+        lines.append("旧版只能依次带回能保留原有权限的变更。即使已批准为共同记忆，也可能只留在新版。"
+                     "仅在新版的订正和撤回不会改变旧版副本里的原文。")
+    return "\n".join(lines) + "\n"
+
+
+def _return_paths(dest: Path, *, quick: bool) -> str:
+    """功能名：说明回退后使用哪份资料。适用条件：快捷回退或手选升级目录。
+    子功能：列出两个路径和恢复入口。不适用条件：不自动合并两边后续写入。
+    """
+    guide = ("默认打开旧版副本。要查看新版，结束服务后点「打开新版完整副本」。" if quick else
+             "本次不自动切换。查看新版时点「打开已有记忆」下的「打开文件夹」，选择新版完整副本。")
+    return (f"{guide}\n旧版副本　{dest / 'return/previous'}\n新版完整副本　{dest / 'return/complete'}\n"
+            "待批申请只在新版完整副本的「待我批准」里，仍需你决定。")
+
+
 def _logo(tk, parent):
     """功能名：画启动标志。适用条件：父容器已创建。
     子功能：用画布绘制叶片和种子并返回控件。不适用条件：不读取外部图片或指示服务状态。
@@ -305,6 +342,8 @@ class Launcher:
         action = {"empty": "从 1.0.9 升级", "active": "退回 1.0.9", "returned": "再次升级"}.get(stage)
         if action:
             self.button(footer, action, self.personal_upgrade).pack(side="left")
+        if stage == "returned":
+            self.button(footer, "打开新版完整副本", lambda: self.choose("complete")).pack(side="left", padx=6)
         if stage != "empty":
             self.button(footer, "独立默认实例", lambda: self.choose("instance")).pack(side="left", padx=6)
         self.button(footer, "其他升级选项", self.upgrade).pack(side="right")
@@ -359,6 +398,7 @@ class Launcher:
                 "missing_journal": "没有找到旧版个人记忆。请选择旧版保存记忆的文件夹。",
                 "review_required": "资料有待审、重复、归属不明或属于其他版本。请先用原程序核对。",
                 "history_changed": "资料或操作进度已改变。请保留两侧文件，不要同时写入。",
+                "preview_changed": "预览后记忆或待批申请有变化。这次没有回退，请再点一次退回并核对最新清单。",
                 "backup_changed": "备份校验未通过。已停止切换，请保留原件和备份。",
                 "busy_assistant": "资料已回退，还有助手连接没有断开。请先退出 DSH 和 Codex，再点「完成断开」。",
                 "changed_assistant": "资料已回退，助手位置或连接内容变了。灵枢保留了无法确认的设置。"
@@ -369,21 +409,80 @@ class Launcher:
             self.menu()
             messagebox.showerror(title, "本次操作已暂停", detail=detail, parent=self.root)
 
+    def confirm_return(self, dest: Path, review: dict, *, quick: bool) -> bool:
+        """功能名：逐笔预览回退去向。适用条件：已在临时目录核对两份副本。
+        子功能：用可滚动清单列明去向、待批、恢复入口和实际打开位置，明确点击才提交。
+        不适用条件：不显示正文、不把共同记忆当作必能带回的记录，关闭窗口不会执行回退。
+        """
+        tk = self.tk
+        dialog = tk.Toplevel(self.root)
+        dialog.title("回退前核对")
+        dialog.transient(self.root)
+        dialog.configure(bg=CANVAS, padx=20, pady=16)
+        dialog.minsize(440, 320)
+        dialog.geometry(f"{min(760, self.root.winfo_screenwidth()-48)}x{min(590, self.root.winfo_screenheight()-100)}")
+        accepted = False
+
+        def confirm():
+            """功能名：记录明确的回退选择。适用条件：持有人点击确认。
+            子功能：关闭此次核对窗口。不适用条件：不在按钮内冻结或复制记忆。
+            """
+            nonlocal accepted
+            accepted = True
+            dialog.destroy()
+
+        actions = tk.Frame(dialog, bg=CANVAS)
+        actions.pack(side="bottom", fill="x", pady=(12, 0))
+        cancel = self.button(actions, "暂不回退", dialog.destroy)
+        cancel.pack(side="left")
+        self.button(actions, "确认退回", confirm, primary=True).pack(side="right")
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        self.label(dialog, "回退后，哪些记忆还在旧版？", 14, bold=True).pack(anchor="w")
+        waiting = sum(item["destination"] == "pending" for item in review["items"])
+        self.label(dialog, f"带回旧版 {review['replayed']} 批　仅新版 {review['preserved']} 批　待批准 {waiting} 项",
+                   11, bold=True, color=GREEN).pack(anchor="w", pady=(6, 10))
+        body = tk.Frame(dialog, bg="white")
+        body.pack(fill="both", expand=True)
+        scroll = tk.Scrollbar(body)
+        scroll.pack(side="right", fill="y")
+        listing = tk.Text(body, wrap="char", font=(self.face, 11), bg="white", fg=INK, padx=14, pady=10,
+                          bd=0, spacing3=5, yscrollcommand=scroll.set, width=1, height=1)
+        listing.pack(fill="both", expand=True)
+        scroll.configure(command=listing.yview)
+        listing.tag_configure("heading", font=(self.face, 11, "bold"), foreground=GREEN, spacing1=6)
+        listing.tag_configure("warning", foreground=RED)
+        if review["frozen"]:
+            listing.insert("end", "上次回退中断，升级后的入口已冻结。取消后仍需点「继续回退」。\n", "warning")
+        if quick:
+            listing.insert("end", "确认后将打开旧版副本。请先退出助手，灵枢会断开本次升级管理的连接。\n")
+        else:
+            listing.insert("end", "确认后将生成两份副本，不自动打开或更换助手设置。受限资料仍须原授权。\n")
+        listing.insert("end", "原目录不覆盖。升级后的入口会冻结，两份副本不会互相同步。请只在一份中继续记录。\n",
+                       "warning")
+        listing.insert("end", "升级后的变更清单\n", "heading")
+        listing.insert("end", _return_details(review))
+        listing.insert("end", "\n回退后从哪里打开\n", "heading")
+        listing.insert("end", _return_paths(dest, quick=quick))
+        listing.configure(state="disabled")
+        if self.root.winfo_viewable():
+            dialog.grab_set()
+            cancel.focus_set()
+        self.root.wait_window(dialog)
+        return accepted
+
     def return_personal(self, dest: Path, stage: str):
         """功能名：退回已选的个人资料。适用条件：停写并明确确认，或上次确认后中断。
-        子功能：保留完整快照，恢复可兼容增量，断开仅本实例的托管连接，打开旧版工作台。
+        子功能：预演实际去向，确认后保留完整快照，恢复可兼容增量，断开本实例的托管连接，打开旧版工作台。
         不适用条件：不启动外部程序，不把私有、待批或受限内容放进旧版。
         """
         from tkinter import messagebox
 
         if stage in ("active", "frozen"):
-            if not messagebox.askokcancel(
-                "退回 1.0.9", "退回旧版格式并断开这份记忆的助手连接？",
-                detail="请先退出助手。将冻结升级后的记忆，完整保留新版资料和待批内容。"
-                       "只有能保留原可见范围的连续更改才带回旧版。", parent=self.root,
-            ):
+            source = quick_upgrade.selected(dest)
+            review = transition.rollback_preview(source, dest)
+            if not self.confirm_return(dest, review, quick=True):
                 return
-            transition.rollback(quick_upgrade.selected(dest), dest)
+            transition.rollback(source, dest, expected=review["stamp"])
         complete = quick_upgrade.finish(dest)
         connections = ("已核对本次升级管理的连接。" if complete else
                        "旧版没有记下全部连接位置。本次只核对了能找到的助手，其他位置的连接可能仍在。")
@@ -391,8 +490,8 @@ class Launcher:
         self.menu()
         messagebox.showinfo("退回 1.0.9", "回退完成，将打开旧版工作台", detail=(
             f"带回 {result['replayed']} 批。另有 {result['preserved']} 批仅在新版完整副本，"
-            f"待处理 {result['pending']} 项。\n{connections}\n请只在一侧继续写入。\n旧版副本：{dest / 'return/previous'}\n"
-            f"新版完整副本：{dest / 'return/complete'}"), parent=self.root)
+            f"待处理 {result['pending']} 项。\n{connections}\n请只在一份副本中继续记录。\n"
+            + _return_paths(dest, quick=True)), parent=self.root)
         self.choose("previous")
 
     def upgrade(self):
@@ -451,14 +550,13 @@ class Launcher:
                 if not dest:
                     return
             if (dest/"instance").exists():
-                if not messagebox.askokcancel(title, "确认冻结新入口并带增量回退？",
-                        detail="先关闭新实例。完整副本保留审批及私有内容。旧版只接收能保持原范围的连续增量。"
-                               "原副本和宿主配置不变。", parent=self.root):
+                review = transition.rollback_preview(root, dest)
+                if not self.confirm_return(dest, review, quick=False):
                     return
-                result = transition.rollback(root, dest)
-                detail = (f"旧格式新增 {result['replayed']} 批，另有 {result['preserved']} 批只在完整副本，"
-                          f"待处理 {result['pending']} 项。\n完整副本 {dest/'return/complete'}\n"
-                          f"旧格式 {dest/'return/previous'}\n受管资料仍需旧授权。只选一侧接续，勿并行写入。")
+                result = transition.rollback(root, dest, expected=review["stamp"])
+                detail = (f"带回旧版 {result['replayed']} 批，另有 {result['preserved']} 批只在新版完整副本，"
+                          f"待处理 {result['pending']} 项。受限资料仍需原授权。只选一侧继续记录。\n"
+                          + _return_paths(dest, quick=False))
                 messagebox.showinfo(title, "回退核对通过，原新入口已冻结", detail=detail, parent=self.root)
                 return
             if not messagebox.askokcancel(title, "第 3 步 · 备份已保存，复核后切换到新实例？",
@@ -470,6 +568,7 @@ class Launcher:
         except (OSError, ValueError, RuntimeError, sqlite3.Error, KeyError, TypeError) as exc:
             reasons = {"review_required": "发现待审、重复、限制或归属不明，请先在旧版核对。",
                        "history_changed": "两侧出现变化，已停止切换。请保留所有副本并重新核对。",
+                       "preview_changed": "预览后记忆或待批申请有变化。请重新查看清单后再回退。",
                        "backup_changed": "备份校验失败，不能继续。请核对原始副本。",
                        "already_returned": "已经回退，请查看 return 下的完整副本。",
                        "selection": "请另选旧副本之外的空位置，勿覆盖已有升级文件夹。"}
@@ -480,7 +579,7 @@ class Launcher:
     def choose(self, mode):
         """功能名：选择练习或本机文件库。
         适用条件：在桌面启动窗口选择资料范围。
-        子功能：按已确认的升级状态打开对应副本，其他目录由用户选择并确认。
+        子功能：按已确认的升级状态打开旧版或新版完整副本，提醒两边不会同步，其他目录手选。
         不适用条件：不修改文件夹访问控制列表。
         """
         from tkinter import filedialog, messagebox
@@ -490,7 +589,7 @@ class Launcher:
         if mode == "continue":
             self.personal_upgrade()
             return
-        if mode in ("upgraded", "previous"):
+        if mode in ("upgraded", "previous", "complete"):
             dest, stage = self.upgrade_state
             expected = "active" if mode == "upgraded" else "returned"
             try:
@@ -500,8 +599,14 @@ class Launcher:
                 self.menu()
                 self.notice.configure(text="操作进度有变化，请核对后再打开。", fg=RED)
                 return
-            folder = str(dest / ("instance" if mode == "upgraded" else "return/previous"))
-            mode = "open_instance" if mode == "upgraded" else "open"
+            paths = {"upgraded": "instance", "previous": "return/previous", "complete": "return/complete"}
+            folder = str(dest / paths[mode])
+            if mode == "complete" and not messagebox.askokcancel(
+                    "打开新版完整副本", "打开回退时保留的新版记忆？",
+                    detail="这里可以查看新版记录和待批，仍可写入。回退后在旧版新增的记录不会自动同步。"
+                           "请只在一份副本中继续记录。下次默认仍打开旧版。", parent=self.root):
+                return
+            mode = "open" if mode == "previous" else "open_instance"
         elif mode == "instance":
             folder = str(default_home())
         elif mode != "practice":
@@ -544,12 +649,18 @@ class Launcher:
 
     def running(self, folder):
         """功能名：显示当前服务和结束入口。适用条件：已取得本机首页地址。
-        子功能：按练习或文件库说明留存方式，显示目录、地址和操作按钮。
+        子功能：按练习或文件库说明留存方式，显示使用中的副本、目录、地址和操作按钮。
         不适用条件：不把浏览器打开结果当作服务状态。
         """
         self.clear()
         box = self.panel()
         title = "练习已启动" if self.practice else "本机资料库已打开"
+        dest, stage = self.upgrade_state
+        if folder and stage == "returned":
+            if Path(folder) == dest / "return/previous":
+                title = "正在使用旧版副本"
+            elif Path(folder) == dest / "return/complete":
+                title = "正在使用新版完整副本"
         self.label(box, "●  " + title, 13, bold=True, color=GREEN).pack(anchor="w")
         if folder:
             self.field(box, folder)

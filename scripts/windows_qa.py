@@ -74,6 +74,38 @@ def isolated_studio() -> int:
     return 0
 
 
+def preview_click(root, accept: bool) -> list[str]:
+    """功能名：在隔离启动器里点击实际的回退清单。适用条件：本进程创建的隐藏测试窗口。
+    子功能：读出可滚动的说明，按可见按钮文字取消或确认。不适用条件：不查找桌面其他窗口。
+    """
+    import tkinter as tk
+
+    results = []
+
+    def choose():
+        """功能名：核对单个预览窗。适用条件：本次测试的模态对话框。
+        子功能：只点击指定的回退按钮，找不到时关闭窗口并让检查失败。不适用条件：不向命令行传入路径。
+        """
+        windows = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
+        if len(windows) != 1:
+            return
+        dialog, = windows
+        try:
+            widgets = [child for box in dialog.winfo_children() for child in box.winfo_children()]
+            listing, = [w for w in widgets if isinstance(w, tk.Text)]
+            button, = [w for w in widgets if isinstance(w, tk.Button)
+                       and w.cget("text") == ("确认退回" if accept else "暂不回退")]
+            if dialog.title() == "回退前核对" and listing.cget("state") == "disabled":
+                results.append(listing.get("1.0", "end"))
+                button.invoke()
+        finally:
+            if dialog.winfo_exists():
+                dialog.destroy()
+
+    root.after(0, choose)
+    return results
+
+
 def isolated_upgrade() -> int:
     """功能名：用单独冻结的启动器按钮联验旧版升级和退回。适用条件：只在本进程生成的空白测试目录操作。
     子功能：等待测试器放入旧版样本，模拟一次文件夹点选和确认，分段供真实助手核对。
@@ -120,16 +152,29 @@ def isolated_upgrade() -> int:
                 if sys.stdin.readline().strip() != "return":
                     return 6
                 shell.stop()
+                cancel = preview_click(root, False)
                 click(shell, "退回 1.0.9")
-                if shell.upgrade_state[1] != "active" or shell.url:
+                if len(cancel) != 1 or shell.upgrade_state[1] != "active" or shell.url:
                     return 7
+                approved = preview_click(root, True)
                 click(shell, "退回 1.0.9")
-                if (error.called or pick.call_count != 1 or confirm.call_count != 5 or show.call_count != 1
-                        or shell.upgrade_state[1] != "returned" or not shell.url):
+                if (error.called or pick.call_count != 1 or confirm.call_count != 3 or show.call_count != 1
+                        or shell.upgrade_state[1] != "returned" or not shell.url or approved != cancel
+                        or "打开新版完整副本" not in approved[0] or "旧版副本" not in show.call_args.kwargs["detail"]):
                     return 8
+                result = shell.upgrade_state[0] / "return"
+                if shell.service.server.session.store.path.parent != result / "previous":
+                    return 10
+                shell.stop()
+                click(shell, "打开新版完整副本")
+                if shell.url:
+                    return 11
+                click(shell, "打开新版完整副本")
+                if not shell.url or shell.service.server.session.store.path.parent != result / "complete":
+                    return 12
                 shell.stop()
                 click(shell, "打开旧版记忆")
-                if not shell.url or browser.call_count != 4:
+                if not shell.url or browser.call_count != 5 or confirm.call_count != 5 or pick.call_count != 1:
                     return 9
                 print(shell.url, flush=True)
                 sys.stdin.readline()
@@ -184,8 +229,10 @@ def first_use() -> int:
                   patch.object(messagebox, "askokcancel", return_value=True),
                   patch.object(messagebox, "showinfo") as show, patch.object(messagebox, "showerror") as error):
                 button.invoke()
+                preview = preview_click(root, True)
                 button.invoke()
-                if error.called or show.call_count != 2 or not (plan/"return/complete/journal.json").exists():
+                if (error.called or show.call_count != 2 or not (plan/"return/complete/journal.json").exists()
+                        or not preview or "不自动打开" not in preview[0] or "没有新增变更" not in preview[0]):
                     return 5
             return 0
         finally:
