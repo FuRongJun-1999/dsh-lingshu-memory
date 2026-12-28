@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -790,7 +791,7 @@ def run(args):
 
 def main(argv=None):
     """功能名：受管迁入命令。适用条件：本地受信任操作员。
-    子功能：一次一份范围和持有人决定，区分同次落库核对和独立全量复验。
+    子功能：核对一份批准单，区分同次与独立复验，提示审计冲突与保管边界。
     不适用条件：网络服务、签发授权和直接接收模型指令。
     """
 
@@ -856,8 +857,20 @@ def main(argv=None):
                     help="整单提交后重新打开账本核对本次计划，不重扫外部副本",
                 )
     try:
-        result = run(parser.parse_args(argv))
-        print(json.dumps(result, ensure_ascii=True, sort_keys=True))
+        args = parser.parse_args(argv)
+        result = run(args)
+        bucket = "candidates" if args.command == "draft-self" else "holds"
+        if result.get(bucket, {}).get("audit_identity"):
+            result["audit_identity_help"] = (
+                "核对原件头部与历次审计。仅审计有身份声明时，不能靠手填清单归入本人范围。"
+                "若要跨会话继承，请暂缓并保留冻结副本，不要先做单会话保管。"
+                "若仅需指定会话查证，独立核实保管和阅读资格后可另做单会话受限保管预演。"
+                "声明相互冲突时仍须暂缓。详见 docs/MANAGED_IMPORT.md。"
+            )
+        # UTF-8 终端直接显示指引，旧编码管道保留 ASCII 转义，仍只输出一个 JSON 对象。
+        encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+        escape = encoding.lower().replace("-", "") != "utf8" or "audit_identity_help" not in result
+        print(json.dumps(result, ensure_ascii=escape, sort_keys=True))
         return int(result["status"] in ("DEFER", "RECHECK", "NO_SELECTION")) * 2
     except (OSError, ValueError, OverflowError, KeyError, RuntimeError, TypeError):
         print('{"activation":"BLOCK","status":"RECHECK"}')

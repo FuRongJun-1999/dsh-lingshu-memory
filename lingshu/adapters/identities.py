@@ -12,6 +12,41 @@ from uuid import uuid4
 from ..kernel.model import check, text
 from .instance import catalog
 
+_PRIVATE = re.compile(r"(?=([a-f0-9]{64}))")
+_REVOKED = "revoked."
+_UNSET = object()
+
+
+def contains_handle(db, *fields: str) -> bool:
+    """功能名：识别混入文字的本实例会话凭据。适用条件：持有管理事务。
+    子功能：对可能的值核对在用及已停用摘要，含全角、大小写和相邻字符，保留普通文件摘要。
+    不适用条件：不猜其他实例的密钥，不把原值写入查询或日志。
+    """
+    known = None
+    for field in fields:
+        if len(field) < 64 and field.isascii():
+            continue
+        for candidate in _PRIVATE.finditer(unicodedata.normalize("NFKC", field).casefold()):
+            if known is None:
+                known = {row[0].removeprefix(_REVOKED) for row in db.execute("SELECT id FROM conversations")}
+            if sha256(candidate[1].encode("ascii")).hexdigest() in known:
+                return True
+    return False
+
+
+def revoke(store, sid: str, expected: str) -> None:
+    """功能名：本机停用所选窗口。适用条件：持有人点选并确认当前工作。
+    子功能：原子移出有效凭据集合，保留识别旧值的摘要、历史归属及审计，待批仍可拒绝。
+    不适用条件：不复活旧值，也不把原窗口的私有记忆交给新聊天。
+    """
+    check(type(sid) is str and re.fullmatch("[0-9a-f]{64}", sid) and type(expected) is str, "arguments")
+    with catalog(store, write=True) as db:
+        count = db.execute("UPDATE conversations SET id=? WHERE id=? AND job=?",
+                           (_REVOKED + sid, sid, expected)).rowcount
+        check(count == 1, "stale_snapshot")
+        db.execute("INSERT INTO decisions(action,ref,at) VALUES('revoke',?,?)",
+                   (sid, datetime.now(UTC).isoformat()))
+
 
 @dataclass(frozen=True)
 class Context:
@@ -31,24 +66,59 @@ def _normalize(task: str) -> str:
     return name
 
 
-def _match(db, task: str) -> tuple[str, str]:
-    """功能名：寻找可复用工作。适用条件：已持有实例管理事务。
-    子功能：同名优先，其次匹配唯一明确的续接语，多个候选或无匹配时新建并标注原因。
-    不适用条件：不按近似拼写合并不同编号项目。
+def job_choices(db):
+    """功能名：列出可续接工作。适用条件：在管理事务内匹配、展示或确认目标。
+    子功能：保留有会话或申请的归属，排除点选后留下的空占位。不适用条件：不删除历史工作。
+    """
+    return db.execute("SELECT j.id,j.normalized,j.name,MIN(c.created) FROM jobs j "
+                      "LEFT JOIN conversations c ON j.id=c.job "
+                      "WHERE c.id IS NOT NULL OR j.id IN (SELECT job FROM requests) "
+                      "GROUP BY j.id ORDER BY MIN(c.created) DESC")
+
+
+def _match(db, task: str, *, resume=_UNSET, correcting: bool = False) -> tuple[str, str]:
+    """功能名：只按明确续接复用工作。适用条件：已持有实例管理事务。
+    子功能：同名另开，不同工作名分配可辨识的显示名，唯一明确匹配才自动续接。
+    不适用条件：不把日期、近似名称、模糊前缀或模型自报的编号当作续接依据。
     """
     name = _normalize(task)
-    jobs = db.execute("SELECT id,normalized FROM jobs ORDER BY id").fetchall()
-    exact = [job for job, label in jobs if label == name]
-    if exact:
-        return exact[0], "exact"
-    cue = re.sub(r"^(?:请|帮我|继续|接着|昨天|上次|之前|的|\s)+", "", name)
-    matches = [job for job, label in jobs if cue != name and len(label) >= 2 and
-               (cue == label or any(cue.startswith(label + sep) for sep in (" ", "的", "，", "：", ":")))]
-    if len(matches) == 1:
-        return matches[0], "resume"
+    check(not contains_handle(db, task), "private_value")
+    title = task.strip()
+    # 分隔符不能出现在合法输入中。旧库的 normalized 列只有一段，无需迁移或重写原件。
+    jobs = [(job, label.partition("\n")[0], _normalize(display)) for job, label, display, _ in job_choices(db)]
+    exact = [job for job, family, display in jobs if name in (family, display)]
+    key = name
+    # 显式布尔值始终使用完整工作名。兼容旧客户端的续接语也不能改写新工作或覆盖完整同名。
+    if not correcting and resume is _UNSET and not exact:
+        cue = re.match(r"^(?:(?:请|帮我)\s*)*(?:继续|接着|续接|接续)\s*(?:(?:昨天|上次|之前)的?)?\s*", title)
+        if cue and (rest := title[cue.end():].strip()):
+            resume, key = True, _normalize(rest)
+            matches = [job for job, family, display in jobs if key in (family, display)]
+            if matches:
+                title, name, exact = rest, key, matches
+    if (resume is True or correcting) and len(exact) == 1:
+        return exact[0], "resume"
+    if correcting:
+        check(not exact, "choose_job")
+    partial = resume is True and not exact and any(
+        len(family) >= 2 and any(key.startswith(family + sep) for sep in (" ", "的", "，", ":"))
+        for _, family, _ in jobs)
+    reason = "ambiguous" if partial or (resume is True and exact) else "separate" if exact else "new"
     job = uuid4().hex
-    db.execute("INSERT INTO jobs VALUES(?,?,?)", (job, task.strip(), name))
-    return job, "ambiguous" if matches else "new"
+    if exact:
+        taken = {display for _, _, display in jobs}
+        number = 2
+        while True:
+            suffix = f"（另开 {number}）"
+            display = title[:80-len(suffix)].rstrip() + suffix
+            if _normalize(display) not in taken:
+                break
+            number += 1
+        title = display
+    if exact or db.execute("SELECT 1 FROM jobs WHERE normalized=?", (name,)).fetchone():
+        name += "\n" + job
+    db.execute("INSERT INTO jobs VALUES(?,?,?)", (job, title, name))
+    return job, reason
 
 
 def resolve(db, handle: str) -> Context:
@@ -60,33 +130,49 @@ def resolve(db, handle: str) -> Context:
     row = db.execute("SELECT c.id,j.id,j.name,c.reason FROM conversations c "
                      "JOIN jobs j ON c.job=j.id WHERE c.id=?", (sid,)).fetchone()
     check(row is not None, "conversation")
+    check(not contains_handle(db, row[2]), "private_value")
     return Context(*row)
 
 
-def identity(store, *, task: str | None = None, conversation: str | None = None) -> dict:
+def identity(store, *, task: str | None = None, conversation: str | None = None,
+             resume=_UNSET) -> dict:
     """功能名：开始或恢复一个工作会话。适用条件：首次给出任务，续接交回此前返回值。
     子功能：新窗口独立取随机值，仅存摘要，记录匹配依据，恢复不允许偷换任务。
     不适用条件：不识别现实用户或从对话正文恢复他人的窗口。
     """
     check((task is None) != (conversation is None), "conversation")
+    check(resume is _UNSET or (type(resume) is bool and task is not None), "arguments")
     with catalog(store, write=task is not None) as db:
         if task is not None:
-            job, reason = _match(db, task)
+            job, reason = _match(db, task, resume=resume)
             conversation = secrets.token_hex(32)
             db.execute("INSERT INTO conversations VALUES(?,?,?,?)",
                        (sha256(conversation.encode("ascii")).hexdigest(), job, reason,
                         datetime.now(UTC).isoformat()))
         context = resolve(db, conversation)
-        return dict(conversation=conversation, task=context.name, reason=context.reason)
+        result = dict(conversation=conversation, task=context.name, reason=context.reason)
+        if context.reason in ("ambiguous", "separate"):
+            result["hint"] = ("已单独记录，不会自动读取原工作。要继续原工作，请到工作台「工作身份」点选。"
+                              "选择后用当前会话重新查，不要扩大到跨工作查询。")
+        return result
 
 
-def correct_job(store, sid: str, task: str, expected: str) -> None:
+def correct_job(store, sid: str, task: str | None = None, expected: str | None = None,
+                *, target: str | None = None) -> None:
     """功能名：本机纠正会话后续工作归属。适用条件：用户确认所见旧工作编号。
-    子功能：重验旧归属、重新匹配并记回执，既存版本保留历史来源。
+    子功能：重验旧归属，按明确点选的本机工作或新任务名调整，既存版本保留历史来源。
     不适用条件：不追改历史或继承待审写入。
     """
+    check(type(sid) is str and re.fullmatch("[0-9a-f]{64}", sid) and type(expected) is str, "arguments")
     with catalog(store, write=True) as db:
-        job, _ = _match(db, task)
+        check((task is None) != (target is None), "arguments")
+        if target is not None:
+            check(type(target) is str and target != expected, "arguments")
+            selected = next((name for key, _, name, _ in job_choices(db) if key == target), None)
+            check(selected and not contains_handle(db, selected), "selection")
+            job = target
+        else:
+            job, _ = _match(db, task, correcting=True)
         count = db.execute("UPDATE conversations SET job=?,reason='corrected' WHERE id=? AND job=?",
                            (job, sid, expected)).rowcount
         check(count == 1, "stale_snapshot")

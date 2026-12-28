@@ -38,7 +38,7 @@ def disk_probe(root, scope, count, label, limit, needle):
     store = open_instance(root) if label == "persona" else FileStore(root, scope, logical_limit=limit)
     if label == "persona":
         agent = Persona(store)
-        handle = agent.agent("identity", dict(task="演示"))["conversation"]
+        handle = agent.agent("identity", dict(task="演示", resume=True))["conversation"]
     else:
         engine = Engine(store, store.scope, builtins("related"))
     opened = perf_counter() - started
@@ -65,7 +65,7 @@ def check_damage(root, scope, label, limit, needle):
     try:
         if label == "persona":
             agent = Persona(open_instance(root))
-            handle = agent.agent("identity", dict(task="演示"))["conversation"]
+            handle = agent.agent("identity", dict(task="演示", resume=True))["conversation"]
             agent.agent("recall", dict(conversation=handle, query=needle))
         else:
             store = FileStore(root, scope, logical_limit=limit)
@@ -102,7 +102,7 @@ try {
     const reply = await tools.get("mcp__lingshu__"+name).execute(args,{signal:AbortSignal.timeout(120000)});
     return JSON.parse(reply.content[0].text);
   };
-  const a = (await invoke("identity",{task:"演示"})).conversation;
+  const a = (await invoke("identity",{task:"演示",resume:true})).conversation;
   const b = (await invoke("identity",{task:"其他"})).conversation;
   assert.notEqual(a,b);
   const read = async (conversation, query, cross=false)=>

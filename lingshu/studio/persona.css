@@ -9,6 +9,16 @@
 .pr .pr-bar, .pr .pr-actions, .pr-permission { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .pr .pr-bar, .pr-permission { justify-content: space-between; }
 .pr .pr-actions, .pr details .pr-bar { margin-top: 14px; }
+.pr .pr-choose, .pr .pr-job-edit, .pr .pr-job-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pr .pr-job-actions { flex-wrap: wrap; }
+.pr .pr-job-edit { flex: 0 1 280px; }
+.pr .pr-choose { flex-basis: 100%; }
+.pr .pr-choose select, .pr .pr-job-edit input { flex: 1; min-width: 0; }
+.pr .pr-choose button, .pr .pr-job-edit button { flex: none; }
+@media (max-width: 640px) {
+  .pr .pr-job-edit, .pr .pr-job-actions { flex-basis: 100%; justify-content: space-between; }
+}
+.pr [data-row] + .pr-bar { padding-top: 16px; border-top: 1px solid var(--line); }
 .pr-setup { margin: 20px 0 16px; padding: 22px 24px; border-radius: 16px; background: white; border: 1px solid var(--line); }
 .pr-setup h2, .pr-permission h2 { margin: 0; }
 .pr-assistants { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }

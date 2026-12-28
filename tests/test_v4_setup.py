@@ -348,6 +348,29 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(self.call("dsh", target=first["target"])["state"], "changed")
         self.assertFalse(self.web.exists() or self.default.parent.exists())
 
+    def test_lost_web_marker_preserves_rollback_target(self):
+        """功能名：快捷回退仍能定位消失的网页标记。适用条件：曾通过工作台接上独立版。
+        子功能：验证实际受管位置可复核，新发现的默认位置不创建设置。不适用条件：不改动系统中的 DSH。
+        """
+        from lingshu.adapters import quick_upgrade, transition
+        from lingshu.adapters.journal import local_store
+
+        self.independent()
+        old, dest = self.base / "old", self.base / "quick"
+        old.mkdir()
+        local_store(old, create=True)
+        quick_upgrade.prepare(old, dest, quick_upgrade.review(old))
+        root = transition.activate(old, dest)["path"]
+        item, = assistant.setup(root, dict(host="dsh", action="status"))["choices"]
+        ready = assistant.setup(root, dict(host="dsh", action="connect", target=item["target"]))
+        self.assertEqual(ready["state"], "ready")
+        self.assertTrue(self.web.is_file())
+        (self.profile / "cordis.yml").unlink()
+        self.assertNotIn("choices", assistant.setup(root, dict(host="dsh", action="status")))
+        transition.rollback(old, dest)
+        self.assertTrue(quick_upgrade.finish(dest))
+        self.assertFalse(self.web.exists() or self.default.exists())
+
     def test_repair_old_default_then_retire(self):
         """功能名：修复同人格的错位连接。适用条件：旧试用包已写入默认版。
         子功能：确认前不写，保留两个位置的其他设置，冻结后撤回独立版连接。不适用条件：不操作实际升级。

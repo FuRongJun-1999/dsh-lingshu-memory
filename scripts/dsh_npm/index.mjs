@@ -1,5 +1,5 @@
 import { isAbsolute } from "node:path";
-import { run } from "./bridge.mjs";
+import { coreHelp, run } from "./bridge.mjs";
 
 export const name = "lingshu-host";
 export const inject = ["sessions", "agents", "tools", "commands", "approval"];
@@ -15,7 +15,13 @@ export async function apply(ctx, config) {
   if (![fixed.dshRoot, fixed.bindingFile].every(v => typeof v === "string" && isAbsolute(v)) ||
       typeof fixed.write !== "boolean" || typeof fixed.bindingSha256 !== "string" ||
       !/^[a-f0-9]{64}$/.test(fixed.bindingSha256)) throw new Error("invalid_config");
-  const { entry } = await run(fixed.python, "locate", fixed.dshRoot);
-  if (typeof entry !== "string" || !entry.startsWith("file:")) throw new Error("core_mismatch");
+  let entry;
+  try {
+    ({ entry } = await run(fixed.python, "locate", fixed.dshRoot));
+    if (typeof entry !== "string" || !entry.startsWith("file:")) throw new Error("core_mismatch");
+  } catch (error) {
+    if (error.message !== "core_mismatch") throw error;
+    throw Object.assign(new Error(coreHelp), { code: "core_mismatch" });
+  }
   return (await import(entry)).apply(ctx, fixed);
 }

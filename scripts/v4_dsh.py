@@ -102,7 +102,7 @@ def extended(page, chat, checkpoint, sample):
     page.locator("#rail [data-id=persona]").click()
     page.locator("[data-v4=full]").click()
     expect(page.locator("[data-v4=full]")).to_be_disabled()
-    _, private = chat("会场工作。这条只在当前会话记录，值为蓝牌。", steps("会场", [
+    _, private = chat("继续会场工作。这条只在当前会话记录，值为蓝牌。", steps("继续会场", [
         ("remember", dict(title="通行凭证", content="蓝牌", area="session")),
         ("recall", dict(query="通行凭证"))]))
     assert private[1]["status"] == "saved" and private[2]["items"][0]["content"] == "蓝牌"
@@ -115,7 +115,7 @@ def extended(page, chat, checkpoint, sample):
     checkpoint("full access, scoped read, explicit cross-work with source, private note withheld")
     page.locator("[data-v4=ask]").click()
     expect(page.locator("[data-v4=ask]")).to_be_disabled()
-    _, after = chat("会场工作。请记住设备交接需要复核。", steps("会场", [
+    _, after = chat("继续会场工作。请记住设备交接需要复核。", steps("继续会场", [
         ("remember", dict(title="设备交接", content="需复核")), ("recall", dict(query="设备交接"))]))
     assert after[1]["status"] == "pending" and not after[2]["items"]
     page.locator("[data-v4=full]").click()
@@ -124,7 +124,7 @@ def extended(page, chat, checkpoint, sample):
     expect(page.locator(".pr-card")).to_contain_text("设备交接")
     page.locator("[data-v4=deny]").click()
     expect(page.locator(".pr-card")).to_have_count(0)
-    _, denied = chat("会场工作。核对被拒的设备交接事项。", steps("会场", [
+    _, denied = chat("继续会场工作。核对被拒的设备交接事项。", steps("继续会场", [
         ("recall", dict(query="设备交接"))]))
     assert not denied[1]["items"]
     checkpoint("revoked, no back approval, denial confirmed in sixth chat")
@@ -137,9 +137,71 @@ def extended(page, chat, checkpoint, sample):
     checkpoint("PASS DSH all seven tools called, updated text, reflection, withdrawal and ask restored")
 
 
+def daily(page, chat):
+    """功能名：让 DSH 真实聊天执行申请修正和建卡。适用条件：解压包首次接入已通过，仍为人类批准。
+    子功能：用实际申请号取消错放项，检查只批准正确项，随后创建卡并点击回执。
+    不适用条件：协议使用固定应答，不测模型能否自行辨别用户意图。
+    """
+    def adjust(results):
+        """功能名：在同一聊天修正位置。适用条件：顺序执行本次的合成请求。
+        子功能：绑定会话和申请号，等取消回执后再提。不适用条件：不自行审批。
+        """
+        if not results:
+            return "memory_status", {}
+        if len(results) == 1:
+            assert results[0]["mode"] == "ask" and results[0]["paused"] is False
+            return "identity", dict(task="书籍修补")
+        who = results[1]["conversation"]
+        note = dict(conversation=who, title="签到约定", content="到古籍室登记")
+        if len(results) == 2:
+            return "remember", dict(note, area="common", request_id="wrong")
+        if len(results) == 3:
+            assert results[2]["status"] == "pending"
+            return "forget", dict(conversation=who, target=results[2]["id"], pending_only=True)
+        if len(results) == 4:
+            assert results[3] == dict(status="cancelled", id=results[2]["id"])
+            return "remember", dict(note, area="work", request_id="right")
+        assert results[4]["status"] == "pending" and results[4]["id"] != results[2]["id"]
+        return None, "已取消旧申请，请核对工作范围的新申请。"
+
+    def create(results):
+        """功能名：续接任务并新建卡片。适用条件：主持人已经批准正确位置的申请。
+        子功能：确认实际保存位置，传递三个建卡字段。不适用条件：不假定审批结果。
+        """
+        if not results:
+            return "identity", dict(task="书籍修补", resume=True)
+        who = results[0]["conversation"]
+        if len(results) == 1:
+            return "recall", dict(conversation=who, query="签到约定")
+        if len(results) == 2:
+            item, = results[1]["items"]
+            assert item["area"] == "work" and item["match"] == "literal" and item["id"] == receipts[4]["id"]
+            return "remember", dict(conversation=who, part="person", name="沈青", caption="古籍修复师", aliases=["青师傅"])
+        assert results[2]["part"] == "person" and results[2]["status"] == "pending"
+        return None, "人物卡已提交，等待批准。"
+
+    cards = page.locator(".pr-card")
+    page.locator("#rail [data-id=inbox]").click()
+    expect(page.locator(".pr-empty")).to_be_visible()
+    _, receipts = chat("模拟签到约定放错位置，取消共同申请后只提交到书籍修补。", adjust)
+    expect(cards).to_have_count(1)
+    expect(cards).to_have_attribute("data-row", receipts[4]["id"])
+    expect(cards).to_contain_text("书籍修补 · 工作")
+    cards.locator("[data-v4=accept]").click()
+    expect(cards).to_have_count(0)
+    chat("继续书籍修补，核对签到约定。请新建人物卡沈青，备注古籍修复师，别名青师傅。", create)
+    expect(cards).to_have_count(1)
+    expect(cards).to_contain_text("将新建人物卡")
+    cards.locator("[data-v4=accept]").click()
+    page.get_by_role("button", name="查看人物卡 · 沈青", exact=True).click()
+    expect(page.locator("#net-inspector h2")).to_have_text("沈青")
+    expect(page.locator("#net-inspector")).to_contain_text("青师傅")
+    print("PASS DSH chat #1179 only corrected proposal approved, #1178 actual card, #308 status and literal label")
+
+
 def drive(args, folder, host):
     """功能名：创建一次性真实宿主。适用条件：本机已安装 DSH、Node 和浏览器。
-    子功能：从同名版本目录定位程序，支持启动器指定独立目录，通过首页连接或确认修复再重开会话。不适用条件：不读取日常配置和凭据。
+    子功能：从首页连接实际助手，先打开空待批页，再由新会话提交，核对自动出现与批准后找回。不适用条件：不读取日常配置和凭据。
     """
     start = monotonic()
 
@@ -225,19 +287,24 @@ def drive(args, folder, host):
                 子功能：只从工具响应产生复述。不适用条件：不利用上一窗历史。
                 """
                 if not results:
-                    return "identity", dict(task="会场")
+                    return "identity", dict(task="会场", resume=True)
                 if len(results) == 1:
                     return "recall", dict(conversation=results[0]["conversation"], query="雨天")
                 return None, results[1]["items"][0]["content"]
 
+            page.locator("#rail [data-id=inbox]").click()
+            expect(page.locator(".pr-empty")).to_be_visible()
             answer, a = chat("请记住会场雨天在"+sample+"集合", first)
             assert answer == "pending" and a[2]["items"] == []
             checkpoint("first DSH chat, pending and invisible")
-            page.locator("#rail [data-id=inbox]").click()
+            expect(page.locator(".pr-card")).to_contain_text(sample)
+            expect(page.locator("#rail [data-id=inbox] span")).to_have_text("1")
+            checkpoint("DSH proposal appeared in already-open inbox without refresh")
             page.locator("[data-v4=accept]").click()
             expect(page.locator(".pr-card")).to_have_count(0)
+            expect(page.locator(".pr-empty")).to_be_visible()
             checkpoint("approval click")
-            answer, b = chat("会场雨天在哪里集合？", again)
+            answer, b = chat("继续会场工作。雨天在哪里集合？", again)
             assert answer == sample and b[0]["conversation"] != a[0]["conversation"]
             checkpoint("new chat retrieved the random value")
             elapsed = monotonic()-start
@@ -246,6 +313,8 @@ def drive(args, folder, host):
                   round(elapsed, 2), "s, synthetic responder")
             if args.extended:
                 extended(page, chat, checkpoint, sample)
+            if args.daily:
+                daily(page, chat)
         if args.codex:
             if __package__:
                 from .v4_codex import connect
@@ -265,6 +334,7 @@ def main():
     parser.add_argument("--separate-home", action="store_true", help="先用独立主目录启动 DSH 网页版，退出后接入并重开")
     parser.add_argument("--repair", action="store_true", help="先在默认目录用按钮连接，再确认修复到独立网页版")
     parser.add_argument("--extended", action="store_true", help="接着复核跨工作、私有记忆和撤权")
+    parser.add_argument("--daily", action="store_true", help="在真实 DSH 聊天里验证取消待批、建卡和状态提示")
     parser.add_argument("--codex", type=Path, help="关闭 DSH 后，用同一实例验证 Codex 接入、共享与断开")
     args = parser.parse_args()
     if args.repair and not args.separate_home:

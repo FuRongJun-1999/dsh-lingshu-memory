@@ -176,7 +176,7 @@ class TransitionTests(TestCase):
         self.assertEqual(before, full.store.read().dump())
         self.assertEqual(len(full.dashboard()["pending"]), 1)
         self.assertEqual(full.agent("recall", dict(conversation=who, query="私有"))["items"][0]["content"], "只在原会话")
-        other = full.agent("identity", dict(task="活动"))["conversation"]
+        other = full.agent("identity", dict(task="活动", resume=True))["conversation"]
         self.assertFalse(full.agent("recall", dict(conversation=other, query="私有", cross=True))["items"])
         with self.assertRaises(Rejected):
             move.rollback(t.source, t.dest)

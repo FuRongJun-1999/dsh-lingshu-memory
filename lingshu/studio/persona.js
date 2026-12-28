@@ -5,8 +5,9 @@ export const personaPages = {
 };
 const areas = {common:'人格共同', work:'工作', session:'本会话'};
 const actions = {remember:'新增', update_memory:'订正', forget:'撤回', reflect:'提炼经验'};
-const reasons = {new:'新工作', exact:'同名工作', resume:'继续原任务', ambiguous:'多项匹配，独立记录', corrected:'手动纠正'};
-const actors = {automatic:'AI 自主', approved:'经批准', edited:'批准前修改', human:'本机人工'};
+const reasons = {new:'新工作', exact:'旧版同名续接', resume:'已明确续接', ambiguous:'请点选要继续的工作',
+  separate:'同名已分开', corrected:'已调整工作'};
+const actors = {automatic:'AI 自主', approved:'经批准', edited:'批准前修改', human:'本机人工', local:'未核实操作人'};
 
 /** 功能名：列出本机记忆。适用条件：本机人类打开首页或工作页。
  * 子功能：附带时间、出处，沿用原件详情。不适用条件：不能使用候选编号。 */
@@ -18,25 +19,245 @@ function recent(rows) {
     ${icon('right',16)}</button>`).join('');
 }
 
+/** 功能名：提供单项编辑操作。适用条件：可修改的待批原件或人物卡。
+ * 子功能：修改过字段时可直接还原原申请。不适用条件：还原不得发起任何审批或存储请求。 */
+function editActions(inactive) {
+  return `<div class="pr-bar">
+    <button class="btn primary" data-v4="edit" ${inactive?'disabled':''}>保存修改并批准</button>
+    <button type="button" class="btn" data-restore-draft hidden>还原修改</button>
+  </div>`;
+}
+
+/** 功能名：预览新人物卡。适用条件：本机待批申请已通过人物页字段校验。
+ * 子功能：分别展示姓名、备注、别名和保存位置，允许批准前编辑。不适用条件：不新增普通联系人记录或覆盖同名人物。 */
+function personDraft(d, inactive) {
+  return `<h3>将新建人物卡</h3>
+    <p>姓名　<span class="pr-person-name">${h(d.name)}</span></p><p>备注　${h(d.caption || '未填写')}</p>
+    <p>别名　${h(d.aliases?.join('、') || '未填写')}</p>
+    <small>批准后可在「联系人关系网」查看。同名也会新建一张卡。</small>
+    <details><summary>修改后批准</summary>
+      <label>姓名或代称<input name="name" required maxlength="48" value="${h(d.name)}"></label>
+      <label>备注（选填）<input name="caption" maxlength="64" value="${h(d.caption || '')}"></label>
+      <label>别名（每行一个，最多 12 个）<textarea name="aliases" maxlength="640">${h((d.aliases || []).join('\n'))}</textarea></label>
+      ${editActions(inactive)}
+    </details>`;
+}
+
 /** 功能名：展示提案和批准前编辑。适用条件：本机未决变更。
- * 子功能：原版、新版和依据逐一转义。不适用条件：不能编辑归属和目标。 */
+ * 子功能：按请求号标记卡片，转义原版、新版和依据。不适用条件：序号只供显示，不能指定批准目标。 */
 function card(row,n) {
   const d = row.data;
-  return `<article class="pr-card" data-row="${n}">
-    <label><input type="checkbox" aria-label="选择第 ${n+1} 项"> ${actions[row.action]} · ${h(row.task)} · ${areas[row.area]}</label>
+  const label = d.part === 'person' ? '人物卡' : d.part === 'contacts' ? '新增联系人记录' : actions[row.action];
+  const destination = d.part === 'person' ? '联系人关系网' : areas[row.area];
+  return `<article class="pr-card" data-row="${h(row.id)}" data-stamp="${h(row.stamp)}" data-inactive="${!!row.inactive}">
+    ${row.inactive ? '<p role="status">这个会话已停用或更换工作，不能再批准这项申请。你可以拒绝它。</p>' : ''}
+    <label><input type="checkbox" aria-label="选择第 ${n+1} 项"> ${label} · ${h(row.task)} · ${destination}</label>
     ${row.before ? `<div class="pr-old">原文 · ${h(row.before.title)}<p>${h(row.before.content)}</p></div>` : ''}
-    ${row.action === 'forget' ? '<p>撤回后不再交付这条记忆。</p>' :
+    ${d.part === 'person' ? personDraft(d, row.inactive) : row.action === 'forget' ? '<p>撤回后不再交付这条记忆。</p>' :
       `<h3>${h(d.title)}</h3><p>${h(d.content)}</p>
+      ${d.part === 'contacts' ? '<small>这条记录将存入联系人，不会新建人物卡。</small>' : ''}
+      ${d.source_date ? `<p>资料标注日期（AI 转录）　${h(d.source_date)}</p>` : ''}
       ${d.condition ? `<p>适用条件　${h(d.condition)}</p>` : ''}
       <details><summary>修改后批准</summary>
         <input aria-label="修改标题" maxlength="96" value="${h(d.title)}">
         <textarea aria-label="修改正文" maxlength="16000">${h(d.content)}</textarea>
-        <button class="btn primary" data-v4="edit">保存修改并批准</button>
+        ${editActions(row.inactive)}
       </details>`}
     ${d.merge ? `<p>合并后将同时撤回下列 ${d.merge.length} 条旧笔记。原件和历史仍保留。</p>` : ''}
     ${row.sources.map(s => `<details><summary>${d.merge?'合并撤回':'依据'} · ${h(s.title)}</summary><p>${h(s.content)}</p><small>${h(s.id)}</small></details>`).join('')}
-    <div class="pr-actions"><button class="btn primary" data-v4="accept">批准</button>
+    <div class="pr-actions"><button class="btn primary" data-v4="accept" ${row.inactive?'disabled':''}>批准</button>
       <button class="btn" data-v4="deny">拒绝</button></div></article>`;
+}
+
+/** 功能名：原位更新待批项。适用条件：已收到本次工作台的完整待批列表。
+ * 子功能：移除已处理项，新项追加，保留同一草稿的输入、展开、光标和勾选。不适用条件：不把旧选择移给同位置的新提案。 */
+function showPending(root, pending) {
+  const list = root.querySelector('.pr-list');
+  const rows = new Map(pending.map(x => [x.id, x]));
+  for (const node of [...list.children]) {
+    const item = rows.get(node.dataset.row);
+    if (item?.stamp !== node.dataset.stamp || String(!!item.inactive) !== node.dataset.inactive) node.remove();
+    else rows.delete(node.dataset.row);
+  }
+  for (const item of pending) {
+    if (rows.has(item.id)) list.insertAdjacentHTML('beforeend', card(item,list.childElementCount));
+  }
+  [...list.children].forEach((node, n) => {
+    node.querySelector('input[type=checkbox]').setAttribute('aria-label', `选择第 ${n+1} 项`);
+  });
+  root.querySelector('h1').textContent = `待我批准 · ${pending.length}`;
+  root.querySelector('.pr-actions').hidden = !pending.length;
+  root.querySelector('.pr-empty').hidden = !!pending.length;
+}
+
+/** 功能名：判断本项是否有未保存改动。适用条件：当前待批卡片。
+ * 子功能：对照初次填入的申请内容，忽略选择框。不适用条件：不比较别的卡片。 */
+function draftChanged(row) {
+  return [...row.querySelectorAll('details input, details textarea')].some(field => field.value !== field.defaultValue);
+}
+
+/** 功能名：读取持有人正在修改的字段。适用条件：单项点按保存修改并批准。
+ * 子功能：人物卡按行拆分别名，普通提案读取题文。不适用条件：不能修改记录类型、编号或工作归属。 */
+function draftEdits(row) {
+  const name = row.querySelector('[name=name]');
+  if (name) return {
+    name:name.value.trim(),
+    caption:row.querySelector('[name=caption]').value.trim(),
+    aliases:row.querySelector('[name=aliases]').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
+  };
+  return {title:row.querySelector('details input').value, content:row.querySelector('textarea').value};
+}
+
+/** 功能名：提交持有人亲自选择的变更。适用条件：当前工作台，用户点击审批按钮。
+ * 子功能：只按卡片的固定编号和摘要提交，单项修改附上编辑字段，分别告知受阻与过期结果。
+ * 不适用条件：禁止按列表下标选取目标、自动批准或重试写入。 */
+async function decide(root, button, api, notice) {
+  const cmd = button.dataset.v4, row = button.closest('[data-row]');
+  const chosen = row ? [row] : [...root.querySelectorAll('[data-row]')].filter(x => x.querySelector('input:checked'));
+  if (!chosen.length || chosen.length > 100) return notice('请勾选 1 到 100 项');
+  if (cmd === 'accept' || cmd === 'many') {
+    const edited = chosen.find(draftChanged);
+    if (edited) {
+      edited.querySelector('details').open = true;
+      edited.querySelector('[data-restore-draft]').hidden = false;
+      edited.querySelector('[data-v4=edit]').focus();
+      return notice('这项有未保存的修改。请点「保存修改并批准」或「还原修改」。');
+    }
+  }
+  const items = chosen.map(x => ({
+    id:x.dataset.row, stamp:x.dataset.stamp,
+    edits:cmd === 'edit' ? draftEdits(x) : undefined,
+  }));
+  const accept = ['accept','edit','many'].includes(cmd);
+  const result = await api('instance',{command:'batch',input:{items,accept}});
+  const saved = result.filter(x => x.status === 'saved' && x.person_id);
+  if (saved.length) {
+    const links = root.querySelector('.pr-person-links');
+    links.hidden = true;
+    links.replaceChildren();
+    for (const record of saved) {
+      const original = chosen.find(x => x.dataset.row === record.id);
+      const name = cmd === 'edit' ? original.querySelector('[name=name]').value.trim() :
+        original.querySelector('.pr-person-name').textContent;
+      const link = document.createElement('button');
+      link.className = 'btn';
+      link.dataset.action = 'approved-person';
+      link.dataset.id = record.person_id;
+      link.textContent = '查看人物卡 · ' + name + (saved.length > 1 ? ' #' + record.person_id : '');
+      links.append(link);
+    }
+  }
+  const blocked = result.filter(x => x.status === 'blocked');
+  if (blocked.some(x => x.reason === 'private_value')) notice('内容里有会话凭据。请删除这段私密内容，再批准。');
+  else if (blocked.some(x => x.reason === 'aliases')) notice('别名每行一个，最多 12 个，每个限 48 字。请去掉重复的别名和姓名。');
+  else if (blocked.some(x => x.reason === 'person')) notice('请填写姓名，最多 48 字。备注可留空，最多 64 字。');
+  else if (blocked.some(x => x.reason === 'disabled')) notice('对应功能已停用，申请仍在。请先查看工作台设置。');
+  else if (blocked.length) notice(`${blocked.length} 项未处理，请核对版本、依据和归属`);
+  else if (result.some(x => x.status === 'cancelled')) notice('助手已取消其中的申请，该申请没有生效。');
+  else if (result.some(x => x.status !== (accept ? 'saved' : 'rejected'))) notice('有项目已在其他窗口处理，列表已更新。');
+}
+
+/** 功能名：让待批数量和列表自动跟上助手。适用条件：未暂停的单人格工作台正在查看今天。
+ * 子功能：待批页按版本刷新，保留编辑并可逐项还原。回到前台立即检查，离页取消定时和监听。
+ * 不适用条件：不重试写操作，不让旧回复覆盖审批结果或其他页面。 */
+export function watchApprovals({main, page, api, active, notice, load, fail}) {
+  const root = page === 'inbox' ? document.createElement('div') : null;
+  let since = '', timer, reading, stopped = false, generation = 0;
+  if (root) {
+    root.className = 'pr';
+    root.innerHTML = `<div class="pr-bar"><h1 aria-live="polite">待我批准</h1><button class="btn" data-refresh>刷新</button></div>
+      <p>新申请会自动显示。批准后才会保存，内容是否准确还需要核实。</p>
+      <small role="status">正在查看待批申请…</small>
+      <div class="pr-actions" hidden><button class="btn" data-v4="many">批准所选</button>
+      <button class="btn" data-v4="reject">拒绝所选</button></div>
+      <div class="pr-person-links" aria-live="polite" hidden></div>
+      <div class="pr-list"></div><p class="pr-empty" hidden>暂无待处理的变更。</p>`;
+    main.append(root);
+    root.querySelector('[data-refresh]').onclick = () => refresh(true);
+    root.oninput = event => {
+      const row = event.target.closest('[data-row]');
+      const restore = row?.querySelector('[data-restore-draft]');
+      if (restore) restore.hidden = !draftChanged(row);
+    };
+    root.onclick = async event => {
+      if (!active() || root.hasAttribute('aria-busy')) return;
+      const restore = event.target.closest('[data-restore-draft]');
+      if (restore) {
+        const fields = restore.closest('details').querySelectorAll('input, textarea');
+        for (const field of fields) field.value = field.defaultValue;
+        restore.hidden = true;
+        fields[0].focus();
+        return;
+      }
+      const button = event.target.closest('[data-v4]');
+      if (!button) return;
+      generation++;
+      root.setAttribute('aria-busy','true');
+      try {
+        await decide(root,button,api,notice);
+      } catch { if (active()) notice('操作未确认，请核对当前列表。'); }
+      finally {
+        root.removeAttribute('aria-busy');
+        if (active()) void refresh(true);
+      }
+    };
+  }
+  /** 功能名：同步一次待批状态。适用条件：本页仍在前台，未提交人工决定。
+   * 子功能：合并重复读取，仅变化时同步卡片，已移除申请时更新工作台记录。通信失败保留原列表并稍后重试。
+   * 不适用条件：暂停或配置变化必须重新核对工作台。 */
+  async function refresh(force = false) {
+    clearTimeout(timer);
+    if (stopped || !active() || document.hidden || reading || root?.hasAttribute('aria-busy')) return;
+    reading = new AbortController();
+    const timeout = setTimeout(() => reading.abort(), 10000);
+    const start = generation;
+    try {
+      const input = root ? {since:force ? '' : since} : {};
+      const state = await api('instance',{command:'pending',input},reading.signal);
+      if (stopped || !active() || start !== generation) return;
+      if (root) {
+        const message = root.querySelector('[role=status]');
+        if (message.textContent) message.textContent = '';
+        if (state.pending) {
+          const ids = new Set(state.pending.map(item => item.id));
+          const removed = [...root.querySelectorAll('[data-row]')].some(node => !ids.has(node.dataset.row));
+          if (removed) await load(false, true);
+          if (stopped || !active() || start !== generation) return;
+          showPending(root,state.pending);
+          root.querySelector('.pr-person-links').hidden = false;
+          since = state.version;
+        }
+      }
+      const badge = document.querySelector('#rail [data-id=inbox] span');
+      const label = state.count ? String(state.count) : '';
+      if (badge && badge.textContent !== label) badge.textContent = label;
+      const total = main.querySelector('.pr-stats [data-id=inbox] b');
+      if (total && total.textContent !== String(state.count)) total.textContent = String(state.count);
+    } catch (error) {
+      if (stopped || !active() || start !== generation) return;
+      if (['paused','stale_settings'].includes(error.code)) fail(error);
+      else if (root) root.querySelector('[role=status]').textContent = '暂时无法更新，正在重试。你也可以点「刷新」。';
+    } finally {
+      clearTimeout(timeout);
+      reading = null;
+      if (!stopped && active() && !document.hidden) {
+        timer = setTimeout(refresh, start !== generation ? 0 : 1500);
+      }
+    }
+  }
+  /** 功能名：在前台重查。适用条件：切回窗口或页面显示状态改变。
+   * 子功能：合并同时触发的窗口事件。不适用条件：隐藏期间不轮询。 */
+  function resume() { void refresh(); }
+  document.addEventListener('visibilitychange',resume);
+  window.addEventListener('focus',resume);
+  resume();
+  return () => {
+    stopped = true;
+    reading?.abort();
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange',resume);
+    window.removeEventListener('focus',resume);
+  };
 }
 
 /** 功能名：选择要使用的助手。适用条件：首页或连接页。
@@ -193,8 +414,8 @@ async function connect(root, request, notice, active) {
 }
 
 /** 功能名：挂载本机单人格控制页。适用条件：已有 Studio 临时会话，非历史日期。
- * 子功能：按页处理开关、工作归属、审批和配置；退出后丢弃旧请求。
- * 不适用条件：不替代服务端重验。 */
+ * 子功能：按页处理开关、归属、停用与配置，退出后丢弃旧请求。
+ * 不适用条件：待批列表由独立的自动刷新入口管理。 */
 export async function mountPersona({main, page, api, notice, load, active}) {
   const root = document.createElement('div');
   root.className = 'pr';
@@ -206,7 +427,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
   const state = await request('dashboard');
   if (!active()) return;
   const {mode, records, conversations, pending} = state;
-  const jobs = [...new Set([...conversations.map(x=>x.name), ...records.map(x=>x.task).filter(t=>t!=='本机人工')])];
+  const jobs = [...new Set([...conversations.map(x=>x.name), ...records.filter(x=>x.actor!=='local').map(x=>x.task)])];
   if (page === 'persona') {
     root.innerHTML = `<div class="pr-bar"><h1>我的灵枢</h1>
       <button class="btn" data-action="view" data-id="connect">${icon('plugin')}连接 AI</button></div>
@@ -220,17 +441,16 @@ export async function mountPersona({main, page, api, notice, load, active}) {
       <div class="pr-bar"><h2>最近记忆</h2><button class="btn" data-action="reload">${icon('refresh')}刷新</button></div>
       ${recent(records.slice(0,10))}`;
     void bindAssistants(root, request, active, false);
-  } else if (page === 'inbox') {
-    root.innerHTML = `<div class="pr-bar"><h1>待我批准 · ${pending.length}</h1><button class="btn" data-action="reload">刷新</button></div>
-      <p>批准后才会写入。保存不代表已核实内容，修改请用「保存修改并批准」。</p>
-      ${pending.length ? `<div class="pr-actions"><button class="btn" data-v4="many">批准所选</button>
-      <button class="btn" data-v4="reject">拒绝所选</button></div>${pending.map(card).join('')}` : '<p class="pr-empty">暂无待处理的变更。</p>'}`;
   } else {
-    root.innerHTML = `<h1>工作身份</h1><p>会话按任务自动匹配。纠正仅影响后续记录，原有记忆保留出处。</p>
+    const undecided = conversations.some(item => item.reason === 'ambiguous' || item.reason === 'separate');
+    root.innerHTML = `<h1>工作身份</h1><p>同名的新聊天会分开记录。要接着做原来的事，请说「继续」并告诉助手工作名，或在这里点选。调整只影响今后的记录。</p>
       <select aria-label="按工作筛选"><option value="">全部工作</option>${jobs.map(k=>`<option>${h(k)}</option>`).join('')}</select>
-      <details><summary>会话与匹配依据 · ${conversations.length}</summary>
+      <details ${undecided ? 'open' : ''}><summary>会话与匹配依据 · ${conversations.length}</summary>
+      <p>会话凭据泄露时，请停用对应会话。新聊天会自动换用新凭据，旧聊天的私有内容仍由你保管。</p>
       ${conversations.map((item,n)=>`<div class="pr-bar" data-row="${n}"><span>${h(item.name)} · ${reasons[item.reason]}<small>${h(new Date(item.created).toLocaleString('zh-CN'))}</small></span>
-      <input value="${h(item.name)}" aria-label="调整工作" maxlength="80"><button class="btn" data-v4="correct">纠正</button></div>`).join('')}</details>
+      <div class="pr-job-actions">${state.choices.length > 1 ? '<button class="btn" data-v4="pick">选择已有工作</button>' : ''}
+      <button class="btn" data-v4="revoke">停用会话</button></div>
+      <div class="pr-job-edit"><input value="${h(item.name)}" aria-label="调整工作" maxlength="80"><button class="btn" data-v4="correct">纠正</button></div></div>`).join('')}</details>
       <h2>工作记录</h2><div class="pr-history">${recent(records)}</div>`;
     const picker = root.querySelector('select');
     picker.onchange = () => {
@@ -245,20 +465,30 @@ export async function mountPersona({main, page, api, notice, load, active}) {
     try {
       if (cmd === 'ask' || cmd === 'full') {
         await request('switch', {mode:cmd, expected:state.revision});
+      } else if (cmd === 'revoke') {
+        const who = conversations[+row.dataset.row];
+        if (!window.confirm(`停用「${who.name}」在 ${new Date(who.created).toLocaleString('zh-CN')} 开启的会话？旧凭据立即失效，已有记忆保留。未处理的申请只能拒绝。这个操作不能撤销。`)) return;
+        await request('revoke', {sid:who.sid, expected:who.job});
+        notice('会话已停用。请在助手里新开聊天。');
+      } else if (cmd === 'pick') {
+        const who = conversations[+row.dataset.row];
+        root.querySelector('.pr-choose')?.remove();
+        const chooser = document.createElement('div');
+        chooser.className = 'pr-choose';
+        chooser.innerHTML = `<select aria-label="要继续的工作"><option value="">请选择</option>
+          ${state.choices.filter(x => x.job !== who.job).map(x => `<option value="${h(x.job)}">${h(x.name)}${x.created?' · '+h(new Date(x.created).toLocaleString('zh-CN')):''}</option>`).join('')}
+          </select><button class="btn primary" data-v4="choose">继续这项工作</button>`;
+        row.querySelector('.pr-job-edit').before(chooser);
+        chooser.querySelector('select').focus();
+        return;
+      } else if (cmd === 'choose') {
+        const who = conversations[+row.dataset.row], target = row.querySelector('select').value;
+        if (!target) return notice('请先在这一行选择要继续的工作。');
+        await request('correct', {sid:who.sid, expected:who.job, target});
+        notice('已切换工作。原记录不移动，请让助手重新查找。');
       } else if (cmd === 'correct') {
         const who = conversations[+row.dataset.row];
         await request('correct', {sid:who.sid, expected:who.job, task:row.querySelector('input').value});
-      } else {
-        const chosen = row ? [row] : [...root.querySelectorAll('[data-row]')].filter(x=>x.querySelector('input:checked'));
-        if (!chosen.length || chosen.length>100) return notice('请勾选 1 到 100 项');
-        const items = chosen.map(x=>{
-          const {id, stamp} = pending[+x.dataset.row];
-          const edits = cmd==='edit' ? {title:x.querySelector('details input').value,content:x.querySelector('textarea').value} : undefined;
-          return {id,stamp,edits};
-        });
-        const result = await request('batch',{items,accept:['accept','edit','many'].includes(cmd)});
-        const blocked = result.filter(x=>x.status==='blocked');
-        if (blocked.length) notice(`${blocked.length} 项未处理，请核对版本、依据和归属`);
       }
       if (active()) await load();
     } catch { notice('操作未确认，请刷新后核对版本和当前状态'); }

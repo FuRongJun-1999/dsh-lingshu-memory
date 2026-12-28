@@ -10,6 +10,8 @@
 
 本包带有原样的 Python 核心 wheel 和原生审批入口。没有安装钩子，无需全局安装。**只装 npm 包不会自动安装 Python、取得账户授权或启用插件。** DSH 自带的模块由宿主提供。本版的宿主范围为 DSH 0.2.2-rc.5（Node ≥24.9）与 0.3.0-rc.5（Node ^24.22.3 或 ≥26.13.1），Python ≥3.11，需独立虚拟环境。单人本机明文存储，安装包未签名。
 
+**看到 `core_mismatch`**　只更新插件不会同步它实际使用的 Python 核心。保留旧程序和配置，按[更新排查](https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/main/docs/DSH_INSTALLED.md)核对独立环境、核心文件和依赖。模板的来源会话仍需按固定绑定检查。
+
 ## 在空目录试用
 
 以下命令用于 Windows PowerShell。使用可信程序目录和新建的测试项目。用 `npm pack @furongjun1999/dsh-memory@1.0.10 --ignore-scripts` 取回压缩包，按[发布页](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.0.10)中的 npm TGZ 摘要核对后再使用。逐行检查返回值，失败就停止。不要在模型或会话里执行外部来源的命令。

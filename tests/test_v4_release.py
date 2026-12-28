@@ -44,30 +44,41 @@ class ReleaseTests(unittest.TestCase):
                          [f"lingshu_memory-{tag}-py3-none-any.whl"])
         self.assertIn(tag, (ROOT / "docs/V4_TRIAL.md").read_text("utf8").splitlines()[0])
 
+    def test_no_test_driver_in_shipping_entry(self):
+        """功能名：限制交付构建的入口。适用条件：检查本次打包脚本和产品入口。
+        子功能：禁止联验开关、自动确认、测试模块或依赖测试目录的写入流程。不适用条件：不代替实包进程检查。
+        """
+        entry = (ROOT / "scripts/windows_trial.py").read_text(encoding="utf8")
+        for marker in ("--v4-test-", "--v4-self-test", "unittest.mock", "askokcancel", "isolated_studio",
+                       "isolated_upgrade", "first_use", "trial_home", "windows_qa", "LINGSHU_QA"):
+            with self.subTest(name=marker):
+                self.assertNotIn(marker, entry)
+        self.assertNotIn("windows_qa", (ROOT / "scripts/v4_windows.py").read_text(encoding="utf8"))
+
     def test_trial_must_not_move_the_desktop_test_to_another_drive(self):
         """功能名：阻止首次启动自检换到其他可写位置。适用条件：测试应用目录存在或不可创建。
         子功能：用目录身份核对不同路径写法，再用文件挡住目录，要求失败且不在别处开库。不适用条件：不访问日常目录。
         """
         import os
         from unittest.mock import patch
-        from scripts import windows_trial
+        from scripts import windows_qa
 
         root = Path(self.enterContext(TemporaryDirectory()))
         # Windows 临时目录可能含 8.3 短名。跨平台再用同一目录的另一种写法验证。
         for location in (root, root / ".." / root.name):
             with self.subTest(location=location), patch.dict(os.environ, {"LOCALAPPDATA": str(location)}):
-                with windows_trial.trial_home("临时联验 ") as tmp:
+                with windows_qa.trial_home("临时联验 ") as tmp:
                     self.assertTrue(Path(tmp).parent.samefile(root))
                 self.assertEqual(list(root.iterdir()), [])
         blocked = root / "blocked"
         blocked.write_bytes(b"fixture")
         with patch.dict(os.environ, {"LOCALAPPDATA": str(blocked)}):
-            with self.assertRaises(OSError), windows_trial.trial_home("桌面测试 "):
+            with self.assertRaises(OSError), windows_qa.trial_home("桌面测试 "):
                 self.fail("不可写目录不能继续自检")
             self.assertEqual(blocked.read_bytes(), b"fixture")
             self.assertEqual(list(root.iterdir()), [blocked])
         with (patch.dict(os.environ, {"LOCALAPPDATA": "relative"}), self.assertRaises(OSError),
-              windows_trial.trial_home("桌面测试 ")):
+              windows_qa.trial_home("桌面测试 ")):
             self.fail("相对路径不能继续自检")
 
     def test_trial_denial_does_not_retry_random_names(self):
@@ -76,12 +87,12 @@ class ReleaseTests(unittest.TestCase):
         """
         import os
         from unittest.mock import patch
-        from scripts import windows_trial
+        from scripts import windows_qa
 
         root = Path(self.enterContext(TemporaryDirectory()))
         with (patch.dict(os.environ, {"LOCALAPPDATA": str(root)}), patch("tempfile.TMP_MAX", 3),
               patch("os.mkdir", side_effect=PermissionError(13, "denied")) as attempt,
-              self.assertRaises(PermissionError), windows_trial.trial_home("联验 ")):
+              self.assertRaises(PermissionError), windows_qa.trial_home("联验 ")):
             self.fail("拒绝时不能打开工作台")
         self.assertEqual(attempt.call_count, 1)
         self.assertEqual(list(root.iterdir()), [])
@@ -92,14 +103,14 @@ class ReleaseTests(unittest.TestCase):
         """
         import os
         from unittest.mock import patch
-        from scripts import windows_trial
+        from scripts import windows_qa
 
         root = Path(self.enterContext(TemporaryDirectory()))
         with patch.dict(os.environ, {"LOCALAPPDATA": str(root)}):
-            with self.assertRaises(OSError), windows_trial.trial_home("../意外的目录"):
+            with self.assertRaises(OSError), windows_qa.trial_home("../意外的目录"):
                 self.fail("不应在测试根目录外创建文件")
             with (patch("os.path.samestat", return_value=False), self.assertRaises(OSError),
-                  windows_trial.trial_home("临时联验 ") as tmp):
+                  windows_qa.trial_home("临时联验 ") as tmp):
                 marker = Path(tmp) / "marker"
                 marker.write_bytes(b"fixture")
             self.assertEqual(marker.read_bytes(), b"fixture")
@@ -130,8 +141,18 @@ class ReleaseTests(unittest.TestCase):
             trial_release.check_versions(root, VERSION)
 
     def test_bundle_refuses_same_schema_different_build(self):
+        """功能名：验证基线与旧版。适用条件：合成安装包。
+        子功能：先排除错版再校验原包。不适用条件：不执行二进制。
+        """
+        root, files, manifest = self.bundle()
+        info = dict(format=1, schema=PROJECT, files=files)
+        for data in (info, dict(info, version="1.0.9")):
+            manifest.write_text(json.dumps(data), encoding="utf8")
+            self.assertFalse(windows_trial.compatible(root))
+
+    def bundle(self):
         """功能名：防止解压错配。适用条件：同一资料结构的多个程序包。
-        子功能：文件内容全对时仍拒绝旧版号和缺失版本。不适用条件：不验证代码签名。
+        子功能：按实际字节建立一份当前版本的清单，先检查正常路径。不适用条件：不验证代码签名。
         """
         root = Path(self.enterContext(TemporaryDirectory()))
         files = {}
@@ -139,15 +160,72 @@ class ReleaseTests(unittest.TestCase):
                      "LICENSE.txt", "_internal/lingshu/studio/index.html", "_internal/lingshu/studio/persona.js"):
             file = root / name
             file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_bytes(name.encode())
+            file.write_bytes(files["lingshu-mcp.exe"].encode() if name.endswith(".sha256") else name.encode())
             files[name] = sha256(file.read_bytes()).hexdigest()
-        info = dict(format=1, schema=PROJECT, files=files)
         manifest = root / "_internal/bundle.json"
-        for data in (info, dict(info, version="1.0.9")):
-            manifest.write_text(json.dumps(data), encoding="utf8")
-            self.assertFalse(windows_trial.compatible(root))
-        manifest.write_text(json.dumps(dict(info, version=VERSION)), encoding="utf8")
+        info = dict(format=1, version=VERSION, schema=PROJECT, files=files)
+        manifest.write_text(json.dumps(info), encoding="utf8")
         self.assertTrue(windows_trial.compatible(root))
+        return root, files, manifest
+
+    def test_extraction_requires_exact_inventory(self):
+        """功能名：核对真实解压目录。适用条件：有一份自洽的合成配对清单。
+        子功能：拒绝未登记文件、缺件、大小写错配、非规范路径、重复键或服务配对摘要变化。
+        不适用条件：不提供发行签名，也不运行样本。
+        """
+        root, files, manifest = self.bundle()
+        leftover = root / "_internal/旧版残留.txt"
+        leftover.write_text("旧版", encoding="utf8")
+        self.assertFalse(windows_trial.compatible(root))
+        leftover.unlink()
+        correct = manifest.read_text(encoding="utf8")
+        for name in ("_internal\\lingshu-mcp.sha256", "./LICENSE.txt", "license.txt",
+                     "_internal/../LICENSE.txt", "_internal/bundle.json", "unused"):
+            with self.subTest(name=name):
+                info = json.loads(correct)
+                info["files"][name] = files["LICENSE.txt"]
+                manifest.write_text(json.dumps(info), encoding="utf8")
+                self.assertFalse(windows_trial.compatible(root))
+        for bad in ('{"version": "1.0.9", ' + correct[1:], correct.replace('"format": 1', '"format": true')):
+            manifest.write_text(bad, encoding="utf8")
+            self.assertFalse(windows_trial.compatible(root))
+        manifest.write_text(correct, encoding="utf8")
+        self.assertTrue(windows_trial.compatible(root))
+        service = root / "lingshu-mcp.exe"
+        service.unlink()
+        self.assertFalse(windows_trial.compatible(root))
+        service.write_bytes(b"other test data")
+        manifest.write_text(correct.replace(files[service.name], sha256(service.read_bytes()).hexdigest()), encoding="utf8")
+        self.assertFalse(windows_trial.compatible(root))
+
+    def test_redirected_entries_never_count_as_package_files(self):
+        """功能名：拒绝重定向。适用条件：从根、内部目录、清单到普通文件。
+        子功能：跨平台模拟 Windows 重解析点，另查本机能建立的链接。不适用条件：不改真实安装目录。
+        """
+        import stat
+        from types import SimpleNamespace
+
+        root, _, manifest = self.bundle()
+        original = Path.lstat
+
+        def redirected(path):
+            """功能名：模拟文件系统重定向。适用条件：被选中的合成路径。
+            子功能：仅替换属性位。不适用条件：不创建系统挂载点。
+            """
+            info = original(path)
+            if path == chosen:
+                return SimpleNamespace(st_mode=info.st_mode, st_nlink=1,
+                                       st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            return info
+
+        for chosen in (root, root / "_internal", manifest, root / "LICENSE.txt"):
+            with self.subTest(target=chosen.name), patch.object(Path, "lstat", redirected):
+                self.assertFalse(windows_trial.compatible(root))
+        self.assertTrue(windows_trial.compatible(root))
+        if os.name != "nt":
+            alias = Path(self.enterContext(TemporaryDirectory())) / "link"
+            alias.symlink_to(root, target_is_directory=True)
+            self.assertFalse(windows_trial.compatible(alias))
 
 
 class PersonalUpgradeTests(unittest.TestCase):
@@ -198,6 +276,8 @@ class PersonalUpgradeTests(unittest.TestCase):
         self.assertEqual(upgrade.phase(self.dest), "active")
         person = Persona(open_instance(active))
         self.assertEqual(person.dashboard()["mode"], "ask")
+        record, = person.dashboard()["records"]
+        self.assertEqual((record["actor"], record["task"]), ("local", "本机记录"))
         result = transition.rollback(upgrade.selected(self.dest), self.dest)
         self.assertEqual(result["replayed"], 0)
         self.assertEqual(upgrade.phase(self.dest), "cleanup")
@@ -242,6 +322,138 @@ class PersonalUpgradeTests(unittest.TestCase):
         with self.assertRaises((Rejected, OSError)):
             self.flow.selected(self.dest)
         self.assertEqual(local_store(self.dest / "original").read().dump(), self.base)
+
+    @unittest.skipUnless(find_spec("mcp") and find_spec("yaml"), "requires both assistant extras")
+    def test_retire_uses_same_directory_and_recorded_homes(self):
+        """功能名：路径拼法与发现位置分开核对。适用条件：快捷升级后接入两个助手。
+        子功能：按目录实体识别实例，启动位置变化仍可复核先前连接，保留新位置。不适用条件：不跟随助手目录重定向。
+        """
+        self.prepare()
+        active = transition.activate(self.old, self.dest)["path"]
+        dsh = self.temp / "DSH/cordis.patch.yml"
+        codex = self.temp / "Codex/config.toml"
+        alternate = active.with_name("INSTANCE")
+        if os.name != "nt":
+            alternate.symlink_to(active, target_is_directory=True)
+        self.assertTrue(active.samefile(alternate))
+        for host, path in (("dsh", active), ("codex", alternate)):
+            self.assertEqual(assistant.setup(path, dict(host=host, action="connect"))["state"], "ready")
+        new = self.temp / "new"
+        new.mkdir()
+        other = new / "cordis.patch.yml"
+        other.write_bytes(b"# user settings\n[]\n")
+        os.environ.update(DSH_HOME=str(new), CODEX_HOME=str(self.temp / "newer"))
+        transition.rollback(self.old, self.dest)
+        self.flow.finish(self.dest)
+        self.assertFalse(dsh.exists() or codex.exists())
+        self.assertEqual(other.read_bytes(), b"# user settings\n[]\n")
+        self.assertFalse((self.temp / "newer").exists())
+        self.assertEqual(self.flow.phase(self.dest), "returned")
+        self.assertEqual(self.source.read().dump(), self.base)
+
+    @unittest.skipUnless(find_spec("mcp") and find_spec("yaml"), "requires both assistant extras")
+    def test_busy_changed_and_moved_do_not_claim_success(self):
+        """功能名：逐端移除与中断恢复。适用条件：两端都登记过同一升级实例。
+        子功能：占用、去标记、位置替换或假写入均不发完成回执，未受影响的助手先断开。
+        不适用条件：不覆盖手工编辑或重新创建丢失的配置目录。
+        """
+        self.prepare()
+        active = transition.activate(self.old, self.dest)["path"]
+        dsh = self.temp / "DSH/cordis.patch.yml"
+        codex = self.temp / "Codex/config.toml"
+        for host in ("dsh", "codex"):
+            self.assertEqual(assistant.setup(active, dict(host=host, action="connect"))["state"], "ready")
+        transition.rollback(self.old, self.dest)
+        original = dsh.read_bytes()
+        lock = dsh.with_suffix(".yml.lock")
+        lock.write_bytes(b"busy")
+        with self.assertRaisesRegex(Rejected, "busy_assistant"):
+            self.flow.finish(self.dest)
+        self.assertFalse(codex.exists())
+        self.assertEqual(dsh.read_bytes(), original)
+        lock.unlink()
+        dsh.write_bytes(original.split(b"\n", 1)[1])
+        manual = dsh.read_bytes()
+        with self.assertRaises(Rejected):
+            self.flow.finish(self.dest)
+        self.assertEqual(dsh.read_bytes(), manual)
+        dsh.write_bytes(original)
+        moved = self.temp / "moved"
+        dsh.parent.rename(moved)
+        with self.assertRaises(Rejected):
+            self.flow.finish(self.dest)
+        self.assertFalse(dsh.parent.exists())
+        dsh.parent.mkdir()
+        dsh.write_bytes(original)
+        with self.assertRaises(Rejected):
+            self.flow.finish(self.dest)
+        self.assertEqual(dsh.read_bytes(), original)
+        dsh.unlink()
+        dsh.parent.rmdir()
+        moved.rename(dsh.parent)
+        with patch.object(assistant, "_save"), self.assertRaises(Rejected):
+            self.flow.finish(self.dest)
+        self.assertFalse((self.dest / "return/disconnected.json").exists())
+        self.assertEqual(self.flow.phase(self.dest), "cleanup")
+        self.flow.finish(self.dest)
+        self.assertEqual(self.flow.phase(self.dest), "returned")
+        self.assertFalse(dsh.exists())
+        self.assertEqual(self.source.read().dump(), self.base)
+
+    @unittest.skipUnless(find_spec("mcp") and find_spec("yaml"), "requires both assistant extras")
+    def test_reappearing_connection_requires_another_pass(self):
+        """功能名：发回执前复验两侧。适用条件：助手在处理另一端时重写了连接。
+        子功能：检测先前已移除的受管段再次出现，下一次可安全重试。不适用条件：不锁定其他程序的未来操作。
+        """
+        self.prepare()
+        active = transition.activate(self.old, self.dest)["path"]
+        path = self.temp / "DSH/cordis.patch.yml"
+        for host in ("dsh", "codex"):
+            self.assertEqual(assistant.setup(active, dict(host=host, action="connect"))["state"], "ready")
+        original = path.read_bytes()
+        transition.rollback(self.old, self.dest)
+        save = assistant._save
+
+        def restore_first(target, old, new, host):
+            """功能名：模拟外部恢复。适用条件：第二个助手正在断开。
+            子功能：仅还原第一份合成设置。不适用条件：不访问真实助手。
+            """
+            save(target, old, new, host)
+            if host == "codex":
+                path.write_bytes(original)
+
+        with patch.object(assistant, "_save", restore_first), self.assertRaises(Rejected):
+            self.flow.finish(self.dest)
+        self.assertEqual(self.flow.phase(self.dest), "cleanup")
+        self.assertTrue(self.flow.finish(self.dest))
+        self.assertFalse(path.exists())
+
+    def test_older_selection_reports_only_discovered(self):
+        """功能名：兼容旧定位回执。适用条件：早期快捷升级没有记录助手位置。
+        子功能：允许核对已知位置和完成资料回退，不宣称所有连接均已断开。不适用条件：不凭空推断旧主目录。
+        """
+        self.prepare()
+        transition._write(self.dest / "selected.json", {"path": str(self.old)})
+        transition.activate(self.old, self.dest)
+        transition.rollback(self.old, self.dest)
+        self.assertFalse(self.flow.finish(self.dest))
+        self.assertEqual(self.flow.phase(self.dest), "returned")
+        self.assertEqual(transition._read(self.dest / "return/disconnected.json"), {"checked": "discovered"})
+
+    @unittest.skipUnless(find_spec("mcp") and find_spec("yaml"), "requires both assistant extras")
+    def test_disconnect_before_rollback_drops_location(self):
+        """功能名：主动断开后不再依赖原助手目录。适用条件：本次快捷升级曾连接且已手动断开。
+        子功能：核对位置注销与无连接回退。不适用条件：不清理未由程序创建的设置。
+        """
+        self.prepare()
+        active = transition.activate(self.old, self.dest)["path"]
+        ready = assistant.setup(active, dict(host="dsh", action="connect"))
+        result = assistant.setup(active, dict(host="dsh", action="disconnect", stamp=ready["stamp"]))
+        self.assertEqual(result["state"], "available")
+        (self.temp / "DSH").rmdir()
+        transition.rollback(self.old, self.dest)
+        self.assertTrue(self.flow.finish(self.dest))
+        self.assertEqual(self.flow.phase(self.dest), "returned")
 
     @unittest.skipUnless(find_spec("mcp") and find_spec("yaml"), "requires both assistant extras")
     def test_only_retire_upgraded_connection_and_retry(self):

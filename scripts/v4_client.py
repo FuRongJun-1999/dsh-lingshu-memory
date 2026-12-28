@@ -57,7 +57,7 @@ STEPS = """
   if(state.phase==="ask"){
     state.persona = current.persona;
     state.a = (await invoke("identity",{task:"会场"})).conversation;
-    state.b = (await invoke("identity",{task:"会场"})).conversation;
+    state.b = (await invoke("identity",{task:"会场",resume:true})).conversation;
     assert.notEqual(state.a,state.b);
     const pending = await invoke("remember",{conversation:state.a,title:"雨天",content:"二楼"});
     assert.equal(pending.status,"pending");

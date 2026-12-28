@@ -56,12 +56,25 @@ Socket.prototype.connect = function (...args) {
     return env
 
 
+def qa_command(exe: Path, mode: str) -> list[str]:
+    """功能名：定位独立验收进程。适用条件：维护者已指定单独构建的同源程序。
+    子功能：只接受固定测试场景和交付目录之外的绝对路径。不适用条件：不向产品传联验开关或环境选项。
+    """
+    driver = Path(os.environ.get("LINGSHU_QA_DRIVER", ""))
+    bundle = Path(exe).resolve(strict=True).parent
+    if (mode not in {"first", "studio", "upgrade"} or not driver.is_absolute()
+            or driver.name != "lingshu-qa.exe" or not driver.is_file()
+            or driver.resolve().is_relative_to(bundle)):
+        raise ValueError("请先单独构建验收程序，并在测试进程指定 LINGSHU_QA_DRIVER")
+    return [str(driver), mode, str(bundle)]
+
+
 @contextmanager
 def trial_studio(exe, folder):
-    """功能名：打开包内工作台。适用条件：全新 Windows 测试目录。
+    """功能名：用独立冻结程序打开同源工作台。适用条件：全新 Windows 测试目录。
     子功能：只接受进程新建的子目录，核对两款助手都没有旧设置。不适用条件：不读取现有用户主目录。
     """
-    process = subprocess.Popen([exe, "--v4-test-studio"], cwd=folder, env=sandbox(folder),
+    process = subprocess.Popen(qa_command(exe, "studio"), cwd=folder, env=sandbox(folder),
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     try:

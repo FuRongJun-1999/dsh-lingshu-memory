@@ -53,7 +53,7 @@ def chat(web, host, prompt, calls):
         子功能：不在消息里指定会话标识。不适用条件：不评价语言理解。
         """
         if not results:
-            return "identity", {"task": "读书会"}
+            return "identity", {"task": "读书会", "resume": prompt.startswith("继续")}
         if len(results) > len(calls):
             return None, "查验完毕"
         name, args = calls[len(results)-1]
@@ -80,17 +80,17 @@ def exercise(page, web, host):
     expect(page.locator(".pr-card")).to_contain_text(sample)
     page.get_by_role("button", name="批准", exact=True).click()
     expect(page.locator(".pr-card")).to_have_count(0)
-    b = chat(web, host, "读书会，核对签到地点。", [("recall", dict(query="签到地点"))])
+    b = chat(web, host, "继续读书会，核对签到地点。", [("recall", dict(query="签到地点"))])
     assert a[0]["conversation"] != b[0]["conversation"] and b[1]["items"][0]["content"] == sample
     page.locator("#rail [data-id=persona]").click()
     page.locator("[data-v4=full]").click()
     expect(page.locator("[data-v4=full]")).to_be_disabled()
-    c = chat(web, host, "读书会，青牌只在这次会话使用。", [
+    c = chat(web, host, "继续读书会，青牌只在这次会话使用。", [
         ("remember", dict(title="青牌", content="会话专属青牌", area="session"))])
     assert c[1]["status"] == "saved"
     page.locator("[data-v4=ask]").click()
     expect(page.locator("[data-v4=ask]")).to_be_disabled()
-    d = chat(web, host, "读书会，查青牌并记住黄牌。", [
+    d = chat(web, host, "继续读书会，查青牌并记住黄牌。", [
         ("recall", dict(query="青牌", cross=True)), ("remember", dict(title="黄牌", content="审批排队黄牌"))])
     assert not d[1]["items"] and d[2]["status"] == "pending"
     assert set(page.evaluate("window.setupActions")) == {"click"}
@@ -183,7 +183,7 @@ def run(args, root, host, app, browser):
     full = Persona(open_instance(result / "complete"))
     assert full.store.read().dump() == snapshot and len(full.dashboard()["pending"]) == 1
     assert full.agent("recall", dict(conversation=token, query="青牌"))["items"][0]["content"] == "会话专属青牌"
-    other = full.agent("identity", dict(task="读书会"))["conversation"]
+    other = full.agent("identity", dict(task="读书会", resume=True))["conversation"]
     assert full.agent("recall", dict(conversation=other, query="签到地点"))["items"][0]["content"] == sample
     assert not full.agent("recall", dict(conversation=other, query="青牌", cross=True))["items"]
     assert not full.agent("recall", dict(conversation=other, query="黄牌"))["items"]
@@ -211,12 +211,12 @@ def run(args, root, host, app, browser):
 
 
 def main():
-    """功能名：执行包级升级实测。适用条件：验证过来源的旧版 Python 环境、当前包及 DSH。
+    """功能名：用同源独立启动器与实包服务执行升级实测。适用条件：验证过来源的旧版 Python 环境、当前包及 DSH。
     子功能：支持独立 DSH 网页版，限制测试目录、浏览器和子进程，结束后回收。不适用条件：不能指向真实记忆或连接配置。
     """
     from playwright.sync_api import sync_playwright
     from .v4_dsh import LocalReply
-    from .v4_qa import CPU_BROWSER, sandbox
+    from .v4_qa import CPU_BROWSER, qa_command, sandbox
 
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("node", "dsh", "bundle", "previous_python"):
@@ -228,7 +228,7 @@ def main():
           ThreadingHTTPServer(("127.0.0.1", 0), LocalReply) as host, sync_playwright() as pw):
         root = Path(tmp)
         Thread(target=host.serve_forever, daemon=True).start()
-        app = subprocess.Popen([args.bundle / "lingshu-mcp.exe", "--v4-test-upgrade"], cwd=root,
+        app = subprocess.Popen(qa_command(args.bundle / "lingshu-mcp.exe", "upgrade"), cwd=root,
                                env=sandbox(root), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                encoding="utf8", creationflags=subprocess.CREATE_NO_WINDOW)
         try:

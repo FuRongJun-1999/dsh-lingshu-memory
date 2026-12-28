@@ -606,12 +606,12 @@ export function mountNetwork(ctx) {
       return;
     }
     if (
-      state.changedDay &&
+      (state.changedDay || state.requireStart) &&
       ((state.start && !cards.has(state.start)) ||
         (state.target && !cards.has(state.target)) ||
         (state.matter && !matters.includes(state.matter)))
     ) {
-      // Do not silently substitute a different person or matter on a date change.
+      // 从审批回执或其他日期打开时，不能悄悄换成另一张同名人物卡。
       const current = matters.indexOf(state.matter);
       const choices = matters.map((m, j) => option(j, m, current)).join('');
       main.innerHTML =
@@ -636,6 +636,7 @@ export function mountNetwork(ctx) {
       return;
     }
     state.changedDay = false;
+    state.requireStart = false;
     if (!cards.has(state.start)) state.start = people[0].id;
     if (state.start === state.target || !cards.has(state.target)) state.target = null;
     if (!matters.includes(state.matter)) state.matter = matters[0] ?? null;

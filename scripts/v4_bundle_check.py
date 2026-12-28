@@ -7,6 +7,7 @@ from zipfile import ZipFile
 
 from lingshu.adapters.instance import PROJECT
 from scripts.v4_windows import ROOT, source_id, version_id
+from scripts.windows_trial import _unique
 
 
 def check(zip_path):
@@ -26,10 +27,12 @@ def check(zip_path):
     with ZipFile(zip_path) as archive:
         root = zip_path.stem + "/"
         path = root + "_internal/bundle.json"
-        info = json.loads(archive.read(path))
+        info = json.loads(archive.read(path), object_pairs_hook=_unique)
         assert info["version"] == tag
-        assert info["format"] == 1 and info["schema"] == PROJECT and info["source"] == source_id()
+        assert type(info["format"]) is int and info["format"] == 1
+        assert info["schema"] == PROJECT and info["source"] == source_id()
         files = info["files"]
+        assert "_internal/bundle.json" not in files
         names = archive.namelist()
         assert len(names) == len(set(x.casefold() for x in names))
         assert set(names) == {root + name for name in files} | {path}

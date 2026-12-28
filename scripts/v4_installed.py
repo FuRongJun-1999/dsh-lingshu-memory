@@ -13,10 +13,10 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 from playwright.async_api import async_playwright, expect
 
 if __package__:
-    from .v4_qa import CPU_BROWSER, sandbox
+    from .v4_qa import CPU_BROWSER, qa_command, sandbox
     from .v4_windows import version_id
 else:
-    from v4_qa import CPU_BROWSER, sandbox
+    from v4_qa import CPU_BROWSER, qa_command, sandbox
     from v4_windows import version_id
 
 async def run(entry, second, page, env):
@@ -36,11 +36,14 @@ async def run(entry, second, page, env):
 
     async def reject(name, why, **data):
         """功能名：核验明确拒绝。适用条件：隔离的标准客户端。
-        子功能：同时检查协议错误标志和业务原因。不适用条件：不把断开当作拒绝。
+        子功能：核对错误标志、业务原因和暂停时的恢复提示。不适用条件：不把断开当作拒绝。
         """
         result = await client.call_tool(name, data)
         assert result.is_error
-        assert json.loads(result.content[0].text) == dict(status="rejected", reason=why)
+        expected = dict(status="rejected", reason=why)
+        if why == "paused":
+            expected["hint"] = "灵枢记忆已暂停。请告知用户，恢复前不要重试读写。"
+        assert json.loads(result.content[0].text) == expected
 
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
         await client.initialize()
@@ -61,7 +64,7 @@ async def run(entry, second, page, env):
         assert (await call("remember", conversation=handle, title="私有", content="仅本次", area="session"))["status"] == "saved"
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
         await client.initialize()
-        other = (await call("identity", task="跨进程"))["conversation"]
+        other = (await call("identity", task="跨进程", resume=True))["conversation"]
         assert not (await call("recall", conversation=other, query="仅本次", cross=True))["items"]
         assert (await call("recall", conversation=other, query="雨天约定"))["items"][0]["id"] == request["id"]
         assert (await call("recall", conversation=handle, query="仅本次"))["items"]
@@ -79,11 +82,13 @@ async def run(entry, second, page, env):
         pause = page.locator("[data-action=pause]")
         await pause.click()
         await expect(pause).to_contain_text("恢复记忆")
+        assert await call("memory_status") == dict(mode="ask", persona=first_id, paused=True)
         await reject("identity", "paused", task="新工作")
         await reject("recall", "paused", conversation=handle, query="雨天约定")
         await reject("remember", "paused", conversation=handle, title="暂停", content="禁止写入")
         await pause.click()
         await expect(pause).to_contain_text("暂停记忆")
+        assert await call("memory_status") == dict(mode="ask", persona=first_id, paused=False)
         diary = page.locator("[data-enable=diary]")
         for enabled in (False, True):
             previous = await diary.element_handle()
@@ -130,20 +135,23 @@ async def main():
 
         blocked = Path(tmp) / "不可用的应用目录"
         blocked.write_bytes(b"fixture")
-        denied = subprocess.run([folder / "灵枢.exe", "--v4-self-test"], capture_output=True,
+        first = qa_command(folder / "灵枢.exe", "first")
+        denied = subprocess.run(first, capture_output=True,
                                 cwd=tmp, env=dict(env, LOCALAPPDATA=str(blocked)),
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=30)
         assert denied.returncode == 10 and blocked.read_bytes() == b"fixture", denied.returncode
         assert not (Path(tmp) / "Lingshu").exists()
-        print("PASS blocked application folder fails the GUI check without fallback")
+        print("PASS blocked application folder stops the independent QA check without fallback")
         launch("灵枢.exe", "--self-test")
-        launch("灵枢.exe", "--v4-self-test")
+        subprocess.run(first, cwd=tmp, env=env, check=True, timeout=65,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        print("PASS independent QA driver, first use, reopen and backup")
         root = Path(tmp) / "首个实例"
         config = launch("lingshu-mcp.exe", "--instance", root, "--init", "--print-config", "mcpServers")
         entry = json.loads(config)["mcpServers"]["lingshu"]
         assert Path(entry["command"]) == folder / "lingshu-mcp.exe"
         studio = await asyncio.create_subprocess_exec(
-            entry["command"], "--v4-test-studio", stdin=asyncio.subprocess.PIPE,
+            *qa_command(Path(entry["command"]), "studio"), stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, cwd=tmp, env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:

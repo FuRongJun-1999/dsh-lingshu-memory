@@ -189,7 +189,7 @@ def prepare(root: Path, dest: Path, *, reviewed: dict, owner: str, remember: boo
             _write(stage/"upgrade.json", receipt)
             if remember:
                 check(reviewed["kind"] == "personal", "selection")
-                _write(stage/"selected.json", {"path": str(root)})
+                _write(stage/"selected.json", {"path": str(root), "targets": {}})
             _publish(stage, dest)
     return receipt
 
@@ -253,10 +253,60 @@ def _downgrade(backup, target, report, log):
     return len(previous.commits)-base, len(log.commits)-len(previous.commits)
 
 
-def rollback(root: Path, dest: Path):
-    """功能名：携增量回退。适用条件：持有人明确选择本次升级并停止外部写入。
-    子功能：双侧核对后完整复制新库，另备旧格式，冻结新入口后原子公布，冻结后中断可续做。
-    不适用条件：不覆盖原目录、自动分发配置或将受限增量交给不识别其范围的老程序。
+def _return_items(log, result, pending, areas):
+    """功能名：列出升级后各项的真实去向。适用条件：已在临时目录生成并复核两份候选副本。
+    子功能：按实际可带回的连续批次标注每一笔，撤回沿用目标题名，待批按申请单列。
+    不适用条件：不展示正文、旧受限归档或会话凭据，不把保存申请当作批准。
+    """
+    titles = {}
+    first = len(log.commits) - result["replayed"] - result["preserved"]
+    rows = []
+    for index, commit in enumerate(log.commits):
+        batch = index - first + 1
+        destination = "replayed" if batch <= result["replayed"] else "preserved"
+        for change in commit.changes:
+            note = change.note
+            if note:
+                title = note.title
+                if note.role == "control" and note.kind == "person":
+                    title = "人物卡 · " + loads(note.body)["name"]
+                titles[note.id] = title
+            else:
+                title = titles.get(change.target, "已有记录")
+            if batch > 0:
+                rows.append(dict(batch=batch, action=change.op, title=title,
+                                 area=areas.get(commit.token, "local"), destination=destination))
+    for rid, action, area, raw, stamp in pending:
+        data = loads(raw)
+        check(isinstance(data, dict) and digest([rid, data]) == stamp, "integrity")
+        if data.get("part") == "person":
+            title = "人物卡 · " + data["name"]
+        else:
+            title = data.get("title") or titles.get(data.get("target"), "已有记录")
+        rows.append(dict(batch=None, action=action, title=title, area=area, destination="pending"))
+    return rows
+
+
+def rollback_preview(root: Path, dest: Path) -> dict:
+    """功能名：在临时副本上预演回退。适用条件：已停写并选定升级位置。
+    子功能：与正式回退共用来源、账本和旧格式校验，返回标题、去向和本轮确认标记。
+    不适用条件：不冻结资料、不公布副本、不持久化预览内容。
+    """
+    return _return_copy(root, dest, preview=True, expected=None)
+
+
+def rollback(root: Path, dest: Path, *, expected: str | None = None):
+    """功能名：携增量回退。适用条件：持有人已确认本次升级并停止外部写入。
+    子功能：桌面传入预览标记，确认前后账本或待批有变就停止，保留原有回退调用。
+    不适用条件：不能凭预览跳过实际校验，不切换助手配置。
+    """
+    return _return_copy(root, dest, preview=False, expected=expected)
+
+
+def _return_copy(root: Path, dest: Path, *, preview: bool, expected: str | None):
+    """功能名：验证并生成两份回退副本。适用条件：预览或明确提交同一回退。
+    子功能：双侧核对，先在临时目录实际回放。仅确认时冻结新入口后原子公布，中断可续做。
+    不适用条件：不覆盖原目录、分发配置或将受限增量交给不识别其范围的老程序。
     """
     check_directory(dest)
     receipt = _read(dest/"upgrade.json")
@@ -277,24 +327,41 @@ def rollback(root: Path, dest: Path):
             check(store.scope.owner == marker["owner"] and log.includes(marker["base"]), "history_changed")
             with catalog(store) as db:
                 check(db.execute("PRAGMA quick_check").fetchone()[0] == "ok", "integrity")
-                waiting = db.execute("SELECT count(*) FROM requests WHERE state IN ('pending','publishing')").fetchone()[0]
+                waiting = db.execute("SELECT id,action,area,draft,stamp,state FROM requests "
+                                     "WHERE state IN ('pending','publishing') ORDER BY created,rowid").fetchall()
+                # 已入账但来不及补回执的一笔，重开时会对账为已保存，不再作为待批重复展示。
+                raw_count = len(waiting)
+                if waiting:
+                    committed = {c.token for c in log.commits}
+                    waiting = [row[:5] for row in waiting if row[5] == "pending" or row[0] not in committed]
+                if preview:
+                    areas = dict(db.execute("SELECT id,area FROM requests WHERE state IN ('saved','publishing')"))
                 if receipt["reviewed"]["kind"] != "personal":
                     groups, history = _restricted(dest/"original", receipt["reviewed"]["account"])
                     owner = receipt["owner"]
-                    expected = history.dump() if history and history.scope.owner == owner else None
+                    prior_history = history.dump() if history and history.scope.owner == owner else None
                     check(db.execute("SELECT * FROM restricted_history ORDER BY rowid").fetchall() == groups[owner],
                           "integrity")
                     check(db.execute("SELECT * FROM restricted_source").fetchall()
-                          == [(receipt["origin"], owner, receipt["reviewed"]["policy"], expected)], "integrity")
+                          == [(receipt["origin"], owner, receipt["reviewed"]["policy"], prior_history)], "integrity")
             replayed, kept = _downgrade(dest/"original", stage/"previous", receipt["reviewed"], log)
-            outcome = dict(snapshot=snapshot, head=log.head, replayed=replayed, preserved=kept, pending=waiting)
-            _write(stage/"result.json", outcome)
+            outcome = dict(snapshot=snapshot, head=log.head, replayed=replayed, preserved=kept, pending=len(waiting))
             _verify(root, dest, receipt)
             check(snapshot == _fingerprint(active) == _fingerprint(stage/"complete"), "history_changed")
             stop = active/"v4-frozen.json"
-            if os.path.lexists(stop):
-                check(_read(stop) == outcome, "history_changed")
-            else:
+            frozen = os.path.lexists(stop)
+            if frozen:
+                # 旧版中断回执曾把已写入、尚未补回执的请求也计为待处理。继续时沿用原回执。
+                original = _read(stop)
+                check(original == outcome or original == dict(outcome, pending=raw_count), "history_changed")
+                outcome = original
+            stamp = digest([receipt, marker, outcome, frozen])
+            if preview:
+                return dict(outcome, stamp=stamp, frozen=frozen, kind=receipt["reviewed"]["kind"],
+                            items=_return_items(log, outcome, waiting, areas))
+            check(expected is None or expected == stamp, "preview_changed")
+            _write(stage/"result.json", outcome)
+            if not frozen:
                 _write(stop, outcome)
             _publish(stage, restored)
     return outcome

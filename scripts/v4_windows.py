@@ -62,6 +62,24 @@ def source_id():
     return sha256(json.dumps(index, sort_keys=True).encode()).hexdigest()
 
 
+def check_entry(program: Path) -> None:
+    """功能名：核对交付程序的冻结入口。适用条件：刚由本次构建生成的可执行文件。
+    子功能：检查实际入口字节码和内置模块清单，拒绝模拟对话框与联验入口。
+    不适用条件：不读取外部不可信可执行文件，不替代启动与真实助手检查。
+    """
+    from PyInstaller.archive.readers import CArchiveReader
+
+    archive = CArchiveReader(str(program))
+    entry = archive.extract("windows_trial")
+    modules = archive.open_embedded_archive("PYZ.pyz").toc
+    forbidden = (b"--v4-test-", b"--v4-self-test", b"isolated_studio", b"isolated_upgrade", b"first_use",
+                 b"askokcancel", b"unittest.mock", b"trial_home", b"LINGSHU_QA")
+    if (not entry or any(token in entry for token in forbidden)
+            or any(module.startswith("scripts.") for module in modules)):
+        raise ValueError("交付程序含联验代码")
+    print("PASS clean frozen entry", program.name)
+
+
 def package(folder):
     """功能名：生成隔离试用包。适用条件：同一检出的启动器和指南。
     子功能：写入包版本、离线说明与许可证，打包后计算校验值。不适用条件：不覆盖已有压缩包或签名。
@@ -119,6 +137,8 @@ def main():
                 if delay == 4:
                     raise
     folder = dest / f"lingshu-{tag}-windows-x64"
+    for program in ("灵枢.exe", "lingshu-mcp.exe"):
+        check_entry(folder / program)
     checksum = sha256((folder / "lingshu-mcp.exe").read_bytes()).hexdigest()
     (folder / "_internal" / "lingshu-mcp.sha256").write_text(checksum, encoding="ascii")
     package(folder)

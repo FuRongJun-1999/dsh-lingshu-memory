@@ -76,20 +76,21 @@ class PairBuckets:
         return tuple(d for d in docs if d.id in ids)
 
 
-def builtins(mode="related", *, filings=None, _projected=False, _buckets=None):
+def builtins(mode="related", *, filings=None, _projected=False, _buckets=None, _whole_words=False):
     """功能名：为三类记忆装配内置检索器。
     适用条件：使用关联、连续匹配或宽泛匹配模式之一。
-    子功能：按模式选定排序办法，为日记、图书馆和联系人登记普通及复核入口。
+    子功能：按模式选定排序办法，为单人格关联查询补整词权重，登记普通及复核入口。
     不适用条件：不按正文加载外部模型，未知模式直接拒绝。
     """
     from .contacts import CONTACTS
     from .diary import DIARY
     from .library import LIBRARY
     from .preference import assess
-    from .term_search import anchored, distinctive, literal
+    from .term_search import anchored, distinctive, literal, word_anchored
 
     check(mode in MATCH_MODES, "match_mode")
-    ranker = {"exact": literal, "related": anchored, "broad": distinctive}[mode]
+    related = word_anchored if _whole_words else anchored
+    ranker = {"exact": literal, "related": related, "broad": distinctive}[mode]
 
     def score(phrase, docs, at):
         """功能名：为当前检索模式核对偏好候选。
@@ -127,7 +128,7 @@ def builtins(mode="related", *, filings=None, _projected=False, _buckets=None):
             or mode == "related"
             and not any(len(t) == 2 for t in words)
         )
-        return mode, bool(filings), timed
+        return mode, bool(filings), timed, _whole_words
 
     registry = Registry(
         tuple(

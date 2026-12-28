@@ -20,7 +20,7 @@ export { confirmAction } from './panel-write.js';
 
 // 功能名：在本机登记原件、试验或更正。
 // 适用条件：使用者选择已启用的部件，正在填写一份材料。
-// 子功能：区分已有原件、会话续接与经历页的事项建议，按来源填写条件，确认后提交。
+// 子功能：区分已有原件、会话续接与经历页的事项建议，说明日期试算范围，确认后提交。
 // 不适用条件：不推断执行人或试验结果，不自动把新试验绑定到任何经历。
 export function mountForm({
   panel,
@@ -138,14 +138,14 @@ export function mountForm({
   <div id="feeling" hidden class="fields pair">${num('emotion', '本人情绪偏差（0 到 1）', previous?.feeling.deviation, 1)}
     ${num('expression', '对外表达（可不填）', previous?.feeling.expression, 1)}</div>
   <div id="promise" hidden class="block"><label>约定期限（东八区）<input type="datetime-local" name="due" value="${h(previous?.card.due?.slice(0, 16))}"></label>
-   <label>也可以试算相对日期<div class="inline"><input name="phrase" maxlength="64" placeholder="例如，明天"><button id="calc-day" type="button" class="btn">查日期</button></div></label><p class="tiny" id="hint"></p></div>
+   <label>也可以试算相对日期<div class="inline"><input name="phrase" maxlength="64" placeholder="例如，明天"><button id="calc-day" type="button" class="btn">查日期</button></div></label><p class="tiny" id="hint" role="status"></p></div>
   ${
     trial || exception
       ? ''
       : `<details class="block" id="evidence"><summary>成立条件与原始依据</summary>
    <p class="tiny" lang="${h(help.language)}">${h(help.parameters.paths)}</p>
    <div id="paths"></div><button type="button" class="btn" id="append-path">${i('plus', 15)}增加一组依据</button>
-   <label class="check"><input type="checkbox" name="unclear" ${previous?.card.complete === false ? 'checked' : ''}>还有依赖没有查清</label></details>`
+   <label class="check"><input type="checkbox" name="unclear" ${previous?.card.complete === false ? 'checked' : ''}>内容或依据还需要核实</label></details>`
   }
   <details id="write-filing" class="block" ${part.filing ? '' : 'hidden'}>
     <summary>${h(help.catalog.edit)} · ${h(help.catalog.moreInfo)}</summary>
@@ -292,12 +292,21 @@ export function mountForm({
     /** 功能名：验收日期建议。适用条件：查询已有结果。子功能：比对表单、类别、序号和说法。不适用条件：不确认期限。 */
     const active = () => form.isConnected && version === hintVersion &&
       f.kind.value === 'promise' && f.phrase.value.trim() === phrase;
+    if (!phrase) {
+      hint.textContent = '请填写一种说法，比如「明天」或「下周五」，也可以直接选上方的约定期限。';
+      return;
+    }
     try {
       const r = await api('hint', { phrase });
       if (!active()) return;
-      hint.textContent = r.options.length
-        ? '候选日期，选择后仍需确认期限。'
-        : '日期不明确，请直接填写。';
+      if (r.options.length) {
+        hint.textContent = r.status === 'approximate'
+          ? '这是估算日期，请核对后再选。' : '候选日期，选择后仍需确认期限。';
+      } else if (r.status === 'outside' || phrase === '今天') {
+        hint.textContent = '超出试算范围。这里只计算从明天起的 366 天，其他日期请直接选上方的约定期限。';
+      } else {
+        hint.textContent = '没能识别日期。试试「明天」「下周五」或「3天后」，也可以直接选上方的约定期限。';
+      }
       for (const val of r.options) {
         const b = document.createElement('button');
         b.type = 'button';
