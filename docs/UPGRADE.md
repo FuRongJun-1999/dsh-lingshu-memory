@@ -1,5 +1,7 @@
 # 灵枢 1.0 的安装、升级和回退
 
+> **1.0.10 本机候选**　首次点 **开始使用**。旧个人记忆点 **从 1.0.9 升级**，程序自动安排备份和回退位置。请先看[当前候选的升级和退回](V4_TRIAL.md#升级和退回)。下文保留历史安装包的核对和故障恢复方法。
+
 [官方门户](https://github.com/FuRongJun-1999/dsh-memory) · [查看已发布版本](https://github.com/FuRongJun-1999/dsh-memory/releases) · [工程项目](https://github.com/FuRongJun-1999/dsh-lingshu-memory)
 
 ## 第一步　确认实际运行的程序

@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 
 from mcp.client.session import ClientSession
+
+from lingshu.adapters.release import VERSION
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from playwright.async_api import async_playwright, expect
 
@@ -108,7 +110,7 @@ async def run(entry, second, page, env):
 
 async def main():
     """功能名：验收解压目录。适用条件：本机提供测试浏览器和 SDK。
-    子功能：自检、复制配置、联调再关闭工作台。不适用条件：不替代独立新手。
+    子功能：自检、核对握手版本、联调再关闭工作台。不适用条件：不替代独立新手。
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
@@ -155,7 +157,8 @@ async def main():
                 assert copied["command"] == entry["command"] and copied["args"][0] == "--instance"
                 assert len(copied["args"]) == 2 and copied["args"][1] != str(root)
                 async with stdio_client(StdioServerParameters(**copied, env=env)) as streams, ClientSession(*streams) as client:
-                    await client.initialize()
+                    accepted = await client.initialize()
+                    assert accepted.serverInfo.version == VERSION and accepted.serverInfo.name == "lingshu"
                     assert len((await client.list_tools()).tools) == 7
                 await page.locator("#rail [data-id=persona]").click()
                 await run(copied, entry, page, env)

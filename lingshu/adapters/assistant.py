@@ -11,7 +11,7 @@ import sys
 
 from ..kernel import Rejected
 from ..kernel.model import check
-from .assistant_document import check_profile, inspect
+from .assistant_document import BEGIN, check_profile, inspect
 from .connection import configuration
 from .durability import _open_local, atomic_write_text, check_directory
 
@@ -153,9 +153,27 @@ def _apply(path, host, action, stamp, root, entry):
     return result
 
 
+def retire(root: Path) -> None:
+    """功能名：回退后移除对应连接。适用条件：用户已确认回退，升级实例已冻结。
+    子功能：仅处理灵枢管理且指向本实例的段，逐端加锁复核。中断可重试。
+    不适用条件：不改其他人格、未标记配置、被改动的条目或其他助手。
+    """
+    check((root / "v4-frozen.json").is_file(), "selection")
+    for host in ("dsh", "codex"):
+        path = _location(host, root)
+        old = _read(path)
+        if not old or BEGIN not in old:
+            continue
+        doc = inspect(host, old)
+        if not doc.managed or doc.entry["args"][-2:] != ["--instance", str(root)]:
+            continue
+        with _locked(path):
+            _save(path, old, doc.base, host)
+
+
 def setup(root: Path, data: dict) -> dict:
     """功能名：从本机工作台连接助手。适用条件：已校验来源的本地交互。
-    子功能：只允许两个宿主和固定动作，回传状态或短期确认凭据。不适用条件：不接收路径、命令、配置正文或权限选项。
+    子功能：限定宿主和动作，拒绝为已冻结的实例接入，返回状态或短期确认凭据。不适用条件：不接收路径、命令、配置正文或权限选项。
     """
     host, action, stamp = data.get("host"), data.get("action"), data.get("stamp")
     change = action in ("switch", "disconnect")
@@ -172,6 +190,8 @@ def setup(root: Path, data: dict) -> dict:
             if not stdio.stdio_server:
                 raise ImportError
         with _locked(path):
+            if action != "disconnect" and os.path.lexists(root / "v4-frozen.json"):
+                return {"state": "unavailable"}
             return _apply(path, host, action, stamp, root, entry)
     except FileExistsError:
         return {"state": "busy"}

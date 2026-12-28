@@ -10,13 +10,14 @@ import tempfile
 import zipfile
 
 HERE = Path(__file__).resolve().parent
-WHEEL = HERE / "lingshu_memory-1.0.9-py3-none-any.whl"
+VERSION = json.loads((HERE / "package.json").read_text(encoding="utf8"))["version"]
+WHEEL = HERE / f"lingshu_memory-{VERSION}-py3-none-any.whl"
 PIN = "__WHEEL_SHA256__"
 
 
 def installed():
     """功能名：核实安装来源。适用条件：由本机受信任的独立虚拟环境启动。
-    子功能：核对发行版本、导入位置和 wheel 中的程序及资源。不适用条件：认证整机或第三方依赖。
+    子功能：核对插件与安装包版本、导入位置和 wheel 中的程序及资源。不适用条件：认证整机或第三方依赖。
     """
     if (
         not sys.flags.isolated
@@ -25,7 +26,7 @@ def installed():
     ):
         raise ValueError
     dist = metadata.distribution("lingshu-memory")
-    if dist.version != "1.0.9" or hashlib.sha256(WHEEL.read_bytes()).hexdigest() != PIN:
+    if dist.version != VERSION or hashlib.sha256(WHEEL.read_bytes()).hexdigest() != PIN:
         raise ValueError
     for package in ("lingshu", "framework"):
         spec = importlib.util.find_spec(package)

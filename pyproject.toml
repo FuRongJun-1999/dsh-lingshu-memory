@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lingshu-memory"
-version = "1.0.9"
-description = "灵枢 1.0 本机版 · 本地记忆画布、日记、图书馆与联系人"
+version = "1.0.10"
+description = "灵枢本机版 · 单人格记忆工作台、标准 MCP 与本机批准"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

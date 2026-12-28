@@ -1,0 +1,171 @@
+"""核对发行身份和启动器自动升级。只使用临时主目录和合成资料。"""
+from datetime import UTC, datetime
+from hashlib import sha256
+from importlib.util import find_spec
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import tomllib
+import unittest
+from unittest.mock import patch
+
+from lingshu.adapters import assistant, transition
+from lingshu.adapters.instance import PROJECT, open_instance
+from lingshu.adapters.journal import local_store
+from lingshu.adapters.release import VERSION
+from lingshu.kernel import Change, Note, Rejected
+from lingshu.persona import Persona
+from scripts import windows_trial
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_candidate_distinct_and_consistent(self):
+        """功能名：拒绝再把单人格程序装成 1.0.9。适用条件：从工程检出运行。
+        子功能：比对安装清单、两个命令行、桌面和插件声明。不适用条件：不代替安装后握手。
+        """
+        from lingshu.desktop import TITLE
+
+        tag = tomllib.loads((ROOT / "pyproject.toml").read_text("utf8"))["project"]["version"]
+        self.assertGreater(tuple(map(int, tag.split(".")[:3])), (1, 0, 9))
+        self.assertEqual(VERSION, tag)
+        self.assertIn(f" {tag} ", TITLE)
+        for module in ("lingshu", "lingshu.persona_mcp"):
+            text = subprocess.check_output([sys.executable, "-X", "utf8", "-B", "-m", module, "--version"],
+                                           cwd=ROOT, encoding="utf8", timeout=30)
+            self.assertEqual(text.strip().split()[-1], tag)
+        manifest = json.loads((ROOT / "scripts/dsh_npm/package.json").read_text("utf8"))
+        self.assertEqual(manifest["version"], tag)
+        self.assertEqual([n for n in manifest["files"] if n.endswith(".whl")],
+                         [f"lingshu_memory-{tag}-py3-none-any.whl"])
+        self.assertIn(tag, (ROOT / "docs/V4_TRIAL.md").read_text("utf8").splitlines()[0])
+
+    def test_bundle_refuses_same_schema_different_build(self):
+        """功能名：防止解压错配。适用条件：同一资料结构的多个程序包。
+        子功能：文件内容全对时仍拒绝旧版号和缺失版本。不适用条件：不验证代码签名。
+        """
+        root = Path(self.enterContext(TemporaryDirectory()))
+        files = {}
+        for name in ("灵枢.exe", "lingshu-mcp.exe", "_internal/lingshu-mcp.sha256", "先读我.txt",
+                     "LICENSE.txt", "_internal/lingshu/studio/index.html", "_internal/lingshu/studio/persona.js"):
+            file = root / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(name.encode())
+            files[name] = sha256(file.read_bytes()).hexdigest()
+        info = dict(format=1, schema=PROJECT, files=files)
+        manifest = root / "_internal/bundle.json"
+        for data in (info, dict(info, version="1.0.9")):
+            manifest.write_text(json.dumps(data), encoding="utf8")
+            self.assertFalse(windows_trial.compatible(root))
+        manifest.write_text(json.dumps(dict(info, version=VERSION)), encoding="utf8")
+        self.assertTrue(windows_trial.compatible(root))
+
+
+class PersonalUpgradeTests(unittest.TestCase):
+    def setUp(self):
+        """功能名：建立旧版样本。适用条件：临时旧目录和空白主目录。
+        子功能：写入一条旧约定，隔离助手和所有升级位置。不适用条件：不遍历日常主目录。
+        """
+        from lingshu.adapters import quick_upgrade
+        self.flow = quick_upgrade
+        self.temp = Path(self.enterContext(TemporaryDirectory(prefix="升级 核对 "))).resolve()
+        self.enterContext(patch.dict(os.environ, {k: str(self.temp / name) for k, name in
+                         (("DSH_HOME", "DSH"), ("CODEX_HOME", "Codex"), ("LOCALAPPDATA", "app"),
+                          ("USERPROFILE", "app"), ("HOME", "app"))}))
+        self.old = self.temp / "1.0.9 资料"
+        self.old.mkdir(mode=0o700)
+        self.source = local_store(self.old, create=True)
+        self.add("first", "集合地点")
+        self.base = self.source.read().dump()
+        self.dest = quick_upgrade.location()
+        self.assertTrue(self.dest.is_relative_to(self.temp))
+
+    def add(self, key, title):
+        """功能名：模拟已提交的旧版记录。适用条件：独立本机账本。
+        子功能：以最新版本为前提追加记录。不适用条件：不修改待审内容。
+        """
+        now = datetime(2026, 1, 1, tzinfo=UTC)
+        note = Note(key, "diary", "message", title, "周三在大厅", "安排", now, "source")
+        self.source.write((Change("add", note=note, utterance="周三来"),),
+                          expected=self.source.read().head, known=now, token=key)
+
+    def prepare(self):
+        """功能名：模拟点选一次旧目录并确认。适用条件：原资料已停止写入。
+        子功能：检查备份及重启时的定位。不适用条件：不能推断未知身份。
+        """
+        self.assertEqual(self.flow.phase(self.dest), "empty")
+        self.flow.prepare(self.old, self.dest, self.flow.review(self.old))
+        self.assertEqual(self.flow.phase(self.dest), "prepared")
+        self.assertEqual(self.flow.selected(self.dest), self.old)
+        self.assertEqual(local_store(self.dest / "original").read().dump(), self.base)
+
+    def test_stop_resume_and_return(self):
+        """功能名：停止后接续升级和回退。适用条件：个人副本。
+        子功能：不再次选目录，检查默认批准、完整快照、冻结和旧格式。不适用条件：不测试旧程序写新格式。
+        """
+        self.prepare()
+        upgrade = self.flow
+        active = transition.activate(upgrade.selected(self.dest), self.dest)["path"]
+        self.assertEqual(upgrade.phase(self.dest), "active")
+        person = Persona(open_instance(active))
+        self.assertEqual(person.dashboard()["mode"], "ask")
+        result = transition.rollback(upgrade.selected(self.dest), self.dest)
+        self.assertEqual(result["replayed"], 0)
+        self.assertEqual(upgrade.phase(self.dest), "cleanup")
+        upgrade.finish(self.dest)
+        self.assertEqual(upgrade.phase(self.dest), "returned")
+        self.assertEqual(local_store(self.dest / "return/previous").read().dump(), self.base)
+        self.assertEqual(self.source.read().dump(), self.base)
+        self.assertTrue((self.dest / "return/complete/journal.json").is_file())
+        with self.assertRaises(Rejected):
+            self.flow.prepare(self.old, self.dest, self.flow.review(self.old))
+
+    def test_source_fork_and_locator_tamper(self):
+        """功能名：检测源分叉及回执损坏。适用条件：已备份，尚未切换。
+        子功能：检查外部写入、替换定位和保留副本。不适用条件：不自动合并历史。
+        """
+        self.prepare()
+        self.add("second", "另一次约定")
+        with self.assertRaisesRegex(Rejected, "history_changed"):
+            transition.activate(self.flow.selected(self.dest), self.dest)
+        self.assertFalse((self.dest / "instance").exists())
+        transition._write(self.dest / "selected.json", {"path": str(self.temp / "elsewhere")})
+        with self.assertRaises((Rejected, OSError)):
+            self.flow.selected(self.dest)
+        self.assertEqual(local_store(self.dest / "original").read().dump(), self.base)
+
+    @unittest.skipUnless(find_spec("mcp") and find_spec("yaml"), "requires both assistant extras")
+    def test_only_retire_upgraded_connection_and_retry(self):
+        """功能名：只撤销本次接入。适用条件：两个助手对应不同人格。
+        子功能：模拟占用、中止、重启及重试。其他设置逐字保留。不适用条件：不接管第三方同名项。
+        """
+        self.prepare()
+        active = transition.activate(self.old, self.dest)["path"]
+        path = self.temp / "DSH/cordis.patch.yml"
+        path.parent.mkdir()
+        initial = "# 既有设置\r\n[]\r\n".encode()
+        path.write_bytes(initial)
+        self.assertEqual(assistant.setup(active, dict(host="dsh", action="connect"))["state"], "ready")
+        other = self.temp / "other"
+        open_instance(other, create=True)
+        assistant.setup(other, dict(host="codex", action="connect"))
+        codex = self.temp / "Codex/config.toml"
+        before = codex.read_bytes()
+        with self.assertRaises(Rejected):
+            self.flow.finish(self.dest)
+        transition.rollback(self.old, self.dest)
+        lock = path.with_suffix(".yml.lock")
+        lock.write_bytes(b"occupied")
+        with self.assertRaises((OSError, Rejected)):
+            self.flow.finish(self.dest)
+        self.assertEqual(self.flow.phase(self.dest), "cleanup")
+        self.assertNotEqual(path.read_bytes(), initial)
+        lock.unlink()
+        self.flow.finish(self.dest)
+        self.assertEqual(self.flow.phase(self.dest), "returned")
+        self.assertEqual(path.read_bytes(), initial)
+        self.assertEqual(codex.read_bytes(), before)

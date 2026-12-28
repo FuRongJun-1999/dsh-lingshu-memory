@@ -171,9 +171,9 @@ def _locked(root, report):
     return ExclusiveFileLock(root / ("journal.lock" if report["kind"] == "personal" else LOCK))
 
 
-def prepare(root: Path, dest: Path, *, reviewed: dict, owner: str):
+def prepare(root: Path, dest: Path, *, reviewed: dict, owner: str, remember: bool = False):
     """功能名：建立独立备份。适用条件：已明确选中一位旧主体和新的升级目录。
-    子功能：核对停写状态，逐件备份，保存复核凭据。不适用条件：不写入源账本或切换任何配置。
+    子功能：核对停写状态，逐件备份，个人快捷流程另存所选位置以便接续。不适用条件：不写入源账本或切换任何配置。
     """
     check(root.is_absolute() and dest.is_absolute() and not dest.anchor.startswith(("//", "\\\\"))
           and not dest.resolve().is_relative_to(root.resolve()) and not os.path.lexists(dest), "selection")
@@ -187,6 +187,9 @@ def prepare(root: Path, dest: Path, *, reviewed: dict, owner: str):
             check(_copy(root, stage/"original") == reviewed["fingerprint"], "history_changed")
             receipt = dict(origin=_origin(root), owner=owner, reviewed=reviewed)
             _write(stage/"upgrade.json", receipt)
+            if remember:
+                check(reviewed["kind"] == "personal", "selection")
+                _write(stage/"selected.json", {"path": str(root)})
             _publish(stage, dest)
     return receipt
 

@@ -9,6 +9,7 @@ from pathlib import Path
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from lingshu.adapters.release import VERSION
 from lingshu.adapters.connection import configuration, default_home
 from lingshu.adapters.instance import open_instance
 from lingshu.kernel import Rejected
@@ -100,22 +101,23 @@ async def serve(persona: Persona) -> None:
             data = dict(status="unavailable")
         return types.CallToolResult(content=[types.TextContent(text=canonical(data))], isError=error)
 
-    server = Server("lingshu", version="1.0.9.dev-v4", on_list_tools=listing, on_call_tool=call)
+    server = Server("lingshu", version=VERSION, on_list_tools=listing, on_call_tool=call)
     async with stdio_server() as streams:
         await server.run(*streams, server.create_initialization_options())
 
 
 def main(argv=None) -> int:
-    """功能名：启动或生成连接配置。适用条件：已选本机目录或显式初始化。
-    子功能：打开唯一实例，按选项输出配置或运行标准流。不适用条件：不打开工作台或签发授权。
+    """功能名：查询版本、启动或生成连接配置。适用条件：已选本机目录或显式初始化。
+    子功能：查版本不打开目录，启动时打开唯一实例、生成配置或运行标准流。不适用条件：不打开工作台或签发授权。
     """
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--instance", type=Path, default=default_home())
+    parser.add_argument("--version", action="version", version=f"lingshu-mcp {VERSION}")
+    parser.add_argument("--instance", type=Path)
     parser.add_argument("--init", action="store_true", help="首次初始化空目录")
     parser.add_argument("--print-config", choices=["mcpServers", "vscode", "toml"])
     opts = parser.parse_args(argv)
     try:
-        store = open_instance(opts.instance.absolute(), create=opts.init)
+        store = open_instance((opts.instance or default_home()).absolute(), create=opts.init)
         if opts.print_config:
             if hasattr(sys.stdout, "reconfigure"):
                 sys.stdout.reconfigure(encoding="utf-8")

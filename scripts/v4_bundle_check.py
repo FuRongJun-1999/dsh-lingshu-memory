@@ -6,19 +6,28 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from lingshu.adapters.instance import PROJECT
-from scripts.v4_windows import ROOT, source_id
+from scripts.v4_windows import ROOT, source_id, version_id
 
 
 def check(zip_path):
     """功能名：核对同版候选。适用条件：完整源码、压缩包与同名校验文件。
-    子功能：拒绝重复路径、错配指南、丢件或代码变化。不适用条件：不能替代发行签名、系统启动或人工审阅。
+    子功能：核对同名摘要或发行清单，拒绝错版、重复路径、错配指南、丢件或代码变化。不适用条件：不能替代发行签名、系统启动或人工审阅。
     """
     digest = sha256(zip_path.read_bytes()).hexdigest()
-    assert zip_path.with_suffix(".sha256").read_text(encoding="utf8").strip() == digest + "  " + zip_path.name
+    tag = version_id()
+    assert zip_path.name == f"lingshu-{tag}-windows-x64.zip"
+    sidecar = zip_path.with_suffix(".sha256")
+    expected = digest + "  " + zip_path.name
+    if sidecar.is_file():
+        assert sidecar.read_text(encoding="utf8").strip() == expected
+    if not sidecar.is_file() or (zip_path.parent / "SHA256SUMS.txt").exists():
+        entries = (zip_path.parent / "SHA256SUMS.txt").read_text("utf-8-sig").splitlines()
+        assert [line for line in entries if line.endswith("  " + zip_path.name)] == [expected]
     with ZipFile(zip_path) as archive:
-        root = "灵枢V4试用/"
+        root = zip_path.stem + "/"
         path = root + "_internal/bundle.json"
         info = json.loads(archive.read(path))
+        assert info["version"] == tag
         assert info["format"] == 1 and info["schema"] == PROJECT and info["source"] == source_id()
         files = info["files"]
         names = archive.namelist()
@@ -32,7 +41,7 @@ def check(zip_path):
         text = (ROOT / "docs/V4_TRIAL.md").read_text(encoding="utf8").split("\n\n[工作任务树]")[0]
         guide = archive.read(root + "先读我.txt").decode("utf-8-sig").replace("\r\n", "\n")
         assert guide == text.replace("**", "").replace("`", "")
-        print("PASS", len(files), "files, guide, license, source", info["source"], "zip", digest)
+        print("PASS", len(files), "files, version", tag, "guide, license, source", info["source"], "zip", digest)
 
 
 if __name__ == "__main__":

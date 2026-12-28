@@ -138,7 +138,7 @@ def extended(page, chat, checkpoint, sample):
 
 def drive(args, folder, host):
     """功能名：创建一次性真实宿主。适用条件：本机已安装 DSH、Node 和浏览器。
-    子功能：通过首页点一次连接，再启动各个全新会话。不适用条件：不读取日常配置和凭据。
+    子功能：从同名版本目录定位程序，通过首页点一次连接，再启动各个全新会话。不适用条件：不读取日常配置和凭据。
     """
     start = monotonic()
 
@@ -152,7 +152,7 @@ def drive(args, folder, host):
     with ZipFile(args.zip) as archive:
         archive.extractall(folder)
     checkpoint("fresh profile, extracted")
-    exe = folder / "灵枢V4试用/lingshu-mcp.exe"
+    exe = folder / args.zip.stem / "lingshu-mcp.exe"
     options = dict(cwd=folder, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     with trial_studio(exe, folder) as (url, home):
         checkpoint("Tk start, default instance")

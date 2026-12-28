@@ -11,6 +11,7 @@ from pathlib import Path
 
 from framework.review_bundle import Budget
 
+from .adapters.release import VERSION
 from .adapters.journal import FileStore
 from .kernel import Engine, Horizon, Query, Rejected, Scope
 from .kernel.ledger import canonical, change_from, compare, loads, sequence
@@ -37,7 +38,7 @@ def parser():
     p = argparse.ArgumentParser(
         prog="lingshu", description="灵枢 1.0 · 本机记忆工作台"
     )
-    p.add_argument("--version", action="version", version="lingshu-memory 1.0.9")
+    p.add_argument("--version", action="version", version=f"lingshu-memory {VERSION}")
     sub = p.add_subparsers(dest="op", required=True)
     skill = sub.add_parser("skill", help="查找、阅读、自检或运行内置知识和技能，无需工作区")
     actions = skill.add_subparsers(dest="verb", required=True)

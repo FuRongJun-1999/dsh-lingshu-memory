@@ -17,7 +17,7 @@ else:
 
 def main():
     """功能名：检查回退。适用条件：仅合成实例及两个独立程序目录。
-    子功能：截断副本资源、错配版本，核对拒绝时的数据和旧程序重连。不适用条件：不覆盖已安装版本。
+    子功能：分别错配程序版号与资料格式、截断资源，核对拒绝时的数据和旧程序重连。不适用条件：不覆盖已安装版本。
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
@@ -50,6 +50,8 @@ def main():
         copytree(good, bad)
         manifest = bad/"_internal/bundle.json"
         version = manifest.read_bytes()
+        manifest.write_text(json.dumps(dict(json.loads(version), version="1.0.9")), encoding="utf8")
+        invoke(bad, 12)
         manifest.write_text(json.dumps(dict(json.loads(version), schema="future")), encoding="utf8")
         invoke(bad, 12)
         manifest.write_bytes(version)
@@ -63,7 +65,7 @@ def main():
         assert fingerprint == {p: sha256(p.read_bytes()).digest() for p in root.rglob("*") if p.is_file()}
         invoke(old, 0)
         assert Persona(open_instance(root)).dashboard() == before
-        print("PASS incompatible schema, mismatched guide, damaged asset, untouched instance, previous program reopened")
+        print("PASS incorrect version, incompatible schema, mismatched guide, damaged asset, untouched instance, previous program reopened")
 
 
 if __name__ == "__main__":

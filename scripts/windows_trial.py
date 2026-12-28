@@ -10,19 +10,21 @@ from importlib.resources import files
 from tempfile import TemporaryDirectory
 
 from lingshu import desktop
+from lingshu.adapters.release import VERSION
 from lingshu.demo import examples
 from lingshu.studio.server import ASSETS
 
 
 def compatible(folder: Path) -> bool:
     """功能名：启动前检查安装件。适用条件：本机构建的单人格试用目录。
-    子功能：比对格式、存储代号、两个程序和资源摘要。不适用条件：不能替代签名验真。
+    子功能：比对包版本、格式、存储代号、两个程序和资源摘要。不适用条件：不能替代签名验真。
     """
     from lingshu.adapters.instance import PROJECT
 
     try:
         metadata = json.loads((folder / "_internal/bundle.json").read_text(encoding="utf8"))
-        if not isinstance(metadata, dict) or metadata.get("format") != 1 or metadata.get("schema") != PROJECT:
+        if (not isinstance(metadata, dict) or metadata.get("format") != 1
+                or metadata.get("version") != VERSION or metadata.get("schema") != PROJECT):
             return False
         contents = metadata.get("files")
         required = {"灵枢.exe", "lingshu-mcp.exe", "_internal/lingshu-mcp.sha256", "先读我.txt", "LICENSE.txt",
@@ -68,9 +70,75 @@ def isolated_studio() -> int:
     return 0
 
 
+def isolated_upgrade() -> int:
+    """功能名：用打包后的实际按钮联验旧版升级和退回。适用条件：只在本进程生成的空白测试目录操作。
+    子功能：等待测试器放入旧版样本，模拟一次文件夹点选和确认，分段供真实助手核对。
+    不适用条件：拒绝外部路径与任意动作，不读日常应用配置或真正打开系统浏览器。
+    """
+    import tkinter as tk
+    from tkinter import filedialog, messagebox
+    from unittest.mock import patch
+
+    def click(shell, label):
+        """功能名：定位并点击唯一按钮。适用条件：真实启动器的当前菜单。
+        子功能：按用户可见名称定位，缺失或重复均报错。不适用条件：不代为编辑配置。
+        """
+        buttons = [button for row in shell.area.winfo_children() for button in row.winfo_children()
+                   if isinstance(button, tk.Button) and button.cget("text") == label]
+        if len(buttons) != 1:
+            raise ValueError("missing button")
+        buttons[0].invoke()
+
+    with TemporaryDirectory(prefix="灵枢 旧版联验 ") as tmp, patch.dict(os.environ, {
+        "LOCALAPPDATA": tmp, "USERPROFILE": tmp, "HOME": tmp, "DSH_HOME": "", "CODEX_HOME": "",
+    }):
+        print(json.dumps(tmp), flush=True)
+        if sys.stdin.readline().strip() != "ready":
+            return 2
+        root = tk.Tk()
+        root.withdraw()
+        shell = desktop.Launcher(root)
+        try:
+            with (patch.object(filedialog, "askdirectory", side_effect=[str(Path(tmp) / "旧个人记忆")]) as pick,
+                  patch.object(messagebox, "askokcancel", side_effect=[True, False, True, False, True]) as confirm,
+                  patch.object(messagebox, "showinfo") as show, patch.object(messagebox, "showerror") as error,
+                  patch.object(desktop.webbrowser, "open", return_value=True) as browser):
+                click(shell, "从 1.0.9 升级")
+                if shell.url or shell.upgrade_state[1] != "prepared":
+                    return 3
+                click(shell, "继续升级")
+                if not shell.url or shell.upgrade_state[1] != "active":
+                    return 4
+                shell.stop()
+                click(shell, "开始使用")
+                if error.called or not shell.url or browser.call_count != 2:
+                    return 5
+                print(shell.url, flush=True)
+                if sys.stdin.readline().strip() != "return":
+                    return 6
+                shell.stop()
+                click(shell, "退回 1.0.9")
+                if shell.upgrade_state[1] != "active" or shell.url:
+                    return 7
+                click(shell, "退回 1.0.9")
+                if (error.called or pick.call_count != 1 or confirm.call_count != 5 or show.call_count != 1
+                        or shell.upgrade_state[1] != "returned" or not shell.url):
+                    return 8
+                shell.stop()
+                click(shell, "打开旧版记忆")
+                if not shell.url or browser.call_count != 4:
+                    return 9
+                print(shell.url, flush=True)
+                sys.stdin.readline()
+        finally:
+            shell.service.stop()
+            root.destroy()
+    return 0
+
+
 def first_use() -> int:
     """功能名：核验首次启动。适用条件：Windows 的临时应用目录。
-    子功能：点击两次开始使用并核对默认权限与同一人格。不适用条件：不启动系统浏览器或访问日常目录。
+    子功能：点击两次开始使用并核对默认权限、同一人格及高级回退。不适用条件：不启动系统浏览器或访问日常目录。
     """
     import tkinter as tk
     from unittest.mock import patch
@@ -105,8 +173,8 @@ def first_use() -> int:
             single.mkdir(mode=0o700)
             local_store(single, create=True)
             plan = Path(folder)/"灵枢升级"
-            button = next(b for b in shell.area.winfo_children()
-                          if isinstance(b, tk.Button) and b.cget("text") == "旧版升级与回退")
+            button = next(b for row in shell.area.winfo_children()
+                          for b in row.winfo_children() if isinstance(b, tk.Button) and b.cget("text") == "其他升级选项")
             with (patch.object(filedialog, "askdirectory", side_effect=[single, folder, single, plan]),
                   patch.object(messagebox, "askyesnocancel", side_effect=[True, True, False]),
                   patch.object(messagebox, "askokcancel", return_value=True),
@@ -172,8 +240,7 @@ def smoke() -> int:
 
 
 if __name__ == "__main__":
-    if (getattr(sys, "frozen", False) and Path(__file__).stem == "windows_trial"
-            and not compatible(Path(sys.executable).parent)):
+    if getattr(sys, "frozen", False) and not compatible(Path(sys.executable).parent):
         if Path(sys.executable).stem == "灵枢" and not sys.argv[1:]:
             import ctypes
             ctypes.windll.user32.MessageBoxW(None, "安装文件缺失或版本不一致。请完整解压到新目录，"
@@ -182,6 +249,8 @@ if __name__ == "__main__":
     if Path(sys.executable).stem == "lingshu-mcp":
         if sys.argv[1:] == ["--v4-test-studio"]:
             raise SystemExit(isolated_studio())
+        if sys.argv[1:] == ["--v4-test-upgrade"]:
+            raise SystemExit(isolated_upgrade())
         from lingshu.persona_mcp import main
         raise SystemExit(main())
     if sys.argv[1:] == ["--v4-self-test"] and sys.platform == "win32":

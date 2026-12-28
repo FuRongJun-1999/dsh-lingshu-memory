@@ -2,7 +2,11 @@
 
 已发布的安装包请查看[官方门户](https://github.com/FuRongJun-1999/dsh-memory)和[升级步骤](UPGRADE.md)。以下历史摘要不能用于验证新版，请按同一版本发布说明里的摘要核对。
 
-## 1.0.6 本机版
+## 1.0.10 本机候选
+
+当前工作树的单人格试用包使用独立的 1.0.10，尚未发布。早期试用构建曾和正式版同为 1.0.9，安装工具可能直接保留旧程序。不要将两种 1.0.9 文件混装或覆盖发布。普通使用者按[试用指南](V4_TRIAL.md)操作即可，以下命令只供维护者使用。Windows 包、两个程序的文件版本、服务握手、离线指南、wheel 与 DSH 兼容包应同版。归档解压后保留版本目录，禁止单独换掉其中一个程序。
+
+## 历史 1.0.6 本机版
 
 先看[发布与验收](RELEASE_NOTES_1.0.6.md)。构建使用提交中的版本号。对于 `1.0.x`，须再明确给出完全相同的 `--local-candidate`，使用 `1.0.x.devN` 时省略该参数。脚本不负责发布或切换宿主。
 
@@ -32,15 +36,15 @@ python -I -X utf8 -B scripts/trial_release.py verify ../dev10-download --manifes
 
 ```sh
 python -m pip install setuptools==84.2.1
-python -I -X utf8 -B scripts/trial_release.py build ../candidate-python --local-candidate 1.0.6
+python -I -X utf8 -B scripts/trial_release.py build ../candidate-python --local-candidate 1.0.10
 ```
 
 ```powershell
-python -m pip install setuptools==84.2.1 pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.11
-python -I -X utf8 -B scripts/trial_release.py build ../candidate-windows --local-candidate 1.0.6 --windows
+python -m pip install setuptools==84.2.1 pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.11 mcp==2.3.0 PyYAML==6.0.3
+python -I -X utf8 -B scripts/trial_release.py build ../candidate-windows --local-candidate 1.0.10 --windows
 ```
 
-脚本从 Git 提交提取打包输入，输出源码包、wheel、build.json 和 SHA256SUMS.txt，打印本次清单摘要。Windows 模式还从同次 wheel 打包，运行程序自检后生成 zip。将本次摘要另行留存，核对新包时换用新目录和新摘要。构建不生成历史中文指南，不上传，不签名，不保证逐字节复现历史程序。`build.json` 的 `commit` 对应工程源码，`channel=local` 仅表示构建目标。另从可信交接渠道取得本次 `SHA256SUMS.txt` 的 SHA-256，用 `python -I -X utf8 -B scripts/trial_release.py verify ../candidate-windows --manifest-sha256 <实际摘要>` 核对整套下载。
+脚本从 Git 提交提取打包输入，输出源码包、wheel、build.json 和 SHA256SUMS.txt，打印本次清单摘要。Windows 模式还从同次 wheel 生成包含桌面、标准 MCP 和离线说明的 `lingshu-1.0.10-windows-x64.zip`，自检并核对服务版本。运行 `python -X utf8 -B -m scripts.v4_bundle_check ../candidate-windows/lingshu-1.0.10-windows-x64.zip` 复核配对及同版源码。在单独目录执行 `python -I -X utf8 -B scripts/stage_dsh_npm.py ../candidate-windows/lingshu_memory-1.0.10-py3-none-any.whl ../candidate-npm` 可准备保留的 DSH 兼容包，禁止混用旧轮子。将本次摘要另行留存，核对新包时换用新目录和新摘要。构建不生成历史中文指南，不上传，不签名，不保证逐字节复现历史程序。`build.json` 的 `commit` 对应工程源码，`channel=local` 仅表示构建目标。另从可信交接渠道取得本次 `SHA256SUMS.txt` 的 SHA-256，用 `python -I -X utf8 -B scripts/trial_release.py verify ../candidate-windows --manifest-sha256 <实际摘要>` 核对整套下载。
 
 ## 构建验收
 
