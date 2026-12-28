@@ -1,5 +1,7 @@
 # 用 Codex 接着做一件事
 
+> 试用版用户在灵枢首页点 **连接 Codex**，再打开 Codex。按[四步指南](V4_TRIAL.md#第一次使用)试记一条。下方是原有只读接入和经验候选箱的说明。
+
 > 请和工作台选用同一目录，参见[统一账本与旧库导入](SINGLE_JOURNAL.md)。
 
 [路线与验收](ROADMAP.md) · [实测记录](CODEX_STUDIO_TESTS.md) · [工作台](MEMORY_STUDIO.md) · [旧影子库](CODEX.md)
