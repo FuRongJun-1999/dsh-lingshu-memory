@@ -1876,6 +1876,10 @@ async function action(a, id, continuation) {
       },
     });
   }
+  if (a === 'approved-person' && data.persona && data.network && !data.paused && !isPast()) {
+    network = { scope: data.config, start:id, direction:'both', requireStart:true };
+    return navigate('network');
+  }
   if (a === 'resume') return openBook({session:id});
   if (a === 'event-item' && data.events && !isPast() && byId.get(id)?.readable && current(byId.get(id))) {
     const selected = byId.get(id);

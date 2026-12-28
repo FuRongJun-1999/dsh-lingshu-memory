@@ -1,5 +1,26 @@
 # V4 逐项实测与接续
 
+## P4.1 P4.3 P7.1 · 门户 #1179 和 #1178 取消申请与建卡
+
+- 版本环境　2026-12-29，Windows，独立新实例。`persona._cancel_pending / _arguments / _prepare / Persona._dispatch / _receipt / decide`、`persona_read.routes`、`persona_mcp.schema / serve`。前端 `persona.js` 的 `personDraft / card / draftEdits / decide / watchApprovals`、`app.action`、`network` 的打开流程。
+- 复跑命令　`python -m unittest discover -s tests -p test_v4_daily.py`、同法 `test_v4_persona.py`、`test_v4_control.py`、`test_v4_mcp.py`。`python -m scripts.v4_daily_dsh NODE DSH --issue 1179` 与 `--issue 1178`，`v4_safety_dsh.connector` 按位置接收工具名。`python -m scripts.v4_daily_browser NODE DSH`，分别核对正确位置、越权取消和人物页。
+- 实测结果　DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1 共 6 组通过，仍为七工具。错放的申请只取消一次，清空草稿并留审计。重复、抢先批准、跨聊天、改工作、停用和已保存均未误撤。新位置只批一次。人物按卡号分开，修改后批准、同名新建、部件关闭、旧联系人均验证。5+10+12+1 项单测通过。0.4 客户端联动 1366 / 390 宽工作台，取消不冲掉另一项的编辑、勾选，单批和多选不会忽略修改。批准后点按钮打开指定同名卡。脚本最初误选侧栏入口，已按可见新按钮复验通过。
+- 未覆盖　只验证合成数据和实际客户端工具调用。无模型决策、人物关系写入、其他聊天待批枚举或日常审批。#308 的状态、日期、回退和说明另验。
+
+## 未通过 P5.1 P7.2 P9.3 P11.2 · 工程 #308 其余三项对照
+
+- 版本环境　Windows 合成目录，工程草稿原有 CLI、日期解析和回退，1.0.10 pack-3 的 MCP 经 DSH 0.4.0-rc.1。
+- 复跑命令　从空目录分别执行 `init --project 读书会测评` 和 `init --project reading_club`，另给 `--workspace`。按 2026-12-29 对比今天、本周一、明天、本周五。升级含一笔旧数据的合成个人库，提交并批准共同与工作各一笔，查部分相关词再回退。
+- 实测结果　中文标识仅报 `scope`，退出 2，合法标识退出 0。日期状态依次为 unresolved、outside、candidate、candidate，原界面前两种共用一句。相关结果两项都没有匹配说明。确认前没有逐项去向，实际带回 0 批、仅新版 2 批、待处理 0 项，旧版副本 1 批、新版完整副本 3 批。
+- 未覆盖　退回原件未见丢失。只核对提示与去向，不测检索性能或算法质量。
+
+## 未通过 P4.3 P5.1 P7.1 P7.2 · 两仓用户反馈对照
+
+- 版本环境　Windows 隔离新实例。官方 1.0.10 pack-3 与前轮工程草稿的本机 Windows 候选各跑一遍，DSH 0.4.0-rc.1 的标准 MCP 客户端。
+- 复跑命令　按门户 #1179、#1178 与工程 #308 第 1 项，先提共同申请，再用申请号调用 `forget`，尝试 `pending_only=true` 和 `remember(part=person)`，持有人切暂停后查 `memory_status` 与 `identity`。
+- 实测结果　两包均只挂载七工具。普通撤回得到 `stale_target`，专用取消参数与人物卡均被拒为 `arguments`，仍有一项待批。暂停后身份请求被挡住，状态只报 `ask` 和人格，缺少暂停字段。
+- 未覆盖　只复现接口缺口，未推定真实模型会选择哪条工具，也不代表旧包有越权。未动日常数据。
+
 ## P8.2 P8.3 P9.3 P10.1 P10.2 P10.3 P10.4 P11.1 P11.2 P11.3 工程五项最终复验
 
 - 版本环境　工程从上一轮草稿 `d8f32c8d` 续做，门户 `5a24be0b`。Windows x64，工程 `b9060c7d`，本地 1.0.10 版本号，Python 3.12.10，构建用 PyInstaller 6.22.3 和 MCP SDK 2.3.0。DSH 0.2.2-rc.5 配 Node 24.18.0，0.3.0-rc.5 与 0.4.0-rc.1 配 Node 24.24.0，Codex CLI 0.177.4，标准 JS SDK。全新临时用户，合成资料。MCP SDK 在 Windows 验证用 2.4.1，Ubuntu 用 2.3.0。

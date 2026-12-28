@@ -1,0 +1,164 @@
+"""使用隔离的 DSH 工具和本机临时工作台，实际操作日常申请和人物页。"""
+from __future__ import annotations
+
+import argparse
+import os
+from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from playwright.sync_api import expect, sync_playwright
+
+from lingshu.adapters.instance import open_instance
+from lingshu.desktop import LocalStudio
+from lingshu.persona import Persona
+from scripts.v4_qa import CPU_BROWSER, trial_studio
+from scripts.v4_safety_dsh import connector
+
+
+def exercise(args, browser, folder, width):
+    """功能名：联动 DSH 与工作台。适用条件：每次运行新建专用目录和两端连接。
+    子功能：检查取消后的自动刷新、保留编辑、人物卡、联系人提示和单次人类决定。
+    不适用条件：只操作本进程创建的合成申请，不读取个人工作台或启动模型。
+    """
+    with ExitStack() as stack:
+        if args.bundle:
+            url, home = stack.enter_context(trial_studio(args.bundle / "lingshu-mcp.exe", folder))
+        else:
+            home = folder
+            stack.enter_context(patch.dict(os.environ, dict(DSH_HOME=str(home / ".dsh"),
+                                                           CODEX_HOME=str(home / ".codex"))))
+            studio = LocalStudio()
+            stack.callback(studio.stop)
+            url = studio.start("new_instance", home / "Lingshu/default")
+        root = home / "Lingshu/default"
+        owner = Persona(open_instance(root))
+        assert not owner.dashboard()["pending"] and not owner.dashboard()["records"]
+        errors = []
+        desk = browser.new_context(viewport={"width": width, "height": 900})
+        stack.callback(desk.close)
+        desk.set_default_timeout(7500)
+        desk.on("weberror", lambda err: errors.append(str(err.error)))
+        page = desk.new_page()
+        page.goto(url)
+        expect(page.locator("[data-v4=ask]")).to_be_disabled()
+
+        def visit(name):
+            """功能名：用导航进入指定页。适用条件：桌面或手机宽度。
+            子功能：窄屏展开侧栏。不适用条件：不用刷新或隐藏命令代替点击。
+            """
+            if width < 800:
+                page.locator("#top [data-action=menu]").click()
+            page.locator(f"#rail [data-id={name}]").click()
+
+        def capture(name):
+            """功能名：检查待批和人物页。适用条件：本次合成内容已显示。
+            子功能：核对脚本异常和溢出，可选保存截图。不适用条件：不截取真实数据。
+            """
+            assert not errors, errors
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
+            if args.output:
+                page.evaluate("window.scrollTo(0, 0)")
+                page.screenshot(path=args.output / f"{name}-{width}.png", full_page=True, animations="disabled")
+
+        visit("inbox")
+        expect(page.locator(".pr-empty")).to_be_visible()
+        cards = page.locator(".pr-card")
+        badge = page.locator("#rail [data-id=inbox] span")
+        with connector(args, root) as call:
+            who = call("identity", task="修补班")["conversation"]
+            wrong = dict(conversation=who, title="集合点", content="古籍室北门", area="common")
+            a = call("remember", **wrong)
+            assert a["status"] == "pending"
+            expect(cards).to_have_count(1)
+            expect(cards).to_contain_text("人格共同")
+            people = dict(conversation=who, part="person", name="沈青", caption="古籍修复师",
+                          aliases=["青师傅", "小沈"], request_id="p")
+            person = call("remember", **people)
+            assert person["status"] == "pending"
+            expect(cards).to_have_count(2)
+            expect(badge).to_have_text("2")
+            draft = cards.filter(has_text="将新建人物卡")
+            for name in ("沈青", "古籍修复师", "青师傅、小沈"):
+                expect(draft).to_contain_text(name)
+            draft.locator("summary").click()
+            draft.locator("[name=caption]").fill("古籍修复与装帧")
+            draft.locator("[name=aliases]").fill("青师傅\n装帧师")
+            draft.locator("input[type=checkbox]").check()
+            assert call("forget", conversation=who, target=a["id"], pending_only=True)["status"] == "cancelled"
+            expect(cards).to_have_count(1)
+            expect(badge).to_have_text("1")
+            expect(draft.locator("[name=caption]")).to_have_value("古籍修复与装帧")
+            expect(draft.locator("input[type=checkbox]")).to_be_checked()
+            draft.locator("[data-v4=accept]").click()
+            expect(draft.locator("[data-v4=edit]")).to_be_focused()
+            assert owner.pending()["count"] == 1
+            page.locator("[data-v4=many]").click()
+            expect(draft.locator("[data-v4=edit]")).to_be_focused()
+            assert owner.pending()["count"] == 1
+            capture("person-edit")
+            draft.locator("[data-v4=edit]").click()
+            expect(cards).to_have_count(0)
+            assert not owner.dashboard()["records"]
+            assert call("remember", **people)["person_id"].startswith("person-")
+            assert call("remember", **dict(wrong, area="work"))["status"] == "pending"
+            expect(cards).to_have_count(1)
+            expect(cards).to_contain_text("工作")
+            expect(cards).not_to_contain_text("人格共同")
+            cards.locator("[data-v4=accept]").click()
+            expect(cards).to_have_count(0)
+            item, = call("recall", conversation=who, query="集合点")["items"]
+            assert item["area"] == "work"
+            assert call("remember", conversation=who, part="contacts", title="沈青", content="周五到访")["status"] == "pending"
+            expect(cards).to_contain_text("不会新建人物卡")
+            cards.locator("[data-v4=deny]").click()
+            expect(cards).to_have_count(0)
+        page.get_by_role("button", name="查看人物卡 · 沈青", exact=True).click()
+        expect(page.locator("#net-inspector h2")).to_have_text("沈青")
+        expect(page.locator("#net-inspector")).to_contain_text("古籍修复与装帧")
+        expect(page.locator("#net-inspector")).to_contain_text("青师傅、装帧师")
+        expect(page.locator("#net-controls [name=start] option")).to_have_count(1)
+        capture("person-network")
+        visit("inbox")
+        with connector(args, root) as call:
+            another = call("remember", **dict(people, caption="第二位修复师", request_id="p2"))
+            assert another["status"] == "pending"
+            expect(cards).to_have_count(1)
+            cards.locator("[data-v4=accept]").click()
+            expect(cards).to_have_count(0)
+            page.get_by_role("button", name="查看人物卡 · 沈青", exact=True).click()
+            expect(page.locator("#net-controls [name=start] option")).to_have_count(2)
+            expect(page.locator("#net-inspector")).to_contain_text("第二位修复师")
+        print(f"PASS {width} #1179 live removal, preserve edits, approve corrected once, #1178 person page and contacts")
+
+
+def main():
+    """功能名：按宽度依次跑日常验收。适用条件：已有 Playwright 和 DSH 客户端。
+    子功能：支持源码或解压候选与独立验收驱动。不适用条件：不用日常宿主或推理服务。
+    """
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("node", type=Path)
+    parser.add_argument("client", type=Path)
+    parser.add_argument("--bundle", type=Path)
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    args.node, args.client = args.node.resolve(strict=True), args.client.resolve(strict=True)
+    if args.bundle:
+        args.bundle = args.bundle.resolve(strict=True)
+    if args.output:
+        args.output.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(args=CPU_BROWSER)
+        try:
+            for width in (1366, 390):
+                with TemporaryDirectory(prefix="日常申请 ") as folder:
+                    exercise(args, browser, Path(folder).resolve(), width)
+        finally:
+            browser.close()
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("验收需要启用断言，请关闭 -O 和 -OO")
+    main()

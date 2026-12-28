@@ -71,11 +71,14 @@ def routes(store, log) -> Mapping[str, Route]:
             if not change.note:
                 continue
             rid = change.note.id
-            if rid.startswith("ai."):
-                check(rid in registry, "integrity")
-                route = Route(*registry[rid])
+            # 人物卡沿用人物页的独立卡号，申请编号在原提交令牌中。
+            origin = (commit.token if change.note.role == "control" and change.note.kind == "person"
+                      and commit.token in registry else rid)
+            if origin.startswith("ai."):
+                check(origin in registry, "integrity")
+                route = Route(*registry[origin])
                 check(route.actor in ("approved", "edited", "automatic"), "integrity")
-                check(route.identifier(rid.split(".")[1]) == rid, "integrity")
+                check(route.identifier(origin.split(".")[1]) == origin, "integrity")
             else:
                 if change.target:
                     prior = result[change.target]

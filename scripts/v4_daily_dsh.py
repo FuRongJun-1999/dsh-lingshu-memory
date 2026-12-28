@@ -1,0 +1,126 @@
+"""通过 DSH 标准客户端串行验收日常操作，仅使用新建的临时人格和合成数据。"""
+from __future__ import annotations
+
+import argparse
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from lingshu.adapters.instance import open_instance
+from lingshu.kernel import Horizon
+from lingshu.persona import Persona
+from lingshu.plugins.network import Network
+from scripts.v4_safety_dsh import connector
+
+
+def cancel(args, root: Path) -> None:
+    """功能名：撤销错放的待批后只批准一次。适用条件：全新临时实例和实际 DSH 客户端。
+    子功能：重放、跨聊天、重提、人工抢先批准、普通撤回和完全访问。不适用条件：不操作日常待办或模型。
+    """
+    owner = Persona(open_instance(root, create=True))
+    with connector(args, root) as call:
+        assert call("memory_status")["mode"] == "ask"
+        who = call("identity", task="修补班")["conversation"]
+        other = call("identity", task="修补班", resume=True)["conversation"]
+        note = dict(conversation=who, title="修补班集合", content="古籍室北门", area="common", request_id="first")
+        a = call("remember", **note)
+        assert a["status"] == "pending"
+        old, = owner.pending("")["pending"]
+        assert old["id"] == a["id"] and old["area"] == "common"
+        assert "pending_only" in call("forget", conversation=who, target=a["id"])["hint"]
+        undo = dict(conversation=who, target=a["id"], pending_only=True, request_id="undo")
+        assert call("forget", **dict(undo, conversation=other))["reason"] == "not_pending"
+        expected = dict(status="cancelled", id=a["id"])
+        assert call("forget", **undo) == call("forget", **undo) == call("remember", **note) == expected
+        assert owner.decide(old["id"], old["stamp"], True) == expected
+        assert owner.pending()["count"] == 0
+        assert call("recall", conversation=who, query=note["title"])["status"] == "unknown"
+        b = call("remember", **dict(note, area="work", request_id="second"))
+        current, = owner.pending("")["pending"]
+        assert current["id"] == b["id"] != a["id"] and current["area"] == "work"
+        assert owner.decide(current["id"], current["stamp"], True)["status"] == "saved"
+        old_cancel = dict(conversation=who, target=b["id"], pending_only=True)
+        assert call("forget", **old_cancel)["reason"] == "not_pending"
+        attempt = call("forget", conversation=who, target=b["id"])
+        assert attempt["status"] == "pending"
+        owner.switch("full", 0)
+        assert call("forget", **old_cancel)["reason"] == "not_pending"
+        assert call("forget", **dict(old_cancel, target=attempt["id"]))["status"] == "cancelled"
+        item, = call("recall", conversation=who, query=note["title"])["items"]
+        assert item["id"] == b["id"] and item["area"] == "work"
+        assert owner.pending()["count"] == 0
+    print("PASS portal #1179 seven tools, cancel/replay, peer denied, approve only B, both decision orders, full guard")
+
+
+def person(args, root: Path) -> None:
+    """功能名：申请真正的人物卡。适用条件：有联系人部件的新实例。
+    子功能：校验审批前后、同名、重试、联系人记录和停用状态。不适用条件：不创建人物关系、不提供查卡权限。
+    """
+    owner = Persona(open_instance(root, create=True))
+
+    def people():
+        """功能名：读取合成人物页。适用条件：仅当前测试实例。
+        子功能：核对正式卡号和字段。不适用条件：不从待批数据推断保存结果。
+        """
+        now = datetime.now(UTC)
+        return Network(owner.engine.snapshot(Horizon(now, now))).people
+
+    with connector(args, root) as call:
+        who = call("identity", task="装裱")["conversation"]
+        data = dict(conversation=who, part="person", name="沈青", caption="古籍修复师", aliases=["青师傅"])
+        assert call("remember", **dict(data, aliases=["沈青"]))["reason"] == "aliases"
+        assert call("remember", **dict(data, caption=who))["reason"] == "private_value"
+        assert call("remember", **dict(data, part="contacts"))["reason"] == "arguments"
+        a = call("remember", **data, request_id="card1")
+        assert a["part"] == "person" and a["status"] == "pending" and not people()
+        row, = owner.pending("")["pending"]
+        assert row["id"] == a["id"] and row["data"]["name"] == "沈青"
+        assert owner.decide(row["id"], row["stamp"], True)["status"] == "saved"
+        receipt = call("remember", **data, request_id="card1")
+        assert receipt["status"] == "saved" and receipt["id"] == a["id"]
+        card = people()[receipt["person_id"]]
+        assert card["name"] == "沈青" and card["caption"] == "古籍修复师" and card["aliases"] == ("青师傅",)
+        assert not owner.dashboard()["records"] and not call("recall", conversation=who, query="沈青")["items"]
+        owner.switch("full", 0)
+        b = call("remember", **dict(data, caption="装订师"), request_id="card2")
+        assert b["status"] == "saved" and b["person_id"] != receipt["person_id"] and len(people()) == 2
+        contact = call("remember", conversation=who, part="contacts", title="沈青", content="古籍修复师")
+        assert contact["part"] == "contacts" and "person_id" not in contact and len(people()) == 2
+        assert len(owner.dashboard()["records"]) == 1
+        _, enabled, version = owner.settings()
+        version = owner.configure(False, ("diary",), version)
+        failure = call("remember", **data)
+        assert failure["reason"] == "disabled" and "联系人" in failure["hint"]
+        owner.configure(False, enabled, version)
+        assert len(people()) == 2
+    print("PASS portal #1178 real cards, aliases, credentials, approval/replay, same name, contacts separate, disabled")
+
+
+def main():
+    """功能名：选择日常复验场景。适用条件：本机已有 Node、DSH 和可选的解压包。
+    子功能：逐项新建合成目录，逐个释放客户端。不适用条件：不加载真实助手配置、模型或外部资料。
+    """
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("node", type=Path)
+    parser.add_argument("client", type=Path)
+    parser.add_argument("--bundle", type=Path)
+    cases = {"1179": cancel, "1178": person}
+    parser.add_argument("--issue", choices=cases)
+    args = parser.parse_args()
+    args.node, args.client = args.node.resolve(strict=True), args.client.resolve(strict=True)
+    if args.bundle:
+        args.bundle = args.bundle.resolve(strict=True)
+    manifest = args.client / "node_modules/@deepseek-ai/dsh-mcp-client/package.json"
+    print("DSH client", json.loads(manifest.read_text(encoding="utf8"))["version"],
+          "bundle" if args.bundle else "source", flush=True)
+    for issue, run in cases.items():
+        if args.issue in (None, issue):
+            with TemporaryDirectory(prefix="daily-") as folder:
+                run(args, Path(folder) / "instance")
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("验收需要启用断言，请关闭 -O 和 -OO")
+    main()

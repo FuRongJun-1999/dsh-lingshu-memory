@@ -92,9 +92,9 @@ def connector(args, root: Path, entry=None, *, refusal=False):
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=folder, encoding="utf8",
                                 env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
-        def call(name, **data):
+        def call(name, /, **data):
             """功能名：发送单次合成请求。适用条件：已挂载客户端。
-            子功能：读取一条 JSON 回执。不适用条件：不主动重试。
+            子功能：工具名按位置传入，允许人物卡使用 name 字段，读取一条 JSON 回执。不适用条件：不主动重试。
             """
             proc.stdin.write(json.dumps([name, data]) + "\n")
             proc.stdin.flush()
