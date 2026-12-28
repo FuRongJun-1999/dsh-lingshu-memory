@@ -271,7 +271,7 @@ class Launcher:
         """
         self.clear()
         for mode, name, hint, action in (
-            ("instance", "我的灵枢", "自动创建记忆。打开后点一下就能连接 DSH 或 Codex。", "开始使用"),
+            ("instance", "我的灵枢", "打开后点选 DSH 或 Codex，记忆更改默认由你批准。", "开始使用"),
             ("open_instance", "打开已有记忆", "选择已有实例。旧版资料可沿用原工作台。", "打开文件夹"),
             ("new_instance", "另一个人格", "在空目录创建独立实例，记忆互不相通。", "新建实例"),
             (

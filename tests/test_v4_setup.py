@@ -95,6 +95,47 @@ class SetupTests(unittest.TestCase):
         self.call("codex", "disconnect", stamp=ready["stamp"])
         self.assertEqual(self.codex.read_bytes(), b"# before\n" + extra)
 
+    def test_codex_native_table_edits(self):
+        """功能名：兼容 Codex 新建其他服务。适用条件：行内表、空表及换行规范化。
+        子功能：模拟宿主新增服务、变换行尾，确认同名保护和断开不影响其他服务。不适用条件：不以文本模拟代替客户端复验。
+        """
+        self.codex.parent.mkdir()
+        for original in ('mcp_servers = {}\n', '\ufeff"mcp_servers" = { old = {command="a"} } # 用户项\n',
+                         'mcp_servers = {old={command="a"}}\n[features]\nplugins = false\n'):
+            with self.subTest(original=original):
+                self.codex.write_bytes(original.encode())
+                ready = self.call("codex")
+                self.assertEqual(ready["state"], "ready")
+                self.assertEqual(self.call("codex", "disconnect", stamp=ready["stamp"])["state"], "available")
+                self.assertEqual(self.codex.read_bytes(), original.encode())
+        self.codex.write_bytes(b'# keep\r\n[features]\r\nplugins = false\r\n')
+        self.call("codex")
+        extra = '\n[mcp_servers.another]\ncommand = "user"\n'
+        text = self.codex.read_text(encoding="utf-8")
+        at = text.index("\n", text.index("args = ")) + 1
+        self.codex.write_bytes((text[:at] + extra + text[at:]).encode())
+        current = self.call("codex", "status")
+        self.assertEqual(current["state"], "ready")
+        self.call("codex", "disconnect", stamp=current["stamp"])
+        self.assertEqual(self.codex.read_bytes(), ('# keep\n[features]\nplugins = false\n' + extra).encode())
+
+    def test_codex_external_remove_and_reconnect(self):
+        """功能名：复原 Codex 主动移除后的接入。适用条件：客户端删除行内表项但保留表前注释。
+        子功能：允许重连，残余位置含其他服务时仍原样保留。不适用条件：不把手动修改程序当作移除。
+        """
+        self.codex.parent.mkdir()
+        base = 'mcp_servers = {other = {command = "keep"}} # 自有\n'
+        self.codex.write_bytes(base.encode())
+        self.assertEqual(self.call("codex")["state"], "ready")
+        marker = self.codex.read_bytes().splitlines(keepends=True)[0]
+        self.codex.write_bytes(marker + base.encode())
+        self.assertEqual(self.call("codex", "status"), {"state": "available"})
+        self.assertEqual(self.codex.read_bytes(), marker + base.encode())
+        ready = self.call("codex")
+        self.assertEqual(ready["state"], "ready")
+        self.call("codex", "disconnect", stamp=ready["stamp"])
+        self.assertEqual(self.codex.read_bytes(), base.encode())
+
     def test_switch_or_repair_requires_current_confirmation(self):
         """功能名：更换人格与升级修复。适用条件：只操作本工具生成的原样服务。
         子功能：确认令牌绑定当前设置，旧页面和旧人格不能误断开。不适用条件：不读写记忆正文。

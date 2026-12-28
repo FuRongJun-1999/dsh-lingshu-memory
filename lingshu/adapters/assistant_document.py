@@ -11,9 +11,8 @@ import tomllib
 CLIENT = "@deepseek-ai/dsh-mcp-client"
 ROW = "lingshu-mcp"
 BEGIN = "# >>> Lingshu MCP v1 "
-END = "# <<< Lingshu MCP"
-BLOCK = re.compile(re.escape(BEGIN) + r"(new|keep|join) ([0-9a-f]{64})(\r?\n)"
-                   + r"(.*?)" + re.escape(END) + r"\3", re.DOTALL)
+BLOCK = re.compile(re.escape(BEGIN) + r"(new|keep|join|inline) ([0-9a-f]{64})(\r?\n)")
+INLINE = re.compile(r"""(?m)^[ \t]*(?:mcp_servers|"mcp_servers"|'mcp_servers')[ \t]*=[ \t]*\{""")
 
 
 def _require(valid):
@@ -116,17 +115,27 @@ def _parse(host, text):
     return entry, at + len(text) - len(body), flow
 
 
-def _payload(host, entry, flow, newline):
+def _payload(host, entry, flow, newline, inline=False):
     """功能名：生成可逆服务片段。适用条件：已核对根节点的设置。
     子功能：支持 TOML、YAML 块序列和行内序列，保持换行风格。不适用条件：不格式化已有内容。
     """
     if host == "codex":
-        lines = ["[mcp_servers.lingshu]", "command = " + json.dumps(entry["command"], ensure_ascii=False),
-                 "args = " + json.dumps(entry["args"], ensure_ascii=False)]
+        command = "command = " + json.dumps(entry["command"], ensure_ascii=False)
+        args = "args = " + json.dumps(entry["args"], ensure_ascii=False)
+        if inline:
+            return "lingshu = { " + command + ", " + args + " }"
+        lines = ["[mcp_servers.lingshu]", command, args]
     else:
         row = json.dumps(_row(entry), ensure_ascii=False)
         lines = [row + "," if flow else "- " + row]
     return newline.join(lines) + newline
+
+
+def _checksum(kind, payload):
+    """功能名：核对受管内容。适用条件：助手保存时可能统一行尾。
+    子功能：仅对受管行计算规范摘要。不适用条件：不认证文件来源。
+    """
+    return sha256((kind + payload.replace("\r\n", "\n")).encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -143,12 +152,22 @@ class Document:
         other, at, flow = _parse(host, text)
         _require(other is None)
         newline = "\r\n" if "\r\n" in text else "\n"
+        if host == "codex":
+            body = text.removeprefix("\ufeff")
+            inline = INLINE.search(body)
+            if inline:
+                # TOML 行内表不能在文件末尾扩展。把服务放在表头，其他键原样保留。
+                payload = _payload(host, entry, flow, newline, inline=True)
+                marker = BEGIN + "inline " + _checksum("inline", payload) + newline
+                comma = "," if tomllib.loads(body).get("mcp_servers") else ""
+                return (text[:len(text)-len(body)] + body[:inline.start()] + marker + inline.group()
+                        + payload + comma + body[inline.end():])
         join = bool(text[:at].removeprefix("\ufeff")) and not text[:at].endswith("\n")
         kind = "join" if join else "new" if self.base is None else "keep"
         payload = _payload(host, entry, flow, newline)
-        digest = sha256((kind + payload).encode()).hexdigest()
+        digest = _checksum(kind, payload)
         marker = BEGIN + kind + " " + digest + newline
-        return text[:at] + (newline if join else "") + marker + payload + END + newline + text[at:]
+        return text[:at] + (newline if join else "") + marker + payload + text[at:]
 
 
 def inspect(host, text):
@@ -158,23 +177,44 @@ def inspect(host, text):
     if text is None:
         return Document(None, None)
     entry, _, flow = _parse(host, text)
-    if BEGIN not in text and END not in text:
+    if BEGIN not in text:
         return Document(text, entry)
     match = BLOCK.search(text)
-    _require(match and entry is not None and text.count(BEGIN) == text.count(END) == 1)
-    kind, digest, newline, payload = match.groups()
-    _require(sha256((kind + payload).encode()).hexdigest() == digest)
+    _require(match and text.count(BEGIN) == 1)
+    kind, digest, newline = match.groups()
+    before = text[:match.start()]
+    _require(not before.removeprefix("\ufeff") or before.endswith(newline))
+    if entry is None and kind == "inline" and host == "codex" and INLINE.match(text, match.end()):
+        # Codex 主动移除行内服务时留下表前注释。仅在重新接入时替换该注释。
+        base = before + text[match.end():]
+        _require(tomllib.loads(base.removeprefix("\ufeff")) == tomllib.loads(text.removeprefix("\ufeff")))
+        return Document(base, None)
     _require(isinstance(entry, dict) and set(entry) == {"command", "args"}
              and isinstance(entry["command"], str) and isinstance(entry["args"], list)
              and all(isinstance(arg, str) for arg in entry["args"]))
-    _require(payload == _payload(host, entry, flow, newline))
-    before = text[:match.start()]
-    _require(not before.removeprefix("\ufeff") or before.endswith(newline))
-    after = text[match.end():]
-    if kind == "join":
+    # 不用文件尾作边界。Codex 保存其他服务时可能会将新表插在尾部注释之前。
+    payload = _payload(host, entry, flow, newline, inline=kind == "inline")
+    _require(_checksum(kind, payload) == digest)
+    at = match.end()
+    if kind == "inline":
+        inline = INLINE.match(text, at)
+        _require(host == "codex" and inline)
+        before += inline.group()
+        at = inline.end()
+    _require(text.startswith(payload, at))
+    after = text[at+len(payload):]
+    if kind == "inline":
+        after = after.removeprefix(",")
+    elif kind == "join":
         _require(before.endswith(newline))
         if not after or flow:
             before = before[:-len(newline)]
     base = before + after
     _require(_parse(host, base)[0] is None)
+    if host == "codex":
+        current = tomllib.loads(text.removeprefix("\ufeff"))
+        remainder = tomllib.loads(base.removeprefix("\ufeff"))
+        current["mcp_servers"].pop("lingshu")
+        remainder.setdefault("mcp_servers", {})
+        _require(current == remainder)
     return Document(None if kind == "new" and not base else base, entry, True)

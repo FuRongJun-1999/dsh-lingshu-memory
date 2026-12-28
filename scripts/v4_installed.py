@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import json
+import re
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -148,7 +149,7 @@ async def main():
                 await page.goto(url)
                 await page.locator("#rail [data-id=connect]").click()
                 await page.locator(".pr-advanced summary").click()
-                await page.wait_for_function("document.querySelector('.pr textarea')?.value")
+                await expect(page.locator(".pr-advanced textarea")).to_have_value(re.compile(r'"mcpServers"'))
                 await page.locator(".pr-card button").click()
                 copied = json.loads(await page.evaluate("window.copied"))["mcpServers"]["lingshu"]
                 assert copied["command"] == entry["command"] and copied["args"][0] == "--instance"

@@ -12,8 +12,10 @@ from time import monotonic, sleep
 import tomllib
 from unittest.mock import patch
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
+import psutil
 
+from lingshu.adapters.assistant import setup
 from lingshu.adapters.connection import configuration
 from lingshu.adapters.instance import open_instance
 from lingshu.desktop import LocalStudio
@@ -23,6 +25,49 @@ if __package__:
     from .v4_qa import CPU_BROWSER, click_assistant, sandbox, trial_studio
 else:
     from v4_qa import CPU_BROWSER, click_assistant, sandbox, trial_studio
+
+def offline(home):
+    """功能名：隔离 Codex 验收。适用条件：本次生成的 Windows 临时目录。
+    子功能：限制插件目录同步和交互，隔离凭据、缓存和工作目录。不适用条件：不修改本机全局设置。
+    """
+    env = sandbox(home)
+    env.update(GIT_ALLOW_PROTOCOL="file", GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1",
+               GIT_CONFIG_GLOBAL=str(home / ".gitconfig"), HTTP_PROXY="http://127.0.0.1:1",
+               HTTPS_PROXY="http://127.0.0.1:1", ALL_PROXY="http://127.0.0.1:1", NO_PROXY="127.0.0.1,localhost")
+    return env
+
+
+def native_edits(executable, tmp):
+    """功能名：验证宿主自己编辑设置后仍能管理连接。适用条件：独立的合成设置，另行验证首次接入。
+    子功能：用 Codex 新建、移除其他条目和灵枢本身，核对复连和保留。不适用条件：不操作用户的服务或运行新增的命令。
+    """
+    samples = ("", "# hello\n[features]\nplugins = false", "mcp_servers = {}\n", "[mcp_servers]\n",
+               "# keep\r\n[features]\r\nplugins = false\r\n", 'mcp_servers = { old = {command="old"} } # keep\n')
+    for i, sample in enumerate(samples):
+        home = tmp.resolve() / str(i)
+        env = offline(home)
+        path = home / ".codex/config.toml"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(sample.encode())
+        root = home / "instance"
+        open_instance(root, create=True)
+        with patch.dict(os.environ, env):
+            assert setup(root, dict(host="codex", action="connect"))["state"] == "ready"
+            for *command, expected in (("add", "another", "--", "example-tool", "--hello", "ready"),
+                                       ("remove", "another", "ready"), ("remove", "lingshu", "available")):
+                subprocess.run([executable, "mcp", *command], cwd=home, env=env, capture_output=True,
+                               check=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                assert setup(root, dict(host="codex", action="status"))["state"] == expected
+            ready = setup(root, dict(host="codex", action="connect"))
+            assert ready["state"] == "ready"
+            assert setup(root, dict(host="codex", action="disconnect", stamp=ready["stamp"]))["state"] == "available"
+            after = tomllib.loads(path.read_text(encoding="utf8")) if path.exists() else {}
+            before = tomllib.loads(sample)
+            after.setdefault("mcp_servers", {})
+            before.setdefault("mcp_servers", {})
+            assert before == after
+    print("PASS native Codex settings edits, reconnect and disconnect x6")
+
 
 def exercise(executable, tmp, bundle=None, fresh=False):
     """功能名：验证 Codex 实际接入。适用条件：已安装可执行程序。
@@ -39,39 +84,61 @@ def exercise(executable, tmp, bundle=None, fresh=False):
             studio = LocalStudio()
             url = studio.start("new_instance", home / "Lingshu/default")
             stack.callback(studio.stop)
-        env = sandbox(home)
-        path = home / ".codex/config.toml"
-        assert not path.exists()
-        if not fresh:
-            secondary = home / "另一人格"
-            open_instance(secondary, create=True)
-            if bundle:
-                other = subprocess.check_output([exe, "--instance", secondary, "--print-config", "toml"],
-                                                cwd=home, env=env, encoding="utf8", timeout=15,
-                                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            else:
-                other = configuration(secondary, "toml")
-            prior = other.replace("[mcp_servers.lingshu]", "[mcp_servers.second]").encode()
-            path.parent.mkdir()
-            path.write_bytes(prior)
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch(args=CPU_BROWSER)
-            try:
-                click_assistant(browser.new_page(), url, "Codex")
-            finally:
-                browser.close()
-        assert not (home / ".dsh").exists()
-        assert fresh or path.read_bytes().startswith(prior)
-        servers = tomllib.loads(path.read_text(encoding="utf-8"))["mcp_servers"]
-        assert set(servers) == ({"lingshu"} if fresh else {"lingshu", "second"})
-        root = home / "Lingshu/default"
-        assert servers["lingshu"]["args"][-2:] == ["--instance", str(root)]
+        connect(executable, url, home, bundle, fresh)
+
+
+def connect(executable, url, home, bundle, fresh, shared=None):
+    """功能名：点击接入后运行客户端。适用条件：隔离的工作台已启动。
+    子功能：复用同一工作台核对另一助手的已批记忆，检查断开后其余设置。不适用条件：不复用助手会话。
+    """
+    exe = bundle.resolve() / "lingshu-mcp.exe" if bundle else None
+    dsh = home / ".dsh/cordis.patch.yml"
+    original = dsh.read_bytes() if shared else None
+    env = offline(home)
+    path = home / ".codex/config.toml"
+    assert not path.exists()
+    if not fresh:
+        secondary = home / "另一人格"
+        open_instance(secondary, create=True)
         if bundle:
-            assert Path(servers["lingshu"]["command"]) == exe
-        verify(executable, home, env, Persona(open_instance(root)), fresh)
+            other = subprocess.check_output([exe, "--instance", secondary, "--print-config", "toml"],
+                                            cwd=home, env=env, encoding="utf8", timeout=15,
+                                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        else:
+            other = configuration(secondary, "toml")
+        prior = other.replace("[mcp_servers.lingshu]", "[mcp_servers.second]").encode()
+        path.parent.mkdir()
+        path.write_bytes(prior)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(args=CPU_BROWSER)
+        try:
+            page = browser.new_page()
+            click_assistant(page, url, "Codex")
+            assert fresh or path.read_bytes().startswith(prior)
+            servers = tomllib.loads(path.read_text(encoding="utf-8"))["mcp_servers"]
+            assert set(servers) == ({"lingshu"} if fresh else {"lingshu", "second"})
+            root = home / "Lingshu/default"
+            assert servers["lingshu"]["args"][-2:] == ["--instance", str(root)]
+            if bundle:
+                assert Path(servers["lingshu"]["command"]) == exe
+            verify(executable, home, env, Persona(open_instance(root)), fresh, shared)
+            page.locator("#rail [data-id=connect]").click()
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.get_by_role("button", name="断开 Codex", exact=True).click()
+            expect(page.get_by_role("button", name="连接 Codex", exact=True)).to_be_enabled()
+            assert not path.exists() if fresh else path.read_bytes() == prior
+            assert dsh.read_bytes() == original if shared else not dsh.parent.exists()
+            if shared:
+                page.once("dialog", lambda dialog: dialog.accept())
+                page.get_by_role("button", name="断开 DSH", exact=True).click()
+                expect(page.get_by_role("button", name="连接 DSH", exact=True)).to_be_enabled()
+                assert not dsh.exists()
+            print("PASS disconnect restored original settings", flush=True)
+        finally:
+            browser.close()
 
 
-def verify(executable, tmp, env, owner, fresh):
+def verify(executable, tmp, env, owner, fresh, shared):
     """功能名：通过 Codex 核对工具。适用条件：临时用户已从工作台点击连接。
     子功能：仅对当前进程关闭遥测并指向不可用的应答地址，核对双线程和可选第二人格。不适用条件：不发起模型轮次。
     """
@@ -139,38 +206,49 @@ def verify(executable, tmp, env, owner, fresh):
         invoke("initialized")
         first = start()
         print("PASS Codex discovery", flush=True)
+        if shared:
+            proof = tool(first, "identity", task="会场")["conversation"]
+            assert tool(first, "recall", conversation=proof, query="雨天")["items"][0]["content"] == shared
+            assert not tool(first, "recall", conversation=proof, query="通行凭证", cross=True)["items"]
+            print("PASS shared persona DSH to Codex, chat-only note withheld", flush=True)
         a = tool(first, "identity", task="庭院")["conversation"]
-        assert tool(first, "remember", conversation=a, title="雨天", content="改到大厅")["status"] == "pending"
-        assert not tool(first, "recall", conversation=a, query="雨天")["items"]
+        assert tool(first, "remember", conversation=a, title="庭院安排", content="改到大厅")["status"] == "pending"
+        assert not tool(first, "recall", conversation=a, query="庭院安排")["items"]
         owner.batch(owner.dashboard()["pending"], True)
-        owner.switch("full", 0)
+        owner.switch("full", owner.dashboard()["revision"])
         assert tool(first, "remember", conversation=a, title="仅本次", content="私有", area="session")["status"] == "saved"
         second = start()
         b = tool(second, "identity", task="庭院")["conversation"]
-        assert tool(second, "recall", conversation=b, query="雨天")["items"][0]["content"] == "改到大厅"
+        assert tool(second, "recall", conversation=b, query="庭院安排")["items"][0]["content"] == "改到大厅"
         assert not tool(second, "recall", conversation=b, query="仅本次", cross=True)["items"]
         c = tool(second, "identity", task="展览")["conversation"]
-        assert not tool(second, "recall", conversation=c, query="雨天")["items"]
-        assert tool(second, "recall", conversation=c, query="雨天", cross=True)["items"][0]["task"] == "庭院"
-        owner.switch("ask", 1)
+        assert not tool(second, "recall", conversation=c, query="庭院安排")["items"]
+        assert tool(second, "recall", conversation=c, query="庭院安排", cross=True)["items"][0]["task"] == "庭院"
+        owner.switch("ask", owner.dashboard()["revision"])
         assert tool(first, "memory_status")["mode"] == "ask"
         assert tool(first, "remember", conversation=a, title="权限收回后", content="仅为待办")["status"] == "pending"
         assert not tool(second, "recall", conversation=b, query="权限收回后")["items"]
         if not fresh:
             other = tool(second, "identity", task="庭院", server="second")["conversation"]
-            assert not tool(second, "recall", conversation=other, query="雨天", cross=True, server="second")["items"]
+            assert not tool(second, "recall", conversation=other, query="庭院安排", cross=True, server="second")["items"]
             assert tool(second, "memory_status", server="second")["persona"] != owner.store.scope.owner
             print("PASS independent persona on second MCP server", flush=True)
         for thread in (first, second):
             invoke("thread/unsubscribe", threadId=thread)
         print("PASS Codex temporary threads x2, approval, switch, scoped recall and cross-read")
     finally:
+        try:
+            children = psutil.Process(proc.pid).children(recursive=True)
+        except psutil.NoSuchProcess:
+            children = []
         proc.stdin.close()
         try:
             proc.wait(timeout=7)
         except subprocess.TimeoutExpired:
             proc.terminate()
             proc.wait(timeout=5)
+        _, live = psutil.wait_procs(children, timeout=30)
+        assert not live, "Codex test subprocess still running"
         collector.join(timeout=2)
         if not collector.is_alive():
             proc.stdout.close()
@@ -181,10 +259,13 @@ if __name__ == "__main__":
     parser.add_argument("codex", type=Path)
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--fresh", action="store_true", help="无旧文件、无第二服务")
+    parser.add_argument("--edits", action="store_true", help="另用合成设置回归 Codex 自身的配置写入")
     args = parser.parse_args()
     tmp = TemporaryDirectory(prefix="灵枢 Codex ")
     try:
         exercise(args.codex, Path(tmp.name), args.bundle, args.fresh)
+        if args.edits:
+            native_edits(args.codex, Path(tmp.name))
     finally:
         for attempt in range(81):
             try:

@@ -225,6 +225,12 @@ def drive(args, folder, host):
                   round(elapsed, 2), "s, synthetic responder")
             if args.extended:
                 extended(page, chat, checkpoint, sample)
+        if args.codex:
+            if __package__:
+                from .v4_codex import connect
+            else:
+                from v4_codex import connect
+            connect(args.codex.resolve(), url, home, exe.parent, True, sample)
 
 
 def main():
@@ -236,7 +242,10 @@ def main():
         parser.add_argument(key, type=lambda p: Path(p).resolve())
     parser.add_argument("--web", action="store_true", help="用空白 DSH 网页确认服务自动加载并发送对话")
     parser.add_argument("--extended", action="store_true", help="接着复核跨工作、私有记忆和撤权")
+    parser.add_argument("--codex", type=Path, help="关闭 DSH 后，用同一实例验证 Codex 接入、共享与断开")
     args = parser.parse_args()
+    if args.codex and not args.extended:
+        parser.error("--codex requires --extended to create a session-only control")
     with TemporaryDirectory(prefix="灵枢 DSH ") as tmp, ThreadingHTTPServer(("127.0.0.1", 0), LocalReply) as host:
         Thread(target=host.serve_forever, daemon=True).start()
         try:

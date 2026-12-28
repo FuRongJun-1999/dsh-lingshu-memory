@@ -44,7 +44,7 @@ function card(row,n) {
 function assistantPanel() {
   return `<section class="pr-setup" aria-label="连接助手">
     <h2>选择你用的助手</h2>
-    <p>点一下就能设置好。两个都连接，就会共享这份记忆。</p>
+    <p>点一下就能设置好。两个助手可以共用一份记忆。</p>
     <div class="pr-assistants">${['dsh','codex'].map(host=>`<div data-assistant="${host}">
       <button type="button" class="btn primary" disabled>正在检查…</button>
       <small role="status"></small></div>`).join('')}</div>
@@ -92,7 +92,7 @@ async function bindAssistants(root, request, active, manage) {
       button.textContent = remove ? `断开 ${name}` : ready ? `✓ ${name} 已设置` :
         state === 'available' ? `连接 ${name}` : change ? `${state === 'moved' ? '更新' : '切换'} ${name} 连接` : `重新检查 ${name}`;
       note.textContent = action === 'disconnect' && state === 'available' ? '已断开。退出并重开助手后生效，记忆仍保留。' :
-        messages[state] || '';
+        action === 'status' && state === 'ready' ? `打开 ${name} 时会自动加载。` : messages[state] || '';
       button.onclick = () => run(next, remove || change ? result.stamp : null);
     };
     await run('status');
