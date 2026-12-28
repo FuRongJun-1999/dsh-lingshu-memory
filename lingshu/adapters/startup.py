@@ -55,8 +55,8 @@ def storage_hint(error: BaseException) -> str | None:
     cause = error.__cause__ if locking else error
     if isinstance(cause, PermissionError):
         if _below_medium():
-            return ("Windows 限制了当前程序写入记忆。请将原压缩包重新解压到桌面的新文件夹，"
-                    "再双击里面的「灵枢.exe」。无需修改权限。")
+            return ("Windows 限制了当前程序写入记忆。无需修改权限。\n"
+                    "请将原压缩包重新解压到桌面的新文件夹，再双击「灵枢.exe」。")
         return "无法读写记忆文件夹。请查看系统是否提示拒绝访问，保留原资料。"
     if locking:
         return "无法读写记忆的锁文件。请保留原文件，不要删除它。"

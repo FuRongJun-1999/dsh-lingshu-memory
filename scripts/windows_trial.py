@@ -7,6 +7,10 @@ from hashlib import sha256
 from datetime import date
 from pathlib import Path
 from importlib.resources import files
+from collections.abc import Iterator
+from contextlib import contextmanager
+from secrets import token_hex
+import shutil
 from tempfile import TemporaryDirectory
 
 from lingshu import desktop
@@ -41,14 +45,32 @@ def compatible(folder: Path) -> bool:
         return False
 
 
-def trial_home(prefix: str) -> TemporaryDirectory:
-    """功能名：在指定的应用数据目录内隔离联验。适用条件：测试进程有绝对的本机应用目录。
-    子功能：显式传入创建位置，拒绝写入时直接失败。不适用条件：不退回程序目录或系统临时目录。
+@contextmanager
+def trial_home(prefix: str) -> Iterator[str]:
+    """功能名：在指定的应用目录内隔离联验。适用条件：已指定绝对的本机目录。
+    子功能：在 Windows 只创建一次，拒绝时立即失败，结束时仅回收本次独占的原目录。
+    不适用条件：不在写入被拒时换目录，其他平台的原有源码练习仍使用系统临时目录。
     """
+    if os.name != "nt" and "LOCALAPPDATA" not in os.environ:
+        with TemporaryDirectory(prefix=prefix) as tmp:
+            yield tmp
+        return
     base = Path(os.environ.get("LOCALAPPDATA", ""))
     if not base.is_absolute() or base.anchor.startswith(("//", "\\\\")):
         raise OSError("需要本机应用数据目录")
-    return TemporaryDirectory(prefix=prefix, dir=base)
+    base = base.resolve(strict=True)
+    folder = base / (prefix + token_hex(8))
+    if folder.parent != base:
+        raise OSError("自检位置不符")
+    # Windows 上临时目录函数可能把拒绝写入误判为重名，反复申请新目录。
+    folder.mkdir(mode=0o700)
+    created = folder.lstat()
+    try:
+        yield str(folder)
+    finally:
+        if folder.resolve(strict=True) != folder or not os.path.samestat(created, folder.lstat()):
+            raise OSError("自检目录已变更")
+        shutil.rmtree(folder)
 
 
 def isolated_studio() -> int:
@@ -154,11 +176,7 @@ def first_use() -> int:
     from unittest.mock import patch
     from lingshu.adapters.connection import configuration
 
-    try:
-        home = trial_home("灵枢 桌面测试 ")
-    except OSError:
-        return 10
-    with home as folder, patch.dict(os.environ, {"LOCALAPPDATA": folder}):
+    with trial_home("灵枢 桌面测试 ") as folder, patch.dict(os.environ, {"LOCALAPPDATA": folder}):
         root = tk.Tk()
         root.withdraw()
         shell = desktop.Launcher(root)
@@ -217,11 +235,7 @@ def smoke() -> int:
         for name in ASSETS:
             if not files("lingshu.studio").joinpath(name).read_bytes():
                 raise RuntimeError("工作台资源缺失")
-        try:
-            temp = trial_home("灵枢 资源自检 ")
-        except OSError:
-            return 10
-        with temp as folder:
+        with trial_home("灵枢 资源自检 ") as folder:
             created = desktop.session_for("create", folder)
             store = created.store
             for index, (known, changes) in enumerate(examples(date(2026, 12, 1))):
@@ -271,6 +285,9 @@ if __name__ == "__main__":
             raise SystemExit(isolated_upgrade())
         from lingshu.persona_mcp import main
         raise SystemExit(main())
-    if sys.argv[1:] == ["--v4-self-test"] and sys.platform == "win32":
-        raise SystemExit(first_use())
-    raise SystemExit(smoke() if sys.argv[1:] == ["--self-test"] else desktop.main())
+    if sys.argv[1:] == ["--self-test"] or (sys.argv[1:] == ["--v4-self-test"] and sys.platform == "win32"):
+        try:
+            raise SystemExit(first_use() if sys.argv[1] == "--v4-self-test" else smoke())
+        except OSError:
+            raise SystemExit(10) from None
+    raise SystemExit(desktop.main())

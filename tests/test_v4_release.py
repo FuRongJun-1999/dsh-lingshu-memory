@@ -60,12 +60,47 @@ class ReleaseTests(unittest.TestCase):
         blocked = root / "blocked"
         blocked.write_bytes(b"fixture")
         with patch.dict(os.environ, {"LOCALAPPDATA": str(blocked)}):
-            with self.assertRaises(OSError):
-                windows_trial.trial_home("桌面测试 ")
+            with self.assertRaises(OSError), windows_trial.trial_home("桌面测试 "):
+                self.fail("不可写目录不能继续自检")
             self.assertEqual(blocked.read_bytes(), b"fixture")
             self.assertEqual(list(root.iterdir()), [blocked])
-        with patch.dict(os.environ, {"LOCALAPPDATA": "relative"}), self.assertRaises(OSError):
-            windows_trial.trial_home("桌面测试 ")
+        with (patch.dict(os.environ, {"LOCALAPPDATA": "relative"}), self.assertRaises(OSError),
+              windows_trial.trial_home("桌面测试 ")):
+            self.fail("相对路径不能继续自检")
+
+    def test_trial_denial_does_not_retry_random_names(self):
+        """功能名：验证受限程序被拒绝写入后立即结束。适用条件：目录存在但系统不允许新建。
+        子功能：模拟 Windows 可写性预判为真而实际创建被拒，核对只申请一次。不适用条件：不改变真实权限。
+        """
+        import os
+        from unittest.mock import patch
+        from scripts import windows_trial
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        with (patch.dict(os.environ, {"LOCALAPPDATA": str(root)}), patch("tempfile.TMP_MAX", 3),
+              patch("os.mkdir", side_effect=PermissionError(13, "denied")) as attempt,
+              self.assertRaises(PermissionError), windows_trial.trial_home("联验 ")):
+            self.fail("拒绝时不能打开工作台")
+        self.assertEqual(attempt.call_count, 1)
+        self.assertEqual(list(root.iterdir()), [])
+
+    def test_trial_cleanup_checks_directory_identity(self):
+        """功能名：防止回收位置已变化的联验目录。适用条件：合成实例和模拟的文件标识变化。
+        子功能：核对越界名称被拒，回收前标识不符时保留文件。不适用条件：不操作真实的重定向路径。
+        """
+        import os
+        from unittest.mock import patch
+        from scripts import windows_trial
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        with patch.dict(os.environ, {"LOCALAPPDATA": str(root)}):
+            with self.assertRaises(OSError), windows_trial.trial_home("../意外的目录"):
+                self.fail("不应在测试根目录外创建文件")
+            with (patch("os.path.samestat", return_value=False), self.assertRaises(OSError),
+                  windows_trial.trial_home("临时联验 ") as tmp):
+                marker = Path(tmp) / "marker"
+                marker.write_bytes(b"fixture")
+            self.assertEqual(marker.read_bytes(), b"fixture")
 
     def test_build_refuses_stale_inputs(self):
         """功能名：阻止任何一种构建混入旧文件。适用条件：使用提交中的真实输入逐件制造版本错配。
