@@ -299,3 +299,15 @@
 - 复跑命令　在该解释器自身的依赖目录安装项目声明的 MCP 可选依赖。先用 `python -I -c "from mcp.server.lowlevel import Server"` 确认隔离启动可导入，再运行 `python -X utf8 -B -m unittest discover -s tests -p 'test_v4*.py' -v`。对照组只把 SDK 放在 `PYTHONPATH`，用有无 `-I` 的解释器分别检查 `importlib.util.find_spec("mcp")`。
 - 实测结果　最初未装 SDK，38 项通过、1 项跳过。只放到 `PYTHONPATH` 时，父进程能找到 SDK，隔离子进程找不到，`test_v4_mcp.MCPTests.test_wire` 报连接关闭。改用临时解释器自己的依赖目录后，两次完整复跑均为 39/39，分别用时 17.275 和 16.550 秒。另跑 5 项平台补测均通过。保持原来的隔离参数，未修改工程代码。
 - 未覆盖　这里是标准流协议和配置等价性补测，未在 Ubuntu 运行 Windows 安装件。临时解释器记录有依赖的取消参数弃用提醒和合成测试目录的明文权限提示。
+
+### 发布前复核与版本冲突
+
+**2026-12-28，公开发包仍为 `BLOCK`。** 隔离试用的范围是独立 Windows 包和分开的测试环境。两份 Python wheel 不能用同一个版本号交付。门户指南见[草稿 PR #1176](https://github.com/FuRongJun-1999/dsh-memory/pull/1176) 的 `bd1ded91`。未执行版本变更、发布、日常切换或真实资料迁移。
+
+- 正式版来自[门户 1.0.9](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.0.9)，工程提交 `b415e94`。试用件的代码来自 `a58a852`，复核基线为 `b7f7393`。两份 wheel 同名 `lingshu_memory-1.0.9-py3-none-any.whl`，SHA-256 分别以 `a5b50f42` 和 `c2ba5f2a` 开头。两个启动页分别标注「本机版」与「单人格试用版」。
+- 在两个全新 Windows 虚拟环境用 Python 3.12.10、pip 25.0.1，按相反顺序依次执行 `python -I -m pip install --no-index --no-deps <wheel>`。第二次均返回 0，报告同版已安装。`python -I -B -m lingshu --version` 两边均显示 1.0.9。用 `importlib.metadata.distribution("lingshu-memory").entry_points` 和 `importlib.util.find_spec("lingshu.persona_mcp")` 核对，原来没有的 `lingshu-mcp` 仍缺失，反向安装也未退回。
+- 两个独立环境分别装对应 wheel 和 MCP 2.4.1，两侧均按图解完成日记写入、重开、改期、核对两版原文和旧只读 MCP 实连，试用版另通过 `test_v4_mcp.MCPTests.test_wire`。门户正式版 npm 在隔离 DSH 0.2.2-rc.5 和 0.3.0-rc.5 均通过自检，保持禁用。试用版走标准 MCP。
+- 公开交付前需选定独立版本，统一包元数据、程序标识、依赖和下载说明，重建后验收全新安装、从正式版升级和退回。保持原环境和完整备份，保留发布确认。
+- 再用 1.0.9 的原始 40 个对照模块核对正式版和本候选，各 540 项通过、3 项平台跳过，在 Ubuntu 补过。工程起点 `fe10db8` 的用例数见上表。原工作台浏览器 183 项通过。正式版合成副本升级后，旧程序能打开 `return/previous` 并读回可兼容变更。私有和待批内容在 `return/complete` 保留。
+- 沿用 `scripts.v4_scale` 的数据和查询，另加入正式版 wheel 引擎，逐档串行，五次热查取中位数。一万条正式版 / 单人格为 10.97 / 19.70 毫秒，十万条为 16.76 / 36.05 毫秒，十万条首查为 8.30 / 9.27 秒。十万条超出旧版默认容量，旧引擎对照显式指定 64 MiB。DSH 原文、隔离和损坏拒绝通过。保留耗时差异，不把引擎读数解释为用户对话耗时。
+- 新开两个空白 DSH 网页环境，按试用包读书会示例从解压到换窗查回原文为 13.28 和 12.89 秒。需填写四个通用 MCP 栏位。提前停留在审批页时，新申请到达后 1.5 秒仍未显示，重新选择「待我批准」即可看到。使用固定协议应答和模拟剪贴板，无真人计时或模型推理。

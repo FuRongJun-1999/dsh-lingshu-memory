@@ -1,6 +1,8 @@
 # 灵枢记忆 · 1.0 工程开发仓库
 
-单人格改造开工先读 [工作任务树](docs/V4_TASKS.md) 和 [验收记录](docs/V4_CHECKS.md)。[本机试用指南](docs/V4_TRIAL.md) 仅适用于 V4 候选包，正式版下载和既有资料暂沿用下方说明。
+**第一次使用**　从门户[安装正式版 1.0.9](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/INSTALL.md#先确认包的用途)。如果拿到独立的 **单人格试用版**，打开 **灵枢.exe**，点 **开始使用**，按 [V4 试用指南](docs/V4_TRIAL.md) 连接。两种程序都可能显示 `1.0.9`，请分目录解压，勿混装。
+
+继续开发前先读 [工作任务树](docs/V4_TASKS.md) 和 [验收记录](docs/V4_CHECKS.md)。
 
 **[官方门户与下载](https://github.com/FuRongJun-1999/dsh-memory)** · [安装、升级和回退](docs/UPGRADE.md) · [当前架构](docs/ARCHITECTURE_1.0.md) · [提交改进](CONTRIBUTING.md)
 

@@ -221,7 +221,7 @@ python -m lingshu context --workspace ../my-notes --event 周报交接 --require
 
 ### 存储回执怎样复查
 
-工作台 `FileStore` 通过同目录文件替换保存账本。旧影子库的审计使用 [`append_line_durable`](../lingshu/adapters/durability.py) 追加行，两者共用本机锁。写入者持锁时，系统一次只写入部分字节就继续写剩余内容。没有写入进展时必须停止并报告异常。部分字节可能已经到达磁盘，先核对历史，不能把失败解释成未写入。旧库的 [`PayloadFreeAuditLog.append`](../shadow_runtime/audit.py) 逐行复核历史并查重。发现相同交易还要继续核对后面的记录，历史完整且本次字段符合读回约定，才能复用回执或追加。只保留当前行、状态和首个匹配，仍需扫描全文件，单行本身的大小也会影响内存消耗。进程内的路径索引只保留有实例持有的锁，磁盘上的锁文件仍然保留。
+工作台 `FileStore` 通过同目录文件替换保存账本。旧影子库的审计使用 [`append_line_durable`](../lingshu/adapters/durability.py) 追加行，两者共用本机锁。写入者持锁时，系统一次只写入部分字节就继续写剩余内容。没有写入进展时必须停止并报告异常。部分字节可能已经到达磁盘，先核对历史，不能把失败解释成未写入。旧库的 [`PayloadFreeAuditLog.append`](https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/823efd2bd1783814469f0f223b1eb9eb9862acc8/shadow_runtime/audit.py#L109) 逐行复核历史并查重。发现相同交易还要继续核对后面的记录，历史完整且本次字段符合读回约定，才能复用回执或追加。只保留当前行、状态和首个匹配，仍需扫描全文件，单行本身的大小也会影响内存消耗。进程内的路径索引只保留有实例持有的锁，磁盘上的锁文件仍然保留。
 
 **验证方式**　从源码根目录运行 `python -X utf8 -B -m unittest discover -s tests -p test_storage_contract.py`。以临时账本验证短写、无进展、重复提交、无效字段、锁回收和 `View.lost`。另运行 `python -X utf8 -B -m unittest discover -s tests -p test_lingshu_kernel.py` 核对 `Ledger.append`、`Engine.submit`、`search` 和 `bundle` 的版本、条件与预算边界。
 
