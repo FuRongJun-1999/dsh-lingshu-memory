@@ -36,11 +36,14 @@ async def run(entry, second, page, env):
 
     async def reject(name, why, **data):
         """功能名：核验明确拒绝。适用条件：隔离的标准客户端。
-        子功能：同时检查协议错误标志和业务原因。不适用条件：不把断开当作拒绝。
+        子功能：核对错误标志、业务原因和暂停时的恢复提示。不适用条件：不把断开当作拒绝。
         """
         result = await client.call_tool(name, data)
         assert result.is_error
-        assert json.loads(result.content[0].text) == dict(status="rejected", reason=why)
+        expected = dict(status="rejected", reason=why)
+        if why == "paused":
+            expected["hint"] = "灵枢记忆已暂停。请告知用户，恢复前不要重试读写。"
+        assert json.loads(result.content[0].text) == expected
 
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
         await client.initialize()
@@ -79,11 +82,13 @@ async def run(entry, second, page, env):
         pause = page.locator("[data-action=pause]")
         await pause.click()
         await expect(pause).to_contain_text("恢复记忆")
+        assert await call("memory_status") == dict(mode="ask", persona=first_id, paused=True)
         await reject("identity", "paused", task="新工作")
         await reject("recall", "paused", conversation=handle, query="雨天约定")
         await reject("remember", "paused", conversation=handle, title="暂停", content="禁止写入")
         await pause.click()
         await expect(pause).to_contain_text("暂停记忆")
+        assert await call("memory_status") == dict(mode="ask", persona=first_id, paused=False)
         diary = page.locator("[data-enable=diary]")
         for enabled in (False, True):
             previous = await diary.element_handle()

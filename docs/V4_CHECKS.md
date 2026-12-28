@@ -1,5 +1,26 @@
 # V4 逐项实测与接续
 
+## 未通过 P5.2 P7.1 · 专用测试目录和单项编辑操作
+
+- 版本环境　工程 `236aa936`，Windows 本地中间包、DSH 0.4.0-rc.1 与非特权 Ubuntu 22.04 的 Python 3.11、MCP SDK 2.3.0。
+- 复跑命令　`python -B scripts/check_all.py`，`python -B -m unittest discover -s tests -p "test_v4*.py"`。分别在自建 0755、0700 空目录用 `init --project reading_club` 建库，再用不同的合法项目名执行 status。打开两条申请，编辑其中一条并查看「修改后批准」。
+- 实测结果　Windows 1948 项跳过 5 项，封存 504 项跳过 13 项，跳过项在 Ubuntu 补齐。Ubuntu 另跑 V4 共 100 项，99 项通过。`test_cli_scope_guidance` 中 0755 目录的权限提醒与 scope 错误同时写到标准错误，整串不再是单一 JSON。0700 目录只有原错误，两个目录均正确返回 2。人物卡改过后提醒需要还原，但找不到「还原修改」按钮。
+- 未覆盖　Windows 测试通过不代替 Linux。需要保留原权限提醒和原错误断言，在独立目录复测。还原操作不得代替批准或拒绝。
+
+## P5.2 · 标准客户端暂停与恢复复验
+
+- 版本环境　同一 Windows 候选包、同一 SDK。`scripts.v4_installed.run / reject` 调整联验预期，交付程序没有改动。
+- 复跑命令　`python -X utf8 -B -m scripts.v4_installed 解压目录`，从临时新目录重新执行全部步骤。
+- 实测结果　暂停前后核对同一人格编号、权限和 `paused` 真值。暂停后 identity、recall、remember 均带协议错误标志，完整回执精确等于 rejected、paused 与中文提示。恢复后状态复原。部件停用仍按原拒绝回执检查，恢复后查到原记录。重连、跨工作、切换权限、另一人格凭据拒绝及新人格无旧内容均通过。
+- 未覆盖　使用标准客户端和模拟资料，不覆盖所有第三方客户端的展示差异。
+
+## 未通过 P5.2 · 标准客户端暂停回执对照
+
+- 版本环境　Windows，Python MCP SDK 2.4.1。`38dad57c` 本地候选配工程 `236aa936` 联验脚本。
+- 复跑命令　`python -X utf8 -B -m scripts.v4_installed 解压目录`。
+- 实测结果　暂停后对 identity 的调用已带协议错误标志，但旧脚本把回执固定为两个字段。新增中文提示后字典精确比较失败。到此停止，未把后续步骤算作通过。
+- 未覆盖　待在保留完整回执校验的情况下复跑暂停、恢复、部件停用及独立人格。
+
 ## P4.1 P4.3 P5.1 P7.1 P7.2 P8.3 P9.3 · 三版 DSH 实际聊天和升级往返
 
 - 版本环境　2026-12-29。工程 `38dad57c`，本地 1.0.10 Windows 候选，ZIP SHA-256 `f9d3bd3c11be32b460a4d1766bf14cb1cc8169ed95d19d9e1eb0dd6e074d7ddd`。DSH 0.2.2-rc.5 用 Node 24.18.0，0.3.0-rc.5 与 0.4.0-rc.1 用 Node 24.24.0。独立新用户目录，合成资料。
