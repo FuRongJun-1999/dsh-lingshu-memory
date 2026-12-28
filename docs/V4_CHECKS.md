@@ -1,5 +1,12 @@
 # V4 逐项实测与接续
 
+## P5.2 P7.1 · 权限提醒和还原编辑复验
+
+- 版本环境　工程 `718ad94d`、门户 `92eedd91`。Windows 的 Python 3.12 和非特权 Ubuntu 22.04 的 Python 3.11，DSH 0.4.0-rc.1，独立工作台。
+- 复跑命令　`test_v4_daily.DailyTests.test_cli_scope_guidance` 在专用目录精确比对 JSON。运行 `python -B -m unittest discover -s tests -p "test_v4*.py"` 和 `test_trial_safeguards.Safeguards.test_posix_permissions_are_advisory`。`python -B -m scripts.v4_daily_browser NODE DSH` 的 `exercise` 对照改前包与改后源码，核对 `persona.js` 的 `editActions / draftChanged / decide / watchApprovals`。
+- 实测结果　Windows 日常 10 项，Ubuntu V4 共 100 项及另补的 5 项全部通过。只给测试夹具新建的专用子目录指定 0700，原权限提醒未修改。重核来源清单 282 项中仅一个测试文件变化，22 个隔离检查、3 个演示和判定无变化。DSH 的 1366 和 390 宽均可在修改后点击「还原修改」。姓名、备注、别名、题文分别回到原申请，勾选和另一条正在编辑的内容保留。两条申请都未被批准或拒绝。随后取消错放项，编辑后批准仍可打开指定人物卡。
+- 未覆盖　不改真实资料目录权限。还原仅限当前页面上尚未提交的字段，不可撤销已经提交的决定。包内实测另记。
+
 ## 未通过 P5.2 P7.1 · 专用测试目录和单项编辑操作
 
 - 版本环境　工程 `236aa936`，Windows 本地中间包、DSH 0.4.0-rc.1 与非特权 Ubuntu 22.04 的 Python 3.11、MCP SDK 2.3.0。

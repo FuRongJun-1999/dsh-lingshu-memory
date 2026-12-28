@@ -499,7 +499,7 @@
     "tests/test_unified_actions.py": "604e6b2d89367e0c4d08a949a0d480ad4f6946ad7fd68986b01d5265042937ea",
     "tests/test_unified_read.py": "00ac068d6f5c90414862e0d3b903cf4f5243eacd13244a0adf4fc4a4e1cc1d51",
     "tests/test_v4_control.py": "9d3b5b4ad64c48a8b7a37e1ddb3202b54da7ceacb737014f53d6b97c8a64dc01",
-    "tests/test_v4_daily.py": "5614c18ea85be7e823807e7d91e1ec865168dc0a4d5b126e9227256382ef98ee",
+    "tests/test_v4_daily.py": "0ce99cb64267df16e6dd2fb778ea54ba28b1b4a27a3fd4e582ff9ef08f53c75e",
     "tests/test_v4_identity.py": "789b3ccd08a1577d4c26e4b8e32de4eb75b9b7afb4102447cf6029b14adf27a2",
     "tests/test_v4_instance.py": "71515c2ccf6e153e625331a9753d3bc89cc501069393934a9c561e6085156d56",
     "tests/test_v4_mcp.py": "dfb966b9682ecbdb98196358dcdd236c5d28dfee8688d7ba434551d9af2c1468",
