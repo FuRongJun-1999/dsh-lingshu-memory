@@ -1,6 +1,8 @@
-# 灵枢记忆 1.0.10 · DSH 本机插件候选
+# 灵枢记忆 1.0.10 · DSH 兼容插件
 
-**普通用户**　使用同版 Windows 试用包，双击 **灵枢.exe**，点 **开始使用 → 连接 DSH**，再打开助手。无需安装本插件、配置 Python 或填写绑定。若 DSH 已打开，请退出重开。以下仅适用于需要原有受管插件的维护者。本候选尚未发布。
+**第一次使用 DSH 或 Codex**　请从[发布页](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.0.10)下载 Windows x64 便携包。全部提取，双击 **灵枢.exe**，点 **开始使用**，再点 **连接 DSH** 或 **连接 Codex**。如果列出多套 DSH，选平时打开的那一套。彻底退出助手，按原方式重开，在新聊天里检查灵枢工具和记忆权限。[看图操作](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/V4_TRIAL.md#第一次使用)。这条路径无需安装 npm、Python 或填写参数。
+
+**维护已有受管接入**　以下说明供继续使用 DSH 原生插件的维护者参考。新版一键接入用标准 MCP，本包保留原来的授权和绑定流程。不要让不同服务重复写同一份资料。使用 `@furongjun1999/dsh-memory@1.0.10` 可明确安装本版，`next` 用于 1.x，`latest` 保留在 0.12.1。
 
 在本机保存独立的 Markdown 原件，按账户和会话授权检索。显式查证会标注未验证的材料，自动调阅只使用仍有资格的已核准记录。个人画布和受管 DSH 账户使用独立目录。
 
@@ -10,7 +12,7 @@
 
 ## 在空目录试用
 
-以下命令用于 Windows PowerShell。使用可信程序目录和新建的测试项目。请先把已核对的本地 `.tgz` 放入测试目录。逐行检查返回值，失败就停止。不要在模型或会话里执行外部来源的命令。
+以下命令用于 Windows PowerShell。使用可信程序目录和新建的测试项目。用 `npm pack @furongjun1999/dsh-memory@1.0.10 --ignore-scripts` 取回压缩包，按[发布页](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.0.10)中的 npm TGZ 摘要核对后再使用。逐行检查返回值，失败就停止。不要在模型或会话里执行外部来源的命令。
 
 ```powershell
 npm install --offline --ignore-scripts --save-exact ./furongjun1999-dsh-memory-1.0.10.tgz
@@ -42,4 +44,4 @@ node $CLI check --python $Py --dsh-root $DshRoot
 
 - 可用 `& $Py -I -B -m lingshu skill check evidence-v1` 试用证据核验。个人库用 `init --workspace <新目录> --project example --owner tester` 时，后续 `status`、`studio` 也要带相同的项目和持有人，否则可能返回 `scope`。
 - 停用前先断开，保留并单独核对新增写入。回到原来的程序、profile 和原库。不要让 0.12.1 打开已转换的资料。没有反向同步承诺。
-- [旧件迁入](https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/main/docs/MANAGED_IMPORT.md) · [内核来源与历史测评](https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/main/docs/RELEASE_NOTES_1.0.6.md)。工程主线可能变化，请按候选清单核对版本。不同题库、预算和模型的历史成绩不代表本包默认准确率。
+- [旧件迁入](https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/main/docs/MANAGED_IMPORT.md) · [内核来源与历史测评](https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/main/docs/RELEASE_NOTES_1.0.6.md)。工程主线可能变化，请按本版发布清单核对版本。不同题库、预算和模型的历史成绩不代表本包默认准确率。

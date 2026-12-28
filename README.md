@@ -1,6 +1,10 @@
-# 灵枢记忆 · 1.0.10 本机候选
+# 灵枢记忆 · 1.0.10 单人格本机版
 
-**1.0.10 尚未发布。** 已有 Windows 试用包时，将原压缩包完整解压到桌面的新文件夹，打开 **灵枢.exe**，点 **开始使用 → 连接 DSH** 或 **连接 Codex**。有多套 DSH 时选平时打开的那套，看到 **修复 DSH 连接** 可点一下并确认。重开助手，在新对话里检查灵枢工具。[四步试用](docs/V4_TRIAL.md#第一次使用) · [从 1.0.9 升级和退回](docs/V4_TRIAL.md#升级和退回) · [下载已发布的 1.0.9](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/INSTALL.md#先确认包的用途)。两个版本请分别解压。
+[下载 Windows x64 便携包](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.0.10/lingshu-1.0.10-windows-x64.zip) · [首次使用](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/V4_TRIAL.md#第一次使用) · [升级或退回 1.0.9](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/V4_TRIAL.md#升级和退回) · [发布文件与校验值](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.0.10)
+
+把 ZIP **全部提取**到桌面的新文件夹，双击 **灵枢.exe**，点 **开始使用**，再点 **连接 DSH** 或 **连接 Codex**。有多套 DSH 时选平时使用的那套。彻底退出助手并重新打开，新建聊天检查灵枢工具和记忆权限。默认 **人类批准**。无需安装 npm、Python 或手工填写连接参数。
+
+本次分发与人工复测的 pack-3 完全相同。启动窗口仍显示「单人格试用版」，包内「先读我」保留构建时的说明。请按[本版说明](docs/RELEASE_NOTES_1.0.10.md)确认文件和功能边界。已在使用同一份 pack-3 时不用重装。
 
 继续开发前先读 [工作任务树](docs/V4_TASKS.md) 和 [验收记录](docs/V4_CHECKS.md)。
 
