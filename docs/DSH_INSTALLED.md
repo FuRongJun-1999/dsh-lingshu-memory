@@ -4,7 +4,7 @@
 
 适用于在独立环境里核对受管记忆的读写、主动调阅与人工复核。需要已签发的账户和能认证当前智能体的宿主。自检自建临时账户，不需要提供真实资料。全程保留旧库和日常配置。
 
-## 1.0.8 的宿主范围
+## 1.0.9 与 1.0.10 受管兼容插件的宿主范围
 
 | DSH | Node | 接入方式 |
 | --- | --- | --- |
@@ -23,10 +23,46 @@
 $Out = Join-Path ([IO.Path]::GetTempPath()) ("lingshu-pack-" + [guid]::NewGuid())
 python -m pip wheel --no-deps --wheel-dir $Out .
 if ($LASTEXITCODE -ne 0) { throw "wheel 构建失败" }
-python -I -X utf8 -B scripts/stage_dsh_npm.py "$Out/lingshu_memory-1.0.8-py3-none-any.whl" "$Out/plugin"
+python -I -X utf8 -B scripts/stage_dsh_npm.py "$Out/lingshu_memory-1.0.10-py3-none-any.whl" "$Out/plugin"
 if ($LASTEXITCODE -ne 0) { throw "源码与安装包核对失败" }
 npm pack --offline --ignore-scripts --pack-destination $Out "$Out/plugin"
 ```
+
+## 更新插件后仍然无法启用
+
+DSH 插件管理器和 npm 只更新插件目录里的文件。配置中 `python` 指向的虚拟环境仍可能是旧版。即使版本号相同，安装文件不同或缺少依赖，也可能收到 `core_mismatch`。请保留旧插件、配置、环境和完整库，先用旁路环境验证，不要放宽摘要检查。
+
+在已安装**新版插件**的测试项目运行下面的 PowerShell。先核对插件来源及发行摘要。每步失败即停，安装依赖需要可信软件源。
+
+```powershell
+$CLI = (Resolve-Path -LiteralPath './node_modules/@furongjun1999/dsh-memory/cli.mjs').Path
+$Wheel = node $CLI wheel
+if ($LASTEXITCODE -ne 0) { throw '随包核心核验失败' }
+$New = Join-Path ([IO.Path]::GetTempPath()) ("lingshu-test-" + [guid]::NewGuid())
+python -m venv $New
+if ($LASTEXITCODE -ne 0) { throw '请检查 Python 3.11+' }
+$Py = Join-Path $New 'Scripts/python.exe'
+& $Py -I -B -m pip install "$($Wheel)[codex]"
+if ($LASTEXITCODE -ne 0) { throw '核心或依赖安装失败' }
+& $Py -I -B -m pip check
+if ($LASTEXITCODE -ne 0) { throw '依赖检查失败' }
+$DshRoot = (Resolve-Path -LiteralPath '受信任的 DSH 程序根目录').Path
+node $CLI check --python $Py --dsh-root $DshRoot
+```
+
+预期为 `PASS`、`synthetic=true`、`host=isolated`、`activation=BLOCK`。这只验临时环境。正式使用时在独立持久目录建同样的环境，用它的绝对路径和对应绑定生成 `patch`，由持有人核对后再变更配置。自检没有替换原设置，旧进程也不会自行改用新解释器。
+
+## 我想看助手名下的记录
+
+`unified` 只给持有人本人合看两库。个人库所有者、受管主体、人类执行人和持有人须为同一人，须有本人范围、有效凭据且没有限定任务。仅持有密钥不能打开其他主体的本人范围。
+
+若确有查阅需要，由持有人在[授权台](LOCAL_ACCESS.md)为该主体登记**独立的人类执行会话**，先核对同主体全部会话的个人库联动读取范围，仅作查阅时不勾写入或复核。已有合格会话可直接沿用。以合成主体 `bot`、人类执行人所在会话 `audit` 为例，使用受管入口，替换示例目录和标识。
+
+```bash
+python -I -B -m lingshu managed --home "受管账户的绝对路径" --account demo --subject bot --session audit
+```
+
+只可见当前授权与原受众都允许的记录。不要改个人库所有者、借用助手会话，或把人类复核会话交给模型。跨主体同页查看须另行设计和授权。
 
 ## 先验证安装
 
@@ -55,9 +91,15 @@ $DshRoot = (Resolve-Path -LiteralPath "本机的 DSH 安装根目录").Path
 }
 ```
 
-## 同一人经常换窗口，使用个人库模板（P1 源码试用）
+## 同一人经常换窗口，使用个人库模板（P1）
 
-本节使用包含 `personal` 命令的开发版。已发布的 1.0.8 安装包不带这个命令。**固定会话继续用下文的 `prepare`**。两种条目选一种，勿同时加载旧插件。模板不导入历史聊天，不迁移任何记忆。
+1.0.9 已包含 `personal` 命令。已发布的 1.0.8 安装包不带这个命令。**固定会话继续用下文的 `prepare`**。两种条目选一种，勿同时加载旧插件。模板不导入历史聊天，不迁移任何记忆。
+
+### 模板在哪一步停下
+
+1. **启动即失败**。先核对绑定文件、摘要和配置。个人模板还要求同一个专用 DSH 进程从启动器继承 `LINGSHU_DSH_PROFILE`。它必须和签发时的配置目录绝对路径逐字一致。在另一个终端设置变量无法改变已运行的进程。不要读绑定内容来自动填入这个独立检查值。
+2. **已加载但没有审批卡**。新建从未登记、未恢复的顶层窗口，在支持审批的策略下直接发一条普通文字，再用 `/lingshu-status` 查原因。模板来源会话本身、已登记号、停用号、恢复、分支和委派窗口都不能借此继承授权。继续使用合格的已登记会话，请在单独的测试配置走下文的固定绑定。要查过去的对话可另按 P2 授权。
+3. 退出、断开或撤权后，旧批准不能带到其他窗口。重启不自动续签。
 
 ### 持有人只设置一次
 
@@ -98,7 +140,7 @@ $OwnerArgs = @("--home", $Vault, "--account", "demo", "--holder", "lin",
 
 **隔离实测**　在 Node 24.22.3 上分别加载两版 DSH 的原生会话、审批和工具模块。每版保留 20 个普通窗口，给每个窗口发送一条正常用户消息，模拟审批允许一次。20 个窗口均可读写，登记数保持 2，签发版本保持 2。切回第一个窗口可重新读取。另开两个并行窗口，先验证撤回，再在下一次审批返回前撤销模板。两个窗口、原分页、预加载、迟到审批和新窗口均不能继续访问。只读模式未注册写工具。使用合成账户和离线固定答复，未覆盖桌面人工点击或共享登录。
 
-## 从新窗口调阅旧会话原话（P2 源码试用）
+## 从新窗口调阅旧会话原话（P2）
 
 例如你在新窗口核对展馆改期，想知道当时谁说了什么。你可以只选「场馆」这一份旧对话，查出改期原话及前后文，查完就停止。**选择和审批都由本人完成**。模型没有列出或切换会话的工具。普通 P1 模板默认关闭此功能，已发布的 1.0.8 也不包含它。
 
@@ -136,7 +178,7 @@ $OwnerArgs = @("--home", $Vault, "--account", "demo", "--holder", "lin",
 
 **验证方式与表现**　在 Node 24.22.3 下运行 `node --test tests/dsh_session.test.mjs`，覆盖来源过滤、分段、撤权及切换时旧请求晚到。另在 DSH 0.2.2-rc.5、0.3.0-rc.5 隔离环境中，分别用 20 个合成事件落盘，查询改期原话和前后两段，原会话文件字节保持一致。未选择的窗口、收回提供后和审批中撤权后均不能读取。审批由测试程序模拟，未接入真实资料和在线模型。
 
-## 自动整理旧对话，按需找回情景（P3 源码试用）
+## 自动整理旧对话，按需找回情景（P3）
 
 **持有人确定一次范围，日常不用挑句子。** 例如，你在旧窗口说了两次“如果下雨，活动改到周五。”助手回了“收到”。以后问“下雨时怎么安排”，日记可以找回这条带条件的原话、出现次数和发言时间。“收到”仍属于助手。仅凭这些文字，不能断言当天确实下了雨、活动一定改了期，或事情已经办完。
 
@@ -326,6 +368,10 @@ python -I -B -m lingshu.dsh_mcp --home PRIVATE --session demo --scope-home PUBLI
 **退出试接**　停发新请求，逐个 `await ctx.lingshu.revoke(agent)` 并关闭复核页，再 `await fiber.dispose()`。检查工具和命令均已移除。已打开过的页面及已经交给宿主的内容须由宿主自行清理。退出不会撤销已提交写入，也不会恢复被撤回的历史。整批迁入回退和换版的占位规则见[迁入手册](MANAGED_IMPORT.md)。本流程不改旧插件，也不提供日常配置切换。
 
 ## 验收记录
+
+**插件升级与模板排查**　在隔离目录构建并离线安装配套的 wheel 和插件。分别用两套宿主运行插件的 `check`，核对 `PASS`、`synthetic=true`、`host=isolated`、`activation=BLOCK`。再用不配套的核心核对拒绝提示。换回配套核心，分别缺省、错设模板启动标记，检查诊断指向 `LINGSHU_DSH_PROFILE` 且不输出路径。合成资料的复测结果见 [V4 验收记录](V4_CHECKS.md)。
+
+`node --test tests/dsh_session.test.mjs` 中的模板用例另核对绑定内容错误、旧窗口、登记号、停用号、分支和委派。错误的绑定仍先被拒绝。上述窗口的模板连接申请均未弹出审批，未取得读取权。
 
 **装配与退出复验**　按上面的命令复跑，调度测试 44 项、安装与范围测试 10 项通过。DSH 0.2.2-rc.5 的隔离自检确认同名命令保留、监听失败后可重新装配、直接关闭后卸载钩子数恢复。再次打开复核页遇到宿主异常后，仍可复用原地址完成复核。另一会话请求断开得到错误，原会话仍可读。服务发布失败、同号换绑、4 秒与 5 秒的关窗信号另用模拟注册器和时钟覆盖。未切换日常配置。
 

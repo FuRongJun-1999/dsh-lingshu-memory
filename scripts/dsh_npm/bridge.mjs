@@ -12,6 +12,9 @@ export const version = manifest.version;
 export const wheel = fileURLToPath(new URL(`./lingshu_memory-${version}-py3-none-any.whl`, import.meta.url));
 const helper = fileURLToPath(new URL("./runtime.py", import.meta.url));
 const digest = "__WHEEL_SHA256__";
+export const coreHelp = "core_mismatch · DSH 兼容插件与它使用的灵枢核心不匹配。仅更新插件不会同步 Python 核心。" +
+  "请保留旧环境，按兼容插件说明核对随包核心和依赖，再运行 dsh-memory check。" +
+  "新用户请在灵枢工作台点击「连接 DSH」，无需安装兼容插件。";
 
 /** 功能名：核对随包核心。适用条件：安装前或核对环境时。
  * 子功能：锁定已复验的 wheel 字节。不适用条件：代替发行者认证。 */

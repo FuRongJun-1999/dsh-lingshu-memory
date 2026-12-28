@@ -198,6 +198,8 @@ class PersonalUpgradeTests(unittest.TestCase):
         self.assertEqual(upgrade.phase(self.dest), "active")
         person = Persona(open_instance(active))
         self.assertEqual(person.dashboard()["mode"], "ask")
+        record, = person.dashboard()["records"]
+        self.assertEqual((record["actor"], record["task"]), ("local", "本机记录"))
         result = transition.rollback(upgrade.selected(self.dest), self.dest)
         self.assertEqual(result["replayed"], 0)
         self.assertEqual(upgrade.phase(self.dest), "cleanup")

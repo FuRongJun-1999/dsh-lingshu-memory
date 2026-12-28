@@ -368,7 +368,7 @@ def main():
     parser.add_argument("--owner", default="owner")
     parser.add_argument("--checkpoint")
     parser.add_argument(
-        "--bytes", type=int, default=8192, help="单次结果文本的 UTF-8 字节上限"
+        "--bytes", type=int, default=8192, help="单次结果文本的 UTF-8 字节上限，普通模式 256–65536，双通道至少 1024"
     )
     parser.add_argument("--parts", nargs="+")
     parser.add_argument(
@@ -440,6 +440,10 @@ def main():
         help="普通查询在本机 NTFS 按原件变更分层核验，不可用时整库逐字重读",
     )
     args = parser.parse_args()
+    if not 256 <= args.bytes <= 65536:
+        parser.error("--bytes 需要 256 至 65536，双通道查证至少需 1024 字节")
+    if not text(args.event, 96):
+        parser.error("--event 需要非空事项原名，最多 96 字符，不含无效控制字符")
     if args.evidence_pack and (
         args.show_titles or args.value_route or args.with_proposals or args.bytes < 1024
     ):
@@ -515,7 +519,6 @@ def main():
         ):
             parser.error("需要 MCP Python SDK 2.3 或更高的 2.x 版本")
     try:
-        check(text(args.event, 96) and 256 <= args.bytes <= 65536, "options")
         scope = Scope(args.project, args.owner)
         registry = builtins("related" if args.evidence_pack else "exact").subset(tuple(args.parts))
         store = FileStore(args.workspace, scope, checkpoint=args.checkpoint)
@@ -573,8 +576,13 @@ def main():
                 else config(args, head)
             )
             return 0
-    except (ValueError, OSError, RuntimeError):
-        parser.error("请检查现有工作台资料库、范围、历史锚点及预算")
+    except (ValueError, OSError, RuntimeError) as problem:
+        if args.print_config and isinstance(problem, Rejected):
+            if problem.args == ("scope",):
+                parser.error("请按建库时的 --workspace、--project 和 --owner 运行 lingshu status")
+            if problem.args in (("checkpoint",), ("history_changed",)):
+                parser.error("请保留原 --checkpoint，先用 lingshu status 核对目录、备份与历史连续性")
+        parser.error("请用原范围和历史锚点运行 lingshu status，再检查事项、部件、模式及预算")
 
     recent = Recent() if args.value_route else None
 

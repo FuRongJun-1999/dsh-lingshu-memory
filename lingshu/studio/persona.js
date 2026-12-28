@@ -6,7 +6,7 @@ export const personaPages = {
 const areas = {common:'人格共同', work:'工作', session:'本会话'};
 const actions = {remember:'新增', update_memory:'订正', forget:'撤回', reflect:'提炼经验'};
 const reasons = {new:'新工作', exact:'同名工作', resume:'继续原任务', ambiguous:'多项匹配，独立记录', corrected:'手动纠正'};
-const actors = {automatic:'AI 自主', approved:'经批准', edited:'批准前修改', human:'本机人工'};
+const actors = {automatic:'AI 自主', approved:'经批准', edited:'批准前修改', human:'本机人工', local:'未核实操作人'};
 
 /** 功能名：列出本机记忆。适用条件：本机人类打开首页或工作页。
  * 子功能：附带时间、出处，沿用原件详情。不适用条件：不能使用候选编号。 */
@@ -27,6 +27,7 @@ function card(row,n) {
     ${row.before ? `<div class="pr-old">原文 · ${h(row.before.title)}<p>${h(row.before.content)}</p></div>` : ''}
     ${row.action === 'forget' ? '<p>撤回后不再交付这条记忆。</p>' :
       `<h3>${h(d.title)}</h3><p>${h(d.content)}</p>
+      ${d.source_date ? `<p>资料标注日期（AI 转录）　${h(d.source_date)}</p>` : ''}
       ${d.condition ? `<p>适用条件　${h(d.condition)}</p>` : ''}
       <details><summary>修改后批准</summary>
         <input aria-label="修改标题" maxlength="96" value="${h(d.title)}">
@@ -331,7 +332,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
   const state = await request('dashboard');
   if (!active()) return;
   const {mode, records, conversations, pending} = state;
-  const jobs = [...new Set([...conversations.map(x=>x.name), ...records.map(x=>x.task).filter(t=>t!=='本机人工')])];
+  const jobs = [...new Set([...conversations.map(x=>x.name), ...records.filter(x=>x.actor!=='local').map(x=>x.task)])];
   if (page === 'persona') {
     root.innerHTML = `<div class="pr-bar"><h1>我的灵枢</h1>
       <button class="btn" data-action="view" data-id="connect">${icon('plugin')}连接 AI</button></div>

@@ -598,7 +598,7 @@ class Inheritance(Trial):
     def test_draft_skips_author_and_audit_claim(self):
         """功能名：草稿不静默提名署名或审计单方声明的旧件。
         适用条件：同会话混有 author 声明件与审计补 owner 件。
-        子功能：两类都不进草稿，持有人另查后仍可手动列入。
+        子功能：两类都不进草稿，只有额外署名但无身份冲突的旧件可另行核实后列入。
         不适用条件：从 author 推断归属或据审计声明授予读取权。
         """
         self.legacy("mine", session="s1")
@@ -619,6 +619,86 @@ class Inheritance(Trial):
         plan, report = self.plan_self()
         self.assertTrue(plan)
         self.assertEqual(report["status"], "PLANNED")
+
+    def test_audit_defaults_are_not_subject_consent(self):
+        """功能名：检查仅审计有通用租户和程序名时的提示与拒绝。
+        适用条件：同一旧会话中有无身份声明的对照件、作者署名件和审计单方声明件。
+        子功能：查草稿、手工批准、整单暂缓及只剩署名时可预演，不回显审计原值。
+        不适用条件：用审计补齐原件、从程序名推定主体或更改受限保管范围。
+        """
+        self.legacy("control", session="prior")
+        authored = self.legacy("authored", session="prior", author="writer")
+        claimed = self.legacy("claimed", session="prior")
+        self.put(
+            "_audit.jsonl",
+            b'{"op":"add","id":"claimed","t":118,"session":"prior",'
+            b'"tenant":"default","actor":"dsh-memory"}\n',
+        )
+        draft = self.invoke("draft-self")
+        self.assertEqual(draft["proposed"], 1)
+        self.assertEqual(draft["candidates"]["audit_identity"], 1)
+        self.assertEqual(draft["skipped"], {"other_attribution": 1})
+        self.assertIn("审计", draft["audit_identity_help"])
+        form = json.loads(self.approval.read_bytes())
+        group, = form["items"]
+        self.assertEqual([m["id"] for m in group["members"]], ["control"])
+        group["members"].append(dict(id="authored", sha256=sha256(authored).hexdigest()))
+        self.approval.write_text(json.dumps(form), encoding="utf8")
+        ok = self.invoke("dry-run")
+        self.assertEqual(ok["status"], "PLANNED")
+        self.assertNotIn("audit_identity_help", ok)
+
+        group["members"].append(dict(id="claimed", sha256=sha256(claimed).hexdigest()))
+        self.approval.write_text(json.dumps(form), encoding="utf8")
+        blocked = self.invoke("dry-run", code=2)
+        self.assertEqual(blocked["holds"], {"audit_identity": 1})
+        self.assertEqual((blocked["status"], blocked["written"]), ("DEFER", 0))
+        self.assertNotIn("ticket", blocked)
+        self.assertIn("受限保管", blocked["audit_identity_help"])
+        for report in (draft, blocked):
+            self.assertNotIn("dsh-memory", json.dumps(report))
+        self.assertFalse(self.account.search()["hits"])
+
+    def test_default_audit_custody_stays_local(self):
+        """功能名：检验有审计单方声明的单会话保管。
+        适用条件：头部只有旧会话，另行核实当前保管和阅读资格。
+        子功能：核对没有候选时的诊断、原件、未核验状态、同主体隔离与回退。
+        不适用条件：扩大到本人全部会话，或忽略两份冲突的审计。
+        """
+        raw = self.legacy("only", session="prior", protected=False)
+        self.put(
+            "_audit.jsonl",
+            b'{"op":"add","id":"only","t":118,"session":"prior",'
+            b'"tenant":"default","actor":"dsh-memory"}\n',
+        )
+        skip = self.invoke("draft-self", code=2)
+        self.assertEqual((skip["status"], skip["proposed"]), ("NO_SELECTION", 0))
+        self.assertIn("审计", skip["audit_identity_help"])
+        self.assertFalse(self.approval.exists())
+        self.items.append(
+            dict(
+                id="only",
+                sha256=sha256(raw).hexdigest(),
+                old=dict.fromkeys(self.old) | {"session": "prior"},
+                custody="keeper-7",
+                eligibility="read-8",
+            )
+        )
+        plan, _ = self.plan(private=True)
+        plan.execute("apply")
+        item, = self.account.search()["hits"]
+        self.assertEqual(item["attribution"], "unknown")
+        self.assertEqual(item["verification"], "unverified")
+        self.assertEqual(item["use"], "reference_only")
+        original = self.account.original(item["id"])
+        self.assertEqual(original["raw"], raw)
+        self.assertEqual(original["legacy"]["origin"]["audit_only"], ["actor", "tenant"])
+        for other in (self.foreign, self.peer):
+            self.assertFalse(other.search()["hits"])
+            with self.assertRaises(Rejected):
+                other.original(item["id"])
+        managed_batches.rollback(self.account, plan.ticket)
+        self.assertFalse(self.account.search()["hits"])
 
     def test_draft_respects_transitive_holds_after_selection(self):
         """功能名：最终名单只包含可一并预演的依赖分支。

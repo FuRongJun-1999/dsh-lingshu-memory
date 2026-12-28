@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from math import log1p
 
@@ -126,3 +127,39 @@ def anchored(phrase, docs, at):
     if not pairs:
         return literal(phrase, docs, at)
     return _rank(q, docs, at, pairs)
+
+
+_WORD = re.compile("[a-z0-9]+")
+
+
+def word_anchored(phrase, docs, at):
+    """功能名：在英文问句中补充完整单词匹配。适用条件：单人格关联查询已按范围和材料类型分组。
+    子功能：保留原来能命中的候选和精确题名优先级，按本组词频与篇幅补充分值。
+    不适用条件：不跨组统计，不从语料外补词，不改变中文、混合文字和单词查询。
+    """
+    matches = anchored(phrase, docs, at)
+    if not phrase.isascii() or not matches:
+        return matches
+    words = set(_WORD.findall(phrase.lower()))
+    if len(words) < 2:
+        return matches
+    eligible = {m.id for m in matches}
+    rows, counts = {}, Counter()
+    for doc in docs:
+        if doc.id not in eligible:
+            continue
+        tokens = _WORD.findall(doc.body.lower())
+        for name in names_of(doc):
+            tokens.extend(_WORD.findall(name.lower()) * 2)
+        subset = Counter(word for word in tokens if word in words)
+        counts.update(subset.keys())
+        rows[doc.id] = len(tokens), subset
+    mean = sum(length for length, _ in rows.values()) / len(rows) or 1
+    weights = {w: log1p((len(rows) - n + 0.5) / (n + 0.5)) for w, n in counts.items()}
+    scored = []
+    for match in matches:
+        length, tf = rows[match.id]
+        norm = 0.4 + 0.6 * length / mean
+        bonus = sum(weights[w] * 2.2 * freq / (freq + 1.2 * norm) for w, freq in tf.items())
+        scored.append(Match(match.id, match.score + bonus, match.candidate_only))
+    return tuple(scored)

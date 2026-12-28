@@ -11,12 +11,12 @@ from .adapters.instance import catalog
 from .kernel import Change, Engine, Horizon, Note, Rejected
 from .kernel.ledger import canonical, digest, loads
 from .kernel.model import check, key, text
-from .adapters.persona_read import Route, recall, routes, usable
+from .adapters.persona_read import SOURCE_DATE, Route, recall, routes, usable, valid_source_date
 from .plugins.search import builtins
 
 KINDS = {"diary": "message", "library": "claim", "contacts": "profile", "self": "claim"}
 WRITES = {
-    "remember": ({"title", "content"}, {"part", "area"}),
+    "remember": ({"title", "content"}, {"part", "area", "source_date"}),
     "update_memory": ({"target", "title", "content"}, {"merge"}),
     "forget": ({"target"}, set()),
     "reflect": ({"title", "content", "basis", "condition"}, set()),
@@ -59,6 +59,8 @@ def _arguments(action: str, data: dict) -> None:
         check(data.get("part", "diary") in KINDS and
               data.get("area", "work") in ("common", "work", "session"), "scope")
         check(data.get("part") != "self" or data.get("area", "common") == "common", "scope")
+        if "source_date" in data:
+            check(valid_source_date(data["source_date"]), "source_date")
     if action == "reflect":
         basis = data["basis"]
         check(type(basis) is list and 1 <= len(basis) <= 12 and all(map(key, basis))
@@ -133,6 +135,8 @@ def _prepare(engine, who, action, data, now, rid=None):
             body = f"{body}\n\n适用条件　{data['condition']}"
         if part == "self":
             tags, event = ("自我",), "自我"
+        if "source_date" in data:
+            tags += (SOURCE_DATE + data["source_date"],)
         note = Note(rid, "library" if part == "self" else part, KINDS[part],
                     data["title"], body, event, now, rid, tags=tags, paths=paths, complete=False)
         change = Change("add", note=note)
@@ -155,7 +159,7 @@ class Persona:
         子功能：复用工作台 Engine 和部件，先对账中断的提交。不适用条件：不暴露本机裁决给模型。
         """
         self.store = store
-        self.engine = Engine(store, store.scope, builtins("related"))
+        self.engine = Engine(store, store.scope, builtins("related", _whole_words=True))
         with store.lock:
             self._reconcile()
 
@@ -212,7 +216,8 @@ class Persona:
         paused, names, _ = self.settings()
         check(not paused, "paused")
         if tuple(self.engine.registry.readers) != names:
-            self.engine = Engine(self.store, self.store.scope, builtins("related").subset(names))
+            readers = builtins("related", _whole_words=True).subset(names)
+            self.engine = Engine(self.store, self.store.scope, readers)
 
     def agent(self, tool: str, args: dict) -> dict:
         """功能名：分派 AI 工具。适用条件：标准 MCP 已解析参数。
@@ -416,9 +421,13 @@ class Persona:
                             "SELECT c.id,j.id,j.name,c.reason,c.created FROM conversations c "
                             "JOIN jobs j ON c.job=j.id ORDER BY c.created DESC")]
                 actors = dict(db.execute("SELECT id,actor FROM requests WHERE state='saved'"))
+            # 没有本实例申请回执的历史原件可能来自旧助手，不能据此声称人工操作。
+            check(all(actor in ("automatic", "approved", "edited") for actor in actors.values()), "integrity")
+            check(all(k in actors for k in view.live if k.startswith("ai.")), "integrity")
             pending = self._cards(view)
             records = [dict(id=k, title=n.title, task=assigned[k].name, area=assigned[k].area,
-                            actor=actors.get(k, "human"), part=n.part, time=view.editions[k].known.isoformat())
+                            actor=actors.get(k, "human" if assigned[k].sid else "local"),
+                            part=n.part, time=view.editions[k].known.isoformat())
                        for k, n in view.live.items() if not view.editions[k].archived]
             return dict(mode=mode, revision=rev, conversations=jobs, pending=pending,
                         records=sorted(records, key=lambda r: r["time"], reverse=True))
