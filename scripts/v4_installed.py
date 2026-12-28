@@ -9,15 +9,15 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 
 from mcp.client.session import ClientSession
-
-from lingshu.adapters.release import VERSION
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from playwright.async_api import async_playwright, expect
 
 if __package__:
     from .v4_qa import CPU_BROWSER, sandbox
+    from .v4_windows import version_id
 else:
     from v4_qa import CPU_BROWSER, sandbox
+    from v4_windows import version_id
 
 async def run(entry, second, page, env):
     """功能名：验证打包服务。适用条件：已启动同版合成工作台。
@@ -158,7 +158,8 @@ async def main():
                 assert len(copied["args"]) == 2 and copied["args"][1] != str(root)
                 async with stdio_client(StdioServerParameters(**copied, env=env)) as streams, ClientSession(*streams) as client:
                     accepted = await client.initialize()
-                    assert accepted.serverInfo.version == VERSION and accepted.serverInfo.name == "lingshu"
+                    assert accepted.server_info.version == version_id() and accepted.server_info.name == "lingshu"
+                    print("PASS stdio server", accepted.server_info.name, accepted.server_info.version)
                     assert len((await client.list_tools()).tools) == 7
                 await page.locator("#rail [data-id=persona]").click()
                 await run(copied, entry, page, env)

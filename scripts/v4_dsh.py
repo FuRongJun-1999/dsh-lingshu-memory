@@ -29,15 +29,16 @@ class LocalReply(BaseHTTPRequestHandler):
 
     def do_POST(self):
         """功能名：生成确定性的模型协议应答。适用条件：本次 DSH 运行。
-        子功能：解析宿主回送的工具原文，按顺序发送下一步或结束。不适用条件：不测模型智能。
+        子功能：核对接入或退回后的工具清单，按顺序处理宿主回执。不适用条件：不测模型智能。
         """
         host = self.server
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         try:
             tools = {t["name"] for t in data.get("tools", [])}
             if tools:
-                assert {t.removeprefix("mcp__lingshu__") for t in tools if t.startswith("mcp__lingshu__")} == {
+                expected = set() if getattr(host, "disconnected", False) else {
                     "identity", "recall", "remember", "memory_status", "forget", "reflect", "update_memory"}
+                assert {t.removeprefix("mcp__lingshu__") for t in tools if t.startswith("mcp__lingshu__")} == expected
             step = len(host.replies) if tools else 0
             if step:
                 block = data["messages"][-1]["content"][-1]

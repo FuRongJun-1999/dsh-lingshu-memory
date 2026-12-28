@@ -18,7 +18,7 @@ from lingshu.adapters.journal import local_store
 from lingshu.adapters.release import VERSION
 from lingshu.kernel import Change, Note, Rejected
 from lingshu.persona import Persona
-from scripts import windows_trial
+from scripts import trial_release, windows_trial
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,6 +43,31 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual([n for n in manifest["files"] if n.endswith(".whl")],
                          [f"lingshu_memory-{tag}-py3-none-any.whl"])
         self.assertIn(tag, (ROOT / "docs/V4_TRIAL.md").read_text("utf8").splitlines()[0])
+
+    def test_build_refuses_stale_inputs(self):
+        """功能名：阻止任何一种构建混入旧文件。适用条件：使用提交中的真实输入逐件制造版本错配。
+        子功能：运行时、门户共用指南、DSH 清单或内附 wheel 任一不同即须中断。不适用条件：不操作下载或发布。
+        """
+        root = Path(self.enterContext(TemporaryDirectory()))
+        files = ("lingshu/adapters/release.py", "docs/V4_TRIAL.md", "scripts/dsh_npm/package.json")
+        for name in files:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes((ROOT / name).read_bytes())
+        trial_release.check_versions(root, VERSION)
+        for name in files:
+            with self.subTest(name=name):
+                path = root / name
+                correct = path.read_text(encoding="utf8")
+                path.write_text(correct.replace(VERSION, "1.0.9", 1), encoding="utf8")
+                with self.assertRaisesRegex(ValueError, "版本不一致"):
+                    trial_release.check_versions(root, VERSION)
+                path.write_text(correct, encoding="utf8")
+        path = root / files[-1]
+        wrong = json.loads(path.read_text(encoding="utf8"))
+        wrong["files"].append("lingshu_memory-1.0.9-py3-none-any.whl")
+        path.write_text(json.dumps(wrong), encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "版本不一致"):
+            trial_release.check_versions(root, VERSION)
 
     def test_bundle_refuses_same_schema_different_build(self):
         """功能名：防止解压错配。适用条件：同一资料结构的多个程序包。
@@ -123,6 +148,26 @@ class PersonalUpgradeTests(unittest.TestCase):
         self.assertTrue((self.dest / "return/complete/journal.json").is_file())
         with self.assertRaises(Rejected):
             self.flow.prepare(self.old, self.dest, self.flow.review(self.old))
+
+    def test_damaged_snapshot_cannot_retire_assistant(self):
+        """功能名：完整副本异常时保留回退现场。适用条件：回退已冻结但尚未断开。
+        子功能：核对快照变化时不改助手、旧资料和完成标记，恢复后可重试。不适用条件：不自动修复损坏的文件。
+        """
+        self.prepare()
+        transition.activate(self.old, self.dest)
+        transition.rollback(self.old, self.dest)
+        path = self.dest / "return/complete/journal.json"
+        good = path.read_bytes()
+        path.write_bytes(good[:-1])
+        with patch.object(assistant, "retire") as detach:
+            with self.assertRaisesRegex(Rejected, "backup_changed"):
+                self.flow.finish(self.dest)
+            detach.assert_not_called()
+        self.assertEqual(self.flow.phase(self.dest), "cleanup")
+        self.assertEqual(self.source.read().dump(), self.base)
+        path.write_bytes(good)
+        self.flow.finish(self.dest)
+        self.assertEqual(self.flow.phase(self.dest), "returned")
 
     def test_source_fork_and_locator_tamper(self):
         """功能名：检测源分叉及回执损坏。适用条件：已备份，尚未切换。

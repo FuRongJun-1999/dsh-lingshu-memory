@@ -210,10 +210,24 @@ def check_packages(root: Path, artifacts: Path, config: dict) -> Path:
     return wheel
 
 
+def check_versions(root: Path, tag: str) -> None:
+    """功能名：打包前核对同批版本。适用条件：从可信提交提取构建输入。
+    子功能：同时检查 Python 运行时、Windows 说明和 DSH 包清单，含不带 Windows 的构建。
+    不适用条件：不判断某个版本在远端是否已经发布。
+    """
+    runtime = (root / "lingshu/adapters/release.py").read_text("utf8").splitlines()
+    heading = (root / "docs/V4_TRIAL.md").read_text("utf8").splitlines()[0]
+    npm = json.loads((root / "scripts/dsh_npm/package.json").read_bytes())
+    wheels = [name for name in npm["files"] if name.endswith(".whl")]
+    if (f'VERSION = "{tag}"' not in runtime or tag not in heading.split() or npm["version"] != tag
+            or wheels != [f"lingshu_memory-{tag}-py3-none-any.whl"]):
+        raise ValueError("项目、运行时、DSH 包与试用指南版本不一致")
+
+
 def build(destination: Path, windows: bool, requested: str | None = None) -> str:
     """功能名：从选定提交生成本机资产和可审查记录。
     适用条件：可信、干净的 Git 检出，使用不存在的仓库外目标目录。
-    子功能：从提交提取产品及 Windows 双入口构建输入，生成安装件、来源记录及清单。
+    子功能：从提交提取构建输入，先核对各入口版本，再生成安装件、来源记录及清单。
     不适用条件：不打包工作目录残留，不上传或签名，不重写已发布版本。
     """
     out = destination.resolve()
@@ -240,6 +254,7 @@ def build(destination: Path, windows: bool, requested: str | None = None) -> str
                 "pyproject.toml",
                 "LICENSE",
                 "README.md",
+                "scripts/dsh_npm/package.json",
                 "scripts/windows_trial.py",
                 "scripts/v4_windows.py",
                 "docs/V4_TRIAL.md",
@@ -253,6 +268,7 @@ def build(destination: Path, windows: bool, requested: str | None = None) -> str
         config = tomllib.loads((root / "pyproject.toml").read_text("utf8"))
         tag = config["project"]["version"]
         track = channel(tag, requested)
+        check_versions(root, tag)
         artifacts = root / "artifacts"
         artifacts.mkdir()
         run(
