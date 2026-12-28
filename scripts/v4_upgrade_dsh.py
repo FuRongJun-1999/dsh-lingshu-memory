@@ -122,10 +122,15 @@ def run(args, root, host, app, browser):
 
     def use_old(action, path):
         """功能名：启动隔离的老程序。适用条件：只对本次样本操作。
-        子功能：强制独立解释器和旧安装目录。不适用条件：不替用户安装依赖。
+        子功能：强制独立解释器和旧安装目录，核对并保留旧进程的写入和读回结果。
+        不适用条件：不替用户安装依赖，单看进程退出码不算读回成功。
         """
-        subprocess.run([args.previous_python, "-I", "-X", "utf8", "-B", Path(__file__).resolve(),
-                        "--fixture", action, path], env=sandbox(root), timeout=45, check=True, **options)
+        done = subprocess.run(
+            [args.previous_python, "-I", "-X", "utf8", "-B", Path(__file__).resolve(), "--fixture", action, path],
+            env=sandbox(root), timeout=45, check=True, stdout=subprocess.PIPE, encoding="utf8", **options)
+        signal = "wrote" if action == "create" else "reopened"
+        assert done.stdout.startswith(f"PASS official 1.0.9 {signal} ")
+        print(done.stdout.strip(), flush=True)
 
     def respond(step):
         """功能名：触发进程内的按钮步骤。适用条件：只接受自身生成的临时主目录。
