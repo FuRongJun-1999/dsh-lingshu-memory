@@ -1,5 +1,7 @@
 """仅在临时 CODEX_HOME 内用 Codex 应用服务直调七个工具。无模型请求。"""
 import argparse
+from contextlib import ExitStack
+import os
 from pathlib import Path
 import json
 import queue
@@ -7,49 +9,76 @@ import subprocess
 from tempfile import TemporaryDirectory
 from threading import Thread
 from time import monotonic, sleep
+import tomllib
+from unittest.mock import patch
+
+from playwright.sync_api import sync_playwright
 
 from lingshu.adapters.connection import configuration
 from lingshu.adapters.instance import open_instance
+from lingshu.desktop import LocalStudio
 from lingshu.persona import Persona
 
 if __package__:
-    from .v4_qa import sandbox
+    from .v4_qa import CPU_BROWSER, click_assistant, sandbox, trial_studio
 else:
-    from v4_qa import sandbox
+    from v4_qa import CPU_BROWSER, click_assistant, sandbox, trial_studio
 
-def exercise(executable, tmp, bundle=None):
+def exercise(executable, tmp, bundle=None, fresh=False):
     """功能名：验证 Codex 实际接入。适用条件：已安装可执行程序。
-    子功能：写临时连接配置、起本机应用服务、跨线程比对工具。不适用条件：不使用日常登录或访问外部模型。
+    子功能：从空白设置或已有其他服务起步，只用首页按钮安装。不适用条件：不使用日常登录或访问外部模型。
     """
-    env = sandbox(tmp)
-    env.update(CODEX_HOME=str(tmp))
-    root = tmp / "试用"
-    owner = Persona(open_instance(root, create=True))
-    config = '''model_provider = "offline"
-model = "local"
-[model_providers.offline]
-name = "local"
-base_url = "http://127.0.0.1:1/v1"
-wire_api = "responses"
-[analytics]
-enabled = false
-'''
-    def entry(directory):
-        """功能名：生成单个实例的连接。适用条件：临时目录已经初始化。
-        子功能：检查打包输出或源码配置。不适用条件：不改写已安装用户的配置。
-        """
+    with ExitStack() as stack:
         if bundle:
-            return subprocess.check_output([bundle.resolve() / "lingshu-mcp.exe", "--instance", directory,
-                                            "--print-config", "toml"], cwd=tmp, env=env, encoding="utf8",
-                                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=15)
-        return configuration(directory, "toml")
+            exe = bundle.resolve() / "lingshu-mcp.exe"
+            url, home = stack.enter_context(trial_studio(exe, tmp))
+        else:
+            home = tmp.resolve()
+            stack.enter_context(patch.dict(os.environ, dict(CODEX_HOME=str(home / ".codex"),
+                                                         DSH_HOME=str(home / ".dsh"))))
+            studio = LocalStudio()
+            url = studio.start("new_instance", home / "Lingshu/default")
+            stack.callback(studio.stop)
+        env = sandbox(home)
+        path = home / ".codex/config.toml"
+        assert not path.exists()
+        if not fresh:
+            secondary = home / "另一人格"
+            open_instance(secondary, create=True)
+            if bundle:
+                other = subprocess.check_output([exe, "--instance", secondary, "--print-config", "toml"],
+                                                cwd=home, env=env, encoding="utf8", timeout=15,
+                                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            else:
+                other = configuration(secondary, "toml")
+            prior = other.replace("[mcp_servers.lingshu]", "[mcp_servers.second]").encode()
+            path.parent.mkdir()
+            path.write_bytes(prior)
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(args=CPU_BROWSER)
+            try:
+                click_assistant(browser.new_page(), url, "Codex")
+            finally:
+                browser.close()
+        assert not (home / ".dsh").exists()
+        assert fresh or path.read_bytes().startswith(prior)
+        servers = tomllib.loads(path.read_text(encoding="utf-8"))["mcp_servers"]
+        assert set(servers) == ({"lingshu"} if fresh else {"lingshu", "second"})
+        root = home / "Lingshu/default"
+        assert servers["lingshu"]["args"][-2:] == ["--instance", str(root)]
+        if bundle:
+            assert Path(servers["lingshu"]["command"]) == exe
+        verify(executable, home, env, Persona(open_instance(root)), fresh)
 
-    secondary = tmp / "另一人格"
-    open_instance(secondary, create=True)
-    wire = entry(root) + entry(secondary).replace("[mcp_servers.lingshu]", "[mcp_servers.second]")
-    (tmp / "config.toml").write_text(config + wire, encoding="utf8")
+
+def verify(executable, tmp, env, owner, fresh):
+    """功能名：通过 Codex 核对工具。适用条件：临时用户已从工作台点击连接。
+    子功能：仅对当前进程关闭遥测并指向不可用的应答地址，核对双线程和可选第二人格。不适用条件：不发起模型轮次。
+    """
+    options = ["-c", 'model_provider="offline"', "-c", 'model="no-inference"', "-c", "analytics.enabled=false",
+               "-c", 'model_providers.offline={name="offline",base_url="http://127.0.0.1:1/v1",wire_api="responses"}']
     messages = queue.Queue()
-    proc = subprocess.Popen([executable, "app-server"], cwd=tmp, env=env, text=True, encoding="utf8",
+    proc = subprocess.Popen([executable, "app-server", *options], cwd=tmp, env=env, text=True, encoding="utf8",
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
@@ -127,10 +156,11 @@ enabled = false
         assert tool(first, "memory_status")["mode"] == "ask"
         assert tool(first, "remember", conversation=a, title="权限收回后", content="仅为待办")["status"] == "pending"
         assert not tool(second, "recall", conversation=b, query="权限收回后")["items"]
-        other = tool(second, "identity", task="庭院", server="second")["conversation"]
-        assert not tool(second, "recall", conversation=other, query="雨天", cross=True, server="second")["items"]
-        assert tool(second, "memory_status", server="second")["persona"] != owner.store.scope.owner
-        print("PASS independent persona on second MCP server", flush=True)
+        if not fresh:
+            other = tool(second, "identity", task="庭院", server="second")["conversation"]
+            assert not tool(second, "recall", conversation=other, query="雨天", cross=True, server="second")["items"]
+            assert tool(second, "memory_status", server="second")["persona"] != owner.store.scope.owner
+            print("PASS independent persona on second MCP server", flush=True)
         for thread in (first, second):
             invoke("thread/unsubscribe", threadId=thread)
         print("PASS Codex temporary threads x2, approval, switch, scoped recall and cross-read")
@@ -150,10 +180,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("codex", type=Path)
     parser.add_argument("--bundle", type=Path)
+    parser.add_argument("--fresh", action="store_true", help="无旧文件、无第二服务")
     args = parser.parse_args()
     tmp = TemporaryDirectory(prefix="灵枢 Codex ")
     try:
-        exercise(args.codex, Path(tmp.name), args.bundle)
+        exercise(args.codex, Path(tmp.name), args.bundle, args.fresh)
     finally:
         for attempt in range(81):
             try:

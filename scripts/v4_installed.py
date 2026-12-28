@@ -147,6 +147,7 @@ async def main():
                 });""")
                 await page.goto(url)
                 await page.locator("#rail [data-id=connect]").click()
+                await page.locator(".pr-advanced summary").click()
                 await page.wait_for_function("document.querySelector('.pr textarea')?.value")
                 await page.locator(".pr-card button").click()
                 copied = json.loads(await page.evaluate("window.copied"))["mcpServers"]["lingshu"]

@@ -1,9 +1,11 @@
 """单人格工作台浏览器回归。仅使用隔离实例，模拟本机人类和助手。"""
 import argparse
 import json
+import os
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -51,7 +53,18 @@ def exercise(browser, root, width, output):
     try:
         page.goto(url)
         expect(page.locator("[data-v4=ask]")).to_be_disabled()
+        dsh = Path(os.environ["DSH_HOME"]) / "cordis.patch.yml"
+        codex = Path(os.environ["CODEX_HOME"]) / "config.toml"
+        expect(page.get_by_role("button", name="连接 Codex", exact=True)).to_be_enabled()
+        expect(page.locator(".pr :is(input, textarea, select):visible")).to_have_count(0)
+        assert not dsh.parent.exists() and not codex.parent.exists()
         check_view("start")
+        for name, path in (("DSH", dsh), ("Codex", codex)):
+            page.get_by_role("button", name="连接 " + name, exact=True).click()
+            expect(page.locator(f"[data-assistant={name.lower()}]")).to_have_attribute("data-state", "ready")
+            assert path.is_file() and (name == "Codex" or not codex.exists())
+        expect(page.locator("[data-v4=ask]")).to_be_disabled()
+        check_view("ready")
         app = Persona(open_instance(root))
         a = app.agent("identity", {"task": "读书会"})["conversation"]
         b = app.agent("identity", {"task": "庭院"})["conversation"]
@@ -96,6 +109,30 @@ def exercise(browser, root, width, output):
         assert app.agent("identity", dict(conversation=b))["task"] == "日常"
         check_view("jobs")
         visit("connect")
+        expect(page.get_by_role("button", name="断开 Codex")).to_be_enabled()
+        expect(page.locator(".pr :is(input, textarea, select):visible")).to_have_count(0)
+        check_view("manage")
+        before = codex.read_bytes()
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        page.get_by_role("button", name="断开 Codex").click()
+        assert codex.read_bytes() == before
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("button", name="断开 Codex").click()
+        expect(page.get_by_role("button", name="连接 Codex")).to_be_enabled()
+        assert not codex.exists() and dsh.is_file()
+        other = Persona(open_instance(root.with_name(root.name + "-other"), create=True))
+        assert other.local("assistant", dict(host="codex", action="connect"))["state"] == "ready"
+        visit("persona")
+        before = codex.read_bytes()
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        page.get_by_role("button", name="切换 Codex 连接").click()
+        assert codex.read_bytes() == before
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("button", name="切换 Codex 连接").click()
+        expect(page.locator("[data-assistant=codex]")).to_have_attribute("data-state", "ready")
+        assert codex.read_bytes() != before
+        visit("connect")
+        page.locator(".pr-advanced summary").click()
         config_text = page.locator(".pr textarea")
         expect(config_text).to_have_value(re.compile(r'"mcpServers"'))
         entry = json.loads(config_text.input_value())["mcpServers"]["lingshu"]
@@ -191,7 +228,10 @@ def main():
         browser = pw.chromium.launch(args=CPU_BROWSER)
         try:
             for width in (1366, 390):
-                exercise(browser, Path(tmp) / str(width), width, out)
+                root = Path(tmp).resolve() / str(width)
+                with patch.dict(os.environ, {"DSH_HOME": str(root.with_name(f"dsh-{width}")),
+                                             "CODEX_HOME": str(root.with_name(f"codex-{width}"))}):
+                    exercise(browser, root, width, out)
         finally:
             browser.close()
 

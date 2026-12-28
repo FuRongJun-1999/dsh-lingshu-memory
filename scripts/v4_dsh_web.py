@@ -78,44 +78,6 @@ def web_page(cli, env, folder, browser):
             assert not alive, "DSH test process still running"
 
 
-def connect(page, studio, entry):
-    """功能名：从工作台逐行复制到 DSH。适用条件：空白连接器列表。
-    子功能：核对应用实际生成的字段与通用 JSON，实点测试连接。不适用条件：不读写现有助手配置。
-    """
-    def button(text):
-        """功能名：按可见名称定位。适用条件：中文测试宿主。
-        子功能：精确匹配按钮。不适用条件：不自动选择相近动作。
-        """
-        return page.get_by_role("button", name=text, exact=True)
-
-    button("插件").click()
-    page.get_by_role("switch", name="启用 连接器", exact=True).click()
-    page.get_by_role("tab", name="连接器", exact=True).click()
-    button("添加 MCP 服务器").click()
-    page.get_by_role("tab", name="本地命令", exact=True).click()
-    studio.locator(".pr select").select_option("fields")
-    fields = studio.locator(".pr-field input")
-    expect(fields).to_have_count(4)
-    assert not studio.locator(".pr :is(input,textarea):visible:not([readonly])").count()
-    for i, value in enumerate(["lingshu", entry["command"], *entry["args"]]):
-        if i > 1:
-            button("添加参数").click()
-        name = ("名称", "启动命令")[i] if i < 2 else f"第 {i-1} 个参数"
-        studio.evaluate("delete window.copied")
-        studio.get_by_role("button", name="复制" + name, exact=True).click()
-        copied = studio.evaluate("window.copied")
-        assert copied == value
-        page.get_by_role("textbox", name=name, exact=True).fill(copied)
-    button("保存").click()
-    dialog = page.get_by_role("dialog", name="运行本地命令？")
-    expect(dialog).to_contain_text(entry["command"])
-    dialog.get_by_role("checkbox").check()
-    button("保存并运行").click()
-    button("lingshu 的设置").click()
-    button("测试连接").click()
-    expect(page.get_by_text("连接成功，共 7 个工具", exact=True)).to_be_visible(timeout=30000)
-
-
 def submit(page, prompt, host):
     """功能名：实际发送合成会话。适用条件：工具端为解压程序，应答仅来自固定脚本。
     子功能：新建聊天、等待工具结果并核对网页最终输出。不适用条件：不评价自然语言理解。

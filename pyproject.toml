@@ -14,8 +14,8 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-mcp = ["mcp>=2.3,<3"]
-codex = ["mcp>=2.3,<3"]
+mcp = ["mcp>=2.3,<3", "PyYAML>=6.0.3,<7"]
+codex = ["mcp>=2.3,<3", "PyYAML>=6.0.3,<7"]
 host-auth = ["cryptography>=41,<52"]
 word-search = ["jieba==0.42.1"]
 isolated-memory = ["jsonschema>=4.18,<5", "rfc3339-validator>=0.1.4,<1"]

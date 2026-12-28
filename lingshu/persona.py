@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime
 
+from .adapters.assistant import setup
 from .adapters.connection import configuration
 from .adapters.identities import Context, correct_job, identity, resolve
 from .adapters.instance import catalog
@@ -331,7 +332,7 @@ class Persona:
 
     def local(self, command: str, data: dict):
         """功能名：处理本机工作台操作。适用条件：已核验来源和工作台会话标记。
-        子功能：分派开关、审批、身份修正和配置生成。不适用条件：不接受任意方法调用或宿主写配置。
+        子功能：分派开关、审批、身份修正和本机助手接入。不适用条件：不接受任意方法、路径或启动命令。
         """
         check(type(data) is dict, "arguments")
         if command == "dashboard" and not data:
@@ -349,6 +350,8 @@ class Persona:
         if command == "correct":
             correct_job(self.store, **data)
             return {"status": "corrected"}
+        if command == "assistant":
+            return setup(self.store.path.parent, data)
         if command == "config" and set(data) == {"style"}:
             return {"text": configuration(self.store.path.parent, data["style"])}
         raise Rejected("operation")

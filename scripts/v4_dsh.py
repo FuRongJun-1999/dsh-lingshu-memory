@@ -15,9 +15,9 @@ from zipfile import ZipFile
 from playwright.sync_api import sync_playwright, expect
 
 if __package__:
-    from .v4_qa import CPU_BROWSER, dsh_env, sandbox
+    from .v4_qa import CPU_BROWSER, click_assistant, dsh_env, trial_studio
 else:
-    from v4_qa import CPU_BROWSER, dsh_env, sandbox
+    from v4_qa import CPU_BROWSER, click_assistant, dsh_env, trial_studio
 
 class LocalReply(BaseHTTPRequestHandler):
     """只在回环提供合成工具调用。拒绝没有所需工具的会话。"""
@@ -134,7 +134,7 @@ def extended(page, chat, checkpoint, sample):
 
 def drive(args, folder, host):
     """功能名：创建一次性真实宿主。适用条件：本机已安装 DSH、Node 和浏览器。
-    子功能：由试用包复制单份服务配置，启动各个全新会话。不适用条件：不读取日常配置和凭据。
+    子功能：通过首页点一次连接，再启动各个全新会话。不适用条件：不读取日常配置和凭据。
     """
     start = monotonic()
 
@@ -149,49 +149,26 @@ def drive(args, folder, host):
         archive.extractall(folder)
     checkpoint("fresh profile, extracted")
     exe = folder / "灵枢V4试用/lingshu-mcp.exe"
-    env = sandbox(folder)
     options = dict(cwd=folder, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    studio = subprocess.Popen([exe, "--v4-test-studio"], stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE, env=env, **options)
-    try:
-        url = studio.stdout.readline().decode().strip()
-        assert url.startswith("http://127.0.0.1:")
+    with trial_studio(exe, folder) as (url, home):
         checkpoint("Tk start, default instance")
         with sync_playwright() as pw, ExitStack() as stack:
             browser = pw.chromium.launch(args=CPU_BROWSER)
             stack.callback(browser.close)
             page = browser.new_page()
-            page.set_default_timeout(8000)
-            page.add_init_script("""Object.defineProperty(navigator, 'clipboard', {
-                value: { writeText: async text => { window.copied = text; } }
-            });""")
-            page.goto(url)
-            expect(page.locator("[data-v4=ask]")).to_be_disabled()
-            page.locator("#rail [data-id=connect]").click()
-            page.wait_for_function("document.querySelector('.pr textarea')?.value")
-            expect(page.locator(".pr input:visible, .pr textarea:visible:not([readonly])")).to_have_count(0)
-            page.locator(".pr-card button").click()
-            services = json.loads(page.evaluate("window.copied"))["mcpServers"]
-            assert list(services) == ["lingshu"] and set(services["lingshu"]) == {"command", "args"}
-            assert Path(services["lingshu"]["command"]) == exe
-            assert len(services["lingshu"]["args"]) == 2
+            click_assistant(page, url, "DSH")
+            assert (home / ".dsh/cordis.patch.yml").is_file() and not (home / ".codex").exists()
+            checkpoint("one click, only DSH settings created")
             env = dsh_env(folder, args.node, host.server_port)
+            env.update(DSH_HOME=str(home / ".dsh"), USERPROFILE=str(home), HOME=str(home))
             cli = [args.node, args.dsh/"node_modules/@deepseek-ai/dsh/lib/bin.js"]
             if args.web:
                 if __package__:
-                    from .v4_dsh_web import connect, submit, web_page
+                    from .v4_dsh_web import submit, web_page
                 else:
-                    from v4_dsh_web import connect, submit, web_page
+                    from v4_dsh_web import submit, web_page
                 web = stack.enter_context(web_page(cli, env, folder, browser))
-                checkpoint("blank DSH Web workspace")
-                connect(web, page, services["lingshu"])
-                checkpoint("four copy buttons, host form, seven tools confirmed")
-            else:
-                patch = folder/"client.yml"
-                patch.write_text(json.dumps([dict(insert=[dict(id="mcp-"+name, name="@deepseek-ai/dsh-mcp-client",
-                                      config=dict(serverName=name, transport="stdio", **entry))
-                                      for name, entry in services.items()])]), encoding="utf8")
-                checkpoint("copied single connection, automated host import")
+                checkpoint("blank DSH Web workspace, no connector form")
             sample = "西门"+secrets.token_hex(4)
             def chat(prompt, plan):
                 """功能名：跑一个新会话。适用条件：仅含本轮测试数据。
@@ -201,7 +178,7 @@ def drive(args, folder, host):
                 if args.web:
                     answer = submit(web, prompt, host)
                 else:
-                    p = subprocess.run([*cli, "--profile", "headless", "--patch", patch,
+                    p = subprocess.run([*cli, "--profile", "headless",
                                         "--approval-policy", "never", prompt], env=env, capture_output=True,
                                        encoding="utf8", errors="replace", timeout=90, **options)
                     assert not host.error and p.returncode == 0, (host.error, p.stderr[-950:], p.stdout[-220:])
@@ -248,9 +225,6 @@ def drive(args, folder, host):
                   round(elapsed, 2), "s, synthetic responder")
             if args.extended:
                 extended(page, chat, checkpoint, sample)
-    finally:
-        studio.stdin.close()
-        assert studio.wait(timeout=15) == 0
 
 
 def main():
@@ -260,7 +234,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("node", "dsh", "zip"):
         parser.add_argument(key, type=lambda p: Path(p).resolve())
-    parser.add_argument("--web", action="store_true", help="通过空白 DSH 网页实际添加服务并发送对话")
+    parser.add_argument("--web", action="store_true", help="用空白 DSH 网页确认服务自动加载并发送对话")
     parser.add_argument("--extended", action="store_true", help="接着复核跨工作、私有记忆和撤权")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="灵枢 DSH ") as tmp, ThreadingHTTPServer(("127.0.0.1", 0), LocalReply) as host:

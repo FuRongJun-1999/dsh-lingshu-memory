@@ -39,6 +39,67 @@ function card(row,n) {
       <button class="btn" data-v4="deny">拒绝</button></div></article>`;
 }
 
+/** 功能名：选择要使用的助手。适用条件：首页或连接页。
+ * 子功能：先说明共享范围，分开呈现两款助手的状态。不适用条件：不默认授权全部助手。 */
+function assistantPanel() {
+  return `<section class="pr-setup" aria-label="连接助手">
+    <h2>选择你用的助手</h2>
+    <p>点一下就能设置好。两个都连接，就会共享这份记忆。</p>
+    <div class="pr-assistants">${['dsh','codex'].map(host=>`<div data-assistant="${host}">
+      <button type="button" class="btn primary" disabled>正在检查…</button>
+      <small role="status"></small></div>`).join('')}</div>
+    <small>连接后，助手可以查询记忆。发给在线模型的内容可能离开本机。</small>
+  </section>`;
+}
+
+/** 功能名：处理本机接入按钮。适用条件：已选择工作台的当前实例。
+ * 子功能：核对现状、安装、明确确认后切换或断开。不适用条件：不把落盘当成助手已在线。 */
+async function bindAssistants(root, request, active, manage) {
+  for (const box of root.querySelectorAll('[data-assistant]')) {
+    const host = box.dataset.assistant, name = host === 'dsh' ? 'DSH' : 'Codex';
+    const button = box.querySelector('button'), note = box.querySelector('small');
+    const messages = {
+      available: '', ready: `现在打开 ${name}。如果已打开，请退出后重新打开。`,
+      existing: '已有相同连接，原设置已保留。',
+      elsewhere: '已连接另一个人格。切换只影响之后打开的助手。',
+      moved: '灵枢的位置变了，点一下更新连接。',
+      changed: '设置刚刚有变化，请重新检查。',
+      busy: '设置正在使用中，请稍后重试。',
+      conflict: '已有同名连接或设置无法识别。已保留原设置，可重新检查。',
+      runtime: '找不到完整的灵枢程序。请重新解压整个试用包后再试。',
+      unavailable: '暂时无法读写设置，请退出助手后重试。',
+    };
+    /** 功能名：核对单个助手。适用条件：本机用户操作或进入页面。
+     * 子功能：只提交固定选项，分别反馈结果和后续操作。不适用条件：不重试未确认的变更。 */
+    const run = async (action, stamp) => {
+      if (action === 'disconnect' && !window.confirm(`断开 ${name} 与灵枢的连接？记忆会保留。请退出并重开助手使更改生效。`)) return;
+      if (action === 'switch' && !window.confirm(`让 ${name} 改用当前灵枢？原记忆会保留。请退出并重开助手使更改生效。`)) return;
+      button.disabled = true;
+      button.textContent = action === 'status' ? `正在检查 ${name}…` : '正在处理…';
+      let result;
+      try {
+        result = await request('assistant', stamp ? {host, action, stamp} : {host, action});
+      } catch { result = {state:'unavailable'}; }
+      if (!active()) return;
+      const {state} = result;
+      box.dataset.state = state;
+      const ready = state === 'ready' || state === 'existing';
+      const change = state === 'elsewhere' || state === 'moved';
+      const remove = manage && state === 'ready';
+      const next = remove ? 'disconnect' : change ? 'switch' : state === 'available' ? 'connect' : 'status';
+      button.classList.toggle('primary', !ready);
+      button.disabled = ready && !remove;
+      button.textContent = remove ? `断开 ${name}` : ready ? `✓ ${name} 已设置` :
+        state === 'available' ? `连接 ${name}` : change ? `${state === 'moved' ? '更新' : '切换'} ${name} 连接` : `重新检查 ${name}`;
+      note.textContent = action === 'disconnect' && state === 'available' ? '已断开。退出并重开助手后生效，记忆仍保留。' :
+        messages[state] || '';
+      button.onclick = () => run(next, remove || change ? result.stamp : null);
+    };
+    await run('status');
+    if (!active()) return;
+  }
+}
+
 /** 功能名：复制单项连接信息。适用条件：已生成只读字段或完整配置。
  * 子功能：剪贴板不可用时选中原文。不适用条件：不读取现有剪贴板或替用户执行命令。 */
 async function copySetting(output, notice) {
@@ -65,20 +126,23 @@ function showFields(box, text, notice) {
 }
 
 /** 功能名：连接助手。适用条件：本机已安装。
- * 子功能：按格式生成与复制配置，延迟应答不覆盖新选择。不适用条件：不改宿主文件。 */
+ * 子功能：管理两个助手，展开高级选项后按格式复制。不适用条件：不向其他程序提供自动配置。 */
 async function connect(root, request, notice, active) {
-  root.innerHTML = `<h1>连接 AI</h1><p>复制一份配置，添加到助手的 MCP 设置中。连接同一实例的助手共享人格。</p>
+  root.innerHTML = `<h1>连接 AI</h1>${assistantPanel()}
+    <h2>试着记一件事</h2><ol><li>在助手里说「帮我记住，下雨时在一楼大厅见」。</li>
+    <li>默认需要你同意。到「待我批准」看过内容，点「批准」。</li>
+    <li>在助手中新开一个会话，继续同一工作，问「下雨时在哪儿见？」</li></ol>
+    <details class="pr-advanced"><summary>其他助手与高级选项</summary>
+    <p>只在其他客户端需要时选用下列格式。配置包含本机路径，请妥善保管。</p>
     <div class="pr-card"><div class="pr-bar"><select aria-label="客户端配置格式">
       <option value="mcpServers">通用 JSON</option><option value="fields">按字段复制 · 本地命令</option>
       <option value="toml">Codex · TOML</option><option value="vscode">VS Code · JSON</option>
     </select><button class="btn primary">${icon('copy')}复制 MCP 配置</button></div>
     <div class="pr-fields"></div><textarea rows="11" readonly aria-label="MCP 配置"></textarea></div>
-    <h2>第一次使用</h2><ol><li>在助手中启用这份配置，按需重载。</li>
-    <li>让 AI 记录一条约定。首次使用时，到「待我批准」查看内容。</li>
-    <li>开新窗口，继续同一工作，再问一次约定。</li></ol>
-    <p>配置包含本机路径，请妥善保管。发送给外部模型的内容可能离开本机。</p>`;
+    </details>`;
+  const advanced = root.querySelector('.pr-advanced');
   const style = root.querySelector('select'), output = root.querySelector('textarea');
-  const fields = root.querySelector('.pr-fields'), copy = root.querySelector('button');
+  const fields = root.querySelector('.pr-fields'), copy = advanced.querySelector('.pr-bar button');
   copy.onclick = () => copySetting(output, notice);
   style.onchange = async () => {
     const choice = style.value, separate = choice === 'fields';
@@ -93,7 +157,10 @@ async function connect(root, request, notice, active) {
       else { output.value = result.text; copy.disabled = false; }
     } catch { if (active() && style.value === choice) notice('缺少运行组件，请检查安装包是否完整'); }
   };
-  await style.onchange();
+  advanced.ontoggle = () => {
+    if (advanced.open && !output.value && style.value !== 'fields') style.onchange();
+  };
+  await bindAssistants(root, request, active, true);
 }
 
 /** 功能名：挂载本机单人格控制页。适用条件：已有 Studio 临时会话，非历史日期。
@@ -114,6 +181,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
   if (page === 'persona') {
     root.innerHTML = `<div class="pr-bar"><h1>我的灵枢</h1>
       <button class="btn" data-action="view" data-id="connect">${icon('plugin')}连接 AI</button></div>
+      ${assistantPanel()}
       <section class="pr-permission"><div><h2>记忆权限</h2>
       <p>${mode==='ask'?'AI 可以查询记忆。每次更改都由你批准。':'AI 可以直接更改记忆。原有待办仍需你处理。'}</p></div>
       <div class="pr-switch" role="group" aria-label="记忆权限">
@@ -122,6 +190,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
         `<button data-action="view" data-id="${id}"><span>${name} ${icon('right',15)}</span><b>${n}</b></button>`).join('')}</div>
       <div class="pr-bar"><h2>最近记忆</h2><button class="btn" data-action="reload">${icon('refresh')}刷新</button></div>
       ${recent(records.slice(0,10))}`;
+    void bindAssistants(root, request, active, false);
   } else if (page === 'inbox') {
     root.innerHTML = `<div class="pr-bar"><h1>待我批准 · ${pending.length}</h1><button class="btn" data-action="reload">刷新</button></div>
       <p>批准后才会写入。保存不代表已核实内容，修改请用「保存修改并批准」。</p>

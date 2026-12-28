@@ -1,6 +1,6 @@
 # 灵枢记忆 · 1.0 工程开发仓库
 
-**第一次使用**　从门户[安装正式版 1.0.9](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/INSTALL.md#先确认包的用途)。如果拿到独立的 **单人格试用版**，打开 **灵枢.exe**，点 **开始使用**，按 [V4 试用指南](docs/V4_TRIAL.md) 连接。两种程序都可能显示 `1.0.9`，请分目录解压，勿混装。
+**第一次使用**　从门户[安装正式版 1.0.9](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/INSTALL.md#先确认包的用途)。如果拿到独立的 **单人格试用版**，打开 **灵枢.exe**，点 **开始使用**，在首页点 **连接 DSH** 或 **连接 Codex**，再打开助手。已打开的助手退出后重开一次。详见 [V4 试用指南](docs/V4_TRIAL.md)。两种程序都可能显示 `1.0.9`，请分目录解压，勿混装。
 
 继续开发前先读 [工作任务树](docs/V4_TASKS.md) 和 [验收记录](docs/V4_CHECKS.md)。
 

@@ -2,6 +2,7 @@
 import argparse
 import json
 from hashlib import sha256
+from importlib.util import find_spec
 from pathlib import Path
 import subprocess
 import sys
@@ -65,11 +66,13 @@ def package(folder):
 
 def main():
     """功能名：构建桌面与服务。适用条件：Windows 的独立 PyInstaller 环境。
-    子功能：临时生成构建配置并固定配对程序摘要。不适用条件：不修改正式发布。
+    子功能：先检查两端依赖，临时生成构建配置并固定配对程序摘要。不适用条件：不修改正式发布。
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     dest = parser.parse_args().output.resolve()
+    if not find_spec("yaml") or not find_spec("mcp"):
+        parser.error("请先在构建环境安装 mcp 可选依赖组（包括 PyYAML）")
     dest.mkdir(parents=True, exist_ok=False)
     work = TemporaryDirectory()
     try:

@@ -41,13 +41,15 @@ def compatible(folder: Path) -> bool:
 
 def isolated_studio() -> int:
     """功能名：同包工作台联验。适用条件：隔离测试进程在标准输入等待关闭。
-    子功能：只在新建临时目录开服，回传地址用于本次浏览器检查，断开即回收。
+    子功能：在临时主目录开服，隔离两个助手，回传本次地址和临时位置，断开即回收。
     不适用条件：不接收外部实例目录，不能代替首次使用者计时。
     """
     import tkinter as tk
     from unittest.mock import patch
 
-    with TemporaryDirectory(prefix="灵枢 临时联验 ") as tmp, patch.dict(os.environ, {"LOCALAPPDATA": tmp}):
+    with TemporaryDirectory(prefix="灵枢 临时联验 ") as tmp, patch.dict(os.environ, {
+        "LOCALAPPDATA": tmp, "USERPROFILE": tmp, "HOME": tmp, "DSH_HOME": "", "CODEX_HOME": "",
+    }):
         root = tk.Tk()
         root.withdraw()
         shell = desktop.Launcher(root)
@@ -58,6 +60,7 @@ def isolated_studio() -> int:
                 if not shell.url or not browser.called or not (Path(tmp) / "Lingshu/default").is_dir():
                     return 2
             print(shell.url, flush=True)
+            print(json.dumps(tmp), flush=True)
             sys.stdin.readline()
         finally:
             shell.service.stop()

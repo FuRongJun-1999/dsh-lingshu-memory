@@ -271,7 +271,7 @@ class Launcher:
         """
         self.clear()
         for mode, name, hint, action in (
-            ("instance", "我的灵枢", "首次使用自动创建，默认由你批准记忆变更。", "开始使用"),
+            ("instance", "我的灵枢", "自动创建记忆。打开后点一下就能连接 DSH 或 Codex。", "开始使用"),
             ("open_instance", "打开已有记忆", "选择已有实例。旧版资料可沿用原工作台。", "打开文件夹"),
             ("new_instance", "另一个人格", "在空目录创建独立实例，记忆互不相通。", "新建实例"),
             (
@@ -361,7 +361,7 @@ class Launcher:
                 messagebox.showinfo(title, "回退核对通过，原新入口已冻结", detail=detail, parent=self.root)
                 return
             if not messagebox.askokcancel(title, "第 3 步 · 备份已保存，复核后切换到新实例？",
-                    detail=f"{dest}\n取消可稍后继续。切换后从“打开已有记忆”进入并复制新配置。", parent=self.root):
+                    detail=f"{dest}\n取消可稍后继续。切换后从“打开已有记忆”进入，再点选要连接的助手。", parent=self.root):
                 return
             active = transition.activate(root, dest)
             messagebox.showinfo(title, "迁入核对通过，默认由人类批准", detail=(
