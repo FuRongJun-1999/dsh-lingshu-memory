@@ -57,6 +57,33 @@ class SessionSafetyTests(TestCase):
         item, = self.host.agent("recall", dict(conversation=self.one, query="种植"))["items"]
         self.assertEqual(item["content"], ordinary)
 
+    def test_reflection_correction_checks_original_and_effective_text(self):
+        """功能名：订正经验时原申请和最终正文都要核对。适用条件：经验已含不可替换的条件。
+        子功能：核对两档权限、修改后批准、原始草稿、合法订正及条件沿用。不适用条件：不传真实会话内容。
+        """
+        self.desk.switch("full", 0)
+        original = self.post()
+        note = self.host.agent("reflect", dict(conversation=self.one, basis=[original["id"]],
+                                                title="养护", content="室内", condition="冬季"))
+        old = self.host.store.read().head
+        args = dict(conversation=self.one, target=note["id"], title="养护")
+        text = "移到暖房\n\n适用条件　"
+        for mode in ("full", "ask"):
+            if mode == "ask":
+                self.desk.switch("ask", 1)
+            with self.subTest(mode=mode), self.assertRaisesRegex(Rejected, "private_value"):
+                self.host.agent("update_memory", dict(args, content=text + self.two))
+            self.assertEqual(self.desk.dashboard()["pending"], [])
+            self.assertEqual(self.host.store.read().head, old)
+        row = self.host.agent("update_memory", dict(args, content=text + "临时"))
+        pending, = self.desk.dashboard()["pending"]
+        with self.assertRaisesRegex(Rejected, "private_value"):
+            self.desk.decide(row["id"], pending["stamp"], True, {"content": text + self.one})
+        self.assertEqual(self.desk.dashboard()["pending"], [pending])
+        self.assertEqual(self.desk.batch([pending], True)[0]["status"], "saved")
+        saved, = self.host.agent("recall", dict(conversation=self.one, query="养护"))["items"]
+        self.assertEqual(saved["content"], text + "冬季")
+
     def test_stop_is_local_and_persistent(self):
         """功能名：停用后旧连接、重开和旧待批一并失效。适用条件：工作台确认旧归属。
         子功能：检查旧记录保留及新窗口独立。不适用条件：不能影响其他窗口和权限。

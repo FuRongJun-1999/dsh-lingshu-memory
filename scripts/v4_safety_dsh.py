@@ -139,7 +139,17 @@ def credentials(args, root: Path) -> None:
         assert saved["status"] == "saved"
         assert call("update_memory", **dict(draft, target=saved["id"], title=who))["reason"] == "private_value"
         assert call("reflect", **draft, condition=who, basis=[saved["id"]])["reason"] == "private_value"
-        owner.switch("ask", 1)
+        method = call("reflect", conversation=who, title="经验", content="改在室内",
+                      condition="冬天", basis=[saved["id"]])
+        change = dict(conversation=who, target=method["id"], title="经验", content="暖房\n\n适用条件　" + who)
+        for mode in ("full", "ask"):
+            if mode == "ask":
+                owner.switch("ask", 1)
+            denial = call("update_memory", **change)
+            assert denial.get("reason") == "private_value" and who not in json.dumps(denial)
+            assert not owner.dashboard()["pending"]
+            approved, = call("recall", conversation=who, query="经验")["items"]
+            assert approved["id"] == method["id"] and approved["content"] == "改在室内\n\n适用条件　冬天"
         assert call("remember", **draft)["status"] == "pending"
         info = owner.dashboard()
         row, = info["conversations"]
@@ -156,7 +166,7 @@ def credentials(args, root: Path) -> None:
         assert fresh != who
         item, = call("recall", conversation=fresh, query="练习")["items"]
         assert item["id"] == saved["id"] and item["area"] == "work"
-    print("PASS #303 both modes, six blocked writes, revoke, stalled approval, reconnect, private scope")
+    print("PASS #303 both modes, eight blocked writes, raw drafts, revoke, stalled approval, reconnect, private scope")
 
 
 def matching(args, root: Path) -> None:

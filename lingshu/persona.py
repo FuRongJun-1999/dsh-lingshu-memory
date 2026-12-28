@@ -85,7 +85,7 @@ def _settings(db):
 
 def _prepare(engine, who, action, data, now, rid=None):
     """功能名：用当前视图准备提交。适用条件：初次提议或本机批准。
-    子功能：复查目标、范围和前提，沿用订正的原始归属，提炼只引用可见现行工作成果。
+    子功能：复核归属与可见依据，同时核对原申请和最终正文，不把会话凭据留在待批或保存内容中。
     不适用条件：跨身份查阅不授权修改，不能将会话私有材料直接提升为共同知识。
     """
     _arguments(action, data)
@@ -141,8 +141,11 @@ def _prepare(engine, who, action, data, now, rid=None):
                     data["title"], body, event, now, rid, tags=tags, paths=paths, complete=False)
         change = Change("add", note=note)
     if change.note:
+        # 待批保留原申请，订正经验时最终正文会沿用旧条件。两份文字都不能夹带会话凭据。
+        fields = (who.name, data["title"], data["content"], data.get("condition", ""),
+                  change.note.title, change.note.body, change.note.source)
         with catalog(engine.store) as db:
-            check(not contains_handle(db, who.name, change.note.title, change.note.body), "private_value")
+            check(not contains_handle(db, *dict.fromkeys(fields)), "private_value")
     changes = [change]
     for other in data.get("merge", []):
         check(other in view.live and assigned[other].allows(who, False)

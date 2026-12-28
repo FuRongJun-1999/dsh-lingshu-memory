@@ -1,6 +1,19 @@
 # V4 逐项实测与接续
 
-## P8.3 P9.3 P11.3 工程五项安装与回退
+## P2.2 P4.3 P5.1 P7.3 工程 #303 待批原文补测
+
+- 版本环境　Windows，接 `855d12ad`，三版 DSH，同一会话在两档权限下提交带条件的合成经验。
+- 复跑命令　`python -B -m unittest discover -s tests -p test_v4_session_safety.py`，再跑 `test_v4*.py`、`scripts/ledger_check.py` 和 `scripts.v4_safety_dsh` 的 303、306 两组。
+- 实测结果　`Persona` 构造变更时，`_prepare` 同时核对申请原文与最终材料。订正时即使程序会沿用旧条件，原申请含凭据也不能入队。原来的一条待批变成零，账本未变。修改后批准也会拦住，正常订正保留原条件。90 项专项通过。三版 DSH 每版拦下 8 次误存，同名与争议检查未退化。台账记下上轮失败，检查恢复通过。
+- 未覆盖　仅源码与合成测试，最终包复验另列。未重写历史档案或其他应用的记录。
+
+## 未通过 · 经验订正的待批原文与台账
+
+- 对照版本　`d99ee2c7` 的安装件与 `855d12ad` 的源码行为相同。以下两节只记录这轮中间结果。
+- 复现　先保存带适用条件的提炼，再用原正文格式订正。系统保留原条件，先前只检查替换后的文字。新提交条件中的合成会话凭据留在待批原文，未进入已提交记忆。相同内容应在两档权限和本机编辑后批准时都被拒绝。
+- 工程检查　新增及变更八份测试后，隔离报告首次核对失败。重放 22 项判据和三个演示，只有上述来源摘要变化，登记后重验通过。首次完整门禁 1,937 项中 4 项因台账落后 13 个提交失败，另 5 项平台跳过。补记台账并重新验证，不调整检查上限。
+
+## P8.3 P9.3 P11.3 工程五项安装与回退（中间候选）
 
 - 版本环境　工程 `d99ee2c7`，本地候选的构建清单标注 `channel=local`。Windows 使用独立打包环境，安装 wheel 后 SDK 2.4.1。三版 DSH 及两种 Node 版本见下方计时表。旧程序为正式 1.0.9，故障恢复另对照已发 1.0.10。
 - 复跑命令　`python -I -B -X utf8 scripts/trial_release.py build <新目录> --local-candidate 1.0.10 --windows`，以新生成的清单摘要 `verify`，再跑 `python -B -m scripts.v4_bundle_check <ZIP>`。逐版本运行 `python -B -m scripts.v4_upgrade_dsh <Node> <DSH目录> <解压目录> <1.0.9解释器> --separate-home`，0.3 另跑默认目录。`python -B -m scripts.v4_recovery <解压目录> --previous <正式包解压目录>`，另用 `scripts/stage_dsh_npm.py`、离线 `npm pack` 和 `npm install` 核对配套插件。
@@ -9,7 +22,7 @@
 
 本轮本地候选 ZIP 的 SHA-256 为 `c49b4dc77811adb262988d756ef70ef120021f728d1ac3741258d1360afa14fd`，wheel 为 `47d6da200f09bef3b78243b0330f13831c2a5b5e62e766531b1224ca3221a20f`。
 
-## P8.2 P10.2 P10.4 工程五项宿主复验
+## P8.2 P10.2 P10.4 工程五项宿主复验（中间候选）
 
 - 版本环境　Windows x64，工程 `d99ee2c7`，本地 1.0.10 版本号，Python 3.12.10，构建用 PyInstaller 6.22.3 和 MCP SDK 2.3.0。DSH 0.2.2-rc.5 配 Node 24.18.0，0.3.0-rc.5 与 0.4.0-rc.1 配 Node 24.24.0，Codex CLI 0.177.4，标准 JS SDK。
 - 复跑命令　按[独立联验步骤](TRIAL_BUILD.md#本次草稿的独立联验程序)准备测试入口。用 `python -B -m scripts.v4_safety_dsh <Node> <DSH目录> --bundle <解压目录>` 逐宿主跑五项。`python -B -m scripts.v4_dsh <Node> <DSH目录> <ZIP> --extended` 分别加或不加 `--web`，另加 `--web --separate-home --repair --codex <Codex>`。`python -B -m scripts.v4_codex <Codex> --bundle <解压目录>` 分别加 `--fresh`、`--edits`。另跑 `v4_installed`、`v4_client`、`v4_approvals` 和 `v4_browser`。再从隔离用户目录通过 Windows 外壳无参数打开 `灵枢.exe`，激活「开始使用」，用同样的网页流程复查。
