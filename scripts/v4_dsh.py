@@ -15,9 +15,9 @@ from zipfile import ZipFile
 from playwright.sync_api import sync_playwright, expect
 
 if __package__:
-    from .v4_qa import CPU_BROWSER, click_assistant, dsh_env, trial_studio
+    from .v4_qa import CPU_BROWSER, click_assistant, dsh_env, service_cycle, trial_studio
 else:
-    from v4_qa import CPU_BROWSER, click_assistant, dsh_env, trial_studio
+    from v4_qa import CPU_BROWSER, click_assistant, dsh_env, service_cycle, trial_studio
 
 class LocalReply(BaseHTTPRequestHandler):
     """只在回环提供合成工具调用。拒绝没有所需工具的会话。"""
@@ -126,10 +126,14 @@ def extended(page, chat, checkpoint, sample):
     _, denied = chat("会场工作。核对被拒的设备交接事项。", steps("会场", [
         ("recall", dict(query="设备交接"))]))
     assert not denied[1]["items"]
+    checkpoint("revoked, no back approval, denial confirmed in sixth chat")
+    answer, replies = chat("交接演练，登记柜台再订正。提炼复核办法后撤回临时记录。",
+                           lambda results: service_cycle(results, "DSH"))
+    assert answer == "七项工具均已实调" and len(replies) == 8
     page.locator("#rail [data-id=persona]").click()
     page.locator("[data-v4=ask]").click()
     expect(page.locator("[data-v4=ask]")).to_be_disabled()
-    checkpoint("revoked, no back approval, denial confirmed in sixth chat")
+    checkpoint("PASS DSH all seven tools called, updated text, reflection, withdrawal and ask restored")
 
 
 def drive(args, folder, host):

@@ -22,9 +22,9 @@ from lingshu.desktop import LocalStudio
 from lingshu.persona import Persona
 
 if __package__:
-    from .v4_qa import CPU_BROWSER, click_assistant, sandbox, trial_studio
+    from .v4_qa import CPU_BROWSER, click_assistant, sandbox, service_cycle, trial_studio
 else:
-    from v4_qa import CPU_BROWSER, click_assistant, sandbox, trial_studio
+    from v4_qa import CPU_BROWSER, click_assistant, sandbox, service_cycle, trial_studio
 
 def offline(home):
     """功能名：隔离 Codex 验收。适用条件：本次生成的 Windows 临时目录。
@@ -216,6 +216,13 @@ def verify(executable, tmp, env, owner, fresh, shared):
         assert not tool(first, "recall", conversation=a, query="庭院安排")["items"]
         owner.batch(owner.dashboard()["pending"], True)
         owner.switch("full", owner.dashboard()["revision"])
+        replies = []
+        while True:
+            op, data = service_cycle(replies, "Codex")
+            if not op:
+                break
+            replies.append(tool(first, op, **data))
+        print("PASS Codex all seven tools called, updated text, reflection and withdrawal", flush=True)
         assert tool(first, "remember", conversation=a, title="仅本次", content="私有", area="session")["status"] == "saved"
         second = start()
         b = tool(second, "identity", task="庭院")["conversation"]
