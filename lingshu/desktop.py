@@ -360,7 +360,11 @@ class Launcher:
                 "review_required": "资料有待审、重复、归属不明或属于其他版本。请先用原程序核对。",
                 "history_changed": "资料或操作进度已改变。请保留两侧文件，不要同时写入。",
                 "backup_changed": "备份校验未通过。已停止切换，请保留原件和备份。",
-                "busy_assistant": "资料已回退，助手设置被占用或有变化。请退出助手后点「完成断开」重试。",
+                "busy_assistant": "资料已回退，还有助手连接没有断开。请先退出 DSH 和 Codex，再点「完成断开」。",
+                "changed_assistant": "资料已回退，助手位置或连接内容变了。灵枢保留了无法确认的设置。"
+                                     "请确认原助手仍在原位置，再点「完成断开」。仍有提示时请保留文件并反馈。",
+                "unavailable_assistant": "资料已回退，暂时找不到原助手，或打不开它的设置。"
+                                         "请确认原助手所在盘可用，退出助手后点「完成断开」。",
             }.get(str(exc), "请保留原件和备份，确认旧版及助手已关闭、原资料位置未改变后重试。")
             self.menu()
             messagebox.showerror(title, "本次操作已暂停", detail=detail, parent=self.root)
@@ -380,12 +384,14 @@ class Launcher:
             ):
                 return
             transition.rollback(quick_upgrade.selected(dest), dest)
-        quick_upgrade.finish(dest)
+        complete = quick_upgrade.finish(dest)
+        connections = ("已核对本次升级管理的连接。" if complete else
+                       "旧版没有记下全部连接位置。本次只核对了能找到的助手，其他位置的连接可能仍在。")
         result = transition._read(dest / "return/result.json")
         self.menu()
         messagebox.showinfo("退回 1.0.9", "回退完成，将打开旧版工作台", detail=(
             f"带回 {result['replayed']} 批。另有 {result['preserved']} 批仅在新版完整副本，"
-            f"待处理 {result['pending']} 项。\n请只在一侧继续写入。\n旧版副本：{dest / 'return/previous'}\n"
+            f"待处理 {result['pending']} 项。\n{connections}\n请只在一侧继续写入。\n旧版副本：{dest / 'return/previous'}\n"
             f"新版完整副本：{dest / 'return/complete'}"), parent=self.root)
         self.choose("previous")
 

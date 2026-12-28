@@ -2,18 +2,23 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 from shutil import copytree
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
+from lingshu.adapters import assistant, quick_upgrade, transition
 from lingshu.adapters.connection import configuration
 from lingshu.adapters.instance import open_instance
-from lingshu.kernel import Change, Note
+from lingshu.adapters.journal import local_store
+from lingshu.kernel import Change, Note, Rejected
 from lingshu.persona import Persona
 from scripts.v4_qa import dsh_env, sandbox
 
@@ -267,6 +272,72 @@ def inventory(args, folder):
     print("PASS #304 normal, extra text blocks GUI and stdio before use, DSH empty, files unchanged, clean reconnect")
 
 
+def retirement(args, folder: Path):
+    """功能名：在真实 DSH 客户端交叉检查回退前后的接入。适用条件：独占临时目录。
+    子功能：核对同一实例的别名、位置变化、占用重试、其他设置、待批保留和原件。
+    不适用条件：不启动聊天模型，主程序界面与正式旧程序另由升级联验核对。
+    """
+    folder.mkdir()
+    env = sandbox(folder)
+    with ExitStack() as stack:
+        stack.enter_context(patch.dict(os.environ, env))
+        old = folder / "合成旧库"
+        old.mkdir()
+        store = local_store(old, create=True)
+        now = datetime.now(UTC)
+        note = Note("before", "diary", "message", "集合约定", "橙色标志", "活动", now, "test")
+        store.write((Change("add", note=note),), expected=store.read().head, known=now, token="test-previous")
+        before = store.read().dump()
+        dest = quick_upgrade.location()
+        assert dest.is_relative_to(folder)
+        quick_upgrade.prepare(old, dest, quick_upgrade.review(old))
+        active = transition.activate(old, dest)["path"]
+        alias = active.with_name("INSTANCE")
+        if os.name != "nt":
+            alias.symlink_to(active, target_is_directory=True)
+        assert alias.samefile(active)
+        dsh = Path(env["DSH_HOME"]) / "cordis.patch.yml"
+        codex = Path(env["CODEX_HOME"]) / "config.toml"
+        base = b"# user settings\r\n[]\r\n"
+        dsh.parent.mkdir()
+        dsh.write_bytes(base)
+        if args.bundle:
+            # 仅隔离驱动选择包内 MCP，运行时配对检查与实际 stdio 进程均保持原样。
+            stack.enter_context(patch.object(sys, "frozen", True, create=True))
+            stack.enter_context(patch.object(sys, "executable", str(args.bundle / "灵枢.exe")))
+        for host, selected in (("dsh", alias), ("codex", active)):
+            assert assistant.setup(selected, dict(host=host, action="connect"))["state"] == "ready"
+        settings = assistant.inspect("dsh", dsh.read_bytes().decode())
+        assert settings.managed and settings.entry["args"][-1] == str(alias)
+        with connector(args, active, settings.entry) as call:
+            who = call("identity", task="练习")["conversation"]
+            item, = call("recall", conversation=who, query="集合约定")["items"]
+            assert item["content"] == "橙色标志"
+            assert call("remember", conversation=who, title="新约定", content="绿色标志")["status"] == "pending"
+        os.environ.update(DSH_HOME=str(folder / "另一套"), CODEX_HOME=str(folder / "另一个"))
+        summary = transition.rollback(old, dest)
+        assert summary["pending"] == 1
+        lock = dsh.with_suffix(".yml.lock")
+        lock.write_bytes(b"occupied")
+        try:
+            quick_upgrade.finish(dest)
+        except Rejected as exc:
+            assert str(exc) == "busy_assistant"
+        else:
+            raise AssertionError("未断开时不能显示成功")
+        assert quick_upgrade.phase(dest) == "cleanup" and not codex.exists()
+        assert dsh.read_bytes() != base and not (dest / "return/disconnected.json").exists()
+        lock.unlink()
+        assert quick_upgrade.finish(dest) and quick_upgrade.phase(dest) == "returned"
+        assert dsh.read_bytes() == base and not codex.exists()
+        assert not (folder / "另一套").exists() and not (folder / "另一个").exists()
+        assert store.read().dump() == before == local_store(dest / "return/previous").read().dump()
+        assert len(Persona(open_instance(dest / "return/complete")).dashboard()["pending"]) == 1
+        with connector(args, active, settings.entry, refusal=True) as call:
+            assert call is None
+    print("PASS #305 real connection, alias, home changes, busy, Codex detached, retry, original and pending, frozen")
+
+
 def main():
     """功能名：顺序执行选定用例。适用条件：本机已准备 DSH 和 Node。
     子功能：新建临时目录，逐组重置测试材料。不适用条件：不写宿主目录或复用真实实例。
@@ -275,7 +346,7 @@ def main():
     parser.add_argument("node", type=Path)
     parser.add_argument("client", type=Path)
     parser.add_argument("--bundle", type=Path)
-    parser.add_argument("--issue", choices=["303", "306", "304"])
+    parser.add_argument("--issue", choices=["303", "306", "304", "305"])
     args = parser.parse_args()
     args.node, args.client = args.node.resolve(strict=True), args.client.resolve(strict=True)
     if args.bundle:
@@ -292,6 +363,8 @@ def main():
             matching(args, Path(folder) / "jobs")
         if args.bundle and args.issue in (None, "304"):
             inventory(args, Path(folder) / "inventory")
+        if args.issue in (None, "305"):
+            retirement(args, Path(folder) / "rollback")
 
 
 if __name__ == "__main__":

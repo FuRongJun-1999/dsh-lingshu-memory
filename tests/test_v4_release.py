@@ -313,6 +313,138 @@ class PersonalUpgradeTests(unittest.TestCase):
         self.assertEqual(local_store(self.dest / "original").read().dump(), self.base)
 
     @unittest.skipUnless(find_spec("mcp") and find_spec("yaml"), "requires both assistant extras")
+    def test_retire_uses_same_directory_and_recorded_homes(self):
+        """功能名：路径拼法与发现位置分开核对。适用条件：快捷升级后接入两个助手。
+        子功能：按目录实体识别实例，启动位置变化仍可复核先前连接，保留新位置。不适用条件：不跟随助手目录重定向。
+        """
+        self.prepare()
+        active = transition.activate(self.old, self.dest)["path"]
+        dsh = self.temp / "DSH/cordis.patch.yml"
+        codex = self.temp / "Codex/config.toml"
+        alternate = active.with_name("INSTANCE")
+        if os.name != "nt":
+            alternate.symlink_to(active, target_is_directory=True)
+        self.assertTrue(active.samefile(alternate))
+        for host, path in (("dsh", active), ("codex", alternate)):
+            self.assertEqual(assistant.setup(path, dict(host=host, action="connect"))["state"], "ready")
+        new = self.temp / "new"
+        new.mkdir()
+        other = new / "cordis.patch.yml"
+        other.write_bytes(b"# user settings\n[]\n")
+        os.environ.update(DSH_HOME=str(new), CODEX_HOME=str(self.temp / "newer"))
+        transition.rollback(self.old, self.dest)
+        self.flow.finish(self.dest)
+        self.assertFalse(dsh.exists() or codex.exists())
+        self.assertEqual(other.read_bytes(), b"# user settings\n[]\n")
+        self.assertFalse((self.temp / "newer").exists())
+        self.assertEqual(self.flow.phase(self.dest), "returned")
+        self.assertEqual(self.source.read().dump(), self.base)
+
+    @unittest.skipUnless(find_spec("mcp") and find_spec("yaml"), "requires both assistant extras")
+    def test_busy_changed_and_moved_do_not_claim_success(self):
+        """功能名：逐端移除与中断恢复。适用条件：两端都登记过同一升级实例。
+        子功能：占用、去标记、位置替换或假写入均不发完成回执，未受影响的助手先断开。
+        不适用条件：不覆盖手工编辑或重新创建丢失的配置目录。
+        """
+        self.prepare()
+        active = transition.activate(self.old, self.dest)["path"]
+        dsh = self.temp / "DSH/cordis.patch.yml"
+        codex = self.temp / "Codex/config.toml"
+        for host in ("dsh", "codex"):
+            self.assertEqual(assistant.setup(active, dict(host=host, action="connect"))["state"], "ready")
+        transition.rollback(self.old, self.dest)
+        original = dsh.read_bytes()
+        lock = dsh.with_suffix(".yml.lock")
+        lock.write_bytes(b"busy")
+        with self.assertRaisesRegex(Rejected, "busy_assistant"):
+            self.flow.finish(self.dest)
+        self.assertFalse(codex.exists())
+        self.assertEqual(dsh.read_bytes(), original)
+        lock.unlink()
+        dsh.write_bytes(original.split(b"\n", 1)[1])
+        manual = dsh.read_bytes()
+        with self.assertRaises(Rejected):
+            self.flow.finish(self.dest)
+        self.assertEqual(dsh.read_bytes(), manual)
+        dsh.write_bytes(original)
+        moved = self.temp / "moved"
+        dsh.parent.rename(moved)
+        with self.assertRaises(Rejected):
+            self.flow.finish(self.dest)
+        self.assertFalse(dsh.parent.exists())
+        dsh.parent.mkdir()
+        dsh.write_bytes(original)
+        with self.assertRaises(Rejected):
+            self.flow.finish(self.dest)
+        self.assertEqual(dsh.read_bytes(), original)
+        dsh.unlink()
+        dsh.parent.rmdir()
+        moved.rename(dsh.parent)
+        with patch.object(assistant, "_save"), self.assertRaises(Rejected):
+            self.flow.finish(self.dest)
+        self.assertFalse((self.dest / "return/disconnected.json").exists())
+        self.assertEqual(self.flow.phase(self.dest), "cleanup")
+        self.flow.finish(self.dest)
+        self.assertEqual(self.flow.phase(self.dest), "returned")
+        self.assertFalse(dsh.exists())
+        self.assertEqual(self.source.read().dump(), self.base)
+
+    @unittest.skipUnless(find_spec("mcp") and find_spec("yaml"), "requires both assistant extras")
+    def test_reappearing_connection_requires_another_pass(self):
+        """功能名：发回执前复验两侧。适用条件：助手在处理另一端时重写了连接。
+        子功能：检测先前已移除的受管段再次出现，下一次可安全重试。不适用条件：不锁定其他程序的未来操作。
+        """
+        self.prepare()
+        active = transition.activate(self.old, self.dest)["path"]
+        path = self.temp / "DSH/cordis.patch.yml"
+        for host in ("dsh", "codex"):
+            self.assertEqual(assistant.setup(active, dict(host=host, action="connect"))["state"], "ready")
+        original = path.read_bytes()
+        transition.rollback(self.old, self.dest)
+        save = assistant._save
+
+        def restore_first(target, old, new, host):
+            """功能名：模拟外部恢复。适用条件：第二个助手正在断开。
+            子功能：仅还原第一份合成设置。不适用条件：不访问真实助手。
+            """
+            save(target, old, new, host)
+            if host == "codex":
+                path.write_bytes(original)
+
+        with patch.object(assistant, "_save", restore_first), self.assertRaises(Rejected):
+            self.flow.finish(self.dest)
+        self.assertEqual(self.flow.phase(self.dest), "cleanup")
+        self.assertTrue(self.flow.finish(self.dest))
+        self.assertFalse(path.exists())
+
+    def test_older_selection_reports_only_discovered(self):
+        """功能名：兼容旧定位回执。适用条件：早期快捷升级没有记录助手位置。
+        子功能：允许核对已知位置和完成资料回退，不宣称所有连接均已断开。不适用条件：不凭空推断旧主目录。
+        """
+        self.prepare()
+        transition._write(self.dest / "selected.json", {"path": str(self.old)})
+        transition.activate(self.old, self.dest)
+        transition.rollback(self.old, self.dest)
+        self.assertFalse(self.flow.finish(self.dest))
+        self.assertEqual(self.flow.phase(self.dest), "returned")
+        self.assertEqual(transition._read(self.dest / "return/disconnected.json"), {"checked": "discovered"})
+
+    @unittest.skipUnless(find_spec("mcp") and find_spec("yaml"), "requires both assistant extras")
+    def test_disconnect_before_rollback_drops_location(self):
+        """功能名：主动断开后不再依赖原助手目录。适用条件：本次快捷升级曾连接且已手动断开。
+        子功能：核对位置注销与无连接回退。不适用条件：不清理未由程序创建的设置。
+        """
+        self.prepare()
+        active = transition.activate(self.old, self.dest)["path"]
+        ready = assistant.setup(active, dict(host="dsh", action="connect"))
+        result = assistant.setup(active, dict(host="dsh", action="disconnect", stamp=ready["stamp"]))
+        self.assertEqual(result["state"], "available")
+        (self.temp / "DSH").rmdir()
+        transition.rollback(self.old, self.dest)
+        self.assertTrue(self.flow.finish(self.dest))
+        self.assertEqual(self.flow.phase(self.dest), "returned")
+
+    @unittest.skipUnless(find_spec("mcp") and find_spec("yaml"), "requires both assistant extras")
     def test_only_retire_upgraded_connection_and_retry(self):
         """功能名：只撤销本次接入。适用条件：两个助手对应不同人格。
         子功能：模拟占用、中止、重启及重试。其他设置逐字保留。不适用条件：不接管第三方同名项。

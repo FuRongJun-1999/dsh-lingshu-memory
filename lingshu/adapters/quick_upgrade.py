@@ -5,7 +5,7 @@ from pathlib import Path
 
 from ..kernel import Rejected
 from ..kernel.model import check
-from . import assistant, transition
+from . import assistant, assistant_targets, transition
 from .connection import default_home
 from .durability import ExclusiveFileLock, check_directory
 from .journal import LOCAL_SCOPE
@@ -56,7 +56,8 @@ def phase(dest: Path) -> str:
         check(transition._read(result / "result.json") == transition._read(active / "v4-frozen.json"),
               "integrity")
         if (result / "disconnected.json").exists():
-            check(transition._read(result / "disconnected.json") == {"detached": True}, "integrity")
+            check(transition._read(result / "disconnected.json") in ({"detached": True}, {"checked": "discovered"}),
+                  "integrity")
             return "returned"
         return "cleanup"
     if (active / "v4-frozen.json").exists():
@@ -102,9 +103,9 @@ def selected(dest: Path) -> Path:
     return path
 
 
-def finish(dest: Path) -> None:
+def finish(dest: Path) -> bool:
     """功能名：完成回退。适用条件：已确认回退、完整快照与旧格式副本均已生成。
-    子功能：仅撤销冻结实例的托管连接，成功后记录完成。若被占用，保留回退件等待重试。
+    子功能：逐端核实后记录结果，位置不全的旧升级返回假值并单独说明。占用或变化保留现场等待重试。
     不适用条件：不能在回退前执行，不修改助手的其他设置。
     """
     check(phase(dest) == "cleanup", "selection")
@@ -113,7 +114,18 @@ def finish(dest: Path) -> None:
         report = transition._read(dest / "return/result.json")
         check(_fingerprint(dest / "return/complete") == report["snapshot"], "backup_changed")
         try:
-            assistant.retire(dest / "instance")
+            check(assistant_targets.receipt(dest / "instance") == dest / "selected.json", "integrity")
+            registered = transition._read(dest / "selected.json")
+            status = assistant.retire(dest / "instance")
         except (OSError, ValueError, RuntimeError, ImportError) as exc:
             raise Rejected("busy_assistant") from exc
-        transition._write(dest / "return/disconnected.json", {"detached": True})
+        check(isinstance(status, dict) and status.keys() == {"dsh", "codex"} and all(status.values()),
+              "busy_assistant")
+        states = {state for results in status.values() for state in results}
+        check("changed" not in states, "changed_assistant")
+        check("unavailable" not in states, "unavailable_assistant")
+        check(states <= {"removed", "absent", "other"}, "busy_assistant")
+        complete = "targets" in registered and not registered.get("partial")
+        saved = {"detached": True} if complete else {"checked": "discovered"}
+        transition._write(dest / "return/disconnected.json", saved)
+        return complete

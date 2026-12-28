@@ -189,7 +189,7 @@ def prepare(root: Path, dest: Path, *, reviewed: dict, owner: str, remember: boo
             _write(stage/"upgrade.json", receipt)
             if remember:
                 check(reviewed["kind"] == "personal", "selection")
-                _write(stage/"selected.json", {"path": str(root)})
+                _write(stage/"selected.json", {"path": str(root), "targets": {}})
             _publish(stage, dest)
     return receipt
 

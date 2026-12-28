@@ -11,10 +11,11 @@ import sys
 
 from ..kernel import Rejected
 from ..kernel.model import check
+from . import assistant_targets, transition
 from .assistant_document import BEGIN, check_profile, inspect
 from .connection import configuration
 from .dsh_home import web_homes
-from .durability import _open_local, atomic_write_text, check_directory
+from .durability import ExclusiveFileLock, _open_local, atomic_write_text, check_directory
 
 
 _LIMIT = 2 * 1024 * 1024
@@ -25,7 +26,7 @@ def _location(host, root):
     """功能名：定位用户级设置。适用条件：本机默认路径或助手指定的主目录。
     子功能：固定文件名，排除相对路径、实例内路径和网络路径。不适用条件：不搜项目、登录凭据或历史。
     """
-    name = "cordis.patch.yml" if host == "dsh" else "config.toml"
+    name = assistant_targets.FILES[host]
     override = os.environ.get(host.upper() + "_HOME", "")
     folder = Path(override).expanduser() if override.strip() else Path.home() / ("." + host)
     if (not folder.is_absolute() or ".." in folder.parts or str(folder).startswith(("\\\\", "//"))
@@ -153,6 +154,27 @@ def _verified(doc, entry, host):
     return new
 
 
+def _same_instance(entry: dict, root: Path, *, tracked: bool = False) -> bool:
+    """功能名：核对实例实际归属。适用条件：已解析的本机助手配置。
+    子功能：比较文件系统实体，兼容短路径、拼写差异和指向同一实例的别名。
+    不适用条件：不以同名、文本前缀或不明参数认定同一人格。
+    """
+    args = entry.get("args") if isinstance(entry, dict) else None
+    if (not isinstance(args, list) or len(args) < 2 or args[-2] != "--instance"
+            or not isinstance(args[-1], str) or args.count("--instance") != 1):
+        check(not tracked, "selection")
+        return False
+    other = Path(args[-1])
+    if not other.is_absolute() or other.anchor.startswith(("//", "\\\\")):
+        check(not tracked, "selection")
+        return False
+    try:
+        return root.samefile(other)
+    except FileNotFoundError:
+        check(not tracked, "selection")
+        return False
+
+
 def _apply(path, host, action, stamp, root, entry):
     """功能名：决定接入动作。适用条件：已生成当前实例的固定启动参数。
     子功能：区分原有服务、换实例和移动目录，变更须核对当前快照。不适用条件：不接管用户自建服务。
@@ -169,9 +191,11 @@ def _apply(path, host, action, stamp, root, entry):
     else:
         token = _stamp(str(path), old, entry)
         state = "ready" if doc.entry == entry else "elsewhere"
-        if state == "elsewhere" and doc.entry["args"][-2:] == ["--instance", str(root)]:
+        if state == "elsewhere" and _same_instance(doc.entry, root):
             state = "moved"
         if action in ("connect", "status"):
+            if action == "connect" and state == "ready":
+                assistant_targets.track(root, host, path)
             return dict(state=state, stamp=token)
         if token != stamp or (action == "disconnect") != (state == "ready"):
             return {"state": "changed"}
@@ -181,7 +205,10 @@ def _apply(path, host, action, stamp, root, entry):
     else:
         new = _verified(doc, entry, host)
         result = dict(state="ready", stamp=_stamp(str(path), new, entry))
+        assistant_targets.track(root, host, path)
     _save(path, old, new, host)
+    if action == "disconnect":
+        assistant_targets.track(root, host, path, forget=True)
     return result
 
 
@@ -191,7 +218,7 @@ def _repair_info(default, path, root, entry):
     """
     before, old = _read(default), _read(path)
     source, dest = inspect("dsh", before), inspect("dsh", old)
-    if not source.managed or source.entry["args"][-2:] != ["--instance", str(root)]:
+    if not source.managed or not _same_instance(source.entry, root):
         return None
     if dest.entry is not None and not (dest.managed and dest.entry == entry and source.entry != entry):
         return None
@@ -231,6 +258,8 @@ def _repair(default, path, stamp, root, entry):
         return {"state": "changed"}
     _, before, source, old, dest = info
     new = _verified(dest, entry, "dsh") if dest.entry is None else old
+    assistant_targets.track(root, "dsh", default)
+    assistant_targets.track(root, "dsh", path)
     if new != old:
         _save(path, old, new, "dsh")
     try:
@@ -239,25 +268,75 @@ def _repair(default, path, stamp, root, entry):
         if new != old and _read(default) != source.base:
             _save(path, new, old, "dsh")
         raise
+    assistant_targets.track(root, "dsh", default, forget=True)
     return {"state": "ready"}
 
 
-def retire(root: Path) -> None:
-    """功能名：回退后移除对应连接。适用条件：用户已确认回退，升级实例已冻结。
-    子功能：仅处理灵枢管理且指向本实例的段，逐端加锁复核。中断可重试。
-    不适用条件：不改其他人格、未标记配置、被改动的条目或其他助手。
+def _detach(root: Path, path: Path, host: str, identity: list[int] | None, *, verify_only: bool) -> str:
+    """功能名：移除指定升级实例的一个助手连接。适用条件：已确认快捷回退。
+    子功能：先核对原目录、所有权和完整受管段，持锁重查并核对回读。
+    不适用条件：不把手工接入当作可撤销的受管连接，不改其他人格。
+    """
+    assistant_targets.verify(path, identity, root)
+    old = _read(path)
+    if not old or (identity is None and BEGIN not in old and "lingshu" not in old.casefold()):
+        return "absent"
+    doc = inspect(host, old)
+    if doc.entry is None:
+        return "absent"
+    if not _same_instance(doc.entry, root, tracked=identity is not None):
+        return "other"
+    if verify_only or not doc.managed:
+        return "changed"
+    with _locked(path):
+        assistant_targets.verify(path, identity, root)
+        if _read(path) != old or not _same_instance(doc.entry, root):
+            return "changed"
+        _save(path, old, doc.base, host)
+        if _read(path) != doc.base:
+            return "changed"
+    return "removed"
+
+
+def retire(root: Path) -> dict[str, list[str]]:
+    """功能名：逐端核对已回退的连接。适用条件：已确认回退且升级实例已冻结。
+    子功能：合并本机回执与当前发现的位置，分端记录未完成项，一处占用不妨碍其他助手。
+    不适用条件：不回传目录，不接管手工设置，不能追溯旧安装从未登记且已不可发现的位置。
     """
     check((root / "v4-frozen.json").is_file(), "selection")
-    for host in ("dsh", "codex"):
-        for path in _targets(host, root):
-            old = _read(path)
-            if not old or BEGIN not in old:
-                continue
-            doc = inspect(host, old)
-            if not doc.managed or doc.entry["args"][-2:] != ["--instance", str(root)]:
-                continue
-            with _locked(path):
-                _save(path, old, doc.base, host)
+    book = assistant_targets.receipt(root)
+    data = transition._read(book) if book else {}
+    report, checked = {}, {}
+    for host in assistant_targets.FILES:
+        paths = assistant_targets.registered(data, host)
+        states = report[host] = []
+        checked[host] = paths
+        try:
+            for path in _targets(host, root):
+                paths.setdefault(path, None)
+        except (OSError, ValueError, RuntimeError, ImportError):
+            states.append("unavailable")
+        for path, identity in paths.items():
+            try:
+                states.append(_detach(root, path, host, identity, verify_only=False))
+            except FileExistsError:
+                states.append("busy")
+            except (ValueError, RecursionError):
+                states.append("changed")
+            except (OSError, RuntimeError, ImportError):
+                states.append("unavailable")
+    # 后处理的助手可能触发其他程序重写之前的连接。第二遍只查，不再替用户编辑。
+    for host, paths in checked.items():
+        if not set(report[host]) <= {"removed", "absent", "other"}:
+            continue
+        try:
+            if (not _targets(host, root).keys() <= paths.keys()
+                    or any(_detach(root, path, host, identity, verify_only=True) == "changed"
+                           for path, identity in paths.items())):
+                report[host].append("changed")
+        except (OSError, ValueError, RuntimeError, ImportError):
+            report[host].append("unavailable")
+    return report
 
 
 def setup(root: Path, data: dict) -> dict:
@@ -298,6 +377,9 @@ def setup(root: Path, data: dict) -> dict:
             if not stdio.stdio_server:
                 raise ImportError
         with ExitStack() as locks:
+            book = assistant_targets.receipt(root)
+            if book is not None:
+                locks.enter_context(ExclusiveFileLock(book.with_name("upgrade.lock")))
             default = _location(host, root)
             if action == "repair":
                 if path == default or default not in paths:
