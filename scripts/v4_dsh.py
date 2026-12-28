@@ -137,6 +137,68 @@ def extended(page, chat, checkpoint, sample):
     checkpoint("PASS DSH all seven tools called, updated text, reflection, withdrawal and ask restored")
 
 
+def daily(page, chat):
+    """功能名：让 DSH 真实聊天执行申请修正和建卡。适用条件：解压包首次接入已通过，仍为人类批准。
+    子功能：用实际申请号取消错放项，检查只批准正确项，随后创建卡并点击回执。
+    不适用条件：协议使用固定应答，不测模型能否自行辨别用户意图。
+    """
+    def adjust(results):
+        """功能名：在同一聊天修正位置。适用条件：顺序执行本次的合成请求。
+        子功能：绑定会话和申请号，等取消回执后再提。不适用条件：不自行审批。
+        """
+        if not results:
+            return "memory_status", {}
+        if len(results) == 1:
+            assert results[0]["mode"] == "ask" and results[0]["paused"] is False
+            return "identity", dict(task="书籍修补")
+        who = results[1]["conversation"]
+        note = dict(conversation=who, title="签到约定", content="到古籍室登记")
+        if len(results) == 2:
+            return "remember", dict(note, area="common", request_id="wrong")
+        if len(results) == 3:
+            assert results[2]["status"] == "pending"
+            return "forget", dict(conversation=who, target=results[2]["id"], pending_only=True)
+        if len(results) == 4:
+            assert results[3] == dict(status="cancelled", id=results[2]["id"])
+            return "remember", dict(note, area="work", request_id="right")
+        assert results[4]["status"] == "pending" and results[4]["id"] != results[2]["id"]
+        return None, "已取消旧申请，请核对工作范围的新申请。"
+
+    def create(results):
+        """功能名：续接任务并新建卡片。适用条件：主持人已经批准正确位置的申请。
+        子功能：确认实际保存位置，传递三个建卡字段。不适用条件：不假定审批结果。
+        """
+        if not results:
+            return "identity", dict(task="书籍修补", resume=True)
+        who = results[0]["conversation"]
+        if len(results) == 1:
+            return "recall", dict(conversation=who, query="签到约定")
+        if len(results) == 2:
+            item, = results[1]["items"]
+            assert item["area"] == "work" and item["match"] == "literal" and item["id"] == receipts[4]["id"]
+            return "remember", dict(conversation=who, part="person", name="沈青", caption="古籍修复师", aliases=["青师傅"])
+        assert results[2]["part"] == "person" and results[2]["status"] == "pending"
+        return None, "人物卡已提交，等待批准。"
+
+    cards = page.locator(".pr-card")
+    page.locator("#rail [data-id=inbox]").click()
+    expect(page.locator(".pr-empty")).to_be_visible()
+    _, receipts = chat("模拟签到约定放错位置，取消共同申请后只提交到书籍修补。", adjust)
+    expect(cards).to_have_count(1)
+    expect(cards).to_have_attribute("data-row", receipts[4]["id"])
+    expect(cards).to_contain_text("书籍修补 · 工作")
+    cards.locator("[data-v4=accept]").click()
+    expect(cards).to_have_count(0)
+    chat("继续书籍修补，核对签到约定。请新建人物卡沈青，备注古籍修复师，别名青师傅。", create)
+    expect(cards).to_have_count(1)
+    expect(cards).to_contain_text("将新建人物卡")
+    cards.locator("[data-v4=accept]").click()
+    page.get_by_role("button", name="查看人物卡 · 沈青", exact=True).click()
+    expect(page.locator("#net-inspector h2")).to_have_text("沈青")
+    expect(page.locator("#net-inspector")).to_contain_text("青师傅")
+    print("PASS DSH chat #1179 only corrected proposal approved, #1178 actual card, #308 status and literal label")
+
+
 def drive(args, folder, host):
     """功能名：创建一次性真实宿主。适用条件：本机已安装 DSH、Node 和浏览器。
     子功能：从首页连接实际助手，先打开空待批页，再由新会话提交，核对自动出现与批准后找回。不适用条件：不读取日常配置和凭据。
@@ -251,6 +313,8 @@ def drive(args, folder, host):
                   round(elapsed, 2), "s, synthetic responder")
             if args.extended:
                 extended(page, chat, checkpoint, sample)
+            if args.daily:
+                daily(page, chat)
         if args.codex:
             if __package__:
                 from .v4_codex import connect
@@ -270,6 +334,7 @@ def main():
     parser.add_argument("--separate-home", action="store_true", help="先用独立主目录启动 DSH 网页版，退出后接入并重开")
     parser.add_argument("--repair", action="store_true", help="先在默认目录用按钮连接，再确认修复到独立网页版")
     parser.add_argument("--extended", action="store_true", help="接着复核跨工作、私有记忆和撤权")
+    parser.add_argument("--daily", action="store_true", help="在真实 DSH 聊天里验证取消待批、建卡和状态提示")
     parser.add_argument("--codex", type=Path, help="关闭 DSH 后，用同一实例验证 Codex 接入、共享与断开")
     args = parser.parse_args()
     if args.repair and not args.separate_home:
