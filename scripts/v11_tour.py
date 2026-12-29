@@ -19,12 +19,16 @@ def walkthrough(opts, width):
     output = os.environ.get("LINGSHU_V11_SHOTS")
     with desk(opts, width=width) as ui:
         pg, call = ui.page, ui.call
+        if output:
+            ui.check("tour-home", output)
         assert call("memory_status")["mode"] == "ask"
         first = call("identity")
         assert "conversation" not in first
         ui.visit("profile")
         pg.locator("[data-pf-default]").click()
         expect(pg.locator("[data-pf-review]")).to_contain_text("持有人")
+        if output:
+            pg.evaluate("window.scrollTo(0, 0)")
         ui.check("tour-persona", output)
         pg.locator("[data-pf-confirm]").click()
         expect(pg.locator(".profile")).to_contain_text("当前版本")
@@ -48,6 +52,9 @@ def walkthrough(opts, width):
         expect(pending).to_have_count(1)
         pending.locator("[data-draft-history] summary").click()
         expect(pending).to_contain_text("下雨时在二楼等。")
+        if output:
+            # 上一步确认人格的浮层自然退出后再拍图，不能覆盖正在核对的申请。
+            pg.locator("#notice.show").wait_for(state="detached", timeout=6500)
         ui.check("tour-draft", output)
         peer = call("identity", chat="b")
         assert peer["chat_code"] != first["chat_code"]

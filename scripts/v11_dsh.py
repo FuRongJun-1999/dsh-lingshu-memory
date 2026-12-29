@@ -18,7 +18,7 @@ from lingshu.adapters import assistant
 from lingshu.adapters.instance import open_instance
 from lingshu.desktop import LocalStudio
 from lingshu.persona import Persona
-from scripts.v4_dsh import LocalReply
+from scripts.v4_dsh import LocalReply, headless_directory
 from scripts.v4_dsh_web import web_page, submit
 from scripts.v4_qa import CPU_BROWSER, click_assistant, dsh_env
 from scripts.v11_probe import MARKER
@@ -142,6 +142,7 @@ def probe(node, directory, *, stock=False):
             )
 
         if stock:
+            workspace = headless_directory(folder, env)
             host.replies, host.plan, host.error, host.finished = [], plan, "", Queue()
             p = subprocess.run(
                 [
@@ -153,7 +154,7 @@ def probe(node, directory, *, stock=False):
                     "合成会话",
                 ],
                 env=env,
-                cwd=folder,
+                cwd=workspace,
                 timeout=40,
                 capture_output=True,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),

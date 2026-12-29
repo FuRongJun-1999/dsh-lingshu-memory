@@ -20,6 +20,19 @@ if __package__:
 else:
     from v4_qa import CPU_BROWSER, click_assistant, dsh_env, service_cycle, trial_studio
 
+def headless_directory(folder, env):
+    """功能名：隔离命令行的工作区和临时目录。适用条件：全新 DSH 测试目录。
+    子功能：在同一份临时环境下使用独立的平级目录，保留 Windows 沙箱的原生访问检查。
+    不适用条件：不修改用户目录或系统变量，不关闭宿主安全限制。
+    """
+    work, scratch = folder / "chat-workspace", folder / "chat-temp"
+    work.mkdir()
+    scratch.mkdir()
+    assert not scratch.resolve().is_relative_to(work.resolve())
+    env.update(TEMP=str(scratch), TMP=str(scratch))
+    return work
+
+
 def declared_tools(data):
     """功能名：核对真实工具入口。适用条件：DSH 直接列出工具或通过 run_code 宣告。
     子功能：仅从系统说明中读取宿主生成的签名与对应描述。不适用条件：不从对话或描述中构造调用代码。
@@ -121,6 +134,10 @@ class LocalReply(BaseHTTPRequestHandler):
                 assert len(matches) == 1, ("unmatched reply",step,[b["type"] for b in blocks])
                 block = matches[0]
                 expected_error = host.plan is retry_query and step == 2
+                if not expected_error and block.get("is_error") and (
+                    "temp root must be outside the workspace" in str(block["content"])
+                ):
+                    raise AssertionError("DSH 要求临时目录位于测试工作区外，工具尚未执行")
                 assert bool(block.get("is_error")) == expected_error, ("unexpected result at step",step)
                 result = block["content"]
                 if isinstance(result, list):
@@ -375,7 +392,7 @@ def drive(args, folder, host):
         archive.extractall(folder)
     checkpoint("fresh profile, extracted")
     exe = folder / args.zip.stem / "lingshu-mcp.exe"
-    options = dict(cwd=folder, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    options = dict(creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if args.shell:
         from scripts.v11_shell import launch
     else:
@@ -387,6 +404,8 @@ def drive(args, folder, host):
             stack.callback(browser.close)
             page = browser.new_page()
             env = dsh_env(folder, args.node, host.server_port)
+            if not args.web:
+                options["cwd"] = headless_directory(folder, env)
             selected = home / ("dsh-home" if args.separate_home else ".dsh")
             env.update(DSH_HOME=str(selected), USERPROFILE=str(home), HOME=str(home))
             cli = [args.node, args.dsh/"node_modules/@deepseek-ai/dsh/lib/bin.js"]
