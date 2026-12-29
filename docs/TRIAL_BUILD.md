@@ -66,6 +66,8 @@ python -B -X utf8 -m scripts.v4_daily_browser $node $dsh --bundle $bundle
 
 `$node` 与 `$dsh` 指向已核实的本机 Node 程序和对应 DSH 目录。只有联验脚本读取上述测试程序位置，传给产品的隔离环境不带它。工作台按钮由独立冻结的同源启动器驱动，配置指向交付目录中的实际 MCP。真实桌面程序另验安装检查、只读自检和旧参数拒绝。测试不能替代使用者亲自双击和审阅确认框。
 
+核对[门户 #1183](https://github.com/FuRongJun-1999/dsh-memory/issues/1183) 和 [#1182](https://github.com/FuRongJun-1999/dsh-memory/issues/1182) 时，分别给 `v4_daily_dsh` 增加 `--issue 1183`、`--issue 1182`。给 `v4_daily_browser` 增加 `--issue 1182`，复验批准、打开计划和排期。下方两种 `--daily` 路径还会在一次真实聊天里有意开两个会话，按提示核对第一个，批准一条计划，再用新聊天续接并查回。
+
 如需单测[门户 #1181](https://github.com/FuRongJun-1999/dsh-memory/issues/1181)，给 `v4_daily_dsh` 增加 `--issue 1181`。再运行 `python -B -X utf8 -m scripts.v4_dsh $node $dsh $zip --daily`，其中 `$zip` 是本次完整的 Windows 压缩包。加 `--web` 另验网页版。应先看到一次缺少 `conversation` 的拒绝，然后只按回执补齐本聊天的值，查到刚批准的约定。应答端按固定规则验证文字说明，不能据此推断不同模型的理解能力。
 
 单独核对[工程 #311](https://github.com/FuRongJun-1999/dsh-lingshu-memory/issues/311) 时，给 `v4_daily_browser` 增加 `--issue 311`，分别检查 1366 和 390 像素宽度下修改、取消和依据变化。另用 `python -B -X utf8 -m scripts.v4_upgrade_dsh $node $dsh $bundle $previousPython --separate-home` 核对[工程 #310](https://github.com/FuRongJun-1999/dsh-lingshu-memory/issues/310)，其中 `$previousPython` 指向隔离安装的正式 1.0.9 解释器。驱动只操作临时合成副本，检查取消、明确选用、再次切换与找回上次完整副本。

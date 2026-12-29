@@ -18,6 +18,19 @@
 - `remember(conversation=session.conversation, part="contacts", title=…, content=…)` 只记录普通联系人资料。人物卡在本机 **联系人关系网** 中查看，不作为普通笔记召回。关系维护继续用工作台。旧包不支持助手建卡时请说明情况，不能偷偷换成联系人记录。
 - `recall` 的 `found` 表示找到材料。`match=literal` 表示题目或正文包含完整查询字样，忽略大小写。`match=related` 表示只相关。两者都不保证陈述准确或用户亲口确认。
 
+### 核对当前工作，避免误开会话
+
+- `identity(task="读书会")` 每次都会创建一个新会话。即使显式续接原工作，新的会话值也和旧的不同。候选返回 `new_conversation=true` 和提醒。恢复时只用 `identity(conversation=session.conversation)`，返回 `new_conversation=false`。不要拿新任务名替换正在用的会话。
+- 只读核对用 `memory_status(conversation=session.conversation)`。当前工作名是 `task`，聊天标记是 `chat_code`。不会回传会话值、待办或正文。暂停时只返回开关状态和人格。停用后原值失效。空参不推断最后一个聊天。
+- 一个窗口可能持有多个值，一条连接也可能服务多个窗口。仅凭连接认不出聊天。若本聊天误开了一份，先停写，沿用本聊天原来的值核对。只把工作名和标记告诉用户，分不清时请用户在 **工作身份** 核对。切换工作由用户点选，旧记录不会移动。不要根据同名或最近使用的值猜测。
+
+### 计划和待办
+
+- 使用 `remember(conversation=session.conversation, part="plan", title="检查样稿", content="核对目录和页码")`。标题 1 到 96 字、单行、首尾不留空格，正文 1 到 16000 字。沿用工作、会话和共同范围，默认在本工作。不要传 `source_date` 或承诺自动提醒。
+- `pending` 时任务不会出现在计划日历或召回正文里。保存后可用 `recall(conversation=session.conversation, query="检查样稿")` 找回原件，核对编号和 `part=plan`。该原件和日历中的任务是同一份 `library/goal`。普通知识 `library/claim` 不会自动改类。图书馆关闭时计划不能新建。
+- 查看进度、安排时间或处理已保存的任务，请到工作台 **计划日历**。查到题文不代表已经排期或完成。未批准时可在原工作取消自己的申请。保存后不能用普通订正或撤回命令覆盖已有安排。
+- 公开的 1.0.10 尚不接受 `part=plan`，请在 **计划日历 → 新建安排** 创建，助手不要改存为知识或日记。
+
 ### 缺少参数时怎么办
 
 - 五个工作工具的文字说明会列出必填字段。漏传时仍返回 `reason="arguments"`，另用 `missing` 列出缺少的字段，用 `hint` 说明怎样补齐。例如只传了 `query`，应从本聊天的 `identity` 结果补回 `conversation`，再按原范围查一次。

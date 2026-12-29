@@ -1,5 +1,19 @@
 # V4 逐项实测与接续
 
+## P2.2 P2.3 P5.2 P5.3 · [门户 #1183](https://github.com/FuRongJun-1999/dsh-memory/issues/1183) 一个窗口误开多个会话
+
+- 版本环境　2026-12-29。Windows 便携包正式 1.0.10 与前一候选 `a0930472` 对照源码 `55f4634`。DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1，独立目录、合成姓名与工作。
+- 复跑命令　`python -B -m scripts.v4_daily_dsh $node $dsh --issue 1183`、`python -B -m scripts.v4_daily_browser $node $dsh`。另用 `python -B -m unittest discover -s tests -p test_v4_daily.py` 和 `test_v4_mcp.py` 核对 `Persona._dispatch`、`_status` 与工具声明。
+- 实测结果　两个对照包在同一连接传两次工作名，各产生一笔待批。第二次没有提醒，单传会话查状态报 arguments。三版客户端的实收附加信息只有客户端信息、能力和协议版本。新开明确提示，恢复不误报新开。只读核对不变更账本或审批记录，工作纠正后可查当前名称。误传任务和会话同时出现时拒绝。跨聊天查回执、暂停、停用和重连通过。0.4.0 另在 1366 和 390 宽度核对工作台标记。
+- 未覆盖　连接和窗口没有可靠的一一对应。按反馈提供明示和核对，允许不同会话共用一条连接。助手忽略提示仍可能在同一窗口持有多个值。没有按进程、时间或自报名称替用户决定归属。
+
+## P3.1 P4.1 P4.3 P5.1 P7.1 P7.2 · [门户 #1182](https://github.com/FuRongJun-1999/dsh-memory/issues/1182) 计划原件与日历
+
+- 版本环境　同上两份对照与源码 `dbe5f299`。三版 DSH 的 MCP 客户端依次连接全新实例，工作台使用 Chromium 1366 和 390 两种宽度。
+- 复跑命令　`python -B -m scripts.v4_daily_dsh $node $dsh --issue 1182`、`python -B -m scripts.v4_daily_browser $node $dsh --issue 1182`。另测 `test_v4_plan.py`、`test_planner.py`、`test_v4_mcp.py`。覆盖 `_arguments`、`_prepare`、`_receipt`、`_entries`、`showApprovedPlans` 和 `editPlan`。
+- 实测结果　两份对照的 plan 均报 scope。普通知识未进入日历。新用例先失败，修正测试中草稿读取和部件元组传参后 3 项通过，旧日历 26 项通过。未批准不可查正文或排期。批准前改题、拒绝、取消、批量同名两项、按编号直达、安排日期和负责人、重新打开通过。三版均验证完全访问、待批重试、明确续接与私有隔离。计划是目标原件，按原有权限和预算查阅。已核对两份更改和一份新增测试让隔离报告来源由 282 变为 283，22 项检查、3 个演示及结论不变。
+- 未覆盖　只通过 MCP 创建和查阅任务题文。排期与进度仍在原工作台办理。提取计划不会自动发送提醒、验明事实或更改旧的普通笔记。
+
 ## P10.1 P11.2 P11.3 · 双仓使用问题的复查结果
 
 - 版本环境　2026-12-29。工程 `a0930472`，门户 `7f6c8baa`，基线 [V4_BASELINE](V4_BASELINE.md)。补报的三条工程评论与两项新增问题均在本页单列。 仅更新阶段台账后重跑主线。
