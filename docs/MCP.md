@@ -1,5 +1,7 @@
 # MCP adapter（stdio）
 
+**1.1.0 验收候选，尚未发布**　[四步使用](V4_TRIAL.md) · [聊天来源](V4_HOST_CHAT.md) · [七工具接口和复验步骤](V4_1_1.md) · [反馈与限制](V4_ISSUES_1_1.md)
+
 > 文中影子库入口、命令与分层均对应[冻结源码](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/823efd2bd1783814469f0f223b1eb9eb9862acc8)。主线已移除旧运行时。当前请看[升级说明](UPGRADE.md)、[个人工作台接入](CODEX_STUDIO.md)与[受管宿主接入](DSH_INSTALLED.md)。
 
 > 此页记录旧版实验。新接入请停用旧的 `--root` 配置，参见[统一账本与旧库导入](SINGLE_JOURNAL.md)。

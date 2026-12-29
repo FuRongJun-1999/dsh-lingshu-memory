@@ -6,7 +6,9 @@
 
 本次分发与人工复测的 pack-3 完全相同。启动窗口仍显示「单人格试用版」，包内「先读我」保留构建时的说明。请按[本版说明](docs/RELEASE_NOTES_1.0.10.md)确认文件和功能边界。已在使用同一份 pack-3 时不用重装。
 
-继续开发前先读 [工作任务树](docs/V4_TASKS.md) 和 [验收记录](docs/V4_CHECKS.md)。
+**1.1.0 验收候选，尚未发布**　灵枢是通用 MCP 服务。DSH 和 Codex 是重点实测的助手。候选按真实聊天自动分配工作身份，一个聊天可处理多个事项。人格由持有人确认，普通记忆保留两档权限。详见[四步使用和升级回退](docs/V4_TRIAL.md)、[接口和架构](docs/V4_1_1.md)与[逐条反馈](docs/V4_ISSUES_1_1.md)。
+
+继续开发前先读 [1.1.0 工作任务树](docs/V4_ISSUE_TASKS.md)、[产品决定](docs/V4_PRODUCT_DECISIONS.md)、[回归场景](docs/V4_REGRESSION.md) 和 [验收记录](docs/V4_CHECKS.md)。[原 V4 工作任务树](docs/V4_TASKS.md)保留旧功能与交付核对。
 
 **[官方门户与下载](https://github.com/FuRongJun-1999/dsh-memory)** · [安装、升级和回退](docs/UPGRADE.md) · [当前架构](docs/ARCHITECTURE_1.0.md) · [提交改进](CONTRIBUTING.md)
 
