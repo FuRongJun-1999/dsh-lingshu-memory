@@ -166,6 +166,62 @@ class RenewalTests(TestCase):
         )
         self.assertEqual(path.read_bytes(), (old + "# changed\n").encode())
 
+    def test_reopen_by_directory_identity(self):
+        """功能名：从原目录的不同名称恢复升级。适用条件：旧资料的本机有效路径。
+        子功能：Windows 支持时使用实际短名，复查中断、反查、退回与再升级。不适用条件：放宽对链接的限制。
+        """
+        original = self.old.resolve(strict=True)
+        alias = self.old
+        if os.name == "nt":
+            import ctypes
+
+            short = ctypes.WinDLL("kernel32", use_last_error=True).GetShortPathNameW
+            short.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
+            result = ctypes.create_unicode_buffer(32768)
+            size = short(str(original), result, len(result))
+            if 0 < size < len(result):
+                alias = Path(result.value)
+        self.assertTrue(original.samefile(alias))
+        with patch.object(renewal.links, "move", side_effect=OSError("interruption")):
+            with self.assertRaisesRegex(OSError, "interruption"):
+                renewal.activate(alias, renewal.preview(alias), source="old")
+        state, dest = renewal.status(original)
+        self.assertEqual(state, "activating")
+        self.assertEqual(renewal.status(alias), (state, dest))
+        active, _ = renewal.resume(original)
+        self.assertTrue(renewal.origin(active).samefile(original))
+        self.assertEqual(renewal.resume(alias)[0], active)
+        kept, _, _ = renewal.rollback(alias, renewal.rollback_preview(original))
+        preview = renewal.preview(original)
+        self.assertEqual(renewal.retained(alias, preview), kept)
+        restored, _ = renewal.activate(original, preview, source="complete")
+        self.assertEqual(renewal.status(alias), ("active", restored.parent))
+
+    def test_selected_source_rejects_other_directories(self):
+        """功能名：目录别名不能替换已确认的来源。适用条件：核对已激活副本。
+        子功能：拒绝同名异处、父目录跳转、错误回执及身份不符。不适用条件：读取其他资料。
+        """
+        active = self.activate()
+        selected = active.parent / "selected.json"
+        record = transition._read(selected)
+        foreign = self.base / "other" / self.old.name
+        foreign.mkdir(parents=True, mode=0o700)
+        before = renewal_data.stamp(active)
+        for wrong in (foreign, self.old / ".." / self.old.name, Path("legacy")):
+            with self.subTest(wrong=wrong):
+                transition._write(selected, dict(record, path=str(wrong)))
+                with self.assertRaisesRegex(Rejected, "history_changed"):
+                    renewal.status(self.old)
+        transition._write(selected, record)
+        with patch.object(renewal.assistant_targets, "receipt", return_value=foreign / "selected.json"):
+            with self.assertRaisesRegex(Rejected, "history_changed"):
+                renewal.status(self.old)
+        with patch.object(renewal.assistant_targets, "_identity", return_value=[0, 0]):
+            with self.assertRaisesRegex(Rejected, "history_changed"):
+                renewal.status(self.old)
+        self.assertEqual(renewal_data.stamp(active), before)
+        self.assertEqual(renewal.status(self.old)[0], "active")
+
     def test_legacy_109_source(self):
         """功能名：复用 1.0.9 升级后的旧版人格。适用条件：已在上代启动器完成过升级。
         子功能：双层回退按逆序恢复，不误判临时停写。不适用条件：跳过其中一次核对。

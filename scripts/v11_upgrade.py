@@ -23,6 +23,7 @@ from scripts.v4_qa import qa_command, sandbox
 from scripts.v4_safety_dsh import connector
 from scripts.v11_client import client, options
 from scripts.v11_personal import legacy, read_sample
+from scripts.v11_recovery import short_name
 
 
 @contextmanager
@@ -300,7 +301,7 @@ def identities(opts, active, old, chats, pending, ids, expected):
     return changed["id"]
 
 
-def verify(opts, python, archive, portable):
+def verify(opts, python, archive, portable, *, short=False):
     """功能名：验证从 1.0.10 双向切换。适用条件：全新临时用户和一套 DSH。
     子功能：取消、保留原件、恢复接入和完整副本重选。不适用条件：真实持有人操作计时。
     """
@@ -310,6 +311,14 @@ def verify(opts, python, archive, portable):
         old_opts, old, chats, pending, ids = seed(
             opts, base, root, python, archive, portable
         )
+        if short:
+            alternate = short_name(base) / "Lingshu/default"
+            assert alternate.samefile(root) and alternate != root
+            previous = renewal.preview(root)
+            assert len(previous["links"]["moves"]) == 2 and not previous["links"]["held"]
+            assert renewal.preview(alternate) == previous
+            root = alternate
+            print("PASS long and short names select the same DSH and Codex connections", flush=True)
         before = settings(base)
         prior = renewal_data.stamp(root)
         try:
@@ -341,7 +350,11 @@ def verify(opts, python, archive, portable):
         assert phase == "active" and renewal_data.stamp(dest / "original") == prior
         assert old == legacy(base, python, "1.0.10", dest / "original")
         active = dest / "instance"
-        assert renewal.origin(active) == root
+        if short:
+            assert renewal.origin(active).samefile(root)
+            assert renewal.status(root.resolve(strict=True)) == (phase, dest)
+        else:
+            assert renewal.origin(active) == root
         try:
             open_instance(root, allow_legacy=True)
         except Rejected as exc:
@@ -437,10 +450,11 @@ def verify(opts, python, archive, portable):
 
 if __name__ == "__main__":
     opts = options(sys.argv[4:])
-    assert sys.argv[3] in ("portable", "python")
+    assert sys.argv[3] in ("portable", "python", "portable-short", "python-short")
     verify(
         opts,
         Path(sys.argv[1]).resolve(),
         Path(sys.argv[2]).resolve(),
-        sys.argv[3] == "portable",
+        sys.argv[3].removesuffix("-short") == "portable",
+        short=sys.argv[3].endswith("-short"),
     )

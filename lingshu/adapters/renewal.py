@@ -32,7 +32,9 @@ def _base(root):
     quick_upgrade._local(root)
     check_directory(root)
     check(root.parent != root, "selection")
-    base = root.with_name(root.name + ".lingshu-1.1")
+    # 先拒绝目录重定向，再用实际目录名派生唯一升级位置，避免长短名称各开一个批次。
+    original = root.resolve(strict=True)
+    base = original.with_name(original.name + ".lingshu-1.1")
     quick_upgrade._local(base)
     return base
 
@@ -71,7 +73,7 @@ def _receipt(root, dest):
         and plan["origin"] == transition._origin(root)
         and plan["number"] == int(dest.name)
         and plan["folder"] == assistant_targets._identity(root)
-        and _read(dest / "selected.json")["path"] == str(root)
+        and assistant_targets.matches_directory(root, _read(dest / "selected.json")["path"])
         and assistant_targets.receipt(dest / "instance") == dest / "selected.json",
         "history_changed",
     )
@@ -149,7 +151,7 @@ def origin(active):
     if not os.path.lexists(active / "activated.json") or active.name != "instance":
         return None
     quick_upgrade._local(active)
-    dest = active.parent
+    dest = active.resolve(strict=True).parent
     meta = _read(dest / "upgrade.json")
     if meta.get("kind") != KIND:
         return None

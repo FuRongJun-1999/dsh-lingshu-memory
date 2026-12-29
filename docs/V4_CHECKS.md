@@ -2,6 +2,19 @@
 
 ## 1.1.0 开发验收
 
+## 首轮候选停用 · Windows 升级目录长短名称
+
+- 工程 [首轮提交](https://github.com/FuRongJun-1999/dsh-lingshu-memory/commit/dc5e0346f3b22ff212ee60e7dce382c06c1e0988) 的[分支](https://github.com/FuRongJun-1999/dsh-lingshu-memory/actions/runs/52601301406)和[草稿](https://github.com/FuRongJun-1999/dsh-lingshu-memory/actions/runs/52601308709)检查中，Windows Python 3.11、3.13 都失败。Linux 和浏览器通过不能补偿 Windows 的失败。首包 ZIP SHA-256 为 fd2d19314714985b66f7b5cf3a2ad5969c6f685ac32d73f79e7874b6992f6ecc，作废。下方首轮记录留作定位，R12 和 R13 的同包结果按修复后的重新验收。
+- 本机先在普通目录启用 1.0.10 合成资料，再用 Windows 的 8.3 短名指向同一目录。Python 3.11、3.12、3.13 的六个升级用例均失败。计划类型、原库摘要、批次、目录身份和原选路径这五项一致，连接回执与预期指向同一个文件，只有长短名称直接比较失败。报错 `history_changed`，旧资料保持停写。不要删除或替换停写记录。
+- 要求修复后分别在长名、短名下走接入、升级、回退和重启恢复，维持目录及原件校验，错误位置和改写的回执必须拦截。重新构建再核对四版 DSH、Codex、安装、全部回归、双仓和最终文件。
+
+### 长短名称修正与源码复测
+
+- 实现　先检查逐级本机目录与重定向，再以实际目录派生升级位置。旧连接或选择位置写法不一致时，只有本机 Windows 上的卷、目录实体和规范路径都一致才识别为同一目录。旧版快捷回退也核对规范后的登记位置。保留来源、批次、身份、清单及备份的校验。
+- 反例　原有六项在短名下三版 Python 各失败一次。补充中断后换名恢复及错误位置测试后，未修复版八项仍失败。修正后，Windows 上 Python 3.11、3.12、3.13 分别以长短名作为临时目录运行 `python -B -m unittest discover -s tests -p test_v11_renewal.py -v`，六轮各八项通过。拒绝同名异处、上级目录跳转、错误回执和目录标识变化。旧升级与切换分别 4、5 项通过，`test_v11*.py` 共 57 项通过。
+- DSH 实测　使用[维护者复验步骤](V4_1_1.md#维护者如何复跑)，源码模式省略最后的 BUNDLE。0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1、0.4.1-alpha.1 依次跑 `v11_recovery PY110 short NODE DSH_DIR`。实取旧资料夹短名，切换中途打断，两份资料都拒绝操作，用长名恢复后只启用已确认的副本。另用 0.4.1-alpha.1 运行 `v11_upgrade` 的 portable-short 和 python-short，原版两种入口均识别同一对 DSH 和 Codex 连接，回退恢复原设置。
+- 来源　单独生成验收报告，只有 `tests/test_v11_renewal.py` 的来源摘要变化，核对其余 294 份、22 项检查、3 个示例及原结论后归档旧锁。没有沿用首包给修正包勾选。
+
 ## R13.4 · 37 条开放反馈与同一候选逐组复验
 
 - 版本环境　Windows x64、Python 3.12，DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1（下文称三版 DSH）。临时目录，串行，禁用模型和 GPU。 另核 DSH 0.4.1-alpha.1、Codex CLI 0.177.4、独立 Python MCP SDK 2.4.1、Node 24 与 Ubuntu 22.04。

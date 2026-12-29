@@ -184,7 +184,9 @@ def detach(dest: Path, *, confirmed_missing: tuple = ()) -> bool:
     子功能：兼容两种来源，保留无法访问和明确未核实的区别。不适用条件：凭程序名移除其他实例。
     """
     try:
-        check(assistant_targets.receipt(dest / "instance") == dest / "selected.json", "integrity")
+        _local(dest / "instance")
+        check(assistant_targets.receipt(dest / "instance") == dest.resolve(strict=True) / "selected.json",
+              "integrity")
         registered = transition._read(dest / "selected.json")
         missing = []
         status = assistant.retire(dest / "instance", missing=missing)

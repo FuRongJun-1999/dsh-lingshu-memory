@@ -49,7 +49,9 @@ def _legacy(entry, root):
     check(
         type(args) is list
         and all(type(v) is str for v in args)
-        and args[-2:] == ["--instance", str(root)],
+        and len(args) >= 2
+        and args[-2] == "--instance"
+        and registry.matches_directory(root, args[-1]),
         "selection",
     )
     program = Path(entry["command"])

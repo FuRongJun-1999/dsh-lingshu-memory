@@ -40,6 +40,27 @@ def _identity(folder: Path) -> list[int]:
     return [info.st_dev, info.st_ino]
 
 
+def matches_directory(folder: Path, recorded: str) -> bool:
+    """功能名：核对原目录与已记录路径。适用条件：本机升级前后比对旧位置。
+    子功能：Windows 长短名称须同时符合卷、目录标识和规范路径。不适用条件：网络位置、重定向或同名副本。
+    """
+    if not isinstance(recorded, str):
+        return False
+    if str(folder) == recorded:
+        return True
+    if os.name != "nt":
+        return False
+    try:
+        other = Path(recorded)
+        if (str(other) != recorded or other.anchor.casefold() != folder.anchor.casefold()
+                or ".." in other.parts):
+            return False
+        return (_identity(other) == _identity(folder)
+                and other.resolve(strict=True) == folder.resolve(strict=True))
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
 def registered(selected: dict, host: str) -> dict[Path, list[int]]:
     """功能名：读取已登记的助手位置。适用条件：已核对本机快捷升级回执。
     子功能：固定文件名，只接受该助手的目录和标识。不适用条件：不接受配置文本或外来文件名。

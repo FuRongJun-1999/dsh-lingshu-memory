@@ -505,7 +505,7 @@
     "tests/test_v11_people.py": "7c8480d7485612df9d3c0ff89b390dabd0027cec875a5ce71cd519535c8c9bd6",
     "tests/test_v11_profile.py": "33eaf9a32a0bf0f817a837880f96b071645df0da9ea1f1bdb4dcbd6cc472ea32",
     "tests/test_v11_reminders.py": "8ce3cb8cba45d070a446273a3845b763678c3fa2f80c621734d8cd7ab5f9c3f8",
-    "tests/test_v11_renewal.py": "96ce2c1b84d288e3de80e95fa9cb7ce7267feffa83f3b15440cda732d59ca357",
+    "tests/test_v11_renewal.py": "97f975c7a9e7946f01817be637f6d64c899acd966c8c169fd6b778fe6c4436f5",
     "tests/test_v11_revision.py": "8e9f0c086a6b0d9fa1c2febe5a79bf8a9053133c4e5d94839f8994faaf02c7ff",
     "tests/test_v11_revisions.py": "6cafda1561b037b272cb5e3a03f3f8f0a97bba0c78c71c7aaf5bc5add40c2ebd",
     "tests/test_v11_tasks.py": "2a96d154dde4f26c2baecd75d5cd9674c0e4b5141c8cfd43160e636229e9f41e",

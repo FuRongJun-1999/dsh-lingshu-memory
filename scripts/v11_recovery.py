@@ -102,7 +102,24 @@ def reopen(opts, active, base, old):
         )
 
 
-def verify(opts, python):
+def short_name(folder):
+    """功能名：取得同一旧库的实际短名。适用条件：启用短文件名的 Windows 隔离测试卷。
+    子功能：验证长短名称不同却指向同一实体。不适用条件：猜测别名或在不支持时把原名算成短名。
+    """
+    import ctypes
+
+    assert os.name == "nt"
+    get_name = ctypes.WinDLL("kernel32", use_last_error=True).GetShortPathNameW
+    get_name.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
+    result = ctypes.create_unicode_buffer(32768)
+    length = get_name(str(folder), result, len(result))
+    assert 0 < length < len(result)
+    alias = Path(result.value)
+    assert alias != folder and alias.name != folder.name and alias.samefile(folder)
+    return alias
+
+
+def verify(opts, python, *, short=False):
     """功能名：模拟各次故障再继续。适用条件：临时旧库、独立 DSH 及已验证版本的 Python。
     子功能：验证旧入口、半完成切换、损坏备份和新版完整副本。不适用条件：断电或生产恢复演练。
     """
@@ -111,12 +128,13 @@ def verify(opts, python):
         patch.dict(os.environ, sandbox(Path(tmp))),
     ):
         base = Path(tmp)
-        root = base / "original"
+        root = base / ("original legacy library" if short else "original")
         old = legacy(base, python, "1.0.10", root, "create")
         stamp = renewal_data.stamp(root)
-        prior = renewal.preview(root)
+        source = short_name(root) if short else root
+        prior = renewal.preview(source)
         with patch.object(renewal.links, "move", side_effect=OSError("interrupted")):
-            fails(OSError, "interrupted", renewal.activate, root, prior, source="old")
+            fails(OSError, "interrupted", renewal.activate, source, prior, source="old")
         phase, dest = renewal.status(root)
         assert phase == "activating" and stamp == renewal_data.stamp(root)
         for closed in (root, dest / "instance"):
@@ -124,6 +142,11 @@ def verify(opts, python):
                 assert no_service is None
         active, _ = renewal.resume(root)
         assert renewal.status(root) == ("active", dest)
+        if short:
+            assert renewal.status(source) == ("active", dest)
+            assert renewal.origin(active).samefile(root)
+            assert renewal.resume(source)[0] == active
+            print("PASS real Windows short path, long path resumed, one folder and activation")
         print(
             "PASS neither copy served during interrupted activation, restart opened only the approved one",
             flush=True,
@@ -168,4 +191,5 @@ def verify(opts, python):
 
 
 if __name__ == "__main__":
-    verify(options(sys.argv[2:]), Path(sys.argv[1]).resolve())
+    use_short = sys.argv[2:3] == ["short"]
+    verify(options(sys.argv[3:] if use_short else sys.argv[2:]), Path(sys.argv[1]).resolve(), short=use_short)
