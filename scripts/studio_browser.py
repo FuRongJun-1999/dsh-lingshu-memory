@@ -954,8 +954,11 @@ class BrowserTests(unittest.TestCase):
     def nav(self, where):
         if self.page.viewport_size["width"] <= 1000:
             self.q("#top [data-action=menu]").click()
-        entry = self.q(f'.nav-item[data-id="{where}"]')
-        if not entry.is_visible():
+        selector = f'.nav-item[data-id="{where}"]'
+        entry = self.q(selector)
+        # 重载后先等入口生成，再按实际位置决定是否展开。未挂载也会被判为不可见。
+        entry.wait_for(state="attached")
+        if self.q(f"#desk-more {selector}").count():
             self.q("#rail [data-desk=more]").click()
         entry.click()
 
@@ -1104,8 +1107,10 @@ class BrowserTests(unittest.TestCase):
         self.button("保存笔记")
         self.button("查看笔记 · 1")
         expect(self.q(".nb-sheet")).to_have_count(1)
-        self.page.reload()
+        # 新文档刚提交时侧栏可能尚未生成。常用的笔记入口不应被误判成「更多功能」。
+        self.page.reload(wait_until="commit")
         self.nav("notebook")
+        expect(self.q("#desk-more[open]")).to_have_count(0)
         expect(self.q(".nb-sheet")).to_contain_text("第七页")
         expect(self.q(".nb-sheet")).to_contain_text("对照朱批")
         expect(self.q(".nb-cite")).to_contain_text("第 3 行")
