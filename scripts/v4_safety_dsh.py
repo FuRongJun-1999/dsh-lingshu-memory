@@ -303,6 +303,31 @@ def inventory(args, folder):
     with connector(args, root, entry) as call:
         assert call("memory_status") == status
     print("PASS #304 normal, extra text blocks GUI and stdio before use, DSH empty, files unchanged, clean reconnect")
+    if args.previous:
+        from zipfile import ZipFile
+        assert sha256(args.previous.read_bytes()).hexdigest() == (
+            "8e7f018cfdb05ba3abd44978e88c38c9d8b0a45be9aa8ca371136d4d1030f85a")
+        with ZipFile(args.previous) as archive:
+            for name in ("灵枢.exe", "lingshu-mcp.exe", "_internal/bundle.json"):
+                path = bundle / name
+                candidate = path.read_bytes()
+                try:
+                    prior = archive.read("lingshu-1.0.10-windows-x64/" + name)
+                    assert prior != candidate
+                    path.write_bytes(prior)
+                    for exe, flags in (("灵枢.exe", ["--self-test"]), ("lingshu-mcp.exe", entry["args"])):
+                        result = subprocess.run([bundle / exe, *flags], cwd=folder, env=sandbox(folder),
+                                                timeout=30, input=b"", capture_output=True,
+                                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                        assert result.returncode == 12 and not result.stdout, (name, exe, result.returncode)
+                    with connector(args, root, entry, refusal=True) as call:
+                        assert call is None
+                    assert snapshot() == before
+                finally:
+                    path.write_bytes(candidate)
+        with connector(args, root, entry) as call:
+            assert call("memory_status") == status
+        print("PASS #304 1.0.10 GUI, service and manifest each substituted separately, fail closed, clean reconnect")
 
 
 def retirement(args, folder: Path):
@@ -342,11 +367,15 @@ def retirement(args, folder: Path):
             assert assistant.setup(selected, dict(host=host, action="connect"))["state"] == "ready"
         settings = assistant.inspect("dsh", dsh.read_bytes().decode())
         assert settings.managed and settings.entry["args"][-1] == str(alias)
+        from scripts.v11_client import client
         with connector(args, active, settings.entry) as call:
-            who = call("identity", task="练习")["conversation"]
-            item, = call("recall", conversation=who, query="集合约定")["items"]
+            assert call("identity", task="练习").get("reason") == "host_chat"
+        with client(args, alias, entry=settings.entry) as call:
+            who = call("identity")
+            assert who["chat_code"] and "conversation" not in who
+            item, = call("recall", query="集合约定")["items"]
             assert item["content"] == "橙色标志"
-            assert call("remember", conversation=who, title="新约定", content="绿色标志")["status"] == "pending"
+            assert call("remember", title="新约定", content="绿色标志")["status"] == "pending"
         os.environ.update(DSH_HOME=str(folder / "另一套"), CODEX_HOME=str(folder / "另一个"))
         summary = transition.rollback(old, dest)
         assert summary["pending"] == 1
@@ -430,7 +459,8 @@ def missing_location(args, folder: Path):
         path = Path(env["DSH_HOME"]) / "cordis.patch.yml"
         assert path.parent.parent == folder and not path.parent.exists()
         assert assistant.setup(active, dict(host="dsh", action="connect"))["state"] == "ready"
-        with connector(args, active, assistant.inspect("dsh", path.read_bytes().decode()).entry) as call:
+        from scripts.v11_client import client
+        with client(args, active, entry=assistant.inspect("dsh", path.read_bytes().decode()).entry) as call:
             assert call("memory_status")["mode"] == "ask"
         path.unlink()
         path.parent.rmdir()
@@ -472,7 +502,7 @@ def shipping(args, folder: Path):
     for program in ("灵枢.exe", "lingshu-mcp.exe"):
         exe = args.bundle / program
         check_entry(exe)
-        for flag in ("--v4-test-studio", "--v4-test-upgrade", "--v4-self-test"):
+        for flag in ("--v4-test-studio", "--v4-test-upgrade", "--v4-test-renewal", "--v4-self-test"):
             reply = subprocess.run([exe, flag], cwd=folder, env=env, input=b"", capture_output=True, timeout=30,
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             assert reply.returncode == 2 and not reply.stdout and not list(folder.iterdir()), (program, flag)
@@ -492,7 +522,7 @@ def shipping(args, folder: Path):
         assert call("recall", conversation=who, query="隔离检查")["status"] == "pending"
     state = owner.dashboard()
     assert len(state["pending"]) == 1 and not state["records"] and state["mode"] == "ask"
-    print("PASS #302 frozen entry x2, six flags refused, no writes, DSH refusal, seven tools, no approval")
+    print("PASS #302 frozen entry x2, eight flags refused, no writes, DSH refusal, seven tools, no approval")
 
 
 def main():
@@ -503,6 +533,7 @@ def main():
     parser.add_argument("node", type=Path)
     parser.add_argument("client", type=Path)
     parser.add_argument("--bundle", type=Path)
+    parser.add_argument("--previous", type=Path, help="仅指公开的 1.0.10 Windows ZIP")
     parser.add_argument("--issue", choices=["303", "306", "304", "305", "302"])
     args = parser.parse_args()
     args.node, args.client = args.node.resolve(strict=True), args.client.resolve(strict=True)

@@ -94,7 +94,7 @@ def check_archive(archive) -> None:
             or {name for name, meta in archive.toc.items() if meta[-1] == "z"} != {"PYZ.pyz"}):
         raise ValueError("交付程序启动脚本不符")
     entry = archive.extract("windows_trial")
-    forbidden = (b"--v4-test-", b"--v4-self-test", b"isolated_studio", b"isolated_upgrade", b"first_use",
+    forbidden = (b"--v4-test-", b"--v4-self-test", b"isolated_studio", b"isolated_upgrade", b"isolated_renewal", b"first_use",
                  b"askokcancel", b"unittest.mock", b"trial_home", b"LINGSHU_QA", b"_qa")
     if (not entry or any(token in entry for token in forbidden)
             or not _same_code(marshal.loads(entry), ROOT / "scripts/windows_trial.py")):
