@@ -37,6 +37,114 @@ class DailyTests(TestCase):
         self.who = self.api.agent("identity", {"task": "装裱"})["conversation"]
         self.note = dict(conversation=self.who, title="集合点", content="古籍室北门", request_id="first")
 
+    def test_receipt_is_exact_and_private(self):
+        """功能名：无须重提就能核对自己的一笔申请。适用条件：同一工作有多个聊天。
+        子功能：验证无参兼容、两种编号、跨会话遮蔽、暂停、换工作、撤销和只读性。
+        不适用条件：不列队列，不交付草稿或批准能力。
+        """
+        peer = self.api.agent("identity", dict(task="装裱", resume=True))["conversation"]
+        request = self.api.agent("remember", self.note)
+        rid = request["id"]
+        query = dict(conversation=self.who, receipt=rid)
+        retry = dict(conversation=self.who, request_id="first")
+        base = self.desk.agent("memory_status", {})
+        self.assertEqual(set(base), {"mode", "persona", "paused"})
+        pending = dict(status="pending", id=rid, action="remember", can_cancel=True)
+        before = self.desk.store.read().head
+        with catalog(self.desk.store) as db:
+            audit = db.execute("SELECT * FROM decisions").fetchall()
+        for args in (query, retry):
+            self.assertEqual(self.api.agent("memory_status", args), dict(base, receipt=pending))
+            for wrong in (dict(args, conversation=peer), dict(conversation=self.who, receipt="absent"),
+                          dict(conversation=self.who, request_id="absent")):
+                self.assertEqual(self.api.agent("memory_status", wrong), dict(base, receipt={"status": "unknown"}))
+        for wrong in (dict(receipt=rid), dict(conversation=self.who), dict(retry, receipt=rid), dict(query, accept=True),
+                      dict(query, receipt=[]), dict(query, receipt=""), dict(retry, request_id=None)):
+            with self.assertRaisesRegex(Rejected, "arguments"):
+                self.api.agent("memory_status", wrong)
+        self.assertEqual(before, self.desk.store.read().head)
+        with catalog(self.desk.store) as db:
+            self.assertEqual(audit, db.execute("SELECT * FROM decisions").fetchall())
+        self.assertEqual(self.desk.pending()["count"], 1)
+        _, enabled, version = self.desk.settings()
+        version = self.desk.configure(True, enabled, version)
+        self.assertEqual(self.api.agent("memory_status", query),
+                         dict(base, paused=True, receipt={"status": "paused"}))
+        self.desk.configure(False, enabled, version)
+        self.api.agent("forget", dict(conversation=self.who, target=rid, pending_only=True))
+        self.assertEqual(self.desk.agent("memory_status", retry)["receipt"],
+                         dict(pending, status="cancelled", can_cancel=False))
+        mine, = (item for item in self.desk.dashboard()["conversations"] if item["reason"] == "new")
+        self.desk.local("correct", dict(sid=mine["sid"], expected=mine["job"], task="装订"))
+        for args in (query, retry):
+            self.assertEqual(self.api.agent("memory_status", args)["receipt"], {"status": "unknown"})
+        self.assertEqual(self.desk.pending()["count"], 0)
+        self.assertEqual(before, self.desk.store.read().head)
+
+    def test_receipt_waits_for_publication_and_never_decides(self):
+        """功能名：中断时单笔查询保持只读。适用条件：临时实例正在提交，尚未取得最终回执。
+        子功能：只报处理中，未写入的请求由常规重开恢复，拒绝和普通撤回仍按人工决定。
+        不适用条件：不通过查状态触发恢复，不凭请求号猜测原件当前有效性。
+        """
+        with patch.object(self.api, "_publish", side_effect=RuntimeError("interrupted")):
+            self.desk.switch("full", 0)
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                self.api.agent("remember", self.note)
+        args = dict(conversation=self.who, request_id="first")
+        for _ in range(2):
+            working = self.api.agent("memory_status", args)["receipt"]
+            self.assertEqual(working["status"], "publishing")
+            self.assertFalse(working["can_cancel"])
+        reopened = Persona(open_instance(self.root))
+        after = reopened.agent("memory_status", args)["receipt"]
+        self.assertEqual(after, dict(working, status="pending", can_cancel=True))
+        pending, = self.desk.pending("")["pending"]
+        self.desk.decide(pending["id"], pending["stamp"], False)
+        self.assertEqual(reopened.agent("memory_status", args)["receipt"]["status"], "rejected")
+        saved = self.api.agent("remember", dict(self.note, request_id="another"))
+        self.desk.switch("ask", 1)
+        withdraw = self.api.agent("forget", dict(conversation=self.who, target=saved["id"]))
+        pending, = self.desk.pending("")["pending"]
+        self.desk.decide(pending["id"], pending["stamp"], True)
+        result = self.api.agent("memory_status", dict(conversation=self.who, receipt=withdraw["id"]))["receipt"]
+        self.assertEqual(result, dict(action="forget", status="saved", can_cancel=False, id=withdraw["id"]))
+        self.assertEqual(self.api.agent("recall", dict(conversation=self.who, query=self.note["title"]))["items"], [])
+
+    def test_receipt_after_approval_without_replay(self):
+        """功能名：直接用申请编号查人手确认的结果。适用条件：提交时没有请求号。
+        子功能：同名卡片只回对应卡号，编辑不披露，拒绝和普通联系人无卡号，停用后拒绝查询。
+        不适用条件：回执不表示原件可用，不提供人物页、全库查询或人员身份。
+        """
+        data = dict(conversation=self.who, part="person", name="林乔")
+        card_ids = set()
+        for caption in ("修复", "摄影", "暂缓"):
+            rid = self.api.agent("remember", dict(data, caption=caption))["id"]
+            query = dict(conversation=self.who, receipt=rid)
+            row, = self.desk.dashboard()["pending"]
+            ok = caption != "暂缓"
+            answer = self.desk.decide(rid, row["stamp"], ok, dict(caption="人工订正") if ok else None)
+            receipt = Persona(open_instance(self.root)).agent("memory_status", query)["receipt"]
+            if ok:
+                self.assertEqual(receipt, dict(id=rid, status="saved", action="remember", can_cancel=False,
+                                               person_id=answer["person_id"]))
+                card_ids.add(receipt["person_id"])
+                saved = query
+            else:
+                self.assertEqual(receipt, dict(id=rid, status="rejected", action="remember", can_cancel=False))
+        self.assertEqual(len(self.people()), 2)
+        self.assertEqual(set(self.people()), card_ids)
+        self.desk.switch("full", 0)
+        contact = self.api.agent("remember", dict(self.note, part="contacts"))
+        exact = self.api.agent("memory_status", dict(conversation=self.who, receipt=contact["id"]))["receipt"]
+        self.assertEqual(exact, dict(id=contact["id"], status="saved", action="remember", can_cancel=False))
+        _, _, rev = self.desk.settings()
+        self.desk.configure(False, ("diary",), rev)
+        self.assertNotIn("person_id", self.api.agent("memory_status", saved)["receipt"])
+        mine, = self.desk.dashboard()["conversations"]
+        self.desk.local("revoke", dict(sid=mine["sid"], expected=mine["job"]))
+        with self.assertRaisesRegex(Rejected, "conversation"):
+            self.api.agent("memory_status", saved)
+
     def test_cancel_and_resubmit(self):
         """功能名：取消放错位置的申请，批准正确的一条。适用条件：默认人类批准。
         子功能：重开、重复、回执冲突、旧按钮和审计逐项复核。不适用条件：不允许取消成为审批。
@@ -160,6 +268,11 @@ class DailyTests(TestCase):
         second = self.api.agent("remember", other)
         self.assertEqual(second, self.api.agent("remember", other))
         self.assertNotEqual(second["person_id"], saved["person_id"])
+        _, enabled, version = self.desk.settings()
+        version = self.desk.configure(False, ("diary",), version)
+        self.assertEqual(self.api.agent("remember", other), dict(id=second["id"], status="saved", part="person"))
+        self.desk.configure(False, enabled, version)
+        self.assertEqual(self.api.agent("remember", other), second)
         self.assertEqual(set(self.people()), {saved["person_id"], second["person_id"]})
         with self.assertRaisesRegex(Rejected, "stale_target"):
             self.api.agent("forget", dict(conversation=self.who, target=second["person_id"]))

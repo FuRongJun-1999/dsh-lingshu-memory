@@ -76,6 +76,15 @@ def _arguments(action: str, data: dict) -> Person | None:
     return None
 
 
+def _bound_request(who: Context, area: str, rid: str) -> None:
+    """功能名：核对申请编号与当前归属。适用条件：管理表已按原会话、原工作找到记录。
+    子功能：重建申请号并比对绑定的范围与随机段。不适用条件：仅知道编号不授权读取或取消。
+    """
+    route = Route(who.sid, who.job, area, who.name)
+    check(area in ("common", "work", "session")
+          and route.identifier(rid.partition(".")[2].partition(".")[0]) == rid, "integrity")
+
+
 def _cancel_pending(db, who: Context, rid: str) -> None:
     """功能名：取消自己的待批申请。适用条件：已验证当前会话，持有实例锁和写事务。
     子功能：只处理本会话当前工作的待批，清空草稿、保留回执并记录一次取消。
@@ -84,8 +93,7 @@ def _cancel_pending(db, who: Context, rid: str) -> None:
     row = db.execute("SELECT state,stamp,draft,area FROM requests WHERE id=? AND sid=? AND job=?",
                      (rid, who.sid, who.job)).fetchone()
     check(row and row[0] in ("pending", "cancelled"), "not_pending")
-    route = Route(who.sid, who.job, row[3], who.name)
-    check(route.identifier(rid.partition(".")[2].partition(".")[0]) == rid, "integrity")
+    _bound_request(who, row[3], rid)
     if row[0] == "cancelled":
         return
     check(row[2] and digest([rid, loads(row[2])]) == row[1], "integrity")
@@ -273,15 +281,13 @@ class Persona:
 
     def _dispatch(self, tool, args):
         """功能名：执行一次请求。适用条件：已同步持久开关并持有文件锁。
-        子功能：状态同步返回暂停开关。可选请求号按会话去重，已取消的申请不会重提。仅取消待批的请求绝不进入撤回原件流程。不适用条件：不允许同号替换载荷。
+        子功能：同步开关和单笔回执。可选请求号按会话去重，已取消的申请不会重提。仅取消待批的请求绝不进入撤回原件流程。不适用条件：不允许同号替换载荷。
         """
         data = dict(args)
         if tool == "identity":
             return identity(self.store, **data)
         if tool == "memory_status":
-            check(not data, "arguments")
-            with catalog(self.store) as db:
-                return dict(mode=_mode(db)[0], persona=self.store.scope.owner, paused=_settings(db)[0])
+            return self._status(data)
         handle = data.pop("conversation", None)
         if tool == "recall":
             return recall(self.engine, handle, **data)
@@ -326,21 +332,68 @@ class Persona:
                 self._publish(rid, changes, head, now)
             return self._receipt(rid, "saved" if actor else "pending", data)
 
+    def _status(self, data: dict) -> dict:
+        """功能名：查看开关并按需核对单笔回执。适用条件：持有实例锁，查回执需本聊天和一个编号。
+        子功能：只按会话与当前工作查找，暂停不查，未知或别人的编号同样返回未知。
+        不适用条件：不能列举待办、查正文、代作裁决或通过查询触发写入。
+        """
+        with catalog(self.store) as db:
+            paused, enabled, _ = _settings(db)
+            result = dict(mode=_mode(db)[0], persona=self.store.scope.owner, paused=paused)
+            if not data:
+                return result
+            check(set(data) in ({"conversation", "receipt"}, {"conversation", "request_id"})
+                  and key(data.get("receipt", data.get("request_id"))), "arguments")
+            if paused:
+                return dict(result, receipt={"status": "paused"})
+            who = resolve(db, data["conversation"])
+            unknown = dict(result, receipt={"status": "unknown"})
+            rid = data.get("receipt")
+            if rid is None:
+                nonce = digest([who.sid, data["request_id"]])
+                previous = db.execute("SELECT ref FROM decisions WHERE action=?", ("retry."+nonce,)).fetchone()
+                if previous is None:
+                    return unknown
+                rid = loads(previous[0])["rid"]
+                check(key(rid), "integrity")
+            row = db.execute("SELECT state,action,area FROM requests WHERE id=? AND sid=? AND job=?",
+                             (rid, who.sid, who.job)).fetchone()
+            if not row:
+                return unknown
+            state, action, area = row
+            _bound_request(who, area, rid)
+            check(action in WRITES and state in ("pending", "publishing", "saved", "rejected", "cancelled"), "integrity")
+        receipt = dict(id=rid, status=state, action=action, can_cancel=state == "pending")
+        if state == "saved" and action == "remember" and "contacts" in enabled:
+            card = self._saved_card(rid)
+            if card is not None:
+                receipt["person_id"] = card
+        return dict(result, receipt=receipt)
+
+    def _saved_card(self, rid: str) -> str | None:
+        """功能名：核对一笔新增申请是否建立人物卡。适用条件：已按归属查到保存成功的回执。
+        子功能：在原提交中取独立人物编号，普通笔记与联系人记录无卡号。
+        不适用条件：不按姓名猜测，不读取其他人的申请，不交付姓名、编辑字段或正文。
+        """
+        log = self.store.read()
+        entry = log.lookup(rid)
+        check(entry["status"] == "committed", "integrity")
+        changes = log.commits[entry["revision"] - 1].changes
+        check(len(changes) == 1 and changes[0].note is not None, "integrity")
+        note = changes[0].note
+        return note.id if note.kind == "person" and note.role == "control" else None
+
     def _receipt(self, rid, state, data):
         """功能名：区分申请编号和人物卡编号。适用条件：申请或同载荷重试已验证。
-        子功能：保存成功后从对应提交取真实卡号，联系人记录单独标识。不适用条件：不以题名猜测卡片或返回草稿。
+        子功能：联系人功能开启时从已保存的提交取真实卡号，停用后重试只给原申请结果。不适用条件：不以题名猜测卡片或返回草稿。
         """
         result = dict(status=state, id=rid)
         if data.get("part") in ("contacts", "person"):
             result["part"] = data["part"]
-        if state == "saved" and data.get("part") == "person":
-            log = self.store.read()
-            entry = log.lookup(rid)
-            check(entry["status"] == "committed", "integrity")
-            changes = log.commits[entry["revision"] - 1].changes
-            check(len(changes) == 1 and changes[0].note and changes[0].note.kind == "person"
-                  and changes[0].note.role == "control", "integrity")
-            result["person_id"] = changes[0].note.id
+        if state == "saved" and data.get("part") == "person" and "contacts" in self.engine.registry.readers:
+            card = self._saved_card(rid)
+            check(card is not None, "integrity")
+            result["person_id"] = card
         return result
 
     def _publish(self, rid, changes, head, now):
