@@ -66,6 +66,8 @@ python -B -X utf8 -m scripts.v4_daily_browser $node $dsh --bundle $bundle
 
 如需单测[门户 #1181](https://github.com/FuRongJun-1999/dsh-memory/issues/1181)，给 `v4_daily_dsh` 增加 `--issue 1181`。再运行 `python -B -X utf8 -m scripts.v4_dsh $node $dsh $zip --daily`，其中 `$zip` 是本次完整的 Windows 压缩包。加 `--web` 另验网页版。应先看到一次缺少 `conversation` 的拒绝，然后只按回执补齐本聊天的值，查到刚批准的约定。应答端按固定规则验证文字说明，不能据此推断不同模型的理解能力。
 
+单独核对[工程 #311](https://github.com/FuRongJun-1999/dsh-lingshu-memory/issues/311) 时，给 `v4_daily_browser` 增加 `--issue 311`，分别检查 1366 和 390 像素宽度下修改、取消和依据变化。另用 `python -B -X utf8 -m scripts.v4_upgrade_dsh $node $dsh $bundle $previousPython --separate-home` 核对[工程 #310](https://github.com/FuRongJun-1999/dsh-lingshu-memory/issues/310)，其中 `$previousPython` 指向隔离安装的正式 1.0.9 解释器。驱动只操作临时合成副本，检查取消、明确选用、再次切换与找回上次完整副本。
+
 ## 构建验收
 
 **验证方式**　运行 `python -X utf8 -B -m unittest discover -s tests -p test_trial_safeguards.py`。`channel` 对照开发号和本机候选号，`check_packages` 逐件核对源码包和 wheel 的产品代码、页面、宿主脚本与共享模块。另用真实构建、独立安装和宿主自检确认能运行。

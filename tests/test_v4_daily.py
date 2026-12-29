@@ -37,6 +37,35 @@ class DailyTests(TestCase):
         self.who = self.api.agent("identity", {"task": "装裱"})["conversation"]
         self.note = dict(conversation=self.who, title="集合点", content="古籍室北门", request_id="first")
 
+    def test_pending_context_tracks_the_original_and_sources(self):
+        """功能名：待批申请不变时仍核对原文和依据。适用条件：同一实例两个独立连接。
+        子功能：先查未变的版本，再从另一连接撤回原件，保留草稿，刷新展示并阻止过期批准。
+        不适用条件：不向助手下发待批正文。
+        """
+        rid = self.api.agent("remember", self.note)["id"]
+        self.desk.batch(self.desk.dashboard()["pending"], True)
+        for action, extra in [("update_memory", {"target": rid}), ("reflect", {"basis": [rid], "condition": "修复时"})]:
+            self.api.agent(action, dict(conversation=self.who, title="变更", content="补充", **extra))
+        before = self.desk.pending("")
+        version = before["version"]
+        self.assertEqual(before["pending"][0]["before"]["content"], self.note["content"])
+        self.assertEqual(before["pending"][1]["sources"][0]["id"], rid)
+        self.assertEqual(self.desk.pending(version), dict(version=version, count=2))
+        self.desk.switch("full", 0)
+        self.api.agent("forget", dict(conversation=self.who, target=rid))
+        self.desk.switch("ask", 1)
+        after = self.desk.pending(version)
+        self.assertNotEqual(after["version"], version)
+        self.assertEqual(after["count"], 2)
+        self.assertEqual([(r["id"], r["stamp"]) for r in before["pending"]],
+                         [(r["id"], r["stamp"]) for r in after["pending"]])
+        self.assertIsNone(after["pending"][0]["before"])
+        self.assertEqual(after["pending"][1]["sources"], [])
+        self.assertTrue(all(r["unavailable"] for r in after["pending"]))
+        self.assertEqual(after, self.desk.pending(""))
+        self.assertEqual([r["status"] for r in self.desk.batch(before["pending"], True)], ["blocked"]*2)
+        self.assertEqual([r["status"] for r in self.desk.batch(after["pending"], False)], ["rejected"]*2)
+
     def test_receipt_is_exact_and_private(self):
         """功能名：无须重提就能核对自己的一笔申请。适用条件：同一工作有多个聊天。
         子功能：验证无参兼容、两种编号、跨会话遮蔽、暂停、换工作、撤销和只读性。

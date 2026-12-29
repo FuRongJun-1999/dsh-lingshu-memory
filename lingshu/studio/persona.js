@@ -20,74 +20,130 @@ function recent(rows) {
     ${icon('right',16)}</button>`).join('');
 }
 
+const originalFields = new WeakMap();
+
 /** 功能名：提供单项编辑操作。适用条件：可修改的待批原件或人物卡。
  * 子功能：为未保存的改动保留就地提示与还原按钮。不适用条件：还原不得发起任何审批或存储请求。 */
-function editActions(inactive) {
-  return `<p class="pr-edit-help" aria-live="polite" hidden>这项有未保存的修改。${inactive ?
-    '会话已停用或更换工作，只能拒绝这项申请。' :
-    '请点「保存修改并批准」。想用原来的内容，先点「还原修改」。'}</p>
+function editActions() {
+  return `<p class="pr-edit-help" aria-live="polite" hidden></p>
   <div class="pr-bar">
-    <button class="btn primary" data-v4="edit" ${inactive?'disabled':''}>保存修改并批准</button>
+    <button class="btn primary" data-v4="edit">保存修改并批准</button>
     <button type="button" class="btn" data-restore-draft hidden>还原修改</button>
   </div>`;
 }
 
 /** 功能名：预览新人物卡。适用条件：本机待批申请已通过人物页字段校验。
  * 子功能：分别展示姓名、备注、别名和保存位置，允许批准前编辑。不适用条件：不新增普通联系人记录或覆盖同名人物。 */
-function personDraft(d, inactive) {
+function personDraft(d) {
   return `<h3>将新建人物卡</h3>
     <p>姓名　<span class="pr-person-name">${h(d.name)}</span></p><p>备注　${h(d.caption || '未填写')}</p>
     <p>别名　${h(d.aliases?.join('、') || '未填写')}</p>
     <small>批准后可在「联系人关系网」查看。同名也会新建一张卡。</small>
     <details><summary>修改后批准</summary>
-      <label>姓名或代称<input name="name" required maxlength="48" value="${h(d.name)}"></label>
-      <label>备注（选填）<input name="caption" maxlength="64" value="${h(d.caption || '')}"></label>
-      <label>别名（每行一个，最多 12 个）<textarea name="aliases" maxlength="640">${h((d.aliases || []).join('\n'))}</textarea></label>
-      ${editActions(inactive)}
+      <label>姓名或代称<input name="name" required maxlength="48"></label>
+      <label>备注（选填）<input name="caption" maxlength="64"></label>
+      <label>别名（每行一个，最多 12 个）<textarea name="aliases" maxlength="640"></textarea></label>
+      ${editActions()}
     </details>`;
 }
 
 /** 功能名：展示提案和批准前编辑。适用条件：本机未决变更。
- * 子功能：按请求号标记卡片，显示聊天标记，转义原版、新版和依据。不适用条件：序号只供显示，不能指定批准目标。 */
+ * 子功能：以请求号标记卡片，多行标题用文本区，编辑值在节点建立后赋入。不适用条件：序号不能指定批准目标。 */
 function card(row,n) {
   const d = row.data;
   const label = d.part === 'person' ? '人物卡' : d.part === 'contacts' ? '新增联系人记录' : actions[row.action];
   const destination = d.part === 'person' ? '联系人关系网' : areas[row.area];
-  return `<article class="pr-card" data-row="${h(row.id)}" data-stamp="${h(row.stamp)}" data-inactive="${!!row.inactive}">
-    ${row.inactive ? '<p role="status">这个会话已停用或更换工作，不能再批准这项申请。你可以拒绝它。</p>' : ''}
+  const title = /[\r\n]/.test(d.title || '') ?
+    '<textarea name="title" aria-label="修改标题" maxlength="96" rows="2"></textarea>' :
+    '<input name="title" aria-label="修改标题" maxlength="96">';
+  return `<article class="pr-card" data-row="${h(row.id)}" data-stamp="${h(row.stamp)}">
+    <p class="pr-problem" aria-live="polite" hidden></p>
     <label><input type="checkbox" aria-label="选择第 ${n+1} 项"> ${label} · ${h(row.task)} · ${destination}</label>
     <small class="pr-chat-code">聊天标记 ${h(row.chat_code)}</small>
-    ${row.before ? `<div class="pr-old">原文 · ${h(row.before.title)}<p>${h(row.before.content)}</p></div>` : ''}
-    ${d.part === 'person' ? personDraft(d, row.inactive) : row.action === 'forget' ? '<p>撤回后不再交付这条记忆。</p>' :
+    <div data-before></div>
+    ${d.part === 'person' ? personDraft(d) : row.action === 'forget' ? '<p>撤回后不再交付这条记忆。</p>' :
       `<h3>${h(d.title)}</h3><p>${h(d.content)}</p>
       ${d.part === 'contacts' ? '<small>这条记录将存入联系人，不会新建人物卡。</small>' : ''}
       ${d.source_date ? `<p>资料标注日期（AI 转录）　${h(d.source_date)}</p>` : ''}
       ${d.condition ? `<p>适用条件　${h(d.condition)}</p>` : ''}
       <details><summary>修改后批准</summary>
-        <input aria-label="修改标题" maxlength="96" value="${h(d.title)}">
-        <textarea aria-label="修改正文" maxlength="16000">${h(d.content)}</textarea>
-        ${editActions(row.inactive)}
+        ${title}
+        <textarea name="content" aria-label="修改正文" maxlength="16000"></textarea>
+        ${editActions()}
       </details>`}
     ${d.merge ? `<p>合并后将同时撤回下列 ${d.merge.length} 条旧笔记。原件和历史仍保留。</p>` : ''}
-    ${row.sources.map(s => `<details><summary>${d.merge?'合并撤回':'依据'} · ${h(s.title)}</summary><p>${h(s.content)}</p><small>${h(s.id)}</small></details>`).join('')}
-    <div class="pr-actions"><button class="btn primary" data-v4="accept" ${row.inactive?'disabled':''}>批准</button>
+    <div data-sources></div>
+    <div class="pr-actions"><button class="btn primary" data-v4="accept">批准</button>
       <button class="btn" data-v4="deny">拒绝</button></div></article>`;
 }
 
+/** 功能名：从服务端原申请填入编辑值。适用条件：刚创建的卡片。
+ * 子功能：保留原始文本及其在控件里的换行形式，用于逐项还原和比较。不适用条件：不持久化草稿或再解析 HTML。 */
+function bindDraft(row, data) {
+  for (const field of row.querySelectorAll('details [name]')) {
+    const raw = field.name === 'aliases' ? (data.aliases || []).join('\n') : (data[field.name] ?? '');
+    field.value = raw;
+    originalFields.set(field, {raw, shown:field.value});
+  }
+}
+
+/** 功能名：更新当前申请的原文、依据和可批状态。适用条件：申请内容及编号未被替换。
+ * 子功能：只更新变化的说明，失效时保留输入、焦点和勾选，可拒绝申请。不适用条件：不代替服务端重新核对。 */
+function syncContext(row, item) {
+  const inactive = String(!!item.inactive);
+  const context = item.context || '';
+  if (row.dataset.inactive === inactive && row.dataset.context === context) return;
+  if (row.dataset.context !== context) {
+    row.querySelector('[data-before]').innerHTML = item.before ?
+      `<div class="pr-old">原文 · ${h(item.before.title)}<p>${h(item.before.content)}</p></div>` : '';
+    const sources = row.querySelector('[data-sources]');
+    const opened = new Set([...sources.querySelectorAll('details[open]')].map(x => x.dataset.source));
+    sources.innerHTML = item.sources.map(s => `<details data-source="${h(s.id)}" ${opened.has(s.id)?'open':''}>
+      <summary>${item.data.merge?'合并撤回':'依据'} · ${h(s.title)}</summary><p>${h(s.content)}</p>
+      <small>${h(s.id)}</small></details>`).join('');
+  }
+  row.dataset.inactive = inactive;
+  row.dataset.context = context;
+  const problem = row.querySelector('.pr-problem');
+  problem.textContent = item.inactive ? '这个会话已停用或更换工作，不能再批准这项申请。你可以拒绝它。' :
+    item.unavailable ? '原文或依据已变更、撤回或暂不可用。不能批准这项申请，请核对后拒绝或让助手重新申请。' : '';
+  problem.hidden = !problem.textContent;
+  for (const button of row.querySelectorAll('[data-v4=accept], [data-v4=edit]')) button.disabled = !problem.hidden;
+  syncEditHelp(row);
+}
+
 /** 功能名：原位更新待批项。适用条件：已收到本次工作台的完整待批列表。
- * 子功能：移除已处理项，新项追加，保留同一草稿的输入、展开、光标和勾选。不适用条件：不把旧选择移给同位置的新提案。 */
-function showPending(root, pending) {
+ * 子功能：按申请号保持位置、草稿、焦点和选择，明确告知其他地方移除了尚在修改的申请。
+ * 不适用条件：不保留已取消的正文，不把旧选择移给新提案。 */
+function showPending(root, pending, notice) {
   const list = root.querySelector('.pr-list');
   const rows = new Map(pending.map(x => [x.id, x]));
+  const current = new Map();
+  let lost = 0;
   for (const node of [...list.children]) {
-    const item = rows.get(node.dataset.row);
-    if (item?.stamp !== node.dataset.stamp || String(!!item.inactive) !== node.dataset.inactive) node.remove();
-    else rows.delete(node.dataset.row);
+    const id = node.dataset.row;
+    if (rows.get(id)?.stamp === node.dataset.stamp) current.set(id, node);
+    else {
+      if (!node.dataset.submitted && (draftChanged(node) || node.querySelector('input:checked'))) lost++;
+      node.remove();
+    }
   }
-  for (const item of pending) {
-    if (rows.has(item.id)) list.insertAdjacentHTML('beforeend', card(item,list.childElementCount));
+  if (lost) {
+    const banner = root.querySelector('[data-queue-notice]');
+    const message = `有 ${lost} 项正在修改或勾选的申请已取消、更新或在别处处理。这里未提交的修改和勾选已移除，请核对结果。`;
+    banner.querySelector('span').textContent = message;
+    banner.hidden = false;
+    notice(message);
   }
-  [...list.children].forEach((node, n) => {
+  pending.forEach((item,n) => {
+    let node = current.get(item.id);
+    if (!node) {
+      list.insertAdjacentHTML('beforeend', card(item,n));
+      node = list.lastElementChild;
+      bindDraft(node, item.data);
+    }
+    if (list.children[n] !== node) list.insertBefore(node, list.children[n]);
+    syncContext(node, item);
     node.querySelector('input[type=checkbox]').setAttribute('aria-label', `选择第 ${n+1} 项`);
   });
   root.querySelector('h1').textContent = `待我批准 · ${pending.length}`;
@@ -96,32 +152,37 @@ function showPending(root, pending) {
 }
 
 /** 功能名：判断本项是否有未保存改动。适用条件：当前待批卡片。
- * 子功能：对照初次填入的申请内容，忽略选择框。不适用条件：不比较别的卡片。 */
+ * 子功能：按原件填入后控件实际显示的值比较，忽略选择框。不适用条件：不比较别的卡片。 */
 function draftChanged(row) {
-  return [...row.querySelectorAll('details input, details textarea')].some(field => field.value !== field.defaultValue);
+  return [...row.querySelectorAll('details [name]')].some(field => field.value !== originalFields.get(field).shown);
 }
 
 /** 功能名：同步未保存的修改提示。适用条件：正在编辑或还原某一项待批申请。
- * 子功能：在原字段下方显示操作提示和还原入口，内容未变时一起收起。
+ * 子功能：在原字段下方显示操作提示和还原入口，停用后说明不能提交。
  * 不适用条件：不覆盖输入区，不改动另一项或代替持有人批准。 */
 function syncEditHelp(row) {
   const restore = row?.querySelector('[data-restore-draft]');
   if (!restore) return;
   const hidden = !draftChanged(row);
   restore.hidden = hidden;
-  row.querySelector('.pr-edit-help').hidden = hidden;
+  const help = row.querySelector('.pr-edit-help');
+  help.hidden = hidden;
+  if (!hidden) help.textContent = row.querySelector('[data-v4=edit]').disabled ?
+    '这项修改还在当前页面，申请已不能批准。离开前请先核对。' :
+    '这项有未保存的修改。请点「保存修改并批准」。想用原来的内容，先点「还原修改」。';
 }
 
-/** 功能名：读取持有人正在修改的字段。适用条件：单项点按保存修改并批准。
- * 子功能：人物卡按行拆分别名，普通提案读取题文。不适用条件：不能修改记录类型、编号或工作归属。 */
+/** 功能名：只提交持有人实际修改的字段。适用条件：单项点按保存修改并批准。
+ * 子功能：人物卡按行拆分别名。未改变的字段由服务端沿用原值，保留开头换行和回车。
+ * 不适用条件：不能修改记录类型、编号或工作归属。 */
 function draftEdits(row) {
-  const name = row.querySelector('[name=name]');
-  if (name) return {
-    name:name.value.trim(),
-    caption:row.querySelector('[name=caption]').value.trim(),
-    aliases:row.querySelector('[name=aliases]').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
-  };
-  return {title:row.querySelector('details input').value, content:row.querySelector('textarea').value};
+  const edits = {};
+  for (const field of row.querySelectorAll('details [name]')) {
+    if (field.value === originalFields.get(field).shown) continue;
+    if (field.name === 'aliases') edits.aliases = field.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    else edits[field.name] = ['caption','name'].includes(field.name) ? field.value.trim() : field.value;
+  }
+  return Object.keys(edits).length ? edits : undefined;
 }
 
 /** 功能名：为本次批准的人物卡保留可点击入口。适用条件：持有人查看当前实例的待批页。
@@ -155,6 +216,9 @@ async function decide(root, button, api, notice, approvedCards) {
   const cmd = button.dataset.v4, row = button.closest('[data-row]');
   const chosen = row ? [row] : [...root.querySelectorAll('[data-row]')].filter(x => x.querySelector('input:checked'));
   if (!chosen.length || chosen.length > 100) return notice('请勾选 1 到 100 项');
+  if (['accept','edit','many'].includes(cmd) && chosen.some(x => x.querySelector('[data-v4=accept]').disabled)) {
+    return notice('所选申请中有不能批准的项目，请先核对卡片上的提示。');
+  }
   if (cmd === 'accept' || cmd === 'many') {
     const edited = chosen.find(draftChanged);
     if (edited) {
@@ -170,6 +234,11 @@ async function decide(root, button, api, notice, approvedCards) {
   }));
   const accept = ['accept','edit','many'].includes(cmd);
   const result = await api('instance',{command:'batch',input:{items,accept}});
+  result.forEach((record,i) => {
+    if (record.id === chosen[i]?.dataset.row && record.status === (accept ? 'saved' : 'rejected')) {
+      chosen[i].dataset.submitted = 'true';
+    }
+  });
   for (const record of result) {
     if (record.status === 'saved' && record.person_id) approvedCards.add(record.person_id);
   }
@@ -196,10 +265,13 @@ export function watchApprovals({main, page, api, active, notice, load, fail, con
       <small role="status">正在查看待批申请…</small>
       <div class="pr-actions" hidden><button class="btn" data-v4="many">批准所选</button>
       <button class="btn" data-v4="reject">拒绝所选</button></div>
+      <div class="pr-problem" data-queue-notice aria-live="polite" hidden><span></span>
+        <button type="button" class="btn" data-ack-change>知道了</button></div>
       <div class="pr-person-links" aria-live="polite" hidden></div>
       <div class="pr-list"></div><p class="pr-empty" hidden>暂无待处理的变更。</p>`;
     main.append(root);
     root.querySelector('[data-refresh]').onclick = () => refresh(true);
+    root.querySelector('[data-ack-change]').onclick = () => { root.querySelector('[data-queue-notice]').hidden = true; };
     root.oninput = event => {
       syncEditHelp(event.target.closest('[data-row]'));
     };
@@ -208,7 +280,7 @@ export function watchApprovals({main, page, api, active, notice, load, fail, con
       const restore = event.target.closest('[data-restore-draft]');
       if (restore) {
         const fields = restore.closest('details').querySelectorAll('input, textarea');
-        for (const field of fields) field.value = field.defaultValue;
+        for (const field of fields) field.value = originalFields.get(field).raw;
         syncEditHelp(restore.closest('[data-row]'));
         fields[0].focus();
         return;
@@ -247,7 +319,7 @@ export function watchApprovals({main, page, api, active, notice, load, fail, con
           const removed = [...root.querySelectorAll('[data-row]')].some(node => !ids.has(node.dataset.row));
           if (removed) await load(false, true);
           if (stopped || !active() || start !== generation) return;
-          showPending(root,state.pending);
+          showPending(root,state.pending,notice);
           since = state.version;
         }
         if (approvedCards.size && (force || shown !== approvedCards.size)) {

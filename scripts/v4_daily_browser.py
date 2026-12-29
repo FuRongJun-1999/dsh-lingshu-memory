@@ -17,7 +17,118 @@ from scripts.v4_qa import CPU_BROWSER, trial_studio
 from scripts.v4_safety_dsh import connector
 
 
-def exercise(args, browser, folder, width):
+def pending_changes(page, call, owner, width):
+    """功能名：在打开的审批页核对换行、原件变化和申请移除。适用条件：空的本机实例和隔离 DSH。
+    子功能：逐字段保存、还原、取消、停用、同条申请的依据变动与批量拦截。
+    不适用条件：不代为处理真实申请，不重载页面获取最新状态。
+    """
+    rows = page.locator(".pr-card")
+    banner = page.locator("[data-queue-notice]")
+    who = call("identity", task="合成校对")["conversation"]
+    title, body = "一行\r\n二行", "\n第一段\r\n下一段\r末段"
+    for mode in ("plain", "restore", "title", "body"):
+        proposed = call("remember", conversation=who, title=title, content=body)
+        assert proposed["status"] == "pending"
+        expect(rows).to_have_count(1)
+        if mode == "plain":
+            rows.locator("[data-v4=accept]").click()
+        else:
+            rows.get_by_text("修改后批准", exact=True).click()
+            first, second = rows.get_by_label("修改标题"), rows.get_by_label("修改正文")
+            expect(first).to_have_value("一行\n二行")
+            expect(second).to_have_value("\n第一段\n下一段\n末段")
+            expect(rows.locator("[data-restore-draft]")).to_be_hidden()
+            if mode in ("restore", "title"):
+                first.fill("只改标题")
+            if mode in ("restore", "body"):
+                second.fill("只改正文")
+            if mode == "restore":
+                rows.locator("[data-restore-draft]").click()
+                expect(first).to_have_value("一行\n二行")
+                expect(second).to_have_value("\n第一段\n下一段\n末段")
+                expect(rows.locator("[data-restore-draft]")).to_be_hidden()
+            rows.locator("[data-v4=edit]").click()
+        expect(rows).to_have_count(0)
+        saved = owner.store.read().commits[-1].changes[0].note
+        assert saved.id == proposed["id"]
+        assert saved.title == ("只改标题" if mode == "title" else title)
+        assert saved.body == ("只改正文" if mode == "body" else body)
+        expect(banner).to_be_hidden()
+    print("PASS", width, "#311 raw line breaks, direct and restored approval, only title or body changed", flush=True)
+
+    victim = call("identity", task="临时校对")["conversation"]
+    for chat, name in [(victim, "先申请"), (who, "保留"), (who, "待取消")]:
+        last = call("remember", conversation=chat, title=name, content="演练")
+        assert last["status"] == "pending"
+    expect(rows).to_have_count(3)
+    for row, value in zip((rows.first, rows.nth(1), rows.last), ("保留甲", "保留乙", "未提交的临时内容")):
+        row.get_by_role("checkbox").check()
+        row.get_by_text("修改后批准", exact=True).click()
+        row.get_by_label("修改正文").fill(value)
+    assert call("forget", conversation=who, target=last["id"], pending_only=True)["status"] == "cancelled"
+    expect(rows).to_have_count(2)
+    expect(banner).to_be_visible()
+    expect(banner).to_contain_text("未提交")
+    expect(banner).not_to_contain_text("未提交的临时内容")
+    banner.get_by_role("button", name="知道了").click()
+    chat = next(r for r in owner.dashboard()["conversations"] if r["name"] == "临时校对")
+    field = rows.first.get_by_label("修改正文")
+    field.focus()
+    field.press("ArrowLeft")
+    owner.local("revoke", dict(sid=chat["sid"], expected=chat["job"]))
+    expect(rows.first).to_contain_text("不能再批准")
+    expect(rows.first.locator("[data-v4=accept]")).to_be_disabled()
+    expect(rows.first.locator("[data-v4=edit]")).to_be_disabled()
+    expect(rows.first.get_by_role("checkbox")).to_be_checked()
+    expect(rows.nth(1).get_by_role("checkbox")).to_be_checked()
+    expect(field).to_be_focused()
+    expect(field).to_have_value("保留甲")
+    assert field.evaluate("el=>el.selectionStart") == 2
+    expect(rows.nth(1).get_by_label("修改正文")).to_have_value("保留乙")
+    page.locator("[data-v4=many]").click()
+    assert owner.pending()["count"] == 2
+    rows.first.locator("[data-v4=deny]").click()
+    expect(rows).to_have_count(1)
+    expect(banner).to_be_hidden()
+    expect(rows.get_by_label("修改正文")).to_have_value("保留乙")
+    rows.locator("[data-v4=edit]").click()
+    expect(rows).to_have_count(0)
+    expect(banner).to_be_hidden()
+    print("PASS", width, "#311 external cancel warns, inactive keeps order, selection, edit and focus", flush=True)
+
+    target = owner.store.read().commits[-1].changes[0].note.id
+    for tool, extra in [("update_memory", {"target": target}), ("reflect", {"basis": [target], "condition": "展览"})]:
+        request = call(tool, conversation=who, title="合成提案", content="请核对", **extra)
+        assert request["status"] == "pending"
+    expect(rows).to_have_count(2)
+    expect(rows.first.locator(".pr-old")).to_contain_text("保留乙")
+    expect(rows.last.locator("[data-sources]")).to_contain_text("保留乙")
+    rows.first.get_by_text("修改后批准", exact=True).click()
+    rows.first.get_by_label("修改正文").fill("原位保留")
+    rows.first.get_by_role("checkbox").check()
+    before = owner.pending("")
+    owner.switch("full", 0)
+    assert call("forget", conversation=who, target=target)["status"] == "saved"
+    owner.switch("ask", 1)
+    after = owner.pending(before["version"])
+    assert before["version"] != after["version"] and len(after["pending"]) == 2
+    expect(rows.locator("[data-v4=accept]:disabled")).to_have_count(2)
+    expect(rows.locator(".pr-old")).to_have_count(0)
+    expect(rows.locator("[data-sources] details")).to_have_count(0)
+    expect(rows.first.get_by_role("checkbox")).to_be_checked()
+    expect(rows.first.get_by_label("修改正文")).to_have_value("原位保留")
+    page.locator("[data-refresh]").click()
+    expect(rows.first).to_contain_text("原文或依据")
+    assert owner.pending()["count"] == 2
+    rows.last.get_by_role("checkbox").check()
+    page.locator("[data-v4=reject]").click()
+    expect(rows).to_have_count(0)
+    expect(banner).to_be_hidden()
+    assert owner.pending()["count"] == 0 and owner.dashboard()["mode"] == "ask"
+    print("PASS", width, "#311 live original and source invalidation, unrelated edits retained, reject and ask")
+
+
+def exercise(args, browser, folder, width, *, refresh_only=False):
     """功能名：联动 DSH 与工作台。适用条件：每次运行新建专用目录和两端连接。
     子功能：核对聊天标记、停用目标、取消后的刷新、编辑提示和还原、同名卡逐张与批量批准，以及从联系人页找回人物卡。
     不适用条件：只操作本进程创建的合成申请，不读取个人工作台或启动模型。
@@ -64,6 +175,11 @@ def exercise(args, browser, folder, width):
 
         visit("inbox")
         expect(page.locator(".pr-empty")).to_be_visible()
+        if refresh_only:
+            with connector(args, root) as call:
+                pending_changes(page, call, owner, width)
+            capture("pending-changes")
+            return
         cards = page.locator(".pr-card")
         badge = page.locator("#rail [data-id=inbox] span")
         with connector(args, root) as call:
@@ -310,6 +426,7 @@ def main():
     parser.add_argument("client", type=Path)
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--issue", choices=["311"], help="只复验待批上下文、编辑与还原")
     args = parser.parse_args()
     args.node, args.client = args.node.resolve(strict=True), args.client.resolve(strict=True)
     if args.bundle:
@@ -320,8 +437,11 @@ def main():
         browser = pw.chromium.launch(args=CPU_BROWSER)
         try:
             for width in (1366, 390):
-                with TemporaryDirectory(prefix="日常申请 ") as folder:
-                    exercise(args, browser, Path(folder).resolve(), width)
+                if not args.issue:
+                    with TemporaryDirectory(prefix="日常申请 ") as folder:
+                        exercise(args, browser, Path(folder).resolve(), width)
+                with TemporaryDirectory(prefix="自动刷新 ") as folder:
+                    exercise(args, browser, Path(folder).resolve(), width, refresh_only=True)
         finally:
             browser.close()
 

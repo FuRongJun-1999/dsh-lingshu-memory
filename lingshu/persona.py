@@ -488,7 +488,7 @@ class Persona:
 
     def pending(self, since: str | None = None) -> dict:
         """功能名：刷新本机待批列表。适用条件：工作台已检查会话、配置和暂停状态。
-        子功能：侧栏只计数，列表按编号、草稿摘要和会话有效性检查变化，只有变化时取原文。
+        子功能：侧栏只计数，列表核对编号、草稿、会话和所引用的现行原文与依据，内容变化才下发。
         不适用条件：不按时间或数量推测内容相同，不产生批准或修改权限。
         """
         check(since is None or (type(since) is str and len(since) in (0, 64)), "arguments")
@@ -499,18 +499,22 @@ class Persona:
                 if since is None:
                     return dict(count=db.execute("SELECT COUNT(*) FROM requests WHERE state='pending'").fetchone()[0])
                 entries = db.execute(
-                    "SELECT r.id,r.stamp,NOT EXISTS(SELECT 1 FROM conversations c WHERE c.id=r.sid AND c.job=r.job) "
+                    "SELECT r.id,r.stamp,NOT EXISTS(SELECT 1 FROM conversations c WHERE c.id=r.sid AND c.job=r.job),"
+                    "r.action "
                     "FROM requests r WHERE state='pending' ORDER BY r.created,r.rowid").fetchall()
-            version = digest(entries)
+            # 单纯新增没有关联原件。计数和此类未变的列表仍无需读取记忆正文。
+            cards = self._cards() if any(action != "remember" for _, _, _, action in entries) else None
+            context = [card["context"] for card in cards] if cards else []
+            version = digest([entries, context])
             result = dict(count=len(entries), version=version)
             if version != since:
-                result["pending"] = self._cards() if entries else []
+                result["pending"] = cards if cards is not None else self._cards() if entries else []
                 check(len(result["pending"]) == len(entries), "integrity")
             return result
 
     def _cards(self, view=None) -> list[dict]:
         """功能名：组装待批准的卡片。适用条件：持有同一实例锁，首页或列表读取变更。
-        子功能：标明申请来自哪个聊天，逐条核对草稿，按需读取现行原文和提炼依据。不适用条件：不能用卡片替代批准时的重验。
+        子功能：标明聊天，核对草稿，单独计算原文、依据及其有效性的摘要。不适用条件：不能用卡片替代批准时的重验。
         """
         with catalog(self.store) as db:
             rows = db.execute("SELECT r.id,r.stamp,j.name,r.area,r.action,r.draft,r.sid,"
@@ -526,11 +530,17 @@ class Persona:
                 now = datetime.now(UTC)
                 view = self.engine.snapshot(Horizon(now, now))
             live = view.live if view is not None else {}
-            old = live.get(data.get("target"))
+            target = data.get("target")
+            old = live.get(target)
+            before = dict(title=old.title, content=old.body) if old else None
             basis = [dict(id=k, title=live[k].title, content=live[k].body) for k in refs if k in live]
+            unavailable = bool(target and (not old or target in view.disputes or view.editions[target].archived
+                                          or (action == "update_memory" and not usable(view, target))))
+            unavailable = unavailable or any(not usable(view, key) for key in refs)
+            context = digest([before, basis, unavailable]) if target or refs else ""
             pending.append(dict(id=rid, stamp=stamp, task=name, area=area, action=action, data=data,
                                 inactive=bool(inactive), chat_code=chat_code(sid),
-                                before=dict(title=old.title, content=old.body) if old else None, sources=basis))
+                                before=before, sources=basis, unavailable=unavailable, context=context))
         return pending
 
     def dashboard(self) -> dict:
