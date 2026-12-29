@@ -208,6 +208,28 @@ def run(args, root, host, app, browser):
     assert p.returncode == 0 and not host.error and not host.finished.empty(), (p.returncode, host.error)
     assert host.finished.get_nowait() == p.stdout.strip() == "已断开"
     print("PASS DSH restarted after rollback, zero Lingshu tools")
+    # 断开后的独立 DSH 客户端只加载合成完整副本。按按钮再升级必须明确保留两侧。
+    from types import SimpleNamespace
+    from .v4_safety_dsh import connector
+
+    client = SimpleNamespace(node=args.node, client=args.dsh, bundle=args.bundle)
+    title = "回退后新约定"
+    with connector(client, result / "complete") as call:
+        fresh = call("remember", conversation=token, title=title, content="合成测试", area="common")
+        assert fresh["status"] == "pending"
+        added, = [row for row in full.dashboard()["pending"] if row["id"] == fresh["id"]]
+        assert full.batch([added], True)[0]["status"] == "saved"
+        assert call("recall", conversation=token, query=title)["items"][0]["title"] == title
+    updated = full.store.read().dump()
+    assert title in updated and _fingerprint(result / "complete") != report["snapshot"]
+    previous = _fingerprint(result / "previous")
+    respond("repeat")
+    again = dest.with_name("2")
+    assert _fingerprint(result / "previous") == previous == _fingerprint(again / "original")
+    assert title not in open_instance(again / "instance").read().dump()
+    assert full.store.read().dump() == updated and len(full.dashboard()["pending"]) == 1
+    assert _fingerprint(old) == before and not (selected / "cordis.patch.yml").exists()
+    print("PASS #310 DSH post-return write, cancel, full, retry, previous-only activation, reopen full and pending")
 
 
 def main():

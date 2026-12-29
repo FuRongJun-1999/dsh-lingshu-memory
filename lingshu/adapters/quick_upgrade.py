@@ -1,6 +1,7 @@
 """本机启动器的个人升级流程。旧资料只由持有人选择，备份与回退位置由程序管理。"""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
 
 from ..kernel import Rejected
@@ -76,9 +77,67 @@ def review(root: Path) -> dict:
     return report
 
 
-def prepare(root: Path, dest: Path, report: dict) -> None:
+def _saved_path(root: Path, dest: Path) -> Path | None:
+    """功能名：定位本轮快捷升级之前的新版完整副本。适用条件：连续编号的两次快捷升级。
+    子功能：用上一次固定回退位置和旧版来源同时核对。不适用条件：不扫描其他目录或接受外来完整副本路径。
+    """
+    if not dest.name.isascii() or not dest.name.isdecimal() or int(dest.name) < 2:
+        return None
+    prior = dest.with_name(str(int(dest.name)-1))
+    if root != prior / "return/previous":
+        return None
+    check(phase(prior) == "returned", "history_changed")
+    return prior / "return/complete"
+
+
+def saved_copy(dest: Path) -> Path | None:
+    """功能名：在已备份或已升级后提供上次保留的副本。适用条件：用户查看快捷升级菜单。
+    子功能：仅按已校验的备份定位来源。不适用条件：不把副本设为默认或连接助手。
+    """
+    if phase(dest) not in ("prepared", "active"):
+        return None
+    return _saved_path(selected(dest), dest)
+
+
+@contextmanager
+def _repeat_locked(root: Path, dest: Path):
+    """功能名：在稳定的完整副本上核对再次升级的来源。适用条件：个人快捷升级。
+    子功能：有前次回退时取得同一把写锁并比对已保存快照，保持到复制或切换结束。
+    不适用条件：不在等待用户点击时持锁，不复制完整副本内容到旧版。
+    """
+    full = _saved_path(root, dest)
+    if full is None:
+        yield None
+        return
+    with ExclusiveFileLock(full / "journal.lock"):
+        check(_saved_path(root, dest) == full, "history_changed")
+        outcome = transition._read(full.parent / "result.json")
+        stamp = _fingerprint(full)
+        yield dict(complete=full, stamp=stamp, changed=stamp != outcome["snapshot"])
+
+
+def repeat_review(root: Path, dest: Path) -> dict | None:
+    """功能名：判断再次升级是否需要明确选择来源。适用条件：首次备份或中断后继续。
+    子功能：返回完整副本的本次摘要，首次升级返回空。不适用条件：不替用户决定合并。
+    """
+    with _repeat_locked(root, dest) as review:
+        return review
+
+
+def activate(dest: Path, *, repeat: dict | None = None) -> dict:
+    """功能名：按已确认的旧版副本切换。适用条件：快捷备份已完成。
+    子功能：在正式切换前重验精确快照，保留原有的旧版来源和备份复核。
+    不适用条件：不沿用完整副本再次变化之前的选择。
+    """
+    root = selected(dest)
+    with _repeat_locked(root, dest) as current:
+        check(current == repeat, "repeat_changed")
+        return transition.activate(root, dest)
+
+
+def prepare(root: Path, dest: Path, report: dict, *, repeat: dict | None = None) -> None:
     """功能名：自动备份到独立位置。适用条件：持有人确认个人资料数量及可见范围。
-    子功能：用同一份停写检查和备份协议，一并保存本机定位。不适用条件：不写回旧记忆或覆盖已有升级。
+    子功能：复核上次完整副本的变化，按停写检查和备份协议保存本机定位。不适用条件：不写回旧记忆或覆盖已有升级。
     """
     _local(root)
     _local(dest)
@@ -86,7 +145,9 @@ def prepare(root: Path, dest: Path, report: dict) -> None:
           "selection")
     dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     _local(dest)
-    transition.prepare(root, dest, reviewed=report, owner=LOCAL_SCOPE.owner, remember=True)
+    with _repeat_locked(root, dest) as current:
+        check(current == repeat, "repeat_changed")
+        transition.prepare(root, dest, reviewed=report, owner=LOCAL_SCOPE.owner, remember=True)
 
 
 def selected(dest: Path) -> Path:

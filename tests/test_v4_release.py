@@ -289,6 +289,68 @@ class PersonalUpgradeTests(unittest.TestCase):
         with self.assertRaises(Rejected):
             self.flow.prepare(self.old, self.dest, self.flow.review(self.old))
 
+    def test_review_both_sources_before_repeating(self):
+        """功能名：再次升级时不静默落下另一份副本。适用条件：已回退并完成断开。
+        子功能：从旧版进入、完整副本待批和批准、确认过期、再次核对与原件保留。
+        不适用条件：不自动合并或扩大资料可见范围。
+        """
+        self.prepare()
+        transition.activate(self.old, self.dest)
+        transition.rollback(self.old, self.dest)
+        self.flow.finish(self.dest)
+        previous, full = self.dest / "return/previous", self.dest / "return/complete"
+        again = self.dest.with_name("2")
+        report = self.flow.review(previous)
+        original = self.flow.repeat_review(previous, again)
+        self.assertFalse(original["changed"])
+        owner = Persona(open_instance(full))
+        self.assertEqual(len(owner.dashboard()["records"]), 1)
+        self.assertEqual(self.flow.repeat_review(previous, again), original)
+        who = owner.agent("identity", dict(task="校对"))["conversation"]
+        owner.agent("remember", dict(conversation=who, title="回退后", content="完整副本的新约定"))
+        with self.assertRaisesRegex(Rejected, "repeat_changed"):
+            self.flow.prepare(previous, again, report, repeat=original)
+        self.assertFalse(again.exists())
+        with self.assertRaisesRegex(Rejected, "repeat_changed"):
+            self.flow.prepare(previous, again, report)
+        current = self.flow.repeat_review(previous, again)
+        self.assertTrue(current["changed"])
+        self.flow.prepare(previous, again, report, repeat=current)
+        self.assertEqual(self.flow.phase(again), "prepared")
+        self.assertEqual(owner.batch(owner.dashboard()["pending"], True)[0]["status"], "saved")
+        with self.assertRaisesRegex(Rejected, "repeat_changed"):
+            self.flow.activate(again, repeat=current)
+        self.assertEqual(self.flow.phase(again), "prepared")
+        updated = self.flow.repeat_review(previous, again)
+        self.assertTrue(updated["changed"])
+        self.assertNotEqual(updated, current)
+        self.flow.activate(again, repeat=updated)
+        self.assertEqual(self.flow.phase(again), "active")
+        self.assertEqual(self.flow.saved_copy(again), full)
+        self.assertEqual(len(Persona(open_instance(again / "instance")).dashboard()["records"]), 1)
+        self.assertEqual(len(Persona(open_instance(full)).dashboard()["records"]), 2)
+        self.assertEqual(local_store(previous).read().dump(), self.base)
+        self.assertEqual(self.source.read().dump(), self.base)
+
+    def test_repeat_unmodified_and_resumed(self):
+        """功能名：确认未改动的新版完整副本不增加步骤。适用条件：回退后没有写入。
+        子功能：两次启动分别备份和切换，保留两侧记录。不适用条件：不手动搬移目录。
+        """
+        self.prepare()
+        transition.activate(self.old, self.dest)
+        transition.rollback(self.old, self.dest)
+        self.flow.finish(self.dest)
+        previous, again = self.dest / "return/previous", self.dest.with_name("2")
+        current = self.flow.repeat_review(previous, again)
+        self.assertFalse(current["changed"])
+        self.flow.prepare(previous, again, self.flow.review(previous), repeat=current)
+        self.assertEqual(self.flow.phase(again), "prepared")
+        resumed = self.flow.repeat_review(self.flow.selected(again), again)
+        self.assertEqual(resumed, current)
+        self.flow.activate(again, repeat=resumed)
+        self.assertEqual(self.flow.phase(again), "active")
+        self.assertTrue(self.flow.saved_copy(again).is_dir())
+
     def test_damaged_snapshot_cannot_retire_assistant(self):
         """功能名：完整副本异常时保留回退现场。适用条件：回退已冻结但尚未断开。
         子功能：核对快照变化时不改助手、旧资料和完成标记，恢复后可重试。不适用条件：不自动修复损坏的文件。

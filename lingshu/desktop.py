@@ -344,52 +344,113 @@ class Launcher:
             self.button(footer, action, self.personal_upgrade).pack(side="left")
         if stage == "returned":
             self.button(footer, "打开新版完整副本", lambda: self.choose("complete")).pack(side="left", padx=6)
+        if stage in ("prepared", "active") and dest.name != "1":
+            self.button(footer, "上次的完整副本", lambda: self.choose("saved_copy")).pack(side="left", padx=6)
         if stage != "empty":
             self.button(footer, "独立默认实例", lambda: self.choose("instance")).pack(side="left", padx=6)
         self.button(footer, "其他升级选项", self.upgrade).pack(side="right")
+
+    def select_repeat(self, root: Path, complete: Path) -> str:
+        """功能名：回退后明确选用哪一份记忆。适用条件：已发现完整副本和回退时不同。
+        子功能：分别说明两份去向，提供直接打开、只升级旧版与取消。关闭窗口也算取消。
+        不适用条件：不合并、不自动同步、不用回车默认同意切换。
+        """
+        tk = self.tk
+        dialog = tk.Toplevel(self.root)
+        dialog.title("选择继续使用的记忆")
+        dialog.transient(self.root)
+        dialog.configure(bg=CANVAS, padx=20, pady=18)
+        selected = "cancel"
+
+        def choose(value: str) -> None:
+            """功能名：记录点击的副本。适用条件：当前核对弹窗。
+            子功能：关闭前记录一个选择。不适用条件：不在回调中操作资料。
+            """
+            nonlocal selected
+            selected = value
+            dialog.destroy()
+
+        self.label(dialog, "回退后，新版完整副本有变化", 14, bold=True).pack(anchor="w")
+        self.label(dialog, "两份记忆不会自动合并。请选一份继续使用，另一份会保留。").pack(anchor="w", pady=(6, 14))
+        for key, label, hint, folder in (
+            ("complete", "打开新版完整副本", "可以看新版的记录和待批。不会带入回退后只写在旧版的内容。", complete),
+            ("previous", "仅升级旧版副本", "只带入旧版里的记忆。新版独有的记录和待批仍在上面的完整副本里。", root),
+        ):
+            self.button(dialog, label, lambda value=key: choose(value), primary=key == "complete").pack(anchor="w")
+            self.label(dialog, hint, wraplength=510, justify="left").pack(anchor="w", pady=(4, 0))
+            self.label(dialog, str(folder), 10, color=MUTED, wraplength=510, justify="left").pack(anchor="w", pady=(2, 14))
+        cancel = self.button(dialog, "暂不选择", dialog.destroy)
+        cancel.pack(anchor="e")
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        if self.root.winfo_viewable():
+            dialog.grab_set()
+            cancel.focus_set()
+        self.root.wait_window(dialog)
+        return selected
+
+    def continue_upgrade(self, dest: Path, stage: str) -> None:
+        """功能名：从选定旧版备份或继续上次升级。适用条件：启动器已复核当前进度。
+        子功能：再次升级和中断恢复都先核对完整副本，变化时明确点选，提交时复查。
+        不适用条件：不默选发生分歧的副本，不在确认期间占用两份记忆。
+        """
+        from tkinter import filedialog, messagebox
+
+        title = "升级与回退"
+        if stage == "empty":
+            chosen = filedialog.askdirectory(parent=self.root, mustexist=True,
+                                             title="选择旧版个人记忆文件夹（请先关闭旧版和助手）")
+            if not chosen:
+                return
+            root = Path(chosen)
+        elif stage == "returned":
+            root = dest / "return/previous"
+            dest = dest.with_name(str(int(dest.name) + 1))
+        else:
+            root = quick_upgrade.selected(dest)
+        repeat = quick_upgrade.repeat_review(root, dest)
+        scope = ""
+        if repeat:
+            if repeat["changed"]:
+                choice = self.select_repeat(root, repeat["complete"])
+                if choice == "complete":
+                    self.choose("kept")
+                    return
+                if choice != "previous":
+                    return
+            scope = ("本次只升级旧版副本。仅在新版完整副本里的记录和待批不会带入。"
+                     f"完整副本仍保留在这里\n{repeat['complete']}\n")
+        if stage != "prepared":
+            report = quick_upgrade.review(root)
+            if not messagebox.askokcancel(
+                    title, f"备份这份旧记忆的 {report['versions']} 版记录？",
+                    detail=f"{scope}旧版位置\n{root}\n请先关闭旧版和助手，只使用已停写的测试资料。程序会在本机另存备份，保留原件。",
+                    parent=self.root):
+                return
+            quick_upgrade.prepare(root, dest, report, repeat=repeat)
+        if messagebox.askokcancel(
+                title, "备份已核对。升级并打开这份记忆？",
+                detail=scope + "旧个人记录会成为这个人格的共同记忆，连接后助手也可查阅。默认由人批准更改。"
+                               "取消后可点「继续升级」。", parent=self.root):
+            quick_upgrade.activate(dest, repeat=repeat)
+            self.menu()
+            self.choose("upgraded")
+        else:
+            self.menu()
 
     def personal_upgrade(self):
         """功能名：个人资料的按钮式升级和回退。适用条件：用户已关闭旧程序及助手。
         子功能：仅首次点选旧资料，自动安排独立位置、复核进度，异常时保留所有副本。
         不适用条件：不自动接管其他身份、第三方服务或启用完全访问。
         """
-        from tkinter import filedialog, messagebox
+        from tkinter import messagebox
 
         title = "升级与回退"
         dest, stage = self.upgrade_state
         try:
             if dest is None or dest != quick_upgrade.location() or stage != quick_upgrade.phase(dest):
                 raise Rejected("history_changed")
-            if stage in ("empty", "returned"):
-                if stage == "empty":
-                    chosen = filedialog.askdirectory(parent=self.root, mustexist=True,
-                                                     title="选择旧版个人记忆文件夹（请先关闭旧版和助手）")
-                    if not chosen:
-                        return
-                    root = Path(chosen)
-                else:
-                    root = dest / "return/previous"
-                    dest = dest.with_name(str(int(dest.name) + 1))
-                report = quick_upgrade.review(root)
-                if not messagebox.askokcancel(
-                    title, f"备份这份旧记忆的 {report['versions']} 版记录？",
-                    detail=f"{root}\n请先关闭旧版和助手，只使用已停写的测试资料。程序会在本机另存备份，保留原件。",
-                    parent=self.root,
-                ):
-                    return
-                quick_upgrade.prepare(root, dest, report)
-                stage = "prepared"
-            if stage == "prepared":
-                if messagebox.askokcancel(
-                    title, "备份已核对。升级并打开这份记忆？",
-                    detail="旧个人记录会成为这个人格的共同记忆，连接后助手也可查阅。默认由人批准更改。"
-                           "取消后可点「继续升级」。", parent=self.root,
-                ):
-                    transition.activate(quick_upgrade.selected(dest), dest)
-                    self.menu()
-                    self.choose("upgraded")
-                else:
-                    self.menu()
+            if stage in ("empty", "returned", "prepared"):
+                self.continue_upgrade(dest, stage)
                 return
             self.return_personal(dest, stage)
         except (OSError, ValueError, RuntimeError, Rejected, sqlite3.Error, KeyError, TypeError) as exc:
@@ -398,6 +459,7 @@ class Launcher:
                 "missing_journal": "没有找到旧版个人记忆。请选择旧版保存记忆的文件夹。",
                 "review_required": "资料有待审、重复、归属不明或属于其他版本。请先用原程序核对。",
                 "history_changed": "资料或操作进度已改变。请保留两侧文件，不要同时写入。",
+                "repeat_changed": "新版完整副本又有变化。这次没有切换。请先结束两份记忆的写入，再点升级按钮重新核对。",
                 "preview_changed": "预览后记忆或待批申请有变化。这次没有回退，请再点一次退回并核对最新清单。",
                 "backup_changed": "备份校验未通过。已停止切换，请保留原件和备份。",
                 "busy_assistant": "资料已回退，还有助手连接没有断开。请先退出 DSH 和 Codex，再点「完成断开」。",
@@ -589,22 +651,29 @@ class Launcher:
         if mode == "continue":
             self.personal_upgrade()
             return
-        if mode in ("upgraded", "previous", "complete"):
+        if mode in ("upgraded", "previous", "complete", "kept", "saved_copy"):
             dest, stage = self.upgrade_state
-            expected = "active" if mode == "upgraded" else "returned"
+            expected = {"upgraded": ("active",), "previous": ("returned",), "complete": ("returned",),
+                        "kept": ("returned", "prepared"), "saved_copy": ("prepared", "active")}
             try:
-                check(stage == expected and dest == quick_upgrade.location()
+                check(stage in expected[mode] and dest == quick_upgrade.location()
                       and quick_upgrade.phase(dest) == stage, "history_changed")
-            except (ValueError, OSError, Rejected, KeyError, TypeError):
+                if mode in ("kept", "saved_copy") and stage != "returned":
+                    saved = quick_upgrade.saved_copy(dest)
+                    check(saved is not None, "history_changed")
+                    folder = str(saved)
+                else:
+                    paths = {"upgraded": "instance", "previous": "return/previous",
+                             "complete": "return/complete", "kept": "return/complete"}
+                    folder = str(dest / paths[mode])
+            except (ValueError, OSError, Rejected, KeyError, RuntimeError, TypeError):
                 self.menu()
                 self.notice.configure(text="操作进度有变化，请核对后再打开。", fg=RED)
                 return
-            paths = {"upgraded": "instance", "previous": "return/previous", "complete": "return/complete"}
-            folder = str(dest / paths[mode])
-            if mode == "complete" and not messagebox.askokcancel(
+            if mode in ("complete", "saved_copy") and not messagebox.askokcancel(
                     "打开新版完整副本", "打开回退时保留的新版记忆？",
-                    detail="这里可以查看新版记录和待批，仍可写入。回退后在旧版新增的记录不会自动同步。"
-                           "请只在一份副本中继续记录。下次默认仍打开旧版。", parent=self.root):
+                    detail="这里可以查看新版记录和待批，仍可写入。另一份副本中的新增记录不会自动同步。"
+                           "请只在一份副本中继续记录。本次打开不会更换默认入口。", parent=self.root):
                 return
             mode = "open" if mode == "previous" else "open_instance"
         elif mode == "instance":
@@ -656,6 +725,9 @@ class Launcher:
         box = self.panel()
         title = "练习已启动" if self.practice else "本机资料库已打开"
         dest, stage = self.upgrade_state
+        if (folder and stage in ("prepared", "active") and dest.name.isdecimal() and int(dest.name) >= 2
+                and Path(folder) == dest.with_name(str(int(dest.name)-1)) / "return/complete"):
+            title = "正在使用上次的新版完整副本"
         if folder and stage == "returned":
             if Path(folder) == dest / "return/previous":
                 title = "正在使用旧版副本"
