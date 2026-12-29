@@ -12,7 +12,7 @@ import sys
 from ..kernel import Rejected
 from ..kernel.model import check
 from . import assistant_targets, transition
-from .assistant_document import BEGIN, check_profile, inspect
+from .assistant_document import check_profile, inspect
 from .connection import configuration
 from .dsh_home import web_homes
 from .durability import ExclusiveFileLock, _open_local, atomic_write_text, check_directory
@@ -63,9 +63,9 @@ def _read(path):
     return raw.decode("utf-8")
 
 
-def _profiles(folder):
+def _profiles(folder, *, retiring=None):
     """功能名：避免重复挂载。适用条件：DSH 可能有单独的桌面、网页或命令行设置。
-    子功能：只检查各组合的固定补丁文件。不适用条件：不读取对话、运行日志或自定义程序。
+    子功能：只检查各组合的固定补丁，回退时保留已核实属于其他人格的服务。不适用条件：不读取对话、运行日志或自定义程序。
     """
     profiles = folder / "profiles"
     _directories(profiles)
@@ -73,8 +73,14 @@ def _profiles(folder):
         for profile in profiles.iterdir():
             if profile.is_dir() and profile.name != "node_modules":
                 patch = _read(profile / "cordis.patch.yml")
-                if patch:
+                if not patch:
+                    continue
+                if retiring is None:
                     check_profile(patch)
+                else:
+                    entry = inspect("dsh", patch).entry
+                    if entry is not None:
+                        check(not _same_instance(entry, retiring, tracked=True), "selection")
 
 
 @contextmanager
@@ -95,7 +101,7 @@ def _locked(path):
             lock.unlink()
 
 
-def _save(path, old, new, host):
+def _save(path, old, new, host, *, retiring=None):
     """功能名：保存已校验的助手设置。适用条件：持有本进程的编辑锁。
     子功能：替换前复核快照与组合冲突，替换后回读。不适用条件：不重试覆盖其他编辑者的变化。
     """
@@ -105,7 +111,7 @@ def _save(path, old, new, host):
         """
         if stage == "write:before_replace":
             if host == "dsh":
-                _profiles(path.parent)
+                _profiles(path.parent, retiring=retiring)
             if _read(path) != old:
                 raise FileExistsError("changed")
 
@@ -161,7 +167,8 @@ def _same_instance(entry: dict, root: Path, *, tracked: bool = False) -> bool:
     """
     args = entry.get("args") if isinstance(entry, dict) else None
     if (not isinstance(args, list) or len(args) < 2 or args[-2] != "--instance"
-            or not isinstance(args[-1], str) or args.count("--instance") != 1):
+            or args.count("--instance") != 1 or any(not isinstance(arg, str) or arg.startswith("--instance=")
+                                                    for arg in args)):
         check(not tracked, "selection")
         return False
     other = Path(args[-1])
@@ -278,13 +285,15 @@ def _detach(root: Path, path: Path, host: str, identity: list[int] | None, *, ve
     不适用条件：不把手工接入当作可撤销的受管连接，不改其他人格。
     """
     assistant_targets.verify(path, identity, root)
+    if host == "dsh":
+        _profiles(path.parent, retiring=root)
     old = _read(path)
-    if not old or (identity is None and BEGIN not in old and "lingshu" not in old.casefold()):
+    if not old:
         return "absent"
     doc = inspect(host, old)
     if doc.entry is None:
         return "absent"
-    if not _same_instance(doc.entry, root, tracked=identity is not None):
+    if not _same_instance(doc.entry, root, tracked=True):
         return "other"
     if verify_only or not doc.managed:
         return "changed"
@@ -292,21 +301,35 @@ def _detach(root: Path, path: Path, host: str, identity: list[int] | None, *, ve
         assistant_targets.verify(path, identity, root)
         if _read(path) != old or not _same_instance(doc.entry, root):
             return "changed"
-        _save(path, old, doc.base, host)
+        _save(path, old, doc.base, host, retiring=root)
         if _read(path) != doc.base:
             return "changed"
     return "removed"
 
 
-def retire(root: Path) -> dict[str, list[str]]:
+def retire(root: Path, *, missing: list | None = None) -> dict[str, list[str]]:
     """功能名：逐端核对已回退的连接。适用条件：已确认回退且升级实例已冻结。
     子功能：合并本机回执与当前发现的位置，分端记录未完成项，一处占用不妨碍其他助手。
-    不适用条件：不回传目录，不接管手工设置，不能追溯旧安装从未登记且已不可发现的位置。
+    不适用条件：缺失目录仅供本机确认，不接管手工设置，不能追溯从未登记且已不可发现的位置。
     """
     check((root / "v4-frozen.json").is_file(), "selection")
     book = assistant_targets.receipt(root)
     data = transition._read(book) if book else {}
-    report, checked = {}, {}
+    report, checked, lost = {}, {}, {}
+
+    def examine(host, path, identity, *, verify_only):
+        """功能名：复核同一处连接。适用条件：逐端断开或回执前只读复查。
+        子功能：登记位置消失时单列，二次核实时必须仍为同一缺失状态。不适用条件：不猜测搬迁后的路径。
+        """
+        try:
+            state = _detach(root, path, host, identity, verify_only=verify_only)
+        except FileNotFoundError:
+            key = assistant_targets.missing_key(path, identity, root)
+            if not verify_only:
+                lost[host, path] = key
+            return "missing" if lost.get((host, path)) == key else "changed"
+        return "changed" if (host, path) in lost else state
+
     for host in assistant_targets.FILES:
         paths = assistant_targets.registered(data, host)
         states = report[host] = []
@@ -318,7 +341,7 @@ def retire(root: Path) -> dict[str, list[str]]:
             states.append("unavailable")
         for path, identity in paths.items():
             try:
-                states.append(_detach(root, path, host, identity, verify_only=False))
+                states.append(examine(host, path, identity, verify_only=False))
             except FileExistsError:
                 states.append("busy")
             except (ValueError, RecursionError):
@@ -327,15 +350,19 @@ def retire(root: Path) -> dict[str, list[str]]:
                 states.append("unavailable")
     # 后处理的助手可能触发其他程序重写之前的连接。第二遍只查，不再替用户编辑。
     for host, paths in checked.items():
-        if not set(report[host]) <= {"removed", "absent", "other"}:
+        if not set(report[host]) <= {"removed", "absent", "other", "missing"}:
             continue
         try:
             if (not _targets(host, root).keys() <= paths.keys()
-                    or any(_detach(root, path, host, identity, verify_only=True) == "changed"
+                    or any(examine(host, path, identity, verify_only=True) == "changed"
                            for path, identity in paths.items())):
                 report[host].append("changed")
-        except (OSError, ValueError, RuntimeError, ImportError):
+        except (ValueError, RecursionError):
+            report[host].append("changed")
+        except (OSError, RuntimeError, ImportError):
             report[host].append("unavailable")
+    if missing is not None:
+        missing.extend((host, path.parent, key) for (host, path), key in lost.items())
     return report
 
 

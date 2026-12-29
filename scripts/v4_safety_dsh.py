@@ -361,7 +361,41 @@ def retirement(args, folder: Path):
         assert quick_upgrade.phase(dest) == "cleanup" and not codex.exists()
         assert dsh.read_bytes() != base and not (dest / "return/disconnected.json").exists()
         lock.unlink()
+        profile = dsh.parent / "profiles/web/cordis.patch.yml"
+        profile.parent.mkdir(parents=True)
+        managed = dsh.read_bytes()
+        dsh.rename(profile)
+        assert assistant.retire(active)["dsh"][0] == "changed"
+        assert not dsh.exists() and profile.read_bytes() == managed
+        try:
+            quick_upgrade.finish(dest)
+        except Rejected as exc:
+            assert str(exc) == "changed_assistant"
+        else:
+            raise AssertionError("网页组合仍指向冻结实例")
+        profile.rename(dsh)
+        manual = Path(os.environ["CODEX_HOME"]) / "config.toml"
+        manual.parent.mkdir()
+        raw = ('[mcp_servers."\\u006cingshu"]\ncommand = "local"\nargs = ' +
+               json.dumps(["--instance", str(active), "--other"])).encode()
+        manual.write_bytes(raw)
+        assert "changed" in assistant.retire(active)["codex"]
+        assert manual.read_bytes() == raw and quick_upgrade.phase(dest) == "cleanup"
+        manual.unlink()
+        manual.parent.rmdir()
+        assert dsh.read_bytes() == base
+        other = folder / "另一个人格"
+        open_instance(other, create=True)
+        entry = json.loads(configuration(other))["mcpServers"]["lingshu"]
+        separate = assistant.inspect("dsh", None).insert("dsh", entry).encode()
+        profile.write_bytes(separate)
         assert quick_upgrade.finish(dest) and quick_upgrade.phase(dest) == "returned"
+        assert profile.read_bytes() == separate
+        with connector(args, other, assistant.inspect("dsh", separate.decode()).entry) as call:
+            assert call("memory_status")["mode"] == "ask"
+            person = call("identity", task="练习")["conversation"]
+            assert not call("recall", conversation=person, query="集合约定")["items"]
+        print("PASS #305 DSH profile blocks, manual escaped entry preserved, other persona reconnects separately")
         assert dsh.read_bytes() == base and not codex.exists()
         assert not (folder / "另一套").exists() and not (folder / "另一个").exists()
         assert store.read().dump() == before == local_store(dest / "return/previous").read().dump()
@@ -369,6 +403,61 @@ def retirement(args, folder: Path):
         with connector(args, active, settings.entry, refusal=True) as call:
             assert call is None
     print("PASS #305 real connection, alias, home changes, busy, Codex detached, retry, original and pending, frozen")
+
+
+def missing_location(args, folder: Path):
+    """功能名：复核助手卸载后的按钮出口。适用条件：独立临时位置和合成旧版样本。
+    子功能：实际挂载后移除临时助手目录，点击真实按钮，模拟取消与本人确认，核对回执和副本。
+    不适用条件：不移除日常目录，不自动批准记忆。
+    """
+    import tkinter as tk
+    from tkinter import messagebox
+    from lingshu import desktop
+
+    folder.mkdir()
+    env = sandbox(folder)
+    with ExitStack() as stack:
+        stack.enter_context(patch.dict(os.environ, env))
+        old, dest = folder / "旧版", quick_upgrade.location()
+        assert dest.is_relative_to(folder)
+        old.mkdir()
+        before = local_store(old, create=True).read().dump()
+        quick_upgrade.prepare(old, dest, quick_upgrade.review(old))
+        active = transition.activate(old, dest)["path"]
+        if args.bundle:
+            stack.enter_context(patch.object(sys, "frozen", True, create=True))
+            stack.enter_context(patch.object(sys, "executable", str(args.bundle / "灵枢.exe")))
+        path = Path(env["DSH_HOME"]) / "cordis.patch.yml"
+        assert path.parent.parent == folder and not path.parent.exists()
+        assert assistant.setup(active, dict(host="dsh", action="connect"))["state"] == "ready"
+        with connector(args, active, assistant.inspect("dsh", path.read_bytes().decode()).entry) as call:
+            assert call("memory_status")["mode"] == "ask"
+        path.unlink()
+        path.parent.rmdir()
+        transition.rollback(old, dest)
+        window = tk.Tk()
+        window.withdraw()
+        stack.callback(window.destroy)
+        shell = desktop.Launcher(window)
+        stack.callback(shell.service.stop)
+        ask = stack.enter_context(patch.object(messagebox, "askyesno", side_effect=[False, True]))
+        show = stack.enter_context(patch.object(messagebox, "showinfo"))
+        error = stack.enter_context(patch.object(messagebox, "showerror"))
+        stack.enter_context(patch.object(desktop.webbrowser, "open", return_value=True))
+        for stage in ("cleanup", "returned"):
+            button, = [item for row in shell.area.winfo_children() for item in row.winfo_children()
+                       if isinstance(item, tk.Button) and item.cget("text") == "完成断开"]
+            button.invoke()
+            assert not error.called and ask.call_args.kwargs["default"] == "no"
+            assert str(path.parent) in ask.call_args.kwargs["detail"] and not path.parent.exists()
+            assert shell.upgrade_state == (dest, stage)
+            if stage == "cleanup":
+                assert not shell.url and not show.called and not (dest / "return/disconnected.json").exists()
+        assert ask.call_count == 2 and show.call_count == 1 and "可能仍有连接" in show.call_args.kwargs["detail"]
+        assert transition._read(dest / "return/disconnected.json") == {"checked": "holder_confirmed_missing"}
+        assert shell.url and shell.service.server.session.store.path.parent == dest / "return/previous"
+        assert local_store(old).read().dump() == before
+    print("PASS #305 DSH setup, removed test home, Tk cancel default, holder confirmation, partial receipt, old view")
 
 
 def shipping(args, folder: Path):
@@ -433,6 +522,7 @@ def main():
             inventory(args, Path(folder) / "inventory")
         if args.issue in (None, "305"):
             retirement(args, Path(folder) / "rollback")
+            missing_location(args, Path(folder) / "missing")
         if args.bundle and args.issue in (None, "302"):
             shipping(args, Path(folder) / "entry")
 

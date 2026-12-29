@@ -463,8 +463,9 @@ class Launcher:
                 "preview_changed": "预览后记忆或待批申请有变化。这次没有回退，请再点一次退回并核对最新清单。",
                 "backup_changed": "备份校验未通过。已停止切换，请保留原件和备份。",
                 "busy_assistant": "资料已回退，还有助手连接没有断开。请先退出 DSH 和 Codex，再点「完成断开」。",
-                "changed_assistant": "资料已回退，助手位置或连接内容变了。灵枢保留了无法确认的设置。"
-                                     "请确认原助手仍在原位置，再点「完成断开」。仍有提示时请保留文件并反馈。",
+                "changed_assistant": "资料已回退。助手位置变了，或另有连接可能仍在使用这份记忆。"
+                                     "灵枢保留了无法核实的设置。请退出助手后再点「完成断开」。"
+                                     "仍有提示时请保留文件并反馈，无需手改设置。",
                 "unavailable_assistant": "资料已回退，暂时找不到原助手，或打不开它的设置。"
                                          "请确认原助手所在盘可用，退出助手后点「完成断开」。",
             }.get(str(exc), "请保留原件和备份，确认旧版及助手已关闭、原资料位置未改变后重试。")
@@ -545,9 +546,23 @@ class Launcher:
             if not self.confirm_return(dest, review, quick=True):
                 return
             transition.rollback(source, dest, expected=review["stamp"])
-        complete = quick_upgrade.finish(dest)
-        connections = ("已核对本次升级管理的连接。" if complete else
-                       "旧版没有记下全部连接位置。本次只核对了能找到的助手，其他位置的连接可能仍在。")
+        try:
+            complete = quick_upgrade.finish(dest)
+        except quick_upgrade.MissingAssistants as notice:
+            names = {"dsh": "DSH", "codex": "Codex"}
+            locations = "\n".join(f"{names[host]} · {folder}" for host, folder, _ in notice.targets)
+            if not messagebox.askyesno(
+                    "完成断开", "确认原位置已删除？", default="no", parent=self.root,
+                    detail=f"资料已回退，以下助手文件夹找不到了。\n{locations}\n\n"
+                           "只有你确认已删除这些位置，才选「是」继续。灵枢不会删除文件，也无法核实这些连接。"
+                           "如果只是改名、搬家或暂时离线，请选「否」，恢复原位置后再点「完成断开」。"):
+                self.menu()
+                return
+            quick_upgrade.finish(dest, confirmed_missing=notice.targets)
+            connections = "你已确认原位置已删除。灵枢只核对了能找到的助手，其他位置可能仍有连接。"
+        else:
+            connections = ("已核对本次升级管理的连接。" if complete else
+                           "旧版没有记下全部连接位置。本次只核对了能找到的助手，其他位置的连接可能仍在。")
         result = transition._read(dest / "return/result.json")
         self.menu()
         messagebox.showinfo("退回 1.0.9", "回退完成，将打开旧版工作台", detail=(

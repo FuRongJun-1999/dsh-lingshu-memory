@@ -65,6 +65,22 @@ def verify(path: Path, identity: list[int] | None, root: Path) -> None:
         check(not path.parent.is_relative_to(root) and _identity(path.parent) == identity, "selection")
 
 
+def missing_key(path: Path, identity: list[int] | None, root: Path) -> tuple:
+    """功能名：区分原目录消失和暂时不可访问。适用条件：已登记的本机助手目录未找到。
+    子功能：核对上一级目录仍可访问，绑定原登记标识和当前父目录标识，供确认后复查。
+    不适用条件：不跳过未挂载盘、重定向、同名替换、权限不足或仅设置文件缺失。
+    """
+    folder = path.parent
+    check(identity is not None and not folder.is_relative_to(root) and folder != folder.parent
+          and ".." not in folder.parts, "selection")
+    parent = _identity(folder.parent)
+    try:
+        folder.lstat()
+    except FileNotFoundError:
+        return (*identity, *parent)
+    raise OSError("assistant directory available")
+
+
 def track(root: Path, host: str, path: Path, *, forget: bool = False) -> None:
     """功能名：记录一次已核对的接入位置。适用条件：持有升级锁与目标助手的编辑锁。
     子功能：写入连接前先登记，移除成功后注销。仅在快捷升级的本机定位回执保留目录。

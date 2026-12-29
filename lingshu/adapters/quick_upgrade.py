@@ -57,8 +57,8 @@ def phase(dest: Path) -> str:
         check(transition._read(result / "result.json") == transition._read(active / "v4-frozen.json"),
               "integrity")
         if (result / "disconnected.json").exists():
-            check(transition._read(result / "disconnected.json") in ({"detached": True}, {"checked": "discovered"}),
-                  "integrity")
+            check(transition._read(result / "disconnected.json") in (
+                {"detached": True}, {"checked": "discovered"}, {"checked": "holder_confirmed_missing"}), "integrity")
             return "returned"
         return "cleanup"
     if (active / "v4-frozen.json").exists():
@@ -164,9 +164,22 @@ def selected(dest: Path) -> Path:
     return path
 
 
-def finish(dest: Path) -> bool:
+class MissingAssistants(Rejected):
+    """功能名：请求确认已消失的位置。适用条件：可访问的助手均已核对。
+    子功能：向本机启动器提供待核对位置。不适用条件：不通过错误文本泄露目录或自动替人确认。
+    """
+
+    def __init__(self, targets):
+        """功能名：绑定本轮待确认目标。适用条件：持有升级锁并已做两遍核查。
+        子功能：保存供本次界面确认的不可变快照。不适用条件：不写入资料或日志。
+        """
+        super().__init__("unavailable_assistant")
+        self.targets = tuple(targets)
+
+
+def finish(dest: Path, *, confirmed_missing: tuple = ()) -> bool:
     """功能名：完成回退。适用条件：已确认回退、完整快照与旧格式副本均已生成。
-    子功能：逐端核实后记录结果，位置不全的旧升级返回假值并单独说明。占用或变化保留现场等待重试。
+    子功能：逐端核实，原位置确已消失时要求确认且复核。未核实的位置返回假值。占用或变化保留现场。
     不适用条件：不能在回退前执行，不修改助手的其他设置。
     """
     check(phase(dest) == "cleanup", "selection")
@@ -177,7 +190,8 @@ def finish(dest: Path) -> bool:
         try:
             check(assistant_targets.receipt(dest / "instance") == dest / "selected.json", "integrity")
             registered = transition._read(dest / "selected.json")
-            status = assistant.retire(dest / "instance")
+            missing = []
+            status = assistant.retire(dest / "instance", missing=missing)
         except (OSError, ValueError, RuntimeError, ImportError) as exc:
             raise Rejected("busy_assistant") from exc
         check(isinstance(status, dict) and status.keys() == {"dsh", "codex"} and all(status.values()),
@@ -185,8 +199,14 @@ def finish(dest: Path) -> bool:
         states = {state for results in status.values() for state in results}
         check("changed" not in states, "changed_assistant")
         check("unavailable" not in states, "unavailable_assistant")
-        check(states <= {"removed", "absent", "other"}, "busy_assistant")
-        complete = "targets" in registered and not registered.get("partial")
-        saved = {"detached": True} if complete else {"checked": "discovered"}
+        check(states <= {"removed", "absent", "other", "missing"} and
+              ("missing" in states) == bool(missing), "busy_assistant")
+        check(registered == transition._read(dest / "selected.json"), "history_changed")
+        if missing and not confirmed_missing:
+            raise MissingAssistants(missing)
+        check(tuple(missing) == confirmed_missing, "history_changed")
+        complete = not missing and "targets" in registered and not registered.get("partial")
+        saved = {"detached": True} if complete else {
+            "checked": "holder_confirmed_missing" if missing else "discovered"}
         transition._write(dest / "return/disconnected.json", saved)
         return complete
