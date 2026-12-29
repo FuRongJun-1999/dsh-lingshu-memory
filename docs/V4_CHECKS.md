@@ -1,5 +1,26 @@
 # V4 逐项实测与接续
 
+## P4.3 P7.1 · [工程 #311](https://github.com/FuRongJun-1999/dsh-lingshu-memory/issues/311) 待批内容与原件
+
+- 版本环境　2026-12-29。工程 `f8735de`，门户 `56eeced4`。Windows 隔离 DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1 依次使用 Chromium 宽 1366、390。
+- 复跑命令　`python -B -m scripts.v4_daily_browser NODE DSH --issue 311`。0.4 另跑不带筛选的全流程、`scripts.v4_approvals`、`scripts.v4_browser`、`test_v4_daily.py` 及 `test_v4_persona.py`。
+- 实测结果　对照版标题换行被删、正文首换行丢失，未改也可能提示有改动。已撤回的依据仍显示，聊天停用会丢编辑和选中。`Persona.pending` 重算原文与依据摘要，`showPending` 原位更新。三版都验证原样批准、还原、仅改一项、撤销提示、保留其他卡的输入与焦点、失效后拦截批准及可拒绝。空闲计数、暂停恢复、批量操作与人物卡原流程通过。单测分别 14、10 项通过。
+- 未覆盖　自动化输入合成原文，未读真实聊天。卡已被撤销时只提示本地编辑未提交，不把草稿另存。窄屏是浏览器窗口，不代表手机实机。
+
+## P9.3 · [工程 #310](https://github.com/FuRongJun-1999/dsh-lingshu-memory/issues/310) 再次升级的来源
+
+- 版本环境　2026-12-29。工程 `a65f2fb`，门户 `e544f277`。Windows 隔离启动器，实际 Tk 按钮与三版 DSH MCP 客户端，旧版与新版各用独立合成资料。
+- 复跑命令　`python -B -m unittest discover -s tests -p test_v4_release.py`。另跑 `test_v4_transition.py` 和 `test_v4_setup.py`。回退后让 DSH 向完整副本申请一笔，工作台批准后再点升级。依次选取消、打开新版、仅升级旧版、取消切换和继续升级，再查看上次完整副本。
+- 实测结果　原入口重现完整副本两条、重新启用的一条，两个确认框都没有解释差异。`quick_upgrade.repeat_review`、`prepare`、`activate` 先核对快照，再持锁复核。实测只查看不多一步，变化后明确选用哪份，确认后再变化停止切换。三版客户端下取消未新建，点选后各自的 2 条和 1 条仍可打开，原件未覆盖。单元测试分别 20、5、16 项通过。
+- 未覆盖　没有自动合并两份资料。仅在各自副本操作，不迁入日常资料。该项为源码阶段实测，压缩包联验及连接清理另记，P9.3 待 #305 一并核对。
+
+## P2.3 P3.3 P5.3 · [工程 #303 补充](https://github.com/FuRongJun-1999/dsh-lingshu-memory/issues/303#issuecomment-8174935189) 会话保护与停用次序
+
+- 版本环境　2026-12-29。对照 `6d872bb1`，工程 `3370fdb`，Windows Python 3.12.10，DSH 0.2.2-rc.5、0.3.0-rc.5 和 0.4.0-rc.1 各用独立临时目录。
+- 复跑命令　`python -B -m unittest discover -s tests -p test_v4_session_safety.py`，同法复验 `test_v4_identity.py` 与 `test_v4_persona.py`。三版依次用 `python -B -m scripts.v4_safety_dsh NODE DSH --issue 303`。
+- 实测结果　原版在格式变化与相邻字段的合成用例失败，DSH 0.4 默认批准也能复现。`contains_handle` 现同时核对同笔字段及提交时当前聊天的长片段。两档权限均拒绝，普通文件摘要能保存，旧件隐藏且未改原件。三组单测分别 10、3、10 项通过。`revoke`、`correct_job` 通过 `catalog` 已取得同一实例锁。对照版和候选均实测独立对象占用时不能提前完成，释放后可重试，旧申请不能批准。未复现所报竞态。
+- 未覆盖　只做防误存。无法保证识别任意编码或分散在多笔材料中的短片段。疑似泄漏仍须在工作台核对后停用。使用固定应答和串行占用检查，未做并行压测，不读取真实资料。
+
 ## P10.1 P11.3 · 本轮候选逐项复查结果
 
 - 版本环境　2026-12-29。程序 `edd67c63`，联验脚本 `44eba1c343e671eda4f7ff9b2489c886bdd82b3c` 与打包提交只差 `scripts/v4_dsh.py` 的错误前缀识别。基线见 [V4_BASELINE](V4_BASELINE.md)。Windows 主线及非管理员 Ubuntu 22.04。仅使用合成资料，全程串行，未调用模型或 GPU。
