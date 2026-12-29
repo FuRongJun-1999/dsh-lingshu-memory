@@ -12,10 +12,11 @@ from .kernel import Change, Engine, Horizon, Note, Rejected
 from .kernel.ledger import canonical, digest, loads
 from .kernel.model import check, key, text
 from .adapters.persona_read import SOURCE_DATE, Route, recall, routes, usable, valid_source_date
+from .plugins import planning_rules
 from .plugins.contact_records import Person, annotate
 from .plugins.search import builtins
 
-KINDS = {"diary": "message", "library": "claim", "contacts": "profile", "self": "claim"}
+KINDS = {"diary": "message", "library": "claim", "contacts": "profile", "self": "claim", "plan": "goal"}
 WRITES = {
     "remember": ({"title", "content"}, {"part", "area", "source_date"}),
     "update_memory": ({"target", "title", "content"}, {"merge"}),
@@ -43,7 +44,7 @@ def _mode(db) -> tuple[str, int]:
 
 def _arguments(action: str, data: dict) -> Person | None:
     """功能名：约束模型可提交的变更。适用条件：工具请求或重验草稿。
-    子功能：人物卡复用人物页校验，其他动作检查题文、原件编号、条件和依据。不适用条件：不接受归属身份或管理动作。
+    子功能：人物卡和计划沿用各自的校验，其他动作检查题文、原件编号、条件和依据。不适用条件：不接受归属身份或管理动作。
     """
     check(action in WRITES and type(data) is dict, "operation")
     if action == "remember" and data.get("part") == "person":
@@ -67,6 +68,8 @@ def _arguments(action: str, data: dict) -> Person | None:
         check(data.get("part", "diary") in KINDS and
               data.get("area", "work") in ("common", "work", "session"), "scope")
         check(data.get("part") != "self" or data.get("area", "common") == "common", "scope")
+        if data.get("part") == "plan":
+            check(planning_rules.label(data["title"], 96) and "source_date" not in data, "plan_fields")
         if "source_date" in data:
             check(valid_source_date(data["source_date"]), "source_date")
     if action == "reflect":
@@ -121,7 +124,7 @@ def _settings(db):
 
 def _prepare(engine, who, action, data, now, rid=None, *, current: str | None = None):
     """功能名：用当前视图准备提交。适用条件：初次提议或本机批准。
-    子功能：复核归属与可见依据，按字段顺序核对原申请和最终正文。仅初次提交时用当前会话值检查长片段。
+    子功能：复核归属和依据，计划按未排期目标保存。对照原申请和最终正文，初次提交时检查当前会话长片段。
     不适用条件：跨身份查阅不授权修改，不能将会话私有材料直接提升为共同知识。
     """
     person = _arguments(action, data)
@@ -130,11 +133,14 @@ def _prepare(engine, who, action, data, now, rid=None, *, current: str | None = 
     view = engine.snapshot(Horizon(now, now))
     assigned = routes(engine.store, log)
     part = data.get("part", "diary")
+    shelf = "library" if action == "reflect" or part == "self" else part
+    if part == "plan":
+        shelf = planning_rules.KINDS[KINDS[part]]
     enabled = engine.registry.readers
     if person is not None:
         check("contacts" in enabled, "disabled")
     elif action in ("remember", "reflect"):
-        check(("library" if action == "reflect" or part == "self" else part) in enabled, "disabled")
+        check(shelf in enabled, "disabled")
     area = "common" if action == "reflect" or part == "self" else data.get("area", "work")
     route = Route(who.sid, who.job, area, who.name)
     target = data.get("target")
@@ -179,7 +185,7 @@ def _prepare(engine, who, action, data, now, rid=None, *, current: str | None = 
             tags, event = ("自我",), "自我"
         if "source_date" in data:
             tags += (SOURCE_DATE + data["source_date"],)
-        note = Note(rid, "library" if part == "self" else part, KINDS[part],
+        note = Note(rid, shelf, KINDS[part],
                     data["title"], body, event, now, rid, tags=tags, paths=paths, complete=False)
         change = Change("add", note=note)
     if change.note:
@@ -397,11 +403,11 @@ class Persona:
         return note.id if note.kind == "person" and note.role == "control" else None
 
     def _receipt(self, rid, state, data):
-        """功能名：区分申请编号和人物卡编号。适用条件：申请或同载荷重试已验证。
+        """功能名：标明提交类别并区分申请编号和人物卡编号。适用条件：申请或同载荷重试已验证。
         子功能：联系人功能开启时从已保存的提交取真实卡号，停用后重试只给原申请结果。不适用条件：不以题名猜测卡片或返回草稿。
         """
         result = dict(status=state, id=rid)
-        if data.get("part") in ("contacts", "person"):
+        if data.get("part") in ("contacts", "person", "plan"):
             result["part"] = data["part"]
         if state == "saved" and data.get("part") == "person" and "contacts" in self.engine.registry.readers:
             card = self._saved_card(rid)
@@ -453,7 +459,7 @@ class Persona:
                 db.execute("UPDATE requests SET state='publishing',actor=? WHERE id=?",
                            ("edited" if edits else "approved", rid))
             self._publish(rid, changes, head, now)
-            return self._receipt(rid, "saved", data) if data.get("part") == "person" else dict(status="saved", id=rid)
+            return self._receipt(rid, "saved", data) if data.get("part") in ("person", "plan") else dict(status="saved", id=rid)
 
     def batch(self, items: list, accept: bool) -> list:
         """功能名：集中处理勾选项。适用条件：非空的本机明确选择。

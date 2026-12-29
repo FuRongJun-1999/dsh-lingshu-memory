@@ -195,7 +195,7 @@ _POLICY = ("只列已保存材料。批准保存不代表核实，incomplete 为
 
 
 def _entries(search, view, pools, ids, assigned, query, limit, different):
-    """功能名：分路检索单人格记忆。适用条件：已锁定同一投影和可读集合。
+    """功能名：分路检索单人格记忆并标明计划原件。适用条件：已锁定同一投影和可读集合。
     子功能：每路独立计分，先放原始记录。点名核实过的现行条目时优先交付一条精确匹配。
     不适用条件：不从摘要展开未命中或越界的原件，不向模型交付隐藏的依据编号。
     """
@@ -213,7 +213,8 @@ def _entries(search, view, pools, ids, assigned, query, limit, different):
             note = view.live[rid]
             route = assigned[rid]
             entries.append(dict(id=rid, task=route.name, area=route.area, title=note.title, saved_by=route.actor,
-                                content=note.body, part=note.part, source=note.source,
+                                content=note.body, source=note.source,
+                                part="plan" if (note.part, note.kind) == ("library", "goal") else note.part,
                                 occurred=note.occurred.isoformat(), use=hit.use,
                                 channel="raw" if note.root else "derived", origin=note.origin,
                                 basis=sorted(note.references & ids), **_source_date(note)))

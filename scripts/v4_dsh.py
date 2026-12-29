@@ -29,6 +29,8 @@ def check_discovery(tools):
     for name in ("recall", "remember", "update_memory", "forget", "reflect"):
         assert all(key in catalog[name]["description"] for key in ("identity", "conversation", "索要"))
     assert "query" in catalog["recall"]["description"]
+    assert "part=plan" in catalog["remember"]["description"]
+    assert "new_conversation" in catalog["identity"]["description"] and "工作名" in catalog["memory_status"]["description"]
     fields = catalog["recall"].get("input_schema", {}).get("required", [])
     print("DSH #1181 recall schema present", set(fields) == {"conversation", "query"}, flush=True)
 
@@ -253,6 +255,62 @@ def daily(page, chat):
     print("PASS DSH chat #1179 only corrected proposal approved, #1178 actual card, #308 status and literal label")
 
 
+def plan_after_topic(page, chat):
+    """功能名：同一聊天换话题后核实原工作并提交计划。适用条件：临时宿主已经接入，权限为人类批准。
+    子功能：实际触发误开，按回执核对原值，批准前后分别查找，另窗明确继续后核对原件。
+    不适用条件：固定应答只验证工具合同，不能据此断言模型必定采用建议。
+    """
+    task, title, body = "印刷交接", "检查合成色标", "准备两张校样"
+
+    def propose(results):
+        """功能名：核对当前工作的计划申请。适用条件：新建的合成聊天。
+        子功能：误开后不使用新值，核对原标记，只提交一份草稿。不适用条件：不推断连接对应唯一聊天。
+        """
+        if not results:
+            return "identity", dict(task=task)
+        original = results[0]
+        who = original["conversation"]
+        if len(results) == 1:
+            return "identity", dict(task="讨论材料")
+        if len(results) == 2:
+            other = results[1]
+            assert other["new_conversation"] and "沿用" in other["hint"] and "memory_status" in other["hint"]
+            assert who not in str(other) and other["chat_code"] != original["chat_code"]
+            return "memory_status", dict(conversation=who)
+        if len(results) == 3:
+            current = results[2]
+            assert current["task"] == task and current["chat_code"] == original["chat_code"] and who not in str(current)
+            return "remember", dict(conversation=who, part="plan", title=title, content=body)
+        if len(results) == 4:
+            assert results[3]["status"] == "pending" and results[3]["part"] == "plan"
+            return "recall", dict(conversation=who, query=title)
+        assert not results[4]["items"] and results[4]["status"] == "pending"
+        return None, "计划已提交，请核对原工作。"
+
+    def read(results):
+        """功能名：在新窗口按工作找回计划。适用条件：已批准，任务唯一。
+        子功能：核对编号和计划类型，按原件回应。不适用条件：不推断日历进度或提醒。
+        """
+        if not results:
+            return "identity", dict(task=task, resume=True)
+        if len(results) == 1:
+            return "recall", dict(conversation=results[0]["conversation"], query=title)
+        item, = results[1]["items"]
+        assert item["part"] == "plan" and item["id"] == proposed[3]["id"]
+        return None, item["content"]
+
+    page.locator("#rail [data-id=inbox]").click()
+    _, proposed = chat("核对印刷交接，讨论材料只是换话题，请把检查合成色标列为原工作的待办。", propose)
+    row = page.locator(".pr-card")
+    expect(row).to_contain_text("新增计划 · " + task)
+    expect(row).to_contain_text(proposed[0]["chat_code"])
+    row.locator("[data-v4=accept]").click()
+    expect(page.locator(".pr-plan-links button")).to_have_attribute("data-id", proposed[3]["id"])
+    answer, _ = chat("继续印刷交接，核对检查合成色标的计划。", read)
+    assert answer == body
+    print("PASS DSH chat #1183 two handles, original task check and #1182 one plan approved then retrieved")
+
+
 def drive(args, folder, host):
     """功能名：创建一次性真实宿主。适用条件：本机已安装 DSH、Node 和浏览器。
     子功能：从首页连接实际助手，先打开空待批页，再由新会话提交，核对自动出现与批准后找回。不适用条件：不读取日常配置和凭据。
@@ -371,6 +429,7 @@ def drive(args, folder, host):
                 answer, retry = chat("继续会场工作。请核对已批准的雨天约定。", retry_query)
                 assert answer == sample and len(retry) == 3
                 print("PASS DSH chat #1181 recover once using the missing field from the original error")
+                plan_after_topic(page, chat)
                 daily(page, chat)
         if args.codex:
             if __package__:
@@ -391,7 +450,7 @@ def main():
     parser.add_argument("--separate-home", action="store_true", help="先用独立主目录启动 DSH 网页版，退出后接入并重开")
     parser.add_argument("--repair", action="store_true", help="先在默认目录用按钮连接，再确认修复到独立网页版")
     parser.add_argument("--extended", action="store_true", help="接着复核跨工作、私有记忆和撤权")
-    parser.add_argument("--daily", action="store_true", help="在真实 DSH 聊天里验证取消待批、建卡和状态提示")
+    parser.add_argument("--daily", action="store_true", help="在真实 DSH 聊天里验证身份核对、计划、取消待批、建卡和状态提示")
     parser.add_argument("--codex", type=Path, help="关闭 DSH 后，用同一实例验证 Codex 接入、共享与断开")
     args = parser.parse_args()
     if args.repair and not args.separate_home:

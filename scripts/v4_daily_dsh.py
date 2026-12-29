@@ -59,6 +59,59 @@ def current_chat(args, root: Path) -> None:
     print("PASS portal #1183 new chat notice, current task, separate receipts, reconnect, revoke, original unchanged")
 
 
+def plans(args, root: Path) -> None:
+    """功能名：从标准 MCP 将计划放进工作台。适用条件：DSH 客户端与新建的合成实例。
+    子功能：区分待批、取消、批准、同题知识和计划，复验重试、换窗、完全访问、禁用和私有范围。
+    不适用条件：不发送通知，不借助任一模型或对真实资料排期。
+    """
+    owner = Persona(open_instance(root, create=True))
+    with connector(args, root) as call:
+        first = call("identity", task="图册")
+        token = first["conversation"]
+        sample = dict(conversation=token, part="plan", title="封底清样", content="核对合成色标", request_id="print")
+        for invalid in (dict(source_date="2032-06-03"), dict(title="两\n行"), dict(due="2032-06-03")):
+            err = call("remember", **dict(sample, **invalid))
+            assert err["status"] == "rejected" and "计划日历" in err["hint"] and token not in str(err)
+        assert call("remember", **dict(sample, content=token))["reason"] == "private_value"
+        assert owner.pending()["count"] == 0
+        old = call("remember", **dict(sample, request_id="wrong"))
+        assert call("forget", conversation=token, target=old["id"], pending_only=True)["status"] == "cancelled"
+        draft = call("remember", **sample)
+        assert draft["status"] == "pending" and draft["part"] == "plan" and call("remember", **sample) == draft
+        assert call("recall", conversation=token, query=sample["title"])["items"] == []
+        item, = owner.dashboard()["pending"]
+        assert item["id"] == draft["id"] and item["data"]["part"] == "plan" and item["area"] == "work"
+        approved = owner.decide(item["id"], item["stamp"], True, {"content": "按页对色"})
+        assert approved == dict(draft, status="saved") and call("remember", **sample) == approved
+        assert call("memory_status", conversation=token, receipt=draft["id"])["receipt"]["status"] == "saved"
+        peer = call("identity", task="图册", resume=True)["conversation"]
+        found, = call("recall", conversation=peer, query=sample["title"])["items"]
+        assert found["part"] == "plan" and found["content"] == "按页对色" and found["id"] == draft["id"]
+        assert found["saved_by"] == "edited" and found["use"] == "incomplete"
+        later = call("identity", task="图册")["conversation"]
+        assert not call("recall", conversation=later, query=sample["title"])["items"]
+        owner.switch("full", 0)
+        private = call("remember", **dict(sample, request_id="own", area="session"))
+        assert private["status"] == "saved" and private["part"] == "plan"
+        assert private["id"] not in {i["id"] for i in call("recall", conversation=peer,
+                                                           query=sample["title"], cross=True)["items"]}
+        note = call("remember", **dict(sample, part="library", request_id="note"))
+        results = call("recall", conversation=token, query=sample["title"])["items"]
+        assert {i["id"]: i["part"] for i in results} == {note["id"]: "library", private["id"]: "plan",
+                                                           draft["id"]: "plan"}
+        protected = call("forget", conversation=token, target=draft["id"])
+        assert protected["reason"] == "protected" and "计划日历" in protected["hint"]
+        _, enabled, revision = owner.settings()
+        revision = owner.configure(False, ("diary",), revision)
+        disabled = call("remember", **dict(sample, request_id="paused"))
+        assert disabled["reason"] == "disabled" and "图书馆" in disabled["hint"]
+        assert not call("recall", conversation=token, query=sample["title"])["items"]
+        owner.configure(False, enabled, revision)
+        owner.switch("ask", 1)
+        assert call("memory_status")["mode"] == "ask" and not owner.pending()["count"]
+    print("PASS portal #1182 plan, cancel, edit, retry, resume or isolate, private, note, protected, disabled, ask")
+
+
 def discovery(args, root: Path) -> None:
     """功能名：通过实际 DSH 检查漏传必填字段的纠正路径。适用条件：一次性合成资料库。
     子功能：按返回字段从本聊天匹配值，验证错误不复述、待批不增加、补一次可找回。
@@ -301,7 +354,7 @@ def main():
     parser.add_argument("node", type=Path)
     parser.add_argument("client", type=Path)
     parser.add_argument("--bundle", type=Path)
-    cases = {"1183": current_chat, "1181": discovery, "1179": cancel, "1178": person, "308": feedback}
+    cases = {"1183": current_chat, "1182": plans, "1181": discovery, "1179": cancel, "1178": person, "308": feedback}
     parser.add_argument("--issue", choices=cases)
     args = parser.parse_args()
     args.node, args.client = args.node.resolve(strict=True), args.client.resolve(strict=True)

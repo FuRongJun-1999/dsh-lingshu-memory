@@ -26,7 +26,7 @@ class MCPTests(TestCase):
 
     async def guidance(self, entry, owner):
         """功能名：检查工具清单和拒绝回执。适用条件：测试数据和一次性服务。
-        子功能：只检查公开字段名和纠正方式，验证额外字段及凭据不会被复述。不适用条件：不切换权限或请求批准。
+        子功能：核对会话与计划说明，验证额外字段及凭据不会被复述。不适用条件：不切换权限或请求批准。
         """
         from mcp.client.session import ClientSession
         from mcp.client.stdio import StdioServerParameters, stdio_client
@@ -55,6 +55,9 @@ class MCPTests(TestCase):
             self.assertNotIn(token, check.content[0].text)
             self.assertNotIn("receipt", current)
             self.assertIn("工作名", tools["memory_status"].description)
+            self.assertIn("plan", tools["remember"].input_schema["properties"]["part"]["enum"])
+            self.assertIn("part=plan", tools["remember"].description)
+            self.assertIn("计划日历", tools["recall"].description)
             marker = "只在请求中出现的合成字段"
             for name in ("recall", "remember", "update_memory", "forget", "reflect"):
                 with self.subTest(tool=name):
@@ -76,6 +79,7 @@ class MCPTests(TestCase):
                 ("recall", {"conversation": token}, ["query"]),
                 ("recall", {"query": marker, marker: token}, ["conversation"]),
                 ("remember", {"conversation": token, "title": marker}, ["content"]),
+                ("remember", {"part": "plan", "conversation": token}, ["title", "content"]),
                 ("remember", {"part": "person", "name": marker}, ["conversation"]),
                 ("remember", {"part": "person", "conversation": token}, ["name"]),
                 ("update_memory", {"conversation": token, "title": marker}, ["content", "target"]),
@@ -103,6 +107,13 @@ class MCPTests(TestCase):
             body = extra.content[0].text
             self.assertTrue(marker not in body and token not in body)
             self.assertNotIn("missing", json.loads(body))
+            for fields in (dict(title="两\n行"), dict(source_date="2032-06-03"), dict(content="")):
+                args = {"conversation": token, "part": "plan", "title": marker, "content": marker, **fields}
+                invalid = await client.call_tool("remember", args)
+                self.assertTrue(invalid.is_error)
+                error = invalid.content[0].text
+                self.assertTrue(token not in error and marker not in error)
+                self.assertIn("计划", json.loads(error)["hint"])
             self.assertEqual(owner.dashboard()["pending"], [])
             self.assertFalse((await client.call_tool("memory_status", {})).is_error)
             ok = await client.call_tool("recall", {"conversation": token, "query": marker})

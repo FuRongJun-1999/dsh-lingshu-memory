@@ -13,6 +13,7 @@ from playwright.sync_api import expect, sync_playwright
 from lingshu.adapters.instance import open_instance
 from lingshu.desktop import LocalStudio
 from lingshu.persona import Persona
+from scripts.v4_plan_browser import plan_changes
 from scripts.v4_qa import CPU_BROWSER, trial_studio
 from scripts.v4_safety_dsh import connector
 
@@ -128,9 +129,9 @@ def pending_changes(page, call, owner, width):
     print("PASS", width, "#311 live original and source invalidation, unrelated edits retained, reject and ask")
 
 
-def exercise(args, browser, folder, width, *, refresh_only=False):
+def exercise(args, browser, folder, width, *, refresh_only=False, plan_only=False):
     """功能名：联动 DSH 与工作台。适用条件：每次运行新建专用目录和两端连接。
-    子功能：核对聊天标记、停用目标、取消后的刷新、编辑提示和还原、同名卡逐张与批量批准，以及从联系人页找回人物卡。
+    子功能：核对计划排期、聊天标记、停用目标、取消后的刷新、编辑提示和还原、同名卡逐张与批量批准，以及从联系人页找回人物卡。
     不适用条件：只操作本进程创建的合成申请，不读取个人工作台或启动模型。
     """
     with ExitStack() as stack:
@@ -175,6 +176,10 @@ def exercise(args, browser, folder, width, *, refresh_only=False):
 
         visit("inbox")
         expect(page.locator(".pr-empty")).to_be_visible()
+        if plan_only:
+            with connector(args, root) as call:
+                plan_changes(page, call, width, visit, capture)
+            return
         if refresh_only:
             with connector(args, root) as call:
                 pending_changes(page, call, owner, width)
@@ -429,7 +434,7 @@ def main():
     parser.add_argument("client", type=Path)
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--issue", choices=["311"], help="只复验待批上下文、编辑与还原")
+    parser.add_argument("--issue", choices=["311", "1182"], help="只复验待批刷新，或计划与日历")
     args = parser.parse_args()
     args.node, args.client = args.node.resolve(strict=True), args.client.resolve(strict=True)
     if args.bundle:
@@ -443,8 +448,12 @@ def main():
                 if not args.issue:
                     with TemporaryDirectory(prefix="日常申请 ") as folder:
                         exercise(args, browser, Path(folder).resolve(), width)
-                with TemporaryDirectory(prefix="自动刷新 ") as folder:
-                    exercise(args, browser, Path(folder).resolve(), width, refresh_only=True)
+                if args.issue in (None, "311"):
+                    with TemporaryDirectory(prefix="自动刷新 ") as folder:
+                        exercise(args, browser, Path(folder).resolve(), width, refresh_only=True)
+                if args.issue in (None, "1182"):
+                    with TemporaryDirectory(prefix="计划待办 ") as folder:
+                        exercise(args, browser, Path(folder).resolve(), width, plan_only=True)
         finally:
             browser.close()
 

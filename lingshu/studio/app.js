@@ -55,7 +55,7 @@ let searchIntent=null, useHeat=true, usageView={};
 let trail = [], selfEvent = '';
 let { byId, caption, batchLabel, clearIndex } = indexRecords(records);
 let revision = 0, timer, detailSerial = 0, stopApprovals;
-let approvedCards = new Set();
+let approvedCards = new Set(), approvedPlans = new Set();
 /** 功能名：初始化卸载回调。适用条件：尚未挂载任何页面。子功能：允许首次切页走统一清理流程。不适用条件：实际页面需自行登记释放动作。 */
 let unmount = () => {};
 /** 功能名：取当前双时间与版本。适用条件：已有会话状态。子功能：带上账本头、适用日和获知日。不适用条件：不刷新页面或查权。 */
@@ -348,6 +348,7 @@ async function load(initial = false, keepInbox = false) {
     if (d.config !== data?.config || d.at !== data?.at || d.known !== data?.known || d.paused)
       atlas = {};
     if (!sameScope || !d.persona || !d.network || d.paused || at || asKnown) approvedCards = new Set();
+    if (!sameScope || !d.persona || !d.planner || d.paused || at || asKnown) approvedPlans = new Set();
     if (d.config !== data?.config || d.paused) {
       directory = {};
       filters = {};
@@ -1572,13 +1573,14 @@ function render() {
 
 // 功能名：挂载当前页面主区。
 // 适用条件：当前页面已准备好，或只需要显示状态提示。
-// 子功能：按快照装入页面，同步本次批准的卡号和待批状态，登记卸载和到期检查。
+// 子功能：按快照装入页面，同步本次批准的卡号、计划和待批状态，登记卸载和到期检查。
 // 不适用条件：不重画导航栏，保留用户在等待期间输入的搜索词。
 function renderMain() {
   main.innerHTML = '';
   if (data.persona && !data.paused && !isPast()) {
     const serial = revision;
-    stopApprovals = watchApprovals({main, page, api, load, fail, notice, context, approvedCards,
+    stopApprovals = watchApprovals({main, page, api, load, fail, notice, context, approvedCards, approvedPlans,
+      planFor: id => data.planner && byId.has(id) && current(byId.get(id)) ? byId.get(id) : null,
       active: () => serial === revision});
     if (page === 'inbox') return;
   }

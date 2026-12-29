@@ -48,10 +48,10 @@ function personDraft(d) {
 }
 
 /** 功能名：展示提案和批准前编辑。适用条件：本机未决变更。
- * 子功能：以请求号标记卡片，多行标题用文本区，编辑值在节点建立后赋入。不适用条件：序号不能指定批准目标。 */
+ * 子功能：标明计划去向，以请求号标记卡片，多行标题用文本区，编辑值在节点建立后赋入。不适用条件：序号不能指定批准目标。 */
 function card(row,n) {
   const d = row.data;
-  const label = d.part === 'person' ? '人物卡' : d.part === 'contacts' ? '新增联系人记录' : actions[row.action];
+  const label = {person:'人物卡', contacts:'新增联系人记录', plan:'新增计划'}[d.part] || actions[row.action];
   const destination = d.part === 'person' ? '联系人关系网' : areas[row.area];
   const title = /[\r\n]/.test(d.title || '') ?
     '<textarea name="title" aria-label="修改标题" maxlength="96" rows="2"></textarea>' :
@@ -63,6 +63,7 @@ function card(row,n) {
     <div data-before></div>
     ${d.part === 'person' ? personDraft(d) : row.action === 'forget' ? '<p>撤回后不再交付这条记忆。</p>' :
       `<h3>${h(d.title)}</h3><p>${h(d.content)}</p>
+      ${d.part === 'plan' ? '<small>批准后可在「计划日历」的「待排日期」找到它。你可以安排日期，不会自动提醒。</small>' : ''}
       ${d.part === 'contacts' ? '<small>这条记录将存入联系人，不会新建人物卡。</small>' : ''}
       ${d.source_date ? `<p>资料标注日期（AI 转录）　${h(d.source_date)}</p>` : ''}
       ${d.condition ? `<p>适用条件　${h(d.condition)}</p>` : ''}
@@ -209,10 +210,40 @@ function showApprovedCards(links, ids, people) {
   links.append(heading, buttons);
 }
 
+/** 功能名：从批准结果直接打开对应计划。适用条件：当前工作台已重新读入原件。
+ * 子功能：用保存回执的编号核对现行目标，按最新题名和事项生成日历入口。
+ * 不适用条件：不按题名查找，不保留申请正文，不显示未保存或失效的计划。 */
+function showApprovedPlans(links, ids, planFor) {
+  const saved = [...ids].reverse().map(planFor).filter(row => row?.kind === 'goal');
+  links.hidden = !saved.length;
+  links.replaceChildren();
+  if (saved.length) {
+    const heading = document.createElement('p');
+    heading.textContent = '本次打开工作台后批准的计划 · ' + saved.length;
+    const buttons = document.createElement('div');
+    const counts = new Map();
+    for (const plan of saved) {
+      const key = plan.title + '（' + plan.event + '）';
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    for (const plan of saved) {
+      const link = document.createElement('button');
+      link.className = 'btn';
+      link.dataset.action = 'plan-item';
+      link.dataset.id = plan.id;
+      const label = plan.title + '（' + plan.event + '）';
+      const code = counts.get(label) > 1 ? ' · #' + plan.id.split('.')[1].slice(0, 8) : '';
+      link.textContent = '查看计划 · ' + label + code;
+      buttons.append(link);
+    }
+    links.append(heading, buttons);
+  }
+}
+
 /** 功能名：提交持有人亲自选择的变更。适用条件：当前工作台，用户点击审批按钮。
- * 子功能：按固定编号和摘要提交，单项修改附上编辑字段，只记成功回执的卡号，分别告知受阻与过期结果。
+ * 子功能：按固定编号和摘要提交，单项修改附上编辑字段，只记成功回执的卡号和计划编号，分别告知受阻与过期结果。
  * 不适用条件：禁止按列表下标选取目标、自动批准或重试写入。 */
-async function decide(root, button, api, notice, approvedCards) {
+async function decide(root, button, api, notice, approvedCards, approvedPlans) {
   const cmd = button.dataset.v4, row = button.closest('[data-row]');
   const chosen = row ? [row] : [...root.querySelectorAll('[data-row]')].filter(x => x.querySelector('input:checked'));
   if (!chosen.length || chosen.length > 100) return notice('请勾选 1 到 100 项');
@@ -241,11 +272,13 @@ async function decide(root, button, api, notice, approvedCards) {
   });
   for (const record of result) {
     if (record.status === 'saved' && record.person_id) approvedCards.add(record.person_id);
+    if (record.status === 'saved' && record.part === 'plan') approvedPlans.add(record.id);
   }
   const blocked = result.filter(x => x.status === 'blocked');
   if (blocked.some(x => x.reason === 'private_value')) notice('内容里有会话凭据。请删除这段私密内容，再批准。');
   else if (blocked.some(x => x.reason === 'aliases')) notice('别名每行一个，最多 12 个，每个限 48 字。请去掉重复的别名和姓名。');
   else if (blocked.some(x => x.reason === 'person')) notice('请填写姓名，最多 48 字。备注可留空，最多 64 字。');
+  else if (blocked.some(x => x.reason === 'plan_fields')) notice('计划标题限 1 到 96 字，请去掉换行和首尾空格。');
   else if (blocked.some(x => x.reason === 'disabled')) notice('对应功能已停用，申请仍在。请先查看工作台设置。');
   else if (blocked.length) notice(`${blocked.length} 项未处理，请核对版本、依据和归属`);
   else if (result.some(x => x.status === 'cancelled')) notice('助手已取消其中的申请，该申请没有生效。');
@@ -253,9 +286,9 @@ async function decide(root, button, api, notice, approvedCards) {
 }
 
 /** 功能名：让待批数量和列表自动跟上助手。适用条件：未暂停的单人格工作台正在查看今天。
- * 子功能：待批页按版本刷新，保留编辑与已批准卡片的入口，回到前台立即检查，离页取消监听。
+ * 子功能：待批页按版本刷新，保留编辑、人物卡及已批准计划的入口，回到前台立即检查，离页取消监听。
  * 不适用条件：不重试写操作，不让旧回复覆盖审批结果或其他页面。 */
-export function watchApprovals({main, page, api, active, notice, load, fail, context, approvedCards}) {
+export function watchApprovals({main, page, api, active, notice, load, fail, context, approvedCards, approvedPlans, planFor}) {
   const root = page === 'inbox' ? document.createElement('div') : null;
   let since = '', timer, reading, stopped = false, generation = 0, shown = 0;
   if (root) {
@@ -267,6 +300,7 @@ export function watchApprovals({main, page, api, active, notice, load, fail, con
       <button class="btn" data-v4="reject">拒绝所选</button></div>
       <div class="pr-problem" data-queue-notice aria-live="polite" hidden><span></span>
         <button type="button" class="btn" data-ack-change>知道了</button></div>
+      <div class="pr-plan-links" aria-live="polite" hidden></div>
       <div class="pr-person-links" aria-live="polite" hidden></div>
       <div class="pr-list"></div><p class="pr-empty" hidden>暂无待处理的变更。</p>`;
     main.append(root);
@@ -290,7 +324,7 @@ export function watchApprovals({main, page, api, active, notice, load, fail, con
       generation++;
       root.setAttribute('aria-busy','true');
       try {
-        await decide(root,button,api,notice,approvedCards);
+        await decide(root,button,api,notice,approvedCards,approvedPlans);
       } catch { if (active()) notice('操作未确认，请核对当前列表。'); }
       finally {
         root.removeAttribute('aria-busy');
@@ -320,6 +354,7 @@ export function watchApprovals({main, page, api, active, notice, load, fail, con
           if (removed) await load(false, true);
           if (stopped || !active() || start !== generation) return;
           showPending(root,state.pending,notice);
+          if (approvedPlans.size) showApprovedPlans(root.querySelector('.pr-plan-links'), approvedPlans, planFor);
           since = state.version;
         }
         if (approvedCards.size && (force || shown !== approvedCards.size)) {
