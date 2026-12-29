@@ -83,7 +83,7 @@ class LocalReply(BaseHTTPRequestHandler):
                     result = result[0]["text"]
                 if expected_error:
                     assert host.replies[0]["conversation"] not in result and "雨天" not in result
-                    result = result.removeprefix("ToolCallError: ")
+                    result = result.removeprefix("ToolCallError: ").removeprefix("Error: ")
                 host.replies[step-1] = json.loads(result)
             command, args = host.plan(host.replies) if tools else (None, "合成会场测试")
             frames = []
