@@ -2,6 +2,15 @@
 
 ## 1.1.0 开发验收
 
+## R12.10 · 未改动的原测试与新增的 24 个场景
+
+- 版本环境　Windows x64、Python 3.12，DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1（下文称三版 DSH）。临时目录，串行，禁用模型和 GPU。 加 0.4.1-alpha.1，四版按次序运行。
+- 实现内容　原版测试与候选按原用例 ID 和完整跳过名对照。首轮在 F43 字节核对处中止。把新增两版宿主的断言移到独立的 test_v11_hosts，恢复 test_dsh_installed 原文后从头跑。V4_REGRESSION 逐项指向场景、反例和替代入口。
+- 复跑命令　从 fe10db8ec99ce92c50b12fbafe988605af3b5c74 导出基线目录。`python -B -m scripts.v4_matrix --baseline BASELINE`、`python -B -m unittest discover -s tests -p test_v11_hosts.py`，各版 `python -B -m scripts.v4_daily_dsh NODE DSH_DIR --bundle BUNDLE`。其他场景和反例按 R1 至 R12 对应命令复核。
+- DSH 实测　源码两侧 40 个不重复模块，各 543 条通过，3 条 POSIX 条件在 Windows 跳过，用例名和结果相同。新增 1 项宿主表检查通过。四版以 `c4c6c6f6b440…` 包各跑 #1183、#1182、#1181、#1179、#1178、#308 的 7 组读数，包括单条回执、同名卡、漏参恢复、暂停和回退前后 0/2/0。
+- 未覆盖　F46 多机同步从未提供。矩阵不衡量真人体验、真实模型回答和检索性能。Windows 跳过文件模式、上级目录、硬链接残留的相关检查，Linux 补验见下一项。
+- R12.10 通过　F01–F45 原用例不变，F46 排除，A01–A24 和增量反馈保留实测路径，日常旧工具与新版宿主均可复验。
+
 ## R12.8 R12.9 · 混装、测试入口与连接原样恢复
 
 - 版本环境　Windows x64、Python 3.12，DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1（下文称三版 DSH）。临时目录，串行，禁用模型和 GPU。加测 DSH 0.4.1-alpha.1。构建 b109071，ZIP SHA-256 `c4c6c6f6b4406900994b9b019202476edd6c1fc6ae3fe09a027a14ec48c910e8`。
