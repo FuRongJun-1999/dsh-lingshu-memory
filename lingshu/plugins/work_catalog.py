@@ -7,6 +7,7 @@ import unicodedata
 
 from ..kernel.ledger import digest
 from ..kernel.model import check, key, text
+from . import work_sources
 from .contact_records import NETWORK_KINDS, Person, Relation, records
 
 
@@ -45,6 +46,7 @@ class Directory:
         子功能：恢复可读原件、人物与旧事项编号，保留首版与当前版对应。不适用条件：不接管缺失归属，不登记任何新授权。
         """
         self.view, self.assigned, self.who, self.book = view, assigned, who, book
+        self.cross = cross
         self.matters = {i: v for i, v in book.items("matter") if self.can_read(v)}
         self.versions = {}
         self.roots = {}
@@ -86,6 +88,74 @@ class Directory:
             and v.right in self.people
             and all(self.visible(ref) for ref in v.evidence)
         }
+
+        work_sources.collect(self)
+
+    def all_items(self):
+        """功能名：当前资料编号。适用条件：已套用本人读权的事项视图。
+        子功能：稳定顺序列出原件、人物、关系、经历和六问登记。不适用条件：不包含待批和不可见资料。
+        """
+        return (*self.live, *self.people, *self.links, *self.supplement)
+
+    def valid(self, item):
+        """功能名：核对当前材料可用性。适用条件：调用者已确定稳定编号。
+        子功能：核对版本状态、可见来源和受限依赖。不适用条件：不据此宣称资料事实正确。
+        """
+        return item not in self.blocked and (
+            self.visible(self.live[item].note.id)
+            if item in self.live
+            else item in self.people or item in self.links or item in self.supplement
+        )
+
+    def edition(self, item):
+        """功能名：当前可见版本号。适用条件：业务目录中已查到的对象。
+        子功能：取得原件或控制记录的准确现行版本。不适用条件：不推断未保存版本。
+        """
+        row = self.live.get(item) or self.facets.get(item)
+        check(row and self.valid(item), "stale_target")
+        return row.note.id
+
+    def lineage(self, ident):
+        """功能名：从事项回溯到根。适用条件：唯一父项和当前可见目录。
+        子功能：拒绝循环、自指和不存在的父项。不适用条件：不按照名称自行寻找新父项。
+        """
+        path = []
+        while ident is not None:
+            check(ident in self.matters and ident not in path, "matter_tree")
+            path.append(ident)
+            ident = self.matters[ident]["parent"]
+        return path
+
+    def path(self, ident):
+        """功能名：显示事项完整路径。适用条件：已核对事项读权。
+        子功能：从根节点到当前事项提供名称。不适用条件：不作为授予访问的依据。
+        """
+        return " / ".join(
+            self.matters[i]["name"] for i in reversed(self.lineage(ident))
+        )
+
+    def inactive(self, ident):
+        """功能名：检查归档状态。适用条件：事项或子事项。
+        子功能：处理父项一同归档与合并后隐藏。不适用条件：不删除实际记录。
+        """
+        return any(
+            self.matters[i].get("archived") or self.matters[i].get("merged")
+            for i in self.lineage(ident)
+        )
+
+    def matches(self, value, private=None):
+        """功能名：查找同名事项。适用条件：显示名称或别名。
+        子功能：限定可见范围和当前活动项，保留同名不同编号供选择。不适用条件：不按相似度合并。
+        """
+        name = normalized(value)
+        matches = [
+            i
+            for i, row in self.matters.items()
+            if not row.get("merged")
+            and name in {normalized(x) for x in (row["name"], *row["aliases"])}
+            and (not row.get("private") or row["private"] == private)
+        ]
+        return [i for i in matches if not self.inactive(i)] or matches
 
     def can_read(self, values):
         """功能名：过滤受限事项。适用条件：已核对原始归属的目录项。
@@ -132,7 +202,8 @@ class Directory:
         """功能名：建立旧版事项的只读投影。适用条件：原件已可见但可能没有新归属登记。
         子功能：保留旧工作来源差别，私有内容独立，改名后仍按原编号恢复。不适用条件：不按同名合并旧会话。
         """
-        if self.book.current("record", item):
+        slot = self.book.get("record", item)
+        if slot and slot["matter"] in self.matters:
             return
         private = route.sid if route.area == "session" else None
         ident = (
@@ -158,7 +229,9 @@ class Directory:
         if data is not None:
             return data
         route = self.assigned[item]
-        if item in self.entries:
+        if item in self.supplement:
+            name = self.supplement[item][1]
+        elif item in self.entries:
             doc = self.entries[item][1]
             name = doc.matter if isinstance(doc, Relation) else "人物"
         else:
@@ -182,13 +255,7 @@ class Directory:
                 explicit or not value.startswith(("matter.", "legacy.")),
                 "matter_missing",
             )
-            matches = [
-                i
-                for i, row in self.matters.items()
-                if not row.get("merged")
-                and name in {normalized(x) for x in (row["name"], *row["aliases"])}
-                and (not row.get("private") or row["private"] == private)
-            ]
+            matches = self.matches(value, private)
             check(explicit or len(matches) <= 1, "matter_ambiguous")
             if explicit or not matches:
                 check(create, "matter_missing")
@@ -213,7 +280,7 @@ class Directory:
             ident = matches[0]
         data = self.matters[ident]
         check(not data.get("private") or private == data["private"], "matter_missing")
-        check(not data.get("archived") and not data.get("merged"), "matter_archived")
+        check(not self.inactive(ident), "matter_archived")
         self.book.pin("destination", ident, digest(data))
         return ident
 
@@ -224,8 +291,30 @@ class Directory:
         private = route.sid if route.area == "session" else None
         value = params.get("matter", default)
         check(type(value) is str, "matter_missing")
-        main = self.lookup(value, create=True, private=private)
         related = strings(params.get("related", []))
+        candidates = (
+            []
+            if value in self.matters
+            else [k for k in self.matches(value, private) if not self.inactive(k)]
+        )
+        if len(candidates) > 1:
+            check(
+                len(candidates) <= 100 and not set(related).intersection(candidates),
+                "matter_ambiguous",
+            )
+            for other in related:
+                self.lookup(other, private=private)
+            for ident in sorted(candidates):
+                self.lookup(ident, private=private)
+                self.book.choices.append(
+                    dict(id=ident, label=self.path(ident) + " · " + ident[-6:])
+                )
+            self.book.pin("candidates", item, digest(self.book.choices))
+            self.book.preview.append(
+                "有多个同名事项，请先选择要放入的位置。还没有保存。"
+            )
+            return value
+        main = self.lookup(value, create=True, private=private)
         for other in related:
             check(other in self.matters and other != main, "references")
             self.lookup(other, private=private)
@@ -239,10 +328,61 @@ class Directory:
         """
         if action == "remember":
             check(
-                {"part", "name"} <= params.keys() <= {"part", "name", "reason"},
+                {"part", "name"}
+                <= params.keys()
+                <= {"part", "name", "reason", "parent", "aliases", "separate"}
+                and type(params.get("separate", False)) is bool,
                 "arguments",
             )
-            target = self.lookup(params["name"], create=True, rid=rid, explicit=True)
+            parent = params.get("parent")
+            check(
+                parent is None
+                or key(parent)
+                and parent in self.matters
+                and not self.matters[parent].get("private")
+                and not self.inactive(parent),
+                "matter_tree",
+            )
+            if parent:
+                self.book.pin("destination", parent, digest(self.matters[parent]))
+            aliases = (
+                [*params.get("aliases", [])]
+                if isinstance(params.get("aliases", []), list)
+                else None
+            )
+            check(
+                aliases is not None
+                and len(aliases) <= 16
+                and len({normalized(v) for v in [params["name"], *aliases]})
+                == len(aliases) + 1,
+                "name",
+            )
+            same = [
+                k
+                for k in self.matches(params["name"])
+                if self.matters[k]["parent"] == parent
+            ]
+            if same and not params.get("separate"):
+                check(len(same) == 1, "matter_ambiguous")
+                target = same[0]
+                check(not self.inactive(target), "matter_archived")
+                check(
+                    not aliases or aliases == self.matters[target]["aliases"],
+                    "matter_ambiguous",
+                )
+                self.book.pin("destination", target, digest(self.matters[target]))
+                self.book.put("reuse", rid, dict(matter=target))
+                self.book.receipt.update(reused=True)
+                self.book.preview.append(
+                    "沿用已有事项「" + self.path(target) + "」，不再新建。"
+                )
+            else:
+                target = self.lookup(
+                    params["name"], create=True, rid=rid, explicit=True
+                )
+                self.matters[target].update(parent=parent, aliases=aliases)
+                self.book.put("matter", target, self.matters[target])
+                self.book.preview.append("新增事项「" + self.path(target) + "」。")
         else:
             check(
                 action == "update_memory"
@@ -255,6 +395,7 @@ class Directory:
             target = params["target"]
             check(key(target) and target in self.matters, "matter_missing")
             row = self.matters[target]
+            check(not self.inactive(target), "matter_archived")
             before = self.book.current("matter", target)
             if "version" in params:
                 check(
@@ -269,6 +410,13 @@ class Directory:
                 if normalized(v) != clean
             ]
             self.book.put("matter", target, {**row, "name": name, "aliases": aliases})
+            self.book.preview.append(
+                "事项「"
+                + self.path(target)
+                + "」改为「"
+                + name
+                + "」，保留旧名和全部原件。"
+            )
         self.book.receipt.update(matter_id=target)
 
     def summary(self, item):
@@ -292,11 +440,19 @@ class Directory:
                 **asdict(self.people[item]),
             )
         if item in self.links:
+            raw = asdict(self.links[item])
+            raw["original_matter"] = raw.pop("matter")
+            return dict(
+                info, part="relation", edition=self.entries[item][0].note.id, **raw
+            )
+        if item in self.supplement:
+            row = self.facets[item]
             return dict(
                 info,
-                part="relation",
-                edition=self.entries[item][0].note.id,
-                **asdict(self.links[item]),
+                part=row.note.kind,
+                title=self.supplement[item][0],
+                edition=row.note.id,
+                basis=sorted(self.refs.get(item, set())),
             )
         n = self.live[item].note
         return dict(
@@ -318,12 +474,25 @@ class Directory:
             series == "matter"
             or item in self.live
             or item in self.people
-            or item in self.links,
+            or item in self.links
+            or item in self.supplement,
             "stale_target",
         )
         rows = []
         for entry in self.book.history.get((series, item), ()):
+            values = entry["values"]
             entry = {k: v for k, v in entry.items() if k != "values"}
+            if series == "matter":
+                entry.update(
+                    name=values["name"],
+                    parent=values.get("parent"),
+                    archived=values.get("archived", False),
+                )
+            elif values.get("matter") in self.matters:
+                entry.update(
+                    matter=values["matter"],
+                    related=[i for i in values.get("related", []) if i in self.matters],
+                )
             rows.append(entry)
         history = [
             dict(
@@ -343,37 +512,59 @@ class Directory:
         子功能：关联入口去重，读到固定数量后标记截断。不适用条件：不把目录结果当作事实或授权凭据。
         """
         check(
-            set(data) <= {"kind", "target", "query", "matter", "limit", "cross","author"},
+            set(data)
+            <= {
+                "kind",
+                "target",
+                "query",
+                "matter",
+                "limit",
+                "cross",
+                "author",
+                "include_archived",
+                "descendants",
+            },
             "arguments",
         )
         kind = data["kind"]
         target = data.get("target")
         check(target is None or key(target), "target")
-        author=data.get("author")
-        check(author is None or text(author,32),"arguments")
+        archived = data.get("include_archived", False)
+        children = data.get("descendants", False)
+        check(type(archived) is bool and type(children) is bool, "arguments")
+        author = data.get("author")
+        check(author is None or text(author, 32), "arguments")
         if kind == "history":
-            check(author is None,"arguments")
+            check(author is None, "arguments")
             return self.versions_of(self.roots.get(target, target))
         limit = data.get("limit", 30)
+        local = self.who is None and limit == "local"
+        if local:
+            limit = 1 + len(self.matters) + len(self.all_items())
         phrase = data.get("query", "")
         check(
             type(limit) is int
-            and 1 <= limit <= 100
+            and (local or 1 <= limit <= 100)
             and type(phrase) is str
             and len(phrase) <= 256,
             "arguments",
         )
         items = []
         if kind == "matters":
-            check(author is None,"arguments")
+            check(author is None, "arguments")
             for ident, row in self.matters.items():
                 if target and target != ident:
                     continue
                 current = self.book.current("matter", ident)
+                if row.get("merged") or self.inactive(ident) and not archived:
+                    continue
                 items.append(
                     dict(
                         id=ident,
                         version=current["version"] if current else None,
+                        path=self.path(ident),
+                        inactive=bool(self.inactive(ident)),
+                        restricted=bool(row.get("private")),
                         **{k: v for k, v in row.items() if k != "private"},
                     )
                 )
@@ -383,14 +574,14 @@ class Directory:
             if main is not None:
                 check(type(main) is str, "matter_missing")
                 if main not in self.matters:
-                    main = self.lookup(main)
-            for item in (*self.live, *self.people, *self.links):
+                    main = self.lookup(main, private=self.who.sid if self.who else None)
+            for item in self.all_items():
                 if target and self.roots.get(target, target) != item:
                     continue
-                if item in self.live and not self.visible(self.live[item].note.id):
+                if not self.valid(item):
                     continue
                 doc = self.summary(item)
-                if author and author not in (doc["creator"],doc.get("editor")):
+                if author and author not in (doc["creator"], doc.get("editor")):
                     continue
                 if (
                     kind == "people"
@@ -399,7 +590,12 @@ class Directory:
                     and doc["part"] != "plan"
                 ):
                     continue
-                if main and main not in (doc["matter"], *doc["related"]):
+                if not archived and self.inactive(doc["matter"]):
+                    continue
+                if main and not any(
+                    main in (self.lineage(i) if children else [i])
+                    for i in (doc["matter"], *doc["related"])
+                ):
                     continue
                 items.append(doc)
         if phrase:

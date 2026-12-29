@@ -19,6 +19,7 @@ from lingshu.kernel import Rejected
 from lingshu.kernel.model import check
 from lingshu.kernel.ledger import canonical
 from lingshu.persona import Persona
+from lingshu.plugins.work_organize import Dependencies, OPERATIONS
 
 SPAN = {"type": "string", "minLength": 1, "maxLength": 16000}
 RID = {"type": "string", "minLength": 1, "maxLength": 96}
@@ -103,11 +104,13 @@ def schema(name: str, *, managed=False) -> dict:
             kind={"enum": ["matters", "records", "plans", "people", "history"]},
             target=RID,
             matter=RID,
+            descendants={"type":"boolean"}, include_archived={"type":"boolean"},
             author={**SPAN,"maxLength":32,"description":"工作身份的聊天标记。只查有权调阅的成果。"},
         )
     if name == "remember":
         fields.update(
             part={"enum": [*fields["part"]["enum"], "matter"]},
+            parent=RID,separate={"type":"boolean","description":"明确要在同一层另建同名事项时传 true。"},
             matter={**RID, "description": "主事项的名称或编号，优先沿用已有事项。"},
             related={
                 "type": "array",
@@ -119,7 +122,10 @@ def schema(name: str, *, managed=False) -> dict:
     if name=="reflect":
         fields.update(kind={"enum":["persona"]},impact={**SPAN,"maxLength":1024})
     if name == "update_memory":
-        fields.update(operation={"enum": ["rename","draft"]}, name=RID, version=RID,
+        fields.update(operation={"enum": ["rename","draft",*OPERATIONS]}, name=RID, version=RID,
+            matter=RID,into=RID,related={"type":"array","items":RID,"maxItems":16},items={"type":"array","items":RID,"maxItems":100},
+            include_dependencies={"type":"boolean"},review=RID,parent={"type":["string","null"]},
+            aliases={"type":"array","items":RID,"maxItems":24},
             changes={"type":"object","description":"修改草稿的字段。名称同原工具，选填字段用 null 移除。不能指定审批结果或改变对象。","minProperties":1})
     if name in ("remember", "update_memory", "reflect", "forget"):
         fields["reason"] = {**SPAN, "maxLength": 512}
@@ -163,11 +169,15 @@ def description(name: str, required: list[str], *, managed=False) -> str:
     """
     text = TOOLS[name][0]
     if name == "remember":
-        text += " 可传主事项 matter 和关联事项编号 related。新建事项用 part=matter 和 name。"
+        text += " 可传主事项 matter 和关联事项编号 related。新建事项用 part=matter 和 name，可传 parent 上级编号、aliases 别名。同名分建用 separate=true。"
     elif name == "recall":
         text += " 关键词用 query。目录用 kind=matters、records、plans、people。用 author 聊天标记筛选已保存的成果。按编号查历史用 kind=history 和 target。"
     elif name == "update_memory":
         text += " 本聊天修订未批草稿用 operation=draft、target 申请号、memory_status 查到的 version 和 changes。只改草稿，等待原批准。常规订正用 title、content 和 target。改事项名用 operation=rename、target 和 name，说明 reason。"
+        text += (" 调整事项用 reparent 与 parent（最上层传 null）、aliases、archive、restore。"
+                 "移动原件用 move 和 matter，可加 items、related。合并事项用 merge_matter 和 into，拆出用 split_matter、items 和 name。"
+                 "核对关联后可加 include_dependencies=true。撤销用 undo，target 为 arrangement_id。"
+                 "preview 尚未保存，核对影响后将 review 连同原参数重传。")
     if name=="reflect":
         text+=" 普通提炼用 title、content、basis 和 condition。只提议人格成长时用 kind=persona、content 完整提示词、basis、reason 和 impact。始终由持有人核对确认。"
     if managed:
@@ -318,6 +328,17 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                 }[str(exc)]
             if str(exc)=="reason":
                 data["hint"]="请在 reason 里说明修改原因，跨聊天协作应先调阅原件。"
+            if isinstance(exc,Dependencies):
+                data.update(related=exc.related,hint="这些资料互相引用，还没有移动。请先核对关联清单，确需同行时用 include_dependencies=true 重试。")
+            if str(exc) in ("matter_tree","matter_missing","matter_archived","dependency_unknown","matter_scope","unchanged"):
+                data["hint"]={
+                    "matter_tree":"上级事项无效。每个事项只能有一个上级，不能把它放进自己或下级。",
+                    "matter_missing":"找不到可用事项。请从最新事项列表中选择，尚未改动资料。",
+                    "matter_archived":"事项或它的上级已经归档。请先恢复，再继续整理。",
+                    "dependency_unknown":"无法确认所有关联资料都能一同处理，整批未改动。请在工作台核对原件、引用和已启用的功能。",
+                    "matter_scope":"这样会把资料带到其他可见范围，已停止。请保持原范围。",
+                    "unchanged":"当前内容没有变化，无需再提交。"
+                }[str(exc)]
             if str(exc)=="matter_ambiguous":
                 data["hint"]="有几个同名事项。请先用 recall 的事项列表核对归属，选择后再提交。"
             if str(exc)=="stale_snapshot":

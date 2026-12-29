@@ -43,6 +43,7 @@ class Versions:
     pins: dict = field(default_factory=dict)
     receipt: dict = field(default_factory=dict)
     preview: list = field(default_factory=list)
+    choices: list = field(default_factory=list)
 
     @classmethod
     def read(cls, db):

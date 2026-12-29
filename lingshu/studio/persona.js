@@ -1,9 +1,10 @@
 import { esc as h, icon } from './icons.js';
+import { mountMatters } from './matters.js';
 import { mountProfile, profileHint } from './profile.js';
 import { personCodes, personLabel } from './person-labels.js';
 
 export const personaPages = {
-  persona: ['首页', 'home'], profile: ['人格', 'heart'], inbox: ['待我批准', 'check'], identities: ['工作身份', 'working'], connect: ['连接 AI', 'plugin'],
+  persona: ['首页', 'home'], profile: ['人格', 'heart'], matters: ['事项', 'atlas'], inbox: ['待我批准', 'check'], identities: ['工作身份', 'working'], connect: ['连接 AI', 'plugin'],
 };
 const areas = {common:'人格共同', work:'工作', session:'本会话'};
 const actions = {remember:'新增', update_memory:'订正', forget:'撤回', reflect:'提炼经验'};
@@ -145,6 +146,8 @@ function card(row,n) {
     <label><input type="checkbox" aria-label="选择第 ${n+1} 项"> ${label} · ${h(row.task)} · ${destination}</label>
     <small class="pr-chat-code">聊天标记 ${h(row.chat_code)}</small>
     <div class="pr-problem" data-draft-conflict hidden></div>
+    ${row.choices?.length ? `<fieldset><legend>请选择正确的事项</legend>
+      ${row.choices.map(entry=>`<label><input type="radio" name="choice-${h(row.id)}" data-choice value="${h(entry.id)}"> ${h(entry.label)}</label>`).join('')}</fieldset>` : ''}
     <div data-before></div>
     ${row.preview?.map(label=>`<p class="pr-impact">${h(label)}</p>`).join('') || ''}
     ${!structured && Object.keys(extra).length ? `<pre>${h(changeText(extra))}</pre>` : ''}
@@ -334,8 +337,9 @@ function showApprovedPlans(links, ids, planFor) {
  * 不适用条件：禁止按列表下标选取目标、自动批准或重试写入。 */
 async function decide(root, button, api, notice, approvedCards, approvedPlans) {
   const cmd = button.dataset.v4, row = button.closest('[data-row]');
-  const chosen = row ? [row] : [...root.querySelectorAll('[data-row]')].filter(x => x.querySelector('input:checked'));
+  const chosen = row ? [row] : [...root.querySelectorAll('[data-row]')].filter(x => x.querySelector('input[type=checkbox]:checked'));
   if (!chosen.length || chosen.length > 100) return notice('请勾选 1 到 100 项');
+  if (!['deny','reject'].includes(cmd) && chosen.some(x=>x.querySelector('[data-choice]') && !x.querySelector('[data-choice]:checked'))) return notice('请先选择要归入的事项。');
   if (chosen.some(x=>x.waiting)) return notice('所选申请有新版，请先核对新版。');
   if (['accept','edit','many'].includes(cmd) && chosen.some(x => x.querySelector('[data-v4=accept]').disabled)) {
     return notice('所选申请中有不能批准的项目，请先核对卡片上的提示。');
@@ -350,7 +354,7 @@ async function decide(root, button, api, notice, approvedCards, approvedPlans) {
     }
   }
   const items = chosen.map(x => ({
-    id:x.dataset.row, stamp:x.dataset.stamp,
+    id:x.dataset.row, stamp:x.dataset.stamp, choice:x.querySelector('[data-choice]:checked')?.value,
     edits:cmd === 'edit' ? draftEdits(x) : undefined,
   }));
   const accept = ['accept','edit','many'].includes(cmd);
@@ -663,6 +667,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
   /** 功能名：传送本机指令。适用条件：已打开实例。子功能：附工作台配置。不适用条件：不自动重试。 */
   const request = (command, input={}) => api('instance', {command, input});
   if (page === 'connect') return connect(root, request, notice, active);
+  if (page === 'matters') return mountMatters(root, request, notice, active);
   if (page === 'profile') return mountProfile(root, request, notice, active);
   const state = await request('dashboard');
   if (!active()) return;

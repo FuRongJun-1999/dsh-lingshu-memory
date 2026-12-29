@@ -297,7 +297,7 @@ def _pack(entries, limit, budget, omitted, pending=False):
 
 
 def recall(engine: Engine, conversation: str, query: str, *, cross: bool = False,
-           limit: int = 8, budget: int = 16384, channel: str = "all") -> dict:
+           limit: int = 8, budget: int = 16384, channel: str = "all", hidden=frozenset()) -> dict:
     """功能名：按工作范围查证原文。适用条件：本实例会话与明确的关键词。
     子功能：只按可见题文标明完整字样或仅相关，多部件共用最终限额，交付前重核时间、来源和当前归属。
     不适用条件：不返回候选、已失效的演化结果或他人会话正文。
@@ -318,6 +318,10 @@ def recall(engine: Engine, conversation: str, query: str, *, cross: bool = False
         view = search.focus(search.snapshot(Horizon(now, now)), query)
         check(view is not None, "clarify")
         ids, different, pools = _within(store, search, view, assigned, who, cross, channel)
+        if hidden:
+            ids=ids-hidden
+            pools=tuple(Selection(view,p.ids-hidden) for p in pools if p.ids-hidden)
+            different=_different_titles(view,ids)
         pages, entries = _entries(search, view, pools, ids, assigned, query, limit, different)
         # 旧安装件可能把会话凭据写成了普通原文。保持本机原件不变，整条不交给助手。
         with catalog(store) as db:
