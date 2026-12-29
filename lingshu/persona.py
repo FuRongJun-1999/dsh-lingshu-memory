@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from .adapters import profiles
+from .adapters import drafts, profiles
 from .adapters.assistant import codex_key, refresh_codex, setup
 from .adapters.connection import configuration
 from .adapters.identities import Context, chat_code, contains_handle, correct_job, identity, job_choices, resolve, revoke
@@ -609,10 +609,16 @@ class Persona:
                     if replay:
                         previous = loads(replay[0])
                         check(previous["signature"] == signature, "request_conflict")
-                        row = db.execute("SELECT state FROM requests WHERE id=? AND sid=?",
-                                         (previous["rid"], who.sid)).fetchone()
+                        row = db.execute("SELECT state,stamp FROM requests WHERE id=? AND sid=? AND job=?",
+                                         (previous["rid"], who.sid,who.job)).fetchone()
                         check(row and row[0] in ("pending", "saved", "rejected", "cancelled"), "integrity")
+                        if tool=="remember" and row[0] in ("saved","pending"):
+                            versions=drafts.history(db,previous["rid"],row[1],include=True)
+                            if versions:
+                                data=versions[-1]["data"]
                         return self._receipt(previous["rid"], row[0], data)
+            if tool=="update_memory" and data.get("operation")=="draft":
+                return self._amend(who,handle,data,(nonce,signature) if request else None)
             if tool == "forget" and data.get("pending_only") is True:
                 _arguments(tool, data)
                 rid = data["target"]
@@ -640,11 +646,37 @@ class Persona:
                 self._publish(rid, changes, head, now)
             return self._receipt(rid, "saved" if actor else "pending", data)
 
+    def _amend(self,who,handle,data,retry):
+        """功能名：修订原聊天的普通待批项。适用条件：已绑定会话，当前请求已校验重试信息。
+        子功能：复用完整申请校验并绑定原号、范围、依赖和可见版本，原位保存并记下审计事件。
+        不适用条件：切换完全访问后仍不追批原申请，不改正式原件，不允许修改人格候选。
+        """
+        rid=data.get("target")
+        with catalog(self.store) as db:
+            action,area,old,updated,created=drafts.change(db,rid,who,data)
+        _bound_request(who,area,rid)
+        check(updated.get("area")==old.get("area"),"draft_fields")
+        now=datetime.now(UTC)
+        _,route,_,_,book=_package(self.engine,who,action,updated,now,rid,current=handle)
+        check(route.area==area,"draft_fields")
+        if book.guard():
+            updated["_guard"]=book.guard()
+        with catalog(self.store,write=True) as db:
+            version,seq=drafts.save(db,rid,old,data["version"],created,updated,now)
+            _audit(db,"draft_edit",canonical(dict(request=rid,version=version,number=seq)))
+            if retry:
+                nonce,signature=retry
+                _audit(db,"retry."+nonce,canonical(dict(rid=rid,signature=signature)))
+        return dict(status="pending",id=rid,version=version,number=seq)
+
     def _status(self, data: dict) -> dict:
         """功能名：查看开关、当前工作或单笔回执。适用条件：持有实例锁，核对工作须交回本聊天的会话值。
         子功能：有会话值只回工作名与标记，另给编号才查单笔，暂停均不查，未知或别人的编号同样返回未知。
         不适用条件：不能列举待办、查正文、代作裁决或通过查询触发写入。
         """
+        data=dict(data)
+        include=data.pop("include_draft",False)
+        check(type(include) is bool and (not include or ("receipt" in data or "request_id" in data)),"arguments")
         with catalog(self.store) as db:
             paused, enabled, _ = _settings(db)
             result = dict(mode=_mode(db)[0], persona=self.store.scope.owner, paused=paused)
@@ -677,6 +709,11 @@ class Persona:
             _bound_request(who, area, rid)
             check(action in WRITES and state in ("pending", "publishing", "saved", "rejected", "cancelled"), "integrity")
         receipt = dict(id=rid, status=state, action=action, can_cancel=state == "pending")
+        if include:
+            with catalog(self.store) as db:
+                detail=drafts.inspect(db,rid,include=True)
+                check(not contains_handle(db,canonical(detail),current=data["conversation"]),"private_value")
+                receipt.update(detail)
         if state=="saved":
             with catalog(self.store) as db:
                 extra=work_receipt(db,rid)
@@ -707,6 +744,10 @@ class Persona:
         子功能：联系人功能开启时从已保存的提交取真实卡号，停用后重试只给原申请结果。不适用条件：不以题名猜测卡片或返回草稿。
         """
         result = dict(status=state, id=rid)
+        if state=="pending" and data.get("operation")=="draft":
+            with catalog(self.store) as db:
+                detail=drafts.inspect(db,rid)
+            result.update(version=detail["version"],number=len(detail["history"]))
         if state=="saved":
             with catalog(self.store) as db:
                 result.update(work_receipt(db,rid))
@@ -750,9 +791,11 @@ class Persona:
                 current = db.execute("SELECT j.name,c.reason FROM jobs j JOIN conversations c ON j.id=c.job "
                                      "WHERE c.id=? AND j.id=?", (sid, job)).fetchone()
                 check(current, "stale_snapshot")
+                check("_previous" not in loads(draft) or drafts.history(db,rid,stamp),"integrity")
             data = loads(draft)
             check(stamp == digest([rid, data]), "integrity")
             guard=data.pop("_guard",None)
+            data=drafts.public(data)
             if edits is not None:
                 allowed = {"name", "caption", "aliases"} if data.get("part") == "person" else {"title", "content"}
                 check(type(edits) is dict and edits.keys() <= allowed and action != "forget", "arguments")
@@ -790,6 +833,9 @@ class Persona:
         check(type(data) is dict, "arguments")
         if command in ("profile","profile_preview","profile_confirm","profile_decline"):
             return self._profile(command,data)
+        if command=="draft_history" and set(data)=={"id"} and key(data["id"]):
+            with catalog(self.store) as db:
+                return drafts.inspect(db,data["id"],holder=True)
         if command == "dashboard" and not data:
             return self.dashboard()
         if command == "pending" and data.keys() <= {"since"}:
@@ -839,7 +885,8 @@ class Persona:
                     return dict(count=db.execute("SELECT COUNT(*) FROM requests WHERE state='pending'").fetchone()[0])
                 entries = db.execute(
                     "SELECT r.id,r.stamp,NOT EXISTS(SELECT 1 FROM conversations c WHERE c.id=r.sid AND c.job=r.job),"
-                    "r.action "
+                    "CASE WHEN instr(r.draft,'\"_guard\"')>0 OR instr(r.draft,'\"operation\"')>0 "
+                    "THEN 'linked' ELSE r.action END "
                     "FROM requests r WHERE state='pending' ORDER BY r.created,r.rowid").fetchall()
             # 单纯新增没有关联原件。计数和此类未变的列表仍无需读取记忆正文。
             cards = self._cards() if any(action != "remember" for _, _, _, action in entries) else None
@@ -853,19 +900,20 @@ class Persona:
 
     def _cards(self, view=None) -> list[dict]:
         """功能名：组装待批准的卡片。适用条件：持有同一实例锁，首页或列表读取变更。
-        子功能：标明聊天，核对草稿，单独计算原文、依据及其有效性的摘要。不适用条件：不能用卡片替代批准时的重验。
+        子功能：核验修订记录和实际依赖，单独计算原文、依据和可用状态的摘要。不适用条件：不能用卡片替代批准时的重验。
         """
         with catalog(self.store) as db:
-            rows = db.execute("SELECT r.id,r.stamp,j.name,r.area,r.action,r.draft,r.sid,"
-                              "NOT EXISTS(SELECT 1 FROM conversations c WHERE c.id=r.sid AND c.job=r.job) "
-                              "FROM requests r "
-                              "JOIN jobs j ON j.id=r.job WHERE state='pending' ORDER BY r.created,r.rowid").fetchall()
+            rows = db.execute("SELECT r.id,r.stamp,j.name,r.area,r.action,r.draft,r.sid,r.job,c.reason "
+                              "FROM requests r JOIN jobs j ON j.id=r.job "
+                              "LEFT JOIN conversations c ON c.id=r.sid AND c.job=r.job "
+                              "WHERE state='pending' ORDER BY r.created,r.rowid").fetchall()
+            histories={rid:drafts.history(db,rid,stamp,include=True) for rid,stamp,*_ in rows}
         pending = []
-        for rid, stamp, name, area, action, raw, sid, inactive in rows:
-            data = loads(raw)
-            check(digest([rid, data]) == stamp, "integrity")
-            data.pop("_guard",None)
-            refs = data.get("basis", data.get("merge", []))
+        for rid, stamp, name, area, action, raw, sid, job, reason in rows:
+            original=loads(raw)
+            check(digest([rid,original])==stamp and (not original.get("_previous") or histories[rid]),"integrity")
+            data=drafts.public(original)
+            refs=data.get("basis",data.get("merge",[]))
             if view is None and ("target" in data or refs):
                 now = datetime.now(UTC)
                 view = self.engine.snapshot(Horizon(now, now))
@@ -877,10 +925,24 @@ class Persona:
             unavailable = bool(target and (not old or target in view.disputes or view.editions[target].archived
                                           or (action == "update_memory" and not usable(view, target))))
             unavailable = unavailable or any(not usable(view, key) for key in refs)
-            context = digest([before, basis, unavailable]) if target or refs else ""
-            pending.append(dict(id=rid, stamp=stamp, task=name, area=area, action=action, data=data,
-                                inactive=bool(inactive), chat_code=chat_code(sid),
-                                before=before, sources=basis, unavailable=unavailable, context=context))
+            preview=[]
+            if reason and (original.get("_guard") or data.get("operation") or data.get("part")=="matter"):
+                try:
+                    who=Context(sid,job,name,reason)
+                    _,_,_,_,book=_package(self.engine,who,action,data,datetime.now(UTC),rid)
+                    unavailable=book.guard()!=original.get("_guard")
+                    preview=book.preview
+                except Rejected:
+                    unavailable=True
+            context=digest([before,basis,unavailable,preview]) if target or refs or preview or unavailable else ""
+            card=dict(id=rid,stamp=stamp,task=name,area=area,action=action,data=data,
+                      inactive=not reason,chat_code=chat_code(sid),before=before,sources=basis,
+                      unavailable=unavailable,context=context)
+            if histories[rid]:
+                card["history"]=histories[rid]
+            if preview:
+                card["preview"]=preview
+            pending.append(card)
         return pending
 
     def dashboard(self) -> dict:

@@ -14,3 +14,8 @@
 .profile [data-pf-review] {scroll-margin-top:24px; border-color:#438974;}
 .profile .pr-actions {margin-top:8px;}
 @media (max-width:640px) {.profile details,.profile .pf-card,.profile [data-pf-review] {padding:12px;} .profile .btn {white-space:normal;}}
+.pr-card pre {white-space:pre-wrap; overflow-wrap:anywhere; max-width:100%; font:inherit; font-size:.95em; margin:10px 0;}
+.pr-card [data-draft-conflict] {border:1px solid currentColor; border-radius:12px; padding:14px;}
+.pr-card [data-draft-conflict] button {max-width:100%; white-space:normal;}
+.pr-card .pr-impact {border-inline-start:3px solid var(--accent);padding-inline-start:12px;}
+.pr-card [data-draft-history] b {display:block;margin-top:12px;font-size:.93em;}

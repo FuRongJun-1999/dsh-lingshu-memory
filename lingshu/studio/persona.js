@@ -48,11 +48,94 @@ function personDraft(d) {
     </details>`;
 }
 
+const labels = {
+  title:'标题',content:'正文',name:'名称',caption:'备注',area:'范围',part:'分类',matter:'主要事项',
+  related:'关联事项',reason:'修改原因',condition:'适用条件',basis:'依据',cross:'涉及其他工作身份',
+  source_date:'资料日期',target:'原件',operation:'操作',aliases:'别名',merge:'合并撤回',
+  version:'所见版本',parent:'上一级',priority:'优先级',assignee:'负责人',date:'日期',
+  status:'进展',next:'下一步',progress:'进度',blocked:'阻碍',impact:'影响',evidence:'凭证',
+};
+const changes = {rename:'改名',move:'移动',restore:'恢复',merge:'合并',split:'拆分',archive:'归档',
+  draft:'修订申请',progress:'更新任务',cancel:'取消任务',accept:'核对验收',person:'人物卡',matter:'事项',
+  plan:'计划',diary:'日记',library:'知识',contacts:'联系人记录',self:'自我',...areas};
+
+/** 功能名：按可读字段展示本次改动。适用条件：普通草稿、历史版本和变更提醒。
+ * 子功能：原样显示人写的内容和换行，已知状态和操作转成文字。不适用条件：不执行正文中的网页片段或指令。
+ */
+function changeText(data) {
+  return Object.entries(data).map(([k,v])=>{
+    const value = typeof v==='boolean' ? (v?'是':'否') : Array.isArray(v) ?
+      v.map(x=>typeof x==='object' && x ? changeText(x) : x).join('、') :
+      v && typeof v==='object' ? changeText(v) :
+      ['area','operation','part'].includes(k) && Object.hasOwn(changes,v) ? changes[v] : v;
+    return (Object.hasOwn(labels,k)?labels[k]:k)+'　'+value;
+  }).join('\n');
+}
+
+/** 功能名：核对各版申请。适用条件：同一张卡片已发生过修改。
+ * 子功能：按提交先后显示完整原稿与每次修改。不适用条件：不把这些版本交给其他聊天。
+ */
+function priorDrafts(row) {
+  if (!row.history?.length) return '';
+  return `<details data-draft-history><summary>查看 ${row.history.length} 版申请</summary>
+    ${row.history.map(v=>`<b>第 ${v.number} 版 · ${h(new Date(v.at).toLocaleString())}</b><pre>${h(changeText(v.data))}</pre>`).join('')}</details>`;
+}
+
+/** 功能名：展示人工尚未处理的更新。适用条件：正在编辑的原申请被助手修订。
+ * 子功能：保持原输入框和选择位置，明确拦截过期裁决，允许持有人主动比对新版。不适用条件：不自动重新提交。
+ */
+function conflict(row,item,n) {
+  if (row.waiting?.item.stamp === item.stamp && row.waiting.item.context === item.context &&
+      row.waiting.item.inactive === item.inactive) return;
+  row.waiting = {item,n};
+  const box = row.querySelector('[data-draft-conflict]');
+  box.hidden = false;
+  box.innerHTML = `<strong>助手已修改申请。你的输入还在，旧版不能批准。</strong>
+    <p>请对照下方的新内容，核对后再决定。</p><pre>${h(changeText(item.data))}</pre>
+    <button type="button" class="btn" data-use-latest>打开新版并保留我的修改</button>`;
+  for (const button of row.querySelectorAll('[data-v4]')) button.disabled=true;
+  syncEditHelp(row);
+}
+
+/** 功能名：在新版本上继续人工编辑。适用条件：持有人已点选核对新版。
+ * 子功能：未改过的字段跟随新内容，保留手动输入，重新勾选后才可批准。不适用条件：不把手改内容从这项移到另一项。
+ */
+function useLatest(old) {
+  const {item,n}=old.waiting;
+  const edits=[...old.querySelectorAll('details [name]')].filter(f=>f.value!==originalFields.get(f).shown);
+  old.insertAdjacentHTML('afterend',card(item,n));
+  const row=old.nextElementSibling;
+  bindDraft(row,item.data);
+  for (const original of edits) {
+    const field=[...row.querySelectorAll('details [name]')].find(f=>f.name===original.name);
+    if (field) {
+      field.value=original.value;
+      field.closest('details').open=true;
+    } else {
+      const note=document.createElement('p');
+      note.textContent='新版没有这一栏。以下修改只留在当前页面，不会提交。';
+      const saved=document.createElement('textarea');
+      saved.value=original.value;
+      saved.readOnly=true;
+      row.append(note,saved);
+    }
+  }
+  old.replaceWith(row);
+  syncContext(row,item);
+  syncEditHelp(row);
+  row.querySelector('details[open] [name],input[type=checkbox]')?.focus();
+}
+
 /** 功能名：展示提案和批准前编辑。适用条件：本机未决变更。
  * 子功能：标明计划去向，以请求号标记卡片，多行标题用文本区，编辑值在节点建立后赋入。不适用条件：序号不能指定批准目标。 */
 function card(row,n) {
   const d = row.data;
-  const label = {person:'人物卡', contacts:'新增联系人记录', plan:'新增计划'}[d.part] || actions[row.action];
+  const label = (Object.hasOwn(changes,d.operation)?changes[d.operation]:'') ||
+    {person:'人物卡',contacts:'新增联系人记录',plan:'新增计划',matter:'新增事项'}[d.part] || actions[row.action];
+  const structured=(!d.title || d.operation) && d.part!=='person' && row.action!=='forget';
+  const extra=Object.fromEntries(Object.entries(d).filter(([key])=>![
+    'title','content','part','area','source_date','condition','merge','basis','aliases','name','caption','target','version'
+  ].includes(key)));
   const destination = d.part === 'person' ? '联系人关系网' : areas[row.area];
   const title = /[\r\n]/.test(d.title || '') ?
     '<textarea name="title" aria-label="修改标题" maxlength="96" rows="2"></textarea>' :
@@ -61,8 +144,11 @@ function card(row,n) {
     <p class="pr-problem" aria-live="polite" hidden></p>
     <label><input type="checkbox" aria-label="选择第 ${n+1} 项"> ${label} · ${h(row.task)} · ${destination}</label>
     <small class="pr-chat-code">聊天标记 ${h(row.chat_code)}</small>
+    <div class="pr-problem" data-draft-conflict hidden></div>
     <div data-before></div>
-    ${d.part === 'person' ? personDraft(d) : row.action === 'forget' ? '<p>撤回后不再交付这条记忆。</p>' :
+    ${row.preview?.map(label=>`<p class="pr-impact">${h(label)}</p>`).join('') || ''}
+    ${!structured && Object.keys(extra).length ? `<pre>${h(changeText(extra))}</pre>` : ''}
+    ${structured ? `<pre>${h(changeText(d))}</pre>` : d.part === 'person' ? personDraft(d) : row.action === 'forget' ? '<p>撤回后不再交付这条记忆。</p>' :
       `<h3>${h(d.title)}</h3><p>${h(d.content)}</p>
       ${d.part === 'plan' ? '<small>批准后可在「计划日历」的「待排日期」找到它。你可以安排日期，不会自动提醒。</small>' : ''}
       ${d.part === 'contacts' ? '<small>这条记录将存入联系人，不会新建人物卡。</small>' : ''}
@@ -75,6 +161,7 @@ function card(row,n) {
       </details>`}
     ${d.merge ? `<p>合并后将同时撤回下列 ${d.merge.length} 条旧笔记。原件和历史仍保留。</p>` : ''}
     <div data-sources></div>
+    ${priorDrafts(row)}
     <div class="pr-actions"><button class="btn primary" data-v4="accept">批准</button>
       <button class="btn" data-v4="deny">拒绝</button></div></article>`;
 }
@@ -124,7 +211,7 @@ function showPending(root, pending, notice) {
   let lost = 0;
   for (const node of [...list.children]) {
     const id = node.dataset.row;
-    if (rows.get(id)?.stamp === node.dataset.stamp) current.set(id, node);
+    if (rows.get(id)?.stamp === node.dataset.stamp || (rows.has(id) && !node.dataset.submitted && (draftChanged(node) || node.waiting))) current.set(id, node);
     else {
       if (!node.dataset.submitted && (draftChanged(node) || node.querySelector('input:checked'))) lost++;
       node.remove();
@@ -145,7 +232,8 @@ function showPending(root, pending, notice) {
       bindDraft(node, item.data);
     }
     if (list.children[n] !== node) list.insertBefore(node, list.children[n]);
-    syncContext(node, item);
+    if (node.dataset.stamp!==item.stamp) conflict(node,item,n);
+    else syncContext(node, item);
     node.querySelector('input[type=checkbox]').setAttribute('aria-label', `选择第 ${n+1} 项`);
   });
   root.querySelector('h1').textContent = `待我批准 · ${pending.length}`;
@@ -248,6 +336,7 @@ async function decide(root, button, api, notice, approvedCards, approvedPlans) {
   const cmd = button.dataset.v4, row = button.closest('[data-row]');
   const chosen = row ? [row] : [...root.querySelectorAll('[data-row]')].filter(x => x.querySelector('input:checked'));
   if (!chosen.length || chosen.length > 100) return notice('请勾选 1 到 100 项');
+  if (chosen.some(x=>x.waiting)) return notice('所选申请有新版，请先核对新版。');
   if (['accept','edit','many'].includes(cmd) && chosen.some(x => x.querySelector('[data-v4=accept]').disabled)) {
     return notice('所选申请中有不能批准的项目，请先核对卡片上的提示。');
   }
@@ -312,6 +401,11 @@ export function watchApprovals({main, page, api, active, notice, load, fail, con
     };
     root.onclick = async event => {
       if (!active() || root.hasAttribute('aria-busy')) return;
+      const use = event.target.closest('[data-use-latest]');
+      if (use) {
+        useLatest(use.closest('[data-row]'));
+        return;
+      }
       const restore = event.target.closest('[data-restore-draft]');
       if (restore) {
         const fields = restore.closest('details').querySelectorAll('input, textarea');
@@ -595,7 +689,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
       <select aria-label="按工作筛选"><option value="">全部工作</option>${jobs.map(k=>`<option>${h(k)}</option>`).join('')}</select>
       <details ${undecided || conversations.some(x=>x.reason==='host') ? 'open' : ''}><summary>会话与匹配依据 · ${conversations.length}</summary>
       <p>问助手「这个聊天正在做什么工作？聊天标记是什么？」再对照下方标记。无需复制或填写凭据。</p>
-      ${conversations.some(x=>x.reason!=='host')?'<p>旧版会话保留原归属。只有旧版会话支持纠正，调整只影响以后的记录。</p>':''}
+      ${conversations.some(x=>x.reason!=='host')?'<p>旧版一个窗口可能误开多个会话。只有旧版会话支持纠正，调整只影响以后的记录。</p>':''}
       <p>会话凭据泄露时，请停用对应会话。新聊天会自动换用新凭据，旧聊天的私有内容仍由你保管。</p>
       ${conversations.map((item,n)=>`<div class="pr-bar" data-row="${n}"><span>${h(item.name)} · ${reasons[item.reason]}<small class="pr-chat-code">聊天标记 ${h(item.chat_code)}</small><small>${h(new Date(item.created).toLocaleString('zh-CN'))}</small></span>
       <div class="pr-job-actions">${item.reason!=='host' && state.choices.length > 1 ? '<button class="btn" data-v4="pick">选择已有工作</button>' : ''}

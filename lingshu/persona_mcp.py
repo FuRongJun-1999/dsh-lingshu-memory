@@ -41,7 +41,7 @@ TOOLS = {
                       "只传本聊天的 conversation 可查当前工作名 task 和聊天标记 chat_code，不返回凭据。"
                       "要查该工作的一笔申请，另传 receipt 或 request_id，二选一。"
                       "receipt.status 是当次处理结果。pending 待批，saved 已执行，cancelled 已取消，rejected 已拒绝。"
-                      "unknown 或 publishing 不代表成功，不要重新提交。不会列出待办、交付正文或审批。",
+                      "unknown 或 publishing 不代表成功，不要重新提交。不会列出待办或审批。加 include_draft=true 核对本聊天此项的未批正文及 version。",
                       {"conversation": HANDLE,
                        "receipt": {**RID, "description": "申请返回的 id。已建人物卡在回执中给出 person_id。"},
                        "request_id": {**REQUEST_ID, "description": "原提交自带的请求号，未收到 id 时可用。"}}, []),
@@ -96,6 +96,8 @@ def schema(name: str, *, managed=False) -> dict:
     """
     _, fields, required = TOOLS[name]
     fields = dict(fields)
+    if name=="memory_status":
+        fields["include_draft"]={"type":"boolean","description":"只在查本聊天的一笔申请时使用。待批期间返回原稿、版本和修改顺序。"}
     if name == "recall":
         fields.update(
             kind={"enum": ["matters", "records", "plans", "people", "history"]},
@@ -117,7 +119,8 @@ def schema(name: str, *, managed=False) -> dict:
     if name=="reflect":
         fields.update(kind={"enum":["persona"]},impact={**SPAN,"maxLength":1024})
     if name == "update_memory":
-        fields.update(operation={"enum": ["rename"]}, name=RID, version=RID)
+        fields.update(operation={"enum": ["rename","draft"]}, name=RID, version=RID,
+            changes={"type":"object","description":"修改草稿的字段。名称同原工具，选填字段用 null 移除。不能指定审批结果或改变对象。","minProperties":1})
     if name in ("remember", "update_memory", "reflect", "forget"):
         fields["reason"] = {**SPAN, "maxLength": 512}
     if name in ("update_memory","forget","reflect"):
@@ -164,14 +167,14 @@ def description(name: str, required: list[str], *, managed=False) -> str:
     elif name == "recall":
         text += " 关键词用 query。目录用 kind=matters、records、plans、people。用 author 聊天标记筛选已保存的成果。按编号查历史用 kind=history 和 target。"
     elif name == "update_memory":
-        text += " 常规订正用 title、content 和 target。改事项名用 operation=rename、target 和 name，说明 reason。"
+        text += " 本聊天修订未批草稿用 operation=draft、target 申请号、memory_status 查到的 version 和 changes。只改草稿，等待原批准。常规订正用 title、content 和 target。改事项名用 operation=rename、target 和 name，说明 reason。"
     if name=="reflect":
         text+=" 普通提炼用 title、content、basis 和 condition。只提议人格成长时用 kind=persona、content 完整提示词、basis、reason 和 impact。始终由持有人核对确认。"
     if managed:
         if name == "identity":
             return "自动核对本聊天的唯一工作身份，空参数即可，换事项无需切换身份。不向用户索要任何配置或凭据。"
         if name == "memory_status":
-            return "自动识别本聊天，查询权限、暂停和工作身份。可用 receipt 或 request_id 查原申请。暂停时停止记忆操作。"
+            return "自动识别本聊天，查询权限、暂停和工作身份。可用 receipt 或 request_id 查原申请。核对本笔草稿加 include_draft=true，返回内容及 version。暂停时停止记忆操作。"
         prefix = "必填 " + "、".join(required) + "。" if required else ""
         return prefix + "自动识别当前聊天，无需工作名或凭据。" + text
     if not required:
@@ -307,6 +310,12 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                 data = argument_error(params.name, args, form)
                 if params.name=="identity" and "task" not in form["properties"]:
                     data["hint"]="此聊天自动绑定一个工作身份。请用空参数查看，事项改用 remember 的 matter。不能另开或借用身份。"
+            if str(exc) in ("draft_unchanged","draft_fields","not_pending") and params.name=="update_memory":
+                data["hint"]={
+                    "draft_unchanged":"内容没有变化，旧申请仍在原处。",
+                    "draft_fields":"请用 memory_status 查原申请并加 include_draft=true，只提交要改的内容。若要换对象或范围，请取消原申请后另提。",
+                    "not_pending":"没有找到本聊天尚可修改的申请。请核对申请回执，不要用它更改已保存的记录。"
+                }[str(exc)]
             if str(exc)=="reason":
                 data["hint"]="请在 reason 里说明修改原因，跨聊天协作应先调阅原件。"
             if str(exc)=="matter_ambiguous":
