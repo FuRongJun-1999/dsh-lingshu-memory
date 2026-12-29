@@ -75,14 +75,25 @@ def routes(store, log) -> Mapping[str, Route]:
     result = {}
     local = Route("", "", "common", "本机记录")
     for commit in log.commits:
-        for change in commit.changes:
+        for position,change in enumerate(commit.changes):
             if not change.note:
                 continue
             rid = change.note.id
             # 控制记录沿用各自的独立编号，权限来源使用原提交的申请令牌。
-            origin = (commit.token if change.note.role == "control"
+            generated = rid.startswith("piece.") and commit.token in registry
+            if generated:
+                check(rid=="piece."+digest([commit.token,position])[:40],"integrity")
+            origin = (commit.token if (change.note.role == "control" or generated)
                       and commit.token in registry else rid)
-            if origin.startswith("ai."):
+            desktop_piece = rid.startswith("piece.") and (commit.token or "").startswith("desk.review.")
+            if desktop_piece:
+                check(rid=="piece."+digest([commit.token,position])[:40],"integrity")
+                parents=change.note.references or {c.target for c in commit.changes if c.op=="archive"}
+                check(len(parents)==1 and next(iter(parents)) in result,"integrity")
+                source_route=result[next(iter(parents))]
+                route=Route(source_route.sid,source_route.job,source_route.area,source_route.name,"local",
+                            source_route.original_job,source_route.creator)
+            elif origin.startswith("ai."):
                 check(origin in registry, "integrity")
                 route = Route(*registry[origin])
                 check(route.actor in ("approved", "edited", "automatic"), "integrity")

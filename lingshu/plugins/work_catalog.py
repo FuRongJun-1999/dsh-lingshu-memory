@@ -51,6 +51,7 @@ class Directory:
         self.versions = {}
         self.roots = {}
         self.live = {}
+        self.disputed = {i for i, r in book.items("record") if r.get("conflict")}
         self.people = {}
         self.links = {}
         self.entries = {}
@@ -188,6 +189,7 @@ class Directory:
             note = self.view.live.get(i)
             if (
                 not note
+                or self.roots.get(i, i) in self.disputed
                 or not self.allows(i)
                 or self.view.editions[i].archived
                 or note.archive_only
@@ -472,6 +474,12 @@ class Directory:
                 basis=sorted(self.refs.get(item, set())),
             )
         n = self.live[item].note
+        if at.get("derived_from") and self.allows(at["derived_from"], self.cross):
+            info.update(
+                derived_from=at["derived_from"], basis_edition=at["basis_edition"]
+            )
+        if at.get("reference_for") in self.live:
+            info["reference_for"] = at["reference_for"]
         return dict(
             info,
             edition=n.id,
@@ -600,6 +608,8 @@ class Directory:
                 if not self.valid(item):
                     continue
                 doc = self.summary(item)
+                if doc.get("reference_for") and not target:
+                    continue
                 if author and author not in (doc["creator"], doc.get("editor")):
                     continue
                 if (

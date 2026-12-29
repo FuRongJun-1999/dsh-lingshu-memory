@@ -1,7 +1,9 @@
 import {esc as h} from './icons.js';
 
 const names = {create:'新建事项',rename:'改名',aliases:'更改别名',reparent:'调整层级',move:'移动资料',
-  merge_matter:'合入另一事项',split_matter:'拆成新事项',archive:'归档',restore:'恢复',undo:'撤销'};
+  merge_matter:'合入另一事项',split_matter:'拆成新事项',archive:'归档',restore:'恢复',undo:'撤销',
+  correct:'订正原记载',change:'登记现实变化',reclassify:'改正分类',split_record:'拆分用途',
+  deduplicate:'归并重复资料',dispute:'登记明确反证',expire:'标为过期',undo_correction:'撤销资料整理'};
 const parts = {diary:'日记',library:'知识',contacts:'联系人记录',plan:'计划',person:'人物卡',
   experience:'经历',contact_item:'人物资料',relation:'关系',self_pin:'六问确认'};
 const advice={
@@ -14,6 +16,14 @@ const advice={
   stale_target:'资料已被修改或撤回，请重新查找原件。',
   unchanged:'当前内容与所选结果相同，无需保存。',
   references:'请检查勾选的资料和归属。主要事项不能同时作为关联事项。',
+  correction_undo:'整理后有其他变更。请先核对新资料和历史，再决定如何处理。',
+  correction_dependency:'还有任务、人物或其他资料在使用这份原件。请先处理引用它的资料。',
+  duplicate_basis:'两份资料的内容或来源不同，不能直接合并。请先核对原文。',
+  effective_time:'发生时间要晚于原记载，并且不能晚于现在。',
+  protected:'这份资料有专门的核对规则。请从相应的任务、人物或原件入口处理。',
+  draft_unchanged:'内容没有变化，请核对要修改的文字或分类。',
+  reason:'请简短说明为什么要这样处理。',
+  correction_fields:'请检查资料分类和填写的内容。拆出的两份资料应有不同用途或内容。',
   name:'请检查名称，不能留空、换行或重复填写同一别名。',
 };
 
@@ -86,6 +96,7 @@ export async function mountMatters(root,request,notice,active) {
       <div class="mt-list">${list.map(row=>`<div class="mt-record">
         <label>${!item.inactive && row.matter===item.id?`<input type="checkbox" data-mt-check value="${h(row.id)}">`:''}
         <span>${h(label(row))}<small>${h(parts[row.part]||'记录')} · ${row.matter===item.id?'主要归属':'关联自 '+h(find(row.matter)?.path||'另一事项')}</small></span></label>
+        ${!item.inactive&&['diary','library','plan','contacts'].includes(row.part)&&row.occurred?`<button class="btn" data-mt-correct="${h(row.id)}">纠错和整理</button>`:''}
         <button class="btn" data-mt-history="${h(row.id)}">查看历史</button></div>`).join('')||'<p>这个事项还没有资料。</p>'}</div>
       ${item.inactive||!list.length?'':`<div class="mt-actions">
         <button class="btn" data-mt-action="move">移动或关联所选</button><button class="btn" data-mt-action="split_matter">拆成新事项</button></div>`}`;
@@ -103,6 +114,7 @@ export async function mountMatters(root,request,notice,active) {
     for(let node=find(selection);node?.parent;node=find(node.parent)) opened.add(node.parent);
     root.innerHTML=`<header class="pr-bar"><h1>事项</h1><div class="mt-actions">
       <button class="btn pf-primary" data-mt-action="create">新建事项</button>
+      <button class="btn" data-mt-hints>查看整理建议</button>
       <button class="btn" data-mt-reload>查看最新内容</button></div></header>
       <p>一个聊天可以处理多件事。移动资料时保留原文、时间和已有版本。</p>
       <label><input type="checkbox" data-mt-archive ${showArchive?'checked':''}> 显示已归档事项</label>
@@ -110,6 +122,9 @@ export async function mountMatters(root,request,notice,active) {
       <div class="mt-grid"><section aria-label="事项树" data-mt-tree>${tree()||'<p>还没有事项。</p>'}</section>
         <section data-mt-records></section></div>
       <section data-mt-editor hidden></section>
+      ${data.corrections.length?`<details data-mt-corrections><summary>最近的资料整理</summary>
+        ${data.corrections.map(e=>`<div class="pr-bar">${h(new Date(e.at).toLocaleString())} · ${h(names[e.operation])} · ${h(e.reason)}
+          <button class="btn" data-mt-recover="${h(e.id)}">核对并撤销</button></div>`).join('')}</details>`:''}
       ${data.arrangements.length?`<details data-mt-undo><summary>最近的整理记录</summary>
         ${data.arrangements.map(e=>`<div class="pr-bar">${h(new Date(e.at).toLocaleString())} · ${h(names[e.operation]||'整理')}
           <button class="btn" data-mt-revert="${h(e.id)}">核对并撤销</button></div>`).join('')}</details>`:''}`;
@@ -205,6 +220,98 @@ export async function mountMatters(root,request,notice,active) {
     box.scrollIntoView({block:'nearest'});
     box.querySelector('input,select,textarea')?.focus();
   }
+  /** 功能名：逐份核对原文和用途。适用条件：在事项中选择可整理的记录。
+   * 子功能：区分订正与新变化，按范围选取材料，提交版本化预览。不适用条件：不改变工作身份、人设或审批权限。
+   */
+  async function revise(target) {
+    const row=records.find(x=>x.id===target);
+    if (!row) return;
+    const id=++revision;
+    const old=(await request('directory',{kind:'history',target,edition:row.edition})).snapshot;
+    if (!active()||id!==revision) return;
+    const box=field('editor');
+    const actions=row.part==='plan'?['reclassify']:['correct','change','reclassify','split_record','deduplicate','dispute','expire'];
+    const types=['diary','library','contacts','plan'];
+    box.hidden=false;
+    box.innerHTML=`<h2>纠错和整理 · ${h(old.title)}</h2>
+      <p>${h(parts[old.part])} · ${h(new Date(old.occurred).toLocaleString())}</p>
+      <p class="mt-source">${h(old.content)}</p>
+      <form><label>怎么处理<select data-mt-method>${actions.map(k=>`<option value="${k}">${names[k]}</option>`).join('')}</select></label>
+      <div data-mt-revision></div>
+      <label>原因<input data-mt-reason required maxlength="512" placeholder="例如：核对了原件，登记时抄错了"></label>
+      <div class="mt-actions"><button class="btn pf-primary" data-mt-evaluate>查看影响</button>
+      <button type="button" class="btn" data-mt-close>取消</button></div></form>`;
+    /** 功能名：列出改类和拆分可选用途。适用条件：已读取原件。
+     * 子功能：将允许的类别列成可点选的名称。不适用条件：不改变资料的可见范围。
+     */
+    const typeOptions=keys=>keys.map(k=>`<option value="${k}">${parts[k]}</option>`).join('');
+    const method=field('method');
+    method.onchange=()=>{
+      const op=method.value;
+      let html='';
+      if (op==='correct'||op==='change') {
+        html=op==='correct'?'<p>当时就记错了。旧文仅供追溯，原发生时间不变。</p>':
+          '<p>当时记得对，后来发生了变化。留空表示现在生效。</p><label>发生时间（本地时间）<input type="datetime-local" data-mt-time></label>';
+        html+=`<label>题目<input data-mt-title required maxlength="96" value="${h(old.title)}"></label>
+          <label>新内容<textarea data-mt-content required rows="4" maxlength="16000">${h(old.content)}</textarea></label>`;
+      } else if (op==='reclassify') {
+        html=`<label>正确分类<select data-mt-part>${typeOptions(types.filter(k=>k!==row.part))}</select></label>`;
+      } else if (op==='split_record') {
+        html='<p>原文保留。拆出的资料来自同一个来源。</p>'+[1,2].map(i=>`<fieldset><legend>第 ${i} 份</legend>
+          <label>用途<select data-mt-kind${i}>${typeOptions(types)}</select></label>
+          <label>题目<input data-mt-label${i} required maxlength="96"></label>
+          <label>内容<textarea data-mt-text${i} required rows="3" maxlength="16000"></textarea></label></fieldset>`).join('');
+      } else if (op==='expire') {
+        html='<p>过期后只保留历史。仍有其他资料引用时会先提醒你。</p>';
+      } else {
+        const others=records.filter(v=>v.id!==target&&v.area===row.area&&types.includes(v.part)&&v.part!=='plan'&&
+          (row.area!=='session'||row.creator===v.creator)&&!find(v.matter)?.inactive&&
+          (op!=='deduplicate'||v.matter===row.matter&&v.part===row.part));
+        html=`<p>${op==='dispute'?'只在有明确反证时登记。双方暂停用作结论。':'保留上面的原件，归档重复项。请先对照原文。'}</p>
+          <label>另一份资料<select data-mt-other required>
+          <option value="">${others.length?'请选择一份资料':'没有可选的资料'}</option>
+          ${others.map(v=>`<option value="${h(v.id)}">${h(find(v.matter)?.path||'')} · ${h(label(v))} · ${h(v.creator)} · ${h(new Date(v.occurred).toLocaleString())}</option>`).join('')}
+          </select></label>`;
+      }
+      field('revision').innerHTML=html;
+    };
+    method.onchange();
+    box.querySelector('form').onsubmit=event=>{
+      event.preventDefault();
+      const op=method.value;
+      const change={operation:op,target,reason:field('reason').value.trim(),version:row.edition};
+      if (op==='correct'||op==='change'){
+        change.content=field('content').value;
+        change.title=field('title').value;
+        if (field('time')?.value) change.effective=new Date(field('time').value).toISOString();
+      } else if(op==='reclassify') change.part=field('part').value;
+      else if(op==='split_record') change.pieces=[1,2].map(i=>({
+        part:field('kind'+i).value,title:field('label'+i).value,content:field('text'+i).value}));
+      else if(op!=='expire') change.items=[field('other').value];
+      preview(change).catch(fail);
+    };
+    box.scrollIntoView({block:'nearest'});
+    method.focus();
+  }
+  /** 功能名：核对整理建议。适用条件：持有人主动打开事项整理提示。
+   * 子功能：按原文和时间展示线索，联到原件或撤销入口。不适用条件：不因同题自行合并或判定冲突。
+   */
+  async function suggestions(){
+    const id=++revision;
+    const result=await request('directory',{kind:'review',limit:'local'});
+    if(!active()||id!==revision) return;
+    const box=field('editor');
+    box.hidden=false;
+    box.innerHTML=`<h2>待核对的资料</h2>${result.items.map(info=>`<section>
+      <h3>${h(info.reason)}</h3>
+      ${info.records.map(r=>`<p>${h(r.title)} · ${h(r.author)} · ${h(new Date(r.occurred).toLocaleString())}
+        <button class="btn" data-mt-read="${h(r.edition)}" data-source="${h(r.id)}">核对原文</button>
+        ${records.some(v=>v.id===r.id)&&!info.change_id?`<button class="btn" data-mt-correct="${h(r.id)}">纠错和整理</button>`:''}</p>`).join('')}
+        ${info.change_id?`<button class="btn" data-mt-recover="${h(info.change_id)}">核对并撤销争议</button>`:''}
+        </section>`).join('')||'<p>目前没有需要核对的线索。</p>'}
+      <button class="btn" data-mt-close>关闭</button>`;
+    box.scrollIntoView({block:'start'});
+  }
   root.onchange=event=>{
     if (event.target.matches('[data-mt-archive]')) {
       showArchive=event.target.checked;
@@ -231,6 +338,21 @@ export async function mountMatters(root,request,notice,active) {
       } else if ('mtAction' in data) {
         field('alert').hidden=true;
         await edit(data.mtAction);
+      } else if ('mtCorrect' in data) {
+        field('alert').hidden=true;
+        await revise(data.mtCorrect);
+      } else if ('mtHints' in data) {
+        await suggestions();
+      } else if ('mtRecover' in data) {
+        await preview({operation:'undo_correction',target:data.mtRecover,reason:'持有人核对后撤销资料整理'});
+      } else if ('mtRead' in data) {
+        const id=++revision;
+        const result=await request('directory',{kind:'history',target:data.source,edition:data.mtRead,include_archived:true});
+        if (!active()||id!==revision||!button.isConnected) return;
+        const source=document.createElement('span');
+        source.className='mt-source';
+        source.textContent=result.hint+'\n'+result.snapshot.content;
+        button.replaceWith(source);
       } else if ('mtRevert' in data) {
         await preview({operation:'undo',target:data.mtRevert});
       } else if ('mtHistory' in data) {
@@ -242,7 +364,9 @@ export async function mountMatters(root,request,notice,active) {
         box.innerHTML=`<h2>变更历史</h2>
           ${history.revisions.map(r=>`<p>${h(new Date(r.at).toLocaleString())} · ${h(r.author)} · ${h(r.reason)}
             ${h(r.name||find(r.matter)?.path||'')}</p>`).join('') || '<p>保留原有归属，未登记新调整。</p>'}
-          ${history.editions.map((r,i)=>`<p>原件第 ${i+1} 版 · ${h(r.author)} · ${h(new Date(r.known).toLocaleString())}</p>`).join('')}
+          ${history.editions.map((r,i)=>`<p>原件第 ${i+1} 版 · ${h(r.author)} · 登记于 ${h(new Date(r.known).toLocaleString())}
+            ${r.occurred?` · 发生于 ${h(new Date(r.occurred).toLocaleString())}${r.corrected?' · 已订正':''}
+              <button class="btn" data-mt-read="${h(r.edition)}" data-source="${h(data.mtHistory)}">核对原文</button>`:''}</p>`).join('')}
           <button class="btn" data-mt-close>关闭</button>`;
         box.scrollIntoView({block:'nearest'});
       }

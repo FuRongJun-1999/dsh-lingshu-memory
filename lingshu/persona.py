@@ -17,7 +17,7 @@ from .kernel.model import check, key, text
 from .adapters.persona_read import SOURCE_DATE, Route, recall, routes, usable, valid_source_date
 from .adapters.revisions import Versions, finish, local_pending, receipt as work_receipt
 from .plugins.work_catalog import Directory
-from .plugins import work_people, work_people_change, work_match
+from .plugins import work_people, work_people_change, work_match, work_revision, work_review
 from .plugins import planning_rules, work_organize, work_progress, work_tasks, work_clock
 from .plugins.contact_records import Person, annotate
 from .plugins.search import builtins
@@ -210,7 +210,7 @@ def _prepare(engine, who, action, data, now, rid=None, *, current: str | None = 
               and (item.part, item.kind, item.event, item.tags) == (old.part, old.kind, old.event, old.tags)
               and not item.complete and not old.complete and item.until == old.until is None
               and not any(other in n.references for n in view.live.values()), "protected")
-        changes.append(Change("withdraw", other))
+        changes.append(Change("archive", other))
     return rid, route, tuple(changes), view.head
 
 
@@ -238,6 +238,14 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None):
     directory = Directory(view, assigned, who, book)
     part = data.get("part")
     op=data.get("operation")
+    if action=="update_memory" and op in work_revision.OPERATIONS:
+        check({"diary","contacts","library"}<=set(engine.registry.readers),"dependency_unknown")
+        i=work_revision.original(directory,data)
+        route=Route(who.sid,who.job,assigned[i].area,who.name)
+        rid=route.identifier(rid) if rid and len(rid)==32 else rid or route.identifier()
+        _bound_request(who,route.area,rid)
+        changes=work_revision.Revision(directory,rid,route,now).apply(data)
+        return rid,route,changes,view.head,book
     if (action=="remember" and part in ("person",*work_people.PARTS)
         or action=="update_memory" and op in (*work_people.EDITS,*work_people.RESTORE)
         or action=="forget" and op in work_people.WITHDRAW):
@@ -346,6 +354,19 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None):
         engine, who, action, values, now, rid, current=current, collaborate=collaborate
     )
     check(head == view.head, "stale_snapshot")
+    if action=="reflect":
+        refs=data["basis"]
+        check(all(directory.valid(directory.roots[k]) and not directory.inactive(
+            directory.placement(directory.roots[k])["matter"]) for k in refs),"stale_basis")
+        check(len({view.live[k].source for k in refs})==len(refs),"duplicate_source")
+    if action in ("update_memory","forget"):
+        for c in changes:
+            original=directory.roots[c.target]
+            check(original not in directory.disputed and not directory.placement(original).get("reference_for"),"disputed")
+            if c.op=="archive":
+                check(not work_revision.incoming(directory,{original}),"correction_dependency")
+                book.pin("edition",original,c.target)
+                book.put("record",original,dict(directory.placement(original),merged_with=directory.roots[data["target"]]))
     change = changes[0]
     if action in ("remember", "reflect"):
         note = change.note
@@ -389,9 +410,13 @@ def _package(engine, who, action, data, now, rid=None, *, current=None):
     """功能名：按协议版本准备申请。适用条件：已解析的写工具。
     子功能：保留旧式显式会话原流程，自动身份或新字段启用可追溯的业务目录。不适用条件：不从外部参数选择审批通道。
     """
+    guarded=False
+    if who.reason!="host" and action in ("reflect","forget","update_memory"):
+        with catalog(engine.store) as db:
+            guarded=work_review.filtered(Versions.read(db))
     if (
-        who.reason == "host"
-        or data.get("part") in ("matter",*work_people.PARTS) or "plan" in data
+        who.reason == "host" or guarded
+        or data.get("part") in ("matter",*work_people.PARTS) or "plan" in data or "merge" in data
         or {"occasion","basis"} & data.keys() and data.get("part")=="person"
         or {"matter", "related", "reason", "operation", "version", "cross"} & data.keys()
     ):
@@ -439,8 +464,15 @@ def _directory(engine, handle, params):
         records=directory.query(dict(kind="records",include_archived=True,limit="local"))["items"]
         saved=[dict(id=i,operation=change["operation"],at=book.current("arrangement",i)["at"])
                for i,change in book.items("arrangement") if not change.get("reversed")]
-        return dict(matters=rows,records=records,arrangements=saved[::-1])
-    if params.get("kind")=="people":
+        changes=[dict(id=i,operation=change["operation"],at=book.current("corrections",i)["at"],
+                      reason=book.current("corrections",i)["reason"])
+                 for i,change in book.items("corrections") if not change.get("reversed")]
+        return dict(matters=rows,records=records,arrangements=saved[::-1],corrections=changes[::-1])
+    if params.get("kind")=="history":
+        result=work_review.timeline(directory,engine,params)
+    elif params.get("kind")=="review":
+        result=work_review.review(directory,params)
+    elif params.get("kind")=="people":
         result=work_people.People(directory,archived=params.get("include_archived") is True).query(params)
     else:
         result=work_tasks.Agenda(directory,now).query(params) if params.get("kind")=="plans" else directory.query(params)
@@ -537,15 +569,16 @@ class Persona:
         if book is None:
             with catalog(self.store) as db:
                 book=Versions.read(db)
-        if not any(row.get("archived") for _,row in book.items("matter")):
+        if not work_review.filtered(book):
             return frozenset()
         d=Directory(view,assigned,None,book)
-        hidden={row.note.id for i,row in d.live.items() if d.inactive(d.placement(i)["matter"])}
+        hidden={row.note.id for i,row in d.live.items() if i in d.disputed or d.inactive(d.placement(i)["matter"])}
         while True:
             other={i for i,n in view.live.items() if n.references & hidden}
             if other<=hidden:
                 break
             hidden.update(other)
+        hidden.update(row.note.id for i,row in d.live.items() if d.placement(i).get("reference_for") in d.live)
         return frozenset(hidden)
 
     def _references(self,who=None):
@@ -618,6 +651,44 @@ class Persona:
                 labels="、".join(work_clock.BUCKETS[k]+" "+str(v)+" 项" for k,v in attention["counts"].items() if v)
                 instructions+="\n当前生效安排（仅供参考）　"+labels+"。需要续接时先查 memory_status 和 recall(kind=plans)，核对日期、原件和当前进度。"
             return dict(instructions=instructions,version=active["version"],recent=recent,attention=attention,paused=False)
+
+    def _six(self,data):
+        """功能名：打开本机人格六问。适用条件：持有人工作台中的当前实例。
+        子功能：按共同范围取材，核对明确确认和时点版本，重复提交只保存一份。不适用条件：不向 MCP 开放持有人操作，不改提示词。
+        """
+        from .kernel import self_view as six
+        from .plugins.work_self import Common
+        check(set(data)=={"action","params"},"arguments")
+        action,params=data["action"],data["params"]
+        six.validate_request(action,params)
+        with self.store.lock:
+            self._sync()
+            self._reconcile()
+            now=datetime.now(UTC)
+            view=self.engine.snapshot(Horizon(now,now))
+            with catalog(self.store) as db:
+                book=Versions.read(db)
+                active=profiles.current(book,self.store.scope.owner)
+                check(not contains_handle(db,canonical(params)),"private_value")
+                if action==six.CONFIRM:
+                    token="six."+digest(params["token"])
+                    receipt=work_receipt(db,token)
+                    if receipt:
+                        check(receipt["digest"]==digest(params),"request_conflict")
+                        return receipt
+            d=Directory(view,routes(self.store,self.store.read()),None,book)
+            board=Common(d,active,profiles.CORE,profiles.sections(active["prompt"]))
+            if action==six.READ:
+                return board.board(params.get("when",""))
+            check(board.head==params["head"],"stale_snapshot")
+            if action==six.OPTIONS:
+                return board.options(params["facet"],params["query"])
+            board.prepare(params["pin"])
+            book.receipt.update(digest=digest(params),status="confirmed")
+            with catalog(self.store,write=True) as db:
+                book.stage(db,token,"","human",now,"持有人核对人格六问关联")
+                finish(db,token,True)
+            return book.receipt
 
     def _profile(self,command,data):
         """功能名：在人类控制的工作台核对人格。适用条件：命令和输入已通过工作台校验。
@@ -694,20 +765,24 @@ class Persona:
             return profiles.propose(self.store,who,data,lambda refs:set(refs)<=allowed)
         if tool == "recall":
             if "kind" in data:
+                check(handle is not None,"conversation")
                 return _directory(self.engine,handle,data)
             check("hidden" not in data,"arguments")
             now=datetime.now(UTC)
             with catalog(self.store) as db:
                 book=Versions.read(db)
             hidden=frozenset()
-            if any(row.get("archived") for _,row in book.items("matter")):
+            if work_review.filtered(book):
                 hidden=self._hidden(self.engine.snapshot(Horizon(now,now)),routes(self.store,self.store.read()),book)
             return recall(self.engine, handle, hidden=hidden,**data)
         check(tool in WRITES, "operation")
         if tool=="remember" and data.get("part")=="plan" and "title" in data:
             data.setdefault("content",data["title"])
         request = data.pop("request_id", None)
-        planning=tool=="update_memory" and data.get("operation") in (*work_organize.OPERATIONS,*work_people.RESTORE)
+        if tool=="reflect" and not request and "basis" in data:
+            request="lesson."+digest(data)
+        organizing=tool=="update_memory" and data.get("operation") in work_revision.OPERATIONS
+        planning=organizing or tool=="update_memory" and data.get("operation") in (*work_organize.OPERATIONS,*work_people.RESTORE)
         review=data.pop("review",None) if planning else None
         if review is not None:
             check(type(review) is str and len(review)==64 and all(c in "0123456789abcdef" for c in review),"stale_snapshot")
@@ -755,7 +830,7 @@ class Persona:
             if planning:
                 # 两次工具调用共用稳定预览号，原件和业务状态一变就必须重新核对。
                 nonce_for_review=review[:32] if review else secrets.token_hex(16)
-                proposed=Route(who.sid,who.job,"work",who.name).identifier(nonce_for_review)
+                proposed=nonce_for_review if organizing else Route(who.sid,who.job,"work",who.name).identifier(nonce_for_review)
             rid,route,changes,head,book=_package(self.engine,who,tool,data,now,proposed,current=handle)
             if planning:
                 signature_for_review=digest([rid,who.sid,data,head,book.guard(),book.preview])[:32]
@@ -796,6 +871,8 @@ class Persona:
             action,area,old,updated,created=drafts.change(db,rid,who,data)
         _bound_request(who,area,rid)
         check(updated.get("area")==old.get("area"),"draft_fields")
+        if old.get("operation") in work_revision.OPERATIONS:
+            check(old.get("items")==updated.get("items"),"draft_fields")
         if old.get("part") in work_people.PARTS or old.get("operation") in work_people.RESTORE:
             check(all(old.get(k)==updated.get(k) for k in ("part","person","left","right","into","items")),"draft_fields")
         now=datetime.now(UTC)
@@ -1089,15 +1166,18 @@ class Persona:
         check({"change"}<=data.keys()<={"change","review","confirmed"} and type(data["change"]) is dict,"arguments")
         params=dict(data["change"])
         op=params.get("operation")
-        check(op in (*work_organize.OPERATIONS,*work_people.RESTORE,"rename","create"),"arguments")
+        correcting=op in work_revision.OPERATIONS
+        check(correcting or op in (*work_organize.OPERATIONS,*work_people.RESTORE,"rename","create"),"arguments")
         review=data.get("review")
         check((review is None and set(data)=={"change"}) or
               (data.get("confirmed") is True and type(review) is str and len(review)==64 and
                all(c in "0123456789abcdef" for c in review)),"stale_snapshot")
         nonce=review[:32] if review else secrets.token_hex(16)
-        rid="organize."+nonce
+        rid=("desk.review." if correcting else "organize.")+nonce
+        changes=()
         with self.store.lock:
             self._sync()
+            self._reconcile()
             check({"diary","contacts","library"}<=set(self.engine.registry.readers),"dependency_unknown")
             now=datetime.now(UTC)
             view=self.engine.snapshot(Horizon(now,now))
@@ -1105,13 +1185,24 @@ class Persona:
             with catalog(self.store) as db:
                 check(not contains_handle(db,canonical(params)),"private_value")
                 token=digest([review,params,self.store.scope.owner])
+                if correcting:
+                    previous=work_receipt(db,rid)
+                    if previous:
+                        check(previous["submission"]==token,"stale_snapshot")
+                        return dict(status="saved",id=rid,**previous)
                 done=db.execute("SELECT ref FROM decisions WHERE action=?",("desktop."+rid,)).fetchone()
                 if done:
                     check(done[0]==token,"stale_snapshot")
                     return dict(status="saved",id=rid,**work_receipt(db,rid))
                 book=Versions.read(db)
             d=Directory(view,assigned,None,book)
-            if op in work_people.RESTORE:
+            if correcting:
+                check("plan" not in params and type(params.get("pieces",[])) is list and all(
+                    type(p) is dict and "plan" not in p for p in params.get("pieces",[])),"correction_fields")
+                route=assigned[work_revision.original(d,params)]
+                changes=work_revision.Revision(d,rid,route,now).apply(params)
+                book.receipt.update(submission=token)
+            elif op in work_people.RESTORE:
                 check(text(params.get("reason"),512),"reason")
                 work_match.Match(d,rid,Route("","","common","本机记录")).apply(params)
             elif op in ("create","rename"):
@@ -1130,8 +1221,11 @@ class Persona:
             check(review==stamp,"stale_snapshot")
             with catalog(self.store,write=True) as db:
                 book.stage(db,rid,"","human",now,params.get("reason","持有人整理事项"))
-                finish(db,rid,True)
-                _audit(db,"desktop."+rid,token)
+                if not changes:
+                    finish(db,rid,True)
+                    _audit(db,"desktop."+rid,token)
+            if changes:
+                self._publish(rid,changes,view.head,now)
             return dict(status="saved",id=rid,**book.receipt)
 
     def local(self, command: str, data: dict):
@@ -1148,6 +1242,8 @@ class Persona:
             return self.dashboard()
         if command == "pending" and data.keys() <= {"since"}:
             return self.pending(**data)
+        if command=="six":
+            return self._six(data)
         if command=="agenda":
             return self._agenda_page(data)
         if command=="notifications":

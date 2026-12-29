@@ -1869,13 +1869,15 @@ async function action(a, id, continuation) {
   if (a === 'self-view' && data.self_view && !isPast()) {
     menu(false);
     const events = [...new Set(records.filter(r=>listed(r)).map(r=>r.event))];
-    if (!events.length) return notice('请先记一笔，选定六问所属的事项。');
+    if (!events.length && !data.persona) return notice('请先记一笔，选定六问所属的事项。');
     const start = [episodeView.event, selfEvent, working.event].find(k=>events.includes(k));
     const config = data.config, opened = revision;
     const { openSelf } = await import('./self-view.js');
     if (revision!==opened || !data || data.config!==config || document.querySelector('dialog[open]')) return;
     return openSelf({
-      events, start, demo:data.demo, call: (op,params,event)=>api(op,{config,event,params}),
+      events:data.persona && !on('library') ? [] : events, start, demo:data.demo, persona:!!data.persona,
+      call: (op,params,event)=>data.persona && !event ?
+        api('instance',{config,command:'six',input:{action:op,params}}) : api(op,{config,event,params}),
       finish: (event,changed)=>{ selfEvent=event; if (changed) load(); },
       create: (guide,event)=>{
         if (guide[4]==='network' && !data.network || guide[4]==='episodes' && !data.episodes)

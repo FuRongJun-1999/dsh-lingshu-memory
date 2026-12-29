@@ -20,7 +20,7 @@ from lingshu.kernel.model import check
 from lingshu.kernel.ledger import canonical
 from lingshu.persona import Persona
 from lingshu.plugins.work_organize import Dependencies, OPERATIONS
-from lingshu.plugins import work_people
+from lingshu.plugins import work_people, work_revision
 from lingshu.plugins.work_tasks import STATES, TEXT as TASK_TEXT
 
 SPAN = {"type": "string", "minLength": 1, "maxLength": 16000}
@@ -124,7 +124,8 @@ def schema(name: str, *, managed=False) -> dict:
         fields["include_draft"]={"type":"boolean","description":"只在查本聊天的一笔申请时使用。待批期间返回原稿、版本和修改顺序。"}
     if name == "recall":
         fields.update(
-            kind={"enum": ["matters", "records", "plans", "people", "history"]},
+            kind={"enum": ["matters", "records", "plans", "people", "history", "review"]},
+            at={**RID,"description":"要回看的实际时点，含时区。"},known={**RID,"description":"截至何时已登记，含时区。"},edition=RID,
             target=RID,entry={**RID,"description":"已按卡号查到的经历或关联编号，展开其来源正文。"},
             matter=RID,
             descendants={"type":"boolean"}, include_archived={"type":"boolean"},
@@ -148,7 +149,7 @@ def schema(name: str, *, managed=False) -> dict:
     if name=="reflect":
         fields.update(kind={"enum":["persona"]},impact={**SPAN,"maxLength":1024})
     if name == "update_memory":
-        fields.update(operation={"enum": ["rename","draft","progress",*OPERATIONS,*work_people.EDITS,*work_people.RESTORE]}, name=RID, version=RID,
+        fields.update(operation={"enum": ["rename","draft","progress",*OPERATIONS,*work_people.EDITS,*work_people.RESTORE,*work_revision.OPERATIONS]}, name=RID, version=RID,
             matter=RID,into=RID,related={"type":"array","items":RID,"maxItems":16},items={"type":"array","items":RID,"maxItems":100},
             include_dependencies={"type":"boolean"},review=RID,parent={"type":["string","null"]},
             aliases={"type":"array","items":RID,"maxItems":24},
@@ -162,7 +163,12 @@ def schema(name: str, *, managed=False) -> dict:
         fields["basis"]={"type":"array","items":RID,"minItems":1,"maxItems":8,"uniqueItems":True,
                          "description":"已保存且可见的来源原件版号。"}
     if name=="update_memory":
-        fields.update(caption={"type":"string","maxLength":64},correction={"type":"boolean"})
+        fields.update(caption={"type":"string","maxLength":64},correction={"type":"boolean"},
+                      part={"enum":["diary","library","plan","contacts"]},effective=RID,
+                      pieces={"type":"array","minItems":2,"maxItems":8,"items":{"type":"object",
+                              "properties":{"title":RID,"content":SPAN,"part":{"enum":["diary","library","plan","contacts"]},
+                                            "plan":plan_schema()},
+                              "required":["part","title","content"],"additionalProperties":False}})
     if name=="forget":
         fields.update(operation={"enum":["cancel",*work_people.WITHDRAW]},version=RID)
     if name in ("remember", "update_memory", "reflect", "forget"):
@@ -212,9 +218,14 @@ def description(name: str, required: list[str], *, managed=False) -> str:
                  "推断另传 statement，明确冲突传 conflicts 关联号。关系用 part=relation、left、right 两个卡号、label、origin、basis。")
         text += " 可传主事项 matter 和关联事项编号 related。新建事项用 part=matter 和 name，可传 parent 上级编号、aliases 别名。同名分建用 separate=true。"
     elif name == "recall":
+        text += " 先查 kind=review 找可整理、需核对和争议材料，带 target 从原件查对。历史回看用 kind=history、target 加 at 发生时点、known 登记时点（带时区），或只指定 edition 版号。"
         text += " 人物卡用 kind=people 和 query 查候选，核对编号和备注，再传 target 查看资料、关系与经历，另传 entry 展开对应原件。"
         text += " 关键词用 query。目录用 kind=matters、records、plans、people。用 author 聊天标记筛选已保存的成果。按编号查历史用 kind=history 和 target。"
     elif name == "update_memory":
+        text += (" 原来记错用 correct，现实变化用 change 和可选 effective 生效时点，均传 content。"
+                 "改分类用 reclassify 和 part，拆用途用 split_record 和 pieces。重复归档用 deduplicate 和 items。"
+                 "不再适用用 expire。明确反证才用 dispute 和 items，普通同题差异仅查证。"
+                 "这些整理均需 target 和 reason，先预览再提交。撤销整理用 undo_correction 和 correction_id 作为 target。")
         text += (" 改卡用 edit_person、卡号 target 和 name、caption 或 aliases，改错加 correction。"
                  "订正或登记关系变化用 correct_relation 或 change_relation、target、basis、label，结束用 end_relation。"
                  "合并人物用 merge_people、拆分用 split_person 和 items 关联号，均指定 target 原卡、into 目标卡、basis。"
@@ -457,6 +468,17 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                     "person_occasion":"偶然提及只保留原件。明确要求、长期互动、重要合作或承诺才建立独立卡。",
                     "duplicate_relation":"已有相同关系，请打开人物卡核对。",
                     "duplicate_item":"这条材料已关联，请勿重复登记。",
+                }[str(exc)]
+            if str(exc) in ("correction_fields","correction_dependency","correction_undo","duplicate_basis","duplicate_source","effective_time","disputed","time"):
+                data["hint"]={
+                    "correction_fields":"没有改动。请核对原件、用途和原因。拆分需要 2 至 8 份不同的题文和类别。",
+                    "correction_dependency":"原件仍被任务、验收或其他资料使用。请先检查关联，或保留原件用 split_record 拆出新用途。本次未改动。",
+                    "correction_undo":"整理后有其他变动，不能覆盖。请先查原件的历史及当前归属，再决定如何处理。",
+                    "duplicate_basis":"仅能整理同一事项、类别且内容相同或同源的重复材料。请先核对来源。",
+                    "duplicate_source":"不同用途指向同一来源，请保留一份确切依据，不能重复计证。",
+                    "effective_time":"生效时间须晚于原记载且不晚于现在。记错时用 correct，保留原时间。",
+                    "time":"请填写包含时区的有效日期和时间，历史时点不能晚于现在。",
+                    "disputed":"该记录有争议或正在作为旧版依据，请打开历史与整理记录核对。"
                 }[str(exc)]
             if str(exc) == "person_fields":
                 if "name" not in args:

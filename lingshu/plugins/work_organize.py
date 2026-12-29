@@ -6,7 +6,7 @@ from ..kernel import Rejected
 from ..kernel.ledger import digest
 from ..kernel.model import check, key
 from .work_catalog import normalized, strings
-from .work_sources import scope
+from .work_sources import scope,self_pins
 
 OPERATIONS = {
     "reparent": {"parent"},
@@ -154,6 +154,7 @@ class Organizer:
         self.handled.update(items if bulk else all_items)
         self.extra.update(external | (missing if bulk else set()))
         proof(d, all_items | external, controls)
+        self_pins(d,all_items|external|controls)
         if controls or external or missing:
             self.book.preview.append(
                 f"关联核对涉及 {len(missing)} 项同组资料、{len(controls)} 份排期或验收登记、{len(external)} 项其他来源。原件编号和依据保留。"

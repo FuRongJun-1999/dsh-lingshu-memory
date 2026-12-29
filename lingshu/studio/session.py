@@ -257,8 +257,8 @@ class Session:
             "event_example": next_phase,
             "experience": not self.paused and "library" in self.enabled
             and {"retrospect", "nomination"} <= set(self.catalog.readers["library"].kinds),
-            "self_view": not self.paused and "library" in self.enabled
-            and "self_pin" in self.catalog.readers["library"].kinds,
+            "self_view": not self.paused and (self.persona is not None or "library" in self.enabled
+            and "self_pin" in self.catalog.readers["library"].kinds),
             "paused": self.paused,
             "chat_level": self.chat_level,
             "chat_limits": dict(BUDGETS),

@@ -52,11 +52,11 @@ function personDraft(d) {
 }
 
 const labels = {
-  occasion:'建卡原因',person:'人物卡',left:'发起方',right:'另一方',topic:'主题',role:'参与角色',statement:'说明',origin:'来源',
+  pieces:'各项用途',effective:'生效时间',occasion:'建卡原因',person:'人物卡',left:'发起方',right:'另一方',topic:'主题',role:'参与角色',statement:'说明',origin:'来源',
   conflicts:'有矛盾的资料',correction:'更正原记载',commitment:'涉及承诺',symmetric:'双向关系',label:'关系',into:'归入',items:'选中条目',
   title:'标题',content:'正文',name:'名称',caption:'备注',area:'范围',part:'分类',matter:'主要事项',
   related:'关联事项',reason:'修改原因',condition:'适用条件',basis:'依据',cross:'涉及其他工作身份',
-  source_date:'资料日期',target:'原件',operation:'操作',aliases:'别名',merge:'合并撤回',
+  source_date:'资料日期',target:'原件',operation:'操作',aliases:'别名',merge:'合并归档',
   version:'所见版本',parent:'上一级',priority:'优先级',assignee:'负责人',date:'日期',
   plan:'计划',state:'状态',at:'登记时间',done:'已完成数量',total:'总量',unit:'单位',estimate:'估计百分比',owner:'负责人',
   urgent:'紧急',important:'重要',day:'计划日',time:'计划时间',purpose:'目标',wait:'等待条件',blocker:'阻碍',note:'进展说明',
@@ -66,6 +66,8 @@ const labels = {
 const changes = {rename:'改名',move:'移动',restore:'恢复',merge:'合并',split:'拆分',archive:'归档',
   todo:'待办',active:'进行中',waiting:'等待中',blocked:'受阻',paused:'暂停',review:'待验收',done:'已完成',cancelled:'已取消',
   draft:'修订申请',progress:'更新任务',cancel:'取消任务',accept:'核对验收',person:'人物卡',matter:'事项',
+  correct:'订正原记载',change:'登记现实变化',reclassify:'订正分类',split_record:'拆出多种用途',
+  deduplicate:'归并重复项',expire:'归档过期资料',dispute:'登记反证',undo_correction:'撤销整理',
   explicit:'明确要求',long_term:'长期互动',cooperation:'重要合作',commitment:'存在承诺',
   self_report:'本人自述',user:'用户提供',observed:'实际观察',third_party:'第三方转述',inference:'AI 推断',
   merge_people:'合并人物',split_person:'调整资料归属',undo_people:'撤销人物整理',edit_person:'修改人物卡',relation:'登记关系',
@@ -177,7 +179,7 @@ function card(row,n) {
         <textarea name="content" aria-label="修改正文" maxlength="16000"></textarea>
         ${editActions()}
       </details>`}
-    ${d.merge ? `<p>合并后将同时撤回下列 ${d.merge.length} 条旧笔记。原件和历史仍保留。</p>` : ''}
+    ${d.merge ? `<p>合并后将同时归档下列 ${d.merge.length} 条旧笔记。原件和历史仍保留。</p>` : ''}
     <div data-sources></div>
     ${priorDrafts(row)}
     <div class="pr-actions"><button class="btn primary" data-v4="accept">批准</button>

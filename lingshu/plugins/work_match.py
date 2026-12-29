@@ -7,6 +7,7 @@ from ..kernel.model import check, key
 from .contact_records import Relation
 from .work_catalog import strings
 from .work_people import fields
+from .work_sources import self_pins
 from .work_people_change import COMMON, Changes
 
 
@@ -26,6 +27,7 @@ class Match(Changes):
             ),
             "person_target",
         )
+        self_pins(d,families)
         cards = []
         for i in sorted(families):
             b.pin("person", i, p.version(i))

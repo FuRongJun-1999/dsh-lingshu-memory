@@ -136,7 +136,10 @@ class Board:
         # 助手的待办表示要做的事。允许排期和继续工作，但不改变原件完整性或事实可用性。
         self.ready.update(k for k,n in self.notes.items() if
             n.kind=="goal" and n.role=="normal" and not n.complete and
-            k.startswith("ai.") and n.source==k and n.root and not n.against
+            ((k.startswith("ai.") and n.source==k and n.root) or
+              (k.startswith("piece.") and (n.root or n.paths and all(
+                ref in view.live and ref not in view.disputes and not view.editions[ref].archived
+                for ref in n.references)))) and not n.against
             and not n.archive_only and k not in view.disputes)
         for k, (row, p, _) in self.plans.items():
             if k not in self.notes:

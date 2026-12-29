@@ -114,7 +114,7 @@ dialog.sq {
   .sq-card, .sq-entry, .sq-tip { padding: 14px 16px; }
   .sq-snippet { min-height: 0; margin-bottom: 12px; }
   .sq-row label:first-child, .sq-scope { flex: 1 0 100%; }
-  .sq-row label { flex: 1; white-space: nowrap; }
+  .sq-row label { flex: 1 0 100%; white-space: nowrap; }
   .sq-row input:not([type=checkbox]) { width: 100%; flex: 1; }
   .sq-proof time { margin-left: 0; }
   .vm .vm-top .sq-start { padding: 7px 10px; }

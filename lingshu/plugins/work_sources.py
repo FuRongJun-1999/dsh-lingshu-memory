@@ -153,6 +153,24 @@ def collect(directory):
             d.refs[item].update(d.roots.get(k, k) for k in meta["depends"])
 
 
+def self_pins(d,items):
+    """功能名：核对人格六问依赖。适用条件：事项整理、人物归属和记忆修订前。
+    子功能：只返回所选范围的影响数量和所见版本，不传正文。不适用条件：不能替持有人更换依据。
+    """
+    selected=set(items)
+    pins=[]
+    for token,values in d.book.items("six"):
+        if selected.intersection(values["refs"]):
+            pins.append(d.book.current("six",token)["version"])
+    if pins:
+        from ..kernel.ledger import digest
+        d.book.pin("personal",digest(sorted(selected)),digest(sorted(pins)))
+        message=f"涉及人格六问的 {len(pins)} 条已选依据，原版失效时须重新核对。不会改写人格。"
+        if message not in d.book.preview:
+            d.book.preview.append(message)
+    return bool(pins)
+
+
 def scope(directory, selected):
     """功能名：查明移动所需的相关项。适用条件：已经筛选的可读编号集合。
     子功能：展开同一事项内的原件、人物关系、经历、计划和核对依据，区分只需跟随的控制记录。
