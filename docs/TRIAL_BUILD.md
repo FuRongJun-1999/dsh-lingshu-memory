@@ -48,7 +48,7 @@ python -I -X utf8 -B scripts/trial_release.py build ../candidate-windows --local
 
 ## 本次草稿的独立联验程序
 
-以下步骤只面向维护者，适用于 [工程 PR #307](https://github.com/FuRongJun-1999/dsh-lingshu-memory/pull/307)。公开的 1.0.10 pack-3 未更新。交付构建在写清单前检查 GUI 和 MCP 的冻结入口。程序保留只读的资源和内存练习自检。所有模拟点击、确认和临时写库联验只由单独构建的测试程序执行。该程序不能放进交付目录、安装包、发布素材或普通用户的接入配置。
+以下步骤只面向维护者，适用于[工程 PR #307](https://github.com/FuRongJun-1999/dsh-lingshu-memory/pull/307) 合入后的候选。公开的 1.0.10 pack-3 未更新。交付构建在写清单前检查 GUI 和 MCP 的冻结入口。程序保留只读的资源和内存练习自检。所有模拟点击、确认和临时写库联验只由单独构建的测试程序执行。该程序不能放进交付目录、安装包、发布素材或普通用户的接入配置。
 
 在独立 Windows 构建环境中，先核对本轮 ZIP 和对应检出。用新的空目录解压。以下 PowerShell 示例假设解压目录位于 `../unpacked`，验收程序放在同级的 `../validation`。测试进程还要具备 Playwright、Chromium、MCP 和 PyInstaller。单独构建程序与交付件必须来自同一份源码。
 
@@ -58,6 +58,8 @@ python -B -X utf8 -m scripts.v4_qa_build $bundle ../validation
 $env:LINGSHU_QA_DRIVER = (Resolve-Path ../validation/lingshu-qa/lingshu-qa.exe).Path
 python -B -X utf8 -m scripts.v4_installed $bundle
 python -B -X utf8 -m scripts.v4_safety_dsh $node $dsh --bundle $bundle
+python -B -X utf8 -m scripts.v4_daily_dsh $node $dsh --bundle $bundle
+python -B -X utf8 -m scripts.v4_daily_browser $node $dsh --bundle $bundle
 ```
 
 `$node` 与 `$dsh` 指向已核实的本机 Node 程序和对应 DSH 目录。只有联验脚本读取上述测试程序位置，传给产品的隔离环境不带它。工作台按钮由独立冻结的同源启动器驱动，配置指向交付目录中的实际 MCP。真实桌面程序另验安装检查、只读自检和旧参数拒绝。测试不能替代使用者亲自双击和审阅确认框。

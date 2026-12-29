@@ -139,12 +139,12 @@ def extended(page, chat, checkpoint, sample):
 
 def daily(page, chat):
     """功能名：让 DSH 真实聊天执行申请修正和建卡。适用条件：解压包首次接入已通过，仍为人类批准。
-    子功能：用实际申请号取消错放项，检查只批准正确项，随后创建卡并点击回执。
+    子功能：对照聊天标记，凭申请号取消错放项，跨窗口查回原件并验证回执隔离，随后建卡。
     不适用条件：协议使用固定应答，不测模型能否自行辨别用户意图。
     """
     def adjust(results):
         """功能名：在同一聊天修正位置。适用条件：顺序执行本次的合成请求。
-        子功能：绑定会话和申请号，等取消回执后再提。不适用条件：不自行审批。
+        子功能：绑定会话和申请号，分别查待批和取消回执，再提交正确申请。不适用条件：不自行审批。
         """
         if not results:
             return "memory_status", {}
@@ -157,27 +157,39 @@ def daily(page, chat):
             return "remember", dict(note, area="common", request_id="wrong")
         if len(results) == 3:
             assert results[2]["status"] == "pending"
-            return "forget", dict(conversation=who, target=results[2]["id"], pending_only=True)
+            return "memory_status", dict(conversation=who, receipt=results[2]["id"])
         if len(results) == 4:
-            assert results[3] == dict(status="cancelled", id=results[2]["id"])
+            expected = dict(id=results[2]["id"], action="remember", status="pending", can_cancel=True)
+            assert results[3]["receipt"] == expected
+            return "forget", dict(conversation=who, target=results[2]["id"], pending_only=True)
+        if len(results) == 5:
+            assert results[4] == dict(status="cancelled", id=results[2]["id"])
+            return "memory_status", dict(conversation=who, request_id="wrong")
+        if len(results) == 6:
+            expected = dict(id=results[2]["id"], action="remember", status="cancelled", can_cancel=False)
+            assert results[5]["receipt"] == expected
             return "remember", dict(note, area="work", request_id="right")
-        assert results[4]["status"] == "pending" and results[4]["id"] != results[2]["id"]
+        assert results[6]["status"] == "pending" and results[6]["id"] != results[2]["id"]
         return None, "已取消旧申请，请核对工作范围的新申请。"
 
     def create(results):
         """功能名：续接任务并新建卡片。适用条件：主持人已经批准正确位置的申请。
-        子功能：确认实际保存位置，传递三个建卡字段。不适用条件：不假定审批结果。
+        子功能：同一工作换聊天可查原件，不能查上个聊天的申请回执。传递三个建卡字段。不适用条件：不假定审批结果。
         """
         if not results:
             return "identity", dict(task="书籍修补", resume=True)
         who = results[0]["conversation"]
         if len(results) == 1:
-            return "recall", dict(conversation=who, query="签到约定")
+            assert results[0]["chat_code"] != receipts[1]["chat_code"]
+            return "memory_status", dict(conversation=who, receipt=corrected["id"])
         if len(results) == 2:
-            item, = results[1]["items"]
-            assert item["area"] == "work" and item["match"] == "literal" and item["id"] == receipts[4]["id"]
+            assert results[1]["receipt"] == {"status": "unknown"}
+            return "recall", dict(conversation=who, query="签到约定")
+        if len(results) == 3:
+            item, = results[2]["items"]
+            assert item["area"] == "work" and item["match"] == "literal" and item["id"] == corrected["id"]
             return "remember", dict(conversation=who, part="person", name="沈青", caption="古籍修复师", aliases=["青师傅"])
-        assert results[2]["part"] == "person" and results[2]["status"] == "pending"
+        assert results[3]["part"] == "person" and results[3]["status"] == "pending"
         return None, "人物卡已提交，等待批准。"
 
     cards = page.locator(".pr-card")
@@ -185,17 +197,21 @@ def daily(page, chat):
     expect(page.locator(".pr-empty")).to_be_visible()
     _, receipts = chat("模拟签到约定放错位置，取消共同申请后只提交到书籍修补。", adjust)
     expect(cards).to_have_count(1)
-    expect(cards).to_have_attribute("data-row", receipts[4]["id"])
+    corrected = receipts[-1]
+    expect(cards).to_have_attribute("data-row", corrected["id"])
+    expect(cards.locator(".pr-chat-code")).to_contain_text(receipts[1]["chat_code"])
     expect(cards).to_contain_text("书籍修补 · 工作")
     cards.locator("[data-v4=accept]").click()
     expect(cards).to_have_count(0)
-    chat("继续书籍修补，核对签到约定。请新建人物卡沈青，备注古籍修复师，别名青师傅。", create)
+    _, creation = chat("继续书籍修补，核对签到约定。请新建人物卡沈青，备注古籍修复师，别名青师傅。", create)
     expect(cards).to_have_count(1)
+    expect(cards.locator(".pr-chat-code")).to_contain_text(creation[0]["chat_code"])
     expect(cards).to_contain_text("将新建人物卡")
     cards.locator("[data-v4=accept]").click()
     page.get_by_role("button", name="查看人物卡 · 沈青", exact=True).click()
     expect(page.locator("#net-inspector h2")).to_have_text("沈青")
     expect(page.locator("#net-inspector")).to_contain_text("青师傅")
+    print("PASS DSH chat #303 #306 matching labels, pending and cancelled receipts, no access from another chat")
     print("PASS DSH chat #1179 only corrected proposal approved, #1178 actual card, #308 status and literal label")
 
 
