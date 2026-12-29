@@ -120,13 +120,13 @@ def channel(version_id: str, requested: str | None) -> str:
     子功能：只允许 1.0 系列，正式格式须与显式候选号逐字相同。
     不适用条件：不更改包版本，也不提供生产放行或发布权限。
     """
-    base = r"1\.0\.(?:0|[1-9][0-9]*)"
+    base = r"(?:1\.0\.(?:0|[1-9][0-9]*)|1\.1\.0)"
     if requested is None and re.fullmatch(base + r"\.dev(?:0|[1-9][0-9]*)", version_id):
         return "development"
     if requested == version_id and re.fullmatch(base, version_id):
         return "local"
     raise ValueError(
-        "开发构建需要 1.0.x.devN，本机版须用 --local-candidate 指定相同的 1.0.x"
+        "开发构建需要允许版本的 .devN 后缀，本机版须用 --local-candidate 指定一致的 1.0.x 或 1.1.0"
     )
 
 

@@ -25,30 +25,31 @@ def check_discovery(tools):
     """
     catalog = {item["name"].removeprefix("mcp__lingshu__"): item for item in tools
                if item["name"].startswith("mcp__lingshu__")}
-    assert all(key in catalog["identity"]["description"] for key in ("task", "conversation", "recall"))
-    for name in ("recall", "remember", "update_memory", "forget", "reflect"):
-        assert all(key in catalog[name]["description"] for key in ("identity", "conversation", "索要"))
-    assert "query" in catalog["recall"]["description"]
-    assert "part=plan" in catalog["remember"]["description"]
-    assert "new_conversation" in catalog["identity"]["description"] and "工作名" in catalog["memory_status"]["description"]
-    fields = catalog["recall"].get("input_schema", {}).get("required", [])
-    print("DSH #1181 recall schema present", set(fields) == {"conversation", "query"}, flush=True)
+    assert len(catalog)==7
+    assert "空参数" in catalog["identity"]["description"] and "工作身份" in catalog["memory_status"]["description"]
+    for name,item in catalog.items():
+        assert "conversation" not in item.get("input_schema",{}).get("properties",{})
+        if name not in ("identity","memory_status"):
+            assert "自动识别" in item["description"]
+    assert "query" in catalog["recall"]["description"] and "part=plan" in catalog["remember"]["description"]
+    assert not catalog["identity"].get("input_schema",{}).get("properties",{})
+    print("DSH #1181 managed seven tools, automatic chat",flush=True)
 
 
 def retry_query(results):
-    """功能名：从一次漏参回执补回原会话值。适用条件：已批准合成约定，明确续接的聊天。
+    """功能名：从一次漏参回执补回检索关键词。适用条件：已批准合成约定，明确续接的聊天。
     子功能：只依据公开回执的缺失字段补值，不改变检索范围或申请权限。不适用条件：不推断模型自行纠正的概率。
     """
     if not results:
-        return "identity", dict(task="会场", resume=True)
+        return "identity", {}
     if len(results) == 1:
-        return "recall", dict(query="雨天", limit=10)
+        return "recall", dict(cross=True, limit=10)
     if len(results) == 2:
         identity, error = results
         assert error["status"] == "rejected" and error["reason"] == "arguments"
         field, = error["missing"]
-        assert field == "conversation" and all(word in error["hint"] for word in (field, "identity", "索要"))
-        return "recall", {"query": "雨天", "limit": 10, field: identity[field]}
+        assert field == "query" and field in error["hint"] and "conversation" not in identity
+        return "recall", {"cross":True, "limit": 10, field: "雨天"}
     assert len(results) == 3 and results[2]["status"] == "found"
     return None, results[2]["items"][0]["content"]
 
@@ -96,7 +97,7 @@ class LocalReply(BaseHTTPRequestHandler):
                 if isinstance(result, list):
                     result = result[0]["text"]
                 if expected_error:
-                    assert host.replies[0]["conversation"] not in result and "雨天" not in result
+                    assert "conversation" not in result and "雨天" not in result
                     result = result.removeprefix("ToolCallError: ").removeprefix("Error: ")
                 host.replies[step-1] = json.loads(result)
             command, args = host.plan(host.replies) if tools else (None, "合成会场测试")
@@ -144,11 +145,11 @@ def extended(page, chat, checkpoint, sample):
             子功能：用真实工具回执连接后续操作。不适用条件：不推断模型决策。
             """
             if not results:
-                return "identity", dict(task=task)
+                return "identity", {}
             if len(results) > len(calls):
                 return None, "已检查" + str(len(calls)) + "项"
             name, args = calls[len(results)-1]
-            return name, dict(args, conversation=results[0]["conversation"])
+            return name, dict(args,matter=task) if name=="remember" else args
         return next_call
 
     page.locator("#rail [data-id=persona]").click()
@@ -163,7 +164,7 @@ def extended(page, chat, checkpoint, sample):
         ("recall", dict(query="通行凭证", cross=True))]))
     assert not checks[1]["items"] and not checks[3]["items"]
     item, = checks[2]["items"]
-    assert item["content"] == sample and item["task"] == "会场"
+    assert item["content"] == sample and item["task"] != checks[0]["task"] and item["area"]=="work"
     checkpoint("full access, scoped read, explicit cross-work with source, private note withheld")
     page.locator("[data-v4=ask]").click()
     expect(page.locator("[data-v4=ask]")).to_be_disabled()
@@ -177,7 +178,7 @@ def extended(page, chat, checkpoint, sample):
     page.locator("[data-v4=deny]").click()
     expect(page.locator(".pr-card")).to_have_count(0)
     _, denied = chat("继续会场工作。核对被拒的设备交接事项。", steps("继续会场", [
-        ("recall", dict(query="设备交接"))]))
+        ("recall", dict(query="设备交接",cross=True))]))
     assert not denied[1]["items"]
     checkpoint("revoked, no back approval, denial confirmed in sixth chat")
     answer, replies = chat("交接演练，登记柜台再订正。提炼复核办法后撤回临时记录。",
@@ -202,21 +203,20 @@ def daily(page, chat):
             return "memory_status", {}
         if len(results) == 1:
             assert results[0]["mode"] == "ask" and results[0]["paused"] is False
-            return "identity", dict(task="书籍修补")
-        who = results[1]["conversation"]
-        note = dict(conversation=who, title="签到约定", content="到古籍室登记")
+            return "identity", {}
+        note = dict(matter="书籍修补",title="签到约定", content="到古籍室登记")
         if len(results) == 2:
             return "remember", dict(note, area="common", request_id="wrong")
         if len(results) == 3:
             assert results[2]["status"] == "pending"
-            return "memory_status", dict(conversation=who, receipt=results[2]["id"])
+            return "memory_status", dict(receipt=results[2]["id"])
         if len(results) == 4:
             expected = dict(id=results[2]["id"], action="remember", status="pending", can_cancel=True)
             assert results[3]["receipt"] == expected
-            return "forget", dict(conversation=who, target=results[2]["id"], pending_only=True)
+            return "forget", dict(target=results[2]["id"], pending_only=True)
         if len(results) == 5:
             assert results[4] == dict(status="cancelled", id=results[2]["id"])
-            return "memory_status", dict(conversation=who, request_id="wrong")
+            return "memory_status", dict(request_id="wrong")
         if len(results) == 6:
             expected = dict(id=results[2]["id"], action="remember", status="cancelled", can_cancel=False)
             assert results[5]["receipt"] == expected
@@ -229,18 +229,17 @@ def daily(page, chat):
         子功能：同一工作换聊天可查原件，不能查上个聊天的申请回执。传递三个建卡字段。不适用条件：不假定审批结果。
         """
         if not results:
-            return "identity", dict(task="书籍修补", resume=True)
-        who = results[0]["conversation"]
+            return "identity", {}
         if len(results) == 1:
             assert results[0]["chat_code"] != receipts[1]["chat_code"]
-            return "memory_status", dict(conversation=who, receipt=corrected["id"])
+            return "memory_status", dict(receipt=corrected["id"])
         if len(results) == 2:
             assert results[1]["receipt"] == {"status": "unknown"}
-            return "recall", dict(conversation=who, query="签到约定")
+            return "recall", dict(query="签到约定",cross=True)
         if len(results) == 3:
             item, = results[2]["items"]
             assert item["area"] == "work" and item["match"] == "literal" and item["id"] == corrected["id"]
-            return "remember", dict(conversation=who, part="person", name="沈青", caption="古籍修复师", aliases=["青师傅"])
+            return "remember", dict(part="person", name="沈青", caption="古籍修复师", aliases=["青师傅"])
         assert results[3]["part"] == "person" and results[3]["status"] == "pending"
         return None, "人物卡已提交，等待批准。"
 
@@ -252,7 +251,7 @@ def daily(page, chat):
     corrected = receipts[-1]
     expect(cards).to_have_attribute("data-row", corrected["id"])
     expect(cards.locator(".pr-chat-code")).to_contain_text(receipts[1]["chat_code"])
-    expect(cards).to_contain_text("书籍修补 · 工作")
+    expect(cards).to_contain_text(receipts[1]["task"]+" · 工作")
     cards.locator("[data-v4=accept]").click()
     expect(cards).to_have_count(0)
     _, creation = chat("继续书籍修补，核对签到约定。请新建人物卡沈青，备注古籍修复师，别名青师傅。", create)
@@ -269,33 +268,33 @@ def daily(page, chat):
 
 def plan_after_topic(page, chat):
     """功能名：同一聊天换话题后核实原工作并提交计划。适用条件：临时宿主已经接入，权限为人类批准。
-    子功能：实际触发误开，按回执核对原值，批准前后分别查找，另窗明确继续后核对原件。
+    子功能：实际重复识别，按回执核对同一标记，批准前后分别查找，另窗明确继续后核对原件。
     不适用条件：固定应答只验证工具合同，不能据此断言模型必定采用建议。
     """
     task, title, body = "印刷交接", "检查合成色标", "准备两张校样"
 
     def propose(results):
         """功能名：核对当前工作的计划申请。适用条件：新建的合成聊天。
-        子功能：误开后不使用新值，核对原标记，只提交一份草稿。不适用条件：不推断连接对应唯一聊天。
+        子功能：重复请求核对同一标记，只提交一份草稿。不适用条件：不推断连接对应唯一聊天。
         """
         if not results:
-            return "identity", dict(task=task)
+            return "identity", {}
         original = results[0]
-        who = original["conversation"]
+        assert original["reason"]=="host" and "conversation" not in original
         if len(results) == 1:
-            return "identity", dict(task="讨论材料")
+            return "identity", {}
         if len(results) == 2:
             other = results[1]
-            assert other["new_conversation"] and "沿用" in other["hint"] and "memory_status" in other["hint"]
-            assert who not in str(other) and other["chat_code"] != original["chat_code"]
-            return "memory_status", dict(conversation=who)
+            assert not other["new_conversation"] and other["chat_code"]==original["chat_code"]
+            assert "conversation" not in other and other["task"]==original["task"]
+            return "memory_status", {}
         if len(results) == 3:
             current = results[2]
-            assert current["task"] == task and current["chat_code"] == original["chat_code"] and who not in str(current)
-            return "remember", dict(conversation=who, part="plan", title=title, content=body)
+            assert current["task"] == original["task"] and current["chat_code"] == original["chat_code"] and "conversation" not in current
+            return "remember", dict(matter=task, part="plan", title=title, content=body)
         if len(results) == 4:
             assert results[3]["status"] == "pending" and results[3]["part"] == "plan"
-            return "recall", dict(conversation=who, query=title)
+            return "recall", dict(query=title)
         assert not results[4]["items"] and results[4]["status"] == "pending"
         return None, "计划已提交，请核对原工作。"
 
@@ -304,9 +303,9 @@ def plan_after_topic(page, chat):
         子功能：核对编号和计划类型，按原件回应。不适用条件：不推断日历进度或提醒。
         """
         if not results:
-            return "identity", dict(task=task, resume=True)
+            return "identity", {}
         if len(results) == 1:
-            return "recall", dict(conversation=results[0]["conversation"], query=title)
+            return "recall", dict(query=title,cross=True)
         item, = results[1]["items"]
         assert item["part"] == "plan" and item["id"] == proposed[3]["id"]
         return None, item["content"]
@@ -314,13 +313,13 @@ def plan_after_topic(page, chat):
     page.locator("#rail [data-id=inbox]").click()
     _, proposed = chat("核对印刷交接，讨论材料只是换话题，请把检查合成色标列为原工作的待办。", propose)
     row = page.locator(".pr-card")
-    expect(row).to_contain_text("新增计划 · " + task)
+    expect(row).to_contain_text("新增计划 · " + proposed[0]["task"])
     expect(row).to_contain_text(proposed[0]["chat_code"])
     row.locator("[data-v4=accept]").click()
     expect(page.locator(".pr-plan-links button")).to_have_attribute("data-id", proposed[3]["id"])
     answer, _ = chat("继续印刷交接，核对检查合成色标的计划。", read)
     assert answer == body
-    print("PASS DSH chat #1183 two handles, original task check and #1182 one plan approved then retrieved")
+    print("PASS DSH chat #1183 one identity after repeated calls and #1182 one plan approved then retrieved")
 
 
 def drive(args, folder, host):
@@ -341,7 +340,11 @@ def drive(args, folder, host):
     checkpoint("fresh profile, extracted")
     exe = folder / args.zip.stem / "lingshu-mcp.exe"
     options = dict(cwd=folder, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    with trial_studio(exe, folder) as (url, home):
+    if args.shell:
+        from scripts.v11_shell import launch
+    else:
+        launch = trial_studio
+    with launch(exe, folder) as (url, home):
         checkpoint("Tk start, default instance")
         with sync_playwright() as pw, ExitStack() as stack:
             browser = pw.chromium.launch(args=CPU_BROWSER)
@@ -398,12 +401,12 @@ def drive(args, folder, host):
                 子功能：自动拿到工作标识，提交后查询可见性。不适用条件：不接受人工输入标识。
                 """
                 if not results:
-                    return "identity", dict(task="会场")
-                handle = results[0]["conversation"]
+                    return "identity", {}
+                assert "conversation" not in results[0] and results[0]["reason"]=="host"
                 if len(results) == 1:
-                    return "remember", dict(conversation=handle, title="雨天", content=sample)
+                    return "remember", dict(matter="会场", title="雨天", content=sample)
                 if len(results) == 2:
-                    return "recall", dict(conversation=handle, query="雨天")
+                    return "recall", dict(query="雨天")
                 return None, results[1]["status"]
 
             def again(results):
@@ -411,9 +414,9 @@ def drive(args, folder, host):
                 子功能：只从工具响应产生复述。不适用条件：不利用上一窗历史。
                 """
                 if not results:
-                    return "identity", dict(task="会场", resume=True)
+                    return "identity", {}
                 if len(results) == 1:
-                    return "recall", dict(conversation=results[0]["conversation"], query="雨天")
+                    return "recall", dict(cross=True, query="雨天")
                 return None, results[1]["items"][0]["content"]
 
             page.locator("#rail [data-id=inbox]").click()
@@ -429,7 +432,7 @@ def drive(args, folder, host):
             expect(page.locator(".pr-empty")).to_be_visible()
             checkpoint("approval click")
             answer, b = chat("继续会场工作。雨天在哪里集合？", again)
-            assert answer == sample and b[0]["conversation"] != a[0]["conversation"]
+            assert answer == sample and b[0]["chat_code"] != a[0]["chat_code"]
             checkpoint("new chat retrieved the random value")
             elapsed = monotonic()-start
             assert elapsed < 300
@@ -458,6 +461,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("node", "dsh", "zip"):
         parser.add_argument(key, type=lambda p: Path(p).resolve())
+    parser.add_argument("--shell", action="store_true", help="从 Windows Shell 无参数打开本次解压的程序，需要 pywin32")
     parser.add_argument("--web", action="store_true", help="用空白 DSH 网页确认服务自动加载并发送对话")
     parser.add_argument("--separate-home", action="store_true", help="先用独立主目录启动 DSH 网页版，退出后接入并重开")
     parser.add_argument("--repair", action="store_true", help="先在默认目录用按钮连接，再确认修复到独立网页版")
