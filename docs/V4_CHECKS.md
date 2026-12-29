@@ -1,5 +1,9 @@
 # V4 逐项实测与接续
 
+## 1.1.0 开发验收
+
+[任务树](V4_ISSUE_TASKS.md) · [决定](V4_PRODUCT_DECISIONS.md) · [回归](V4_REGRESSION.md)。只接受本轮带 R 编号的实测记录。下方 P 编号对应旧版候选。
+
 ## P2.2 P2.3 P5.2 P5.3 · [门户 #1183](https://github.com/FuRongJun-1999/dsh-memory/issues/1183) 一个窗口误开多个会话
 
 - 版本环境　2026-12-29。Windows 便携包正式 1.0.10 与前一候选 `a0930472` 对照源码 `55f4634`。DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1，独立目录、合成姓名与工作。
