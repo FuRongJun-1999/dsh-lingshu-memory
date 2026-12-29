@@ -2,6 +2,34 @@
 
 ## 1.1.0 开发验收
 
+## R13.8 R13.9 · 本机交付复核与发布前结论
+
+- 版本环境　Windows x64、Python 3.12，DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1（下文称三版 DSH）。临时目录，串行，禁用模型和 GPU。 另核对 DSH 0.4.1-alpha.1，Codex CLI 0.177.4。修正版构建提交 `cc84718929ab4db428d05f555d00c85b2f02126c`，ZIP SHA-256 为 `f0a78022d20f282fe6225250530ed4147627d750e60cc89866dd94246aac9259`。
+- 实现内容　本机将同一原始 ZIP、校验文件、完整解压目录、离线指南、A01 只读提示词和 A01–A24 [人工清单](V4_MANUAL_1_1.md) 分开放置。交付目录及程序完整路径写入本机的《给DSH的验收提示词》，不把账户名和个人目录上传到仓库。原程序目录中只有 ZIP 所含文件。
+- 复跑命令　检查 ZIP 目录、清单、完整解压件和 SHA-256。以本次交付 ZIP 运行 `python -B -m scripts.v4_dsh NODE DSH_DIR ZIP --shell --web --extended --daily --separate-home --repair --codex CODEX_EXE`，再用实际解压件运行 `python -B -m scripts.v11_tour NODE DSH_DIR BUNDLE`。重比目录全部字节、A01 独立提示词、A01–A24 编号和本机指南。
+- DSH 实测　0.4.1-alpha.1 在新环境经 Windows Shell 无参数打开，一次接入，单独修复一次。未填写配置，剪贴板不可用时仍能设置。两个网页聊天验证同名隔离、计划、修订和回执。Codex CLI 两个独立线程实调七工具，私有记录未跨聊天，断开恢复原设置。交付目录再按 1366 和 390 两种宽度各走一遍读书会，均恢复人类批准。
+- 未覆盖　这里判定的是自动化交付检查。独立真人用时、实际模型是否采纳人格、本人是否看见 Windows 提醒、A21 一个月后复访、真实历史迁移、断电耐久、其他宿主及多机共写均未验证。#1175 的旧安装包、#1195 的基准记忆建议、Hive 扩展和检索专项见反馈表。
+- R13.8 通过　用户只需打开 `灵枢.exe`，`lingshu-mcp.exe` 由助手自动启动。包中只有这两个可执行程序，独立联验程序未入包。1,177 个解压文件经 DSH、Codex 联验后仍与原 ZIP 逐一相同。A01 只读提示词不含本机路径或后续预期答案。人工清单列明需由人操作的步骤、阻塞时停止和未测项。
+- R13.9 通过　自动化范围通过。首次构建因 Windows 长短名称路径误判停用，修正版已全量复验。首轮命令行目录重合、0.3.0 首次输入超时和各自处理均保留。后者原始原因未定，增加输入就绪核对后连续三次新环境通过。当前范围无未解决的测试失败。候选未签名。下一步由持有人在独立环境按 A01 开始，仍待人工决定。不得以本条替代确认、合并、换日常配置或发布。
+
+## P10.1 P10.2 P11.2 P11.3 · 1.1.0 同包核对
+
+- 版本环境　构建提交 cc84718929ab4db428d05f555d00c85b2f02126c，Windows x64 1.1.0 本机候选。对应工作台、两个程序、离线指南与核心输入一致。ZIP SHA-256 为 f0a78022d20f282fe6225250530ed4147627d750e60cc89866dd94246aac9259。门户 6d60ff732eaeacbf649e14971ccd91f2d1da3446，远端检查通过的审阅提交为 cf759e4a6f36687c16ade1eee84e4c699c55b4d6。四版 DSH、Codex CLI 0.177.4、标准 MCP、Python、npm 与 Ubuntu 22.04。各组只用隔离环境和虚构资料，不调用本机模型或 GPU，串行运行。
+- 复跑命令　按 [1.1.0 维护者步骤](V4_1_1.md#维护者如何复跑) 依次执行 check_all、verify_shadow_archive、studio_browser、v4_matrix、v4_dsh、v4_client、v4_codex、v4_upgrade_dsh、v11_upgrade、v11_recovery、v11_tour 与各阶段命令。按 [构建核验](TRIAL_BUILD.md#从当前提交构建新包) 检查版本、完整文件与独立测试驱动，按 [反馈表](V4_ISSUES_1_1.md) 核对保留项。
+- 实测结果　P10.1 通过。13 道主线检查、封存与 Linux 补验按方法名去重共 2,514，浏览器 183，原功能对照 F01–F45 保持用例名、结果和跳过名，F46 原无能力。P10.2 通过。四版网页和命令行共 8 次全新接入，零手填，跨身份取回获准成果，私有内容隔离，撤权后重连和两个独立实例验证。P11.2 通过。中英文指南使用同一组图片。正式版、候选版和旧版操作分开标明，两条迁移指引均按真实宿主走通。P11.3 通过。五条 Python 安装路线，十二组 Windows 长短名核对，四份离线 npm 包内的 Python 安装件与候选 wheel 相符，两种旧版升级、退回、重选、恢复和断开实测，交付包再解压逐件核对。详见 R12 与 R13。复核清单索引摘要为 4373315395bce9aed00d81e83f9d8d0263a10fd7f1a459df861285e5b8dda346。
+- 未覆盖　自动化替代独立新手验收，只证明真实宿主和合成资料下的操作。未宣称用户已验收、当前模型必定遵循、所有第三方 MCP 都支持自动识别、系统断电耐久、多机同步或生产数据迁移通过。用户运行、消息送达后的阅读和真正一个月后追问另记。未改正式版下载、标签和发布状态。
+
+## R13.5 R13.6 R13.7 · 双仓草稿与远端复核
+
+- 版本环境　Windows x64、Python 3.12，DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1（下文称三版 DSH）。临时目录，串行，禁用模型和 GPU。 加 0.4.1-alpha.1。独立核查两仓的提交、链接、GitHub Actions 和 PR 元数据。
+- 实现内容　更新[工程 #309](https://github.com/FuRongJun-1999/dsh-lingshu-memory/pull/309)和[门户 #1180](https://github.com/FuRongJun-1999/dsh-memory/pull/1180)的原分支、标题与正文，分别按审阅者和使用者组织。两边均链接 39 条开放反馈、任务树和实测，附以前关闭或独立保留的 PR 去向。没有改变公开下载、权限、默认分支、合并设置或发布状态。
+- 复跑命令　按 R13.4 复跑同包。两仓分别用 `gh api graphql`、`gh api repos/OWNER/REPO/pulls/NUMBER/files --paginate`、`git ls-tree -r SHA`、`git rev-parse SHA^{tree}`、`git diff --check BASE...SHA` 核对状态、文件名和对象。查看 `gh api repos/OWNER/REPO/actions/runs?head_sha=SHA` 和该提交的 check-runs，区分两个事件和无检查。
+- DSH 实测　上述同包 138 组包含四版 DSH 的真实连接与操作。其中在 0.4.1-alpha.1 上执行 v11_drafts web、v11_matters all、v11_tasks all、v11_reminders advance_time，确认改稿、移到另一事项、任务接手与暂停恢复。原生提醒不重复发送。人工清单将首次只读、后续写入、两条移动样本、旧待批和另约的满月回访分开。
+- 未覆盖　以上为回填验收记录前的提交。最终检查以 PR 所示最新提交为准。远端 CI 无法替代本机 DSH 实测或持有人验收。本轮未合并、未发布。
+- R13.5 通过　修正版工程审阅提交 `cf759e4a6f36687c16ade1eee84e4c699c55b4d6`，163 个变更文件，树 `b5afc2833e0146808ad1c4067cf4976fb9c9c666`。正文说明七工具、两档、人格、聊天、事项、权限、任务、核实与旧版，保留限制及失败修正。
+- R13.6 通过　门户审阅提交 `6d60ff732eaeacbf649e14971ccd91f2d1da3446`，20 个变更文件，树 `3835366b6d5041c6f352086aadd84c56020fea19`。中英文试用指南、升级说明及正式版入口可区分，正文与工程相互引用。六张新图与实包截图对应。
+- R13.7 通过　两仓逐件核对 GitHub 变更清单及对象，文件树相符。两份草稿均开放、无自动合并、未关联自动关闭事项。修正版工程 [草稿验收](https://github.com/FuRongJun-1999/dsh-lingshu-memory/actions/runs/52616491016)、[推送验收](https://github.com/FuRongJun-1999/dsh-lingshu-memory/actions/runs/52616482727) 共十项成功。Windows 与 Ubuntu 分别跑 Python 3.11、3.13，另含工作台。逐个检查日志，四个 Windows 任务各 8 项升级测试通过。Windows 各跳 7 项，Ubuntu 各跳 1 项。远端缺少的两份旧源码和 Windows 缺少的时区表已在本机用 test_optional_fixed_trees、test_daylight_transitions 验过。另 5 项随 Linux 验证。门户没有配置远端检查，按双语链接、截图和 DSH 实测记录。
+
 ## R13.1 R13.2 R13.3 R13.4 · 修正版工程指南、门户图解和 39 条反馈
 
 - 版本环境　Windows x64、Python 3.12，DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1（下文称三版 DSH）。临时目录，串行，禁用模型和 GPU。 另核对 DSH 0.4.1-alpha.1，Codex CLI 0.177.4。修正版构建提交 `cc84718929ab4db428d05f555d00c85b2f02126c`，ZIP SHA-256 为 `f0a78022d20f282fe6225250530ed4147627d750e60cc89866dd94246aac9259`。
