@@ -3,6 +3,7 @@ import argparse
 from datetime import UTC, datetime
 from http.server import ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 from queue import Queue
 import secrets
@@ -42,7 +43,25 @@ def legacy(action, path):
         print("PASS official 1.0.9 reopened the original and one representable public change only")
 
 
-def chat(web, host, prompt, calls):
+def select_original(web, label):
+    """功能名：定位原有会话。适用条件：四轮验收的合成消息。
+    子功能：按显示在原窗口的真实用户首句重开。不适用条件：不读取会话文件或伪造聊天编号。
+    """
+    from playwright.sync_api import expect
+    names=web.get_by_role("treeitem").filter(has_text="合成会场测试")
+    expect(names).to_have_count(4)
+    for index in range(4):
+        names.nth(index).click()
+        expect(names.nth(index)).to_have_attribute("aria-selected","true")
+        try:
+            expect(web.get_by_text(label,exact=True).last).to_be_visible(timeout=2200)
+            return
+        except AssertionError:
+            pass
+    raise AssertionError("未找到原有的合成聊天")
+
+
+def chat(web, host, prompt, calls, *, new=True):
     """功能名：通过全新 DSH 聊天访问已接入的记忆。适用条件：仅限预定的合成对话。
     子功能：检查服务工具和工作身份，按真实回执传入下一步。不适用条件：不触发任何推理。
     """
@@ -53,14 +72,15 @@ def chat(web, host, prompt, calls):
         子功能：不在消息里指定会话标识。不适用条件：不评价语言理解。
         """
         if not results:
-            return "identity", {"task": "读书会", "resume": prompt.startswith("继续")}
+            return "identity", {}
         if len(results) > len(calls):
             return None, "查验完毕"
         name, args = calls[len(results)-1]
-        return name, dict(args, conversation=results[0]["conversation"])
+        assert results[0]["reason"] == "host" and "conversation" not in results[0]
+        return name, dict(args, matter="读书会") if name=="remember" else args
 
     host.replies, host.plan, host.error, host.finished = [], next_call, "", Queue()
-    assert submit(web, prompt, host) == "查验完毕"
+    assert submit(web, prompt, host, new_chat=new) == "查验完毕"
     assert len(host.replies) == len(calls) + 1 and all(host.replies)
     return host.replies
 
@@ -80,8 +100,8 @@ def exercise(page, web, host):
     expect(page.locator(".pr-card")).to_contain_text(sample)
     page.get_by_role("button", name="批准", exact=True).click()
     expect(page.locator(".pr-card")).to_have_count(0)
-    b = chat(web, host, "继续读书会，核对签到地点。", [("recall", dict(query="签到地点"))])
-    assert a[0]["conversation"] != b[0]["conversation"] and b[1]["items"][0]["content"] == sample
+    b = chat(web, host, "继续读书会，核对签到地点。", [("recall", dict(query="签到地点", cross=True))])
+    assert a[0]["chat_code"] != b[0]["chat_code"] and b[1]["items"][0]["content"] == sample
     page.locator("#rail [data-id=persona]").click()
     page.locator("[data-v4=full]").click()
     expect(page.locator("[data-v4=full]")).to_be_disabled()
@@ -95,7 +115,7 @@ def exercise(page, web, host):
     assert not d[1]["items"] and d[2]["status"] == "pending"
     assert set(page.evaluate("window.setupActions")) == {"click"}
     print("PASS DSH 7 tools; imported recall; approval, cross-chat, private and pending; zero setup edits")
-    return c[0]["conversation"], sample
+    return c[0]["chat_code"], sample
 
 
 def run(args, root, host, app, browser):
@@ -166,7 +186,7 @@ def run(args, root, host, app, browser):
     if args.separate_home:
         assert not (home / ".dsh/cordis.patch.yml").exists()
     with web_page(cli, env, root, browser, restart=args.separate_home) as web:
-        token, sample = exercise(page, web, host)
+        code, sample = exercise(page, web, host)
     snapshot = store.read().dump()
     assert sample in snapshot and "会话专属青牌" in snapshot
     page.close()
@@ -182,11 +202,7 @@ def run(args, root, host, app, browser):
     use_old("read", result / "previous")
     full = Persona(open_instance(result / "complete"))
     assert full.store.read().dump() == snapshot and len(full.dashboard()["pending"]) == 1
-    assert full.agent("recall", dict(conversation=token, query="青牌"))["items"][0]["content"] == "会话专属青牌"
-    other = full.agent("identity", dict(task="读书会", resume=True))["conversation"]
-    assert full.agent("recall", dict(conversation=other, query="签到地点"))["items"][0]["content"] == sample
-    assert not full.agent("recall", dict(conversation=other, query="青牌", cross=True))["items"]
-    assert not full.agent("recall", dict(conversation=other, query="黄牌"))["items"]
+    assert any(row["chat_code"]==code for row in full.dashboard()["conversations"])
     assert all(_fingerprint(path) == before for path in (old, dest / "original"))
     try:
         open_instance(active)
@@ -209,17 +225,47 @@ def run(args, root, host, app, browser):
     assert host.finished.get_nowait() == p.stdout.strip() == "已断开"
     print("PASS DSH restarted after rollback, zero Lingshu tools")
     # 断开后的独立 DSH 客户端只加载合成完整副本。按按钮再升级必须明确保留两侧。
-    from types import SimpleNamespace
-    from .v4_safety_dsh import connector
+    # 回退副本不重新颁发原聊天凭据。后台重开原聊天，通过 DSH 提供的真实上下文调阅。
+    from unittest.mock import patch
+    from lingshu.adapters import assistant
+    from lingshu.desktop import LocalStudio
 
-    client = SimpleNamespace(node=args.node, client=args.dsh, bundle=args.bundle)
     title = "回退后新约定"
-    with connector(client, result / "complete") as call:
-        fresh = call("remember", conversation=token, title=title, content="合成测试", area="common")
-        assert fresh["status"] == "pending"
-        added, = [row for row in full.dashboard()["pending"] if row["id"] == fresh["id"]]
-        assert full.batch([added], True)[0]["status"] == "saved"
-        assert call("recall", conversation=token, query=title)["items"][0]["title"] == title
+    studio = LocalStudio()
+    folder = result / "complete"
+    host.disconnected = False
+    with (patch.dict(os.environ, {"DSH_HOME": str(selected), "CODEX_HOME": str(home / ".codex")}),
+          patch.object(sys, "frozen", True, create=True),
+          patch.object(sys, "executable", str(args.bundle / "灵枢.exe")),
+          patch.object(assistant, "__file__", str(args.bundle / "_internal/lingshu/adapters/assistant.py"))):
+        view = browser.new_page()
+        try:
+            click_assistant(view, studio.start("open_instance", folder), "DSH")
+            with web_page(cli, env, root, browser, restart=True) as web:
+                select_original(web, "继续读书会，青牌只在这次会话使用。")
+                original, private, fresh = chat(web, host, "核对刚才的私有约定并发起新申请", [
+                    ("recall", dict(query="青牌")),
+                    ("remember", dict(title=title, content="合成测试", area="common"))], new=False)
+                assert original["chat_code"] == code and private["items"][0]["content"] == "会话专属青牌"
+                assert fresh["status"] == "pending"
+                added, = [row for row in full.dashboard()["pending"] if row["id"] == fresh["id"]]
+                assert full.batch([added], True)[0]["status"] == "saved"
+                another, shared, confidential, queued, latest = chat(web, host, "另一个聊天核对可见性", [
+                    ("recall", dict(query="签到地点", cross=True)),
+                    ("recall", dict(query="青牌", cross=True)),
+                    ("recall", dict(query="黄牌", cross=True)),
+                    ("recall", dict(query=title))])
+                assert another["chat_code"] != code and shared["items"][0]["content"] == sample
+                assert not confidential["items"] and not queued["items"]
+                assert latest["items"][0]["title"] == title
+            status = assistant.setup(folder, dict(host="dsh", action="status"))
+            assert status["state"] == "ready"
+            assert assistant.setup(folder,dict(host="dsh",action="disconnect",stamp=status["stamp"]))["state"]=="available"
+            assert not (selected / "cordis.patch.yml").exists()
+            print("PASS DSH resumed original chat on complete copy, private, pending, shared and disconnect")
+        finally:
+            view.close()
+            studio.stop()
     updated = full.store.read().dump()
     assert title in updated and _fingerprint(result / "complete") != report["snapshot"]
     previous = _fingerprint(result / "previous")

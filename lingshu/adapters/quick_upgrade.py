@@ -66,13 +66,13 @@ def phase(dest: Path) -> str:
     return "active" if active.exists() else "prepared"
 
 
-def review(root: Path) -> dict:
+def review(root: Path, *, codec=None) -> dict:
     """功能名：预览旧个人记录。适用条件：用户点选的已停写资料。
     子功能：核对副本及未处理事项，只接受原个人工作台的单一归属。不适用条件：不合并受管账户。
     """
     _local(root)
     check(not (root / "managed.sqlite3").exists(), "managed_workspace")
-    report = transition.plan(root)
+    report = transition.plan(root, codec=codec)
     check(report["kind"] == "personal" and report["eligible"], "review_required")
     return report
 
@@ -124,7 +124,7 @@ def repeat_review(root: Path, dest: Path) -> dict | None:
         return review
 
 
-def activate(dest: Path, *, repeat: dict | None = None) -> dict:
+def activate(dest: Path, *, repeat: dict | None = None, codec=None) -> dict:
     """功能名：按已确认的旧版副本切换。适用条件：快捷备份已完成。
     子功能：在正式切换前重验精确快照，保留原有的旧版来源和备份复核。
     不适用条件：不沿用完整副本再次变化之前的选择。
@@ -132,10 +132,10 @@ def activate(dest: Path, *, repeat: dict | None = None) -> dict:
     root = selected(dest)
     with _repeat_locked(root, dest) as current:
         check(current == repeat, "repeat_changed")
-        return transition.activate(root, dest)
+        return transition.activate(root, dest, codec=codec)
 
 
-def prepare(root: Path, dest: Path, report: dict, *, repeat: dict | None = None) -> None:
+def prepare(root: Path, dest: Path, report: dict, *, repeat: dict | None = None, codec=None) -> None:
     """功能名：自动备份到独立位置。适用条件：持有人确认个人资料数量及可见范围。
     子功能：复核上次完整副本的变化，按停写检查和备份协议保存本机定位。不适用条件：不写回旧记忆或覆盖已有升级。
     """
@@ -147,7 +147,7 @@ def prepare(root: Path, dest: Path, report: dict, *, repeat: dict | None = None)
     _local(dest)
     with _repeat_locked(root, dest) as current:
         check(current == repeat, "repeat_changed")
-        transition.prepare(root, dest, reviewed=report, owner=LOCAL_SCOPE.owner, remember=True)
+        transition.prepare(root, dest, reviewed=report, owner=LOCAL_SCOPE.owner, remember=True, codec=codec)
 
 
 def selected(dest: Path) -> Path:

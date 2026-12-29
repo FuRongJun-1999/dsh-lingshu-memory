@@ -16,6 +16,7 @@ from .adapters.instance import open_instance
 from .adapters.startup import storage_hint
 from .adapters.journal import LOCAL_SCOPE, local_store
 from .persona import Persona
+from .plugins import personal_transfer
 from .kernel import Rejected
 from .kernel.model import check
 from .studio.server import Studio
@@ -420,18 +421,20 @@ class Launcher:
             scope = ("本次只升级旧版副本。仅在新版完整副本里的记录和待批不会带入。"
                      f"完整副本仍保留在这里\n{repeat['complete']}\n")
         if stage != "prepared":
-            report = quick_upgrade.review(root)
+            report = quick_upgrade.review(root, codec=personal_transfer)
+            if report.get("annotations"):
+                scope += f"其中包括 {report['annotations']} 版人物、关联、整理或任务记录，也会一起迁入。\n"
             if not messagebox.askokcancel(
                     title, f"备份这份旧记忆的 {report['versions']} 版记录？",
                     detail=f"{scope}旧版位置\n{root}\n请先关闭旧版和助手，只使用已停写的测试资料。程序会在本机另存备份，保留原件。",
                     parent=self.root):
                 return
-            quick_upgrade.prepare(root, dest, report, repeat=repeat)
+            quick_upgrade.prepare(root, dest, report, repeat=repeat, codec=personal_transfer)
         if messagebox.askokcancel(
                 title, "备份已核对。升级并打开这份记忆？",
                 detail=scope + "旧个人记录会成为这个人格的共同记忆，连接后助手也可查阅。默认由人批准更改。"
                                "取消后可点「继续升级」。", parent=self.root):
-            quick_upgrade.activate(dest, repeat=repeat)
+            quick_upgrade.activate(dest, repeat=repeat, codec=personal_transfer)
             self.menu()
             self.choose("upgraded")
         else:
@@ -542,10 +545,10 @@ class Launcher:
 
         if stage in ("active", "frozen"):
             source = quick_upgrade.selected(dest)
-            review = transition.rollback_preview(source, dest)
+            review = transition.rollback_preview(source, dest, codec=personal_transfer)
             if not self.confirm_return(dest, review, quick=True):
                 return
-            transition.rollback(source, dest, expected=review["stamp"])
+            transition.rollback(source, dest, expected=review["stamp"], codec=personal_transfer)
         try:
             complete = quick_upgrade.finish(dest)
         except quick_upgrade.MissingAssistants as notice:
@@ -597,7 +600,7 @@ class Launcher:
             return
         try:
             if new:
-                report = transition.plan(root)
+                report = transition.plan(root, codec=personal_transfer)
                 owner = None
                 for name, count in sorted(report["owners"].items()):
                     kind = "个人" if report["kind"] == "personal" else "受限"
@@ -621,16 +624,16 @@ class Launcher:
                 if not messagebox.askokcancel(title, "第 2 步 · 确认在这里建立独立备份？",
                                              detail=str(dest), parent=self.root):
                     return
-                transition.prepare(root, dest, reviewed=report, owner=owner)
+                transition.prepare(root, dest, reviewed=report, owner=owner, codec=personal_transfer)
             else:
                 dest = select("选择原来的“灵枢升级”文件夹")
                 if not dest:
                     return
             if (dest/"instance").exists():
-                review = transition.rollback_preview(root, dest)
+                review = transition.rollback_preview(root, dest, codec=personal_transfer)
                 if not self.confirm_return(dest, review, quick=False):
                     return
-                result = transition.rollback(root, dest, expected=review["stamp"])
+                result = transition.rollback(root, dest, expected=review["stamp"], codec=personal_transfer)
                 detail = (f"带回旧版 {result['replayed']} 批，另有 {result['preserved']} 批只在新版完整副本，"
                           f"待处理 {result['pending']} 项。受限资料仍需原授权。只选一侧继续记录。\n"
                           + _return_paths(dest, quick=False))
@@ -639,7 +642,7 @@ class Launcher:
             if not messagebox.askokcancel(title, "第 3 步 · 备份已保存，复核后切换到新实例？",
                     detail=f"{dest}\n取消可稍后继续。切换后从“打开已有记忆”进入，再点选要连接的助手。", parent=self.root):
                 return
-            active = transition.activate(root, dest)
+            active = transition.activate(root, dest, codec=personal_transfer)
             messagebox.showinfo(title, "迁入核对通过，默认由人类批准", detail=(
                 f"打开已有记忆时选择 {active['path']}\n请停止旧库写入，保留原副本以便回退。"), parent=self.root)
         except (OSError, ValueError, RuntimeError, sqlite3.Error, KeyError, TypeError) as exc:

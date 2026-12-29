@@ -162,7 +162,26 @@ def _copy(root, destination):
     return stamp
 
 
-def inventory(root: Path) -> dict:
+def _replay(before, scope, codec=None):
+    """功能名：逐批移交旧个人资料。适用条件：已按审阅过的范围筛过资料。
+    子功能：保留时间和版本链，含注记时反向逐版复核。不适用条件：改写旧原件、带入私有控制资料。
+    """
+    bound = any(c.note and c.note.role == "control" for b in before.commits for c in b.changes)
+    check(not bound or codec is not None, "review_required")
+    result = Ledger(scope)
+    for rev, batch in enumerate(before.commits, 1):
+        changes = batch.changes
+        if bound:
+            changes = tuple(codec.rebind(before.scope, scope, c, batch.known, rev) for c in changes)
+            check(tuple(codec.rebind(scope, before.scope, c, batch.known, rev)
+                        for c in changes) == batch.changes, "integrity")
+        result, _ = result.append(changes, expected=result.head, token=batch.token, known=batch.known)
+    if bound:
+        codec.audit(result)
+    return result
+
+
+def inventory(root: Path, *, codec=None) -> dict:
     """功能名：盘点单份旧资料副本。适用条件：本机所有者已停止写入并提供独立离线副本。
     子功能：只抽取计数、限制和对账摘要，未知归属、重复、旧提案一律停止自动路径。
     不适用条件：不读用户默认目录、不按标题合并、不扩大受管范围。
@@ -186,21 +205,26 @@ def inventory(root: Path) -> dict:
         log = local_store(copy).read()
     changes = [c for commit in log.commits for c in commit.changes]
     notes = [c.note for c in changes if c.note]
-    counts = Counter((n.part, n.kind, n.event, n.title, n.body) for n in notes)
+    controls = [n for n in notes if codec and codec.permitted(n)]
+    counts = Counter((n.part, n.kind, n.event, n.title, n.body) for n in notes
+                     if not (codec and codec.permitted(n)))
     duplicates = sum(n-1 for n in counts.values())
-    protected = sum(n.role != "normal" or n.id.startswith("ai.") for n in notes)
+    protected = sum(n.role != "normal" or n.id.startswith("ai.") for n in notes) - len(controls)
+    if controls and not protected:
+        codec.audit(log)
     return dict(kind="personal", pending=pending, commits=len(log.commits), versions=len(notes),
                 withdrawn=sum(c.op == "withdraw" for c in changes), duplicates=duplicates,
                 protected=protected, fingerprint=fingerprint, head=log.head,
-                eligible=not (pending or duplicates or protected))
+                eligible=not (pending or duplicates or protected),
+                **(dict(annotations=len(controls)) if controls else {}))
 
 
-def rehearse(root: Path, destination: Path, *, reviewed: dict) -> dict:
+def rehearse(root: Path, destination: Path, *, reviewed: dict, codec=None) -> dict:
     """功能名：对已确认同一人格的旧单人离线副本作隔离预演。适用条件：无未决、重复或受限内容。
     子功能：保留原字节备份，按原顺序回放单人共同记录，比对原件、撤回、引用、时间和版本。
     不适用条件：不自动切换日常入口，不能把受管资料、旧凭据或待审内容带入新实例。
     """
-    report = inventory(root)
+    report = inventory(root, codec=codec)
     check(reviewed == report, "history_changed")
     check(report.get("eligible") and report["kind"] == "personal", "review_required")
     check(destination.is_absolute() and not destination.exists()
@@ -210,15 +234,12 @@ def rehearse(root: Path, destination: Path, *, reviewed: dict) -> dict:
     before = local_store(backup).read()
     check(before.head == report["head"], "history_changed")
     target = open_instance(destination / "rehearsal", create=True)
-    log = Ledger(target.scope)
-    for commit in before.commits:
-        log, _ = log.append(commit.changes, expected=log.head, token=commit.token, known=commit.known)
+    log = _replay(before, target.scope, codec)
     with target.lock:
         target._save(log)
     after = open_instance(destination / "rehearsal").read()
     check(after.dump() == log.dump() and before.scope != after.scope, "integrity")
-    check([(c.changes, c.known, c.token) for c in before.commits]
-          == [(c.changes, c.known, c.token) for c in after.commits], "integrity")
-    check(inventory(root) == report and _fingerprint(backup) == report["fingerprint"], "history_changed")
+    check(_replay(after, before.scope, codec).dump() == before.dump(), "integrity")
+    check(inventory(root, codec=codec) == report and _fingerprint(backup) == report["fingerprint"], "history_changed")
     return dict(source=before.head, result=after.head, commits=len(after.commits),
                 persona=target.scope.owner, switched=False)
