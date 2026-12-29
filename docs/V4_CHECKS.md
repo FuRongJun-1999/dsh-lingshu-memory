@@ -2,6 +2,15 @@
 
 ## 1.1.0 开发验收
 
+## R12.1 · 全新接入与安装件基线
+
+- 版本环境　Windows x64、Python 3.12，DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1（下文称三版 DSH）。临时目录，串行，禁用模型和 GPU。另含 0.4.1-alpha.1 及 Codex CLI 0.177.4，固定脚本应答。
+- 实现内容　从 `de1ce79` 的干净提交生成 Python 源包、wheel 和 Windows 便携压缩包。单独构建同源联验驱动，不带进交付目录。解压后用无参数 Windows Shell 入口，走正式界面。
+- 复跑命令　`python scripts/trial_release.py build OUT --windows --local-candidate 1.1.0`、`python -m scripts.v4_bundle_check ZIP`、`python -m scripts.v4_qa_build BUNDLE DRIVER`。逐版 `python -m scripts.v4_dsh NODE DIR ZIP --shell --web --extended --daily --codex CODEX`，0.3.0、0.4.1 加 `--separate-home --repair`。
+- DSH 实测　阶段 ZIP SHA-256 `a82f4d7dd54ab0c2397fa1841e6b480c87c05243680f813e5717319db1dd14d3`，1176 文件。四版 Web 均从空用户目录开始。按 0.2.2、0.3.0、0.4.0、0.4.1 顺序，解压至换聊天首次找回随机值为 10.25、16.09、10.48、17.36 秒。审批前不可读，打开的待批页自动收到，七工具实调，切换权限、申请修订和建卡、同一聊天换事项创建计划、跨窗口查成果、私有隔离通过。随后 Codex 读同一实例并撤销本次连接，原设置完整恢复。
+- 未覆盖　时间是脚本回环结果。用 Windows Shell 和程序本身的启动按钮，不评估真人操作速度、模型行为或从未装过开发工具的物理电脑。后续用最终候选重跑。
+- R12.1 通过　四版 DSH 各用一份全新临时配置，默认人类批准、自动开工作台、一键连接或确认修复，均未手填。
+
 ## R11.2 R11.3 R11.4 R11.5 R11.6 R11.7 R11.8 R11.9 R11.10 · 工作台、核对原件、四版 DSH 与 Codex
 
 - 版本环境　Windows x64、Python 3.12，DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1（下文称三版 DSH）。临时目录，串行，禁用模型和 GPU。加验 DSH 0.4.1-alpha.1、Node 24.24、pnpm 10.14 和 Codex CLI 0.177.4。临时宿主只连合成应答器。
