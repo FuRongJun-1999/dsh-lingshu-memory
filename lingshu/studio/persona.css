@@ -58,7 +58,11 @@
 .pr input[type=checkbox] { width: 16px; height: 16px; vertical-align: middle; accent-color: var(--green); }
 .pr input:not([type=checkbox]), .pr select, .pr textarea { border: 1px solid #ccd7d1; border-radius: 8px; background: #fff; color: var(--ink); padding: 10px; max-width: 100%; }
 .pr-card input:not([type=checkbox]), .pr-card textarea { display: block; width: 100%; margin: 12px 0; }
-.pr-card [hidden] { display: none; }
+.pr-card [hidden], .pr-person-links[hidden] { display: none; }
+.pr-person-links { margin: 16px 0; padding: 12px 16px; border: 1px solid #d1e4d9; border-radius: 14px; background: var(--foam); }
+.pr-person-links p { margin: 0 0 8px; color: var(--green); font-weight: 600; }
+.pr-person-links > div { display: flex; flex-wrap: wrap; gap: 8px; max-height: min(22rem, 45vh); overflow-y: auto; }
+.pr-person-links .btn { background: white; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .pr-field { display: flex; align-items: flex-end; gap: 10px; margin-top: 12px; }
 .pr-field label { flex: 1; min-width: 0; }
 .pr-field label input[readonly] { margin: 5px 0 0; background: var(--canvas); font-family: monospace; }

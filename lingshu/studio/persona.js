@@ -1,4 +1,5 @@
 import { esc as h, icon } from './icons.js';
+import { personCodes, personLabel } from './person-labels.js';
 
 export const personaPages = {
   persona: ['首页', 'home'], inbox: ['待我批准', 'check'], identities: ['工作身份', 'working'], connect: ['连接 AI', 'plugin'],
@@ -109,10 +110,34 @@ function draftEdits(row) {
   return {title:row.querySelector('details input').value, content:row.querySelector('textarea').value};
 }
 
+/** 功能名：为本次批准的人物卡保留可点击入口。适用条件：持有人查看当前实例的待批页。
+ * 子功能：按批准回执的编号对照当前可见人物，与任一可见人物重名时显示备注和人物编号，最近批准的排在前面。
+ * 不适用条件：不缓存姓名或草稿，不以姓名定位，不显示已不可见的卡片。 */
+function showApprovedCards(links, ids, people) {
+  const cards = new Map(people.map(item => [item.id, item]));
+  const saved = [...ids].reverse().map(id => cards.get(id)).filter(Boolean);
+  const codes = personCodes(people);
+  links.hidden = !saved.length;
+  links.replaceChildren();
+  if (!saved.length) return;
+  const heading = document.createElement('p');
+  heading.textContent = '本次打开工作台后批准的人物卡 · ' + saved.length;
+  const buttons = document.createElement('div');
+  for (const card of saved) {
+    const link = document.createElement('button');
+    link.className = 'btn';
+    link.dataset.action = 'approved-person';
+    link.dataset.id = card.id;
+    link.textContent = '查看人物卡 · ' + (codes.has(card.id) ? personLabel(card) : card.name);
+    buttons.append(link);
+  }
+  links.append(heading, buttons);
+}
+
 /** 功能名：提交持有人亲自选择的变更。适用条件：当前工作台，用户点击审批按钮。
- * 子功能：只按卡片的固定编号和摘要提交，单项修改附上编辑字段，分别告知受阻与过期结果。
+ * 子功能：按固定编号和摘要提交，单项修改附上编辑字段，只记成功回执的卡号，分别告知受阻与过期结果。
  * 不适用条件：禁止按列表下标选取目标、自动批准或重试写入。 */
-async function decide(root, button, api, notice) {
+async function decide(root, button, api, notice, approvedCards) {
   const cmd = button.dataset.v4, row = button.closest('[data-row]');
   const chosen = row ? [row] : [...root.querySelectorAll('[data-row]')].filter(x => x.querySelector('input:checked'));
   if (!chosen.length || chosen.length > 100) return notice('请勾选 1 到 100 项');
@@ -131,22 +156,8 @@ async function decide(root, button, api, notice) {
   }));
   const accept = ['accept','edit','many'].includes(cmd);
   const result = await api('instance',{command:'batch',input:{items,accept}});
-  const saved = result.filter(x => x.status === 'saved' && x.person_id);
-  if (saved.length) {
-    const links = root.querySelector('.pr-person-links');
-    links.hidden = true;
-    links.replaceChildren();
-    for (const record of saved) {
-      const original = chosen.find(x => x.dataset.row === record.id);
-      const name = cmd === 'edit' ? original.querySelector('[name=name]').value.trim() :
-        original.querySelector('.pr-person-name').textContent;
-      const link = document.createElement('button');
-      link.className = 'btn';
-      link.dataset.action = 'approved-person';
-      link.dataset.id = record.person_id;
-      link.textContent = '查看人物卡 · ' + name + (saved.length > 1 ? ' #' + record.person_id : '');
-      links.append(link);
-    }
+  for (const record of result) {
+    if (record.status === 'saved' && record.person_id) approvedCards.add(record.person_id);
   }
   const blocked = result.filter(x => x.status === 'blocked');
   if (blocked.some(x => x.reason === 'private_value')) notice('内容里有会话凭据。请删除这段私密内容，再批准。');
@@ -159,11 +170,11 @@ async function decide(root, button, api, notice) {
 }
 
 /** 功能名：让待批数量和列表自动跟上助手。适用条件：未暂停的单人格工作台正在查看今天。
- * 子功能：待批页按版本刷新，保留编辑并可逐项还原。回到前台立即检查，离页取消定时和监听。
+ * 子功能：待批页按版本刷新，保留编辑与已批准卡片的入口，回到前台立即检查，离页取消监听。
  * 不适用条件：不重试写操作，不让旧回复覆盖审批结果或其他页面。 */
-export function watchApprovals({main, page, api, active, notice, load, fail}) {
+export function watchApprovals({main, page, api, active, notice, load, fail, context, approvedCards}) {
   const root = page === 'inbox' ? document.createElement('div') : null;
-  let since = '', timer, reading, stopped = false, generation = 0;
+  let since = '', timer, reading, stopped = false, generation = 0, shown = 0;
   if (root) {
     root.className = 'pr';
     root.innerHTML = `<div class="pr-bar"><h1 aria-live="polite">待我批准</h1><button class="btn" data-refresh>刷新</button></div>
@@ -195,7 +206,7 @@ export function watchApprovals({main, page, api, active, notice, load, fail}) {
       generation++;
       root.setAttribute('aria-busy','true');
       try {
-        await decide(root,button,api,notice);
+        await decide(root,button,api,notice,approvedCards);
       } catch { if (active()) notice('操作未确认，请核对当前列表。'); }
       finally {
         root.removeAttribute('aria-busy');
@@ -204,7 +215,7 @@ export function watchApprovals({main, page, api, active, notice, load, fail}) {
     };
   }
   /** 功能名：同步一次待批状态。适用条件：本页仍在前台，未提交人工决定。
-   * 子功能：合并重复读取，仅变化时同步卡片，已移除申请时更新工作台记录。通信失败保留原列表并稍后重试。
+   * 子功能：合并重复读取，按变动更新工作台记录和卡片入口，名录读取失败不阻断待批处理。
    * 不适用条件：暂停或配置变化必须重新核对工作台。 */
   async function refresh(force = false) {
     clearTimeout(timer);
@@ -225,8 +236,21 @@ export function watchApprovals({main, page, api, active, notice, load, fail}) {
           if (removed) await load(false, true);
           if (stopped || !active() || start !== generation) return;
           showPending(root,state.pending);
-          root.querySelector('.pr-person-links').hidden = false;
           since = state.version;
+        }
+        if (approvedCards.size && (force || shown !== approvedCards.size)) {
+          const links = root.querySelector('.pr-person-links');
+          try {
+            const directory = await api('contact_read', {...context(),input:{action:'contact_directory'}},reading.signal);
+            if (stopped || !active() || start !== generation) return;
+            showApprovedCards(links, approvedCards, directory.people);
+          } catch (error) {
+            if (stopped || !active() || start !== generation) return;
+            if (['paused','stale_settings'].includes(error.code)) throw error;
+            links.textContent = '暂时无法显示已批准的人物卡。请点「刷新」或去「联系人关系网」查看。';
+            links.hidden = false;
+          }
+          shown = approvedCards.size;
         }
       }
       const badge = document.querySelector('#rail [data-id=inbox] span');

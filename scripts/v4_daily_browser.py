@@ -19,7 +19,7 @@ from scripts.v4_safety_dsh import connector
 
 def exercise(args, browser, folder, width):
     """功能名：联动 DSH 与工作台。适用条件：每次运行新建专用目录和两端连接。
-    子功能：核对聊天标记、停用目标、取消后的刷新、还原单项编辑、人物卡和单次人类决定。
+    子功能：核对聊天标记、停用目标、取消后的刷新、还原单项编辑、同名人物卡的逐张与批量批准。
     不适用条件：只操作本进程创建的合成申请，不读取个人工作台或启动模型。
     """
     with ExitStack() as stack:
@@ -186,9 +186,47 @@ def exercise(args, browser, folder, width):
             expect(cards).to_have_count(1)
             cards.locator("[data-v4=accept]").click()
             expect(cards).to_have_count(0)
-            page.get_by_role("button", name="查看人物卡 · 沈青", exact=True).click()
-            expect(page.locator("#net-controls [name=start] option")).to_have_count(2)
-            expect(page.locator("#net-inspector")).to_contain_text("第二位修复师")
+            links = page.locator(".pr-person-links button")
+            expect(links).to_have_count(2)
+            selection = page.locator("#net-controls [name=start]")
+            ids = set()
+            for request, caption in ((another, "第二位修复师"), (person, "古籍修复与装帧")):
+                ticket = call("memory_status", conversation=who, receipt=request["id"])["receipt"]
+                assert ticket["status"] == "saved"
+                key = ticket["person_id"]
+                ids.add(key)
+                link = links.filter(has_text=caption)
+                expect(link).to_contain_text("沈青 · " + caption + " · #")
+                expect(link).to_have_attribute("data-id", key)
+                link.click()
+                expect(selection.locator("option")).to_have_count(2)
+                expect(selection).to_have_value(key)
+                expect(page.locator("#net-inspector")).to_contain_text(caption)
+                visit("inbox")
+                expect(links).to_have_count(2)
+            twins = [call("remember", **dict(people, caption="同名<校对>", request_id=f"p{i}")) for i in (3, 4)]
+            expect(cards).to_have_count(2)
+            for box in cards.locator("input[type=checkbox]").all():
+                box.check()
+            page.locator("[data-v4=many]").click()
+            expect(cards).to_have_count(0)
+            expect(links).to_have_count(4)
+            expect(links.filter(has_text="同名<校对>")).to_have_count(2)
+            assert len(set(links.all_text_contents())) == 4
+            assert links.first.evaluate("b => b.parentNode.scrollHeight <= b.parentNode.clientHeight")
+            capture("card-links")
+            for twin in twins:
+                receipt = call("memory_status", conversation=who, receipt=twin["id"])["receipt"]
+                key = receipt["person_id"]
+                assert key not in ids
+                ids.add(key)
+                page.locator(f'.pr-person-links button[data-id="{key}"]').click()
+                expect(selection).to_have_value(key)
+                expect(page.locator("#net-inspector")).to_contain_text("同名<校对>")
+                visit("inbox")
+            expect(links).to_have_count(4)
+            assert len(ids) == 4 and not any(key in page.locator(".pr").inner_text() for key in ids)
+            print("PASS", width, "#1178 four distinct approved links, edits, identical names and captions, exact targets")
         visit("contacts")
         page.locator("[data-action=new]").click()
         page.locator("#write [name=part]").select_option("contacts")
@@ -224,6 +262,18 @@ def exercise(args, browser, folder, width):
             restore.click()
             expect(page.get_by_role("button", name="暂停记忆", exact=True)).to_be_visible()
             assert call("memory_status")["paused"] is False
+        visit("inbox")
+        expect(page.locator(".pr-empty")).to_be_visible()
+        expect(page.locator(".pr-person-links")).to_be_hidden()
+        expect(links).to_have_count(0)
+        with connector(args, root) as call:
+            new_card = call("remember", **dict(people, caption="新学员", request_id="p5"))
+            expect(cards).to_have_count(1)
+            cards.locator("[data-v4=accept]").click()
+            expect(links).to_have_count(1)
+            expect(links).to_contain_text("沈青 · 新学员 · #")
+            latest = call("memory_status", conversation=who, receipt=new_card["id"])["receipt"]
+            expect(links).to_have_attribute("data-id", latest["person_id"])
         assert not errors, errors
         print(f"PASS {width} #308 date hints, manual confirmation, pause and resume via DSH")
         print(f"PASS {width} #1179 live removal, preserve edits, approve corrected once, #1178 person page and contacts")

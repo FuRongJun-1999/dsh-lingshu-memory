@@ -55,6 +55,7 @@ let searchIntent=null, useHeat=true, usageView={};
 let trail = [], selfEvent = '';
 let { byId, caption, batchLabel, clearIndex } = indexRecords(records);
 let revision = 0, timer, detailSerial = 0, stopApprovals;
+let approvedCards = new Set();
 /** 功能名：初始化卸载回调。适用条件：尚未挂载任何页面。子功能：允许首次切页走统一清理流程。不适用条件：实际页面需自行登记释放动作。 */
 let unmount = () => {};
 /** 功能名：取当前双时间与版本。适用条件：已有会话状态。子功能：带上账本头、适用日和获知日。不适用条件：不刷新页面或查权。 */
@@ -328,7 +329,7 @@ function navigate(next) {
 }
 // 功能名：按最新账本和部件装入页面。
 // 适用条件：页面启动或提交后重读。
-// 子功能：审批后原位更新记忆快照，切换配置或回看时清除旧选择。
+// 子功能：审批后原位更新记忆快照，切换配置、暂停或回看时清除旧选择与当前页的卡片入口。
 // 不适用条件：不在重载时自动确认任何原件。
 async function load(initial = false, keepInbox = false) {
   $('#frame').classList.remove('quick-open');
@@ -338,13 +339,15 @@ async function load(initial = false, keepInbox = false) {
   try {
     const d = await api('state', { ...(initial ? { initial: true } : {}), ...(at ? { at } : {}), ...(asKnown ? { known: asKnown } : {}) });
     if (serial !== revision) return;
-    const retain = keepInbox && page === 'inbox' && d.persona && !d.paused && d.config === data?.config;
+    const sameScope = d.config === data?.config && d.scope?.owner === data?.scope?.owner;
+    const retain = keepInbox && page === 'inbox' && d.persona && !d.paused && sameScope && d.network === data?.network;
     if (initial && d.directory_changes) {
       quickFind(main, d, api, load);
       return;
     }
     if (d.config !== data?.config || d.at !== data?.at || d.known !== data?.known || d.paused)
       atlas = {};
+    if (!sameScope || !d.persona || !d.network || d.paused || at || asKnown) approvedCards = new Set();
     if (d.config !== data?.config || d.paused) {
       directory = {};
       filters = {};
@@ -1567,13 +1570,14 @@ function render() {
 
 // 功能名：挂载当前页面主区。
 // 适用条件：当前页面已准备好，或只需要显示状态提示。
-// 子功能：按快照装入页面，当前单人格工作台同步待批状态，登记卸载和到期检查。
+// 子功能：按快照装入页面，同步本次批准的卡号和待批状态，登记卸载和到期检查。
 // 不适用条件：不重画导航栏，保留用户在等待期间输入的搜索词。
 function renderMain() {
   main.innerHTML = '';
   if (data.persona && !data.paused && !isPast()) {
     const serial = revision;
-    stopApprovals = watchApprovals({main, page, api, load, fail, notice, active: () => serial === revision});
+    stopApprovals = watchApprovals({main, page, api, load, fail, notice, context, approvedCards,
+      active: () => serial === revision});
     if (page === 'inbox') return;
   }
   if (data.paused || page === 'plugin') plugins();
