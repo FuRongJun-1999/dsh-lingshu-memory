@@ -23,6 +23,10 @@ import assert from "node:assert/strict"
 const [,entry,raw]=process.argv.slice(1)
 const load=createRequire(process.argv[1])
 const {Context}=await import(pathToFileURL(load.resolve("@deepseek-ai/cordis")))
+const native=await import(pathToFileURL(load.resolve("@deepseek-ai/dsh-session")))
+const {Session}=native.Session?.create ? native : await import(pathToFileURL(load.resolve("@deepseek-ai/dsh-session-store")))
+const {ArraySessionData}=Session.create ? {} : await import(pathToFileURL(load.resolve("@deepseek-ai/dsh-session-data")))
+const sessions=new Map()
 const mod=await import(entry)
 const ctx=new Context()
 const tools=new Map()
@@ -39,9 +43,22 @@ try {
   for await(const line of createInterface({input:process.stdin,terminal:false,crlfDelay:Infinity})){
     const [chat,name,args,variant]=JSON.parse(line)
     const id="session-"+chat
-    const header={id,createdAt:1880000000123,cwd:"/isolated/test",agentPreset:"editor"}
+    const header={id,createdAt:1880000000123,cwd:"/isolated/test",agentPreset:"editor",version:native.SESSION_FORMAT_VERSION ?? 4,isSeeded:false}
     const text=variant==="different"?"变更首句":"同一个开头"
-    const session={id,header,snapshotEvents:()=>variant==="incomplete"?[]:[{type:"user/message",data:{content:text},seq:0}]}
+    let session=sessions.get(chat)
+    if(!session || variant && variant!=="rename") {
+      session=Session.create ? Session.create(id,undefined,header) :
+        Session.fromData(new ArraySessionData({header,inheritedEventCount:0,events:[]}),{mode:"create"})
+      if(variant==="prefixed"){
+        for(const data of [{content:" <system-reminder>注入</system-reminder>"},{content:"转发",source:{form:"relay"}},{content:"系统",source:{kind:"system"}},{content:"  "}]){
+          session.append("user/message",data,{surfaceOp:"append"})
+        }
+      }
+      if(variant!=="incomplete")session.append("user/message",{content:[{type:"text",text}]},{surfaceOp:"append"})
+      if(variant==="truncated")session={id,header,snapshotEvents:()=>[{type:"user/message",seq:15,data:{content:text}}]}
+      if(!variant)sessions.set(chat,session)
+    }
+    if(variant==="rename")session.append("session/title",{title:"另一个标题"})
     try {
       const tool=tools.get("mcp__lingshu__"+name)
       const reply=await tool.execute(args,{signal:AbortSignal.timeout(30000),agent:{session}})

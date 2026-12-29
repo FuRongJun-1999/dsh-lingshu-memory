@@ -7,8 +7,7 @@ import { pathToFileURL } from "node:url"
 export const inject = ["tools"]
 export const name = "lingshu-chat"
 const methods = new Set(["memory_status", "identity", "recall", "remember", "update_memory", "reflect", "forget"])
-const injected = /^<(?:system-reminder|user-reminder|system|reminder|environment_context|local-command-stdout|command-name)>/
-const memo = new WeakMap()
+const injected = /^<(?:system-reminder|user-reminder|system|reminder|environment_context|local-command-stdout|command-name|user_instructions|developer_instructions|tool-reminder|system_prompt)(?:\s[^>]*|\/?)>/i
 
 /** 功能名：计算会话核对摘要。适用条件：已选定固定次序的原始字段。
  * 子功能：按 UTF-8 编码区分字段边界。不适用条件：不充当认证、签名或允许跨会话使用的凭据。
@@ -50,8 +49,6 @@ export function sessionProof(session) {
   const workspace = header.cwd.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") || header.cwd
   const fields = ["dsh", unit.trim().toLowerCase(), workspace, Math.floor(header.createdAt / 1000)]
   const base = digest([key, header.cwd, header.createdAt, fields, start])
-  const previous = memo.get(session)
-  if (previous) return previous.base === base ? previous.value : undefined
   const events = session.snapshotEvents?.() ?? session.ownEvents?.()
   if (!Array.isArray(events)) return
   let seq = start
@@ -62,7 +59,6 @@ export function sessionProof(session) {
     if (text === undefined) continue
     const first = [...text].slice(0, 1024).join("")
     const value = Object.freeze({key, anchor: digest([base, ...fields, first])})
-    memo.set(session, {base, value})
     return value
   }
 }

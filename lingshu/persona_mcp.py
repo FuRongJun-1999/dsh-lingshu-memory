@@ -101,6 +101,7 @@ def schema(name: str, *, managed=False) -> dict:
             kind={"enum": ["matters", "records", "plans", "people", "history"]},
             target=RID,
             matter=RID,
+            author={**SPAN,"maxLength":32,"description":"工作身份的聊天标记。只查有权调阅的成果。"},
         )
     if name == "remember":
         fields.update(
@@ -119,6 +120,8 @@ def schema(name: str, *, managed=False) -> dict:
         fields.update(operation={"enum": ["rename"]}, name=RID, version=RID)
     if name in ("remember", "update_memory", "reflect", "forget"):
         fields["reason"] = {**SPAN, "maxLength": 512}
+    if name in ("update_memory","forget","reflect"):
+        fields["cross"]={"type":"boolean","description":"需要协作修订其他工作身份的已生效内容时设为 true，说明 reason。不改变身份。"}
     if name not in ("memory_status", "identity"):
         fields = {"conversation": HANDLE, **fields}
         required = ["conversation", *required]
@@ -159,7 +162,7 @@ def description(name: str, required: list[str], *, managed=False) -> str:
     if name == "remember":
         text += " 可传主事项 matter 和关联事项编号 related。新建事项用 part=matter 和 name。"
     elif name == "recall":
-        text += " 关键词用 query。目录用 kind=matters、records、plans、people。按编号查历史用 kind=history 和 target。"
+        text += " 关键词用 query。目录用 kind=matters、records、plans、people。用 author 聊天标记筛选已保存的成果。按编号查历史用 kind=history 和 target。"
     elif name == "update_memory":
         text += " 常规订正用 title、content 和 target。改事项名用 operation=rename、target 和 name，说明 reason。"
     if name=="reflect":
@@ -302,6 +305,10 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
             data = dict(status="rejected", reason=str(exc))
             if str(exc) == "arguments":
                 data = argument_error(params.name, args, form)
+                if params.name=="identity" and "task" not in form["properties"]:
+                    data["hint"]="此聊天自动绑定一个工作身份。请用空参数查看，事项改用 remember 的 matter。不能另开或借用身份。"
+            if str(exc)=="reason":
+                data["hint"]="请在 reason 里说明修改原因，跨聊天协作应先调阅原件。"
             if str(exc)=="matter_ambiguous":
                 data["hint"]="有几个同名事项。请先用 recall 的事项列表核对归属，选择后再提交。"
             if str(exc)=="stale_snapshot":

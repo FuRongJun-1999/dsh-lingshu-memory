@@ -126,7 +126,7 @@ def _settings(db):
     return value["paused"], names, value["version"]
 
 
-def _prepare(engine, who, action, data, now, rid=None, *, current: str | None = None):
+def _prepare(engine, who, action, data, now, rid=None, *, current: str | None = None, collaborate=False):
     """功能名：用当前视图准备提交。适用条件：初次提议或本机批准。
     子功能：复核归属和依据，计划按未排期目标保存。对照原申请和最终正文，初次提交时检查当前会话长片段。
     不适用条件：跨身份查阅不授权修改，不能将会话私有材料直接提升为共同知识。
@@ -149,7 +149,7 @@ def _prepare(engine, who, action, data, now, rid=None, *, current: str | None = 
     route = Route(who.sid, who.job, area, who.name)
     target = data.get("target")
     if target:
-        check(target in view.live and assigned[target].allows(who, False)
+        check(target in view.live and assigned[target].allows(who, collaborate)
               and not view.editions[target].archived, "stale_target")
         old = view.live[target]
         check(old.part in enabled, "disabled")
@@ -179,7 +179,7 @@ def _prepare(engine, who, action, data, now, rid=None, *, current: str | None = 
         body = data["content"]
         if action == "reflect":
             for ref in data["basis"]:
-                check(ref in view.live and assigned[ref].allows(who, False)
+                check(ref in view.live and assigned[ref].allows(who, collaborate)
                       and assigned[ref].area != "session" and usable(view, ref, enabled), "stale_basis")
             paths = (tuple(data["basis"]),)
             tags = ("工作提炼",)
@@ -201,7 +201,7 @@ def _prepare(engine, who, action, data, now, rid=None, *, current: str | None = 
             check(not contains_handle(db, *fields, current=current), "private_value")
     changes = [change]
     for other in data.get("merge", []):
-        check(other in view.live and assigned[other].allows(who, False)
+        check(other in view.live and assigned[other].allows(who, collaborate)
               and assigned[other].area == route.area and usable(view, other), "stale_target")
         item = view.live[other]
         check(not old.references and not item.references and item.role == old.role == "normal"
@@ -225,7 +225,11 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None):
         )
     if "reason" in data:
         check(text(data["reason"], 512), "reason")
-    extra = {"matter", "related", "reason", "operation", "version"}
+    collaborate=data.get("cross",False)
+    check(type(collaborate) is bool and ("cross" not in data or action in ("update_memory","reflect","forget")), "arguments")
+    if collaborate:
+        check("reason" in data,"reason")
+    extra = {"matter", "related", "reason", "operation", "version", "cross"}
     values = {k: v for k, v in data.items() if k not in extra}
     view = engine.snapshot(Horizon(now, now))
     assigned = routes(engine.store, engine.store.read())
@@ -288,7 +292,7 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None):
         action == "remember" or not ({"matter", "related"} & data.keys()), "arguments"
     )
     rid, route, changes, head = _prepare(
-        engine, who, action, values, now, rid, current=current
+        engine, who, action, values, now, rid, current=current, collaborate=collaborate
     )
     check(head == view.head, "stale_snapshot")
     change = changes[0]
@@ -328,7 +332,7 @@ def _package(engine, who, action, data, now, rid=None, *, current=None):
     if (
         who.reason == "host"
         or data.get("part") == "matter"
-        or {"matter", "related", "reason", "operation", "version"} & data.keys()
+        or {"matter", "related", "reason", "operation", "version", "cross"} & data.keys()
     ):
         return _extension(engine, who, action, data, now, rid, current=current)
     return (*_prepare(engine, who, action, data, now, rid, current=current), Versions())
@@ -368,7 +372,11 @@ def _directory(engine, handle, params):
         )
     cross = params.get("cross", True)
     check(type(cross) is bool, "arguments")
-    return Directory(view, assigned, who, book, cross=cross).query(params)
+    result=Directory(view,assigned,who,book,cross=cross).query(params)
+    if who is not None:
+        with catalog(engine.store) as db:
+            check(not contains_handle(db,canonical(result),current=handle),"private_value")
+    return result
 
 
 class Persona:
@@ -545,9 +553,9 @@ class Persona:
                 return self._status({})
             check("conversation" not in args, "host_chat")
             check(tool in (*WRITES, "identity", "recall", "memory_status"), "operation")
+            check(tool!="identity" or not args,"host_chat")
             who, handle, fresh = bound(self.store, source)
             if tool == "identity":
-                check(set(args) <= {"task", "resume"}, "arguments")
                 return dict(task=who.name, chat_code=chat_code(who.sid), new_conversation=fresh,
                             reason="host", hint="已按当前聊天自动识别。切换事项请继续使用当前工作身份。")
             result=self._dispatch(tool, dict(args, conversation=handle))

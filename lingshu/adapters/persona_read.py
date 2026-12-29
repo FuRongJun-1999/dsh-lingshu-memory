@@ -21,6 +21,8 @@ class Route:
     area: str
     name: str
     actor: str = "local"
+    original_job: str = ""
+    creator: str = ""
 
     def identifier(self, nonce: str | None = None) -> str:
         """功能名：将归属绑定到原件号。适用条件：提交或复查一版 AI 原件。
@@ -41,7 +43,7 @@ class Route:
         """
         if self.area == "session":
             return self.sid == who.sid and self.job == who.job
-        return self.area == "common" or (self.area == "work" and (cross or self.job == who.job))
+        return self.area == "common" or (self.area == "work" and (cross or who.job in (self.job, self.original_job)))
 
 
 @dataclass
@@ -91,6 +93,11 @@ def routes(store, log) -> Mapping[str, Route]:
                     route = Route(prior.sid, prior.job, prior.area, prior.name)
                 else:
                     route = local
+            if change.target:
+                original=result[change.target]
+                check(route.area==original.area or original.area!="session","integrity")
+                route=Route(route.sid,route.job,route.area,route.name,route.actor,
+                            original.original_job or original.job,original.creator or original.marker())
             result[rid] = route
     assigned = MappingProxyType(result)
     if cache is not None:
@@ -224,6 +231,8 @@ def _entries(search, view, pools, ids, assigned, query, limit, different):
                                 occurred=note.occurred.isoformat(), use=hit.use,
                                 channel="raw" if note.root else "derived", origin=note.origin,
                                 basis=sorted(note.references & ids), **_source_date(note)))
+            if route.original_job and route.original_job!=route.job:
+                entries[-1].update(creator=route.creator,editor=route.marker())
             if note.title.strip().casefold() in different:
                 entries[-1]["needs_check"] = True
     # 部分词面命中的原始记录不能盖住按完整标题点名的现行知识。

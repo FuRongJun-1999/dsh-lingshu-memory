@@ -591,16 +591,16 @@ export async function mountPersona({main, page, api, notice, load, active}) {
     void profileHint(root, request, active);
   } else {
     const undecided = conversations.some(item => item.reason === 'ambiguous' || item.reason === 'separate');
-    root.innerHTML = `<h1>工作身份</h1><p>同名的新聊天会分开记录。要接着做原来的事，请说「继续」并告诉助手工作名，或在这里点选。调整只影响今后的记录。</p>
+    root.innerHTML = `<h1>工作身份</h1><p>每个聊天自动获得一个工作身份。同一聊天能处理多个事项。换聊天接手时，告诉助手要继续什么事，它可以查阅原来的成果。</p>
       <select aria-label="按工作筛选"><option value="">全部工作</option>${jobs.map(k=>`<option>${h(k)}</option>`).join('')}</select>
-      <details ${undecided ? 'open' : ''}><summary>会话与匹配依据 · ${conversations.length}</summary>
+      <details ${undecided || conversations.some(x=>x.reason==='host') ? 'open' : ''}><summary>会话与匹配依据 · ${conversations.length}</summary>
       <p>问助手「这个聊天正在做什么工作？聊天标记是什么？」再对照下方标记。无需复制或填写凭据。</p>
-      <p>一个窗口可能误开多个会话。先核对工作名和标记，再纠正归属或停用多开的会话。原有记录不会跟着移动。</p>
+      ${conversations.some(x=>x.reason!=='host')?'<p>旧版会话保留原归属。只有旧版会话支持纠正，调整只影响以后的记录。</p>':''}
       <p>会话凭据泄露时，请停用对应会话。新聊天会自动换用新凭据，旧聊天的私有内容仍由你保管。</p>
       ${conversations.map((item,n)=>`<div class="pr-bar" data-row="${n}"><span>${h(item.name)} · ${reasons[item.reason]}<small class="pr-chat-code">聊天标记 ${h(item.chat_code)}</small><small>${h(new Date(item.created).toLocaleString('zh-CN'))}</small></span>
-      <div class="pr-job-actions">${state.choices.length > 1 ? '<button class="btn" data-v4="pick">选择已有工作</button>' : ''}
+      <div class="pr-job-actions">${item.reason!=='host' && state.choices.length > 1 ? '<button class="btn" data-v4="pick">选择已有工作</button>' : ''}
       <button class="btn" data-v4="revoke">停用会话</button></div>
-      <div class="pr-job-edit"><input value="${h(item.name)}" aria-label="调整工作" maxlength="80"><button class="btn" data-v4="correct">纠正</button></div></div>`).join('')}</details>
+      ${item.reason==='host'?'':`<div class="pr-job-edit"><input value="${h(item.name)}" aria-label="调整工作" maxlength="80"><button class="btn" data-v4="correct">纠正</button></div>`}</div>`).join('')}</details>
       <h2>工作记录</h2><div class="pr-history">${recent(records)}</div>`;
     const picker = root.querySelector('select');
     picker.onchange = () => {

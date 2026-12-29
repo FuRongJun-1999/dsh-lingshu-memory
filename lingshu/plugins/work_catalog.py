@@ -56,7 +56,7 @@ class Directory:
             n = row.note
             first = self.roots.get(row.predecessor, n.id)
             self.roots[n.id] = first
-            if not self.allows(n.id, cross) or not self.allows(first, cross):
+            if not self.allows(n.id, cross) or not self.allows(first, True):
                 continue
             self.versions.setdefault(first, []).append(row)
             if row.state == "live" and not row.archived and not n.archive_only:
@@ -343,13 +343,16 @@ class Directory:
         子功能：关联入口去重，读到固定数量后标记截断。不适用条件：不把目录结果当作事实或授权凭据。
         """
         check(
-            set(data) <= {"kind", "target", "query", "matter", "limit", "cross"},
+            set(data) <= {"kind", "target", "query", "matter", "limit", "cross","author"},
             "arguments",
         )
         kind = data["kind"]
         target = data.get("target")
         check(target is None or key(target), "target")
+        author=data.get("author")
+        check(author is None or text(author,32),"arguments")
         if kind == "history":
+            check(author is None,"arguments")
             return self.versions_of(self.roots.get(target, target))
         limit = data.get("limit", 30)
         phrase = data.get("query", "")
@@ -362,6 +365,7 @@ class Directory:
         )
         items = []
         if kind == "matters":
+            check(author is None,"arguments")
             for ident, row in self.matters.items():
                 if target and target != ident:
                     continue
@@ -386,6 +390,8 @@ class Directory:
                 if item in self.live and not self.visible(self.live[item].note.id):
                     continue
                 doc = self.summary(item)
+                if author and author not in (doc["creator"],doc.get("editor")):
+                    continue
                 if (
                     kind == "people"
                     and doc["part"] != "person"

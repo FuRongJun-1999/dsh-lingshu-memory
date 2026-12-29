@@ -86,7 +86,9 @@ class OriginTests(unittest.TestCase):
         """
         original = self.owner.agent("identity", {}, source=self.a)
         self.assertNotIn("conversation", original)
-        again = self.owner.agent("identity", {"task": "另一个话题"}, source=self.a)
+        with self.assertRaisesRegex(Rejected, "host_chat"):
+            self.owner.agent("identity", {"task": "另一个话题"}, source=self.a)
+        again = self.owner.agent("identity", {}, source=self.a)
         self.assertEqual(again["chat_code"], original["chat_code"])
         self.assertFalse(again["new_conversation"])
         pending = self.owner.agent(
