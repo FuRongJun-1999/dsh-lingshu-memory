@@ -134,6 +134,15 @@ def collect(directory):
             d._place(root, d.supplement[root][1], d.assigned[root])
     for item in (*d.people, *d.links, *d.supplement):
         d.versions[item] = d.control_versions.get(item, [])
+    for item, detail in d.book.items("contact_detail"):
+        if item in d.refs:
+            d.refs[item].update(d.roots.get(ref,ref) for ref in detail.get("basis",[]))
+    for item, slots in d.book.items("person_slot"):
+        if item in d.refs:
+            d.refs[item].update(slots[k] for k in ("person","left","right") if k in slots)
+    for item, match in d.book.items("person_map"):
+        if item in d.refs and match.get("into"):
+            d.refs[item].add(match["into"])
     for item, task in d.book.items("task"):
         if item in d.refs:
             plan = task["detail"]

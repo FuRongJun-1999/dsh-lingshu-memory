@@ -431,8 +431,12 @@ class Directory:
             matter=at["matter"],
             related=[r for r in at["related"] if r in self.matters],
             creator=self.assigned[item].marker(),
+            area=self.assigned[item].area,
         )
         if item in self.people:
+            other = (self.book.get("person_map", item) or {}).get("into")
+            if other in self.people:
+                info["merged_into"] = other
             return dict(
                 info,
                 part="person",
@@ -440,7 +444,20 @@ class Directory:
                 **asdict(self.people[item]),
             )
         if item in self.links:
-            raw = asdict(self.links[item])
+            from .work_people import project
+
+            original = self.links[item]
+            mapped = project(self.book, item, original)
+            if (
+                mapped is None
+                or mapped.left not in self.people
+                or mapped.right not in self.people
+            ):
+                info["historical_only"] = True
+                mapped = original
+            elif mapped != original:
+                info["original"] = dict(left=original.left, right=original.right)
+            raw = asdict(mapped)
             raw["original_matter"] = raw.pop("matter")
             return dict(
                 info, part="relation", edition=self.entries[item][0].note.id, **raw

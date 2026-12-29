@@ -1,11 +1,12 @@
 import { esc as h, icon } from './icons.js';
 import { mountMatters } from './matters.js';
 import { mountTasks } from './tasks.js';
+import { mountPeople } from './people.js';
 import { mountProfile, profileHint } from './profile.js';
 import { personCodes, personLabel } from './person-labels.js';
 
 export const personaPages = {
-  persona: ['首页', 'home'], profile: ['人格', 'heart'], tasks: ['任务', 'target'], matters: ['事项', 'atlas'], inbox: ['待我批准', 'check'], identities: ['工作身份', 'working'], connect: ['连接 AI', 'plugin'],
+  persona: ['首页', 'home'], profile: ['人格', 'heart'], people: ['人物', 'contacts'], tasks: ['任务', 'target'], matters: ['事项', 'atlas'], inbox: ['待我批准', 'check'], identities: ['工作身份', 'working'], connect: ['连接 AI', 'plugin'],
 };
 const areas = {common:'人格共同', work:'工作', session:'本会话'};
 const actions = {remember:'新增', update_memory:'订正', forget:'撤回', reflect:'提炼经验'};
@@ -51,6 +52,8 @@ function personDraft(d) {
 }
 
 const labels = {
+  occasion:'建卡原因',person:'人物卡',left:'发起方',right:'另一方',topic:'主题',role:'参与角色',statement:'说明',origin:'来源',
+  conflicts:'有矛盾的资料',correction:'更正原记载',commitment:'涉及承诺',symmetric:'双向关系',label:'关系',into:'归入',items:'选中条目',
   title:'标题',content:'正文',name:'名称',caption:'备注',area:'范围',part:'分类',matter:'主要事项',
   related:'关联事项',reason:'修改原因',condition:'适用条件',basis:'依据',cross:'涉及其他工作身份',
   source_date:'资料日期',target:'原件',operation:'操作',aliases:'别名',merge:'合并撤回',
@@ -63,6 +66,11 @@ const labels = {
 const changes = {rename:'改名',move:'移动',restore:'恢复',merge:'合并',split:'拆分',archive:'归档',
   todo:'待办',active:'进行中',waiting:'等待中',blocked:'受阻',paused:'暂停',review:'待验收',done:'已完成',cancelled:'已取消',
   draft:'修订申请',progress:'更新任务',cancel:'取消任务',accept:'核对验收',person:'人物卡',matter:'事项',
+  explicit:'明确要求',long_term:'长期互动',cooperation:'重要合作',commitment:'存在承诺',
+  self_report:'本人自述',user:'用户提供',observed:'实际观察',third_party:'第三方转述',inference:'AI 推断',
+  merge_people:'合并人物',split_person:'调整资料归属',undo_people:'撤销人物整理',edit_person:'修改人物卡',relation:'登记关系',
+  person_info:'关联资料',experience:'关联经历',change_relation:'登记关系变化',correct_relation:'更正关系',
+  end_relation:'结束关系',withdraw_relation:'撤回关系',remove_person_info:'解除人物关联',
   plan:'计划',diary:'日记',library:'知识',contacts:'联系人记录',self:'自我',...areas};
 
 /** 功能名：按可读字段展示本次改动。适用条件：普通草稿、历史版本和变更提醒。
@@ -73,7 +81,7 @@ function changeText(data) {
     const value = typeof v==='boolean' ? (v?'是':'否') : Array.isArray(v) ?
       v.map(x=>typeof x==='object' && x ? changeText(x) : x).join('、') :
       v && typeof v==='object' ? changeText(v) :
-      ['area','operation','part','state'].includes(k) && Object.hasOwn(changes,v) ? changes[v] : v;
+      ['area','operation','part','state','occasion','origin'].includes(k) && Object.hasOwn(changes,v) ? changes[v] : v;
     return (Object.hasOwn(labels,k)?labels[k]:k)+'　'+value;
   }).join('\n');
 }
@@ -137,8 +145,8 @@ function useLatest(old) {
 function card(row,n) {
   const d = row.data;
   const label = (Object.hasOwn(changes,d.operation)?changes[d.operation]:'') ||
-    {person:'人物卡',contacts:'新增联系人记录',plan:'新增计划',matter:'新增事项'}[d.part] || actions[row.action];
-  const structured=(!d.title || d.operation) && d.part!=='person' && row.action!=='forget';
+    {person:'人物卡',person_info:'关联资料',experience:'关联经历',relation:'登记关系',contacts:'新增联系人记录',plan:'新增计划',matter:'新增事项'}[d.part] || actions[row.action];
+  const structured=(!d.title || d.operation) && d.part!=='person' && (row.action!=='forget' || ['withdraw_relation','remove_person_info'].includes(d.operation));
   const extra=Object.fromEntries(Object.entries(d).filter(([key])=>![
     'title','content','part','area','source_date','condition','merge','basis','aliases','name','caption','target','version'
   ].includes(key)));
@@ -676,6 +684,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
   if (page === 'connect') return connect(root, request, notice, active);
   if (page === 'matters') return mountMatters(root, request, notice, active);
   if (page === 'tasks') return mountTasks(root, request, notice, active);
+  if (page === 'people') return mountPeople(root, request, notice, active);
   if (page === 'profile') return mountProfile(root, request, notice, active);
   const state = await request('dashboard');
   if (!active()) return;

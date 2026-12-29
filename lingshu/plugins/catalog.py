@@ -252,7 +252,8 @@ class CatalogIndex:
         子功能：比较范围、部件、版本、对象、归档与有效状态、可读集合和反对关系，变化时重建。
         不适用条件：不能只凭账本版本判定状态未变，不沿用旧的授权结论。
         """
-        if self._editions is view.editions and self._key[3] == history:
+        assignment = getattr(index,"revision",())
+        if self._editions is view.editions and self._key[3] == history and self._key[-1] == assignment:
             return self._postings
         identity = (
             view.scope,
@@ -265,6 +266,7 @@ class CatalogIndex:
             view.readable(),
             frozenset(view.disputes),
             frozenset(k for k, proof in view.proofs.items() if proof.objections),
+            assignment,
         )
         if identity != self._key:
             self.clear()

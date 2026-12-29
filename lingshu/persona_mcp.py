@@ -20,6 +20,7 @@ from lingshu.kernel.model import check
 from lingshu.kernel.ledger import canonical
 from lingshu.persona import Persona
 from lingshu.plugins.work_organize import Dependencies, OPERATIONS
+from lingshu.plugins import work_people
 from lingshu.plugins.work_tasks import STATES, TEXT as TASK_TEXT
 
 SPAN = {"type": "string", "minLength": 1, "maxLength": 16000}
@@ -124,14 +125,17 @@ def schema(name: str, *, managed=False) -> dict:
     if name == "recall":
         fields.update(
             kind={"enum": ["matters", "records", "plans", "people", "history"]},
-            target=RID,
+            target=RID,entry={**RID,"description":"已按卡号查到的经历或关联编号，展开其来源正文。"},
             matter=RID,
             descendants={"type":"boolean"}, include_archived={"type":"boolean"},
             author={**SPAN,"maxLength":32,"description":"工作身份的聊天标记。只查有权调阅的成果。"},
         )
     if name == "remember":
         fields.update(
-            part={"enum": [*fields["part"]["enum"], "matter"]},
+            part={"enum": [*fields["part"]["enum"], "matter",*work_people.PARTS]},
+            occasion={"enum":list(work_people.OCCASIONS),"description":"显式要求、长期互动、重要合作或存在承诺。偶然提及只记原件。"},
+            person=RID,left=RID,right=RID,topic=RID,role=RID,statement={**SPAN,"maxLength":2048},
+            conflicts={"type":"array","items":RID,"maxItems":8},commitment={"type":"boolean"},
             parent=RID,separate={"type":"boolean","description":"明确要在同一层另建同名事项时传 true。"},
             matter={**RID, "description": "主事项的名称或编号，优先沿用已有事项。"},
             related={
@@ -144,15 +148,23 @@ def schema(name: str, *, managed=False) -> dict:
     if name=="reflect":
         fields.update(kind={"enum":["persona"]},impact={**SPAN,"maxLength":1024})
     if name == "update_memory":
-        fields.update(operation={"enum": ["rename","draft","progress",*OPERATIONS]}, name=RID, version=RID,
+        fields.update(operation={"enum": ["rename","draft","progress",*OPERATIONS,*work_people.EDITS,*work_people.RESTORE]}, name=RID, version=RID,
             matter=RID,into=RID,related={"type":"array","items":RID,"maxItems":16},items={"type":"array","items":RID,"maxItems":100},
             include_dependencies={"type":"boolean"},review=RID,parent={"type":["string","null"]},
             aliases={"type":"array","items":RID,"maxItems":24},
             changes={"type":"object","description":"修改草稿的字段。名称同原工具，选填字段用 null 移除。不能指定审批结果或改变对象。","minProperties":1})
     if name in ("remember","update_memory"):
         fields["plan"]=plan_schema()
+        fields.update(origin={"enum":[k for k in work_people.ORIGINS if k!="legacy"],
+                                  "description":"按本人自述、用户提供、实际观察、第三方转述或 AI 推断标注。"},
+                      label=RID,symmetric={"type":"boolean"})
+    if name in ("remember","update_memory","forget"):
+        fields["basis"]={"type":"array","items":RID,"minItems":1,"maxItems":8,"uniqueItems":True,
+                         "description":"已保存且可见的来源原件版号。"}
+    if name=="update_memory":
+        fields.update(caption={"type":"string","maxLength":64},correction={"type":"boolean"})
     if name=="forget":
-        fields.update(operation={"enum":["cancel"]},version=RID)
+        fields.update(operation={"enum":["cancel",*work_people.WITHDRAW]},version=RID)
     if name in ("remember", "update_memory", "reflect", "forget"):
         fields["reason"] = {**SPAN, "maxLength": 512}
     if name in ("update_memory","forget","reflect"):
@@ -195,10 +207,18 @@ def description(name: str, required: list[str], *, managed=False) -> str:
     """
     text = TOOLS[name][0]
     if name == "remember":
+        text += (" 明确要求可直接创建人物卡。主动建卡用 occasion 和 basis，偶然提及仅记原件。"
+                 "记资料用 part=person_info，经历用 experience 并传 role。均传 person 卡号、topic、origin、basis。"
+                 "推断另传 statement，明确冲突传 conflicts 关联号。关系用 part=relation、left、right 两个卡号、label、origin、basis。")
         text += " 可传主事项 matter 和关联事项编号 related。新建事项用 part=matter 和 name，可传 parent 上级编号、aliases 别名。同名分建用 separate=true。"
     elif name == "recall":
+        text += " 人物卡用 kind=people 和 query 查候选，核对编号和备注，再传 target 查看资料、关系与经历，另传 entry 展开对应原件。"
         text += " 关键词用 query。目录用 kind=matters、records、plans、people。用 author 聊天标记筛选已保存的成果。按编号查历史用 kind=history 和 target。"
     elif name == "update_memory":
+        text += (" 改卡用 edit_person、卡号 target 和 name、caption 或 aliases，改错加 correction。"
+                 "订正或登记关系变化用 correct_relation 或 change_relation、target、basis、label，结束用 end_relation。"
+                 "合并人物用 merge_people、拆分用 split_person 和 items 关联号，均指定 target 原卡、into 目标卡、basis。"
+                 "撤销归属变更用 undo_people 和 change_id 作为 target。以上均说明 reason。")
         text += (" 任务仅传变化字段，plan 可填 state、note、next、wait 等待条件、blocker 阻碍、数量 done 和 total 或 estimate 估计百分比。"
                  "evidence、deliverables、tests 均传现行原件编号列表。结案须有依据，必要时先由独立来源验收。可用 task_version 作为 version 防止覆盖。")
         text += " 本聊天修订未批草稿用 operation=draft、target 申请号、memory_status 查到的 version 和 changes。只改草稿，等待原批准。常规订正用 title、content 和 target。改事项名用 operation=rename、target 和 name，说明 reason。"
@@ -207,6 +227,7 @@ def description(name: str, required: list[str], *, managed=False) -> str:
                  "核对关联后可加 include_dependencies=true。撤销用 undo，target 为 arrangement_id。"
                  "preview 尚未保存，核对影响后将 review 连同原参数重传。")
     if name=="forget":
+        text+=" 撤回关系用 withdraw_relation，移除资料或经历关联用 remove_person_info。用关联号作为 target，说明 reason，保留原件。"
         text+=" 已保存任务用 operation=cancel、target 和 reason，保留历史。"
     if name=="reflect":
         text+=" 普通提炼用 title、content、basis 和 condition。只提议人格成长时用 kind=persona、content 完整提示词、basis、reason 和 impact。始终由持有人核对确认。"
@@ -240,6 +261,14 @@ def argument_error(name: str, args: dict, form: dict) -> dict:
             required.append("name")
         elif args.get("part")=="plan":
             required.append("title")
+        elif args.get("part") in work_people.PARTS:
+            required.extend(["basis","origin"])
+            if args.get("part")=="relation":
+                required.extend(["left","right","label"])
+            else:
+                required.append("person")
+                if args.get("part")=="experience":
+                    required.append("role")
         elif not card_fields:
             required.extend(TEXT)
     missing = [key for key in required if key not in args]
@@ -416,6 +445,19 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                 data["hint"] = "图书馆已停用，暂时无法保存计划。请持有人在工作台设置中查看。"
             if str(exc) == "protected" and params.name in ("update_memory", "forget"):
                 data["hint"] = "这条原件受保护，不能在此更改或撤回。已保存的计划可在工作台「计划日历」查看和安排。"
+            if str(exc) in ("person_target","person_split","person_undo","person_basis","person_link","person_info","person_origin","person_occasion","duplicate_relation","duplicate_item"):
+                data["hint"]={
+                    "person_target":"未找到可修改的人物或关联。请用 recall(kind=people) 核对当前卡号、备注和工作身份，不能只传姓名。",
+                    "person_split":"请从人物卡的 entries 选择要改归的资料或关系编号。关系的两方不能指向同一人。",
+                    "person_undo":"该归属已另有变更，请先打开人物卡核对最近一次整理。没有撤销。",
+                    "person_basis":"请传已保存、允许共享的来源原件版号列表 basis。长期互动至少两次，私有内容不会共享。",
+                    "person_link":"请核对两个不同的人物卡号、关系称呼和同事项的原件依据。",
+                    "person_info":"请核对资料主题、经历角色和来源。推断另填 statement，冲突只能引用同一人的其他有效资料。",
+                    "person_origin":"请用 origin 注明本人自述、用户提供、实际观察、第三方转述或 AI 推断。",
+                    "person_occasion":"偶然提及只保留原件。明确要求、长期互动、重要合作或承诺才建立独立卡。",
+                    "duplicate_relation":"已有相同关系，请打开人物卡核对。",
+                    "duplicate_item":"这条材料已关联，请勿重复登记。",
+                }[str(exc)]
             if str(exc) == "person_fields":
                 if "name" not in args:
                     data["missing"] = ["name"]

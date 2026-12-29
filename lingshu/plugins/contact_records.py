@@ -124,15 +124,22 @@ def identifier(view, token, kind):
     return kind + "-" + digest([view.head, token, kind])[:32]
 
 
-def _seal(scope, note, previous):
+def tentative(note):
+    """功能名：辨认尚需查证的人物线索。适用条件：已解码的人物关联控制记录。
+    子功能：不让推断借助已证实的依据进入事实关系图。不适用条件：不决定原件的事实状态。
+    """
+    return note.source.startswith("clue.")
+
+
+def _seal(scope, note, previous, *, clue=False):
     """功能名：计算标注与版本链的绑定摘要。
     适用条件：已知持有人范围、标注原件和直接前版。
     子功能：把范围、版本、链首、前版、类别、名称、正文及时间范围一并计入摘要。
     不适用条件：只检查内容绑定，不认证操作者或签发权限。
     """
-    return digest(
+    return ("clue." if clue else "") + digest(
         [
-            "contact/1",
+            "contact/clue/1" if clue else "contact/1",
             asdict(scope),
             note.id,
             note.event,
@@ -146,7 +153,7 @@ def _seal(scope, note, previous):
     )
 
 
-def annotate(view, token, data, *, previous=None, until=None, correct=False):
+def annotate(view, token, data, *, previous=None, until=None, correct=False, clue=False):
     """功能名：生成一条联系人控制记录变更。
     适用条件：已构造人物、关系、资料指针或经历对象，改版时提供原版。
     子功能：按类型编码，更新链首与时间，绑定摘要，选择新增、换版或更正。
@@ -173,7 +180,7 @@ def annotate(view, token, data, *, previous=None, until=None, correct=False):
         complete=False,
         until=until,
     )
-    note = replace(note, source=_seal(view.scope, note, prior))
+    note = replace(note, source=_seal(view.scope, note, prior, clue=clue))
     return Change("correct" if correct else "change" if prior else "add", prior, note)
 
 
@@ -187,7 +194,7 @@ def _decode(row, scope):
     check(
         n.id.startswith(n.kind + "-") and key(n.event) and n.title == n.kind, "control"
     )
-    check(n.source == _seal(scope, n, row.predecessor), "control")
+    check(n.source == _seal(scope, n, row.predecessor, clue=tentative(n)), "control")
     fields = loads(n.body)
     check(type(fields) is dict, "control")
     if n.kind == "relation":

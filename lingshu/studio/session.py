@@ -899,6 +899,14 @@ class Session:
             self._tickets.clear()
         return response if response is not None else self._heat_status(view, state)
 
+    def _contact_index(self,horizon,now,history=False):
+        """功能名：选择人物归属。适用条件：当前版、历史回看和非人格工作台。
+        子功能：当前版关系网、目录和筛选使用同一人物归属。不适用条件：历史不提前应用今天的整理。
+        """
+        if self.persona and not history and horizon==Horizon(now,now):
+            return self.persona.contact_index(self._contacts)
+        return self._contacts
+
     def _inspect(self, args, op, e, view, horizon, now, *, heat_options=None):
         """功能名：把当前可见条目和功能状态交给本机页面。
         适用条件：工作台已核对配置、快照与查看时点。
@@ -915,7 +923,7 @@ class Session:
             catalog = Catalog(
                 view,
                 history=args.get("history", False),
-                index=self._contacts,
+                index=self._contact_index(horizon,now,args.get("history")),
                 cache=self._directory_index,
             )
             return {
@@ -925,7 +933,7 @@ class Session:
         if op == "contact_read":
             from ..plugins.contact_actions import read
 
-            return read(view, args["input"], index=self._contacts)
+            return read(view, args["input"], index=self._contact_index(horizon,now))
         if op == "skill":
             method = next(
                 (
@@ -992,7 +1000,7 @@ class Session:
                 Catalog(
                     scoped or view,
                     history=query.history,
-                    index=self._contacts,
+                    index=self._contact_index(horizon,now,query.history),
                     cache=self._directory_index,
                 )
                 if filters is not None

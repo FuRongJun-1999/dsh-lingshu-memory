@@ -187,6 +187,10 @@ hr {
   color: var(--green);
   padding: 12px;
 }
+.skip:not(:focus) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}
 .skip:focus {
   top: 12px;
 }
