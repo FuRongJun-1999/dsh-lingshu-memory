@@ -17,6 +17,48 @@ from lingshu.plugins.network import Network
 from scripts.v4_safety_dsh import connector
 
 
+def current_chat(args, root: Path) -> None:
+    """功能名：在一条真实 DSH 连接上核对两份会话。适用条件：临时实例和虚构任务。
+    子功能：逐次检查新开提醒与只读查验，拒绝借标记或改绑，验证待批归属、重连、停用和另一聊天。
+    不适用条件：不从连接数推测窗口数，不打印凭据或使用真实资料。
+    """
+    owner = Persona(open_instance(root, create=True))
+    with connector(args, root) as call:
+        one = call("identity", task="试印合样")
+        two = call("identity", task="纸面修整")
+        assert one["conversation"] != two["conversation"] and one["chat_code"] != two["chat_code"]
+        for result in (one, two):
+            assert result["new_conversation"] and all(x in result["hint"] for x in ("新会话", "沿用", "memory_status"))
+        assert one["conversation"] not in str(two) and one["task"] not in str(two)
+        state = call("memory_status")
+        assert set(state) == {"persona", "mode", "paused"} and state["mode"] == "ask"
+        for chat in (one, two):
+            token = chat["conversation"]
+            assert call("memory_status", conversation=token) == dict(state, task=chat["task"], chat_code=chat["chat_code"])
+            wrong = call("identity", task="另一工作", conversation=token)
+            assert wrong["reason"] == "conversation" and token not in str(wrong)
+            assert call("memory_status", conversation=chat["chat_code"])["reason"] == "conversation"
+        # 在原聊天改换话题后，仍使用原来的值。
+        a = call("remember", conversation=one["conversation"], title="封面排版", content="合成印张", area="work")
+        assert a["status"] == "pending"
+        assert call("memory_status", conversation=two["conversation"], receipt=a["id"])["receipt"] == {"status": "unknown"}
+        desk = owner.dashboard()
+        assert len(desk["conversations"]) == 2
+        only, = desk["pending"]
+        assert only["id"] == a["id"] and only["chat_code"] == one["chat_code"] and only["task"] == one["task"]
+        owner.decide(a["id"], only["stamp"], True)
+    with connector(args, root) as call:
+        read = call("identity", conversation=one["conversation"])
+        assert read["new_conversation"] is False and read["task"] == one["task"]
+        assert call("recall", conversation=one["conversation"], query="合成印张")["items"][0]["id"] == a["id"]
+        assert not call("recall", conversation=two["conversation"], query="合成印张")["items"]
+        unused, = (c for c in desk["conversations"] if c["chat_code"] == two["chat_code"])
+        owner.local("revoke", {"sid": unused["sid"], "expected": unused["job"]})
+        assert call("memory_status", conversation=two["conversation"])["reason"] == "conversation"
+        assert call("memory_status", conversation=one["conversation"])["chat_code"] == one["chat_code"]
+    print("PASS portal #1183 new chat notice, current task, separate receipts, reconnect, revoke, original unchanged")
+
+
 def discovery(args, root: Path) -> None:
     """功能名：通过实际 DSH 检查漏传必填字段的纠正路径。适用条件：一次性合成资料库。
     子功能：按返回字段从本聊天匹配值，验证错误不复述、待批不增加、补一次可找回。
@@ -259,7 +301,7 @@ def main():
     parser.add_argument("node", type=Path)
     parser.add_argument("client", type=Path)
     parser.add_argument("--bundle", type=Path)
-    cases = {"1181": discovery, "1179": cancel, "1178": person, "308": feedback}
+    cases = {"1183": current_chat, "1181": discovery, "1179": cancel, "1178": person, "308": feedback}
     parser.add_argument("--issue", choices=cases)
     args = parser.parse_args()
     args.node, args.client = args.node.resolve(strict=True), args.client.resolve(strict=True)

@@ -24,16 +24,19 @@ HANDLE = {"type": "string", "pattern": "^[0-9a-f]{64}$",
 TEXT = {"title": RID, "content": SPAN}
 REQUEST_ID = {**RID, "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$"}
 TOOLS = {
-    "identity": ("每个新聊天先调用，传简短工作名 task。此后每次调用 recall、remember、update_memory、forget、reflect，"
+    "identity": ("每个新聊天只在首次传工作名 task。每传一次都会新开会话，不会切换原会话的工作。"
+                 "new_conversation=true 表示已新开。已有 conversation 请沿用，换话题不要另开。要核对工作，调用 memory_status 只传 conversation。"
+                 "此后每次调用 recall、remember、update_memory、forget、reflect，"
                  "都要带上这里返回的 conversation，不向用户索要。仅在用户明确要求继续原工作时加 resume=true。"
                  "单凭同名另开工作。匹配不明请用户在工作台「工作身份」点选，不要跨查代替。"
                  "恢复本窗口只传 conversation。不可借用其他窗口的值，勿写入记忆或回复。"
-                 "需要辨认聊天时，只向用户报 chat_code，供对照工作台的聊天标记。标记不能用来恢复会话。"
+                 "需要辨认聊天时，向用户报告工作名和 chat_code，对照工作台的聊天标记。标记不能用来恢复会话。"
                  "会话停用后按新聊天重新开始，不继承旧窗口私有内容。",
-                 {"task": {**SPAN, "maxLength": 80}, "conversation": HANDLE,
+                 {"task": {**SPAN, "maxLength": 80, "description": "仅新聊天首次传入。已有会话时不要再传。"}, "conversation": HANDLE,
                   "resume": {"type": "boolean", "description": "只和 task 一起用。明确继续才传 true。新工作名本身以「继续」「接着」等开头时传 false，保留原名。"}}, []),
     "memory_status": ("不传参数查权限、人格和暂停状态。paused=true 时停止读写。"
-                      "核对本聊天当前工作的一笔申请，传 conversation，另传 receipt 或 request_id，二选一。"
+                      "只传本聊天的 conversation 可查当前工作名 task 和聊天标记 chat_code，不返回凭据。"
+                      "要查该工作的一笔申请，另传 receipt 或 request_id，二选一。"
                       "receipt.status 是当次处理结果。pending 待批，saved 已执行，cancelled 已取消，rejected 已拒绝。"
                       "unknown 或 publishing 不代表成功，不要重新提交。不会列出待办、交付正文或审批。",
                       {"conversation": HANDLE,
@@ -115,7 +118,7 @@ def argument_error(name: str, args: dict, form: dict) -> dict:
     if name == "memory_status":
         if "conversation" not in args and ({"receipt", "request_id"} & args.keys()):
             error["missing"] = ["conversation"]
-        error["hint"] = ("不传参数可查权限和暂停。查询一笔申请请用原聊天 identity 返回的 conversation，"
+        error["hint"] = ("不传参数查权限和暂停。只传本聊天 identity 返回的 conversation 查工作名和标记。查一笔申请时，"
                          "另传申请编号 receipt 或原请求号 request_id，二选一。不要向用户索要会话值。")
         return error
     required = list(form["required"])
@@ -202,7 +205,8 @@ async def serve(persona: Persona) -> None:
             if str(exc) == "conversation":
                 data["hint"] = "无法继续这个会话。请开始新会话，不要查找、复制或索要原凭据。"
                 if params.name == "identity" and (("task" in args) == ("conversation" in args)):
-                    data["hint"] = "新聊天用 task 传简短工作名。恢复本聊天只传原 conversation，二选一，不向用户索要。"
+                    data["hint"] = ("新聊天用 task 传工作名，恢复本聊天只传原 conversation，二选一。"
+                                    "要改工作，请用户在工作台「工作身份」纠正或点选，勿重开或索要凭据。")
         except (KeyError, TypeError, ValueError, OverflowError):
             data = dict(status="invalid_request")
         except (RuntimeError, OSError):

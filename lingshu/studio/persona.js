@@ -555,7 +555,8 @@ export async function mountPersona({main, page, api, notice, load, active}) {
     root.innerHTML = `<h1>工作身份</h1><p>同名的新聊天会分开记录。要接着做原来的事，请说「继续」并告诉助手工作名，或在这里点选。调整只影响今后的记录。</p>
       <select aria-label="按工作筛选"><option value="">全部工作</option>${jobs.map(k=>`<option>${h(k)}</option>`).join('')}</select>
       <details ${undecided ? 'open' : ''}><summary>会话与匹配依据 · ${conversations.length}</summary>
-      <p>分不清是哪个窗口时，问助手「这个聊天的标记是什么？」再对照下方标记。无需复制或填写凭据。</p>
+      <p>问助手「这个聊天正在做什么工作？聊天标记是什么？」再对照下方标记。无需复制或填写凭据。</p>
+      <p>一个窗口可能误开多个会话。先核对工作名和标记，再纠正归属或停用多开的会话。原有记录不会跟着移动。</p>
       <p>会话凭据泄露时，请停用对应会话。新聊天会自动换用新凭据，旧聊天的私有内容仍由你保管。</p>
       ${conversations.map((item,n)=>`<div class="pr-bar" data-row="${n}"><span>${h(item.name)} · ${reasons[item.reason]}<small class="pr-chat-code">聊天标记 ${h(item.chat_code)}</small><small>${h(new Date(item.created).toLocaleString('zh-CN'))}</small></span>
       <div class="pr-job-actions">${state.choices.length > 1 ? '<button class="btn" data-v4="pick">选择已有工作</button>' : ''}

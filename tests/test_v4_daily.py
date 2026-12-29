@@ -37,6 +37,53 @@ class DailyTests(TestCase):
         self.who = self.api.agent("identity", {"task": "装裱"})["conversation"]
         self.note = dict(conversation=self.who, title="集合点", content="古籍室北门", request_id="first")
 
+    def test_chat_check_is_private_and_read_only(self):
+        """功能名：核对给定会话当前绑定的工作。适用条件：同一服务承载多个临时聊天。
+        子功能：只凭原会话查标记和工作，纠正后读新归属，暂停不查，停用拒绝，空参不猜最后会话。
+        不适用条件：不能回传会话值、待批内容或其他工作，也不能把标记用作凭据。
+        """
+        other = self.api.agent("identity", {"task": "试印"})
+        self.assertTrue(other["new_conversation"])
+        self.assertIn("沿用", other["hint"])
+        self.assertNotIn("装裱", str(other))
+        one = {"conversation": self.who}
+        two = {"conversation": other["conversation"]}
+        linked = self.api.agent("identity", one)
+        self.assertFalse(linked["new_conversation"])
+        base = self.api.agent("memory_status", {})
+        self.assertEqual(set(base), {"mode", "persona", "paused"})
+        self.api.agent("remember", self.note)
+        before = self.desk.dashboard()
+        head = self.desk.store.read().head
+        with catalog(self.desk.store) as db:
+            audit = db.execute("SELECT * FROM decisions").fetchall()
+        for args, intent in ((one, linked), (two, other), (one, linked)):
+            result = self.api.agent("memory_status", args)
+            self.assertEqual(result, dict(base, task=intent["task"], chat_code=intent["chat_code"]))
+        for value in ("", None, linked["chat_code"], "0"*64):
+            with self.assertRaisesRegex(Rejected, "conversation"):
+                self.api.agent("memory_status", {"conversation": value})
+        for value in (None, self.who):
+            with self.assertRaisesRegex(Rejected, "conversation"):
+                self.api.agent("identity", {"task": "试印", "conversation": value})
+        self.assertEqual(before["conversations"], self.desk.dashboard()["conversations"])
+        self.assertEqual(before["pending"], self.desk.dashboard()["pending"])
+        self.assertEqual(head, self.desk.store.read().head)
+        with catalog(self.desk.store) as db:
+            self.assertEqual(audit, db.execute("SELECT * FROM decisions").fetchall())
+        match, = (c for c in before["conversations"] if c["chat_code"] == linked["chat_code"])
+        self.desk.local("correct", dict(sid=match["sid"], expected=match["job"], task="配色"))
+        self.assertEqual(self.api.agent("memory_status", one), dict(base, task="配色", chat_code=linked["chat_code"]))
+        _, parts, version = self.desk.settings()
+        revision = self.desk.configure(True, parts, version)
+        self.assertEqual(self.api.agent("memory_status", one), dict(base, paused=True))
+        self.desk.configure(False, parts, revision)
+        moved, = (c for c in self.desk.dashboard()["conversations"] if c["chat_code"] == linked["chat_code"])
+        self.desk.local("revoke", {"sid": moved["sid"], "expected": moved["job"]})
+        with self.assertRaisesRegex(Rejected, "conversation"):
+            self.api.agent("memory_status", one)
+        self.assertEqual(self.api.agent("memory_status", two)["task"], "试印")
+
     def test_pending_context_tracks_the_original_and_sources(self):
         """功能名：待批申请不变时仍核对原文和依据。适用条件：同一实例两个独立连接。
         子功能：先查未变的版本，再从另一连接撤回原件，保留草稿，刷新展示并阻止过期批准。
@@ -87,7 +134,7 @@ class DailyTests(TestCase):
             for wrong in (dict(args, conversation=peer), dict(conversation=self.who, receipt="absent"),
                           dict(conversation=self.who, request_id="absent")):
                 self.assertEqual(self.api.agent("memory_status", wrong), dict(base, receipt={"status": "unknown"}))
-        for wrong in (dict(receipt=rid), dict(conversation=self.who), dict(retry, receipt=rid), dict(query, accept=True),
+        for wrong in (dict(receipt=rid), dict(conversation=self.who, receipt=None), dict(retry, receipt=rid), dict(query, accept=True),
                       dict(query, receipt=[]), dict(query, receipt=""), dict(retry, request_id=None)):
             with self.assertRaisesRegex(Rejected, "arguments"):
                 self.api.agent("memory_status", wrong)

@@ -188,11 +188,14 @@ def exercise(args, browser, folder, width, *, refresh_only=False):
             others = [call("identity", task="修补班", resume=True) for _ in range(2)]
             visit("identities")
             page.locator(".pr details summary").click()
+            expect(page.locator(".pr details")).to_contain_text("一个窗口可能误开多个会话")
             labels = page.locator(".pr [data-row] .pr-chat-code")
             expect(labels).to_have_count(3)
             assert len(set(labels.all_text_contents())) == 3
             for item in [chat, *others]:
-                expect(labels.filter(has_text=item["chat_code"])).to_have_count(1)
+                status = call("memory_status", conversation=item["conversation"])
+                assert status["task"] == item["task"] and status["chat_code"] == item["chat_code"]
+                expect(labels.filter(has_text=status["chat_code"])).to_have_count(1)
                 assert item["conversation"] not in page.locator(".pr").inner_text()
             capture("chat-labels")
             stopping, other = others
@@ -215,7 +218,7 @@ def exercise(args, browser, folder, width, *, refresh_only=False):
             assert len(confirmations) == 1 and stopping["chat_code"] in confirmations[0]
             assert call("identity", conversation=stopping["conversation"])["reason"] == "conversation"
             assert call("identity", conversation=other["conversation"])["chat_code"] == other["chat_code"]
-            print("PASS", width, "#303 #306 same work, chat labels, correct revoke confirmation")
+            print("PASS", width, "#303 #306 #1183 same work, chat labels, private check, correct revoke confirmation")
             visit("inbox")
             wrong = dict(conversation=who, title="集合点", content="古籍室北门", area="common")
             a = call("remember", **wrong)

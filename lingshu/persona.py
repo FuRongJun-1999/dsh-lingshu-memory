@@ -281,11 +281,19 @@ class Persona:
 
     def _dispatch(self, tool, args):
         """功能名：执行一次请求。适用条件：已同步持久开关并持有文件锁。
-        子功能：同步开关和单笔回执。可选请求号按会话去重，已取消的申请不会重提。仅取消待批的请求绝不进入撤回原件流程。不适用条件：不允许同号替换载荷。
+        子功能：区分新开与恢复，按会话去重，单独取消待批。不适用条件：不允许同号替换载荷或用任务改绑。
         """
         data = dict(args)
         if tool == "identity":
-            return identity(self.store, **data)
+            creating = "task" in data
+            check(creating != ("conversation" in data), "conversation")
+            result = identity(self.store, **data)
+            result["new_conversation"] = creating
+            if creating:
+                result["hint"] = ("已创建新会话，不会替换已有会话。若本聊天已有会话，请勿用这次的新值写入，"
+                                  "沿用本聊天原来的 conversation。核对工作用 memory_status，只传原 conversation。"
+                                  + result.get("hint", ""))
+            return result
         if tool == "memory_status":
             return self._status(data)
         handle = data.pop("conversation", None)
@@ -333,8 +341,8 @@ class Persona:
             return self._receipt(rid, "saved" if actor else "pending", data)
 
     def _status(self, data: dict) -> dict:
-        """功能名：查看开关并按需核对单笔回执。适用条件：持有实例锁，查回执需本聊天和一个编号。
-        子功能：只按会话与当前工作查找，暂停不查，未知或别人的编号同样返回未知。
+        """功能名：查看开关、当前工作或单笔回执。适用条件：持有实例锁，核对工作须交回本聊天的会话值。
+        子功能：有会话值只回工作名与标记，另给编号才查单笔，暂停均不查，未知或别人的编号同样返回未知。
         不适用条件：不能列举待办、查正文、代作裁决或通过查询触发写入。
         """
         with catalog(self.store) as db:
@@ -342,6 +350,11 @@ class Persona:
             result = dict(mode=_mode(db)[0], persona=self.store.scope.owner, paused=paused)
             if not data:
                 return result
+            if set(data) == {"conversation"}:
+                if paused:
+                    return result
+                who = resolve(db, data["conversation"])
+                return dict(result, task=who.name, chat_code=chat_code(who.sid))
             check(set(data) in ({"conversation", "receipt"}, {"conversation", "request_id"})
                   and key(data.get("receipt", data.get("request_id"))), "arguments")
             if paused:

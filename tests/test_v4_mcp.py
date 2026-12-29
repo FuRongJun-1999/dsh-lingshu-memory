@@ -40,6 +40,21 @@ class MCPTests(TestCase):
             identity = await client.call_tool("identity", {"task": "合成校对"})
             original = json.loads(identity.content[0].text)
             token = original["conversation"]
+            self.assertTrue(original["new_conversation"])
+            self.assertIn("新会话", original["hint"])
+            other = json.loads((await client.call_tool("identity", {"task": "校样"})).content[0].text)
+            self.assertTrue(other["new_conversation"])
+            self.assertIn("沿用", other["hint"])
+            self.assertNotIn(original["task"], str(other))
+            self.assertNotIn(token, str(other))
+            check = await client.call_tool("memory_status", {"conversation": token})
+            self.assertFalse(check.is_error)
+            current = json.loads(check.content[0].text)
+            self.assertEqual(current["task"], original["task"])
+            self.assertEqual(current["chat_code"], original["chat_code"])
+            self.assertNotIn(token, check.content[0].text)
+            self.assertNotIn("receipt", current)
+            self.assertIn("工作名", tools["memory_status"].description)
             marker = "只在请求中出现的合成字段"
             for name in ("recall", "remember", "update_memory", "forget", "reflect"):
                 with self.subTest(tool=name):
