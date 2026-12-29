@@ -334,15 +334,23 @@ function openCatalog(term) {
   navigate('search');
 }
 /** 功能名：切换工作台位置。适用条件：目标页面已经选定。
- * 子功能：收起侧栏和面板，换页时回顶，重画后聚焦主区。不适用条件：离开检索时不沿用旧版本开关。 */
+ * 子功能：进入原件列表时重读其他聊天刚保存的资料，换页时清理旧视图。不适用条件：不改变历史时点，不在编辑期间轮询重画。 */
 function navigate(next) {
   menu(false, false);
   if (next !== 'search') history = false;
   if (page !== next) workFilter = rangeFilter = '';
   if (page !== next) window.scrollTo(0, 0);
+  const reread = data.persona && !isPast() &&
+    (next === 'all' || (next === 'search' && page !== next) ||
+     data.plugins.some(p => p.enabled && navKey(p.id) === next));
   page = next;
   dismiss();
-  render();
+  if (reread) {
+    unmount();
+    unmount = () => {};
+    main.innerHTML = '<p role="status">正在读取最新资料…</p>';
+    void load();
+  } else render();
   main.focus({ preventScroll: true });
 }
 // 功能名：按最新账本和部件装入页面。
@@ -1614,6 +1622,42 @@ function render() {
   if (!waitingForView()) renderMain();
 }
 
+// 功能名：在其他窗口恢复记忆后还原入口。
+// 适用条件：单人格工作台当前处于暂停状态。
+// 子功能：只在页面可见时查询暂停开关，恢复后再重新读取当前授权下的数据。
+// 不适用条件：不查询待办与原件，不自动恢复记忆或批准申请。
+function watchResume(serial) {
+  let timer, reading, stopped = false;
+  /** 功能名：核对一次暂停开关。适用条件：本页仍然停在暂停状态。
+   * 子功能：恢复后重新读取工作台，切页或断开网络时忽略旧回复。不适用条件：不代替持有人操作。 */
+  async function check() {
+    clearTimeout(timer);
+    if (stopped || serial !== revision || document.hidden || reading) return;
+    reading = new AbortController();
+    const deadline = setTimeout(() => reading.abort(), 8000);
+    try {
+      const result = await api('pause_status', {}, reading.signal);
+      if (!stopped && serial === revision && !document.hidden && result.paused === false) {
+        await load();
+      }
+    } catch {
+      // 状态无法核实时保持暂停，稍后只重查开关。
+    } finally {
+      clearTimeout(deadline);
+      reading = null;
+      if (!stopped && serial === revision && !document.hidden) timer = setTimeout(check, 2000);
+    }
+  }
+  timer = setTimeout(check, 2000);
+  document.addEventListener('visibilitychange', check);
+  return () => {
+    stopped = true;
+    reading?.abort();
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', check);
+  };
+}
+
 // 功能名：挂载当前页面主区。
 // 适用条件：当前页面已准备好，或只需要显示状态提示。
 // 子功能：按快照装入页面，同步本次批准的卡号、计划和待批状态，登记卸载和到期检查。
@@ -1627,6 +1671,7 @@ function renderMain() {
       active: () => serial === revision});
     if (page === 'inbox') return;
   }
+  if (data.persona && data.paused) stopApprovals = watchResume(revision);
   if (data.paused || page === 'plugin') plugins();
   else if (data.persona && Object.hasOwn(personaPages, page) && !isPast()) {
     const serial = revision;

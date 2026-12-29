@@ -22,7 +22,7 @@ def native_notice(opts):
     """功能名：真实系统回执。适用条件：Windows 交互桌面和独立 DSH。
     子功能：按钮启用、定时唤醒、关闭工作台、接收系统展示回调、关闭与重启去重。不适用条件：不读取用户的任何通知，不代表持有人已阅读。
     """
-    with desk(opts) as ui:
+    with desk(opts, shell=True) as ui:
         pg, call, owner = ui.page, ui.call, ui.owner
         pg.locator("[data-v4=full]").click()
         expect(pg.locator("[data-v4=full]")).to_be_disabled()
@@ -46,8 +46,8 @@ def native_notice(opts):
             )
             assert not notifications.status(owner.store)["recent"]
             pg.close()
-            if ui.stop_studio:
-                ui.stop_studio()
+            assert ui.stop_studio is not None
+            ui.stop_studio()
             print(
                 "page closed, Studio stopped",
                 bool(ui.stop_studio),
@@ -268,7 +268,7 @@ def advance_time(opts):
 
 
 def browser(opts):
-    """功能名：工作台跨时间刷新。适用条件：独立 DSH 与临时工作台，推进读时钟。
+    """功能名：工作台跨时间刷新。适用条件：独立 DSH 与临时工作台，源码推进读时钟，解压包改期。
     子功能：检查日期标签、输入保留、另一会话修改、旧版拒绝、开关关闭。不适用条件：不改变 Windows 系统时钟。
     """
     for width in (1366, 390):
@@ -310,28 +310,43 @@ def browser(opts):
                     """
                     return stamp.astimezone(tz)
 
-            with patch("lingshu.persona.datetime", Clock):
-                group("today", 1)
-                stamp += timedelta(minutes=3)
-                group("overdue", 1)
-                expect(entry).to_have_value("还在输入的后续")
-                advance(
-                    call,
-                    target,
-                    dict(note="已由另一位更新"),
-                    chat="b",
-                    cross=True,
-                    reason="合作",
+            if opts.bundle:
+                # 独立工作台进程不共享本进程的读时钟。直接通过 DSH 调整这条合成安排。
+                now = datetime.now(ZONE)
+                midnight = (now + timedelta(days=1)).replace(
+                    hour=0, minute=0, second=0, microsecond=0
                 )
-                expect(pg.locator("[data-tk-changed]")).to_be_visible(timeout=12000)
-                expect(entry).to_have_value("还在输入的后续")
-                ui.check("clock")
+                if (midnight - now).total_seconds() < 85:
+                    sleep((midnight - now).total_seconds() + 1)
+                advance(call, target, dict(day="today", time="23:59"))
+                group("today", 1)
+                earlier = (datetime.now(ZONE) - timedelta(days=1)).date()
+                advance(call, target, dict(day=str(earlier), time="09:00"))
+                group("overdue", 1)
+            else:
+                with patch("lingshu.persona.datetime", Clock):
+                    group("today", 1)
+                    stamp += timedelta(minutes=3)
+                    group("overdue", 1)
+            expect(entry).to_have_value("还在输入的后续")
+            advance(
+                call,
+                target,
+                dict(note="已由另一位更新"),
+                chat="b",
+                cross=True,
+                reason="合作",
+            )
+            expect(pg.locator("[data-tk-changed]")).to_be_visible(timeout=12000)
+            expect(entry).to_have_value("还在输入的后续")
+            ui.check("clock")
             pg.locator("[data-tk-commit]").click()
             expect(pg.locator("[data-tk-error]")).to_be_visible()
             expect(entry).to_have_value("还在输入的后续")
             assert card(call, target)["next"] == "整理目录"
             print(
                 f"PASS {width}px future > today > overdue, preserved editing, peer update, stale commit blocked",
+                "DSH reschedule" if opts.bundle else "simulated clock",
                 flush=True,
             )
 

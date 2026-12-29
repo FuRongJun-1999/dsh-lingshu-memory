@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "736a39804607852d5057d6564cbd877001126ef7067cc39bb8d883fda577c84c",
+    "context_acceptance.json": "a2a0c72103441ca359a051bd4ae47383031b95a6174b57e2f2fe5082ab79a462",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "ad12e53b650c7d4374e5f7e9f3fde7d763d1c501912f157ec6858f276c3e13a7",
-  "reason": "复验聊天工作核对与计划待办。两份回归测试更新，新增一份计划测试。22 项检查、3 个示例、契约和结论不变。"
+  "previous_sha256": "0cd7e1f61a832d636a033a2a4cf63fa07d5d6c43a56ee77f094246e38129e3f9",
+  "reason": "1.1.0 单人格联验。单独核对新增的 12 份回归用例和更新的 5 份来源。原有 22 个检查、3 个示例、契约、结果和其余来源摘要不变。"
 }

@@ -3,6 +3,7 @@
 from contextlib import contextmanager, ExitStack
 import os
 from pathlib import Path
+from shutil import copytree
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -14,17 +15,26 @@ from lingshu.desktop import LocalStudio
 from lingshu.persona import Persona
 from scripts.v4_qa import CPU_BROWSER, trial_studio
 from scripts.v11_client import client
+from scripts.v11_shell import launch
 
 
 @contextmanager
-def desk(opts, width=1366, height=900, *, instance=None):
+def desk(opts, width=1366, height=900, *, instance=None, shell=False):
     """功能名：创建隔离工作台。适用条件：已安装 DSH 和浏览器，使用临时源代码或解压件。
     子功能：启动真实页面和本机标准流，隔离工作目录和两个助手的配置位置，宽窄屏分别验收。
     不适用条件：不使用日常目录、真实数据或推理服务。
     """
     with TemporaryDirectory(prefix="v11-check-") as tmp, ExitStack() as stack:
         folder = Path(tmp)
-        if opts.bundle:
+        stop_studio = None
+        if opts.bundle and shell:
+            assert instance is None
+            bundle = copytree(opts.bundle, folder / opts.bundle.name)
+            url, home, stop_studio = stack.enter_context(
+                launch(bundle / "lingshu-mcp.exe", folder, allow_stop=True)
+            )
+            root = home / "AppData/Local/Lingshu/default"
+        elif opts.bundle:
             assert instance is None
             url, home = stack.enter_context(
                 trial_studio(opts.bundle / "lingshu-mcp.exe", folder)
@@ -40,6 +50,7 @@ def desk(opts, width=1366, height=900, *, instance=None):
                 )
             )
             studio = LocalStudio()
+            stop_studio = studio.stop
             stack.callback(studio.stop)
             url = studio.start("instance" if instance else "new_instance", root)
         owner = Persona(open_instance(root))
@@ -62,12 +73,16 @@ def desk(opts, width=1366, height=900, *, instance=None):
             """
             if width < 800:
                 page.locator("#top [data-action=menu]").click()
-            target=page.locator(f"#desk-more [data-id={name}], #desk-more [data-action={name}]")
+            target = page.locator(
+                f"#desk-more [data-id={name}], #desk-more [data-action={name}]"
+            )
             if target.count():
                 page.locator("#rail [data-desk=more]").click()
                 target.click()
             else:
-                page.locator(f"#rail [data-id={name}], #rail [data-action={name}]").click()
+                page.locator(
+                    f"#rail [data-id={name}], #rail [data-action={name}]"
+                ).click()
 
         def check(stage, output=None):
             """功能名：核查临时界面。适用条件：功能已显示。
@@ -86,7 +101,7 @@ def desk(opts, width=1366, height=900, *, instance=None):
 
         yield SimpleNamespace(
             page=page,
-            stop_studio=studio.stop if not opts.bundle else None,
+            stop_studio=stop_studio,
             call=call,
             owner=owner,
             visit=visit,

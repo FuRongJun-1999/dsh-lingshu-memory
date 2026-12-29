@@ -108,7 +108,7 @@ def activate(pid):
 
 
 @contextmanager
-def launch(exe, folder):
+def launch(exe, folder, *, allow_stop=False):
     """功能名：等待实际工作台自动打开。适用条件：Windows、pywin32、独立解压目录。
     子功能：检查普通完整性、默认文件和浏览器回环，再交给 DSH 实测。不适用条件：不评估真人双击和默认浏览器弹窗。
     """
@@ -126,6 +126,25 @@ def launch(exe, folder):
         gui = exe.with_name("灵枢.exe")
         handle = start_process(gui, home)
         top = None
+        pid = 0
+
+        def stop():
+            """功能名：提前关闭本次启动器。适用条件：独立启动器进程仍由本次调用持有。
+            子功能：核对进程归属和正常退出，保留临时资料供提醒核验。不适用条件：不关闭其他窗口。
+            """
+            if win32event.WaitForSingleObject(handle, 0) == 0:
+                return
+            if (
+                top
+                and win32gui.IsWindow(top)
+                and win32process.GetWindowThreadProcessId(top)[1] == pid
+            ):
+                win32gui.PostMessage(top, win32con.WM_CLOSE, 0, 0)
+            if win32event.WaitForSingleObject(handle, 6000) != 0:
+                win32process.TerminateProcess(handle, 9)
+                win32event.WaitForSingleObject(handle, 3000)
+                raise AssertionError("工作台未正常退出")
+
         try:
             token = win32security.OpenProcessToken(handle, win32con.TOKEN_QUERY)
             try:
@@ -156,18 +175,9 @@ def launch(exe, folder):
                 "no arguments, medium integrity, new default, automatic local HTTP",
                 flush=True,
             )
-            yield url, home
+            yield (url, home, stop) if allow_stop else (url, home)
         finally:
-            if (
-                top
-                and win32gui.IsWindow(top)
-                and win32process.GetWindowThreadProcessId(top)[1] == pid
-            ):
-                win32gui.PostMessage(top, win32con.WM_CLOSE, 0, 0)
             try:
-                if win32event.WaitForSingleObject(handle, 6000) != 0:
-                    win32process.TerminateProcess(handle, 9)
-                    win32event.WaitForSingleObject(handle, 3000)
-                    raise AssertionError("工作台未正常退出")
+                stop()
             finally:
                 handle.Close()

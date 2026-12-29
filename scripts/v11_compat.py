@@ -25,9 +25,14 @@ const runtime=boot.getDshRuntimeVersion()
 const [version,old,next,baseline]=JSON.parse(readFileSync(0,'utf8'))
 assert.equal(runtime,version)
 const before=boot.evaluatePluginCompatibility(old)
-assert.ok(before && before.requirements["engines.dsh"]===old.engines.dsh)
-assert.equal(before.exempted,false)
-console.log("REPRO",runtime,"blocks",old.version,before.requirements["engines.dsh"],"without exemption")
+if (["0.2.2-rc.5","0.3.0-rc.5"].includes(runtime)) {
+  assert.equal(before,undefined)
+  console.log("CONTROL",runtime,"accepts",old.version,"without exemption")
+} else {
+  assert.ok(before && before.requirements["engines.dsh"]===old.engines.dsh)
+  assert.equal(before.exempted,false)
+  console.log("REPRO",runtime,"blocks",old.version,before.requirements["engines.dsh"],"without exemption")
+}
 const current=boot.evaluatePluginCompatibility(next)
 if(baseline){
   assert.ok(current && !current.exempted)
@@ -56,7 +61,7 @@ def package(path):
 
 
 def check(node, directory, old, candidate, baseline):
-    """功能名：复测市场版本拦截。适用条件：含插件兼容检查的 DSH 0.4 宿主。
+    """功能名：复测市场版本拦截。适用条件：四版已验宿主，旧版接受与拦截分别核对。
     子功能：比较相同宿主对新旧声明的实际判断，另测未验版本仍拒绝。不适用条件：不模拟线上升级按钮或自动更新日常模块。
     """
     if not __debug__ or os.environ.get("CUDA_VISIBLE_DEVICES") != "-1":

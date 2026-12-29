@@ -451,6 +451,13 @@ class Session:
                 self.config = uuid4().hex
                 self._tickets.clear()
                 return self.summary()
+            if op == "pause_status":
+                check(
+                    self.persona is not None and set(args) == {"op", "config"}
+                    and type(args["config"]) is str,
+                    "request",
+                )
+                return {"paused": self.paused}
             if op == "state" and self.paused:
                 return self.summary()
             if (

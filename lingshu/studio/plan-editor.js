@@ -263,8 +263,10 @@ export function editPlan(c, row = null) {
       <button type="button" id="pl-package">${i('handover', 14)} 交接复核</button></div>
       ${due ? `<p>承诺截止 ${due.day} ${due.time} · 调整计划不改变期限</p>` : ''}
       ${row.gaps.length ? `<small class="pl-warning">${row.gaps.map((k) => gaps[k]).join(' · ')}</small>` : ''}
+      ${row.kind === 'goal' && row.gaps.includes('day') ?
+        '<p class="tiny">任务已保存，可以安排日期。还没定日期可以直接关闭，之后在「待排日期」找回。</p>' : ''}
       ${row.kind === 'goal' && row.gaps.includes('target') ?
-        '<p class="tiny">任务已保存，可以安排日期。「原件待核」表示内容仍需核实，点「查看原件」即可检查。</p>' : ''}
+        '<p class="tiny">「原件待核」表示内容仍需核实，点「查看原件」即可检查。</p>' : ''}
       </div>`
         : `<label>标题<input name="title" required maxlength="96" placeholder="这次要完成什么" autocomplete="off"></label>
     <div class="pl-fields"><label>类型<select name="kind">${c.data.create.map((k) => option(k, kinds[k], false)).join('')}</select></label>

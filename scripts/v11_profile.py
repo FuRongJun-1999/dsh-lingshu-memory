@@ -17,7 +17,7 @@ from lingshu.kernel import Rejected
 from lingshu.persona import Persona
 from scripts.v4_codex import offline
 from scripts.v4_dsh_web import web_page
-from scripts.v4_qa import CPU_BROWSER, click_assistant
+from scripts.v4_qa import CPU_BROWSER, click_assistant, trial_studio
 from scripts.v11_client import approve, client, isolated, options
 from scripts.v11_codex import application, current, responder, turn as codex_turn
 from scripts.v11_dsh import isolated as browser_home, turn
@@ -206,6 +206,31 @@ def safety(opts):
         print("PASS two instances, separate prompts, permissions and memories")
 
 
+def start_studio(stack, folder, bundle):
+    """功能名：准备人格交付的同一用户目录。适用条件：隔离宿主和源代码或解压件。
+    子功能：使用独立联验驱动打开同源工作台，只将随包服务登记给宿主。不适用条件：不启动真实的日常实例。
+    """
+    if bundle:
+        url, folder = stack.enter_context(
+            trial_studio(bundle / "lingshu-mcp.exe", folder)
+        )
+    else:
+        studio = LocalStudio()
+        url = studio.start("new_instance", folder / "Lingshu/default")
+        stack.callback(studio.stop)
+    return url, folder
+
+
+def disconnect(page, name):
+    """功能名：在工作台点选断开。适用条件：已通过页面连接的隔离助手。
+    子功能：复核恢复连接按钮，再由原进程核对断开效果。不适用条件：不清空配置或忽略断开失败。
+    """
+    page.locator("#rail [data-id=connect]").click()
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name=f"断开 {name}", exact=True).click()
+    expect(page.get_by_role("button", name=f"连接 {name}", exact=True)).to_be_enabled()
+
+
 def web(opts):
     """功能名：完整提示词、导入、分区与实际 DSH 首轮。适用条件：无配置空白工作台，临时浏览器禁用 GPU。
     子功能：核对工作台的真实按钮、同一进程刷新、暂停及断开后的说明。不适用条件：不解析真实用户文件。
@@ -214,10 +239,11 @@ def web(opts):
         browser_home(opts.node, opts.client) as (folder, host, env, browser, cli),
         ExitStack() as stack,
     ):
-        studio = LocalStudio()
+        url, folder = start_studio(stack, folder, opts.bundle)
+        if opts.bundle:
+            env["DSH_HOME"] = str(folder / ".dsh")
+            stack.enter_context(patch.dict(os.environ, {"DSH_HOME": env["DSH_HOME"]}))
         root = folder / "Lingshu/default"
-        url = studio.start("new_instance", root)
-        stack.callback(studio.stop)
         pg = browser.new_page()
         click_assistant(pg, url, "DSH")
         owner = Persona(open_instance(root))
@@ -355,14 +381,7 @@ def web(opts):
             assert not step(
                 dsh, "已恢复人格", (False, True, True, False, False, False)
             )["paused"]
-            status = owner.local("assistant", dict(host="dsh", action="status"))
-            assert (
-                owner.local(
-                    "assistant",
-                    dict(host="dsh", action="disconnect", stamp=status["stamp"]),
-                )["state"]
-                == "available"
-            )
+            disconnect(pg, "DSH")
 
             def no_tool(rows):
                 """功能名：检查断开后说明。适用条件：宿主还在运行但已断开。
@@ -390,7 +409,7 @@ def web(opts):
         )
 
 
-def codex(executable):
+def codex(executable, bundle=None):
     """功能名：核对 Codex 人格版本刷新。适用条件：合成提示词和临时应用服务。
     子功能：比较新旧线程的首轮命名空间、旧版提示及暂停。不适用条件：不把客户端历史缓存视为可撤回。
     """
@@ -403,15 +422,18 @@ def codex(executable):
                 {k: env[k] for k in ("DSH_HOME", "CODEX_HOME")},
             )
         )
-        studio = LocalStudio()
+        url, tmp = start_studio(stack, tmp, bundle)
+        if bundle:
+            stack.enter_context(
+                patch.dict(os.environ, {"CODEX_HOME": str(tmp / ".codex")})
+            )
         root = tmp / "Lingshu/default"
-        url = studio.start("new_instance", root)
-        stack.callback(studio.stop)
         browser = stack.enter_context(sync_playwright()).chromium.launch(
             args=CPU_BROWSER
         )
         stack.callback(browser.close)
-        click_assistant(browser.new_page(), url, "Codex")
+        pg = browser.new_page()
+        click_assistant(pg, url, "Codex")
         owner = Persona(open_instance(root))
         confirmed(owner, "edit", prompt=FIRST)
         with application(tmp, executable, host) as (invoke, messages):
@@ -439,13 +461,7 @@ def codex(executable):
             d = current(tmp, invoke)
             codex_turn(invoke, messages, host, d)
             assert SECOND in host.context and profiles.VALUE in host.context
-            status = owner.local("assistant", dict(host="codex", action="status"))
-            assert status["state"] == "ready"
-            disconnected = owner.local(
-                "assistant",
-                dict(host="codex", action="disconnect", stamp=status["stamp"]),
-            )
-            assert disconnected["state"] == "available"
+            disconnect(pg, "Codex")
             direct = invoke(
                 "mcpServer/tool/call",
                 threadId=d,
@@ -461,9 +477,10 @@ def codex(executable):
 
 if __name__ == "__main__":
     if sys.argv[1] == "codex":
-        codex(sys.argv[2])
+        assert len(sys.argv) in (3, 4)
+        codex(sys.argv[2], Path(sys.argv[3]) if len(sys.argv) == 4 else None)
     else:
-        opts = options(sys.argv[1:3])
+        opts = options([v for v in sys.argv[1:] if v != "web"])
         if "web" in sys.argv:
             web(opts)
         else:

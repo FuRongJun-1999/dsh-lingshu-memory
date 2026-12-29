@@ -1,6 +1,7 @@
 """R7 演练真实 DSH 工具、既有计划日历和工作记忆。只用临时合成资料。"""
 
 from datetime import UTC, datetime, timedelta
+import os
 import sys
 
 from lingshu.plugins import planner, working
@@ -502,10 +503,11 @@ def web(opts):
             pg.locator("[data-tk-editor] select[name=state]").select_option("blocked")
             pg.locator("[data-tk-editor] input[name=blocker]").fill("等回函")
             pg.locator("[data-tk-editor] input[name=next]").fill("明天追询")
-            ui.check("progress editor")
+            ui.check("task-editor", os.environ.get("LINGSHU_V11_SHOTS"))
             pg.locator("[data-tk-commit]").click()
             expect(row).to_contain_text("受阻")
             assert card(call, target)["blocker"] == "等回函"
+            ui.check("task-status", os.environ.get("LINGSHU_V11_SHOTS"))
             pg.locator("[data-tk-new] input[name=title]").fill("问定稿日期")
             pg.locator("[data-tk-new] [type=submit]").click()
             expect(pg.locator("[data-tk-detail] h2")).to_have_text("问定稿日期")
