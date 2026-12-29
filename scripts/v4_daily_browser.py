@@ -19,7 +19,7 @@ from scripts.v4_safety_dsh import connector
 
 def exercise(args, browser, folder, width):
     """功能名：联动 DSH 与工作台。适用条件：每次运行新建专用目录和两端连接。
-    子功能：核对聊天标记、停用目标、取消后的刷新、还原单项编辑、同名人物卡的逐张与批量批准。
+    子功能：核对聊天标记、停用目标、取消后的刷新、编辑提示和还原、同名卡逐张与批量批准，以及从联系人页找回人物卡。
     不适用条件：只操作本进程创建的合成申请，不读取个人工作台或启动模型。
     """
     with ExitStack() as stack:
@@ -118,7 +118,9 @@ def exercise(args, browser, folder, width):
                 expect(draft).to_contain_text(name)
             draft.locator("summary").click()
             reset = draft.get_by_role("button", name="还原修改", exact=True)
+            hint_card = draft.locator(".pr-edit-help")
             expect(reset).to_be_hidden()
+            expect(hint_card).to_be_hidden()
             draft.locator("[name=name]").fill("误填姓名")
             draft.locator("[name=caption]").fill("误填备注")
             draft.locator("[name=aliases]").fill("误填别名")
@@ -128,8 +130,13 @@ def exercise(args, browser, folder, width):
             note.get_by_label("修改标题").fill("仅供检验")
             note.get_by_label("修改正文").fill("本项不能被别的按钮覆盖")
             expect(reset).to_be_visible()
+            expect(hint_card).to_be_visible()
+            expect(hint_card).to_contain_text("还原修改")
+            expect(note.locator(".pr-edit-help")).to_be_visible()
             reset.click()
             expect(reset).to_be_hidden()
+            expect(hint_card).to_be_hidden()
+            expect(note.locator(".pr-edit-help")).to_be_visible()
             expect(draft.locator("[name=name]")).to_have_value("沈青")
             expect(draft.locator("[name=caption]")).to_have_value("古籍修复师")
             expect(draft.locator("[name=aliases]")).to_have_value("青师傅\n小沈")
@@ -137,6 +144,8 @@ def exercise(args, browser, folder, width):
             expect(note.get_by_label("修改正文")).to_have_value("本项不能被别的按钮覆盖")
             draft.locator("[name=caption]").fill("古籍修复与装帧")
             note.get_by_role("button", name="还原修改", exact=True).click()
+            expect(note.locator(".pr-edit-help")).to_be_hidden()
+            expect(hint_card).to_be_visible()
             expect(note.get_by_label("修改标题")).to_have_value(wrong["title"])
             expect(note.get_by_label("修改正文")).to_have_value(wrong["content"])
             expect(draft.locator("[name=caption]")).to_have_value("古籍修复与装帧")
@@ -156,6 +165,10 @@ def exercise(args, browser, folder, width):
             expect(draft.locator("[data-v4=edit]")).to_be_focused()
             assert owner.pending()["count"] == 1
             expect(draft.get_by_role("button", name="还原修改", exact=True)).to_be_visible()
+            expect(hint_card).to_contain_text("保存修改并批准")
+            expect(page.locator("#notice.show")).to_have_count(0)
+            aliases = draft.locator("[name=aliases]").bounding_box()
+            assert hint_card.bounding_box()["y"] >= aliases["y"] + aliases["height"]
             capture("person-edit")
             draft.locator("[data-v4=edit]").click()
             expect(cards).to_have_count(0)
@@ -188,6 +201,7 @@ def exercise(args, browser, folder, width):
             expect(cards).to_have_count(0)
             links = page.locator(".pr-person-links button")
             expect(links).to_have_count(2)
+            capture("approved-pair")
             selection = page.locator("#net-controls [name=start]")
             ids = set()
             for request, caption in ((another, "第二位修复师"), (person, "古籍修复与装帧")):
@@ -274,6 +288,14 @@ def exercise(args, browser, folder, width):
             expect(links).to_contain_text("沈青 · 新学员 · #")
             latest = call("memory_status", conversation=who, receipt=new_card["id"])["receipt"]
             expect(links).to_have_attribute("data-id", latest["person_id"])
+        visit("contacts")
+        expect(page.locator("#rail [data-id=contacts] span")).to_have_text("0")
+        expect(page.locator("#main")).to_contain_text("人物卡不计入记录数")
+        page.get_by_role("button", name="打开关系网", exact=True).click()
+        expect(selection.locator("option")).to_have_count(5)
+        assert set(selection.locator("option").evaluate_all("options => options.map(o => o.value)")) == (
+            ids | {latest["person_id"]})
+        print("PASS", width, "#1178 contacts count zero, five approved cards accessible in the network")
         assert not errors, errors
         print(f"PASS {width} #308 date hints, manual confirmation, pause and resume via DSH")
         print(f"PASS {width} #1179 live removal, preserve edits, approve corrected once, #1178 person page and contacts")

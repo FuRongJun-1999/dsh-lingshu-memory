@@ -21,9 +21,12 @@ function recent(rows) {
 }
 
 /** 功能名：提供单项编辑操作。适用条件：可修改的待批原件或人物卡。
- * 子功能：修改过字段时可直接还原原申请。不适用条件：还原不得发起任何审批或存储请求。 */
+ * 子功能：为未保存的改动保留就地提示与还原按钮。不适用条件：还原不得发起任何审批或存储请求。 */
 function editActions(inactive) {
-  return `<div class="pr-bar">
+  return `<p class="pr-edit-help" aria-live="polite" hidden>这项有未保存的修改。${inactive ?
+    '会话已停用或更换工作，只能拒绝这项申请。' :
+    '请点「保存修改并批准」。想用原来的内容，先点「还原修改」。'}</p>
+  <div class="pr-bar">
     <button class="btn primary" data-v4="edit" ${inactive?'disabled':''}>保存修改并批准</button>
     <button type="button" class="btn" data-restore-draft hidden>还原修改</button>
   </div>`;
@@ -98,6 +101,17 @@ function draftChanged(row) {
   return [...row.querySelectorAll('details input, details textarea')].some(field => field.value !== field.defaultValue);
 }
 
+/** 功能名：同步未保存的修改提示。适用条件：正在编辑或还原某一项待批申请。
+ * 子功能：在原字段下方显示操作提示和还原入口，内容未变时一起收起。
+ * 不适用条件：不覆盖输入区，不改动另一项或代替持有人批准。 */
+function syncEditHelp(row) {
+  const restore = row?.querySelector('[data-restore-draft]');
+  if (!restore) return;
+  const hidden = !draftChanged(row);
+  restore.hidden = hidden;
+  row.querySelector('.pr-edit-help').hidden = hidden;
+}
+
 /** 功能名：读取持有人正在修改的字段。适用条件：单项点按保存修改并批准。
  * 子功能：人物卡按行拆分别名，普通提案读取题文。不适用条件：不能修改记录类型、编号或工作归属。 */
 function draftEdits(row) {
@@ -145,9 +159,9 @@ async function decide(root, button, api, notice, approvedCards) {
     const edited = chosen.find(draftChanged);
     if (edited) {
       edited.querySelector('details').open = true;
-      edited.querySelector('[data-restore-draft]').hidden = false;
+      syncEditHelp(edited);
       edited.querySelector('[data-v4=edit]').focus();
-      return notice('这项有未保存的修改。请点「保存修改并批准」或「还原修改」。');
+      return;
     }
   }
   const items = chosen.map(x => ({
@@ -187,9 +201,7 @@ export function watchApprovals({main, page, api, active, notice, load, fail, con
     main.append(root);
     root.querySelector('[data-refresh]').onclick = () => refresh(true);
     root.oninput = event => {
-      const row = event.target.closest('[data-row]');
-      const restore = row?.querySelector('[data-restore-draft]');
-      if (restore) restore.hidden = !draftChanged(row);
+      syncEditHelp(event.target.closest('[data-row]'));
     };
     root.onclick = async event => {
       if (!active() || root.hasAttribute('aria-busy')) return;
@@ -197,7 +209,7 @@ export function watchApprovals({main, page, api, active, notice, load, fail, con
       if (restore) {
         const fields = restore.closest('details').querySelectorAll('input, textarea');
         for (const field of fields) field.value = field.defaultValue;
-        restore.hidden = true;
+        syncEditHelp(restore.closest('[data-row]'));
         fields[0].focus();
         return;
       }

@@ -584,7 +584,7 @@ function home() {
 
 // 功能名：显示部件中的原件和可用工具。
 // 适用条件：用户选择一个已启用部件或全部记录。
-// 子功能：按当前筛选渲染列表，日记提供经历核对入口。
+// 子功能：按筛选渲染列表，日记提供经历核对入口，联系人区分记录数与人物卡。
 // 不适用条件：列表本身不作为经历证明或隐含授权。
 async function list(serial) {
   const active = activePart()?.id;
@@ -654,7 +654,9 @@ async function list(serial) {
   const desc = {
     diary: '经历、原话、感受和试验结果，按获知顺序排列。',
     library: '查看保存的知识和经验。标有「待核实」的内容，使用前请先核对。',
-    contacts: '自述、约定、偏好与尚未结案的承诺。',
+    contacts: data.persona && data.network
+      ? '这里统计自述、约定、偏好和承诺。人物卡不计入记录数，点「打开关系网」查看。'
+      : '自述、约定、偏好与尚未结案的承诺。',
   };
   const withheld = page === 'search' &&
     (recallResult.matched || recallResult.ambiguous || recallResult.failed?.length);

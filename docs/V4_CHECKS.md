@@ -1,5 +1,12 @@
 # V4 逐项实测与接续
 
+## P4.3 P7.1 · 修改时看得清原文，人物卡可从联系人页找回（门户 #1178、#1179）
+
+- 版本环境　2026-12-29，Windows，DSH 0.4.0-rc.1，Node 24.24，真实 MCP 客户端与 1366、390 像素工作台。
+- 复跑命令　`python -B -m scripts.v4_daily_browser NODE DSH --output 记录目录`，`python -B -m scripts.verify_studio_sources`，`python -B -m unittest discover -s tests -p test_lingshu_docs.py`，`python -B -m ruff check .`。
+- 实测结果　首轮截图里悬浮提示盖住别名。改用申请内提示，新增断言先失败，修后通过。分别编辑人物卡和笔记，只有本项还原后收起对应提示。原文批准和勾选批准均未误存。窄屏和桌面上提示在别名下方。联系人记录为 0 时，实际点「打开关系网」找回全部 5 个卡号，与每张卡的获批回执一致。
+- 未覆盖　仅用合成数据。两种宽度使用电脑浏览器，未测试手机系统。
+
 ## P4.3 P7.1 · 同名人物卡逐张打开与待批刷新（门户 #1178、#1179）
 
 - 版本环境　2026-12-29，Windows，DSH 0.4.0-rc.1，Node 24.24，临时实例与本机工作台，Chromium 禁用 GPU。
