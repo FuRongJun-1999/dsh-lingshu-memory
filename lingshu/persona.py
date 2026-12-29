@@ -13,6 +13,8 @@ from .kernel import Change, Engine, Horizon, Note, Rejected
 from .kernel.ledger import canonical, digest, loads
 from .kernel.model import check, key, text
 from .adapters.persona_read import SOURCE_DATE, Route, recall, routes, usable, valid_source_date
+from .adapters.revisions import Versions, finish, receipt as work_receipt
+from .plugins.work_catalog import Directory
 from .plugins import planning_rules
 from .plugins.contact_records import Person, annotate
 from .plugins.search import builtins
@@ -209,6 +211,165 @@ def _prepare(engine, who, action, data, now, rid=None, *, current: str | None = 
     return rid, route, tuple(changes), view.head
 
 
+def _extension(engine, who, action, data, now, rid=None, *, current=None):
+    """功能名：准备一笔有稳定编号的业务修改。适用条件：实例锁内的提交或原草稿复核。
+    子功能：沿用旧版原件校验，按真实来源核对现行版、归属和整个引用集合，业务版本与原件同批登记。
+    不适用条件：不信任模型提供的作者、审批和内部版本字段，不提高原件可见性。
+    """
+    check(not any(k.startswith("_") for k in data), "arguments")
+    with catalog(engine.store) as db:
+        book = Versions.read(db)
+        check(
+            not contains_handle(db, canonical(data), current=current), "private_value"
+        )
+    if "reason" in data:
+        check(text(data["reason"], 512), "reason")
+    extra = {"matter", "related", "reason", "operation", "version"}
+    values = {k: v for k, v in data.items() if k not in extra}
+    view = engine.snapshot(Horizon(now, now))
+    assigned = routes(engine.store, engine.store.read())
+    directory = Directory(view, assigned, who, book)
+    part = data.get("part")
+    if (
+        action == "remember"
+        and part == "matter"
+        or action == "update_memory"
+        and data.get("operation") == "rename"
+    ):
+        route = Route(who.sid, who.job, "work", who.name)
+        rid = rid or route.identifier()
+        _bound_request(who, route.area, rid)
+        target = data.get("target")
+        if target is not None:
+            check(key(target), "target")
+        if target in directory.people or target in directory.live:
+            check(
+                {"target", "operation", "name"}
+                <= data.keys()
+                <= {"target", "operation", "name", "reason", "version"}
+                and text(data["name"], 96),
+                "arguments",
+            )
+            check(
+                assigned[target].area != "session" or assigned[target].sid == who.sid,
+                "stale_target",
+            )
+            spot = directory.placement(target, watch=True)
+            current_version = book.current("record", target)
+            if "version" in data:
+                check(
+                    current_version and current_version["version"] == data["version"],
+                    "stale_snapshot",
+                )
+            if target in directory.people:
+                old = directory.entries[target][0].note
+                updated = replace(directory.people[target], name=data["name"])
+                change = annotate(view, rid, updated, previous=old)
+                changes = (change,)
+                spot["edition"] = change.note.id
+                book.receipt.update(person_id=target)
+            else:
+                old = directory.live[target].note
+                check(
+                    old.kind == "goal" and planning_rules.label(data["name"], 96),
+                    "protected",
+                )
+                changes = ()
+                spot["display_title"] = data["name"]
+            book.pin("edition", target, old.id)
+            book.put("record", target, spot)
+            book.receipt.update(record_id=target)
+            return rid, route, changes, view.head, book
+        directory.matter_change(action, data, rid)
+        return rid, route, (), view.head, book
+    check(not ({"version", "operation"} & data.keys()), "arguments")
+    check(
+        action == "remember" or not ({"matter", "related"} & data.keys()), "arguments"
+    )
+    rid, route, changes, head = _prepare(
+        engine, who, action, values, now, rid, current=current
+    )
+    check(head == view.head, "stale_snapshot")
+    change = changes[0]
+    if action in ("remember", "reflect"):
+        note = change.note
+        default = (
+            "人物"
+            if part == "person"
+            else "共同经验"
+            if action == "reflect"
+            else "自我"
+            if part == "self"
+            else "待整理"
+            if who.reason == "host"
+            else who.name
+        )
+        name = directory.assign(note.id, data, route, default=default)
+        if part == "person":
+            book.receipt.update(person_id=note.id)
+        if note.role != "control":
+            changes = (replace(change, note=replace(note, event=name)), *changes[1:])
+    else:
+        first = directory.roots[change.target]
+        row = directory.placement(first, watch=True)
+        book.pin("edition", first, change.target)
+        book.put(
+            "record", first, {**row, "edition": rid if action != "forget" else None}
+        )
+        book.receipt.update(record_id=first, matter_id=row["matter"])
+    return rid, route, changes, head, book
+
+
+def _package(engine, who, action, data, now, rid=None, *, current=None):
+    """功能名：按协议版本准备申请。适用条件：已解析的写工具。
+    子功能：保留旧式显式会话原流程，自动身份或新字段启用可追溯的业务目录。不适用条件：不从外部参数选择审批通道。
+    """
+    if (
+        who.reason == "host"
+        or data.get("part") == "matter"
+        or {"matter", "related", "reason", "operation", "version"} & data.keys()
+    ):
+        return _extension(engine, who, action, data, now, rid, current=current)
+    return (*_prepare(engine, who, action, data, now, rid, current=current), Versions())
+
+
+def _stage(db, rid, who, book, changes, data, actor, now):
+    """功能名：保留原件与业务修改的发布意图。适用条件：同一批内容已经过权限与依赖校验。
+    子功能：有原件时交给发布后对账，纯业务修订单次事务内完成。不适用条件：不在未批准时发布。
+    """
+    book.stage(
+        db,
+        rid,
+        who.sid,
+        actor,
+        now,
+        data.get("reason", data.get("operation", "记录或修订原件")),
+    )
+    if not changes:
+        check(book.edits, "arguments")
+        finish(db, rid, True)
+        _audit(db, actor, rid)
+        db.execute("UPDATE requests SET state='saved',draft=NULL WHERE id=?", (rid,))
+
+
+def _directory(engine, handle, params):
+    """功能名：按需查阅事项和原件目录。适用条件：当前聊天或持有人已进入工作台。
+    子功能：只在读权过滤后按编号去重并交付可见版本。不适用条件：不会从草稿或未授权资料补全关系。
+    """
+    now = datetime.now(UTC)
+    view = engine.snapshot(Horizon(now, now))
+    assigned = routes(engine.store, engine.store.read())
+    with catalog(engine.store) as db:
+        who = resolve(db, handle) if handle is not None else None
+        book = Versions.read(db)
+        check(
+            not contains_handle(db, canonical(params), current=handle), "private_value"
+        )
+    cross = params.get("cross", True)
+    check(type(cross) is bool, "arguments")
+    return Directory(view, assigned, who, book, cross=cross).query(params)
+
+
 class Persona:
     def __init__(self, store):
         """功能名：装配单人格读写入口。适用条件：已初始化的实例。
@@ -229,7 +390,9 @@ class Persona:
             log = self.store.read()
             with catalog(self.store, write=True) as db:
                 for rid, actor in rows:
-                    if log.lookup(rid)["status"] == "committed":
+                    committed=log.lookup(rid)["status"] == "committed"
+                    finish(db,rid,committed)
+                    if committed:
                         _audit(db, actor, rid)
                         db.execute("UPDATE requests SET state='saved',draft=NULL WHERE id=?", (rid,))
                     else:
@@ -284,6 +447,10 @@ class Persona:
         with self.store.lock:
             if tool != "memory_status":
                 self._sync()
+            if tool == "recall":
+                with catalog(self.store) as db:
+                    check(not db.execute("SELECT 1 FROM requests WHERE state='publishing' LIMIT 1").fetchone(),
+                          "publishing")
             if source is None:
                 unbound(self.store, args.get("conversation"))
                 return self._dispatch(tool, args)
@@ -296,7 +463,12 @@ class Persona:
                 check(set(args) <= {"task", "resume"}, "arguments")
                 return dict(task=who.name, chat_code=chat_code(who.sid), new_conversation=fresh,
                             reason="host", hint="已按当前聊天自动识别。切换事项请继续使用当前工作身份。")
-            return self._dispatch(tool, dict(args, conversation=handle))
+            result=self._dispatch(tool, dict(args, conversation=handle))
+            if tool=="memory_status":
+                with catalog(self.store) as db:
+                    profile=Versions.read(db).current("persona",self.store.scope.owner)
+                result["persona_version"]=profile["version"] if profile else digest(["initial",self.store.scope.owner])
+            return result
 
     def _dispatch(self, tool, args):
         """功能名：执行一次请求。适用条件：已同步持久开关并持有文件锁。
@@ -317,6 +489,8 @@ class Persona:
             return self._status(data)
         handle = data.pop("conversation", None)
         if tool == "recall":
+            if "kind" in data:
+                return _directory(self.engine,handle,data)
             return recall(self.engine, handle, **data)
         check(tool in WRITES, "operation")
         request = data.pop("request_id", None)
@@ -346,16 +520,21 @@ class Persona:
                         _audit(db, "retry."+nonce, canonical(dict(rid=rid, signature=signature)))
                 return dict(status="cancelled", id=rid)
             now = datetime.now(UTC)
-            rid, route, changes, head = _prepare(self.engine, who, tool, data, now, current=handle)
+            rid,route,changes,head,book=_package(self.engine,who,tool,data,now,current=handle)
+            draft=dict(data)
+            if book.guard():
+                draft["_guard"]=book.guard()
             actor = "automatic" if mode == "full" else None
             state = "publishing" if actor else "pending"
             with catalog(self.store, write=True) as db:
                 db.execute("INSERT INTO requests VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                           (rid, who.sid, who.job, route.area, tool, changes[0].target, canonical(data),
-                            state, actor, now.isoformat(), digest([rid, data]), revision))
+                           (rid, who.sid, who.job, route.area, tool, data.get("target"), canonical(draft),
+                            state, actor, now.isoformat(), digest([rid, draft]), revision))
+                if actor:
+                    _stage(db,rid,who,book,changes,data,actor,now)
                 if request:
                     _audit(db, "retry."+nonce, canonical(dict(rid=rid, signature=signature)))
-            if actor:
+            if actor and changes:
                 self._publish(rid, changes, head, now)
             return self._receipt(rid, "saved" if actor else "pending", data)
 
@@ -396,7 +575,13 @@ class Persona:
             _bound_request(who, area, rid)
             check(action in WRITES and state in ("pending", "publishing", "saved", "rejected", "cancelled"), "integrity")
         receipt = dict(id=rid, status=state, action=action, can_cancel=state == "pending")
-        if state == "saved" and action == "remember" and "contacts" in enabled:
+        if state=="saved":
+            with catalog(self.store) as db:
+                extra=work_receipt(db,rid)
+            if "contacts" not in enabled:
+                extra.pop("person_id",None)
+            receipt.update(extra)
+        if state == "saved" and action == "remember" and "contacts" in enabled and not receipt.get("matter_id"):
             card = self._saved_card(rid)
             if card is not None:
                 receipt["person_id"] = card
@@ -420,6 +605,11 @@ class Persona:
         子功能：联系人功能开启时从已保存的提交取真实卡号，停用后重试只给原申请结果。不适用条件：不以题名猜测卡片或返回草稿。
         """
         result = dict(status=state, id=rid)
+        if state=="saved":
+            with catalog(self.store) as db:
+                result.update(work_receipt(db,rid))
+            if "contacts" not in self.engine.registry.readers:
+                result.pop("person_id", None)
         if data.get("part") in ("contacts", "person", "plan"):
             result["part"] = data["part"]
         if state == "saved" and data.get("part") == "person" and "contacts" in self.engine.registry.readers:
@@ -455,24 +645,28 @@ class Persona:
                     db.execute("UPDATE requests SET state='rejected',actor='human',draft=NULL WHERE id=?", (rid,))
                     _audit(db, "reject", rid)
                     return dict(id=rid, status="rejected")
-                current = db.execute("SELECT j.name FROM jobs j JOIN conversations c ON j.id=c.job "
+                current = db.execute("SELECT j.name,c.reason FROM jobs j JOIN conversations c ON j.id=c.job "
                                      "WHERE c.id=? AND j.id=?", (sid, job)).fetchone()
                 check(current, "stale_snapshot")
             data = loads(draft)
             check(stamp == digest([rid, data]), "integrity")
+            guard=data.pop("_guard",None)
             if edits is not None:
                 allowed = {"name", "caption", "aliases"} if data.get("part") == "person" else {"title", "content"}
                 check(type(edits) is dict and edits.keys() <= allowed and action != "forget", "arguments")
                 data.update(edits)
             now = datetime.now(UTC)
-            who = Context(sid, job, current[0], "approval")
+            who = Context(sid, job, current[0], current[1])
             self._sync()
-            _, _, changes, head = _prepare(self.engine, who, action, data, now, rid)
+            _, _, changes, head,book = _package(self.engine, who, action, data, now, rid)
+            check(guard==book.guard(),"stale_snapshot")
             with catalog(self.store, write=True) as db:
                 db.execute("UPDATE requests SET state='publishing',actor=? WHERE id=?",
                            ("edited" if edits else "approved", rid))
-            self._publish(rid, changes, head, now)
-            return self._receipt(rid, "saved", data) if data.get("part") in ("person", "plan") else dict(status="saved", id=rid)
+                _stage(db,rid,who,book,changes,data,"edited" if edits else "approved",now)
+            if changes:
+                self._publish(rid, changes, head, now)
+            return self._receipt(rid, "saved", data) if book.edits or data.get("part") in ("person", "plan") else dict(status="saved", id=rid)
 
     def batch(self, items: list, accept: bool) -> list:
         """功能名：集中处理勾选项。适用条件：非空的本机明确选择。
@@ -496,6 +690,10 @@ class Persona:
             return self.dashboard()
         if command == "pending" and data.keys() <= {"since"}:
             return self.pending(**data)
+        if command=="directory":
+            with self.store.lock:
+                self._sync()
+                return _directory(self.engine,None,data)
         if command == "work_index" and set(data) == {"head"}:
             with self.store.lock:
                 log = self.store.read()
@@ -557,6 +755,7 @@ class Persona:
         for rid, stamp, name, area, action, raw, sid, inactive in rows:
             data = loads(raw)
             check(digest([rid, data]) == stamp, "integrity")
+            data.pop("_guard",None)
             refs = data.get("basis", data.get("merge", []))
             if view is None and ("target" in data or refs):
                 now = datetime.now(UTC)

@@ -93,21 +93,54 @@ def schema(name: str, *, managed=False) -> dict:
     子功能：工作操作要求会话凭据，拒绝额外字段，首次与恢复互斥。不适用条件：参数不产生授权。
     """
     _, fields, required = TOOLS[name]
+    fields = dict(fields)
+    if name == "recall":
+        fields.update(
+            kind={"enum": ["matters", "records", "plans", "people", "history"]},
+            target=RID,
+            matter=RID,
+        )
+    if name == "remember":
+        fields.update(
+            part={"enum": [*fields["part"]["enum"], "matter"]},
+            matter={**RID, "description": "主事项的名称或编号，优先沿用已有事项。"},
+            related={
+                "type": "array",
+                "items": RID,
+                "maxItems": 16,
+                "uniqueItems": True,
+            },
+        )
+    if name == "update_memory":
+        fields.update(operation={"enum": ["rename"]}, name=RID, version=RID)
+    if name in ("remember", "update_memory", "reflect", "forget"):
+        fields["reason"] = {**SPAN, "maxLength": 512}
     if name not in ("memory_status", "identity"):
         fields = {"conversation": HANDLE, **fields}
         required = ["conversation", *required]
         if name != "recall":
-            fields["request_id"] = {**REQUEST_ID, "description": "可选。重试同一提交复用，另一次操作换新值。由客户端生成。"}
+            fields["request_id"] = {
+                **REQUEST_ID,
+                "description": "可选。重试同一提交复用，另一次操作换新值。由客户端生成。",
+            }
     if managed:
-        fields = {k:v for k,v in fields.items() if k != "conversation"}
+        fields = {k: v for k, v in fields.items() if k != "conversation"}
         required = [k for k in required if k != "conversation"]
         if name == "identity":
             fields = {}
-    return dict(type="object", properties=fields, required=required, additionalProperties=False)
+        if name == "update_memory":
+            required = ["target"]
+        if name == "recall":
+            required = []
+    return dict(
+        type="object", properties=fields, required=required, additionalProperties=False
+    )
 
 
-CHAT_GUIDE = ("请沿用本聊天 identity 返回的 conversation。首次使用先给 identity 传工作名 task。"
-              "不要向用户索要、从其他聊天复制、写入记忆或在回复中展示。")
+CHAT_GUIDE = (
+    "请沿用本聊天 identity 返回的 conversation。首次使用先给 identity 传工作名 task。"
+    "不要向用户索要、从其他聊天复制、写入记忆或在回复中展示。"
+)
 
 
 def description(name: str, required: list[str], *, managed=False) -> str:
@@ -115,6 +148,12 @@ def description(name: str, required: list[str], *, managed=False) -> str:
     子功能：与输入表共用字段顺序，提示会话值的来源。不适用条件：不改变输入表或会话绑定。
     """
     text = TOOLS[name][0]
+    if name == "remember":
+        text += " 可传主事项 matter 和关联事项编号 related。新建事项用 part=matter 和 name。"
+    elif name == "recall":
+        text += " 关键词用 query。目录用 kind=matters、records、plans、people。按编号查历史用 kind=history 和 target。"
+    elif name == "update_memory":
+        text += " 改事项名用 operation=rename、target 和 name，说明 reason。"
     if managed:
         if name == "identity":
             return "自动核对本聊天的唯一工作身份，空参数即可，换事项无需切换身份。不向用户索要任何配置或凭据。"
@@ -206,6 +245,12 @@ async def serve(persona: Persona, *, host: str | None = None) -> None:
             data = dict(status="rejected", reason=str(exc))
             if str(exc) == "arguments":
                 data = argument_error(params.name, args, form)
+            if str(exc)=="matter_ambiguous":
+                data["hint"]="有几个同名事项。请先用 recall 的事项列表核对归属，选择后再提交。"
+            if str(exc)=="stale_snapshot":
+                data["hint"]="所依据的内容已改变。请先看最新版本，再重新提交。"
+            if str(exc) == "publishing":
+                data["hint"]="一项更改正在保存。请稍后重试，若仍在保存中，请重新打开灵枢核对。"
             if str(exc) == "chat_disabled":
                 data["hint"] = "持有人已停用这个聊天。历史仍保留，请用新聊天继续其他工作。"
             if str(exc) == "host_chat":

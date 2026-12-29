@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime
 from types import MappingProxyType
 from uuid import uuid4
 
-from .identities import Context, contains_handle, resolve
+from .identities import Context, chat_code, contains_handle, resolve
 from .instance import catalog
 from ..kernel import Engine, Horizon, Query, Selection
 from ..kernel.ledger import canonical, digest, loads
@@ -28,6 +28,12 @@ class Route:
         """
         nonce = nonce or uuid4().hex
         return "ai." + nonce + "." + digest([nonce, self.sid, self.job, self.area])[:32]
+
+    def marker(self) -> str:
+        """功能名：提供可核对的作者标记。适用条件：已验证归属。
+        子功能：复用工作台聊天标记。不适用条件：不交付凭据或内部摘要。
+        """
+        return chat_code(self.sid) if self.sid else "本机"
 
     def allows(self, who: Context, cross: bool) -> bool:
         """功能名：判断候选范围。适用条件：当前窗口已识别。
