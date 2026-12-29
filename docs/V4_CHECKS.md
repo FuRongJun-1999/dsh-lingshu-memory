@@ -1,5 +1,26 @@
 # V4 逐项实测与接续
 
+## P10.1 P11.3 · 本轮候选逐项复查结果
+
+- 版本环境　2026-12-29。程序 `edd67c63`，联验脚本 `44eba1c343e671eda4f7ff9b2489c886bdd82b3c` 与打包提交只差 `scripts/v4_dsh.py` 的错误前缀识别。基线见 [V4_BASELINE](V4_BASELINE.md)。Windows 主线及非管理员 Ubuntu 22.04。仅使用合成资料，全程串行，未调用模型或 GPU。
+- 复跑命令　三版 DSH 依次执行 `python -B -m scripts.v4_safety_dsh NODE DSH --bundle 解压目录`、`python -B -m scripts.v4_daily_dsh NODE DSH --bundle 解压目录`，另跑 `v4_daily_browser`、`v4_approvals`、`node --test --test-concurrency=1 tests/dsh_session.test.mjs`、`python -B scripts/studio_browser.py -v`、`python -B -m scripts.v4_matrix --baseline 基线目录`、`python -B scripts/check_all.py`。封存件沿用本轮 `python -I -B scripts/verify_shadow_archive.py` 的同一固定归档实测。Ubuntu 补齐平台跳过项并执行 `python -B -m unittest discover -s tests -p "test_v4*.py"`。
+- 实测结果　工程 #303、#306、#304、#305、#302、#308 和门户 #1179、#1178、#1181 各测三版，27 组通过。门户 #1162 至 #1164、#1166、#1168、#1169、#1171 的旧入口和资料边界见下方分项，原件未混入其他工作。工作台浏览器 183 项、DSH 会话 69 项通过。F01–F45 对照两边各 543 通过、3 项平台跳过，F46 多机同步不适用。13 项主线检查通过。Windows 主线 1,953 项中 1,948 通过、5 项平台跳过，封存 504 项中 491 通过、13 项平台跳过，两套重合 16 项。Ubuntu 两批跳过项均补齐，另验 V4 105 项。隔离验收首次报告来源变化，逐一对照 282 项来源，只有 `tests/test_v4_mcp.py` 增加测试。保留历史后重新验收，22 项检查、3 个示例和原结论不变。
+- 未覆盖　记录 38/38 是工作任务树累计验收，只覆盖所列环境。未发现本轮已测路径退化。#72 真人身份和 #4 旧界面差异仍需单独核对。旧版桌面问题见下项。未做真人、生产、多机、断电、真实资料及检索性能测试。未合并或发布。
+
+## P8.3 P11.2 · 补验安装、升级回退与[旧版审批](https://github.com/FuRongJun-1999/dsh-memory/issues/1175#issuecomment-8173157312)
+
+- 版本环境　2026-12-29。工程 `edd67c63`，Python 3.12.10，PyInstaller 6.22.3，本地 ZIP 的 SHA-256 为 `ad99fe2a678b072dba736dc54e5a40f30c68d6aaf063039771f4887f778a0787`。门户 [`6a77eee1`](https://github.com/FuRongJun-1999/dsh-memory/blob/6a77eee1897f796ba93bc2e341f27cb9ef39a41e/V4_TRIAL.md#under-review)。旧审批另用正式 npm 0.12.1、DSH 0.4.0-rc.1 桌面转发模块和旧维护线 `67438960` 对照。
+- 复跑命令　使用下方 #1181 的三版 DSH。每版另跑 `python -B -m scripts.v4_upgrade_dsh NODE DSH 解压目录 正式109的Python --separate-home`。使用相同解压件执行 `v4_installed`、`v4_client`、`v4_codex` 的 `--fresh` 和 `--edits`。用 Windows 外壳无参数启动。分别核对[正式包排查](https://github.com/FuRongJun-1999/dsh-memory/blob/6a77eee1897f796ba93bc2e341f27cb9ef39a41e/MCP.md)、[中英文指南](https://github.com/FuRongJun-1999/dsh-memory/blob/6a77eee1897f796ba93bc2e341f27cb9ef39a41e/V4_TRIAL.en.md#under-review)和[旧版按钮](https://github.com/FuRongJun-1999/dsh-memory/blob/6a77eee1897f796ba93bc2e341f27cb9ef39a41e/UPGRADE.md#old-approval)。保留旧插件原页面和四项合成申请，用原处理器和旧维护线处理器分别批准、拒绝、复核和重开。 取旧维护线的 `test/console_web_peer.test.ts` 和 `test/setup-http.test.ts`，用 `node --test --test-concurrency=1` 复核，构建目录与源码使用同一份已验摘要的处理器。
+- 实测结果　解压清单的 1,167 个文件与 ZIP 相符。三版 DSH 命令行和网页各一次连接，零手填，首次跨聊天查回依次为 11.06 / 11.03、10.59 / 12.67、10.80 / 11.98 秒。Windows 另验已有配置、修复和全新接入。Codex 与 DSH 共存，断开后配置还原。1.0.9 升级后再回退用时 24.86、23.61、25.52 秒，均带回 1 批、仅新版 2 批、待批 1 项，重开两种 DSH 入口均无残留。Python 三条安装路径及两版受支持的旧 npm 插件升降级通过。中英文指南在 1366 和 390 像素宽均能看到四步及三张图，无横向溢出。#1175 正式旧包经转发批准和拒绝仍报 403，队列不变。同一原页面换成已合入旧维护线的处理器，在两种已认证测试入口及三版登录后的网页，批准、拒绝、单独复核及保留待批各一条，重开后结果仍在。 另有 6 项旧线认证测试通过，缺少登录或页面校验失败仍拒绝。
+- 未覆盖　计时均为自动化操作，不含下载、真人上手或推理。旧插件只在支持的 DSH 0.2 和 0.3 做 npm 轮换。#1175 使用真实转发模块与合成授权，不含 Electron 整机、原用户队列或正式新版旧插件。只提供已能看见原队列时的网页办法，仍保留开放。
+
+## P5.1 P5.2 P10.2 · [门户 #1181](https://github.com/FuRongJun-1999/dsh-memory/issues/1181) 查记忆只收到 arguments
+
+- 版本环境　2026-12-29。Windows x64，正式 1.0.10 和上轮候选先复现，工程 `edd67c639ac294a439b8e58b9663604ef4eb6c01` 重建，联验脚本 `44eba1c3`。实际使用 DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1 的客户端、命令行和网页版。标准 MCP SDK 2.3.0、2.4.1。各次只用临时环境、合成内容与固定协议应答，逐个执行。
+- 复跑命令　`python -B -m unittest discover -s tests -p test_v4_mcp.py`。三版依次跑 `python -B -m scripts.v4_daily_dsh NODE DSH --bundle 解压目录 --issue 1181` 以及 `python -B -m scripts.v4_dsh NODE DSH ZIP --extended --daily`，再加 `--web`。参见[独立联验](TRIAL_BUILD.md#本次草稿的独立联验程序)及[本聊天的参数](MCP_HOSTS.md)。
+- 实测结果　正式包与上轮候选在调用 `identity` 后仅给 `recall` 传关键词和数量，均只返回 `arguments`。输入表有 `conversation` 和 `query`，说明却未指出会话值的来处。修复后五项工作工具的文字均列出必填项。缺参时只列缺少的固定字段，原错误码不变，不复述输入或索要凭据。六条聊天路径均实测收到参数表，故意漏掉会话值后只补这一个参数就查回同一笔已批准内容。七工具、无参权限查询、暂停、撤权、同名歧义、工作范围及未批准内容隔离均通过。另用 Codex 临时线程和 JavaScript SDK 验证独立人格。
+- 未覆盖　首轮网页版联验脚本只识别 `ToolCallError`，本机收到的是 `Error` 前缀。仅修正预期拒绝步骤对两种前缀的识别，仍须核对原错误、字段和查回内容。复测沿用同一份解压件。未能复现反馈中的特定 `args: unknown` 显示，未调用真实模型，不能推断所有助手都会自行纠错。
+
 ## P10.1 · 功能对照与本轮交付结论
 
 - 版本环境　2026-12-29。工程 `d980bb4a`，基线见 [V4_BASELINE](V4_BASELINE.md)。Windows，另用 Ubuntu 22.04 非管理员环境补跑平台项。封存检查沿用本轮同一固定归档。仅使用临时合成资料，全程串行，未调用模型或 GPU。
