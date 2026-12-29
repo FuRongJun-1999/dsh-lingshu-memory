@@ -26,6 +26,7 @@ TOOLS = {
     "identity": ("每个新聊天先调用。传简短工作名 task。仅在用户明确要求继续原工作时加 resume=true。"
                  "单凭同名另开工作。匹配不明请用户在工作台「工作身份」点选，不要跨查代替。"
                  "恢复本窗口只传 conversation。不可借用其他窗口的值，勿写入记忆或回复。"
+                 "需要辨认聊天时，只向用户报 chat_code，供对照工作台的聊天标记。标记不能用来恢复会话。"
                  "会话停用后按新聊天重新开始，不继承旧窗口私有内容。",
                  {"task": {**SPAN, "maxLength": 80}, "conversation": HANDLE,
                   "resume": {"type": "boolean", "description": "只和 task 一起用。明确继续才传 true。新工作名本身以「继续」「接着」等开头时传 false，保留原名。"}}, []),

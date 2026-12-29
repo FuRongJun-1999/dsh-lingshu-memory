@@ -84,6 +84,41 @@ class SessionSafetyTests(TestCase):
         saved, = self.host.agent("recall", dict(conversation=self.one, query="养护"))["items"]
         self.assertEqual(saved["content"], text + "冬季")
 
+    def test_chat_code_is_for_display_only(self):
+        """功能名：同一工作中辨认聊天。适用条件：多个窗口在同一秒明确续接。
+        子功能：核对工作台、待批、改归属、重开和停用，标记不能用来恢复或停用窗口。
+        不适用条件：不以时间、工作名或标记确认人的身份。
+        """
+        sessions = [self.host.agent("identity", dict(task="花园", resume=True)) for _ in range(3)]
+        self.assertEqual(len({item["chat_code"] for item in sessions}), 3)
+        rows = self.desk.dashboard()["conversations"]
+        for item in sessions:
+            code = item["chat_code"]
+            self.assertRegex(code, r"^[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$")
+            match, = (row for row in rows if row["chat_code"] == code)
+            self.assertEqual(match["sid"], sha256(item["conversation"].encode("ascii")).hexdigest())
+            with self.assertRaisesRegex(Rejected, "conversation"):
+                self.host.agent("identity", {"conversation": code})
+            with self.assertRaisesRegex(Rejected, "arguments"):
+                self.desk.local("revoke", {"sid": code, "expected": match["job"]})
+        who = sessions[-1]["conversation"]
+        self.post(conversation=who)
+        row, = self.desk.pending("")["pending"]
+        self.assertEqual(row["chat_code"], code)
+        self.assertNotIn(who, str(row))
+        self.desk.local("correct", dict(sid=match["sid"], expected=match["job"], task="绿植"))
+        reopened = Persona(open_instance(self.path))
+        self.assertEqual(reopened.agent("identity", dict(conversation=who))["chat_code"], code)
+        moved, = (item for item in self.desk.dashboard()["conversations"] if item["chat_code"] == code)
+        self.assertEqual(moved["name"], "绿植")
+        self.desk.local("revoke", dict(sid=moved["sid"], expected=moved["job"]))
+        with self.assertRaisesRegex(Rejected, "conversation"):
+            reopened.agent("identity", dict(conversation=who))
+        original, = self.desk.dashboard()["pending"]
+        self.assertTrue(original["inactive"])
+        self.assertEqual((original["chat_code"], original["task"]), (code, "花园"))
+        self.assertEqual(self.desk.batch([original], True)[0]["status"], "blocked")
+
     def test_stop_is_local_and_persistent(self):
         """功能名：停用后旧连接、重开和旧待批一并失效。适用条件：工作台确认旧归属。
         子功能：检查旧记录保留及新窗口独立。不适用条件：不能影响其他窗口和权限。

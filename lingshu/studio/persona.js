@@ -44,7 +44,7 @@ function personDraft(d, inactive) {
 }
 
 /** 功能名：展示提案和批准前编辑。适用条件：本机未决变更。
- * 子功能：按请求号标记卡片，转义原版、新版和依据。不适用条件：序号只供显示，不能指定批准目标。 */
+ * 子功能：按请求号标记卡片，显示聊天标记，转义原版、新版和依据。不适用条件：序号只供显示，不能指定批准目标。 */
 function card(row,n) {
   const d = row.data;
   const label = d.part === 'person' ? '人物卡' : d.part === 'contacts' ? '新增联系人记录' : actions[row.action];
@@ -52,6 +52,7 @@ function card(row,n) {
   return `<article class="pr-card" data-row="${h(row.id)}" data-stamp="${h(row.stamp)}" data-inactive="${!!row.inactive}">
     ${row.inactive ? '<p role="status">这个会话已停用或更换工作，不能再批准这项申请。你可以拒绝它。</p>' : ''}
     <label><input type="checkbox" aria-label="选择第 ${n+1} 项"> ${label} · ${h(row.task)} · ${destination}</label>
+    <small class="pr-chat-code">聊天标记 ${h(row.chat_code)}</small>
     ${row.before ? `<div class="pr-old">原文 · ${h(row.before.title)}<p>${h(row.before.content)}</p></div>` : ''}
     ${d.part === 'person' ? personDraft(d, row.inactive) : row.action === 'forget' ? '<p>撤回后不再交付这条记忆。</p>' :
       `<h3>${h(d.title)}</h3><p>${h(d.content)}</p>
@@ -414,7 +415,7 @@ async function connect(root, request, notice, active) {
 }
 
 /** 功能名：挂载本机单人格控制页。适用条件：已有 Studio 临时会话，非历史日期。
- * 子功能：按页处理开关、归属、停用与配置，退出后丢弃旧请求。
+ * 子功能：按页处理开关、归属与配置，显示聊天标记供停用前核对，退出后丢弃旧请求。
  * 不适用条件：待批列表由独立的自动刷新入口管理。 */
 export async function mountPersona({main, page, api, notice, load, active}) {
   const root = document.createElement('div');
@@ -446,8 +447,9 @@ export async function mountPersona({main, page, api, notice, load, active}) {
     root.innerHTML = `<h1>工作身份</h1><p>同名的新聊天会分开记录。要接着做原来的事，请说「继续」并告诉助手工作名，或在这里点选。调整只影响今后的记录。</p>
       <select aria-label="按工作筛选"><option value="">全部工作</option>${jobs.map(k=>`<option>${h(k)}</option>`).join('')}</select>
       <details ${undecided ? 'open' : ''}><summary>会话与匹配依据 · ${conversations.length}</summary>
+      <p>分不清是哪个窗口时，问助手「这个聊天的标记是什么？」再对照下方标记。无需复制或填写凭据。</p>
       <p>会话凭据泄露时，请停用对应会话。新聊天会自动换用新凭据，旧聊天的私有内容仍由你保管。</p>
-      ${conversations.map((item,n)=>`<div class="pr-bar" data-row="${n}"><span>${h(item.name)} · ${reasons[item.reason]}<small>${h(new Date(item.created).toLocaleString('zh-CN'))}</small></span>
+      ${conversations.map((item,n)=>`<div class="pr-bar" data-row="${n}"><span>${h(item.name)} · ${reasons[item.reason]}<small class="pr-chat-code">聊天标记 ${h(item.chat_code)}</small><small>${h(new Date(item.created).toLocaleString('zh-CN'))}</small></span>
       <div class="pr-job-actions">${state.choices.length > 1 ? '<button class="btn" data-v4="pick">选择已有工作</button>' : ''}
       <button class="btn" data-v4="revoke">停用会话</button></div>
       <div class="pr-job-edit"><input value="${h(item.name)}" aria-label="调整工作" maxlength="80"><button class="btn" data-v4="correct">纠正</button></div></div>`).join('')}</details>
@@ -467,7 +469,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
         await request('switch', {mode:cmd, expected:state.revision});
       } else if (cmd === 'revoke') {
         const who = conversations[+row.dataset.row];
-        if (!window.confirm(`停用「${who.name}」在 ${new Date(who.created).toLocaleString('zh-CN')} 开启的会话？旧凭据立即失效，已有记忆保留。未处理的申请只能拒绝。这个操作不能撤销。`)) return;
+        if (!window.confirm(`停用「${who.name}」在 ${new Date(who.created).toLocaleString('zh-CN')} 开启的会话（聊天标记 ${who.chat_code}）？旧凭据立即失效，已有记忆保留。未处理的申请只能拒绝。这个操作不能撤销。`)) return;
         await request('revoke', {sid:who.sid, expected:who.job});
         notice('会话已停用。请在助手里新开聊天。');
       } else if (cmd === 'pick') {

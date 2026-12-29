@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from .adapters.assistant import setup
 from .adapters.connection import configuration
-from .adapters.identities import Context, contains_handle, correct_job, identity, job_choices, resolve, revoke
+from .adapters.identities import Context, chat_code, contains_handle, correct_job, identity, job_choices, resolve, revoke
 from .adapters.instance import catalog
 from .kernel import Change, Engine, Horizon, Note, Rejected
 from .kernel.ledger import canonical, digest, loads
@@ -457,15 +457,15 @@ class Persona:
 
     def _cards(self, view=None) -> list[dict]:
         """功能名：组装待批准的卡片。适用条件：持有同一实例锁，首页或列表读取变更。
-        子功能：逐条核对草稿，按需读取现行原文和提炼依据。不适用条件：不能用卡片替代批准时的重验。
+        子功能：标明申请来自哪个聊天，逐条核对草稿，按需读取现行原文和提炼依据。不适用条件：不能用卡片替代批准时的重验。
         """
         with catalog(self.store) as db:
-            rows = db.execute("SELECT r.id,r.stamp,j.name,r.area,r.action,r.draft,"
+            rows = db.execute("SELECT r.id,r.stamp,j.name,r.area,r.action,r.draft,r.sid,"
                               "NOT EXISTS(SELECT 1 FROM conversations c WHERE c.id=r.sid AND c.job=r.job) "
                               "FROM requests r "
                               "JOIN jobs j ON j.id=r.job WHERE state='pending' ORDER BY r.created,r.rowid").fetchall()
         pending = []
-        for rid, stamp, name, area, action, raw, inactive in rows:
+        for rid, stamp, name, area, action, raw, sid, inactive in rows:
             data = loads(raw)
             check(digest([rid, data]) == stamp, "integrity")
             refs = data.get("basis", data.get("merge", []))
@@ -476,13 +476,13 @@ class Persona:
             old = live.get(data.get("target"))
             basis = [dict(id=k, title=live[k].title, content=live[k].body) for k in refs if k in live]
             pending.append(dict(id=rid, stamp=stamp, task=name, area=area, action=action, data=data,
-                                inactive=bool(inactive),
+                                inactive=bool(inactive), chat_code=chat_code(sid),
                                 before=dict(title=old.title, content=old.body) if old else None, sources=basis))
         return pending
 
     def dashboard(self) -> dict:
         """功能名：取得本机工作与待办。适用条件：仅在已核对来源的工作台。
-        子功能：读取真实现行版、原文、依据、匹配原因和操作人。不适用条件：不向 MCP 枚举待办。
+        子功能：读取真实现行版、原文、依据、聊天标记、匹配原因和操作人。不适用条件：不向 MCP 枚举待办。
         """
         with self.store.lock:
             self._reconcile()
@@ -491,7 +491,7 @@ class Persona:
             assigned = routes(self.store, self.store.read())
             with catalog(self.store) as db:
                 mode, rev = _mode(db)
-                jobs = [dict(sid=sid, job=job, name=name, reason=reason, created=at)
+                jobs = [dict(sid=sid, job=job, name=name, reason=reason, created=at, chat_code=chat_code(sid))
                         for sid, job, name, reason, at in db.execute(
                             "SELECT c.id,j.id,j.name,c.reason,c.created FROM conversations c "
                             "JOIN jobs j ON c.job=j.id WHERE length(c.id)=64 ORDER BY c.created DESC")]

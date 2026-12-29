@@ -11,6 +11,7 @@
 .pr .pr-actions, .pr details .pr-bar { margin-top: 14px; }
 .pr .pr-choose, .pr .pr-job-edit, .pr .pr-job-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .pr .pr-job-actions { flex-wrap: wrap; }
+.pr .pr-chat-code { display: block; font-variant-numeric: tabular-nums; color: var(--soft); margin: 4px 0; }
 .pr .pr-job-edit { flex: 0 1 280px; }
 .pr .pr-choose { flex-basis: 100%; }
 .pr .pr-choose select, .pr .pr-job-edit input { flex: 1; min-width: 0; }

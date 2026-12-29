@@ -171,7 +171,7 @@ def credentials(args, root: Path) -> None:
 
 def matching(args, root: Path) -> None:
     """功能名：核对同名隔离和明确续接。适用条件：独立新实例、DSH 注册的七工具。
-    子功能：区分待批与待核实、同题不同文、同名与近名、点选、跨查和重连。
+    子功能：区分聊天标记与凭据、待批与待核实、同题不同文、同名与近名、点选、跨查和重连。
     不适用条件：不由测试器替模型判断两段自然语言是否冲突。
     """
     owner = Persona(open_instance(root, create=True))
@@ -180,6 +180,10 @@ def matching(args, root: Path) -> None:
         first = call("identity", task="读书会")["conversation"]
         peer = call("identity", task="读书会", resume=True)["conversation"]
         assert first != peer
+        labels = [call("identity", conversation=handle)["chat_code"] for handle in (first, peer)]
+        assert len(set(labels)) == 2
+        assert set(labels) == {item["chat_code"] for item in owner.dashboard()["conversations"]}
+        assert call("identity", conversation=labels[0])["reason"] == "conversation"
 
         def read(who, **opts):
             """功能名：核查相同标题。适用条件：测试连接仍打开。
@@ -195,6 +199,7 @@ def matching(args, root: Path) -> None:
             assert owner.batch([row], True)[0]["status"] == "saved"
 
         assert call("remember", conversation=first, title=title, content="周三")["status"] == "pending"
+        assert owner.pending("")["pending"][0]["chat_code"] == labels[0]
         assert read(first) == {"status": "pending", "items": [], "truncated": False}
         assert read(peer)["status"] == "unknown"
         approve()
@@ -224,6 +229,8 @@ def matching(args, root: Path) -> None:
         near = call("identity", task="读书会2")
         unclear = call("identity", task="继续读书会")
         assert (separate["reason"], near["reason"], unclear["reason"]) == ("separate", "new", "ambiguous")
+        for row in (separate, unclear):
+            assert row["chat_code"] in row["hint"] and row["conversation"] not in row["hint"]
         for row in (separate, near, unclear):
             assert not read(row["conversation"])["items"]
         current = unclear["conversation"]
@@ -249,9 +256,11 @@ def matching(args, root: Path) -> None:
         assert forced["task"] == "接着读书会" and not read(forced["conversation"])["items"]
     with connector(args, root) as call:
         assert call("identity", conversation=current)["reason"] == "corrected"
+        assert call("identity", conversation=current)["chat_code"] == active["chat_code"]
+        assert call("identity", conversation=peer)["chat_code"] == labels[1]
         restored = call("recall", conversation=current, query=title)["items"]
         assert {row["content"] for row in restored} == {"周三", "周五"}
-    print("PASS #306 matching, literal prefix, choice, pending, approved, same title, limit=1, dispute and restore, private, cross, restart")
+    print("PASS #306 display labels, matching, literal prefix, choice, pending, approved, same title, limit=1, dispute and restore, private, cross, restart")
 
 
 def inventory(args, folder):

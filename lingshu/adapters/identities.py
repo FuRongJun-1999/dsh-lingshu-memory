@@ -34,6 +34,15 @@ def contains_handle(db, *fields: str) -> bool:
     return False
 
 
+def chat_code(sid: str) -> str:
+    """功能名：给同名聊天显示可对照的短标记。适用条件：本实例已登记的会话摘要。
+    子功能：使用独立前缀生成只读标记，换工作、重启或停用后仍能核对原申请。
+    不适用条件：标记不是凭据，不用于查找、绑定或停用会话。
+    """
+    code = sha256(("display-chat:" + sid).encode("ascii")).hexdigest().upper()
+    return f"{code[:4]}-{code[4:8]}-{code[8:12]}"
+
+
 def revoke(store, sid: str, expected: str) -> None:
     """功能名：本机停用所选窗口。适用条件：持有人点选并确认当前工作。
     子功能：原子移出有效凭据集合，保留识别旧值的摘要、历史归属及审计，待批仍可拒绝。
@@ -137,7 +146,7 @@ def resolve(db, handle: str) -> Context:
 def identity(store, *, task: str | None = None, conversation: str | None = None,
              resume=_UNSET) -> dict:
     """功能名：开始或恢复一个工作会话。适用条件：首次给出任务，续接交回此前返回值。
-    子功能：新窗口独立取随机值，仅存摘要，记录匹配依据，恢复不允许偷换任务。
+    子功能：新窗口只存随机值的摘要，回传匹配依据和可公开对照的聊天标记，恢复不允许偷换任务。
     不适用条件：不识别现实用户或从对话正文恢复他人的窗口。
     """
     check((task is None) != (conversation is None), "conversation")
@@ -150,10 +159,11 @@ def identity(store, *, task: str | None = None, conversation: str | None = None,
                        (sha256(conversation.encode("ascii")).hexdigest(), job, reason,
                         datetime.now(UTC).isoformat()))
         context = resolve(db, conversation)
-        result = dict(conversation=conversation, task=context.name, reason=context.reason)
+        result = dict(conversation=conversation, task=context.name, reason=context.reason,
+                      chat_code=chat_code(context.sid))
         if context.reason in ("ambiguous", "separate"):
-            result["hint"] = ("已单独记录，不会自动读取原工作。要继续原工作，请到工作台「工作身份」点选。"
-                              "选择后用当前会话重新查，不要扩大到跨工作查询。")
+            result["hint"] = (f"已单独记录。要继续原工作，请在工作台「工作身份」找到聊天标记 {result['chat_code']}，"
+                              "点「选择已有工作」。选择后用当前会话重新查，不要扩大到跨工作查询。")
         return result
 
 

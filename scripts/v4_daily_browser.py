@@ -19,7 +19,7 @@ from scripts.v4_safety_dsh import connector
 
 def exercise(args, browser, folder, width):
     """功能名：联动 DSH 与工作台。适用条件：每次运行新建专用目录和两端连接。
-    子功能：检查取消后的刷新、保留和还原单项编辑、人物卡、联系人提示和单次人类决定。
+    子功能：核对聊天标记、停用目标、取消后的刷新、还原单项编辑、人物卡和单次人类决定。
     不适用条件：只操作本进程创建的合成申请，不读取个人工作台或启动模型。
     """
     with ExitStack() as stack:
@@ -67,12 +67,46 @@ def exercise(args, browser, folder, width):
         cards = page.locator(".pr-card")
         badge = page.locator("#rail [data-id=inbox] span")
         with connector(args, root) as call:
-            who = call("identity", task="修补班")["conversation"]
+            chat = call("identity", task="修补班")
+            who = chat["conversation"]
+            others = [call("identity", task="修补班", resume=True) for _ in range(2)]
+            visit("identities")
+            page.locator(".pr details summary").click()
+            labels = page.locator(".pr [data-row] .pr-chat-code")
+            expect(labels).to_have_count(3)
+            assert len(set(labels.all_text_contents())) == 3
+            for item in [chat, *others]:
+                expect(labels.filter(has_text=item["chat_code"])).to_have_count(1)
+                assert item["conversation"] not in page.locator(".pr").inner_text()
+            capture("chat-labels")
+            stopping, other = others
+            line = page.locator(".pr [data-row]").filter(has_text=stopping["chat_code"])
+            confirmations = []
+
+            def accept_test(dialog):
+                """功能名：核对停用对象。适用条件：临时实例的指定合成聊天。
+                子功能：只在标记完全一致时确认测试弹窗。不适用条件：不处理其他对话框或批准申请。
+                """
+                confirmations.append(dialog.message)
+                if dialog.type == "confirm" and stopping["chat_code"] in dialog.message:
+                    dialog.accept()
+                else:
+                    dialog.dismiss()
+
+            page.once("dialog", accept_test)
+            line.locator("[data-v4=revoke]").click()
+            expect(labels).to_have_count(2)
+            assert len(confirmations) == 1 and stopping["chat_code"] in confirmations[0]
+            assert call("identity", conversation=stopping["conversation"])["reason"] == "conversation"
+            assert call("identity", conversation=other["conversation"])["chat_code"] == other["chat_code"]
+            print("PASS", width, "#303 #306 same work, chat labels, correct revoke confirmation")
+            visit("inbox")
             wrong = dict(conversation=who, title="集合点", content="古籍室北门", area="common")
             a = call("remember", **wrong)
             assert a["status"] == "pending"
             expect(cards).to_have_count(1)
             expect(cards).to_contain_text("人格共同")
+            expect(cards.locator(".pr-chat-code")).to_contain_text(chat["chat_code"])
             people = dict(conversation=who, part="person", name="沈青", caption="古籍修复师",
                           aliases=["青师傅", "小沈"], request_id="p")
             person = call("remember", **people)
