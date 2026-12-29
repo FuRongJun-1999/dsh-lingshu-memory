@@ -1,6 +1,7 @@
 """隔离候选目录，启动器和 stdio 共用一套运行时，不覆盖发行包。"""
 import argparse
 import json
+import marshal
 import re
 from hashlib import sha256
 from importlib.util import find_spec
@@ -10,6 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 from time import sleep
 import tomllib
+from types import CodeType
 from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,21 +64,64 @@ def source_id():
     return sha256(json.dumps(index, sort_keys=True).encode()).hexdigest()
 
 
+def _test_module(name: str) -> bool:
+    """功能名：检查冻结模块名称。适用条件：交付入口及其内置模块目录。
+    子功能：检查完整层级，识别独立联验、测试脚本和模拟模块。不适用条件：不导入被检查的包。
+    """
+    pieces = name.casefold().split(".")
+    return (pieces[:2] == ["unittest", "mock"] or any(
+        part in {"scripts", "tests", "test", "qa", "pytest"} or part.startswith(("v4_", "test_"))
+        or part.endswith("_qa") for part in pieces))
+
+
+def _same_code(code, path: Path) -> bool:
+    """功能名：对照本次产品源码。适用条件：同一 Python 构建环境、未优化的项目脚本。
+    子功能：比较完整代码对象和嵌套代码，不靠固定参数字符串推断同一版本。不适用条件：不执行归档中的代码。
+    """
+    return (isinstance(code, CodeType) and code == compile(
+        path.read_bytes(), path.name, "exec", dont_inherit=True, optimize=0))
+
+
+def check_archive(archive) -> None:
+    """功能名：复核可信本地构建的内部目录。适用条件：由本次构建环境产生的 PyInstaller 归档。
+    子功能：核对启动脚本、全部 PYZ 模块名及随包项目模块代码。不适用条件：不解析来源不明的程序或验证第三方签名。
+    """
+    scripts = {name for name, meta in archive.toc.items() if meta[-1] == "s"}
+    extra = scripts - {"windows_trial", "pyiboot01_bootstrap"}
+    if ("windows_trial" not in scripts or any(not name.startswith("pyi_rth_") for name in extra)
+            or any(_test_module(name) for name in archive.toc)
+            or {name for name, meta in archive.toc.items() if meta[-1] == "z"} != {"PYZ.pyz"}):
+        raise ValueError("交付程序启动脚本不符")
+    entry = archive.extract("windows_trial")
+    forbidden = (b"--v4-test-", b"--v4-self-test", b"isolated_studio", b"isolated_upgrade", b"first_use",
+                 b"askokcancel", b"unittest.mock", b"trial_home", b"LINGSHU_QA", b"_qa")
+    if (not entry or any(token in entry for token in forbidden)
+            or not _same_code(marshal.loads(entry), ROOT / "scripts/windows_trial.py")):
+        raise ValueError("交付入口与当前源码不符或含联验代码")
+    pyz = archive.open_embedded_archive("PYZ.pyz")
+    required = {"lingshu.desktop", "lingshu.persona_mcp", "lingshu.studio.server"}
+    if not required.issubset(pyz.toc) or any(_test_module(name) for name in pyz.toc):
+        raise ValueError("交付程序缺少核心模块或含联验模块")
+    # 只从检出目录建立对照表，不把归档提供的路径用于文件读取。
+    sources = {}
+    for package in ("lingshu", "framework"):
+        for path in (ROOT / package).rglob("*.py"):
+            parts = path.relative_to(ROOT).with_suffix("").parts
+            name = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+            sources[name] = path
+    for name in pyz.toc:
+        if name.split(".")[0] in ("lingshu", "framework"):
+            if name not in sources or not _same_code(pyz.extract(name), sources[name]):
+                raise ValueError(f"冻结模块与本次源码不符 {name}")
+
+
 def check_entry(program: Path) -> None:
-    """功能名：核对交付程序的冻结入口。适用条件：刚由本次构建生成的可执行文件。
-    子功能：检查实际入口字节码和内置模块清单，拒绝模拟对话框与联验入口。
-    不适用条件：不读取外部不可信可执行文件，不替代启动与真实助手检查。
+    """功能名：核对交付程序的冻结入口。适用条件：刚由本次构建生成的可信可执行文件。
+    子功能：读取内部目录并对照本次入口与项目模块。不适用条件：不接受外来程序，不替代启动与真实助手检查。
     """
     from PyInstaller.archive.readers import CArchiveReader
 
-    archive = CArchiveReader(str(program))
-    entry = archive.extract("windows_trial")
-    modules = archive.open_embedded_archive("PYZ.pyz").toc
-    forbidden = (b"--v4-test-", b"--v4-self-test", b"isolated_studio", b"isolated_upgrade", b"first_use",
-                 b"askokcancel", b"unittest.mock", b"trial_home", b"LINGSHU_QA")
-    if (not entry or any(token in entry for token in forbidden)
-            or any(module.startswith("scripts.") for module in modules)):
-        raise ValueError("交付程序含联验代码")
+    check_archive(CArchiveReader(str(program)))
     print("PASS clean frozen entry", program.name)
 
 

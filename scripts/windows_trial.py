@@ -14,6 +14,8 @@ from lingshu.studio.server import ASSETS
 
 _MANIFEST = "_internal/bundle.json"
 _SIDECAR = "_internal/lingshu-mcp.sha256"
+REQUIRED = frozenset({"灵枢.exe", "lingshu-mcp.exe", _SIDECAR, "先读我.txt", "LICENSE.txt",
+                      "_internal/lingshu/studio/index.html", "_internal/lingshu/studio/persona.js"})
 
 
 def _unique(pairs):
@@ -65,9 +67,7 @@ def compatible(folder: Path) -> bool:
                 or metadata.get("version") != VERSION or metadata.get("schema") != PROJECT):
             return False
         contents = metadata.get("files")
-        required = {"灵枢.exe", "lingshu-mcp.exe", _SIDECAR, "先读我.txt", "LICENSE.txt",
-                    "_internal/lingshu/studio/index.html", "_internal/lingshu/studio/persona.js"}
-        if (not isinstance(contents, dict) or not required.issubset(contents)
+        if (not isinstance(contents, dict) or not REQUIRED.issubset(contents)
                 or actual - {_MANIFEST} != contents.keys()):
             return False
         if (folder / _SIDECAR).read_text(encoding="ascii") != contents["lingshu-mcp.exe"]:

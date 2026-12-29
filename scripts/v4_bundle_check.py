@@ -1,19 +1,23 @@
-"""逐个比对 ZIP、安装清单、源码与离线指南。只读，不执行压缩包内容。"""
+"""只检查可信本机构建的 ZIP。临时取出两个交付程序，比对冻结代码，不运行压缩包内容。"""
 import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from lingshu.adapters.instance import PROJECT
+from scripts import v4_windows
 from scripts.v4_windows import ROOT, source_id, version_id
-from scripts.windows_trial import _unique
+from scripts.windows_trial import REQUIRED, _unique
 
 
 def check(zip_path):
-    """功能名：核对同版候选。适用条件：完整源码、压缩包与同名校验文件。
-    子功能：核对同名摘要或发行清单，拒绝错版、重复路径、错配指南、丢件或代码变化。不适用条件：不能替代发行签名、系统启动或人工审阅。
+    """功能名：核对同版候选。适用条件：同一构建环境中可信的本地交付件和源码。
+    子功能：验证所有必需项、工作台资源、清单、两个程序及冻结模块。不适用条件：不处理不可信程序，不替代签名和启动实测。
     """
+    if not __debug__:
+        raise ValueError("验收需要启用断言")
     digest = sha256(zip_path.read_bytes()).hexdigest()
     tag = version_id()
     assert zip_path.name == f"lingshu-{tag}-windows-x64.zip"
@@ -32,6 +36,13 @@ def check(zip_path):
         assert type(info["format"]) is int and info["format"] == 1
         assert info["schema"] == PROJECT and info["source"] == source_id()
         files = info["files"]
+        assets = {"_internal/lingshu/studio/" + item.name: item for item in (ROOT / "lingshu/studio").iterdir()
+                  if item.suffix in {".css", ".js", ".html"}}
+        if not isinstance(files, dict) or not REQUIRED.issubset(files) or not assets.keys() <= files.keys():
+            raise ValueError("交付压缩包缺少程序或工作台必需文件")
+        programs = ("灵枢.exe", "lingshu-mcp.exe")
+        if {name for name in files if name.casefold().endswith(".exe")} != set(programs):
+            raise ValueError("交付压缩包只能包含两个指定的程序")
         assert "_internal/bundle.json" not in files
         names = archive.namelist()
         assert len(names) == len(set(x.casefold() for x in names))
@@ -44,6 +55,14 @@ def check(zip_path):
         text = (ROOT / "docs/V4_TRIAL.md").read_text(encoding="utf8").split("\n\n[工作任务树]")[0]
         guide = archive.read(root + "先读我.txt").decode("utf-8-sig").replace("\r\n", "\n")
         assert guide == text.replace("**", "").replace("`", "")
+        for name, reference in assets.items():
+            if files[name] != sha256(reference.read_bytes()).hexdigest():
+                raise ValueError("工作台资源与源码不符 " + name)
+        with TemporaryDirectory(prefix="lingshu-inspect-") as tmp:
+            for name in programs:
+                program = Path(tmp) / name
+                program.write_bytes(archive.read(root + name))
+                v4_windows.check_entry(program)
         print("PASS", len(files), "files, version", tag, "guide, license, source", info["source"], "zip", digest)
 
 

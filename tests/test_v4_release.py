@@ -55,6 +55,103 @@ class ReleaseTests(unittest.TestCase):
                 self.assertNotIn(marker, entry)
         self.assertNotIn("windows_qa", (ROOT / "scripts/v4_windows.py").read_text(encoding="utf8"))
 
+    def test_bundle_requires_both_programs_assets_and_entry_check(self):
+        """功能名：交付压缩包独立验收。适用条件：同版本、同源码字段且哈希全部重算的合成清单。
+        子功能：删除必需项、替换任一程序或资源时拒绝，核对只向临时目录写两个固定文件。
+        不适用条件：不执行合成程序，实际冻结程序另做 DSH 验收。
+        """
+        from zipfile import ZipFile
+        from scripts import v4_bundle_check, v4_windows
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        archive = root / f"lingshu-{VERSION}-windows-x64.zip"
+        guide = (ROOT / "docs/V4_TRIAL.md").read_text("utf8").split("\n\n[工作任务树]")[0]
+        source = v4_windows.source_id()
+        original = {"灵枢.exe": b"gui", "lingshu-mcp.exe": b"mcp", "LICENSE.txt": (ROOT / "LICENSE").read_bytes(),
+                    "先读我.txt": guide.replace("**", "").replace("\x60", "").encode("utf-8-sig")}
+        original.update({"_internal/lingshu/studio/" + path.name: path.read_bytes()
+                         for path in (ROOT / "lingshu/studio").iterdir() if path.suffix in {".js", ".css", ".html"}})
+        checked = []
+
+        def rebuild(contents):
+            """功能名：生成自洽样本。适用条件：仅临时目录内的固定数据。
+            子功能：同步更新配对摘要与文件清单。不适用条件：不使用已交付程序。
+            """
+            files = dict(contents)
+            files["_internal/lingshu-mcp.sha256"] = sha256(files.get("lingshu-mcp.exe", b"")).hexdigest().encode()
+            manifest = dict(format=1, version=VERSION, schema=PROJECT, source=source,
+                            files={name: sha256(data).hexdigest() for name, data in files.items()})
+            with ZipFile(archive, "w") as zipped:
+                for name, data in files.items():
+                    zipped.writestr(archive.stem + "/" + name, data)
+                zipped.writestr(archive.stem + "/_internal/bundle.json", json.dumps(manifest))
+            sidecar = sha256(archive.read_bytes()).hexdigest() + "  " + archive.name
+            archive.with_suffix(".sha256").write_text(sidecar, encoding="utf8")
+
+        def inspect(program):
+            """功能名：记录被复核的程序。适用条件：不依赖 PyInstaller 的合成压缩包。
+            子功能：核对临时位置、名称和原始内容。不适用条件：不替代实际字节码比对。
+            """
+            self.assertEqual({path.name for path in program.parent.iterdir()} - {"灵枢.exe", "lingshu-mcp.exe"}, set())
+            checked.append(program)
+            if program.read_bytes() != original[program.name]:
+                raise ValueError("program mismatch")
+
+        with patch.object(v4_windows, "check_entry", side_effect=inspect):
+            for missing in ("灵枢.exe", "lingshu-mcp.exe", "_internal/lingshu/studio/index.html",
+                            "_internal/lingshu/studio/persona.css"):
+                with self.subTest(missing=missing), self.assertRaises((ValueError, AssertionError)):
+                    rebuild({k: v for k, v in original.items() if k != missing})
+                    v4_bundle_check.check(archive)
+            with self.assertRaises(ValueError):
+                rebuild({**original, "_internal/extra.EXE": b"not a real executable"})
+                v4_bundle_check.check(archive)
+            for name in ("灵枢.exe", "lingshu-mcp.exe", "_internal/lingshu/studio/persona.js"):
+                with self.subTest(changed=name), self.assertRaises((ValueError, AssertionError)):
+                    rebuild({**original, name: b"stale"})
+                    v4_bundle_check.check(archive)
+            checked.clear()
+            rebuild(original)
+            v4_bundle_check.check(archive)
+            self.assertEqual([p.name for p in checked], ["灵枢.exe", "lingshu-mcp.exe"])
+            self.assertFalse(any(p.exists() for p in checked))
+
+    def test_bundle_scans_full_module_list_and_product_code(self):
+        """功能名：识别本次程序以外的冻结内容。适用条件：不依赖 PyInstaller 的目录与代码对象。
+        子功能：验证换入口、额外脚本、嵌套联验模块、旧桌面及缺失 MCP 均中止检查。
+        不适用条件：不运行代码对象，不推断第三方依赖来源。
+        """
+        import marshal
+        from unittest.mock import Mock
+        from scripts import v4_windows
+
+        archive, pyz = Mock(), Mock()
+        entry = compile((ROOT / "scripts/windows_trial.py").read_bytes(), "windows_trial.py", "exec",
+                        dont_inherit=True, optimize=0)
+        archive.extract.return_value = marshal.dumps(entry)
+        archive.toc = {"windows_trial": (0, "s"), "pyi_rth_inspect": (0, "s"), "PYZ.pyz": (0, "z")}
+        archive.open_embedded_archive.return_value = pyz
+        current = {name: compile((ROOT / (name.replace(".", "/") + ".py")).read_bytes(),
+                                name, "exec", dont_inherit=True, optimize=0)
+                   for name in ("lingshu.desktop", "lingshu.persona_mcp", "lingshu.studio.server")}
+        pyz.toc = dict.fromkeys([*current, "ordinary"])
+        pyz.extract.side_effect = current.__getitem__
+        v4_windows.check_archive(archive)
+        for module in ("scripts.driver", "windows_qa", "vendor.windows_qa", "nested.v4_qa", "tests.helpers",
+                       "pkg.test_driver", "other.V4_SAFETY_DSH", "scripts", "unittest.mock", "qa.runner"):
+            with self.subTest(module=module), patch.dict(pyz.toc, {module: None}), self.assertRaises(ValueError):
+                v4_windows.check_archive(archive)
+        with patch.dict(archive.toc, {"other": (0, "s")}), self.assertRaises(ValueError):
+            v4_windows.check_archive(archive)
+        with patch.dict(pyz.toc, {"lingshu.desktop": None}, clear=True), self.assertRaises(ValueError):
+            v4_windows.check_archive(archive)
+        stale = compile("VERSION = 'earlier'", "desktop.py", "exec")
+        with patch.dict(current, {"lingshu.desktop": stale}), self.assertRaises(ValueError):
+            v4_windows.check_archive(archive)
+        archive.extract.return_value = marshal.dumps(stale)
+        with self.assertRaises(ValueError):
+            v4_windows.check_archive(archive)
+
     def test_trial_must_not_move_the_desktop_test_to_another_drive(self):
         """功能名：阻止首次启动自检换到其他可写位置。适用条件：测试应用目录存在或不可创建。
         子功能：用目录身份核对不同路径写法，再用文件挡住目录，要求失败且不在别处开库。不适用条件：不访问日常目录。

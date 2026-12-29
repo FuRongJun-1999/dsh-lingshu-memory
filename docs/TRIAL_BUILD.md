@@ -44,7 +44,9 @@ python -m pip install setuptools==84.2.1 pyinstaller==6.22.3 pyinstaller-hooks-c
 python -I -X utf8 -B scripts/trial_release.py build ../candidate-windows --local-candidate 1.0.10 --windows
 ```
 
-脚本从 Git 提交提取打包输入，输出源码包、wheel、build.json 和 SHA256SUMS.txt，打印本次清单摘要。Windows 模式还从同次 wheel 生成包含桌面、标准 MCP 和离线说明的 `lingshu-1.0.10-windows-x64.zip`，自检并核对服务版本。运行 `python -X utf8 -B -m scripts.v4_bundle_check ../candidate-windows/lingshu-1.0.10-windows-x64.zip` 复核配对及同版源码。在单独目录执行 `python -I -X utf8 -B scripts/stage_dsh_npm.py ../candidate-windows/lingshu_memory-1.0.10-py3-none-any.whl ../candidate-npm` 可准备保留的 DSH 兼容包，禁止混用旧轮子。将本次摘要另行留存，核对新包时换用新目录和新摘要。构建不生成历史中文指南，不上传，不签名，不保证逐字节复现历史程序。`build.json` 的 `commit` 对应工程源码，`channel=local` 仅表示构建目标。另从可信交接渠道取得本次 `SHA256SUMS.txt` 的 SHA-256，用 `python -I -X utf8 -B scripts/trial_release.py verify ../candidate-windows --manifest-sha256 <实际摘要>` 核对整套下载。
+脚本从 Git 提交提取打包输入，输出源码包、wheel、build.json 和 SHA256SUMS.txt，打印本次清单摘要。Windows 模式还从同次 wheel 生成包含桌面、标准 MCP 和离线说明的 `lingshu-1.0.10-windows-x64.zip`，自检并核对服务版本。对自己刚构建的可信包，在同一个 Python 和 PyInstaller 环境中运行 `python -X utf8 -B -m scripts.v4_bundle_check ../candidate-windows/lingshu-1.0.10-windows-x64.zip`。它核对必需文件及全部工作台资源，只把两个指定程序写入临时目录，检查入口、所有内置模块名，并将随包的项目模块和本次源码编译结果逐一比对。它会解析 Python 内部归档，不能用来检查来历不明的程序。在单独目录执行 `python -I -X utf8 -B scripts/stage_dsh_npm.py ../candidate-windows/lingshu_memory-1.0.10-py3-none-any.whl ../candidate-npm` 可准备保留的 DSH 兼容包，禁止混用旧轮子。将本次摘要另行留存，核对新包时换用新目录和新摘要。构建不生成历史中文指南，不上传，不签名，不保证逐字节复现历史程序。`build.json` 的 `commit` 对应工程源码，`channel=local` 仅表示构建目标。另从可信交接渠道取得本次 `SHA256SUMS.txt` 的 SHA-256，用 `python -I -X utf8 -B scripts/trial_release.py verify ../candidate-windows --manifest-sha256 <实际摘要>` 核对整套下载。
+
+压缩包的构建核对和启动时的目录检查范围不同。前者能发现同版错包，即使有人重算了文件清单。后者用于发现漏解压、覆盖残留、重定向或配对错误。本机清单不提供来源证明。验证独立下载请先用上一段的清单摘要。
 
 ## 本次草稿的独立联验程序
 
