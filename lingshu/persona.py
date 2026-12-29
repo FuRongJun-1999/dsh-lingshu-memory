@@ -5,7 +5,7 @@ from dataclasses import replace
 import secrets
 from datetime import UTC, datetime
 
-from .adapters import drafts, profiles, task_drafts
+from .adapters import drafts, profiles, task_drafts, notifications
 from .adapters.assistant import codex_key, refresh_codex, setup
 from .adapters.connection import configuration
 from .adapters.identities import Context, chat_code, contains_handle, correct_job, identity, job_choices, resolve, revoke
@@ -17,7 +17,7 @@ from .kernel.model import check, key, text
 from .adapters.persona_read import SOURCE_DATE, Route, recall, routes, usable, valid_source_date
 from .adapters.revisions import Versions, finish, local_pending, receipt as work_receipt
 from .plugins.work_catalog import Directory
-from .plugins import planning_rules, work_organize, work_progress, work_tasks
+from .plugins import planning_rules, work_organize, work_progress, work_tasks, work_clock
 from .plugins.contact_records import Person, annotate
 from .plugins.search import builtins
 
@@ -564,8 +564,13 @@ class Persona:
             prompt=active["prompt"] if active["confirmed"] else "本实例尚未确认自定义人格，按宿主原有要求工作。"
             instructions=f"灵枢记忆 · 人格版本 {active['version'][:12]}\n{profiles.CORE}\n\n{prompt}"
             recent=[]
+            attention={}
             if not busy:
                 view,allowed=self._references()
+                agenda=self.schedule_at(datetime.now(UTC),shared=True)
+                with catalog(self.store) as db:
+                    attention=work_clock.index(agenda,allowed,lambda row:not contains_handle(db,canonical(row)))
+                allowed=allowed-{agenda.notes[i].id for i,c in agenda.cards.items() if c["state"] in work_tasks.CONCLUDED}
                 for row in sorted(view.history,key=lambda x:x.known,reverse=True):
                     n=row.note
                     if n.id not in allowed or n.kind not in ("promise","agreement","goal","message","event","experience"):
@@ -579,7 +584,10 @@ class Persona:
                 counts="、".join(f"{name} {sum(r['category']==name for r in recent)} 项" for name in ("计划","承诺","经历"))
                 index="、".join(r["day"]+" "+r["category"] for r in recent)
                 instructions+="\n\n近期可查资料（仅供参考）　"+counts+"。"+index+"。需要详情时请查 memory_status 和 recall。"
-            return dict(instructions=instructions,version=active["version"],recent=recent,paused=False)
+            if attention.get("items"):
+                labels="、".join(work_clock.BUCKETS[k]+" "+str(v)+" 项" for k,v in attention["counts"].items() if v)
+                instructions+="\n当前生效安排（仅供参考）　"+labels+"。需要续接时先查 memory_status 和 recall(kind=plans)，核对日期、原件和当前进度。"
+            return dict(instructions=instructions,version=active["version"],recent=recent,attention=attention,paused=False)
 
     def _profile(self,command,data):
         """功能名：在人类控制的工作台核对人格。适用条件：命令和输入已通过工作台校验。
@@ -627,6 +635,7 @@ class Persona:
                 result["persona_version"]=ctx["version"]
                 if not args:
                     result["recent"]=ctx["recent"]
+                    result["attention"]=ctx.get("attention",{})
             return result
 
     def _dispatch(self, tool, args):
@@ -947,6 +956,34 @@ class Persona:
                 results.append(dict(id=item["id"], status="blocked", reason=str(exc)))
         return results
 
+    def schedule_at(self,now,*,shared=False):
+        """功能名：读取当前可执行的安排投影。适用条件：已验证设置，持有实例锁。
+        子功能：用原生排期、任务、承诺和资料可用性组成同一份清单。不适用条件：不读取或批准待审草稿。
+        """
+        view=self.engine.snapshot(Horizon(now,now))
+        with catalog(self.store) as db:
+            book=Versions.read(db)
+        reader=Context("","","","shared") if shared else None
+        return work_tasks.Agenda(Directory(view,routes(self.store,self.store.read()),reader,book),now)
+
+    def _agenda_page(self,data):
+        """功能名：读取工作台任务页最新状态。适用条件：本机工作台初次进入或到时复核。
+        子功能：交付实际分组、当前时钟、变更摘要和通知状态。不适用条件：不启动后台或替用户改任务。
+        """
+        check(set(data)<={"since"},"arguments")
+        with self.store.lock:
+            self._sync()
+            now=datetime.now(UTC)
+            agenda=self.schedule_at(now)
+            result=agenda.query(dict(kind="plans",limit="local"))
+            for row in result["items"]:
+                row["bucket"]=work_clock.bucket(row,now)
+            result.update(notifications=notifications.status(self.store))
+            stamp=digest(result)
+            if data.get("since")==stamp:
+                return dict(stamp=stamp)
+            return dict(result,stamp=stamp)
+
     def _desk_task(self, data):
         """功能名：持有人保存任务。适用条件：当前工作台、有效版本和主动操作。
         子功能：新建、调整或作废，原生条目和业务记录同批对账，重试按本次按钮标记返回原回执。不适用条件：不批准待批、不修改人格。
@@ -1053,6 +1090,12 @@ class Persona:
             return self.dashboard()
         if command == "pending" and data.keys() <= {"since"}:
             return self.pending(**data)
+        if command=="agenda":
+            return self._agenda_page(data)
+        if command=="notifications":
+            with self.store.lock:
+                self._sync()
+                return notifications.change(self.store,data) if data else notifications.status(self.store)
         if command=="task":
             return self._desk_task(data)
         if command=="organize":

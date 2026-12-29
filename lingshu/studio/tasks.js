@@ -49,16 +49,65 @@ export async function mountTasks(root,request,notice,active){
     if(field('error')){field('error').hidden=false;field('error').textContent=message;}
     notice(message);
   }
+  let stamp='', current, dateFilter='';
+  const categories={overdue:'逾期',today:'今天',review:'待验收',future:'将来',unscheduled:'未排期'};
+  const delivery={displayed:'Windows 已报告显示',unconfirmed:'系统未确认显示',failed:'发送失败，请核对系统通知设置',
+    missed:'超过一天，已错过',pending:'尚未确认送达',stopped:'已停止',unsupported:'本机暂不支持'};
+  /** 功能名：绘制当前安排与投递状态。适用条件：首次加载、设置更改或定时重读。
+   * 子功能：只替换提示和列表，不替换输入、不显示通知正文。不适用条件：不依据开关宣称投递成功。
+   */
+  function report(data){
+    current=data.notifications;
+    tasks=data.items;
+    stamp=data.stamp;
+    const box=field('notifications');
+    const label=!current.supported?'本系统仅使用页面提醒':current.running?'后台正在运行':
+      current.enabled?'后台尚未运行，可点一下重试':'本机通知未开启';
+    const enabled=current.enabled;
+    box.innerHTML=`<div class="tk-tools"><b>${h(label)}</b>
+      ${current.supported?`<button class="btn" data-tk-toggle>${enabled?'关闭本机提醒':'开启本机提醒'}</button>
+        ${enabled&&!current.running?'<button class="btn" data-tk-retry>重试启动</button>':''}`:''}</div>
+      <small>${current.supported?'只提示打开灵枢，关闭页面或启动窗口后仍可提醒。下次打开灵枢自动恢复。未填时间按东八区上午 9 点，离线一天内补发。':'请在这里查看到期安排。'}</small>
+      ${current.recent.length?`<small data-tk-last>最近一次　${h(delivery[current.recent[0].result])} · ${h(new Date(current.recent[0].at).toLocaleString())}</small>
+      <details><summary>查看最近投递</summary>${current.recent.map(r=>`<p>${h(new Date(r.at).toLocaleString())} · ${h(delivery[r.result])} · ${r.count} 项</p>`).join('')}</details>`:''}`;
+    field('buckets').innerHTML=`<button class="btn" data-tk-bucket="" aria-pressed="${!dateFilter}">全部</button>`+
+      Object.entries(categories).map(([key,label])=>`<button class="btn" data-tk-bucket="${key}" aria-pressed="${dateFilter===key}">${label} ${tasks.filter(t=>t.bucket===key).length}</button>`).join('');
+    list();
+    const chosen=tasks.find(v=>v.id===selected);
+    if (view&&(!chosen||chosen.task_version!==view.task_version)){
+      field('changed').hidden=false;
+    }
+  }
+  /** 功能名：核对最新时间和任务。适用条件：页面停留或从后台返回。
+   * 子功能：按最新回执版本刷新，保留输入及原版本，不让旧响应覆盖新选择。不适用条件：不轮询离开的页面。
+   */
+  async function refresh(force=false){
+    const tag=epoch;
+    const result=await request('agenda',force?{}:{since:stamp});
+    if(!active()||tag!==epoch||!result.items) return;
+    report(result);
+  }
+  /** 功能名：等待下一次检查。适用条件：任务页仍然打开。
+   * 子功能：同页只保留一个定时请求，页面不可见时降频。不适用条件：不作为系统提醒的时钟。
+   */
+  function watch(){
+    setTimeout(async()=>{
+      if(!active()) return;
+      try{await refresh();}catch(error){fail(error);}
+      if(active()) watch();
+    },document.hidden?10000:3000);
+  }
   /** 功能名：显示任务列表。适用条件：已按当前读者和日期取得任务。
    * 子功能：按完成状态和标题筛选，以稳定编号定位记录。不适用条件：不合并同名任务。
    */
   function list(){
-    const rows=tasks.filter(t=>archive===['done','cancelled'].includes(t.state)&&
+    field('buckets').hidden=archive;
+    const rows=tasks.filter(t=>(archive||!dateFilter||t.bucket===dateFilter)&&archive===['done','cancelled'].includes(t.state)&&
       [t.title,t.path,t.owner].some(v=>v?.toLowerCase().includes(filter.toLowerCase())));
     field('list').innerHTML=rows.map(t=>`<button class="tk-row" data-tk-open="${h(t.id)}" aria-current="${t.id===selected}">
         <span><b>${h(t.title)}</b><small>${h(t.path)} · ${h(t.owner||'未指定负责人')} · ${h([t.day||'未排日期',t.time].filter(Boolean).join(' '))}</small>
         ${t.next?`<small>下一步　${h(t.next)}</small>`:''}</span>
-        <span class="tk-tag">${states[t.state]}<small>${h(amount(t.progress))}</small></span></button>`).join('')||
+        <span class="tk-tag">${t.bucket==='overdue'?'逾期 · ':''}${states[t.state]}<small>${h(amount(t.progress))}</small></span></button>`).join('')||
         `<p>${filter?'没有找到匹配的任务。':archive?'还没有结束的任务。':'还没有待办。写一句要做的事即可添加。'}</p>`;
     field('past').setAttribute('aria-pressed',String(archive));
     field('current').setAttribute('aria-pressed',String(!archive));
@@ -74,6 +123,7 @@ export async function mountTasks(root,request,notice,active){
     if(!t) return fail({code:'stale_snapshot'});
     selected=key;
     view=t;
+    field('changed').hidden=true;
     list();
     const closed=['done','cancelled'].includes(t.state);
     const info=[['上级任务',tasks.find(k=>k.id===t.parent)?.title],['前置任务',t.depends.map(id=>tasks.find(r=>r.id===id)?.title).filter(Boolean).join('、')],
@@ -99,7 +149,7 @@ export async function mountTasks(root,request,notice,active){
    */
   async function load(){
     const tag=++epoch;
-    const data=await request('directory',{kind:'plans',limit:'local'});
+    const data=await request('agenda');
     const tree=await request('directory',{kind:'tree'});
     if(tag!==epoch||!active()) return;
     tasks=data.items;
@@ -119,13 +169,16 @@ export async function mountTasks(root,request,notice,active){
           <label>事项<select name="matter"><option value="">待整理</option>
              ${matters.map(m=>`<option value="${h(m.id)}">${h(m.path)}${matters.some(other=>other.path===m.path&&other.id!==m.id)?' · '+h(m.id.slice(-6)):''}</option>`).join('')}</select></label>
           <label>负责人<input name="owner" maxlength="48"></label></div></details></form>
+      <div data-tk-notifications></div>
       <p role="alert" hidden data-tk-error></p>
+      <p role="status" hidden data-tk-changed>这项任务刚刚有变化，已保留正在输入的内容。请先核对最新进展，旧版本不能覆盖新内容。</p>
       <div class="tk-tools"><button class="btn" data-tk-current>进行中的安排</button>
         <button class="btn" data-tk-past>已完成和已取消</button>
         <input aria-label="筛选任务" data-tk-search value="${h(filter)}" placeholder="搜索任务、事项或负责人"></div>
+      <div class="tk-tools tk-buckets" data-tk-buckets></div>
       <section data-tk-detail hidden></section>
       <section data-tk-list></section>`;
-    list();
+    report(data);
     field('search').oninput=event=>{filter=event.target.value;list();};
     field('new').onsubmit=async event=>{
       event.preventDefault();
@@ -150,7 +203,7 @@ export async function mountTasks(root,request,notice,active){
       const saved=await request('task',{...params,token:crypto.randomUUID()});
       if(!active()||epoch!==tag) return;
       archive=['done','cancelled'].includes(saved.state);
-      filter='';
+      filter=dateFilter='';
       notice(saved.state==='cancelled'?'已取消，历史保留。':'已保存。');
       await load();
       if(active()) await open(saved.task_id);
@@ -201,6 +254,21 @@ export async function mountTasks(root,request,notice,active){
     const d=button.dataset;
     try{
       if ('tkReload' in d) return await load();
+      if ('tkBucket' in d) {
+        dateFilter=d.tkBucket;
+        for (const b of root.querySelectorAll('[data-tk-bucket]')) b.setAttribute('aria-pressed',String(b===button));
+        list();
+        return;
+      }
+      if ('tkToggle' in d||'tkRetry' in d) {
+        button.disabled=true;
+        const enabled='tkRetry' in d||!current.enabled;
+        try {
+          await request('notifications',{enabled,revision:current.revision});
+          await refresh(true);
+        } finally {button.disabled=false;}
+        return;
+      }
       if ('tkOpen' in d) return await open(d.tkOpen);
       if (['tkClose','tkCurrent','tkPast'].some(k=>k in d)){
         if(!('tkClose' in d)) archive='tkPast' in d;
@@ -222,4 +290,5 @@ export async function mountTasks(root,request,notice,active){
     } catch(error){fail(error);}
   };
   await load();
+  if (active()) watch();
 }

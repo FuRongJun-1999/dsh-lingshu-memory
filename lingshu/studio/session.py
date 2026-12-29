@@ -174,6 +174,8 @@ class Session:
         self.config = uuid4().hex
         if self.persona is not None:
             self.paused, self.enabled, self._settings_revision = self.persona.settings()
+            from ..adapters.notifications import start
+            start(store)
         self._loaded_examples: set[str] = set()
         self._start = self.clock()
         if demo:

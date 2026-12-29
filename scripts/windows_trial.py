@@ -120,6 +120,9 @@ if __name__ == "__main__":
     if Path(sys.executable).stem == "lingshu-mcp":
         from lingshu.persona_mcp import main
         raise SystemExit(main())
+    if sys.argv[1:2] == ["--reminders"]:
+        from lingshu.reminder_worker import main
+        raise SystemExit(main(sys.argv[2:]))
     if sys.argv[1:] == ["--self-test"]:
         try:
             raise SystemExit(smoke())

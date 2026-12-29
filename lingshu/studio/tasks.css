@@ -1,3 +1,6 @@
+.tk [data-tk-notifications]{border-inline-start:3px solid #36836d;padding:4px 16px;margin-block:18px;}
+.tk .tk-buckets[hidden] {display:none;}
+.tk .tk-buckets .btn {padding:7px 10px;}
 .tk .tk-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0;}
 .tk .tk-tools input{flex:1 1 200px;}
 .tk input:not([type=checkbox]),.tk textarea,.tk select {width:100%;max-width:100%;min-width:0;box-sizing:border-box;background:transparent;color:inherit;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:9px;}

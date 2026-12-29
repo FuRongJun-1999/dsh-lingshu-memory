@@ -85,6 +85,7 @@ def desk(opts, width=1366, height=900, *, instance=None):
 
         yield SimpleNamespace(
             page=page,
+            stop_studio=studio.stop if not opts.bundle else None,
             call=call,
             owner=owner,
             visit=visit,

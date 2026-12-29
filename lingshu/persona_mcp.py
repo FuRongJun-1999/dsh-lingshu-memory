@@ -214,7 +214,7 @@ def description(name: str, required: list[str], *, managed=False) -> str:
         if name == "identity":
             return "自动核对本聊天的唯一工作身份，空参数即可，换事项无需切换身份。不向用户索要任何配置或凭据。"
         if name == "memory_status":
-            return "自动识别本聊天，查询权限、暂停和工作身份。可用 receipt 或 request_id 查原申请。核对本笔草稿加 include_draft=true，返回内容及 version。暂停时停止记忆操作。"
+            return "自动识别本聊天，查询权限、暂停和工作身份。空参数查看 attention 里当前到期的任务、承诺和后续安排，只供参考。可用 receipt 或 request_id 查原申请。核对本笔草稿加 include_draft=true，返回内容及 version。暂停时停止记忆操作。"
         prefix = "必填 " + "、".join(required) + "。" if required else ""
         return prefix + "自动识别当前聊天，无需工作名或凭据。" + text
     if not required:
@@ -471,6 +471,8 @@ def main(argv=None) -> int:
             print(configuration(store.path.parent, opts.print_config))
         elif not opts.init:
             host = "codex" if opts.codex else "dsh" if opts.dsh_adapter is not None else None
+            from lingshu.adapters.notifications import start
+            start(store)
             asyncio.run(serve(Persona(store), host=host,connection=opts.connection_file))
         return 0
     except (OSError, Rejected, RuntimeError, ImportError) as exc:
