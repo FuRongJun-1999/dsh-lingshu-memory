@@ -1,5 +1,19 @@
 # V4 逐项实测与接续
 
+## P8.3 · [工程 #304 补充](https://github.com/FuRongJun-1999/dsh-lingshu-memory/issues/304#issuecomment-8174936102) 与 [#302](https://github.com/FuRongJun-1999/dsh-lingshu-memory/issues/302) 交付包检查
+
+- 版本环境　2026-12-29。工程 `23eee0d`，门户 `7f6c8baa`。Windows Python 3.12.10，PyInstaller 6.22.3，使用自建上次候选和不含可执行代码的合成 ZIP。
+- 复跑命令　`python -B -m unittest discover -s tests -p test_v4_release.py` 和 `test_trial_safeguards.py`。另对同版本上次可信候选的两个程序调用 `scripts.v4_windows.check_entry`。
+- 实测结果　对照版对删桌面程序、丢页面、替换程序或资源后重算的清单有漏检。`v4_bundle_check` 现只取两个固定程序，验证必需文件及全部页面资源。`check_archive` 核对启动脚本、全部 PYZ 模块名、入口及已打包的项目代码。实测两个上次同版程序均被拒绝。缺件、额外程序、资源错配、模拟联验模块和桌面代码变化均不放行。发行组 25 项通过，保护组 7 项中 6 项通过、1 项限 POSIX。
+- 未覆盖　问题是验收漏检。未发现先前草稿已带联验代码。只对可信本机构建做内部比对，无法替代来源核实、签名或运行实测。此处未标记 P8.3 完成，另以新候选和 DSH 实测为准。
+
+## P8.2 P9.3 · [工程 #305 补充](https://github.com/FuRongJun-1999/dsh-lingshu-memory/issues/305#issuecomment-8174935614) 回退前后的助手连接
+
+- 版本环境　2026-12-29。工程 `295b29d`，门户 `9d3b1dd2`。Windows 3.12.10，三个独立 DSH 客户端 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1 串行测试。
+- 复跑命令　`python -B -m scripts.v4_safety_dsh NODE DSH --issue 305`。单元测试 `python -B -m unittest discover -s tests -p test_v4_release.py`，另跑 `test_v4_setup.py`、`test_v4_transition.py`。
+- 实测结果　对照 `7db4a78` 复现顶层已空却遗漏网页连接、手工参数误判和位置丢失没有确认出口。`assistant.retire` 在断开时和回执前两次核对。转义、相对、网络、重复或非标准参数无法核实时保留原件并暂停。三版均通过实际接入、占用重试、其他人格重连、冻结拒连和 Tk 的「完成断开」。取消不写回执，明确确认后只记未核实，旧版副本能打开。另测目录重建、父目录不可达、手工设置并存及复核期间网页连接重现。单测分别 23、16、5 项通过。
+- 未覆盖　只检查已登记和现在能发现的位置，不能追踪任意搬迁。只有上一级目录可核实时才提供删除确认。测试器模拟系统对话框的选择，临时目录中保存合成数据，未触及日常助手或启动模型。压缩包另验。
+
 ## P4.3 P7.1 · [工程 #311](https://github.com/FuRongJun-1999/dsh-lingshu-memory/issues/311) 待批内容与原件
 
 - 版本环境　2026-12-29。工程 `f8735de`，门户 `56eeced4`。Windows 隔离 DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1 依次使用 Chromium 宽 1366、390。
