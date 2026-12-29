@@ -1,5 +1,26 @@
 # V4 逐项实测与接续
 
+## P10.1 · 功能对照与本轮交付结论
+
+- 版本环境　2026-12-29。工程 `d980bb4a`，基线见 [V4_BASELINE](V4_BASELINE.md)。Windows，另用 Ubuntu 22.04 非管理员环境补跑平台项。封存检查沿用本轮同一固定归档。仅使用临时合成资料，全程串行，未调用模型或 GPU。
+- 复跑命令　对上项三版 DSH 逐一执行 `python -B -m scripts.v4_safety_dsh NODE DSH --bundle 解压目录`、`python -B -m scripts.v4_daily_dsh NODE DSH --bundle 解压目录`。再用 `v4_daily_browser` 和 `v4_approvals` 核对界面。`python -B scripts/studio_browser.py -v`、`python -B -m scripts.v4_matrix --baseline 基线目录`、`python -I -B scripts/verify_shadow_archive.py`、`python -B scripts/check_all.py`。Ubuntu 补跑跳过项和 `python -B -m unittest discover -s tests -p "test_v4*.py"`。
+- 实测结果　工程 #303、#306、#304、#305、#302、#308，门户 #1179、#1178 每版 8 组。24 组均通过。两种宽度验证停用指定聊天、同名卡按编号打开、编辑互不覆盖、待批自动移除和权限恢复。工作台 183 项通过。F01–F45 对照两边各 543 项通过、3 项平台跳过，F46 多机同步不适用。主线 13 项检查通过。Windows 单测 1,952 项中 1,947 通过、5 项跳过，封存 504 项中 491 通过、13 项跳过。两组平台跳过项在 Ubuntu 补齐，另跑 104 项 V4 通过。最初报告的 `ACCEPTANCE_DRIFT` 经核对只有两份测试文件的来源摘要变动，保留旧历史后重验，22 项检查、3 个示例和原结论不变。
+- 未覆盖　两套统计有重合。#4 当前工作台单独通过中英俄语言表、第四种语言及参数说明测试，安装版共核对 933 个表项，每种语言 10 个操作名和 5 个参数说明。未更改旧版界面或验证旧版 39 个操作。#72 的真人身份验收仍缺独立授权与环境。未替代人类批准，未做生产、多机、断电或真实资料验证。#301、事项改名与移动、Hive 新能力仍为提案，检索优化另排。
+
+## P8.3 P9.3 · 同一份候选的一键接入和回退（工程 #302、#304、#305、#308）
+
+- 版本环境　2026-12-29。工程 `d980bb4adeef02d1a533eaa5c07c9abcedc04827`，Windows x64，Python 3.12.10，PyInstaller 6.22.3。标准应用用 SDK 2.3.0，独立客户端用 2.4.1。仅本机候选，沿用版本号 1.0.10。ZIP SHA-256 `3c736ffe2b19607e049891b0f04c71515969b969eb0c8f3c3a14c23b3ad6ee2c`，外层 `SHA256SUMS.txt` 的摘要 `115474aa8208249d2c1f4626b24ab4e7cdf5c1e7ec45ed06d2ed40f209233435`，wheel 摘要 `bd3e5a105ed7d1a3c210d27a24b67e10c8abed5e050a662a52af20955b76ced8`。未改公开包。
+- 复跑命令　按[独立联验程序](TRIAL_BUILD.md#本次草稿的独立联验程序)核对解压件并另建测试驱动。每版依次运行 `python -B -m scripts.v4_dsh NODE DSH ZIP --extended --daily` 和加 `--web` 的版本，再跑 `python -B -m scripts.v4_upgrade_dsh NODE DSH 解压目录 正式109的Python --separate-home`。使用相同解压件执行 `v4_installed`、`v4_client`、`v4_codex` 的 `--fresh` 和 `--edits`。另用 Windows 外壳无参数打开程序。
+- 实测结果　清单内 1,167 个文件与解压件逐一相符，wheel 安装后 300 个应用文件与归档一致。#302 两个冻结入口拒绝六种联验开关。#304 残留文件阻止启动，使用干净解压目录后重连成功。#305 别名路径、目录变化、占用后重试均核对断开结果。DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1 命令行和网页版各一组，点一次连接，无手填。依次首次跨聊天查回 13.09 / 11.78、11.12 / 11.30、10.98 / 11.36 秒。Windows 外壳另验已有、新建和修复。Codex 临时配置覆盖独立人格、与 DSH 共存、断开还原。三版从正式 1.0.9 点选一次、备份、取消、继续、重开和回退均通过，各带回 1 批、仅新版 2 批、待批 1 项，断开后两种 DSH 入口均无残留。#308 另测 0 / 2 / 0 去向及预览过期拦截。Python 轮换三种安装路径通过。两版旧兼容插件逐份核对 9 个文件后完成 npm 离线升级回退，拒绝错配。
+- 未覆盖　旧 npm 兼容插件按支持范围只跑 DSH 0.2 与 0.3。首轮外部复核误用旧 npm 包的摘要，另错将外层清单与包内清单比较，修正验收脚本后保留两份清单分别验证。公开的 npm、GitHub 包和日常配置均未替换。时间来自真实宿主加固定应答的自动化操作，未计真人上手、下载和自然语言推理。
+
+## P11.1 P11.2 · 正式入口、审批图解和旧件去向（门户 #1162、#1163、#1164、#1166、#1168、#1169、#1171、#1175）
+
+- 版本环境　2026-12-29。工程 `d980bb4a` 与门户 [`e8458eda`](https://github.com/FuRongJun-1999/dsh-memory/blob/e8458eda9188cc006caaca86a8a2a1956ce63d04/V4_TRIAL.md#under-review)，三版隔离 DSH，Chromium 1366 和 390 像素。旧授权台另验 1240 和 390 像素。兼容入口用 MCP SDK 2.4.1。
+- 复跑命令　从[中文四步](https://github.com/FuRongJun-1999/dsh-memory/blob/e8458eda9188cc006caaca86a8a2a1956ce63d04/V4_TRIAL.md#第一次使用)和[英文候选说明](https://github.com/FuRongJun-1999/dsh-memory/blob/e8458eda9188cc006caaca86a8a2a1956ce63d04/V4_TRIAL.en.md#under-review)依次检查中英文入口、审批、换窗与切换。在临时账户按 [五种身份](LOCAL_ACCESS.md#五个填写例子) 登记但不签发。运行 `node --test --test-concurrency=1 tests/dsh_session.test.mjs`、`python -B -m unittest discover -s tests -p test_v4_control.py -k print_config_failure_stage`。另用实际安装的 `python -m lingshu.codex_mcp --print-config` 核对格式、范围、锚点和预算。按[旧审批指引](https://github.com/FuRongJun-1999/dsh-memory/blob/e8458eda9188cc006caaca86a8a2a1956ce63d04/UPGRADE.md#old-approval)逐项操作合成队列。
+- 实测结果　中英文四步和三张候选截图均可在两种宽度浏览，未见页面横向溢出。#1162 会话测试 69 项通过，兼容插件和核心错配、缺失或错误的配置目录标记均被拒绝。#1163 三种格式分别核对 3 个成功、7 个拒绝，错误不输出配置且原记录不变。#1164、#1166 三版 DSH 逐一查阅、提案，错误事项和待审批内容不可见，确认后原事项可读。#1168 五种组合均能保留草稿。#1169 只有默认租户和程序名的 3,699 条旧件均暂缓，无凭据或资料写入。#1171 在原事项更正后能核对历史，跨事项请求被拒绝。#1175 三版已登录的网页版核对同一批合成申请，批准、拒绝、需复核和留待处理分别保留，重开后仍能看到结果。
+- 未覆盖　没有启用真实账户或迁移资料。#1175 已发布的 0.12.1 经桌面转发模块仍报 403，四项合成申请均未动。旧线 `896cfba5` 对照通过，未运行 Electron 或处理原队列。保留开放。不开放跨会话推定、事项改名或移动。文档按离线页面和仓库链接检查，未逐个访问外部站点。
+
 ## P4.3 P7.1 · 修改时看得清原文，人物卡可从联系人页找回（门户 #1178、#1179）
 
 - 版本环境　2026-12-29，Windows，DSH 0.4.0-rc.1，Node 24.24，真实 MCP 客户端与 1366、390 像素工作台。
