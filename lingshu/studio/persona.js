@@ -19,7 +19,7 @@ const actors = {automatic:'AI 自主', approved:'经批准', edited:'批准前�
 function recent(rows) {
   if (!rows.length) return '<p class="pr-empty">还没有记忆。连接 AI 后试着说「记住，下雨时在一楼大厅见」。</p>';
   return rows.map(row => `<button class="pr-row" data-action="detail" data-id="${h(row.id)}">
-    ${icon(row.part,20)}<span><b>${h(row.title)}</b><small>${h(row.task)} · ${areas[row.area]} · ${actors[row.actor]}</small></span>
+    ${icon(row.part,20)}<span><b>${h(row.title)}</b><small>${row.author && row.origin!==row.job?`原作者 ${h(row.author)} · 修订者 `:''}${h(row.task)} · ${areas[row.area]} · ${actors[row.actor]}</small></span>
     <time>${h(new Date(row.time).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}))}</time>
     ${icon('right',16)}</button>`).join('');
 }
@@ -691,7 +691,11 @@ export async function mountPersona({main, page, api, notice, load, active}) {
   const state = await request('dashboard');
   if (!active()) return;
   const {mode, records, conversations, pending} = state;
-  const jobs = [...new Set([...conversations.map(x=>x.name), ...records.filter(x=>x.actor!=='local').map(x=>x.task)])];
+  const jobs = new Map(conversations.map(x=>[x.job,x.label]));
+  for (const item of records) {
+    if (item.job) jobs.set(item.job,item.task);
+    if (item.origin && item.author) jobs.set(item.origin,item.author);
+  }
   if (page === 'persona') {
     root.innerHTML = `<div class="pr-bar"><h1>我的灵枢</h1>
       <button class="btn" data-action="view" data-id="connect">${icon('plugin')}连接 AI</button></div>
@@ -701,7 +705,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
       <p>${mode==='ask'?'AI 可以查询记忆。每次更改都由你批准。':'AI 可以直接更改记忆。原有待办仍需你处理。'}</p></div>
       <div class="pr-switch" role="group" aria-label="记忆权限">
       ${['ask','full'].map(m=>`<button data-v4="${m}" aria-pressed="${m===mode}" ${m===mode?'disabled':''}>${m==='ask'?'人类批准':'完全访问'}</button>`).join('')}</div></section>
-      <div class="pr-stats">${[['全部记忆',records.length,'atlas'],['工作身份',jobs.length,'identities'],['待我批准',pending.length,'inbox']].map(([name,n,id])=>
+      <div class="pr-stats">${[['全部记忆',records.length,'atlas'],['工作身份',jobs.size,'identities'],['待我批准',pending.length,'inbox']].map(([name,n,id])=>
         `<button data-action="view" data-id="${id}"><span>${name} ${icon('right',15)}</span><b>${n}</b></button>`).join('')}</div>
       <div class="pr-bar"><h2>最近记忆</h2><button class="btn" data-action="reload">${icon('refresh')}刷新</button></div>
       ${recent(records.slice(0,10))}`;
@@ -710,19 +714,19 @@ export async function mountPersona({main, page, api, notice, load, active}) {
   } else {
     const undecided = conversations.some(item => item.reason === 'ambiguous' || item.reason === 'separate');
     root.innerHTML = `<h1>工作身份</h1><p>每个聊天自动获得一个工作身份。同一聊天能处理多个事项。换聊天接手时，告诉助手要继续什么事，它可以查阅原来的成果。</p>
-      <select aria-label="按工作筛选"><option value="">全部工作</option>${jobs.map(k=>`<option>${h(k)}</option>`).join('')}</select>
+      <select aria-label="按工作筛选"><option value="">全部工作</option>${[...jobs].map(([key,name])=>`<option value="${h(key)}">${h(name)}</option>`).join('')}</select>
       <details ${undecided || conversations.some(x=>x.reason==='host') ? 'open' : ''}><summary>会话与匹配依据 · ${conversations.length}</summary>
       <p>问助手「这个聊天正在做什么工作？聊天标记是什么？」再对照下方标记。无需复制或填写凭据。</p>
       ${conversations.some(x=>x.reason!=='host')?'<p>旧版一个窗口可能误开多个会话。只有旧版会话支持纠正，调整只影响以后的记录。</p>':''}
       <p>会话凭据泄露时，请停用对应会话。新聊天会自动换用新凭据，旧聊天的私有内容仍由你保管。</p>
-      ${conversations.map((item,n)=>`<div class="pr-bar" data-row="${n}"><span>${h(item.name)} · ${reasons[item.reason]}<small class="pr-chat-code">聊天标记 ${h(item.chat_code)}</small><small>${h(new Date(item.created).toLocaleString('zh-CN'))}</small></span>
+      ${conversations.map((item,n)=>`<div class="pr-bar" data-row="${n}"><span>${h(item.label)} · ${reasons[item.reason]}<small class="pr-chat-code">聊天标记 ${h(item.chat_code)}</small><small>${h(new Date(item.created).toLocaleString('zh-CN'))}</small></span>
       <div class="pr-job-actions">${item.reason!=='host' && state.choices.length > 1 ? '<button class="btn" data-v4="pick">选择已有工作</button>' : ''}
       <button class="btn" data-v4="revoke">停用会话</button></div>
       ${item.reason==='host'?'':`<div class="pr-job-edit"><input value="${h(item.name)}" aria-label="调整工作" maxlength="80"><button class="btn" data-v4="correct">纠正</button></div>`}</div>`).join('')}</details>
       <h2>工作记录</h2><div class="pr-history">${recent(records)}</div>`;
     const picker = root.querySelector('select');
     picker.onchange = () => {
-      root.querySelector('.pr-history').innerHTML = recent(records.filter(r=>!picker.value || r.task===picker.value));
+      root.querySelector('.pr-history').innerHTML = recent(records.filter(r=>!picker.value || r.job===picker.value || r.origin===picker.value));
     };
   }
   root.onclick = async event => {

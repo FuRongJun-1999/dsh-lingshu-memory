@@ -31,6 +31,28 @@ WRITES = {
 }
 
 
+def _work_labels(db):
+    """功能名：区分本机工作列表中的同名身份。适用条件：旧工作名与宿主显示名可能相同。
+    子功能：按建档顺序加只读提示，仍用独立编号筛选。不适用条件：不改历史名称、不改绑聊天。
+    """
+    from collections import Counter
+
+    ordered = list(db.execute("SELECT id,name FROM jobs ORDER BY rowid"))
+    counts = Counter(name for _, name in ordered)
+    used = set(counts)
+    result = {}
+    serial = Counter()
+    for job, name in ordered:
+        label = name
+        if counts[name] > 1:
+            while label in used:
+                serial[name] += 1
+                label = f"{name}（同名 {serial[name]}）"
+            used.add(label)
+        result[job] = label
+    return result
+
+
 def _audit(db, action: str, ref: str) -> None:
     """功能名：记下本机操作。适用条件：与裁决或切换同一事务。
     子功能：保存动作、引用与时间。不适用条件：不持久化第二份正文。
@@ -1166,7 +1188,7 @@ class Persona:
         check({"change"}<=data.keys()<={"change","review","confirmed"} and type(data["change"]) is dict,"arguments")
         params=dict(data["change"])
         op=params.get("operation")
-        correcting=op in work_revision.OPERATIONS
+        correcting=op in work_revision.OPERATIONS or op=='verify_local'
         check(correcting or op in (*work_organize.OPERATIONS,*work_people.RESTORE,"rename","create"),"arguments")
         review=data.get("review")
         check((review is None and set(data)=={"change"}) or
@@ -1200,7 +1222,8 @@ class Persona:
                 check("plan" not in params and type(params.get("pieces",[])) is list and all(
                     type(p) is dict and "plan" not in p for p in params.get("pieces",[])),"correction_fields")
                 route=assigned[work_revision.original(d,params)]
-                changes=work_revision.Revision(d,rid,route,now).apply(params)
+                revision=work_revision.Revision(d,rid,route,now)
+                changes=revision.verify_local(params) if op=='verify_local' else revision.apply(params)
                 book.receipt.update(submission=token)
             elif op in work_people.RESTORE:
                 check(text(params.get("reason"),512),"reason")
@@ -1264,8 +1287,17 @@ class Persona:
             with self.store.lock:
                 log = self.store.read()
                 check(log.head == data["head"], "stale_snapshot")
-                return {rid: dict(job=route.job or "desktop", name=route.name)
-                        for rid, route in routes(self.store, log).items()}
+                assigned=routes(self.store,log)
+                with catalog(self.store) as db:
+                    names=_work_labels(db)
+                return {
+                    rid: dict(job=route.job or "desktop",name=names.get(route.job,route.name),area=route.area,
+                              marker=route.marker(),actor=route.actor,
+                              origin=route.original_job or None,
+                              author=names.get(route.original_job,route.creator or route.name)
+                                  if route.original_job else names.get(route.job,route.name))
+                    for rid,route in assigned.items()
+                }
         if command == "switch":
             return self.switch(**data)
         if command == "batch":
@@ -1378,7 +1410,8 @@ class Persona:
             assigned = routes(self.store, self.store.read())
             with catalog(self.store) as db:
                 mode, rev = _mode(db)
-                jobs = [dict(sid=sid, job=job, name=name, reason=reason, created=at, chat_code=chat_code(sid))
+                labels = _work_labels(db)
+                jobs = [dict(sid=sid, job=job, name=name, label=labels[job], reason=reason, created=at, chat_code=chat_code(sid))
                         for sid, job, name, reason, at in db.execute(
                             "SELECT c.id,j.id,j.name,c.reason,c.created FROM conversations c "
                             "JOIN jobs j ON c.job=j.id WHERE length(c.id)=64 ORDER BY c.created DESC")]
@@ -1388,8 +1421,11 @@ class Persona:
             check(all(actor in ("automatic", "approved", "edited") for actor in actors.values()), "integrity")
             check(all(k in actors for k in view.live if k.startswith("ai.")), "integrity")
             pending = self._cards(view)
-            records = [dict(id=k, title=n.title, task=assigned[k].name, area=assigned[k].area,
-                            actor=actors.get(k, "human" if assigned[k].sid else "local"),
+            records = [dict(id=k, title=n.title, task=labels.get(assigned[k].job, assigned[k].name),
+                            job=assigned[k].job, origin=assigned[k].original_job,
+                            author=labels.get(assigned[k].original_job), area=assigned[k].area,
+                            actor=(assigned[k].actor if assigned[k].actor!="local" else
+                                   "human" if assigned[k].sid else "local"),
                             part=n.part, time=view.editions[k].known.isoformat())
                        for k, n in view.live.items() if not view.editions[k].archived]
             return dict(mode=mode, revision=rev, conversations=jobs, choices=choices, pending=pending,

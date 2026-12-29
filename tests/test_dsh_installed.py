@@ -50,8 +50,8 @@ class Entry(TestCase):
 
     def test_host_version(self):
         """功能名：从程序目录读取精确版本。
-        适用条件：两个已适配版本和不完整宿主。
-        子功能：接受两个固定版本，拒绝目录伪装、缺失、损坏及近似版本。
+        适用条件：四个已适配版本和不完整宿主。
+        子功能：接受四个固定版本，拒绝目录伪装、缺失、损坏及近似版本。
         不适用条件：真实原生运行另测。
         """
         with TemporaryDirectory() as tmp:
@@ -59,12 +59,17 @@ class Entry(TestCase):
             (root / "package.json").write_text('{"version":"0.3.0-rc.5"}', encoding="utf8")
             package = root / "node_modules/@deepseek-ai/dsh/package.json"
             package.parent.mkdir(parents=True)
-            for invalid in (None, "{", "[]", "{}", '{"version":"0.3.0-rc.50"}'):
+            for invalid in (None, "{", "[]", "{}", '{"version":"0.3.0-rc.50"}', '{"version":"0.4.1-alpha.10"}', '{"version":"0.4.1"}'):
                 if invalid is not None:
                     package.write_text(invalid, encoding="utf8")
                 with self.assertRaisesRegex(Rejected, "version"):
                     dsh_bridge.host_version(root)
-            for tag in ("0.2.2-rc.5", "0.3.0-rc.5"):
+            verified=("0.2.2-rc.5", "0.3.0-rc.5", "0.4.0-rc.1", "0.4.1-alpha.1")
+            self.assertEqual(dsh_bridge.HOST_VERSIONS, verified)
+            project = Path(__file__).resolve().parents[1]
+            manifest = (project/"scripts/dsh_npm/package.json").read_text("utf8")
+            self.assertIn('"dsh": "'+" || ".join(verified)+'"',manifest)
+            for tag in verified:
                 package.write_text(canonical({"version": tag}), encoding="utf8")
                 self.assertEqual(dsh_bridge.host_version(root), tag)
 

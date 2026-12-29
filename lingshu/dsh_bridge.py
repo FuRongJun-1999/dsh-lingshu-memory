@@ -20,9 +20,9 @@ from .studio.managed import ManagedStudio
 from .studio.server import Studio
 
 ASSETS = Path(__file__).resolve().parent / "adapters"
-HOST_VERSIONS = ("0.2.2-rc.5", "0.3.0-rc.5")
+HOST_VERSIONS = ("0.2.2-rc.5", "0.3.0-rc.5", "0.4.0-rc.1", "0.4.1-alpha.1")
 HELP = {
-    "version": "请核对宿主安装版本，仅支持 DSH 0.2.2-rc.5 和 0.3.0-rc.5。",
+    "version": "这套 DSH 的插件尚未适配。已核对的版本为 " + "、".join(HOST_VERSIONS) + "。日常使用请从灵枢点「连接 DSH」。",
     "node": "未找到 Node，请检查当前解释器进程的 PATH。",
     "host": "请用 --dsh-root 指定含 package.json 的 DSH 安装绝对目录。",
     "plugin": "安装包缺少 DSH 接入文件，请在同一个虚拟环境重新安装。",
@@ -162,7 +162,9 @@ def exercise(root: Path):
         )
         env = {
             k: os.environ[k]
-            for k in ("PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC")
+            for k in ("PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "CUDA_VISIBLE_DEVICES",
+                      "NVIDIA_VISIBLE_DEVICES", "GGML_VK_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES",
+                      "HIP_VISIBLE_DEVICES", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS")
             if k in os.environ
         }
         env.update(

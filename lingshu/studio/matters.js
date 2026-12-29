@@ -55,11 +55,20 @@ export async function mountMatters(root,request,notice,active) {
    */
   function fail(error) {
     if (!active()) return;
-    const message=advice[error.code]||'这次更改未能确认，请核对当前事项后再试。';
+    const message=advice[error.code]||'暂时无法确认处理结果。请先查看最新内容和变更历史，确认没有保存后再试。';
     const box=field('alert');
     if (box) {
       box.hidden=false;
       box.textContent=message;
+    }
+    const editor=field('editor');
+    if (editor&&!editor.hidden) {
+      editor.querySelector('[data-mt-failure]')?.remove();
+      const local=document.createElement('div');
+      local.setAttribute('data-mt-failure','');
+      local.innerHTML=`<p>${h(message)}</p><button type="button" class="btn" data-mt-reload>查看最新内容</button>`;
+      editor.append(local);
+      local.scrollIntoView({block:'nearest'});
     }
     notice(message);
   }
@@ -138,7 +147,9 @@ export async function mountMatters(root,request,notice,active) {
    */
   async function preview(change) {
     const id=++revision;
-    const seen=await request('organize',{change});
+    let seen;
+    try { seen=await request('organize',{change}); }
+    catch(error) { if (active()&&id===revision) fail(error); return; }
     if (!active()||id!==revision) return;
     const box=field('editor');
     box.hidden=false;
@@ -156,11 +167,11 @@ export async function mountMatters(root,request,notice,active) {
         event.target.disabled=true;
         try {
           const saved=await request('organize',{change,review:seen.review,confirmed:true});
-          if (!active()) return;
+          if (!active()||id!==revision) return;
           selection=saved.matter_id || selection;
           notice('已保存。历史记录可随时核对。');
           await load();
-        } catch(error) {fail(error);}
+        } catch(error) {if (active()&&id===revision) fail(error);}
       };
     }
     box.scrollIntoView({block:'nearest'});

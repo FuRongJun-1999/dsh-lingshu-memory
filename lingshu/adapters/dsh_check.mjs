@@ -28,11 +28,17 @@ const ctx = new Context(), fibers = [];
 const signal = AbortSignal.timeout(90000);
 const query = "展馆时刻";
 let serial = 0;
+const handles=[];
 
 /** 功能名：建立隔离的原生会话。适用条件：临时用户目录和虚构身份。
  * 子功能：由真实循环创建智能体并接收输入。不适用条件：恢复真实用户资料。 */
-function actor(id) {
-  return ctx.agentLoop.create(id, { provider: "offline", model: "fixture" }, { cwd: process.cwd() });
+async function actor(id) {
+  const agentOptions = { provider: "offline", model: "fixture" };
+  const meta = { cwd: process.cwd() };
+  if (typeof ctx.agentLoop.create==="function") return ctx.agentLoop.create(id,agentOptions,meta);
+  const handle=await ctx.agents.create({sessionId:id,agentOptions,meta});
+  handles.push(handle);
+  return handle.agent;
 }
 
 let turns = 0;
@@ -265,6 +271,7 @@ try {
   assert.ok(!toolDefinitions(ctx.tools).some(t => t.name.startsWith("lingshu_")));
   console.log("LINGSHU_HOST_OK");
 } finally {
+  for (const handle of handles.reverse()) await handle.dispose();
   for (const fiber of fibers.reverse()) await fiber.dispose();
 }
 console.log("LINGSHU_DSH_OK");

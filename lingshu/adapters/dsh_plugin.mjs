@@ -23,7 +23,7 @@ export async function hostModules(root) {
    * 子功能：以文件地址导入宿主依赖。不适用条件：用户提供的任意模块名。 */
   const load = id => import(pathToFileURL(require.resolve("@deepseek-ai/" + id)).href);
   const { version } = require("./node_modules/@deepseek-ai/dsh/package.json");
-  const modern = version === "0.3.0-rc.5";
+  const modern = ["0.3.0-rc.5", "0.4.0-rc.1", "0.4.1-alpha.1"].includes(version);
   if (!modern && version !== "0.2.2-rc.5") throw new Error("unsupported_host");
   const [major, minor, patch] = process.versions.node.split(".").map(Number);
   if (modern && !((major === 24 && (minor > 22 || (minor === 22 && patch >= 3))) ||
@@ -75,7 +75,8 @@ function binding(session, decision, write) {
 function reviewWindow(python, grant) {
   const env = {};
   for (const k of ["PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "HOME",
-    "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TMP", "TEMP", "TMPDIR"])
+    "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TMP", "TEMP", "TMPDIR",
+    "CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "GGML_VK_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES"])
     if (process.env[k] !== undefined) env[k] = process.env[k];
   const child = spawn(python, ["-I", "-B", "-m", "lingshu.dsh_bridge", "review"], {
     env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"],

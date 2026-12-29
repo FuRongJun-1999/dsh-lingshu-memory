@@ -2,6 +2,23 @@
 
 ## 1.1.0 开发验收
 
+## R11.2 R11.3 R11.4 R11.5 R11.6 R11.7 R11.8 R11.9 R11.10 · 工作台、核对原件、四版 DSH 与 Codex
+
+- 版本环境　Windows x64、Python 3.12，DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1（下文称三版 DSH）。临时目录，串行，禁用模型和 GPU。加验 DSH 0.4.1-alpha.1、Node 24.24、pnpm 10.14 和 Codex CLI 0.177.4。临时宿主只连合成应答器。
+- 实现内容　待批、工作身份、人格、事项、人物和计划页面共用实例当前状态。补齐门户 #1193 的原始工作身份、修订者和范围标签，列表、详情和搜索使用真实归属，即使遇到同名也按编号区分。范围筛选后同步更新两处显示计数。补齐 #1195 的持有人核对入口，仅限直接普通原件，保留原件的字段与旧版，不开放给 MCP。事项变更有过期和循环提示及可点击的恢复入口。#1194 用实际宿主版本判断插件兼容，适配新宿主会话接口。网页验收同时核对 DSH 顶层工具和经 run_code 宣告的工具，每轮使用唯一调用号。
+- 复跑命令　分别用 `python -m scripts.v11_dsh NODE DIR connect`、`scripts.v11_studio NODE DIR all`、`scripts.v11_people NODE DIR web`、`scripts.v11_tasks NODE DIR web`、`scripts.v11_matters NODE DIR desk`、`scripts.v11_drafts NODE DIR web` 和 `scripts.v11_profile NODE DIR web`。另跑 `scripts.v11_profile codex CODEX`、`scripts.v4_browser`、`scripts.v4_approvals`、`scripts.v4_daily_browser NODE DIR --issue 311` 及 `python -m unittest -k test_locale scripts.studio_browser.BrowserTests`。用 `scripts.v11_compat NODE DIR OLD_TGZ CANDIDATE_TGZ` 和 `scripts.v11_market NODE DIR PNPM CACHE LEGACY_TGZ OLD_TGZ CANDIDATE_TGZ` 复验更新。 核对 `test_v4_control`、`test_v4_setup`、`test_v4_identity`、`test_v4_daily`、`test_v11_origin`、`test_v11_profile`、`test_v11_revision`、`test_v11_drafts` 和 `test_dsh_installed`。
+- DSH 实测　四版 DSH Web 均在隔离目录点选接入、切换聊天 A-B-A、重启 B-A，核对两个身份、私人原件和恢复原配置。0.4.1-alpha.1 另以 R11.1 的 Windows 包实调七个工具，随后以 Codex 同实例接入、读写和撤销。首次在顶层查找失败后核对新版工具宣告与回执。发现重复合成调用号导致 PTC 重开失败后，改用独立编号，新聊天复验通过。真实插件管理器 runPluginCommand 离线装入官方 0.12.1，拒绝 1.0.10 后旧包原样可查，更新本次中间包无需豁免。四版隔离 npm 装入并调用宿主，错配和缺标记被拒。九组单测共 78 项、语言检查 5 项通过。原审批脚本首次把范围标签误计为状态，改为分别核对范围与状态后复验通过。
+- 未覆盖　本阶段源码与中间包用于定位，最终打包和同件矩阵列入 R12。只覆盖所列精确版本。未往公网商城更新，不启动旧插件，不验证其真实旧库。#1195 仅处理手动核对，基准记忆的范围和效力未定义，不赋予基准权限。未覆盖真人阅读和模型回答。
+- R11.2 通过　四版 DSH 与 Codex 重连后仍是七个工具。重复设置不会增加服务，旧配置能恢复，未要求手填。
+- R11.3 通过　双宽度实际核对完整、分区、导入、成长差异、确认与恢复。明确冲突被拦截。
+- R11.4 通过　九条原件覆盖三个部件与三个范围。工作身份由聊天自动生成，旧工作名完全相同也能分开筛选。分别筛选原作者和修订者能找到对应成果。自动身份无法改绑。
+- R11.5 通过　树上选中事项、改名、移动、上级选择、预览、撤销和历史可用，成环被阻止。
+- R11.6 通过　点选人物、原始经历、同名人、修改、关系、合并与撤销均可用。
+- R11.7 通过　实际建立计划、查看阻碍、下一步、进度和成果。核对未验收与通过的区别。
+- R11.8 通过　观察已打开的待批页自动变化，检查保留焦点与输入、旧审批被阻止、七版历史和撤销。
+- R11.9 通过　过期确认拒绝并按键重新加载，取消不写，人工核对幂等且保留字段。争议和助手自核被拒。
+- R11.10 通过　1366 和 390 像素主要流程逐一点击。中英俄原文与特殊字符未改写。语言表、参数帮助与确认语按既有覆盖核对，不声称全界面翻译。
+
 ## R11.1 · Windows 无参数启动和全新工作台
 
 - 版本环境　Windows x64、Python 3.12，DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1（下文称三版 DSH）。临时目录，串行，禁用模型和 GPU。

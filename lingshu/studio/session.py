@@ -1219,6 +1219,11 @@ class Session:
         else:
             learned = learn(view)
             followups = {"entries": [], "skills": []}
+        cards=[_card(r,view,review,readable) for r in reversed(view.history)]
+        if self.persona is not None and cards:
+            assignments=self.persona.local("work_index",dict(head=view.head))
+            for card in cards:
+                card["assignment"]=assignments[card["id"]]
         return {
             # 即使生成首页期间跨过午夜，页面时钟与快照仍使用同一次取时。
             **self.summary(instant=now),
@@ -1243,9 +1248,7 @@ class Session:
             "at": str(horizon.valid_at.date()),
             "valid_at": horizon.valid_at.isoformat(),
             "known": str(horizon.known_by.date()),
-            "records": [
-                _card(r, view, review, readable) for r in reversed(view.history)
-            ],
+            "records": cards,
             "skills": [asdict(s) for s in learned],
             "followups": followups,
             "day": _wire(review.day(horizon.valid_at.date())),

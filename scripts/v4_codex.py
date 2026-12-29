@@ -119,6 +119,9 @@ def connect(executable, url, home, bundle, fresh, shared=None, *, separate_home=
             servers = tomllib.loads(path.read_text(encoding="utf-8"))["mcp_servers"]
             assert set(servers) == ({"lingshu"} if fresh else {"lingshu", "second"})
             root = home / "Lingshu/default"
+            if shared and (home/"AppData/Local/Lingshu/default").is_dir():
+                root=home/"AppData/Local/Lingshu/default"
+            assert "--codex" in servers["lingshu"]["args"]
             assert servers["lingshu"]["args"][-2:] == ["--instance", str(root)]
             if bundle:
                 assert Path(servers["lingshu"]["command"]) == exe
@@ -208,18 +211,19 @@ def verify(executable, tmp, env, owner, fresh, shared, page):
         first = start()
         print("PASS Codex discovery", flush=True)
         if shared:
-            proof = tool(first, "identity", task="会场", resume=True)["conversation"]
-            assert tool(first, "recall", conversation=proof, query="雨天")["items"][0]["content"] == shared
-            assert not tool(first, "recall", conversation=proof, query="通行凭证", cross=True)["items"]
-            isolated = tool(first, "identity", task="会场")["conversation"]
-            assert not tool(first, "recall", conversation=isolated, query="雨天")["items"]
-            assert tool(first, "recall", conversation=proof, query="雨天")["items"][0]["content"] == shared
-            print("PASS explicit DSH to Codex resume, private note withheld, same name isolated", flush=True)
-        a = tool(first, "identity", task="庭院")["conversation"]
+            proof = tool(first, "identity")
+            assert proof["reason"]=="host" and "conversation" not in proof
+            assert not tool(first, "recall", query="雨天")["items"]
+            assert tool(first, "recall", query="雨天",cross=True)["items"][0]["content"] == shared
+            assert not tool(first, "recall", query="通行凭证", cross=True)["items"]
+            assert tool(first,"identity")["chat_code"]==proof["chat_code"]
+            print("PASS explicit DSH to Codex resume, private note withheld, same thread preserved", flush=True)
+        a = tool(first, "identity")
+        assert a["reason"]=="host" and "conversation" not in a
         page.locator("#rail [data-id=inbox]").click()
         expect(page.locator(".pr-empty")).to_be_visible()
-        assert tool(first, "remember", conversation=a, title="庭院安排", part="library", content="改到大厅")["status"] == "pending"
-        assert not tool(first, "recall", conversation=a, query="庭院安排")["items"]
+        assert tool(first, "remember", matter="庭院", title="庭院安排", part="library", content="改到大厅")["status"] == "pending"
+        assert not tool(first, "recall", query="庭院安排")["items"]
         expect(page.locator(".pr-card")).to_contain_text("庭院安排")
         page.locator(".pr-card [data-v4=accept]").click()
         expect(page.locator(".pr-empty")).to_be_visible()
@@ -238,21 +242,24 @@ def verify(executable, tmp, env, owner, fresh, shared, page):
                 break
             replies.append(tool(first, op, **data))
         print("PASS Codex all seven tools called, updated text, reflection and withdrawal", flush=True)
-        assert tool(first, "remember", conversation=a, title="仅本次", content="私有", area="session")["status"] == "saved"
+        assert tool(first, "remember", title="仅本次", content="私有", area="session")["status"] == "saved"
         second = start()
-        b = tool(second, "identity", task="庭院", resume=True)["conversation"]
-        assert tool(second, "recall", conversation=b, query="庭院安排")["items"][0]["content"] == "改到大厅"
-        assert not tool(second, "recall", conversation=b, query="仅本次", cross=True)["items"]
-        c = tool(second, "identity", task="展览")["conversation"]
-        assert not tool(second, "recall", conversation=c, query="庭院安排")["items"]
-        assert tool(second, "recall", conversation=c, query="庭院安排", cross=True)["items"][0]["task"] == "庭院"
+        b = tool(second, "identity")
+        assert b["chat_code"]!=a["chat_code"] and "conversation" not in b
+        assert tool(second, "recall", cross=True, query="庭院安排")["items"][0]["content"] == "改到大厅"
+        assert not tool(second, "recall", query="仅本次", cross=True)["items"]
+        c = tool(second, "identity")
+        assert c["chat_code"]==b["chat_code"]
+        assert not tool(second, "recall", query="庭院安排")["items"]
+        assert tool(second, "recall", query="庭院安排", cross=True)["items"][0]["task"] == a["task"]
         owner.switch("ask", owner.dashboard()["revision"])
         assert tool(first, "memory_status")["mode"] == "ask"
-        assert tool(first, "remember", conversation=a, title="权限收回后", content="仅为待办")["status"] == "pending"
-        assert not tool(second, "recall", conversation=b, query="权限收回后")["items"]
+        assert tool(first, "remember", title="权限收回后", content="仅为待办")["status"] == "pending"
+        assert not tool(second, "recall", cross=True, query="权限收回后")["items"]
         if not fresh:
-            other = tool(second, "identity", task="庭院", server="second")["conversation"]
-            assert not tool(second, "recall", conversation=other, query="庭院安排", cross=True, server="second")["items"]
+            other = tool(second, "identity", server="second")
+            assert other["chat_code"]!=b["chat_code"] and "conversation" not in other
+            assert not tool(second, "recall", query="庭院安排", cross=True, server="second")["items"]
             assert tool(second, "memory_status", server="second")["persona"] != owner.store.scope.owner
             print("PASS independent persona on second MCP server", flush=True)
         for thread in (first, second):

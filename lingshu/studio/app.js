@@ -29,6 +29,7 @@ let data = null,
   asKnown = '',
   phrase = '',
   workFilter = '',
+  rangeFilter = '',
   history = false,
   grouped = true,
   focus = '',
@@ -161,13 +162,30 @@ const jump = (id, inspect = false) =>
     : tag('依据不可用', 'amber');
 /** 功能名：排列依据入口。适用条件：已有按序引用。子功能：逐一生成跳转或缺件提示。不适用条件：不提前取回正文。 */
 const references = (ids) => ids.map(jump).join('');
+const areaNames={common:'人格共同',work:'工作范围',session:'本会话'};
+// 功能名：说明原件的范围和工作身份。
+// 适用条件：当前单人格实例里有可见原件或历史版本。
+// 子功能：核对同一版的创建者和修订者，区分本机记录。
+// 不适用条件：不从事项名、搜索词或正在使用的聊天推断归属。
+function scopeLabel(record, detail=false) {
+  const info=byId.get(record.id)?.assignment;
+  if (!info) return '';
+  const name=info.author||info.name;
+  const editor=info.actor==='local' && info.job!=='desktop'?'本机人工':
+    info.origin && info.origin!==info.job?info.name:'';
+  const label=areaNames[info.area]||'范围待核对';
+  return `<small class="v4-belongs" data-area="${h(info.area)}">
+    ${tag(label,info.area==='session'?'violet':'')}
+    <span>${detail?'工作身份　':''}${h(name)}${editor?` · ${h(editor)} 修订`:''}</span>
+  </small>`;
+}
 /** 功能名：绘制记录列表项。适用条件：卡片已进入本次列表。
  * 子功能：合并类型、标题、时间与状态，可读时才显示角色标记。不适用条件：不在列表内自动展开全文。 */
 const row = (
   r,
   sub = '',
 ) => `<button class="record" data-action="detail" data-id="${h(r.id)}">${tile(r.part, r.role === 'personal' ? 'heart' : r.kind === 'promise' ? 'duty' : r.part)}
-  <span class="grow"><strong>${h(r.title)}</strong><small>${h(sub || [partName(r), r.event, pretty(r.time) + ' ' + clock(r.time)].join(' · '))}</small></span>
+  <span class="grow"><strong>${h(r.title)}</strong><small>${h(sub || [partName(r), r.event, pretty(r.time) + ' ' + clock(r.time)].join(' · '))}</small>${scopeLabel(r)}</span>
   ${rankTag(r.usage)}${r.readable && marks[r.role] ? tag(marks[r.role], r.role === 'duty' ? 'amber' : 'violet') : stateTag(r)}${i('right', 15)}</button>`;
 
 /** 功能名：展示短时提示。适用条件：当前页面或侧栏已有提示区。子功能：覆盖上一条文字并重设计时。不适用条件：不把文字解释成页面代码。 */
@@ -320,7 +338,7 @@ function openCatalog(term) {
 function navigate(next) {
   menu(false, false);
   if (next !== 'search') history = false;
-  if (next !== 'search') workFilter = '';
+  if (page !== next) workFilter = rangeFilter = '';
   if (page !== next) window.scrollTo(0, 0);
   page = next;
   dismiss();
@@ -592,7 +610,7 @@ async function list(serial) {
   let shown = records.filter(
     (r) => (page === 'all' || page === 'search' || r.part === active) && (history || listed(r)),
   );
-  let extra = '';
+  let extra = '', showSummary = false;
   if (page === 'search') {
     if (history || isPast() || (order === 'attention' && !on('contacts'))) order = 'all';
     main.innerHTML = `<section class="paper recall-review" role="status">${h(ui.recall.checking)}</section>`;
@@ -636,21 +654,37 @@ async function list(serial) {
     }
     if (!history && !isPast()) extra += searchTools(data.heat,result,useHeat,order,phrase);
     if (browse) extra += `<p class="cat-browse">${ui.catalog.browse}</p>`;
-    else extra += recallSummary(result, recallLimits);
+    else showSummary = true;
     if (result.review_outside && (browse || activeFilters(filters)))
       extra += `<p class="caution" role="status">${ui.catalog.outside}</p>`;
     if (result.failed?.length) extra += '<p class="caution">有插件未完成检索。</p>';
-    if (data.persona && !isPast()) {
-      const assignments = await api('instance', {command:'work_index', input:{head:data.head}});
-      if (serial !== revision) return;
-      const jobs = new Map(Object.values(assignments).map(item=>[item.job,item.name]));
-      if (!jobs.has(workFilter)) workFilter = '';
-      if (workFilter) shown = shown.filter(row=>assignments[row.id]?.job === workFilter);
-      extra = `<label class="v4-search">筛选检索结果中的工作
-        <select id="work-filter"><option value="">全部工作</option>
-        ${[...jobs].map(([k,v])=>`<option value="${h(k)}" ${k===workFilter?'selected':''}>${h(v)}</option>`).join('')}
-        </select></label>` + extra;
+  }
+  if (data.persona) {
+    const jobs = new Map();
+    for (const {assignment:entry} of records) {
+      if (!entry) continue;
+      jobs.set(entry.job,entry.name);
+      if(entry.origin) jobs.set(entry.origin,entry.author);
     }
+    if (!jobs.has(workFilter)) workFilter='';
+    if (workFilter) shown=shown.filter(r=>r.assignment?.job===workFilter||r.assignment?.origin===workFilter);
+    if (rangeFilter) shown=shown.filter(r=>r.assignment?.area===rangeFilter);
+    extra=`<div class="v4-criteria">
+      <label class="v4-search">记忆范围<select id="area-filter"><option value="">全部范围</option>
+        ${Object.entries(areaNames).map(([k,v])=>`<option value="${k}" ${k===rangeFilter?'selected':''}>${h(v)}</option>`).join('')}
+      </select></label>
+      <label class="v4-search">工作身份<select id="work-filter"><option value="">全部工作</option>
+        ${[...jobs].map(([k,v])=>`<option value="${h(k)}" ${k===workFilter?'selected':''}>${h(v)}</option>`).join('')}
+      </select></label>
+      ${rangeFilter||workFilter?'<button type="button" class="btn subtle" data-action="clear-scopes">清除范围与身份筛选</button>':''}
+    </div>`+extra;
+  }
+  if (page === 'search') {
+    if (rangeFilter || workFilter) {
+      extra += `<p class="cat-browse" role="status">本次检索返回 ${recallResult.ids.length} 条，按范围和工作身份筛选后显示 ${shown.length} 条。筛选只作用于本次返回的结果。</p>`;
+      recallResult = { ...recallResult, ids: shown.map(r => r.id) };
+    }
+    if (showSummary) extra += recallSummary(recallResult, recallLimits);
   }
   const desc = {
     diary: '经历、原话、感受和试验结果，按获知顺序排列。',
@@ -663,6 +697,8 @@ async function list(serial) {
     (recallResult.matched || recallResult.ambiguous || recallResult.failed?.length);
   const output = shown.length
     ? '<section class="paper list"></section>'
+    : (rangeFilter || workFilter)
+      ? '<section class="paper list"><p>这些结果里没有符合当前范围和工作身份的记录。可清除筛选再找。</p></section>'
     : withheld
       ? ''
       : `<section class="paper list">${page === 'search' && activeFilters(filters) ?
@@ -855,6 +891,11 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
     .join('<div class="or">或者</div>');
   const canEdit = available && r.kind !== 'trial' && !r.override_of;
   const candidate = page === 'search' && recallResult?.flags[id]?.use === 'candidate';
+  const canVerify = data.persona && !data.paused && canEdit && !r.archive_only &&
+    !r.complete && r.use === 'incomplete' && !r.objections.length && !r.against.length &&
+    r.role==='normal' && ['message','event','claim','profile'].includes(r.kind) &&
+    !r.tags.includes('自我') && ['observed','stated'].includes(r.origin) &&
+    !['conflict','refuted'].includes(r.belief) && !recallResult?.flags?.[id]?.dispute && !r.paths.length;
   const writable = !data.upgrade_required && !isPast() && (page !== 'map' || live);
   showPanel(
     panelHead(
@@ -863,6 +904,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
     ) +
       `<div class="panel-body"><div class="cluster">${stateTag(candidate ? { ...r, use: 'candidate' } : r)}${tag(r.archive_only ? '旧库摘录 · 内容未核实' : origins[r.origin])}${r.role !== 'normal' ? tag(marks[r.role], 'violet') : ''}</div>
  <h1>${h(r.title)}</h1>
+ ${scopeLabel(r,true)}
  <div class="cluster"><small>${h(r.event)}　·　第 ${r.revision} 批</small>${offerTools && page !== 'atlas' ? btn('locate', '在全景中定位', 'atlas', 'subtle', id) : ''}</div>
  ${exceptionLabel(r, jump, records)}
  ${candidate ? `<p class="caution">${h(ui.recall.weak)}</p>` : ''}
@@ -871,7 +913,8 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
  ${data.working && writable && offerTools && r.kind === 'goal' && r.readable ? btn('work-item','工作记忆','working','subtle',id) : ''}
  ${data.planner && writable && offerTools && ['goal','promise','agreement','event'].includes(r.kind) ? btn('plan-item','安排日期','planner','subtle',id) : ''}
  <div class="original"></div>
- <section class="trust-panel" aria-label="记忆可信状态" aria-live="polite">${trustPanel(d.trust,r)}</section>
+ <section class="trust-panel" aria-label="记忆可信状态" aria-live="polite">${trustPanel(d.trust,r)}
+ ${canVerify && writable && !candidate ? `<p>核对原文后可保存新版本。已有依据、争议和独立复核要求仍然有效。</p>${btn('verify-local','我来核对','check','subtle',id)}` : ''}</section>
  ${data.heat?.enabled && writable && !history && offerTools && r.readable && !candidate ? '<div id="heat-actions"></div>' : ''}
  ${data.notebook && writable && (offerTools || d.notes) ? '<div id="note-tools"></div>' : ''}
  ${d.utterance ? `<details class="block"><summary>查看变更时的原话</summary><p class="raw-message">${h(d.utterance)}</p></details>` : ''}
@@ -1835,6 +1878,57 @@ async function save(change, token = crypto.randomUUID(), filing = undefined, aut
   );
   return result;
 }
+// 功能名：由本人核对已保存的原件。适用条件：工作台选中仍有效的直接记录。
+// 子功能：只展示原文、事项和影响，明确确认后保存新版本。不适用条件：不委托助手，也不更改文字、独立复核或任务状态。
+async function verifyLocal(id) {
+  if (!data.persona || data.paused || isPast() || data.upgrade_required) return;
+  const seq = ++detailSerial, current = revision, config = data.config;
+  const change = {operation:'verify_local', target:id, reason:'持有人核对原件'};
+  /** 功能名：说明本机核对停在哪一步。适用条件：原件或关联材料有变化。
+   * 子功能：明确未写并给出重读入口。不适用条件：结果不确定时不擅称失败。 */
+  const stopped = error => {
+    if (seq !== detailSerial || !panel.open) return;
+    const reason = {
+      stale_snapshot:'原件或关联内容有了新版本，请重新打开核对。',
+      stale_target:'原件可能已变更、归档或标为争议。请查看最新原件和相关记录。',
+      protected:'这条记录存在争议或需要单独处理，请先核对原件和反证。',
+      dependency_unknown:'有相关资料暂时无法查看，请检查来源或已停用的功能。',
+      scope:'当前范围无法核对这条原件，请查看来源和所属事项。',
+    }[error.code];
+    if (!reason) return fail(error);
+    showPanel(panelHead('尚未完成核对') + `<div class="panel-body"><p role="alert">${h(reason)}本次未保存。</p>
+      <button type="button" class="btn primary" data-action="reload">重新加载记录</button></div>`);
+  };
+  const seen = await api('instance',{config, command:'organize', input:{change}}).catch(stopped);
+  if (!seen) return;
+  if (seq !== detailSerial || revision !== current || !panel.open || seen.status !== 'preview') return;
+  const [title, body, ...impact] = seen.impact;
+  showPanel(panelHead('核对原件') + `<form class="panel-body" id="write">
+    <div class="inputs-scroll" id="evidence">
+      <h2>${h(title)}</h2><p class="raw-message">${h(body)}</p>
+      ${impact.map(line=>`<p>${h(line)}</p>`).join('')}
+      <p>确认后只更新核对状态，保留原文和历史。不会替代独立复核或任务验收。发现错误请先取消，再选「更正」。</p>
+      <label class="check"><input type="checkbox" name="verified" required>我已核对这条内容和依据，确认无误</label>
+    </div><div class="save-bar"><div class="actions">
+      <button type="button" class="btn" data-action="dismiss">取消</button>
+      <button class="btn primary" id="save" type="submit">确认核对并保存新版本</button>
+    </div></div></form>`, true);
+  const form=panel.querySelector('#write');
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if (!form.elements.verified.checked) return;
+    try {
+      const saved=await whileSaving(panel,form,()=>api('instance',{
+        config, command:'organize', input:{change,review:seen.review,confirmed:true},
+      }));
+      if (saved?.status !== 'saved' || !form.isConnected) return;
+      dismiss();
+      await load();
+      notice('已核对并保存新版本。原件仍可在历史中查阅。');
+    } catch(error) { if(form.isConnected) stopped(error); }
+  };
+}
+
 // 功能名：把工作台按钮交给对应页面。
 // 适用条件：点击带本机动作的按钮。
 // 子功能：按原件打开复盘、经历与任务，按需加载阅读与编辑工具。登记试验只预填当前事项，写入后按回执回到登记页。
@@ -1848,6 +1942,10 @@ async function action(a, id, continuation) {
   if (a === 'dismiss') {
     dismiss();
     return;
+  }
+  if (a==='clear-scopes') {
+    workFilter=rangeFilter='';
+    return render();
   }
   if (a === 'reload') {
     dismiss();
@@ -2027,6 +2125,7 @@ async function action(a, id, continuation) {
     if (await confirmAction(a, byId.get(id))) await save({ op: a, target: id });
     return;
   }
+  if (a === 'verify-local') return verifyLocal(id);
   if (['correct', 'change', 'override', 'new', 'challenge', 'trial', 'probe', 'outcome'].includes(a)) {
     if (data.upgrade_required) return notice(errors.markdown_upgrade_required);
     const episodeTrial = a === 'trial' && page === 'episodes';
@@ -2114,6 +2213,10 @@ document.addEventListener('change', (ev) => {
   if (el.id === 'as-known') {
     asKnown = el.checked ? data.at : '';
     load();
+  }
+  if (el.id === 'area-filter') {
+    rangeFilter=el.value;
+    return render();
   }
   if (el.id === 'work-filter') {
     workFilter = el.value;

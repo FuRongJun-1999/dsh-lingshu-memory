@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from queue import Queue
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import re
 from pathlib import Path
 import secrets
 import subprocess
@@ -18,6 +19,32 @@ if __package__:
     from .v4_qa import CPU_BROWSER, click_assistant, dsh_env, service_cycle, trial_studio
 else:
     from v4_qa import CPU_BROWSER, click_assistant, dsh_env, service_cycle, trial_studio
+
+def declared_tools(data):
+    """功能名：核对真实工具入口。适用条件：DSH 直接列出工具或通过 run_code 宣告。
+    子功能：仅从系统说明中读取宿主生成的签名与对应描述。不适用条件：不从对话或描述中构造调用代码。
+    """
+    direct = data.get("tools", [])
+    if [t["name"] for t in direct] != ["run_code"]:
+        return direct, False
+    system = data.get("system", "")
+    text = system if isinstance(system, str) else "\n".join(t.get("text","") for t in system)
+    matches = re.findall(
+        r"^Available `run_code` tool `(mcp__lingshu__\w+)`:\s*\n([^\x60]*?)\n```ts\s+tools\.\1:",
+        text, re.M)
+    assert len({m[0] for m in matches}) == len(matches)
+    return [dict(name=name, description=doc) for name,doc in matches], True
+
+
+def ptc_input(command, args):
+    """功能名：调用隔离的 DSH 宿主接口。适用条件：合成步骤固定，仅有七个已知名称。
+    子功能：只传固定的工具名和 JSON 参数，回传本次文本块。不适用条件：不执行声明、聊天或返回值中的代码。
+    """
+    assert command in {"identity","recall","remember","memory_status","forget","reflect","update_memory"}
+    code = ("const r = await tools.mcp__lingshu__" + command + "(" + json.dumps(args) + "); "
+            "inspect(r.content[0].text)")
+    return dict(description="验收灵枢 " + command, code=code)
+
 
 def check_discovery(tools):
     """功能名：检查宿主实际交给应答端的文字。适用条件：DSH 聊天协议和单人格七个工具。
@@ -69,17 +96,19 @@ class LocalReply(BaseHTTPRequestHandler):
         host = self.server
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         try:
+            declared, ptc = declared_tools(data)
             tools = {t["name"] for t in data.get("tools", [])}
             if tools and hasattr(host, "observe"):
                 host.observe(data)
             if tools:
                 expected = set() if getattr(host, "disconnected", False) else {
                     "identity", "recall", "remember", "memory_status", "forget", "reflect", "update_memory"}
-                actual = {t.removeprefix("mcp__lingshu__") for t in tools if t.startswith("mcp__lingshu__")}
+                actual = {t["name"].removeprefix("mcp__lingshu__") for t in declared
+                          if t["name"].startswith("mcp__lingshu__")}
                 assert actual == expected, ("unexpected number of tools",len(actual),len(expected))
             step = len(host.replies) if tools else 0
             if tools and not step and host.plan is retry_query:
-                check_discovery(data["tools"])
+                check_discovery(declared)
             if step:
                 # DSH 可把上下文更新提醒追加在工具结果后面。仅取本次调用的唯一回执。
                 blocks = []
@@ -88,7 +117,7 @@ class LocalReply(BaseHTTPRequestHandler):
                         break
                     if isinstance(msg["content"], list):
                         blocks.extend(msg["content"])
-                matches = [b for b in blocks if b["type"] == "tool_result" and b.get("tool_use_id") == "call_"+str(step-1)]
+                matches = [b for b in blocks if b["type"] == "tool_result" and b.get("tool_use_id") == host.last_call]
                 assert len(matches) == 1, ("unmatched reply",step,[b["type"] for b in blocks])
                 block = matches[0]
                 expected_error = host.plan is retry_query and step == 2
@@ -98,18 +127,25 @@ class LocalReply(BaseHTTPRequestHandler):
                     result = result[0]["text"]
                 if expected_error:
                     assert "conversation" not in result and "雨天" not in result
+                    if ptc:
+                        result = result.removeprefix("Error: code run failed (exception): ").splitlines()[0]
                     result = result.removeprefix("ToolCallError: ").removeprefix("Error: ")
                 host.replies[step-1] = json.loads(result)
             command, args = host.plan(host.replies) if tools else (None, "合成会场测试")
             frames = []
             if command:
                 host.replies.append(None)
-                block = dict(type="tool_use", id="call_"+str(step), name="mcp__lingshu__"+command, input={})
+                # 同一聊天多轮问答时也必须唯一。DSH 重读 PTC 会话会校验子调用的编号。
+                host.last_call = "call_" + secrets.token_hex(12)
+                block = dict(type="tool_use", id=host.last_call, name="mcp__lingshu__"+command, input={})
+                if ptc:
+                    block["name"] = "run_code"
+                    args = ptc_input(command,args)
                 delta = dict(type="input_json_delta", partial_json=json.dumps(args))
             else:
                 block = dict(type="text", text="")
                 delta = dict(type="text_delta", text=args)
-            msg = dict(id="msg_"+str(step), type="message", role="assistant", model=data["model"],
+            msg = dict(id="msg_"+secrets.token_hex(12), type="message", role="assistant", model=data["model"],
                        content=[], usage=dict(input_tokens=80, output_tokens=0), stop_reason=None, stop_sequence=None)
             frames.extend([dict(type="message_start", message=msg),
                            dict(type="content_block_start", index=0, content_block=block),

@@ -180,6 +180,54 @@ class Revision:
         self.slot[i] = dict(slot, correction=self.rid)
         return n
 
+    def verify_local(self, params):
+        """功能名：人工核对普通原件。适用条件：持有人在工作台查阅确定的版本并核对。
+        子功能：保留全部原字段和分类，只改核对状态。列出引用影响。不适用条件：不授予独立凭据、任务验收或争议裁决。
+        """
+        from .catalog_records import Files, Filing, file_change
+
+        check(
+            self.d.who is None
+            and self.rid.startswith("desk.review.")
+            and params.keys() == {"operation", "target", "reason"}
+            and text(params["reason"], 512),
+            "protected",
+        )
+        i = original(self.d, params)
+        n = self.read(i, params)
+        view = self.d.view
+        proof = view.proofs.get(n.id)
+        check(
+            n.id == params["target"]
+            and not n.complete
+            and n.kind != "goal"
+            and not n.paths
+            and n.id not in view.disputes
+            and proof
+            and proof.use == "incomplete"
+            and not proof.objections
+            and proof.belief not in ("conflict", "refuted"),
+            "protected",
+        )
+        linked = incoming(self.d, {i})
+        self.b.pin("affected", i, freeze(self.d, linked))
+        self.b.preview.extend(
+            [n.title, n.body, "所属事项 · " + self.d.path(self.before[i]["matter"])]
+        )
+        describe(self.d, linked)
+        if linked or self_pins(self.d, {i}):
+            self.b.preview.append("已有引用仍指向原版本，请逐项复查。")
+        updated = replace(n, id=self.rid, complete=True)
+        changes = [Change("correct", n.id, updated)]
+        filing = Files(view, only=n.id).items.get(n.id, Filing())
+        if filing != Filing():
+            changes.append(file_change(view.scope, self.rid, updated, filing))
+        self.b.put("record", i, dict(self.slot[i], edition=self.rid))
+        self.b.receipt.update(
+            record_id=i, matter_id=self.slot[i]["matter"], edition=self.rid
+        )
+        return tuple(changes)
+
     def revise(self, i, n, params, linked):
         """功能名：订正或登记变化。适用条件：有理由、可核对的普通原件。
         子功能：订正沿原时间，变化登记生效时间与新来源。保留旧版和受影响列表。不适用条件：不重新认证旧结论。

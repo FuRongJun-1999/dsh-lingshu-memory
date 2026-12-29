@@ -1,4 +1,9 @@
 .pr { max-width: 1040px; margin: 0 auto; overflow-wrap: anywhere; }
+.v4-criteria {display:flex;align-items:center;gap:6px 20px;flex-wrap:wrap;margin:8px 0 12px;}
+.v4-criteria .v4-search {margin:0;max-width:100%;min-width:0;}
+.v4-belongs,.record .grow .v4-belongs {display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:6px;white-space:normal;overflow-wrap:anywhere;}
+.v4-belongs .tag {font-size:12px;line-height:1.5;}
+.panel-body .v4-belongs {margin:0 0 12px;}
 .v4-search { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 10px 0; color: var(--soft); }
 .v4-search select { max-width: 100%; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .pr h1 { font-size: clamp(23px, 3vw, 30px); font-weight: 680; letter-spacing: .03em; }
