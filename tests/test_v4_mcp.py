@@ -14,6 +14,86 @@ from lingshu.persona import Persona
 
 @skipUnless(find_spec("mcp"), "requires MCP SDK")
 class MCPTests(TestCase):
+    def test_tool_guidance(self):
+        """功能名：只看公开说明和单次错误就能补齐会话参数。适用条件：隔离实例与标准流 SDK。
+        子功能：核对五项工具、缺一项或多项、原会话重试和无副作用。不适用条件：不评价模型理解能力。
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            owner = Persona(open_instance(root, create=True))
+            entry = json.loads(configuration(root))["mcpServers"]["lingshu"]
+            asyncio.run(self.guidance(entry, owner))
+
+    async def guidance(self, entry, owner):
+        """功能名：检查工具清单和拒绝回执。适用条件：测试数据和一次性服务。
+        子功能：只检查公开字段名和纠正方式，验证额外字段及凭据不会被复述。不适用条件：不切换权限或请求批准。
+        """
+        from mcp.client.session import ClientSession
+        from mcp.client.stdio import StdioServerParameters, stdio_client
+
+        async with stdio_client(StdioServerParameters(**entry)) as streams, ClientSession(*streams) as client:
+            await client.initialize()
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertEqual(len(tools), 7)
+            first = tools["identity"].description
+            self.assertTrue(all(key in first for key in ("task", "conversation", "recall", "remember")))
+            identity = await client.call_tool("identity", {"task": "合成校对"})
+            original = json.loads(identity.content[0].text)
+            token = original["conversation"]
+            marker = "只在请求中出现的合成字段"
+            for name in ("recall", "remember", "update_memory", "forget", "reflect"):
+                with self.subTest(tool=name):
+                    spec = tools[name]
+                    required = spec.input_schema["required"]
+                    self.assertEqual(required[0], "conversation")
+                    for key in [*required, "identity", "task", "索要"]:
+                        self.assertIn(key, spec.description)
+                    response = await client.call_tool(name, {})
+                    self.assertTrue(response.is_error)
+                    err = json.loads(response.content[0].text)
+                    self.assertEqual((err["status"], err["reason"]), ("rejected", "arguments"))
+                    self.assertEqual(err["missing"][:len(required)], required)
+                    for key in [*required, "identity", "task"]:
+                        self.assertIn(key, err["hint"])
+
+            for name, args, missing in [
+                ("recall", {"query": marker, "limit": 10}, ["conversation"]),
+                ("recall", {"conversation": token}, ["query"]),
+                ("recall", {"query": marker, marker: token}, ["conversation"]),
+                ("remember", {"conversation": token, "title": marker}, ["content"]),
+                ("remember", {"part": "person", "name": marker}, ["conversation"]),
+                ("remember", {"part": "person", "conversation": token}, ["name"]),
+                ("update_memory", {"conversation": token, "title": marker}, ["content", "target"]),
+                ("forget", {"pending_only": True}, ["conversation", "target"]),
+                ("reflect", {"conversation": token, "title": marker, "content": marker}, ["basis", "condition"]),
+                ("memory_status", {"receipt": marker}, ["conversation"]),
+            ]:
+                with self.subTest(tool=name, fields=missing):
+                    response = await client.call_tool(name, args)
+                    self.assertTrue(response.is_error)
+                    body = response.content[0].text
+                    self.assertTrue(marker not in body and token not in body)
+                    err = json.loads(body)
+                    self.assertEqual(err["missing"], missing)
+                    self.assertTrue(all(key in err["hint"] for key in missing))
+            for call in ({}, {"task": marker, "conversation": token}):
+                invalid = await client.call_tool("identity", call)
+                self.assertTrue(invalid.is_error)
+                self.assertIn("二选一", json.loads(invalid.content[0].text)["hint"])
+            wrong = await client.call_tool("remember", {"conversation": token, "part": "contacts", "name": marker})
+            self.assertTrue(wrong.is_error)
+            self.assertIn("part=person", json.loads(wrong.content[0].text)["hint"])
+            extra = await client.call_tool("recall", {"conversation": token, "query": marker, marker: token})
+            self.assertTrue(extra.is_error)
+            body = extra.content[0].text
+            self.assertTrue(marker not in body and token not in body)
+            self.assertNotIn("missing", json.loads(body))
+            self.assertEqual(owner.dashboard()["pending"], [])
+            self.assertFalse((await client.call_tool("memory_status", {})).is_error)
+            ok = await client.call_tool("recall", {"conversation": token, "query": marker})
+            self.assertFalse(ok.is_error)
+            self.assertEqual(json.loads(ok.content[0].text)["items"], [])
+
     def test_wire(self):
         """功能名：验证配置语法等价。适用条件：本机有 MCP SDK。
         子功能：比较三种格式并实连标准流。不适用条件：不写宿主设置。

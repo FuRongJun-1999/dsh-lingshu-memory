@@ -17,6 +17,41 @@ from lingshu.plugins.network import Network
 from scripts.v4_safety_dsh import connector
 
 
+def discovery(args, root: Path) -> None:
+    """功能名：通过实际 DSH 检查漏传必填字段的纠正路径。适用条件：一次性合成资料库。
+    子功能：按返回字段从本聊天匹配值，验证错误不复述、待批不增加、补一次可找回。
+    不适用条件：不要求用户提供会话值，不模拟模型推理。
+    """
+    owner = Persona(open_instance(root, create=True))
+    with connector(args, root) as call:
+        assert call("memory_status")["mode"] == "ask"
+        identity = call("identity", task="合成校对")
+        handle = identity["conversation"]
+        sample = "天青色纸签"
+        for name in ("recall", "remember", "update_memory", "forget", "reflect"):
+            err = call(name)
+            assert err["status"] == "rejected" and err["reason"] == "arguments"
+            assert err.get("missing", [])[:1] == ["conversation"]
+            assert all(word in err["hint"] for word in ("identity", "conversation", "task"))
+        assert not owner.dashboard()["pending"]
+        draft = call("remember", conversation=handle, title="索引", content=sample)
+        assert draft["status"] == "pending"
+        assert call("recall", conversation=handle, query=sample)["items"] == []
+        owner.batch(owner.dashboard()["pending"], True)
+        for args_in in ({"query": sample}, {"query": sample, "limit": 10},
+                        {"query": sample, "cross": False, "budget": 2048}):
+            err = call("recall", **args_in)
+            assert err["missing"] == ["conversation"] and "identity" in err["hint"]
+            assert handle not in str(err) and sample not in str(err)
+            field, = err["missing"]
+            reply = call("recall", **args_in, **{field: identity[field]})
+            assert reply["status"] == "found" and reply["items"][0]["content"] == sample
+        err = call("recall", conversation=handle)
+        assert err["missing"] == ["query"] and "query" in err["hint"] and handle not in str(err)
+        assert not owner.dashboard()["pending"] and call("memory_status")["mode"] == "ask"
+    print("PASS portal #1181 five tools, no argument echo, original chat recovery on one retry, ask unchanged")
+
+
 def cancel(args, root: Path) -> None:
     """功能名：撤销错放的待批后只批准一次。适用条件：全新临时实例和实际 DSH 客户端。
     子功能：核对回执、跨聊天、重提、人工抢先批准、普通撤回和完全访问。不适用条件：不操作日常待办或模型。
@@ -224,7 +259,7 @@ def main():
     parser.add_argument("node", type=Path)
     parser.add_argument("client", type=Path)
     parser.add_argument("--bundle", type=Path)
-    cases = {"1179": cancel, "1178": person, "308": feedback}
+    cases = {"1181": discovery, "1179": cancel, "1178": person, "308": feedback}
     parser.add_argument("--issue", choices=cases)
     args = parser.parse_args()
     args.node, args.client = args.node.resolve(strict=True), args.client.resolve(strict=True)

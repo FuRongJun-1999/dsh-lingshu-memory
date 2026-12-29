@@ -19,6 +19,38 @@ if __package__:
 else:
     from v4_qa import CPU_BROWSER, click_assistant, dsh_env, service_cycle, trial_studio
 
+def check_discovery(tools):
+    """功能名：检查宿主实际交给应答端的文字。适用条件：DSH 聊天协议和单人格七个工具。
+    子功能：不依赖参数表也能看到必填字段。另记宿主是否传了表。不适用条件：不推断终端或模型的实际展示。
+    """
+    catalog = {item["name"].removeprefix("mcp__lingshu__"): item for item in tools
+               if item["name"].startswith("mcp__lingshu__")}
+    assert all(key in catalog["identity"]["description"] for key in ("task", "conversation", "recall"))
+    for name in ("recall", "remember", "update_memory", "forget", "reflect"):
+        assert all(key in catalog[name]["description"] for key in ("identity", "conversation", "索要"))
+    assert "query" in catalog["recall"]["description"]
+    fields = catalog["recall"].get("input_schema", {}).get("required", [])
+    print("DSH #1181 recall schema present", set(fields) == {"conversation", "query"}, flush=True)
+
+
+def retry_query(results):
+    """功能名：从一次漏参回执补回原会话值。适用条件：已批准合成约定，明确续接的聊天。
+    子功能：只依据公开回执的缺失字段补值，不改变检索范围或申请权限。不适用条件：不推断模型自行纠正的概率。
+    """
+    if not results:
+        return "identity", dict(task="会场", resume=True)
+    if len(results) == 1:
+        return "recall", dict(query="雨天", limit=10)
+    if len(results) == 2:
+        identity, error = results
+        assert error["status"] == "rejected" and error["reason"] == "arguments"
+        field, = error["missing"]
+        assert field == "conversation" and all(word in error["hint"] for word in (field, "identity", "索要"))
+        return "recall", {"query": "雨天", "limit": 10, field: identity[field]}
+    assert len(results) == 3 and results[2]["status"] == "found"
+    return None, results[2]["items"][0]["content"]
+
+
 class LocalReply(BaseHTTPRequestHandler):
     """只在回环提供合成工具调用。拒绝没有所需工具的会话。"""
 
@@ -40,12 +72,18 @@ class LocalReply(BaseHTTPRequestHandler):
                     "identity", "recall", "remember", "memory_status", "forget", "reflect", "update_memory"}
                 assert {t.removeprefix("mcp__lingshu__") for t in tools if t.startswith("mcp__lingshu__")} == expected
             step = len(host.replies) if tools else 0
+            if tools and not step and host.plan is retry_query:
+                check_discovery(data["tools"])
             if step:
                 block = data["messages"][-1]["content"][-1]
-                assert block["type"] == "tool_result" and not block.get("is_error"), str(block)[:220]
+                expected_error = host.plan is retry_query and step == 2
+                assert block["type"] == "tool_result" and bool(block.get("is_error")) == expected_error
                 result = block["content"]
                 if isinstance(result, list):
                     result = result[0]["text"]
+                if expected_error:
+                    assert host.replies[0]["conversation"] not in result and "雨天" not in result
+                    result = result.removeprefix("ToolCallError: ")
                 host.replies[step-1] = json.loads(result)
             command, args = host.plan(host.replies) if tools else (None, "合成会场测试")
             frames = []
@@ -330,6 +368,9 @@ def drive(args, folder, host):
             if args.extended:
                 extended(page, chat, checkpoint, sample)
             if args.daily:
+                answer, retry = chat("继续会场工作。请核对已批准的雨天约定。", retry_query)
+                assert answer == sample and len(retry) == 3
+                print("PASS DSH chat #1181 recover once using the missing field from the original error")
                 daily(page, chat)
         if args.codex:
             if __package__:
