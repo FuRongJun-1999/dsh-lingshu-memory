@@ -182,10 +182,80 @@ def _same_instance(entry: dict, root: Path, *, tracked: bool = False) -> bool:
         return False
 
 
+def _linked(entry,path):
+    """功能名：绑定受管配置位置。适用条件：已由工作台选定本机助手设置。
+    子功能：仅传受管文件的绝对位置供进程重验断开。不适用条件：不把路径交给模型，不接受用户填写路径。
+    """
+    args=entry["args"].copy()
+    pos=-4 if len(args)>=4 and args[-4]=="--dsh-adapter" else -3
+    args[pos:pos]=["--connection-file",str(path)]
+    return dict(entry,args=args)
+
+
+def _without_revision(args):
+    """功能名：核对受管启动参数。适用条件：由灵枢工作台生成的 Codex 连接。
+    子功能：忽略刷新握手用的单一随机版本，保留程序和实例位置。不适用条件：不接受任意额外参数。
+    """
+    if (len(args)>=5 and args[-5]=="--context-version" and args[-3]=="--codex"
+            and len(args[-4])==24 and all(c in "0123456789abcdef" for c in args[-4])):
+        return args[:-5]+args[-3:]
+    return args
+
+
+def codex_key(root):
+    """功能名：确认本地接入位置。适用条件：由持有人显式接入 Codex。
+    子功能：只保留配置位置摘要，限制后续刷新范围。不适用条件：不在实例内记录路径或配置内容。
+    """
+    return sha256(os.fsencode(_location("codex",root))).hexdigest()
+
+
+def refresh_codex(root,key):
+    """功能名：使 Codex 下次聊天更新握手。适用条件：持有人已连接并确认人格或更改暂停状态。
+    子功能：只改受管段的随机版本，严格比对原实例及内容，重读验证。不适用条件：不重启应用、修改自建服务或接管已切换的实例。
+    """
+    try:
+        if not key or key!=codex_key(root):
+            return not key
+        path=_location("codex",root)
+        old=_read(path)
+        doc=inspect("codex",old)
+        if not doc.managed or not _same_instance(doc.entry,root):
+            return True
+        args=_without_revision(doc.entry["args"])
+        if args[-5:]!=["--connection-file",str(path),"--codex","--instance",str(root)]:
+            return False
+        entry=dict(doc.entry,args=args[:-3]+["--context-version",secrets.token_hex(12)]+args[-3:])
+        with _locked(path):
+            _save(path,old,_verified(doc,entry,"codex"),"codex")
+        return True
+    except (OSError,Rejected,RuntimeError,ValueError,RecursionError):
+        return False
+
+
+def linked(path,host,root):
+    """功能名：核实存活的受管接入。适用条件：本机服务进程正在交付更新。
+    子功能：对照受管段、宿主位置、实例和本次启动命令，断开或更换服务后停止旧交付。
+    不适用条件：不检查手动启动的第三方服务，不自动修复文件。
+    """
+    if path is None:
+        return True
+    try:
+        if host not in ("dsh","codex") or not path.is_absolute() or path.name!=assistant_targets.FILES[host]:
+            return False
+        _directories(path.parent)
+        doc=inspect(host,_read(path))
+        return (doc.managed and _same_instance(doc.entry,root)
+                and _without_revision(doc.entry["args"])[-len(_without_revision(sys.argv[1:])):]==_without_revision(sys.argv[1:])
+                and Path(doc.entry["command"]).samefile(sys.executable))
+    except (OSError,Rejected,RuntimeError,ValueError,RecursionError):
+        return False
+
+
 def _apply(path, host, action, stamp, root, entry):
     """功能名：决定接入动作。适用条件：已生成当前实例的固定启动参数。
     子功能：区分原有服务、换实例和移动目录，变更须核对当前快照。不适用条件：不接管用户自建服务。
     """
+    entry=_linked(entry,path)
     old = _read(path)
     if host == "dsh":
         _profiles(path.parent)
@@ -200,7 +270,8 @@ def _apply(path, host, action, stamp, root, entry):
         return {"state": "existing" if same else "conflict"}
     else:
         token = _stamp(str(path), old, entry)
-        state = "ready" if doc.entry == entry else "elsewhere"
+        same=dict(doc.entry,args=_without_revision(doc.entry["args"])) if host=="codex" else doc.entry
+        state = "ready" if same == entry else "elsewhere"
         if state == "elsewhere" and _same_instance(doc.entry, root):
             state = "moved"
         if action in ("connect", "status"):
@@ -226,6 +297,7 @@ def _repair_info(default, path, root, entry):
     """功能名：识别可搬回的旧连接。适用条件：默认版是本实例受管连接，独立版尚无连接。
     子功能：绑定两边原文，允许在已写新位置但尚未撤掉旧位置时继续修复。不适用条件：不搬用户自建、被改过或其他人格的连接。
     """
+    entry=_linked(entry,path)
     before, old = _read(default), _read(path)
     source, dest = inspect("dsh", before), inspect("dsh", old)
     if not source.managed or not _same_instance(source.entry, root):
@@ -267,7 +339,7 @@ def _repair(default, path, stamp, root, entry):
     if not info or info[0] != stamp:
         return {"state": "changed"}
     _, before, source, old, dest = info
-    new = _verified(dest, entry, "dsh") if dest.entry is None else old
+    new = _verified(dest, _linked(entry,path), "dsh") if dest.entry is None else old
     assistant_targets.track(root, "dsh", default)
     assistant_targets.track(root, "dsh", path)
     if new != old:

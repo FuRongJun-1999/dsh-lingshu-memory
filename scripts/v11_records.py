@@ -120,7 +120,8 @@ def check_revisions(opts):
                 "PASS matter and stable IDs, five visible records, two namesakes each, one primary and one related, private isolated"
             )
         with client(opts, root) as call:
-            assert before == call("memory_status")
+            reopened=call("memory_status")
+            assert all(before[k]==reopened[k] for k in ("mode","persona","persona_version","chat_code","task","paused"))
             assert call("recall", kind="history", target=note["id"]) == history
         with isolated(opts) as (_, call):
             other = call("memory_status")

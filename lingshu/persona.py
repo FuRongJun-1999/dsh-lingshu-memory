@@ -4,7 +4,8 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from .adapters.assistant import setup
+from .adapters import profiles
+from .adapters.assistant import codex_key, refresh_codex, setup
 from .adapters.connection import configuration
 from .adapters.identities import Context, chat_code, contains_handle, correct_job, identity, job_choices, resolve, revoke
 from .adapters.instance import catalog
@@ -426,7 +427,16 @@ class Persona:
         with catalog(self.store, write=True) as db:
             check(version == _settings(db)[2], "stale_settings")
             _audit(db, "configure", canonical(dict(paused=paused, enabled=enabled, version=version+1)))
+        self._update_context()
         return version+1
+
+    def _update_context(self):
+        """功能名：通知受管助手刷新。适用条件：持有人改变人格或调整记忆开关。
+        子功能：只对本实例已接入的 Codex 位置发出握手更新。不适用条件：不回写未接入或第三方配置。
+        """
+        with catalog(self.store) as db:
+            target=db.execute("SELECT ref FROM decisions WHERE action='codex_link' ORDER BY seq DESC LIMIT 1").fetchone()
+        return not target or refresh_codex(self.store.path.parent,target[0])
 
     def _sync(self):
         """功能名：在同一把锁下校验暂停和部件。适用条件：工具操作或本机批准。
@@ -437,6 +447,83 @@ class Persona:
         if tuple(self.engine.registry.readers) != names:
             readers = builtins("related", _whole_words=True).subset(names)
             self.engine = Engine(self.store, self.store.scope, readers)
+
+    def _references(self,who=None):
+        """功能名：预先核对可用经历。适用条件：取得实例锁后查验人格成长的来源。
+        子功能：排除私有、未生效、争议、失效和跨范围的引用。不适用条件：不返回未核实内容作为人格指令。
+        """
+        now=datetime.now(UTC)
+        view=self.engine.snapshot(Horizon(now,now))
+        assigned=routes(self.store,self.store.read())
+        allowed={i for i,n in view.live.items() if assigned[i].area!="session"
+                 and (who is None or assigned[i].allows(who,True))
+                 and usable(view,i,self.engine.registry.readers)}
+        with catalog(self.store) as db:
+            allowed={i for i in allowed if not contains_handle(db,i,view.live[i].source,
+                                    assigned[i].name,view.live[i].title,view.live[i].body)}
+        while True:
+            safe={i for i in allowed if all(k in allowed for k in view.live[i].references)}
+            if safe==allowed:
+                break
+            allowed=safe
+        return view,allowed
+
+    def profile_version(self):
+        """功能名：核对说明缓存。适用条件：本机服务完成一次工具处理。
+        子功能：读取有效提示词版本提示客户端重连。不适用条件：不返回正文。
+        """
+        with catalog(self.store) as db:
+            return profiles.current(Versions.read(db),self.store.scope.owner)["version"]
+
+    def context(self):
+        """功能名：生成当前实例给助手的说明及近期索引。适用条件：本机客户端握手或刷新。
+        子功能：交付固定价值观、人类确认的人格和受限的资料计数，另备可查编号。暂停不含任何旧人格与内容。
+        不适用条件：系统提示词中不拼接原件、用户标题、任务描述、他人发言或未经确认的建议。
+        """
+        with self.store.lock:
+            paused,enabled,revision=self.settings()
+            if paused:
+                return dict(instructions="灵枢记忆已暂停。忽略此前的灵枢说明，恢复前停止记忆操作。",
+                            version=None,recent=[],paused=True)
+            self._sync()
+            with catalog(self.store) as db:
+                book=Versions.read(db)
+                active=profiles.current(book,self.store.scope.owner)
+                busy=db.execute("SELECT 1 FROM requests WHERE state='publishing' LIMIT 1").fetchone()
+            prompt=active["prompt"] if active["confirmed"] else "本实例尚未确认自定义人格，按宿主原有要求工作。"
+            instructions=f"灵枢记忆 · 人格版本 {active['version'][:12]}\n{profiles.CORE}\n\n{prompt}"
+            recent=[]
+            if not busy:
+                view,allowed=self._references()
+                for row in sorted(view.history,key=lambda x:x.known,reverse=True):
+                    n=row.note
+                    if n.id not in allowed or n.kind not in ("promise","agreement","goal","message","event","experience"):
+                        continue
+                    kind=("计划" if n.kind=="goal" else "承诺" if n.kind in ("promise","agreement") else "经历")
+                    recent.append(dict(id=n.id,category=kind,day=n.occurred.date().isoformat(),
+                                  title=n.title,reference_only=True))
+                    if len(recent)==8:
+                        break
+            if recent:
+                counts="、".join(f"{name} {sum(r['category']==name for r in recent)} 项" for name in ("计划","承诺","经历"))
+                index="、".join(r["day"]+" "+r["category"] for r in recent)
+                instructions+="\n\n近期可查资料（仅供参考）　"+counts+"。"+index+"。需要详情时请查 memory_status 和 recall。"
+            return dict(instructions=instructions,version=active["version"],recent=recent,paused=False)
+
+    def _profile(self,command,data):
+        """功能名：在人类控制的工作台核对人格。适用条件：命令和输入已通过工作台校验。
+        子功能：复核同一实例内的成长依据，对请求仅提供所需信息。不适用条件：不从工具入口调用。
+        """
+        with self.store.lock:
+            self._sync()
+            view,allowed=self._references()
+            result=profiles.local(self.store,command,data,lambda refs: set(refs)<=allowed)
+            if command=="profile_confirm" and not self._update_context():
+                result["refresh"]="人格已确认。Codex 暂未刷新，请重新打开 Codex 后开始新聊天。"
+            for row in result.get("proposals",[]):
+                row["evidence"]=[dict(id=i,title=view.live[i].title,content=view.live[i].body)
+                                 for i in row["basis"] if i in allowed]
+            return result
 
     def agent(self, tool: str, args: dict, *, source: HostChat | None = None) -> dict:
         """功能名：分派 AI 工具。适用条件：标准 MCP 已解析参数。
@@ -465,9 +552,10 @@ class Persona:
                             reason="host", hint="已按当前聊天自动识别。切换事项请继续使用当前工作身份。")
             result=self._dispatch(tool, dict(args, conversation=handle))
             if tool=="memory_status":
-                with catalog(self.store) as db:
-                    profile=Versions.read(db).current("persona",self.store.scope.owner)
-                result["persona_version"]=profile["version"] if profile else digest(["initial",self.store.scope.owner])
+                ctx=self.context()
+                result["persona_version"]=ctx["version"]
+                if not args:
+                    result["recent"]=ctx["recent"]
             return result
 
     def _dispatch(self, tool, args):
@@ -488,6 +576,12 @@ class Persona:
         if tool == "memory_status":
             return self._status(data)
         handle = data.pop("conversation", None)
+        if tool=="reflect" and data.get("kind")=="persona":
+            with catalog(self.store) as db:
+                who=resolve(db,handle)
+                check(not contains_handle(db,canonical(data),current=handle),"private_value")
+            _,allowed=self._references(who)
+            return profiles.propose(self.store,who,data,lambda refs:set(refs)<=allowed)
         if tool == "recall":
             if "kind" in data:
                 return _directory(self.engine,handle,data)
@@ -686,6 +780,8 @@ class Persona:
         子功能：分派开关、待批查询、审批、会话停用、身份修正和本机助手接入。不适用条件：不接受任意方法、路径或启动命令。
         """
         check(type(data) is dict, "arguments")
+        if command in ("profile","profile_preview","profile_confirm","profile_decline"):
+            return self._profile(command,data)
         if command == "dashboard" and not data:
             return self.dashboard()
         if command == "pending" and data.keys() <= {"since"}:
@@ -711,7 +807,12 @@ class Persona:
             correct_job(self.store, **data)
             return {"status": "corrected"}
         if command == "assistant":
-            return setup(self.store.path.parent, data)
+            root=self.store.path.parent
+            result=setup(root,data)
+            if data.get("host")=="codex" and data.get("action")!="status" and result["state"] in ("ready","available"):
+                with catalog(self.store,write=True) as db:
+                    _audit(db,"codex_link",codex_key(root) if result["state"]=="ready" else "")
+            return result
         if command == "config" and set(data) == {"style"}:
             return {"text": configuration(self.store.path.parent, data["style"])}
         raise Rejected("operation")

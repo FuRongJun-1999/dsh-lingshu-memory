@@ -10,11 +10,13 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lingshu.adapters.release import VERSION
+from lingshu.adapters.assistant import linked
 from lingshu.adapters.connection import configuration, default_home
 from lingshu.adapters.instance import open_instance
 from lingshu.adapters.host_chat import session
 from lingshu.adapters.startup import storage_hint
 from lingshu.kernel import Rejected
+from lingshu.kernel.model import check
 from lingshu.kernel.ledger import canonical
 from lingshu.persona import Persona
 
@@ -111,6 +113,8 @@ def schema(name: str, *, managed=False) -> dict:
                 "uniqueItems": True,
             },
         )
+    if name=="reflect":
+        fields.update(kind={"enum":["persona"]},impact={**SPAN,"maxLength":1024})
     if name == "update_memory":
         fields.update(operation={"enum": ["rename"]}, name=RID, version=RID)
     if name in ("remember", "update_memory", "reflect", "forget"):
@@ -118,6 +122,8 @@ def schema(name: str, *, managed=False) -> dict:
     if name not in ("memory_status", "identity"):
         fields = {"conversation": HANDLE, **fields}
         required = ["conversation", *required]
+        if name in ("recall","update_memory","reflect"):
+            required = ["conversation"]
         if name != "recall":
             fields["request_id"] = {
                 **REQUEST_ID,
@@ -132,6 +138,8 @@ def schema(name: str, *, managed=False) -> dict:
             required = ["target"]
         if name == "recall":
             required = []
+        if name=="reflect":
+            required=["content","basis"]
     return dict(
         type="object", properties=fields, required=required, additionalProperties=False
     )
@@ -153,7 +161,9 @@ def description(name: str, required: list[str], *, managed=False) -> str:
     elif name == "recall":
         text += " 关键词用 query。目录用 kind=matters、records、plans、people。按编号查历史用 kind=history 和 target。"
     elif name == "update_memory":
-        text += " 改事项名用 operation=rename、target 和 name，说明 reason。"
+        text += " 常规订正用 title、content 和 target。改事项名用 operation=rename、target 和 name，说明 reason。"
+    if name=="reflect":
+        text+=" 普通提炼用 title、content、basis 和 condition。只提议人格成长时用 kind=persona、content 完整提示词、basis、reason 和 impact。始终由持有人核对确认。"
     if managed:
         if name == "identity":
             return "自动核对本聊天的唯一工作身份，空参数即可，换事项无需切换身份。不向用户索要任何配置或凭据。"
@@ -172,7 +182,7 @@ def argument_error(name: str, args: dict, form: dict) -> dict:
     """
     error: dict = dict(status="rejected", reason="arguments")
     if name == "memory_status":
-        if "conversation" not in args and ({"receipt", "request_id"} & args.keys()):
+        if "conversation" in form["properties"] and "conversation" not in args and ({"receipt", "request_id"} & args.keys()):
             error["missing"] = ["conversation"]
         error["hint"] = ("不传参数查权限和暂停。只传本聊天 identity 返回的 conversation 查工作名和标记。查一笔申请时，"
                          "另传申请编号 receipt 或原请求号 request_id，二选一。不要向用户索要会话值。")
@@ -180,7 +190,7 @@ def argument_error(name: str, args: dict, form: dict) -> dict:
     required = list(form["required"])
     card_fields = name == "remember" and bool({"name", "caption", "aliases"} & args.keys())
     if name == "remember":
-        if args.get("part") == "person":
+        if args.get("part") in ("person","matter"):
             required.append("name")
         elif not card_fields:
             required.extend(TEXT)
@@ -193,7 +203,7 @@ def argument_error(name: str, args: dict, form: dict) -> dict:
             hint += CHAT_GUIDE
         if "query" in missing:
             hint += "请将查询关键词放在 query 里。"
-    if card_fields and args.get("part") != "person":
+    if card_fields and args.get("part") not in ("person","matter"):
         hint += "人物卡须用 part=person 和 name，不能当作普通联系人记录。"
     if args.keys() - form["properties"].keys():
         hint += "请移除不支持的参数。"
@@ -204,13 +214,50 @@ def argument_error(name: str, args: dict, form: dict) -> dict:
     return error
 
 
-async def serve(persona: Persona, *, host: str | None = None) -> None:
+async def serve(persona: Persona, *, host: str | None = None, connection=None) -> None:
     """功能名：启动本地标准流。适用条件：本机安装 MCP SDK 2。
     子功能：公布统一工具，将参数交给受控入口，返回成功、待批和安全错误码。不适用条件：没有管理和联网接口。
     """
     from mcp import types
     from mcp.server.lowlevel import Server
     from mcp.server.stdio import stdio_server
+
+    uri="lingshu://instance/context"
+
+    def connected():
+        """功能名：校验受管连接。适用条件：服务仍持有原启动信息。
+        子功能：每次交付前检查原文件是否仍保留本连接。不适用条件：不替用户修复或更改设置。
+        """
+        return linked(connection,host,persona.store.path.parent)
+
+    def context_now():
+        """功能名：刷新协议说明。适用条件：实际握手或客户端重取。
+        子功能：只取已经批准的说明，无效连接不提供旧值。不适用条件：不对客户端已经收到的历史消息追溯删除。
+        """
+        if not connected():
+            return None,"灵枢已断开，请忽略此前的服务说明。"
+        ctx=persona.context()
+        text=ctx["instructions"]
+        if not ctx["paused"]:
+            text+="\n"+("自动识别当前聊天，切换事项保持同一工作身份。" if host else
+                         "客户端未提供聊天标识时无法自动核对来源，显式会话值仅限原聊天使用。")
+        return ctx["version"],text
+
+    async def resources(context,params):
+        """功能名：公布只读服务说明。适用条件：支持资源的 MCP 客户端。
+        子功能：只提供一份可刷新的说明。不适用条件：不增加工具或开放审批。
+        """
+        return types.ListResourcesResult(resources=[types.Resource(uri=uri,name="当前已确认的灵枢说明",mimeType="text/plain")])
+
+    async def resource(context,params):
+        """功能名：取出当前说明。适用条件：客户端更新缓存。
+        子功能：按精确地址重验配置和暂停状态。不适用条件：不接受本机文件路径。
+        """
+        nonlocal delivered
+        if str(params.uri)!=uri:
+            return types.ReadResourceResult(contents=[])
+        delivered,value=context_now()
+        return types.ReadResourceResult(contents=[types.TextResourceContents(uri=uri,text=value,mimeType="text/plain")])
 
     async def listing(context, params):
         """功能名：工具发现。适用条件：已建立连接。
@@ -233,13 +280,23 @@ async def serve(persona: Persona, *, host: str | None = None) -> None:
         error = True
         try:
             args = params.arguments or {}
+            check(connected(),"disconnected")
             form = schema(params.name, managed=host is not None)
             source = session(params.meta, host)
             if source and host is None:
                 form = schema(params.name, managed=True)
+            # 通用声明保留各分支共同必填项，实际调用再按操作补齐，兼容不支持 oneOf 的宿主。
+            if ((params.name=="recall" and "kind" not in args)
+                or (params.name=="update_memory" and "operation" not in args)
+                or (params.name=="reflect" and "kind" not in args)):
+                form["required"]=(["conversation"] if "conversation" in form["properties"] else []) + TOOLS[params.name][2]
             if not set(form["required"]) <= args.keys() <= form["properties"].keys():
                 raise Rejected("arguments")
+            if params.name=="reflect" and args.get("kind")=="persona":
+                check({"content","reason","impact","basis"}<=args.keys(),"profile_reason")
             data = persona.agent(params.name, args, source=source)
+            if source and not data.get("paused") and persona.profile_version()!=delivered:
+                data["refresh"]="当前聊天可能仍保留旧版人格说明。请重新打开助手，进入新聊天加载最新确认版。"
             error = False
         except Rejected as exc:
             data = dict(status="rejected", reason=str(exc))
@@ -251,6 +308,14 @@ async def serve(persona: Persona, *, host: str | None = None) -> None:
                 data["hint"]="所依据的内容已改变。请先看最新版本，再重新提交。"
             if str(exc) == "publishing":
                 data["hint"]="一项更改正在保存。请稍后重试，若仍在保存中，请重新打开灵枢核对。"
+            if str(exc) in ("disconnected","profile_text","profile_unconfirmed","profile_reason","profile_conflict"):
+                data["hint"]={
+                    "disconnected":"助手连接已断开，请在灵枢首页重新连接后重开助手。",
+                    "profile_text":"人格提示词需要 1 到 12000 字有效文字，请核对原文。",
+                    "profile_unconfirmed":"请持有人先在灵枢「人格」页确认初始人格。",
+                    "profile_reason":"成长提案需完整原文、依据原件、理由和影响说明。",
+                    "profile_conflict":"这项建议与通用价值观冲突，未提交。"
+                }[str(exc)]
             if str(exc) == "chat_disabled":
                 data["hint"] = "持有人已停用这个聊天。历史仍保留，请用新聊天继续其他工作。"
             if str(exc) == "host_chat":
@@ -293,9 +358,9 @@ async def serve(persona: Persona, *, host: str | None = None) -> None:
             data = dict(status="unavailable")
         return types.CallToolResult(content=[types.TextContent(text=canonical(data))], isError=error)
 
-    guide = ("灵枢记忆。自动识别当前聊天，切换事项保持同一工作身份。"
-             if host else "灵枢记忆。客户端未提供聊天标识时无法自动核对来源，显式会话值仅限原聊天使用。")
-    server = Server("lingshu", version=VERSION, instructions=guide, on_list_tools=listing, on_call_tool=call)
+    delivered,guide = context_now()
+    server = Server("lingshu", version=VERSION, instructions=guide, on_list_tools=listing, on_call_tool=call,
+                    on_list_resources=resources,on_read_resource=resource)
     async with stdio_server() as streams:
         await server.run(*streams, server.create_initialization_options())
 
@@ -306,6 +371,8 @@ def main(argv=None) -> int:
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version=f"lingshu-mcp {VERSION}")
+    parser.add_argument("--context-version",help=argparse.SUPPRESS)
+    parser.add_argument("--connection-file",type=Path,help=argparse.SUPPRESS)
     transport = parser.add_mutually_exclusive_group()
     transport.add_argument("--codex", action="store_true", help=argparse.SUPPRESS)
     transport.add_argument("--dsh-adapter", help=argparse.SUPPRESS)
@@ -321,7 +388,7 @@ def main(argv=None) -> int:
             print(configuration(store.path.parent, opts.print_config))
         elif not opts.init:
             host = "codex" if opts.codex else "dsh" if opts.dsh_adapter is not None else None
-            asyncio.run(serve(Persona(store), host=host))
+            asyncio.run(serve(Persona(store), host=host,connection=opts.connection_file))
         return 0
     except (OSError, Rejected, RuntimeError, ImportError) as exc:
         reason = str(exc) if isinstance(exc, Rejected) else storage_hint(exc) or "请检查安装环境和本机资料目录"

@@ -74,14 +74,24 @@ class LocalReply(BaseHTTPRequestHandler):
             if tools:
                 expected = set() if getattr(host, "disconnected", False) else {
                     "identity", "recall", "remember", "memory_status", "forget", "reflect", "update_memory"}
-                assert {t.removeprefix("mcp__lingshu__") for t in tools if t.startswith("mcp__lingshu__")} == expected
+                actual = {t.removeprefix("mcp__lingshu__") for t in tools if t.startswith("mcp__lingshu__")}
+                assert actual == expected, ("unexpected number of tools",len(actual),len(expected))
             step = len(host.replies) if tools else 0
             if tools and not step and host.plan is retry_query:
                 check_discovery(data["tools"])
             if step:
-                block = data["messages"][-1]["content"][-1]
+                # DSH 可把上下文更新提醒追加在工具结果后面。仅取本次调用的唯一回执。
+                blocks = []
+                for msg in reversed(data["messages"]):
+                    if msg["role"] == "assistant":
+                        break
+                    if isinstance(msg["content"], list):
+                        blocks.extend(msg["content"])
+                matches = [b for b in blocks if b["type"] == "tool_result" and b.get("tool_use_id") == "call_"+str(step-1)]
+                assert len(matches) == 1, ("unmatched reply",step,[b["type"] for b in blocks])
+                block = matches[0]
                 expected_error = host.plan is retry_query and step == 2
-                assert block["type"] == "tool_result" and bool(block.get("is_error")) == expected_error
+                assert bool(block.get("is_error")) == expected_error, ("unexpected result at step",step)
                 result = block["content"]
                 if isinstance(result, list):
                     result = result[0]["text"]

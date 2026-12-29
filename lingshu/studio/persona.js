@@ -1,13 +1,14 @@
 import { esc as h, icon } from './icons.js';
+import { mountProfile, profileHint } from './profile.js';
 import { personCodes, personLabel } from './person-labels.js';
 
 export const personaPages = {
-  persona: ['首页', 'home'], inbox: ['待我批准', 'check'], identities: ['工作身份', 'working'], connect: ['连接 AI', 'plugin'],
+  persona: ['首页', 'home'], profile: ['人格', 'heart'], inbox: ['待我批准', 'check'], identities: ['工作身份', 'working'], connect: ['连接 AI', 'plugin'],
 };
 const areas = {common:'人格共同', work:'工作', session:'本会话'};
 const actions = {remember:'新增', update_memory:'订正', forget:'撤回', reflect:'提炼经验'};
 const reasons = {new:'新工作', exact:'旧版同名续接', resume:'已明确续接', ambiguous:'请点选要继续的工作',
-  separate:'同名已分开', corrected:'已调整工作'};
+  separate:'同名已分开', corrected:'已调整工作', host:'随聊天自动识别'};
 const actors = {automatic:'AI 自主', approved:'经批准', edited:'批准前修改', human:'本机人工', local:'未核实操作人'};
 
 /** 功能名：列出本机记忆。适用条件：本机人类打开首页或工作页。
@@ -568,6 +569,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
   /** 功能名：传送本机指令。适用条件：已打开实例。子功能：附工作台配置。不适用条件：不自动重试。 */
   const request = (command, input={}) => api('instance', {command, input});
   if (page === 'connect') return connect(root, request, notice, active);
+  if (page === 'profile') return mountProfile(root, request, notice, active);
   const state = await request('dashboard');
   if (!active()) return;
   const {mode, records, conversations, pending} = state;
@@ -576,6 +578,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
     root.innerHTML = `<div class="pr-bar"><h1>我的灵枢</h1>
       <button class="btn" data-action="view" data-id="connect">${icon('plugin')}连接 AI</button></div>
       ${assistantPanel()}
+      <section data-profile-home></section>
       <section class="pr-permission"><div><h2>记忆权限</h2>
       <p>${mode==='ask'?'AI 可以查询记忆。每次更改都由你批准。':'AI 可以直接更改记忆。原有待办仍需你处理。'}</p></div>
       <div class="pr-switch" role="group" aria-label="记忆权限">
@@ -585,6 +588,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
       <div class="pr-bar"><h2>最近记忆</h2><button class="btn" data-action="reload">${icon('refresh')}刷新</button></div>
       ${recent(records.slice(0,10))}`;
     void bindAssistants(root, request, active, false);
+    void profileHint(root, request, active);
   } else {
     const undecided = conversations.some(item => item.reason === 'ambiguous' || item.reason === 'separate');
     root.innerHTML = `<h1>工作身份</h1><p>同名的新聊天会分开记录。要接着做原来的事，请说「继续」并告诉助手工作名，或在这里点选。调整只影响今后的记录。</p>

@@ -128,6 +128,27 @@ export async function apply(ctx, config) {
     await (active?.client ?? pending)?.close()
   }, "lingshu.close")
   const {tools} = await connect()
+  // 每轮组装时再查本实例。中断、暂停或断开绝不回放上一次缓存。
+  ctx.on("system-prompt/assemble", async (assembly, context, next) => {
+    const result = await next()
+    if (!result.sections.some(s => s.name === "mcp:lingshu")) return result
+    let text = ""
+    try {
+      const {client} = await connect()
+      if (client.getServerCapabilities()?.resources) {
+        const uri = "lingshu://instance/context"
+        const reply = await client.readResource({uri}, {timeout:5000})
+        const item = reply.contents[0]
+        if (reply.contents.length === 1 && item?.uri === uri && typeof item.text === "string") text = item.text
+      } else {
+        text = client.getInstructions() ?? ""
+      }
+    } catch {
+      text = "灵枢说明暂不可用，不要沿用旧版。请重新连接。"
+    }
+    return {...result, sections:result.sections.map(s => s.name === "mcp:lingshu"
+      ? {...s, text:closed ? "" : text, interpolate:false} : s)}
+  })
   ctx.inject(["systemPrompt"], inner => {
     inner.systemPrompt.section({
       name:"mcp:lingshu", order:inner.systemPrompt.getSectionOrder("MCP_SERVERS"),
