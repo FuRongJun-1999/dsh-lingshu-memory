@@ -565,7 +565,11 @@ class Session:
                 from ..workflow import run
 
                 check(horizon == Horizon(now, now), "historical")
-                return run(e, args["input"], expected=args["head"], now=now)
+                result=run(e, args["input"], expected=args["head"], now=now)
+                action=args["input"].get("action")
+                if self.persona is not None and action in ("planner","work_tree"):
+                    return self.persona.current_plans(action,result,now)
+                return result
             if op == "find" and args.get("order", "all") != "all":
                 check(
                     horizon == Horizon(now, now, horizon.subject)

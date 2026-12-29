@@ -56,7 +56,8 @@ function dates(row) {
 function entry(r, slot) {
   const p = r.settings;
   const line = [
-    r.event,
+    r.matter_path||r.event,
+    r.tracking,
     p.owner,
     r.status === 'record' ? '已发生' : kinds[r.kind],
     p.handled ? '已处理' : '',

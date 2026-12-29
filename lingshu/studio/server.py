@@ -27,6 +27,8 @@ ASSETS = {
     "persona.js": "text/javascript",
     "persona.css": "text/css",
     "profile.js": "text/javascript",
+    "tasks.js": "text/javascript",
+    "tasks.css": "text/css",
     "matters.js": "text/javascript",
     "matters.css": "text/css",
     "profile.css": "text/css",

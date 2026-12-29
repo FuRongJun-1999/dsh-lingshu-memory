@@ -79,7 +79,7 @@ class MCPTests(TestCase):
                 ("recall", {"conversation": token}, ["query"]),
                 ("recall", {"query": marker, marker: token}, ["conversation"]),
                 ("remember", {"conversation": token, "title": marker}, ["content"]),
-                ("remember", {"part": "plan", "conversation": token}, ["title", "content"]),
+                ("remember", {"part": "plan", "conversation": token}, ["title"]),
                 ("remember", {"part": "person", "name": marker}, ["conversation"]),
                 ("remember", {"part": "person", "conversation": token}, ["name"]),
                 ("update_memory", {"conversation": token, "title": marker}, ["content", "target"]),
@@ -119,6 +119,10 @@ class MCPTests(TestCase):
             ok = await client.call_tool("recall", {"conversation": token, "query": marker})
             self.assertFalse(ok.is_error)
             self.assertEqual(json.loads(ok.content[0].text)["items"], [])
+            one = await client.call_tool("remember", {"conversation": token, "part": "plan", "title": "核对样书"})
+            self.assertFalse(one.is_error)
+            self.assertEqual(json.loads(one.content[0].text)["status"], "pending")
+            self.assertEqual(owner.dashboard()["pending"][0]["data"]["content"], "核对样书")
 
     def test_wire(self):
         """功能名：验证配置语法等价。适用条件：本机有 MCP SDK。

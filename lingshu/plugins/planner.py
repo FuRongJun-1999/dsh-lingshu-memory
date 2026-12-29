@@ -133,6 +133,11 @@ class Board:
                 self.sources[k] = n
         for event in {n.event for n in self.notes.values()}:
             self.ready.update(view.readable(event))
+        # 助手的待办表示要做的事。允许排期和继续工作，但不改变原件完整性或事实可用性。
+        self.ready.update(k for k,n in self.notes.items() if
+            n.kind=="goal" and n.role=="normal" and not n.complete and
+            k.startswith("ai.") and n.source==k and n.root and not n.against
+            and not n.archive_only and k not in view.disputes)
         for k, (row, p, _) in self.plans.items():
             if k not in self.notes:
                 continue

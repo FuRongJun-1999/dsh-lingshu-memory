@@ -1665,6 +1665,7 @@ function renderMain() {
       mountView('working', {
         main, heading, panel, panelHead, showPanel, dismiss, notice, fail, load, jump, caption, empty,
         state: working, demo: data.demo, example: data.planner_example,
+        cancelTask: data.persona ? input=>api('instance',{config:scope.config,command:'task',input}) : null,
         episode: data.episodes ? (event, id) => {
           episodeView = { event, id, fromWork: true };
           navigate('episodes');

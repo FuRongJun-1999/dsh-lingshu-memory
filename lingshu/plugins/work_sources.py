@@ -134,6 +134,11 @@ def collect(directory):
             d._place(root, d.supplement[root][1], d.assigned[root])
     for item in (*d.people, *d.links, *d.supplement):
         d.versions[item] = d.control_versions.get(item, [])
+    for item, task in d.book.items("task"):
+        if item in d.refs:
+            plan = task["detail"]
+            for k in ("depends", "evidence", "tests", "deliverables"):
+                d.refs[item].update(d.roots.get(ref, ref) for ref in plan.get(k, []))
     for item, meta in d.book.items("record"):
         if item in d.refs and meta.get("depends"):
             d.refs[item].update(d.roots.get(k, k) for k in meta["depends"])

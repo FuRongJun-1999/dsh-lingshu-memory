@@ -47,6 +47,7 @@ def proof(d, items, controls=()):
         ident = d.edition(item)
         d.book.pin("edition", item, ident)
         d.book.get("record", item, watch=True)
+        d.book.get("task", item, watch=True)
     for item in sorted(controls):
         d.book.pin("control", item, d.facets[item].note.id)
 
@@ -385,7 +386,12 @@ class Organizer:
         d = self.d
         return digest(
             [
-                [i, d.edition(i), sorted(d.refs.get(i, set()))]
+                [
+                    i,
+                    d.edition(i),
+                    sorted(d.refs.get(i, set())),
+                    (d.book.current("task", i) or {}).get("version"),
+                ]
                 for i in sorted(self.handled | self.extra)
             ]
             + [[i, d.facets[i].note.id] for i in sorted(self.control)]

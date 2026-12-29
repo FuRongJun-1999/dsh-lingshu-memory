@@ -62,7 +62,11 @@ def desk(opts, width=1366, height=900, *, instance=None):
             """
             if width < 800:
                 page.locator("#top [data-action=menu]").click()
-            page.locator(f"#rail [data-id={name}]").click()
+            if page.locator(f"#desk-more [data-id={name}]").count():
+                page.locator("#rail [data-desk=more]").click()
+                page.locator(f"#desk-more [data-id={name}]").click()
+            else:
+                page.locator(f"#rail [data-id={name}]").click()
 
         def check(stage, output=None):
             """功能名：核查临时界面。适用条件：功能已显示。

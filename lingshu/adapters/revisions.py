@@ -164,6 +164,22 @@ class Versions:
         )
 
 
+def local_pending(db):
+    """功能名：查找本机尚未对账的发布。适用条件：本机业务数据与原生条目共同提交。
+    子功能：仅恢复本机前缀的请求，兼容未创建扩展表的旧资料。不适用条件：不接受外部审批或修改身份。
+    """
+    if not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='work_publishing' AND type='table'"
+    ).fetchone():
+        return []
+    return [
+        r[0]
+        for r in db.execute(
+            "SELECT request FROM work_publishing WHERE request GLOB 'desk.*'"
+        )
+    ]
+
+
 def finish(db, request, committed):
     """功能名：提交或清除整批业务修改。适用条件：持有实例锁并已知原件提交结果。
     子功能：异常重开时按同一提交令牌补齐收据、前版及时间，任一异常由外层事务回滚。

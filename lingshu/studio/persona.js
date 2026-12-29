@@ -1,10 +1,11 @@
 import { esc as h, icon } from './icons.js';
 import { mountMatters } from './matters.js';
+import { mountTasks } from './tasks.js';
 import { mountProfile, profileHint } from './profile.js';
 import { personCodes, personLabel } from './person-labels.js';
 
 export const personaPages = {
-  persona: ['首页', 'home'], profile: ['人格', 'heart'], matters: ['事项', 'atlas'], inbox: ['待我批准', 'check'], identities: ['工作身份', 'working'], connect: ['连接 AI', 'plugin'],
+  persona: ['首页', 'home'], profile: ['人格', 'heart'], tasks: ['任务', 'target'], matters: ['事项', 'atlas'], inbox: ['待我批准', 'check'], identities: ['工作身份', 'working'], connect: ['连接 AI', 'plugin'],
 };
 const areas = {common:'人格共同', work:'工作', session:'本会话'};
 const actions = {remember:'新增', update_memory:'订正', forget:'撤回', reflect:'提炼经验'};
@@ -54,9 +55,13 @@ const labels = {
   related:'关联事项',reason:'修改原因',condition:'适用条件',basis:'依据',cross:'涉及其他工作身份',
   source_date:'资料日期',target:'原件',operation:'操作',aliases:'别名',merge:'合并撤回',
   version:'所见版本',parent:'上一级',priority:'优先级',assignee:'负责人',date:'日期',
+  plan:'计划',state:'状态',at:'登记时间',done:'已完成数量',total:'总量',unit:'单位',estimate:'估计百分比',owner:'负责人',
+  urgent:'紧急',important:'重要',day:'计划日',time:'计划时间',purpose:'目标',wait:'等待条件',blocker:'阻碍',note:'进展说明',
+  pin:'固定工作位置',check:'验收条件',depends:'前置任务',tests:'实测',deliverables:'交付物',candidates:'候选分工',
   status:'进展',next:'下一步',progress:'进度',blocked:'阻碍',impact:'影响',evidence:'凭证',
 };
 const changes = {rename:'改名',move:'移动',restore:'恢复',merge:'合并',split:'拆分',archive:'归档',
+  todo:'待办',active:'进行中',waiting:'等待中',blocked:'受阻',paused:'暂停',review:'待验收',done:'已完成',cancelled:'已取消',
   draft:'修订申请',progress:'更新任务',cancel:'取消任务',accept:'核对验收',person:'人物卡',matter:'事项',
   plan:'计划',diary:'日记',library:'知识',contacts:'联系人记录',self:'自我',...areas};
 
@@ -68,7 +73,7 @@ function changeText(data) {
     const value = typeof v==='boolean' ? (v?'是':'否') : Array.isArray(v) ?
       v.map(x=>typeof x==='object' && x ? changeText(x) : x).join('、') :
       v && typeof v==='object' ? changeText(v) :
-      ['area','operation','part'].includes(k) && Object.hasOwn(changes,v) ? changes[v] : v;
+      ['area','operation','part','state'].includes(k) && Object.hasOwn(changes,v) ? changes[v] : v;
     return (Object.hasOwn(labels,k)?labels[k]:k)+'　'+value;
   }).join('\n');
 }
@@ -149,11 +154,13 @@ function card(row,n) {
     ${row.choices?.length ? `<fieldset><legend>请选择正确的事项</legend>
       ${row.choices.map(entry=>`<label><input type="radio" name="choice-${h(row.id)}" data-choice value="${h(entry.id)}"> ${h(entry.label)}</label>`).join('')}</fieldset>` : ''}
     <div data-before></div>
+    ${row.steps?.length ? `<details data-task-steps><summary>同时保存的 ${row.steps.length} 条进展</summary>
+        ${row.steps.map(s=>`<pre>${h(changeText(s))}</pre>`).join('')}</details>` : ''}
     ${row.preview?.map(label=>`<p class="pr-impact">${h(label)}</p>`).join('') || ''}
     ${!structured && Object.keys(extra).length ? `<pre>${h(changeText(extra))}</pre>` : ''}
-    ${structured ? `<pre>${h(changeText(d))}</pre>` : d.part === 'person' ? personDraft(d) : row.action === 'forget' ? '<p>撤回后不再交付这条记忆。</p>' :
+    ${structured ? `<pre>${h(changeText(d))}</pre>` : d.part === 'person' ? personDraft(d) : row.action === 'forget' ? d.operation==='cancel' ? '<p>取消这条任务并保留历史。需要时可重新开启。</p>' : '<p>撤回后不再交付这条记忆。</p>' :
       `<h3>${h(d.title)}</h3><p>${h(d.content)}</p>
-      ${d.part === 'plan' ? '<small>批准后可在「计划日历」的「待排日期」找到它。你可以安排日期，不会自动提醒。</small>' : ''}
+      ${d.part === 'plan' ? '<small>批准后可在「任务」和「计划日历」查看。没有日期时列在「待排日期」。</small>' : ''}
       ${d.part === 'contacts' ? '<small>这条记录将存入联系人，不会新建人物卡。</small>' : ''}
       ${d.source_date ? `<p>资料标注日期（AI 转录）　${h(d.source_date)}</p>` : ''}
       ${d.condition ? `<p>适用条件　${h(d.condition)}</p>` : ''}
@@ -668,6 +675,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
   const request = (command, input={}) => api('instance', {command, input});
   if (page === 'connect') return connect(root, request, notice, active);
   if (page === 'matters') return mountMatters(root, request, notice, active);
+  if (page === 'tasks') return mountTasks(root, request, notice, active);
   if (page === 'profile') return mountProfile(root, request, notice, active);
   const state = await request('dashboard');
   if (!active()) return;

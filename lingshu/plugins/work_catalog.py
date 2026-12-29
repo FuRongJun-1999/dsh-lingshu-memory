@@ -507,7 +507,7 @@ class Directory:
         ]
         return dict(status="found", id=item, revisions=rows, editions=history)
 
-    def query(self, data):
+    def query(self, data, *, restrict=None):
         """功能名：查事项、原件目录或修订。适用条件：显式按编号、事项或类型调阅。
         子功能：关联入口去重，读到固定数量后标记截断。不适用条件：不把目录结果当作事实或授权凭据。
         """
@@ -576,6 +576,8 @@ class Directory:
                 if main not in self.matters:
                     main = self.lookup(main, private=self.who.sid if self.who else None)
             for item in self.all_items():
+                if restrict is not None and item not in restrict:
+                    continue
                 if target and self.roots.get(target, target) != item:
                     continue
                 if not self.valid(item):
@@ -587,7 +589,12 @@ class Directory:
                     kind == "people"
                     and doc["part"] != "person"
                     or kind == "plans"
-                    and doc["part"] != "plan"
+                    and not (
+                        doc["part"] == "plan"
+                        or item in self.live
+                        and self.live[item].note.kind
+                        in ("promise", "agreement", "event")
+                    )
                 ):
                     continue
                 if not archived and self.inactive(doc["matter"]):

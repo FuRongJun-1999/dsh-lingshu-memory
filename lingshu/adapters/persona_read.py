@@ -79,8 +79,8 @@ def routes(store, log) -> Mapping[str, Route]:
             if not change.note:
                 continue
             rid = change.note.id
-            # 人物卡沿用人物页的独立卡号，申请编号在原提交令牌中。
-            origin = (commit.token if change.note.role == "control" and change.note.kind == "person"
+            # 控制记录沿用各自的独立编号，权限来源使用原提交的申请令牌。
+            origin = (commit.token if change.note.role == "control"
                       and commit.token in registry else rid)
             if origin.startswith("ai."):
                 check(origin in registry, "integrity")
