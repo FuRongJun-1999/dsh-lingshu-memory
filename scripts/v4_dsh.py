@@ -69,6 +69,8 @@ class LocalReply(BaseHTTPRequestHandler):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         try:
             tools = {t["name"] for t in data.get("tools", [])}
+            if tools and hasattr(host, "observe"):
+                host.observe(data)
             if tools:
                 expected = set() if getattr(host, "disconnected", False) else {
                     "identity", "recall", "remember", "memory_status", "forget", "reflect", "update_memory"}

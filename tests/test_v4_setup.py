@@ -51,12 +51,18 @@ class SetupTests(unittest.TestCase):
                 self.assertFalse((self.codex if host == "dsh" else self.dsh).exists())
                 before = path.read_bytes()
                 if host == "codex":
-                    self.assertEqual(tomllib.loads(before.decode())["mcp_servers"]["lingshu"], self.entry)
+                    args = self.entry["args"].copy()
+                    args[-2:-2] = ["--codex"]
+                    self.assertEqual(tomllib.loads(before.decode())["mcp_servers"]["lingshu"], dict(self.entry, args=args))
                 else:
                     import yaml
                     row, = yaml.safe_load(before)[0]["insert"]
-                    self.assertEqual(row["name"], "@deepseek-ai/dsh-mcp-client")
-                    self.assertEqual(row["config"], dict(serverName="lingshu", transport="stdio", **self.entry))
+                    url = Path(assistant.__file__).with_name("dsh_chat.mjs").resolve().as_uri()
+                    args = self.entry["args"].copy()
+                    args[-2:-2] = ["--dsh-adapter", url]
+                    self.assertEqual(row["name"], url)
+                    self.assertEqual(row["config"], dict(serverName="lingshu", transport="stdio",
+                                                         command=self.entry["command"], args=args))
                 self.assertEqual(self.call(host), connected)
                 self.assertEqual(path.read_bytes(), before)
                 self.assertEqual(self.call(host, "disconnect", stamp=connected["stamp"]), {"state": "available"})

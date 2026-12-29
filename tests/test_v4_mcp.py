@@ -149,7 +149,8 @@ class MCPTests(TestCase):
             return json.loads(response.content[0].text)
 
         async with stdio_client(params) as streams, ClientSession(*streams) as client:
-            await client.initialize()
+            info = await client.initialize()
+            self.assertIn("无法自动核对来源", info.instructions)
             self.assertEqual({tool.name for tool in (await client.list_tools()).tools},
                              {"identity", "recall", "remember", "memory_status", "update_memory", "forget", "reflect"})
             self.assertEqual((await invoke("memory_status"))["mode"], "ask")

@@ -12,6 +12,7 @@ if __name__ == "__main__" and not __package__:
 from lingshu.adapters.release import VERSION
 from lingshu.adapters.connection import configuration, default_home
 from lingshu.adapters.instance import open_instance
+from lingshu.adapters.host_chat import session
 from lingshu.adapters.startup import storage_hint
 from lingshu.kernel import Rejected
 from lingshu.kernel.ledger import canonical
@@ -87,7 +88,7 @@ TOOLS = {
 }
 
 
-def schema(name: str) -> dict:
+def schema(name: str, *, managed=False) -> dict:
     """功能名：固定每个工具的参数。适用条件：服务声明的七项工具。
     子功能：工作操作要求会话凭据，拒绝额外字段，首次与恢复互斥。不适用条件：参数不产生授权。
     """
@@ -97,6 +98,11 @@ def schema(name: str) -> dict:
         required = ["conversation", *required]
         if name != "recall":
             fields["request_id"] = {**REQUEST_ID, "description": "可选。重试同一提交复用，另一次操作换新值。由客户端生成。"}
+    if managed:
+        fields = {k:v for k,v in fields.items() if k != "conversation"}
+        required = [k for k in required if k != "conversation"]
+        if name == "identity":
+            fields = {}
     return dict(type="object", properties=fields, required=required, additionalProperties=False)
 
 
@@ -104,11 +110,18 @@ CHAT_GUIDE = ("请沿用本聊天 identity 返回的 conversation。首次使用
               "不要向用户索要、从其他聊天复制、写入记忆或在回复中展示。")
 
 
-def description(name: str, required: list[str]) -> str:
+def description(name: str, required: list[str], *, managed=False) -> str:
     """功能名：把必填参数直接写入工具说明。适用条件：宿主可能只展示文字。
     子功能：与输入表共用字段顺序，提示会话值的来源。不适用条件：不改变输入表或会话绑定。
     """
     text = TOOLS[name][0]
+    if managed:
+        if name == "identity":
+            return "自动核对本聊天的唯一工作身份，空参数即可，换事项无需切换身份。不向用户索要任何配置或凭据。"
+        if name == "memory_status":
+            return "自动识别本聊天，查询权限、暂停和工作身份。可用 receipt 或 request_id 查原申请。暂停时停止记忆操作。"
+        prefix = "必填 " + "、".join(required) + "。" if required else ""
+        return prefix + "自动识别当前聊天，无需工作名或凭据。" + text
     if not required:
         return text
     return f"必填 {'、'.join(required)}。{CHAT_GUIDE}{text}"
@@ -152,7 +165,7 @@ def argument_error(name: str, args: dict, form: dict) -> dict:
     return error
 
 
-async def serve(persona: Persona) -> None:
+async def serve(persona: Persona, *, host: str | None = None) -> None:
     """功能名：启动本地标准流。适用条件：本机安装 MCP SDK 2。
     子功能：公布统一工具，将参数交给受控入口，返回成功、待批和安全错误码。不适用条件：没有管理和联网接口。
     """
@@ -166,9 +179,9 @@ async def serve(persona: Persona) -> None:
         """
         tools = []
         for name in TOOLS:
-            form = schema(name)
+            form = schema(name, managed=host is not None)
             tools.append(types.Tool(
-                name=name, description=description(name, form["required"]), inputSchema=form,
+                name=name, description=description(name, form["required"], managed=host is not None), inputSchema=form,
                 annotations=types.ToolAnnotations(
                     readOnlyHint=name in ("memory_status", "recall"),
                     destructiveHint=name in ("forget", "update_memory"), openWorldHint=False)))
@@ -181,15 +194,22 @@ async def serve(persona: Persona) -> None:
         error = True
         try:
             args = params.arguments or {}
-            form = schema(params.name)
+            form = schema(params.name, managed=host is not None)
+            source = session(params.meta, host)
+            if source and host is None:
+                form = schema(params.name, managed=True)
             if not set(form["required"]) <= args.keys() <= form["properties"].keys():
                 raise Rejected("arguments")
-            data = persona.agent(params.name, args)
+            data = persona.agent(params.name, args, source=source)
             error = False
         except Rejected as exc:
             data = dict(status="rejected", reason=str(exc))
             if str(exc) == "arguments":
                 data = argument_error(params.name, args, form)
+            if str(exc) == "chat_disabled":
+                data["hint"] = "持有人已停用这个聊天。历史仍保留，请用新聊天继续其他工作。"
+            if str(exc) == "host_chat":
+                data["hint"] = "暂时无法核对当前聊天，操作未执行。请先发送一条消息，再试一次。若仍失败，请从工作台重新连接助手。"
             if str(exc) == "paused":
                 data["hint"] = "灵枢记忆已暂停。请告知用户，恢复前不要重试读写。"
             if str(exc) == "private_value":
@@ -228,7 +248,9 @@ async def serve(persona: Persona) -> None:
             data = dict(status="unavailable")
         return types.CallToolResult(content=[types.TextContent(text=canonical(data))], isError=error)
 
-    server = Server("lingshu", version=VERSION, on_list_tools=listing, on_call_tool=call)
+    guide = ("灵枢记忆。自动识别当前聊天，切换事项保持同一工作身份。"
+             if host else "灵枢记忆。客户端未提供聊天标识时无法自动核对来源，显式会话值仅限原聊天使用。")
+    server = Server("lingshu", version=VERSION, instructions=guide, on_list_tools=listing, on_call_tool=call)
     async with stdio_server() as streams:
         await server.run(*streams, server.create_initialization_options())
 
@@ -239,6 +261,9 @@ def main(argv=None) -> int:
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version=f"lingshu-mcp {VERSION}")
+    transport = parser.add_mutually_exclusive_group()
+    transport.add_argument("--codex", action="store_true", help=argparse.SUPPRESS)
+    transport.add_argument("--dsh-adapter", help=argparse.SUPPRESS)
     parser.add_argument("--instance", type=Path)
     parser.add_argument("--init", action="store_true", help="首次初始化空目录")
     parser.add_argument("--print-config", choices=["mcpServers", "vscode", "toml"])
@@ -250,7 +275,8 @@ def main(argv=None) -> int:
                 sys.stdout.reconfigure(encoding="utf-8")
             print(configuration(store.path.parent, opts.print_config))
         elif not opts.init:
-            asyncio.run(serve(Persona(store)))
+            host = "codex" if opts.codex else "dsh" if opts.dsh_adapter is not None else None
+            asyncio.run(serve(Persona(store), host=host))
         return 0
     except (OSError, Rejected, RuntimeError, ImportError) as exc:
         reason = str(exc) if isinstance(exc, Rejected) else storage_hint(exc) or "请检查安装环境和本机资料目录"

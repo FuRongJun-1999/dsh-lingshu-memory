@@ -83,7 +83,13 @@ def _row(entry):
     """功能名：生成 DSH 插件行。适用条件：现有标准命令与参数。
     子功能：固定服务名和传输方式。不适用条件：不生成其他插件、权限或凭据。
     """
-    return {"insert": [dict(id=ROW, name=CLIENT, config=dict(serverName="lingshu", transport="stdio", **entry))]}
+    args = entry.get("args")
+    name = CLIENT
+    if isinstance(args, list) and len(args) >= 4 and args[-4] == "--dsh-adapter":
+        name = args[-3]
+        _require(isinstance(name, str) and name.startswith("file:///")
+                 and name.endswith("/dsh_chat.mjs") and not any(c in name for c in "?#\\"))
+    return {"insert": [dict(id=ROW, name=name, config=dict(serverName="lingshu", transport="stdio", **entry))]}
 
 
 def _parse(host, text):

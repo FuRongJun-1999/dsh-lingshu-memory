@@ -80,12 +80,13 @@ def web_page(cli, env, folder, browser, *, restart=False):
             assert not alive, "DSH test process still running"
 
 
-def submit(page, prompt, host):
+def submit(page, prompt, host, *, new_chat=True):
     """功能名：实际发送合成会话。适用条件：工具端为解压程序，应答仅来自固定脚本。
     子功能：新建聊天、等待工具结果并核对网页最终输出。不适用条件：不评价自然语言理解。
     """
-    page.get_by_role("button", name="新建会话", exact=True).last.click()
-    page.get_by_role("textbox", name=re.compile("^描述你")).fill(prompt)
+    if new_chat:
+        page.get_by_role("button", name="新建会话", exact=True).last.click()
+    page.get_by_role("textbox", name=re.compile("^描述你" if new_chat else "^(发消息|发送消息)")).fill(prompt)
     page.get_by_role("button", name="发送消息", exact=True).click()
     # 等待协议应答时仍要给页面的资源请求和路由事件分派时间。
     deadline = monotonic() + 45

@@ -89,7 +89,8 @@ def job_choices(db):
     """
     return db.execute("SELECT j.id,j.normalized,j.name,MIN(c.created) FROM jobs j "
                       "LEFT JOIN conversations c ON j.id=c.job "
-                      "WHERE c.id IS NOT NULL OR j.id IN (SELECT job FROM requests) "
+                      "WHERE (c.id IS NOT NULL OR j.id IN (SELECT job FROM requests)) "
+                      "AND NOT EXISTS (SELECT 1 FROM conversations h WHERE h.job=j.id AND h.reason='host') "
                       "GROUP BY j.id ORDER BY MIN(c.created) DESC")
 
 
@@ -184,6 +185,8 @@ def correct_job(store, sid: str, task: str | None = None, expected: str | None =
     check(type(sid) is str and re.fullmatch("[0-9a-f]{64}", sid) and type(expected) is str, "arguments")
     with catalog(store, write=True) as db:
         check((task is None) != (target is None), "arguments")
+        check(not db.execute("SELECT 1 FROM conversations WHERE id=? AND reason='host'", (sid,)).fetchone(),
+              "host_chat")
         if target is not None:
             check(type(target) is str and target != expected, "arguments")
             selected = next((name for key, _, name, _ in job_choices(db) if key == target), None)

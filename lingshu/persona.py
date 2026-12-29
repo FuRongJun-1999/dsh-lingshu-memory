@@ -8,6 +8,7 @@ from .adapters.assistant import setup
 from .adapters.connection import configuration
 from .adapters.identities import Context, chat_code, contains_handle, correct_job, identity, job_choices, resolve, revoke
 from .adapters.instance import catalog
+from .adapters.host_chat import HostChat, bound, unbound
 from .kernel import Change, Engine, Horizon, Note, Rejected
 from .kernel.ledger import canonical, digest, loads
 from .kernel.model import check, key, text
@@ -274,7 +275,7 @@ class Persona:
             readers = builtins("related", _whole_words=True).subset(names)
             self.engine = Engine(self.store, self.store.scope, readers)
 
-    def agent(self, tool: str, args: dict) -> dict:
+    def agent(self, tool: str, args: dict, *, source: HostChat | None = None) -> dict:
         """功能名：分派 AI 工具。适用条件：标准 MCP 已解析参数。
         子功能：分离身份与检索，持锁读取实时开关，所有变更先固化草稿，再决定是否直接提交。
         不适用条件：禁止模型自批、读待办、切换模式或自行指定归属工作。
@@ -283,7 +284,19 @@ class Persona:
         with self.store.lock:
             if tool != "memory_status":
                 self._sync()
-            return self._dispatch(tool, args)
+            if source is None:
+                unbound(self.store, args.get("conversation"))
+                return self._dispatch(tool, args)
+            if tool == "memory_status" and self.settings()[0]:
+                return self._status({})
+            check("conversation" not in args, "host_chat")
+            check(tool in (*WRITES, "identity", "recall", "memory_status"), "operation")
+            who, handle, fresh = bound(self.store, source)
+            if tool == "identity":
+                check(set(args) <= {"task", "resume"}, "arguments")
+                return dict(task=who.name, chat_code=chat_code(who.sid), new_conversation=fresh,
+                            reason="host", hint="已按当前聊天自动识别。切换事项请继续使用当前工作身份。")
+            return self._dispatch(tool, dict(args, conversation=handle))
 
     def _dispatch(self, tool, args):
         """功能名：执行一次请求。适用条件：已同步持久开关并持有文件锁。

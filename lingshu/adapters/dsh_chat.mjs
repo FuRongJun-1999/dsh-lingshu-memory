@@ -1,0 +1,153 @@
+// 灵枢七工具的 DSH 适配。MCP 服务不依赖 DSH。依赖从宿主入口解析，绝不从聊天工作区加载。
+import { createHash } from "node:crypto"
+import { createRequire } from "node:module"
+import { isAbsolute } from "node:path"
+import { pathToFileURL } from "node:url"
+
+export const inject = ["tools"]
+export const name = "lingshu-chat"
+const methods = new Set(["memory_status", "identity", "recall", "remember", "update_memory", "reflect", "forget"])
+const injected = /^<(?:system-reminder|user-reminder|system|reminder|environment_context|local-command-stdout|command-name)>/
+const memo = new WeakMap()
+
+/** 功能名：计算会话核对摘要。适用条件：已选定固定次序的原始字段。
+ * 子功能：按 UTF-8 编码区分字段边界。不适用条件：不充当认证、签名或允许跨会话使用的凭据。
+ */
+function digest(fields) {
+  return createHash("sha256").update(JSON.stringify(fields)).digest("hex")
+}
+
+/** 功能名：识别第一条真实输入。适用条件：DSH 的原生顺序事件。
+ * 子功能：沿用 s5 的文本块、来源、转发和注入排除规则。不适用条件：不猜测无文本事件的含义。
+ */
+export function firstText(event) {
+  if (event?.type !== "user/message") return
+  const {source, content} = event.data ?? {}
+  if (source != null && (typeof source !== "object" || Array.isArray(source)
+      || (source.kind ?? "user") !== "user" || source.form === "relay")) return
+  const text = Array.isArray(content)
+    ? content.filter(b => b?.type === "text" && typeof b.text === "string" && b.text).map(b => b.text).join("\n")
+    : content
+  if (typeof text === "string" && text.trim() && !injected.test(text.trimStart())) return text
+}
+
+/** 功能名：从会话头和前缀恢复绑定。适用条件：执行上下文提供宿主持久化标识和完整的自有事件起点。
+ * 子功能：校验初始身份、工作区、创建时间与首句，单独核对宿主编号，排除分叉继承段。
+ * 不适用条件：不读取用户文件、不保留路径和首句，不从当前标题或中途消息补造缺失前缀。
+ */
+export function sessionProof(session) {
+  const header = session?.header
+  const id = session?.id
+  if (!header || typeof id !== "string" || !id.trim() || id === "*"
+      || (header.id !== id && header.id !== "session-" + id)
+      || !Number.isSafeInteger(header.createdAt) || header.createdAt < 1e12
+      || typeof header.cwd !== "string" || !header.cwd.trim()) return
+  const start = session.inheritedEventCount ?? 0
+  if (!Number.isSafeInteger(start) || start < 0 || (header.parentSession && !("inheritedEventCount" in session))) return
+  const unit = header.agentPreset ?? "agent"
+  if (typeof unit !== "string" || !unit.trim()) return
+  const key = digest(["dsh", header.id])
+  const workspace = header.cwd.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") || header.cwd
+  const fields = ["dsh", unit.trim().toLowerCase(), workspace, Math.floor(header.createdAt / 1000)]
+  const base = digest([key, header.cwd, header.createdAt, fields, start])
+  const previous = memo.get(session)
+  if (previous) return previous.base === base ? previous.value : undefined
+  const events = session.snapshotEvents?.() ?? session.ownEvents?.()
+  if (!Array.isArray(events)) return
+  let seq = start
+  for (const row of events) {
+    if (row?.seq < start) continue
+    if (row?.seq !== seq++) return
+    const text = firstText(row)
+    if (text === undefined) continue
+    const first = [...text].slice(0, 1024).join("")
+    const value = Object.freeze({key, anchor: digest([base, ...fields, first])})
+    memo.set(session, {base, value})
+    return value
+  }
+}
+
+/** 功能名：接入已安装的 DSH。适用条件：工作台产生的同机标准流服务。
+ * 子功能：复用宿主 SDK、进程环境清理、工具转换和提示注册，转发每次真实调用的会话来源。
+ * 不适用条件：不替其他服务注册工具，不改写 DSH 文件，不从模型参数取得聊天标识。
+ */
+export async function apply(ctx, config) {
+  if (!isAbsolute(process.argv[1]) || !isAbsolute(config.command)
+      || config.serverName !== "lingshu" || config.transport !== "stdio") throw new Error("请从灵枢工作台修复 DSH 连接")
+  const load = createRequire(process.argv[1])
+  const {Client} = load("@modelcontextprotocol/client")
+  const {StdioClientTransport} = load("@modelcontextprotocol/client/stdio")
+  const {createMcpToolDefinition} = await import(pathToFileURL(load.resolve("@deepseek-ai/dsh-mcp-client")))
+  const {scrubbedParentEnv} = await import(pathToFileURL(load.resolve("@deepseek-ai/dsh-subprocess")))
+  let closed = false
+  let active, opening
+  let instructions = ""
+  let pending
+  /** 功能名：建立一次标准连接。适用条件：宿主刚启动或上次连接已关闭。
+   * 子功能：完整核对七个工具后再交付，关闭后清空旧提示。不适用条件：不重放未确定结果的写调用。
+   */
+  async function start() {
+    const client = new Client({name:"lingshu-dsh", version:"1.1.0"})
+    pending = client
+    client.onclose = () => {
+      if (active?.client === client) {
+        active = undefined
+        instructions = ""
+      }
+    }
+    try {
+      const transport = new StdioClientTransport({
+        command: config.command, args: config.args, stderr:"ignore", env:scrubbedParentEnv(),
+      })
+      await client.connect(transport, {timeout:15000})
+      const {tools} = await client.listTools()
+      if (closed || tools.length !== methods.size || tools.some(t => !methods.has(t.name))
+          || new Set(tools.map(t => t.name)).size !== methods.size) throw new Error("请从灵枢工作台重新连接")
+      instructions = client.getInstructions() ?? ""
+      active = {client, tools}
+      return active
+    } catch (error) {
+      await client.close().catch(() => {})
+      throw error
+    } finally {
+      pending = undefined
+    }
+  }
+  /** 功能名：共用同一连接。适用条件：宿主存活且已加载该插件。
+   * 子功能：等待进行中的握手，下一次调用自动尝试恢复。不适用条件：宿主已要求关闭时禁止重启。
+   */
+  async function connect() {
+    if (closed) throw new Error("灵枢已断开")
+    if (active) return active
+    opening ??= start().finally(() => { opening = undefined })
+    return opening
+  }
+  ctx.effect(() => async () => {
+    closed = true
+    instructions = ""
+    await (active?.client ?? pending)?.close()
+  }, "lingshu.close")
+  const {tools} = await connect()
+  ctx.inject(["systemPrompt"], inner => {
+    inner.systemPrompt.section({
+      name:"mcp:lingshu", order:inner.systemPrompt.getSectionOrder("MCP_SERVERS"),
+      interpolate:false, text:() => instructions, replacement:"此前的灵枢服务说明已停用。",
+    })
+  })
+  for (const tool of tools) {
+    ctx.tools.register(createMcpToolDefinition(ctx, {
+      name:"mcp__lingshu__" + tool.name, rawName:tool.name,
+      description:tool.description, inputSchema:tool.inputSchema,
+      /** 功能名：转发一次调用。适用条件：来自 DSH 工具执行器。
+       * 子功能：在模型参数之外交付摘要并保留取消信号。不适用条件：识别不足时不代填其他聊天资料。
+       */
+      async call(args, execution) {
+        const proof = sessionProof(execution.agent?.session)
+        const {client} = await connect()
+        return client.callTool({
+          name:tool.name, arguments:args, _meta:proof ? {"lingshu/session":proof} : {},
+        }, undefined, {signal:execution.signal})
+      },
+    }))
+  }
+}

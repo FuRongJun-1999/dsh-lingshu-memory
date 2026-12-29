@@ -29,7 +29,8 @@ info = VSVersionInfo(ffi=FixedFileInfo(filevers=number, prodvers=number, fileTyp
     VarFileInfo([VarStruct("Translation", [2052, 1200])])])
 a = Analysis([str(root / "scripts" / "windows_trial.py")], pathex=[str(root)],
              datas=[(str(root / "lingshu" / "studio" / ext), "lingshu/studio")
-                    for ext in ("*.js", "*.css", "*.html")])
+                    for ext in ("*.js", "*.css", "*.html")] + [
+                 (str(root / "lingshu/adapters/dsh_chat.mjs"), "lingshu/adapters")])
 pyz = PYZ(a.pure)
 gui = EXE(pyz, a.scripts, [], exclude_binaries=True, name="灵枢", version=info, console=False, upx=False)
 stdio = EXE(pyz, a.scripts, [], exclude_binaries=True, name="lingshu-mcp", version=info, console=True, upx=False)

@@ -29,7 +29,7 @@ def build(bundle: Path, output: Path) -> None:
     with TemporaryDirectory() as tmp:
         boot = Path(tmp) / "run_qa.py"
         boot.write_text(f"from scripts.windows_qa import main\nraise SystemExit(main({source!r}))\n", encoding="utf8")
-        assets = []
+        assets = ["--add-data", str(ROOT / "lingshu/adapters/dsh_chat.mjs") + os.pathsep + "lingshu/adapters"]
         for ext in ("*.js", "*.css", "*.html"):
             assets.extend(["--add-data", str(ROOT / "lingshu/studio" / ext) + os.pathsep + "lingshu/studio"])
         subprocess.run([sys.executable, "-B", "-X", "utf8", "-m", "PyInstaller",

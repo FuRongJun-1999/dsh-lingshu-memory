@@ -194,7 +194,10 @@ def _apply(path, host, action, stamp, root, entry):
         if action != "connect":
             return {"state": "available"}
     elif not doc.managed:
-        return {"state": "existing" if doc.entry == entry else "conflict"}
+        same = doc.entry == entry
+        if host == "codex" and not same:
+            same = doc.entry == json.loads(configuration(root))["mcpServers"]["lingshu"]
+        return {"state": "existing" if same else "conflict"}
     else:
         token = _stamp(str(path), old, entry)
         state = "ready" if doc.entry == entry else "elsewhere"
@@ -388,6 +391,12 @@ def setup(root: Path, data: dict) -> dict:
     try:
         paths = _targets(host, root)
         entry = json.loads(configuration(root))["mcpServers"]["lingshu"]
+        if host == "dsh":
+            adapter = Path(__file__).with_name("dsh_chat.mjs").resolve()
+            check(adapter.is_file() and not adapter.anchor.startswith(("//", "\\\\")), "missing_runtime")
+            entry["args"][-2:-2] = ["--dsh-adapter", adapter.as_uri()]
+        else:
+            entry["args"][-2:-2] = ["--codex"]
         path = next(iter(paths))
         if action == "status":
             if paths[path]:
