@@ -56,6 +56,10 @@ def read_sample(call, original):
         "合成乙",
         original["records"][8],
     ), plan
+    assert [(s["day"], s["time"], s["edition"]) for s in plan["schedule_history"]] == [
+        ("2032-03-05", "10:30", original["records"][7]),
+        ("2032-03-07", "10:30", original["records"][8]),
+    ], plan["schedule_history"]
     people = [detail(call, p) for p in original["people"]]
     text = json.dumps(people, ensure_ascii=False)
     assert all(

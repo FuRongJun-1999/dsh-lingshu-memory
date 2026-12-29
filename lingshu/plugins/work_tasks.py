@@ -5,6 +5,7 @@ from __future__ import annotations
 from ..kernel.ledger import digest
 from ..kernel.model import check
 from . import planner, planning_rules as rules
+from .catalog_records import decode
 from .work_view import Tree
 
 STATES = {
@@ -349,6 +350,43 @@ class Agenda:
                 ]
             )
 
+    def schedule_history(self, ident):
+        """功能名：按原编号还原排期变化。适用条件：打开一项仍有排期的任务。
+        子功能：逐版核对可读性，只返回时间、经办人、版本和来源标记。不适用条件：展示已撤回、私有或其他任务的依据。
+        """
+        d = self.d
+        note = self.notes[ident]
+        current = self.native.plans.get(note.id)
+        if not current or not self.control(current[0].note.id):
+            return []
+        history = []
+        root = d.roots[current[0].note.id]
+        for row in d.control_versions.get(root, ()):
+            n = row.note
+            if (
+                n.kind != planner.KIND
+                or n.part != note.part
+                or row.archived
+                or row.state not in ("superseded", "live")
+                or not d.allows(n.id, d.cross)
+            ):
+                continue
+            change = decode(d.view.scope, row)
+            if change.get("target") != note.id:
+                continue
+            settings = rules.settings(change["settings"])
+            history.append(
+                dict(
+                    edition=n.id,
+                    at=row.known.isoformat(),
+                    author=d.assigned[n.id].marker(),
+                    day=settings["day"],
+                    time=settings["time"],
+                    owner=settings["owner"],
+                )
+            )
+        return history
+
     def timeline(self, ident):
         """功能名：还原单一任务的正式历程。适用条件：已通过当前版本读权检查。
         子功能：按生效顺序展示各次进展、操作者、时间、状态和简要节点。不适用条件：不返回未获确认或改掉的草稿。
@@ -389,7 +427,9 @@ class Agenda:
             data.update(part="plan")
             if params.get("target"):
                 data.update(
-                    history=self.timeline(ident), content=self.notes[ident].body
+                    history=self.timeline(ident),
+                    schedule_history=self.schedule_history(ident),
+                    content=self.notes[ident].body,
                 )
             cards.append(data)
         return dict(

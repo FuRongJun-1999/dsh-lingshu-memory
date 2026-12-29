@@ -169,6 +169,77 @@ def repeat_steps(shell, click, full: Path) -> None:
         raise ValueError("未能找回上次的完整副本")
 
 
+def isolated_renewal() -> int:
+    """功能名：逐步点击单人格升级界面。适用条件：只含合成资料的独立工作区。
+    子功能：测试首次选择、取消、重开、回退和再次选择。不适用条件：任意目录、真实审批或发布程序。
+    """
+    import tkinter as tk
+    from tkinter import messagebox
+
+    with trial_home("灵枢 单人格联验 ") as tmp, patch.dict(os.environ, {
+        "LOCALAPPDATA": tmp, "USERPROFILE": tmp, "HOME": tmp,
+        "DSH_HOME": str(Path(tmp)/".dsh"), "CODEX_HOME": str(Path(tmp)/".codex"),
+    }):
+        root = tk.Tk()
+        root.withdraw()
+        shell = desktop.Launcher(root)
+        print(json.dumps(tmp), flush=True)
+        selected = []
+        labels = []
+        choices = {"view": "单独查看新版完整副本", "old": "仅升级旧版副本",
+                   "complete": "继续使用新版完整副本", "cancel": "暂不选择"}
+
+        def select():
+            """功能名：在独立窗口点选。适用条件：回退后再次使用。
+            子功能：核对两份路径、变化、按钮和取消。不适用条件：通过坐标操作桌面。
+            """
+            dialog, = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
+            try:
+                controls = dialog.winfo_children()
+                text = " ".join(w.cget("text") for w in controls if isinstance(w, tk.Label))
+                buttons = {w.cget("text"):w for w in controls if isinstance(w, tk.Button)}
+                if (set(buttons) == set(choices.values()) and "不会自动合并" in text
+                        and "complete" in text and "default" in text):
+                    labels.append(text)
+                    selected.append(action)
+                    buttons[choices[action]].invoke()
+            finally:
+                if dialog.winfo_exists():
+                    dialog.destroy()
+
+        try:
+            for line in sys.stdin:
+                action = line.strip()
+                if action == "exit":
+                    return 0
+                if action not in ("start", "deny", "stop", "undo", "back", *choices):
+                    return 2
+                expected = {"stop": "结束服务", "undo": "退回 1.0.10", "back": "退回 1.0.10"}.get(action,"开始使用")
+                buttons = [w for row in shell.area.winfo_children() for w in row.winfo_children()
+                           if isinstance(w, tk.Button) and w.cget("text") == expected]
+                if len(buttons)!=1:
+                    raise ValueError("启动器入口缺失")
+                selected.clear()
+                labels.clear()
+                with (patch.object(messagebox, "askokcancel", return_value=action not in ("deny", "undo")) as ok,
+                      patch.object(messagebox, "showinfo") as info, patch.object(messagebox, "showerror") as error,
+                      patch.object(desktop.webbrowser, "open", return_value=True)):
+                    token = root.after(0, select) if action in choices else None
+                    buttons[0].invoke()
+                    if token:
+                        root.after_cancel(token)
+                        if selected!=[action]:
+                            raise ValueError("未进入副本选择")
+                    if error.called:
+                        raise ValueError("升级未完成")
+                    print(json.dumps(dict(opened=bool(shell.url), url=shell.url, choice=labels, notice=shell.notice.cget("text"),
+                                         review=[v.kwargs.get("detail","") for v in ok.call_args_list],
+                                         notices=[v.kwargs.get("detail","") for v in info.call_args_list])), flush=True)
+            return 2
+        finally:
+            shell.close()
+
+
 def isolated_upgrade() -> int:
     """功能名：用单独冻结的启动器按钮联验旧版升级和退回。适用条件：只在本进程生成的空白测试目录操作。
     子功能：等待测试器放入旧版样本，模拟一次文件夹点选和确认，分段供真实助手核对。
@@ -359,6 +430,8 @@ def main(expected_source: str) -> int:
         try:
             if mode == "studio":
                 return isolated_studio()
+            if mode == "renewal":
+                return isolated_renewal()
             if mode == "upgrade":
                 return isolated_upgrade()
             if mode == "first":

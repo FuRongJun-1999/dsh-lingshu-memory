@@ -10,7 +10,7 @@ from pathlib import Path
 from threading import Thread
 
 from .adapters.release import VERSION
-from .adapters import quick_upgrade, transition
+from .adapters import quick_upgrade, renewal, transition
 from .adapters.connection import default_home
 from .adapters.instance import open_instance
 from .adapters.startup import storage_hint
@@ -101,12 +101,20 @@ def _message(error):
             "scope": "资料与当前实例不匹配。请检查所选目录或使用原版本打开旧资料。",
             "json": "清单损坏。请保留原件并核对备份。",
             "integrity": "账本校验未通过。请确认文件格式与完整性，再重新打开。",
-            "history_changed": "账本在核对时发生了变化。请检查原件后再打开。",
             "journal_limit": "账本超过 32 MiB，当前工作台无法打开。",
             "original_unavailable": "找不到原件或无法读取。请核对 originals 目录并从完整备份恢复。",
             "original_permissions": "原件路径或权限不符合要求。请检查目录权限与文件链接。",
             "managed_workspace": "这里是受管账户。请使用受管工作台和已签发的会话打开。",
             "migration_required": "这是旧版资料。请保留原目录，用副本预演升级。",
+            "return_newer_first": "请先打开升级后的记忆，点「退回 1.0.10」，再退回 1.0.9。",
+            "older_instance": "请先在启动窗口确认用副本升级 1.0.10。原资料未改动。",
+            "newer_instance": "这份记忆由其他版本创建，请使用创建它的版本打开。",
+            "history_changed": "资料或连接在核对时发生了变化。请关闭其他窗口，重新打开并核对。",
+            "stop_writers": "资料仍在写入。请先关闭旧版和助手后再试。",
+            "backup_changed": "原备份与升级时不同。已停止切换，请保留两份资料并核对原备份。",
+            "changed_assistant": "助手设置已变化。请先关闭助手，再从原入口打开并核对。",
+            "unavailable_assistant": "暂时无法核对助手所在的文件夹。请确认原来的磁盘可用，再从原入口重新打开。",
+            "busy_assistant": "助手设置正被使用。请关闭助手后，从原入口重新打开。",
             "upgrade_frozen": "此入口已冻结。请在旧版升级与回退中完成回退，使用已核对的完整副本。",
             "created_offline": "资料库已创建，但本机服务未启动。请稍后选择打开已有资料库。",
             "listen": "无法启动本机服务。请检查本机端口后再试。",
@@ -197,6 +205,15 @@ def _logo(tk, parent):
     return icon
 
 
+def _counts110(stats):
+    """功能名：显示切换资料范围。适用条件：已完成独立快照核对。
+    子功能：同时提示工作、历史、待批和实际权限档位。不适用条件：显示记忆正文、凭据或助手配置。
+    """
+    mode = "人类批准" if stats["mode"] == "ask" else "完全访问（普通更改无需逐条批准）"
+    return (f"{stats['editions']} 版记录、{stats['conversations']} 个会话、{stats['jobs']} 个原工作，"
+            f"待处理 {stats['pending']} 项。权限沿用{mode}。")
+
+
 class Launcher:
     def __init__(self, root):
         """功能名：建立本机启动窗口。适用条件：主线程已初始化 Tk。
@@ -211,6 +228,7 @@ class Launcher:
         self.service = LocalStudio()
         self.url = ""
         self.practice = False
+        self.original_110 = None
         names = set(font.families(root))
         self.face = next(
             (
@@ -351,7 +369,7 @@ class Launcher:
             self.button(footer, "独立默认实例", lambda: self.choose("instance")).pack(side="left", padx=6)
         self.button(footer, "其他升级选项", self.upgrade).pack(side="right")
 
-    def select_repeat(self, root: Path, complete: Path) -> str:
+    def select_repeat(self, root: Path, complete: Path, *, notice=None) -> str:
         """功能名：回退后明确选用哪一份记忆。适用条件：已发现完整副本和回退时不同。
         子功能：分别说明两份去向，提供直接打开、只升级旧版与取消。关闭窗口也算取消。
         不适用条件：不合并、不自动同步、不用回车默认同意切换。
@@ -371,15 +389,17 @@ class Launcher:
             selected = value
             dialog.destroy()
 
-        self.label(dialog, "回退后，新版完整副本有变化", 14, bold=True).pack(anchor="w")
+        self.label(dialog, notice or "回退后，新版完整副本有变化", 14, bold=True).pack(anchor="w")
         self.label(dialog, "两份记忆不会自动合并。请选一份继续使用，另一份会保留。").pack(anchor="w", pady=(6, 14))
         for key, label, hint, folder in (
-            ("complete", "打开新版完整副本", "可以看新版的记录和待批。不会带入回退后只写在旧版的内容。", complete),
+            ("complete", "继续使用新版完整副本" if notice else "打开新版完整副本", "可以看新版的记录和待批。不会带入回退后只写在旧版的内容。", complete),
             ("previous", "仅升级旧版副本", "只带入旧版里的记忆。新版独有的记录和待批仍在上面的完整副本里。", root),
         ):
             self.button(dialog, label, lambda value=key: choose(value), primary=key == "complete").pack(anchor="w")
             self.label(dialog, hint, wraplength=510, justify="left").pack(anchor="w", pady=(4, 0))
             self.label(dialog, str(folder), 10, color=MUTED, wraplength=510, justify="left").pack(anchor="w", pady=(2, 14))
+        if notice:
+            self.button(dialog, "单独查看新版完整副本", lambda: choose("view")).pack(anchor="w")
         cancel = self.button(dialog, "暂不选择", dialog.destroy)
         cancel.pack(anchor="e")
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
@@ -458,6 +478,7 @@ class Launcher:
             self.return_personal(dest, stage)
         except (OSError, ValueError, RuntimeError, Rejected, sqlite3.Error, KeyError, TypeError) as exc:
             detail = {
+                "return_newer_first": "请先打开升级后的记忆，点「退回 1.0.10」，再退回 1.0.9。",
                 "managed_workspace": "这里是受管或共用资料，请使用「其他升级选项」核对原有权限。",
                 "missing_journal": "没有找到旧版个人记忆。请选择旧版保存记忆的文件夹。",
                 "review_required": "资料有待审、重复、归属不明或属于其他版本。请先用原程序核对。",
@@ -656,6 +677,130 @@ class Launcher:
                 "请检查副本完整性、位置及停写状态。保留所有目录，若在冻结后中断，选“否”继续回退。"),
                 parent=self.root)
 
+    def _choose_110(self, root):
+        """功能名：人确认后启用 1.0.10 的独立副本。适用条件：检测到已核实的旧版工作区。
+        子功能：预览权限、版本与连接，回退后显示两份去向。不适用条件：替人选择、在旧库直接使用新功能。
+        """
+        from tkinter import messagebox
+
+        report = renewal.preview(root)
+        chosen = "old"
+        if report["latest"]:
+            changes = ("旧版已改动" if report["old_changed"] else "旧版无改动") + "，" + (
+                "新版完整副本回退后又有改动" if report["after_return"] else
+                "新版有独立记录或设置" if report["new_changed"] else "新版无改动")
+            complete = renewal.retained(root, report)
+            answer = self.select_repeat(root, complete, notice=changes)
+            if answer == "cancel":
+                self.menu()
+                return None
+            if answer == "view":
+                if not messagebox.askokcancel(
+                        TITLE, "单独打开保留的新版完整副本？",
+                        detail="只打开这份副本，可查看和写入。不会更换原入口，也不会同步到旧版。", parent=self.root):
+                    self.menu()
+                    return None
+                return complete
+            chosen = "complete" if answer == "complete" else "old"
+        summary = report["latest" if chosen == "complete" else "old"]
+        names = {"dsh": "DSH", "codex": "Codex"}
+        keep = "、".join(names[x["host"]] for x in report["links"]["moves"])
+        connections = ("将一起切换已连接的 " + keep + "，完成后请重开助手。" if keep else
+                       "可在工作台点选连接助手。")
+        if report["links"]["held"]:
+            connections += "其他人格、自行设置或无法核对的连接保持原样。"
+        prompt = "使用新版完整副本继续？" if chosen == "complete" else "保留 1.0.10 原件，用副本升级？"
+        if not messagebox.askokcancel(TITLE, prompt, detail=(
+                _counts110(summary) + "\n\n请先关闭旧版和助手。会在原目录旁保留旧版备份和新版副本。"
+                "新版启用期间，旧版将暂停写入。可在启动窗口点「退回 1.0.10」。\n"
+                + connections + "\n原目录\n" + str(root)), parent=self.root):
+            self.menu()
+            return None
+        active, results = renewal.activate(root, report, source=chosen)
+        self._switched_110(root, results)
+        return active
+
+    def _switched_110(self, root, results):
+        """功能名：说明迁移后的接入边界。适用条件：工作区副本已独立启用。
+        子功能：对无法核对的助手给出可见的接入入口。不适用条件：无依据报告接入成功。
+        """
+        from tkinter import messagebox
+
+        self.original_110 = root
+        if results["left"]:
+            messagebox.showinfo(
+                TITLE, "有些助手设置保持原样", parent=self.root,
+                detail="其他人格、自行配置或暂时无法核对的连接没有替换。如需接入，"
+                       "请在工作台打开「连接 AI」，核对助手名称后点选连接或修复。")
+
+    def _open_110(self, root):
+        """功能名：找到已启用的副本。适用条件：从默认入口或点选文件夹进入。
+        子功能：重启自动恢复，切换中断时续办，保留回退按钮。不适用条件：跨实例自动迁入。
+        """
+        from tkinter import messagebox
+
+        current = renewal.status(root)
+        if not current:
+            self.original_110 = renewal.origin(root)
+            return root
+        phase, dest = current
+        if phase == "returning":
+            self._return_110(root, resume=True)
+            return None
+        if phase == "activating":
+            if not messagebox.askokcancel(TITLE, "继续上次已确认的升级？",
+                    detail="旧版已停写。将核对备份、接续助手并打开新版副本。", parent=self.root):
+                self.menu()
+                return None
+            active, result = renewal.resume(root)
+            self._switched_110(root, result)
+            return active
+        self.original_110 = root
+        return dest / "instance"
+
+    def _return_110(self, root, *, resume=False):
+        """功能名：从启动器退回 1.0.10。适用条件：本人选择当前已升级的实例。
+        子功能：核对两份资料和连接，确认后停止新版并保留完整副本。不适用条件：把新功能降级写入旧库。
+        """
+        from tkinter import messagebox
+
+        try:
+            if resume:
+                if not messagebox.askokcancel(TITLE, "继续完成已确认的回退？",
+                        detail="将核对完整副本与连接，成功后旧版才能重新使用。", parent=self.root):
+                    self.menu()
+                    return
+            else:
+                review = renewal.rollback_preview(root)
+                if not messagebox.askokcancel(TITLE, "退回 1.0.10，并保留新版完整副本？", parent=self.root,
+                        detail="旧版将恢复到升级时，" + _counts110(review["old"]) +
+                               "\n\n新版完整副本保留" + _counts110(review["latest"]) +
+                               "\n所有新版改动、待批和设置只留在新版。请先关闭助手。"
+                               "将尝试恢复原来的连接，断开只属于新版的连接。\n" + review["complete"]):
+                    return
+                self.stop()
+            try:
+                result = renewal.finish(root) if resume else renewal.rollback(root, review)
+            except quick_upgrade.MissingAssistants as notice:
+                absent = "\n".join(f"{host} · {folder}" for host, folder, _ in notice.targets)
+                if not messagebox.askyesno(TITLE, "确认这些助手位置已删除？", default="no", parent=self.root,
+                        detail=absent + "\n无法核实这些位置的连接。如果只是临时离线或改名，请选「否」，"
+                                        "恢复原位置后重新打开这份记忆继续。"):
+                    self.menu()
+                    return
+                result = renewal.finish(root, confirmed_missing=notice.targets)
+            complete, links, checked = result
+            info = "已核对本次管理的连接。" if checked else "只核对了能找到的助手，未找到的位置可能仍有连接。"
+            if links["left"]:
+                info += "部分旧版连接未恢复。可在原工作台核对后点选连接。"
+            self.menu()
+            messagebox.showinfo(TITLE, "已退回 1.0.10。请打开原来的 1.0.10 程序。", parent=self.root,
+                detail=f"{info}请重开助手。再次打开新版时可以选择继续哪份记忆。\n旧版原件\n{root}\n新版完整副本\n{complete}")
+        except (OSError, RuntimeError, Rejected, ValueError, KeyError, TypeError) as exc:
+            if not self.url:
+                self.menu()
+            self.notice.configure(text=_message(exc), fg=RED)
+
     def choose(self, mode):
         """功能名：选择练习或本机文件库。
         适用条件：在桌面启动窗口选择资料范围。
@@ -716,9 +861,24 @@ class Launcher:
                 return
         self.notice.configure(text="正在准备本机工作台…", fg=MUTED)
         self.root.update_idletasks()
+        self.original_110 = None
         try:
-            self.url = self.service.start(mode, folder)
-        except (OSError, RuntimeError, Rejected) as exc:
+            if folder and mode in ("instance", "open_instance") and Path(folder).is_dir():
+                candidate = self._open_110(Path(folder))
+                if candidate is None:
+                    return
+                folder = str(candidate)
+            try:
+                self.url = self.service.start(mode, folder)
+            except Rejected as reason:
+                if mode not in ("instance", "open_instance") or str(reason) != "older_instance":
+                    raise
+                candidate = self._choose_110(Path(folder))
+                if candidate is None:
+                    return
+                folder = str(candidate)
+                self.url = self.service.start("open_instance", folder)
+        except (OSError, RuntimeError, Rejected, ValueError, KeyError, TypeError) as exc:
             if manual_open and str(exc) == "migration_required" and messagebox.askyesno(
                 TITLE, "检测到旧版资料。沿用旧版工作台打开？不会转换资料或接入新 MCP。", parent=self.root
             ):
@@ -772,6 +932,8 @@ class Launcher:
         self.button(actions, "在浏览器中打开", self.browse, primary=True).pack(
             side="left"
         )
+        if self.original_110:
+            self.button(actions, "退回 1.0.10", lambda: self._return_110(self.original_110)).pack(side="left", padx=8)
         self.button(actions, "结束服务", self.stop).pack(side="right")
 
     def field(self, box, value):

@@ -62,7 +62,7 @@ def qa_command(exe: Path, mode: str) -> list[str]:
     """
     driver = Path(os.environ.get("LINGSHU_QA_DRIVER", ""))
     bundle = Path(exe).resolve(strict=True).parent
-    if (mode not in {"first", "studio", "upgrade"} or not driver.is_absolute()
+    if (mode not in {"first", "studio", "upgrade", "renewal"} or not driver.is_absolute()
             or driver.name != "lingshu-qa.exe" or not driver.is_file()
             or driver.resolve().is_relative_to(bundle)):
         raise ValueError("请先单独构建验收程序，并在测试进程指定 LINGSHU_QA_DRIVER")

@@ -22,12 +22,16 @@ function amount(p){
  * 子功能：显示本次和以前进展，区分合并上报的小步骤。不适用条件：不拿修改时间冒充完成时间。
  */
 function timeline(row){
-  return row.history.length?`<details class="tk-log" data-tk-log><summary>进展历史 · ${row.history.length} 次保存</summary>
+  const dates=row.schedule_history||[];
+  const changes=dates.length?`<details class="tk-log" data-tk-dates><summary>排期历史 · ${dates.length} 次保存</summary>
+    ${[...dates].reverse().map(v=>`<div><small>${h(new Date(v.at).toLocaleString())} · ${h(v.author)}</small>
+      <p>${h(v.day||'未排日期')} ${h(v.time||'')}　${h(v.owner||'未指定经办人')}</p></div>`).join('')}</details>`:'';
+  return changes+(row.history.length?`<details class="tk-log" data-tk-log><summary>进展历史 · ${row.history.length} 次保存</summary>
     ${[...row.history].reverse().map(v=>`<div><small>${h(new Date(v.at).toLocaleString())} · ${h(v.author)} · ${states[v.state]}</small>
         <p>${h(v.note||v.reason)}　${h(amount(v.progress))}</p>
         ${v.next?`<p>下一步　${h(v.next)}</p>`:''}
         ${v.steps.map(s=>`<small>${h(new Date(s.at).toLocaleString())} · ${h(s.note||states[s.state]||'阶段更新')} ${h(s.done??'')}</small>`).join('')}</div>`).join('')}</details>`
-        :'<p>保留原有日历记录，还没有单独上报进度。</p>';
+        :'<p>还没有单独上报进度。</p>');
 }
 
 /** 功能名：展示当前任务和阶段。适用条件：本机工作台选择任务页。

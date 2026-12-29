@@ -26,7 +26,9 @@ def sample(root: Path, expected: str, action: str):
     )
     assert version("lingshu-memory") == expected and expected in ("1.0.9", "1.0.10")
     assert root.is_absolute() and root.is_relative_to(Path.cwd()) and root != Path.cwd()
-    assert action in ("create", "read")
+    assert action in ("create", "read") or (
+        expected == "1.0.10" and action in ("setup", "portable", "full", "ask")
+    )
     create = action == "create"
     if create:
         root.mkdir(mode=0o700)
@@ -37,6 +39,33 @@ def sample(root: Path, expected: str, action: str):
         from lingshu.adapters.instance import open_instance
 
         store = open_instance(root, create=create)
+        if action in ("setup", "portable"):
+            import os
+            from lingshu.adapters.assistant import setup
+
+            if action == "portable":
+                import hashlib
+
+                program = Path.cwd() / "lingshu-1.0.10-windows-x64" / "灵枢.exe"
+                entry = program.with_name("lingshu-mcp.exe")
+                assert (
+                    program.is_file()
+                    and hashlib.sha256(entry.read_bytes()).hexdigest()
+                    == "4cad0c89adb1c347f97200b900248f8de82bcdd5034c58605187873cbf78a4fd"
+                )
+                sys.frozen = True
+                sys.executable = str(program)
+            for host in ("dsh", "codex"):
+                assert Path(
+                    os.environ[host.upper() + "_HOME"]
+                ).resolve() == Path.cwd() / ("." + host)
+                result = setup(root, dict(host=host, action="connect"))
+                assert result["state"] == "ready", result.get("state")
+        if action in ("full", "ask"):
+            from lingshu.persona import Persona
+
+            owner = Persona(store)
+            owner.switch(action, owner.dashboard()["revision"])
     engine = Session(store).engine()
     event = "合成展览"
 

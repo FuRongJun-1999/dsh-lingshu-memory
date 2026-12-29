@@ -98,7 +98,7 @@ def options(args=None):
 
 
 @contextmanager
-def client(opts, root):
+def client(opts, root, *, entry=None):
     """功能名：连接随包适配与真实服务。适用条件：临时实例和已安装的 DSH 客户端。
     子功能：用 Cordis 和 DSH 官方工具执行器逐条调用，模拟多聊天事件，仅接收回环测试环境。不适用条件：不替代真实宿主对会话头的独立验证。
     """
@@ -110,6 +110,15 @@ def client(opts, root):
             command=str(opts.bundle / "lingshu-mcp.exe"), args=["--instance", str(root)]
         )
     config["args"][-2:-2] = ["--dsh-adapter", adapter.as_uri()]
+    if entry is not None:
+        assert entry["args"][-4:] == [
+            "--dsh-adapter",
+            adapter.as_uri(),
+            "--instance",
+            str(root),
+        ]
+        assert "--connection-file" in entry["args"]
+        config = dict(entry)
     config.update(serverName="lingshu", transport="stdio")
     with TemporaryDirectory(prefix="dsh-client-") as folder:
         env = dsh_env(Path(folder), opts.node, 0)

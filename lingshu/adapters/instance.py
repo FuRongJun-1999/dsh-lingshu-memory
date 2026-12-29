@@ -13,6 +13,8 @@ from .journal import FileStore, MAX_BYTES, _marker, check_layout
 from .journal_documents import _database
 
 PROJECT = "lingshu-persona-v1"
+FORMAT = "1.1"
+FORMAT_SCHEMA = "CREATE TABLE lingshu_format (version TEXT PRIMARY KEY)"
 SCHEMA = (
     "CREATE TABLE persona (id TEXT PRIMARY KEY, mode TEXT NOT NULL CHECK(mode IN ('ask','full')), revision INTEGER NOT NULL)",
     "CREATE TABLE jobs (id TEXT PRIMARY KEY, name TEXT NOT NULL, normalized TEXT NOT NULL UNIQUE)",
@@ -25,7 +27,7 @@ SCHEMA = (
 )
 
 
-def open_instance(directory: str | Path, *, create: bool = False) -> FileStore:
+def open_instance(directory: str | Path, *, create: bool = False, allow_legacy: bool = False) -> FileStore:
     """功能名：打开唯一人格的正式账本。适用条件：本机绝对路径，首次须指定新建。
     子功能：拒绝混用已有目录，在原 SQLite 内初始化管理表，重开时同时比对清单与人格。
     不适用条件：旧版直接接管、修复损坏表或自动重置授权。
@@ -52,8 +54,29 @@ def open_instance(directory: str | Path, *, create: bool = False) -> FileStore:
             for statement in SCHEMA:
                 db.execute(statement)
             db.execute("INSERT INTO persona VALUES(?, 'ask', 0)", (scope.owner,))
+            mark_current(db)
         check(db.execute("SELECT id FROM persona LIMIT 2").fetchall() == [(scope.owner,)], "scope")
+        if not current_format(db):
+            check(allow_legacy, "older_instance")
     return store
+
+
+def mark_current(db) -> None:
+    """功能名：标注当前实例格式。适用条件：新库或已获批准且核对过的独立副本。
+    子功能：以独立事务的一部分写入版本。不适用条件：直接标注旧版原件。
+    """
+    db.execute(FORMAT_SCHEMA)
+    db.execute("INSERT INTO lingshu_format VALUES(?)", (FORMAT,))
+
+
+def current_format(db) -> bool:
+    """功能名：核验单人格资料版本。适用条件：已校验库归属。
+    子功能：识别无版本标记的 1.0.10，拒绝未知版本。不适用条件：按文件夹名推断。
+    """
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='lingshu_format'").fetchone():
+        return False
+    check(db.execute("SELECT version FROM lingshu_format LIMIT 2").fetchall() == [(FORMAT,)], "newer_instance")
+    return True
 
 
 @contextmanager

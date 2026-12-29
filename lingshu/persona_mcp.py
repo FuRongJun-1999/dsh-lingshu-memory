@@ -10,6 +10,7 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lingshu.adapters.release import VERSION
+from lingshu.adapters import renewal
 from lingshu.adapters.assistant import linked
 from lingshu.adapters.connection import configuration, default_home
 from lingshu.adapters.instance import open_instance
@@ -528,7 +529,13 @@ def main(argv=None) -> int:
     parser.add_argument("--print-config", choices=["mcpServers", "vscode", "toml"])
     opts = parser.parse_args(argv)
     try:
-        store = open_instance((opts.instance or default_home()).absolute(), create=opts.init)
+        root = (opts.instance or default_home()).absolute()
+        if not opts.init and not opts.connection_file:
+            # 通用客户端沿用原来的人格路径。受管助手始终逐次核对实际配置。
+            selected = renewal.status(root)
+            if selected and selected[0] == "active":
+                root = selected[1] / "instance"
+        store = open_instance(root, create=opts.init)
         if opts.print_config:
             if hasattr(sys.stdout, "reconfigure"):
                 sys.stdout.reconfigure(encoding="utf-8")
@@ -539,8 +546,10 @@ def main(argv=None) -> int:
             start(store)
             asyncio.run(serve(Persona(store), host=host,connection=opts.connection_file))
         return 0
-    except (OSError, Rejected, RuntimeError, ImportError) as exc:
+    except (OSError, Rejected, RuntimeError, ImportError, KeyError, TypeError, ValueError) as exc:
         reason = str(exc) if isinstance(exc, Rejected) else storage_hint(exc) or "请检查安装环境和本机资料目录"
+        if reason == "older_instance":
+            reason = "请先打开新版灵枢工作台，确认升级 1.0.10 的副本。原资料未改动。"
         if hasattr(sys.stderr, "reconfigure") and not sys.stderr.isatty():
             sys.stderr.reconfigure(encoding="utf-8")
         print("灵枢未启动，" + reason, file=sys.stderr)

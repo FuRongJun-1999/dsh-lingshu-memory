@@ -441,6 +441,22 @@ def retire(root: Path, *, missing: list | None = None) -> dict[str, list[str]]:
     return report
 
 
+def host_entry(root: Path, host: str) -> dict:
+    """功能名：生成受管连接。适用条件：持有人点选接入或确认迁入旧连接。
+    子功能：统一选择当前程序与宿主适配入口。不适用条件：复用外部传入的启动命令。
+    """
+    check(host in ("dsh", "codex"), "arguments")
+    entry = json.loads(configuration(root))["mcpServers"]["lingshu"]
+    if host == "dsh":
+        adapter = ((Path(sys.executable).parent / "_internal/lingshu/adapters/dsh_chat.mjs")
+                   if getattr(sys, "frozen", False) else Path(__file__).with_name("dsh_chat.mjs")).resolve()
+        check(adapter.is_file() and not adapter.anchor.startswith(("//", "\\\\")), "missing_runtime")
+        entry["args"][-2:-2] = ["--dsh-adapter", adapter.as_uri()]
+    else:
+        entry["args"][-2:-2] = ["--codex"]
+    return entry
+
+
 def setup(root: Path, data: dict) -> dict:
     """功能名：从本机工作台连接助手。适用条件：已校验来源的本地交互。
     子功能：限定宿主和动作，拒绝为已冻结的实例接入，返回状态或短期确认凭据。不适用条件：不接收路径、命令、配置正文或权限选项。
@@ -462,13 +478,7 @@ def setup(root: Path, data: dict) -> dict:
     check(set(data) == keys, "arguments")
     try:
         paths = _targets(host, root)
-        entry = json.loads(configuration(root))["mcpServers"]["lingshu"]
-        if host == "dsh":
-            adapter = Path(__file__).with_name("dsh_chat.mjs").resolve()
-            check(adapter.is_file() and not adapter.anchor.startswith(("//", "\\\\")), "missing_runtime")
-            entry["args"][-2:-2] = ["--dsh-adapter", adapter.as_uri()]
-        else:
-            entry["args"][-2:-2] = ["--codex"]
+        entry = host_entry(root, host)
         path = next(iter(paths))
         if action == "status":
             if paths[path]:

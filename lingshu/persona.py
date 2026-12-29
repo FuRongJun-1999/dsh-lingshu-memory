@@ -1423,6 +1423,7 @@ class Persona:
             pending = self._cards(view)
             records = [dict(id=k, title=n.title, task=labels.get(assigned[k].job, assigned[k].name),
                             job=assigned[k].job, origin=assigned[k].original_job,
+                            chat_code=assigned[k].marker() if assigned[k].sid else None,
                             author=labels.get(assigned[k].original_job), area=assigned[k].area,
                             actor=(assigned[k].actor if assigned[k].actor!="local" else
                                    "human" if assigned[k].sid else "local"),

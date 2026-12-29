@@ -62,6 +62,8 @@ def phase(dest: Path) -> str:
             return "returned"
         return "cleanup"
     if (active / "v4-frozen.json").exists():
+        if transition._read(active / "v4-frozen.json").get("kind") == "upgrade-110":
+            return "active"
         return "frozen"
     return "active" if active.exists() else "prepared"
 
@@ -177,6 +179,32 @@ class MissingAssistants(Rejected):
         self.targets = tuple(targets)
 
 
+def detach(dest: Path, *, confirmed_missing: tuple = ()) -> bool:
+    """功能名：核实已冻结的实例接入。适用条件：持有升级锁且新版完整副本已校验。
+    子功能：兼容两种来源，保留无法访问和明确未核实的区别。不适用条件：凭程序名移除其他实例。
+    """
+    try:
+        check(assistant_targets.receipt(dest / "instance") == dest / "selected.json", "integrity")
+        registered = transition._read(dest / "selected.json")
+        missing = []
+        status = assistant.retire(dest / "instance", missing=missing)
+    except (OSError, ValueError, RuntimeError, ImportError) as exc:
+        raise Rejected("busy_assistant") from exc
+    check(isinstance(status, dict) and status.keys() == {"dsh", "codex"} and all(status.values()),
+          "busy_assistant")
+    states = {state for results in status.values() for state in results}
+    check("changed" not in states, "changed_assistant")
+    check("unavailable" not in states, "unavailable_assistant")
+    check(states <= {"removed", "absent", "other", "missing"} and
+          ("missing" in states) == bool(missing), "busy_assistant")
+    check(registered == transition._read(dest / "selected.json"), "history_changed")
+    if missing and not confirmed_missing:
+        raise MissingAssistants(missing)
+    check(tuple(missing) == confirmed_missing, "history_changed")
+    complete = not missing and "targets" in registered and not registered.get("partial")
+    return complete
+
+
 def finish(dest: Path, *, confirmed_missing: tuple = ()) -> bool:
     """功能名：完成回退。适用条件：已确认回退、完整快照与旧格式副本均已生成。
     子功能：逐端核实，原位置确已消失时要求确认且复核。未核实的位置返回假值。占用或变化保留现场。
@@ -187,26 +215,8 @@ def finish(dest: Path, *, confirmed_missing: tuple = ()) -> bool:
         check(phase(dest) == "cleanup", "selection")
         report = transition._read(dest / "return/result.json")
         check(_fingerprint(dest / "return/complete") == report["snapshot"], "backup_changed")
-        try:
-            check(assistant_targets.receipt(dest / "instance") == dest / "selected.json", "integrity")
-            registered = transition._read(dest / "selected.json")
-            missing = []
-            status = assistant.retire(dest / "instance", missing=missing)
-        except (OSError, ValueError, RuntimeError, ImportError) as exc:
-            raise Rejected("busy_assistant") from exc
-        check(isinstance(status, dict) and status.keys() == {"dsh", "codex"} and all(status.values()),
-              "busy_assistant")
-        states = {state for results in status.values() for state in results}
-        check("changed" not in states, "changed_assistant")
-        check("unavailable" not in states, "unavailable_assistant")
-        check(states <= {"removed", "absent", "other", "missing"} and
-              ("missing" in states) == bool(missing), "busy_assistant")
-        check(registered == transition._read(dest / "selected.json"), "history_changed")
-        if missing and not confirmed_missing:
-            raise MissingAssistants(missing)
-        check(tuple(missing) == confirmed_missing, "history_changed")
-        complete = not missing and "targets" in registered and not registered.get("partial")
+        complete = detach(dest, confirmed_missing=confirmed_missing)
         saved = {"detached": True} if complete else {
-            "checked": "holder_confirmed_missing" if missing else "discovered"}
+            "checked": "holder_confirmed_missing" if confirmed_missing else "discovered"}
         transition._write(dest / "return/disconnected.json", saved)
         return complete

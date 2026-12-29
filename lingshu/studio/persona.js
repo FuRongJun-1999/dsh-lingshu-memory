@@ -712,12 +712,14 @@ export async function mountPersona({main, page, api, notice, load, active}) {
     void bindAssistants(root, request, active, false);
     void profileHint(root, request, active);
   } else {
+    const legacy = conversations.filter(x=>x.reason!=='host');
     const undecided = conversations.some(item => item.reason === 'ambiguous' || item.reason === 'separate');
     root.innerHTML = `<h1>工作身份</h1><p>每个聊天自动获得一个工作身份。同一聊天能处理多个事项。换聊天接手时，告诉助手要继续什么事，它可以查阅原来的成果。</p>
-      <select aria-label="按工作筛选"><option value="">全部工作</option>${[...jobs].map(([key,name])=>`<option value="${h(key)}">${h(name)}</option>`).join('')}</select>
+      <select aria-label="按工作筛选"><option value="">全部工作</option>${[...jobs].map(([key,name])=>`<option value="${h(key)}">${h(name)}</option>`).join('')}
+        ${legacy.length?`<optgroup label="按原聊天查看">${legacy.map(x=>`<option value="chat.${h(x.chat_code)}">${h(x.label)} · ${h(x.chat_code)}</option>`).join('')}</optgroup>`:''}</select>
       <details ${undecided || conversations.some(x=>x.reason==='host') ? 'open' : ''}><summary>会话与匹配依据 · ${conversations.length}</summary>
       <p>问助手「这个聊天正在做什么工作？聊天标记是什么？」再对照下方标记。无需复制或填写凭据。</p>
-      ${conversations.some(x=>x.reason!=='host')?'<p>旧版一个窗口可能误开多个会话。只有旧版会话支持纠正，调整只影响以后的记录。</p>':''}
+      ${conversations.some(x=>x.reason!=='host')?'<p>旧版同名的聊天仍按聊天标记分开保留。用上方「按原聊天查看」可找回原记录。新聊天不能读取旧聊天的私有记忆和待批。纠正旧工作只影响以后的记录。</p>':''}
       <p>会话凭据泄露时，请停用对应会话。新聊天会自动换用新凭据，旧聊天的私有内容仍由你保管。</p>
       ${conversations.map((item,n)=>`<div class="pr-bar" data-row="${n}"><span>${h(item.label)} · ${reasons[item.reason]}<small class="pr-chat-code">聊天标记 ${h(item.chat_code)}</small><small>${h(new Date(item.created).toLocaleString('zh-CN'))}</small></span>
       <div class="pr-job-actions">${item.reason!=='host' && state.choices.length > 1 ? '<button class="btn" data-v4="pick">选择已有工作</button>' : ''}
@@ -726,7 +728,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
       <h2>工作记录</h2><div class="pr-history">${recent(records)}</div>`;
     const picker = root.querySelector('select');
     picker.onchange = () => {
-      root.querySelector('.pr-history').innerHTML = recent(records.filter(r=>!picker.value || r.job===picker.value || r.origin===picker.value));
+      root.querySelector('.pr-history').innerHTML = recent(records.filter(r=>!picker.value || r.job===picker.value || r.origin===picker.value || r.chat_code && picker.value===`chat.${r.chat_code}`));
     };
   }
   root.onclick = async event => {

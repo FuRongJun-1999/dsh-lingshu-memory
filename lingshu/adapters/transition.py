@@ -312,13 +312,16 @@ def _return_copy(root: Path, dest: Path, *, preview: bool, expected: str | None,
     with (ExclusiveFileLock(dest/"upgrade.lock"), _locked(root, receipt["reviewed"]),
           ExclusiveFileLock(active/"journal.lock")):
         _verify(root, dest, receipt, codec)
+        if os.path.lexists(active/"v4-frozen.json"):
+            check(_read(active/"v4-frozen.json").get("kind") != "upgrade-110", "return_newer_first")
         marker = _read(active/"activated.json")
         check(marker["plan"] == digest(receipt), "history_changed")
         with TemporaryDirectory(dir=dest) as tmp:
             stage = Path(tmp)/"stage"
             stage.mkdir(mode=0o700)
             snapshot = _copy(active, stage/"complete")
-            store = open_instance(stage/"complete")
+            # 独立副本只用于核算完整历史，保留 1.0.10 原格式和原指纹。
+            store = open_instance(stage/"complete", allow_legacy=True)
             log = store.read()
             check(store.scope.owner == marker["owner"] and log.includes(marker["base"]), "history_changed")
             with catalog(store) as db:
