@@ -119,9 +119,9 @@ def _settings(db):
     return value["paused"], names, value["version"]
 
 
-def _prepare(engine, who, action, data, now, rid=None):
+def _prepare(engine, who, action, data, now, rid=None, *, current: str | None = None):
     """功能名：用当前视图准备提交。适用条件：初次提议或本机批准。
-    子功能：复核归属与可见依据，同时核对原申请和最终正文，不把会话凭据留在待批或保存内容中。
+    子功能：复核归属与可见依据，按字段顺序核对原申请和最终正文。仅初次提交时用当前会话值检查长片段。
     不适用条件：跨身份查阅不授权修改，不能将会话私有材料直接提升为共同知识。
     """
     person = _arguments(action, data)
@@ -188,7 +188,7 @@ def _prepare(engine, who, action, data, now, rid=None):
                     (data["title"], data["content"], data.get("condition", "")))
         fields = (who.name, *proposed, change.note.title, change.note.body, change.note.source)
         with catalog(engine.store) as db:
-            check(not contains_handle(db, *dict.fromkeys(fields)), "private_value")
+            check(not contains_handle(db, *fields, current=current), "private_value")
     changes = [change]
     for other in data.get("merge", []):
         check(other in view.live and assigned[other].allows(who, False)
@@ -319,7 +319,7 @@ class Persona:
                         _audit(db, "retry."+nonce, canonical(dict(rid=rid, signature=signature)))
                 return dict(status="cancelled", id=rid)
             now = datetime.now(UTC)
-            rid, route, changes, head = _prepare(self.engine, who, tool, data, now)
+            rid, route, changes, head = _prepare(self.engine, who, tool, data, now, current=handle)
             actor = "automatic" if mode == "full" else None
             state = "publishing" if actor else "pending"
             with catalog(self.store, write=True) as db:

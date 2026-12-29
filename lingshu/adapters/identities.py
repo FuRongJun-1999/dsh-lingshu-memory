@@ -13,24 +13,32 @@ from ..kernel.model import check, text
 from .instance import catalog
 
 _PRIVATE = re.compile(r"(?=([a-f0-9]{64}))")
+_SEPARATORS = re.compile(r"[\W_]+")
 _REVOKED = "revoked."
 _UNSET = object()
 
 
-def contains_handle(db, *fields: str) -> bool:
-    """功能名：识别混入文字的本实例会话凭据。适用条件：持有管理事务。
-    子功能：对可能的值核对在用及已停用摘要，含全角、大小写和相邻字符，保留普通文件摘要。
-    不适用条件：不猜其他实例的密钥，不把原值写入查询或日志。
+def contains_handle(db, *fields: str, current: str | None = None) -> bool:
+    """功能名：防止本机私密值混入草稿或交付。适用条件：同一条材料的有序字段。
+    子功能：相邻字段一起核对，统一大小写、全角、空白、标点和不可见分隔。提交时还检查本聊天的长片段。
+    不适用条件：不收集其他记录拼接，不保留片段，不承诺识别任意编码。
     """
+    combined = "".join(fields)
+    minimum = 24 if current else 64
+    if len(combined) < minimum and combined.isascii():
+        return False
+    compact = _SEPARATORS.sub("", unicodedata.normalize("NFKC", combined).casefold())
+    if len(compact) < minimum:
+        return False
+    # 提交期间已验证的当前值只在内存中比较，避免两次分开写入各半；审批和旧件只可查整值摘要。
+    if current and any(current[i:i+minimum] in compact for i in range(len(current)-minimum+1)):
+        return True
     known = None
-    for field in fields:
-        if len(field) < 64 and field.isascii():
-            continue
-        for candidate in _PRIVATE.finditer(unicodedata.normalize("NFKC", field).casefold()):
-            if known is None:
-                known = {row[0].removeprefix(_REVOKED) for row in db.execute("SELECT id FROM conversations")}
-            if sha256(candidate[1].encode("ascii")).hexdigest() in known:
-                return True
+    for candidate in _PRIVATE.finditer(compact):
+        if known is None:
+            known = {row[0].removeprefix(_REVOKED) for row in db.execute("SELECT id FROM conversations")}
+        if sha256(candidate[1].encode("ascii")).hexdigest() in known:
+            return True
     return False
 
 
@@ -45,7 +53,7 @@ def chat_code(sid: str) -> str:
 
 def revoke(store, sid: str, expected: str) -> None:
     """功能名：本机停用所选窗口。适用条件：持有人点选并确认当前工作。
-    子功能：原子移出有效凭据集合，保留识别旧值的摘要、历史归属及审计，待批仍可拒绝。
+    子功能：由 catalog 持有与提交相同的实例锁，停用后保留历史归属与摘要，待批仍可拒绝。
     不适用条件：不复活旧值，也不把原窗口的私有记忆交给新聊天。
     """
     check(type(sid) is str and re.fullmatch("[0-9a-f]{64}", sid) and type(expected) is str, "arguments")
@@ -170,7 +178,7 @@ def identity(store, *, task: str | None = None, conversation: str | None = None,
 def correct_job(store, sid: str, task: str | None = None, expected: str | None = None,
                 *, target: str | None = None) -> None:
     """功能名：本机纠正会话后续工作归属。适用条件：用户确认所见旧工作编号。
-    子功能：重验旧归属，按明确点选的本机工作或新任务名调整，既存版本保留历史来源。
+    子功能：由 catalog 持有与提交相同的实例锁，重验旧归属，按点选的工作或新任务名调整。
     不适用条件：不追改历史或继承待审写入。
     """
     check(type(sid) is str and re.fullmatch("[0-9a-f]{64}", sid) and type(expected) is str, "arguments")

@@ -57,6 +57,54 @@ class SessionSafetyTests(TestCase):
         item, = self.host.agent("recall", dict(conversation=self.one, query="种植"))["items"]
         self.assertEqual(item["content"], ordinary)
 
+    def test_private_material_across_fields(self):
+        """功能名：拒绝含本机私密值的草稿。适用条件：两份一次性合成身份。
+        子功能：单项、交界、本人长片段、批准修改及旧件交付。普通摘要仍可用。
+        不适用条件：不使用真实凭据，不对任意编码或分次片段做完整性承诺。
+        """
+        for label, title, body in [
+                ("format", "核对", " ".join(self.two[i:i+8] for i in range(0, 64, 8))),
+                ("joint", self.two[:32], self.two[32:]),
+                ("piece", "核对", self.one[16:48]),
+                ("joint-normalized", self.two[:31].upper(), "\u200b" + self.two[31:])]:
+            with self.subTest(label=label), self.assertRaisesRegex(Rejected, "private_value"):
+                self.post(title=title, content=body, area="common")
+        self.assertFalse(self.desk.dashboard()["pending"])
+        valid = self.post(title="公开", content=sha256(b"release").hexdigest())
+        ticket, = self.desk.dashboard()["pending"]
+        with self.assertRaisesRegex(Rejected, "private_value"):
+            self.desk.decide(valid["id"], ticket["stamp"], True, {"title": self.two[:29], "content": self.two[29:]})
+        self.assertEqual(self.desk.batch([ticket], True)[0]["status"], "saved")
+        now = datetime.now(UTC)
+        old = Note("before", "diary", "message", "历史材料", "-".join((self.two[:32], self.two[32:])),
+                   "本机", now, "test")
+        self.desk.engine.submit((Change("add", note=old),), expected=self.desk.store.read().head,
+                                known=now, token="fixture")
+        self.assertFalse(self.host.agent("recall", dict(conversation=self.one, query="历史材料"))["items"])
+        self.assertEqual(self.desk.store.read().commits[-1].changes[0].note, old)
+
+    def test_session_changes_require_the_writer_lock(self):
+        """功能名：纠正与停用不得越过正在进行的提交。适用条件：同一目录的两个独立对象。
+        子功能：串行持有写入锁模拟占用，确认操作未生效，释放后重试并核验旧申请。
+        不适用条件：不并发压测，不模拟异常断电。
+        """
+        from lingshu.adapters.durability import LockBusyError
+        from unittest.mock import patch
+        self.post()
+        for command in ("correct", "revoke"):
+            before = self.desk.dashboard()
+            row = next(i for i in before["conversations"] if i["name"] != "旅行")
+            args = dict(sid=row["sid"], expected=row["job"])
+            if command == "correct":
+                args["task"] = "校对"
+            with self.host.store.lock, patch.object(self.desk.store.lock, "_timeout_s", 0.01):
+                with self.assertRaises(LockBusyError):
+                    self.desk.local(command, args)
+            self.assertEqual(self.desk.dashboard()["conversations"], before["conversations"])
+            self.desk.local(command, args)
+            self.assertEqual(self.desk.batch(before["pending"], True)[0]["status"], "blocked")
+        self.assertFalse(self.desk.dashboard()["records"])
+
     def test_reflection_correction_checks_original_and_effective_text(self):
         """功能名：订正经验时原申请和最终正文都要核对。适用条件：经验已含不可替换的条件。
         子功能：核对两档权限、修改后批准、原始草稿、合法订正及条件沿用。不适用条件：不传真实会话内容。

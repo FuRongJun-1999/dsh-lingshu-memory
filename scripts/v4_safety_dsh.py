@@ -132,6 +132,13 @@ def credentials(args, root: Path) -> None:
                 bad = dict(draft, area="common", **{field: "请移除" + who})
                 result = call("remember", **bad)
                 assert result["reason"] == "private_value" and who not in json.dumps(result)
+            for payload in (
+                {"content": "-".join(who[i:i+8] for i in range(0, len(who), 8))},
+                {"title": who[:32], "content": who[32:]},
+                {"content": who[:32]}, {"content": who[32:]},
+            ):
+                result = call("remember", **dict(draft, area="common", **payload))
+                assert result.get("reason") == "private_value" and who not in json.dumps(result), mode
         assert not owner.dashboard()["pending"] and not owner.dashboard()["records"]
         record = call("remember", **dict(draft, area="session", content="a" * 64))
         assert record["status"] == "saved"
@@ -166,7 +173,7 @@ def credentials(args, root: Path) -> None:
         assert fresh != who
         item, = call("recall", conversation=fresh, query="练习")["items"]
         assert item["id"] == saved["id"] and item["area"] == "work"
-    print("PASS #303 both modes, eight blocked writes, raw drafts, revoke, stalled approval, reconnect, private scope")
+    print("PASS #303 both modes, fragment checks, raw drafts, revoke, stalled approval, reconnect, private scope")
 
 
 def matching(args, root: Path) -> None:
