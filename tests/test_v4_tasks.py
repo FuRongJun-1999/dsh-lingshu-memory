@@ -1,6 +1,6 @@
 """不允许只改复选框、漏掉阶段或把标题当证据。"""
 import unittest
-from scripts.v4_tasks import IDS, check_tree
+from scripts.v4_tasks import IDS, RELEASE, SCENARIOS, check_release, check_tree
 
 
 class TaskTreeTests(unittest.TestCase):
@@ -26,3 +26,31 @@ class TaskTreeTests(unittest.TestCase):
             f"- {key}　独立的合成样例" for key in ("版本环境", "复跑命令", "实测结果", "未覆盖")
         )
         self.assertTrue(check_tree(checked, report)[0].startswith("P0.2 "))
+
+
+class ReleaseTreeTests(unittest.TestCase):
+    plan = "\n".join(f"- [ ] {key} 验证｜逐项实测" for key in RELEASE)
+    scenes = "\n".join(f"| {key} | 动作 | 预期 |" for key in SCENARIOS)
+
+    def test_coverage(self):
+        """功能名：验证任务和端到端场景覆盖。适用条件：有意移除或重复首尾项。
+        子功能：拒绝漏项和空预期，保留阶段次序。不适用条件：不判断产品实测结果。
+        """
+        self.assertEqual(len(check_release(self.plan, "", self.scenes)), 144)
+        for tree, cases in ((self.plan[30:], self.scenes), (self.plan, self.scenes[:-8]),
+                            (self.plan+"\n"+self.plan, self.scenes), (self.plan.replace("｜", ""), self.scenes)):
+            with self.assertRaises(ValueError):
+                check_release(tree, "", cases)
+
+    def test_individual_proofs(self):
+        """功能名：防止单项结论替整阶段放行。适用条件：合并环境和两条验收标准。
+        子功能：逐个核对通过行、实测字段和结论。不适用条件：不证明正文真实性。
+        """
+        plan = self.plan.replace("[ ]", "[x]", 2)
+        note = "## R0.1 R0.2 复查\n" + "\n".join(
+            f"- {key}　隔离合成资料" for key in ("版本环境", "实现内容", "复跑命令", "DSH 实测", "未覆盖"))
+        note += "\n- R0.1 通过　两个版本一致\n- R0.2 通过　三版实测一致"
+        for bad in ("", note.replace("R0.2 通过", "R0.2 失败"), note.replace("DSH 实测", "测试计划")):
+            with self.assertRaises(ValueError):
+                check_release(plan, bad, self.scenes)
+        self.assertTrue(check_release(plan, note, self.scenes)[0].startswith("R0.3 "))

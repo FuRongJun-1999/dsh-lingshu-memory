@@ -149,7 +149,7 @@ def discovery(args, root: Path) -> None:
 
 def cancel(args, root: Path) -> None:
     """功能名：撤销错放的待批后只批准一次。适用条件：全新临时实例和实际 DSH 客户端。
-    子功能：核对回执、跨聊天、重提、人工抢先批准、普通撤回和完全访问。不适用条件：不操作日常待办或模型。
+    子功能：区分只查当前工作和回执查询，核对跨聊天、重提、人工抢先批准、普通撤回和完全访问。不适用条件：不操作日常待办或模型。
     """
     owner = Persona(open_instance(root, create=True))
     with connector(args, root) as call:
@@ -166,7 +166,10 @@ def cancel(args, root: Path) -> None:
         assert call("memory_status", conversation=who, request_id="first")["receipt"] == pending
         for key in (dict(receipt=a["id"]), dict(receipt="absent"), dict(request_id="first")):
             assert call("memory_status", conversation=other, **key)["receipt"] == {"status": "unknown"}
-        for wrong in (dict(receipt=a["id"]), dict(conversation=who),
+        current = call("memory_status", conversation=who)
+        assert set(current) == {"mode", "persona", "paused", "task", "chat_code"}
+        assert current["task"] == old["task"] and current["chat_code"] == old["chat_code"]
+        for wrong in (dict(receipt=a["id"]), dict(conversation=who, receipt=""),
                       dict(conversation=who, receipt=a["id"], request_id="first")):
             assert call("memory_status", **wrong)["reason"] == "arguments"
         assert "pending_only" in call("forget", conversation=who, target=a["id"])["hint"]

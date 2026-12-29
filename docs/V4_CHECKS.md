@@ -2,6 +2,20 @@
 
 ## 1.1.0 开发验收
 
+## R0.1 R0.2 R0.3 R0.4 R0.5 R0.6 · 冻结与复现
+
+- 版本环境　Windows x64、Python 3.12，DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1（下文称三版 DSH）。临时目录，串行，禁用模型和 GPU。
+- 实现内容　两仓开工入口指向 144 项任务、产品决定、A01–A24。增加可重放基线与回退脚本，保留已有接入与回执检验。
+- 复跑命令　在本次记录提交重跑。`python -m scripts.v11_baseline NODE DSH_DIR OFFICIAL_ZIP`、`python -m scripts.v11_rollback_sample NODE DSH_DIR OLD_BUNDLE`、`python -m scripts.v4_daily_dsh NODE DSH_DIR --bundle OLD_BUNDLE` 分别换三版宿主。`python -m scripts.v4_client NODE DSH_DIR OLD_BUNDLE`、`python -m scripts.v4_codex CODEX --bundle OLD_BUNDLE --fresh` 使用隔离联验驱动。另跑 `python -m scripts.v4_matrix --baseline BASELINE`、`python scripts/v4_tasks.py` 及其 4 条测试。
+- DSH 实测　三版均复现六组问题，旧候选七组对照、回退复开通过。首次脚本使用过早的查询时刻且误按展示编号查关系，分别改为写后取时和结构化关系接口，全部重跑。
+- 未覆盖　未判定 1.1.0 已修复。这里使用 DSH 客户端与合成调用，首轮提示和同进程真实聊天归 R1。矩阵两侧各 3 条 POSIX 文件模式与硬链接用例在 Windows 跳过，Linux 另验。
+- R0.1 通过　四份产品文档与任务门禁核对完毕。三版均识别七工具，默认人类批准。旧候选核对完全访问、停用和撤销。人格强制确认列 R3、R5。
+- R0.2 通过　工程 main eddae049、草稿 #309 93e6de6b、另有 b81250c 至 339b253 五项本地提交及未提交的回执断言。门户 portal 8ae4f8c4、草稿 #1180 7f6c8baa，保留 MCP、双语试用稿和三图。先冻结 cd2f0aa 和 fc617bc。正式 1.0.10 ZIP SHA-256 `8e7f018cfdb05ba3abd44978e88c38c9d8b0a45be9aa8ca371136d4d1030f85a`，同号旧候选 `6fcc32f412941fbe4c1eabff6d0cfb1cbb3389c8ef921e2a2eaffa3325d4edc4`。
+- R0.3 通过　F01–F45 对照共 40 个不同模块，各 543 通过、3 跳过。F46 按基线不适用。增量验证旧候选计划、人物、申请、回执、停用、回退与记忆状态，旧候选仍按任务取凭据。
+- R0.4 通过　正式包同连接改任务得两份身份（#1183），待批项修订及取消均 stale_target（#1184、#1179），计划写入拒绝且普通知识不进工作树（#1182），联系人仅为资料（#1178），改名移动不接受参数（#1171）。三版拒绝操作均不改变原件。
+- R0.5 通过　三版 DSH 客户端、标准 JS SDK 的四个场景和临时 Codex 两线程、批准、切换、交叉查询、断开恢复通过。无日常配置切换。
+- R0.6 通过　每版复开提交头相等，7 条关系的依据均可定位，原版和修订版、2 申请、2 身份还在。旧候选回退原库仍 1 原件，完整副本多 1 目标及排期、保留 1 申请，过期预览拒绝。
+
 [任务树](V4_ISSUE_TASKS.md) · [决定](V4_PRODUCT_DECISIONS.md) · [回归](V4_REGRESSION.md)。只接受本轮带 R 编号的实测记录。下方 P 编号对应旧版候选。
 
 ## P2.2 P2.3 P5.2 P5.3 · [门户 #1183](https://github.com/FuRongJun-1999/dsh-memory/issues/1183) 一个窗口误开多个会话
