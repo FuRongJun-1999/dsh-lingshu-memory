@@ -6,6 +6,8 @@
 
 要分开体验，可在 **人格管理** 创建新人格，点 **打开新聊天** 选择独立助手。发现两套提示，请先核对再选择。连接设置、人格交付和模型首答分开核对。详见[接口和架构](docs/V4_1_1.md)、[相关反馈](docs/V4_ISSUES_1_1.md)和[本轮实测](docs/V4_PERSONA_CHECKS.md)。
 
+**自动联想的修复在后续源码中，已发布的 1.1.0 试用包尚未包含。** 原包可直接请助手「查一下灵枢」。新版在回答前按当前话题查找相关原件。DSH 在连接后启用，Codex 连接后可点 **允许自动联想**。无需填写配置。[了解使用范围](docs/V4_TRIAL.md) · [旧功能接入对照](docs/V4_ENTRY_AUDIT.md) · [实测与限制](docs/V4_ASSOCIATION.md)
+
 ## 保留的 1.0.10 下载与说明
 
 [下载 Windows x64 便携包](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.0.10/lingshu-1.0.10-windows-x64.zip) · [首次使用](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/V4_TRIAL.md#第一次使用) · [升级或退回 1.0.9](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/V4_TRIAL.md#升级和退回) · [发布文件与校验值](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.0.10)

@@ -112,6 +112,21 @@ def check_association(plan: str) -> list[str]:
     return [f"{key} {note}" for flag, key, note in rows if flag == " "]
 
 
+def check_entry_audit(audit: str, baseline: str):
+    """功能名：避免只查旧模块就宣称接通。适用条件：功能对照表和旧基线。
+    子功能：核对编号、去向、入口边界及旧操作分组。不适用条件：不替代源码和真实客户端复验。
+    """
+    expected = re.findall(r"^\| (F\d+) \|", baseline, re.M)
+    rows = re.findall(r"^\| (F\d+) \| [^|\n]+ \| (可用|部分|保留|补接|未提供) \| [^|\n]+ \|$", audit, re.M)
+    if len(expected) != 46 or [r[0] for r in rows] != expected or rows[-1][1] != "未提供":
+        raise ValueError("旧入口对照缺项、乱序或范围不明")
+    for group, size in (("cg", 40), ("stg", 5), ("mdcg_", 32)):
+        entries = [item for names in re.findall(rf"^\| {group} \| ([a-z_ ]+) \|", audit, re.M)
+                   for item in names.split()]
+        if len(entries) != len(set(entries)) or len(entries) != size:
+            raise ValueError("旧入口操作数不符 " + group)
+
+
 def main():
     """功能名：显示验收进度。适用条件：工程内 P、R、M 任务树与实测可读。
     子功能：列出首项，严格检查遇缺口返回失败。不适用条件：不自动勾选任务。
@@ -120,6 +135,8 @@ def main():
     parser.add_argument("--strict", action="store_true")
     args = parser.parse_args()
     association = check_association((ROOT / "docs/V4_ASSOCIATION.md").read_text(encoding="utf-8"))
+    check_entry_audit((ROOT / "docs/V4_ENTRY_AUDIT.md").read_text(encoding="utf-8"),
+                      (ROOT / "docs/V4_BASELINE.md").read_text(encoding="utf-8"))
     print(f"联想与双端验收 {len(ASSOCIATION)-len(association)}/{len(ASSOCIATION)}")
     if association:
         print("C 首个未通过项", association[0])
