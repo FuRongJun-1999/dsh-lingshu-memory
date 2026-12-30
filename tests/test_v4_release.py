@@ -747,10 +747,22 @@ class PersonalUpgradeTests(unittest.TestCase):
         ready = assistant.setup(active, dict(host="dsh", action="connect"))
         result = assistant.setup(active, dict(host="dsh", action="disconnect", stamp=ready["stamp"]))
         self.assertEqual(result["state"], "available")
-        (self.temp / "DSH").rmdir()
+        from lingshu.adapters import persona_binding
+
+        home = self.temp / "DSH"
+        patch_file = home / "cordis.patch.yml"
+        self.assertFalse(patch_file.exists())
+        marker, rows = persona_binding.read(patch_file, "dsh")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(list(home.iterdir()), [marker])
+        saved = marker.read_bytes()
+        detached = self.temp / "detached"
+        home.rename(detached)
         transition.rollback(self.old, self.dest)
         self.assertTrue(self.flow.finish(self.dest))
         self.assertEqual(self.flow.phase(self.dest), "returned")
+        self.assertFalse(home.exists())
+        self.assertEqual((detached / marker.name).read_bytes(), saved)
 
     @unittest.skipUnless(find_spec("mcp") and find_spec("yaml"), "requires both assistant extras")
     def test_only_retire_upgraded_connection_and_retry(self):
