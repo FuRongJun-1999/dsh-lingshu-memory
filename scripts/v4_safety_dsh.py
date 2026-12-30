@@ -436,7 +436,7 @@ def retirement(args, folder: Path):
 
 def missing_location(args, folder: Path):
     """功能名：复核助手卸载后的按钮出口。适用条件：独立临时位置和合成旧版样本。
-    子功能：实际挂载后移除临时助手目录，点击真实按钮，模拟取消与本人确认，核对回执和副本。
+    子功能：实际挂载后移开整个临时助手目录，点击真实按钮，模拟取消与本人确认，核对回执和副本。
     不适用条件：不移除日常目录，不自动批准记忆。
     """
     import tkinter as tk
@@ -462,8 +462,16 @@ def missing_location(args, folder: Path):
         from scripts.v11_client import client
         with client(args, active, entry=assistant.inspect("dsh", path.read_bytes().decode()).entry) as call:
             assert call("memory_status")["mode"] == "ask"
-        path.unlink()
-        path.parent.rmdir()
+        # 模拟整个助手位置不可达。保留临时配置和聊天归属文件，检查本人确认不会改写原件。
+        from lingshu.adapters import persona_binding
+
+        marker, rows = persona_binding.read(path, "dsh")
+        assert len(rows) == 1 and rows[0][0] == 0
+        saved = {item.name: item.read_bytes() for item in (path, marker)}
+        parked = folder / "离线副本"
+        assert path.parent.resolve().parent == folder.resolve() and not parked.exists()
+        path.parent.rename(parked)
+        assert not path.parent.exists()
         transition.rollback(old, dest)
         window = tk.Tk()
         window.withdraw()
@@ -487,7 +495,9 @@ def missing_location(args, folder: Path):
         assert transition._read(dest / "return/disconnected.json") == {"checked": "holder_confirmed_missing"}
         assert shell.url and shell.service.server.session.store.path.parent == dest / "return/previous"
         assert local_store(old).read().dump() == before
+        assert {item.name: item.read_bytes() for item in parked.iterdir()} == saved
     print("PASS #305 DSH setup, removed test home, Tk cancel default, holder confirmation, partial receipt, old view")
+    print("PASS #305 detached original configuration and binding bytes unchanged")
 
 
 def shipping(args, folder: Path):
