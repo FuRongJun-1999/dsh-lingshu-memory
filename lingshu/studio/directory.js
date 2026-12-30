@@ -1,0 +1,181 @@
+import {esc as h} from './icons.js';
+
+const messages = {
+  stale_snapshot:'资料或预览已经改变，请重新核对。原资料已保留。',
+  stale_settings:'另一个窗口已切换人格，请刷新后再操作。',
+  disconnect_first:'请先到「连接 AI」断开这个人格的助手，退出助手后再恢复。',
+  profile_conflict:'内容与通用价值观冲突，请先修改。',
+  profile_text:'人格需要有效文字，最多 12000 字。',
+  selection:'请核对名称和选择，这项资料可能已移动。',
+  history_changed:'原件刚刚发生变化，未继续。请重新打开预览。',
+  stop_writers:'资料正在使用，请退出连接的助手再试。'
+};
+
+/** 功能名：呈现单个人格。适用条件：持有人管理列表。
+ * 子功能：同名时附本机末四位和实际助手，未能核对时单列。不适用条件：不能推断模型行为。 */
+function row(item, current, duplicate) {
+  if (item.unavailable) return '<tr><td colspan="5">有一个人格暂时无法打开。请检查存储位置后重试。</td></tr>';
+  const hosts = item.connections.map(c=>(c.host==='dsh'?'DSH':'Codex')+(c.label?' · '+c.label:'')).join('、');
+  const state = item.confirmed ? '人格已确认' : '待选择人格';
+  return `<tr data-member="${h(item.id)}" ${current?'aria-current="true"':''}>
+    <td><div class="pm-id"><span aria-hidden="true">${h(Array.from(item.name)[0])}</span>
+    <div><b>${h(item.name)}${duplicate?' · '+h(item.id.slice(-4)):''}</b>
+    <small>${current?'当前工作台 · ':''}${h(item.origin==='原实例'?'初始人格':item.origin==='创建'?'新建':item.origin)}</small></div></div></td>
+    <td data-label="连接的助手">${h(hosts||'尚未连接')}</td>
+    <td data-label="记忆归属">独立私有库</td>
+    <td data-label="状态"><span class="pm-status">${state}</span></td>
+    <td><div class="pr-actions"><button class="btn" data-pm="info">查看</button>
+    ${current?'<button class="btn" data-action="view" data-id="connect">连接助手</button>':'<button class="btn" data-pm="open">打开工作台</button>'}</div></td></tr>`;
+}
+
+/** 功能名：展示并管理本机的多个人格。适用条件：已绑定本机正式工作台。
+ * 子功能：分别更新只读列表和操作区，编辑期间不刷新草稿。不适用条件：不自动改变助手的绑定。 */
+export async function mountDirectory(root, request, active, load) {
+  root.classList.add('pm','profile');
+  root.innerHTML=`<div class="pr-bar"><h1>人格管理</h1><div class="pr-actions">
+    <button class="btn" data-pm="import">导入已有的人格</button>
+    <button class="btn pf-primary" data-pm="new">＋ 创建新人格</button></div></div>
+    <p>每个人格单独保存记忆。打开另一个工作台会保留原来的助手连接。</p>
+    <div data-pm-alert></div>
+    <div class="pm-table"><table aria-label="已登记人格">
+    <thead><tr><th>人格与来源</th><th>连接的助手</th><th>记忆归属</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody></tbody></table></div>
+    <div class="pr-actions pm-links"><button class="btn" data-action="view" data-id="profile">人格全文与成长</button>
+    <button class="btn" data-action="view" data-id="identities">工作身份</button>
+    <button class="btn" data-action="view" data-id="persona">记忆与权限</button>
+    <button class="btn" data-pm="history">备份与恢复</button></div>
+    <p role="status" data-pm-note></p><section data-pm-area hidden tabindex="-1"></section>`;
+  const list=root.querySelector('tbody'), area=root.querySelector('[data-pm-area]'), note=root.querySelector('[data-pm-note]');
+  const call=(action,args={})=>request('personas',{action,...args});
+  let rows=[], selected='', last='', pending=false, revision=0;
+  /** 功能名：显示操作结果。适用条件：页面仍为当前页。
+   * 子功能：只写入文本。不适用条件：不显示内部异常。 */
+  function say(value) {if(active()) note.textContent=value;}
+  /** 功能名：呈现本次选择。适用条件：请求已完成。
+   * 子功能：保留管理列表，把焦点移到新操作区。不适用条件：不自动点击。 */
+  function show(html) {
+    if(!active()) return;
+    area.hidden=false;
+    area.innerHTML=html;
+    area.focus({preventScroll:true});
+    area.scrollIntoView({block:'nearest'});
+  }
+  /** 功能名：同步列表。适用条件：仍在本页且没有执行用户动作。
+   * 子功能：核对响应序号，仅改变有变化的摘要。不适用条件：不重试变更请求。 */
+  async function refresh() {
+    if(!active()) return;
+    const serial=revision;
+    try {
+      if(!pending && !document.hidden) {
+        const result=await call('list');
+        if(!active() || revision!==serial) return;
+        const key=JSON.stringify(result);
+        if(key!==last) {
+          rows=result.items;
+          selected=result.selected;
+          const names=rows.map(r=>r.name);
+          list.innerHTML=rows.map(r=>row(r,r.id===selected,names.indexOf(r.name)!==names.lastIndexOf(r.name))).join('');
+          last=key;
+        }
+      }
+    } catch(e) {say(messages[e.code]||'暂时无法更新列表，稍后会自动重试。');}
+    finally {if(active()) setTimeout(refresh,2800);}
+  }
+  await refresh();
+
+  /** 功能名：预览一份新的人格。适用条件：原稿来自默认或持有人选择的本机文本。
+   * 子功能：初次命名时同步默认身份，手改后保留全文，变更使旧确认失效。不适用条件：不执行文件里的指令。 */
+  async function editor(importing) {
+    const state=await request('profile');
+    if(!active()) return;
+    show(`<h2>${importing?'导入人格':'创建新人格'}</h2>
+      ${importing?'<label>选择纯文本或 Markdown 文件<input type="file" data-pm-file accept=".txt,.md,text/plain,text/markdown"></label>':''}
+      <label>人格名称<input data-pm-name maxlength="64" value="${importing?'':'灵枢'}"></label>
+      <label>人格全文<textarea data-pm-prompt rows="12" maxlength="12000"></textarea></label>
+      <div class="pr-actions"><button class="btn pf-primary" data-pm="preview">查看并核对</button>
+      <button class="btn" data-pm="cancel">取消</button></div><div data-pm-review></div>`);
+    const field=area.querySelector('textarea'), name=area.querySelector('[data-pm-name]');
+    field.value=importing?'':state.default;
+    let edited=importing;
+    field.oninput=()=>{edited=true;};
+    name.oninput=()=>{
+      if(!edited) field.value=state.default.replace('我是灵枢，',()=> '我是'+(name.value.trim()||'灵枢')+'，');
+    };
+    if(importing) area.querySelector('[data-pm-file]').onchange=async e=>{
+      const file=e.target.files[0];
+      if(!file) return;
+      if(file.size>65536) return say('文件过大，请选择仅含人格的文本。');
+      try {
+        const prompt=await file.text();
+        if(!active() || !area.contains(field)) return;
+        name.value=file.name.replace(/\.(txt|md)$/i,'').slice(0,64);
+        field.value=prompt;
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+      } catch {say('未能读取这个文件。请重新选择。');}
+    };
+    name.select();
+  }
+
+  /** 功能名：列出当前人格的本地快照。适用条件：持有人主动打开备份。
+   * 子功能：逐项核对时间和记录量，恢复另需预览。不适用条件：不展示其他人格。 */
+  async function historyPanel() {
+    const result=await call('history');
+    show(`<div class="pr-bar"><h2>当前人格的备份</h2><button class="btn" data-pm="backup">立即备份</button></div>
+    <p>恢复时会先保存当前资料。连接设置和其他人格保持原样。</p>
+    ${result.items.map(x=>`<div class="pr-bar pm-snapshot"><span>${h(new Date(x.at).toLocaleString())} · ${x.batches} 批记录</span>
+    <button class="btn" data-pm="restore_preview" data-copy="${h(x.id)}">预览恢复</button></div>`).join('')||'<p>还没有备份。</p>'}`);
+  }
+
+  let preview=null;
+  area.addEventListener('input',()=>{
+    revision++;
+    preview=null;
+    area.querySelector('[data-pm-review]')?.replaceChildren();
+  });
+  root.addEventListener('click',async e=>{
+    const button=e.target.closest('button[data-pm]');
+    if(!button || pending || !active()) return;
+    const which=button.dataset.pm, id=button.closest('[data-member]')?.dataset.member;
+    const serial=++revision;
+    pending=true;
+    button.disabled=true;
+    say('');
+    try {
+      if(which==='cancel') {area.replaceChildren();area.hidden=true;preview=null;}
+      else if(which==='open') {await call('open',{id});if(active()) await load();}
+      else if(which==='info') {
+        const v=await call('info',{id});
+        const item=rows.find(r=>r.id===id);
+        show(`<h2>${h(item.name)}</h2><p>${h(item.origin==='原实例'?'初始人格':item.origin==='创建'?'新建':item.origin)} · ${v.mode==='ask'?'人类批准':'完全访问'} · ${v.jobs} 个工作身份 · ${v.saved} 项已保存 · ${v.pending} 项待批准</p>
+          <h3>生效人格</h3><pre data-pm-active>${h(v.active.prompt||'尚未启用')}</pre>
+          <details><summary>固定的通用价值观</summary><p>${h(v.core)}</p></details>
+          <div class="pr-actions" data-member="${h(id)}">${id===selected?'<button class="btn" data-action="view" data-id="profile">成长和版本历史</button>':'<button class="btn" data-pm="open">打开工作台</button>'}
+          <button class="btn" data-pm="cancel">收起</button></div>`);
+      } else if(which==='new'||which==='import') await editor(which==='import');
+      else if(which==='preview') {
+        const entry={name:area.querySelector('[data-pm-name]').value.trim(),prompt:area.querySelector('textarea').value};
+        const view=await call('create_preview',entry);
+        if(!active()||revision!==serial) return;
+        preview={...entry,stamp:view.stamp};
+        const panel=area.querySelector('[data-pm-review]');
+        panel.innerHTML=`<h3>确认创建「${h(view.name)}」</h3><p>新库从空白开始，默认人类批准。</p>
+          <p>${h(view.core)}</p><pre>${h(view.prompt)}</pre><p>${h(view.review.message)}</p>
+          ${view.review.conflicts.length?'':'<button class="btn pf-primary" data-pm="create">我已核对，创建并启用</button>'}`;
+        panel.scrollIntoView({block:'nearest'});
+      } else if(which==='history') await historyPanel();
+      else if(which==='backup') {await call('backup');await historyPanel();say('已为当前人格保存独立备份。');}
+      else if(which==='restore_preview') {
+        const id=button.dataset.copy, v=await call('restore_preview',{id});
+        preview={id,stamp:v.stamp};
+        show(`<h2>恢复到 ${h(new Date(v.summary.at).toLocaleString())}</h2>
+          <p>包含 ${v.summary.batches} 批记录、${v.summary.pending} 项待处理。权限将恢复为「${v.summary.mode==='ask'?'人类批准':'完全访问'}」。请先断开这个人格的助手。</p>
+          <pre>${h(v.prompt||'尚未启用人格')}</pre>
+          <button class="btn pf-primary" data-pm="restore">确认恢复这个人格</button> <button class="btn" data-pm="cancel">取消</button>`);
+      } else if((which==='create'||which==='restore') && preview) {
+        await call(which,{...preview,confirmed:true});
+        if(active()) await load();
+      }
+    } catch(error) {say(messages[error.code]||'未能完成这次操作。请核对所选人格和备份。');}
+    finally {pending=false;button.disabled=false;}
+  });
+}

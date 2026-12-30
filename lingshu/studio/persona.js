@@ -2,11 +2,12 @@ import { esc as h, icon } from './icons.js';
 import { mountMatters } from './matters.js';
 import { mountTasks } from './tasks.js';
 import { mountPeople } from './people.js';
+import { mountDirectory } from './directory.js';
 import { mountProfile, profileHint } from './profile.js';
 import { personCodes, personLabel } from './person-labels.js';
 
 export const personaPages = {
-  persona: ['首页', 'home'], profile: ['人格', 'heart'], people: ['人物', 'contacts'], tasks: ['任务', 'target'], matters: ['事项', 'atlas'], inbox: ['待我批准', 'check'], identities: ['工作身份', 'working'], connect: ['连接 AI', 'plugin'],
+  persona: ['首页', 'home'], directory: ['人格管理', 'contacts'], profile: ['当前人格', 'heart'], people: ['人物', 'contacts'], tasks: ['任务', 'target'], matters: ['事项', 'atlas'], inbox: ['待我批准', 'check'], identities: ['工作身份', 'working'], connect: ['连接 AI', 'plugin'],
 };
 const areas = {common:'人格共同', work:'工作', session:'本会话'};
 const actions = {remember:'新增', update_memory:'订正', forget:'撤回', reflect:'提炼经验'};
@@ -687,6 +688,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
   if (page === 'matters') return mountMatters(root, request, notice, active);
   if (page === 'tasks') return mountTasks(root, request, notice, active);
   if (page === 'people') return mountPeople(root, request, notice, active);
+  if (page === 'directory') return mountDirectory(root, request, active, load);
   if (page === 'profile') return mountProfile(root, request, notice, active);
   const state = await request('dashboard');
   if (!active()) return;
@@ -698,6 +700,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
   }
   if (page === 'persona') {
     root.innerHTML = `<div class="pr-bar"><h1>我的灵枢</h1>
+      <button class="btn" data-action="view" data-id="directory">人格管理</button>
       <button class="btn" data-action="view" data-id="connect">${icon('plugin')}连接 AI</button></div>
       ${assistantPanel()}
       <section data-profile-home></section>

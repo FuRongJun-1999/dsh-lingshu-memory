@@ -173,6 +173,30 @@ class Directory:
                 rows.append(dict(id=ident, unavailable=True, name="暂时无法打开"))
         return dict(selected=selected, items=rows)
 
+    def info(self, ident):
+        """功能名：持有人查看已登记人格。适用条件：明确选择了列表中的一项。
+        子功能：只读正式提示、统计和版本，不读取聊天正文。不适用条件：不可查询任意目录。
+        """
+        store = self.get(ident)
+        with catalog(store) as db:
+            current = profiles.current(Versions.read(db), ident)
+            mode = db.execute("SELECT mode FROM persona").fetchone()[0]
+            jobs = db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+            saved = db.execute(
+                "SELECT COUNT(*) FROM requests WHERE state='saved'"
+            ).fetchone()[0]
+            pending = db.execute(
+                "SELECT COUNT(*) FROM requests WHERE state='pending'"
+            ).fetchone()[0]
+        return dict(
+            active=current,
+            core=profiles.CORE,
+            mode=mode,
+            jobs=jobs,
+            saved=saved,
+            pending=pending,
+        )
+
     def create(self, name, prompt, *, origin="创建", prepare=None):
         """功能名：确认后建立独立人格。适用条件：本机已核对整份预览。
         子功能：临时建库、人类确认、可选整理旧资料，复查后整体登记。不适用条件：不继承其他库的权限、资料或工作身份。
@@ -228,6 +252,8 @@ class Directory:
         ident = current.scope.owner
         if action == "list" and len(data) == 1:
             return self.list(ident)
+        if action == "info" and set(data) == {"action", "id"}:
+            return self.info(data["id"])
         if action == "open" and set(data) == {"action", "id"}:
             return dict(open=self.get(data["id"]).scope.owner)
         if action in ("create_preview", "create"):

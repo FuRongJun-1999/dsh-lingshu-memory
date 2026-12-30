@@ -20,7 +20,7 @@ export async function profileHint(root, request, active) {
     const count = state.proposals.length;
     box.innerHTML = `<div><strong>${state.active.confirmed?'人格已确认':'首次使用，选择这个 AI 的人格'}</strong>
       <p>${count ? '有 '+count+' 条人格成长建议，只有你能决定是否启用。' : state.active.confirmed ?
-      '新聊天会自动加载。即使完全访问，也只有你能更改人格。':'可以直接选默认人格。确认前，灵枢不会给助手添加个性设定。'}</p></div>
+      '新聊天会收到已确认的版本。助手是否采用，需在新聊天核实。':'可以直接选默认人格。确认前，灵枢不会给助手添加个性设定。'}</p></div>
       <button class="btn" data-action="view" data-id="profile">${count?'核对建议':state.active.confirmed?'查看人格':'选择人格'}</button>`;
   } catch {
     if (active()) box.textContent = '暂时无法读取人格状态，请到「人格」查看。';
