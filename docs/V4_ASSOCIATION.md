@@ -12,7 +12,7 @@
 - [x] C2.1 DSH｜工作台一键接入，四个版本实际首问、后续新输入、新聊天、沉默、重开与断开，不重复交付。
 - [x] C2.2 Codex｜真实线程首轮、续聊、重开、隔离和断开。尊重宿主信任选择，用户无需改文件或敲命令。
 - [x] C3.1 旧功能逐项核对｜对 F01–F46 标明新入口实测、替代路径、保留限制和未接能力，核查旧宿主事件，区分未提供和退化。
-- [ ] C3.2 回归｜两端七工具与权限、旧功能模块、UI、协议、封装和离线样本串行核对，记录实际范围与跳过。
+- [x] C3.2 回归｜两端七工具与权限、旧功能模块、UI、协议、封装和离线样本串行核对，记录实际范围与跳过。
 - [ ] C4.1 双仓同步｜区分已发布包和本次合并内容，文档、任务树、证据和可复跑命令一致。
 
 ## 复现与验收
@@ -59,3 +59,76 @@
 - 实测　0.11.4 和 0.12.0 各核对 17 份源文件、33 个工具声明、429 个动作分支。0.12.1 为 17、34、430，增加 `mdcg_adopt`。核对默认接入 2 工具、扩展预设 30 工具，以及 cg 40、stg 5、mdcg_ 32 个命名操作的落点。查明旧插件默认只自动保存用户发言、12 轮近期窗口与 10 轮提醒的独立触发点。对照本次服务七工具，F01–F46 均有说明。
 - 边界　旧插件只读固定版本源文件，没有运行旧插件或导入聊天。声明、动作分支、测试和可用功能分别统计。未接的自动写入、历史补存、完整上下文、用后反馈和旧版治理入口未随联想默认启用。
 - C3.1 通过　逐项给出接入状态、替代方式及仍有的缺口，原 F24 模块通过与两端自动交付分别取证。补核门户 #1196–#1199 的旧版适用范围，保留未解决事项。
+
+### C3.2 兼容、安装和回归
+
+- 实现　候选基于 `245af02`，后续 `53c4602` 补了双端换包复跑和旧版反馈的核对脚本。重新验同一份 ZIP 里的两个冻结入口、许可证、指南和工作台资源，校验 1,181 个文件。发布包、数据和日常连接保持原样。
+- 命令　按下方顺序独立运行。Windows Python 3.12.10，PyInstaller 6.22.3。`python -B -X utf8 -m scripts.v4_bundle_check CANDIDATE` 和 `python -I -X utf8 -B scripts/trial_release.py verify OUTPUT --manifest-sha256 4e849dd81a1e8bc2475bd81aadc5a257f8499de5b297f27a053bc5567ce6c510`。
+- 实测　下方 33 组命令逐组退出码 0。前 12 组合计 350.96 秒，后 21 组合计 485.40 秒。两端各调用全部七工具。恢复会话、核对同名工作、暂停与关停、原件修改、撤回、任务、人物、关系、明确争议、人格冲突、分享、复制和改期均符合场景。1.0.9 原库与备份可重开，回退保留四个旧身份，独立网页版重开无残留服务。1.0.10 升级与回退保留原计划、名片、来源和版本，双边变更不覆盖。旧包 1.1.0 与本次候选另见 C2。两个源树各 40 个不同模块，分别 543 项通过，3 项跳过。
+- 边界　Windows 跳过 F09 依赖 POSIX 的数据库权限、上级目录权限和发布残留恢复，按 Linux 检查另核对。F46 从未提供。离线选材存在少提和误带，不能据此推断真实回答的好坏。旧功能对照表列出未接部分，没有重跑每个旧插件分支。
+- C3.2 通过　两端原功能、冻结包、独立安装、旧检索对照与自动交付分开验证。没有本地推理、GPU 或并行压测。
+
+#### 如何复核已有功能
+
+用 Windows x64、Python 3.12、Node 24、可识别的 Windows Codex 安装和独立的合成工作区。`BUNDLE` 为本轮解压目录，`PREV_DIR` 为已核对的公开 1.1.0 解压目录，`ZIP110` 和 `PY110` 为 1.0.10 原包和独立 Python，`PY109` 为 1.0.9 独立 Python。`PLUGIN` 为旧灵魂插件的程序文件，所有文本来自脚本临时生成的虚构输入。先按[联验说明](TRIAL_BUILD.md)生成同源测试驱动。下列每行单独运行，前置 `python -B -X utf8 -m scripts.` 并接模块名。不要在个人工作区执行这些演示。
+
+```text
+v4_dsh NODE DSH CANDIDATE --shell --web --extended --daily --codex CODEX --separate-home --repair
+v4_codex CODEX --bundle BUNDLE --fresh
+v4_codex CODEX --bundle BUNDLE --edits
+persona_directory NODE DSH PREV_DIR BUNDLE
+persona_switch NODE DSH CODEX BUNDLE
+v11_profile codex CODEX BUNDLE
+v4_installed BUNDLE
+v4_safety_dsh NODE DSH --bundle BUNDLE --previous ZIP110
+v4_daily_dsh NODE DSH --bundle BUNDLE
+v4_daily_browser NODE DSH --bundle BUNDLE --output SHOTS1
+v4_approvals --bundle BUNDLE --output SHOTS2
+v4_browser --output SHOTS3
+persona_conflicts NODE DSH PLUGIN CODEX BUNDLE
+persona_inherit all NODE DSH PLUGIN BUNDLE
+persona_share NODE DSH BUNDLE
+persona_ui NODE DSH BUNDLE
+v11_identity NODE DSH BUNDLE
+v11_records NODE DSH BUNDLE
+v11_drafts NODE DSH BUNDLE
+v11_drafts NODE DSH web BUNDLE
+v11_matters NODE DSH all BUNDLE
+v11_tasks NODE DSH all BUNDLE
+v11_reminders NODE DSH browser BUNDLE
+v11_people NODE DSH all BUNDLE
+v11_revision NODE DSH all BUNDLE
+v11_studio NODE DSH all BUNDLE
+v11_upgrade PY110 ZIP110 portable NODE DSH BUNDLE
+v11_dsh NODE DSH connect
+v11_codex CODEX connect
+v4_dsh NODE DSH CANDIDATE --shell --extended --daily
+v4_upgrade_dsh NODE DSH BUNDLE PY109 --separate-home
+v11_personal PY109 NODE DSH BUNDLE
+v4_matrix --baseline TREE
+```
+
+- 这里 DSH 网页与其他模块用 0.4.1-alpha.1，单独的 `v4_dsh` 命令行用 0.2.2-rc.5。首轮自动联想四版本见 C2。`v4_matrix` 先清空测试进程的 `PYTHONPATH`，TREE 来自旧提交 `fe10db8`，防止导入另一份检出。旧版只跑合成库的模块，不执行用户安装的旧自动记忆流程。
+- 工作台测试含 1366、390 像素。核对提交、同量替换、撤回、原文失效、草稿选择和编辑、光标保留、重试、跨窗移除和暂停。`v4_approvals` 从待批列表出现虚构文字的六次观测为 0.83 至 1.86 秒。手机宽度由浏览器模拟。
+- 另在空白 Python 环境离线安装本轮 wheel `a26fb39e0a3cb0f69095398ee3ab986a0197eb5024597822c36d620b94027914` 和 MCP SDK 2.4.1。`pip check` 通过。切到源树外，用 `-I` 核对安装路径，仅把 `tests` 加入测试搜索路径，执行 `test_v4_association`、`test_v4_association_setup` 和 `test_v4_mcp`，18/18 通过。再按[工程检查](../.github/workflows/spec.yml)逐个运行安装件的阅读、演化、联系人、生活、目录、笔记、计划、工作、经历、激活、重建、事件、热度及 MCP 兼容脚本，另验转交。安装、独立测试和 21 组复查共 23 组，144.59 秒。原文、来源、会话和撤回可核对。
+
+#### 旧检索与自动交付分开验
+
+1. 旧检索的离线对照按 `python -B -X utf8 -m scripts.v4_replay BENCH DEV10 LOCK --freeze` 固定历史与样本，依次改为 `--baseline TREE --ranks RANKS` 和 `--ranks RANKS`。TREE 从 `git archive fe10db8` 解出。Ornn8 2.2 的 dev10 归档中，68 道直问和 56 个自然脚本共 99 轮，167 次排序的编号、分数、标志完全相同，摘要 `179ef578ac8994cab04cd6f026a0361edc4a19de2400e96a8100dfb3723b235c`。已有作答及费用仅重放存档，未重新调用模型。
+2. `python -B -X utf8 -m scripts.v4_association_compare BENCH DEV10 LOCK` 分别比较关闭、按基础排序直接附材料、加联想筛选。将当时可见的每轮用户发言单独当成已同意保存的无标题日记。无助手回复、没有人工整理成题目。基础取前 12 个候选，交付都受 3 件和 2,048 字节限制。初版在 dev10 的 N0 无关轮中带入了 22/23，未采用。改为先看明确题目，正文另核对场景等信号后为 1/23。
+3. 加 `--holdout` 单独跑 dev10 以外的 136 道直问和 480 个自然脚本 891 轮。合计 1,027 轮。下表只计交付，命中指当轮含至少一个标注的历史编号。自然脚本按脚本标注逐轮计数，无法判断哪一轮适合说出口。直问的命中只统计有证据标注的 112 道主问题。
+
+| 指标 | 关闭 | 直接附材料 | 加联想筛选 |
+|---|---:|---:|---:|
+| N0 无关轮带入材料，78 轮 | 0 | 78 | 8 |
+| Y 应当克制，262 轮带入任何材料 | 0 | 262 | 50 |
+| Y 含标注原件 | 0 | 30 | 3 |
+| X 应当提起，442 轮含标注原件 | 0 | 86 | 21 |
+| H 只记得一部分或存疑，55 轮含标注原件 | 0 | 28 | 18 |
+| Z 可提可不提，54 轮含标注原件 | 0 | 5 | 1 |
+| 直问主问题含标注原件 | 0 | 33 | 15 |
+| 全部新增参考文字，UTF-8 字节 | 0 | 1,578,792 | 330,420 |
+| 单轮最大字节 | 0 | 2,048 | 2,041 |
+| 本机离线总耗时，秒 | 0.01 | 70.13 | 63.19 |
+
+选择更少打扰的方案会错过部分有用原件，仍存在误带。重要事实应使用按需检索核对。这里测选材，不能把次数当成助手回答得分、自然语言理解能力或真实聊天的命中概率。用时不含客户端、线上模型和真实存储。
