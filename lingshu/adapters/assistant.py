@@ -450,6 +450,25 @@ def host_entry(root: Path, host: str) -> dict:
     return entry
 
 
+def _instance_location(root: Path) -> Path:
+    """功能名：核对升级实例的本地别名。
+    适用条件：工作台正在为已激活的快捷升级实例建立受管连接。
+    子功能：同目录直连别名须与激活回执相符，后续登记、命令、锁与聊天归属均使用真实实例位置。
+    不适用条件：不跟随助手目录、跨目录或多级链接，不为一般资料库开放链接入口。
+    """
+    if not root.is_symlink():
+        return root
+    if not root.is_absolute() or ".." in root.parts or root.anchor.startswith(("//", "\\\\")):
+        raise OSError("invalid instance alias")
+    active = root.parent / "instance"
+    if root.readlink() not in (active, Path(active.name)):
+        raise OSError("invalid instance alias")
+    _directories(active)
+    if assistant_targets.receipt(active) is None:
+        raise OSError("unverified instance alias")
+    return active
+
+
 def setup(root: Path, data: dict) -> dict:
     """功能名：从本机工作台连接助手。适用条件：已校验来源的本地交互。
     子功能：限定宿主和动作，拒绝为已冻结的实例接入，返回状态或短期确认凭据。不适用条件：不接收路径、命令、配置正文或权限选项。
@@ -470,6 +489,7 @@ def setup(root: Path, data: dict) -> dict:
         keys.add("stamp")
     check(set(data) == keys, "arguments")
     try:
+        root = _instance_location(root)
         paths = _targets(host, root)
         entry = host_entry(root, host)
         path = next(iter(paths))

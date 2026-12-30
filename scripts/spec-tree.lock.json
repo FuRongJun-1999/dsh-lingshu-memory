@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "7c2c190512885e5e8f71de7fd2b25ab498c010e545b1a7a98c4cf90a8de6a332",
+    "context_acceptance.json": "daa7f16d013b8493baa68a4db44956d01e6b4ccbd6d4bd2f27eeee75fb55b964",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "be1c2926523c02fe73874a1f3533ee281016db6dbed0db504616a32e31073e62",
-  "reason": "1.1.0 人格管理回归。新增归属、目录、继承和分享四份测试，补验任务树首答与参数错位、主动断开后保留归属、预演中断时原件不切换。另 294 份来源、22 项检查、三次演示及原有结论逐值相同。"
+  "previous_sha256": "e5031497b3f5880b5f59910d7aa2a02cf36177483e9fda67400034c602de855b",
+  "reason": "1.1.0 升级连接实测。核对同目录激活别名、拒绝跨目录和多级链接，复核历史配置回退。另 298 份来源、22 项检查、三次演示及原有结论逐值相同。"
 }

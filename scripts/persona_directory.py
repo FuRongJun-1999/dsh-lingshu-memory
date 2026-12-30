@@ -16,8 +16,7 @@ from lingshu.adapters.personas import Directory, active_profile
 from lingshu.adapters.renewal_data import stamp
 from lingshu.kernel import Rejected
 from lingshu.persona import Persona
-from scripts.v11_client import client, options
-from scripts.v11_profile import confirmed
+from scripts.v11_client import client, confirmed, options
 from scripts.v4_qa import sandbox
 
 

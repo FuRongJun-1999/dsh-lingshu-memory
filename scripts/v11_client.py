@@ -202,6 +202,22 @@ def isolated(opts, *, full=False):
             yield owner, call
 
 
+def confirmed(owner, source="default", **fields):
+    """功能名：模拟持有人核对合成提示词。适用条件：临时测试实例。
+    子功能：先读所见版本、逐次预览和确认。不适用条件：不读取日常配置或真实人格。
+    """
+    state = owner.local("profile", {})
+    data = dict(expected=state["active"]["version"], source=source, **fields)
+    preview = owner.local("profile_preview", data)
+    assert not preview["review"]["conflicts"]
+    result = owner.local(
+        "profile_confirm", {**data, "stamp": preview["stamp"], "confirmed": True}
+    )
+    assert result["status"] == "confirmed"
+    assert owner.local("profile", {})["active"]["prompt"] == preview["prompt"]
+    return preview
+
+
 def approve(owner, request):
     """功能名：合成测试逐项确认。适用条件：本脚本创建的隔离实例。
     子功能：先取可见版本，再调用持有人侧确认，验证成功状态。不适用条件：不接真实工作台或日常待批。

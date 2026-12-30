@@ -493,10 +493,24 @@ class PersonalUpgradeTests(unittest.TestCase):
         codex = self.temp / "Codex/config.toml"
         alternate = active.with_name("INSTANCE")
         if os.name != "nt":
+            wrong = active.with_name("wrong")
+            wrong.symlink_to(self.old, target_is_directory=True)
+            chained = active.with_name("chained")
+            chained.symlink_to(alternate, target_is_directory=True)
             alternate.symlink_to(active, target_is_directory=True)
+            for bad in (wrong, chained):
+                self.assertEqual(assistant.setup(bad, dict(host="codex", action="connect"))["state"], "unavailable")
+                self.assertFalse(codex.parent.exists())
         self.assertTrue(active.samefile(alternate))
         for host, path in (("dsh", active), ("codex", alternate)):
             self.assertEqual(assistant.setup(path, dict(host=host, action="connect"))["state"], "ready")
+        if os.name != "nt":
+            doc = assistant.inspect("codex", codex.read_text(encoding="utf8"))
+            self.assertEqual(doc.entry["args"][-1], str(active))
+            self.assertEqual(assistant.setup(active, dict(host="codex", action="status"))["state"], "ready")
+            # 回退还要能查出老配置里先前写入的同一目录别名。
+            entry = dict(doc.entry, args=[*doc.entry["args"][:-1], str(alternate)])
+            codex.write_bytes(assistant.inspect("codex", doc.base).insert("codex", entry).encode())
         new = self.temp / "new"
         new.mkdir()
         other = new / "cordis.patch.yml"
