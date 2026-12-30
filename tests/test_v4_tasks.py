@@ -1,6 +1,23 @@
 """不允许只改复选框、漏掉阶段或把标题当证据。"""
 import unittest
-from scripts.v4_tasks import IDS, RELEASE, SCENARIOS, check_release, check_tree
+from scripts.v4_tasks import IDS, RELEASE, SCENARIOS, PERSONA, check_persona, check_release, check_tree
+
+
+class PersonaTreeTests(unittest.TestCase):
+    def test_gaps(self):
+        """功能名：验证人格树与人工凭据。适用条件：合成 86 项和成功行。
+        子功能：缺号、漏证、替代人工均不能放行。不适用条件：不核实页面真实效果。
+        """
+        tree = "\n".join(f"- [ ] {k} 验证｜每项条件" for k in PERSONA)
+        self.assertEqual(len(check_persona(tree, "")), 86)
+        manual = tree.replace("[ ] M8.9", "[x] M8.9")
+        proof = "## M8.9 首答\n" + "\n".join(
+            f"- {k}　这是合成测试" for k in ("版本环境", "实现内容", "复跑命令", "DSH 实测", "未覆盖"))
+        proof += "\n- M8.9 通过　合成通过记录"
+        for bad in (manual, tree[8:], tree + "\n" + tree, tree.replace("｜", ""), tree.replace("[ ]", "[x]", 1)):
+            with self.assertRaises(ValueError):
+                check_persona(bad, proof)
+        self.assertEqual(len(check_persona(manual, proof+"\n- 持有人复核　合成的人工证据")), 85)
 
 
 class TaskTreeTests(unittest.TestCase):

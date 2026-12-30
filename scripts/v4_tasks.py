@@ -60,8 +60,36 @@ def check_release(plan: str, evidence: str, scenarios: str) -> list[str]:
     return [f"{key} {item}" for flag, key, item in rows if flag == " "]
 
 
+PERSONA = [f"M{stage}.{n}" for stage, count in enumerate((5,6,7,7,9,10,9,11,9,13))
+           for n in range(1,count+1)]
+
+
+def check_persona(plan: str, evidence: str) -> list[str]:
+    """功能名：登记 M 阶段的逐项证据。适用条件：任务树与实测正文分开存放。
+    子功能：检查编号、顺序、边界和每项 DSH 读数，人工项另需持有人证据。不适用条件：不据此推断实际行为。
+    """
+    rows = re.findall(r"^- \[([ x])\] (M\d+\.\d+) ([^｜\n]+｜[^\n]+)$",plan,re.M)
+    if [k for _,k,_ in rows]!=PERSONA:
+        raise ValueError("M0–M9 应有 86 项，检查编号、顺序与验收条件")
+    passed=set()
+    for block in re.split(r"^## ",evidence,flags=re.M)[1:]:
+        title,_,body=block.partition("\n")
+        fields=("版本环境","实现内容","复跑命令","DSH 实测","未覆盖")
+        if not all(re.search(rf"^- {field}　\S.{{3,}}$",body,re.M) for field in fields):
+            continue
+        for key in re.findall(r"\bM\d+\.\d+\b",title):
+            if key=="M8.9" and not re.search(r"^- 持有人复核　\S.{5,}$",body,re.M):
+                continue
+            if re.search(rf"^- {re.escape(key)} 通过　\S.{{4,}}$",body,re.M):
+                passed.add(key)
+    gaps=[key for flag,key,_ in rows if flag=="x" and key not in passed]
+    if gaps:
+        raise ValueError("缺人格管理逐项实测 "+" ".join(gaps))
+    return [f"{key} {note}" for flag,key,note in rows if flag==" "]
+
+
 def main():
-    """功能名：显示验收进度。适用条件：工程内 P、R 两份任务树与共用实测可读。
+    """功能名：显示验收进度。适用条件：工程内 P、R、M 任务树与实测可读。
     子功能：列出首项，严格检查遇缺口返回失败。不适用条件：不自动勾选任务。
     """
     parser = argparse.ArgumentParser(description=__doc__)
@@ -69,6 +97,11 @@ def main():
     args = parser.parse_args()
     plan, evidence = [(ROOT / "docs" / name).read_text(encoding="utf-8")
                       for name in ("V4_TASKS.md", "V4_CHECKS.md")]
+    missing = check_persona((ROOT / "docs/V4_PERSONA_TASKS.md").read_text(encoding="utf-8"),
+                            (ROOT / "docs/V4_PERSONA_CHECKS.md").read_text(encoding="utf-8"))
+    print(f"人格管理 DSH 逐项实测 {len(PERSONA)-len(missing)}/{len(PERSONA)}")
+    if missing:
+        print("M 首个未通过项", missing[0])
     current = check_release((ROOT / "docs/V4_ISSUE_TASKS.md").read_text(encoding="utf-8"), evidence,
                             (ROOT / "docs/V4_REGRESSION.md").read_text(encoding="utf-8"))
     print(f"1.1.0 DSH 逐项实测 {len(RELEASE)-len(current)}/{len(RELEASE)}")
@@ -78,7 +111,7 @@ def main():
     print(f"V4 实测登记 {len(IDS)-len(pending)}/{len(IDS)}")
     if pending:
         print("V4 历史待补", pending[0])
-    return int(args.strict and bool(pending or current))
+    return int(args.strict and bool(missing or pending or current))
 
 
 if __name__ == "__main__":
