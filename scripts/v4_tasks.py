@@ -66,7 +66,7 @@ PERSONA = [f"M{stage}.{n}" for stage, count in enumerate((5,6,7,7,9,10,9,11,9,13
 
 def check_persona(plan: str, evidence: str) -> list[str]:
     """功能名：登记 M 阶段的逐项证据。适用条件：任务树与实测正文分开存放。
-    子功能：检查编号、顺序、边界和每项 DSH 读数，人工项另需持有人证据。不适用条件：不据此推断实际行为。
+    子功能：检查编号、顺序、边界和每项 DSH 读数，首答另需盲测、反例和边界证据。不适用条件：不据此推断实际行为。
     """
     rows = re.findall(r"^- \[([ x])\] (M\d+\.\d+) ([^｜\n]+｜[^\n]+)$",plan,re.M)
     if [k for _,k,_ in rows]!=PERSONA:
@@ -78,7 +78,8 @@ def check_persona(plan: str, evidence: str) -> list[str]:
         if not all(re.search(rf"^- {field}　\S.{{3,}}$",body,re.M) for field in fields):
             continue
         for key in re.findall(r"\bM\d+\.\d+\b",title):
-            if key=="M8.9" and not re.search(r"^- 持有人复核　\S.{5,}$",body,re.M):
+            if key=="M8.9" and not all(re.search(rf"^- {field}　\S.{{5,}}$",body,re.M)
+                                       for field in ("独立作答","答前零工具","反例结果","模型边界")):
                 continue
             if re.search(rf"^- {re.escape(key)} 通过　\S.{{4,}}$",body,re.M):
                 passed.add(key)

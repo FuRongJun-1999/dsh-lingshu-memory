@@ -5,8 +5,8 @@ from scripts.v4_tasks import IDS, RELEASE, SCENARIOS, PERSONA, check_persona, ch
 
 class PersonaTreeTests(unittest.TestCase):
     def test_gaps(self):
-        """功能名：验证人格树与人工凭据。适用条件：合成 86 项和成功行。
-        子功能：缺号、漏证、替代人工均不能放行。不适用条件：不核实页面真实效果。
+        """功能名：验证人格树与首答凭据。适用条件：合成 86 项和成功行。
+        子功能：缺号、漏证、缺反例和误列人工均不能放行。不适用条件：不核实页面真实效果。
         """
         tree = "\n".join(f"- [ ] {k} 验证｜每项条件" for k in PERSONA)
         self.assertEqual(len(check_persona(tree, "")), 86)
@@ -17,7 +17,12 @@ class PersonaTreeTests(unittest.TestCase):
         for bad in (manual, tree[8:], tree + "\n" + tree, tree.replace("｜", ""), tree.replace("[ ]", "[x]", 1)):
             with self.assertRaises(ValueError):
                 check_persona(bad, proof)
-        self.assertEqual(len(check_persona(manual, proof+"\n- 持有人复核　合成的人工证据")), 85)
+        required = ("独立作答", "答前零工具", "反例结果", "模型边界")
+        lines = [f"\n- {field}　合成的分项测试证据" for field in required]
+        for item in lines:
+            with self.assertRaises(ValueError):
+                check_persona(manual, proof+"".join(row for row in lines if row != item))
+        self.assertEqual(len(check_persona(manual, proof+"".join(lines))), 85)
 
 
 class TaskTreeTests(unittest.TestCase):
