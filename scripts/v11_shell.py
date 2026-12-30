@@ -25,7 +25,7 @@ Path(os.environ['USERPROFILE'], 'opened').write_text(url, encoding='ascii')
 """
 
 
-def start_process(gui, home):
+def start_process(gui, home, *, reopened=False):
     """功能名：按 Windows 打开动作启动发行入口。适用条件：由测试进程新建的临时用户目录。
     子功能：只继承系统路径、受限 CPU 环境和临时目录，接管本次浏览器请求。不适用条件：不修改用户注册表或日常配置。
     """
@@ -36,7 +36,7 @@ def start_process(gui, home):
     roaming = home / "AppData/Roaming"
     temp = local / "Temp"
     for path in (temp, roaming):
-        path.mkdir(parents=True)
+        path.mkdir(parents=True, exist_ok=reopened)
     env = sandbox(home)
     env.pop("DSH_HOME")
     env.pop("CODEX_HOME")
@@ -112,72 +112,107 @@ def launch(exe, folder, *, allow_stop=False):
     """功能名：等待实际工作台自动打开。适用条件：Windows、pywin32、独立解压目录。
     子功能：检查普通完整性、默认文件和浏览器回环，再交给 DSH 实测。不适用条件：不评估真人双击和默认浏览器弹窗。
     """
+    with shell_pair(exe, folder) as open_window, open_window() as (url, home, stop):
+        yield (url, home, stop) if allow_stop else (url, home)
+
+
+@contextmanager
+def shell_pair(exe, folder):
+    """功能名：复用一次性用户目录。适用条件：已解压的可信测试包。
+    子功能：可先完整退出再从原目录启动，原连接与原记录保留。不适用条件：不得指定已有用户主目录。
+    """
+    if not __debug__ or os.environ.get("CUDA_VISIBLE_DEVICES") != "-1":
+        raise SystemExit("请使用隔离 CPU 验收环境")
+    assert exe.resolve().is_relative_to(folder.resolve())
+    with TemporaryDirectory(dir=folder, prefix="工作台 ") as tmp:
+        home = Path(tmp)
+        reopened = False
+
+        @contextmanager
+        def open_window():
+            """功能名：重新启动同一窗口。适用条件：上一个测试进程已退出。
+            子功能：同一临时目录重新取得地址。不适用条件：不并行启动两个工作台。
+            """
+            nonlocal reopened
+            with _window(exe, home, reopened) as result:
+                yield result
+            reopened = True
+
+        yield open_window
+
+
+@contextmanager
+def _window(exe, home, reopened):
+    """功能名：从 Windows Shell 启动。适用条件：当前测试创建的合成用户目录。
+    子功能：重开时丢弃旧回环地址，要求本次程序完成新的加载。不适用条件：不复用桌面已有进程。
+    """
     import win32con
     import win32gui
     import win32process
     import win32security
     import win32event
 
-    if not __debug__ or os.environ.get("CUDA_VISIBLE_DEVICES") != "-1":
-        raise SystemExit("请使用隔离 CPU 验收环境")
-    with TemporaryDirectory(dir=folder, prefix="工作台 ") as tmp:
-        home = Path(tmp)
-        assert exe.resolve().is_relative_to(folder.resolve())
-        gui = exe.with_name("灵枢.exe")
-        handle = start_process(gui, home)
-        top = None
-        pid = 0
+    gui = exe.with_name("灵枢.exe")
+    if reopened:
+        assert (home / "AppData/Local/Lingshu/default/journal.json").is_file()
+        (home / "opened").write_text("", encoding="ascii")
+    handle = start_process(gui, home, reopened=reopened)
+    top = None
+    pid = 0
 
-        def stop():
-            """功能名：提前关闭本次启动器。适用条件：独立启动器进程仍由本次调用持有。
-            子功能：核对进程归属和正常退出，保留临时资料供提醒核验。不适用条件：不关闭其他窗口。
-            """
-            if win32event.WaitForSingleObject(handle, 0) == 0:
-                return
-            if (
-                top
-                and win32gui.IsWindow(top)
-                and win32process.GetWindowThreadProcessId(top)[1] == pid
-            ):
-                win32gui.PostMessage(top, win32con.WM_CLOSE, 0, 0)
-            if win32event.WaitForSingleObject(handle, 6000) != 0:
-                win32process.TerminateProcess(handle, 9)
-                win32event.WaitForSingleObject(handle, 3000)
-                raise AssertionError("工作台未正常退出")
+    def stop():
+        """功能名：提前关闭本次启动器。适用条件：独立启动器进程仍由本次调用持有。
+        子功能：核对进程归属和正常退出，保留临时资料供提醒核验。不适用条件：不关闭其他窗口。
+        """
+        if win32event.WaitForSingleObject(handle, 0) == 0:
+            return
+        if (
+            top
+            and win32gui.IsWindow(top)
+            and win32process.GetWindowThreadProcessId(top)[1] == pid
+        ):
+            win32gui.PostMessage(top, win32con.WM_CLOSE, 0, 0)
+        if win32event.WaitForSingleObject(handle, 6000) != 0:
+            win32process.TerminateProcess(handle, 9)
+            win32event.WaitForSingleObject(handle, 3000)
+            raise AssertionError("工作台未正常退出")
 
+    try:
+        token = win32security.OpenProcessToken(handle, win32con.TOKEN_QUERY)
         try:
-            token = win32security.OpenProcessToken(handle, win32con.TOKEN_QUERY)
-            try:
-                sid = win32security.GetTokenInformation(
-                    token, win32security.TokenIntegrityLevel
-                )
-                level = win32security.ConvertSidToStringSid(
-                    sid[0] if isinstance(sid, tuple) else sid
-                )
-                assert level.endswith("-8192")
-            finally:
-                token.Close()
-            pid = win32process.GetProcessId(handle)
-            assert pid and pid != os.getpid()
-            top = activate(pid)
-            response = home / "opened"
-            for _ in range(260):
-                if response.is_file() and response.stat().st_size:
-                    break
-                time.sleep(0.05)
-            url = response.read_text(encoding="ascii")
-            assert url.startswith("http://127.0.0.1:")
-            assert (home / "AppData/Local/Lingshu/default/journal.json").is_file()
-            assert not any((home / p).exists() for p in (".dsh", ".codex"))
-            print(
-                "PASS Windows Shell open",
-                VERSION,
-                "no arguments, medium integrity, new default, automatic local HTTP",
-                flush=True,
+            sid = win32security.GetTokenInformation(
+                token, win32security.TokenIntegrityLevel
             )
-            yield (url, home, stop) if allow_stop else (url, home)
+            level = win32security.ConvertSidToStringSid(
+                sid[0] if isinstance(sid, tuple) else sid
+            )
+            assert level.endswith("-8192")
         finally:
-            try:
-                stop()
-            finally:
-                handle.Close()
+            token.Close()
+        pid = win32process.GetProcessId(handle)
+        assert pid and pid != os.getpid()
+        top = activate(pid)
+        response = home / "opened"
+        for _ in range(260):
+            if response.is_file() and response.stat().st_size:
+                break
+            time.sleep(0.05)
+        url = response.read_text(encoding="ascii")
+        assert url.startswith("http://127.0.0.1:")
+        assert (home / "AppData/Local/Lingshu/default/journal.json").is_file()
+        if not reopened:
+            assert not any((home / p).exists() for p in (".dsh", ".codex"))
+        print(
+            "PASS Windows Shell open",
+            VERSION,
+            "no arguments, medium integrity,",
+            "reopened" if reopened else "new default",
+            "automatic local HTTP",
+            flush=True,
+        )
+        yield url, home, stop
+    finally:
+        try:
+            stop()
+        finally:
+            handle.Close()

@@ -147,7 +147,14 @@ class LocalReply(BaseHTTPRequestHandler):
                     if ptc:
                         result = result.removeprefix("Error: code run failed (exception): ").splitlines()[0]
                     result = result.removeprefix("ToolCallError: ").removeprefix("Error: ")
-                host.replies[step-1] = json.loads(result)
+                # 断开后旧聊天可能保留静态声明。只接受当前调用对应的宿主注销错误，其余仍需解析服务回执。
+                removed = getattr(host.plan, "removed_tools", {}).get(step)
+                missing = (f"TypeError: tools.mcp__lingshu__{removed} is not a function"
+                           if ptc else f'unknown tool "mcp__lingshu__{removed}"')
+                if expected_error and removed and result == missing:
+                    host.replies[step-1] = result
+                else:
+                    host.replies[step-1] = json.loads(result)
             command, args = host.plan(host.replies) if tools else (None, "合成会场测试")
             frames = []
             if command:
