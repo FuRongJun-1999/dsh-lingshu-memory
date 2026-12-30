@@ -24,7 +24,9 @@ export function watchSources(root, request, active, load) {
           const head=l.unknown||l.uncertain?'人格来源尚未核实':l.private?'独立入口':'已切换连接';
           const explain=l.unknown||l.uncertain?'未能核对所有来源，请在独立新聊天确认。':l.private?'这个入口只连接当前人格。首次使用可能需要登录。':
             l.host==='codex'?'这个入口用过多个人格。请到「人格管理」点「打开新聊天」，用独立 Codex 接收对应人格。':'请重开 DSH 并新建聊天。旧聊天需回到原人格才能继续。';
-          return `<div class="pm-notice" data-link="${h(l.key||'')}"><div><b>${h(name)} · ${head}</b><p>${explain}</p></div>
+          const recall=l.private&&l.approval_stamp?`<p>${l.association_disabled?'独立 Codex 的自动联想已停用。仍可按需查记忆。':'独立 Codex 可在每次发送时将这句话交给本机灵枢查找相关记忆。结果会进入聊天，可能发往云端。重开助手生效。'}</p>
+            <button class="btn" data-choice="${l.association?'silence':'associate'}" data-snapshot="${h(l.approval_stamp)}">${l.association?'停止':'允许'}独立 Codex 自动联想</button>`:'';
+          return `<div class="pm-notice" data-link="${h(l.key||'')}"><div><b>${h(name)} · ${head}</b><p>${explain}</p>${recall}</div>
             ${l.private?'<button class="btn" data-choice="detach">断开独立入口</button>':''}</div>`;
         }
         return `<div class="pm-notice" data-link="${h(l.key)}" data-held="${!!l.conflict}">
@@ -47,6 +49,13 @@ export function watchSources(root, request, active, load) {
     const key=target.closest('[data-link]').dataset.link;
     busy=true;
     try {
+      if(['associate','silence'].includes(target.dataset.choice)) {
+        if(target.dataset.choice==='associate'&&!window.confirm('仅信任独立 Codex 的 UserPromptSubmit 事件调用灵枢 recall，以这句话查找相关记忆？每次最多等 3 秒，不执行命令。')) return;
+        const result=await call(target.dataset.choice,{key,stamp:target.dataset.snapshot});
+        if(active()&&result.association_error) window.alert('独立 Codex 暂时无法启用自动联想，仍可按需查询。原设置已保留。');
+        if(active()) await load();
+        return;
+      }
       if(target.dataset.choice==='detach') {
         if(!window.confirm('断开这个独立入口？由工作台打开的独立 DSH 网页将退出。所有资料和日常连接都保留。')) return;
         await call('detach',{key,confirmed:true});

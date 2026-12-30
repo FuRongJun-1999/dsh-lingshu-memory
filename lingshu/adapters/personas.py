@@ -227,6 +227,14 @@ class Directory:
             from . import persona_launch
 
             return persona_launch.launch(self, self.get(data["id"]), data["host"])
+        if action in ("associate", "silence") and set(data) == {"action", "key", "stamp"}:
+            from . import codex_approval, persona_access
+
+            link = persona_access.find(current.path.parent, data["key"])
+            check(link.host == "codex" and link.path == persona_access.private_path(link.root, "codex")
+                  and type(data["stamp"]) is str and link.summary().get("approval_stamp") == data["stamp"],
+                  "stale_snapshot")
+            return codex_approval.change(link.root, link.path, data["stamp"], action == "associate")
         if action == "detach" and set(data) == {"action", "key", "confirmed"}:
             from . import persona_access, persona_launch
 

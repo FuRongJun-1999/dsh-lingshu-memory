@@ -165,6 +165,15 @@ class MCPTests(TestCase):
             self.assertEqual((await invoke("recall", conversation=b, query="雨天"))["items"], [])
             owner.batch(owner.dashboard()["pending"], True)
             self.assertEqual((await invoke("recall", conversation=b, query="雨天"))["items"][0]["content"], "大厅")
+            auto = await invoke("recall", conversation=b, kind="associate", cue="雨天在哪集合？")
+            self.assertIn("大厅", auto["reference"])
+            self.assertTrue(auto["items"][0]["reference_only"])
+            self.assertNotIn(a, auto["reference"])
+            self.assertNotIn(b, auto["reference"])
+            self.assertEqual("", (await invoke("recall", conversation=b, kind="associate", cue="书法"))["reference"])
+            for args in (dict(kind="associate", cue="雨天", cross=True), dict(kind="associate"),
+                         dict(cue="雨天", query="雨天")):
+                self.assertTrue((await client.call_tool("recall", dict(conversation=b, **args))).is_error)
             owner.switch("full", 0)
             self.assertEqual((await invoke("memory_status"))["mode"], "full")
             saved = await invoke("remember", conversation=a, title="个人便签", content="回电", area="session")

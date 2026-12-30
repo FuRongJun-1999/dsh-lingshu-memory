@@ -531,7 +531,7 @@ function assistantPanel() {
     <div class="pr-assistants">${['dsh','codex'].map(host=>`<div data-assistant="${host}">
       <button type="button" class="btn primary" disabled>正在检查…</button>
       <small role="status"></small></div>`).join('')}</div>
-    <small>连接后，助手可以查询记忆。发给在线模型的内容可能离开本机。</small>
+    <small>DSH 连接后会按当前话题自动联想。Codex 连接后可点一次允许。相关资料会进入聊天，使用在线助手时可能发往云端。暂停记忆可停止后续查询。</small>
   </section>`;
 }
 
@@ -567,7 +567,7 @@ async function bindAssistants(root, request, active, manage) {
       try {
         const data = {host, action};
         if (action !== 'status' && target) data.target = target;
-        if (['switch','disconnect','repair'].includes(action)) data.stamp = stamp;
+        if (['switch','disconnect','repair','associate','silence'].includes(action)) data.stamp = stamp;
         result = await request('assistant', data);
         if (data.target && ['ready','available','existing'].includes(result.state)) {
           result = await request('assistant', {host, action:'status'});
@@ -605,6 +605,37 @@ async function bindAssistants(root, request, active, manage) {
         note.textContent = action === 'disconnect' && target === item.target && state === 'available' ?
           '已断开。退出并重开助手后生效，记忆仍保留。' : messages[state] || '';
         button.onclick = () => run(next, item);
+        if (host === 'codex' && state === 'ready') {
+          const extra = document.createElement('div'), explain = document.createElement('small');
+          const toggle = document.createElement('button');
+          extra.className='pr-suggest';
+          toggle.className='btn';
+          toggle.type='button';
+          toggle.textContent=item.association_disabled?'移除联想设置':item.association?'停止自动联想':'允许自动联想';
+          toggle.onclick=()=>run(item.association?'silence':'associate',item);
+          explain.textContent=item.association ?
+            '已为本机 Codex 设置自动联想。请重开助手，在新聊天中使用。' :
+            '允许本机 Codex 在每次发送时把这句话交给灵枢，自动查找相关记忆。不会自动保存这句话。';
+          if (item.association_disabled) {
+            explain.textContent='Codex 已停用这条设置或入口有变动。仍可按需查记忆。';
+          } else if (item.association_error) {
+            explain.textContent = item.association_error === 'changed' ?
+              '连接刚有变动。请重新核对后再点。' : item.association_error === 'disabled' ?
+              'Codex 已停用这项功能或已有同类设置，已保留原样。仍可按需查记忆。' :
+              '本机暂时无法核对 Codex 的联想功能，仍可按需查记忆。更新并重开 Codex 后可以再试。';
+          }
+          extra.append(explain);
+          if (!item.association) {
+            const details=document.createElement('details'), summary=document.createElement('summary');
+            summary.textContent='查看将信任的只读操作';
+            const rule=document.createElement('small');
+            rule.textContent='UserPromptSubmit → lingshu · recall（kind=associate，cue 为当前输入）。每次最多等 3 秒，不执行命令，不改变七个工具的权限。';
+            details.append(summary,rule);
+            extra.append(details);
+          }
+          extra.append(toggle);
+          row.append(extra);
+        }
       }
     };
     await run('status');
@@ -641,9 +672,9 @@ function showFields(box, text, notice) {
  * 子功能：管理两个助手，展开高级选项后按格式复制。不适用条件：不向其他程序提供自动配置。 */
 async function connect(root, request, notice, active, load) {
   root.innerHTML = `<h1>连接 AI</h1><div data-pm-alert aria-live="polite"></div>${assistantPanel()}
-    <h2>试着记一件事</h2><ol><li>在助手里说「帮我记住，下雨时在一楼大厅见」。</li>
+    <h2>试着记一件事</h2><ol><li>在助手里说「请把这条存成共同记忆，读书会下雨时在一楼大厅见」。</li>
     <li>默认需要你同意。到「待我批准」看过内容，点「批准」。</li>
-    <li>在助手中新开一个会话，继续同一工作，问「下雨时在哪儿见？」</li></ol>
+    <li>新开聊天，问「明天读书会碰上下雨，大家在哪里集合？」。只有这个聊天能看的便签会留在原聊天里。</li></ol>
     <details class="pr-advanced"><summary>其他助手与高级选项</summary>
     <p>只在其他客户端需要时选用下列格式。配置包含本机路径，请妥善保管。</p>
     <div class="pr-card"><div class="pr-bar"><select aria-label="客户端配置格式">

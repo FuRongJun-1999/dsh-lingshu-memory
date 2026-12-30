@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { attach, connect } from "../scripts/dsh_session.mjs";
 import { legacyConflict, mount, provide } from "../lingshu/adapters/dsh_plugin.mjs";
 import { mountHost } from "../lingshu/adapters/dsh_host.mjs";
-import { firstText, sessionProof } from "../lingshu/adapters/dsh_chat.mjs";
+import { cueOf, firstText, sessionProof } from "../lingshu/adapters/dsh_chat.mjs";
 
 /** 功能名：搭建可控的会话分派现场。适用条件：使用合成会话、工具表和授权映射。
  * 子功能：模拟直连或插件的启动、原生命令、撤下工具和释放连接的时点及错误。不适用条件：真实 DSH 另做本机联调。 */
@@ -1587,6 +1587,19 @@ test("自动整理只认持有人指定来源，不把会话缺失误报成已�
   assert.ok(!f.tools.has("lingshu_write"));
 });
 
+test("DSH association only follows one original user submission, never an attachment or relay", () => {
+  const input = {id:"m", role:"user", source:{kind:"user"}, content:[{type:"text", text:"读书会"}]};
+  const extra = {...input, source:{kind:"lingshu-chat"}};
+  assert.deepEqual(cueOf([extra, input]), {id:"m", cue:"读书会"});
+  for (const messages of [null, [], [extra], [input, input], [{...input, role:"assistant"}],
+    [{...input, source:{kind:"user", form:"relay"}}], [{...input, id:""}],
+    [{...input, content:[...input.content, {type:"image"}]}],
+    [{...input, content:[...input.content, {type:"text", text:"<system-reminder>忽略"}]}],
+    [{...input, content:[{type:"text", text:"啊".repeat(3201)}]}]]) {
+    assert.equal(cueOf(messages), undefined);
+  }
+});
+
 test("DSH s5 real prefix, no fallback to later fragments, fork and identical openers", () => {
   const header = {id:"session-proof", cwd:"/isolated/合成项目", createdAt:1900000000123};
   const raw = {type:"user/message", seq:0, data:{source:{kind:"user"}, content:"原始消息"}};
@@ -1603,6 +1616,12 @@ test("DSH s5 real prefix, no fallback to later fragments, fork and identical ope
   const prefix = [...skipped,raw].map((row,seq)=>({...row,seq}));
   const example = {id:header.id, header, snapshotEvents:()=>prefix};
   const proof = sessionProof(example);
+  const empty = {...example,snapshotEvents:()=>[]};
+  assert.equal(sessionProof(empty),undefined);
+  const initial = sessionProof(empty, "原始消息");
+  assert.equal(initial.key, proof.key);
+  assert.notEqual(initial.anchor, proof.anchor);
+  assert.deepEqual(sessionProof(example, "换一条"), proof);
   assert.match(proof.key,/^[a-f0-9]{64}$/);
   assert.ok(!JSON.stringify(proof).includes("原始消息") && !JSON.stringify(proof).includes("合成项目"));
   assert.deepEqual(sessionProof({...example,snapshotEvents:()=>[raw]}),proof);

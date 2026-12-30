@@ -1,11 +1,13 @@
 """只编辑灵枢生成的一段文本。宿主的其余设置不重排、不执行、不返回前端。"""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
 import re
 import tomllib
+
+from . import codex_prompt
 
 
 CLIENT = "@deepseek-ai/dsh-mcp-client"
@@ -149,11 +151,15 @@ class Document:
     base: str | None
     entry: dict | None
     managed: bool = False
+    approval: codex_prompt.Approval | None = None
 
     def insert(self, host, entry):
         """功能名：安装或替换服务片段。适用条件：无同名冲突的旧文档。
         子功能：标记分隔换行与新建文件，支持逐字还原。不适用条件：不保存旧设置副本。
         """
+        if self.approval:
+            _require(host == "codex" and self.managed)
+            return self.approval.append(replace(self, approval=None).insert(host, entry))
         text = self.base or ""
         other, at, flow = _parse(host, text)
         _require(other is None)
@@ -182,6 +188,15 @@ def inspect(host, text):
     """
     if text is None:
         return Document(None, None)
+    if host == "codex":
+        original, approval = codex_prompt.split(text)
+        if approval:
+            doc = inspect(host, original)
+            if doc.entry is None:
+                # 宿主自己删除 MCP 行后留下原受管事件。再次连接要重新征得许可。
+                return Document(doc.base or None, None)
+            _require(doc.managed)
+            return replace(doc, approval=approval)
     entry, _, flow = _parse(host, text)
     if BEGIN not in text:
         return Document(text, entry)

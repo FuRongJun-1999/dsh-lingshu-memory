@@ -17,7 +17,7 @@ from .kernel.model import check, key, text
 from .adapters.persona_read import SOURCE_DATE, Route, recall, routes, usable, valid_source_date
 from .adapters.revisions import Versions, finish, local_pending, receipt as work_receipt
 from .plugins.work_catalog import Directory
-from .plugins import work_people, work_people_change, work_match, work_revision, work_review
+from .plugins import association, work_people, work_people_change, work_match, work_revision, work_review
 from .plugins import planning_rules, work_organize, work_progress, work_tasks, work_clock
 from .plugins.contact_records import Person, annotate
 from .plugins.search import builtins
@@ -737,6 +737,51 @@ class Persona:
                                  for i in row["basis"] if i in allowed]
             return result
 
+    def _search(self, handle, data, *, common_only=False):
+        """功能名：统一显式与自动检索。适用条件：持锁且已校验来源、暂停和发表状态。
+        子功能：从同一版本排除争议、归档及失效材料，再按工作范围查证原件。
+        不适用条件：调用者不能自带隐藏清单或切换为首轮范围。
+        """
+        check(not ({"hidden", "common_only"} & data.keys()), "arguments")
+        now = datetime.now(UTC)
+        with catalog(self.store) as db:
+            book = Versions.read(db)
+        hidden = frozenset()
+        if work_review.filtered(book):
+            hidden = self._hidden(self.engine.snapshot(Horizon(now, now)),
+                                  routes(self.store, self.store.read()), book)
+        return recall(self.engine, handle, hidden=hidden, common_only=common_only, **data)
+
+    def _associate(self, data: dict, source: HostChat | None) -> dict:
+        """功能名：按当前输入取少量只读参考。适用条件：已检查暂停、发表状态，宿主来源或持有原会话值。
+        子功能：只读核对绑定，首次仅查共同原件，排除结案计划和需要核对的内容。
+        不适用条件：不创建工作身份、不记原话、不跨查或泄露申请状态。
+        """
+        fields = {"kind", "cue"} if source else {"kind", "cue", "conversation"}
+        check(set(data) == fields and isinstance(data["cue"], str), "arguments")
+        if source:
+            binding = bound(self.store, source, create=False)
+            handle = binding[1] if binding else None
+        else:
+            handle = data["conversation"]
+            unbound(self.store, handle)
+            with catalog(self.store) as db:
+                resolve(db, handle)
+        clues = association.query(data["cue"])
+        if not clues:
+            return dict(status="silent", items=[])
+        with catalog(self.store) as db:
+            if contains_handle(db, data["cue"], clues.phrase, current=handle):
+                return dict(status="silent", items=[])
+        rows = self._search(handle, dict(query=clues.phrase, channel="raw", limit=12, budget=24576),
+                            common_only=handle is None)["items"]
+        active = set()
+        if any(row["part"] == "plan" for row in rows):
+            agenda = self.schedule_at(datetime.now(UTC))
+            active = {agenda.notes[i].id for i, card in agenda.cards.items()
+                      if card["state"] not in work_tasks.CONCLUDED}
+        return association.select(clues, rows, active)
+
     def agent(self, tool: str, args: dict, *, source: HostChat | None = None) -> dict:
         """功能名：分派 AI 工具。适用条件：标准 MCP 已解析参数。
         子功能：分离身份与检索，持锁读取实时开关，所有变更先固化草稿，再决定是否直接提交。
@@ -750,6 +795,8 @@ class Persona:
                 with catalog(self.store) as db:
                     check(not local_pending(db) and not db.execute("SELECT 1 FROM requests WHERE state='publishing' LIMIT 1").fetchone(),
                           "publishing")
+                if args.get("kind") == "associate":
+                    return self._associate(args, source)
             if source is None:
                 unbound(self.store, args.get("conversation"))
                 return self._dispatch(tool, args)
@@ -799,14 +846,7 @@ class Persona:
             if "kind" in data:
                 check(handle is not None,"conversation")
                 return _directory(self.engine,handle,data)
-            check("hidden" not in data,"arguments")
-            now=datetime.now(UTC)
-            with catalog(self.store) as db:
-                book=Versions.read(db)
-            hidden=frozenset()
-            if work_review.filtered(book):
-                hidden=self._hidden(self.engine.snapshot(Horizon(now,now)),routes(self.store,self.store.read()),book)
-            return recall(self.engine, handle, hidden=hidden,**data)
+            return self._search(handle, data)
         check(tool in WRITES, "operation")
         if tool=="remember" and data.get("part")=="plan" and "title" in data:
             data.setdefault("content",data["title"])
@@ -1320,6 +1360,9 @@ class Persona:
             return {"status": "corrected"}
         if command == "assistant":
             root=self.store.path.parent
+            if data.get("action") in ("associate", "silence"):
+                from .adapters import codex_approval
+                return codex_approval.request(root, data)
             result=setup(root,data)
             if data.get("host")=="codex" and data.get("action")!="status" and result["state"] in ("ready","available"):
                 with catalog(self.store,write=True) as db:

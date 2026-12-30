@@ -144,7 +144,8 @@ def _verified(doc, entry, host):
     """
     new = doc.insert(host, entry)
     check_doc = inspect(host, new)
-    if not check_doc.managed or check_doc.entry != entry or check_doc.base != doc.base:
+    if (not check_doc.managed or check_doc.entry != entry or check_doc.base != doc.base
+            or check_doc.approval != doc.approval):
         raise ValueError("cannot verify")
     return new
 
@@ -221,18 +222,21 @@ def refresh_codex(root,key):
         return False
 
 
-def linked(path,host,root):
+def linked(path, host, root, *, require_association=False):
     """功能名：核实存活的受管接入。适用条件：本机服务进程正在交付更新。
     子功能：对照受管段、宿主位置、实例和本次启动命令，断开或更换服务后停止旧交付。
     不适用条件：不检查手动启动的第三方服务，不自动修复文件。
     """
     if path is None:
-        return True
+        return not require_association
     try:
         if host not in ("dsh","codex") or not path.is_absolute() or path.name!=assistant_targets.FILES[host]:
             return False
         _directories(path.parent)
-        doc=inspect(host,_read(path))
+        raw = _read(path)
+        doc = inspect(host, raw)
+        if require_association and (not doc.approval or not doc.approval.active(raw, path)):
+            return False
         return (doc.managed and _same_instance(doc.entry,root)
                 and _without_revision(doc.entry["args"])[-len(_without_revision(sys.argv[1:])):]==_without_revision(sys.argv[1:])
                 and Path(doc.entry["command"]).samefile(sys.executable))
@@ -266,15 +270,27 @@ def _apply(path, host, action, stamp, root, entry):
         if action in ("connect", "status"):
             if action == "connect" and state == "ready":
                 assistant_targets.track(root, host, path)
-            return dict(state=state, stamp=token)
+            result = dict(state=state, stamp=token)
+            if doc.approval and state == "ready":
+                result["association"] = True
+                if not doc.approval.active(old, path):
+                    result["association_disabled"] = True
+            return result
         if token != stamp or (action == "disconnect") != (state == "ready"):
             return {"state": "changed"}
     if action == "disconnect":
         new = doc.base
         result = {"state": "available"}
     else:
+        if action == "switch" and state == "elsewhere" and doc.approval:
+            from dataclasses import replace
+            doc = replace(doc, approval=None)
         new = _verified(doc, entry, host)
         result = dict(state="ready", stamp=_stamp(str(path), new, entry))
+        if doc.approval:
+            result["association"] = True
+            if not doc.approval.active(new, path):
+                result["association_disabled"] = True
         assistant_targets.track(root, host, path)
     from .persona_binding import changing
     with changing(path,host,root,replaced=action=="switch" and state=="elsewhere"):

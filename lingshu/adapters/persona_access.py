@@ -25,7 +25,7 @@ class Link(LinkState):
             bool(seen.get("hold"))
             or bool((scan.sources or seen.get("grant")) and not granted)
         )
-        return dict(
+        result = dict(
             host=self.host,
             label=self.label,
             private=self.label == "独立入口",
@@ -41,6 +41,14 @@ class Link(LinkState):
             delivered=bool(version and version == seen.get("version") and not conflict),
             verified=False,
         )
+        if result["private"] and self.host == "codex" and not conflict and not waiting:
+            entry = assistant.host_entry(self.root, self.host)
+            status = assistant._apply(self.path, self.host, "status", None, self.root, entry)
+            if status["state"] == "ready":
+                result.update(association=bool(status.get("association")), approval_stamp=status["stamp"])
+                if status.get("association_disabled"):
+                    result["association_disabled"] = True
+        return result
 
 
 def private_path(root, host):

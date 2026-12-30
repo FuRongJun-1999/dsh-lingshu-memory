@@ -71,25 +71,30 @@ def session(meta, expected: str | None = None) -> HostChat | None:
     return HostChat(host, identifier, identifier)
 
 
-def bound(store, source: HostChat) -> tuple[Context, str, bool]:
+def bound(store, source: HostChat, *, create: bool = True) -> tuple[Context, str, bool] | None:
     """功能名：核对或绑定宿主聊天。适用条件：服务已验证本次调用来源，实例允许使用。
     子功能：将宿主编号摘要、复核摘要和本地随机量与工作身份同一事务提交，只在请求期间导出内部值。
-    不适用条件：不凭任务名称续接，不复活已停用身份，不受理模型声明的来源。
+    不适用条件：联想探查不建身份，不能从缺失凭据推定已有工作，不复活已停用身份。
     """
     owner = store.scope.owner
     origin = digest([owner, source.host, source.key])
     anchor = digest([origin, source.anchor])
-    with catalog(store, write=True) as db:
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS host_chats (origin TEXT PRIMARY KEY, "
-            "anchor TEXT NOT NULL, salt BLOB NOT NULL, sid TEXT UNIQUE NOT NULL, host TEXT NOT NULL)"
-        )
+    with catalog(store, write=create) as db:
+        if create:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS host_chats (origin TEXT PRIMARY KEY, "
+                "anchor TEXT NOT NULL, salt BLOB NOT NULL, sid TEXT UNIQUE NOT NULL, host TEXT NOT NULL)"
+            )
+        elif not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='host_chats'").fetchone():
+            return None
         row = db.execute(
             "SELECT anchor,salt,sid,host FROM host_chats WHERE origin=?", (origin,)
         ).fetchone()
         if row:
             check(row[0] == anchor and row[3] == source.host, "host_chat")
             salt = row[1]
+        elif not create:
+            return None
         else:
             salt = secrets.token_bytes(32)
         check(type(salt) is bytes and len(salt) == 32, "integrity")

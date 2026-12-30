@@ -21,7 +21,7 @@ from lingshu.kernel.model import check
 from lingshu.kernel.ledger import canonical
 from lingshu.persona import Persona
 from lingshu.plugins.work_organize import Dependencies, OPERATIONS
-from lingshu.plugins import work_people, work_revision
+from lingshu.plugins import association, work_people, work_revision
 from lingshu.plugins.work_tasks import STATES, TEXT as TASK_TEXT
 
 SPAN = {"type": "string", "minLength": 1, "maxLength": 16000}
@@ -125,7 +125,8 @@ def schema(name: str, *, managed=False) -> dict:
         fields["include_draft"]={"type":"boolean","description":"只在查本聊天的一笔申请时使用。待批期间返回原稿、版本和修改顺序。"}
     if name == "recall":
         fields.update(
-            kind={"enum": ["matters", "records", "plans", "people", "history", "review"]},
+            kind={"enum": ["matters", "records", "plans", "people", "history", "review", "associate"]},
+            cue={**SPAN, "maxLength": 3200, "description": "仅用于 kind=associate，传当前一条用户原话。不附带历史、工具结果或系统说明。"},
             at={**RID,"description":"要回看的实际时点，含时区。"},known={**RID,"description":"截至何时已登记，含时区。"},edition=RID,
             target=RID,entry={**RID,"description":"已按卡号查到的经历或关联编号，展开其来源正文。"},
             matter=RID,
@@ -219,6 +220,7 @@ def description(name: str, required: list[str], *, managed=False) -> str:
                  "推断另传 statement，明确冲突传 conflicts 关联号。关系用 part=relation、left、right 两个卡号、label、origin、basis。")
         text += " 可传主事项 matter 和关联事项编号 related。新建事项用 part=matter 和 name，可传 parent 上级编号、aliases 别名。同名分建用 separate=true。"
     elif name == "recall":
+        text += " 宿主可在回答前传 kind=associate 和 cue 获取本轮相关原件，仅作参考。silent 时不补猜，不自动跨查。"
         text += " 先查 kind=review 找可整理、需核对和争议材料，带 target 从原件查对。历史回看用 kind=history、target 加 at 发生时点、known 登记时点（带时区），或只指定 edition 版号。"
         text += " 人物卡用 kind=people 和 query 查候选，核对编号和备注，再传 target 查看资料、关系与经历，另传 entry 展开对应原件。"
         text += " 关键词用 query。目录用 kind=matters、records、plans、people。用 author 聊天标记筛选已保存的成果。按编号查历史用 kind=history 和 target。"
@@ -318,6 +320,7 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
     from lingshu.adapters.persona_binding import allowed, created
     gate=Gate(link)
     versions={}
+    recent = association.Recent()
 
     def connected():
         """功能名：校验受管连接。适用条件：服务仍持有原启动信息。
@@ -366,7 +369,9 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
             if len(versions)>=512 and chat not in versions:
                 versions.pop(next(iter(versions)))
             versions.setdefault(chat,delivered)
-        receipt={"lingshu/omit":gate.omit} if delivered and gate.omit else None
+        receipt = {"lingshu/associate": True} if delivered and host == "dsh" else None
+        if receipt and gate.omit:
+            receipt["lingshu/omit"] = gate.omit
         return types.ReadResourceResult(contents=[types.TextResourceContents(
             uri=uri,text=value,mimeType="text/plain",meta=receipt)])
 
@@ -385,6 +390,43 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
         if link and connected():
             link.note(tools=True)
         return types.ListToolsResult(tools=tools)
+
+    def prompt_event(params, args):
+        """功能名：识别原生提交事件。适用条件：Codex 调用只读联想。
+        子功能：与带工具调用编号的普通会话分开。不适用条件：不能据此建立信任或确认来源。
+        """
+        if host != "codex" or params.name != "recall" or args.get("kind") != "associate":
+            return False
+        meta = params.meta or {}
+        if not isinstance(meta, dict):
+            meta = meta.model_dump(by_alias=True, exclude_none=True)
+        return "callId" not in meta and "itemId" not in meta
+
+    def suggestion(params, args, source):
+        """功能名：本轮联想的只读交付。适用条件：通过通用工具参数校验及连接、来源核对。
+        子功能：重验连接和当前人格，只按宿主协议将材料交给本轮，未命中时不插入任何文字。
+        不适用条件：不累计普通工具使用次数，不复用旧提示，不声明模型已经采用。
+        """
+        event = prompt_event(params, args)
+        if event and not linked(connection, host, persona.store.path.parent, require_association=True):
+            return {}
+        data = persona.agent("recall", args, source=source)
+        if data["items"]:
+            check(linked(connection, host, persona.store.path.parent, require_association=event)
+                  and gate.permit(tool=True) and allowed(link, persona.store, params.meta),
+                  "disconnected")
+            received = versions.get(source.key) if host == "dsh" else delivered
+            if host and not persona.current_chat(received, created(host, params.meta)):
+                data = dict(status="silent", items=[])
+        if event or host == "dsh":
+            meta = params.meta if isinstance(params.meta, dict) else params.meta.model_dump(by_alias=True)
+            if event or meta.get("lingshu/automatic") is True:
+                data = recent.fresh(source.key, data)
+        reference = association.render(data["items"])
+        if event:
+            return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                            "additionalContext": reference}} if reference else {}
+        return dict(data, reference=reference)
 
     async def call(context, params):
         """功能名：核对并调用工具。适用条件：已登记方法名与结构化参数。
@@ -407,6 +449,11 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                 form["required"]=(["conversation"] if "conversation" in form["properties"] else []) + TOOLS[params.name][2]
             if not set(form["required"]) <= args.keys() <= form["properties"].keys():
                 raise Rejected("arguments")
+            if params.name == "recall" and args.get("kind") == "associate":
+                result = suggestion(params, args, source)
+                return types.CallToolResult(content=[types.TextContent(text=canonical(result))], isError=False)
+            if "cue" in args:
+                raise Rejected("arguments")
             if params.name=="reflect" and args.get("kind")=="persona":
                 check({"content","reason","impact","basis"}<=args.keys(),"profile_reason")
             data = persona.agent(params.name, args, source=source)
@@ -417,6 +464,8 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                 data["refresh"]="当前聊天可能仍保留旧版人格说明。请重新打开助手，进入新聊天加载最新确认版。"
             error = False
         except Rejected as exc:
+            if prompt_event(params, args):
+                return types.CallToolResult(content=[types.TextContent(text="{}")], isError=False)
             data = dict(status="rejected", reason=str(exc))
             if str(exc)=="other_persona":
                 data["hint"]="这次聊天属于原来的人格，或无法核实创建时间。请回到原人格继续，或为当前人格打开独立新聊天。"

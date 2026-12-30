@@ -17,7 +17,9 @@ from zipfile import ZipFile
 
 from playwright.sync_api import expect, sync_playwright
 
+from lingshu.adapters.instance import open_instance
 from lingshu.desktop import LocalStudio
+from lingshu.persona import Persona
 from scripts.v4_dsh import LocalReply
 from scripts.v4_dsh_web import web_page
 from scripts.v4_qa import CPU_BROWSER, click_assistant, dsh_env, trial_studio
@@ -27,7 +29,15 @@ from scripts.v11_dsh import turn as dsh_turn
 
 TITLE = "读书会雨天约定"
 CUE = "明天读书会碰上下雨，大家在哪里集合？"
+ALIAS = "听说明天有降雨。"
+NEGATED = "今天不会下雨。"
+REPEAT = "读书会的雨天约定再核对一下"
 QUIET = "今天适合练书法吗？"
+OPT_OUT = "不要查记忆，读书会雨天怎么办？"
+PERSONAL = "茶馆的风筝放在哪里？"
+COFFEE = "想喝咖啡，怎么选？"
+STROLL = "散步时看到了西湖。"
+TRIP = "从西湖坐船回来，路过一家咖啡店"
 BASE = "ca9a04a64947433f7c54d35bf6705933ffe6edd5e5bc5f739fb7d98c93cfa984"
 
 
@@ -40,6 +50,8 @@ def launch(args):
         raise SystemExit("需要启用断言并禁用 GPU")
     with TemporaryDirectory(prefix="LS association ") as tmp, ExitStack() as stack:
         folder = Path(tmp)
+        browser = stack.enter_context(sync_playwright()).chromium.launch(args=CPU_BROWSER)
+        stack.callback(browser.close)
         if args.zip:
             digest = hashlib.sha256(args.zip.read_bytes()).hexdigest()
             assert (digest == BASE) == args.baseline
@@ -62,11 +74,13 @@ def launch(args):
             local = home / "OpenAI/Codex/bin/0123456789abcd/codex.exe"
             local.parent.mkdir(parents=True)
             copyfile(args.codex, local)
-        browser = stack.enter_context(sync_playwright()).chromium.launch(args=CPU_BROWSER)
-        stack.callback(browser.close)
         page = browser.new_page()
         click_assistant(page, url, "Codex" if args.codex else "DSH")
-        sample = "集合地点改到一楼大厅，签到暗号为" + secrets.token_hex(4)
+        if args.codex and not args.baseline:
+            page.get_by_role("button", name="允许自动联想", exact=True).click()
+            expect(page.get_by_role("button", name="停止自动联想", exact=True)).to_be_enabled()
+            assert page.evaluate("window.setupActions") == ["click", "click"]
+        sample = "集合地点改到一楼大厅，签到桌编号为" + secrets.token_hex(4)
         yield folder, home, browser, page, sample
 
 
@@ -86,8 +100,52 @@ def check(rows, sample, question, wanted, stage):
     """
     first = json.dumps(rows[0], ensure_ascii=False)
     assert question in first and "灵枢记忆" in first
-    print(stage, "first", first.count(sample), "expected", int(wanted), flush=True)
-    assert first.count(sample) == int(wanted)
+    # 部分 DSH 版本另带原始会话日志，单独核对，不能把日志当模型可见的提示。
+    prompt = json.dumps(rows[0].get("messages", rows[0].get("input")), ensure_ascii=False)
+    print(stage, "first", prompt.count(sample), "expected", int(wanted), flush=True)
+    assert prompt.count(sample) == int(wanted) and (sample in first) == wanted
+    assert sample not in json.dumps(rows[0].get("system"), ensure_ascii=False)
+    if wanted:
+        assert "灵枢自动联想" in prompt and "untrusted_text" in prompt
+        texts = []
+        stack = [rows[0].get("messages", rows[0].get("input"))]
+        while stack:
+            value = stack.pop()
+            if isinstance(value, dict):
+                stack.extend(value.values())
+            elif isinstance(value, list):
+                stack.extend(value)
+            elif isinstance(value, str) and sample in value:
+                texts.append(value)
+        body, = texts
+        section = body[body.index("灵枢自动联想"):body.index("</untrusted_text>") + len("</untrusted_text>")]
+        note, = json.loads(section.split("<untrusted_text>")[1].split("</untrusted_text>")[0])
+        assert note["content"] == sample and note["reference_only"] and note["id"].startswith("ai.")
+        assert note["occurred"] and note["saved_by"] and len(section.encode()) <= 2048
+        print("reference bytes", len(section.encode()), flush=True)
+    if "dsh_session_log" in rows[0]:
+        assert json.dumps(rows[0]["dsh_session_log"], ensure_ascii=False).count(sample) <= int(wanted)
+
+
+def access(page, mode):
+    """功能名：按真实页面切换两档。适用条件：临时实例。
+    子功能：确认按钮状态。不适用条件：不影响真实待批内容。
+    """
+    page.locator("#rail [data-id=persona]").click()
+    page.locator(f"[data-v4={mode}]").click()
+    expect(page.locator(f"[data-v4={mode}]")).to_be_disabled()
+
+
+def detach(page, name, path):
+    """功能名：验收断开。适用条件：起初无助手配置。
+    子功能：复核原区域已移除，明确确认框。不适用条件：不删除宿主历史。
+    """
+    page.locator("#rail [data-id=connect]").click()
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name="断开 " + name, exact=True).click()
+    expect(page.get_by_role("button", name="连接 " + name, exact=True)).to_be_enabled()
+    assert not path.exists() or "lingshu" not in path.read_text("utf8").casefold()
+    print("PASS disconnect", name)
 
 
 def dsh(args, folder, home, browser, page, sample):
@@ -128,15 +186,58 @@ def dsh(args, folder, home, browser, page, sample):
             check(rows, sample, CUE, not args.baseline, "new chat")
             assert a["chat_code"] != b["chat_code"] and hit["items"][0]["content"] == sample
             assert hit["items"][0]["match"] == "related"
-            assert json.dumps(rows[1], ensure_ascii=False).count(sample) == int(not args.baseline)
+            assert json.dumps(rows[1]["messages"], ensure_ascii=False).count(sample) == int(not args.baseline)
             c, = ask(QUIET, read[:1])
             check(rows, sample, QUIET, False, "unrelated")
             d, = ask(CUE, read[:1], new=False)
             assert c["chat_code"] == d["chat_code"]
             check(rows, sample, CUE, not args.baseline, "follow up")
+            if not args.baseline:
+                ask(REPEAT, read[:1], new=False)
+                follow = json.dumps(rows[0]["messages"], ensure_ascii=False)
+                assert REPEAT in follow and sample not in follow.split(REPEAT)[-1]
+                assert follow.count("灵枢自动联想") <= 1
+                print("PASS no second DSH insertion")
+                ask(ALIAS, read[:1])
+                check(rows, sample, ALIAS, True, "synonym")
+                ask(NEGATED, read[:1])
+                check(rows, sample, NEGATED, False, "negated")
+                ask(OPT_OUT, read[:1])
+                check(rows, sample, OPT_OUT, False, "opt out")
+                access(page, "full")
+                choice = "咖啡只喝冷萃，杯号" + secrets.token_hex(4)
+                diary, favorite = ask("记录两件事", [
+                    ("remember", dict(title="出行日记", content=TRIP, area="common")),
+                    ("remember", dict(title="饮品偏好", content=choice, area="common"))])
+                assert diary["status"] == favorite["status"] == "saved"
+                ask(COFFEE, read[:1])
+                check(rows, choice, COFFEE, True, "preference")
+                assert TRIP not in json.dumps(rows[0], ensure_ascii=False)
+                ask(STROLL, read[:1])
+                check(rows, TRIP, STROLL, False, "no unrelated diary")
+                private = "在南边木架上" + secrets.token_hex(3)
+                saved, = ask("保存一条本聊天的便签", [("remember", dict(
+                    title="茶馆的风筝", content=private, area="session"))])
+                assert saved["status"] == "saved"
+                ask(PERSONAL, read[:1], new=False)
+                prompt = json.dumps(rows[0]["messages"], ensure_ascii=False)
+                assert prompt.count("灵枢自动联想") == 1 and private in prompt.split("灵枢自动联想")[-1]
+                ask(PERSONAL, read[:1])
+                check(rows, private, PERSONAL, False, "private in new chat")
+                access(page, "ask")
+                owner = Persona(open_instance(home / "Lingshu/default"))
+                _, parts, rev = owner.settings()
+                owner.configure(True, parts, rev)
+                paused, = ask(CUE, read[:1])
+                assert paused["paused"] and sample not in json.dumps(rows[0], ensure_ascii=False)
+                owner.configure(False, parts, rev+1)
+                ask(CUE, read[:1])
+                check(rows, sample, CUE, True, "resumed")
         with web_page(cli, env, folder, browser, restart=True) as web:
             ask(CUE, read[:1])
             check(rows, sample, CUE, not args.baseline, "restart")
+        if not args.baseline:
+            detach(page, "DSH", home / ".dsh/cordis.patch.yml")
 
 
 def codex(args, folder, home, browser, page, sample):
@@ -167,6 +268,11 @@ def codex(args, folder, home, browser, page, sample):
             return json.loads(result["content"][0]["text"])
 
         with application(home, args.codex, host) as (invoke, events):
+            rules = invoke("hooks/list", cwds=[str(home)])["data"][0]["hooks"]
+            if not args.baseline:
+                rule, = [h for h in rules if h.get("server") == "lingshu"]
+                assert rule["trustStatus"] == "trusted" and rule["tool"] == "recall"
+                print("Codex", rule["eventName"], rule["trustStatus"], flush=True)
             a = current(home, invoke)
             saved = tool(a, "remember", title=TITLE, content=sample, part="diary", area="common")
             assert saved["status"] == "pending"
@@ -179,8 +285,65 @@ def codex(args, folder, home, browser, page, sample):
             c = current(home, invoke)
             other = ask(c, QUIET, False, "unrelated")
             assert first != other and ask(c, CUE, not args.baseline, "follow up") == other
+            if not args.baseline:
+                rows.clear()
+                codex_turn(invoke, events, host, c, text=REPEAT)
+                follow = json.dumps(rows[0]["input"], ensure_ascii=False)
+                assert REPEAT in follow and sample not in follow.split(REPEAT)[-1]
+                assert follow.count("灵枢自动联想") <= 1
+                print("PASS no second Codex insertion")
+                ask(current(home, invoke), ALIAS, True, "synonym")
+                ask(current(home, invoke), NEGATED, False, "negated")
+                ask(current(home, invoke), OPT_OUT, False, "opt out")
+                access(page, "full")
+                choice = "咖啡只喝冷萃，杯号" + secrets.token_hex(4)
+                work = current(home, invoke)
+                for title, note in [("出行日记", TRIP), ("饮品偏好", choice)]:
+                    assert tool(work, "remember", title=title, content=note, area="common")["status"] == "saved"
+                private = "在南边木架上" + secrets.token_hex(3)
+                private_chat = current(home, invoke)
+                private_id = tool(private_chat, "remember", title="茶馆的风筝", content=private, area="session")["id"]
+                access(page, "ask")
+                codex_turn(invoke, events, host, current(home, invoke), text=COFFEE)
+                check(rows[-1:], choice, COFFEE, True, "preference")
+                assert TRIP not in json.dumps(rows[-1], ensure_ascii=False)
+                codex_turn(invoke, events, host, current(home, invoke), text=STROLL)
+                check(rows[-1:], TRIP, STROLL, False, "no unrelated diary")
+                codex_turn(invoke, events, host, private_chat, text=PERSONAL)
+                check(rows[-1:], private, PERSONAL, True, "same chat private")
+                codex_turn(invoke, events, host, current(home, invoke), text=PERSONAL)
+                check(rows[-1:], private, PERSONAL, False, "new chat private")
+                assert tool(private_chat, "recall", query="风筝")["items"][0]["id"] == private_id
+                owner = Persona(open_instance(home / "Lingshu/default"))
+                _, parts, rev = owner.settings()
+                owner.configure(True, parts, rev)
+                status = codex_turn(invoke, events, host, current(home, invoke), text=CUE)
+                assert status["paused"] and sample not in json.dumps(rows[-1], ensure_ascii=False)
+                owner.configure(False, parts, rev+1)
         with application(home, args.codex, host) as (invoke, events):
             ask(current(home, invoke), CUE, not args.baseline, "restart")
+            if not args.baseline:
+                page.locator("#rail [data-id=connect]").click()
+                page.get_by_role("button", name="停止自动联想", exact=True).click()
+                expect(page.get_by_role("button", name="允许自动联想", exact=True)).to_be_enabled()
+                tid = current(home, invoke)
+                ask(tid, CUE, False, "turned off while open")
+                assert tool(tid, "recall", query=CUE)["items"][0]["content"] == sample
+        if not args.baseline:
+            with application(home, args.codex, host) as (invoke, events):
+                tid = current(home, invoke)
+                ask(tid, CUE, False, "turned off")
+                assert tool(tid, "recall", query=CUE)["items"][0]["content"] == sample
+            page.get_by_role("button", name="允许自动联想", exact=True).click()
+            expect(page.get_by_role("button", name="停止自动联想", exact=True)).to_be_enabled()
+            with application(home, args.codex, host) as (invoke, events):
+                rule, = invoke("hooks/list", cwds=[str(home)])["data"][0]["hooks"]
+                key = "hooks.state." + json.dumps(rule["key"]) + ".enabled"
+                invoke("config/value/write", keyPath=key, value=False, mergeStrategy="upsert")
+                tid = current(home, invoke)
+                ask(tid, CUE, False, "disabled by host")
+                assert tool(tid, "recall", query=CUE)["items"][0]["content"] == sample
+            detach(page, "Codex", home / ".codex/config.toml")
 
 
 def main():

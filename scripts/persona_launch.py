@@ -206,6 +206,16 @@ def main(opts, exe=None):
                 program, work, private = terminal.call_args.args
                 assert program == (exe,) and private["CODEX_HOME"] != env["CODEX_HOME"]
                 assert not (Path(env["CODEX_HOME"]) / "config.toml").exists()
+                from scripts.v4_association import CUE, TITLE, check
+
+                pg.once("dialog", lambda d: d.accept())
+                pg.get_by_role("button", name="允许独立 Codex 自动联想", exact=True).click()
+                expect(pg.get_by_role("button", name="停止独立 Codex 自动联想", exact=True)).to_be_visible()
+                fixture = Persona(a)
+                ident = fixture.agent("identity", {"task": "测试读书会"})["conversation"]
+                sample = "雨天独立入口测试，签到桌在小楼中厅"
+                fixture.agent("remember", dict(conversation=ident, title=TITLE, content=sample, area="common"))
+                fixture.batch(fixture.dashboard()["pending"], True)
                 offline = v11_codex.offline(work)
                 offline.update(
                     {
@@ -226,12 +236,18 @@ def main(opts, exe=None):
                 ):
                     with v11_codex.application(work, exe, server) as (invoke, msg):
                         tid = v11_codex.current(work, invoke)
-                        status = v11_codex.turn(invoke, msg, server, tid)
+                        rows = []
+                        server.observe = rows.append
+                        status = v11_codex.turn(invoke, msg, server, tid, text=CUE)
+                        check(rows, sample, CUE, True, "independent Codex")
                         assert (
                             status["persona"] == a.scope.owner
                             and FIRST in server.context
                         )
                         assert SECOND not in server.context and status["mode"] == "ask"
+                pg.get_by_role("button", name="停止独立 Codex 自动联想", exact=True).click()
+                expect(pg.get_by_role("button", name="允许独立 Codex 自动联想", exact=True)).to_be_visible()
+                assert not (Path(env["CODEX_HOME"]) / "config.toml").exists()
                 pg.once("dialog", lambda d: d.accept())
                 pg.locator("[data-choice=detach]").click()
                 expect(pg.locator("[data-choice=detach]")).to_have_count(0)

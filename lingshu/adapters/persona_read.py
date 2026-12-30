@@ -37,10 +37,12 @@ class Route:
         """
         return chat_code(self.sid) if self.sid else "本机"
 
-    def allows(self, who: Context, cross: bool) -> bool:
+    def allows(self, who: Context | None, cross: bool) -> bool:
         """功能名：判断候选范围。适用条件：当前窗口已识别。
         子功能：会话层仅限原窗口，工作层允许显式扩大，共同层全人格可读。不适用条件：不授予写权。
         """
+        if who is None:
+            return self.area == "common" and not cross
         if self.area == "session":
             return self.sid == who.sid and self.job == who.job
         return self.area == "common" or (self.area == "work" and (cross or who.job in (self.job, self.original_job)))
@@ -307,20 +309,25 @@ def _pack(entries, limit, budget, omitted, pending=False):
     return _packet(items, True, pending)
 
 
-def recall(engine: Engine, conversation: str, query: str, *, cross: bool = False,
-           limit: int = 8, budget: int = 16384, channel: str = "all", hidden=frozenset()) -> dict:
+def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool = False,
+           limit: int = 8, budget: int = 16384, channel: str = "all", hidden=frozenset(),
+           common_only: bool = False) -> dict:
     """功能名：按工作范围查证原文。适用条件：本实例会话与明确的关键词。
     子功能：只按可见题文标明完整字样或仅相关，多部件共用最终限额，交付前重核时间、来源和当前归属。
-    不适用条件：不返回候选、已失效的演化结果或他人会话正文。
+    不适用条件：未建身份的受管首轮只可查共同原件，不返回候选、已失效的结果或他人会话正文。
     """
     check(text(query, 256) and type(cross) is bool and channel in ("all", "raw", "derived"), "query")
     check(type(limit) is int and 1 <= limit <= 30 and type(budget) is int
           and 256 <= budget <= 65536, "budget")
     store = engine.store
     with store.lock:
-        with catalog(store) as db:
-            who = resolve(db, conversation)
-            pending = _own_pending(db, who, query)
+        if common_only:
+            check(conversation is None and not cross and channel == "raw", "scope")
+            who, pending = None, False
+        else:
+            with catalog(store) as db:
+                who = resolve(db, conversation)
+                pending = _own_pending(db, who, query)
         engine.check_active(store.scope)
         search = engine._for_search()
         log = search._load()
@@ -355,6 +362,7 @@ def recall(engine: Engine, conversation: str, query: str, *, cross: bool = False
         check(fresh.head == view.head and all(current[r["id"]].allows(who, cross)
               and usable(fresh, r["id"], engine.registry.readers) for r in output),
               "stale_snapshot")
-        with catalog(store) as db:
-            check(who == resolve(db, conversation), "stale_snapshot")
+        if who is not None:
+            with catalog(store) as db:
+                check(who == resolve(db, conversation), "stale_snapshot")
         return packet

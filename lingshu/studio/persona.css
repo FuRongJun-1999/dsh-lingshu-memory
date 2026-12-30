@@ -34,6 +34,10 @@
 .pr-assistants summary { cursor: pointer; margin: 8px 0; font-size: 14px; }
 .pr-assistants [data-assistant] > div + div { margin-top: 10px; }
 .pr-assistants .btn { white-space: normal; overflow-wrap: anywhere; }
+.pr-suggest { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; overflow-wrap: anywhere; }
+.pr-suggest > small { display: block; margin-bottom: 8px; }
+.pr-assistants [data-assistant] [data-state=ready] .pr-suggest small { color: var(--ink); }
+.pr-suggest .btn { min-height: 38px; font-size: 14px; }
 .pr-assistants [data-assistant] [data-state=ready] small, .pr-assistants [data-assistant] [data-state=existing] small { color: var(--green); }
 .pr-assistants [data-assistant] [data-state=ready] button:disabled, .pr-assistants [data-assistant] [data-state=existing] button:disabled {
   color: var(--green); opacity: 1; background: var(--foam); cursor: default;

@@ -31,10 +31,10 @@ export function firstText(event) {
 }
 
 /** 功能名：从会话头和前缀恢复绑定。适用条件：执行上下文提供宿主持久化标识和完整的自有事件起点。
- * 子功能：校验初始身份、工作区、创建时间与首句，单独核对宿主编号，排除分叉继承段。
+ * 子功能：校验初始身份、工作区、创建时间与首句，排除分叉继承段。首轮只读联想可用本次准入、尚未落盘的首句。
  * 不适用条件：不读取用户文件、不保留路径和首句，不从当前标题或中途消息补造缺失前缀。
  */
-export function sessionProof(session) {
+export function sessionProof(session, admitted) {
   const header = session?.header
   const id = session?.id
   if (!header || typeof id !== "string" || !id.trim() || id === "*"
@@ -58,9 +58,25 @@ export function sessionProof(session) {
     const text = firstText(row)
     if (text === undefined) continue
     const first = [...text].slice(0, 1024).join("")
-    const value = Object.freeze({key, anchor: digest([base, ...fields, first])})
-    return value
+    return Object.freeze({key, anchor:digest([base, ...fields, first])})
   }
+  if (typeof admitted !== "string" || !admitted.trim()) return
+  // 新聊天首句还没有正式事件。临时摘要只能查共同原件，绝不能匹配既有身份。
+  return Object.freeze({key, anchor:digest(["initial", base, ...fields, admitted])})
+}
+
+/** 功能名：提取本轮唯一一条真实用户输入。适用条件：宿主新提交且在准入后仍保留的原话。
+ * 子功能：排除工具结果、转发、注入段和混合附件，整句限长。不适用条件：不拼历史、不把续步当成新消息。 */
+export function cueOf(messages) {
+  if (!Array.isArray(messages)) return
+  const user = messages.filter(m => m?.role === "user" && m.source?.kind === "user")
+  if (user.length !== 1) return
+  const m = user[0]
+  if (typeof m.id !== "string" || !m.id || !Array.isArray(m.content) || m.content.length > 32
+      || !m.content.every(b => b?.type === "text" && typeof b.text === "string"
+          && b.text.length <= 6400 && !injected.test(b.text.trimStart()))) return
+  const cue = firstText({type:"user/message", data:m})
+  if (cue && [...cue].length <= 3200) return {id:m.id, cue}
 }
 
 /** 功能名：接入已安装的 DSH。适用条件：工作台产生的同机标准流服务。
@@ -74,6 +90,13 @@ export async function apply(ctx, config) {
   const {Client} = load("@modelcontextprotocol/client")
   const {StdioClientTransport} = load("@modelcontextprotocol/client/stdio")
   const {createMcpToolDefinition} = await import(pathToFileURL(load.resolve("@deepseek-ai/dsh-mcp-client")))
+  let createUserMessage
+  try {
+    const llm = await import(pathToFileURL(load.resolve("@deepseek-ai/dsh-llm")))
+    createUserMessage = llm.createUserMessage
+  } catch {
+    // 旧宿主不能附加独立消息时保留七工具。
+  }
   const {scrubbedParentEnv} = await import(pathToFileURL(load.resolve("@deepseek-ai/dsh-subprocess")))
   let closed = false
   let active, opening
@@ -124,8 +147,12 @@ export async function apply(ctx, config) {
     await (active?.client ?? pending)?.close()
   }, "lingshu.close")
   const {tools} = await connect()
+  const ready = new WeakMap()
+  const sent = new WeakMap()
   // 每轮组装时再查本实例。中断、暂停或断开绝不回放上一次缓存。
   ctx.on("system-prompt/assemble", async (assembly, context, next) => {
+    const agent = context?.agent
+    if (agent) ready.delete(agent)
     const result = await next()
     if (!result.sections.some(s => s.name === "mcp:lingshu")) return result
     let text = ""
@@ -149,6 +176,10 @@ export async function apply(ctx, config) {
           const allowed = item._meta?.["lingshu/omit"]
           omit = souls.length>0 && Array.isArray(allowed) && JSON.stringify(allowed)===JSON.stringify(souls)
           text = !souls.length || omit ? item.text : "此助手有其他人格来源，灵枢已暂停。请持有人打开人格管理。"
+          if (agent && context.signal && typeof createUserMessage === "function"
+              && (!souls.length || omit) && item._meta?.["lingshu/associate"] === true) {
+            ready.set(agent, {client, signal:context.signal, session:agent.session})
+          }
         }
       } else {
         text = old.size ? "此助手有其他人格来源，灵枢已暂停。请持有人打开人格管理。" : client.getInstructions() ?? ""
@@ -161,6 +192,38 @@ export async function apply(ctx, config) {
     return {...result, sections:visible.map(s => s.name === "mcp:lingshu"
       ? {...s, text:closed ? "" : text, interpolate:false} : s)}
   })
+  // 仅把本轮参考放在宿主的独立上下文消息。身份、提示来源和用户原话保持不变。
+  ctx.on("agent/pre-step", async ({agent, messages, signal}, next) => {
+    const ticket = ready.get(agent)
+    ready.delete(agent)
+    const before = ticket && cueOf(messages)
+    const decision = await next()
+    if (!before || decision?.kind !== "enter" || signal !== ticket.signal || signal.aborted || closed
+        || ticket.session !== agent.session || active?.client !== ticket.client || sent.get(agent) === before.id) return decision
+    try {
+      const input = cueOf(decision.messages)
+      if (input?.id !== before.id || input.cue !== before.cue) return decision
+      const proof = sessionProof(agent.session, input.cue)
+      if (!proof) return decision
+      sent.set(agent, input.id)
+      const reply = await ticket.client.callTool({
+        name:"recall", arguments:{kind:"associate", cue:input.cue},
+        _meta:{"lingshu/session":proof, "lingshu/created":agent.session.header.createdAt, "lingshu/automatic":true},
+      }, undefined, {signal, timeout:3000})
+      if (reply.isError || reply.content?.length !== 1 || reply.content[0].type !== "text"
+          || closed || signal.aborted || ticket.session !== agent.session || active?.client !== ticket.client
+          || sent.get(agent) !== input.id) return decision
+      const {status, reference:text} = JSON.parse(reply.content[0].text)
+      if (status !== "found" || typeof text !== "string" || !text || Buffer.byteLength(text) > 2048) return decision
+      const note = createUserMessage({
+        content:[{type:"text", text}],
+        source:{kind:name},
+      })
+      return {...decision, messages:[...decision.messages, note]}
+    } catch {
+      return decision
+    }
+  }, {prepend:true})
   ctx.inject(["systemPrompt"], inner => {
     inner.systemPrompt.section({
       name:"mcp:lingshu", order:inner.systemPrompt.getSectionOrder("MCP_SERVERS"),
