@@ -42,6 +42,8 @@ class Reply(BaseHTTPRequestHandler):
         if i == 0:
             (namespace,) = [t for t in data["tools"] if t.get("name") == "mcp__lingshu"]
             host.context = namespace.get("description", "")
+            if hasattr(host, "observe"):
+                host.observe(data)
         elif i == 1:
             host.output = data["input"][-1]["output"]
         frames = []
@@ -226,7 +228,7 @@ def current(tmp, invoke, thread=None):
     return tid
 
 
-def turn(invoke, messages, host, tid):
+def turn(invoke, messages, host, tid, *, text="核对本周的计划"):
     """功能名：跑一轮真实 Codex 协议。适用条件：合成开头、固定命名空间调用。
     子功能：核对发出的上下文和实际返回的工具值，意外审批中止。不适用条件：不代用户同意任何请求。
     """
@@ -235,7 +237,7 @@ def turn(invoke, messages, host, tid):
     invoke(
         "turn/start",
         threadId=tid,
-        input=[dict(type="text", text="核对本周的计划", text_elements=[])],
+        input=[dict(type="text", text=text, text_elements=[])],
     )
     end = monotonic() + 25
     while monotonic() < end:
