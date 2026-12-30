@@ -15,7 +15,8 @@ from lingshu.studio.server import ASSETS
 _MANIFEST = "_internal/bundle.json"
 _SIDECAR = "_internal/lingshu-mcp.sha256"
 REQUIRED = frozenset({"灵枢.exe", "lingshu-mcp.exe", _SIDECAR, "先读我.txt", "LICENSE.txt",
-                      "_internal/lingshu/studio/index.html", "_internal/lingshu/studio/persona.js"})
+                      "_internal/lingshu/studio/index.html", "_internal/lingshu/studio/persona.js",
+                      "_internal/lingshu/adapters/dsh_chat.mjs"})
 
 
 def _unique(pairs):

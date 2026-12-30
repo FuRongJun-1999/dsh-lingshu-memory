@@ -71,6 +71,7 @@ class ReleaseTests(unittest.TestCase):
                     "先读我.txt": guide.replace("**", "").replace("\x60", "").encode("utf-8-sig")}
         original.update({"_internal/lingshu/studio/" + path.name: path.read_bytes()
                          for path in (ROOT / "lingshu/studio").iterdir() if path.suffix in {".js", ".css", ".html"}})
+        original["_internal/lingshu/adapters/dsh_chat.mjs"] = (ROOT / "lingshu/adapters/dsh_chat.mjs").read_bytes()
         checked = []
 
         def rebuild(contents):
@@ -99,14 +100,16 @@ class ReleaseTests(unittest.TestCase):
 
         with patch.object(v4_windows, "check_entry", side_effect=inspect):
             for missing in ("灵枢.exe", "lingshu-mcp.exe", "_internal/lingshu/studio/index.html",
-                            "_internal/lingshu/studio/persona.css"):
+                            "_internal/lingshu/studio/persona.css",
+                            "_internal/lingshu/adapters/dsh_chat.mjs"):
                 with self.subTest(missing=missing), self.assertRaises((ValueError, AssertionError)):
                     rebuild({k: v for k, v in original.items() if k != missing})
                     v4_bundle_check.check(archive)
             with self.assertRaises(ValueError):
                 rebuild({**original, "_internal/extra.EXE": b"not a real executable"})
                 v4_bundle_check.check(archive)
-            for name in ("灵枢.exe", "lingshu-mcp.exe", "_internal/lingshu/studio/persona.js"):
+            for name in ("灵枢.exe", "lingshu-mcp.exe", "_internal/lingshu/studio/persona.js",
+                         "_internal/lingshu/adapters/dsh_chat.mjs"):
                 with self.subTest(changed=name), self.assertRaises((ValueError, AssertionError)):
                     rebuild({**original, name: b"stale"})
                     v4_bundle_check.check(archive)
@@ -115,6 +118,84 @@ class ReleaseTests(unittest.TestCase):
             v4_bundle_check.check(archive)
             self.assertEqual([p.name for p in checked], ["灵枢.exe", "lingshu-mcp.exe"])
             self.assertFalse(any(p.exists() for p in checked))
+
+    def test_dsh_chat_checked_in_npm_stage_and_portable(self):
+        """功能名：随包适配器缺失或旧版时发行校验拒绝。适用条件：合成 wheel 与模拟冻结目录。
+        子功能：npm staging 与便携包组装分别核对 dsh_chat.mjs 的存在和内容。
+        不适用条件：不运行 PyInstaller 或冻结程序，Windows 实包另行验收。
+        """
+        from zipfile import ZipFile
+        from scripts import stage_dsh_npm
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        paths = ("lingshu/__init__.py", "lingshu/adapters/release.py", "lingshu/persona_mcp.py",
+                 "lingshu/dsh_bridge.py", "lingshu/dsh_diary.py", "lingshu/plugins/scene_filing.py",
+                 "lingshu/adapters/dsh_plugin.mjs", "lingshu/adapters/dsh_session.mjs",
+                 "lingshu/adapters/dsh_check.mjs", "lingshu/adapters/dsh_diary.mjs",
+                 "lingshu/adapters/dsh_history.mjs", "lingshu/adapters/dsh_host.mjs",
+                 "lingshu/adapters/dsh_chat.mjs")
+        wheel = root / f"lingshu_memory-{VERSION}-py3-none-any.whl"
+        for mode in ("missing", "stale", "ok"):
+            with ZipFile(wheel, "w") as archive:
+                archive.writestr(f"lingshu_memory-{VERSION}.dist-info/METADATA",
+                                 f"Name: lingshu-memory\nVersion: {VERSION}\n")
+                for name in paths:
+                    if mode == "missing" and name.endswith("dsh_chat.mjs"):
+                        continue
+                    data = b"stale" if mode == "stale" and name.endswith("dsh_chat.mjs") \
+                        else (ROOT / name).read_bytes()
+                    archive.writestr(name, data)
+            if mode == "ok":
+                stage_dsh_npm.stage(wheel, root / "npm-out")
+                self.assertTrue((root / "npm-out" / wheel.name).is_file())
+            else:
+                with self.subTest(stage=mode), self.assertRaises((ValueError, KeyError)):
+                    stage_dsh_npm.stage(wheel, root / f"npm-{mode}")
+
+        chat = (ROOT / "lingshu/adapters/dsh_chat.mjs").read_bytes()
+        for mode in ("missing", "stale", "ok"):
+            case = root / mode
+            for name in ("scripts/windows_trial.py", "scripts/v4_windows.py", "docs/V4_TRIAL.md",
+                         "pyproject.toml", "LICENSE"):
+                target = case / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"fixture")
+            package_wheel = case / "wheel.whl"
+            with ZipFile(package_wheel, "w") as archive:
+                archive.writestr("lingshu/studio/index.html", b"page")
+                archive.writestr("lingshu/adapters/dsh_chat.mjs", chat)
+            out = case / "out"
+            out.mkdir()
+
+            def fake_run(cwd, *args, mode=mode):
+                built = Path(args[-1])
+                tree = built / f"lingshu-{VERSION}-windows-x64"
+                studio = tree / "_internal/lingshu/studio"
+                studio.mkdir(parents=True)
+                (studio / "index.html").write_bytes(b"page")
+                if mode != "missing":
+                    adapters = tree / "_internal/lingshu/adapters"
+                    adapters.mkdir(parents=True)
+                    (adapters / "dsh_chat.mjs").write_bytes(b"stale" if mode == "stale" else chat)
+                archive = built / f"lingshu-{VERSION}-windows-x64.zip"
+                archive.write_bytes(b"zip")
+                archive.with_suffix(".sha256").write_text(
+                    sha256(b"zip").hexdigest() + "  " + archive.name, encoding="utf8")
+
+            from unittest.mock import Mock
+            fake_subprocess = Mock()
+            fake_subprocess.CREATE_NO_WINDOW = 0
+            fake_subprocess.run.return_value.stdout = f"lingshu-mcp {VERSION}".encode()
+            with (patch.object(sys, "platform", "win32"),
+                  patch.object(trial_release.platform, "machine", return_value="AMD64"),
+                  patch.object(trial_release, "run", side_effect=fake_run),
+                  patch.object(trial_release, "subprocess", fake_subprocess)):
+                if mode == "ok":
+                    trial_release.portable(case, package_wheel, out, VERSION)
+                    self.assertTrue((out / f"lingshu-{VERSION}-windows-x64.zip").is_file())
+                else:
+                    with self.subTest(portable=mode), self.assertRaises((ValueError, RuntimeError)):
+                        trial_release.portable(case, package_wheel, out, VERSION)
 
     def test_bundle_scans_full_module_list_and_product_code(self):
         """功能名：识别本次程序以外的冻结内容。适用条件：不依赖 PyInstaller 的目录与代码对象。
@@ -254,7 +335,8 @@ class ReleaseTests(unittest.TestCase):
         root = Path(self.enterContext(TemporaryDirectory()))
         files = {}
         for name in ("灵枢.exe", "lingshu-mcp.exe", "_internal/lingshu-mcp.sha256", "先读我.txt",
-                     "LICENSE.txt", "_internal/lingshu/studio/index.html", "_internal/lingshu/studio/persona.js"):
+                     "LICENSE.txt", "_internal/lingshu/studio/index.html", "_internal/lingshu/studio/persona.js",
+                     "_internal/lingshu/adapters/dsh_chat.mjs"):
             file = root / name
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(files["lingshu-mcp.exe"].encode() if name.endswith(".sha256") else name.encode())

@@ -38,8 +38,9 @@ def check(zip_path):
         files = info["files"]
         assets = {"_internal/lingshu/studio/" + item.name: item for item in (ROOT / "lingshu/studio").iterdir()
                   if item.suffix in {".css", ".js", ".html"}}
+        assets["_internal/lingshu/adapters/dsh_chat.mjs"] = ROOT / "lingshu/adapters/dsh_chat.mjs"
         if not isinstance(files, dict) or not REQUIRED.issubset(files) or not assets.keys() <= files.keys():
-            raise ValueError("交付压缩包缺少程序或工作台必需文件")
+            raise ValueError("交付压缩包缺少程序或随包必需文件")
         programs = ("灵枢.exe", "lingshu-mcp.exe")
         if {name for name in files if name.casefold().endswith(".exe")} != set(programs):
             raise ValueError("交付压缩包只能包含两个指定的程序")
@@ -57,7 +58,7 @@ def check(zip_path):
         assert guide == text.replace("**", "").replace("`", "")
         for name, reference in assets.items():
             if files[name] != sha256(reference.read_bytes()).hexdigest():
-                raise ValueError("工作台资源与源码不符 " + name)
+                raise ValueError("随包资源与源码不符 " + name)
         with TemporaryDirectory(prefix="lingshu-inspect-") as tmp:
             for name in programs:
                 program = Path(tmp) / name

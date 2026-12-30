@@ -97,11 +97,14 @@ def portable(root: Path, wheel: Path, out: Path, tag: str) -> None:
     built = stage / "windows"
     run(stage, "scripts/v4_windows.py", str(built))
     tree = built / package
-    for src in (stage / "lingshu/studio").iterdir():
-        if src.suffix in {".css", ".js", ".html"} and sha(src) != sha(
-            tree / "_internal/lingshu/studio" / src.name
-        ):
-            raise RuntimeError("冻结的界面文件不一致")
+    frozen = [(src, tree / "_internal/lingshu/studio" / src.name)
+              for src in (stage / "lingshu/studio").iterdir()
+              if src.suffix in {".css", ".js", ".html"}]
+    frozen.append((stage / "lingshu/adapters/dsh_chat.mjs",
+                   tree / "_internal/lingshu/adapters/dsh_chat.mjs"))
+    for src, packaged in frozen:
+        if sha(src) != sha(packaged):
+            raise RuntimeError("冻结的随包文件不一致")
     for name, option in (("灵枢.exe", "--self-test"),
                          ("lingshu-mcp.exe", "--version")):
         check = subprocess.run([str(tree / name), option], cwd=tree, shell=False, capture_output=True,
