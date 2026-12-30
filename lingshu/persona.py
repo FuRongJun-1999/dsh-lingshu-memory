@@ -1469,6 +1469,7 @@ class Persona:
                 entries = db.execute(
                     "SELECT r.id,r.stamp,NOT EXISTS(SELECT 1 FROM conversations c WHERE c.id=r.sid AND c.job=r.job),"
                     "CASE WHEN instr(r.draft,'\"_guard\"')>0 OR instr(r.draft,'\"operation\"')>0 "
+                    "OR instr(r.draft,'\"part\":\"matter\"')>0 "
                     "THEN 'linked' ELSE r.action END "
                     "FROM requests r WHERE state='pending' ORDER BY r.created,r.rowid").fetchall()
             # 单纯新增没有关联原件。计数和此类未变的列表仍无需读取记忆正文。

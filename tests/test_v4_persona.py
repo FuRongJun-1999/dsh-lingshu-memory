@@ -259,3 +259,41 @@ class PersonaTests(TestCase):
         self.assertEqual(self.desk.batch(pending, True)[0]["status"], "saved")
         self.assertEqual([x["content"] for x in self.read(self.c)], ["完成"])
         self.assertEqual(len(self.desk.store.read().commits), 7)
+
+    def test_pending_matter_preview_refresh(self):
+        """功能名：核对待批新建事项的预览刷新。适用条件：单条 remember part=matter 待批。
+        子功能：同名事项先被建好后，pending 版本变化并下发沿用预览。不适用条件：不代替 decide 时的重验。
+        """
+        receipt = self.host.agent(
+            "remember", dict(conversation=self.a, part="matter", name="新事项")
+        )
+        self.assertEqual(receipt["status"], "pending")
+        # 模拟无 _guard 的旧版遗留草稿：新草稿因 destination pin 带 _guard，本就走 linked。
+        from lingshu.kernel.ledger import canonical, digest, loads
+
+        with catalog(self.desk.store, write=True) as db:
+            raw, = db.execute(
+                "SELECT draft FROM requests WHERE id=?", (receipt["id"],)
+            ).fetchone()
+            legacy = loads(raw)
+            legacy.pop("_guard", None)
+            db.execute(
+                "UPDATE requests SET stamp=?,draft=? WHERE id=?",
+                (digest([receipt["id"], legacy]), canonical(legacy), receipt["id"]),
+            )
+        first = self.desk.pending(since="")
+        self.assertEqual(first["count"], 1)
+        self.assertEqual(first["pending"][0]["preview"], ["新增事项「新事项」。"])
+        self.assertEqual(self.desk.pending(since=first["version"]), {
+            "count": 1, "version": first["version"]})
+        self.desk.switch("full", 0)
+        saved = self.host.agent(
+            "remember", dict(conversation=self.b, part="matter", name="新事项")
+        )
+        self.assertEqual(saved["status"], "saved")
+        refreshed = self.desk.pending(since=first["version"])
+        self.assertNotEqual(refreshed["version"], first["version"])
+        self.assertEqual(
+            refreshed["pending"][0]["preview"],
+            ["沿用已有事项「新事项」，不再新建。"],
+        )
