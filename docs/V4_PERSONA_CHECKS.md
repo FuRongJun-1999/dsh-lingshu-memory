@@ -273,6 +273,15 @@
 - M9.11 通过　[打包提交](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/5a43cc4129d1eef9097e163f19d624835d0fd776) 输出的文件与清单一致。工作台、旧记录和隔离回归、两档权限、安装回退、七工具及五个附件复验记录已同步。
 - M9.12 通过　[门户提交](https://github.com/FuRongJun-1999/dsh-memory/tree/c120b6a9c4e0abda057b03fcab0ac38b4a206ad2) 已核对中文和英文试用页、入口、升级回退与旧版提示。图解和操作示例取自同一批合成资料，14 张图逐字节一致。
 
+## M9.13 · 两份草稿
+
+- 版本环境　Windows x64，Python 3.12.10，DSH 0.2.2-rc.5、0.3.0-rc.5、0.4.0-rc.1、0.4.1-alpha.1，Codex 0.177.4。独立测试用户目录、虚构资料、CPU、全程串行。
+- 实现内容　同步实现、图解、问题编号和实测边界。未使用自动关闭关键词。两个默认分支及 npm 入口保持原状。
+- 复跑命令　逐一查看 [工程草稿 #309](https://github.com/FuRongJun-1999/dsh-lingshu-memory/pull/309) 和 [门户草稿 #1180](https://github.com/FuRongJun-1999/dsh-memory/pull/1180)，按提交核对远端 Git 树、两份正文及 14 张图。对照 GitHub [push](https://github.com/FuRongJun-1999/dsh-lingshu-memory/actions/runs/52690808083) 和 [pull_request](https://github.com/FuRongJun-1999/dsh-lingshu-memory/actions/runs/52690813562) 的检查结果。回填本行后运行 `python -X utf8 -B scripts/v4_tasks.py --strict`，再核对最终提交。
+- DSH 实测　使用文首同一 ZIP 的 240 项检查与 4 次首答记录。两份草稿均列明四版 DSH、Codex、七工具、24 个场景和没有覆盖的范围。两轮远端检查各五项通过，含两种系统、两个 Python 版本和工作台。
+- 未覆盖　没有执行生产切换、真实资料迁移或 npm 发布。本次记录不表示两个草稿已合并。
+- M9.13 通过　同步时工程 [d23047d63](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/d23047d63f6bd339ddf895a84b745ad0a6fac8e1) 的 1,313 个文件及门户 [c120b6a9c](https://github.com/FuRongJun-1999/dsh-memory/tree/c120b6a9c4e0abda057b03fcab0ac38b4a206ad2) 的 41 个文件与本地逐项相同。双仓均为开放草稿，未启用自动合并。本行是同步完成后的记录。
+
 ## 开工基线
 
 A01 持有人实测通过，A02 临时独立 Codex 客户端自动接入通过。原候选 A03 首答沿用了宿主旧身份，未体现已确认的测试人格，**不通过**。A04 之后的人工清单暂停。保留失败结论，不公开私人原话。新包须重新核对。
