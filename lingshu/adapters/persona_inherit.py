@@ -43,21 +43,18 @@ def pieces(raw):
     """
     check(text(raw, 65536), "profile_text")
     blocks = []
-    part = ""
+    part = []
+    started = False
     for line in raw.splitlines(keepends=True):
-        if (
-            part.strip()
-            and line.strip()
-            and (
-                re.match(r"^\s*#{1,6}\s*", line)
-                or re.search(r"(?:\r?\n)[ \t]*(?:\r?\n)\s*$", part)
-            )
-        ):
-            blocks.append(part)
-            part = ""
-        part += line
+        visible = line.lstrip("\ufeff").strip()
+        if started and visible and (visible.startswith("#") or not part[-1].strip()):
+            blocks.append("".join(part))
+            part = []
+            started = False
+        part.append(line)
+        started = started or bool(visible)
     if part:
-        blocks.append(part)
+        blocks.append("".join(part))
     check("".join(blocks) == raw and 0 < len(blocks) <= 512, "selection")
     return [suggest(index, body) for index, body in enumerate(blocks, 1)]
 
@@ -66,7 +63,7 @@ def suggest(index, body):
     """功能名：生成确定性的分类建议。适用条件：独立段落，已保留原文。
     子功能：按段首明确标签识别经历、承诺、身份等，新标题可修改。不适用条件：不推断人物关系，不让未知文字自动升格。
     """
-    lines = body.lstrip("\ufeff \t\r\n").splitlines()
+    lines = body.lstrip("\ufeff \t\r\n").rstrip().splitlines()
     line = re.sub(r"^#{1,6}\s*", "", lines[0]).strip() if lines else ""
     kind = "keep"
     title = ""

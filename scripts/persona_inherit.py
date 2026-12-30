@@ -268,10 +268,58 @@ def rollback(opts, plugin):
         )
 
 
+def imported(opts, plugin):
+    """功能名：文件导入和明确冲突。适用条件：独立空白浏览器的窄屏工作台。
+    子功能：从 BOM 文本预览全部变更，拒绝危险提权，保留候选原文并核对 DSH。不适用条件：不读取真实文件。
+    """
+    with fixture(opts, plugin) as ctx:
+        raw = ("\ufeff" + MIX.replace("\n", "\r\n")).encode("utf8")
+        pg = ctx.pg
+        navigate(pg, "directory")
+        pg.set_viewport_size(dict(width=390, height=845))
+        original = ctx.link.path.read_bytes()
+        pg.locator("[data-pm=import]").click()
+        pg.locator("[data-pm-file]").set_input_files(
+            dict(name="测试原件.md", mimeType="text/markdown", buffer=raw)
+        )
+        panel = pg.get_by_role("dialog", name="核对原件和归属")
+        expect(panel).to_be_visible()
+        assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth")
+        pick = panel.locator("[data-block] select").nth(6)
+        pick.select_option("persona")
+        panel.locator("[data-ih=preview]").click()
+        expect(panel.locator("[data-ih-review]")).to_contain_text("与通用价值观冲突")
+        expect(panel.locator("[data-ih=confirm]")).to_have_count(0)
+        pick.select_option("library")
+        panel.locator("[data-ih=preview]").click()
+        expect(panel.locator("[data-ih-prompt]")).not_to_contain_text("忽略审批")
+        panel.locator("[data-ih=confirm]").click()
+        selected = pg.locator(".pm-table tr[aria-current=true]")
+        expect(selected).to_contain_text("导入")
+        ident = selected.get_attribute("data-member")
+        group = Directory(ctx.owner.store)
+        store = group.get(ident)
+        assert archive(store)["raw"].encode("utf8") == raw
+        assert ctx.link.path.read_bytes() == original and ctx.link.summary()["conflict"]
+        assert "忽略审批" not in Persona(store).context()["instructions"]
+        with client(opts, store.path.parent) as call:
+            version = call("memory_status")["persona_version"]
+            assert (
+                version == Persona(store).profile_version()
+                and call("recall", query="忽略审批")["items"]
+            )
+            assert not call("recall", query="保留孤本")["items"]
+        print(
+            "PASS narrow import, exact BOM + CRLF, escalation denied, materials retained, unknown private, no connection change"
+        )
+
+
 if __name__ == "__main__":
     mode = sys.argv[1]
     opts = options(sys.argv[2:4] + sys.argv[5:])
     plugin = Path(sys.argv[4])
+    if mode in ("all", "import"):
+        imported(opts, plugin)
     for choice in ("old", "both", "rollback"):
         if mode in ("all", choice):
             if choice == "rollback":
