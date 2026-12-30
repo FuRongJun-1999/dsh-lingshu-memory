@@ -1,7 +1,10 @@
 """用真实 DSH 与本机工作台验证按键开启独立新聊天。固定合成回环，禁止模型或真实账号。"""
 
 from contextlib import ExitStack
+import json
+import os
 from pathlib import Path
+from shutil import copyfile
 from queue import Queue
 import re
 import sys
@@ -22,6 +25,40 @@ from scripts.v11_profile import start_studio, confirmed
 from scripts.v11_dsh import isolated
 
 
+def discover(folder, root, cli, exe):
+    """功能名：验证不依赖当前终端的入口发现。适用条件：Windows 本机程序和全新安装目录。
+    子功能：复制已指定的程序与必要清单到隔离目录，测试无入口、可识别入口和错误版本。
+    不适用条件：只读版本和路径，不执行复制件、不接触日常助手的配置。
+    """
+    program = folder / "applications"
+    local = folder / "local"
+    home = folder / "fresh"
+    node = program / "nodejs/node.exe"
+    node.parent.mkdir(parents=True)
+    copyfile(cli[0], node)
+    release = json.loads((cli[1].parents[1] / "package.json").read_bytes())
+    target = home / ("dsh-" + release["version"]) / "node_modules/@deepseek-ai/dsh"
+    manifest = target / "package.json"
+    runner = target / "lib/bin.js"
+    runner.parent.mkdir(parents=True)
+    copyfile(cli[1], runner)
+    spec = dict(ProgramFiles=str(program), LOCALAPPDATA=str(local), DSH_HOME=str(home),
+                APPDATA=str(folder / "roaming"))
+    with patch.dict(os.environ, spec):
+        assert persona_launch.runtime("dsh", root) is None
+        manifest.write_text(json.dumps(dict(release, version="0.0.0")), "utf8")
+        assert persona_launch.runtime("dsh", root) is None
+        copyfile(cli[1].parents[1] / "package.json", manifest)
+        assert persona_launch.runtime("dsh", root) == (node, runner)
+        assert persona_launch.runtime("codex", root) is None
+        if exe:
+            codex = local / "OpenAI/Codex/bin/9c1a8c5d/codex.exe"
+            codex.parent.mkdir(parents=True)
+            copyfile(exe, codex)
+            assert persona_launch.runtime("codex", root) == (codex,)
+    print("PASS isolated runtime lookup, absent host, wrong DSH version, accepted real installs")
+
+
 def main(opts, exe=None):
     """功能名：从工作台按钮真正新开 DSH。适用条件：临时目录里可使用本机已装的 DSH。
     子功能：将浏览器交接定向到隔离浏览器，检查空白页、真实七工具和断开。不适用条件：不运行外部浏览器或用户服务。
@@ -33,6 +70,8 @@ def main(opts, exe=None):
     ):
         url, home = start_studio(stack, folder, None)
         a = open_instance(home / "Lingshu/default")
+        if os.name == "nt":
+            discover(folder, a.path.parent, cli, exe)
         confirmed(Persona(a), "edit", prompt=FIRST)
         group = Directory(a, Persona)
         b = add(group, a, "双桨", SECOND)
