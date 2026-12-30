@@ -525,7 +525,7 @@
     "tests/test_v4_persona.py": "0dd322d26e0f716ea1fadfbf73efab6e905a40e6204cdcfffb581db7a9819fc5",
     "tests/test_v4_plan.py": "5879bba851adcbe315a5810f8a86ffff28cc07e955ddef8b33a883cea490ab6d",
     "tests/test_v4_preserve.py": "342f1fe883e3fec14514ead741bbdfc0b4476ec7d705f187286d9e179c8cb982",
-    "tests/test_v4_release.py": "72dc24977cdc943bdcf4a521c47b644568e393e152bc43a86dfee89897e45e8c",
+    "tests/test_v4_release.py": "e80f621f50ddce51139b8f719ef58393a944a66cd0b278cd6ab6a4ffc98f279f",
     "tests/test_v4_session_safety.py": "153e8fdc8a5f166ebd0df2c5c600253b6e04ad2724530c1204fdc62b6619c29a",
     "tests/test_v4_setup.py": "17b0c667591da82a55fe7f0394cf0e9f19722025cef28f0805585aceb2b04490",
     "tests/test_v4_tasks.py": "aa74dca3400e2d43260ed174840885705ac01fda75de37f538e303bb4691b5a7",
