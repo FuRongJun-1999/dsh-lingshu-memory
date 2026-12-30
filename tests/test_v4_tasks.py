@@ -1,6 +1,58 @@
 """不允许只改复选框、漏掉阶段或把标题当证据。"""
 import unittest
-from scripts.v4_tasks import IDS, check_tree
+from unittest.mock import patch
+from scripts.v4_tasks import IDS, RELEASE, SCENARIOS, PERSONA, check_persona, check_release, check_tree
+
+
+class GroupTests(unittest.TestCase):
+    def test_groups(self):
+        """功能名：命令错位不能跳过实测。适用条件：分组验收入口。
+        子功能：验证全量、点名、空分组、解压目录误作分组和不存在的目录。不适用条件：不运行外部助手。
+        """
+        from scripts import v11_client
+
+        calls = []
+
+        def run(*args):
+            """功能名：仅记录执行顺序。适用条件：伪造命令行。
+            子功能：用两个简单函数代替外部测试。不适用条件：不能取代实机读数。
+            """
+            argv = ["run", "node", "dsh", *args]
+            with patch("sys.argv", argv), patch.object(v11_client, "options", return_value="ok"):
+                v11_client.run_sections(one=lambda _: calls.append(1), two=lambda _: calls.append(2))
+
+        run()
+        run("all")
+        run("two")
+        self.assertEqual(calls, [1, 2, 1, 2, 2])
+        with self.assertRaises(SystemExit):
+            v11_client.run_sections()
+        for args in (("directory",), ("bad", "folder"), ("all", "missing-bundle-qa")):
+            with self.assertRaises(SystemExit):
+                run(*args)
+        self.assertEqual(calls, [1, 2, 1, 2, 2])
+
+
+class PersonaTreeTests(unittest.TestCase):
+    def test_gaps(self):
+        """功能名：验证人格树与首答凭据。适用条件：合成 86 项和成功行。
+        子功能：缺号、漏证、缺反例和误列人工均不能放行。不适用条件：不核实页面真实效果。
+        """
+        tree = "\n".join(f"- [ ] {k} 验证｜每项条件" for k in PERSONA)
+        self.assertEqual(len(check_persona(tree, "")), 86)
+        manual = tree.replace("[ ] M8.9", "[x] M8.9")
+        proof = "## M8.9 首答\n" + "\n".join(
+            f"- {k}　这是合成测试" for k in ("版本环境", "实现内容", "复跑命令", "DSH 实测", "未覆盖"))
+        proof += "\n- M8.9 通过　合成通过记录"
+        for bad in (manual, tree[8:], tree + "\n" + tree, tree.replace("｜", ""), tree.replace("[ ]", "[x]", 1)):
+            with self.assertRaises(ValueError):
+                check_persona(bad, proof)
+        required = ("独立作答", "答前零工具", "反例结果", "模型边界")
+        lines = [f"\n- {field}　合成的分项测试证据" for field in required]
+        for item in lines:
+            with self.assertRaises(ValueError):
+                check_persona(manual, proof+"".join(row for row in lines if row != item))
+        self.assertEqual(len(check_persona(manual, proof+"".join(lines))), 85)
 
 
 class TaskTreeTests(unittest.TestCase):
@@ -26,3 +78,31 @@ class TaskTreeTests(unittest.TestCase):
             f"- {key}　独立的合成样例" for key in ("版本环境", "复跑命令", "实测结果", "未覆盖")
         )
         self.assertTrue(check_tree(checked, report)[0].startswith("P0.2 "))
+
+
+class ReleaseTreeTests(unittest.TestCase):
+    plan = "\n".join(f"- [ ] {key} 验证｜逐项实测" for key in RELEASE)
+    scenes = "\n".join(f"| {key} | 动作 | 预期 |" for key in SCENARIOS)
+
+    def test_coverage(self):
+        """功能名：验证任务和端到端场景覆盖。适用条件：有意移除或重复首尾项。
+        子功能：拒绝漏项和空预期，保留阶段次序。不适用条件：不判断产品实测结果。
+        """
+        self.assertEqual(len(check_release(self.plan, "", self.scenes)), 144)
+        for tree, cases in ((self.plan[30:], self.scenes), (self.plan, self.scenes[:-8]),
+                            (self.plan+"\n"+self.plan, self.scenes), (self.plan.replace("｜", ""), self.scenes)):
+            with self.assertRaises(ValueError):
+                check_release(tree, "", cases)
+
+    def test_individual_proofs(self):
+        """功能名：防止单项结论替整阶段放行。适用条件：合并环境和两条验收标准。
+        子功能：逐个核对通过行、实测字段和结论。不适用条件：不证明正文真实性。
+        """
+        plan = self.plan.replace("[ ]", "[x]", 2)
+        note = "## R0.1 R0.2 复查\n" + "\n".join(
+            f"- {key}　隔离合成资料" for key in ("版本环境", "实现内容", "复跑命令", "DSH 实测", "未覆盖"))
+        note += "\n- R0.1 通过　两个版本一致\n- R0.2 通过　三版实测一致"
+        for bad in ("", note.replace("R0.2 通过", "R0.2 失败"), note.replace("DSH 实测", "测试计划")):
+            with self.assertRaises(ValueError):
+                check_release(plan, bad, self.scenes)
+        self.assertTrue(check_release(plan, note, self.scenes)[0].startswith("R0.3 "))

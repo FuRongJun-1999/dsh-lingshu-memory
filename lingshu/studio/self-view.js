@@ -23,7 +23,15 @@ const warnings = {
 
 /** 功能名：解释当前选择依据。适用条件：服务端已固定库与问题。
  * 子功能：分别说明部件、用途及跨部件依赖。不适用条件：不代替来源校验。 */
-function hint(facet, managed) {
+function hint(facet, managed, universal=false) {
+  if (universal) return ({
+    identity:'生效的自我说明在「人格」。需要核对经历时，可另选一张本人人物卡。',
+    values:'通用价值观始终生效。补充说明只从经核实的共同原件中选择。',
+    skills:'仅采用本人有实测依据的技能，计划和自述不算完成。',
+    actions:'参考各事项中本人已经完成或复测、可核对的共同经历。',
+    relationships:'核对本人和对方的直接关系。转述和推断不能证明关系。',
+    goals:'核对已确认的目标和本人参与的共同计划，目标不等于完成。'
+  })[facet];
   const [,purpose,part,text] = guide[facet];
   if (!managed) return text;
   let extra = '';
@@ -70,7 +78,7 @@ function answer(a) {
 
 /** 功能名：汇总六个问题。适用条件：核对当前时点与场合之后。
  * 子功能：并列展示回答、缺口和需要复核的依据。不适用条件：条数不代表可信度分数。 */
-function card(q, managed) {
+function card(q, managed, universal=false) {
   const first=q.entries.find(a=>a.state==='current' && a.when) || q.entries.find(a=>a.state==='current');
   const d=first?.details || {};
   const pid=d.person || d.counterparty;
@@ -80,14 +88,14 @@ function card(q, managed) {
     d.disagreement ? '初复测存在分歧，请分别核对结果' : first.text || q.meaning);
   const count=q.entries.filter(a=>a.state==='current').length;
   const held=q.entries.some(a=>a.state==='review');
-  const state=held ? '待复核' : first ? '已确认' : q.entries.length ? '限其他场合' : '尚未确认';
+  const state=held ? '待复核' : q.profile ? '已生效' : first ? '已确认' : q.entries.length ? '限其他场合' : '尚未确认';
   return `<button class="sq-card sq-${q.facet}" data-open="${q.facet}">
     <span class="sq-card-top"><span class="sq-icon">${i(guide[q.facet][0],20)}</span>
     <span class="sq-label ${held?'warn':first?'ready':''}">${state}</span></span>
     <span class="sq-question">${h(q.label)}</span>
-    <b dir="auto">${first ? h(first.title + person) : '待补充'}</b>
-    <span class="sq-snippet" dir="auto">${first ? h(summary) : h(hint(q.facet,managed))}</span>
-    <span class="sq-card-foot">${count ? `${count} 条说明` : '查看要求'} ${i('arrow',16)}</span>
+    <b dir="auto">${q.profile ? '当前人格' : first ? h(first.title + person) : '待补充'}</b>
+    <span class="sq-snippet" dir="auto">${q.profile ? h(q.profile) : first ? h(summary) : h(hint(q.facet,managed,universal))}</span>
+    <span class="sq-card-foot">${count ? `${count} 条说明` : q.profile?'查看内容':'查看要求'} ${i('arrow',16)}</span>
   </button>`;
 }
 
@@ -95,13 +103,13 @@ function card(q, managed) {
  * 适用条件：由已绑定的本机工作台提供读取和确认端口。
  * 子功能：按场合复查，显式选择版本、比较改动和确认裁决。关闭、失权或原件变化后清空。
  * 不适用条件：不从页面接受主体、口令、密钥或更大的权限。 */
-export function openSelf({call, events, start, demo, create, finish}) {
+export function openSelf({call, events, start, demo, create, finish, persona=false}) {
   const managed=!events;
   const dialog=document.createElement('dialog');
   dialog.className='sq';
   dialog.setAttribute('aria-labelledby','sq-title');
   document.body.append(dialog);
-  let event=start || events?.[0] || '', when='', board, facet='', candidates=[], prior=null;
+  let event=persona ? '' : start || events?.[0] || '', when='', board, facet='', candidates=[], prior=null;
   let epoch=0, timer, checking=false, saving=false, changed=false, next=null;
   /** 功能名：选择弹窗元素。适用条件：弹窗已经挂载。子功能：限制在当前窗口内。不适用条件：不查找其他会话。 */
   const $=selector=>dialog.querySelector(selector);
@@ -116,7 +124,7 @@ export function openSelf({call, events, start, demo, create, finish}) {
    * 子功能：展示绑定、返回和关闭入口，提示本次裁决的边界。不适用条件：不授予新权利。 */
   function paint(body, title='自我六问') {
     const b=board?.binding, e=board?.editor;
-    const who=!b ? '' : managed ?
+    const who=!b ? '' : persona && !event ? '当前人格 · 不随聊天或事项切换' : managed ?
       `${h(roles[b.kind])} 主体 · ${h(b.subject)}　操作人 · ${h(e.operator)}` :
       `项目 · ${h(b.project)}　持有人 · ${h(b.owner)}`;
     dialog.innerHTML=`<div class="sq-head">
@@ -134,28 +142,32 @@ export function openSelf({call, events, start, demo, create, finish}) {
    * 子功能：按原样选定场合与事项，展示本机操作资格。不适用条件：不改变读取范围。 */
   function home(note='') {
     facet=''; prior=null; candidates=[];
+    const universal=persona&&!event;
     const done=board.questions.filter(q=>q.status==='confirmed').length;
     const summary=board.editor.can_confirm ? (managed ? '持有人确认已启用' : '本机持有人确认') :
       (managed ? '只读 · 需持有人凭据及复核权才能修改' : '只读 · 请先升级个人原件');
     paint(`<form id="sq-context" class="sq-row" autocomplete="off">
-      ${managed ? `<span class="sq-scope">${i('lock',16)} 本人范围 · 第 ${board.editor.revision} 版</span>` :
+      ${universal ? `<span class="sq-scope">${i('lock',16)} 当前人格</span>` : managed ? `<span class="sq-scope">${i('lock',16)} 本人范围 · 第 ${board.editor.revision} 版</span>` :
         `<label>事项<select name="event">${events.map((name,idx)=>`<option value="${idx}" ${name===event?'selected':''}>${h(name)}</option>`).join('')}</select></label>`}
       <label>场合<input name="when" value="${h(when)}" placeholder="留空只看通用项" maxlength="64"></label>
       <button class="sq-btn" type="submit">按条件查看</button>
+      ${persona&&events.length ? actions(universal?'legacy':'universal',universal?'查看原事项六问':'返回人格六问'):''}
     </form>
     ${note?`<p role="status" class="sq-info">${h(note)}</p>`:''}
     <div class="sq-caption"><span>当前有依据的回答　<b>${done} / 6</b></span><span>${summary}</span></div>
-    <div class="sq-grid">${board.questions.map(q=>card(q,managed)).join('')}</div>
+    <div class="sq-grid">${board.questions.map(q=>card(q,managed,universal)).join('')}</div>
+    ${universal&&board.materials?.length?`<details class="sq-proof"><summary>共同记忆线索 · 不会改写人格</summary>
+      ${board.materials.map(r=>`<div><b>${h(r.title)}</b><span>${r.verified?'可核对原件':'仅作参考'}</span></div>`).join('')}</details>`:''}
     <p class="sq-note">${i('lock',15)} 只引用当前可读的原件。自述、关系和实测都不会改变身份或授予执行权限。</p>`);
     const form=$('#sq-context');
     form.onsubmit=ev=>{
       ev.preventDefault();
       const data=new FormData(form);
-      if (!managed) event=events[Number(data.get('event'))];
+      if (!managed && !universal) event=events[Number(data.get('event'))];
       when=data.get('when').trim();
       load();
     };
-    if(!managed) form.elements.event.onchange=()=>form.requestSubmit();
+    if(!managed && !universal) form.elements.event.onchange=()=>form.requestSubmit();
   }
 
   /** 功能名：显示本问的说明与来源。适用条件：当前已完成核对。
@@ -168,14 +180,15 @@ export function openSelf({call, events, start, demo, create, finish}) {
     paint(`<div class="sq-heading-line"><div><p>${h(q.meaning)}</p>
        <small>${h(board.binding.event||board.binding.scope)}　·　${h(when||'通用场合')}</small></div>
        ${room && choose?actions('more',i('plus',16)+' 选择依据','sq-main'):''}</div>
+       ${q.profile?`<section class="sq-entry"><b>已生效的说明</b><p class="sq-copy">${h(q.profile)}</p><small>只能在「人格」中由持有人核对变更。</small></section>`:''}
        ${q.entries.map(a=>`<section class="sq-entry">${answer(a)}
          ${can_confirm?`<div class="sq-toolbar">
            ${a.state==='outside'?actions('switch','切到此场合','','value="'+a.slot+'"'):
              (choose?actions('edit',i('edit',15)+' 修订','','value="'+a.slot+'"'):'')}
            ${actions('unlink','解除关联','sq-red','value="'+a.slot+'"')}</div>`:''}</section>`).join('')}
        <aside class="sq-tip"><b>怎样准备依据</b>
-          <p>${h(hint(facet,managed))}</p>
-          ${!anchored && facet!=='identity'?'<p>先在「我是谁」中确认本事项的本人。</p>':''}
+          <p>${h(hint(facet,managed,persona&&!event))}</p>
+          ${!anchored && facet!=='identity'?(persona&&!event?'<p>补充依据时，请先在「我是谁」选择本人人物卡。</p>':'<p>先在「我是谁」中确认本事项的本人。</p>'):''}
           ${create ? actions('prepare',managed?'去登记原件':links[guide[facet][4]]):''}
           ${create && managed && facet==='skills' ? actions('method','先登记方法'):''}
        </aside>`,q.label);
@@ -190,7 +203,7 @@ export function openSelf({call, events, start, demo, create, finish}) {
       const result=await request('self_candidates',{head:board.editor.head,facet,query});
       if (!dialog.open || turn!==epoch) return;
       candidates=result.options;
-      paint(`<p>${h(hint(facet,managed))}</p>
+      paint(`<p>${h(hint(facet,managed,persona&&!event))}</p>
         <form id="sq-filter" class="sq-row"><input type="search" name="query" autocomplete="off" maxlength="96"
           aria-label="筛选候选" value="${h(query)}" placeholder="按标题、正文或完整编号筛选"><button class="sq-btn">筛选</button>
           ${actions('detail','返回')}</form>
@@ -218,14 +231,14 @@ export function openSelf({call, events, start, demo, create, finish}) {
     const initial=prior?.when ?? when;
     const token=crypto.randomUUID(), head=board.editor.head;
     const warning=removing?'只解除这一条关联。原件仍保留，六问会停止引用它。':
-      '只确认上述原件版本。允许绑定此范围的只读宿主按场合转述。';
+      persona&&!event?'只关联所选版本，不修改人格、权限或其他事项。':'只确认上述原件版本。允许绑定此范围的只读宿主按场合转述。';
     paint(`<form id="sq-confirm" autocomplete="off">
       <div class="sq-caption"><b>${h(q.label)}</b><span>${h(board.binding.event||board.binding.scope)}</span></div>
       ${prior?`<section class="sq-entry"><small>目前的登记</small>${answer(prior)}</section>`:''}
       ${!removing?`<section class="sq-entry sq-proposed"><small>即将采用的依据</small>${answer(selected)}</section>`:''}
       ${!removing && facet!=='identity'?`<label class="sq-limit">适用场合<input name="condition" value="${h(initial)}"
            maxlength="64" placeholder="留空表示通用"> 仅在场合完全相同时额外采用。</label>`:''}
-      ${!managed && !demo && facet==='identity' && !board.editor.anchored && !removing ?
+      ${!persona && !managed && !demo && facet==='identity' && !board.editor.anchored && !removing ?
           '<p class="sq-warning"><b>请先备份整个资料库。</b>保存六问后，不支持此格式的旧版工作台将无法打开这个个人库。请先升级所有读写端。</p>':''}
       <p class="sq-warning">${warning}
         ${!managed && facet==='identity' && prior?'更换或解除本人后，其余五问均须重新确认。':''}</p>
@@ -309,6 +322,11 @@ export function openSelf({call, events, start, demo, create, finish}) {
     if (cmd==='reload') return load();
     if (!board) return;
     const index=Number(btn.value);
+    if (persona && (cmd==='legacy'||cmd==='universal')) {
+      event=cmd==='legacy'?(events.includes(start)?start:events[0]):'';
+      when='';
+      return load();
+    }
     if (cmd==='home') { ++epoch; return home(); }
     if (cmd==='detail') return detail();
     if (cmd==='method') { next=['library','方法','library']; return dialog.close(); }

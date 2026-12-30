@@ -1,4 +1,9 @@
 .pr { max-width: 1040px; margin: 0 auto; overflow-wrap: anywhere; }
+.v4-criteria {display:flex;align-items:center;gap:6px 20px;flex-wrap:wrap;margin:8px 0 12px;}
+.v4-criteria .v4-search {margin:0;max-width:100%;min-width:0;}
+.v4-belongs,.record .grow .v4-belongs {display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:6px;white-space:normal;overflow-wrap:anywhere;}
+.v4-belongs .tag {font-size:12px;line-height:1.5;}
+.panel-body .v4-belongs {margin:0 0 12px;}
 .v4-search { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 10px 0; color: var(--soft); }
 .v4-search select { max-width: 100%; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .pr h1 { font-size: clamp(23px, 3vw, 30px); font-weight: 680; letter-spacing: .03em; }
@@ -11,6 +16,7 @@
 .pr .pr-actions, .pr details .pr-bar { margin-top: 14px; }
 .pr .pr-choose, .pr .pr-job-edit, .pr .pr-job-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .pr .pr-job-actions { flex-wrap: wrap; }
+.pr .pr-chat-code { display: block; font-variant-numeric: tabular-nums; color: var(--soft); margin: 4px 0; }
 .pr .pr-job-edit { flex: 0 1 280px; }
 .pr .pr-choose { flex-basis: 100%; }
 .pr .pr-choose select, .pr .pr-job-edit input { flex: 1; min-width: 0; }
@@ -28,6 +34,10 @@
 .pr-assistants summary { cursor: pointer; margin: 8px 0; font-size: 14px; }
 .pr-assistants [data-assistant] > div + div { margin-top: 10px; }
 .pr-assistants .btn { white-space: normal; overflow-wrap: anywhere; }
+.pr-suggest { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; overflow-wrap: anywhere; }
+.pr-suggest > small { display: block; margin-bottom: 8px; }
+.pr-assistants [data-assistant] [data-state=ready] .pr-suggest small { color: var(--ink); }
+.pr-suggest .btn { min-height: 38px; font-size: 14px; }
 .pr-assistants [data-assistant] [data-state=ready] small, .pr-assistants [data-assistant] [data-state=existing] small { color: var(--green); }
 .pr-assistants [data-assistant] [data-state=ready] button:disabled, .pr-assistants [data-assistant] [data-state=existing] button:disabled {
   color: var(--green); opacity: 1; background: var(--foam); cursor: default;
@@ -57,7 +67,17 @@
 .pr input[type=checkbox] { width: 16px; height: 16px; vertical-align: middle; accent-color: var(--green); }
 .pr input:not([type=checkbox]), .pr select, .pr textarea { border: 1px solid #ccd7d1; border-radius: 8px; background: #fff; color: var(--ink); padding: 10px; max-width: 100%; }
 .pr-card input:not([type=checkbox]), .pr-card textarea { display: block; width: 100%; margin: 12px 0; }
-.pr-card [hidden] { display: none; }
+.pr-card [hidden], :is(.pr-person-links,.pr-plan-links)[hidden] { display: none; }
+.pr-card h3, .pr-card p, .pr-old { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pr .pr-problem { margin: 12px 0; padding: 12px 14px; border-radius: 10px; background: #fff1dc; color: #75400e; line-height: 1.65; }
+.pr .pr-problem[hidden] { display: none; }
+.pr .pr-problem .btn { margin-left: 8px; }
+.pr-card textarea[name=title] { min-height: 4.5em; }
+.pr-card .pr-edit-help { margin: 12px 0 0; padding: 9px 12px; background: var(--foam); color: var(--green); border-radius: 8px; font-size: 14px; line-height: 1.65; }
+:is(.pr-person-links,.pr-plan-links) { margin: 16px 0; padding: 12px 16px; border: 1px solid #d1e4d9; border-radius: 14px; background: var(--foam); }
+:is(.pr-person-links,.pr-plan-links) p { margin: 0 0 8px; color: var(--green); font-weight: 600; }
+:is(.pr-person-links,.pr-plan-links) > div { display: flex; flex-wrap: wrap; gap: 8px; max-height: min(22rem, 45vh); overflow-y: auto; }
+:is(.pr-person-links,.pr-plan-links) .btn { background: white; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .pr-field { display: flex; align-items: flex-end; gap: 10px; margin-top: 12px; }
 .pr-field label { flex: 1; min-width: 0; }
 .pr-field label input[readonly] { margin: 5px 0 0; background: var(--canvas); font-family: monospace; }

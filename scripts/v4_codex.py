@@ -2,6 +2,7 @@
 import argparse
 from contextlib import ExitStack
 import os
+import sys
 from pathlib import Path
 import json
 import queue
@@ -87,6 +88,61 @@ def exercise(executable, tmp, bundle=None, fresh=False):
         connect(executable, url, home, bundle, fresh)
 
 
+def probe_config(home):
+    """功能名：提供无人格的既有服务。适用条件：隔离 Codex 和带 MCP 库的验收解释器。
+    子功能：只回显合成只读状态，验证其他服务可与七工具同时调用。不适用条件：不读取或执行任何用户配置。
+    """
+    probe = home / "probe.py"
+    probe.write_text(
+        'from mcp.server.mcpserver import MCPServer\n'
+        'app = MCPServer("probe")\n'
+        '@app.tool()\n'
+        'def check():\n'
+        '    return \'{"fixture":true}\'\n'
+        'app.run(transport="stdio")\n', encoding="utf8"
+    )
+    return ("[mcp_servers.probe]\ncommand = " + json.dumps(sys.executable)
+            + "\nargs = " + json.dumps(["-I", "-B", "-X", "utf8", str(probe)]) + "\n").encode()
+
+
+def two_personas(executable, home, env, owner, page, path, exe, previous):
+    """功能名：已有第二人格时不能把两份身份交给同一聊天。适用条件：临时服务已完成一次七工具及断开验收。
+    子功能：验证受管连接暂停、既有服务仍可用、跨库读不到原件和断开逐字恢复。不适用条件：不接管手工连接。
+    """
+    from scripts.v11_profile import confirmed
+    secondary = home / "另一人格"
+    confirmed(owner, "edit", prompt="蓝本整理员，按顺序核对。")
+    confirmed(Persona(open_instance(secondary, create=True)), "edit", prompt="青叶校对员，先查原稿。")
+    if exe:
+        other = subprocess.check_output([exe, "--instance", secondary, "--print-config", "toml"],
+                                        cwd=home, env=env, encoding="utf8", timeout=15,
+                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    else:
+        other = configuration(secondary, "toml")
+    prior = path.read_bytes() + other.replace("[mcp_servers.lingshu]", "[mcp_servers.second]").encode()
+    path.write_bytes(prior)
+    page.get_by_role("button", name="连接 Codex", exact=True).click()
+    expect(page.get_by_role("button", name="断开 Codex", exact=True)).to_be_enabled()
+    assert path.read_bytes().startswith(prior)
+    assert set(tomllib.loads(path.read_text(encoding="utf8"))["mcp_servers"]) == {"lingshu", "second", "probe"}
+    expect(page.locator("[data-held=true]")).to_contain_text("人格冲突", timeout=10000)
+    page.locator("[data-choice=review]").click()
+    modal = page.get_by_role("dialog", name="选择助手人格")
+    expect(modal).to_contain_text("另一个灵枢服务")
+    expect(modal).to_contain_text("蓝本整理员")
+    expect(modal.locator("[data-pick=independent]")).to_be_visible()
+    expect(modal.locator("[data-pick=use]")).to_have_count(0)
+    modal.locator("[data-pick=close]").click()
+    before = owner.dashboard()["revision"]
+    verify(executable, home, env, owner, False, None, page, previous=previous)
+    assert before == owner.dashboard()["revision"]
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name="断开 Codex", exact=True).click()
+    expect(page.get_by_role("button", name="连接 Codex", exact=True)).to_be_enabled()
+    assert path.read_bytes() == prior
+    print("PASS Codex pre-existing persona and ordinary service both restored byte-for-byte")
+
+
 def connect(executable, url, home, bundle, fresh, shared=None, *, separate_home=False):
     """功能名：点击接入后运行客户端。适用条件：隔离的工作台已启动。
     子功能：复用同一工作台核对默认或独立 DSH 的已批记忆，检查断开后其余设置。不适用条件：不复用助手会话。
@@ -99,15 +155,7 @@ def connect(executable, url, home, bundle, fresh, shared=None, *, separate_home=
     path = home / ".codex/config.toml"
     assert not path.exists()
     if not fresh:
-        secondary = home / "另一人格"
-        open_instance(secondary, create=True)
-        if bundle:
-            other = subprocess.check_output([exe, "--instance", secondary, "--print-config", "toml"],
-                                            cwd=home, env=env, encoding="utf8", timeout=15,
-                                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        else:
-            other = configuration(secondary, "toml")
-        prior = other.replace("[mcp_servers.lingshu]", "[mcp_servers.second]").encode()
+        prior = probe_config(home)
         path.parent.mkdir()
         path.write_bytes(prior)
     with sync_playwright() as pw:
@@ -117,12 +165,16 @@ def connect(executable, url, home, bundle, fresh, shared=None, *, separate_home=
             click_assistant(page, url, "Codex")
             assert fresh or path.read_bytes().startswith(prior)
             servers = tomllib.loads(path.read_text(encoding="utf-8"))["mcp_servers"]
-            assert set(servers) == ({"lingshu"} if fresh else {"lingshu", "second"})
+            assert set(servers) == ({"lingshu"} if fresh else {"lingshu", "probe"})
             root = home / "Lingshu/default"
+            if shared and (home/"AppData/Local/Lingshu/default").is_dir():
+                root=home/"AppData/Local/Lingshu/default"
+            assert "--codex" in servers["lingshu"]["args"]
             assert servers["lingshu"]["args"][-2:] == ["--instance", str(root)]
             if bundle:
                 assert Path(servers["lingshu"]["command"]) == exe
-            verify(executable, home, env, Persona(open_instance(root)), fresh, shared, page)
+            owner = Persona(open_instance(root))
+            previous = verify(executable, home, env, owner, fresh, shared, page)
             page.locator("#rail [data-id=connect]").click()
             page.once("dialog", lambda dialog: dialog.accept())
             page.get_by_role("button", name="断开 Codex", exact=True).click()
@@ -135,11 +187,13 @@ def connect(executable, url, home, bundle, fresh, shared=None, *, separate_home=
                 expect(page.get_by_role("button", name="连接 DSH" + label, exact=True)).to_be_enabled()
                 assert not dsh.exists()
             print("PASS disconnect restored original settings", flush=True)
+            if not fresh:
+                two_personas(executable, home, env, owner, page, path, exe, previous)
         finally:
             browser.close()
 
 
-def verify(executable, tmp, env, owner, fresh, shared, page):
+def verify(executable, tmp, env, owner, fresh, shared, page, *, previous=None):
     """功能名：通过 Codex 核对工具。适用条件：临时用户已从工作台点击连接。
     子功能：仅在离线进程直调工具，通过已打开的工作台核对自动待批和保存提示，复查双线程与第二人格。不适用条件：不发起模型轮次。
     """
@@ -199,7 +253,7 @@ def verify(executable, tmp, env, owner, fresh, shared, page):
         """
         print("calling", method, flush=True)
         reply = invoke("mcpServer/tool/call", threadId=thread, server=server, tool=method, arguments=kwargs)
-        assert not reply.get("isError"), method
+        assert not reply.get("isError"), (method, reply.get('content'))
         return json.loads(reply["content"][0]["text"])
     try:
         invoke("initialize", clientInfo=dict(name="v4_qa", title="Test", version="1"),
@@ -207,19 +261,35 @@ def verify(executable, tmp, env, owner, fresh, shared, page):
         invoke("initialized")
         first = start()
         print("PASS Codex discovery", flush=True)
+        if not fresh:
+            assert tool(first, "check", server="probe") == {"fixture": True}
+        if previous:
+            for method in ("identity", "memory_status", "remember", "recall", "update_memory", "reflect", "forget"):
+                reply = invoke("mcpServer/tool/call", threadId=first, server="lingshu", tool=method, arguments={})
+                denied = json.loads(reply["content"][0]["text"])
+                assert reply.get("isError") and denied["reason"] == "persona_conflict", (method, denied)
+                assert "人格管理" in denied["hint"] and "庭院" not in str(denied)
+            other = tool(first, "identity", server="second")
+            assert other["chat_code"] != previous["chat_code"] and "conversation" not in other
+            assert not tool(first, "recall", query="庭院安排", cross=True, server="second")["items"]
+            assert tool(first, "memory_status", server="second")["persona"] != owner.store.scope.owner
+            invoke("thread/unsubscribe", threadId=first)
+            print("PASS persona_conflict for all seven, second MCP isolated, ordinary probe unaffected")
+            return
         if shared:
-            proof = tool(first, "identity", task="会场", resume=True)["conversation"]
-            assert tool(first, "recall", conversation=proof, query="雨天")["items"][0]["content"] == shared
-            assert not tool(first, "recall", conversation=proof, query="通行凭证", cross=True)["items"]
-            isolated = tool(first, "identity", task="会场")["conversation"]
-            assert not tool(first, "recall", conversation=isolated, query="雨天")["items"]
-            assert tool(first, "recall", conversation=proof, query="雨天")["items"][0]["content"] == shared
-            print("PASS explicit DSH to Codex resume, private note withheld, same name isolated", flush=True)
-        a = tool(first, "identity", task="庭院")["conversation"]
+            proof = tool(first, "identity")
+            assert proof["reason"]=="host" and "conversation" not in proof
+            assert not tool(first, "recall", query="雨天")["items"]
+            assert tool(first, "recall", query="雨天",cross=True)["items"][0]["content"] == shared
+            assert not tool(first, "recall", query="通行凭证", cross=True)["items"]
+            assert tool(first,"identity")["chat_code"]==proof["chat_code"]
+            print("PASS explicit DSH to Codex resume, private note withheld, same thread preserved", flush=True)
+        a = tool(first, "identity")
+        assert a["reason"]=="host" and "conversation" not in a
         page.locator("#rail [data-id=inbox]").click()
         expect(page.locator(".pr-empty")).to_be_visible()
-        assert tool(first, "remember", conversation=a, title="庭院安排", part="library", content="改到大厅")["status"] == "pending"
-        assert not tool(first, "recall", conversation=a, query="庭院安排")["items"]
+        assert tool(first, "remember", matter="庭院", title="庭院安排", part="library", content="改到大厅")["status"] == "pending"
+        assert not tool(first, "recall", query="庭院安排")["items"]
         expect(page.locator(".pr-card")).to_contain_text("庭院安排")
         page.locator(".pr-card [data-v4=accept]").click()
         expect(page.locator(".pr-empty")).to_be_visible()
@@ -238,26 +308,26 @@ def verify(executable, tmp, env, owner, fresh, shared, page):
                 break
             replies.append(tool(first, op, **data))
         print("PASS Codex all seven tools called, updated text, reflection and withdrawal", flush=True)
-        assert tool(first, "remember", conversation=a, title="仅本次", content="私有", area="session")["status"] == "saved"
+        assert tool(first, "remember", title="仅本次", content="私有", area="session")["status"] == "saved"
         second = start()
-        b = tool(second, "identity", task="庭院", resume=True)["conversation"]
-        assert tool(second, "recall", conversation=b, query="庭院安排")["items"][0]["content"] == "改到大厅"
-        assert not tool(second, "recall", conversation=b, query="仅本次", cross=True)["items"]
-        c = tool(second, "identity", task="展览")["conversation"]
-        assert not tool(second, "recall", conversation=c, query="庭院安排")["items"]
-        assert tool(second, "recall", conversation=c, query="庭院安排", cross=True)["items"][0]["task"] == "庭院"
+        b = tool(second, "identity")
+        assert b["chat_code"]!=a["chat_code"] and "conversation" not in b
+        assert tool(second, "recall", cross=True, query="庭院安排")["items"][0]["content"] == "改到大厅"
+        assert not tool(second, "recall", query="仅本次", cross=True)["items"]
+        c = tool(second, "identity")
+        assert c["chat_code"]==b["chat_code"]
+        assert not tool(second, "recall", query="庭院安排")["items"]
+        assert tool(second, "recall", query="庭院安排", cross=True)["items"][0]["task"] == a["task"]
         owner.switch("ask", owner.dashboard()["revision"])
         assert tool(first, "memory_status")["mode"] == "ask"
-        assert tool(first, "remember", conversation=a, title="权限收回后", content="仅为待办")["status"] == "pending"
-        assert not tool(second, "recall", conversation=b, query="权限收回后")["items"]
+        assert tool(first, "remember", title="权限收回后", content="仅为待办")["status"] == "pending"
+        assert not tool(second, "recall", cross=True, query="权限收回后")["items"]
         if not fresh:
-            other = tool(second, "identity", task="庭院", server="second")["conversation"]
-            assert not tool(second, "recall", conversation=other, query="庭院安排", cross=True, server="second")["items"]
-            assert tool(second, "memory_status", server="second")["persona"] != owner.store.scope.owner
-            print("PASS independent persona on second MCP server", flush=True)
+            assert tool(second, "check", server="probe") == {"fixture": True}
         for thread in (first, second):
             invoke("thread/unsubscribe", threadId=thread)
         print("PASS Codex temporary threads x2, approval, switch, scoped recall and cross-read")
+        return b
     finally:
         try:
             children = psutil.Process(proc.pid).children(recursive=True)

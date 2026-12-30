@@ -42,7 +42,7 @@
 | F21 | 材料预算与缺口 | [test_chat_budget](../tests/test_chat_budget.py) | 2 通过 | 新实例区分工作内无匹配、字节不足、主动跨工作和会话不可见，完整编码边界另测 |
 | F22 | 热度与遗忘 | [test_heat](../tests/test_heat.py) | 23 通过 | 重演原热度断言，含 3 日与 90 日衰减、重复使用、清理、独立文件重开及过时窗口 |
 | F23 | 中文日期提示 | [test_date_hint](../tests/test_date_hint.py) | 10 通过 | 原模块含四年逐日历法，新实例实测闰日、跨月跨年和模糊月底提示，不自动写入 |
-| F24 | 排序与自动联想 | [test_chat_recall](../tests/test_chat_recall.py) | 30 通过 | 保留旧聊天联想及自动回忆，未新增模型调用。离线同题对照另见 P10.3 |
+| F24 | 排序与自动联想 | [test_chat_recall](../tests/test_chat_recall.py) | 30 通过 | 这里验证的是旧聊天模块。1.1.0 原包首问缺自动送达，[后续接入与双端对照](V4_ASSOCIATION.md)另验。旧离线对照详见 P10.3 |
 | F25 | 回答核对 | [test_answer_review](../tests/test_answer_review.py) | 4 通过 | 旧版按原回合核对回答，另复算封存答卷，不评价新模型（P10.3） |
 | F26 | 导入与分段 | [test_legacy_import](../tests/test_legacy_import.py) | 20 通过 | 保留旧版显式导入、分段与来源检查。自动日记、增量、撤权与历史停用另在 F05 的旧入口复验 |
 | F27 | 情景和上下文 | [test_episodes](../tests/test_episodes.py) | 25 通过 | 经历核对可进入，旧版问答用例回归 |

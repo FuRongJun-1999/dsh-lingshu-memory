@@ -8,14 +8,14 @@ import sqlite3
 from tempfile import TemporaryDirectory
 
 from ..kernel import Scope
-from ..kernel.ledger import Ledger, canonical, digest, loads
+from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check
 from . import originals, record_documents, record_store, shared_journal
 from .durability import ExclusiveFileLock, atomic_write_text, check_directory, check_local_file
-from .instance import catalog, open_instance
+from .instance_data import catalog, open_clean
 from .issued_access import LOCK, load_policy
 from .journal import LOCAL_SCOPE, local_store
-from .upgrade import _copy, _fingerprint, _require_offline, inventory
+from .upgrade import _copy, _fingerprint, _replay, _require_offline, inventory
 
 
 def _restricted(root, account):
@@ -58,12 +58,12 @@ def _restricted(root, account):
     return rows, personal
 
 
-def plan(root: Path):
+def plan(root: Path, *, codec=None):
     """功能名：列出可选归属。适用条件：持有人在本机逐份选择的离线资料。
     子功能：冻结文件摘要、原权限版、各主体版本数。遇未决、重复和不明归属暂停。
     不适用条件：不扫描默认路径，不按工作名推定读者。
     """
-    report = inventory(root)
+    report = inventory(root, codec=codec)
     check(not report["pending"] and report["kind"] != "unassigned", "review_required")
     if report["kind"] == "personal":
         check(report["eligible"], "review_required")
@@ -73,7 +73,7 @@ def plan(root: Path):
     policy = load_policy(root, require_issued=True)
     rows, personal = _restricted(root, policy.account)
     check(rows and sum(map(len, rows.values())) == report["versions"], "integrity")
-    check(stamp == _fingerprint(root) and inventory(root) == report
+    check(stamp == _fingerprint(root) and inventory(root, codec=codec) == report
           and load_policy(root, require_issued=True).stamp == policy.stamp, "history_changed")
     return dict(report, fingerprint=stamp, account=policy.account, policy=policy.stamp,
                 owners={name: len(items) for name, items in rows.items()},
@@ -98,19 +98,17 @@ def _read(path):
     return envelope["value"]
 
 
-def _restore(root, target, report, owner, origin):
+def _restore(root, target, report, owner, origin, codec):
     """功能名：按所选主体迁入新实例。适用条件：已独立核对的备份。
     子功能：个人资料逐笔回放，受限版本仅写入同库隔离表，保留原受众与状态。
     不适用条件：不继承旧密钥、签发记录、写权限或自动使用资格。
     """
     if report["kind"] == "personal":
         source = local_store(root).read()
-        result = Ledger(target.scope)
-        for c in source.commits:
-            result, _ = result.append(c.changes, expected=result.head, token=c.token, known=c.known)
+        result = _replay(source, target.scope, codec)
         with target.lock:
             target._save(result)
-        check(open_instance(target.path.parent).read().dump() == result.dump(), "integrity")
+        check(open_clean(target.path.parent).read().dump() == result.dump(), "integrity")
         return result.head
     rows, personal = _restricted(root, report["account"])
     versions = rows[owner]
@@ -171,7 +169,7 @@ def _locked(root, report):
     return ExclusiveFileLock(root / ("journal.lock" if report["kind"] == "personal" else LOCK))
 
 
-def prepare(root: Path, dest: Path, *, reviewed: dict, owner: str, remember: bool = False):
+def prepare(root: Path, dest: Path, *, reviewed: dict, owner: str, remember: bool = False, codec=None):
     """功能名：建立独立备份。适用条件：已明确选中一位旧主体和新的升级目录。
     子功能：核对停写状态，逐件备份，个人快捷流程另存所选位置以便接续。不适用条件：不写入源账本或切换任何配置。
     """
@@ -179,7 +177,7 @@ def prepare(root: Path, dest: Path, *, reviewed: dict, owner: str, remember: boo
           and not dest.resolve().is_relative_to(root.resolve()) and not os.path.lexists(dest), "selection")
     check_directory(dest.parent)
     with _locked(root, reviewed):
-        check(reviewed == plan(root), "history_changed")
+        check(reviewed == plan(root, codec=codec), "history_changed")
         check(owner in reviewed["owners"], "unknown_owner")
         with TemporaryDirectory(dir=dest.parent) as tmp:
             stage = Path(tmp)/"stage"
@@ -194,34 +192,34 @@ def prepare(root: Path, dest: Path, *, reviewed: dict, owner: str, remember: boo
     return receipt
 
 
-def _verify(root, dest, receipt):
+def _verify(root, dest, receipt, codec):
     """功能名：切换前复核。适用条件：已锁定两侧。
     子功能：逐件检查源、副本、归属和原权限是否延续。不适用条件：不自动调和分叉。
     """
-    check(_origin(root) == receipt["origin"] and plan(root) == receipt["reviewed"], "history_changed")
+    check(_origin(root) == receipt["origin"] and plan(root, codec=codec) == receipt["reviewed"], "history_changed")
     check(_fingerprint(dest/"original") == receipt["reviewed"]["fingerprint"], "backup_changed")
 
 
-def activate(root: Path, dest: Path):
+def activate(root: Path, dest: Path, *, codec=None):
     """功能名：切换至已核对的新实例。适用条件：明确选择了原副本和升级目录。
     子功能：再验旧写入、恢复副本和隔离表，完整生成后才公布。不适用条件：不改已运行宿主的配置。
     """
     check_directory(dest)
     receipt = _read(dest/"upgrade.json")
     with ExclusiveFileLock(dest/"upgrade.lock"), _locked(root, receipt["reviewed"]):
-        _verify(root, dest, receipt)
+        _verify(root, dest, receipt, codec)
         check(not os.path.lexists(dest/"instance"), "already_active")
         with TemporaryDirectory(dir=dest) as tmp:
             stage = Path(tmp)/"stage"
-            target = open_instance(stage, create=True)
-            head = _restore(dest/"original", target, receipt["reviewed"], receipt["owner"], receipt["origin"])
+            target = open_clean(stage, create=True)
+            head = _restore(dest/"original", target, receipt["reviewed"], receipt["owner"], receipt["origin"], codec)
             _write(stage/"activated.json", dict(plan=digest(receipt), base=head, owner=target.scope.owner))
-            _verify(root, dest, receipt)
+            _verify(root, dest, receipt, codec)
             _publish(stage, dest/"instance")
     return dict(persona=target.scope.owner, head=head, path=dest/"instance")
 
 
-def _downgrade(backup, target, report, log):
+def _downgrade(backup, target, report, log, codec):
     """功能名：恢复旧程序能表达的增量。适用条件：完整单人格快照已另存。
     子功能：旧账本精确还原，只回放无新权限含义的连续公共提交，核对提交内容和时间。
     不适用条件：不把 AI 工作、会话、受限原件或审批记录降级为公共内容。
@@ -233,9 +231,7 @@ def _downgrade(backup, target, report, log):
     store = local_store(target)
     before = store.read()
     base = len(before.commits)
-    replay = Ledger(log.scope)
-    for old in before.commits:
-        replay, _ = replay.append(old.changes, expected=replay.head, token=old.token, known=old.known)
+    replay = _replay(before, log.scope, codec)
     check(log.includes(replay.head) and before.head == report["head"], "history_changed")
     previous = before
     for c in log.commits[base:]:
@@ -287,23 +283,23 @@ def _return_items(log, result, pending, areas):
     return rows
 
 
-def rollback_preview(root: Path, dest: Path) -> dict:
+def rollback_preview(root: Path, dest: Path, *, codec=None) -> dict:
     """功能名：在临时副本上预演回退。适用条件：已停写并选定升级位置。
     子功能：与正式回退共用来源、账本和旧格式校验，返回标题、去向和本轮确认标记。
     不适用条件：不冻结资料、不公布副本、不持久化预览内容。
     """
-    return _return_copy(root, dest, preview=True, expected=None)
+    return _return_copy(root, dest, preview=True, expected=None, codec=codec)
 
 
-def rollback(root: Path, dest: Path, *, expected: str | None = None):
+def rollback(root: Path, dest: Path, *, expected: str | None = None, codec=None):
     """功能名：携增量回退。适用条件：持有人已确认本次升级并停止外部写入。
     子功能：桌面传入预览标记，确认前后账本或待批有变就停止，保留原有回退调用。
     不适用条件：不能凭预览跳过实际校验，不切换助手配置。
     """
-    return _return_copy(root, dest, preview=False, expected=expected)
+    return _return_copy(root, dest, preview=False, expected=expected, codec=codec)
 
 
-def _return_copy(root: Path, dest: Path, *, preview: bool, expected: str | None):
+def _return_copy(root: Path, dest: Path, *, preview: bool, expected: str | None, codec):
     """功能名：验证并生成两份回退副本。适用条件：预览或明确提交同一回退。
     子功能：双侧核对，先在临时目录实际回放。仅确认时冻结新入口后原子公布，中断可续做。
     不适用条件：不覆盖原目录、分发配置或将受限增量交给不识别其范围的老程序。
@@ -315,14 +311,17 @@ def _return_copy(root: Path, dest: Path, *, preview: bool, expected: str | None)
     check(not os.path.lexists(restored), "already_returned")
     with (ExclusiveFileLock(dest/"upgrade.lock"), _locked(root, receipt["reviewed"]),
           ExclusiveFileLock(active/"journal.lock")):
-        _verify(root, dest, receipt)
+        _verify(root, dest, receipt, codec)
+        if os.path.lexists(active/"v4-frozen.json"):
+            check(_read(active/"v4-frozen.json").get("kind") != "upgrade-110", "return_newer_first")
         marker = _read(active/"activated.json")
         check(marker["plan"] == digest(receipt), "history_changed")
         with TemporaryDirectory(dir=dest) as tmp:
             stage = Path(tmp)/"stage"
             stage.mkdir(mode=0o700)
             snapshot = _copy(active, stage/"complete")
-            store = open_instance(stage/"complete")
+            # 独立副本只用于核算完整历史，保留 1.0.10 原格式和原指纹。
+            store = open_clean(stage/"complete", allow_legacy=True)
             log = store.read()
             check(store.scope.owner == marker["owner"] and log.includes(marker["base"]), "history_changed")
             with catalog(store) as db:
@@ -344,9 +343,9 @@ def _return_copy(root: Path, dest: Path, *, preview: bool, expected: str | None)
                           "integrity")
                     check(db.execute("SELECT * FROM restricted_source").fetchall()
                           == [(receipt["origin"], owner, receipt["reviewed"]["policy"], prior_history)], "integrity")
-            replayed, kept = _downgrade(dest/"original", stage/"previous", receipt["reviewed"], log)
+            replayed, kept = _downgrade(dest/"original", stage/"previous", receipt["reviewed"], log, codec)
             outcome = dict(snapshot=snapshot, head=log.head, replayed=replayed, preserved=kept, pending=len(waiting))
-            _verify(root, dest, receipt)
+            _verify(root, dest, receipt, codec)
             check(snapshot == _fingerprint(active) == _fingerprint(stage/"complete"), "history_changed")
             stop = active/"v4-frozen.json"
             frozen = os.path.lexists(stop)

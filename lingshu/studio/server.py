@@ -26,6 +26,19 @@ ACCESS_ASSETS = {
 ASSETS = {
     "persona.js": "text/javascript",
     "persona.css": "text/css",
+    "profile.js": "text/javascript",
+    "directory.js": "text/javascript",
+    "conflicts.js": "text/javascript",
+    "inherit.js": "text/javascript",
+    "share.js": "text/javascript",
+    "directory.css": "text/css",
+    "people.js": "text/javascript",
+    "people.css": "text/css",
+    "tasks.js": "text/javascript",
+    "tasks.css": "text/css",
+    "matters.js": "text/javascript",
+    "matters.css": "text/css",
+    "profile.css": "text/css",
     "duty.js": "text/javascript",
     "desk.js": "text/javascript",
     "desk.css": "text/css",
@@ -281,6 +294,17 @@ class Studio(ThreadingHTTPServer):
         self.secret = token_hex(32)
         self.authority = f"127.0.0.1:{self.server_port}"
         self.origin = f"http://{self.authority}"
+
+    def server_close(self):
+        """功能名：退出本机服务。适用条件：关闭工作台。
+        子功能：仅回收由本服务启动的独立 DSH 网页进程。不适用条件：不停止日常助手。
+        """
+        super().server_close()
+        session = getattr(self,"session",None)
+        if getattr(session,"_personas",None) is not None:
+            with session._lock:
+                while session._personas.webs:
+                    session._personas.webs.popitem()[1].close()
 
 
 @contextmanager

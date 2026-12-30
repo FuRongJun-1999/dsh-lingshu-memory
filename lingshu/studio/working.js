@@ -55,7 +55,7 @@ function taskLine(c, item, nested = false) {
     ${selected ? 'aria-current="true"' : ''}>
     <span class="wm-dot ${pinned ? 'is-pin' : item.status === 'handled' ? 'is-done' : ''}">${i(pinned ? 'pin' : item.status === 'handled' ? 'check' : item.kind === 'goal' ? 'target' : 'calendar', 14)}</span>
     <span>${parent ? `<small>${h(parent.title)} /</small>` : ''}
-    <strong>${h(c.caption(item.id))}</strong><small>${h(info.filter(Boolean).join(' · '))}</small>
+    <strong>${h(item.task_id?item.title:c.caption(item.id))}</strong><small>${h([item.tracking,...info].filter(Boolean).join(' · '))}</small>
     ${job ? `<small class="wm-track">第 ${job.number} 单 · ${h(job.person)} · ${job.assessment ? outcomes[job.assessment] : labels[job.status]}</small>` : ''}</span>
     ${pinned ? '<b>当前</b>' : i('right', 14)}</button>`;
 }
@@ -303,7 +303,7 @@ function branch(c, w) {
           : ''
     }</div></div>
     ${path ? `<div class="wm-path" aria-label="上级目标">${path}<span>本项</span></div>` : ''}
-    <div class="wm-title"><h2>${h(c.caption(t.id))}</h2><span class="wm-chip ${warn ? 'warn' : ''}">${labels[w.status]}</span></div>
+    <div class="wm-title"><h2>${h(t.task_id?t.title:c.caption(t.id))}</h2><span class="wm-chip ${warn ? 'warn' : ''}">${labels[w.status]}</span></div>
     <p class="wm-meta">${i('calendar', 15)}${h([t.day || '待排日期', t.time || ''].join(' '))}　负责人 ${h(t.owner || '未定')}　·　日历 ${outcomes[t.assessment]}${separate ? '<span class="wm-alert">本次分工未获独立确认</span>' : ''}</p>
     ${w.brief ? `<div class="wm-why"><b>${w.brief.purpose ? '长期目的' : '旧版说明'}</b><span>${w.purpose_state === 'withheld' ? '请在调整说明时重新确认长期目的。' : h(w.brief.purpose || w.brief.why)}</span></div>` : ''}
     <div class="wm-next ${warn ? 'warn' : ''}">
@@ -314,6 +314,7 @@ function branch(c, w) {
       ${!active && w.brief ? '<button class="btn primary" data-pin>切换到这里</button>' : ''}
       <button class="btn ${!w.brief || active ? 'primary' : ''}" data-brief>${i(w.brief ? 'edit' : 'pin', 15)}${!w.brief ? '填写并固定' : active ? '调整说明' : '修改并固定'}</button>
       <button class="btn" data-plan="${t.id}">${i('planner', 15)}调整安排</button>
+      ${c.cancelTask && t.task_id ? '<button class="btn" data-task-cancel>取消任务</button>' : ''}
       <button class="btn" data-child="${t.id}">${i('plus', 15)}加子任务</button>
       <button class="wm-link" data-action="detail" data-id="${t.id}">查看原件</button>
     </div>
@@ -548,6 +549,29 @@ async function act(c, b) {
   if ('allChildren' in d) {
     c.state.visible = (c.state.visible || 12) + 12;
     draw(c);
+    return;
+  }
+  if ('taskCancel' in d && c.cancelTask && w.task.task_id) {
+    c.showPanel(c.panelHead('取消任务')+`<div class="panel-body wm-preview">
+      <p>把「${h(w.task.title)}」从待办、工作记忆和日历中移除。历史仍在「任务」中，可以重新开启。</p>
+      <label>原因（选填）<input id="wm-reason" maxlength="160"></label>
+      <button class="btn primary" id="wm-task-stop">确认取消任务</button></div>`);
+    c.panel.querySelector('#wm-task-stop').onclick=async e=>{
+      e.target.disabled=true;
+      try {
+        await c.cancelTask({target:w.task.task_id, version:w.task.task_version,plan:{state:'cancelled'},
+          reason:c.panel.querySelector('#wm-reason').value.trim()||'在工作记忆中取消任务',token:crypto.randomUUID()});
+        if (!c.active()) return;
+        delete c.state.target;
+        c.dismiss();
+        await c.load();
+        c.notice('任务已取消。需要时可以在「任务」中重新开启。');
+      } catch(error) {
+        e.target.disabled=false;
+        if(error.code==='plan_dependency') c.notice('还有未结束的子任务，请先逐项核对。');
+        else c.problem(error);
+      }
+    };
     return;
   }
   if ('unpin' in d) {

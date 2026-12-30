@@ -3,8 +3,10 @@ import argparse
 from datetime import UTC, datetime
 from http.server import ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 from queue import Queue
+import re
 import secrets
 import subprocess
 import sys
@@ -42,7 +44,47 @@ def legacy(action, path):
         print("PASS official 1.0.9 reopened the original and one representable public change only")
 
 
-def chat(web, host, prompt, calls):
+DISCONNECT_CHECK = "核对回退后的工具"
+
+
+def select_original(web, prompts, target, *, separate_home):
+    """功能名：定位原有会话。适用条件：升级前后的四个合成聊天，独立主目录另有一次断开检查。
+    子功能：标题可能在重开后异步生成。逐个核对真实首句和断开回执，再重选私有记录所在聊天。
+    不适用条件：不按同名标题推断工作身份，不读取会话文件或伪造聊天编号。
+    """
+    from playwright.sync_api import expect
+
+    remaining = set(prompts)
+    assert len(remaining) == 4 and target in remaining
+    if separate_home:
+        remaining.add(DISCONNECT_CHECK)
+    # 断开核对的标题会从首句变为与前四个相同的合成标题。两种显示都只计一次。
+    rows = web.get_by_role("treeitem").filter(has_text=re.compile("合成会场测试|" + DISCONNECT_CHECK))
+    count = len(remaining)
+    expect(rows).to_have_count(count)
+    outside_tree = web.locator(":not([role=treeitem], [role=treeitem] *)")
+    selected = None
+    for index in range(count):
+        row = rows.nth(index)
+        row.click()
+        expect(row).to_have_attribute("aria-selected", "true")
+        unseen = re.compile("^(?:" + "|".join(map(re.escape, sorted(remaining))) + ")$")
+        message = web.get_by_text(unseen).and_(outside_tree).last
+        expect(message).to_be_visible()
+        first = message.inner_text()
+        remaining.remove(first)
+        if first == DISCONNECT_CHECK:
+            expect(web.get_by_text("已断开", exact=True).last).to_be_visible()
+        elif first == target:
+            selected = index
+    assert not remaining and selected is not None
+    rows.nth(selected).click()
+    expect(rows.nth(selected)).to_have_attribute("aria-selected", "true")
+    expect(web.get_by_text(target, exact=True).and_(outside_tree).last).to_be_visible()
+    print("PASS distinct first messages", count, "including disconnected check", int(separate_home))
+
+
+def chat(web, host, prompt, calls, *, new=True):
     """功能名：通过全新 DSH 聊天访问已接入的记忆。适用条件：仅限预定的合成对话。
     子功能：检查服务工具和工作身份，按真实回执传入下一步。不适用条件：不触发任何推理。
     """
@@ -53,14 +95,15 @@ def chat(web, host, prompt, calls):
         子功能：不在消息里指定会话标识。不适用条件：不评价语言理解。
         """
         if not results:
-            return "identity", {"task": "读书会", "resume": prompt.startswith("继续")}
+            return "identity", {}
         if len(results) > len(calls):
             return None, "查验完毕"
         name, args = calls[len(results)-1]
-        return name, dict(args, conversation=results[0]["conversation"])
+        assert results[0]["reason"] == "host" and "conversation" not in results[0]
+        return name, dict(args, matter="读书会") if name=="remember" else args
 
     host.replies, host.plan, host.error, host.finished = [], next_call, "", Queue()
-    assert submit(web, prompt, host) == "查验完毕"
+    assert submit(web, prompt, host, new_chat=new) == "查验完毕"
     assert len(host.replies) == len(calls) + 1 and all(host.replies)
     return host.replies
 
@@ -72,7 +115,9 @@ def exercise(page, web, host):
     from playwright.sync_api import expect
 
     sample = "东门" + secrets.token_hex(4)
-    a = chat(web, host, "读书会，查雨天约定，并记住签到地点是" + sample, [
+    prompts = ("读书会，查雨天约定，并记住签到地点是" + sample, "继续读书会，核对签到地点。",
+               "继续读书会，青牌只在这次会话使用。", "继续读书会，查青牌并记住黄牌。")
+    a = chat(web, host, prompts[0], [
         ("recall", dict(query="雨天约定")), ("remember", dict(title="签到地点", content=sample)),
         ("recall", dict(query="签到地点"))])
     assert a[1]["items"][0]["content"] == "一楼大厅" and a[2]["status"] == "pending" and not a[3]["items"]
@@ -80,22 +125,24 @@ def exercise(page, web, host):
     expect(page.locator(".pr-card")).to_contain_text(sample)
     page.get_by_role("button", name="批准", exact=True).click()
     expect(page.locator(".pr-card")).to_have_count(0)
-    b = chat(web, host, "继续读书会，核对签到地点。", [("recall", dict(query="签到地点"))])
-    assert a[0]["conversation"] != b[0]["conversation"] and b[1]["items"][0]["content"] == sample
+    b = chat(web, host, prompts[1], [("recall", dict(query="签到地点", cross=True))])
+    assert a[0]["chat_code"] != b[0]["chat_code"] and b[1]["items"][0]["content"] == sample
     page.locator("#rail [data-id=persona]").click()
     page.locator("[data-v4=full]").click()
     expect(page.locator("[data-v4=full]")).to_be_disabled()
-    c = chat(web, host, "继续读书会，青牌只在这次会话使用。", [
+    c = chat(web, host, prompts[2], [
         ("remember", dict(title="青牌", content="会话专属青牌", area="session"))])
     assert c[1]["status"] == "saved"
     page.locator("[data-v4=ask]").click()
     expect(page.locator("[data-v4=ask]")).to_be_disabled()
-    d = chat(web, host, "继续读书会，查青牌并记住黄牌。", [
+    d = chat(web, host, prompts[3], [
         ("recall", dict(query="青牌", cross=True)), ("remember", dict(title="黄牌", content="审批排队黄牌"))])
     assert not d[1]["items"] and d[2]["status"] == "pending"
     assert set(page.evaluate("window.setupActions")) == {"click"}
     print("PASS DSH 7 tools; imported recall; approval, cross-chat, private and pending; zero setup edits")
-    return c[0]["conversation"], sample
+    codes = {result[0]["chat_code"] for result in (a, b, c, d)}
+    assert len(codes) == 4
+    return c[0]["chat_code"], sample, prompts, codes
 
 
 def run(args, root, host, app, browser):
@@ -166,7 +213,7 @@ def run(args, root, host, app, browser):
     if args.separate_home:
         assert not (home / ".dsh/cordis.patch.yml").exists()
     with web_page(cli, env, root, browser, restart=args.separate_home) as web:
-        token, sample = exercise(page, web, host)
+        code, sample, prompts, codes = exercise(page, web, host)
     snapshot = store.read().dump()
     assert sample in snapshot and "会话专属青牌" in snapshot
     page.close()
@@ -182,11 +229,7 @@ def run(args, root, host, app, browser):
     use_old("read", result / "previous")
     full = Persona(open_instance(result / "complete"))
     assert full.store.read().dump() == snapshot and len(full.dashboard()["pending"]) == 1
-    assert full.agent("recall", dict(conversation=token, query="青牌"))["items"][0]["content"] == "会话专属青牌"
-    other = full.agent("identity", dict(task="读书会", resume=True))["conversation"]
-    assert full.agent("recall", dict(conversation=other, query="签到地点"))["items"][0]["content"] == sample
-    assert not full.agent("recall", dict(conversation=other, query="青牌", cross=True))["items"]
-    assert not full.agent("recall", dict(conversation=other, query="黄牌"))["items"]
+    assert {row["chat_code"] for row in full.dashboard()["conversations"]} == codes
     assert all(_fingerprint(path) == before for path in (old, dest / "original"))
     try:
         open_instance(active)
@@ -200,7 +243,7 @@ def run(args, root, host, app, browser):
     if args.separate_home:
         from .v4_dsh_web import submit
         with web_page(cli, env, root, browser, restart=True) as web:
-            assert submit(web, "核对回退后的工具", host) == "已断开"
+            assert submit(web, DISCONNECT_CHECK, host) == "已断开"
         print("PASS independent DSH Web restarted after rollback, zero Lingshu tools")
         host.finished = Queue()
     p = subprocess.run([*cli, "--profile", "headless", "--approval-policy", "never", "检查助手工具"],
@@ -208,6 +251,60 @@ def run(args, root, host, app, browser):
     assert p.returncode == 0 and not host.error and not host.finished.empty(), (p.returncode, host.error)
     assert host.finished.get_nowait() == p.stdout.strip() == "已断开"
     print("PASS DSH restarted after rollback, zero Lingshu tools")
+    # 断开后的独立 DSH 客户端只加载合成完整副本。按按钮再升级必须明确保留两侧。
+    # 回退副本不重新颁发原聊天凭据。后台重开原聊天，通过 DSH 提供的真实上下文调阅。
+    from unittest.mock import patch
+    from lingshu.adapters import assistant
+    from lingshu.desktop import LocalStudio
+
+    title = "回退后新约定"
+    studio = LocalStudio()
+    folder = result / "complete"
+    host.disconnected = False
+    with (patch.dict(os.environ, {"DSH_HOME": str(selected), "CODEX_HOME": str(home / ".codex")}),
+          patch.object(sys, "frozen", True, create=True),
+          patch.object(sys, "executable", str(args.bundle / "灵枢.exe")),
+          patch.object(assistant, "__file__", str(args.bundle / "_internal/lingshu/adapters/assistant.py"))):
+        view = browser.new_page()
+        try:
+            click_assistant(view, studio.start("open_instance", folder), "DSH")
+            with web_page(cli, env, root, browser, restart=True) as web:
+                select_original(web, prompts, prompts[2], separate_home=args.separate_home)
+                assert {row["chat_code"] for row in full.dashboard()["conversations"]} == codes
+                print("PASS four original identities unchanged after rollback and disconnect")
+                original, private, fresh = chat(web, host, "核对刚才的私有约定并发起新申请", [
+                    ("recall", dict(query="青牌")),
+                    ("remember", dict(title=title, content="合成测试", area="common"))], new=False)
+                assert original["chat_code"] == code and private["items"][0]["content"] == "会话专属青牌"
+                assert fresh["status"] == "pending"
+                added, = [row for row in full.dashboard()["pending"] if row["id"] == fresh["id"]]
+                assert full.batch([added], True)[0]["status"] == "saved"
+                another, shared, confidential, queued, latest = chat(web, host, "另一个聊天核对可见性", [
+                    ("recall", dict(query="签到地点", cross=True)),
+                    ("recall", dict(query="青牌", cross=True)),
+                    ("recall", dict(query="黄牌", cross=True)),
+                    ("recall", dict(query=title))])
+                assert another["chat_code"] != code and shared["items"][0]["content"] == sample
+                assert not confidential["items"] and not queued["items"]
+                assert latest["items"][0]["title"] == title
+            status = assistant.setup(folder, dict(host="dsh", action="status"))
+            assert status["state"] == "ready"
+            assert assistant.setup(folder,dict(host="dsh",action="disconnect",stamp=status["stamp"]))["state"]=="available"
+            assert not (selected / "cordis.patch.yml").exists()
+            print("PASS DSH resumed original chat on complete copy, private, pending, shared and disconnect")
+        finally:
+            view.close()
+            studio.stop()
+    updated = full.store.read().dump()
+    assert title in updated and _fingerprint(result / "complete") != report["snapshot"]
+    previous = _fingerprint(result / "previous")
+    respond("repeat")
+    again = dest.with_name("2")
+    assert _fingerprint(result / "previous") == previous == _fingerprint(again / "original")
+    assert title not in open_instance(again / "instance").read().dump()
+    assert full.store.read().dump() == updated and len(full.dashboard()["pending"]) == 1
+    assert _fingerprint(old) == before and not (selected / "cordis.patch.yml").exists()
+    print("PASS #310 DSH post-return write, cancel, full, retry, previous-only activation, reopen full and pending")
 
 
 def main():

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from ..kernel.model import check, key, text
-from .contact_records import Experience, Person, Relation, records
+from .contact_records import Experience, Person, Relation, records, tentative
 from .contact_sources import SOURCE_KINDS as SOURCE_KINDS
 from .contact_sources import category, source_ok
 from .matching import clean
@@ -136,10 +136,11 @@ class Network:
                 continue
             if isinstance(data, Experience):
                 # 经历只负责参与标注，不能据此创建关系、授予权限或证明事实。
-                self.experiences[row.note.id] = data
+                if not tentative(row.note):
+                    self.experiences[row.note.id] = data
                 self.editions[row.note.id] = (row.note, data, chain)
                 continue
-            valid = (
+            valid = not tentative(row.note) and (
                 all(source_ok(view, k, matter) for k in refs)
                 if link
                 else category(view, data.source, matter)

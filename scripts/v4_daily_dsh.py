@@ -17,9 +17,139 @@ from lingshu.plugins.network import Network
 from scripts.v4_safety_dsh import connector
 
 
+def current_chat(args, root: Path) -> None:
+    """功能名：在一条真实 DSH 连接上核对两份会话。适用条件：临时实例和虚构任务。
+    子功能：逐次检查新开提醒与只读查验，拒绝借标记或改绑，验证待批归属、重连、停用和另一聊天。
+    不适用条件：不从连接数推测窗口数，不打印凭据或使用真实资料。
+    """
+    owner = Persona(open_instance(root, create=True))
+    with connector(args, root) as call:
+        one = call("identity", task="试印合样")
+        two = call("identity", task="纸面修整")
+        assert one["conversation"] != two["conversation"] and one["chat_code"] != two["chat_code"]
+        for result in (one, two):
+            assert result["new_conversation"] and all(x in result["hint"] for x in ("新会话", "沿用", "memory_status"))
+        assert one["conversation"] not in str(two) and one["task"] not in str(two)
+        state = call("memory_status")
+        assert set(state) == {"persona", "mode", "paused"} and state["mode"] == "ask"
+        for chat in (one, two):
+            token = chat["conversation"]
+            assert call("memory_status", conversation=token) == dict(state, task=chat["task"], chat_code=chat["chat_code"])
+            wrong = call("identity", task="另一工作", conversation=token)
+            assert wrong["reason"] == "conversation" and token not in str(wrong)
+            assert call("memory_status", conversation=chat["chat_code"])["reason"] == "conversation"
+        # 在原聊天改换话题后，仍使用原来的值。
+        a = call("remember", conversation=one["conversation"], title="封面排版", content="合成印张", area="work")
+        assert a["status"] == "pending"
+        assert call("memory_status", conversation=two["conversation"], receipt=a["id"])["receipt"] == {"status": "unknown"}
+        desk = owner.dashboard()
+        assert len(desk["conversations"]) == 2
+        only, = desk["pending"]
+        assert only["id"] == a["id"] and only["chat_code"] == one["chat_code"] and only["task"] == one["task"]
+        owner.decide(a["id"], only["stamp"], True)
+    with connector(args, root) as call:
+        read = call("identity", conversation=one["conversation"])
+        assert read["new_conversation"] is False and read["task"] == one["task"]
+        assert call("recall", conversation=one["conversation"], query="合成印张")["items"][0]["id"] == a["id"]
+        assert not call("recall", conversation=two["conversation"], query="合成印张")["items"]
+        unused, = (c for c in desk["conversations"] if c["chat_code"] == two["chat_code"])
+        owner.local("revoke", {"sid": unused["sid"], "expected": unused["job"]})
+        assert call("memory_status", conversation=two["conversation"])["reason"] == "conversation"
+        assert call("memory_status", conversation=one["conversation"])["chat_code"] == one["chat_code"]
+    print("PASS portal #1183 new chat notice, current task, separate receipts, reconnect, revoke, original unchanged")
+
+
+def plans(args, root: Path) -> None:
+    """功能名：从标准 MCP 将计划放进工作台。适用条件：DSH 客户端与新建的合成实例。
+    子功能：区分待批、取消、批准、同题知识和计划，复验重试、换窗、完全访问、禁用和私有范围。
+    不适用条件：不发送通知，不借助任一模型或对真实资料排期。
+    """
+    owner = Persona(open_instance(root, create=True))
+    with connector(args, root) as call:
+        first = call("identity", task="图册")
+        token = first["conversation"]
+        sample = dict(conversation=token, part="plan", title="封底清样", content="核对合成色标", request_id="print")
+        for invalid in (dict(source_date="2032-06-03"), dict(title="两\n行"), dict(due="2032-06-03")):
+            err = call("remember", **dict(sample, **invalid))
+            assert err["status"] == "rejected" and "计划日历" in err["hint"] and token not in str(err)
+        assert call("remember", **dict(sample, content=token))["reason"] == "private_value"
+        assert owner.pending()["count"] == 0
+        old = call("remember", **dict(sample, request_id="wrong"))
+        assert call("forget", conversation=token, target=old["id"], pending_only=True)["status"] == "cancelled"
+        draft = call("remember", **sample)
+        assert draft["status"] == "pending" and draft["part"] == "plan" and call("remember", **sample) == draft
+        assert call("recall", conversation=token, query=sample["title"])["items"] == []
+        item, = owner.dashboard()["pending"]
+        assert item["id"] == draft["id"] and item["data"]["part"] == "plan" and item["area"] == "work"
+        approved = owner.decide(item["id"], item["stamp"], True, {"content": "按页对色"})
+        assert approved == dict(draft, status="saved") and call("remember", **sample) == approved
+        assert call("memory_status", conversation=token, receipt=draft["id"])["receipt"]["status"] == "saved"
+        peer = call("identity", task="图册", resume=True)["conversation"]
+        found, = call("recall", conversation=peer, query=sample["title"])["items"]
+        assert found["part"] == "plan" and found["content"] == "按页对色" and found["id"] == draft["id"]
+        assert found["saved_by"] == "edited" and found["use"] == "incomplete"
+        later = call("identity", task="图册")["conversation"]
+        assert not call("recall", conversation=later, query=sample["title"])["items"]
+        owner.switch("full", 0)
+        private = call("remember", **dict(sample, request_id="own", area="session"))
+        assert private["status"] == "saved" and private["part"] == "plan"
+        assert private["id"] not in {i["id"] for i in call("recall", conversation=peer,
+                                                           query=sample["title"], cross=True)["items"]}
+        note = call("remember", **dict(sample, part="library", request_id="note"))
+        results = call("recall", conversation=token, query=sample["title"])["items"]
+        assert {i["id"]: i["part"] for i in results} == {note["id"]: "library", private["id"]: "plan",
+                                                           draft["id"]: "plan"}
+        protected = call("forget", conversation=token, target=draft["id"])
+        assert protected["reason"] == "protected" and "计划日历" in protected["hint"]
+        _, enabled, revision = owner.settings()
+        revision = owner.configure(False, ("diary",), revision)
+        disabled = call("remember", **dict(sample, request_id="paused"))
+        assert disabled["reason"] == "disabled" and "图书馆" in disabled["hint"]
+        assert not call("recall", conversation=token, query=sample["title"])["items"]
+        owner.configure(False, enabled, revision)
+        owner.switch("ask", 1)
+        assert call("memory_status")["mode"] == "ask" and not owner.pending()["count"]
+    print("PASS portal #1182 plan, cancel, edit, retry, resume or isolate, private, note, protected, disabled, ask")
+
+
+def discovery(args, root: Path) -> None:
+    """功能名：通过实际 DSH 检查漏传必填字段的纠正路径。适用条件：一次性合成资料库。
+    子功能：按返回字段从本聊天匹配值，验证错误不复述、待批不增加、补一次可找回。
+    不适用条件：不要求用户提供会话值，不模拟模型推理。
+    """
+    owner = Persona(open_instance(root, create=True))
+    with connector(args, root) as call:
+        assert call("memory_status")["mode"] == "ask"
+        identity = call("identity", task="合成校对")
+        handle = identity["conversation"]
+        sample = "天青色纸签"
+        for name in ("recall", "remember", "update_memory", "forget", "reflect"):
+            err = call(name)
+            assert err["status"] == "rejected" and err["reason"] == "arguments"
+            assert err.get("missing", [])[:1] == ["conversation"]
+            assert all(word in err["hint"] for word in ("identity", "conversation", "task"))
+        assert not owner.dashboard()["pending"]
+        draft = call("remember", conversation=handle, title="索引", content=sample)
+        assert draft["status"] == "pending"
+        assert call("recall", conversation=handle, query=sample)["items"] == []
+        owner.batch(owner.dashboard()["pending"], True)
+        for args_in in ({"query": sample}, {"query": sample, "limit": 10},
+                        {"query": sample, "cross": False, "budget": 2048}):
+            err = call("recall", **args_in)
+            assert err["missing"] == ["conversation"] and "identity" in err["hint"]
+            assert handle not in str(err) and sample not in str(err)
+            field, = err["missing"]
+            reply = call("recall", **args_in, **{field: identity[field]})
+            assert reply["status"] == "found" and reply["items"][0]["content"] == sample
+        err = call("recall", conversation=handle)
+        assert err["missing"] == ["query"] and "query" in err["hint"] and handle not in str(err)
+        assert not owner.dashboard()["pending"] and call("memory_status")["mode"] == "ask"
+    print("PASS portal #1181 five tools, no argument echo, original chat recovery on one retry, ask unchanged")
+
+
 def cancel(args, root: Path) -> None:
     """功能名：撤销错放的待批后只批准一次。适用条件：全新临时实例和实际 DSH 客户端。
-    子功能：重放、跨聊天、重提、人工抢先批准、普通撤回和完全访问。不适用条件：不操作日常待办或模型。
+    子功能：区分只查当前工作和回执查询，核对跨聊天、重提、人工抢先批准、普通撤回和完全访问。不适用条件：不操作日常待办或模型。
     """
     owner = Persona(open_instance(root, create=True))
     with connector(args, root) as call:
@@ -31,18 +161,34 @@ def cancel(args, root: Path) -> None:
         assert a["status"] == "pending"
         old, = owner.pending("")["pending"]
         assert old["id"] == a["id"] and old["area"] == "common"
+        pending = dict(id=a["id"], status="pending", action="remember", can_cancel=True)
+        assert call("memory_status", conversation=who, receipt=a["id"])["receipt"] == pending
+        assert call("memory_status", conversation=who, request_id="first")["receipt"] == pending
+        for key in (dict(receipt=a["id"]), dict(receipt="absent"), dict(request_id="first")):
+            assert call("memory_status", conversation=other, **key)["receipt"] == {"status": "unknown"}
+        current = call("memory_status", conversation=who)
+        assert set(current) == {"mode", "persona", "paused", "task", "chat_code"}
+        assert current["task"] == old["task"] and current["chat_code"] == old["chat_code"]
+        for wrong in (dict(receipt=a["id"]), dict(conversation=who, receipt=""),
+                      dict(conversation=who, receipt=a["id"], request_id="first")):
+            assert call("memory_status", **wrong)["reason"] == "arguments"
         assert "pending_only" in call("forget", conversation=who, target=a["id"])["hint"]
         undo = dict(conversation=who, target=a["id"], pending_only=True, request_id="undo")
         assert call("forget", **dict(undo, conversation=other))["reason"] == "not_pending"
         expected = dict(status="cancelled", id=a["id"])
         assert call("forget", **undo) == call("forget", **undo) == call("remember", **note) == expected
         assert owner.decide(old["id"], old["stamp"], True) == expected
+        for req in ("first", "undo"):
+            assert call("memory_status", conversation=who, request_id=req)["receipt"] == dict(
+                pending, status="cancelled", can_cancel=False)
         assert owner.pending()["count"] == 0
         assert call("recall", conversation=who, query=note["title"])["status"] == "unknown"
         b = call("remember", **dict(note, area="work", request_id="second"))
         current, = owner.pending("")["pending"]
         assert current["id"] == b["id"] != a["id"] and current["area"] == "work"
         assert owner.decide(current["id"], current["stamp"], True)["status"] == "saved"
+        assert call("memory_status", conversation=who, receipt=b["id"])["receipt"] == dict(
+            pending, status="saved", id=b["id"], can_cancel=False)
         old_cancel = dict(conversation=who, target=b["id"], pending_only=True)
         assert call("forget", **old_cancel)["reason"] == "not_pending"
         attempt = call("forget", conversation=who, target=b["id"])
@@ -53,12 +199,16 @@ def cancel(args, root: Path) -> None:
         item, = call("recall", conversation=who, query=note["title"])["items"]
         assert item["id"] == b["id"] and item["area"] == "work"
         assert owner.pending()["count"] == 0
-    print("PASS portal #1179 seven tools, cancel/replay, peer denied, approve only B, both decision orders, full guard")
+    with connector(args, root) as call:
+        receipt = call("memory_status", conversation=who, request_id="second")["receipt"]
+        assert receipt["id"] == b["id"] and receipt["status"] == "saved"
+        assert owner.pending()["count"] == 0
+    print("PASS portal #1179 exact receipts, reconnect, seven tools, cancel/replay, peer denied, approve only B, both decision orders, full guard")
 
 
 def person(args, root: Path) -> None:
     """功能名：申请真正的人物卡。适用条件：有联系人部件的新实例。
-    子功能：校验审批前后、同名、重试、联系人记录和停用状态。不适用条件：不创建人物关系、不提供查卡权限。
+    子功能：校验审批前后、同名、单次回执、重试、联系人记录和停用状态。不适用条件：不创建人物关系、不提供查卡权限。
     """
     owner = Persona(open_instance(root, create=True))
 
@@ -80,7 +230,11 @@ def person(args, root: Path) -> None:
         row, = owner.pending("")["pending"]
         assert row["id"] == a["id"] and row["data"]["name"] == "沈青"
         assert owner.decide(row["id"], row["stamp"], True)["status"] == "saved"
+        exact = call("memory_status", conversation=who, receipt=a["id"])["receipt"]
+        assert exact["status"] == "saved" and exact["person_id"] in people()
+        assert not any(v in str(exact) for v in ("沈青", "青师傅", "古籍修复师"))
         receipt = call("remember", **data, request_id="card1")
+        assert receipt["person_id"] == exact["person_id"]
         assert receipt["status"] == "saved" and receipt["id"] == a["id"]
         card = people()[receipt["person_id"]]
         assert card["name"] == "沈青" and card["caption"] == "古籍修复师" and card["aliases"] == ("青师傅",)
@@ -88,21 +242,26 @@ def person(args, root: Path) -> None:
         owner.switch("full", 0)
         b = call("remember", **dict(data, caption="装订师"), request_id="card2")
         assert b["status"] == "saved" and b["person_id"] != receipt["person_id"] and len(people()) == 2
+        assert call("memory_status", conversation=who, request_id="card2")["receipt"]["person_id"] == b["person_id"]
         contact = call("remember", conversation=who, part="contacts", title="沈青", content="古籍修复师")
         assert contact["part"] == "contacts" and "person_id" not in contact and len(people()) == 2
         assert len(owner.dashboard()["records"]) == 1
         _, enabled, version = owner.settings()
         version = owner.configure(False, ("diary",), version)
+        assert "person_id" not in call("memory_status", conversation=who, receipt=a["id"])["receipt"]
+        assert "person_id" not in call("remember", **data, request_id="card1")
         failure = call("remember", **data)
         assert failure["reason"] == "disabled" and "联系人" in failure["hint"]
         owner.configure(False, enabled, version)
+        assert call("memory_status", conversation=who, receipt=a["id"])["receipt"] == exact
+        assert call("remember", **data, request_id="card1") == receipt
         assert len(people()) == 2
-    print("PASS portal #1178 real cards, aliases, credentials, approval/replay, same name, contacts separate, disabled")
+    print("PASS portal #1178 card receipts, real cards, aliases, credentials, approval/replay, same name, contacts separate, disabled")
 
 
 def feedback(args, root: Path) -> None:
     """功能名：核对暂停状态和交付说明。适用条件：独立合成实例，两个会话。
-    子功能：跨进程暂停、恢复，核对相关题文不会被当作私有原文。不适用条件：不比较检索性能或排名。
+    子功能：跨进程暂停、恢复、单笔回执，核对相关题文不会被当作私有原文。不适用条件：不比较检索性能或排名。
     """
     owner = Persona(open_instance(root, create=True))
     with connector(args, root) as call:
@@ -113,6 +272,8 @@ def feedback(args, root: Path) -> None:
         _, names, version = owner.settings()
         version = owner.configure(True, names, version)
         assert call("memory_status") == dict(status, paused=True)
+        query = dict(conversation=who, receipt=pending["id"])
+        assert call("memory_status", **query) == dict(status, paused=True, receipt={"status": "paused"})
         for tool, fields in (("identity", dict(task="新聊天")),
                              ("recall", dict(conversation=who, query="修复")),
                              ("remember", dict(conversation=who, title="暂停", content="未提交")),
@@ -123,6 +284,8 @@ def feedback(args, root: Path) -> None:
         assert call("memory_status") == dict(status, paused=True, mode="full")
         owner.configure(False, names, version)
         assert call("memory_status") == dict(status, paused=False, mode="full")
+        assert call("memory_status", **query)["receipt"] == dict(
+            status="pending", id=pending["id"], action="remember", can_cancel=True)
         assert owner.pending()["count"] == 1
         two = call("identity", task="修补班", resume=True)["conversation"]
         private = call("remember", conversation=who, area="session", title="古籍修复周一", content="私有样本")
@@ -133,7 +296,7 @@ def feedback(args, root: Path) -> None:
         item, = result["items"]
         assert item["match"] == "related" and item["id"] == public["id"]
         assert private["id"] not in str(result) and "私有样本" not in str(result) and "仅供参考" in result["reading_policy"]
-    print("PASS engine #308 paused ask/full, resume, pending retained, literal vs related, no private result")
+    print("PASS engine #308 receipt paused ask/full, resume, pending retained, literal vs related, no private result")
 
 
 def returning(args, root: Path) -> None:
@@ -194,7 +357,7 @@ def main():
     parser.add_argument("node", type=Path)
     parser.add_argument("client", type=Path)
     parser.add_argument("--bundle", type=Path)
-    cases = {"1179": cancel, "1178": person, "308": feedback}
+    cases = {"1183": current_chat, "1182": plans, "1181": discovery, "1179": cancel, "1178": person, "308": feedback}
     parser.add_argument("--issue", choices=cases)
     args = parser.parse_args()
     args.node, args.client = args.node.resolve(strict=True), args.client.resolve(strict=True)

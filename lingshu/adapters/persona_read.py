@@ -7,8 +7,8 @@ from datetime import UTC, date, datetime
 from types import MappingProxyType
 from uuid import uuid4
 
-from .identities import Context, contains_handle, resolve
-from .instance import catalog
+from .identities import Context, chat_code, contains_handle, resolve
+from .instance_data import catalog
 from ..kernel import Engine, Horizon, Query, Selection
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check, text
@@ -21,6 +21,8 @@ class Route:
     area: str
     name: str
     actor: str = "local"
+    original_job: str = ""
+    creator: str = ""
 
     def identifier(self, nonce: str | None = None) -> str:
         """功能名：将归属绑定到原件号。适用条件：提交或复查一版 AI 原件。
@@ -29,13 +31,21 @@ class Route:
         nonce = nonce or uuid4().hex
         return "ai." + nonce + "." + digest([nonce, self.sid, self.job, self.area])[:32]
 
-    def allows(self, who: Context, cross: bool) -> bool:
+    def marker(self) -> str:
+        """功能名：提供可核对的作者标记。适用条件：已验证归属。
+        子功能：复用工作台聊天标记。不适用条件：不交付凭据或内部摘要。
+        """
+        return chat_code(self.sid) if self.sid else "本机"
+
+    def allows(self, who: Context | None, cross: bool) -> bool:
         """功能名：判断候选范围。适用条件：当前窗口已识别。
         子功能：会话层仅限原窗口，工作层允许显式扩大，共同层全人格可读。不适用条件：不授予写权。
         """
+        if who is None:
+            return self.area == "common" and not cross
         if self.area == "session":
             return self.sid == who.sid and self.job == who.job
-        return self.area == "common" or (self.area == "work" and (cross or self.job == who.job))
+        return self.area == "common" or (self.area == "work" and (cross or who.job in (self.job, self.original_job)))
 
 
 @dataclass
@@ -67,14 +77,25 @@ def routes(store, log) -> Mapping[str, Route]:
     result = {}
     local = Route("", "", "common", "本机记录")
     for commit in log.commits:
-        for change in commit.changes:
+        for position,change in enumerate(commit.changes):
             if not change.note:
                 continue
             rid = change.note.id
-            # 人物卡沿用人物页的独立卡号，申请编号在原提交令牌中。
-            origin = (commit.token if change.note.role == "control" and change.note.kind == "person"
+            # 控制记录沿用各自的独立编号，权限来源使用原提交的申请令牌。
+            generated = rid.startswith("piece.") and commit.token in registry
+            if generated:
+                check(rid=="piece."+digest([commit.token,position])[:40],"integrity")
+            origin = (commit.token if (change.note.role == "control" or generated)
                       and commit.token in registry else rid)
-            if origin.startswith("ai."):
+            desktop_piece = rid.startswith("piece.") and (commit.token or "").startswith("desk.review.")
+            if desktop_piece:
+                check(rid=="piece."+digest([commit.token,position])[:40],"integrity")
+                parents=change.note.references or {c.target for c in commit.changes if c.op=="archive"}
+                check(len(parents)==1 and next(iter(parents)) in result,"integrity")
+                source_route=result[next(iter(parents))]
+                route=Route(source_route.sid,source_route.job,source_route.area,source_route.name,"local",
+                            source_route.original_job,source_route.creator)
+            elif origin.startswith("ai."):
                 check(origin in registry, "integrity")
                 route = Route(*registry[origin])
                 check(route.actor in ("approved", "edited", "automatic"), "integrity")
@@ -85,6 +106,11 @@ def routes(store, log) -> Mapping[str, Route]:
                     route = Route(prior.sid, prior.job, prior.area, prior.name)
                 else:
                     route = local
+            if change.target:
+                original=result[change.target]
+                check(route.area==original.area or original.area!="session","integrity")
+                route=Route(route.sid,route.job,route.area,route.name,route.actor,
+                            original.original_job or original.job,original.creator or original.marker())
             result[rid] = route
     assigned = MappingProxyType(result)
     if cache is not None:
@@ -195,7 +221,7 @@ _POLICY = ("只列已保存材料。批准保存不代表核实，incomplete 为
 
 
 def _entries(search, view, pools, ids, assigned, query, limit, different):
-    """功能名：分路检索单人格记忆。适用条件：已锁定同一投影和可读集合。
+    """功能名：分路检索单人格记忆并标明计划原件。适用条件：已锁定同一投影和可读集合。
     子功能：每路独立计分，先放原始记录。点名核实过的现行条目时优先交付一条精确匹配。
     不适用条件：不从摘要展开未命中或越界的原件，不向模型交付隐藏的依据编号。
     """
@@ -213,10 +239,13 @@ def _entries(search, view, pools, ids, assigned, query, limit, different):
             note = view.live[rid]
             route = assigned[rid]
             entries.append(dict(id=rid, task=route.name, area=route.area, title=note.title, saved_by=route.actor,
-                                content=note.body, part=note.part, source=note.source,
+                                content=note.body, source=note.source,
+                                part="plan" if (note.part, note.kind) == ("library", "goal") else note.part,
                                 occurred=note.occurred.isoformat(), use=hit.use,
                                 channel="raw" if note.root else "derived", origin=note.origin,
                                 basis=sorted(note.references & ids), **_source_date(note)))
+            if route.original_job and route.original_job!=route.job:
+                entries[-1].update(creator=route.creator,editor=route.marker())
             if note.title.strip().casefold() in different:
                 entries[-1]["needs_check"] = True
     # 部分词面命中的原始记录不能盖住按完整标题点名的现行知识。
@@ -280,20 +309,25 @@ def _pack(entries, limit, budget, omitted, pending=False):
     return _packet(items, True, pending)
 
 
-def recall(engine: Engine, conversation: str, query: str, *, cross: bool = False,
-           limit: int = 8, budget: int = 16384, channel: str = "all") -> dict:
+def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool = False,
+           limit: int = 8, budget: int = 16384, channel: str = "all", hidden=frozenset(),
+           common_only: bool = False) -> dict:
     """功能名：按工作范围查证原文。适用条件：本实例会话与明确的关键词。
     子功能：只按可见题文标明完整字样或仅相关，多部件共用最终限额，交付前重核时间、来源和当前归属。
-    不适用条件：不返回候选、已失效的演化结果或他人会话正文。
+    不适用条件：未建身份的受管首轮只可查共同原件，不返回候选、已失效的结果或他人会话正文。
     """
     check(text(query, 256) and type(cross) is bool and channel in ("all", "raw", "derived"), "query")
     check(type(limit) is int and 1 <= limit <= 30 and type(budget) is int
           and 256 <= budget <= 65536, "budget")
     store = engine.store
     with store.lock:
-        with catalog(store) as db:
-            who = resolve(db, conversation)
-            pending = _own_pending(db, who, query)
+        if common_only:
+            check(conversation is None and not cross and channel == "raw", "scope")
+            who, pending = None, False
+        else:
+            with catalog(store) as db:
+                who = resolve(db, conversation)
+                pending = _own_pending(db, who, query)
         engine.check_active(store.scope)
         search = engine._for_search()
         log = search._load()
@@ -302,6 +336,10 @@ def recall(engine: Engine, conversation: str, query: str, *, cross: bool = False
         view = search.focus(search.snapshot(Horizon(now, now)), query)
         check(view is not None, "clarify")
         ids, different, pools = _within(store, search, view, assigned, who, cross, channel)
+        if hidden:
+            ids=ids-hidden
+            pools=tuple(Selection(view,p.ids-hidden) for p in pools if p.ids-hidden)
+            different=_different_titles(view,ids)
         pages, entries = _entries(search, view, pools, ids, assigned, query, limit, different)
         # 旧安装件可能把会话凭据写成了普通原文。保持本机原件不变，整条不交给助手。
         with catalog(store) as db:
@@ -324,6 +362,7 @@ def recall(engine: Engine, conversation: str, query: str, *, cross: bool = False
         check(fresh.head == view.head and all(current[r["id"]].allows(who, cross)
               and usable(fresh, r["id"], engine.registry.readers) for r in output),
               "stale_snapshot")
-        with catalog(store) as db:
-            check(who == resolve(db, conversation), "stale_snapshot")
+        if who is not None:
+            with catalog(store) as db:
+                check(who == resolve(db, conversation), "stale_snapshot")
         return packet

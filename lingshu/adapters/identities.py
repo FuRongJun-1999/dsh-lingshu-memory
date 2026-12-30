@@ -10,33 +10,50 @@ from hashlib import sha256
 from uuid import uuid4
 
 from ..kernel.model import check, text
-from .instance import catalog
+from .instance_data import catalog
 
 _PRIVATE = re.compile(r"(?=([a-f0-9]{64}))")
+_SEPARATORS = re.compile(r"[\W_]+")
 _REVOKED = "revoked."
 _UNSET = object()
 
 
-def contains_handle(db, *fields: str) -> bool:
-    """功能名：识别混入文字的本实例会话凭据。适用条件：持有管理事务。
-    子功能：对可能的值核对在用及已停用摘要，含全角、大小写和相邻字符，保留普通文件摘要。
-    不适用条件：不猜其他实例的密钥，不把原值写入查询或日志。
+def contains_handle(db, *fields: str, current: str | None = None) -> bool:
+    """功能名：防止本机私密值混入草稿或交付。适用条件：同一条材料的有序字段。
+    子功能：相邻字段一起核对，统一大小写、全角、空白、标点和不可见分隔。提交时还检查本聊天的长片段。
+    不适用条件：不收集其他记录拼接，不保留片段，不承诺识别任意编码。
     """
+    combined = "".join(fields)
+    minimum = 24 if current else 64
+    if len(combined) < minimum and combined.isascii():
+        return False
+    compact = _SEPARATORS.sub("", unicodedata.normalize("NFKC", combined).casefold())
+    if len(compact) < minimum:
+        return False
+    # 提交期间已验证的当前值只在内存中比较，避免两次分开写入各半；审批和旧件只可查整值摘要。
+    if current and any(current[i:i+minimum] in compact for i in range(len(current)-minimum+1)):
+        return True
     known = None
-    for field in fields:
-        if len(field) < 64 and field.isascii():
-            continue
-        for candidate in _PRIVATE.finditer(unicodedata.normalize("NFKC", field).casefold()):
-            if known is None:
-                known = {row[0].removeprefix(_REVOKED) for row in db.execute("SELECT id FROM conversations")}
-            if sha256(candidate[1].encode("ascii")).hexdigest() in known:
-                return True
+    for candidate in _PRIVATE.finditer(compact):
+        if known is None:
+            known = {row[0].removeprefix(_REVOKED) for row in db.execute("SELECT id FROM conversations")}
+        if sha256(candidate[1].encode("ascii")).hexdigest() in known:
+            return True
     return False
+
+
+def chat_code(sid: str) -> str:
+    """功能名：给同名聊天显示可对照的短标记。适用条件：本实例已登记的会话摘要。
+    子功能：使用独立前缀生成只读标记，换工作、重启或停用后仍能核对原申请。
+    不适用条件：标记不是凭据，不用于查找、绑定或停用会话。
+    """
+    code = sha256(("display-chat:" + sid).encode("ascii")).hexdigest().upper()
+    return f"{code[:4]}-{code[4:8]}-{code[8:12]}"
 
 
 def revoke(store, sid: str, expected: str) -> None:
     """功能名：本机停用所选窗口。适用条件：持有人点选并确认当前工作。
-    子功能：原子移出有效凭据集合，保留识别旧值的摘要、历史归属及审计，待批仍可拒绝。
+    子功能：由 catalog 持有与提交相同的实例锁，停用后保留历史归属与摘要，待批仍可拒绝。
     不适用条件：不复活旧值，也不把原窗口的私有记忆交给新聊天。
     """
     check(type(sid) is str and re.fullmatch("[0-9a-f]{64}", sid) and type(expected) is str, "arguments")
@@ -72,7 +89,8 @@ def job_choices(db):
     """
     return db.execute("SELECT j.id,j.normalized,j.name,MIN(c.created) FROM jobs j "
                       "LEFT JOIN conversations c ON j.id=c.job "
-                      "WHERE c.id IS NOT NULL OR j.id IN (SELECT job FROM requests) "
+                      "WHERE (c.id IS NOT NULL OR j.id IN (SELECT job FROM requests)) "
+                      "AND NOT EXISTS (SELECT 1 FROM conversations h WHERE h.job=j.id AND h.reason='host') "
                       "GROUP BY j.id ORDER BY MIN(c.created) DESC")
 
 
@@ -137,7 +155,7 @@ def resolve(db, handle: str) -> Context:
 def identity(store, *, task: str | None = None, conversation: str | None = None,
              resume=_UNSET) -> dict:
     """功能名：开始或恢复一个工作会话。适用条件：首次给出任务，续接交回此前返回值。
-    子功能：新窗口独立取随机值，仅存摘要，记录匹配依据，恢复不允许偷换任务。
+    子功能：新窗口只存随机值的摘要，回传匹配依据和可公开对照的聊天标记，恢复不允许偷换任务。
     不适用条件：不识别现实用户或从对话正文恢复他人的窗口。
     """
     check((task is None) != (conversation is None), "conversation")
@@ -150,22 +168,25 @@ def identity(store, *, task: str | None = None, conversation: str | None = None,
                        (sha256(conversation.encode("ascii")).hexdigest(), job, reason,
                         datetime.now(UTC).isoformat()))
         context = resolve(db, conversation)
-        result = dict(conversation=conversation, task=context.name, reason=context.reason)
+        result = dict(conversation=conversation, task=context.name, reason=context.reason,
+                      chat_code=chat_code(context.sid))
         if context.reason in ("ambiguous", "separate"):
-            result["hint"] = ("已单独记录，不会自动读取原工作。要继续原工作，请到工作台「工作身份」点选。"
-                              "选择后用当前会话重新查，不要扩大到跨工作查询。")
+            result["hint"] = (f"已单独记录。要继续原工作，请在工作台「工作身份」找到聊天标记 {result['chat_code']}，"
+                              "点「选择已有工作」。选择后用当前会话重新查，不要扩大到跨工作查询。")
         return result
 
 
 def correct_job(store, sid: str, task: str | None = None, expected: str | None = None,
                 *, target: str | None = None) -> None:
     """功能名：本机纠正会话后续工作归属。适用条件：用户确认所见旧工作编号。
-    子功能：重验旧归属，按明确点选的本机工作或新任务名调整，既存版本保留历史来源。
+    子功能：由 catalog 持有与提交相同的实例锁，重验旧归属，按点选的工作或新任务名调整。
     不适用条件：不追改历史或继承待审写入。
     """
     check(type(sid) is str and re.fullmatch("[0-9a-f]{64}", sid) and type(expected) is str, "arguments")
     with catalog(store, write=True) as db:
         check((task is None) != (target is None), "arguments")
+        check(not db.execute("SELECT 1 FROM conversations WHERE id=? AND reason='host'", (sid,)).fetchone(),
+              "host_chat")
         if target is not None:
             check(type(target) is str and target != expected, "arguments")
             selected = next((name for key, _, name, _ in job_choices(db) if key == target), None)

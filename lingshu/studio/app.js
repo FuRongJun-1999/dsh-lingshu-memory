@@ -1,3 +1,4 @@
+import { openShare } from './share.js';
 import { layoutRail } from './desk.js';
 import { mountPersona, personaPages, watchApprovals } from './persona.js';
 import { sessionPost } from './transport.js';
@@ -29,6 +30,7 @@ let data = null,
   asKnown = '',
   phrase = '',
   workFilter = '',
+  rangeFilter = '',
   history = false,
   grouped = true,
   focus = '',
@@ -55,6 +57,7 @@ let searchIntent=null, useHeat=true, usageView={};
 let trail = [], selfEvent = '';
 let { byId, caption, batchLabel, clearIndex } = indexRecords(records);
 let revision = 0, timer, detailSerial = 0, stopApprovals;
+let approvedCards = new Set(), approvedPlans = new Set();
 /** 功能名：初始化卸载回调。适用条件：尚未挂载任何页面。子功能：允许首次切页走统一清理流程。不适用条件：实际页面需自行登记释放动作。 */
 let unmount = () => {};
 /** 功能名：取当前双时间与版本。适用条件：已有会话状态。子功能：带上账本头、适用日和获知日。不适用条件：不刷新页面或查权。 */
@@ -160,13 +163,30 @@ const jump = (id, inspect = false) =>
     : tag('依据不可用', 'amber');
 /** 功能名：排列依据入口。适用条件：已有按序引用。子功能：逐一生成跳转或缺件提示。不适用条件：不提前取回正文。 */
 const references = (ids) => ids.map(jump).join('');
+const areaNames={common:'人格共同',work:'工作范围',session:'本会话'};
+// 功能名：说明原件的范围和工作身份。
+// 适用条件：当前单人格实例里有可见原件或历史版本。
+// 子功能：核对同一版的创建者和修订者，区分本机记录。
+// 不适用条件：不从事项名、搜索词或正在使用的聊天推断归属。
+function scopeLabel(record, detail=false) {
+  const info=byId.get(record.id)?.assignment;
+  if (!info) return '';
+  const name=info.author||info.name;
+  const editor=info.actor==='local' && info.job!=='desktop'?'本机人工':
+    info.origin && info.origin!==info.job?info.name:'';
+  const label=areaNames[info.area]||'范围待核对';
+  return `<small class="v4-belongs" data-area="${h(info.area)}">
+    ${tag(label,info.area==='session'?'violet':'')}
+    <span>${detail?'工作身份　':''}${h(name)}${editor?` · ${h(editor)} 修订`:''}</span>
+  </small>`;
+}
 /** 功能名：绘制记录列表项。适用条件：卡片已进入本次列表。
  * 子功能：合并类型、标题、时间与状态，可读时才显示角色标记。不适用条件：不在列表内自动展开全文。 */
 const row = (
   r,
   sub = '',
 ) => `<button class="record" data-action="detail" data-id="${h(r.id)}">${tile(r.part, r.role === 'personal' ? 'heart' : r.kind === 'promise' ? 'duty' : r.part)}
-  <span class="grow"><strong>${h(r.title)}</strong><small>${h(sub || [partName(r), r.event, pretty(r.time) + ' ' + clock(r.time)].join(' · '))}</small></span>
+  <span class="grow"><strong>${h(r.title)}</strong><small>${h(sub || [partName(r), r.event, pretty(r.time) + ' ' + clock(r.time)].join(' · '))}</small>${scopeLabel(r)}</span>
   ${rankTag(r.usage)}${r.readable && marks[r.role] ? tag(marks[r.role], r.role === 'duty' ? 'amber' : 'violet') : stateTag(r)}${i('right', 15)}</button>`;
 
 /** 功能名：展示短时提示。适用条件：当前页面或侧栏已有提示区。子功能：覆盖上一条文字并重设计时。不适用条件：不把文字解释成页面代码。 */
@@ -248,7 +268,7 @@ function renderRail() {
   const nav = (k, label = views[k], count = '') =>
     `<button data-action="view" data-id="${k}" class="nav-item ${page === k ? 'selected' : ''}" ${page === k ? 'aria-current="page"' : ''}>${i(k, 19)}${h(label)}<span>${count}</span></button>`;
   $('#rail').innerHTML =
-    `<div class="brand">${logo}<div><b>灵枢</b><small>1.0 本机版</small></div>${mini('menu', 'close', '收起菜单')}</div>
+    `<div class="brand">${logo}<div><b>灵枢</b><small>${h(data.release)} 本机版</small></div>${mini('menu', 'close', '收起菜单')}</div>
    <nav><p class="eyebrow">工作台</p>${nav('atlas')}${data.self_view && !isPast() ? `<button data-action="self-view" class="nav-item">${i('contacts',19)}自我六问</button>` : ''}${data.experience && !isPast() ? `<button data-action="experience" class="nav-item">${i('evolution',19)}经验复盘</button>` : ''}${data.working ? nav('working', '工作记忆', data.has_work ? '●' : '') : ''}${data.planner ? nav('planner','计划日历') : ''}${data.events ? nav('events', '事件关系') : ''}${data.episodes ? nav('episodes', '经历核对') : ''}${nav('search', ui.catalog.title)}${nav('heat','常用与最近')}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
    <p class="eyebrow">我的记忆</p>${data.plugins
      .filter((p) => p.enabled)
@@ -275,8 +295,8 @@ function renderRail() {
     } catch (error) { fail(error); }
   });
   if (data.persona) {
-    $('#rail .workspace b').textContent = '本机记忆';
-    $('#rail .workspace small').textContent = data.paused ? '记忆已暂停' : '单人格 · 本机保存';
+    $('#rail .workspace b').textContent = data.persona_name || '本机记忆';
+    $('#rail .workspace small').textContent = data.paused ? '记忆已暂停' : '私有库 · ' + data.scope.owner.slice(-6);
     $('#rail .brand small').textContent = '记忆工作台';
     if (!data.paused && !isPast()) {
       $('#rail nav').insertAdjacentHTML('afterbegin', Object.entries(personaPages).map(([id,[label,pic]]) =>
@@ -315,20 +335,28 @@ function openCatalog(term) {
   navigate('search');
 }
 /** 功能名：切换工作台位置。适用条件：目标页面已经选定。
- * 子功能：收起侧栏和面板，换页时回顶，重画后聚焦主区。不适用条件：离开检索时不沿用旧版本开关。 */
+ * 子功能：进入原件列表时重读其他聊天刚保存的资料，换页时清理旧视图。不适用条件：不改变历史时点，不在编辑期间轮询重画。 */
 function navigate(next) {
   menu(false, false);
   if (next !== 'search') history = false;
-  if (next !== 'search') workFilter = '';
+  if (page !== next) workFilter = rangeFilter = '';
   if (page !== next) window.scrollTo(0, 0);
+  const reread = data.persona && !isPast() &&
+    (next === 'all' || (next === 'search' && page !== next) ||
+     data.plugins.some(p => p.enabled && navKey(p.id) === next));
   page = next;
   dismiss();
-  render();
+  if (reread) {
+    unmount();
+    unmount = () => {};
+    main.innerHTML = '<p role="status">正在读取最新资料…</p>';
+    void load();
+  } else render();
   main.focus({ preventScroll: true });
 }
 // 功能名：按最新账本和部件装入页面。
 // 适用条件：页面启动或提交后重读。
-// 子功能：审批后原位更新记忆快照，切换配置或回看时清除旧选择。
+// 子功能：审批后原位更新记忆快照，切换配置、暂停或回看时清除旧选择与当前页的卡片入口。
 // 不适用条件：不在重载时自动确认任何原件。
 async function load(initial = false, keepInbox = false) {
   $('#frame').classList.remove('quick-open');
@@ -338,13 +366,16 @@ async function load(initial = false, keepInbox = false) {
   try {
     const d = await api('state', { ...(initial ? { initial: true } : {}), ...(at ? { at } : {}), ...(asKnown ? { known: asKnown } : {}) });
     if (serial !== revision) return;
-    const retain = keepInbox && page === 'inbox' && d.persona && !d.paused && d.config === data?.config;
+    const sameScope = d.config === data?.config && d.scope?.owner === data?.scope?.owner;
+    const retain = keepInbox && page === 'inbox' && d.persona && !d.paused && sameScope && d.network === data?.network;
     if (initial && d.directory_changes) {
       quickFind(main, d, api, load);
       return;
     }
     if (d.config !== data?.config || d.at !== data?.at || d.known !== data?.known || d.paused)
       atlas = {};
+    if (!sameScope || !d.persona || !d.network || d.paused || at || asKnown) approvedCards = new Set();
+    if (!sameScope || !d.persona || !d.planner || d.paused || at || asKnown) approvedPlans = new Set();
     if (d.config !== data?.config || d.paused) {
       directory = {};
       filters = {};
@@ -581,14 +612,14 @@ function home() {
 
 // 功能名：显示部件中的原件和可用工具。
 // 适用条件：用户选择一个已启用部件或全部记录。
-// 子功能：按当前筛选渲染列表，日记提供经历核对入口。
+// 子功能：按筛选渲染列表，日记提供经历核对入口，联系人区分记录数与人物卡。
 // 不适用条件：列表本身不作为经历证明或隐含授权。
 async function list(serial) {
   const active = activePart()?.id;
   let shown = records.filter(
     (r) => (page === 'all' || page === 'search' || r.part === active) && (history || listed(r)),
   );
-  let extra = '';
+  let extra = '', showSummary = false;
   if (page === 'search') {
     if (history || isPast() || (order === 'attention' && !on('contacts'))) order = 'all';
     main.innerHTML = `<section class="paper recall-review" role="status">${h(ui.recall.checking)}</section>`;
@@ -632,31 +663,51 @@ async function list(serial) {
     }
     if (!history && !isPast()) extra += searchTools(data.heat,result,useHeat,order,phrase);
     if (browse) extra += `<p class="cat-browse">${ui.catalog.browse}</p>`;
-    else extra += recallSummary(result, recallLimits);
+    else showSummary = true;
     if (result.review_outside && (browse || activeFilters(filters)))
       extra += `<p class="caution" role="status">${ui.catalog.outside}</p>`;
     if (result.failed?.length) extra += '<p class="caution">有插件未完成检索。</p>';
-    if (data.persona && !isPast()) {
-      const assignments = await api('instance', {command:'work_index', input:{head:data.head}});
-      if (serial !== revision) return;
-      const jobs = new Map(Object.values(assignments).map(item=>[item.job,item.name]));
-      if (!jobs.has(workFilter)) workFilter = '';
-      if (workFilter) shown = shown.filter(row=>assignments[row.id]?.job === workFilter);
-      extra = `<label class="v4-search">筛选检索结果中的工作
-        <select id="work-filter"><option value="">全部工作</option>
-        ${[...jobs].map(([k,v])=>`<option value="${h(k)}" ${k===workFilter?'selected':''}>${h(v)}</option>`).join('')}
-        </select></label>` + extra;
+  }
+  if (data.persona) {
+    const jobs = new Map();
+    for (const {assignment:entry} of records) {
+      if (!entry) continue;
+      jobs.set(entry.job,entry.name);
+      if(entry.origin) jobs.set(entry.origin,entry.author);
     }
+    if (!jobs.has(workFilter)) workFilter='';
+    if (workFilter) shown=shown.filter(r=>r.assignment?.job===workFilter||r.assignment?.origin===workFilter);
+    if (rangeFilter) shown=shown.filter(r=>r.assignment?.area===rangeFilter);
+    extra=`<div class="v4-criteria">
+      <label class="v4-search">记忆范围<select id="area-filter"><option value="">全部范围</option>
+        ${Object.entries(areaNames).map(([k,v])=>`<option value="${k}" ${k===rangeFilter?'selected':''}>${h(v)}</option>`).join('')}
+      </select></label>
+      <label class="v4-search">工作身份<select id="work-filter"><option value="">全部工作</option>
+        ${[...jobs].map(([k,v])=>`<option value="${h(k)}" ${k===workFilter?'selected':''}>${h(v)}</option>`).join('')}
+      </select></label>
+      ${rangeFilter||workFilter?'<button type="button" class="btn subtle" data-action="clear-scopes">清除范围与身份筛选</button>':''}
+    </div>`+extra;
+  }
+  if (page === 'search') {
+    if (rangeFilter || workFilter) {
+      extra += `<p class="cat-browse" role="status">本次检索返回 ${recallResult.ids.length} 条，按范围和工作身份筛选后显示 ${shown.length} 条。筛选只作用于本次返回的结果。</p>`;
+      recallResult = { ...recallResult, ids: shown.map(r => r.id) };
+    }
+    if (showSummary) extra += recallSummary(recallResult, recallLimits);
   }
   const desc = {
     diary: '经历、原话、感受和试验结果，按获知顺序排列。',
     library: '查看保存的知识和经验。标有「待核实」的内容，使用前请先核对。',
-    contacts: '自述、约定、偏好与尚未结案的承诺。',
+    contacts: data.persona && data.network
+      ? '这里统计自述、约定、偏好和承诺。人物卡不计入记录数，点「打开关系网」查看。'
+      : '自述、约定、偏好与尚未结案的承诺。',
   };
   const withheld = page === 'search' &&
     (recallResult.matched || recallResult.ambiguous || recallResult.failed?.length);
   const output = shown.length
     ? '<section class="paper list"></section>'
+    : (rangeFilter || workFilter)
+      ? '<section class="paper list"><p>这些结果里没有符合当前范围和工作身份的记录。可清除筛选再找。</p></section>'
     : withheld
       ? ''
       : `<section class="paper list">${page === 'search' && activeFilters(filters) ?
@@ -849,6 +900,11 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
     .join('<div class="or">或者</div>');
   const canEdit = available && r.kind !== 'trial' && !r.override_of;
   const candidate = page === 'search' && recallResult?.flags[id]?.use === 'candidate';
+  const canVerify = data.persona && !data.paused && canEdit && !r.archive_only &&
+    !r.complete && r.use === 'incomplete' && !r.objections.length && !r.against.length &&
+    r.role==='normal' && ['message','event','claim','profile'].includes(r.kind) &&
+    !r.tags.includes('自我') && ['observed','stated'].includes(r.origin) &&
+    !['conflict','refuted'].includes(r.belief) && !recallResult?.flags?.[id]?.dispute && !r.paths.length;
   const writable = !data.upgrade_required && !isPast() && (page !== 'map' || live);
   showPanel(
     panelHead(
@@ -857,6 +913,8 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
     ) +
       `<div class="panel-body"><div class="cluster">${stateTag(candidate ? { ...r, use: 'candidate' } : r)}${tag(r.archive_only ? '旧库摘录 · 内容未核实' : origins[r.origin])}${r.role !== 'normal' ? tag(marks[r.role], 'violet') : ''}</div>
  <h1>${h(r.title)}</h1>
+ ${scopeLabel(r,true)}
+ ${data.persona && !data.paused && writable && offerTools && (r.readable || r.use==='incomplete') && r.role==='normal' && !r.archive_only && !r.against.length && !r.objections.length && ['diary','library','contacts','plan','self'].includes(r.part) ? btn('share-original','分享独立副本','paper','subtle',id) : ''}
  <div class="cluster"><small>${h(r.event)}　·　第 ${r.revision} 批</small>${offerTools && page !== 'atlas' ? btn('locate', '在全景中定位', 'atlas', 'subtle', id) : ''}</div>
  ${exceptionLabel(r, jump, records)}
  ${candidate ? `<p class="caution">${h(ui.recall.weak)}</p>` : ''}
@@ -865,7 +923,8 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
  ${data.working && writable && offerTools && r.kind === 'goal' && r.readable ? btn('work-item','工作记忆','working','subtle',id) : ''}
  ${data.planner && writable && offerTools && ['goal','promise','agreement','event'].includes(r.kind) ? btn('plan-item','安排日期','planner','subtle',id) : ''}
  <div class="original"></div>
- <section class="trust-panel" aria-label="记忆可信状态" aria-live="polite">${trustPanel(d.trust,r)}</section>
+ <section class="trust-panel" aria-label="记忆可信状态" aria-live="polite">${trustPanel(d.trust,r)}
+ ${canVerify && writable && !candidate ? `<p>核对原文后可保存新版本。已有依据、争议和独立复核要求仍然有效。</p>${btn('verify-local','我来核对','check','subtle',id)}` : ''}</section>
  ${data.heat?.enabled && writable && !history && offerTools && r.readable && !candidate ? '<div id="heat-actions"></div>' : ''}
  ${data.notebook && writable && (offerTools || d.notes) ? '<div id="note-tools"></div>' : ''}
  ${d.utterance ? `<details class="block"><summary>查看变更时的原话</summary><p class="raw-message">${h(d.utterance)}</p></details>` : ''}
@@ -1561,21 +1620,60 @@ function render() {
   unmount = () => {};
   renderRail();
   main.className = page === 'map' ? 'map-main' : '';
-  document.title = pageName() + ' · 灵枢 1.0 本机版';
+  document.title = pageName() + ' · 灵枢 ' + data.release + ' 本机版';
   if (!waitingForView()) renderMain();
+}
+
+// 功能名：在其他窗口恢复记忆后还原入口。
+// 适用条件：单人格工作台当前处于暂停状态。
+// 子功能：只在页面可见时查询暂停开关，恢复后再重新读取当前授权下的数据。
+// 不适用条件：不查询待办与原件，不自动恢复记忆或批准申请。
+function watchResume(serial) {
+  let timer, reading, stopped = false;
+  /** 功能名：核对一次暂停开关。适用条件：本页仍然停在暂停状态。
+   * 子功能：恢复后重新读取工作台，切页或断开网络时忽略旧回复。不适用条件：不代替持有人操作。 */
+  async function check() {
+    clearTimeout(timer);
+    if (stopped || serial !== revision || document.hidden || reading) return;
+    reading = new AbortController();
+    const deadline = setTimeout(() => reading.abort(), 8000);
+    try {
+      const result = await api('pause_status', {}, reading.signal);
+      if (!stopped && serial === revision && !document.hidden && result.paused === false) {
+        await load();
+      }
+    } catch {
+      // 状态无法核实时保持暂停，稍后只重查开关。
+    } finally {
+      clearTimeout(deadline);
+      reading = null;
+      if (!stopped && serial === revision && !document.hidden) timer = setTimeout(check, 2000);
+    }
+  }
+  timer = setTimeout(check, 2000);
+  document.addEventListener('visibilitychange', check);
+  return () => {
+    stopped = true;
+    reading?.abort();
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', check);
+  };
 }
 
 // 功能名：挂载当前页面主区。
 // 适用条件：当前页面已准备好，或只需要显示状态提示。
-// 子功能：按快照装入页面，当前单人格工作台同步待批状态，登记卸载和到期检查。
+// 子功能：按快照装入页面，同步本次批准的卡号、计划和待批状态，登记卸载和到期检查。
 // 不适用条件：不重画导航栏，保留用户在等待期间输入的搜索词。
 function renderMain() {
   main.innerHTML = '';
   if (data.persona && !data.paused && !isPast()) {
     const serial = revision;
-    stopApprovals = watchApprovals({main, page, api, load, fail, notice, active: () => serial === revision});
+    stopApprovals = watchApprovals({main, page, api, load, fail, notice, context, approvedCards, approvedPlans,
+      planFor: id => data.planner && byId.has(id) && current(byId.get(id)) ? byId.get(id) : null,
+      active: () => serial === revision});
     if (page === 'inbox') return;
   }
+  if (data.persona && data.paused) stopApprovals = watchResume(revision);
   if (data.paused || page === 'plugin') plugins();
   else if (data.persona && Object.hasOwn(personaPages, page) && !isPast()) {
     const serial = revision;
@@ -1657,6 +1755,7 @@ function renderMain() {
       mountView('working', {
         main, heading, panel, panelHead, showPanel, dismiss, notice, fail, load, jump, caption, empty,
         state: working, demo: data.demo, example: data.planner_example,
+        cancelTask: data.persona ? input=>api('instance',{config:scope.config,command:'task',input}) : null,
         episode: data.episodes ? (event, id) => {
           episodeView = { event, id, fromWork: true };
           navigate('episodes');
@@ -1826,6 +1925,57 @@ async function save(change, token = crypto.randomUUID(), filing = undefined, aut
   );
   return result;
 }
+// 功能名：由本人核对已保存的原件。适用条件：工作台选中仍有效的直接记录。
+// 子功能：只展示原文、事项和影响，明确确认后保存新版本。不适用条件：不委托助手，也不更改文字、独立复核或任务状态。
+async function verifyLocal(id) {
+  if (!data.persona || data.paused || isPast() || data.upgrade_required) return;
+  const seq = ++detailSerial, current = revision, config = data.config;
+  const change = {operation:'verify_local', target:id, reason:'持有人核对原件'};
+  /** 功能名：说明本机核对停在哪一步。适用条件：原件或关联材料有变化。
+   * 子功能：明确未写并给出重读入口。不适用条件：结果不确定时不擅称失败。 */
+  const stopped = error => {
+    if (seq !== detailSerial || !panel.open) return;
+    const reason = {
+      stale_snapshot:'原件或关联内容有了新版本，请重新打开核对。',
+      stale_target:'原件可能已变更、归档或标为争议。请查看最新原件和相关记录。',
+      protected:'这条记录存在争议或需要单独处理，请先核对原件和反证。',
+      dependency_unknown:'有相关资料暂时无法查看，请检查来源或已停用的功能。',
+      scope:'当前范围无法核对这条原件，请查看来源和所属事项。',
+    }[error.code];
+    if (!reason) return fail(error);
+    showPanel(panelHead('尚未完成核对') + `<div class="panel-body"><p role="alert">${h(reason)}本次未保存。</p>
+      <button type="button" class="btn primary" data-action="reload">重新加载记录</button></div>`);
+  };
+  const seen = await api('instance',{config, command:'organize', input:{change}}).catch(stopped);
+  if (!seen) return;
+  if (seq !== detailSerial || revision !== current || !panel.open || seen.status !== 'preview') return;
+  const [title, body, ...impact] = seen.impact;
+  showPanel(panelHead('核对原件') + `<form class="panel-body" id="write">
+    <div class="inputs-scroll" id="evidence">
+      <h2>${h(title)}</h2><p class="raw-message">${h(body)}</p>
+      ${impact.map(line=>`<p>${h(line)}</p>`).join('')}
+      <p>确认后只更新核对状态，保留原文和历史。不会替代独立复核或任务验收。发现错误请先取消，再选「更正」。</p>
+      <label class="check"><input type="checkbox" name="verified" required>我已核对这条内容和依据，确认无误</label>
+    </div><div class="save-bar"><div class="actions">
+      <button type="button" class="btn" data-action="dismiss">取消</button>
+      <button class="btn primary" id="save" type="submit">确认核对并保存新版本</button>
+    </div></div></form>`, true);
+  const form=panel.querySelector('#write');
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if (!form.elements.verified.checked) return;
+    try {
+      const saved=await whileSaving(panel,form,()=>api('instance',{
+        config, command:'organize', input:{change,review:seen.review,confirmed:true},
+      }));
+      if (saved?.status !== 'saved' || !form.isConnected) return;
+      dismiss();
+      await load();
+      notice('已核对并保存新版本。原件仍可在历史中查阅。');
+    } catch(error) { if(form.isConnected) stopped(error); }
+  };
+}
+
 // 功能名：把工作台按钮交给对应页面。
 // 适用条件：点击带本机动作的按钮。
 // 子功能：按原件打开复盘、经历与任务，按需加载阅读与编辑工具。登记试验只预填当前事项，写入后按回执回到登记页。
@@ -1835,10 +1985,18 @@ async function action(a, id, continuation) {
     menu(!document.body.classList.contains('menu-open'));
     return;
   }
+  if (a === 'share-original' && data.persona && !data.paused && !isPast()) {
+    const config=data.config;
+    return openShare((action,extra)=>api('instance',{config,command:'personas',input:{action,...extra}}),id);
+  }
   if (a === 'back' && trail.length > 1) return detail(trail.at(-2), true);
   if (a === 'dismiss') {
     dismiss();
     return;
+  }
+  if (a==='clear-scopes') {
+    workFilter=rangeFilter='';
+    return render();
   }
   if (a === 'reload') {
     dismiss();
@@ -1860,13 +2018,15 @@ async function action(a, id, continuation) {
   if (a === 'self-view' && data.self_view && !isPast()) {
     menu(false);
     const events = [...new Set(records.filter(r=>listed(r)).map(r=>r.event))];
-    if (!events.length) return notice('请先记一笔，选定六问所属的事项。');
+    if (!events.length && !data.persona) return notice('请先记一笔，选定六问所属的事项。');
     const start = [episodeView.event, selfEvent, working.event].find(k=>events.includes(k));
     const config = data.config, opened = revision;
     const { openSelf } = await import('./self-view.js');
     if (revision!==opened || !data || data.config!==config || document.querySelector('dialog[open]')) return;
     return openSelf({
-      events, start, demo:data.demo, call: (op,params,event)=>api(op,{config,event,params}),
+      events:data.persona && !on('library') ? [] : events, start, demo:data.demo, persona:!!data.persona,
+      call: (op,params,event)=>data.persona && !event ?
+        api('instance',{config,command:'six',input:{action:op,params}}) : api(op,{config,event,params}),
       finish: (event,changed)=>{ selfEvent=event; if (changed) load(); },
       create: (guide,event)=>{
         if (guide[4]==='network' && !data.network || guide[4]==='episodes' && !data.episodes)
@@ -2016,6 +2176,7 @@ async function action(a, id, continuation) {
     if (await confirmAction(a, byId.get(id))) await save({ op: a, target: id });
     return;
   }
+  if (a === 'verify-local') return verifyLocal(id);
   if (['correct', 'change', 'override', 'new', 'challenge', 'trial', 'probe', 'outcome'].includes(a)) {
     if (data.upgrade_required) return notice(errors.markdown_upgrade_required);
     const episodeTrial = a === 'trial' && page === 'episodes';
@@ -2103,6 +2264,10 @@ document.addEventListener('change', (ev) => {
   if (el.id === 'as-known') {
     asKnown = el.checked ? data.at : '';
     load();
+  }
+  if (el.id === 'area-filter') {
+    rangeFilter=el.value;
+    return render();
   }
   if (el.id === 'work-filter') {
     workFilter = el.value;

@@ -44,13 +44,17 @@ class Safeguards(unittest.TestCase):
         self.assertIn(f" {tag} ", TITLE)
         self.assertEqual(channel("1.0.6.dev13", None), "development")
         self.assertEqual(channel("1.0.6", "1.0.6"), "local")
+        self.assertEqual(channel("1.1.0", "1.1.0"), "local")
         for value, request in (
             ("1.0.6", None),
             ("1.0.6", "1.0.5"),
             ("1.0.6.dev13", "1.0.6.dev13"),
             ("1.0.06", "1.0.06"),
             ("1.0.6rc1", "1.0.6rc1"),
-            ("1.1.0", "1.1.0"),
+            ("1.1.0", None),
+            ("1.1.0", "1.0.10"),
+            ("1.1.1", "1.1.1"),
+            ("1.2.0", "1.2.0"),
         ):
             with (
                 self.subTest(value=value, request=request),

@@ -22,22 +22,45 @@ import assert from "node:assert/strict";
 const [base, exe, root] = process.argv.slice(1);
 const installed = createRequire(join(base, "package.json"));
 const local = async id=>import(pathToFileURL(installed.resolve(id)));
-const {McpClientHost} = await local("@deepseek-ai/dsh-mcp-client");
+const dshModule = await local("@deepseek-ai/dsh-mcp-client");
+const {McpClientHost}=dshModule;
 const {Context} = await local("@deepseek-ai/cordis");
 const {Client} = await local("@modelcontextprotocol/client");
 const {StdioClientTransport} = await local("@modelcontextprotocol/client/stdio");
-const host = new McpClientHost(new Context());
+const host = McpClientHost ? new McpClientHost(new Context()) : null;
+const mountTools = (config, tools)=>{
+  const ctx = new Context();
+  ctx.provide("tools");
+  ctx.set("tools", {register(def) { tools.set(def.name,def); return ()=>tools.delete(def.name); }});
+  if (McpClientHost) {
+    const bridge = new McpClientHost(ctx);
+    return bridge.mount(bridge.validate(config, ["lingshu"]));
+  }
+  const fiber=ctx.plugin(async inner=>dshModule.apply(inner,dshModule.Config({...config,failOnStartupError:true})));
+  return {ready:Promise.resolve(fiber),dispose:()=>fiber.dispose()};
+};
 const names = ["identity","recall","remember","memory_status","forget","reflect","update_memory"].sort();
 """
 
 PROBE = BASE + """
 const {lingshu} = JSON.parse(execFileSync(exe, ["--instance", root, "--init", "--print-config", "mcpServers"],
   {encoding:"utf-8",windowsHide:true})).mcpServers;
-const config = host.validate({...lingshu,serverName:"lingshu",transport:"stdio"}, ["lingshu"]);
-const result = await host.probe(config);
-assert.ok(result.ok && result.closeConfirmed && !result.truncated);
-assert.deepEqual(result.toolNames.sort(),names);
-console.log("DSH connector PASS",result.serverInfo, result.toolNames);
+if (host) {
+  const config = host.validate({...lingshu,serverName:"lingshu",transport:"stdio"}, ["lingshu"]);
+  const result = await host.probe(config);
+  assert.ok(result.ok && result.closeConfirmed && !result.truncated);
+  assert.deepEqual(result.toolNames.sort(),names);
+  console.log("DSH connector PASS",result.serverInfo, result.toolNames);
+} else {
+  const tools=new Map();
+  const instance=mountTools({...lingshu,serverName:"lingshu",transport:"stdio"}, tools);
+  try {
+    await instance.ready;
+    assert.deepEqual([...tools.keys()].sort(),names.map(n=>"mcp__lingshu__"+n));
+  } finally { await instance.dispose(); }
+  assert.equal(tools.size,0);
+  console.log("DSH connector PASS legacy apply, verified registration and disposal",names);
+}
 const client = new Client({name:"lingshu-qa",version:"1"}, {capabilities:{}});
 await client.connect(new StdioClientTransport(lingshu));
 try {
@@ -87,16 +110,11 @@ import {readFileSync} from "node:fs";
 const state = JSON.parse(readFileSync(0, "utf8"));
 const {lingshu} = JSON.parse(execFileSync(exe, ["--instance", root, "--print-config", "mcpServers"],
   {encoding:"utf-8",windowsHide:true})).mcpServers;
-const config = host.validate({...lingshu,serverName:"lingshu",transport:"stdio"}, ["lingshu"]);
-const ctx = new Context();
 const tools = new Map();
-ctx.provide("tools");
-ctx.set("tools", {register(def) { tools.set(def.name,def); return ()=>tools.delete(def.name); }});
-const bridge = new McpClientHost(ctx);
-const instance = bridge.mount(config);
+const instance = mountTools({...lingshu,serverName:"lingshu",transport:"stdio"},tools);
 try {
   await instance.ready;
-  assert.equal(tools.size,7);
+  assert.deepEqual([...tools.keys()].sort(),names.map(n=>"mcp__lingshu__"+n));
   const invoke = async (name,args={})=>{
     const tool = tools.get("mcp__lingshu__"+name);
     const reply = await tool.execute(args,{signal:AbortSignal.timeout(8000)});

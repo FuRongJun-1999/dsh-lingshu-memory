@@ -33,7 +33,7 @@ main(process.argv.slice(2)).catch(error => {
     ["wheel_mismatch", "随包核心摘要不符，停止使用。"],
     ["core_mismatch", coreHelp],
     ["binding_rejected", "绑定不可用，请核对路径、身份、权限及当前签发版本。"],
-    ["environment_check_failed", "请核对可信解释器、DSH 0.2.2-rc.5 或 0.3.0-rc.5 安装根目录、Node 版本与依赖。"]
+    ["environment_check_failed", "插件未通过环境检查，未启用。请先从灵枢点「连接 DSH」。维护旧模块时请核对包内声明的 DSH、Node 版本和对应的 Python 核心。"]
   ]);
   console.error(messages.get(error.message) ?? help);
   process.exitCode = 2;

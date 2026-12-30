@@ -241,7 +241,7 @@ function choices(c, form, row, first) {
 
 // 功能名：新建、改期或解除一条安排。
 // 适用条件：本机当前快照，新建时按选中日期起草，修改时按原版本回填。
-// 子功能：分别登记承诺期限、计划日、优先级、责任和验收条件，提供原件、工作位置与复核入口。
+// 子功能：分别登记承诺期限、计划日、优先级、责任和验收条件，解释计划与内容核对的区别，提供原件、工作位置与复核入口。
 // 不适用条件：不改变原记录的发生时间，不把未来预告当成在办任务。
 export function editPlan(c, row = null) {
   if (row?.status === 'upcoming' || !c.active()) return;
@@ -263,6 +263,10 @@ export function editPlan(c, row = null) {
       <button type="button" id="pl-package">${i('handover', 14)} 交接复核</button></div>
       ${due ? `<p>承诺截止 ${due.day} ${due.time} · 调整计划不改变期限</p>` : ''}
       ${row.gaps.length ? `<small class="pl-warning">${row.gaps.map((k) => gaps[k]).join(' · ')}</small>` : ''}
+      ${row.kind === 'goal' && row.gaps.includes('day') ?
+        '<p class="tiny">任务已保存，可以安排日期。还没定日期可以直接关闭，之后在「待排日期」找回。</p>' : ''}
+      ${row.kind === 'goal' && row.gaps.includes('target') ?
+        '<p class="tiny">「原件待核」表示内容仍需核实，点「查看原件」即可检查。</p>' : ''}
       </div>`
         : `<label>标题<input name="title" required maxlength="96" placeholder="这次要完成什么" autocomplete="off"></label>
     <div class="pl-fields"><label>类型<select name="kind">${c.data.create.map((k) => option(k, kinds[k], false)).join('')}</select></label>

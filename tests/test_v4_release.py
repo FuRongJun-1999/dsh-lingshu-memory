@@ -55,6 +55,103 @@ class ReleaseTests(unittest.TestCase):
                 self.assertNotIn(marker, entry)
         self.assertNotIn("windows_qa", (ROOT / "scripts/v4_windows.py").read_text(encoding="utf8"))
 
+    def test_bundle_requires_both_programs_assets_and_entry_check(self):
+        """功能名：交付压缩包独立验收。适用条件：同版本、同源码字段且哈希全部重算的合成清单。
+        子功能：删除必需项、替换任一程序或资源时拒绝，核对只向临时目录写两个固定文件。
+        不适用条件：不执行合成程序，实际冻结程序另做 DSH 验收。
+        """
+        from zipfile import ZipFile
+        from scripts import v4_bundle_check, v4_windows
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        archive = root / f"lingshu-{VERSION}-windows-x64.zip"
+        guide = (ROOT / "docs/V4_TRIAL.md").read_text("utf8").split("\n\n[工作任务树]")[0]
+        source = v4_windows.source_id()
+        original = {"灵枢.exe": b"gui", "lingshu-mcp.exe": b"mcp", "LICENSE.txt": (ROOT / "LICENSE").read_bytes(),
+                    "先读我.txt": guide.replace("**", "").replace("\x60", "").encode("utf-8-sig")}
+        original.update({"_internal/lingshu/studio/" + path.name: path.read_bytes()
+                         for path in (ROOT / "lingshu/studio").iterdir() if path.suffix in {".js", ".css", ".html"}})
+        checked = []
+
+        def rebuild(contents):
+            """功能名：生成自洽样本。适用条件：仅临时目录内的固定数据。
+            子功能：同步更新配对摘要与文件清单。不适用条件：不使用已交付程序。
+            """
+            files = dict(contents)
+            files["_internal/lingshu-mcp.sha256"] = sha256(files.get("lingshu-mcp.exe", b"")).hexdigest().encode()
+            manifest = dict(format=1, version=VERSION, schema=PROJECT, source=source,
+                            files={name: sha256(data).hexdigest() for name, data in files.items()})
+            with ZipFile(archive, "w") as zipped:
+                for name, data in files.items():
+                    zipped.writestr(archive.stem + "/" + name, data)
+                zipped.writestr(archive.stem + "/_internal/bundle.json", json.dumps(manifest))
+            sidecar = sha256(archive.read_bytes()).hexdigest() + "  " + archive.name
+            archive.with_suffix(".sha256").write_text(sidecar, encoding="utf8")
+
+        def inspect(program):
+            """功能名：记录被复核的程序。适用条件：不依赖 PyInstaller 的合成压缩包。
+            子功能：核对临时位置、名称和原始内容。不适用条件：不替代实际字节码比对。
+            """
+            self.assertEqual({path.name for path in program.parent.iterdir()} - {"灵枢.exe", "lingshu-mcp.exe"}, set())
+            checked.append(program)
+            if program.read_bytes() != original[program.name]:
+                raise ValueError("program mismatch")
+
+        with patch.object(v4_windows, "check_entry", side_effect=inspect):
+            for missing in ("灵枢.exe", "lingshu-mcp.exe", "_internal/lingshu/studio/index.html",
+                            "_internal/lingshu/studio/persona.css"):
+                with self.subTest(missing=missing), self.assertRaises((ValueError, AssertionError)):
+                    rebuild({k: v for k, v in original.items() if k != missing})
+                    v4_bundle_check.check(archive)
+            with self.assertRaises(ValueError):
+                rebuild({**original, "_internal/extra.EXE": b"not a real executable"})
+                v4_bundle_check.check(archive)
+            for name in ("灵枢.exe", "lingshu-mcp.exe", "_internal/lingshu/studio/persona.js"):
+                with self.subTest(changed=name), self.assertRaises((ValueError, AssertionError)):
+                    rebuild({**original, name: b"stale"})
+                    v4_bundle_check.check(archive)
+            checked.clear()
+            rebuild(original)
+            v4_bundle_check.check(archive)
+            self.assertEqual([p.name for p in checked], ["灵枢.exe", "lingshu-mcp.exe"])
+            self.assertFalse(any(p.exists() for p in checked))
+
+    def test_bundle_scans_full_module_list_and_product_code(self):
+        """功能名：识别本次程序以外的冻结内容。适用条件：不依赖 PyInstaller 的目录与代码对象。
+        子功能：验证换入口、额外脚本、嵌套联验模块、旧桌面及缺失 MCP 均中止检查。
+        不适用条件：不运行代码对象，不推断第三方依赖来源。
+        """
+        import marshal
+        from unittest.mock import Mock
+        from scripts import v4_windows
+
+        archive, pyz = Mock(), Mock()
+        entry = compile((ROOT / "scripts/windows_trial.py").read_bytes(), "windows_trial.py", "exec",
+                        dont_inherit=True, optimize=0)
+        archive.extract.return_value = marshal.dumps(entry)
+        archive.toc = {"windows_trial": (0, "s"), "pyi_rth_inspect": (0, "s"), "PYZ.pyz": (0, "z")}
+        archive.open_embedded_archive.return_value = pyz
+        current = {name: compile((ROOT / (name.replace(".", "/") + ".py")).read_bytes(),
+                                name, "exec", dont_inherit=True, optimize=0)
+                   for name in ("lingshu.desktop", "lingshu.persona_mcp", "lingshu.studio.server")}
+        pyz.toc = dict.fromkeys([*current, "ordinary"])
+        pyz.extract.side_effect = current.__getitem__
+        v4_windows.check_archive(archive)
+        for module in ("scripts.driver", "windows_qa", "vendor.windows_qa", "nested.v4_qa", "tests.helpers",
+                       "pkg.test_driver", "other.V4_SAFETY_DSH", "scripts", "unittest.mock", "qa.runner"):
+            with self.subTest(module=module), patch.dict(pyz.toc, {module: None}), self.assertRaises(ValueError):
+                v4_windows.check_archive(archive)
+        with patch.dict(archive.toc, {"other": (0, "s")}), self.assertRaises(ValueError):
+            v4_windows.check_archive(archive)
+        with patch.dict(pyz.toc, {"lingshu.desktop": None}, clear=True), self.assertRaises(ValueError):
+            v4_windows.check_archive(archive)
+        stale = compile("VERSION = 'earlier'", "desktop.py", "exec")
+        with patch.dict(current, {"lingshu.desktop": stale}), self.assertRaises(ValueError):
+            v4_windows.check_archive(archive)
+        archive.extract.return_value = marshal.dumps(stale)
+        with self.assertRaises(ValueError):
+            v4_windows.check_archive(archive)
+
     def test_trial_must_not_move_the_desktop_test_to_another_drive(self):
         """功能名：阻止首次启动自检换到其他可写位置。适用条件：测试应用目录存在或不可创建。
         子功能：用目录身份核对不同路径写法，再用文件挡住目录，要求失败且不在别处开库。不适用条件：不访问日常目录。
@@ -289,6 +386,68 @@ class PersonalUpgradeTests(unittest.TestCase):
         with self.assertRaises(Rejected):
             self.flow.prepare(self.old, self.dest, self.flow.review(self.old))
 
+    def test_review_both_sources_before_repeating(self):
+        """功能名：再次升级时不静默落下另一份副本。适用条件：已回退并完成断开。
+        子功能：从旧版进入、完整副本待批和批准、确认过期、再次核对与原件保留。
+        不适用条件：不自动合并或扩大资料可见范围。
+        """
+        self.prepare()
+        transition.activate(self.old, self.dest)
+        transition.rollback(self.old, self.dest)
+        self.flow.finish(self.dest)
+        previous, full = self.dest / "return/previous", self.dest / "return/complete"
+        again = self.dest.with_name("2")
+        report = self.flow.review(previous)
+        original = self.flow.repeat_review(previous, again)
+        self.assertFalse(original["changed"])
+        owner = Persona(open_instance(full))
+        self.assertEqual(len(owner.dashboard()["records"]), 1)
+        self.assertEqual(self.flow.repeat_review(previous, again), original)
+        who = owner.agent("identity", dict(task="校对"))["conversation"]
+        owner.agent("remember", dict(conversation=who, title="回退后", content="完整副本的新约定"))
+        with self.assertRaisesRegex(Rejected, "repeat_changed"):
+            self.flow.prepare(previous, again, report, repeat=original)
+        self.assertFalse(again.exists())
+        with self.assertRaisesRegex(Rejected, "repeat_changed"):
+            self.flow.prepare(previous, again, report)
+        current = self.flow.repeat_review(previous, again)
+        self.assertTrue(current["changed"])
+        self.flow.prepare(previous, again, report, repeat=current)
+        self.assertEqual(self.flow.phase(again), "prepared")
+        self.assertEqual(owner.batch(owner.dashboard()["pending"], True)[0]["status"], "saved")
+        with self.assertRaisesRegex(Rejected, "repeat_changed"):
+            self.flow.activate(again, repeat=current)
+        self.assertEqual(self.flow.phase(again), "prepared")
+        updated = self.flow.repeat_review(previous, again)
+        self.assertTrue(updated["changed"])
+        self.assertNotEqual(updated, current)
+        self.flow.activate(again, repeat=updated)
+        self.assertEqual(self.flow.phase(again), "active")
+        self.assertEqual(self.flow.saved_copy(again), full)
+        self.assertEqual(len(Persona(open_instance(again / "instance")).dashboard()["records"]), 1)
+        self.assertEqual(len(Persona(open_instance(full)).dashboard()["records"]), 2)
+        self.assertEqual(local_store(previous).read().dump(), self.base)
+        self.assertEqual(self.source.read().dump(), self.base)
+
+    def test_repeat_unmodified_and_resumed(self):
+        """功能名：确认未改动的新版完整副本不增加步骤。适用条件：回退后没有写入。
+        子功能：两次启动分别备份和切换，保留两侧记录。不适用条件：不手动搬移目录。
+        """
+        self.prepare()
+        transition.activate(self.old, self.dest)
+        transition.rollback(self.old, self.dest)
+        self.flow.finish(self.dest)
+        previous, again = self.dest / "return/previous", self.dest.with_name("2")
+        current = self.flow.repeat_review(previous, again)
+        self.assertFalse(current["changed"])
+        self.flow.prepare(previous, again, self.flow.review(previous), repeat=current)
+        self.assertEqual(self.flow.phase(again), "prepared")
+        resumed = self.flow.repeat_review(self.flow.selected(again), again)
+        self.assertEqual(resumed, current)
+        self.flow.activate(again, repeat=resumed)
+        self.assertEqual(self.flow.phase(again), "active")
+        self.assertTrue(self.flow.saved_copy(again).is_dir())
+
     def test_damaged_snapshot_cannot_retire_assistant(self):
         """功能名：完整副本异常时保留回退现场。适用条件：回退已冻结但尚未断开。
         子功能：核对快照变化时不改助手、旧资料和完成标记，恢复后可重试。不适用条件：不自动修复损坏的文件。
@@ -334,10 +493,24 @@ class PersonalUpgradeTests(unittest.TestCase):
         codex = self.temp / "Codex/config.toml"
         alternate = active.with_name("INSTANCE")
         if os.name != "nt":
+            wrong = active.with_name("wrong")
+            wrong.symlink_to(self.old, target_is_directory=True)
+            chained = active.with_name("chained")
+            chained.symlink_to(alternate, target_is_directory=True)
             alternate.symlink_to(active, target_is_directory=True)
+            for bad in (wrong, chained):
+                self.assertEqual(assistant.setup(bad, dict(host="codex", action="connect"))["state"], "unavailable")
+                self.assertFalse(codex.parent.exists())
         self.assertTrue(active.samefile(alternate))
         for host, path in (("dsh", active), ("codex", alternate)):
             self.assertEqual(assistant.setup(path, dict(host=host, action="connect"))["state"], "ready")
+        if os.name != "nt":
+            doc = assistant.inspect("codex", codex.read_text(encoding="utf8"))
+            self.assertEqual(doc.entry["args"][-1], str(active))
+            self.assertEqual(assistant.setup(active, dict(host="codex", action="status"))["state"], "ready")
+            # 回退还要能查出老配置里先前写入的同一目录别名。
+            entry = dict(doc.entry, args=[*doc.entry["args"][:-1], str(alternate)])
+            codex.write_bytes(assistant.inspect("codex", doc.base).insert("codex", entry).encode())
         new = self.temp / "new"
         new.mkdir()
         other = new / "cordis.patch.yml"
@@ -349,6 +522,125 @@ class PersonalUpgradeTests(unittest.TestCase):
         self.assertEqual(other.read_bytes(), b"# user settings\n[]\n")
         self.assertFalse((self.temp / "newer").exists())
         self.assertEqual(self.flow.phase(self.dest), "returned")
+        self.assertEqual(self.source.read().dump(), self.base)
+
+    @unittest.skipUnless(find_spec("mcp") and find_spec("yaml"), "requires both assistant extras")
+    def test_cleanup_profile_and_unrelated_persona(self):
+        """功能名：回退时另查 DSH 独立组合。适用条件：顶层段被移走或另一人格并存。
+        子功能：拒绝把仍指向本实例的组合算成已断开，确认不同人格后仅移除自己的顶层段。
+        不适用条件：不写组合文件。
+        """
+        self.prepare()
+        active = transition.activate(self.old, self.dest)["path"]
+        self.assertEqual(assistant.setup(active, dict(host="dsh", action="connect"))["state"], "ready")
+        top = self.temp / "DSH/cordis.patch.yml"
+        profile = top.parent / "profiles/web/cordis.patch.yml"
+        profile.parent.mkdir(parents=True)
+        own = top.read_bytes()
+        top.rename(profile)
+        transition.rollback(self.old, self.dest)
+        with self.assertRaisesRegex(Rejected, "changed_assistant"):
+            self.flow.finish(self.dest)
+        self.assertFalse(top.exists())
+        self.assertEqual(profile.read_bytes(), own)
+        self.assertEqual(self.flow.phase(self.dest), "cleanup")
+        top.write_bytes(own)
+        other = self.temp / "另一人格"
+        open_instance(other, create=True)
+        different = assistant.inspect("dsh", None).insert(
+            "dsh", {"command": "local", "args": ["--instance", str(other)]}).encode()
+        profile.write_bytes(different)
+        self.assertTrue(self.flow.finish(self.dest))
+        self.assertEqual(profile.read_bytes(), different)
+        self.assertFalse(top.exists())
+        self.assertEqual(self.source.read().dump(), self.base)
+
+    @unittest.skipUnless(find_spec("yaml"), "requires DSH extra")
+    def test_cleanup_manual_variants(self):
+        """功能名：对未登记的手工写法保守复核。适用条件：当前发现的 DSH 与 Codex 位置。
+        子功能：覆盖转义、相对路径、网络路径和不确定参数，明确另一人格时不阻碍回退。
+        不适用条件：不推断其他工作目录或连接网络共享。
+        """
+        self.prepare()
+        root = transition.activate(self.old, self.dest)["path"]
+        transition.rollback(self.old, self.dest)
+        other = self.temp / "其他"
+        open_instance(other, create=True)
+        for host, filename in (("dsh", "DSH/cordis.patch.yml"), ("codex", "Codex/config.toml")):
+            path = self.temp / filename
+            path.parent.mkdir()
+            for args in (["--instance", str(root)], ["--instance", "instance"],
+                         ["--instance", r"\\offline\unused"], ["--instance", str(root), "--other"],
+                         ["--instance=" + str(root)], ["--instance=" + str(root), "--instance", str(other)],
+                         ["--instance", str(other), "--instance", str(root)],
+                         ["--instance", str(self.temp / "not-here")]):
+                with self.subTest(host=host, args=args):
+                    if host == "codex":
+                        text = '[mcp_servers."lingshu"]\ncommand = "local"\nargs = ' + json.dumps(args)
+                    else:
+                        text = assistant.inspect("dsh", None).insert(
+                            "dsh", {"command": "local", "args": args}).split("\n", 1)[1]
+                    manual = text.replace("lingshu", r"\u006cingshu").encode()
+                    path.write_bytes(manual)
+                    self.assertIn("changed", assistant.retire(root)[host])
+                    self.assertEqual(path.read_bytes(), manual)
+            path.write_bytes(assistant.inspect(host, None).insert(
+                host, {"command": "local", "args": ["--instance", str(other)]}).split("\n", 1)[1].encode())
+            self.assertEqual(assistant.retire(root)[host], ["other"])
+        self.assertTrue(self.flow.finish(self.dest))
+        self.assertEqual(self.source.read().dump(), self.base)
+
+    @unittest.skipUnless(find_spec("mcp") and find_spec("yaml"), "requires both assistant extras")
+    def test_cleanup_missing_confirmation_and_recheck(self):
+        """功能名：已删除位置仅由本人确认跳过。适用条件：能核对本机父目录，其他连接已清理。
+        子功能：先取消，再检查同名重建、原登记变动、不可达父目录和未核实回执。
+        不适用条件：不自行确认，不扫描改名后的文件。
+        """
+        self.prepare()
+        root = transition.activate(self.old, self.dest)["path"]
+        folder = self.temp / "tools/DSH"
+        os.environ["DSH_HOME"] = str(folder)
+        for host in ("codex", "dsh"):
+            self.assertEqual(assistant.setup(root, dict(host=host, action="connect"))["state"], "ready")
+        transition.rollback(self.old, self.dest)
+        lost = self.temp / "改名的目录"
+        folder.rename(lost)
+        original = (lost / "cordis.patch.yml").read_bytes()
+        with self.assertRaisesRegex(Rejected, "unavailable_assistant") as notice:
+            self.flow.finish(self.dest)
+        self.assertEqual(self.flow.phase(self.dest), "cleanup")
+        self.assertFalse(folder.exists() or (self.temp / "Codex/config.toml").exists())
+        targets = notice.exception.targets
+        self.assertEqual([(host, path) for host, path, *_ in targets], [("dsh", folder)])
+        with self.assertRaises(Rejected):
+            self.flow.finish(self.dest, confirmed_missing=())
+        with self.assertRaisesRegex(Rejected, "history_changed"):
+            self.flow.finish(self.dest, confirmed_missing=(("dsh", folder, ()),))
+        codex = self.temp / "Codex/config.toml"
+        manual = ('[mcp_servers.lingshu]\ncommand = "local"\nargs = ' + json.dumps(["--instance", str(root)])).encode()
+        codex.write_bytes(manual)
+        with self.assertRaisesRegex(Rejected, "changed_assistant") as conflict:
+            self.flow.finish(self.dest, confirmed_missing=targets)
+        self.assertFalse(hasattr(conflict.exception, "targets"))
+        self.assertEqual(codex.read_bytes(), manual)
+        codex.unlink()
+        folder.mkdir()
+        with self.assertRaises(Rejected):
+            self.flow.finish(self.dest, confirmed_missing=targets)
+        folder.rmdir()
+        parent = folder.parent
+        hold = parent.with_name("unavailable")
+        parent.rename(hold)
+        with self.assertRaises(Rejected) as blocked:
+            self.flow.finish(self.dest, confirmed_missing=targets)
+        self.assertFalse(hasattr(blocked.exception, "targets"))
+        hold.rename(parent)
+        self.assertEqual(self.flow.phase(self.dest), "cleanup")
+        self.assertFalse(self.flow.finish(self.dest, confirmed_missing=targets))
+        self.assertEqual(transition._read(self.dest / "return/disconnected.json"),
+                         {"checked": "holder_confirmed_missing"})
+        self.assertEqual(self.flow.phase(self.dest), "returned")
+        self.assertEqual((lost / "cordis.patch.yml").read_bytes(), original)
         self.assertEqual(self.source.read().dump(), self.base)
 
     @unittest.skipUnless(find_spec("mcp") and find_spec("yaml"), "requires both assistant extras")
@@ -414,17 +706,36 @@ class PersonalUpgradeTests(unittest.TestCase):
         transition.rollback(self.old, self.dest)
         save = assistant._save
 
-        def restore_first(target, old, new, host):
+        def restore_first(target, old, new, host, **options):
             """功能名：模拟外部恢复。适用条件：第二个助手正在断开。
             子功能：仅还原第一份合成设置。不适用条件：不访问真实助手。
             """
-            save(target, old, new, host)
+            save(target, old, new, host, **options)
             if host == "codex":
                 path.write_bytes(original)
 
         with patch.object(assistant, "_save", restore_first), self.assertRaises(Rejected):
             self.flow.finish(self.dest)
         self.assertEqual(self.flow.phase(self.dest), "cleanup")
+        profile = path.parent / "profiles/web/cordis.patch.yml"
+        profile.parent.mkdir(parents=True)
+        codex = self.temp / "Codex/config.toml"
+        codex.write_bytes(assistant.inspect("codex", None).insert(
+            "codex", {"command": "local", "args": ["--instance", str(active)]}).encode())
+
+        def restore_profile(target, old, new, host, **options):
+            """功能名：模拟最后一刻出现网页连接。适用条件：第一处已断开，第二处即将回读。
+            子功能：只写入临时网页设置并验证复核能发现。不适用条件：不触及日常配置。
+            """
+            save(target, old, new, host, **options)
+            if host == "codex":
+                profile.write_bytes(original)
+
+        with patch.object(assistant, "_save", restore_profile), self.assertRaisesRegex(Rejected, "changed_assistant"):
+            self.flow.finish(self.dest)
+        self.assertFalse(path.exists() or codex.exists() or (self.dest / "return/disconnected.json").exists())
+        self.assertEqual(profile.read_bytes(), original)
+        profile.unlink()
         self.assertTrue(self.flow.finish(self.dest))
         self.assertFalse(path.exists())
 
@@ -450,10 +761,22 @@ class PersonalUpgradeTests(unittest.TestCase):
         ready = assistant.setup(active, dict(host="dsh", action="connect"))
         result = assistant.setup(active, dict(host="dsh", action="disconnect", stamp=ready["stamp"]))
         self.assertEqual(result["state"], "available")
-        (self.temp / "DSH").rmdir()
+        from lingshu.adapters import persona_binding
+
+        home = self.temp / "DSH"
+        patch_file = home / "cordis.patch.yml"
+        self.assertFalse(patch_file.exists())
+        marker, rows = persona_binding.read(patch_file, "dsh")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(list(home.iterdir()), [marker])
+        saved = marker.read_bytes()
+        detached = self.temp / "detached"
+        home.rename(detached)
         transition.rollback(self.old, self.dest)
         self.assertTrue(self.flow.finish(self.dest))
         self.assertEqual(self.flow.phase(self.dest), "returned")
+        self.assertFalse(home.exists())
+        self.assertEqual((detached / marker.name).read_bytes(), saved)
 
     @unittest.skipUnless(find_spec("mcp") and find_spec("yaml"), "requires both assistant extras")
     def test_only_retire_upgraded_connection_and_retry(self):

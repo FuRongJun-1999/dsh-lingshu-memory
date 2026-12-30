@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lingshu-memory"
-version = "1.0.10"
+version = "1.1.0"
 description = "灵枢本机版 · 单人格记忆工作台、标准 MCP 与本机批准"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -45,9 +45,9 @@ py-modules = [
 ]
 
 [tool.setuptools.package-data]
-"lingshu.adapters" = ["dsh_session.mjs", "dsh_plugin.mjs", "dsh_diary.mjs", "dsh_history.mjs", "dsh_host.mjs", "dsh_check.mjs"]
+"lingshu.adapters" = ["dsh_session.mjs", "dsh_plugin.mjs", "dsh_diary.mjs", "dsh_history.mjs", "dsh_host.mjs", "dsh_check.mjs", "dsh_chat.mjs"]
 "lingshu.studio" = [
-  "persona.js", "persona.css",
+  "persona.js", "persona.css", "profile.js", "profile.css", "directory.js", "conflicts.js", "inherit.js", "share.js", "directory.css", "people.js", "people.css", "tasks.js", "tasks.css", "matters.js", "matters.css",
   "unified.html", "unified.css", "unified.js",
   "desk.css", "desk.js", "duty.js", "access.html", "access.js", "access-view.js", "access.css",
   "app.js", "managed.html", "managed.js", "managed-view.js", "managed.css", "transport.js", "pages.js", "panel-write.js", "record-list.js", "atlas.css", "atlas.js", "catalog.css", "catalog.js",

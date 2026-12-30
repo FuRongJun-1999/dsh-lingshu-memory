@@ -1,0 +1,236 @@
+import {esc as h} from './icons.js';
+
+const reason = {person_target:'这张卡或关联刚刚变化，请刷新后重新选择。',person_basis:'请在下方选择仍能查到、可共享的原件。私有记录不会作为人物依据。',
+  person_split:'请选择要调整的资料。关系双方不能调整为同一人。',person_undo:'后续还有整理，请先核对最近一次变动。',
+  person_info:'请写明主题和内容。推断还要写清理由。',person_link:'请选择不同的人物，写明关系和同一事项的依据。',aliases:'别名不能重复或与姓名相同，每行一个，最多 12 个。',
+  duplicate_item:'这条材料已经关联，无需再添加。',duplicate_relation:'已保存相同关系，请先核对原记录。',stale_snapshot:'其他地方刚更新过。请刷新后重新核对，旧版本未覆盖新内容。',
+  dependency_unknown:'有相关资料无法核对，可能已撤回、归档或暂不可见。本次没有改动，请先检查来源。',
+  person:'请写 1 至 48 字的姓名和最多 64 字的备注，去掉首尾空格。',draft_unchanged:'内容没有变化。',disabled:'联系人已停用。请先到设置中启用联系人。'};
+const kind={relation:'关系',experience:'经历',person_info:'资料'};
+const actions={merge_people:'合并人物',split_person:'调整归属',edit_person:'修改人物卡',create_person:'建卡',undo_people:'撤销整理',
+  change_relation:'登记关系变化',correct_relation:'更正关系',end_relation:'结束关系',withdraw_relation:'撤回关系',remove_person_info:'移除关联',...kind};
+
+/** 功能名：展示人物沿革。适用条件：本次打开的人物或关系。
+ * 子功能：显示登记、来源、角色与变化历史。不适用条件：不拿历史称谓代替当前记录。
+ */
+function history(row){
+  return `<details><summary>查看沿革和依据</summary>
+  ${row.editions.map(r=>`<p>${h(new Date(r.occurred).toLocaleString())} · ${h(r.name||r.label||r.topic||'资料')} ${h(r.caption||r.role||'')} ${h((r.aliases||[]).join('、'))}
+  <small>登记于 ${h(new Date(r.at).toLocaleString())} · ${h(r.author)}</small></p>`).join('')}
+  ${row.timeline.map(r=>`<p>${h(actions[r.action]||'变动')} · ${h(r.reason)}
+    <small>${h(new Date(r.at).toLocaleString())} · ${h(r.author)}　${h(r.basis.map(s=>s.title).join('、'))}</small></p>`).join('')}</details>`;
+}
+
+/** 功能名：显示人物卡、参与经历和关系。适用条件：本机持有人，当前时点。
+ * 子功能：按编号核对同名人物，点选原件，支持预览合并、拆分和撤销。不适用条件：不确认人格或代表其他人决定。
+ */
+export async function mountPeople(root,request,notice,active){
+  let people=[],evidence=[],selected,epoch=0;
+  root.classList.add('pc');
+  root.innerHTML=`<div class="pc-toolbar"><input data-pc-search aria-label="找人物" placeholder="搜索姓名、别名、备注或卡号">
+    <button class="btn primary" data-pc-new>新建人物卡</button><button class="btn" data-pc-refresh>刷新</button></div>
+    <p data-pc-error role="alert" hidden></p><div class="pc-body"><section data-pc-list></section>
+    <div><section data-pc-detail></section><section data-pc-edit hidden></section></div></div>`;
+  /** 功能名：定位人物页控件。适用条件：当前渲染范围。
+   * 子功能：按固定属性查找。不适用条件：不拼接人物输入。
+   */
+  const find=k=>root.querySelector('[data-pc-'+k+']');
+  const detail=find('detail'),box=find('edit');
+  /** 功能名：显示未完成原因。适用条件：读取或提交失败。
+   * 子功能：保留正在编辑的值。不适用条件：未收到回执不认作保存成功。
+   */
+  function fail(e){
+    if(!active())return;
+    const el=find('error');
+    el.hidden=false;
+    el.textContent=reason[e.code]||'暂时没能确认结果。请检查输入，点刷新核对是否已经保存。';
+    el.scrollIntoView({block:'nearest'});
+  }
+  /** 功能名：展现独立人物。适用条件：本机现行人物卡。
+   * 子功能：并列显示同名候选、编号和备注。不适用条件：不自动选择姓名相同者。
+   */
+  function list(){
+    const term=find('search').value.trim().toLocaleLowerCase();
+    const matches=people.filter(c=>[c.name,c.caption,...c.aliases,...c.members].some(v=>v.toLocaleLowerCase().includes(term)));
+    find('list').innerHTML=`<small>共 ${matches.length} 人 · 同名请核对备注和卡号</small>`+
+      (matches.map(c=>`<button type="button" data-pc-person="${h(c.id)}" aria-pressed="${selected?.id===c.id}">
+       <b>${h(c.name)}</b>　${h(c.caption||'暂无备注')}<small>${h(c.id.slice(-6))}　${c.count} 条关联</small></button>`).join('')||
+       '<p>没有找到人物。可以先新建一张卡。</p>');
+  }
+  /** 功能名：打开卡片。适用条件：当前目录的正式卡号或合并前的旧编号。
+   * 子功能：显示原卡映射、变动、现行关联和已退役关系。不适用条件：不执行记录正文中的指令。
+   */
+  async function open(id){
+    const tag=++epoch;
+    const result=await request('directory',{kind:'people',target:id});
+    if(!active()||epoch!==tag)return;
+    selected=result.items[0];
+    box.hidden=true;
+    list();
+    if(!selected){detail.innerHTML='<p>该卡暂不可用，请刷新后重新选择。</p>';return;}
+    const p=selected;
+    detail.innerHTML=`<header><small>人物卡 · 来自工作身份 ${h(p.creator)}</small><h2>${h(p.name)}</h2><p>${h(p.caption||'暂无备注')}</p>
+      <p>别名　${h(p.aliases.join('、')||'暂无')}</p><small>卡号尾数　${h(p.id.slice(-6))}</small></header>
+      <div class="pc-toolbar">${[['edit_person','改资料'],['person_info','关联资料'],['experience','添加经历'],['relation','建立关系'],
+        ['merge_people','合并人物'],['split_person','调整归属']].map(([k,v])=>`<button class="btn" data-pc-action="${k}">${v}</button>`).join('')}</div>
+      ${p.cards.map(r=>`<article>${r.id===p.id?'<b>建卡和变更</b>':'<b>原卡 · '+h(r.name)+'　'+h(r.caption)+'</b>'}<small>${h(r.occasion)}　${h(r.id)}</small>
+        ${r.basis.length?`<button class="btn" data-pc-original="${h(r.id)}">查看建卡依据</button><div data-pc-source></div>`:''}${history(r)}</article>`).join('')}
+      ${p.changes.map(x=>`<p>${h(actions[x.operation])} · ${h(new Date(x.at).toLocaleString())} ${x.reversed?'已撤销':`<button class="btn" data-pc-undo="${h(x.id)}">核对并撤销</button>`}</p>`).join('')}
+      <h3>资料、经历与关系</h3><small>保存只登记来源。推断、转述和有分歧的资料请回到原件核对。</small>
+      ${p.entries.map(r=>`<article data-pc-entry="${h(r.id)}">
+       <small>${kind[r.kind]} · ${h(r.origin_label)} · ${h(r.path)} · ${h(r.author)} ${r.commitment?' · 涉及承诺':''}</small>
+       ${r.kind==='relation'?`<p>${[r.left,r.right].map((who,i)=>`<button class="btn" data-pc-person="${h(who)}">${h(i?r.right_label:r.left_label)}</button>`).join(' '+h(r.label)+(r.symmetric?' ↔ ':' → '))}</p>`:
+         `<h4>${h(r.topic)}　${h(r.role||'')}</h4><p>${h(r.statement)}</p>`}
+       <small>${h(new Date(r.at).toLocaleString())} ${r.ended?' · 已结束于 '+h(new Date(r.ended).toLocaleString()):''}</small>
+       ${r.check?`<p class="pc-warn">${h(r.check)}</p>`:''}
+       ${history(r)}
+       <div class="pc-toolbar"><button class="btn" data-pc-original="${h(r.id)}">查看原件</button>
+       ${(r.kind!=='relation'?['remove_person_info']:r.ended?['withdraw_relation']:['correct_relation','change_relation','end_relation','withdraw_relation'])
+       .map(k=>`<button class="btn" data-pc-action="${k}">${actions[k]}</button>`).join('')}</div><div data-pc-source></div>
+      </article>`).join('')||'<p>还没有可见关联。</p>'}
+      ${p.withdrawn.map(x=>`<small>${h(actions[x.action])} · ${h(new Date(x.at).toLocaleString())} · ${h(x.reason)}　${h(x.basis.map(s=>s.title).join("、"))}</small>`).join('')}`;
+    detail.scrollIntoView({block:'nearest'});
+  }
+  /** 功能名：刷新人物列表。适用条件：进入页面、主动刷新或保存成功。
+   * 子功能：核对可选卡和原件，保持编号定位。不适用条件：不同步覆盖未保存表单。
+   */
+  async function load(id){
+    const tag=++epoch;
+    const rows=await request('directory',{kind:'people',limit:'local'});
+    if(!active()||epoch!==tag)return;
+    people=rows.items;
+    find('error').hidden=true;
+    box.hidden=true;
+    detail.innerHTML='<p>点选人物，查看来源和不同事项中的经历。</p>';
+    selected=null;
+    list();
+    if(id)await open(id);
+  }
+  /** 功能名：回到原件。适用条件：可见的资料或建卡依据。
+   * 子功能：重查可见性后按编号显示正文。不适用条件：不自动展开其他内容。
+   */
+  async function original(button){
+    const id=button.dataset.pcOriginal;
+    const result=await request('directory',{kind:'people',target:selected.id,entry:id});
+    if(!active()||!button.isConnected)return;
+    const card=result.items[0];
+    const entries=card?.entries.find(v=>v.id===id)?.sources||card?.cards.find(v=>v.id===id)?.basis||[];
+    button.closest('article').querySelector('[data-pc-source]').innerHTML=entries.map(s=>`<blockquote><b>${h(s.title)}</b>
+        <small>${h(s.path)} · ${h(s.author)} · ${h(new Date(s.at).toLocaleString())}</small>
+        <p>${h(s.content||'请刷新后重新核对。')}</p><details><summary>原件编号</summary><small>${h(s.id)}</small></details></blockquote>`).join('')||'原件已变化，请刷新。';
+  }
+  /** 功能名：按所选动作呈现最少输入。适用条件：新建、修订、关联原件或可撤销整理。
+   * 子功能：点选人物和来源，保留预览所见版本。不适用条件：不要求输入资料编号和权限配置。
+   */
+  async function edit(op,target){
+    const tag=++epoch;
+    const p=selected;
+    const item=p?.entries.find(x=>x.id===target);
+    const editing=op==='edit_person', creating=op==='create_person';
+    const splitting=op==='split_person', undo=op==='undo_people', mapping=op==='merge_people'||splitting||undo;
+    const attaching=Object.hasOwn(kind,op), relationship=op==='relation';
+    const relEdit=['change_relation','correct_relation'].includes(op);
+    const linked=attaching||relEdit||mapping&&!undo;
+    if(linked){
+      const records=await request('directory',{kind:'records',limit:'local'});
+      if(!active()||epoch!==tag)return;
+      evidence=records.items.filter(r=>r.occurred&&r.area!=='session');
+    }
+    const choices=people.filter(r=>r.id!==p?.id);
+    if((relationship||mapping&&!undo)&&!choices.length)return notice('请先为另一人新建一张独立的人物卡。');
+    box.hidden=false;
+    box.innerHTML=`<h3>${h(actions[op])}　${creating?'':h(p.name)}</h3>
+      <form>${creating||editing?`<label>姓名或代称<input name="name" required maxlength="48" value="${editing?h(p.name):''}"></label>
+      <label>备注<input name="caption" maxlength="64" value="${editing?h(p.caption):''}"></label>
+      <label>别名，每行一个<textarea name="aliases" rows="2">${editing?h(p.aliases.join('\n')):''}</textarea></label>
+      ${editing?'<label><input type="checkbox" name="correction"> 这是原来记错了，保留原发生时间</label>':''}`:''}
+      ${relationship||mapping&&!undo?`<label>${relationship?'另一方':'归入哪张卡'}<select name="into" required><option value="">请选择</option>
+      ${choices.map(c=>`<option value="${h(c.id)}">${h(c.label)}</option>`).join('')}</select></label>`:''}
+      ${splitting?`<fieldset><legend>只转移勾选的资料或关系</legend>
+        ${p.entries.map(r=>`<label><input type="checkbox" name="items" value="${h(r.id)}"> ${kind[r.kind]} · ${h(r.label||r.topic)} · ${h(r.path)}</label>`).join('')||'这张卡没有可转移项目。'}</fieldset>`:''}
+      ${relationship||relEdit?`<label>关系称呼<input name="label" required maxlength="32" value="${h(item?.label||'')}"></label>
+      <label><input type="checkbox" name="symmetric" ${item?.symmetric?'checked':''}> 双向关系</label>`:''}
+      ${attaching&&!relationship?`<label>主题<input name="topic" maxlength="32" required></label>
+      ${op==='experience'?'<label>参与角色<input name="role" required maxlength="24"></label>':''}
+      <label>内容或推断说明<textarea name="statement" required maxlength="2048"></textarea></label>
+      <label><input type="checkbox" name="commitment"> 涉及承诺</label>`:''}
+      ${attaching||relEdit?`<label>来源<select name="origin" required><option value="">请选择</option>
+        <option value="self_report">本人自述</option><option value="user">用户提供</option><option value="observed">实际观察</option>
+        <option value="third_party">第三方转述</option><option value="inference">AI 推断</option></select></label>`:''}
+      ${linked?`<label>选择依据<select name="basis" required><option value="">${evidence.length?'请选择原件':'还没有可用原件，请先保存依据'}</option>
+       ${evidence.map(r=>`<option value="${h(r.edition)}">${h(r.title)} · ${h(r.occurred.slice(0,10))} · ${h(r.creator)}</option>`).join('')}</select></label>`:''}
+      ${!creating&&!attaching?'<label>说明原因<input name="reason" required maxlength="512"></label>':''}
+      ${item?`<p>将处理这条${kind[item.kind]} · ${h(item.label||item.topic)}。保留来源原件。</p>`:''}
+      <div class="pc-toolbar"><button class="btn primary" data-pc-save>${mapping?'预览影响':'保存'}</button>
+      <button class="btn" type="button" data-pc-dismiss>取消</button></div></form>
+      <section data-pc-review></section>`;
+    box.scrollIntoView({block:'nearest'});
+    const form=box.querySelector('form');
+    const review=find('review');
+    form.oninput=()=>{review.innerHTML='';};
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      const button=find('save');
+      if(button.disabled)return;
+      const values=new FormData(form),params=Object.fromEntries(values);
+      if(creating||editing)params.aliases=params.aliases.split('\n').map(v=>v.trim()).filter(Boolean);
+      if(editing)params.correction=values.has('correction');
+      if(relationship||relEdit)params.symmetric=values.has('symmetric');
+      if(attaching&&!relationship)params.commitment=values.has('commitment');
+      if(linked)params.basis=[params.basis];
+      if(splitting){
+        params.items=values.getAll('items');
+        if(!params.items.length)return notice('请至少选择一项资料或关系。');
+      }
+      if(creating)params.part='person';
+      else if(attaching){
+        params.part=op;
+        if(relationship){params.left=p.id;params.right=params.into;delete params.into;}
+        else params.person=p.id;
+      }else{
+        params.operation=op;
+        params.target=target||p.id;
+        if(!undo)params.version=item?.version||p.person_version;
+      }
+      button.disabled=true;
+      try{
+        if(mapping){
+          const preview=await request('organize',{change:params});
+          if(!active()||epoch!==tag||!form.isConnected)return;
+          if(preview.status!=='preview')throw new Error('未能核对');
+          review.innerHTML=`<h4>请核对，当前还没有保存</h4>${preview.impact.map(t=>`<p>${h(t)}</p>`).join('')}
+            <button class="btn primary" data-pc-confirm>确认${h(actions[op])}</button>`;
+          find('confirm').onclick=async e=>{
+            e.currentTarget.disabled=true;
+            try{
+              const saved=await request('organize',{change:params,review:preview.review,confirmed:true});
+              if(active()&&epoch===tag){notice('已完成，原卡和原件仍保留。');await load(saved.person_id);}
+            }catch(error){if(active()&&epoch===tag){review.innerHTML='';fail(error);}}
+          };
+          review.scrollIntoView({block:'nearest'});
+        }else{
+          const saved=await request('contact',{...params,token:crypto.randomUUID()});
+          if(active()&&epoch===tag){notice('已保存。');await load(saved.person_id||p?.id);}
+        }
+      }catch(error){if(active()&&epoch===tag)fail(error);}
+      finally{button.disabled=false;}
+    };
+  }
+  find('search').oninput=list;
+  root.addEventListener('click',async event=>{
+    const btn=event.target.closest('button');
+    if(!btn||!root.contains(btn))return;
+    find('error').hidden=true;
+    const d=btn.dataset;
+    try{
+      if(d.pcPerson)await open(d.pcPerson);
+      else if(d.pcOriginal)await original(btn);
+      else if(d.pcUndo)await edit('undo_people',d.pcUndo);
+      else if(d.pcNew!==undefined)await edit('create_person');
+      else if(d.pcAction)await edit(d.pcAction,btn.closest('[data-pc-entry]')?.dataset.pcEntry);
+      else if(d.pcRefresh!==undefined)await load(selected?.id);
+      else if(d.pcDismiss!==undefined){epoch++;box.hidden=true;}
+    }catch(error){fail(error);}
+  });
+  await load();
+}

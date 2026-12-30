@@ -40,6 +40,27 @@ def _identity(folder: Path) -> list[int]:
     return [info.st_dev, info.st_ino]
 
 
+def matches_directory(folder: Path, recorded: str) -> bool:
+    """功能名：核对原目录与已记录路径。适用条件：本机升级前后比对旧位置。
+    子功能：Windows 长短名称须同时符合卷、目录标识和规范路径。不适用条件：网络位置、重定向或同名副本。
+    """
+    if not isinstance(recorded, str):
+        return False
+    if str(folder) == recorded:
+        return True
+    if os.name != "nt":
+        return False
+    try:
+        other = Path(recorded)
+        if (str(other) != recorded or other.anchor.casefold() != folder.anchor.casefold()
+                or ".." in other.parts):
+            return False
+        return (_identity(other) == _identity(folder)
+                and other.resolve(strict=True) == folder.resolve(strict=True))
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
 def registered(selected: dict, host: str) -> dict[Path, list[int]]:
     """功能名：读取已登记的助手位置。适用条件：已核对本机快捷升级回执。
     子功能：固定文件名，只接受该助手的目录和标识。不适用条件：不接受配置文本或外来文件名。
@@ -63,6 +84,22 @@ def verify(path: Path, identity: list[int] | None, root: Path) -> None:
     """
     if identity is not None:
         check(not path.parent.is_relative_to(root) and _identity(path.parent) == identity, "selection")
+
+
+def missing_key(path: Path, identity: list[int] | None, root: Path) -> tuple:
+    """功能名：区分原目录消失和暂时不可访问。适用条件：已登记的本机助手目录未找到。
+    子功能：核对上一级目录仍可访问，绑定原登记标识和当前父目录标识，供确认后复查。
+    不适用条件：不跳过未挂载盘、重定向、同名替换、权限不足或仅设置文件缺失。
+    """
+    folder = path.parent
+    check(identity is not None and not folder.is_relative_to(root) and folder != folder.parent
+          and ".." not in folder.parts, "selection")
+    parent = _identity(folder.parent)
+    try:
+        folder.lstat()
+    except FileNotFoundError:
+        return (*identity, *parent)
+    raise OSError("assistant directory available")
 
 
 def track(root: Path, host: str, path: Path, *, forget: bool = False) -> None:

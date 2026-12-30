@@ -80,15 +80,25 @@ def web_page(cli, env, folder, browser, *, restart=False):
             assert not alive, "DSH test process still running"
 
 
-def submit(page, prompt, host):
-    """功能名：实际发送合成会话。适用条件：工具端为解压程序，应答仅来自固定脚本。
+def submit(page, prompt, host, *, new_chat=True, timeout=45):
+    """功能名：实际发送合成会话。适用条件：工具端为解压程序，应答来自隔离回环脚本或独立答题者。
     子功能：新建聊天、等待工具结果并核对网页最终输出。不适用条件：不评价自然语言理解。
     """
-    page.get_by_role("button", name="新建会话", exact=True).last.click()
-    page.get_by_role("textbox", name=re.compile("^描述你")).fill(prompt)
-    page.get_by_role("button", name="发送消息", exact=True).click()
+    if new_chat:
+        page.get_by_role("button", name="新建会话", exact=True).last.click()
+    draft = page.get_by_role("textbox", name=re.compile("^描述你" if new_chat else "^(发消息|发送消息)"))
+    send = page.get_by_role("button", name="发送消息", exact=True)
+    # 新会话刚出现时编辑器仍可能处于初始化阶段。由宿主确认就绪，不能强行启用发送。
+    expect(draft).to_have_attribute("data-phase", "plain", timeout=20000)
+    expect(draft).to_be_editable(timeout=20000)
+    draft.click()
+    expect(draft).to_be_focused(timeout=20000)
+    draft.fill(prompt)
+    expect(draft).to_have_text(prompt, timeout=20000)
+    expect(send).to_be_enabled(timeout=20000)
+    send.click()
     # 等待协议应答时仍要给页面的资源请求和路由事件分派时间。
-    deadline = monotonic() + 45
+    deadline = monotonic() + timeout
     while host.finished.empty():
         if monotonic() >= deadline:
             message = page.locator("body").inner_text()[-320:]

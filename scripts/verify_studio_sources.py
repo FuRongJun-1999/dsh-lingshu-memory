@@ -212,6 +212,7 @@ def main() -> None:
         adapters / "dsh_history.mjs",
         adapters / "dsh_host.mjs",
         adapters / "dsh_check.mjs",
+        adapters / "dsh_chat.mjs",
     ):
         count += _inspect(file.name, file.read_bytes(), studio=False)[0]
     print(

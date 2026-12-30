@@ -233,7 +233,9 @@ def exercise(browser, folder, width, bundle, output):
         accept("集合提醒", "下雨时去室内", start)
         visit("library")
         expect(records).to_have_count(2)
-        expect(records.locator(".tag")).to_have_text(["已保存 · 待核实"]*2)
+        expect(records.locator(":scope > .tag")).to_have_text(["已保存 · 待核实"]*2)
+        expect(records.filter(has_text="集合地点").locator(".v4-belongs .tag")).to_have_text("工作范围")
+        expect(records.filter(has_text="集合提醒").locator(".v4-belongs .tag")).to_have_text("人格共同")
         check("saved")
         for title in ("集合地点", "集合提醒"):
             records.filter(has_text=title).click()

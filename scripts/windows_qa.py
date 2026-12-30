@@ -106,6 +106,140 @@ def preview_click(root, accept: bool) -> list[str]:
     return results
 
 
+def repeat_click(shell, click, label: str, choice: str) -> None:
+    """功能名：点击再次升级的真实副本选择。适用条件：隔离驱动的隐藏启动器。
+    子功能：核对提示、位置和三个明确选项，再按文字点选。不适用条件：不查找其他窗口。
+    """
+    import tkinter as tk
+    root = shell.root
+    selected = []
+
+    def choose():
+        """功能名：核对单个选择框。适用条件：完整副本已发生变化。
+        子功能：检查两份路径、分开保留的说明和取消按钮。不适用条件：不使用屏幕坐标或默认选中值。
+        """
+        dialog, = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
+        try:
+            widgets = dialog.winfo_children()
+            labels = " ".join(w.cget("text") for w in widgets if isinstance(w, tk.Label))
+            buttons = {w.cget("text"): w for w in widgets if isinstance(w, tk.Button)}
+            if (dialog.title() == "选择继续使用的记忆" and "不会自动合并" in labels
+                    and "complete" in labels and "previous" in labels
+                    and set(buttons) == {"暂不选择", "仅升级旧版副本", "打开新版完整副本"}):
+                selected.append(choice)
+                buttons[choice].invoke()
+        finally:
+            if dialog.winfo_exists():
+                dialog.destroy()
+
+    after = root.after(0, choose)
+    click(shell, label)
+    root.after_cancel(after)
+    if selected != [choice]:
+        raise ValueError("未明确选择再次升级来源")
+
+
+def repeat_steps(shell, click, full: Path) -> None:
+    """功能名：回退后分开使用两份记忆。适用条件：仅在指定的临时样本中已有新记录。
+    子功能：取消、打开完整副本、取消切换、恢复再选和只升级旧版，最后重开完整副本。
+    不适用条件：不触碰实际用户会话、助手设置或日常升级。
+    """
+    again = full.parent.parent.with_name("2")
+    shell.stop()
+    repeat_click(shell, click, "再次升级", "暂不选择")
+    if shell.url or again.exists():
+        raise ValueError("取消后出现新升级")
+    repeat_click(shell, click, "再次升级", "打开新版完整副本")
+    if not shell.url or again.exists() or shell.service.server.session.store.path.parent != full:
+        raise ValueError("未打开完整副本")
+    shell.stop()
+    repeat_click(shell, click, "再次升级", "仅升级旧版副本")
+    if shell.url or shell.upgrade_state != (again, "prepared"):
+        raise ValueError("未保留备份")
+    repeat_click(shell, click, "继续升级", "打开新版完整副本")
+    if not shell.url or shell.service.server.session.store.path.parent != full:
+        raise ValueError("恢复时遗漏上次的完整副本")
+    shell.stop()
+    repeat_click(shell, click, "继续升级", "仅升级旧版副本")
+    if not shell.url or shell.service.server.session.store.path.parent != again / "instance":
+        raise ValueError("没有按所选来源切换")
+    shell.stop()
+    click(shell, "上次的完整副本")
+    if not shell.url or shell.service.server.session.store.path.parent != full:
+        raise ValueError("未能找回上次的完整副本")
+
+
+def isolated_renewal() -> int:
+    """功能名：逐步点击单人格升级界面。适用条件：只含合成资料的独立工作区。
+    子功能：测试首次选择、取消、重开、回退和再次选择。不适用条件：任意目录、真实审批或发布程序。
+    """
+    import tkinter as tk
+    from tkinter import messagebox
+
+    with trial_home("灵枢 单人格联验 ") as tmp, patch.dict(os.environ, {
+        "LOCALAPPDATA": tmp, "USERPROFILE": tmp, "HOME": tmp,
+        "DSH_HOME": str(Path(tmp)/".dsh"), "CODEX_HOME": str(Path(tmp)/".codex"),
+    }):
+        root = tk.Tk()
+        root.withdraw()
+        shell = desktop.Launcher(root)
+        print(json.dumps(tmp), flush=True)
+        selected = []
+        labels = []
+        choices = {"view": "单独查看新版完整副本", "old": "仅升级旧版副本",
+                   "complete": "继续使用新版完整副本", "cancel": "暂不选择"}
+
+        def select():
+            """功能名：在独立窗口点选。适用条件：回退后再次使用。
+            子功能：核对两份路径、变化、按钮和取消。不适用条件：通过坐标操作桌面。
+            """
+            dialog, = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
+            try:
+                controls = dialog.winfo_children()
+                text = " ".join(w.cget("text") for w in controls if isinstance(w, tk.Label))
+                buttons = {w.cget("text"):w for w in controls if isinstance(w, tk.Button)}
+                if (set(buttons) == set(choices.values()) and "不会自动合并" in text
+                        and "complete" in text and "default" in text):
+                    labels.append(text)
+                    selected.append(action)
+                    buttons[choices[action]].invoke()
+            finally:
+                if dialog.winfo_exists():
+                    dialog.destroy()
+
+        try:
+            for line in sys.stdin:
+                action = line.strip()
+                if action == "exit":
+                    return 0
+                if action not in ("start", "deny", "stop", "undo", "back", *choices):
+                    return 2
+                expected = {"stop": "结束服务", "undo": "退回 1.0.10", "back": "退回 1.0.10"}.get(action,"开始使用")
+                buttons = [w for row in shell.area.winfo_children() for w in row.winfo_children()
+                           if isinstance(w, tk.Button) and w.cget("text") == expected]
+                if len(buttons)!=1:
+                    raise ValueError("启动器入口缺失")
+                selected.clear()
+                labels.clear()
+                with (patch.object(messagebox, "askokcancel", return_value=action not in ("deny", "undo")) as ok,
+                      patch.object(messagebox, "showinfo") as info, patch.object(messagebox, "showerror") as error,
+                      patch.object(desktop.webbrowser, "open", return_value=True)):
+                    token = root.after(0, select) if action in choices else None
+                    buttons[0].invoke()
+                    if token:
+                        root.after_cancel(token)
+                        if selected!=[action]:
+                            raise ValueError("未进入副本选择")
+                    if error.called:
+                        raise ValueError("升级未完成")
+                    print(json.dumps(dict(opened=bool(shell.url), url=shell.url, choice=labels, notice=shell.notice.cget("text"),
+                                         review=[v.kwargs.get("detail","") for v in ok.call_args_list],
+                                         notices=[v.kwargs.get("detail","") for v in info.call_args_list])), flush=True)
+            return 2
+        finally:
+            shell.close()
+
+
 def isolated_upgrade() -> int:
     """功能名：用单独冻结的启动器按钮联验旧版升级和退回。适用条件：只在本进程生成的空白测试目录操作。
     子功能：等待测试器放入旧版样本，模拟一次文件夹点选和确认，分段供真实助手核对。
@@ -177,7 +311,13 @@ def isolated_upgrade() -> int:
                 if not shell.url or browser.call_count != 5 or confirm.call_count != 5 or pick.call_count != 1:
                     return 9
                 print(shell.url, flush=True)
-                sys.stdin.readline()
+                if sys.stdin.readline().strip() == "repeat":
+                    confirm.side_effect = [True, False, True, True]
+                    repeat_steps(shell, click, result / "complete")
+                    if error.called or pick.call_count != 1 or confirm.call_count != 9:
+                        return 13
+                    print(shell.url, flush=True)
+                    sys.stdin.readline()
         finally:
             shell.service.stop()
             root.destroy()
@@ -290,6 +430,8 @@ def main(expected_source: str) -> int:
         try:
             if mode == "studio":
                 return isolated_studio()
+            if mode == "renewal":
+                return isolated_renewal()
             if mode == "upgrade":
                 return isolated_upgrade()
             if mode == "first":

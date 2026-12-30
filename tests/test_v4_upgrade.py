@@ -88,9 +88,11 @@ class UpgradeTests(TestCase):
         子功能：重读源和备份，检测写入伴随文件。不适用条件：不自动切换。
         """
         report = inventory(self.source)
-        with patch("lingshu.adapters.upgrade.open_instance", side_effect=OSError("interruption")):
-            with self.assertRaises(OSError):
+        with patch("lingshu.adapters.upgrade.open_clean", side_effect=OSError("interruption")) as create:
+            with self.assertRaisesRegex(OSError, "interruption"):
                 rehearse(self.source, self.dest, reviewed=report)
+        create.assert_called_once_with(self.dest / "rehearsal", create=True)
+        self.assertFalse((self.dest / "rehearsal").exists())
         self.assertEqual(inventory(self.source), report)
         self.assertEqual(local_store(self.dest / "original").read().dump(), self.old.read().dump())
         (self.source / "journal.sqlite3-wal").write_bytes(b"writing")

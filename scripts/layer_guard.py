@@ -54,6 +54,7 @@ EXACT = {
     "lingshu.desktop": "launcher",
     "lingshu.persona": "session",
     "lingshu.persona_mcp": "launcher",
+    "lingshu.reminder_worker": "launcher",
     "lingshu.codex_mcp": "launcher",
     "lingshu.self_mcp": "launcher",
     "lingshu.codex_inbox": "launcher",

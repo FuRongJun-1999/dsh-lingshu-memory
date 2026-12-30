@@ -1,0 +1,25 @@
+.mt .mt-grid {display:grid;grid-template-columns:minmax(190px,32%) minmax(0,1fr);gap:16px;margin-top:18px;}
+.mt .mt-grid>section,.mt [data-mt-editor],.mt [data-mt-undo] {padding:16px;border:1px solid var(--line);border-radius:14px;min-width:0;overflow-wrap:anywhere;}
+.mt [data-mt-editor],.mt [data-mt-undo] {margin:16px 0;}
+.mt .mt-actions,.mt .mt-record,.mt .mt-record label {display:flex;align-items:center;flex-wrap:wrap;gap:8px;}
+.mt .mt-record {justify-content:space-between;padding:12px 0;border-block-start:1px solid var(--line);}
+.mt .mt-record label {flex:1 1 150px;flex-wrap:nowrap;align-items:flex-start;min-width:0;}
+.mt .mt-record small {display:block;margin-top:4px;}
+.mt .mt-actions {margin:10px 0;}
+.mt .mt-options label {display:block;padding-block:5px;}
+.mt .pf-primary,.mt [data-mt-item][aria-current=true] {background:#206c58;color:#fff;border-color:#206c58;}
+.mt .pf-primary:hover {background:#135541;color:#fff;}
+.mt summary {cursor:pointer;padding:4px 0;}
+.mt .mt-branch {padding-inline-start:10px;border-inline-start:1px solid var(--line);}
+.mt .mt-leaf {padding-inline-start:17px;}
+.mt [data-mt-item] {width:calc(100% - 23px);padding:10px;text-align:start;font:inherit;cursor:pointer;color:inherit;background:transparent;border:1px solid transparent;border-radius:8px;overflow-wrap:anywhere;}
+.mt [data-mt-item]:hover {border-color:#348371;}
+.mt [data-mt-item] small {float:right;opacity:.85;}
+.mt .mt-source,.mt [data-mt-editor] p {white-space:pre-wrap;overflow-wrap:anywhere;}
+.mt .mt-source {display:block;margin:8px 0;padding:12px;border-inline-start:3px solid #348371;}
+.mt [data-mt-corrections] {margin-top:16px;overflow-wrap:anywhere;}
+.mt fieldset {min-width:0;border:1px solid var(--line);border-radius:10px;margin:8px 0;}
+.mt [data-mt-failure],.mt [data-mt-alert] {color:#ac432f;}
+.mt form :is(select,textarea,input:not([type=checkbox])) {display:block;width:100%;max-width:500px;padding:10px;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;box-sizing:border-box;margin:6px 0 12px;}
+.mt input[type=checkbox] {width:17px;height:17px;flex:none;vertical-align:middle;accent-color:#206c58;}
+@media(max-width:840px) {.mt .mt-grid {grid-template-columns:minmax(0,1fr);}.mt .mt-grid>section {padding:10px;}.mt .mt-branch {padding-inline-start:6px;}}

@@ -172,6 +172,7 @@ def check_layout(directory):
     子功能：拒绝旧标记、旧清单或混合目录。
     不适用条件：不猜测身份或自动迁移。
     """
+    check(not os.path.lexists(directory / ".lingshu-restore"), "restore_pending")
     check(not os.path.lexists(directory / "managed.sqlite3"), "managed_workspace")
     check(not os.path.lexists(directory / "v4-frozen.json"), "upgrade_frozen")
     for marker in ("manifest.json", "store.json", "nodes", "locks"):

@@ -12,10 +12,11 @@ import sys
 from ..kernel import Rejected
 from ..kernel.model import check
 from . import assistant_targets, transition
-from .assistant_document import BEGIN, check_profile, inspect
+from .assistant_document import check_profile, inspect
 from .connection import configuration
 from .dsh_home import web_homes
-from .durability import ExclusiveFileLock, _open_local, atomic_write_text, check_directory
+from .durability import ExclusiveFileLock, _open_local, atomic_write_text
+from .persona_status import directories as _directories
 
 
 _LIMIT = 2 * 1024 * 1024
@@ -35,18 +36,6 @@ def _location(host, root):
     return folder / name
 
 
-def _directories(folder, create=False):
-    """功能名：逐级检查助手目录。适用条件：固定的本地设置路径。
-    子功能：拒绝链接，写入时按需建立私有目录。不适用条件：不跟随重定向。
-    """
-    for part in (*reversed(folder.parents), folder):
-        try:
-            check_directory(part, missing_ok=not create)
-        except FileNotFoundError:
-            part.mkdir(mode=0o700, exist_ok=True)
-            check_directory(part)
-
-
 def _read(path):
     """功能名：读取设置快照。适用条件：本机普通文件或首次安装。
     子功能：限制长度，核对文件句柄，保留换行和字节序标记。不适用条件：不打印、不缓存副本。
@@ -63,9 +52,9 @@ def _read(path):
     return raw.decode("utf-8")
 
 
-def _profiles(folder):
+def _profiles(folder, *, retiring=None):
     """功能名：避免重复挂载。适用条件：DSH 可能有单独的桌面、网页或命令行设置。
-    子功能：只检查各组合的固定补丁文件。不适用条件：不读取对话、运行日志或自定义程序。
+    子功能：只检查各组合的固定补丁，回退时保留已核实属于其他人格的服务。不适用条件：不读取对话、运行日志或自定义程序。
     """
     profiles = folder / "profiles"
     _directories(profiles)
@@ -73,8 +62,14 @@ def _profiles(folder):
         for profile in profiles.iterdir():
             if profile.is_dir() and profile.name != "node_modules":
                 patch = _read(profile / "cordis.patch.yml")
-                if patch:
+                if not patch:
+                    continue
+                if retiring is None:
                     check_profile(patch)
+                else:
+                    entry = inspect("dsh", patch).entry
+                    if entry is not None:
+                        check(not _same_instance(entry, retiring, tracked=True), "selection")
 
 
 @contextmanager
@@ -95,7 +90,7 @@ def _locked(path):
             lock.unlink()
 
 
-def _save(path, old, new, host):
+def _save(path, old, new, host, *, retiring=None):
     """功能名：保存已校验的助手设置。适用条件：持有本进程的编辑锁。
     子功能：替换前复核快照与组合冲突，替换后回读。不适用条件：不重试覆盖其他编辑者的变化。
     """
@@ -105,7 +100,7 @@ def _save(path, old, new, host):
         """
         if stage == "write:before_replace":
             if host == "dsh":
-                _profiles(path.parent)
+                _profiles(path.parent, retiring=retiring)
             if _read(path) != old:
                 raise FileExistsError("changed")
 
@@ -149,7 +144,8 @@ def _verified(doc, entry, host):
     """
     new = doc.insert(host, entry)
     check_doc = inspect(host, new)
-    if not check_doc.managed or check_doc.entry != entry or check_doc.base != doc.base:
+    if (not check_doc.managed or check_doc.entry != entry or check_doc.base != doc.base
+            or check_doc.approval != doc.approval):
         raise ValueError("cannot verify")
     return new
 
@@ -161,7 +157,8 @@ def _same_instance(entry: dict, root: Path, *, tracked: bool = False) -> bool:
     """
     args = entry.get("args") if isinstance(entry, dict) else None
     if (not isinstance(args, list) or len(args) < 2 or args[-2] != "--instance"
-            or not isinstance(args[-1], str) or args.count("--instance") != 1):
+            or args.count("--instance") != 1 or any(not isinstance(arg, str) or arg.startswith("--instance=")
+                                                    for arg in args)):
         check(not tracked, "selection")
         return False
     other = Path(args[-1])
@@ -175,10 +172,83 @@ def _same_instance(entry: dict, root: Path, *, tracked: bool = False) -> bool:
         return False
 
 
+def _linked(entry,path):
+    """功能名：绑定受管配置位置。适用条件：已由工作台选定本机助手设置。
+    子功能：仅传受管文件的绝对位置供进程重验断开。不适用条件：不把路径交给模型，不接受用户填写路径。
+    """
+    args=entry["args"].copy()
+    pos=-4 if len(args)>=4 and args[-4]=="--dsh-adapter" else -3
+    args[pos:pos]=["--connection-file",str(path)]
+    return dict(entry,args=args)
+
+
+def _without_revision(args):
+    """功能名：核对受管启动参数。适用条件：由灵枢工作台生成的 Codex 连接。
+    子功能：忽略刷新握手用的单一随机版本，保留程序和实例位置。不适用条件：不接受任意额外参数。
+    """
+    if (len(args)>=5 and args[-5]=="--context-version" and args[-3]=="--codex"
+            and len(args[-4])==24 and all(c in "0123456789abcdef" for c in args[-4])):
+        return args[:-5]+args[-3:]
+    return args
+
+
+def codex_key(root):
+    """功能名：确认本地接入位置。适用条件：由持有人显式接入 Codex。
+    子功能：只保留配置位置摘要，限制后续刷新范围。不适用条件：不在实例内记录路径或配置内容。
+    """
+    return sha256(os.fsencode(_location("codex",root))).hexdigest()
+
+
+def refresh_codex(root,key):
+    """功能名：使 Codex 下次聊天更新握手。适用条件：持有人已连接并确认人格或更改暂停状态。
+    子功能：只改受管段的随机版本，严格比对原实例及内容，重读验证。不适用条件：不重启应用、修改自建服务或接管已切换的实例。
+    """
+    try:
+        if not key or key!=codex_key(root):
+            return not key
+        path=_location("codex",root)
+        old=_read(path)
+        doc=inspect("codex",old)
+        if not doc.managed or not _same_instance(doc.entry,root):
+            return True
+        args=_without_revision(doc.entry["args"])
+        if args[-5:]!=["--connection-file",str(path),"--codex","--instance",str(root)]:
+            return False
+        entry=dict(doc.entry,args=args[:-3]+["--context-version",secrets.token_hex(12)]+args[-3:])
+        with _locked(path):
+            _save(path,old,_verified(doc,entry,"codex"),"codex")
+        return True
+    except (OSError,Rejected,RuntimeError,ValueError,RecursionError):
+        return False
+
+
+def linked(path, host, root, *, require_association=False):
+    """功能名：核实存活的受管接入。适用条件：本机服务进程正在交付更新。
+    子功能：对照受管段、宿主位置、实例和本次启动命令，断开或更换服务后停止旧交付。
+    不适用条件：不检查手动启动的第三方服务，不自动修复文件。
+    """
+    if path is None:
+        return not require_association
+    try:
+        if host not in ("dsh","codex") or not path.is_absolute() or path.name!=assistant_targets.FILES[host]:
+            return False
+        _directories(path.parent)
+        raw = _read(path)
+        doc = inspect(host, raw)
+        if require_association and (not doc.approval or not doc.approval.active(raw, path)):
+            return False
+        return (doc.managed and _same_instance(doc.entry,root)
+                and _without_revision(doc.entry["args"])[-len(_without_revision(sys.argv[1:])):]==_without_revision(sys.argv[1:])
+                and Path(doc.entry["command"]).samefile(sys.executable))
+    except (OSError,Rejected,RuntimeError,ValueError,RecursionError):
+        return False
+
+
 def _apply(path, host, action, stamp, root, entry):
     """功能名：决定接入动作。适用条件：已生成当前实例的固定启动参数。
     子功能：区分原有服务、换实例和移动目录，变更须核对当前快照。不适用条件：不接管用户自建服务。
     """
+    entry=_linked(entry,path)
     old = _read(path)
     if host == "dsh":
         _profiles(path.parent)
@@ -187,26 +257,44 @@ def _apply(path, host, action, stamp, root, entry):
         if action != "connect":
             return {"state": "available"}
     elif not doc.managed:
-        return {"state": "existing" if doc.entry == entry else "conflict"}
+        same = doc.entry == entry
+        if host == "codex" and not same:
+            same = doc.entry == json.loads(configuration(root))["mcpServers"]["lingshu"]
+        return {"state": "existing" if same else "conflict"}
     else:
         token = _stamp(str(path), old, entry)
-        state = "ready" if doc.entry == entry else "elsewhere"
+        same=dict(doc.entry,args=_without_revision(doc.entry["args"])) if host=="codex" else doc.entry
+        state = "ready" if same == entry else "elsewhere"
         if state == "elsewhere" and _same_instance(doc.entry, root):
             state = "moved"
         if action in ("connect", "status"):
             if action == "connect" and state == "ready":
                 assistant_targets.track(root, host, path)
-            return dict(state=state, stamp=token)
+            result = dict(state=state, stamp=token)
+            if doc.approval and state == "ready":
+                result["association"] = True
+                if not doc.approval.active(old, path):
+                    result["association_disabled"] = True
+            return result
         if token != stamp or (action == "disconnect") != (state == "ready"):
             return {"state": "changed"}
     if action == "disconnect":
         new = doc.base
         result = {"state": "available"}
     else:
+        if action == "switch" and state == "elsewhere" and doc.approval:
+            from dataclasses import replace
+            doc = replace(doc, approval=None)
         new = _verified(doc, entry, host)
         result = dict(state="ready", stamp=_stamp(str(path), new, entry))
+        if doc.approval:
+            result["association"] = True
+            if not doc.approval.active(new, path):
+                result["association_disabled"] = True
         assistant_targets.track(root, host, path)
-    _save(path, old, new, host)
+    from .persona_binding import changing
+    with changing(path,host,root,replaced=action=="switch" and state=="elsewhere"):
+        _save(path, old, new, host)
     if action == "disconnect":
         assistant_targets.track(root, host, path, forget=True)
     return result
@@ -216,6 +304,7 @@ def _repair_info(default, path, root, entry):
     """功能名：识别可搬回的旧连接。适用条件：默认版是本实例受管连接，独立版尚无连接。
     子功能：绑定两边原文，允许在已写新位置但尚未撤掉旧位置时继续修复。不适用条件：不搬用户自建、被改过或其他人格的连接。
     """
+    entry=_linked(entry,path)
     before, old = _read(default), _read(path)
     source, dest = inspect("dsh", before), inspect("dsh", old)
     if not source.managed or not _same_instance(source.entry, root):
@@ -257,17 +346,19 @@ def _repair(default, path, stamp, root, entry):
     if not info or info[0] != stamp:
         return {"state": "changed"}
     _, before, source, old, dest = info
-    new = _verified(dest, entry, "dsh") if dest.entry is None else old
+    new = _verified(dest, _linked(entry,path), "dsh") if dest.entry is None else old
     assistant_targets.track(root, "dsh", default)
     assistant_targets.track(root, "dsh", path)
-    if new != old:
-        _save(path, old, new, "dsh")
-    try:
-        _save(default, before, source.base, "dsh")
-    except (OSError, ValueError, RecursionError):
-        if new != old and _read(default) != source.base:
-            _save(path, new, old, "dsh")
-        raise
+    from .persona_binding import changing
+    with changing(path,"dsh",root):
+        if new != old:
+            _save(path, old, new, "dsh")
+        try:
+            _save(default, before, source.base, "dsh")
+        except (OSError, ValueError, RecursionError):
+            if new != old and _read(default) != source.base:
+                _save(path, new, old, "dsh")
+            raise
     assistant_targets.track(root, "dsh", default, forget=True)
     return {"state": "ready"}
 
@@ -278,13 +369,15 @@ def _detach(root: Path, path: Path, host: str, identity: list[int] | None, *, ve
     不适用条件：不把手工接入当作可撤销的受管连接，不改其他人格。
     """
     assistant_targets.verify(path, identity, root)
+    if host == "dsh":
+        _profiles(path.parent, retiring=root)
     old = _read(path)
-    if not old or (identity is None and BEGIN not in old and "lingshu" not in old.casefold()):
+    if not old:
         return "absent"
     doc = inspect(host, old)
     if doc.entry is None:
         return "absent"
-    if not _same_instance(doc.entry, root, tracked=identity is not None):
+    if not _same_instance(doc.entry, root, tracked=True):
         return "other"
     if verify_only or not doc.managed:
         return "changed"
@@ -292,21 +385,35 @@ def _detach(root: Path, path: Path, host: str, identity: list[int] | None, *, ve
         assistant_targets.verify(path, identity, root)
         if _read(path) != old or not _same_instance(doc.entry, root):
             return "changed"
-        _save(path, old, doc.base, host)
+        _save(path, old, doc.base, host, retiring=root)
         if _read(path) != doc.base:
             return "changed"
     return "removed"
 
 
-def retire(root: Path) -> dict[str, list[str]]:
+def retire(root: Path, *, missing: list | None = None) -> dict[str, list[str]]:
     """功能名：逐端核对已回退的连接。适用条件：已确认回退且升级实例已冻结。
     子功能：合并本机回执与当前发现的位置，分端记录未完成项，一处占用不妨碍其他助手。
-    不适用条件：不回传目录，不接管手工设置，不能追溯旧安装从未登记且已不可发现的位置。
+    不适用条件：缺失目录仅供本机确认，不接管手工设置，不能追溯从未登记且已不可发现的位置。
     """
     check((root / "v4-frozen.json").is_file(), "selection")
     book = assistant_targets.receipt(root)
     data = transition._read(book) if book else {}
-    report, checked = {}, {}
+    report, checked, lost = {}, {}, {}
+
+    def examine(host, path, identity, *, verify_only):
+        """功能名：复核同一处连接。适用条件：逐端断开或回执前只读复查。
+        子功能：登记位置消失时单列，二次核实时必须仍为同一缺失状态。不适用条件：不猜测搬迁后的路径。
+        """
+        try:
+            state = _detach(root, path, host, identity, verify_only=verify_only)
+        except FileNotFoundError:
+            key = assistant_targets.missing_key(path, identity, root)
+            if not verify_only:
+                lost[host, path] = key
+            return "missing" if lost.get((host, path)) == key else "changed"
+        return "changed" if (host, path) in lost else state
+
     for host in assistant_targets.FILES:
         paths = assistant_targets.registered(data, host)
         states = report[host] = []
@@ -318,7 +425,7 @@ def retire(root: Path) -> dict[str, list[str]]:
             states.append("unavailable")
         for path, identity in paths.items():
             try:
-                states.append(_detach(root, path, host, identity, verify_only=False))
+                states.append(examine(host, path, identity, verify_only=False))
             except FileExistsError:
                 states.append("busy")
             except (ValueError, RecursionError):
@@ -327,16 +434,55 @@ def retire(root: Path) -> dict[str, list[str]]:
                 states.append("unavailable")
     # 后处理的助手可能触发其他程序重写之前的连接。第二遍只查，不再替用户编辑。
     for host, paths in checked.items():
-        if not set(report[host]) <= {"removed", "absent", "other"}:
+        if not set(report[host]) <= {"removed", "absent", "other", "missing"}:
             continue
         try:
             if (not _targets(host, root).keys() <= paths.keys()
-                    or any(_detach(root, path, host, identity, verify_only=True) == "changed"
+                    or any(examine(host, path, identity, verify_only=True) == "changed"
                            for path, identity in paths.items())):
                 report[host].append("changed")
-        except (OSError, ValueError, RuntimeError, ImportError):
+        except (ValueError, RecursionError):
+            report[host].append("changed")
+        except (OSError, RuntimeError, ImportError):
             report[host].append("unavailable")
+    if missing is not None:
+        missing.extend((host, path.parent, key) for (host, path), key in lost.items())
     return report
+
+
+def host_entry(root: Path, host: str) -> dict:
+    """功能名：生成受管连接。适用条件：持有人点选接入或确认迁入旧连接。
+    子功能：统一选择当前程序与宿主适配入口。不适用条件：复用外部传入的启动命令。
+    """
+    check(host in ("dsh", "codex"), "arguments")
+    entry = json.loads(configuration(root))["mcpServers"]["lingshu"]
+    if host == "dsh":
+        adapter = ((Path(sys.executable).parent / "_internal/lingshu/adapters/dsh_chat.mjs")
+                   if getattr(sys, "frozen", False) else Path(__file__).with_name("dsh_chat.mjs")).resolve()
+        check(adapter.is_file() and not adapter.anchor.startswith(("//", "\\\\")), "missing_runtime")
+        entry["args"][-2:-2] = ["--dsh-adapter", adapter.as_uri()]
+    else:
+        entry["args"][-2:-2] = ["--codex"]
+    return entry
+
+
+def _instance_location(root: Path) -> Path:
+    """功能名：核对升级实例的本地别名。
+    适用条件：工作台正在为已激活的快捷升级实例建立受管连接。
+    子功能：同目录直连别名须与激活回执相符，后续登记、命令、锁与聊天归属均使用真实实例位置。
+    不适用条件：不跟随助手目录、跨目录或多级链接，不为一般资料库开放链接入口。
+    """
+    if not root.is_symlink():
+        return root
+    if not root.is_absolute() or ".." in root.parts or root.anchor.startswith(("//", "\\\\")):
+        raise OSError("invalid instance alias")
+    active = root.parent / "instance"
+    if root.readlink() not in (active, Path(active.name)):
+        raise OSError("invalid instance alias")
+    _directories(active)
+    if assistant_targets.receipt(active) is None:
+        raise OSError("unverified instance alias")
+    return active
 
 
 def setup(root: Path, data: dict) -> dict:
@@ -359,8 +505,9 @@ def setup(root: Path, data: dict) -> dict:
         keys.add("stamp")
     check(set(data) == keys, "arguments")
     try:
+        root = _instance_location(root)
         paths = _targets(host, root)
-        entry = json.loads(configuration(root))["mcpServers"]["lingshu"]
+        entry = host_entry(root, host)
         path = next(iter(paths))
         if action == "status":
             if paths[path]:

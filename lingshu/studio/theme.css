@@ -187,6 +187,10 @@ hr {
   color: var(--green);
   padding: 12px;
 }
+.skip:not(:focus) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}
 .skip:focus {
   top: 12px;
 }
@@ -483,7 +487,14 @@ hr {
   height: 34px;
   border-radius: 10px;
 }
+.workspace > div:last-child {
+  min-width: 0;
+}
 .workspace b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 14px;
 }
 .workspace small {

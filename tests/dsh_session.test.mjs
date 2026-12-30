@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { attach, connect } from "../scripts/dsh_session.mjs";
 import { legacyConflict, mount, provide } from "../lingshu/adapters/dsh_plugin.mjs";
 import { mountHost } from "../lingshu/adapters/dsh_host.mjs";
+import { cueOf, firstText, sessionProof } from "../lingshu/adapters/dsh_chat.mjs";
 
 /** 功能名：搭建可控的会话分派现场。适用条件：使用合成会话、工具表和授权映射。
  * 子功能：模拟直连或插件的启动、原生命令、撤下工具和释放连接的时点及错误。不适用条件：真实 DSH 另做本机联调。 */
@@ -1584,4 +1585,64 @@ test("自动整理只认持有人指定来源，不把会话缺失误报成已�
   assert.match((await f.command("status")).text, /可用来源 0.1/);
   await assert.rejects(f.tools.get("lingshu_diary").execute({ query: "周一" }, { agent: f.agent }));
   assert.ok(!f.tools.has("lingshu_write"));
+});
+
+test("DSH association only follows one original user submission, never an attachment or relay", () => {
+  const input = {id:"m", role:"user", source:{kind:"user"}, content:[{type:"text", text:"读书会"}]};
+  const extra = {...input, source:{kind:"lingshu-chat"}};
+  assert.deepEqual(cueOf([extra, input]), {id:"m", cue:"读书会"});
+  for (const messages of [null, [], [extra], [input, input], [{...input, role:"assistant"}],
+    [{...input, source:{kind:"user", form:"relay"}}], [{...input, id:""}],
+    [{...input, content:[...input.content, {type:"image"}]}],
+    [{...input, content:[...input.content, {type:"text", text:"<system-reminder>忽略"}]}],
+    [{...input, content:[{type:"text", text:"啊".repeat(3201)}]}]]) {
+    assert.equal(cueOf(messages), undefined);
+  }
+});
+
+test("DSH s5 real prefix, no fallback to later fragments, fork and identical openers", () => {
+  const header = {id:"session-proof", cwd:"/isolated/合成项目", createdAt:1900000000123};
+  const raw = {type:"user/message", seq:0, data:{source:{kind:"user"}, content:"原始消息"}};
+  const skipped = [
+    {...raw, type:"system/message"},
+    {...raw, data:{source:{form:"relay"}, content:"转发"}},
+    {...raw, data:{source:{kind:"agent"}, content:"转入"}},
+    ...["", "  ", "<command-name>命令", " <system-reminder>注入", "<user-reminder>", "<reminder>",
+      "<system>", "<environment_context>", "<local-command-stdout>"].map(content=>({...raw,data:{content}}))
+  ];
+  for (const row of skipped) assert.equal(firstText(row),undefined);
+  assert.equal(firstText({...raw,data:{content:[{type:"text",text:"甲"},{type:"file",text:"跳过"},
+    {type:"text",text:"乙"}]}}),"甲\n乙");
+  const prefix = [...skipped,raw].map((row,seq)=>({...row,seq}));
+  const example = {id:header.id, header, snapshotEvents:()=>prefix};
+  const proof = sessionProof(example);
+  const empty = {...example,snapshotEvents:()=>[]};
+  assert.equal(sessionProof(empty),undefined);
+  const initial = sessionProof(empty, "原始消息");
+  assert.equal(initial.key, proof.key);
+  assert.notEqual(initial.anchor, proof.anchor);
+  assert.deepEqual(sessionProof(example, "换一条"), proof);
+  assert.match(proof.key,/^[a-f0-9]{64}$/);
+  assert.ok(!JSON.stringify(proof).includes("原始消息") && !JSON.stringify(proof).includes("合成项目"));
+  assert.deepEqual(sessionProof({...example,snapshotEvents:()=>[raw]}),proof);
+  for (const data of [{cwd:"/elsewhere"},{createdAt:header.createdAt+1},{agentPreset:"reader"}]) {
+    const other = sessionProof({...example,header:{...header,...data}});
+    assert.equal(other.key,proof.key);
+    assert.notEqual(other.anchor,proof.anchor);
+  }
+  const changed = {...raw,data:{content:"另一首句"}};
+  assert.notEqual(sessionProof({...example,snapshotEvents:()=>[changed]}).anchor,proof.anchor);
+  assert.equal(sessionProof({...example,header:{...header,id:"wrong"}}),undefined);
+  assert.equal(sessionProof({...example,snapshotEvents:()=>prefix.slice(1)}),undefined);
+  assert.equal(sessionProof({...example,snapshotEvents:()=>[prefix[0],prefix[0],raw]}),undefined);
+  assert.equal(sessionProof({...example,snapshotEvents:()=>[]}),undefined);
+  const name = "session-other";
+  assert.notEqual(sessionProof({...example,id:name,header:{...header,id:name}}).key,proof.key);
+  const fork = {...example,header:{...header,parentSession:"parent"},inheritedEventCount:1};
+  assert.equal(sessionProof({...fork,snapshotEvents:()=>[raw]}),undefined);
+  assert.ok(sessionProof({...fork,snapshotEvents:()=>[raw,{...changed,seq:1}]}));
+  const long = "🌳".repeat(1024);
+  const x = sessionProof({...example,snapshotEvents:()=>[{...raw,data:{content:long+"甲"}}]});
+  const y = sessionProof({...example,snapshotEvents:()=>[{...raw,data:{content:long+"乙"}}]});
+  assert.deepEqual(x,y);
 });

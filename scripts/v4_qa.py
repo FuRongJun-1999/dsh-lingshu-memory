@@ -62,7 +62,7 @@ def qa_command(exe: Path, mode: str) -> list[str]:
     """
     driver = Path(os.environ.get("LINGSHU_QA_DRIVER", ""))
     bundle = Path(exe).resolve(strict=True).parent
-    if (mode not in {"first", "studio", "upgrade"} or not driver.is_absolute()
+    if (mode not in {"first", "studio", "upgrade", "renewal"} or not driver.is_absolute()
             or driver.name != "lingshu-qa.exe" or not driver.is_file()
             or driver.resolve().is_relative_to(bundle)):
         raise ValueError("请先单独构建验收程序，并在测试进程指定 LINGSHU_QA_DRIVER")
@@ -128,29 +128,29 @@ def service_cycle(results, host):
     """
     step = len(results)
     if not step:
-        return "identity", {"task": "交接演练 " + host}
+        return "identity", {}
     if step == 1:
         return "memory_status", {}
     assert results[1]["mode"] == "full"
-    who = results[0]["conversation"]
+    assert "conversation" not in results[0] and results[0]["reason"]=="host"
     title = host + "签收地点"
     if step == 2:
-        return "remember", dict(conversation=who, title=title, content="一号柜台")
+        return "remember", dict(title=title, content="一号柜台",matter="交接演练 "+host)
     assert results[2]["status"] == "saved"
     if step == 3:
-        return "update_memory", dict(conversation=who, target=results[2]["id"], title=title, content="二号柜台")
+        return "update_memory", dict(target=results[2]["id"], title=title, content="二号柜台")
     assert results[3]["status"] == "saved"
     if step == 4:
-        return "recall", dict(conversation=who, query=title)
+        return "recall", dict(query=title)
     assert [item["content"] for item in results[4]["items"]] == ["二号柜台"]
     if step == 5:
-        return "reflect", dict(conversation=who, title="交接前复核", content="先查当前柜台号",
+        return "reflect", dict(title="交接前复核", content="先查当前柜台号",
                                condition="办理交接时", basis=[results[3]["id"]])
     assert results[5]["status"] == "saved"
     if step == 6:
-        return "forget", dict(conversation=who, target=results[3]["id"])
+        return "forget", dict(target=results[3]["id"])
     assert results[6]["status"] == "saved"
     if step == 7:
-        return "recall", dict(conversation=who, query=title)
+        return "recall", dict(query=title)
     assert step == 8 and not results[7]["items"]
     return None, "七项工具均已实调"

@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from ..adapters.activity import ActivityStore
 from ..adapters.navigation import Navigation
+from ..adapters.release import VERSION
 from ..adapters.shared_journal import SharedJournal, SharedWindow
 from ..kernel import Engine, Horizon, Query, Scope, self_view
 from ..kernel.ledger import canonical, change_from, loads, sequence
@@ -160,6 +161,9 @@ class Session:
         self.catalog = self.searches["related"]
         self.clock = clock if clock is not None else lambda: datetime.now(ZONE)
         self._lock = RLock()
+        self._personas = None
+        self._member_name = None
+        self._selected = None
         self._contacts = ContactIndex()
         self._directory_index = CatalogIndex()
         self._shared_window = SharedWindow()
@@ -174,6 +178,8 @@ class Session:
         self.config = uuid4().hex
         if self.persona is not None:
             self.paused, self.enabled, self._settings_revision = self.persona.settings()
+            from ..adapters.notifications import start
+            start(store)
         self._loaded_examples: set[str] = set()
         self._start = self.clock()
         if demo:
@@ -241,9 +247,15 @@ class Session:
             next_phase = next(
                 (p for p in PHASES if "event_" + p not in self._loaded_examples), None
             )
+        label = self._member_name
+        if self.persona is not None and not self.paused and not label:
+            from ..adapters.persona_catalog import active_profile, suggested
+            label = suggested(active_profile(self.store)["prompt"])
         return {
             "config": self.config,
-            **({"persona": True} if self.persona is not None else {}),
+            "release": VERSION,
+            **({"persona": True, "persona_name": label if not self.paused else None}
+               if self.persona is not None else {}),
             "navigation": self.navigation.view(),
             "upgrade_required": not getattr(self.store, "markdown", True),
             "privacy_notice": " ".join(filter(None, (
@@ -255,8 +267,8 @@ class Session:
             "event_example": next_phase,
             "experience": not self.paused and "library" in self.enabled
             and {"retrospect", "nomination"} <= set(self.catalog.readers["library"].kinds),
-            "self_view": not self.paused and "library" in self.enabled
-            and "self_pin" in self.catalog.readers["library"].kinds,
+            "self_view": not self.paused and (self.persona is not None or "library" in self.enabled
+            and "self_pin" in self.catalog.readers["library"].kinds),
             "paused": self.paused,
             "chat_level": self.chat_level,
             "chat_limits": dict(BUDGETS),
@@ -397,6 +409,36 @@ class Session:
             return "unavailable", b""
 
     def request(self, args):
+        """功能名：选择独立人格并把本机工作台请求交给当前会话。
+        适用条件：工作台已核对请求来源，普通请求沿用当前资料库的配置和时间限制。
+        子功能：切换仅接受已登记的人格，重建会话索引与配置版本，其他请求由选中的会话处理。
+        不适用条件：不从练习库或 MCP 切换人格，不接受旧标签页的过期写入。
+        """
+        with self._lock:
+            selected=self._selected or self
+            if type(args) is dict and args.get("op")=="instance" and args.get("command")=="personas":
+                from ..adapters.personas import Directory
+                from ..adapters.instance import open_instance
+                check(self.persona is not None and set(args)=={"op","config","command","input"},"operation")
+                check(args["config"]==selected.config,"stale_settings")
+                if self._personas is None:
+                    self._personas=Directory(self.store, type(self.persona))
+                result=self._personas.request(selected.store,args["input"])
+                if "open" in result:
+                    store=self._personas.get(result["open"])
+                    if result.get("restored"):
+                        store=open_instance(store.path.parent)
+                        if store.scope.owner==self._personas.anchor.scope.owner:
+                            self._personas.anchor=store
+                    self._personas.offers.clear()
+                    label = (None if store.scope.owner == self._personas.anchor.scope.owner
+                             else self._personas.member(store.scope.owner)["name"])
+                    self._selected=Session(store,persona=self._personas.owner_for(store),clock=self.clock)
+                    self._selected._member_name = label
+                return result
+            return selected._request(args)
+
+    def _request(self, args):
         """功能名：按会话设置和时点分派本机请求。
         适用条件：已选择当前资料库和可用部件。
         子功能：检查暂停、配置与时间，换配置时清理旧搜索回执，复盘只受理当前事项。
@@ -449,6 +491,13 @@ class Session:
                 self.config = uuid4().hex
                 self._tickets.clear()
                 return self.summary()
+            if op == "pause_status":
+                check(
+                    self.persona is not None and set(args) == {"op", "config"}
+                    and type(args["config"]) is str,
+                    "request",
+                )
+                return {"paused": self.paused}
             if op == "state" and self.paused:
                 return self.summary()
             if (
@@ -565,7 +614,11 @@ class Session:
                 from ..workflow import run
 
                 check(horizon == Horizon(now, now), "historical")
-                return run(e, args["input"], expected=args["head"], now=now)
+                result=run(e, args["input"], expected=args["head"], now=now)
+                action=args["input"].get("action")
+                if self.persona is not None and action in ("planner","work_tree"):
+                    return self.persona.current_plans(action,result,now)
+                return result
             if op == "find" and args.get("order", "all") != "all":
                 check(
                     horizon == Horizon(now, now, horizon.subject)
@@ -893,6 +946,14 @@ class Session:
             self._tickets.clear()
         return response if response is not None else self._heat_status(view, state)
 
+    def _contact_index(self,horizon,now,history=False):
+        """功能名：选择人物归属。适用条件：当前版、历史回看和非人格工作台。
+        子功能：当前版关系网、目录和筛选使用同一人物归属。不适用条件：历史不提前应用今天的整理。
+        """
+        if self.persona and not history and horizon==Horizon(now,now):
+            return self.persona.contact_index(self._contacts)
+        return self._contacts
+
     def _inspect(self, args, op, e, view, horizon, now, *, heat_options=None):
         """功能名：把当前可见条目和功能状态交给本机页面。
         适用条件：工作台已核对配置、快照与查看时点。
@@ -909,7 +970,7 @@ class Session:
             catalog = Catalog(
                 view,
                 history=args.get("history", False),
-                index=self._contacts,
+                index=self._contact_index(horizon,now,args.get("history")),
                 cache=self._directory_index,
             )
             return {
@@ -919,7 +980,7 @@ class Session:
         if op == "contact_read":
             from ..plugins.contact_actions import read
 
-            return read(view, args["input"], index=self._contacts)
+            return read(view, args["input"], index=self._contact_index(horizon,now))
         if op == "skill":
             method = next(
                 (
@@ -986,7 +1047,7 @@ class Session:
                 Catalog(
                     scoped or view,
                     history=query.history,
-                    index=self._contacts,
+                    index=self._contact_index(horizon,now,query.history),
                     cache=self._directory_index,
                 )
                 if filters is not None
@@ -1205,6 +1266,11 @@ class Session:
         else:
             learned = learn(view)
             followups = {"entries": [], "skills": []}
+        cards=[_card(r,view,review,readable) for r in reversed(view.history)]
+        if self.persona is not None and cards:
+            assignments=self.persona.local("work_index",dict(head=view.head))
+            for card in cards:
+                card["assignment"]=assignments[card["id"]]
         return {
             # 即使生成首页期间跨过午夜，页面时钟与快照仍使用同一次取时。
             **self.summary(instant=now),
@@ -1229,9 +1295,7 @@ class Session:
             "at": str(horizon.valid_at.date()),
             "valid_at": horizon.valid_at.isoformat(),
             "known": str(horizon.known_by.date()),
-            "records": [
-                _card(r, view, review, readable) for r in reversed(view.history)
-            ],
+            "records": cards,
             "skills": [asdict(s) for s in learned],
             "followups": followups,
             "day": _wire(review.day(horizon.valid_at.date())),
