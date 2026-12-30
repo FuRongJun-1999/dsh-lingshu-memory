@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "04ca1e33c3314a31d58ab1b54125264805ba26fee61396ab573646d3ccdf6625",
+    "context_acceptance.json": "e486e0096e9a0e083d74e740916ed5f217aa454e1b0d6da0a505b682541e0ff4",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "b3780d1f2c0a72973e49f900003b7110d837c53c4a2fb78bc5edf0e1f12522aa",
-  "reason": "两轮试用反馈的独立回归。查询范围断言涉及三份测试，新增一份反馈测试。仅更新隔离验收记录的这四份来源摘要，22 项检查、三次演示及原有结论逐值相同。"
+  "previous_sha256": "9c6822e111ced7d0928925506d6f3ef6d8b5f99fcdd72c23e9aef89fd8e11508",
+  "reason": "同步 1.1.0 已发布口径。check_versions 新增随包 README 核对，test_build_refuses_stale_inputs 补 README 版本与宿主反例。仅更新隔离验收记录中该测试的来源摘要，22 项检查、三次演示及原有结论逐值相同。"
 }
