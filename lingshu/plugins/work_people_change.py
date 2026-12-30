@@ -59,7 +59,9 @@ class Changes:
         occasion = data.get("occasion", "explicit")
         check(type(occasion) is str and occasion in OCCASIONS, "person_occasion")
         basis = self.evidence(data, occasion != "explicit")
-        check(occasion != "long_term" or len(basis) >= 2, "person_basis")
+        if occasion == "long_term":
+            check(len(basis) >= 2 and len(set().union(*(self.d.sources(i) for i in basis))) >= 2,
+                  "person_basis")
         change = annotate(self.d.view, self.rid, person)
         i = change.note.id
         self.d.assign(i, data, self.route, default="人物")

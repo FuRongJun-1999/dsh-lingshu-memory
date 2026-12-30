@@ -68,27 +68,29 @@ def candidates(owner, chosen=None):
     log = owner.store.read()
     assigned = routes(owner.store, log)
     with catalog(owner.store) as db:
-        hidden = owner._hidden(view, assigned, Versions.read(db))
+        book = Versions.read(db)
+        hidden = owner._hidden(view, assigned, book)
+        labels = owner.share_labels(view, assigned, book, now)
         rows = []
         for item in chosen if chosen is not None else view.live:
             note = view.live.get(item)
             if (
                 not note
-                or item in hidden
+                or item in hidden or item not in labels
                 or note.role != "normal"
                 or note.part not in PARTS
-                or not short(note.title, 96)
+                or not short(labels[item]["title"], 96)
                 or not usable(view, item, owner.engine.registry.readers)
-                or contains_handle(db, note.title, note.body)
+                or contains_handle(db, note.title, labels[item]["title"], note.body)
             ):
                 continue
             route = assigned[item]
             rows.append(
                 dict(
                     id=item,
-                    title=note.title,
+                    **labels[item],
                     content=note.body,
-                    part=note.part,
+                    part=labels[item]["shared_from"],
                     area=route.area,
                     at=view.editions[item].known.isoformat(),
                     destination="diary" if note.part == "diary" else "library",
@@ -197,5 +199,8 @@ def request(directory, store, data):
             )
         directory.accept("share", value, data)
         # 留在目标库的仅是普通记录，不含源库指针或自动跟随的更新。
-        saved = notes(receiver, copies, "持有人分享的独立副本", personal_copy=True)
+        saved = notes(
+            receiver, copies, "持有人分享的独立副本",
+            labels=[(r["share_label"], r["shared_from"]) for r in rows],
+        )
         return dict(status="copied", count=len(saved), target=dest)

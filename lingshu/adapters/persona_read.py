@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from .identities import Context, chat_code, contains_handle, resolve
 from .instance_data import catalog
+from .persona_materials import RETOLD_COPY
 from ..kernel import Engine, Horizon, Query, Selection
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check, text
@@ -162,14 +163,15 @@ def _source_date(note) -> dict:
     return {"source_date": values[0]} if len(values) == 1 and valid_source_date(values[0]) else {}
 
 
-def _different_titles(view, ids: frozenset[str]) -> frozenset[str]:
+def _different_titles(view, ids: frozenset[str], display=None) -> frozenset[str]:
     """功能名：识别可见材料中的同题不同文。适用条件：已经剔除不可读和正式争议记录。
     子功能：仅比较规范化题名及完整正文，先于数量与字节截断。不适用条件：不推断语义矛盾或泄露其他范围。
     """
     seen, different = {}, set()
     for rid in ids:
         note = view.live[rid]
-        title = note.title.strip().casefold()
+        name = display[rid].get("title", note.title) if display else note.title
+        title = name.strip().casefold()
         if seen.setdefault(title, note.body) != note.body:
             different.add(title)
     return frozenset(different)
@@ -190,6 +192,13 @@ def _own_pending(db, who: Context, query: str) -> bool:
     return False
 
 
+def _raw(note):
+    """功能名：判断是否归入原始材料。适用条件：聊天查阅本库资料。
+    子功能：对转述副本的本地修订仍保留转述分类。不适用条件：该分类不能决定证明是否独立。
+    """
+    return note.root and RETOLD_COPY not in note.tags
+
+
 def _within(store, search, view, assigned, who, cross, channel):
     """功能名：为原始记录与派生材料分别限定候选。适用条件：已重验身份和归属。
     子功能：先做同一份可见性检查，再按版本依据分路，缓存绑定工作、会话、投影与部件集。
@@ -206,7 +215,7 @@ def _within(store, search, view, assigned, who, cross, channel):
             ids = frozenset(k for k, note in view.live.items()
                             if assigned[k].allows(who, cross) and usable(view, k, search.registry.readers)
                             and not contains_handle(db, k, note.source, assigned[k].name, note.title, note.body))
-        derived = frozenset(k for k in ids if not view.live[k].root)
+        derived = frozenset(k for k in ids if not _raw(view.live[k]))
         pools = (ids - derived if derived else ids, derived)
         different = _different_titles(view, ids)
         if cache is not None and assigned is cache.assigned:
@@ -220,7 +229,7 @@ _POLICY = ("只列已保存材料。批准保存不代表核实，incomplete 为
            "转述和猜测不算用户确认，计划不等于完成。按来源核对日期，以明确更正为准，缺证据请说明。")
 
 
-def _entries(search, view, pools, ids, assigned, query, limit, different):
+def _entries(search, view, pools, ids, assigned, query, limit, different, display):
     """功能名：分路检索单人格记忆并标明计划原件。适用条件：已锁定同一投影和可读集合。
     子功能：每路独立计分，先放原始记录。点名核实过的现行条目时优先交付一条精确匹配。
     不适用条件：不从摘要展开未命中或越界的原件，不向模型交付隐藏的依据编号。
@@ -242,11 +251,13 @@ def _entries(search, view, pools, ids, assigned, query, limit, different):
                                 content=note.body, source=note.source,
                                 part="plan" if (note.part, note.kind) == ("library", "goal") else note.part,
                                 occurred=note.occurred.isoformat(), use=hit.use,
-                                channel="raw" if note.root else "derived", origin=note.origin,
+                                channel="raw" if _raw(note) else "derived", origin=note.origin,
                                 basis=sorted(note.references & ids), **_source_date(note)))
             if route.original_job and route.original_job!=route.job:
                 entries[-1].update(creator=route.creator,editor=route.marker())
-            if note.title.strip().casefold() in different:
+            if display:
+                entries[-1].update(display[rid])
+            if entries[-1]["title"].strip().casefold() in different:
                 entries[-1]["needs_check"] = True
     # 部分词面命中的原始记录不能盖住按完整标题点名的现行知识。
     # 只信任内核的核实状态，AI 提炼的同名摘要也不能自行取得这个优先位。
@@ -258,14 +269,16 @@ def _entries(search, view, pools, ids, assigned, query, limit, different):
     return pages, entries
 
 
-def _packet(items, truncated, pending=False):
+def _packet(items, truncated, pending=False, scope=None):
     """功能名：说明单人格材料的用途与缺口。适用条件：已挑选本次交付的整条记录。
     子功能：只用交付内容标记未附依据与预算截断，保持空结果的既有返回格式。
     不适用条件：没有独立证据清单，不能按相关性或条数宣称找全。
     """
+    extra = {"scope": scope} if scope else {}
     if not items and not truncated:
-        return dict(status="pending" if pending else "unknown", items=[], truncated=False)
-    extra = {"pending": True} if pending else {}
+        return dict(status="pending" if pending else "unknown", items=[], truncated=False, **extra)
+    if pending:
+        extra["pending"] = True
     if not items:
         return dict(status="budget", items=[], truncated=True, **extra)
     gaps = ["retrieval_incomplete"]
@@ -284,13 +297,13 @@ def _packet(items, truncated, pending=False):
                 coverage_certified=False, coverage_gaps=gaps, **extra)
 
 
-def _pack(entries, limit, budget, omitted, pending=False):
+def _pack(entries, limit, budget, omitted, pending=False, scope=None):
     """功能名：按最终 JSON 字节数交付整条记录。适用条件：两路已独立排列。
     子功能：先试完整结果，再依次核算正文、元数据、说明、缺口与分隔符，跳过放不下的整条。
     不适用条件：不截断原话，不把每路取件的额度相加作为模型输出预算。
     """
     if not omitted and len(entries) <= limit:
-        packet = _packet(entries, False, pending)
+        packet = _packet(entries, False, pending, scope)
         if len(canonical(packet).encode("utf8")) <= budget:
             return packet
     items = []
@@ -301,17 +314,17 @@ def _pack(entries, limit, budget, omitted, pending=False):
         size = len(canonical(entry).encode("utf8")) + bool(items)
         if used + size > budget:
             continue
-        header = _packet([*items, entry], True, pending)
+        header = _packet([*items, entry], True, pending, scope)
         header["items"] = []
         if len(canonical(header).encode("utf8")) + used + size <= budget:
             items.append(entry)
             used += size
-    return _packet(items, True, pending)
+    return _packet(items, True, pending, scope)
 
 
 def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool = False,
            limit: int = 8, budget: int = 16384, channel: str = "all", hidden=frozenset(),
-           common_only: bool = False) -> dict:
+           common_only: bool = False, project=None, filtered=False) -> dict:
     """功能名：按工作范围查证原文。适用条件：本实例会话与明确的关键词。
     子功能：只按可见题文标明完整字样或仅相关，多部件共用最终限额，交付前重核时间、来源和当前归属。
     不适用条件：未建身份的受管首轮只可查共同原件，不返回候选、已失效的结果或他人会话正文。
@@ -327,7 +340,7 @@ def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool 
         else:
             with catalog(store) as db:
                 who = resolve(db, conversation)
-                pending = _own_pending(db, who, query)
+                pending = not filtered and _own_pending(db, who, query)
         engine.check_active(store.scope)
         search = engine._for_search()
         log = search._load()
@@ -336,11 +349,17 @@ def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool 
         view = search.focus(search.snapshot(Horizon(now, now)), query)
         check(view is not None, "clarify")
         ids, different, pools = _within(store, search, view, assigned, who, cross, channel)
+        rank, display = search, None
         if hidden:
-            ids=ids-hidden
-            pools=tuple(Selection(view,p.ids-hidden) for p in pools if p.ids-hidden)
-            different=_different_titles(view,ids)
-        pages, entries = _entries(search, view, pools, ids, assigned, query, limit, different)
+            ids = ids - hidden
+        if project:
+            rank, display = project(search, view, assigned, who, cross, ids)
+            check(display.keys() <= ids, "scope")
+            ids = frozenset(display)
+        if hidden or project:
+            pools = tuple(Selection(view, p.ids & ids) for p in pools if p.ids & ids)
+            different = _different_titles(view, ids, display)
+        pages, entries = _entries(rank, view, pools, ids, assigned, query, limit, different, display)
         # 旧安装件可能把会话凭据写成了普通原文。保持本机原件不变，整条不交给助手。
         with catalog(store) as db:
             entries = [row for row in entries if not contains_handle(db, canonical(row))]
@@ -349,7 +368,8 @@ def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool 
         for row in entries:
             literal = phrase in row["title"].casefold() or phrase in row["content"].casefold()
             row["match"] = "literal" if literal else "related"
-        packet = _pack(entries, limit, budget, any(page.omitted for page in pages), pending)
+        scope = "common" if common_only else "cross" if cross else "current"
+        packet = _pack(entries, limit, budget, any(page.omitted for page in pages), pending, scope)
         output = packet["items"]
         search._certify(view, pages)
         verified = search._load()

@@ -98,7 +98,7 @@ def index(agenda, allowed, expose=None):
         note = agenda.notes[ident]
         card = agenda.cards[ident]
         if (
-            note.id not in allowed
+            (note.id not in allowed and ident not in agenda.held)
             or card["state"] in CONCLUDED
             or "target" in card["gaps"]
         ):
@@ -115,7 +115,7 @@ def index(agenda, allowed, expose=None):
             day=card["day"],
             time=card["time"],
             due=card["due"],
-            next=card["next"],
+            next=card["next"] if ident not in agenda.held else None,
             reference_only=True,
         )
         if expose is None or expose(row):

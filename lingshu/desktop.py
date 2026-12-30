@@ -9,7 +9,7 @@ import webbrowser
 from pathlib import Path
 from threading import Thread
 
-from .adapters.release import VERSION
+from .adapters.release import VERSION, build_label
 from .adapters import quick_upgrade, renewal, transition
 from .adapters.connection import default_home
 from .adapters.instance import open_instance
@@ -247,7 +247,7 @@ class Launcher:
         _logo(tk, header).pack(side="left")
         self.label(header, "灵枢记忆工作台", 17, bold=True).pack(side="left", padx=12)
         self.label(
-            header, f"{VERSION} 试用", 10, color=GREEN, bg=MINT, padx=10, pady=4
+            header, f"{VERSION} 试用 · {build_label()}", 10, color=GREEN, bg=MINT, padx=10, pady=4
         ).pack(side="right")
 
         self.area = tk.Frame(root, bg=CANVAS)

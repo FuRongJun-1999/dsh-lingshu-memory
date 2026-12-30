@@ -417,7 +417,10 @@ class People:
             and self.d.who is None,
             "arguments",
         )
-        result = self.d.query(params, restrict=set(self.cards))
+        result = self.d.query(params, restrict=set(self.cards), unpaged=True)
+        limit = len(result["items"]) if requested == "local" else requested
+        names = set()
+        ambiguous = False
         items = []
         done = set()
         for card in result["items"]:
@@ -426,6 +429,11 @@ class People:
                 continue
             done.add(i)
             summary = self.d.summary(i)
+            name = normalized(summary["name"])
+            ambiguous |= name in names
+            names.add(name)
+            if len(items) >= limit:
+                continue
             summary.update(
                 label=self.label(i),
                 person_version=self.version(i),
@@ -436,11 +444,11 @@ class People:
                 summary.update(requested=target, **self.details(i, expand))
             items.append(summary)
         result["items"] = items
-        if len(items) > 1 and any(
-            sum(normalized(b["name"]) == normalized(a["name"]) for b in items) > 1
-            for a in items
-        ):
+        result["truncated"] = len(done) > limit
+        if ambiguous:
             result.update(
                 ambiguous=True, hint="有同名人物，请核对备注和卡号后选择。尚未合并。"
             )
+        if result["truncated"]:
+            result["hint"] = result.get("hint", "") + "还有匹配的人物。请用备注缩小范围，或增大 limit（最多 100）。"
         return result

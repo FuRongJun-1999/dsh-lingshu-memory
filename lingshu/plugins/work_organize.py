@@ -131,7 +131,13 @@ class Organizer:
 
         for i, meta in self.book.items("record"):
             if matches(meta) and meta.get("edition", True) is not None:
-                check(i in self.placements, "dependency_unknown")
+                if i not in self.placements:
+                    # 旧分类、过期与撤销产生的归档版仍留在历史，不属于当前批次。
+                    rows = self.d.versions.get(i, ())
+                    check(rows and rows[-1].archived and self.d.known_chain(rows[-1].note.id),
+                          "dependency_unknown")
+                    self.book.pin("archived", i, rows[-1].note.id)
+                    self.book.get("record", i, watch=True)
         ids = {i for i, pos in self.placements.items() if matches(pos)}
         self.book.pin(
             "membership", digest([sorted(group), related]), digest(sorted(ids))
@@ -145,8 +151,11 @@ class Organizer:
         check(type(include) is bool, "arguments")
         d = self.d
         for i in items:
-            check(i in self.placements and d.valid(i), "stale_target")
-        all_items, controls, external = scope(d, items)
+            check(i in self.placements and (d.valid(i, check_matter=False) or bulk and d.changed_basis(i)),
+                  "stale_target")
+        all_items, controls, external = scope(d, items, bulk=bulk)
+        if bulk and any(d.changed_basis(i) for i in all_items | external):
+            self.book.preview.append("部分资料仍引用旧版。归属调整会保留历史，不会让旧依据重新生效。")
         missing = all_items - items
         if missing and not include:
             raise Dependencies([dict(id=i, title=label(d, i)) for i in sorted(missing)])

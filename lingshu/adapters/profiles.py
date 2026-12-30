@@ -8,7 +8,7 @@ import re
 import secrets
 import unicodedata
 
-from ..kernel.ledger import canonical, digest
+from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check, key, text
 from .identities import contains_handle
 from .instance import catalog
@@ -308,6 +308,38 @@ def local(store, command, data, verify):
         )
 
 
+def growth_receipt(db, who, ident, *, book=None):
+    """功能名：核对人格成长回执。适用条件：已验证当前聊天及其工作身份。
+    子功能：只向原提交者返回流程状态。不适用条件：旧提案没有归属凭据，不能凭短署名或猜中的编号认领。
+    """
+    row = db.execute(
+        "SELECT ref FROM decisions WHERE action=?", ("growth.owner." + ident,)
+    ).fetchone()
+    if not row or row[0] != digest([who.sid, who.job, ident]):
+        return dict(status="unknown")
+    item = (book or Versions.read(db)).get("growth", ident)
+    check(item and item["status"] in ("pending", "accepted", "declined"), "integrity")
+    return dict(
+        id=ident, action="reflect", kind="persona", status=item["status"],
+        can_cancel=False, requires_human=True,
+        hint={
+            "pending": "已交给持有人逐句核对。确认前继续沿用当前人格。",
+            "accepted": "持有人已确认过这项建议。当前人格以最新确认的版本为准。",
+            "declined": "持有人已拒绝这项建议。",
+        }[item["status"]],
+    )
+
+
+def _bind(db, action, value):
+    """功能名：登记人格回执索引。适用条件：提案和索引在同一次事务内保存。
+    子功能：保存归属或请求摘要。不适用条件：不留存第二份人格正文和凭据。
+    """
+    db.execute(
+        "INSERT INTO decisions(action,ref,at) VALUES(?,?,?)",
+        (action, value, datetime.now(UTC).isoformat()),
+    )
+
+
 def propose(store, who, data, verify):
     """功能名：生成成长提案。适用条件：原聊天已绑定，具有可分享的有效依据。
     子功能：记录理由、预期影响、完整文本与依据，同一前版同一建议只留一次，明确冲突不得入队。
@@ -329,13 +361,22 @@ def propose(store, who, data, verify):
         and len(set(basis)) == len(basis),
         "basis",
     )
-    check(verify(basis), "stale_basis")
+    request = data.get("request_id")
+    check(request is None or key(request), "request_id")
     prompt = data["content"]
-    result = review(prompt)
-    check(not result["conflicts"], "profile_conflict")
     owner = store.scope.owner
     with catalog(store, write=True) as db:
         check(not contains_handle(db, canonical(data)), "private_value")
+        if request:
+            marker = "retry." + digest([who.sid, request])
+            signature = digest(["reflect", {k: v for k, v in data.items() if k != "request_id"}, who.job])
+            row = db.execute("SELECT ref FROM decisions WHERE action=?", (marker,)).fetchone()
+            if row:
+                saved = loads(row[0])
+                check(saved["signature"] == signature, "request_conflict")
+                return growth_receipt(db, who, saved["rid"])
+        check(verify(basis), "stale_basis")
+        check(not review(prompt)["conflicts"], "profile_conflict")
         book = Versions.read(db)
         active = current(book, owner)
         check(active["confirmed"], "profile_unconfirmed")
@@ -343,6 +384,13 @@ def propose(store, who, data, verify):
         ident = "growth." + digest([active["version"], " ".join(prompt.split())])[:32]
         old = book.get("growth", ident)
         if old:
+            if request:
+                prior = growth_receipt(db, who, ident, book=book)
+                if prior["status"] != "unknown" and all(
+                    old[k] == data[k] for k in ("reason", "impact", "basis")
+                ) and old["prompt"] == prompt:
+                    _bind(db, marker, canonical(dict(rid=ident, signature=signature)))
+                    return prior
             return dict(status="duplicate", hint="这项建议已提交过，不必重复申请。")
         book.put(
             "growth",
@@ -357,9 +405,7 @@ def propose(store, who, data, verify):
             ),
         )
         _save(db, book, who.sid, "proposal", "建议人格成长")
-        return dict(
-            status="pending",
-            id=ident,
-            requires_human=True,
-            hint="已交给持有人逐句核对。确认前继续沿用当前人格。",
-        )
+        _bind(db, "growth.owner." + ident, digest([who.sid, who.job, ident]))
+        if request:
+            _bind(db, marker, canonical(dict(rid=ident, signature=signature)))
+        return growth_receipt(db, who, ident, book=book)

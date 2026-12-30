@@ -207,7 +207,7 @@ def matching(args, root: Path) -> None:
 
         assert call("remember", conversation=first, title=title, content="周三")["status"] == "pending"
         assert owner.pending("")["pending"][0]["chat_code"] == labels[0]
-        assert read(first) == {"status": "pending", "items": [], "truncated": False}
+        assert read(first) == {"status": "pending", "items": [], "truncated": False, "scope": "current"}
         assert read(peer)["status"] == "unknown"
         approve()
         item, = read(peer)["items"]

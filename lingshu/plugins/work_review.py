@@ -71,6 +71,29 @@ def ready(d, i, *, archived=False):
     return True
 
 
+def historical_basis(d, view, note):
+    """功能名：复核历史时点的引用链。适用条件：调用者明确选择生效或知情时刻。
+    子功能：每个原版在当时都有效，今天仍有读权且原始条目未撤回、归档或标为争议。
+    不适用条件：不允许凭历史版本恢复当前已经收回的访问，也不把旧资料包装成现行依据。
+    """
+    pending, seen = list(note.references), set()
+    while pending:
+        rid = pending.pop()
+        if rid in seen:
+            continue
+        seen.add(rid)
+        original = view.live.get(rid)
+        first = d.roots.get(rid)
+        if (not original or not d.allows(rid, d.cross) or first not in d.live
+                or first in d.blocked or first in d.disputed or rid in view.disputes
+                or original.against or original.archive_only or view.editions[rid].archived
+                or d.view.editions[rid].archived or d.inactive(d.placement(first)["matter"])
+                or d.live[first].note.id in d.view.disputes):
+            return False
+        pending.extend(original.references)
+    return True
+
+
 def timeline(d, engine, params):
     """功能名：按发生与登记两个时间点回看。适用条件：已授权的稳定编号或版号。
     子功能：保留旧版来源与修订理由，只按指定时点给出当时内容。不适用条件：不重新授予撤回或封存内容读权。
@@ -127,6 +150,8 @@ def timeline(d, engine, params):
                 part=part(n),
             )
         )
+        if n.references and not d.visible(rid):
+            out["editions"][-1]["basis_current"] = False
         if rid == stamp or before and state == "live":
             check(
                 not row.archived or params.get("include_archived") is True,
@@ -134,7 +159,9 @@ def timeline(d, engine, params):
             )
             check(
                 not n.archive_only
-                and all(k in d.view.live and d.visible(k) for k in n.references),
+                and (historical_basis(d, view, n) if before else
+                     all(d.visible(k) and d.roots[k] in d.live and
+                         not d.inactive(d.placement(d.roots[k])["matter"]) for k in n.references)),
                 "stale_basis",
             )
             out["snapshot"] = dict(
@@ -227,9 +254,12 @@ def review(d, params):
         for i in ids:
             r = d.versions[i][-1]
             n = r.note
-            if n.role != "normal" or not all(
-                d.visible(k) for k in n.references if k not in n.against
-            ):
+            if n.role != "normal":
+                return
+            if kind == "stale_basis":
+                if not d.changed_basis(i, active=True):
+                    return
+            elif not all(d.visible(k) for k in n.references if k not in n.against):
                 return
             info = dict(
                 id=i,
@@ -240,7 +270,9 @@ def review(d, params):
                 author=d.assigned[n.id].marker(),
                 occurred=n.occurred.isoformat(),
             )
-            if target:
+            if kind == "stale_basis":
+                info.update(known=r.known.isoformat(), historical_only=True)
+            elif target:
                 info.update(content=n.body, reference_only=True)
             rows.append(info)
         if phrase and not any(
@@ -278,6 +310,9 @@ def review(d, params):
                 add("conflict", group, "原件有明确反证。核对前不可作为事实。")
             continue
         if n.against:
+            continue
+        if n.references and not d.valid(i):
+            add("stale_basis", [i], "依据已更新。这条记录只供回看，请核对当时原文和最新资料。")
             continue
         if slot.get("reference_for") or not d.valid(i) or n.role != "normal":
             continue

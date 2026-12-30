@@ -1,6 +1,6 @@
 import { esc as h, icon } from './icons.js';
 import { mountMatters } from './matters.js';
-import { mountTasks } from './tasks.js';
+import { mountTasks, states as taskStates } from './tasks.js';
 import { mountPeople } from './people.js';
 import { watchSources } from './conflicts.js';
 import { mountDirectory } from './directory.js';
@@ -21,7 +21,7 @@ const actors = {automatic:'AI 自主', approved:'经批准', edited:'批准前�
 function recent(rows) {
   if (!rows.length) return '<p class="pr-empty">还没有记忆。连接 AI 后试着说「记住，下雨时在一楼大厅见」。</p>';
   return rows.map(row => `<button class="pr-row" data-action="detail" data-id="${h(row.id)}">
-    ${icon(row.part,20)}<span><b>${h(row.title)}</b><small>${row.author && row.origin!==row.job?`原作者 ${h(row.author)} · 修订者 `:''}${h(row.task)} · ${areas[row.area]} · ${actors[row.actor]}</small></span>
+    ${icon(row.part,20)}<span><b>${h(row.title)}</b><small>${row.review_only?'请核对原件 · ':''}${h(row.share_label||taskStates[row.state]||'')}${row.share_label||row.state?' · ':''}${row.author && row.origin!==row.job?`原作者 ${h(row.author)} · 修订者 `:''}${h(row.task)} · ${areas[row.area]} · ${actors[row.actor]}</small></span>
     <time>${h(new Date(row.time).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}))}</time>
     ${icon('right',16)}</button>`).join('');
 }
@@ -745,7 +745,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
       <div class="pr-stats">${[['全部记忆',records.length,'atlas'],['工作身份',jobs.size,'identities'],['待我批准',pending.length,'inbox']].map(([name,n,id])=>
         `<button data-action="view" data-id="${id}"><span>${name} ${icon('right',15)}</span><b>${n}</b></button>`).join('')}</div>
       <div class="pr-bar"><h2>最近记忆</h2><button class="btn" data-action="reload">${icon('refresh')}刷新</button></div>
-      ${recent(records.slice(0,10))}`;
+      ${recent(records.filter(r=>!r.review_only).slice(0,10))}`;
     void bindAssistants(root, request, active, false);
     void profileHint(root, request, active);
     watchSources(root,request,active,load);

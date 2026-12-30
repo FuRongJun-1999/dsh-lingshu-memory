@@ -271,7 +271,7 @@ class SessionSafetyTests(TestCase):
         """
         self.post()
         query = dict(conversation=self.one, query="种植")
-        self.assertEqual(self.host.agent("recall", query), dict(status="pending", items=[], truncated=False))
+        self.assertEqual(self.host.agent("recall", query), dict(status="pending", items=[], truncated=False, scope="current"))
         self.assertEqual(self.host.agent("recall", dict(query, conversation=self.two, cross=True))["status"], "unknown")
         self.desk.batch(self.desk.dashboard()["pending"], True)
         item, = self.host.agent("recall", query)["items"]

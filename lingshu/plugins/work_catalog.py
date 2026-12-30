@@ -7,7 +7,7 @@ import unicodedata
 
 from ..kernel.ledger import digest
 from ..kernel.model import check, key, text
-from . import work_sources
+from . import work_sources, work_sharing
 from .contact_records import NETWORK_KINDS, Person, Relation, records
 
 
@@ -98,12 +98,12 @@ class Directory:
         """
         return (*self.live, *self.people, *self.links, *self.supplement)
 
-    def valid(self, item):
+    def valid(self, item, *, check_matter=True):
         """功能名：核对当前材料可用性。适用条件：调用者已确定稳定编号。
         子功能：核对版本状态、可见来源和受限依赖。不适用条件：不据此宣称资料事实正确。
         """
         return item not in self.blocked and (
-            self.visible(self.live[item].note.id)
+            self.visible(self.live[item].note.id, check_matter=check_matter)
             if item in self.live
             else item in self.people or item in self.links or item in self.supplement
         )
@@ -113,7 +113,8 @@ class Directory:
         子功能：取得原件或控制记录的准确现行版本。不适用条件：不推断未保存版本。
         """
         row = self.live.get(item) or self.facets.get(item)
-        check(row and self.valid(item), "stale_target")
+        # 归档与恢复核对结构版本时，上游事项可能正由本次操作临时切换。
+        check(row and (self.valid(item, check_matter=False) or self.changed_basis(item)), "stale_target")
         return row.note.id
 
     def lineage(self, ident):
@@ -175,7 +176,70 @@ class Directory:
         route = self.assigned.get(rid)
         return bool(route and (not self.who or route.allows(self.who, cross)))
 
-    def visible(self, rid):
+    def known_chain(self, rid):
+        """功能名：确认旧依据仍能定位。适用条件：处理历史修复或待核对义务。
+        子功能：按准确版号遍历有读权的历史，缺件、受限或不透明时返回空集。
+        不适用条件：这只证明能定位，不能据此交付旧正文、认定事实或完成任务。
+        """
+        seen, todo = set(), [rid]
+        while todo:
+            k = todo.pop()
+            if k in seen:
+                continue
+            root = self.roots.get(k)
+            row = self.view.editions.get(k)
+            if (root not in self.versions or not row or not self.allows(k, self.cross)
+                    or root in self.blocked or root in self.opaque or row.note.archive_only):
+                return set()
+            seen.add(k)
+            todo.extend(row.note.references)
+        return seen
+
+    def changed_basis(self, item, *, active=False):
+        """功能名：区分有据可查的历史引用和不明依赖。适用条件：仅清点归属、归档或提示复查。
+        子功能：旧版有明确后继，关联仍在授权范围且原件未撤回。不适用条件：不能用旧版证明任务、替代新事实或解开争议。
+        """
+        row = self.live.get(item)
+        if not row or not row.note.references:
+            return False
+        chain = self.known_chain(row.note.id)
+        changed = False
+        for k in chain:
+            root = self.roots[k]
+            if (root not in self.live or root in self.disputed or self.view.editions[k].archived
+                    or k in self.view.disputes or self.live[root].note.id in self.view.disputes
+                    or self.view.editions[k].note.against
+                    or active and self.inactive(self.placement(root)["matter"])):
+                return False
+            changed |= self.live[root].note.id != k
+        return changed
+
+    def sources(self, rid, *, independent=False):
+        """功能名：归集最终原始来源。适用条件：引用有效的现行资料。
+        子功能：穿过多层提炼和拆分，按原始来源去重。结案证明不能只来自计划和承诺。
+        不适用条件：不判断原文的真假或两次描述是否是同一件现实事件。
+        """
+        if not self.visible(rid):
+            return set()
+        found, visited, pending = set(), set(), [rid]
+        while pending:
+            k = pending.pop()
+            if k in visited:
+                continue
+            visited.add(k)
+            note = self.view.live[k]
+            if note.references:
+                pending.extend(note.references)
+                continue
+            if independent and (
+                note.kind in ("goal", "promise", "agreement")
+                or work_sharing.secondary(note)
+            ):
+                continue
+            found.add(note.source)
+        return found
+
+    def visible(self, rid, *, check_matter=True):
         """功能名：核对引用当前可用。适用条件：依据要交给本次读者。
         子功能：剔除归档、争议、失效与受限来源及其派生结果。不适用条件：不作事实核准。
         """
@@ -197,6 +261,15 @@ class Directory:
                 or i in self.view.disputes
             ):
                 return False
+            if check_matter and i != rid:
+                root = self.roots.get(i)
+                # 当前范围可见的共同提炼可能引用另一项工作的原件。仍检查原件的现时效力，
+                # 但不能因未请求跨查而隐藏已批准的提炼，也不能把依据编号交付给该聊天。
+                if root is None or not self.allows(root):
+                    return False
+                place = self.book.get("record", root)
+                if place and (place["matter"] not in self.matters or self.inactive(place["matter"])):
+                    return False
             queue.extend(note.references)
         return True
 
@@ -488,6 +561,7 @@ class Directory:
             occurred=n.occurred.isoformat(),
             editor=self.assigned[n.id].marker(),
             source=n.source,
+            **work_sharing.receipt(n),
         )
 
     def versions_of(self, item):
@@ -532,7 +606,31 @@ class Directory:
         ]
         return dict(status="found", id=item, revisions=rows, editions=history)
 
-    def query(self, data, *, restrict=None):
+    def find_matter(self, value, *, archived=False):
+        """功能名：限定查阅事项。适用条件：正文、目录或任务查询。
+        子功能：使用现行编号、名称或可见别名，显式查归档时允许按旧事项定位。不适用条件：不创建事项，不从同名猜测。
+        """
+        if value is None:
+            return None
+        check(type(value) is str, "matter_missing")
+        if value in self.matters:
+            return value
+        matches = self.matches(value, self.who.sid if self.who else None)
+        check(len(matches) <= 1, "matter_ambiguous")
+        check(matches, "matter_missing")
+        check(archived or not self.inactive(matches[0]), "matter_archived")
+        return matches[0]
+
+    def in_range(self, doc, main, children):
+        """功能名：判断现行主事项及关联。适用条件：已检查可见范围。
+        子功能：直接所属、关联和按需包含下级共用同一口径。不适用条件：不凭历史事件名判断。
+        """
+        return not main or any(
+            main in (self.lineage(i) if children else [i])
+            for i in (doc["matter"], *doc["related"])
+        )
+
+    def query(self, data, *, restrict=None, obligations=(), unpaged=False):
         """功能名：查事项、原件目录或修订。适用条件：显式按编号、事项或类型调阅。
         子功能：关联入口去重，读到固定数量后标记截断。不适用条件：不把目录结果当作事实或授权凭据。
         """
@@ -557,6 +655,7 @@ class Directory:
         archived = data.get("include_archived", False)
         children = data.get("descendants", False)
         check(type(archived) is bool and type(children) is bool, "arguments")
+        check(not children or data.get("matter"), "arguments")
         author = data.get("author")
         check(author is None or text(author, 32), "arguments")
         if kind == "history":
@@ -576,7 +675,7 @@ class Directory:
         )
         items = []
         if kind == "matters":
-            check(author is None, "arguments")
+            check(author is None and "matter" not in data, "arguments")
             for ident, row in self.matters.items():
                 if target and target != ident:
                     continue
@@ -595,17 +694,13 @@ class Directory:
                 )
         else:
             check(kind in ("records", "people", "plans"), "arguments")
-            main = data.get("matter")
-            if main is not None:
-                check(type(main) is str, "matter_missing")
-                if main not in self.matters:
-                    main = self.lookup(main, private=self.who.sid if self.who else None)
+            main = self.find_matter(data.get("matter"), archived=archived)
             for item in self.all_items():
                 if restrict is not None and item not in restrict:
                     continue
                 if target and self.roots.get(target, target) != item:
                     continue
-                if not self.valid(item):
+                if not self.valid(item) and not (kind == "plans" and item in obligations):
                     continue
                 doc = self.summary(item)
                 if doc.get("reference_for") and not target:
@@ -626,11 +721,13 @@ class Directory:
                     continue
                 if not archived and self.inactive(doc["matter"]):
                     continue
-                if main and not any(
-                    main in (self.lineage(i) if children else [i])
-                    for i in (doc["matter"], *doc["related"])
-                ):
+                if not self.in_range(doc, main, children):
                     continue
+                if kind == "records":
+                    doc["record_id"] = item
+                    doc["matter_name"] = self.matters[doc["matter"]]["name"]
+                    if self.inactive(doc["matter"]):
+                        doc["archived"] = True
                 items.append(doc)
         if phrase:
             items = [
@@ -640,9 +737,11 @@ class Directory:
                     phrase.casefold() in str(r.get(k, "")).casefold()
                     for k in ("title", "name", "caption", "aliases")
                 )
+                or kind == "records" and r["id"] in self.live
+                and phrase.casefold() in self.live[r["id"]].note.body.casefold()
             ]
         return dict(
             status="found" if items else "unknown",
-            items=items[:limit],
-            truncated=len(items) > limit,
+            items=items if unpaged else items[:limit],
+            truncated=not unpaged and len(items) > limit,
         )

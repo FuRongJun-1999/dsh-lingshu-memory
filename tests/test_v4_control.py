@@ -143,7 +143,9 @@ class ControlTests(TestCase):
         self.assertEqual(hidden["items"][0]["basis"], [])
         self.assertNotIn(rid, canonical(hidden))
         self.assertNotIn(private, canonical(hidden))
-        self.assertEqual(self.host.agent("recall", dict(query, conversation=other, cross=True)), after)
+        self.assertEqual(after["scope"], "current")
+        self.assertEqual(self.host.agent("recall", dict(query, conversation=other, cross=True)),
+                         dict(after, scope="cross"))
         size = len(canonical(both).encode())
         for budget in (256, 512, size - 1, size, 65536):
             result = self.host.agent("recall", dict(query, limit=2, budget=budget))
@@ -310,9 +312,9 @@ class ControlTests(TestCase):
         self.host.agent("remember", dict(conversation=other, title="验收口令", content="隐含甲", area="session"))
         self.host.agent("remember", dict(conversation=other, title="验收口令", content="丁" * 600))
         ask = dict(conversation=self.who, query="验收口令")
-        self.assertEqual(self.host.agent("recall", ask), dict(status="unknown", items=[], truncated=False))
+        self.assertEqual(self.host.agent("recall", ask), dict(status="unknown", items=[], truncated=False, scope="current"))
         self.assertEqual(self.host.agent("recall", dict(ask, cross=True, budget=256)),
-                         dict(status="budget", items=[], truncated=True))
+                         dict(status="budget", items=[], truncated=True, scope="cross"))
         returned = self.host.agent("recall", dict(ask, cross=True))
         self.assertEqual([r["content"] for r in returned["items"]], ["丁" * 600])
 

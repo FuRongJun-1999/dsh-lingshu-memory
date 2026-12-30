@@ -8,16 +8,7 @@ from . import planner, planning_rules as rules
 from .catalog_records import decode
 from .work_view import Tree
 
-STATES = {
-    "todo": "待办",
-    "active": "进行中",
-    "waiting": "等待中",
-    "blocked": "受阻",
-    "paused": "暂停",
-    "review": "待验收",
-    "done": "已完成",
-    "cancelled": "已取消",
-}
+STATES = rules.TASK_STATES
 CONCLUDED = {"done", "cancelled"}
 APPROVED = {"passed", "matched"}
 REFS = ("evidence", "deliverables", "tests")
@@ -123,6 +114,14 @@ def visible(d, ident):
     )
 
 
+def proof(d, ident):
+    """功能名：核对可用的结案证据。适用条件：展示当前状态与提交进度。
+    子功能：同时排除计划本身、只引用待办的摘要和归档链。不适用条件：不代替独立量化验收。
+    """
+    return (visible(d, ident) and d.view.live[ident].kind not in ("goal", "promise", "agreement")
+            and bool(d.sources(ident, independent=True)))
+
+
 def condition(schedule, parent, dependencies, evidence, work=None):
     """功能名：绑定任务验收条件。适用条件：已有排期及业务约束。
     子功能：包括依据、分工、前置任务和排期对照版。不适用条件：调整象限或上报数量不会改写证据。
@@ -142,12 +141,20 @@ class Agenda:
         self.now = now
         self.native = planner.Board(d.view)
         self.trees = {}
+        # 拆出的任务有独立进度。来源换版影响可信程度，不能据此删除未解除的义务。
+        self.held = {
+            i for i, row in d.live.items()
+            if row.note.kind == "goal" and row.note.id.startswith("piece.")
+            and not d.valid(i) and d.book.get("task", i)
+            and d.placement(i).get("basis_edition") in row.note.references
+            and d.known_chain(row.note.id)
+        }
         self.notes = {
             i: r.note
             for i, r in d.live.items()
             if r.note.id in self.native.notes
             and (r.note.kind != "event" or r.note.id in self.native.plans)
-            and d.valid(i)
+            and (i in self.held or d.valid(i))
             and (
                 r.note.id not in self.native.plans
                 or self.control(self.native.plans[r.note.id][0].note.id)
@@ -156,6 +163,7 @@ class Agenda:
         self.active = {
             i for i in self.notes if not d.inactive(d.placement(i)["matter"])
         }
+        self.unresolved = self._other_children()
         self.cards = {i: self._card(i, n) for i, n in self.notes.items()}
         self.children = {}
         for i in self.active:
@@ -163,6 +171,27 @@ class Agenda:
             if parent:
                 self.children.setdefault(parent, []).append(i)
         self._evaluate()
+
+    def _other_children(self):
+        """功能名：核对不在当前列表里的子任务。适用条件：有上下级的同实例任务。
+        子功能：只向当前视图返回受阻父项的集合，不交付别的聊天的名称、编号或数量。
+        不适用条件：不能借此扩大检索范围或修改子项。
+        """
+        d = self.d
+        missing = [(d.roots.get(child), d.roots.get(parent))
+                   for child, parent in self.native.parents.items()
+                   if d.roots.get(parent) in self.active and d.roots.get(child) not in self.active]
+        if not missing:
+            return set()
+        if d.who is None:
+            # 只有仍存在但缺乏可用依据的子项需要阻断。已撤回、归档的计划不在原生日历里。
+            return {parent for child, parent in missing if child in d.live
+                    and (self.book.get("task", child) or {}).get("detail", {}).get("state") != "cancelled"}
+        from .work_catalog import Directory
+
+        full = Agenda(Directory(d.view, d.assigned, None, self.book), self.now)
+        return {parent for child, parent in missing
+                if parent in full.unresolved or (child in full.active and full.cards[child]["state"] not in CONCLUDED)}
 
     def tree(self, event):
         """功能名：取得既有工作现场。适用条件：已定位目标的原始事件。
@@ -178,6 +207,27 @@ class Agenda:
         """
         return not ident or self.d.roots.get(ident) in self.d.facets
 
+    def measured(self, ident, report, refs):
+        """功能名：绑定实测单与实际交付版本。适用条件：任务声明了独立验收。
+        子功能：按同一实测单的首次结案记录核对完整依据集合，换件后改回也要重验。兼容没有新字段的老任务。
+        不适用条件：优先级变化不使实测失效，不处理普通任务。
+        """
+        plan = self.native.plans.get(self.notes[ident].id)
+        saved = self.native.reports.get(plan[2].note.id) if plan else None
+        if not saved or saved[0].note.id != report:
+            return False
+        if any(self.d.view.editions[k].revision > saved[0].revision for ids in refs.values() for k in ids):
+            return False
+        expected = {key: set(refs[key]) for key in REFS}
+        bound = False
+        for row in self.book.history.get(("task", ident), ()):
+            values = row["values"]
+            if values.get("review") == report:
+                bound = True
+            if bound and any(set(values["detail"].get(key, [])) != expected[key] for key in REFS):
+                return False
+        return True
+
     def _card(self, i, n):
         """功能名：恢复一项计划的当前状态。适用条件：原件和任务均可见。
         子功能：从实际日历读出负责人、上级、日期、要求、独立验收，分开保留目标与进度。不适用条件：不能将登记或处理勾选视作通过。
@@ -191,6 +241,11 @@ class Agenda:
         settings = dict(calendar["settings"])
         parent = d.roots.get(settings["parent"])
         gaps = set(calendar["gaps"])
+        if i in self.held:
+            gaps.discard("target")
+            gaps.add("source")
+        if i in self.unresolved:
+            gaps.add("depends")
         if parent not in self.active:
             if settings["parent"]:
                 gaps.add("parent")
@@ -207,7 +262,7 @@ class Agenda:
             report = None
         plan = data.get("detail", {})
         state = plan.get("state", "review" if settings["handled"] else "todo")
-        refs = {k: [v for v in plan.get(k, []) if visible(d, v)] for k in REFS}
+        refs = {k: [v for v in plan.get(k, []) if proof(d, v)] for k in REFS}
         missing = any(len(refs[k]) != len(plan.get(k, [])) for k in REFS)
         deps = [x for x in plan.get("depends", []) if x in self.active]
         if len(deps) != len(plan.get("depends", [])):
@@ -246,12 +301,18 @@ class Agenda:
                             gaps.add("assignment")
                 else:
                     gaps.add("brief")
+        if data.get("next_cleared") or ("next" not in plan and any(
+                "next" in r["values"]["detail"] for r in self.book.history.get(("task", i), ()))):
+            text["next"] = None
         if not data and text.get("wait") and not settings["handled"]:
             state = "waiting"
         assessment_required = bool(spec or data.get("requires_check"))
         if assessment_required and not spec:
             gaps.add("check")
             result = "blocked"
+        if assessment_required and report and result in APPROVED and not self.measured(i, report, refs):
+            gaps.add("changed")
+            result = "awaiting"
         current = condition(anchor, parent, deps, refs, brief)
         if state == "done" and (
             not settings["handled"]
@@ -288,7 +349,7 @@ class Agenda:
             assessment=result,
             check=spec,
             review_id=report,
-            measurement=calendar["result"] if report else None,
+            measurement=calendar["result"] if report and result != "awaiting" else None,
             handled=settings["handled"],
             depends=deps,
             needs=needs,
@@ -307,6 +368,8 @@ class Agenda:
         """
         for i, card in self.cards.items():
             card["children"] = sorted(self.children.get(i, []))
+            if i in self.held and card["state"] != "cancelled":
+                card["state"] = "review"
             if card["state"] != "done":
                 continue
             if (
@@ -417,7 +480,7 @@ class Agenda:
         """功能名：组合可见任务列表。适用条件：日历或会话按需检索。
         子功能：只对单项请求附带详细进度，保留原件编号和事项路径。不适用条件：不根据标题推断状态或披露私有事项。
         """
-        result = self.d.query(params, restrict=self.cards)
+        result = self.d.query(params, restrict=self.cards, obligations=self.held)
         cards = []
         for item in result["items"]:
             ident = item["id"]
@@ -429,7 +492,7 @@ class Agenda:
                 data.update(
                     history=self.timeline(ident),
                     schedule_history=self.schedule_history(ident),
-                    content=self.notes[ident].body,
+                    content=self.notes[ident].body if ident not in self.held else "",
                 )
             cards.append(data)
         return dict(

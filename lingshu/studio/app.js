@@ -1,3 +1,4 @@
+import { states as taskStates } from './tasks.js';
 import { openShare } from './share.js';
 import { layoutRail } from './desk.js';
 import { mountPersona, personaPages, watchApprovals } from './persona.js';
@@ -170,6 +171,9 @@ const areaNames={common:'人格共同',work:'工作范围',session:'本会话'};
 // 不适用条件：不从事项名、搜索词或正在使用的聊天推断归属。
 function scopeLabel(record, detail=false) {
   const info=byId.get(record.id)?.assignment;
+  const now=currentInfo(record);
+  const state=!now.share_label && taskStates[now.state];
+  const original=detail&&now.original_title?now.original_title:'';
   if (!info) return '';
   const name=info.author||info.name;
   const editor=info.actor==='local' && info.job!=='desktop'?'本机人工':
@@ -177,8 +181,16 @@ function scopeLabel(record, detail=false) {
   const label=areaNames[info.area]||'范围待核对';
   return `<small class="v4-belongs" data-area="${h(info.area)}">
     ${tag(label,info.area==='session'?'violet':'')}
+    ${state?tag(state):''}
+    ${now.share_label?tag(now.share_label):''}
+    ${original?`<span>原题　${h(original)}</span>`:''}
     <span>${detail?'工作身份　':''}${h(name)}${editor?` · ${h(editor)} 修订`:''}</span>
   </small>`;
+}
+/** 功能名：核对当前题目与事项。适用条件：单人格工作台显示当前原件。
+ * 子功能：使用后端校验过的当前版本字段。不适用条件：历史浏览仍展示原题和原事项。 */
+function currentInfo(r) {
+  return history || isPast() ? {} : byId.get(r.id)?.current_info || {};
 }
 /** 功能名：绘制记录列表项。适用条件：卡片已进入本次列表。
  * 子功能：合并类型、标题、时间与状态，可读时才显示角色标记。不适用条件：不在列表内自动展开全文。 */
@@ -186,7 +198,7 @@ const row = (
   r,
   sub = '',
 ) => `<button class="record" data-action="detail" data-id="${h(r.id)}">${tile(r.part, r.role === 'personal' ? 'heart' : r.kind === 'promise' ? 'duty' : r.part)}
-  <span class="grow"><strong>${h(r.title)}</strong><small>${h(sub || [partName(r), r.event, pretty(r.time) + ' ' + clock(r.time)].join(' · '))}</small>${scopeLabel(r)}</span>
+  <span class="grow"><strong>${h(currentInfo(r).title||r.title)}</strong><small>${h(sub || [partName(r), currentInfo(r).matter_name||r.event, pretty(r.time) + ' ' + clock(r.time)].join(' · '))}</small>${scopeLabel(r)}</span>
   ${rankTag(r.usage)}${r.readable && marks[r.role] ? tag(marks[r.role], r.role === 'duty' ? 'amber' : 'violet') : stateTag(r)}${i('right', 15)}</button>`;
 
 /** 功能名：展示短时提示。适用条件：当前页面或侧栏已有提示区。子功能：覆盖上一条文字并重设计时。不适用条件：不把文字解释成页面代码。 */
@@ -282,7 +294,11 @@ function renderRail() {
      .join(
        '',
      )}${data.life ? nav('life') : ''}${data.network ? nav('network') : ''}</nav>
-   <div class="rail-foot">${nav('plugin')}<div class="workspace">${tile('local', data.demo ? 'spark' : 'lock')}<div><b>${h(data.demo ? '示例空间' : data.scope.project)}</b><small>${data.paused ? '记忆已暂停' : data.demo ? '合成数据 · 仅本次' : '本地文件 · ' + h(data.scope.owner)}</small></div></div></div>`;
+   <div class="rail-foot">${nav('plugin')}
+    <details class="about-build"><summary>关于灵枢 · ${h(data.release)}</summary>
+      <b>${h(data.build_label)}</b>
+      <p>反馈时请带上版本和构建信息。请用虚构例子，不要附上个人资料或连接信息。</p>
+    </details><div class="workspace">${tile('local', data.demo ? 'spark' : 'lock')}<div><b>${h(data.demo ? '示例空间' : data.scope.project)}</b><small>${data.paused ? '记忆已暂停' : data.demo ? '合成数据 · 仅本次' : '本地文件 · ' + h(data.scope.owner)}</small></div></div></div>`;
   const current = data;
   layoutRail(data.navigation, !data.persona && ['atlas','working'].includes(page) && !data.paused && !isPast(), async (mode, expected) => {
     try {
@@ -903,7 +919,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
   const canVerify = data.persona && !data.paused && canEdit && !r.archive_only &&
     !r.complete && r.use === 'incomplete' && !r.objections.length && !r.against.length &&
     r.role==='normal' && ['message','event','claim','profile'].includes(r.kind) &&
-    !r.tags.includes('自我') && ['observed','stated'].includes(r.origin) &&
+    !r.tags.includes('自我') && !r.tags.includes('转述副本') && ['observed','stated'].includes(r.origin) &&
     !['conflict','refuted'].includes(r.belief) && !recallResult?.flags?.[id]?.dispute && !r.paths.length;
   const writable = !data.upgrade_required && !isPast() && (page !== 'map' || live);
   showPanel(
@@ -912,10 +928,10 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
       trail.length > 1 ? mini('back', 'left', '上一条记忆') : '',
     ) +
       `<div class="panel-body"><div class="cluster">${stateTag(candidate ? { ...r, use: 'candidate' } : r)}${tag(r.archive_only ? '旧库摘录 · 内容未核实' : origins[r.origin])}${r.role !== 'normal' ? tag(marks[r.role], 'violet') : ''}</div>
- <h1>${h(r.title)}</h1>
+ <h1>${h(currentInfo(r).title||r.title)}</h1>
  ${scopeLabel(r,true)}
  ${data.persona && !data.paused && writable && offerTools && (r.readable || r.use==='incomplete') && r.role==='normal' && !r.archive_only && !r.against.length && !r.objections.length && ['diary','library','contacts','plan','self'].includes(r.part) ? btn('share-original','分享独立副本','paper','subtle',id) : ''}
- <div class="cluster"><small>${h(r.event)}　·　第 ${r.revision} 批</small>${offerTools && page !== 'atlas' ? btn('locate', '在全景中定位', 'atlas', 'subtle', id) : ''}</div>
+ <div class="cluster"><small>${h(currentInfo(r).matter_name||r.event)}　·　第 ${r.revision} 批</small>${offerTools && page !== 'atlas' ? btn('locate', '在全景中定位', 'atlas', 'subtle', id) : ''}</div>
  ${exceptionLabel(r, jump, records)}
  ${candidate ? `<p class="caution">${h(ui.recall.weak)}</p>` : ''}
  ${data.events && writable && offerTools && r.readable && ['event','message','goal','promise','agreement','claim'].includes(r.kind) ? btn('event-item','事件关系','events','subtle',id) : ''}

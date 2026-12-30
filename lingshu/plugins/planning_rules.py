@@ -14,6 +14,16 @@ KINDS = {
     "promise": "contacts",
     "agreement": "contacts",
 }
+TASK_STATES = {
+    "todo": "待办",
+    "active": "进行中",
+    "waiting": "等待中",
+    "blocked": "受阻",
+    "paused": "暂停",
+    "review": "待验收",
+    "done": "已完成",
+    "cancelled": "已取消",
+}
 UNITS = (
     "件",
     "份",
