@@ -10,7 +10,7 @@ from ..kernel.model import check, key, parse_time, text
 from .work_catalog import Directory, strings
 from .work_sources import self_pins
 from .work_review import NAMES, TYPES, part
-from . import work_progress, work_tasks, planning_rules
+from . import work_progress, work_tasks, planning_rules, work_sharing
 
 REVISE = ("correct", "change")
 ARRANGE = (
@@ -70,10 +70,16 @@ def incoming(d, items):
         for i in parents:
             if i in d.versions and d.versions[i][-1].archived:
                 continue
-            check(
-                i not in d.blocked and (i in d.live and d.valid(i) or i in d.facets),
-                "dependency_unknown",
-            )
+            if i in d.live and not d.valid(i):
+                # 仍能确认每一版、且有读权的过时引用需要复核，不能拿它替换或删除未知依赖。
+                linked = d.live[i].note
+                check(linked.references and d.known_chain(linked.id) and i not in d.disputed,
+                      "dependency_unknown")
+                message = "有引用仍指向旧版。保留原有依据和历史，需要重新核对。"
+                if message not in d.book.preview:
+                    d.book.preview.append(message)
+            else:
+                check(i not in d.blocked and (i in d.live or i in d.facets), "dependency_unknown")
             results.add(i)
         seen.update(parents)
     return results
@@ -118,6 +124,8 @@ def describe(d, items):
             + "、".join(k + " " + str(v) + " 项" for k, v in grouped.items())
             + "。原来的核对结果不会自动移到新内容上。"
         )
+        if "任务" in grouped:
+            d.book.preview.append("来源变化后，相关任务可能需要重新核对。未处理的子任务仍会阻止上级和后续任务结案。")
 
 
 class Revision:
@@ -156,8 +164,11 @@ class Revision:
             and not n.archive_only
             and n.kind in ("claim", "message", "event", "profile", "goal")
             and "自我" not in n.tags
-            and n.root
-            and n.origin in ("stated", "observed"),
+            and (
+                (data.get("operation") in REVISE and not n.paths and n.origin in ("retold", "stated"))
+                if work_sharing.secondary(n)
+                else n.root and n.origin in ("stated", "observed")
+            ),
             "protected",
         )
         slot = d.placement(i, watch=True)
@@ -262,6 +273,7 @@ class Revision:
             body=params["content"],
             occurred=at,
             source=self.rid if change else n.source,
+            tags=tuple(t for t in n.tags if not change or not t.startswith("资料标注日期 ")),
             origin="stated",
             complete=False,
         )

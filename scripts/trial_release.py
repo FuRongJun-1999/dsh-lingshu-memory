@@ -289,6 +289,9 @@ def build(destination: Path, windows: bool, requested: str | None = None) -> str
         }
         if windows:
             portable(root, wheel, artifacts, tag)
+            with zipfile.ZipFile(artifacts / f"lingshu-{tag}-windows-x64.zip") as archive:
+                contents = archive.read(f"lingshu-{tag}-windows-x64/_internal/bundle.json")
+                metadata["windows_build"] = hashlib.sha256(contents).hexdigest()[:12]
             metadata["pyinstaller"] = version("pyinstaller")
             metadata["hooks"] = version("pyinstaller-hooks-contrib")
         (artifacts / "build.json").write_text(

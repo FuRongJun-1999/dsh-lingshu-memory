@@ -15,6 +15,7 @@ from .work_tasks import (
     STATES,
     TEXT,
     condition,
+    proof,
     visible,
 )
 
@@ -39,6 +40,18 @@ def dated(data, now):
             plan, day=str(now.astimezone(rules.ZONE).date() + offset * rules.DAY)
         )
     return dict(data, plan=plan)
+
+
+def freeze_days(data, now):
+    """功能名：固定申请里的相对日期。适用条件：新建或修改草稿及旧版跨日待批。
+    子功能：普通计划与拆分项用同一申请时刻转为本地日期。不适用条件：不把批准日当作提出日。
+    """
+    if "plan" in data:
+        data = dated(data, now)
+    if data.get("operation") == "split_record" and type(data.get("pieces")) is list:
+        pieces = [dated(p, now) if type(p) is dict and "plan" in p else p for p in data["pieces"]]
+        data = dict(data, pieces=pieces)
+    return data
 
 
 def verify_graph(cards, target, parent, depends):
@@ -141,7 +154,7 @@ class Update:
             self.card = self.agenda.cards[ident]
             self.book.pin("task_state", ident, self.card["task_version"])
         check(
-            self.note.kind == "goal" and self.note.id in self.board.ready, "plan_target"
+            self.note.kind == "goal" and (self.note.id in self.board.ready or ident in self.agenda.held), "plan_target"
         )
         self.previous = self.book.get("task", ident, watch=True) or {}
         self.changes = []
@@ -201,7 +214,7 @@ class Update:
             for k in ids:
                 self.source(k)
                 check(
-                    self.d.view.live[k].kind not in ("goal", "promise", "agreement"),
+                    proof(self.d, k),
                     "plan_evidence",
                 )
         return refs
@@ -212,6 +225,7 @@ class Update:
         """
         card = self.card
         check(not self.fresh and any(refs.values()), "plan_evidence")
+        check(self.ident not in self.agenda.unresolved, "plan_dependency")
         check(
             all(
                 self.agenda.cards[k]["state"] == "done" for k in plan.get("depends", ())
@@ -235,6 +249,7 @@ class Update:
                 p["check"]
                 and card["assessment"] in APPROVED
                 and card["review_id"]
+                and self.agenda.measured(self.ident, card["review_id"], refs)
                 and all(
                     prior[k] == p[k]
                     for k in ("owner", "parent", "day", "time", "check")
@@ -315,7 +330,11 @@ class Update:
             if "purpose" in plan or not old:
                 info.pop("why", None)
                 info["purpose"] = plan.get("purpose", self.note.title)
-            info["next"] = plan.get("next") or info.get("next") or self.note.title
+            # 兼容原生工作说明的必填字段。明确清空时保留空意图，不能复活旧指令。
+            if "next" in patch and patch["next"] is None:
+                info["next"] = "未填写下一步"
+            else:
+                info["next"] = plan.get("next") or info.get("next") or self.note.title
             info["wait"] = plan.get("wait")
             info.setdefault("needs", [])
             info["candidates"] = patch.get("candidates", info.get("candidates", []))
@@ -366,6 +385,8 @@ class Update:
             base["state"] = self.card["state"]
         plan = detail(base, patch)
         state = plan["state"]
+        if self.ident in self.agenda.held:
+            check(patch == {"state": "cancelled"}, "plan_source")
         if self.fresh:
             check(state not in CONCLUDED, "plan_state")
         elif self.card["state"] in CONCLUDED:
@@ -373,6 +394,7 @@ class Update:
         if state == "cancelled":
             check(
                 params.get("reason")
+                and self.ident not in self.agenda.unresolved
                 and not any(
                     self.agenda.cards[k]["state"] not in CONCLUDED
                     for k in self.card["children"]
@@ -401,7 +423,7 @@ class Update:
         if state == "done":
             self.conclude(plan, refs, p, prior)
         invalid = closing and (
-            "parent" in self.card["gaps"] or self.card["assessment"] == "blocked"
+            self.ident in self.agenda.held or "parent" in self.card["gaps"] or self.card["assessment"] == "blocked"
         )
         anchor = self.schedule(p) if not invalid else self.card["schedule_version"]
         brief = self.brief(plan, patch)
@@ -415,6 +437,11 @@ class Update:
             requires_check=bool(p["check"] or self.previous.get("requires_check")),
             review=self.card.get("review_id") if state == "done" else None,
         )
+        if "next" in patch:
+            if patch["next"] is None:
+                data["next_cleared"] = True
+        elif self.previous.get("next_cleared"):
+            data["next_cleared"] = True
         check(
             self.fresh
             or self.changes

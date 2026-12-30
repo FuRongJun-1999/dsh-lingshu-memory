@@ -10,9 +10,9 @@ from uuid import uuid4
 
 from ..adapters.activity import ActivityStore
 from ..adapters.navigation import Navigation
-from ..adapters.release import VERSION
+from ..adapters.release import VERSION, build_label
 from ..adapters.shared_journal import SharedJournal, SharedWindow
-from ..kernel import Engine, Horizon, Query, Scope, self_view
+from ..kernel import Engine, Horizon, Query, Scope, Selection, self_view
 from ..kernel.ledger import canonical, change_from, loads, sequence
 from ..kernel.model import Rejected, check, control_kind, key, parse_time
 from ..plugins import catalog_actions, heat, heat_actions, work_records
@@ -254,6 +254,7 @@ class Session:
         return {
             "config": self.config,
             "release": VERSION,
+            "build_label": build_label(),
             **({"persona": True, "persona_name": label if not self.paused else None}
                if self.persona is not None else {}),
             "navigation": self.navigation.view(),
@@ -1079,10 +1080,17 @@ class Session:
                 }
             view = scoped
             selection = catalog.select(filters) if catalog else None
+            current_info, labels = {}, {}
+            if (self.persona is not None and self._builtin_search and not query.history
+                    and horizon.valid_at == horizon.known_by == now):
+                current_info, labels, excluded = self.persona.desk_search(view)
+                if excluded:
+                    pool = selection.ids if selection else frozenset(view.editions)
+                    selection = Selection(view, pool - excluded)
             # Dispatch only to readers with a selected edition. Each actual reader
             # keeps both version checks, and request() validates even the empty case.
             parts = self.enabled
-            if selection is not None:
+            if catalog is not None and selection is not None:
                 present = {
                     p
                     for p, ids in catalog.postings["part"].items()
@@ -1110,11 +1118,12 @@ class Session:
                 else:
                     filings = Files(view, allowed=allowed).items
             buckets = None
-            if related and self._shared_reads() and e._probe is not None:
+            if related and not labels and self._shared_reads() and e._probe is not None:
                 buckets = self._pairs.bind(view.editions)
-            if filings or buckets is not None:
+            if filings or buckets is not None or labels:
                 registry = builtins(
-                    filings=filings or None, _projected=e._probe is not None, _buckets=buckets
+                    args.get("mode", "related"), filings=filings or None,
+                    _projected=e._probe is not None, _buckets=buckets, _labels=labels or None
                 )
                 ranked = Engine(e.store, e.scope, registry.subset(self.enabled))
                 e = ranked if e._probe is None else ranked._for_search(e._probe)
@@ -1159,7 +1168,7 @@ class Session:
                         continue
                     stamp = doc.occurred.astimezone(horizon.valid_at.tzinfo)
                     item = dict(
-                        id=k, part=view.live[k].part, title=doc.title,
+                        id=k, part=view.live[k].part, title=current_info.get(k, {}).get("title", doc.title),
                         body=doc.body, at=stamp.isoformat(),
                     )
                     cost = len(canonical(item).encode("utf8")) + bool(previews)
@@ -1269,8 +1278,11 @@ class Session:
         cards=[_card(r,view,review,readable) for r in reversed(view.history)]
         if self.persona is not None and cards:
             assignments=self.persona.local("work_index",dict(head=view.head))
+            current_info = self.persona.desk_search(view)[0] if current else {}
             for card in cards:
                 card["assignment"]=assignments[card["id"]]
+                if card["id"] in current_info:
+                    card["current_info"] = current_info[card["id"]]
         return {
             # 即使生成首页期间跨过午夜，页面时钟与快照仍使用同一次取时。
             **self.summary(instant=now),

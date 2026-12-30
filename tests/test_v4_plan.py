@@ -45,7 +45,7 @@ class PlanTests(TestCase):
         self.assertEqual(first, dict(id=rid, status="pending", part="plan"))
         self.assertEqual(self.api.agent("remember", self.plan), first)
         self.assertEqual(self.board(), {})
-        self.assertEqual(self.find(), {"status": "pending", "items": [], "truncated": False})
+        self.assertEqual(self.find(), {"status": "pending", "items": [], "truncated": False, "scope": "current"})
         draft, = self.owner.dashboard()["pending"]
         self.assertEqual((draft["id"], draft["data"]["part"], draft["area"]), (rid, "plan", "work"))
         for edits in ({"part": "library"}, {"title": "分\n行"}):

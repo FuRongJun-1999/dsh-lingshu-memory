@@ -6,30 +6,38 @@ from uuid import uuid4
 from ..kernel import Change, Note
 from ..kernel.model import check, short, text
 
+RETOLD_COPY = "转述副本"
 
-def notes(owner, rows, label, *, personal_copy=False):
+
+def notes(owner, rows, label, *, labels=None):
     """功能名：单批保存独立的普通副本。适用条件：已核实当前版本和目标且持有独占写锁。
     子功能：生成本机全新编号和来源，只传题名正文和明确的普通分区。不适用条件：不继承来源标识、依赖或指令权。
     """
     now = datetime.now(UTC)
     changes = []
-    for part, title, body in rows:
+    if labels is not None:
+        check(len(labels) == len(rows), "selection")
+    for index, (part, title, body) in enumerate(rows):
         check(
             part in ("library", "diary") and short(title, 96) and text(body, 16000),
             "selection",
         )
         rid = "material." + uuid4().hex
+        about, kind = labels[index] if labels is not None else ("", "")
+        secondary = kind in ("derived", "plan")
+        tags = ("人工分享", about) if about else ()
         note = Note(
             rid,
             part,
             "claim" if part == "library" else "message",
             title,
             body,
-            f"{label} · {rid[-8:]}" if personal_copy else label,
+            f"{label} · {about} · {rid[-8:]}" if about else label,
             now,
             rid,
-            # 仅在工作台确认的独立副本按新陈述保存，仍待核实。继承的原材料保留转述。
-            origin="stated" if personal_copy else "retold",
+            # 任务和提炼的副本仅作转述，不能在另一个人格下变成新的独立证明。
+            origin="stated" if about and not secondary else "retold",
+            tags=tags + (RETOLD_COPY,) if secondary else tags,
             complete=False,
         )
         changes.append(Change("add", note=note))

@@ -14,7 +14,7 @@ from .work_people_change import COMMON, Changes
 class Match(Changes):
     """处理明确同一人的合并、错误条目的归还和映射撤销。"""
 
-    def summary(self, ids, cross):
+    def summary(self, ids, cross, *, undo=False):
         """功能名：预览受影响的所有可见联系。适用条件：合并、拆分、撤销前。
         子功能：列出任职别名、经历、承诺、依据、原卡及关联版本，缺资料则停止。不适用条件：不按数量或名字决定是否同一人。
         """
@@ -54,16 +54,23 @@ class Match(Changes):
                 and all(k in p.cards for k in people),
                 "dependency_unknown",
             )
-            check(
-                all(
-                    p.source(r) and d.assigned[r].area != "session"
-                    for r in p.refs(i, raw)
-                ),
-                "dependency_unknown",
-            )
+            unavailable = []
+            for ref in p.refs(i, raw):
+                if p.source(ref) and d.assigned[ref].area != "session":
+                    continue
+                check(undo and d.known_chain(ref) and d.assigned[ref].area != "session"
+                      and d.allows(row.note.id, cross) and i not in d.blocked, "dependency_unknown")
+                root = d.roots[ref]
+                current = d.versions[root][-1]
+                unavailable.append((ref, current.note.id, current.state, current.archived))
+                b.get("record", root, watch=True)
             b.pin("person", i, p.version(i))
             for other in people:
                 b.pin("person", other, p.version(other))
+            if unavailable:
+                b.preview.append("一条关联的依据已失效。只恢复原来的归属，旧资料继续保留在历史中。")
+                evidence.append([i, row.note.id, row.state, unavailable])
+                continue
             if i in p.rows:
                 line = p.item(i)
                 if isinstance(raw, Relation):
@@ -118,7 +125,7 @@ class Match(Changes):
                     cross or case.get("creator") == digest([d.who.sid, d.who.job]),
                     "person_target",
                 )
-            snapshot = self.summary(ids, cross)
+            snapshot = self.summary(ids, cross, undo=True)
             if snapshot != case["snapshot"]:
                 b.preview.append(
                     "整理后资料有变化。撤销只还原归属，保留新增资料、当前版本、结束和撤回状态。"

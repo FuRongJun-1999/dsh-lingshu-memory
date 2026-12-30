@@ -90,26 +90,34 @@ def check_persona(plan: str, evidence: str) -> list[str]:
 
 
 ASSOCIATION = "C0.1 C1.1 C1.2 C2.1 C2.2 C3.1 C3.2 C4.1".split()
+FEEDBACK = [f"D{i}" for i in range(1, 9)] + [f"B{i:02}" for i in range(1, 16)]
 
 
-def check_association(plan: str) -> list[str]:
-    """功能名：核对联想任务和实测。适用条件：同页任务树与验收记录。
+def check_batch(plan: str, expected: list[str], key_pattern: str, name: str) -> list[str]:
+    """功能名：核对单页任务和实测。适用条件：同页任务树与验收记录。
     子功能：比对验收条件、分组证据和逐项结论。不适用条件：不判定宿主实测的真伪。
     """
-    rows = re.findall(r"^- \[([x ])\] (C\d+\.\d+) ([^｜\n]+｜[^\n]+)$", plan, re.M)
-    if [row[1] for row in rows] != ASSOCIATION:
-        raise ValueError("自动联想任务缺项或错序")
+    rows = re.findall(rf"^- \[([x ])\] ({key_pattern}) ([^｜\n]+｜[^\n]+)$", plan, re.M)
+    if [row[1] for row in rows] != expected:
+        raise ValueError(name + "任务缺项或错序")
     proofs = set()
     for block in re.split(r"^### ", plan, flags=re.M)[1:]:
         title, _, detail = block.partition("\n")
         if all(re.search(rf"^- {key}　\S.{{3,}}$", detail, re.M)
                for key in ("实现", "命令", "实测", "边界")):
-            for key in re.findall(r"\bC\d+\.\d+\b", title):
+            for key in re.findall(rf"\b{key_pattern}\b", title):
                 if re.search(rf"^- {re.escape(key)} 通过　\S.{{4,}}$", detail, re.M):
                     proofs.add(key)
     if any(flag == "x" and key not in proofs for flag, key, _ in rows):
-        raise ValueError("缺自动联想逐项验收记录")
+        raise ValueError("缺" + name + "逐项验收记录")
     return [f"{key} {note}" for flag, key, note in rows if flag == " "]
+
+
+def check_association(plan: str) -> list[str]:
+    """功能名：核对自动联想。适用条件：C 工作树。
+    子功能：保留原有检查入口和精确编号。不适用条件：其他批次。
+    """
+    return check_batch(plan, ASSOCIATION, r"C\d+\.\d+", "自动联想")
 
 
 def check_entry_audit(audit: str, baseline: str):
@@ -134,6 +142,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--strict", action="store_true")
     args = parser.parse_args()
+    feedback = check_batch((ROOT / "docs/V4_FEEDBACK.md").read_text(encoding="utf-8"),
+                           FEEDBACK, r"[BD]\d+", "试用反馈")
+    print(f"两轮反馈及收尾 {len(FEEDBACK)-len(feedback)}/{len(FEEDBACK)}")
+    if feedback:
+        print("反馈首个未通过项", feedback[0])
     association = check_association((ROOT / "docs/V4_ASSOCIATION.md").read_text(encoding="utf-8"))
     check_entry_audit((ROOT / "docs/V4_ENTRY_AUDIT.md").read_text(encoding="utf-8"),
                       (ROOT / "docs/V4_BASELINE.md").read_text(encoding="utf-8"))
@@ -156,7 +169,7 @@ def main():
     print(f"V4 实测登记 {len(IDS)-len(pending)}/{len(IDS)}")
     if pending:
         print("V4 历史待补", pending[0])
-    return int(args.strict and bool(association or missing or pending or current))
+    return int(args.strict and bool(feedback or association or missing or pending or current))
 
 
 if __name__ == "__main__":

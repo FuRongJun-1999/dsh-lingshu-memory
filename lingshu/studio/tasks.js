@@ -1,10 +1,11 @@
 import {esc as h} from './icons.js';
 
-const states={todo:'待办',active:'进行中',waiting:'等待中',blocked:'受阻',paused:'暂停',review:'待验收',done:'已完成',cancelled:'已取消'};
+export const states={todo:'待办',active:'进行中',waiting:'等待中',blocked:'受阻',paused:'暂停',review:'待验收',done:'已完成',cancelled:'已取消'};
 const checks={unset:'无需单独验收',matched:'独立读数符合',passed:'实际样件和读数符合',awaiting:'还没有独立实测',blocked:'依据不完整，请复核',
   unit:'实测单位不同',mismatch:'实测数量不符',content:'实测样件不符',dependent:'需要独立复核'};
 const tips={stale_snapshot:'任务刚有变化。请保留输入，查看最新进展后再保存。',plan_blocker:'请写明卡在哪里。',plan_wait:'请说明还要等什么。',
-  plan_evidence:'请在下面选择仍然有效的成果或依据。',plan_dependency:'前置条件、子任务或分工还没处理完，请先核对。',
+  plan_source:'原记录已变更，请核对后取消旧任务，需要继续时按新资料重新建立。',
+  plan_evidence:'请在下面选择仍然有效的独立成果或依据，不能用计划本身的摘要结案。',plan_dependency:'前置条件、子任务或分工还没处理完，请先核对。',
   plan_assessment:'尚未取得这组条件下的独立验收结果。请先在「计划日历」中核对。',plan_reopen:'请先重新开启任务再记录进展。',
   plan_quantity:'请核对已做数量和总数。',plan_fields:'请核对标题、日期和负责人。',matter_ambiguous:'有同名事项，请点选具体位置。',unchanged:'与已保存内容相同。',
   disabled:'当前未启用计划功能。请到设置中开启图书馆。',plan_parent:'请先核对上级任务是否仍然有效。'};
@@ -137,12 +138,14 @@ export async function mountTasks(root,request,notice,active){
     box.hidden=false;
     box.innerHTML=`<div class="tk-tools"><button class="btn" data-tk-close>收起</button>
       ${t.kind!=='goal'?'<button class="btn" data-action="view" data-id="planner">到计划日历查看</button>':
+       t.gaps.includes('source')?(closed?'':'<button class="btn" data-tk-stop>取消任务</button>'):
        closed?'<button class="btn" data-tk-reopen>重新开启</button>':
        '<button class="btn tk-main" data-tk-edit>更新进展</button><button class="btn" data-tk-stop>取消任务</button>'}</div>
       <h2>${h(t.title)}</h2>
       <small>${h(t.path)} · ${states[t.state]} · ${h(amount(t.progress))}</small>
       ${t.content!==t.title?`<p>${h(t.content)}</p>`:''}
       <p class="tk-proof">${h(checks[t.assessment]||'请核对日历中的条件')}${t.measurement?' · 实测 '+h(t.measurement.value)+' '+h(t.measurement.unit):''}</p>
+      ${t.gaps.includes('source')?'<p role="alert">拆出这项任务的原记录已变化。进度和历史已保留，请先核对。需要改用新资料时，取消旧任务后重新建立。</p>':''}
       ${t.gaps.some(g=>['evidence','changed','parent','depends','need'].includes(g))?'<p role="alert">来源、上级或验收条件已变化，请核对原件和最新结果。</p>':''}
       ${info.filter(([,v])=>v).map(([k,v])=>`<p><b>${k}</b>　${h(v)}</p>`).join('')}
       <div data-tk-editor hidden></div>${timeline(t)}`;

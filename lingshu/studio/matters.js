@@ -1,4 +1,5 @@
 import {esc as h} from './icons.js';
+import {states as taskStates} from './tasks.js';
 
 const names = {create:'新建事项',rename:'改名',aliases:'更改别名',reparent:'调整层级',move:'移动资料',
   merge_matter:'合入另一事项',split_matter:'拆成新事项',archive:'归档',restore:'恢复',undo:'撤销',
@@ -104,7 +105,7 @@ export async function mountMatters(root,request,notice,active) {
         <button class="btn" data-mt-history="${h(item.id)}">事项历史</button></div>
       <div class="mt-list">${list.map(row=>`<div class="mt-record">
         <label>${!item.inactive && row.matter===item.id?`<input type="checkbox" data-mt-check value="${h(row.id)}">`:''}
-        <span>${h(label(row))}<small>${h(parts[row.part]||'记录')} · ${row.matter===item.id?'主要归属':'关联自 '+h(find(row.matter)?.path||'另一事项')}</small></span></label>
+        <span>${h(label(row))}<small>${h(parts[row.part]||'记录')} · ${row.share_label||row.state?h(row.share_label||taskStates[row.state])+' · ':''}${row.matter===item.id?'主要归属':'关联自 '+h(find(row.matter)?.path||'另一事项')}</small></span></label>
         ${!item.inactive&&['diary','library','plan','contacts'].includes(row.part)&&row.occurred?`<button class="btn" data-mt-correct="${h(row.id)}">纠错和整理</button>`:''}
         <button class="btn" data-mt-history="${h(row.id)}">查看历史</button></div>`).join('')||'<p>这个事项还没有资料。</p>'}</div>
       ${item.inactive||!list.length?'':`<div class="mt-actions">
@@ -316,7 +317,7 @@ export async function mountMatters(root,request,notice,active) {
     box.innerHTML=`<h2>待核对的资料</h2>${result.items.map(info=>`<section>
       <h3>${h(info.reason)}</h3>
       ${info.records.map(r=>`<p>${h(r.title)} · ${h(r.author)} · ${h(new Date(r.occurred).toLocaleString())}
-        <button class="btn" data-mt-read="${h(r.edition)}" data-source="${h(r.id)}">核对原文</button>
+        <button class="btn" data-mt-read="${h(r.edition)}" data-source="${h(r.id)}" ${r.known?`data-known="${h(r.known)}"`:''}>${r.historical_only?'回看当时原文':'核对原文'}</button>
         ${records.some(v=>v.id===r.id)&&!info.change_id?`<button class="btn" data-mt-correct="${h(r.id)}">纠错和整理</button>`:''}</p>`).join('')}
         ${info.change_id?`<button class="btn" data-mt-recover="${h(info.change_id)}">核对并撤销争议</button>`:''}
         </section>`).join('')||'<p>目前没有需要核对的线索。</p>'}
@@ -358,11 +359,13 @@ export async function mountMatters(root,request,notice,active) {
         await preview({operation:'undo_correction',target:data.mtRecover,reason:'持有人核对后撤销资料整理'});
       } else if ('mtRead' in data) {
         const id=++revision;
-        const result=await request('directory',{kind:'history',target:data.source,edition:data.mtRead,include_archived:true});
+        const version=data.known?{at:data.known,known:data.known}:{edition:data.mtRead,include_archived:true};
+        const result=await request('directory',{kind:'history',target:data.source,...version});
         if (!active()||id!==revision||!button.isConnected) return;
         const source=document.createElement('span');
         source.className='mt-source';
-        source.textContent=result.hint+'\n'+result.snapshot.content;
+        source.textContent=result.snapshot?.edition===data.mtRead?
+          result.hint+'\n'+result.snapshot.content:'这条历史记录已不可用，请重新核对资料。';
         button.replaceWith(source);
       } else if ('mtRevert' in data) {
         await preview({operation:'undo',target:data.mtRevert});

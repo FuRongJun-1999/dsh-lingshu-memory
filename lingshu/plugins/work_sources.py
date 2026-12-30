@@ -171,7 +171,7 @@ def self_pins(d,items):
     return bool(pins)
 
 
-def scope(directory, selected):
+def scope(directory, selected, *, bulk=False):
     """功能名：查明移动所需的相关项。适用条件：已经筛选的可读编号集合。
     子功能：展开同一事项内的原件、人物关系、经历、计划和核对依据，区分只需跟随的控制记录。
     不适用条件：不显示受限项目的编号和名称，不允许略过缺失的引用。
@@ -204,7 +204,8 @@ def scope(directory, selected):
                 )
                 controls.add(neighbour)
             else:
-                check(d.valid(neighbour), "dependency_unknown")
+                check(d.valid(neighbour, check_matter=False) or bulk and d.changed_basis(neighbour),
+                      "dependency_unknown")
                 if neighbour not in selected:
                     if neighbour in d.people:
                         # 人物卡可以参与多个事项，无需随每段经历移动。

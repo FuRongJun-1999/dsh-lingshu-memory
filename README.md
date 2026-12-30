@@ -6,6 +6,8 @@
 
 要分开体验，可在 **人格管理** 创建新人格，点 **打开新聊天** 选择独立助手。发现两套提示，请先核对再选择。连接设置、人格交付和模型首答分开核对。详见[接口和架构](docs/V4_1_1.md)、[相关反馈](docs/V4_ISSUES_1_1.md)和[本轮实测](docs/V4_PERSONA_CHECKS.md)。
 
+**核对你手上的版本**　[1.1.0 试用包的打包提交](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/5a43cc4129d1eef9097e163f19d624835d0fd776) · [1.0.10 正式包的打包提交](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/d78b6b67cfd97a9968113b3c942c0b8c7f39cdf2) · [两轮试用反馈与逐项验收](docs/V4_FEEDBACK.md)。后续 Windows 构建在启动页和工作台左侧「关于灵枢」显示构建号。旧包没有这一项，反馈时写版本、下载入口和“无构建号”即可。
+
 **自动联想的修复在后续源码中，已发布的 1.1.0 试用包尚未包含。** 原包可直接请助手「查一下灵枢」。新版在回答前按当前话题查找相关原件。DSH 在连接后启用，Codex 连接后可点 **允许自动联想**。无需填写配置。[了解使用范围](docs/V4_TRIAL.md) · [旧功能接入对照](docs/V4_ENTRY_AUDIT.md) · [实测与限制](docs/V4_ASSOCIATION.md)
 
 ## 保留的 1.0.10 下载与说明
@@ -18,7 +20,7 @@
 
 ## 开发与历史资料
 
-继续开发前先读[人格管理任务树](docs/V4_PERSONA_TASKS.md)和[1.1.0 工作任务树](docs/V4_ISSUE_TASKS.md)、[产品决定](docs/V4_PRODUCT_DECISIONS.md)、[回归场景](docs/V4_REGRESSION.md) 和 [验收记录](docs/V4_CHECKS.md)。[原 V4 工作任务树](docs/V4_TASKS.md)保留旧功能与交付核对。
+继续开发前先读[两轮反馈任务与验收](docs/V4_FEEDBACK.md)、[自动联想](docs/V4_ASSOCIATION.md)、[人格管理任务树](docs/V4_PERSONA_TASKS.md)和[1.1.0 工作任务树](docs/V4_ISSUE_TASKS.md)、[产品决定](docs/V4_PRODUCT_DECISIONS.md)、[回归场景](docs/V4_REGRESSION.md) 和 [验收记录](docs/V4_CHECKS.md)。[原 V4 工作任务树](docs/V4_TASKS.md)保留旧功能与交付核对。
 
 **[官方门户与下载](https://github.com/FuRongJun-1999/dsh-memory)** · [安装、升级和回退](docs/UPGRADE.md) · [当前架构](docs/ARCHITECTURE_1.0.md) · [提交改进](CONTRIBUTING.md)
 

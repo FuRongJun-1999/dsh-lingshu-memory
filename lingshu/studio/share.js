@@ -1,6 +1,6 @@
 import {esc as h} from './icons.js';
 
-const parts={diary:'日记',library:'图书馆',contacts:'联系人',self:'自我',plan:'计划'};
+const parts={diary:'日记',library:'图书馆',contacts:'联系人',self:'自我',plan:'计划',derived:'提炼'};
 const scope={common:'本人格共用',work:'工作范围',session:'原聊天私有'};
 const reasons={
   stale_snapshot:'原件、权限或目标刚发生变化。请关闭后重新选择，未复制。',
@@ -70,7 +70,7 @@ export async function openShare(call,only) {
       }
       options.innerHTML=result.items.map(r=>`<label class="pm-check">
           <input type="checkbox" value="${h(r.id)}" ${picked.has(r.id)?'checked':''}>
-          <span><b>${h(r.title)}</b> · ${parts[r.part]} · ${scope[r.area]}
+          <span><b>${h(r.title)}</b> · ${h(r.share_label)} · ${scope[r.area]}
           <small>${h(r.content)}</small></span></label>`).join('')||'<p>没有符合条件的原件。</p>';
       pages.innerHTML=(offset?`<button class="btn" data-offset="${offset-result.page}">上一页</button>`:'')+
         (offset+result.page<result.total?`<button class="btn" data-offset="${offset+result.page}">下一页</button>`:'');
@@ -118,9 +118,9 @@ export async function openShare(call,only) {
         edit.hidden=true;
         review.hidden=false;
         review.innerHTML=`<h3>分享给「${label(result.target)}」</h3>
-          <p>以下 ${result.items.length} 条的标题和正文将作为你的新陈述，存为对方可单独修改的普通记忆，仍待核实。<strong>对方所有聊天都能查到副本</strong>，包括原本限当前聊天查看的内容。</p>
+          <p>以下 ${result.items.length} 条将复制标题、正文和来源类别，仍待核实。任务会标明分享时的状态，不会给对方新建任务。提炼内容保留转述标记。<strong>对方所有聊天都能查到副本</strong>，包括原本限当前聊天查看的内容。</p>
           <p>对方当前为「${result.target.mode==='full'?'完全访问':'人类批准'}」。不附带关联记录、审批、工作身份或人格。两边不会同步修改或撤回。</p>
-          ${result.items.map(r=>`<article><small>${scope[r.area]} → 对方的${parts[r.destination]}</small>
+          ${result.items.map(r=>`<article><strong>${h(r.share_label)}</strong> <small>${scope[r.area]} → 对方的${parts[r.destination]}</small>
             <h3>${h(r.title)}</h3><pre>${h(r.content)}</pre></article>`).join('')}
           <div class="pr-actions"><button class="btn" data-share="back">返回调整</button>
           <button class="btn primary" data-share="confirm">确认分享 ${result.items.length} 条</button></div>`;

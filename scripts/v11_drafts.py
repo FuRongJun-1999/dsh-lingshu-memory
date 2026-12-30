@@ -134,7 +134,16 @@ def run(opts):
             )["reason"]
             == "not_pending"
         )
-        assert inspect(call, growth) == {"status": "unknown"}
+        # B08 只向原提交聊天开放流程回执。即使要求草稿，也不能读取建议正文、依据或修改入口。
+        state = inspect(call, growth)
+        assert set(state) == {
+            "status", "id", "action", "kind", "can_cancel", "requires_human", "hint"
+        }, state
+        assert state["status"] == "pending" and state["id"] == growth["id"]
+        assert state["action"] == "reflect" and state["kind"] == "persona"
+        assert state["requires_human"] is True and state["can_cancel"] is False
+        assert "我是一名校对" not in str(state) and saved["id"] not in str(state)
+        assert inspect(call, growth, chat="b") == {"status": "unknown"}
         owner.switch("ask", 1)
         info = inspect(call, first)
         assert [v["data"]["content"] for v in info["history"]] == [

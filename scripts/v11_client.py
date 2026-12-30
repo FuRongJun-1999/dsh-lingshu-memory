@@ -61,7 +61,14 @@ try {
     if(variant==="rename")session.append("session/title",{title:"另一个标题"})
     try {
       const tool=tools.get("mcp__lingshu__"+name)
-      const reply=await tool.execute(args,{signal:AbortSignal.timeout(30000),agent:{session}})
+      const execution={signal:AbortSignal.timeout(30000),agent:{session}}
+      if(name==="recall" && args.kind==="associate"){
+        // 联想只交付给已接收当前人格版本的聊天。走真实 Cordis 组装事件，不手填已接收版本。
+        const shell={sections:[{name:"mcp:lingshu",text:""}]}
+        const result=await ctx.waterfall("system-prompt/assemble",shell,execution,async()=>shell)
+        assert.match(result.sections[0].text,/灵枢记忆 · 人格版本/)
+      }
+      const reply=await tool.execute(args,execution)
       send(JSON.parse(reply.content[0].text))
     } catch (error) {
       const reply=JSON.parse(error.message)

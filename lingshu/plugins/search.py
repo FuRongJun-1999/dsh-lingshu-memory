@@ -76,7 +76,7 @@ class PairBuckets:
         return tuple(d for d in docs if d.id in ids)
 
 
-def builtins(mode="related", *, filings=None, _projected=False, _buckets=None, _whole_words=False):
+def builtins(mode="related", *, filings=None, _projected=False, _buckets=None, _whole_words=False, _labels=None):
     """功能名：为三类记忆装配内置检索器。
     适用条件：使用关联、连续匹配或宽泛匹配模式之一。
     子功能：按模式选定排序办法，为单人格关联查询补整词权重，登记普通及复核入口。
@@ -92,12 +92,24 @@ def builtins(mode="related", *, filings=None, _projected=False, _buckets=None, _
     related = word_anchored if _whole_words else anchored
     ranker = {"exact": literal, "related": related, "broad": distinctive}[mode]
 
+    def relabel(doc):
+        """功能名：按当前事项匹配。适用条件：已核对本次业务视图。
+        子功能：临时替换标题、事项和别名。不适用条件：不修改原文或复用普通检索缓存。
+        """
+        if doc.id not in _labels:
+            return doc
+        name, event, aliases = _labels[doc.id]
+        return replace(doc, title=name, event=event, tags=doc.tags + aliases)
+
     def score(phrase, docs, at):
         """功能名：为当前检索模式核对偏好候选。
         适用条件：候选已经按具体模式匹配，可能涉及明确的饮食偏好。
         子功能：检查目标和偏好方向，关联模式按本次编目补待查候选。
         不适用条件：不因偏好改变事实依据，也不绕过部件范围。
         """
+        if _labels:
+            # 只投影已获准传入排名器的文档。不能把业务改名写进原文索引或普通查询的定位缓存。
+            docs = tuple(relabel(doc) for doc in docs)
         pool = _buckets.select(phrase, docs) if _buckets is not None and mode == "related" else docs
         matches = assess(phrase, docs, ranker(phrase, pool, at), expand=mode != "exact")
         if not filings or mode != "related" or not phrase:
@@ -136,7 +148,7 @@ def builtins(mode="related", *, filings=None, _projected=False, _buckets=None, _
             for reader in (DIARY, LIBRARY, CONTACTS)
         )
     )
-    if filings is None or _projected:
+    if not _labels and (filings is None or _projected):
         registry._route = route
     return registry
 
