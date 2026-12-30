@@ -254,7 +254,8 @@ def codex(args, folder, home, browser, page, sample):
             """
             rows.clear()
             status = codex_turn(invoke, events, host, tid, text=query)
-            assert len(rows) == 1 and status["mode"] == "ask"
+            assert len(rows) == 1 and status.get("mode") == "ask", (
+                stage, status.get("status"), status.get("reason"))
             check(rows, sample, query, wanted, stage)
             return status["chat_code"]
 
@@ -338,8 +339,13 @@ def codex(args, folder, home, browser, page, sample):
             expect(page.get_by_role("button", name="停止自动联想", exact=True)).to_be_enabled()
             with application(home, args.codex, host) as (invoke, events):
                 rule, = invoke("hooks/list", cwds=[str(home)])["data"][0]["hooks"]
-                key = "hooks.state." + json.dumps(rule["key"]) + ".enabled"
+                # keyPath 接收原生路径文字。ASCII 转义会把中文变成另一条无关的设置。
+                key = "hooks.state." + json.dumps(rule["key"], ensure_ascii=False) + ".enabled"
                 invoke("config/value/write", keyPath=key, value=False, mergeStrategy="upsert")
+                import tomllib
+                settings = tomllib.loads((home / ".codex/config.toml").read_text(encoding="utf8"))
+                state = settings["hooks"]["state"]
+                assert list(state) == [rule["key"]] and state[rule["key"]]["enabled"] is False
                 tid = current(home, invoke)
                 ask(tid, CUE, False, "disabled by host")
                 assert tool(tid, "recall", query=CUE)["items"][0]["content"] == sample

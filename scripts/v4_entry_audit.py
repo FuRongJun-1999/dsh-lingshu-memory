@@ -74,6 +74,29 @@ def collect(repo: Path, version: str) -> dict:
     return dict(version=version, commit=commit, files=hashes, keys=keys, action_sha256=fingerprint)
 
 
+def legacy_gate(repo: Path):
+    """功能名：核查新增旧版反馈的适用范围。适用条件：0.12.1 固定源码。
+    子功能：定位旧审批、资格、保护和拒收入口。不适用条件：不据此声称重现用户资料或修复旧插件。
+    """
+    setup = blob(repo, LAST, "src/lib/setup_workflow.ts").decode()
+    assert "review:'manual'" in setup and "review:['list','records']" in setup
+    print("#1196 manual setup, review read actions list and records")
+    assert b"judge_ranking" not in blob(repo, LAST, MCP)
+    assert b"judge_ranking" not in blob(repo, LAST, "md_cg/op_table.py")
+    assert b"judge_ranking: bool = False" in blob(repo, LAST, "md_cg/mdcos.py")
+    print("#1197 no judge_ranking in old server and operation table, optional in backend")
+    tree = ast.parse(blob(repo, LAST, "md_cg/protect.py").decode())
+    functions = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
+    assert {"_fm", "_file_newer", "is_protected"} <= functions
+    assert not any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                   and n.func.id == "_file_newer" for n in ast.walk(tree))
+    print("#1198 _file_newer declared, no local direct call in protect.py")
+    pipeline = blob(repo, LAST, "md_cg/writepipe.py").decode()
+    assert 'cg.add_rejected(audit.redact_forbidden(a.get("content") or "")[:200]' in pipeline
+    assert b"def _rejected_nid(hypothesis)" in blob(repo, LAST, "md_cg/mdcg.py")
+    print("#1199 first 200 characters of redacted rejected content used as hypothesis")
+
+
 def main():
     """功能名：核对旧入口覆盖。适用条件：工程源码和含旧标签的门户仓。
     子功能：逐版统计旧分派、主要事件和开关，列出七工具并核对验收表。不适用条件：不将静态清单算成旧插件运行或新版接通。
@@ -114,6 +137,7 @@ def main():
         group = set(re.findall(r"'([a-z_]+)'", re.sub("//.*", "", block)))
         assert len(group) == count and group <= names
         print(label, count, "outside preset", sorted(names - group) if count > 2 else len(names - group))
+    legacy_gate(args.portal)
     from lingshu.persona_mcp import TOOLS
     print("current MCP", sorted(TOOLS))
     assert set(TOOLS) == {"identity", "memory_status", "remember", "recall", "reflect", "update_memory", "forget"}

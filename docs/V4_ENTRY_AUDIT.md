@@ -26,6 +26,8 @@
 
 ## 逐项对照 F01–F46
 
+共核对 46 项。21 项可从新版使用，3 项在本轮补接，15 项只接入部分功能，6 项保留在旧版专用入口或模块，跨设备同步 1 项原本就未提供。一个编号可能覆盖多个动作，详见下表。
+
 「可用」表示有对应的新版入口。「部分」表示只迁入部分能力。「保留」表示专用入口或模块仍在。「补接」表示本次改动。「未提供」不计通过。各行按[原测试](V4_BASELINE.md)、[新版场景](V4_REGRESSION.md)和[人格管理复验](V4_PERSONA_CHECKS.md)交叉查证。本轮复跑的范围单列在[验收记录](V4_ASSOCIATION.md)，表中没有把历史记录当作重测。
 
 | 编号 | 能力 | 去向 | 能做的事和边界 |
@@ -101,5 +103,16 @@
 | mdcg_ | identity consistency metacognition self_state whoami | 同上，聊天标记不充当账户凭据 |
 | mdcg_ | causal predict evolution flywheel mine_fix_pairs adopt | 经验与订正可查。未接自动挖掘、飞轮或显式采用事件 |
 | mdcg_ | health ingest watermarks whitebox service_info | 入口状态、资料向导和本机检查。旧同步水位、图服务诊断保留原工具边界 |
+
+## 新报的四条 0.12.1 反馈与联想的关系
+
+版本固定在 [271e7d4](https://github.com/FuRongJun-1999/dsh-memory/tree/271e7d4d441c45f24da48f2c1f25bc2f5133cea0)。运行上面的清单命令会再检查下列源码位置。旧插件未运行，未检查反馈者的个人数据。下列核查不代替旧版修复，四条问题仍需各自处理。
+
+| 反馈 | 旧入口核对 | 本次新版边界 |
+|---|---|---|
+| [#1196 自动保存被拦、只读统计入队](https://github.com/FuRongJun-1999/dsh-memory/issues/1196) | [接入流程](https://github.com/FuRongJun-1999/dsh-memory/blob/271e7d4d441c45f24da48f2c1f25bc2f5133cea0/src/lib/setup_workflow.ts#L17-L78)登记 `manual`。`review` 的只读动作列了 `list` 和 `records`，缺 `stats` | 两档权限可切换。联想只读，不经过写入队列。用户发言默认不存为日记，旧积压不自动处理 |
+| [#1197 资格过滤缺少工具参数](https://github.com/FuRongJun-1999/dsh-memory/issues/1197) | [旧后端](https://github.com/FuRongJun-1999/dsh-memory/blob/271e7d4d441c45f24da48f2c1f25bc2f5133cea0/md_cg/mdcos.py#L3289-L3343)有可选的 `judge_ranking`。旧服务和操作表缺少此字段 | 新接口按当前可见性、争议、撤回、失效和依赖核对。缺少完整依据的可见原话会标成仅供参考，不等价于旧资格分类。不要把检索命中当成核实 |
+| [#1198 文件保护与外部改动](https://github.com/FuRongJun-1999/dsh-memory/issues/1198) | [保护模块](https://github.com/FuRongJun-1999/dsh-memory/blob/271e7d4d441c45f24da48f2c1f25bc2f5133cea0/md_cg/protect.py#L139-L222)定义了 `_file_newer`，该模块内无直接调用 | 七工具没有旧 Markdown 保护检查和手工解锁的对应操作。普通撤回按当前记录和权限生效，不承诺识别旧目录的外部编辑 |
+| [#1199 格式拒收进入负记忆](https://github.com/FuRongJun-1999/dsh-memory/issues/1199) | [旧写入流程](https://github.com/FuRongJun-1999/dsh-memory/blob/271e7d4d441c45f24da48f2c1f25bc2f5133cea0/md_cg/writepipe.py#L684-L701)将脱敏后前 200 字传给 `add_rejected`，[编号](https://github.com/FuRongJun-1999/dsh-memory/blob/271e7d4d441c45f24da48f2c1f25bc2f5133cea0/md_cg/mdcg.py#L4641-L4645)取决于假设文本 | 新联想只选已保存的可见原件。拒收的草稿不作为证伪记录，旧负记忆没有直接迁入。旧写入审计和新版持有人拒绝是不同事件 |
 
 本表只核上述项目的公开入口与本地合成样本。自建插件、第三方定制提示和真实资料未取样。若后续需要补接，优先分别验证按人确认的日记来源、近期续接和明确反馈。保留七工具、默认人类批准、当前人格隔离和既有按需查询。
