@@ -91,6 +91,8 @@ class Link:
         return dict(
             host=self.host,
             label=self.label,
+            private=self.label == "独立入口",
+            switched=bool(seen.get("binding")),
             key=self.key,
             conflict=conflict,
             waiting=waiting,
@@ -205,4 +207,8 @@ def select(link, scan):
         "independent_required",
     )
     check(detect(link.host, link.path).token == scan.token, "stale_snapshot")
-    link.observed(hold=True, waiting=True, grant=scan.token, version=None)
+    from .persona_binding import millis
+
+    link.observed(
+        hold=True, waiting=True, grant=scan.token, selected=millis(), version=None
+    )

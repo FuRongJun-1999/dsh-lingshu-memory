@@ -141,7 +141,9 @@ export async function apply(ctx, config) {
       if (client.getServerCapabilities()?.resources) {
         const uri = "lingshu://instance/context"
         const souls = [...old.values()].sort()
-        const reply = await client.readResource({uri,_meta:{"lingshu/souls":souls}}, {timeout:5000,cacheMode:"bypass"})
+        const header = context?.agent?.session?.header
+        const chat = header?.id ? digest(["dsh",header.id]) : undefined
+        const reply = await client.readResource({uri,_meta:{"lingshu/souls":souls,"lingshu/created":header?.createdAt,"lingshu/chat":chat}}, {timeout:5000,cacheMode:"bypass"})
         const item = reply.contents[0]
         if (reply.contents.length === 1 && item?.uri === uri && typeof item.text === "string") {
           const allowed = item._meta?.["lingshu/omit"]
@@ -176,7 +178,7 @@ export async function apply(ctx, config) {
         const proof = sessionProof(execution.agent?.session)
         const {client} = await connect()
         return client.callTool({
-          name:tool.name, arguments:args, _meta:proof ? {"lingshu/session":proof} : {},
+          name:tool.name, arguments:args, _meta:proof ? {"lingshu/session":proof,"lingshu/created":execution.agent.session.header.createdAt} : {},
         }, undefined, {signal:execution.signal})
       },
     }))

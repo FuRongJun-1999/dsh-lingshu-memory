@@ -315,7 +315,9 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
     from lingshu.adapters.persona_access import Link, Gate
     link=Link(persona.store.path.parent,host,connection) if connection and host else None
 
+    from lingshu.adapters.persona_binding import allowed, created
     gate=Gate(link)
+    versions={}
 
     def connected():
         """功能名：校验受管连接。适用条件：服务仍持有原启动信息。
@@ -323,12 +325,14 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
         """
         return linked(connection,host,persona.store.path.parent)
 
-    def context_now(live=None):
+    def context_now(live=None,meta=None):
         """功能名：刷新协议说明。适用条件：实际握手或客户端重取。
         子功能：只取已经批准的说明，无效连接不提供旧值。不适用条件：不对客户端已经收到的历史消息追溯删除。
         """
         if not connected():
             return None,"灵枢已断开，请忽略此前的服务说明。"
+        if not allowed(link,persona.store,meta):
+            return None,"当前入口已切换人格。请在所选人格的独立入口新建聊天，旧聊天只能回到原人格继续。"
         if not gate.permit(live=live):
             return None,"此助手的灵枢接入已暂停。请在工作台「人格管理」核对人格来源，并重新开始聊天。"
         ctx=persona.context()
@@ -356,7 +360,12 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
         meta=params.meta or {}
         if not isinstance(meta,dict):
             meta=meta.model_dump(mode="json",by_alias=True,exclude_none=True)
-        delivered,value=context_now(meta.get("lingshu/souls") if host=="dsh" else None)
+        delivered,value=context_now(meta.get("lingshu/souls") if host=="dsh" else None,meta)
+        chat=meta.get("lingshu/chat")
+        if host=="dsh" and type(chat) is str and len(chat)==64:
+            if len(versions)>=512 and chat not in versions:
+                versions.pop(next(iter(versions)))
+            versions.setdefault(chat,delivered)
         receipt={"lingshu/omit":gate.omit} if delivered and gate.omit else None
         return types.ReadResourceResult(contents=[types.TextResourceContents(
             uri=uri,text=value,mimeType="text/plain",meta=receipt)])
@@ -388,6 +397,7 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
             check(gate.permit(tool=True),"persona_conflict")
             form = schema(params.name, managed=host is not None)
             source = session(params.meta, host)
+            check(allowed(link,persona.store,params.meta),"other_persona")
             if source and host is None:
                 form = schema(params.name, managed=True)
             # 通用声明保留各分支共同必填项，实际调用再按操作补齐，兼容不支持 oneOf 的宿主。
@@ -402,11 +412,14 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
             data = persona.agent(params.name, args, source=source)
             if link:
                 link.note(called=True)
-            if source and not data.get("paused") and persona.profile_version()!=delivered:
+            received=versions.get(source.key) if source and host=="dsh" and versions else delivered
+            if source and not data.get("paused") and not persona.current_chat(received,created(source.host,params.meta)):
                 data["refresh"]="当前聊天可能仍保留旧版人格说明。请重新打开助手，进入新聊天加载最新确认版。"
             error = False
         except Rejected as exc:
             data = dict(status="rejected", reason=str(exc))
+            if str(exc)=="other_persona":
+                data["hint"]="这次聊天属于原来的人格，或无法核实创建时间。请回到原人格继续，或为当前人格打开独立新聊天。"
             if str(exc)=="persona_conflict":
                 data["hint"]="当前助手的人格需要核对，记忆操作已暂停。请到工作台「人格管理」处理后开新聊天。"
             if str(exc) == "arguments":

@@ -3,6 +3,10 @@ import {importFile} from './inherit.js';
 import {watchSources} from './conflicts.js';
 
 const messages = {
+  launch_unavailable:'未能自动打开这台电脑的独立助手。可点「连接助手」，退出并重开助手后新建聊天。无法核对归属的旧聊天将暂停访问。',
+  profile_unconfirmed:'请先核对当前人格，再打开独立聊天。',
+  persona_conflict:'独立入口发现其他人格。请打开它的工作台，核对冲突后再试。',
+  paused:'此人格的记忆已暂停。请先打开工作台核对。',
   stale_snapshot:'资料或预览已经改变，请重新核对。原资料已保留。',
   stale_settings:'另一个窗口已切换人格，请刷新后再操作。',
   disconnect_first:'请先到「连接 AI」断开这个人格的助手，退出助手后再恢复。',
@@ -38,7 +42,7 @@ function row(item, current, duplicate) {
     <td data-label="连接的助手">${h(hosts||'尚未连接')}</td>
     <td data-label="记忆归属">独立私有库</td>
     <td data-label="状态"><span class="pm-status">${state}</span></td>
-    <td><div class="pr-actions"><button class="btn" data-pm="info">查看</button>
+    <td><div class="pr-actions">${item.confirmed?'<button class="btn primary" data-pm="chat">打开新聊天</button>':''}<button class="btn" data-pm="info">查看</button>
     ${current?'<button class="btn" data-action="view" data-id="connect">连接助手</button>':'<button class="btn" data-pm="open">打开工作台</button>'}</div></td></tr>`;
 }
 
@@ -49,7 +53,7 @@ export async function mountDirectory(root, request, active, load) {
   root.innerHTML=`<div class="pr-bar"><h1>人格管理</h1><div class="pr-actions">
     <button class="btn" data-pm="import">导入已有的人格</button>
     <button class="btn pf-primary" data-pm="new">＋ 创建新人格</button></div></div>
-    <p>每个人格单独保存记忆。打开另一个工作台会保留原来的助手连接。</p>
+    <p>每个人格单独保存记忆。点「打开新聊天」切换人格，原聊天留在原人格。只打开工作台会保留原助手连接。</p>
     <div data-pm-alert></div>
     <div class="pm-table"><table aria-label="已登记人格">
     <thead><tr><th>人格与来源</th><th>连接的助手</th><th>记忆归属</th><th>状态</th><th>操作</th></tr></thead>
@@ -148,6 +152,18 @@ export async function mountDirectory(root, request, active, load) {
     try {
       if(which==='cancel') {area.replaceChildren();area.hidden=true;preview=null;}
       else if(which==='open') {await call('open',{id});if(active()) await load();}
+      else if(which==='chat') {
+        const item=rows.find(r=>r.id===id);
+        show(`<h2>用「${h(item.name)} · ${h(id.slice(-4))}」开启独立聊天</h2>
+          <p>工作台会切换到这个人格。原来的助手、聊天和资料不变。旧聊天可能保留旧提示，需要新聊天才能核对最新版。</p>
+          <p>DSH 会打开独立网页，退出工作台时关闭。Codex 会打开独立命令行窗口。首次使用可能需要登录。</p>
+          <div class="pr-actions" data-member="${h(id)}"><button class="btn primary" data-pm="launch" data-host="dsh">打开独立 DSH</button>
+            <button class="btn" data-pm="launch" data-host="codex">打开独立 Codex</button><button class="btn" data-pm="cancel">取消</button></div>`);
+      } else if(which==='launch') {
+        say('正在为所选人格打开独立聊天…');
+        await call('launch',{host:button.dataset.host,id});
+        if(active()) await load();
+      }
       else if(which==='info') {
         const v=await call('info',{id});
         const item=rows.find(r=>r.id===id);

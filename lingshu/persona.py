@@ -631,6 +631,16 @@ class Persona:
         with catalog(self.store) as db:
             return profiles.current(Versions.read(db),self.store.scope.owner)["version"]
 
+    def current_chat(self, version, since=None):
+        """功能名：核对聊天是否早于本次人格。适用条件：本机助手收到工具回执。
+        子功能：即使重开进程或另一聊天已经刷新，也要提醒可能仍在使用旧提示的窗口。不适用条件：不变更会话绑定。
+        """
+        with catalog(self.store) as db:
+            active=profiles.current(Versions.read(db),self.store.scope.owner)
+        if active["version"]!=version:
+            return False
+        return not (since and active["at"] and since < int(datetime.fromisoformat(active["at"]).timestamp()*1000))
+
     def context(self):
         """功能名：生成当前实例给助手的说明及近期索引。适用条件：本机客户端握手或刷新。
         子功能：交付固定价值观、人类确认的人格和受限的资料计数，另备可查编号。暂停不含任何旧人格与内容。

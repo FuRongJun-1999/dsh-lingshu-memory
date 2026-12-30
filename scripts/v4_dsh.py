@@ -133,7 +133,7 @@ class LocalReply(BaseHTTPRequestHandler):
                 matches = [b for b in blocks if b["type"] == "tool_result" and b.get("tool_use_id") == host.last_call]
                 assert len(matches) == 1, ("unmatched reply",step,[b["type"] for b in blocks])
                 block = matches[0]
-                expected_error = host.plan is retry_query and step == 2
+                expected_error = (host.plan is retry_query and step == 2) or step in getattr(host.plan, "expected_errors", ())
                 if not expected_error and block.get("is_error") and (
                     "temp root must be outside the workspace" in str(block["content"])
                 ):

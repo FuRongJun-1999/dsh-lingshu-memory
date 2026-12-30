@@ -32,6 +32,8 @@ def private_link(root, host):
     entry = assistant.host_entry(root, host)
     with assistant._locked(path):
         state = assistant._apply(path, host, "connect", None, root, entry)
+        if state["state"] == "moved":
+            state = assistant._apply(path, host, "switch", state["stamp"], root, entry)
     check(state["state"] == "ready", "connection_changed")
     return Link(root, host, path, "独立入口")
 
@@ -81,6 +83,7 @@ def request(directory, store, data):
     if action == "conflict" and set(data) == {"action", "key"}:
         return dict(
             active=active,
+            id=store.scope.owner,
             core=CORE,
             host=link.host,
             label=link.label,

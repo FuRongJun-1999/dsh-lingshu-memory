@@ -79,6 +79,7 @@ class Directory:
         )
         self.members = self.folder / "members"
         self.offers = {}
+        self.webs = {}
 
     def offer(self, action, value):
         """功能名：生成一次人工预览。适用条件：持有人页面已得到实际变化。
@@ -263,6 +264,17 @@ class Directory:
         check(type(data) is dict and type(data.get("action")) is str, "arguments")
         action = data["action"]
         ident = current.scope.owner
+        if action == "launch" and set(data) == {"action", "id", "host"}:
+            from . import persona_launch
+
+            return persona_launch.launch(self, self.get(data["id"]), data["host"])
+        if action == "detach" and set(data) == {"action", "key", "confirmed"}:
+            from . import persona_access, persona_launch
+
+            check(data["confirmed"] is True, "arguments")
+            return persona_launch.disconnect(
+                self, persona_access.find(current.path.parent, data["key"])
+            )
         if action in (
             "connections",
             "conflict",

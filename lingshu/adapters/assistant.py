@@ -287,7 +287,9 @@ def _apply(path, host, action, stamp, root, entry):
         new = _verified(doc, entry, host)
         result = dict(state="ready", stamp=_stamp(str(path), new, entry))
         assistant_targets.track(root, host, path)
-    _save(path, old, new, host)
+    from .persona_binding import changing
+    with changing(path,host,root,replaced=action=="switch" and state=="elsewhere"):
+        _save(path, old, new, host)
     if action == "disconnect":
         assistant_targets.track(root, host, path, forget=True)
     return result
@@ -342,14 +344,16 @@ def _repair(default, path, stamp, root, entry):
     new = _verified(dest, _linked(entry,path), "dsh") if dest.entry is None else old
     assistant_targets.track(root, "dsh", default)
     assistant_targets.track(root, "dsh", path)
-    if new != old:
-        _save(path, old, new, "dsh")
-    try:
-        _save(default, before, source.base, "dsh")
-    except (OSError, ValueError, RecursionError):
-        if new != old and _read(default) != source.base:
-            _save(path, new, old, "dsh")
-        raise
+    from .persona_binding import changing
+    with changing(path,"dsh",root):
+        if new != old:
+            _save(path, old, new, "dsh")
+        try:
+            _save(default, before, source.base, "dsh")
+        except (OSError, ValueError, RecursionError):
+            if new != old and _read(default) != source.base:
+                _save(path, new, old, "dsh")
+            raise
     assistant_targets.track(root, "dsh", default, forget=True)
     return {"state": "ready"}
 

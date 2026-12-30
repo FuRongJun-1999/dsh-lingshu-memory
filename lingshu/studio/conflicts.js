@@ -18,12 +18,20 @@ export function watchSources(root, request, active, load) {
       const {links}=await call('connections');
       if(!active()||busy||last===JSON.stringify(links)) return;
       last=JSON.stringify(links);
-      panel.innerHTML=links.filter(l=>l.conflict||l.waiting||l.chosen).map(l=>{
+      panel.innerHTML=links.filter(l=>l.conflict||l.waiting||l.chosen||l.private||l.switched||l.unknown||l.uncertain).map(l=>{
         const name=(l.host==='dsh'?'DSH':'Codex')+(l.label?' · '+l.label:'');
+        if(!l.conflict&&!l.waiting&&!l.chosen) {
+          const head=l.unknown||l.uncertain?'人格来源尚未核实':l.private?'独立入口':'已切换连接';
+          const explain=l.unknown||l.uncertain?'未能核对所有来源，请在独立新聊天确认。':l.private?'这个入口只连接当前人格。首次使用可能需要登录。':
+            l.host==='codex'?'这个入口用过多个人格。请到「人格管理」点「打开新聊天」，用独立 Codex 接收对应人格。':'请重开 DSH 并新建聊天。旧聊天需回到原人格才能继续。';
+          return `<div class="pm-notice" data-link="${h(l.key||'')}"><div><b>${h(name)} · ${head}</b><p>${explain}</p></div>
+            ${l.private?'<button class="btn" data-choice="detach">断开独立入口</button>':''}</div>`;
+        }
         return `<div class="pm-notice" data-link="${h(l.key)}" data-held="${!!l.conflict}">
           <div><b>${h(name)} · ${l.conflict?'人格冲突，已暂停这个助手':l.waiting?'已选择，等待新聊天核对':'已应用你的选择'}</b>
           <p>${l.conflict?'发现其他人格来源。请决定这个助手要使用哪一份，其他助手不受影响。':l.waiting?'请重开助手并新建聊天。核对完成前，记忆访问保持暂停。':'原文件保留。请在新聊天里核对首次回答。'}</p></div>
           ${l.conflict?'<button class="btn primary" data-choice="review">处理人格冲突</button>':'<button class="btn" data-choice="reset">重新选择</button>'}
+          ${l.private?'<button class="btn" data-choice="detach">断开独立入口</button>':''}
         </div>`;
       }).join('');
     } catch(e) {
@@ -39,6 +47,12 @@ export function watchSources(root, request, active, load) {
     const key=target.closest('[data-link]').dataset.link;
     busy=true;
     try {
+      if(target.dataset.choice==='detach') {
+        if(!window.confirm('断开这个独立入口？由工作台打开的独立 DSH 网页将退出。所有资料和日常连接都保留。')) return;
+        await call('detach',{key,confirmed:true});
+        if(active()) await load();
+        return;
+      }
       if(target.dataset.choice==='reset') {
         if(!window.confirm('暂停这个入口的记忆访问，并重新选择人格？原文件和资料都将保留。')) return;
         await call('defer',{key});
@@ -74,6 +88,7 @@ async function choose(panel,call,key,state,active,load) {
     ${state.supported?'<p>选择新版后，灵枢仅在这个助手停止已核对的旧灵魂文件注入，不改动原件和独立的工作规则。</p>':'<p>无法单独停用这个来源。原连接保持暂停，可另用独立入口。</p>'}
     <div class="pr-actions">
       ${inherit && accept?'<button class="btn" data-pick="both">分别保留两个独立人格</button>':''}
+      ${!state.supported&&state.active.confirmed?'<button class="btn" data-pick="independent">用当前人格打开独立聊天</button>':''}
       <button class="btn" data-pick="defer">暂不处理</button>
     </div><div data-confirm></div><p role="status"></p>`;
   panel.append(modal);
@@ -100,12 +115,14 @@ async function choose(panel,call,key,state,active,load) {
         await inherit(modal,call,key,action,load);
         return;
       }
+      if(action==='independent') await call('launch',{id:state.id,host:state.host});
       if(action==='defer') await call('defer',{key});
       if(action==='confirm') await call('use',{key,confirmed:true,stamp:state.stamp});
       modal.close();
       if(active()) await load();
     } catch(e) {
-      modal.querySelector('[role=status]').textContent=e.code==='stale_snapshot'?
+      modal.querySelector('[role=status]').textContent=e.code==='launch_unavailable'?
+        '此电脑无法自动打开独立助手，原入口仍暂停。请在「人格管理」选择其他已安装的助手。':e.code==='stale_snapshot'?
         '内容已发生变化，请关闭并重新核对。':'本次选择未完成，请核对来源。助手将保持暂停。';
     } finally {saving=false;button.disabled=false;}
   });

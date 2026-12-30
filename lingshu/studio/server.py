@@ -294,6 +294,17 @@ class Studio(ThreadingHTTPServer):
         self.authority = f"127.0.0.1:{self.server_port}"
         self.origin = f"http://{self.authority}"
 
+    def server_close(self):
+        """功能名：退出本机服务。适用条件：关闭工作台。
+        子功能：仅回收由本服务启动的独立 DSH 网页进程。不适用条件：不停止日常助手。
+        """
+        super().server_close()
+        session = getattr(self,"session",None)
+        if getattr(session,"_personas",None) is not None:
+            with session._lock:
+                while session._personas.webs:
+                    session._personas.webs.popitem()[1].close()
+
 
 @contextmanager
 def access_server(session):

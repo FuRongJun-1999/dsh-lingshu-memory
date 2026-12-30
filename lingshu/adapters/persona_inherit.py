@@ -149,6 +149,9 @@ def activate(root, link, scan, choice, original):
         doc.managed and assistant._same_instance(doc.entry, link.root), "stale_snapshot"
     )
     persona_access.select(target, scan)
+    from . import persona_binding
+
+    _, prior = persona_binding.read(link.path, link.host)
     status = assistant._apply(link.path, link.host, "status", None, root, entry)
     check(
         status["state"] == "elsewhere" and assistant._read(link.path) == original,
@@ -169,6 +172,13 @@ def activate(root, link, scan, choice, original):
     except Exception:
         if assistant._read(link.path) == planned:
             assistant._save(link.path, planned, original, link.host)
+            _, now = persona_binding.read(link.path, link.host)
+            if (
+                now != prior
+                and now
+                and now[-1][1] == persona_binding.owner_key(link.host, root.parent.name)
+            ):
+                persona_binding.update(link.path, link.host, prior)
         raise
 
 
