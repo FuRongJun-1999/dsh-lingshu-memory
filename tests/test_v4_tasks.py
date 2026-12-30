@@ -1,6 +1,36 @@
 """不允许只改复选框、漏掉阶段或把标题当证据。"""
 import unittest
+from unittest.mock import patch
 from scripts.v4_tasks import IDS, RELEASE, SCENARIOS, PERSONA, check_persona, check_release, check_tree
+
+
+class GroupTests(unittest.TestCase):
+    def test_groups(self):
+        """功能名：命令错位不能跳过实测。适用条件：分组验收入口。
+        子功能：验证全量、点名、空分组、解压目录误作分组和不存在的目录。不适用条件：不运行外部助手。
+        """
+        from scripts import v11_client
+
+        calls = []
+
+        def run(*args):
+            """功能名：仅记录执行顺序。适用条件：伪造命令行。
+            子功能：用两个简单函数代替外部测试。不适用条件：不能取代实机读数。
+            """
+            argv = ["run", "node", "dsh", *args]
+            with patch("sys.argv", argv), patch.object(v11_client, "options", return_value="ok"):
+                v11_client.run_sections(one=lambda _: calls.append(1), two=lambda _: calls.append(2))
+
+        run()
+        run("all")
+        run("two")
+        self.assertEqual(calls, [1, 2, 1, 2, 2])
+        with self.assertRaises(SystemExit):
+            v11_client.run_sections()
+        for args in (("directory",), ("bad", "folder"), ("all", "missing-bundle-qa")):
+            with self.assertRaises(SystemExit):
+                run(*args)
+        self.assertEqual(calls, [1, 2, 1, 2, 2])
 
 
 class PersonaTreeTests(unittest.TestCase):

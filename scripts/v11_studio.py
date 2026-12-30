@@ -1,10 +1,9 @@
 """普通用户工作台。隔离的真实 DSH、正式七工具和本机浏览器，固定合成数据。"""
 
 import os
-import sys
 from playwright.sync_api import expect
 
-from scripts.v11_client import options
+from scripts.v11_client import run_sections
 from scripts.v11_people import save
 from scripts.v11_ui import desk
 
@@ -475,15 +474,10 @@ def protected(opts):
 
 
 if __name__ == "__main__":
-    mode = sys.argv[3]
-    opts = options(sys.argv[1:3] + sys.argv[4:])
-    if mode in ("all", "scopes"):
-        scopes(opts)
-    if mode in ("all", "personality"):
-        personality(opts)
-    if mode in ("all", "failures"):
-        failures(opts)
-    if mode in ("all", "verify"):
-        verify(opts)
-    if mode in ("all", "protected"):
-        protected(opts)
+    run_sections(
+        scopes=scopes,
+        personality=personality,
+        failures=failures,
+        verify=verify,
+        protected=protected,
+    )

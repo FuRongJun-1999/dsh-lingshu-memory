@@ -2,10 +2,9 @@
 
 from datetime import UTC, datetime, timedelta
 import os
-import sys
 
 from lingshu.plugins import planner, working
-from scripts.v11_client import isolated, options, approve
+from scripts.v11_client import isolated, run_sections, approve
 from lingshu.kernel import Change, Note, Rejected
 from scripts.v11_ui import desk
 from playwright.sync_api import expect
@@ -616,17 +615,11 @@ def boundary(opts):
 
 
 if __name__ == "__main__":
-    mode = sys.argv[3] if len(sys.argv) > 3 else "all"
-    opts = options(sys.argv[1:3] + sys.argv[4:])
-    if mode in ("all", "probe"):
-        probe(opts)
-    if mode in ("all", "sequence"):
-        sequence(opts)
-    if mode in ("all", "folding"):
-        folding(opts)
-    if mode in ("all", "evidence"):
-        evidence(opts)
-    if mode in ("all", "web"):
-        web(opts)
-    if mode in ("all", "boundary"):
-        boundary(opts)
+    run_sections(
+        probe=probe,
+        sequence=sequence,
+        folding=folding,
+        evidence=evidence,
+        web=web,
+        boundary=boundary,
+    )

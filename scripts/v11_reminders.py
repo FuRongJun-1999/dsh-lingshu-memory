@@ -7,13 +7,12 @@ from lingshu.persona import Persona
 from lingshu.adapters.instance import open_instance, catalog
 from lingshu.kernel import Note, Change
 from lingshu.plugins.work_clock import bucket
-import sys
 from time import monotonic, sleep
 
 from playwright.sync_api import expect
 from lingshu.adapters import notifications
 from lingshu.plugins.planning_rules import ZONE
-from scripts.v11_client import options, isolated
+from scripts.v11_client import run_sections, isolated
 from scripts.v11_ui import desk
 from scripts.v11_tasks import task, card, advance
 
@@ -352,11 +351,8 @@ def browser(opts):
 
 
 if __name__ == "__main__":
-    mode = sys.argv[3] if len(sys.argv) > 3 else "all"
-    opts = options(sys.argv[1:3] + sys.argv[4:])
-    if mode in ("all", "native_notice"):
-        native_notice(opts)
-    if mode in ("all", "advance_time"):
-        advance_time(opts)
-    if mode in ("all", "browser"):
-        browser(opts)
+    run_sections(
+        native_notice=native_notice,
+        advance_time=advance_time,
+        browser=browser,
+    )

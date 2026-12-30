@@ -1,6 +1,16 @@
-# 灵枢 1.0 安装包的下载核对与本机构建
+# 灵枢安装包的下载核对与本机构建
 
 已发布的安装包请查看[官方门户](https://github.com/FuRongJun-1999/dsh-memory)和[升级步骤](UPGRADE.md)。以下历史摘要不能用于验证新版，请按同一版本发布说明里的摘要核对。
+
+## 1.1.0 群友试用包
+
+[门户 Release](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.0) 分发 Windows x64 ZIP、wheel、源码包、`build.json` 和 `SHA256SUMS.txt`。Windows 用户只需[下载 ZIP](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.1.0/lingshu-1.1.0-windows-x64.zip)，全部提取到新文件夹。请先看[图解](https://github.com/FuRongJun-1999/dsh-memory/blob/v1.1.0/V4_TRIAL.md#under-review)。若用过同名的早期验收包，先退出助手和旧程序，保留旧文件夹及备份。请用虚构资料，不要混装。程序未签名。本轮不更新 npm。
+
+[工程打包提交](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/e13fefbf365f4be8b45ded5f913ae44119b5752b) 与门户标签分属两个仓库。ZIP 的 SHA-256 为 `712aa8ccabd71cfa86be051c80791b1f4a44c77f5f6f7a28bb9bfd150b9915b7`。已有五个附件时，在可信源码目录运行以下命令，下载目录中请只保留这五个文件。
+
+```text
+python -I -X utf8 -B scripts/trial_release.py verify ../download-1.1.0 --manifest-sha256 275195734c5b0b0d75307dea19cced7ad8c01d9334dc92f11a7b75a130f4204f
+```
 
 ## 1.0.10 本机版
 
@@ -32,7 +42,7 @@ python -I -X utf8 -B scripts/trial_release.py verify ../dev10-download --manifes
 
 ## 从当前提交构建新包
 
-本分支是 **1.1.0 验收候选**，尚未发布。先看[开工任务树](V4_ISSUE_TASKS.md)和[分项复验](V4_1_1.md#维护者如何复跑)。仅使用合成资料，验证顺序串行，禁用本机模型和 GPU。
+[1.1.0 群友试用包](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.0)沿用本机构建通道。以同页 `build.json` 的工程提交和 `SHA256SUMS.txt` 为准，门户标签指向对应的试用文档。此次不发布 npm。先看[人格任务树](V4_PERSONA_TASKS.md)、[原任务树](V4_ISSUE_TASKS.md)和[分项复验](V4_1_1.md#维护者如何复跑)。仅使用合成资料，验证顺序串行，禁用本机模型和 GPU。
 
 使用干净的 Git 检出和独立 Python 环境。下面两种构建选一种，指定仓库外尚不存在的输出目录。基础构建需要 Python 3.11 或更新版本及 setuptools。Windows 便携包另需 x64 Python、Tk 和 PyInstaller。以下是本轮 Windows 实测环境。
 
@@ -52,7 +62,7 @@ python -I -X utf8 -B scripts/trial_release.py build ../candidate-windows --local
 
 ## 本次草稿的独立联验程序
 
-以下步骤只面向维护者，适用于[工程 PR #309](https://github.com/FuRongJun-1999/dsh-lingshu-memory/pull/309) 的 1.1.0 候选。公开的 1.0.10 pack-3 未更新。交付构建在写清单前检查 GUI 和 MCP 的冻结入口。程序保留只读的资源和内存练习自检。所有模拟点击、确认和临时写库联验只由单独构建的测试程序执行。该程序不能放进交付目录、安装包、发布素材或普通用户的接入配置。
+以下步骤只面向维护者，适用于[工程 PR #309](https://github.com/FuRongJun-1999/dsh-lingshu-memory/pull/309) 的 1.1.0 试用版。公开的 1.0.10 pack-3 未更新。交付构建在写清单前检查 GUI 和 MCP 的冻结入口。程序保留只读的资源和内存练习自检。所有模拟点击、确认和临时写库联验只由单独构建的测试程序执行。该程序不能放进交付目录、安装包、发布素材或普通用户的接入配置。
 
 在独立 Windows 构建环境中，先核对本轮 ZIP 和对应检出。用新的空目录解压。以下 PowerShell 示例假设解压目录位于 `../unpacked`，验收程序放在同级的 `../validation`。测试进程还要具备 Playwright、Chromium、MCP 和 PyInstaller。单独构建程序与交付件必须来自同一份源码。
 

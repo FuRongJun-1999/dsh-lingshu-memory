@@ -76,6 +76,28 @@ try {
 """
 
 
+def run_sections(**sections):
+    """功能名：选择一组或全部实测。适用条件：各用例接受相同的隔离 DSH 选项。
+    子功能：先校验分组名和解压目录，按登记顺序串行执行。不适用条件：参数错位、空分组不得算作成功。
+    """
+    args = sys.argv[1:]
+    mode = args[2] if len(args) >= 3 else "all"
+    if (
+        not sections
+        or "all" in sections
+        or len(args) not in (2, 3, 4)
+        or mode not in ("all", *sections)
+        or len(args) == 4 and not (Path(args[3]) / "lingshu-mcp.exe").is_file()
+    ):
+        choices = " | ".join(("all", *sections))
+        raise SystemExit(f"验收参数应为 NODE DSH_DIR [{choices}] [BUNDLE]，完整解压包需在 all 或分组名之后。")
+    opts = options(args[:2] + args[3:])
+    for name, check in sections.items():
+        if mode in ("all", name):
+            check(opts)
+            print("PASS section", name, flush=True)
+
+
 def options(args=None):
     """功能名：读取验收宿主路径。适用条件：已隔离的本地测试命令。
     子功能：接受 Node、DSH 与可选的交付包目录并打印实际版本。不适用条件：不自动安装依赖。

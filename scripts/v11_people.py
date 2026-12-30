@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import sys
 
-from .v11_client import options, isolated, approve
+from .v11_client import run_sections, isolated, approve
 
 
 def save(call, tool="remember", **args):
@@ -775,19 +774,12 @@ def guard(opts):
 
 
 if __name__ == "__main__":
-    mode = sys.argv[3] if len(sys.argv) > 3 else "all"
-    opts = options(sys.argv[1:3] + sys.argv[4:])
-    if mode in ("all", "probe"):
-        probe(opts)
-    if mode in ("all", "claims"):
-        claims(opts)
-    if mode in ("all", "relations"):
-        relations(opts)
-    if mode in ("all", "arrange"):
-        arrange(opts)
-    if mode in ("all", "native"):
-        native(opts)
-    if mode in ("all", "web"):
-        web(opts)
-    if mode in ("all", "guard"):
-        guard(opts)
+    run_sections(
+        probe=probe,
+        claims=claims,
+        relations=relations,
+        arrange=arrange,
+        native=native,
+        web=web,
+        guard=guard,
+    )

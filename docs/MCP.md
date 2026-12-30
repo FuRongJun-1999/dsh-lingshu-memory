@@ -1,6 +1,6 @@
 # MCP adapter（stdio）
 
-**1.1.0 验收候选，尚未发布**　[四步使用](V4_TRIAL.md) · [聊天来源](V4_HOST_CHAT.md) · [七工具接口和复验步骤](V4_1_1.md) · [反馈与限制](V4_ISSUES_1_1.md)
+**[1.1.0 群友试用包](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.0)**　[人格选择与隔离](V4_TRIAL.md#看到人格冲突时) · npm 保持 1.0.10。　[四步使用](V4_TRIAL.md) · [聊天来源](V4_HOST_CHAT.md) · [七工具接口和复验步骤](V4_1_1.md) · [反馈与限制](V4_ISSUES_1_1.md)
 
 > 文中影子库入口、命令与分层均对应[冻结源码](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/823efd2bd1783814469f0f223b1eb9eb9862acc8)。主线已移除旧运行时。当前请看[升级说明](UPGRADE.md)、[个人工作台接入](CODEX_STUDIO.md)与[受管宿主接入](DSH_INSTALLED.md)。
 

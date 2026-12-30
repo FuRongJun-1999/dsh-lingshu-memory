@@ -1,8 +1,10 @@
 """用两个同名人格的真实 DSH 执行器核对创建、权限、备份和隔离。"""
 
 from contextlib import contextmanager
+from hashlib import sha256
 import os
 import subprocess
+import sys
 from types import SimpleNamespace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -132,10 +134,15 @@ def run(opts):
         )
 
 
-def prior_bundle(opts):
+def prior_bundle(opts, target=None):
     """功能名：从旧的 1.1.0 解压包续接。适用条件：只在新建目录模拟历史资料。
-    子功能：旧程序经 DSH 保存后用当前代码重开，核对状态、记忆和身份。不适用条件：不中途操作已连接的真人实例。
+    子功能：旧程序经 DSH 保存后用当前代码或另一份解压包重开，核对状态、记忆和身份。不适用条件：不中途操作已连接的真人实例。
     """
+    if target is not None:
+        first_binary = opts.bundle / "lingshu-mcp.exe"
+        next_binary = target / "lingshu-mcp.exe"
+        if sha256(first_binary.read_bytes()).digest() == sha256(next_binary.read_bytes()).digest():
+            raise SystemExit("请提供两份不同的测试版本")
     with TemporaryDirectory(prefix="m-original-") as tmp:
         folder = Path(tmp)
         root = folder / "instance"
@@ -155,21 +162,24 @@ def prior_bundle(opts):
                 call("remember", title="基线题", content="旧候选柠檬")["status"]
                 == "saved"
             )
-        after = SimpleNamespace(node=opts.node, client=opts.client, bundle=None)
-        group = Directory(open_instance(root), Persona)
-        owner = group.get(first["persona"])
-        assert owner.path.parent == root
+        after = SimpleNamespace(node=opts.node, client=opts.client, bundle=target)
         with client(after, root) as call:
             current = call("memory_status")
             for key in ("persona", "persona_version", "mode", "chat_code"):
                 assert current[key] == first[key], key
             assert call("recall", query="柠檬")["items"][0]["content"] == "旧候选柠檬"
-        print("M1.6 old ZIP to source, saved record and all four keys match")
+        group = Directory(open_instance(root), Persona)
+        owner = group.get(first["persona"])
+        assert owner.path.parent == root
+        kind = "new ZIP" if target is not None else "source"
+        print(f"PASS M1.6 old ZIP to {kind}, saved record and all four keys match")
 
 
 if __name__ == "__main__":
-    params = options()
+    if len(sys.argv) not in (3, 4, 5):
+        raise SystemExit("NODE DSH_DIR [OLD_BUNDLE [NEW_BUNDLE]]")
+    params = options(sys.argv[1:4])
     if params.bundle:
-        prior_bundle(params)
+        prior_bundle(params, Path(sys.argv[4]) if len(sys.argv) == 5 else None)
     else:
         run(params)

@@ -1,6 +1,6 @@
 # 1.1.0 反馈与验收范围
 
-2026-12-30 核对开放反馈。工程按 [#309](https://github.com/FuRongJun-1999/dsh-lingshu-memory/pull/309)，门户按 [#1180](https://github.com/FuRongJun-1999/dsh-memory/pull/1180) 审阅。这里列候选的处理和限制，公开程序仍为 1.0.10。旧专用入口与 0.12.1 桌面反馈按所在版本单列。未用候选替公开版本关闭问题。
+2026-12-30 核对开放反馈。工程按 [#309](https://github.com/FuRongJun-1999/dsh-lingshu-memory/pull/309)，门户按 [#1180](https://github.com/FuRongJun-1999/dsh-memory/pull/1180) 审阅。这里列出[1.1.0 试用版](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.0)覆盖的情形和限制。旧专用入口与 0.12.1 桌面反馈按所在版本单列。npm 保持 1.0.10。只将公开包确已覆盖的反馈列为已解决，原始提案和待设计部分保留。另见[人格、冲突及隔离复验](V4_PERSONA_CHECKS.md)。
 
 [按编号查实测](V4_CHECKS.md) · [逐项任务](V4_ISSUE_TASKS.md) · [功能与使用差异](V4_1_1.md) · [场景与反例](V4_REGRESSION.md)
 

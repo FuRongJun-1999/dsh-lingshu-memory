@@ -524,6 +524,9 @@ def main():
     parser.add_argument("--daily", action="store_true", help="在真实 DSH 聊天里验证身份核对、计划、取消待批、建卡和状态提示")
     parser.add_argument("--codex", type=Path, help="关闭 DSH 后，用同一实例验证 Codex 接入、共享与断开")
     args = parser.parse_args()
+    package = args.dsh / "node_modules/@deepseek-ai/dsh/package.json"
+    version = json.loads(package.read_bytes())["version"]
+    print("DSH", version, "Web" if args.web else "CLI", flush=True)
     if args.repair and not args.separate_home:
         parser.error("--repair requires --separate-home")
     if args.separate_home and not args.web:

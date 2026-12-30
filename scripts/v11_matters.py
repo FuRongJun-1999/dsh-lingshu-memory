@@ -1,13 +1,12 @@
 """R6 使用真实 DSH 工具、工作台及旧版原生记录，核对事项树与影响预览。"""
 
 from datetime import UTC, datetime
-import sys
 from playwright.sync_api import expect
 
 from lingshu.kernel import Horizon, Note, Change
 from lingshu.plugins import self_view
 from lingshu.plugins.contact_records import Person, Relation, Experience, annotate
-from scripts.v11_client import isolated, options, approve
+from scripts.v11_client import isolated, run_sections, approve
 from scripts.v11_ui import desk
 
 
@@ -506,15 +505,18 @@ def desk_tree(opts, width):
         )
 
 
+def desk_widths(opts):
+    """功能名：两种宽度下核对事项树。适用条件：隔离工作台。
+    子功能：串行检查桌面与窄屏。不适用条件：不使用真实内容。
+    """
+    for viewport in (1366, 390):
+        desk_tree(opts, viewport)
+
+
 if __name__ == "__main__":
-    mode = sys.argv[3] if len(sys.argv) > 3 else "all"
-    opts = options(sys.argv[1:3] + sys.argv[4:])
-    if mode in ("all", "tree"):
-        tree(opts)
-    if mode in ("all", "linked"):
-        linked(opts)
-    if mode in ("all", "choices"):
-        choices(opts)
-    if mode in ("all", "desk"):
-        for viewport in (1366, 390):
-            desk_tree(opts, viewport)
+    run_sections(
+        tree=tree,
+        linked=linked,
+        choices=choices,
+        desk=desk_widths,
+    )

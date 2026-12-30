@@ -2,7 +2,7 @@
 
 > **1.0.10 单人格版**　使用 Windows 便携包时，在灵枢首页点 **连接 DSH** 或 **连接 Codex**，再打开助手。按[四步指南](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/V4_TRIAL.md#第一次使用)完成第一条记忆。下文的双服务设置仅用于旧版经验候选箱。
 
-**1.1.0 验收候选，尚未发布**　[四步使用](V4_TRIAL.md) · [聊天来源](V4_HOST_CHAT.md) · [七工具接口和复验步骤](V4_1_1.md) · [反馈与限制](V4_ISSUES_1_1.md)
+**[1.1.0 群友试用包](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.0)**　[人格选择与隔离](V4_TRIAL.md#看到人格冲突时) · npm 保持 1.0.10。　[四步使用](V4_TRIAL.md) · [聊天来源](V4_HOST_CHAT.md) · [七工具接口和复验步骤](V4_1_1.md) · [反馈与限制](V4_ISSUES_1_1.md)
 
 <a id="助手如何传递当前聊天的身份"></a>
 

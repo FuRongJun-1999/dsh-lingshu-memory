@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import sys
 from datetime import UTC, datetime, timedelta
 
-from .v11_client import options, isolated, approve
+from .v11_client import run_sections, isolated, approve
 from .v11_people import preview, save, source
 
 
@@ -657,21 +656,13 @@ def organize(opts):
 
 
 if __name__ == "__main__":
-    mode = sys.argv[3] if len(sys.argv) > 3 else "all"
-    opts = options(sys.argv[1:3] + sys.argv[4:])
-    if mode in ("all", "timepoints"):
-        timepoints(opts)
-    if mode in ("all", "category"):
-        category(opts)
-    if mode in ("all", "split"):
-        split(opts)
-    if mode in ("all", "candidates"):
-        candidates(opts)
-    if mode in ("all", "disputes"):
-        disputes(opts)
-    if mode in ("all", "six"):
-        six(opts)
-    if mode in ("all", "board"):
-        board(opts)
-    if mode in ("all", "organize"):
-        organize(opts)
+    run_sections(
+        timepoints=timepoints,
+        category=category,
+        split=split,
+        candidates=candidates,
+        disputes=disputes,
+        six=six,
+        board=board,
+        organize=organize,
+    )
