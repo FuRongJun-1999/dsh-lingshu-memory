@@ -11,12 +11,23 @@ const messages = {
   stop_writers:'资料正在使用，请退出连接的助手再试。'
 };
 
+/** 功能名：区分连接、实际调用和人格版本。适用条件：已登记的受管助手。
+ * 子功能：只显示已观察到的状态。不适用条件：不能据此保证新聊天首答。 */
+function status(link) {
+  if (link.conflict) return '人格冲突';
+  if (link.uncertain || link.unknown) return '人格未核实';
+  if (link.delivered) return link.called?'已调用 · 人格已交付':'人格已交付';
+  if (link.called) return '已调用 · 等待新版人格';
+  if (link.tools) return '工具已接入';
+  return '已设置 · 等待重开';
+}
+
 /** 功能名：呈现单个人格。适用条件：持有人管理列表。
  * 子功能：同名时附本机末四位和实际助手，未能核对时单列。不适用条件：不能推断模型行为。 */
 function row(item, current, duplicate) {
   if (item.unavailable) return '<tr><td colspan="5">有一个人格暂时无法打开。请检查存储位置后重试。</td></tr>';
-  const hosts = item.connections.map(c=>(c.host==='dsh'?'DSH':'Codex')+(c.label?' · '+c.label:'')).join('、');
-  const state = item.confirmed ? '人格已确认' : '待选择人格';
+  const hosts = item.connections.map(c=>(c.host==='dsh'?'DSH':'Codex')+(c.label?' · '+c.label:'')+'（'+status(c)+'）').join('、');
+  const state = item.connections.some(c=>c.conflict)?'人格冲突':item.confirmed ? '人格已确认' : '待选择人格';
   return `<tr data-member="${h(item.id)}" ${current?'aria-current="true"':''}>
     <td><div class="pm-id"><span aria-hidden="true">${h(Array.from(item.name)[0])}</span>
     <div><b>${h(item.name)}${duplicate?' · '+h(item.id.slice(-4)):''}</b>
@@ -44,6 +55,7 @@ export async function mountDirectory(root, request, active, load) {
     <button class="btn" data-action="view" data-id="identities">工作身份</button>
     <button class="btn" data-action="view" data-id="persona">记忆与权限</button>
     <button class="btn" data-pm="history">备份与恢复</button></div>
+    <p>人格已交付后，请用新聊天核对首答。其他通用 MCP 客户端的人格使用情况尚未核实。</p>
     <p role="status" data-pm-note></p><section data-pm-area hidden tabindex="-1"></section>`;
   const list=root.querySelector('tbody'), area=root.querySelector('[data-pm-area]'), note=root.querySelector('[data-pm-note]');
   const call=(action,args={})=>request('personas',{action,...args});

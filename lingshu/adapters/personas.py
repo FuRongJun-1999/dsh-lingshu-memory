@@ -49,17 +49,16 @@ def suggested(prompt):
     return match[1].strip() if match else "我的灵枢"
 
 
-def connections(root):
+def connections(root, version=None):
     """功能名：核对当前助手的实际归属。适用条件：本机管理页。
     子功能：比对配置中受管目标的文件实体。不适用条件：不能由配置推定远端已经收到人格。
     """
     result = []
     for host in ("dsh", "codex"):
         try:
-            for path, label in assistant._targets(host, root).items():
-                doc = assistant.inspect(host, assistant._read(path))
-                if doc.managed and assistant._same_instance(doc.entry, root):
-                    result.append(dict(host=host, label=label))
+            from .persona_access import entries
+            for entry in entries(root,host):
+                result.append(entry.summary(version))
         except (ValueError, RecursionError, RuntimeError, Rejected, OSError):
             result.append(dict(host=host, unknown=True, label="无法检查"))
     return result
@@ -166,7 +165,7 @@ class Directory:
                         info,
                         confirmed=current["confirmed"],
                         version=current["version"],
-                        connections=connections(store.path.parent),
+                        connections=connections(store.path.parent, current['version']),
                     )
                 )
             except (ValueError, KeyError, RuntimeError, Rejected, OSError):

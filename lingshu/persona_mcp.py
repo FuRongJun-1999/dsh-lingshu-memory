@@ -312,6 +312,8 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
     from mcp.server.stdio import stdio_server
 
     uri="lingshu://instance/context"
+    from lingshu.adapters.persona_access import Link
+    link=Link(persona.store.path.parent,host,connection) if connection and host else None
 
     def connected():
         """功能名：校验受管连接。适用条件：服务仍持有原启动信息。
@@ -330,6 +332,8 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
         if not ctx["paused"]:
             text+="\n"+("自动识别当前聊天，切换事项保持同一工作身份。" if host else
                          "客户端未提供聊天标识时无法自动核对来源，显式会话值仅限原聊天使用。")
+        if link:
+            link.observed(version=ctx["version"] if not ctx["paused"] else None)
         return ctx["version"],text
 
     async def resources(context,params):
@@ -360,6 +364,8 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                 annotations=types.ToolAnnotations(
                     readOnlyHint=name in ("memory_status", "recall"),
                     destructiveHint=name in ("forget", "update_memory"), openWorldHint=False)))
+        if link and connected():
+            link.observed(tools=True)
         return types.ListToolsResult(tools=tools)
 
     async def call(context, params):
@@ -384,6 +390,8 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
             if params.name=="reflect" and args.get("kind")=="persona":
                 check({"content","reason","impact","basis"}<=args.keys(),"profile_reason")
             data = persona.agent(params.name, args, source=source)
+            if link:
+                link.observed(called=True)
             if source and not data.get("paused") and persona.profile_version()!=delivered:
                 data["refresh"]="当前聊天可能仍保留旧版人格说明。请重新打开助手，进入新聊天加载最新确认版。"
             error = False
