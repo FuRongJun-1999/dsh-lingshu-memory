@@ -200,21 +200,31 @@ export async function mountTasks(root,request,notice,active){
     };
   }
   /** 功能名：正式保存本次操作。适用条件：使用者主动点击创建、更新或确认。
-   * 子功能：绑定当前所见版本，保存后重读原件，错误时保留输入。不适用条件：不重复确认过期版本。
+   * 子功能：绑定当前所见版本，保存后重读原件；写失败保留输入可重试，
+   * 已保存但重读失败只提示刷新、按钮保持禁用。不适用条件：不重复确认过期版本。
    */
   async function save(params,button){
     if(button.disabled) return;
     button.disabled=true;
     const tag=++epoch;
+    let saved;
     try {
-      const saved=await request('task',{...params,token:crypto.randomUUID()});
-      if(!active()||epoch!==tag) return;
-      archive=['done','cancelled'].includes(saved.state);
-      filter=dateFilter='';
-      notice(saved.state==='cancelled'?'已取消，历史保留。':'已保存。');
+      saved=await request('task',{...params,token:crypto.randomUUID()});
+    } catch(error) {button.disabled=false; fail(error); return;}
+    if(!active()||epoch!==tag) return;
+    archive=['done','cancelled'].includes(saved.state);
+    filter=dateFilter='';
+    try {
       await load();
       if(active()) await open(saved.task_id);
-    } catch(error) {button.disabled=false; fail(error);}
+      if(active()) notice(saved.state==='cancelled'?'已取消，历史保留。':'已保存。');
+    } catch(error) {
+      if(!active()) return;
+      const message=(saved.state==='cancelled'?'已取消':'已保存')+
+        '，列表刷新失败，不要重复提交。请点「查看最新进展」核对。';
+      if(field('error')){field('error').hidden=false;field('error').textContent=message;}
+      notice(message);
+    }
   }
   /** 功能名：选择进度和依据。适用条件：未结束的已生效目标。
    * 子功能：只提交本次调整的值，依据使用现行原件，保存交付与验收分开。不适用条件：不开放自行裁决。

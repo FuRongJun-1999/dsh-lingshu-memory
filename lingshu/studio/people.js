@@ -46,6 +46,17 @@ export async function mountPeople(root,request,notice,active){
     el.textContent=reason[e.code]||'暂时没能确认结果。请检查输入，点刷新核对是否已经保存。';
     el.scrollIntoView({block:'nearest'});
   }
+  /** 功能名：提示已保存但列表未刷新。适用条件：写请求已成功、紧接着的重读失败。
+   * 子功能：明说不要重复提交，只引导点刷新核对。不适用条件：写本身失败仍走 fail。
+   */
+  function savedButStale(done){
+    if(!active())return;
+    const el=find('error');
+    el.hidden=false;
+    el.textContent=done+'，列表刷新失败，不要重复提交。请点「刷新」核对。';
+    el.scrollIntoView({block:'nearest'});
+    notice(el.textContent);
+  }
   /** 功能名：展现独立人物。适用条件：本机现行人物卡。
    * 子功能：并列显示同名候选、编号和备注。不适用条件：不自动选择姓名相同者。
    */
@@ -193,6 +204,7 @@ export async function mountPeople(root,request,notice,active){
         if(!undo)params.version=item?.version||p.person_version;
       }
       button.disabled=true;
+      let written=false;
       try{
         if(mapping){
           const preview=await request('organize',{change:params});
@@ -202,18 +214,26 @@ export async function mountPeople(root,request,notice,active){
             <button class="btn primary" data-pc-confirm>确认${h(actions[op])}</button>`;
           find('confirm').onclick=async e=>{
             e.currentTarget.disabled=true;
+            let saved;
             try{
-              const saved=await request('organize',{change:params,review:preview.review,confirmed:true});
-              if(active()&&epoch===tag){notice('已完成，原卡和原件仍保留。');await load(saved.person_id);}
-            }catch(error){if(active()&&epoch===tag){review.innerHTML='';fail(error);}}
+              saved=await request('organize',{change:params,review:preview.review,confirmed:true});
+            }catch(error){if(active()&&epoch===tag){review.innerHTML='';fail(error);}return;}
+            button.disabled=true;
+            if(!active()||epoch!==tag)return;
+            try{await load(saved.person_id);if(active())notice('已完成，原卡和原件仍保留。');}
+            catch(error){savedButStale('已完成');}
           };
           review.scrollIntoView({block:'nearest'});
         }else{
           const saved=await request('contact',{...params,token:crypto.randomUUID()});
-          if(active()&&epoch===tag){notice('已保存。');await load(saved.person_id||p?.id);}
+          written=true;
+          if(active()&&epoch===tag){
+            try{await load(saved.person_id||p?.id);if(active())notice('已保存。');}
+            catch(error){savedButStale('已保存');}
+          }
         }
       }catch(error){if(active()&&epoch===tag)fail(error);}
-      finally{button.disabled=false;}
+      finally{if(!written)button.disabled=false;}
     };
   }
   find('search').oninput=list;

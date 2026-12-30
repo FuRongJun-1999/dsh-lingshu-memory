@@ -166,13 +166,22 @@ export async function mountMatters(root,request,notice,active) {
         <button class="btn" data-mt-close>取消</button></div>`;
       field('confirm').onclick=async event=>{
         event.target.disabled=true;
+        let saved;
         try {
-          const saved=await request('organize',{change,review:seen.review,confirmed:true});
-          if (!active()||id!==revision) return;
-          selection=saved.matter_id || selection;
-          notice('已保存。历史记录可随时核对。');
+          saved=await request('organize',{change,review:seen.review,confirmed:true});
+        } catch(error) {if (active()&&id===revision) fail(error); return;}
+        if (!active()||id!==revision) return;
+        selection=saved.matter_id || selection;
+        try {
           await load();
-        } catch(error) {if (active()&&id===revision) fail(error);}
+          if (active()) notice('已保存。历史记录可随时核对。');
+        } catch(error) {
+          if (!active()) return;
+          const message='已保存，列表刷新失败，不要重复提交。请点「查看最新内容」核对。';
+          const box=field('alert');
+          if (box) {box.hidden=false; box.textContent=message;}
+          notice(message);
+        }
       };
     }
     box.scrollIntoView({block:'nearest'});
