@@ -264,6 +264,10 @@ class Directory:
         check(type(data) is dict and type(data.get("action")) is str, "arguments")
         action = data["action"]
         ident = current.scope.owner
+        if action in ("share_list", "share_preview", "share"):
+            from . import persona_share
+
+            return persona_share.request(self, current, data)
         if action == "launch" and set(data) == {"action", "id", "host"}:
             from . import persona_launch
 

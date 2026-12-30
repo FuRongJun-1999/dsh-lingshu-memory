@@ -1,3 +1,4 @@
+import { openShare } from './share.js';
 import { layoutRail } from './desk.js';
 import { mountPersona, personaPages, watchApprovals } from './persona.js';
 import { sessionPost } from './transport.js';
@@ -913,6 +914,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
       `<div class="panel-body"><div class="cluster">${stateTag(candidate ? { ...r, use: 'candidate' } : r)}${tag(r.archive_only ? '旧库摘录 · 内容未核实' : origins[r.origin])}${r.role !== 'normal' ? tag(marks[r.role], 'violet') : ''}</div>
  <h1>${h(r.title)}</h1>
  ${scopeLabel(r,true)}
+ ${data.persona && !data.paused && writable && offerTools && (r.readable || r.use==='incomplete') && r.role==='normal' && !r.archive_only && !r.against.length && !r.objections.length && ['diary','library','contacts','plan','self'].includes(r.part) ? btn('share-original','分享独立副本','paper','subtle',id) : ''}
  <div class="cluster"><small>${h(r.event)}　·　第 ${r.revision} 批</small>${offerTools && page !== 'atlas' ? btn('locate', '在全景中定位', 'atlas', 'subtle', id) : ''}</div>
  ${exceptionLabel(r, jump, records)}
  ${candidate ? `<p class="caution">${h(ui.recall.weak)}</p>` : ''}
@@ -1982,6 +1984,10 @@ async function action(a, id, continuation) {
   if (a === 'menu') {
     menu(!document.body.classList.contains('menu-open'));
     return;
+  }
+  if (a === 'share-original' && data.persona && !data.paused && !isPast()) {
+    const config=data.config;
+    return openShare((action,extra)=>api('instance',{config,command:'personas',input:{action,...extra}}),id);
   }
   if (a === 'back' && trail.length > 1) return detail(trail.at(-2), true);
   if (a === 'dismiss') {

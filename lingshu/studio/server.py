@@ -30,6 +30,7 @@ ASSETS = {
     "directory.js": "text/javascript",
     "conflicts.js": "text/javascript",
     "inherit.js": "text/javascript",
+    "share.js": "text/javascript",
     "directory.css": "text/css",
     "people.js": "text/javascript",
     "people.css": "text/css",

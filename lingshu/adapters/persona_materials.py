@@ -7,7 +7,7 @@ from ..kernel import Change, Note
 from ..kernel.model import check, short, text
 
 
-def notes(owner, rows, label):
+def notes(owner, rows, label, *, personal_copy=False):
     """功能名：单批保存独立的普通副本。适用条件：已核实当前版本和目标且持有独占写锁。
     子功能：生成本机全新编号和来源，只传题名正文和明确的普通分区。不适用条件：不继承来源标识、依赖或指令权。
     """
@@ -25,10 +25,11 @@ def notes(owner, rows, label):
             "claim" if part == "library" else "message",
             title,
             body,
-            label,
+            f"{label} · {rid[-8:]}" if personal_copy else label,
             now,
             rid,
-            origin="retold",
+            # 仅在工作台确认的独立副本按新陈述保存，仍待核实。继承的原材料保留转述。
+            origin="stated" if personal_copy else "retold",
             complete=False,
         )
         changes.append(Change("add", note=note))

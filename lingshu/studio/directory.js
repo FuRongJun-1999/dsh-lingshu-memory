@@ -1,4 +1,5 @@
 import {esc as h} from './icons.js';
+import {openShare} from './share.js';
 import {importFile} from './inherit.js';
 import {watchSources} from './conflicts.js';
 
@@ -61,6 +62,7 @@ export async function mountDirectory(root, request, active, load) {
     <div class="pr-actions pm-links"><button class="btn" data-action="view" data-id="profile">人格全文与成长</button>
     <button class="btn" data-action="view" data-id="identities">工作身份</button>
     <button class="btn" data-action="view" data-id="persona">记忆与权限</button>
+    <button class="btn" data-pm="share">分享记忆副本</button>
     <button class="btn" data-pm="history">备份与恢复</button></div>
     <p>人格已交付后，请用新聊天核对首答。其他通用 MCP 客户端的人格使用情况尚未核实。</p>
     <p role="status" data-pm-note></p><section data-pm-area hidden tabindex="-1"></section>`;
@@ -200,6 +202,7 @@ export async function mountDirectory(root, request, active, load) {
           ${view.review.conflicts.length?'':'<button class="btn pf-primary" data-pm="create">我已核对，创建并启用</button>'}`;
         panel.scrollIntoView({block:'nearest'});
       } else if(which==='history') await historyPanel();
+      else if(which==='share') await openShare(call);
       else if(which==='backup') {await call('backup');await historyPanel();say('已为当前人格保存独立备份。');}
       else if(which==='restore_preview') {
         const id=button.dataset.copy, v=await call('restore_preview',{id});

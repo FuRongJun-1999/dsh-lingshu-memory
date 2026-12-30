@@ -47,7 +47,7 @@ py-modules = [
 [tool.setuptools.package-data]
 "lingshu.adapters" = ["dsh_session.mjs", "dsh_plugin.mjs", "dsh_diary.mjs", "dsh_history.mjs", "dsh_host.mjs", "dsh_check.mjs", "dsh_chat.mjs"]
 "lingshu.studio" = [
-  "persona.js", "persona.css", "profile.js", "profile.css", "directory.js", "conflicts.js", "inherit.js", "directory.css", "people.js", "people.css", "tasks.js", "tasks.css", "matters.js", "matters.css",
+  "persona.js", "persona.css", "profile.js", "profile.css", "directory.js", "conflicts.js", "inherit.js", "share.js", "directory.css", "people.js", "people.css", "tasks.js", "tasks.css", "matters.js", "matters.css",
   "unified.html", "unified.css", "unified.js",
   "desk.css", "desk.js", "duty.js", "access.html", "access.js", "access-view.js", "access.css",
   "app.js", "managed.html", "managed.js", "managed-view.js", "managed.css", "transport.js", "pages.js", "panel-write.js", "record-list.js", "atlas.css", "atlas.js", "catalog.css", "catalog.js",
