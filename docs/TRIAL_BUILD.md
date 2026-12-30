@@ -6,10 +6,10 @@
 
 [门户 Release](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.0) 分发 Windows x64 ZIP、wheel、源码包、`build.json` 和 `SHA256SUMS.txt`。Windows 用户只需[下载 ZIP](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.1.0/lingshu-1.1.0-windows-x64.zip)，全部提取到新文件夹。请先看[图解](https://github.com/FuRongJun-1999/dsh-memory/blob/v1.1.0/V4_TRIAL.md#under-review)。若用过同名的早期验收包，先退出助手和旧程序，保留旧文件夹及备份。请用虚构资料，不要混装。程序未签名。本轮不更新 npm。
 
-[工程打包提交](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/e13fefbf365f4be8b45ded5f913ae44119b5752b) 与门户标签分属两个仓库。ZIP 的 SHA-256 为 `712aa8ccabd71cfa86be051c80791b1f4a44c77f5f6f7a28bb9bfd150b9915b7`。已有五个附件时，在可信源码目录运行以下命令，下载目录中请只保留这五个文件。
+[工程打包提交](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/5a43cc4129d1eef9097e163f19d624835d0fd776) 与门户标签分属两个仓库。ZIP 的 SHA-256 为 `ca9a04a64947433f7c54d35bf6705933ffe6edd5e5bc5f739fb7d98c93cfa984`。已有五个附件时，在可信源码目录运行以下命令，下载目录中请只保留这五个文件。
 
 ```text
-python -I -X utf8 -B scripts/trial_release.py verify ../download-1.1.0 --manifest-sha256 275195734c5b0b0d75307dea19cced7ad8c01d9334dc92f11a7b75a130f4204f
+python -I -X utf8 -B scripts/trial_release.py verify ../download-1.1.0 --manifest-sha256 f295f481f6d4400e130b4cc066e1bbd48269f53b3823b5b77f785b355321eef3
 ```
 
 ## 1.0.10 本机版
