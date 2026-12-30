@@ -14,12 +14,12 @@ from .persona_read import routes
 from .durability import check_directory, check_local_file
 from .instance import catalog, current_format, mark_current, open_instance
 
-SIDECARS = ("studio-navigation.json", "search-activity.json")
+SIDECARS = ("studio-navigation.json", "search-activity.json", "persona-original.json")
 
 
 def _extras(root):
     """功能名：查找工作台附属记录。适用条件：正在核对一个本机单人格库。
-    子功能：只读取导航和搜索活动。不适用条件：复制宿主配置、运行锁或外来文件。
+    子功能：只读取导航、搜索活动和本库的继承原件。不适用条件：复制宿主配置、运行锁或外来文件。
     """
     for name in SIDECARS:
         path = root / name

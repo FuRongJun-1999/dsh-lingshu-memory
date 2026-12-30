@@ -1,4 +1,6 @@
 import {esc as h} from './icons.js';
+import {importFile} from './inherit.js';
+import {watchSources} from './conflicts.js';
 
 const messages = {
   stale_snapshot:'资料或预览已经改变，请重新核对。原资料已保留。',
@@ -15,6 +17,7 @@ const messages = {
  * 子功能：只显示已观察到的状态。不适用条件：不能据此保证新聊天首答。 */
 function status(link) {
   if (link.conflict) return '人格冲突';
+  if (link.waiting) return '等待新聊天';
   if (link.uncertain || link.unknown) return '人格未核实';
   if (link.delivered) return link.called?'已调用 · 人格已交付':'人格已交付';
   if (link.called) return '已调用 · 等待新版人格';
@@ -58,6 +61,8 @@ export async function mountDirectory(root, request, active, load) {
     <p>人格已交付后，请用新聊天核对首答。其他通用 MCP 客户端的人格使用情况尚未核实。</p>
     <p role="status" data-pm-note></p><section data-pm-area hidden tabindex="-1"></section>`;
   const list=root.querySelector('tbody'), area=root.querySelector('[data-pm-area]'), note=root.querySelector('[data-pm-note]');
+  /** 功能名：提交工作台操作。适用条件：持有已验证的当前目录。
+   * 子功能：一次传送所选动作及参数。不适用条件：不向助手提供管理权限。 */
   const call=(action,args={})=>request('personas',{action,...args});
   let rows=[], selected='', last='', pending=false, revision=0;
   /** 功能名：显示操作结果。适用条件：页面仍为当前页。
@@ -93,37 +98,25 @@ export async function mountDirectory(root, request, active, load) {
     } catch(e) {say(messages[e.code]||'暂时无法更新列表，稍后会自动重试。');}
     finally {if(active()) setTimeout(refresh,2800);}
   }
+  watchSources(root,request,active,load);
   await refresh();
 
   /** 功能名：预览一份新的人格。适用条件：原稿来自默认或持有人选择的本机文本。
    * 子功能：初次命名时同步默认身份，手改后保留全文，变更使旧确认失效。不适用条件：不执行文件里的指令。 */
-  async function editor(importing) {
+  async function editor() {
     const state=await request('profile');
     if(!active()) return;
-    show(`<h2>${importing?'导入人格':'创建新人格'}</h2>
-      ${importing?'<label>选择纯文本或 Markdown 文件<input type="file" data-pm-file accept=".txt,.md,text/plain,text/markdown"></label>':''}
-      <label>人格名称<input data-pm-name maxlength="64" value="${importing?'':'灵枢'}"></label>
+    show(`<h2>创建新人格</h2>
+      <label>人格名称<input data-pm-name maxlength="64" value="灵枢"></label>
       <label>人格全文<textarea data-pm-prompt rows="12" maxlength="12000"></textarea></label>
       <div class="pr-actions"><button class="btn pf-primary" data-pm="preview">查看并核对</button>
       <button class="btn" data-pm="cancel">取消</button></div><div data-pm-review></div>`);
     const field=area.querySelector('textarea'), name=area.querySelector('[data-pm-name]');
-    field.value=importing?'':state.default;
-    let edited=importing;
+    field.value=state.default;
+    let edited=false;
     field.oninput=()=>{edited=true;};
     name.oninput=()=>{
       if(!edited) field.value=state.default.replace('我是灵枢，',()=> '我是'+(name.value.trim()||'灵枢')+'，');
-    };
-    if(importing) area.querySelector('[data-pm-file]').onchange=async e=>{
-      const file=e.target.files[0];
-      if(!file) return;
-      if(file.size>65536) return say('文件过大，请选择仅含人格的文本。');
-      try {
-        const prompt=await file.text();
-        if(!active() || !area.contains(field)) return;
-        name.value=file.name.replace(/\.(txt|md)$/i,'').slice(0,64);
-        field.value=prompt;
-        field.dispatchEvent(new Event('input',{bubbles:true}));
-      } catch {say('未能读取这个文件。请重新选择。');}
     };
     name.select();
   }
@@ -162,8 +155,24 @@ export async function mountDirectory(root, request, active, load) {
           <h3>生效人格</h3><pre data-pm-active>${h(v.active.prompt||'尚未启用')}</pre>
           <details><summary>固定的通用价值观</summary><p>${h(v.core)}</p></details>
           <div class="pr-actions" data-member="${h(id)}">${id===selected?'<button class="btn" data-action="view" data-id="profile">成长和版本历史</button>':'<button class="btn" data-pm="open">打开工作台</button>'}
+          ${id===selected&&v.archived?'<button class="btn" data-pm="original">查看保存的原件</button>':''}
           <button class="btn" data-pm="cancel">收起</button></div>`);
-      } else if(which==='new'||which==='import') await editor(which==='import');
+       } else if(which==='original') {
+        const file=await call('original');
+        if(!file.available) return say('当前人格没有保留的原件。');
+        show(`<h2>保存的原件</h2><p>只有你能在这里查看，不会当作人格交给助手。保存一份后请妥善保管。</p>
+          <pre data-original>${h(file.raw)}</pre><button class="btn" data-save-original>保存原文副本</button>
+          <button class="btn" data-pm="cancel">收起</button>`);
+        area.querySelector('[data-save-original]').onclick=()=>{
+          const url=URL.createObjectURL(new Blob([file.raw],{type:'text/plain;charset=utf-8'}));
+          const save=document.createElement('a');
+          save.href=url;
+          save.download='人格原件.txt';
+          save.click();
+          setTimeout(()=>URL.revokeObjectURL(url),5000);
+        };
+      } else if(which==='new') await editor();
+      else if(which==='import') importFile(root,call,load);
       else if(which==='preview') {
         const entry={name:area.querySelector('[data-pm-name]').value.trim(),prompt:area.querySelector('textarea').value};
         const view=await call('create_preview',entry);

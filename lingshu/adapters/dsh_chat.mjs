@@ -129,20 +129,34 @@ export async function apply(ctx, config) {
     const result = await next()
     if (!result.sections.some(s => s.name === "mcp:lingshu")) return result
     let text = ""
+    const old = new Map()
+    for (const section of result.sections) {
+      if (section.name.startsWith("soul:") && section.text) {
+        old.set(section,createHash("sha256").update(section.name+"\0"+section.text).digest("hex"))
+      }
+    }
+    let omit = false
     try {
       const {client} = await connect()
       if (client.getServerCapabilities()?.resources) {
         const uri = "lingshu://instance/context"
-        const reply = await client.readResource({uri}, {timeout:5000})
+        const souls = [...old.values()].sort()
+        const reply = await client.readResource({uri,_meta:{"lingshu/souls":souls}}, {timeout:5000,cacheMode:"bypass"})
         const item = reply.contents[0]
-        if (reply.contents.length === 1 && item?.uri === uri && typeof item.text === "string") text = item.text
+        if (reply.contents.length === 1 && item?.uri === uri && typeof item.text === "string") {
+          const allowed = item._meta?.["lingshu/omit"]
+          omit = souls.length>0 && Array.isArray(allowed) && JSON.stringify(allowed)===JSON.stringify(souls)
+          text = !souls.length || omit ? item.text : "此助手有其他人格来源，灵枢已暂停。请持有人打开人格管理。"
+        }
       } else {
-        text = client.getInstructions() ?? ""
+        text = old.size ? "此助手有其他人格来源，灵枢已暂停。请持有人打开人格管理。" : client.getInstructions() ?? ""
       }
     } catch {
       text = "灵枢说明暂不可用，不要沿用旧版。请重新连接。"
     }
-    return {...result, sections:result.sections.map(s => s.name === "mcp:lingshu"
+    // 只排除持有人已核对且名称和完整正文仍一致的专用灵魂段，原文件和所有其他规则原样保留。
+    const visible=omit && !closed ? result.sections.filter(s=>!old.has(s)) : result.sections
+    return {...result, sections:visible.map(s => s.name === "mcp:lingshu"
       ? {...s, text:closed ? "" : text, interpolate:false} : s)}
   })
   ctx.inject(["systemPrompt"], inner => {

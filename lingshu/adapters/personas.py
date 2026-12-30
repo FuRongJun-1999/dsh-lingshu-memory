@@ -57,7 +57,8 @@ def connections(root, version=None):
     for host in ("dsh", "codex"):
         try:
             from .persona_access import entries
-            for entry in entries(root,host):
+
+            for entry in entries(root, host):
                 result.append(entry.summary(version))
         except (ValueError, RecursionError, RuntimeError, Rejected, OSError):
             result.append(dict(host=host, unknown=True, label="无法检查"))
@@ -165,7 +166,7 @@ class Directory:
                         info,
                         confirmed=current["confirmed"],
                         version=current["version"],
-                        connections=connections(store.path.parent, current['version']),
+                        connections=connections(store.path.parent, current["version"]),
                     )
                 )
             except (ValueError, KeyError, RuntimeError, Rejected, OSError):
@@ -189,6 +190,7 @@ class Directory:
             ).fetchone()[0]
         return dict(
             active=current,
+            archived=os.path.lexists(store.path.parent / "persona-original.json"),
             core=profiles.CORE,
             mode=mode,
             jobs=jobs,
@@ -196,7 +198,7 @@ class Directory:
             pending=pending,
         )
 
-    def create(self, name, prompt, *, origin="创建", prepare=None):
+    def create(self, name, prompt, *, origin="创建", prepare=None, publish=None):
         """功能名：确认后建立独立人格。适用条件：本机已核对整份预览。
         子功能：临时建库、人类确认、可选整理旧资料，复查后整体登记。不适用条件：不继承其他库的权限、资料或工作身份。
         """
@@ -237,7 +239,19 @@ class Directory:
             )
             transition._write(slot / "entry.json", entry)
             check(not os.path.lexists(self.members / ident), "selection")
-            slot.rename(self.members / ident)
+            final = self.members / ident
+            slot.rename(final)
+            if publish:
+                try:
+                    publish(final / "instance")
+                except Exception:
+                    # 只退回本次尚未公布的临时库。保留任何并发替换的外部目录。
+                    if (
+                        self.member(ident) == entry
+                        and self.get(ident).scope == store.scope
+                    ):
+                        final.rename(slot)
+                    raise
         return ident
 
     def request(self, current, data):
@@ -249,6 +263,26 @@ class Directory:
         check(type(data) is dict and type(data.get("action")) is str, "arguments")
         action = data["action"]
         ident = current.scope.owner
+        if action in (
+            "connections",
+            "conflict",
+            "defer",
+            "private",
+            "use",
+            "inherit_form",
+            "inherit_preview",
+            "inherit",
+        ):
+            from . import persona_choices
+
+            return persona_choices.request(self, current, data)
+        if action in ("import_form", "import_preview", "import", "original"):
+            from . import persona_inherit
+
+            if action == "original":
+                check(set(data) == {"action"}, "arguments")
+                return persona_inherit.archive(current)
+            return persona_inherit.handle(self, current, None, None, None, data)
         if action == "list" and len(data) == 1:
             return self.list(ident)
         if action == "info" and set(data) == {"action", "id"}:

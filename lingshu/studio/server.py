@@ -28,6 +28,8 @@ ASSETS = {
     "persona.css": "text/css",
     "profile.js": "text/javascript",
     "directory.js": "text/javascript",
+    "conflicts.js": "text/javascript",
+    "inherit.js": "text/javascript",
     "directory.css": "text/css",
     "people.js": "text/javascript",
     "people.css": "text/css",

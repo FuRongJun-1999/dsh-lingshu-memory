@@ -82,7 +82,7 @@ def read_text(path, base):
     raw = assistant._read(path)
     if raw is not None and (len(raw) > 65536 or "\0" in raw):
         raise ValueError("invalid text")
-    return (raw or "").removeprefix("\ufeff")
+    return raw or ""
 
 
 def _declared(scan, body, label):
@@ -112,7 +112,7 @@ def _soul(scan, home, config):
         scan.uncertain = True
         return
     body = read_text(folder / (ident + ".md"), home / "soul")
-    if body.strip():
+    if body.lstrip("\ufeff").strip():
         scan.record(Source("soul", "DSH 灵魂文件", "soul:" + ident, body))
 
 
@@ -189,7 +189,7 @@ def _codex(scan, home, doc):
         if path.parent != home:
             scan.uncertain = True
         else:
-            _declared(scan, read_text(path, home), "Codex 人格文件")
+            _declared(scan, read_text(path, home).lstrip("\ufeff"), "Codex 人格文件")
     for name, cfg in doc.get("mcp_servers", {}).items():
         if name != "lingshu" and isinstance(cfg, dict) and cfg.get("enabled", True):
             _other_server(scan, cfg, "另一个灵枢服务")
@@ -229,5 +229,5 @@ def section_digest(source):
     """
     header = "【灵魂文件 · 每轮重注入 · 不进历史、不被压缩】\n"
     return sha256(
-        (source.section + "\0" + header + source.body.strip() + "\n").encode()
+        (source.section + "\0" + header + source.body.lstrip("\ufeff").strip() + "\n").encode()
     ).hexdigest()

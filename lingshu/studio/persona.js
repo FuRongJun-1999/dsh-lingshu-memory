@@ -2,6 +2,7 @@ import { esc as h, icon } from './icons.js';
 import { mountMatters } from './matters.js';
 import { mountTasks } from './tasks.js';
 import { mountPeople } from './people.js';
+import { watchSources } from './conflicts.js';
 import { mountDirectory } from './directory.js';
 import { mountProfile, profileHint } from './profile.js';
 import { personCodes, personLabel } from './person-labels.js';
@@ -638,8 +639,8 @@ function showFields(box, text, notice) {
 
 /** 功能名：连接助手。适用条件：本机已安装。
  * 子功能：管理两个助手，展开高级选项后按格式复制。不适用条件：不向其他程序提供自动配置。 */
-async function connect(root, request, notice, active) {
-  root.innerHTML = `<h1>连接 AI</h1>${assistantPanel()}
+async function connect(root, request, notice, active, load) {
+  root.innerHTML = `<h1>连接 AI</h1><div data-pm-alert aria-live="polite"></div>${assistantPanel()}
     <h2>试着记一件事</h2><ol><li>在助手里说「帮我记住，下雨时在一楼大厅见」。</li>
     <li>默认需要你同意。到「待我批准」看过内容，点「批准」。</li>
     <li>在助手中新开一个会话，继续同一工作，问「下雨时在哪儿见？」</li></ol>
@@ -671,6 +672,7 @@ async function connect(root, request, notice, active) {
   advanced.ontoggle = () => {
     if (advanced.open && !output.value && style.value !== 'fields') style.onchange();
   };
+  watchSources(root,request,active,load);
   await bindAssistants(root, request, active, true);
 }
 
@@ -684,7 +686,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
   main.append(root);
   /** 功能名：传送本机指令。适用条件：已打开实例。子功能：附工作台配置。不适用条件：不自动重试。 */
   const request = (command, input={}) => api('instance', {command, input});
-  if (page === 'connect') return connect(root, request, notice, active);
+  if (page === 'connect') return connect(root, request, notice, active, load);
   if (page === 'matters') return mountMatters(root, request, notice, active);
   if (page === 'tasks') return mountTasks(root, request, notice, active);
   if (page === 'people') return mountPeople(root, request, notice, active);
@@ -702,6 +704,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
     root.innerHTML = `<div class="pr-bar"><h1>我的灵枢</h1>
       <button class="btn" data-action="view" data-id="directory">人格管理</button>
       <button class="btn" data-action="view" data-id="connect">${icon('plugin')}连接 AI</button></div>
+      <div data-pm-alert aria-live="polite"></div>
       ${assistantPanel()}
       <section data-profile-home></section>
       <section class="pr-permission"><div><h2>记忆权限</h2>
@@ -714,6 +717,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
       ${recent(records.slice(0,10))}`;
     void bindAssistants(root, request, active, false);
     void profileHint(root, request, active);
+    watchSources(root,request,active,load);
   } else {
     const legacy = conversations.filter(x=>x.reason!=='host');
     const undecided = conversations.some(item => item.reason === 'ambiguous' || item.reason === 'separate');

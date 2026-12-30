@@ -312,8 +312,10 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
     from mcp.server.stdio import stdio_server
 
     uri="lingshu://instance/context"
-    from lingshu.adapters.persona_access import Link
+    from lingshu.adapters.persona_access import Link, Gate
     link=Link(persona.store.path.parent,host,connection) if connection and host else None
+
+    gate=Gate(link)
 
     def connected():
         """功能名：校验受管连接。适用条件：服务仍持有原启动信息。
@@ -321,19 +323,21 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
         """
         return linked(connection,host,persona.store.path.parent)
 
-    def context_now():
+    def context_now(live=None):
         """功能名：刷新协议说明。适用条件：实际握手或客户端重取。
         子功能：只取已经批准的说明，无效连接不提供旧值。不适用条件：不对客户端已经收到的历史消息追溯删除。
         """
         if not connected():
             return None,"灵枢已断开，请忽略此前的服务说明。"
+        if not gate.permit(live=live):
+            return None,"此助手的灵枢接入已暂停。请在工作台「人格管理」核对人格来源，并重新开始聊天。"
         ctx=persona.context()
         text=ctx["instructions"]
         if not ctx["paused"]:
             text+="\n"+("自动识别当前聊天，切换事项保持同一工作身份。" if host else
                          "客户端未提供聊天标识时无法自动核对来源，显式会话值仅限原聊天使用。")
         if link:
-            link.observed(version=ctx["version"] if not ctx["paused"] else None)
+            link.note(version=ctx["version"] if not ctx["paused"] else None)
         return ctx["version"],text
 
     async def resources(context,params):
@@ -349,8 +353,13 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
         nonlocal delivered
         if str(params.uri)!=uri:
             return types.ReadResourceResult(contents=[])
-        delivered,value=context_now()
-        return types.ReadResourceResult(contents=[types.TextResourceContents(uri=uri,text=value,mimeType="text/plain")])
+        meta=params.meta or {}
+        if not isinstance(meta,dict):
+            meta=meta.model_dump(mode="json",by_alias=True,exclude_none=True)
+        delivered,value=context_now(meta.get("lingshu/souls") if host=="dsh" else None)
+        receipt={"lingshu/omit":gate.omit} if delivered and gate.omit else None
+        return types.ReadResourceResult(contents=[types.TextResourceContents(
+            uri=uri,text=value,mimeType="text/plain",meta=receipt)])
 
     async def listing(context, params):
         """功能名：工具发现。适用条件：已建立连接。
@@ -365,7 +374,7 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                     readOnlyHint=name in ("memory_status", "recall"),
                     destructiveHint=name in ("forget", "update_memory"), openWorldHint=False)))
         if link and connected():
-            link.observed(tools=True)
+            link.note(tools=True)
         return types.ListToolsResult(tools=tools)
 
     async def call(context, params):
@@ -376,6 +385,7 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
         try:
             args = params.arguments or {}
             check(connected(),"disconnected")
+            check(gate.permit(tool=True),"persona_conflict")
             form = schema(params.name, managed=host is not None)
             source = session(params.meta, host)
             if source and host is None:
@@ -391,12 +401,14 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                 check({"content","reason","impact","basis"}<=args.keys(),"profile_reason")
             data = persona.agent(params.name, args, source=source)
             if link:
-                link.observed(called=True)
+                link.note(called=True)
             if source and not data.get("paused") and persona.profile_version()!=delivered:
                 data["refresh"]="当前聊天可能仍保留旧版人格说明。请重新打开助手，进入新聊天加载最新确认版。"
             error = False
         except Rejected as exc:
             data = dict(status="rejected", reason=str(exc))
+            if str(exc)=="persona_conflict":
+                data["hint"]="当前助手的人格需要核对，记忆操作已暂停。请到工作台「人格管理」处理后开新聊天。"
             if str(exc) == "arguments":
                 data = argument_error(params.name, args, form)
                 if params.name=="identity" and "task" not in form["properties"]:
