@@ -212,15 +212,21 @@ def check_packages(root: Path, artifacts: Path, config: dict) -> Path:
 
 def check_versions(root: Path, tag: str) -> None:
     """功能名：打包前核对同批版本。适用条件：从可信提交提取构建输入。
-    子功能：同时检查 Python 运行时、Windows 说明和 DSH 包清单，含不带 Windows 的构建。
+    子功能：同时检查 Python 运行时、Windows 说明、DSH 包清单与随包 README，含不带 Windows 的构建。
     不适用条件：不判断某个版本在远端是否已经发布。
     """
     runtime = (root / "lingshu/adapters/release.py").read_text("utf8").splitlines()
     heading = (root / "docs/V4_TRIAL.md").read_text("utf8").splitlines()[0]
     npm = json.loads((root / "scripts/dsh_npm/package.json").read_bytes())
     wheels = [name for name in npm["files"] if name.endswith(".whl")]
+    readme = (root / "scripts/dsh_npm/README.md").read_text("utf8")
+    hosts = [host.strip() for host in npm["engines"]["dsh"].split("||")]
     if (f'VERSION = "{tag}"' not in runtime or tag not in heading.split() or npm["version"] != tag
-            or wheels != [f"lingshu_memory-{tag}-py3-none-any.whl"]):
+            or wheels != [f"lingshu_memory-{tag}-py3-none-any.whl"]
+            or f"灵枢记忆 {tag} " not in readme.splitlines()[0]
+            or f"@furongjun1999/dsh-memory@{tag}" not in readme
+            or f"furongjun1999-dsh-memory-{tag}.tgz" not in readme
+            or not hosts or any(host not in readme for host in hosts)):
         raise ValueError("项目、运行时、DSH 包与试用指南版本不一致")
 
 
@@ -255,6 +261,7 @@ def build(destination: Path, windows: bool, requested: str | None = None) -> str
                 "LICENSE",
                 "README.md",
                 "scripts/dsh_npm/package.json",
+                "scripts/dsh_npm/README.md",
                 "scripts/windows_trial.py",
                 "scripts/v4_windows.py",
                 "docs/V4_TRIAL.md",
