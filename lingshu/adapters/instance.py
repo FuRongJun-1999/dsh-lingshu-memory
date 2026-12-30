@@ -37,6 +37,9 @@ def open_instance(directory: str | Path, *, create: bool = False, allow_legacy: 
     if create:
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
     check_directory(root)
+    if not create and (root/".lingshu-restore").exists():
+        from .persona_backups import recover
+        recover(root)
     if create:
         check(not any(root.iterdir()), "not_empty")
         scope = Scope(PROJECT, uuid4().hex)

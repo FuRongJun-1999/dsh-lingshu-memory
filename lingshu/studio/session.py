@@ -160,6 +160,8 @@ class Session:
         self.catalog = self.searches["related"]
         self.clock = clock if clock is not None else lambda: datetime.now(ZONE)
         self._lock = RLock()
+        self._personas = None
+        self._selected = None
         self._contacts = ContactIndex()
         self._directory_index = CatalogIndex()
         self._shared_window = SharedWindow()
@@ -399,6 +401,32 @@ class Session:
             return "unavailable", b""
 
     def request(self, args):
+        """功能名：本机工作台选择独立人格。适用条件：已经验证同源请求。
+        子功能：只接受已登记目标，每次切换重新建立索引、凭据和配置版本。不适用条件：练习库、MCP、旧标签的过期写入。
+        """
+        with self._lock:
+            selected=self._selected or self
+            if type(args) is dict and args.get("op")=="instance" and args.get("command")=="personas":
+                from ..adapters.personas import Directory
+                from ..adapters.instance import open_instance
+                from ..persona import Persona
+                check(self.persona is not None and set(args)=={"op","config","command","input"},"operation")
+                check(args["config"]==selected.config,"stale_settings")
+                if self._personas is None:
+                    self._personas=Directory(self.store)
+                result=self._personas.request(selected.store,args["input"])
+                if "open" in result:
+                    store=self._personas.get(result["open"])
+                    if result.get("restored"):
+                        store=open_instance(store.path.parent)
+                        if store.scope.owner==self._personas.anchor.scope.owner:
+                            self._personas.anchor=store
+                    self._personas.offers.clear()
+                    self._selected=Session(store,persona=Persona(store),clock=self.clock)
+                return result
+            return selected._request(args)
+
+    def _request(self, args):
         """功能名：按会话设置和时点分派本机请求。
         适用条件：已选择当前资料库和可用部件。
         子功能：检查暂停、配置与时间，换配置时清理旧搜索回执，复盘只受理当前事项。
