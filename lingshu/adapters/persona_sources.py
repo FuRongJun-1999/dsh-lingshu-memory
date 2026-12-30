@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
-import os
 import re
 import tomllib
 
@@ -58,13 +57,6 @@ class Scan:
         """
         if item not in self.sources:
             self.sources.append(item)
-
-
-def address(host, path):
-    """功能名：标记同一受管入口。适用条件：本机生成路径与宿主名。
-    子功能：按系统路径规则编码后只传摘要。不适用条件：不接受页面提供目录或命令。
-    """
-    return digest([host, os.path.normcase(str(path))])
 
 
 def read_text(path, base):

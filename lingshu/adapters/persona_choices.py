@@ -6,22 +6,10 @@ from __future__ import annotations
 from ..kernel.ledger import digest
 from ..kernel.model import check
 from . import assistant, persona_access
-from .persona_access import Link
+from .persona_access import Link, private_path
 from .persona_sources import detect
-from .personas import active_profile
+from .persona_catalog import active_profile
 from .profiles import CORE
-
-
-def private_path(root, host):
-    """功能名：独立助手配置位置。适用条件：当前实例的专用助手。
-    子功能：固定同级目录，不接收程序、账户或路径。不适用条件：不复制既有助手设置。
-    """
-    check(host in ("dsh", "codex"), "arguments")
-    return (
-        root.with_name(root.name + ".assistants")
-        / host
-        / assistant.assistant_targets.FILES[host]
-    )
 
 
 def private_link(root, host):
@@ -42,7 +30,7 @@ def overview(store):
     """功能名：展示受影响的助手。适用条件：本机持有人处于首页或管理页。
     子功能：仅返回摘要、待处理来源和交付状态。不适用条件：不自动展示灵魂文件正文。
     """
-    from .personas import connections
+    from .persona_catalog import connections
 
     active = active_profile(store)
     links = connections(store.path.parent, active["version"])
@@ -99,8 +87,4 @@ def request(directory, store, data):
         check(active["confirmed"], "profile_unconfirmed")
         persona_access.select(link, scan)
         return dict(status="waiting")
-    if action in ("inherit_form", "inherit_preview", "inherit"):
-        from . import persona_inherit
-
-        return persona_inherit.handle(directory, store, link, scan, value, data)
     check(False, "arguments")

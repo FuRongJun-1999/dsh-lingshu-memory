@@ -12,7 +12,7 @@ from .identities import contains_handle
 from .instance import catalog
 from .persona_materials import notes
 from .persona_read import routes, usable
-from .personas import active_profile, suggested
+from .persona_catalog import active_profile, suggested
 from .revisions import Versions
 
 PAGE = 24
@@ -101,7 +101,6 @@ def choices(directory, store, data):
     """功能名：持有人在当前库中点选原件。适用条件：分享窗口首次打开或翻页。
     子功能：按标题、正文和选定编号筛选，只给出简短片段。不适用条件：不向源库返回其他库正文。
     """
-    from ..persona import Persona
 
     check(set(data) <= {"action", "query", "offset", "only"}, "arguments")
     query = data.get("query", "")
@@ -122,7 +121,7 @@ def choices(directory, store, data):
         if not row.get("unavailable") and row["id"] != store.scope.owner
     ]
     with store.lock:
-        owner = Persona(store)
+        owner = directory.owner_for(store)
         label, _ = summary(directory, owner)
         rows = candidates(owner, [only] if only else None)
     phrase = query.strip().casefold()
@@ -151,7 +150,6 @@ def request(directory, store, data):
     """功能名：预览或确认人类的跨人格复制。适用条件：服务器已验证当前工作台配置。
     子功能：按固定顺序锁定两个库，重查每一条可读原件与两端状态，一次生成独立副本。不适用条件：不允许来源替换、自动重试、复制关系或修改人格。
     """
-    from ..persona import Persona
 
     if data["action"] == "share_list":
         return choices(directory, store, data)
@@ -175,7 +173,7 @@ def request(directory, store, data):
     with ExitStack() as stack:
         for obj in sorted((store, other), key=lambda one: one.scope.owner):
             stack.enter_context(obj.lock)
-        source, receiver = Persona(store), Persona(other)
+        source, receiver = directory.owner_for(store), directory.owner_for(other)
         origin, a = summary(directory, source)
         dest, b = summary(directory, receiver)
         rows = candidates(source, ids)

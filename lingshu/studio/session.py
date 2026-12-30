@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from ..adapters.activity import ActivityStore
 from ..adapters.navigation import Navigation
+from ..adapters.release import VERSION
 from ..adapters.shared_journal import SharedJournal, SharedWindow
 from ..kernel import Engine, Horizon, Query, Scope, self_view
 from ..kernel.ledger import canonical, change_from, loads, sequence
@@ -161,6 +162,7 @@ class Session:
         self.clock = clock if clock is not None else lambda: datetime.now(ZONE)
         self._lock = RLock()
         self._personas = None
+        self._member_name = None
         self._selected = None
         self._contacts = ContactIndex()
         self._directory_index = CatalogIndex()
@@ -245,9 +247,15 @@ class Session:
             next_phase = next(
                 (p for p in PHASES if "event_" + p not in self._loaded_examples), None
             )
+        label = self._member_name
+        if self.persona is not None and not self.paused and not label:
+            from ..adapters.persona_catalog import active_profile, suggested
+            label = suggested(active_profile(self.store)["prompt"])
         return {
             "config": self.config,
-            **({"persona": True} if self.persona is not None else {}),
+            "release": VERSION,
+            **({"persona": True, "persona_name": label if not self.paused else None}
+               if self.persona is not None else {}),
             "navigation": self.navigation.view(),
             "upgrade_required": not getattr(self.store, "markdown", True),
             "privacy_notice": " ".join(filter(None, (
@@ -409,11 +417,10 @@ class Session:
             if type(args) is dict and args.get("op")=="instance" and args.get("command")=="personas":
                 from ..adapters.personas import Directory
                 from ..adapters.instance import open_instance
-                from ..persona import Persona
                 check(self.persona is not None and set(args)=={"op","config","command","input"},"operation")
                 check(args["config"]==selected.config,"stale_settings")
                 if self._personas is None:
-                    self._personas=Directory(self.store)
+                    self._personas=Directory(self.store, type(self.persona))
                 result=self._personas.request(selected.store,args["input"])
                 if "open" in result:
                     store=self._personas.get(result["open"])
@@ -422,7 +429,10 @@ class Session:
                         if store.scope.owner==self._personas.anchor.scope.owner:
                             self._personas.anchor=store
                     self._personas.offers.clear()
-                    self._selected=Session(store,persona=Persona(store),clock=self.clock)
+                    label = (None if store.scope.owner == self._personas.anchor.scope.owner
+                             else self._personas.member(store.scope.owner)["name"])
+                    self._selected=Session(store,persona=self._personas.owner_for(store),clock=self.clock)
+                    self._selected._member_name = label
                 return result
             return selected._request(args)
 

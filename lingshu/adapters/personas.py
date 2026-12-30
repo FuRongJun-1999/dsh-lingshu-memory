@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import re
-from datetime import datetime, timezone
 from pathlib import Path
 from secrets import token_hex
 from tempfile import TemporaryDirectory
@@ -18,61 +17,18 @@ from .instance import catalog, open_instance
 from .revisions import Versions
 
 
-def safe_id(value):
-    """功能名：限定内部标识。适用条件：选择已登记的人格或备份。
-    子功能：仅接受本机生成的十六进制编号。不适用条件：名称、相对路径和外来目录。
-    """
-    check(type(value) is str and re.fullmatch("[0-9a-f]{32}", value), "selection")
-    return value
-
-
-def moment():
-    """功能名：记录建库时间。适用条件：独立创建或归档。
-    子功能：使用可比较的 UTC 时间。不适用条件：不作为人格标识。
-    """
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def active_profile(store):
-    """功能名：取生效版本。适用条件：本机持有人已打开目标实例。
-    子功能：重验确认来源和固定约束。不适用条件：不取未批稿。
-    """
-    with catalog(store) as db:
-        return profiles.current(Versions.read(db), store.scope.owner)
-
-
-def suggested(prompt):
-    """功能名：显示已有实例的名称。适用条件：没有独立名称的早期库。
-    子功能：只取身份开头作为本机显示名。不适用条件：名字不用于识别或授权。
-    """
-    match = re.search(r"(?m)^(?:我是|我的名字是)([^，。！？、\r\n]{1,32})", prompt)
-    return match[1].strip() if match else "我的灵枢"
-
-
-def connections(root, version=None):
-    """功能名：核对当前助手的实际归属。适用条件：本机管理页。
-    子功能：比对配置中受管目标的文件实体。不适用条件：不能由配置推定远端已经收到人格。
-    """
-    result = []
-    for host in ("dsh", "codex"):
-        try:
-            from .persona_access import entries
-
-            for entry in entries(root, host):
-                result.append(entry.summary(version))
-        except (ValueError, RecursionError, RuntimeError, Rejected, OSError):
-            result.append(dict(host=host, unknown=True, label="无法检查"))
-    return result
+from .persona_catalog import safe_id, moment, active_profile, suggested, connections
 
 
 class Directory:
     """每个本机工作台只有一个入口目录。仅存创建信息，正文与身份只在各自实例内。"""
 
-    def __init__(self, store):
+    def __init__(self, store, owner_for):
         """功能名：建立本地管理边界。适用条件：当前持有人工作台打开了正式实例。
         子功能：按原库标识分隔管理目录，不创建文件。不适用条件：练习、旧库或远端工具。
         """
         self.anchor = store
+        self.owner_for = owner_for
         root = store.path.parent
         self.folder = root.with_name(root.name + ".personas") / safe_id(
             store.scope.owner
@@ -203,7 +159,6 @@ class Directory:
         """功能名：确认后建立独立人格。适用条件：本机已核对整份预览。
         子功能：临时建库、人类确认、可选整理旧资料，复查后整体登记。不适用条件：不继承其他库的权限、资料或工作身份。
         """
-        from ..persona import Persona
 
         check(
             text(name, 64)
@@ -217,7 +172,7 @@ class Directory:
         with TemporaryDirectory(dir=self.folder, prefix="draft-") as tmp:
             slot = Path(tmp) / "member"
             store = open_instance(slot / "instance", create=True)
-            host = Persona(store)
+            host = self.owner_for(store)
             data = dict(
                 source="import" if origin != "创建" else "edit",
                 prompt=prompt,
@@ -285,13 +240,16 @@ class Directory:
             "defer",
             "private",
             "use",
-            "inherit_form",
-            "inherit_preview",
-            "inherit",
         ):
             from . import persona_choices
 
             return persona_choices.request(self, current, data)
+        if action in ("inherit_form", "inherit_preview", "inherit"):
+            from . import persona_access, persona_choices, persona_inherit
+
+            link = persona_access.find(current.path.parent, data.get("key"))
+            scan, _, value = persona_choices.review(link, current)
+            return persona_inherit.handle(self, current, link, scan, value, data)
         if action in ("import_form", "import_preview", "import", "original"):
             from . import persona_inherit
 

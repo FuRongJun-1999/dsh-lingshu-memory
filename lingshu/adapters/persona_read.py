@@ -8,7 +8,7 @@ from types import MappingProxyType
 from uuid import uuid4
 
 from .identities import Context, chat_code, contains_handle, resolve
-from .instance import catalog
+from .instance_data import catalog
 from ..kernel import Engine, Horizon, Query, Selection
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check, text

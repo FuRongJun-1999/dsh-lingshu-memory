@@ -268,7 +268,7 @@ function renderRail() {
   const nav = (k, label = views[k], count = '') =>
     `<button data-action="view" data-id="${k}" class="nav-item ${page === k ? 'selected' : ''}" ${page === k ? 'aria-current="page"' : ''}>${i(k, 19)}${h(label)}<span>${count}</span></button>`;
   $('#rail').innerHTML =
-    `<div class="brand">${logo}<div><b>灵枢</b><small>1.0 本机版</small></div>${mini('menu', 'close', '收起菜单')}</div>
+    `<div class="brand">${logo}<div><b>灵枢</b><small>${h(data.release)} 本机版</small></div>${mini('menu', 'close', '收起菜单')}</div>
    <nav><p class="eyebrow">工作台</p>${nav('atlas')}${data.self_view && !isPast() ? `<button data-action="self-view" class="nav-item">${i('contacts',19)}自我六问</button>` : ''}${data.experience && !isPast() ? `<button data-action="experience" class="nav-item">${i('evolution',19)}经验复盘</button>` : ''}${data.working ? nav('working', '工作记忆', data.has_work ? '●' : '') : ''}${data.planner ? nav('planner','计划日历') : ''}${data.events ? nav('events', '事件关系') : ''}${data.episodes ? nav('episodes', '经历核对') : ''}${nav('search', ui.catalog.title)}${nav('heat','常用与最近')}${data.notebook ? nav('notebook') : ''}${['home', 'map', 'evolution', 'skills', 'handover'].map((k) => nav(k)).join('')}
    <p class="eyebrow">我的记忆</p>${data.plugins
      .filter((p) => p.enabled)
@@ -295,8 +295,8 @@ function renderRail() {
     } catch (error) { fail(error); }
   });
   if (data.persona) {
-    $('#rail .workspace b').textContent = '本机记忆';
-    $('#rail .workspace small').textContent = data.paused ? '记忆已暂停' : '单人格 · 本机保存';
+    $('#rail .workspace b').textContent = data.persona_name || '本机记忆';
+    $('#rail .workspace small').textContent = data.paused ? '记忆已暂停' : '私有库 · ' + data.scope.owner.slice(-6);
     $('#rail .brand small').textContent = '记忆工作台';
     if (!data.paused && !isPast()) {
       $('#rail nav').insertAdjacentHTML('afterbegin', Object.entries(personaPages).map(([id,[label,pic]]) =>
@@ -1620,7 +1620,7 @@ function render() {
   unmount = () => {};
   renderRail();
   main.className = page === 'map' ? 'map-main' : '';
-  document.title = pageName() + ' · 灵枢 1.0 本机版';
+  document.title = pageName() + ' · 灵枢 ' + data.release + ' 本机版';
   if (!waitingForView()) renderMain();
 }
 

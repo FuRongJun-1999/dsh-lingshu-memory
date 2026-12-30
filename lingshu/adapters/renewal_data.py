@@ -12,7 +12,7 @@ from ..kernel.model import check
 from . import upgrade
 from .persona_read import routes
 from .durability import check_directory, check_local_file
-from .instance import catalog, current_format, mark_current, open_instance
+from .instance_data import catalog, current_format, mark_current, open_clean
 
 SIDECARS = ("studio-navigation.json", "search-activity.json", "persona-original.json")
 
@@ -61,7 +61,7 @@ def describe(root, *, legacy):
     """功能名：核对版本与归属。适用条件：只在独立副本上开库。
     子功能：检查账本、资料目录、权限、旧身份、分区与待审计数。不适用条件：重配旧会话、推测用户意愿。
     """
-    store = open_instance(root, allow_legacy=legacy)
+    store = open_clean(root, allow_legacy=legacy)
     log = store.read()
     routes(store, log)
     with catalog(store) as db:
@@ -126,7 +126,7 @@ def prepare(source, dest, review, *, legacy):
     """
     check(copy(source, dest) == review["stamp"], "history_changed")
     if legacy:
-        store = open_instance(dest, allow_legacy=True)
+        store = open_clean(dest, allow_legacy=True)
         with catalog(store, write=True) as db:
             check(not current_format(db), "history_changed")
             mark_current(db)

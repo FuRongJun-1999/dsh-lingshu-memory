@@ -12,7 +12,7 @@ from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check
 from . import originals, record_documents, record_store, shared_journal
 from .durability import ExclusiveFileLock, atomic_write_text, check_directory, check_local_file
-from .instance import catalog, open_instance
+from .instance_data import catalog, open_clean
 from .issued_access import LOCK, load_policy
 from .journal import LOCAL_SCOPE, local_store
 from .upgrade import _copy, _fingerprint, _replay, _require_offline, inventory
@@ -108,7 +108,7 @@ def _restore(root, target, report, owner, origin, codec):
         result = _replay(source, target.scope, codec)
         with target.lock:
             target._save(result)
-        check(open_instance(target.path.parent).read().dump() == result.dump(), "integrity")
+        check(open_clean(target.path.parent).read().dump() == result.dump(), "integrity")
         return result.head
     rows, personal = _restricted(root, report["account"])
     versions = rows[owner]
@@ -211,7 +211,7 @@ def activate(root: Path, dest: Path, *, codec=None):
         check(not os.path.lexists(dest/"instance"), "already_active")
         with TemporaryDirectory(dir=dest) as tmp:
             stage = Path(tmp)/"stage"
-            target = open_instance(stage, create=True)
+            target = open_clean(stage, create=True)
             head = _restore(dest/"original", target, receipt["reviewed"], receipt["owner"], receipt["origin"], codec)
             _write(stage/"activated.json", dict(plan=digest(receipt), base=head, owner=target.scope.owner))
             _verify(root, dest, receipt, codec)
@@ -321,7 +321,7 @@ def _return_copy(root: Path, dest: Path, *, preview: bool, expected: str | None,
             stage.mkdir(mode=0o700)
             snapshot = _copy(active, stage/"complete")
             # 独立副本只用于核算完整历史，保留 1.0.10 原格式和原指纹。
-            store = open_instance(stage/"complete", allow_legacy=True)
+            store = open_clean(stage/"complete", allow_legacy=True)
             log = store.read()
             check(store.scope.owner == marker["owner"] and log.includes(marker["base"]), "history_changed")
             with catalog(store) as db:

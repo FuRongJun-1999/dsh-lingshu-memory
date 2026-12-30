@@ -13,7 +13,7 @@ from ..kernel.ledger import Ledger, digest, loads
 from ..kernel.model import check
 from . import originals, proposal_box, record_documents, record_store
 from .durability import check_directory, check_local_file
-from .instance import open_instance
+from .instance_data import open_clean
 from .journal import LOCAL_SCOPE, MAX_BYTES, local_store
 
 
@@ -233,11 +233,11 @@ def rehearse(root: Path, destination: Path, *, reviewed: dict, codec=None) -> di
     check(_copy(root, backup) == report["fingerprint"], "history_changed")
     before = local_store(backup).read()
     check(before.head == report["head"], "history_changed")
-    target = open_instance(destination / "rehearsal", create=True)
+    target = open_clean(destination / "rehearsal", create=True)
     log = _replay(before, target.scope, codec)
     with target.lock:
         target._save(log)
-    after = open_instance(destination / "rehearsal").read()
+    after = open_clean(destination / "rehearsal").read()
     check(after.dump() == log.dump() and before.scope != after.scope, "integrity")
     check(_replay(after, before.scope, codec).dump() == before.dump(), "integrity")
     check(inventory(root, codec=codec) == report and _fingerprint(backup) == report["fingerprint"], "history_changed")

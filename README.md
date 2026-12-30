@@ -1,14 +1,22 @@
-# 灵枢记忆 · 1.0.10 单人格本机版
+# 灵枢记忆 · 1.1.0 本机试用版
+
+灵枢是通用 MCP 记忆服务。每个人格一份独立私有库，只有你能决定启用、继承或更改人格。新聊天自动取得自己的工作身份，同一聊天能处理多个事项。普通记忆默认人类批准，可一键切换完全访问。当前重点实测 DSH 和 Codex。
+
+**群友试用 1.1.0**　从[门户发布列表](https://github.com/FuRongJun-1999/dsh-memory/releases)认准 1.1.0 的 Windows x64 ZIP，全部提取后双击 **灵枢.exe**，点 **开始使用**。没有对应版本时请勿将早期验收包当作本轮试用包。本轮不更新 npm。第一次使用请看[接入、人格选择与退回](docs/V4_TRIAL.md)。先用虚构资料，保留原程序和完整备份。
+
+要分开体验，可在 **人格管理** 创建新人格，点 **打开新聊天** 选择独立助手。发现两套提示，请先核对再选择。连接设置、人格交付和模型首答分开核对。详见[接口和架构](docs/V4_1_1.md)、[相关反馈](docs/V4_ISSUES_1_1.md)和[本轮实测](docs/V4_PERSONA_CHECKS.md)。
+
+## 保留的 1.0.10 下载与说明
 
 [下载 Windows x64 便携包](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.0.10/lingshu-1.0.10-windows-x64.zip) · [首次使用](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/V4_TRIAL.md#第一次使用) · [升级或退回 1.0.9](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/V4_TRIAL.md#升级和退回) · [发布文件与校验值](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.0.10)
 
 把 ZIP **全部提取**到桌面的新文件夹，双击 **灵枢.exe**，点 **开始使用**，再点 **连接 DSH** 或 **连接 Codex**。有多套 DSH 时选平时使用的那套。彻底退出助手并重新打开，新建聊天检查灵枢工具和记忆权限。默认 **人类批准**。无需安装 npm、Python 或手工填写连接参数。
 
-本次分发与人工复测的 pack-3 完全相同。启动窗口仍显示「单人格试用版」，包内「先读我」保留构建时的说明。请按[本版说明](docs/RELEASE_NOTES_1.0.10.md)确认文件和功能边界。已在使用同一份 pack-3 时不用重装。
+1.0.10 分发包与当时人工复测的 pack-3 完全相同。启动窗口仍显示「单人格试用版」，包内「先读我」保留构建时的说明。请按[本版说明](docs/RELEASE_NOTES_1.0.10.md)确认文件和功能边界。已在使用同一份 pack-3 时不用重装。
 
-**1.1.0 验收候选，尚未发布**　灵枢是通用 MCP 服务。DSH 和 Codex 是重点实测的助手。候选按真实聊天自动分配工作身份，一个聊天可处理多个事项。人格由持有人确认，普通记忆保留两档权限。详见[四步使用和升级回退](docs/V4_TRIAL.md)、[接口和架构](docs/V4_1_1.md)与[逐条反馈](docs/V4_ISSUES_1_1.md)。
+## 开发与历史资料
 
-继续开发前先读 [1.1.0 工作任务树](docs/V4_ISSUE_TASKS.md)、[产品决定](docs/V4_PRODUCT_DECISIONS.md)、[回归场景](docs/V4_REGRESSION.md) 和 [验收记录](docs/V4_CHECKS.md)。[原 V4 工作任务树](docs/V4_TASKS.md)保留旧功能与交付核对。
+继续开发前先读[人格管理任务树](docs/V4_PERSONA_TASKS.md)和[1.1.0 工作任务树](docs/V4_ISSUE_TASKS.md)、[产品决定](docs/V4_PRODUCT_DECISIONS.md)、[回归场景](docs/V4_REGRESSION.md) 和 [验收记录](docs/V4_CHECKS.md)。[原 V4 工作任务树](docs/V4_TASKS.md)保留旧功能与交付核对。
 
 **[官方门户与下载](https://github.com/FuRongJun-1999/dsh-memory)** · [安装、升级和回退](docs/UPGRADE.md) · [当前架构](docs/ARCHITECTURE_1.0.md) · [提交改进](CONTRIBUTING.md)
 

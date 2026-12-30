@@ -3,78 +3,15 @@
 from __future__ import annotations
 
 import os
-from contextlib import contextmanager
-from dataclasses import dataclass
-from pathlib import Path
 
-from ..kernel.model import check, Rejected
-from . import assistant, transition
-from .durability import ExclusiveFileLock
-from .persona_sources import address, detect
+from ..kernel.model import check
+from . import assistant
+from .persona_sources import detect
+from .persona_status import LinkState
 
 
-@dataclass(frozen=True)
-class Link:
-    root: Path
-    host: str
-    path: Path
-    label: str = ""
-
-    @property
-    def key(self):
-        """功能名：返回入口标识。适用条件：由已核实的本机目标生成。
-        子功能：区分同一助手的多套配置。不适用条件：不作为授权凭据。
-        """
-        return address(self.host, self.path)
-
-    @property
-    def marker(self):
-        """功能名：定位单入口观测。适用条件：固定宿主位置与活动实例。
-        子功能：分离助手和资料。不适用条件：不把状态复制到其他库。
-        """
-        return self.root / ".assistant-status" / (self.key + ".json")
-
-    def read(self):
-        """功能名：读取接入状态。适用条件：当前受管入口。
-        子功能：验证文件归属，无记录表示未见助手调用。不适用条件：不读取其他入口信息。
-        """
-        target = self.marker
-        assistant._directories(target.parent)
-        if not os.path.lexists(target):
-            return {}
-        state = transition._read(target)
-        check(state.get("key") == self.key, "integrity")
-        return state
-
-    @contextmanager
-    def edit(self):
-        """功能名：更新观测记录。适用条件：本机受管入口。
-        子功能：按入口串行合并并避免相同记录重复写入。不适用条件：不更新人格和模式。
-        """
-        target = self.marker
-        assistant._directories(target.parent, create=True)
-        with ExclusiveFileLock(target.with_suffix(".lock")):
-            old = self.read()
-            updated = dict(old, key=self.key)
-            yield updated
-            if updated != old:
-                transition._write(target, updated)
-
-    def observed(self, **values):
-        """功能名：保存实际握手或读取情况。适用条件：受管助手已执行对应操作。
-        子功能：仅接受服务端生成的事实。不适用条件：不把列表当作一次真实工具调用。
-        """
-        with self.edit() as state:
-            state.update(values)
-
-    def note(self, **values):
-        """功能名：附加非关键观测。适用条件：交付、工具列表与实际调用的结果。
-        子功能：单独处理状态记录失败，避免已完成的写入被误报失败。不适用条件：授权或暂停仍须可靠落盘。
-        """
-        try:
-            self.observed(**values)
-        except (OSError, Rejected, RuntimeError, ValueError):
-            return
+class Link(LinkState):
+    """连接观测和按需重查的来源状态。"""
 
     def summary(self, version=None):
         """功能名：显示当前助手的核对情况。适用条件：持有人管理页。
@@ -106,12 +43,22 @@ class Link:
         )
 
 
+def private_path(root, host):
+    """功能名：独立助手配置位置。适用条件：当前实例的专用助手。
+    子功能：固定同级目录，不接收程序、账户或路径。不适用条件：不复制既有助手设置。
+    """
+    check(host in ("dsh", "codex"), "arguments")
+    return (
+        root.with_name(root.name + ".assistants")
+        / host
+        / assistant.assistant_targets.FILES[host]
+    )
+
+
 def entries(root, host):
     """功能名：枚举指向实例的受管入口。适用条件：持有人本机的已安装助手。
     子功能：复查命令所指文件实体。不适用条件：不接管自建配置。
     """
-    from .persona_choices import private_path
-
     paths = assistant._targets(host, root)
     extra = private_path(root, host)
     if os.path.lexists(extra):

@@ -15,7 +15,8 @@ from . import assistant_targets, transition
 from .assistant_document import check_profile, inspect
 from .connection import configuration
 from .dsh_home import web_homes
-from .durability import ExclusiveFileLock, _open_local, atomic_write_text, check_directory
+from .durability import ExclusiveFileLock, _open_local, atomic_write_text
+from .persona_status import directories as _directories
 
 
 _LIMIT = 2 * 1024 * 1024
@@ -33,18 +34,6 @@ def _location(host, root):
             or folder.is_relative_to(root)):
         raise OSError("invalid assistant home")
     return folder / name
-
-
-def _directories(folder, create=False):
-    """功能名：逐级检查助手目录。适用条件：固定的本地设置路径。
-    子功能：拒绝链接，写入时按需建立私有目录。不适用条件：不跟随重定向。
-    """
-    for part in (*reversed(folder.parents), folder):
-        try:
-            check_directory(part, missing_ok=not create)
-        except FileNotFoundError:
-            part.mkdir(mode=0o700, exist_ok=True)
-            check_directory(part)
 
 
 def _read(path):

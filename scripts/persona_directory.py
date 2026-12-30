@@ -36,7 +36,7 @@ def workspace():
         ):
             store = open_instance(folder / "first", create=True)
             confirmed(Persona(store), "edit", prompt="我是清风，合成甲。")
-            yield folder, Directory(store), store
+            yield folder, Directory(store, Persona), store
 
 
 def add(group, store, name="清风", prompt="我是清风，合成乙。"):
@@ -156,7 +156,7 @@ def prior_bundle(opts):
                 == "saved"
             )
         after = SimpleNamespace(node=opts.node, client=opts.client, bundle=None)
-        group = Directory(open_instance(root))
+        group = Directory(open_instance(root), Persona)
         owner = group.get(first["persona"])
         assert owner.path.parent == root
         with client(after, root) as call:

@@ -172,7 +172,7 @@ def run(opts, exe):
         a = open_instance(home / "Lingshu/default")
         owner = Persona(a)
         confirmed(owner, "edit", prompt=FIRST)
-        group = Directory(a)
+        group = Directory(a, Persona)
         b = add(group, a, name="双桨", prompt=SECOND)
         pg = browser.new_page()
         click_assistant(pg, url, "DSH")

@@ -147,7 +147,7 @@ def workbench(opts):
             )
         a = open_instance(home / "Lingshu/default")
         confirmed(Persona(a), "edit", prompt="我是双桨，甲。")
-        group = Directory(a)
+        group = Directory(a, Persona)
         b = add(group, a, "双桨", "我是双桨，乙。")
         source = seed(opts, a, "松树")
         target = seed(opts, b, "冬青")

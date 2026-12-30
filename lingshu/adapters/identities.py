@@ -10,7 +10,7 @@ from hashlib import sha256
 from uuid import uuid4
 
 from ..kernel.model import check, text
-from .instance import catalog
+from .instance_data import catalog
 
 _PRIVATE = re.compile(r"(?=([a-f0-9]{64}))")
 _SEPARATORS = re.compile(r"[\W_]+")

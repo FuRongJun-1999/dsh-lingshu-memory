@@ -78,7 +78,7 @@ def activate(pid):
             w
             for w in windows
             if win32process.GetWindowThreadProcessId(w)[1] == pid
-            and f"灵枢 {VERSION} · 单人格试用版" in win32gui.GetWindowText(w)
+            and f"灵枢 {VERSION} · 本机试用版" in win32gui.GetWindowText(w)
         ]
         if not matches:
             time.sleep(0.05)

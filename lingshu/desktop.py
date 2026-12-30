@@ -22,7 +22,7 @@ from .kernel.model import check
 from .studio.server import Studio
 from .studio.session import Session
 
-TITLE = f"灵枢 {VERSION} · 单人格试用版"
+TITLE = f"灵枢 {VERSION} · 本机试用版"
 SCOPE = LOCAL_SCOPE
 FALLBACK = "未能启动图形窗口。可在终端运行 python -m lingshu studio --open 进入练习。"
 
@@ -247,7 +247,7 @@ class Launcher:
         _logo(tk, header).pack(side="left")
         self.label(header, "灵枢记忆工作台", 17, bold=True).pack(side="left", padx=12)
         self.label(
-            header, "单人格试用", 10, color=GREEN, bg=MINT, padx=10, pady=4
+            header, f"{VERSION} 试用", 10, color=GREEN, bg=MINT, padx=10, pady=4
         ).pack(side="right")
 
         self.area = tk.Frame(root, bg=CANVAS)

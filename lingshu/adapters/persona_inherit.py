@@ -10,7 +10,7 @@ from ..kernel.model import check, short, text
 from . import assistant, persona_access, profiles, transition
 from .persona_choices import private_link, review
 from .persona_materials import arrange
-from .personas import suggested
+from .persona_catalog import suggested
 
 FILE = "persona-original.json"
 CATEGORIES = {
@@ -199,7 +199,7 @@ def handle(directory, store, link, scan, value, data):
         choice = data.get("choice")
         check(choice in ("old", "both"), "selection")
         if choice == "both":
-            from .personas import active_profile
+            from .persona_catalog import active_profile
 
             check(active_profile(store)["confirmed"], "profile_unconfirmed")
         fields = {"action", "choice", "key"}

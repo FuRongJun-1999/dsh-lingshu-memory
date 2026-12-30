@@ -149,7 +149,7 @@ def codex(exe):
                 owner.local("assistant", dict(action="connect", host="codex"))["state"]
                 == "ready"
             )
-            group = Directory(store)
+            group = Directory(store, Persona)
             path = tmp / ".codex/config.toml"
             with application(tmp, exe, host) as (invoke, _):
                 tid = current(tmp, invoke)

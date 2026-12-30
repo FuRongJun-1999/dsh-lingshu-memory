@@ -13,7 +13,7 @@ from uuid import UUID
 from ..kernel.ledger import digest
 from ..kernel.model import check
 from .identities import Context, chat_code, resolve
-from .instance import catalog
+from .instance_data import catalog
 
 
 @dataclass(frozen=True, slots=True)

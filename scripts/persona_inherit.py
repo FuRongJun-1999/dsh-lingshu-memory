@@ -159,7 +159,7 @@ def scenario(opts, plugin, choice):
         navigate(pg, "directory")
         original = ctx.link.path.read_bytes()
         old = active_profile(ctx.owner.store)
-        group = Directory(ctx.owner.store)
+        group = Directory(ctx.owner.store, Persona)
         panel = editor(ctx, choice)
         panel.locator("[data-ih=cancel]").last.click()
         expect(panel).to_have_count(0)
@@ -219,7 +219,7 @@ def rollback(opts, plugin):
     子功能：复查原配置复原、失败不登记和七工具继续暂停。不适用条件：不写入用户目录或修改程序包。
     """
     with fixture(opts, plugin, MIX) as ctx:
-        group = Directory(ctx.owner.store)
+        group = Directory(ctx.owner.store, Persona)
         original = ctx.link.path.read_bytes()
         store = ctx.owner.store
         ref = dict(key=ctx.link.key, choice="old")
@@ -297,7 +297,7 @@ def imported(opts, plugin):
         selected = pg.locator(".pm-table tr[aria-current=true]")
         expect(selected).to_contain_text("导入")
         ident = selected.get_attribute("data-member")
-        group = Directory(ctx.owner.store)
+        group = Directory(ctx.owner.store, Persona)
         store = group.get(ident)
         assert archive(store)["raw"].encode("utf8") == raw
         assert ctx.link.path.read_bytes() == original and ctx.link.summary()["conflict"]

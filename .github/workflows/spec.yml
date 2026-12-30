@@ -58,6 +58,10 @@ jobs:
           PYTHONDONTWRITEBYTECODE: '1'
 
   studio:
+    # 一个提交会同时收到 push 与 PR 事件，安装件的测量按来源提交排队。
+    concurrency:
+      group: studio-${{ github.event.pull_request.head.sha || github.sha }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

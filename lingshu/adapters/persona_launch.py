@@ -279,12 +279,11 @@ def launch(directory, store, host):
     """功能名：选定人格并打开独立聊天。适用条件：持有人点击，新库已有核准人格。
     子功能：自动接入、核对来源、打开本机空白聊天页或独立 Codex 交互窗口。不适用条件：不调用模型、泄露用户令牌或自动发消息。
     """
-    from .personas import active_profile
-    from ..persona import Persona
+    from .persona_catalog import active_profile
 
     check(host in ("codex", "dsh"), "arguments")
     check(active_profile(store)["confirmed"], "profile_unconfirmed")
-    check(not Persona(store).settings()[0], "paused")
+    check(not directory.owner_for(store).settings()[0], "paused")
     root = store.path.parent
     try:
         program = runtime(host, root)

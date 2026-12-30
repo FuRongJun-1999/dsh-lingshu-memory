@@ -72,7 +72,7 @@ def changing(path: Path, host: str, root: Path, *, replaced=False):
     """功能名：将本机换接与聊天归属一起更新。适用条件：仅在设置真正变化时执行。
     子功能：只读取当前已核库的所有者，先设保护再替换配置，未完成的操作回退。不适用条件：不读取外部配置指向的其他记忆文件。
     """
-    from .persona_access import Link
+    from .persona_status import LinkState
 
     marker = root / "journal.json"
     check_local_file(marker)
@@ -86,7 +86,7 @@ def changing(path: Path, host: str, root: Path, *, replaced=False):
     at = millis() if rows else 0
     check(not rows or at > rows[-1][0], "clock_changed")
     new = [*rows, [at, key]]
-    link = Link(root, host, path)
+    link = LinkState(root, host, path)
     previous = link.read()
     update(path, host, new)
     try:

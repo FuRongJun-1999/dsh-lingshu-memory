@@ -7,6 +7,7 @@ from playwright.sync_api import expect
 
 from lingshu.adapters.instance import open_instance
 from lingshu.adapters.personas import Directory
+from lingshu.adapters.release import VERSION
 from lingshu.persona import Persona
 from scripts.v4_dsh_web import web_page
 from scripts.v11_client import options
@@ -62,6 +63,9 @@ def check(opts):
         current = pg.locator(".pm-table tr[aria-current=true]")
         expect(current).to_contain_text("练习蓝湾")
         selected = current.get_attribute("data-member")
+        expect(pg.locator("#rail .workspace")).to_contain_text("练习蓝湾")
+        expect(pg.locator("#rail .workspace")).to_contain_text(selected[-6:])
+        assert VERSION in pg.title()
         current.locator("[data-pm=info]").click()
         expect(pg.locator("[data-pm-active]")).to_contain_text("我是练习蓝湾")
         button("history").click()
@@ -92,7 +96,7 @@ def check(opts):
         expect(current).to_contain_text("DSH")
         root = real / "Lingshu/default"
         main = open_instance(root)
-        group = Directory(main)
+        group = Directory(main, Persona)
         blue = group.get(selected)
         assert main.scope != blue.scope
         button("new").click()

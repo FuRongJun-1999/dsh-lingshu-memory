@@ -31,14 +31,14 @@ function status(link) {
 }
 
 /** 功能名：呈现单个人格。适用条件：持有人管理列表。
- * 子功能：同名时附本机末四位和实际助手，未能核对时单列。不适用条件：不能推断模型行为。 */
+ * 子功能：同名时附本机末六位和实际助手，未能核对时单列。不适用条件：不能推断模型行为。 */
 function row(item, current, duplicate) {
   if (item.unavailable) return '<tr><td colspan="5">有一个人格暂时无法打开。请检查存储位置后重试。</td></tr>';
   const hosts = item.connections.map(c=>(c.host==='dsh'?'DSH':'Codex')+(c.label?' · '+c.label:'')+'（'+status(c)+'）').join('、');
   const state = item.connections.some(c=>c.conflict)?'人格冲突':item.confirmed ? '人格已确认' : '待选择人格';
   return `<tr data-member="${h(item.id)}" ${current?'aria-current="true"':''}>
     <td><div class="pm-id"><span aria-hidden="true">${h(Array.from(item.name)[0])}</span>
-    <div><b>${h(item.name)}${duplicate?' · '+h(item.id.slice(-4)):''}</b>
+    <div><b>${h(item.name)}${duplicate?' · '+h(item.id.slice(-6)):''}</b>
     <small>${current?'当前工作台 · ':''}${h(item.origin==='原实例'?'初始人格':item.origin==='创建'?'新建':item.origin)}</small></div></div></td>
     <td data-label="连接的助手">${h(hosts||'尚未连接')}</td>
     <td data-label="记忆归属">独立私有库</td>
@@ -156,7 +156,7 @@ export async function mountDirectory(root, request, active, load) {
       else if(which==='open') {await call('open',{id});if(active()) await load();}
       else if(which==='chat') {
         const item=rows.find(r=>r.id===id);
-        show(`<h2>用「${h(item.name)} · ${h(id.slice(-4))}」开启独立聊天</h2>
+        show(`<h2>用「${h(item.name)} · ${h(id.slice(-6))}」开启独立聊天</h2>
           <p>工作台会切换到这个人格。原来的助手、聊天和资料不变。旧聊天可能保留旧提示，需要新聊天才能核对最新版。</p>
           <p>DSH 会打开独立网页，退出工作台时关闭。Codex 会打开独立命令行窗口。首次使用可能需要登录。</p>
           <div class="pr-actions" data-member="${h(id)}"><button class="btn primary" data-pm="launch" data-host="dsh">打开独立 DSH</button>

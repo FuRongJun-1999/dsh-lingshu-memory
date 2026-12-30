@@ -487,7 +487,14 @@ hr {
   height: 34px;
   border-radius: 10px;
 }
+.workspace > div:last-child {
+  min-width: 0;
+}
 .workspace b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 14px;
 }
 .workspace small {
