@@ -522,7 +522,7 @@
     "tests/test_v4_identity.py": "789b3ccd08a1577d4c26e4b8e32de4eb75b9b7afb4102447cf6029b14adf27a2",
     "tests/test_v4_instance.py": "71515c2ccf6e153e625331a9753d3bc89cc501069393934a9c561e6085156d56",
     "tests/test_v4_mcp.py": "923cf7ffd92f48ee5d9cc4cb82f0028593759ccd72b35008d86ed8443b83d01f",
-    "tests/test_v4_persona.py": "0dd322d26e0f716ea1fadfbf73efab6e905a40e6204cdcfffb581db7a9819fc5",
+    "tests/test_v4_persona.py": "c48da00dfc685bbd6fff21c8b54726dad85b13e4b881c6d308d4886f50ae8ea3",
     "tests/test_v4_plan.py": "5879bba851adcbe315a5810f8a86ffff28cc07e955ddef8b33a883cea490ab6d",
     "tests/test_v4_preserve.py": "342f1fe883e3fec14514ead741bbdfc0b4476ec7d705f187286d9e179c8cb982",
     "tests/test_v4_release.py": "72dc24977cdc943bdcf4a521c47b644568e393e152bc43a86dfee89897e45e8c",
