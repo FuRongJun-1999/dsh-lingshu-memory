@@ -245,3 +245,17 @@ class Scan:
         子功能：只给当前用户可见原件总数和已缓存数。不适用条件：不泄露全库信息。
         """
         return dict(done=self.done, total=self.total, pending=self.total - self.done)
+
+
+def stamp(store):
+    """功能名：检测工作台联系人变化。适用条件：本机只读刷新。
+    子功能：对比原件、修订和索引文件时间及大小。不适用条件：不作为授权与写入前置条件。
+    """
+    signals = []
+    for name in ("journal.json", "journal.sqlite3", "journal.sqlite3-wal"):
+        try:
+            stat = (store.path.parent / name).stat()
+            signals.append((name, stat.st_mtime_ns, stat.st_size))
+        except OSError:
+            signals.append((name, None, None))
+    return digest(signals)

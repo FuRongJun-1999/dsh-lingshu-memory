@@ -51,6 +51,7 @@ let snapshotTime = 0,
   atlas = {},
   evolution = {},
   contactNotes = false,
+  chosenContact = null,
   network = {},
   life = {},
   notebook = {};
@@ -1709,7 +1710,9 @@ function renderMain() {
   if (data.paused || page === 'plugin') plugins();
   else if (data.persona && (Object.hasOwn(personaPages, page) || (page === 'contacts' && !contactNotes)) && !isPast()) {
     const serial = revision;
-    mountPersona({main, page, api, notice, load, active: () => serial === revision}).catch(error => {
+    const person=page==='contacts'?chosenContact:null;
+    chosenContact=null;
+    mountPersona({main, page, api, notice, load, person, active: () => serial === revision}).catch(error => {
       if (serial === revision) fail(error);
     });
   }
@@ -2088,6 +2091,7 @@ async function action(a, id, continuation) {
     });
   }
   if (a === 'approved-person' && data.persona && data.network && !data.paused && !isPast()) {
+    if(id.startsWith('auto.')){chosenContact=id;return navigate('contacts');}
     network = { scope: data.config, start:id, direction:'both', requireStart:true };
     return navigate('network');
   }

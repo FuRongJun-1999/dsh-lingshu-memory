@@ -492,6 +492,7 @@ def timeline(index, *, expand=None):
                     right=right,
                     label=label,
                     symmetric=symmetric,
+                    place=place_name,
                     left_label=index.cards[left].name,
                     right_label=SELF[right]
                     if right in SELF

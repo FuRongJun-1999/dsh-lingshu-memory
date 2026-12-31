@@ -320,7 +320,7 @@ def exercise(args, browser, folder, width, *, refresh_only=False, plan_only=Fals
             expect(cards).to_contain_text("保存原件后会自动整理联系人")
             cards.locator("[data-v4=deny]").click()
             expect(cards).to_have_count(0)
-        page.get_by_role("button", name="查看人物卡 · 沈青", exact=True).click()
+        page.get_by_role("button", name="查看联系人 · 沈青", exact=True).click()
         expect(page.locator("#net-inspector h2")).to_have_text("沈青")
         expect(page.locator("#net-inspector")).to_contain_text("古籍修复与装帧")
         expect(page.locator("#net-inspector")).to_contain_text("青师傅、装帧师")
@@ -427,6 +427,8 @@ def exercise(args, browser, folder, width, *, refresh_only=False, plan_only=Fals
         expect(page.locator("[data-pc-list] [data-pc-person]")).to_have_count(5)
         expect(page.locator("#rail [data-id=people]")).to_have_count(0)
         page.get_by_role("button", name="打开关系网", exact=True).click()
+        expect(page.locator("[data-cg-center] option[value]:not([value=''])")).to_have_count(5)
+        page.get_by_role("button", name="核实关系与原始登记", exact=True).click()
         expect(selection.locator("option")).to_have_count(5)
         assert set(selection.locator("option").evaluate_all("options => options.map(o => o.value)")) == (
             ids | {latest["person_id"]})

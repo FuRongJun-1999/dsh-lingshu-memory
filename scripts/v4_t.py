@@ -499,7 +499,119 @@ def t5(owner, send):
     )
 
 
-STAGES = {"t1": t1, "t2": t2, "t3": t3, "t4": t4, "t5": t5}
+def t6(owner, send):
+    """功能名：双端名录与关系图验收。适用条件：合成联系人与浏览器。子功能：路径、时间、纠错与自动刷新。不适用条件：不触碰真实记录。"""
+
+    def add(body, title="设计"):
+        """功能名：登记图样例。适用条件：独立宿主。子功能：验证保存。不适用条件：不依赖自动批准。"""
+        saved = send("remember", title=title, content=body, matter="冬展")
+        assert saved["status"] == "saved", saved
+        return saved["id"]
+
+    with screen(owner) as page:
+        loc = page.locator
+        loc("#rail [data-id=contacts]").click()
+        expect(loc("[data-pc-list]")).to_contain_text("还没有")
+        loc("[data-pc-map]").click()
+        expect(loc("[data-cg-body]")).to_contain_text("没有匹配")
+        loc("[data-pc-back]").click()
+        add(
+            "请记住张伟、李明和王华。2025年12月20日，张伟、李明和王华在上海讨论设计方案，张伟负责后端，李明负责前端，王华负责测试。"
+        )
+        add("2025年12月21日，之前的张伟和上次的李明是朋友。")
+        add("2025年12月22日，之前的李明和上次的王华共同完成展览。")
+        add("2026年12月20日，之前的李明和上次的王华结束了合作。")
+        add("之前的张伟答应周五完成设计。")
+        add("我认为之前的张伟很细心。")
+        add("我觉得之前的张伟和上次的王华可能是朋友。")
+        expect(loc("[data-pc-list] [data-pc-person]")).to_have_count(3, timeout=12000)
+        graph = owner.local("directory", dict(kind="portrait_map"))
+        names = {n["name"]: n["id"] for n in graph["nodes"]}
+        assert len(graph["links"]) == 2 and {"朋友", "协作"} == {
+            v["label"] for v in graph["links"]
+        }, graph
+        a, b, c = [names[i] for i in ("张伟", "李明", "王华")]
+        loc(f'[data-pc-list] [data-pc-person="{a}"]').click()
+        expect(loc("[data-pc-detail]")).to_contain_text("负责后端")
+        for kind, sample in [
+            ("commitment", "周五"),
+            ("opinion", "细心"),
+            ("relation", "朋友"),
+        ]:
+            loc("[data-pc-filter]").select_option(kind)
+            expect(
+                loc("[data-pc-detail] [data-pc-entry]:visible")
+                .filter(has_text=sample)
+                .first
+            ).to_be_visible()
+        loc("[data-pc-focus]").click()
+        expect(loc("[data-cg-center]")).to_have_value(a)
+        expect(loc(".cg-svg g")).to_have_count(2)
+        loc("[data-cg-at]").fill("2026-03-01")
+        loc("[data-cg-more]").click()
+        expect(loc(".cg-svg g")).to_have_count(3)
+        loc("[data-cg-less]").click()
+        expect(loc(".cg-svg g")).to_have_count(2)
+        loc("[data-cg-goal]").select_option(c)
+        expect(loc("[data-cg-body]")).to_contain_text("沿途 2 段关系")
+        expect(loc(".cg-svg path")).to_have_count(2)
+        assert (
+            page.locator(".cg-svg g:not(.cg-focus) rect").first.evaluate(
+                "r=>getComputedStyle(r).fill"
+            )
+            == "rgb(255, 255, 255)"
+        )
+        loc(f'.cg-svg [data-cg-node="{b}"]').click()
+        expect(loc("[data-cg-center]")).to_have_value(b)
+        loc("[data-cg-type]").select_option("朋友")
+        expect(loc("[data-cg-entry]")).to_have_count(1)
+        loc("[data-cg-matter]").select_option(index=1)
+        expect(loc("[data-cg-entry]")).to_have_count(1)
+        loc("[data-cg-source]").click()
+        expect(loc("[data-pc-source] blockquote").first).to_contain_text("李明是朋友")
+        loc("[data-pc-map]").click()
+        expect(loc("[data-cg-at]")).to_have_value("2026-03-01")
+        loc("[data-cg-mode]").select_option("events")
+        loc("[data-cg-place]").fill("上海")
+        expect(loc("[data-cg-entry]")).to_have_count(1)
+        expect(loc("[data-cg-entry]")).to_contain_text("负责测试")
+        page.set_viewport_size(dict(width=390, height=844))
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+        expect(loc("#rail")).not_to_be_in_viewport()
+        add("沈青是我的同事。")
+        expect(loc("[data-cg-center] option")).to_have_count(6, timeout=11000)
+        expect(loc("[data-cg-place]")).to_have_value("上海")
+        expect(loc("[data-cg-center]")).to_have_value(b)
+        loc("[data-pc-back]").click()
+        loc("[data-pc-search]").fill("张伟")
+        loc("[data-pc-list] [data-pc-person]").click()
+        loc("[data-pc-action=edit_person]").click()
+        loc("[data-pc-edit] [name=caption]").fill("正在填写的称谓")
+        add("许青是我的好朋友。")
+        expect(loc("#rail [data-id=contacts] span")).to_have_text("5", timeout=11000)
+        expect(loc("[data-pc-edit] [name=caption]")).to_have_value("正在填写的称谓")
+        expect(loc("[data-pc-search]")).to_have_value("张伟")
+        loc("[data-pc-dismiss]").click()
+        loc("[data-pc-entry]").filter(has_text="负责后端").first.locator(
+            "[data-pc-correct]"
+        ).click()
+        field = loc("[data-pc-edit] [name=content]")
+        field.fill(field.input_value().replace("负责后端", "负责服务端"))
+        loc("[data-pc-edit] [name=reason]").fill("原始记录里的分工不准")
+        loc("[data-pc-save]").click()
+        expect(loc("[data-pc-review]")).to_contain_text("负责服务端")
+        loc("[data-pc-confirm]").click()
+        expect(loc("[data-pc-detail]")).to_contain_text("负责服务端")
+        assert not any(
+            "负责后端" in r["statement"]
+            for r in send("recall", kind="people", target=a)["items"][0]["entries"]
+        )
+    print(
+        "PASS T6 0 / 3 / 5, 2 hops no transitive link, partial history, dates, type, matter, Shanghai, sources, 390px, input, approved source correction"
+    )
+
+
+STAGES = {"t1": t1, "t2": t2, "t3": t3, "t4": t4, "t5": t5, "t6": t6}
 
 
 def main():

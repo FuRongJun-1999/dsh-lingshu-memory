@@ -197,6 +197,7 @@ class Portraits:
                         name=word,
                         id=paper.note.id,
                         title=paper.note.title,
+                        assignable=not paper.scope and word in {m.name for m in paper.names},
                         reason="需要核对人物"
                         if self.labels[word] & self.cards.keys()
                         else "暂留线索",
@@ -446,5 +447,5 @@ class Portraits:
             clues = [c for c in self.loose if text in c["name"].casefold()]
             if clues:
                 result["clue_count"] = len(clues)
-                result["clues"] = clues[:12]
+                result["clues"] = clues if limit == "local" else clues[:12]
         return result

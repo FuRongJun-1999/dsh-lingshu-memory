@@ -578,11 +578,16 @@ def _directory(engine, handle, params):
         result=work_review.timeline(directory,engine,params)
     elif params.get("kind")=="review":
         result=work_review.review(directory,params)
-    elif params.get("kind")=="people":
+    elif params.get("kind")=="people" or who is None and params=={"kind":"portrait_map"}:
         from .plugins.portraits import Portraits
         people=work_people.People(directory,archived=params.get("include_archived") is True)
         scan=portrait_index.Scan(engine.store)
-        result=Portraits(people,scanner=scan).query(params)
+        portraits=Portraits(people,scanner=scan)
+        if params["kind"]=="portrait_map":
+            from .plugins.portrait_graph import snapshot
+            result=snapshot(portraits)
+        else:
+            result=portraits.query(params)
         if scan.total:
             result["organizing"]=scan.progress()
     elif who is not None and params.get("kind") == "records":
@@ -1759,6 +1764,8 @@ class Persona:
         if command=="directory":
             with self.store.lock:
                 self._sync()
+                if data=={"kind":"portrait_stamp"}:
+                    return dict(stamp=portrait_index.stamp(self.store))
                 return self._browse(None,data)
         if command == "work_index" and set(data) == {"head"}:
             with self.store.lock:

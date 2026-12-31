@@ -516,14 +516,14 @@ function showApprovedCards(links, ids, people) {
   links.replaceChildren();
   if (!saved.length) return;
   const heading = document.createElement('p');
-  heading.textContent = '本次打开工作台后批准的人物卡 · ' + saved.length;
+  heading.textContent = '本次打开工作台后已批准的联系人 · ' + saved.length;
   const buttons = document.createElement('div');
   for (const card of saved) {
     const link = document.createElement('button');
     link.className = 'btn';
     link.dataset.action = 'approved-person';
     link.dataset.id = card.id;
-    link.textContent = '查看人物卡 · ' + (codes.has(card.id) ? personLabel(card) : card.name);
+    link.textContent = '查看联系人 · ' + (codes.has(card.id) ? personLabel(card) : card.name);
     buttons.append(link);
   }
   links.append(heading, buttons);
@@ -691,13 +691,13 @@ export function watchApprovals({main, page, api, active, notice, load, fail, con
         if (approvedCards.size && (force || shown !== approvedCards.size)) {
           const links = root.querySelector('.pr-person-links');
           try {
-            const directory = await api('contact_read', {...context(),input:{action:'contact_directory'}},reading.signal);
+            const directory = await api('instance',{command:'directory',input:{kind:'people',limit:'local'}},reading.signal);
             if (stopped || !active() || start !== generation) return;
-            showApprovedCards(links, approvedCards, directory.people);
+            showApprovedCards(links, approvedCards, directory.items);
           } catch (error) {
             if (stopped || !active() || start !== generation) return;
             if (['paused','stale_settings'].includes(error.code)) throw error;
-            links.textContent = '暂时无法显示已批准的人物卡。请点「刷新」或去「联系人关系网」查看。';
+            links.textContent = '暂时无法显示已批准的联系人。请点「刷新」或去「联系人」查看。';
             links.hidden = false;
           }
           shown = approvedCards.size;
@@ -954,7 +954,7 @@ async function connect(root, request, notice, active, load) {
 /** 功能名：挂载本机单人格控制页。适用条件：已有 Studio 临时会话，非历史日期。
  * 子功能：按页处理开关、归属与配置，显示聊天标记供停用前核对，退出后丢弃旧请求。
  * 不适用条件：待批列表由独立的自动刷新入口管理。 */
-export async function mountPersona({main, page, api, notice, load, active}) {
+export async function mountPersona({main, page, api, notice, load, person, active}) {
   const root = document.createElement('div');
   root.className = 'pr';
   root.innerHTML = '<p>正在核对当前记忆…</p>';
@@ -964,7 +964,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
   if (page === 'connect') return connect(root, request, notice, active, load);
   if (page === 'matters') return mountMatters(root, request, notice, active);
   if (page === 'tasks') return mountTasks(root, request, notice, active);
-  if (page === 'contacts') return mountPeople(root, request, notice, active);
+  if (page === 'contacts') return mountPeople(root, request, notice, active, person);
   if (page === 'directory') return mountDirectory(root, request, active, load);
   if (page === 'profile') return mountProfile(root, request, notice, active);
   const state = await request('dashboard');

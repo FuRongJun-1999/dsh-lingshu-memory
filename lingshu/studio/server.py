@@ -33,6 +33,7 @@ ASSETS = {
     "share.js": "text/javascript",
     "directory.css": "text/css",
     "people.js": "text/javascript",
+    "people-map.js": "text/javascript",
     "people.css": "text/css",
     "tasks.js": "text/javascript",
     "save.js": "text/javascript",
