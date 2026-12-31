@@ -89,6 +89,8 @@ function sameProfile(ctx, path) {
  * 不适用条件：不按标题恢复、不给分支或凭据缺失的聊天发证，不记录原话。 */
 function continuity(personal, bindingFile, bindingSha256) {
   const active = new WeakMap();
+  /** 功能名：生成本地回执索引。适用条件：调用方已固定字段顺序。
+   * 子功能：只使用摘要定位会话文件。不适用条件：不用于授予权限或判断持有人身份。 */
   const sum = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
   /** 功能名：确认原始聊天。适用条件：没有继承事件的宿主会话。
    * 子功能：用已准入首句处理首次保存，重连时只认宿主已存的原始事件。不适用条件：恢复缺页或来源不明的窗口。 */

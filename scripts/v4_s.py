@@ -14,6 +14,7 @@ from scripts.v4_feedback_cases import Checks
 from scripts.v4_s_drafts import draft, inbox
 from scripts.v4_s_receipts import receipts
 from scripts.v4_s_lookup import lookup
+from scripts.v4_s_flow import journey
 from scripts.v4_s_protection import protection, check_copy
 from scripts.v4_s_roles import person, scene, isolate, exchange, attribution
 
@@ -196,7 +197,7 @@ def views(c):
     examine(c)
 
 
-CASES = {"14": attribution, "13": lookup, "12": receipts, "11": inbox, "10": draft, "09": protection, "08": views, "04": collaboration, "05": pause, "01": person, "02": scene, "03": isolate}
+CASES = {"flow": journey, "14": attribution, "13": lookup, "12": receipts, "11": inbox, "10": draft, "09": protection, "08": views, "04": collaboration, "05": pause, "01": person, "02": scene, "03": isolate}
 
 
 def main():
@@ -222,7 +223,7 @@ def main():
             if label == "05":
                 from scripts.v11_client import confirmed
                 confirmed(owner, "edit", prompt="我是云雀校稿员，核对纸样。")
-            with tools(args, root, association=label in ("05","13")) as send:
+            with tools(args, root, association=label in ("05","13","flow")) as send:
                 case = Checks(owner, send)
                 result = CASES[label](case)
                 if label == "09":

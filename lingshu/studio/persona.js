@@ -32,6 +32,8 @@ export function mountPaused(root, request, active, load) {
    * 子功能：切页按请求编号防止倒序更新。不适用条件：不在切换后继续显示旧库。 */
   const show = async (offset=0) => {
     const ticket = ++newest;
+    /** 功能名：核对只读页是否还在。适用条件：暂停后切换工作台、分页或重复查找。
+     * 子功能：比对当前请求序号和视图有效性。不适用条件：不作为后台读权限证明。 */
     const valid = () => ticket === newest && active();
     output.textContent='正在核对…';
     form.hidden = tab !== 'records' && tab !== 'pending';
@@ -227,6 +229,8 @@ function difference(node, before, item) {
   const changed = Object.keys({...before.data,...item.data}).filter(k=>
     JSON.stringify(before.data[k])!==JSON.stringify(item.data[k]));
   const lines=changed.map(k=>{
+    /** 功能名：显示当前字段的前后值。适用条件：待批卡片中的内容有改动。
+     * 子功能：沿用本地字段名并指出缺项。不适用条件：不把空字段解释成批准或删除。 */
     const show = obj=>Object.hasOwn(obj,k)?changeText({[k]:obj[k]}):((labels[k]||k)+'　未填写');
     return show(before.data)+' → '+show(item.data);
   });

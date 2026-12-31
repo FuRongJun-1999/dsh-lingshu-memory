@@ -84,6 +84,8 @@ export function saves({root,page,request,notice,active,refresh,restore,advice,re
   async function readList(op,tries=0) {
     if(!valid(op)) return;
     const text=outcome(op.result);
+    /** 功能名：判断表单是否继续编辑。适用条件：保存后的列表正在回读。
+     * 子功能：核对页面与输入序号，阻止迟到的结果覆盖新字。不适用条件：不判断保存是否成功。 */
     const changed=()=>!valid(op)||serial!==op.serial;
     try {
       await refresh(op.result,changed,op.body);
