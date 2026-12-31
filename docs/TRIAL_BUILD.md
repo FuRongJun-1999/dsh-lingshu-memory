@@ -4,12 +4,12 @@
 
 ## 1.1.2 联系人自动整理试用包
 
-**[完整 Windows x64 包](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.1.2/lingshu-1.1.2-windows-x64.zip)**　[试用与备份](RELEASE_NOTES_1.1.2.md) · [逐项验收](V4_T_CHECKS.md) · [打包源码](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/21f748d6a5094f0e11cc7c1c1fd685aa45b3b6b3) · [门户 Release](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.2)
+**[完整 Windows x64 包](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.1.2/lingshu-1.1.2-windows-x64.zip)**　[试用与备份](RELEASE_NOTES_1.1.2.md) · [逐项验收](V4_T_CHECKS.md) · [打包源码](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/a7a6aab8c9998f2cdc7ab00367aaaebeb3e96018) · [门户 Release](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.2)
 
-启动页和「关于灵枢」显示构建号 `e513367b1029`。ZIP 的 SHA-256 为 `11c1307383623633d1476a8c49e89cc3f2974514f2a17ee3d9847361444723ee`。Windows 版未签名。`build.json` 中的 `local` 表示本机构建。本次只分发 ZIP、wheel、源码包、构建信息和校验清单，npm 候选仅在隔离环境测试。将五个附件单独放在空目录，排除 GitHub 另外生成的仓库源码快照。在对应工程源码下执行以下命令。
+启动页和「关于灵枢」显示构建号 `9c9d49bf2cc3`。ZIP 的 SHA-256 为 `e8756628d117759d20484f8a35c1e6d453e00e726f482c5705bc8528c01db133`。Windows 版未签名。`build.json` 中的 `local` 表示本机构建。本次只分发 ZIP、wheel、源码包、构建信息和校验清单，npm 候选仅在隔离环境测试。将五个附件单独放在空目录，排除 GitHub 另外生成的仓库源码快照。在对应工程源码下执行以下命令。
 
 ```powershell
-python -I -X utf8 -B scripts/trial_release.py verify ../download-1.1.2 --manifest-sha256 c6febb497ec2ee69619dfe59ce5a3c9c89c781de7806d3f7f2c8763181e20ebd
+python -I -X utf8 -B scripts/trial_release.py verify ../download-1.1.2 --manifest-sha256 29d668ee07966bb9d65c92f89c30896c40fd1d1abdcaf80d48c141f5c148b048
 ```
 
 ## 1.1.1 群友试用包

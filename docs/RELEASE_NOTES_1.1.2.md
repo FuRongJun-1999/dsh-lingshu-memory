@@ -6,7 +6,7 @@
 
 ## 第一次试用
 
-1. 把 ZIP **全部提取**到新的空文件夹，双击 **灵枢.exe**，核对 **1.1.2** 和构建号 **e513367b1029**。只想看界面可点 **进入练习**。
+1. 把 ZIP **全部提取**到新的空文件夹，双击 **灵枢.exe**，核对 **1.1.2** 和构建号 **9c9d49bf2cc3**。只想看界面可点 **进入练习**。
 2. 点 **开始使用**。空白助手可点 **连接 DSH** 或 **连接 Codex**，看到已设置后彻底退出并重开助手。需要保留日常助手时，请用[人格管理中的独立新聊天](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/V4_TRIAL.md#personas)。只换解压目录仍会打开原来的默认资料。
 3. 在新聊天说「请记住，张伟是我的大学同学，他喜欢摄影」。按默认的 **人类批准**，去 **待我批准** 核对原话和整理提示，批准最终内容一次即可。
 4. 打开 **联系人** 找张伟，点 **查看原件** 核对出处。点 **打开关系网** 看全图，或从人物详情点 **以此人为中心**。想看大家一起做过什么，可切换到 **共同经历**。
@@ -29,6 +29,6 @@
 
 - 使用独立 DSH 和 Codex 环境、虚构资料、自动点击和固定协议应答。DSH 直连覆盖 0.2.2-rc.5、0.3.0-rc.2 至 rc.5、0.4.0-rc.1 与 rc.2、0.4.1-alpha.1。Codex 为 0.177.4。未调用本地模型或 GPU。真实助手是否采纳提示、任意表述能否准确识别，仍需结合原件核对。
 - 这是给群友试用的 GitHub Release，**未发布 npm**。程序未签名，资料与备份是明文，在线助手可能把收到的内容交给服务提供方。请用虚构资料试用。[反馈问题](https://github.com/FuRongJun-1999/dsh-memory/issues/new/choose)时请提供「关于灵枢」中的版本、构建号和脱敏步骤，请勿上传真实记忆、密钥、配置或完整日志。
-- [构建源码 21f748d6](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/21f748d6a5094f0e11cc7c1c1fd685aa45b3b6b3) · [逐项验收及边界](https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/main/docs/V4_T_CHECKS.md) · [联系人说明](https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/main/docs/V4_CONTACTS.md)
-- Windows ZIP 的 SHA-256 为 `11c1307383623633d1476a8c49e89cc3f2974514f2a17ee3d9847361444723ee`。
-- [校验清单](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.1.2/SHA256SUMS.txt) 的 SHA-256 为 `c6febb497ec2ee69619dfe59ce5a3c9c89c781de7806d3f7f2c8763181e20ebd`。
+- [构建源码 a7a6aab8](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/a7a6aab8c9998f2cdc7ab00367aaaebeb3e96018) · [逐项验收及边界](https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/main/docs/V4_T_CHECKS.md) · [联系人说明](https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/main/docs/V4_CONTACTS.md)
+- Windows ZIP 的 SHA-256 为 `e8756628d117759d20484f8a35c1e6d453e00e726f482c5705bc8528c01db133`。
+- [校验清单](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.1.2/SHA256SUMS.txt) 的 SHA-256 为 `29d668ee07966bb9d65c92f89c30896c40fd1d1abdcaf80d48c141f5c148b048`。
