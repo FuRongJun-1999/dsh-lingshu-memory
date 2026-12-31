@@ -135,13 +135,88 @@ def check_entry_audit(audit: str, baseline: str):
             raise ValueError("旧入口操作数不符 " + group)
 
 
+# 按新任务树的场景顺序，字符串每一位是对应任务的场景数。
+S_COVERAGE = {
+    1: {4: "222", 5: "222", 6: "221"},
+    2: {1: "212", 2: "211", 3: "212"},
+    3: {7: "222", 8: "112"},
+    4: {9: "122", 10: "22", 11: "22", 12: "22"},
+    5: {13: "22", 14: "21"},
+}
+
+
+def s_register() -> list[tuple[str, str]]:
+    """功能名：生成 142 条验收顺序。适用条件：确认的 1.1.1 任务树。
+    子功能：按阶段串接准备、功能、宿主版本、原有能力与整体验收。不适用条件：不推断任何项的完成状态。
+    """
+    order = [("S0", f"S0.{i}") for i in range(1, 5)]
+    for stage, groups in S_COVERAGE.items():
+        for group, sizes in groups.items():
+            for n, size in enumerate(sizes, 1):
+                order.extend((f"S{stage}", f"T{group:02}.{n}{suffix}") for suffix in "ab"[:int(size)])
+        if stage == 3:
+            order.extend(("S3", f"H{i}.{j}") for i in range(1, 9) for j in range(1, 6))
+    order.extend(("S5", f"M{i}") for i in range(1, 8))
+    order.extend(("S5", k) for k in FEEDBACK[:-1])
+    order.extend(("S5", f"S5.{i}") for i in range(1, 5))
+    return order
+
+
+def check_s(plan: str, evidence: str) -> list[str]:
+    """功能名：核实逐项记录与任务勾选。适用条件：S 任务树与双宿主证据。
+    子功能：逐一验证场景、顺序、双端结果、复测依据与勾选，返回待办。不适用条件：不代替原渠道实测或判定模型行为。
+    """
+    rows = re.findall(r"^(S\d) \| (\S+) \| ([^|\n]+) \| (通过|未测|未通过|缺环境|按设计保留) \| (\S+)$", evidence, re.M)
+    if [(stage, key) for stage, key, *_ in rows] != s_register():
+        raise ValueError("S0–S5 需要全部 142 条记录，检查编号和顺序")
+    tasks = re.findall(r"^- \[([ x])\] \*\*(\d\d\.\d)　[^\n]+\*\*$", plan, re.M)
+    cases = re.findall(r"^\| (\d\d\.\d[a-b]) \| [^|\n]+ \| [^|\n]+ \|$", plan, re.M)
+    if cases != [row[1][1:] for row in rows if row[1].startswith("T")]:
+        raise ValueError("缺少 S 验收步骤或通过标准")
+    if [no for _, no in tasks] != [case[:-1] for case in cases if case.endswith("a")]:
+        raise ValueError("检查 37 个功能任务的顺序与完整性")
+    proof = {}
+    for section in re.split(r"^### ", evidence, flags=re.M)[1:]:
+        title, _, body = section.partition("\n")
+        name = title.partition(" ")[0]
+        if name in proof:
+            raise ValueError("重复的实测分组 " + name)
+        if all(re.search(rf"^- {field}　\S.{{4,}}$", body, re.M)
+               for field in ("实现", "命令", "DSH", "Codex", "边界")):
+            proof[name] = set(re.findall(r"^- (\S+) 通过　\S.{4,}$", body, re.M))
+    pending, passed = [], set()
+    for stage, key, title, status, group in rows:
+        if status != "通过":
+            pending.append(f"{stage} {key} {title}（{status}）")
+        elif key not in proof.get(group, set()):
+            raise ValueError("S 缺少双端实测或具体结论 " + key)
+        else:
+            passed.add(key)
+    for flag, no in tasks:
+        if (flag == "x") != all("T" + case in passed for case in cases if case.startswith(no)):
+            raise ValueError("任务勾选与场景证据不符 " + no)
+    matrix = re.findall(r"^\| H([1-8]) · [^|]+ \| ((?:[^|\n]+ \| ){5})", plan, re.M)
+    if [i for i, _ in matrix] != list("12345678"):
+        raise ValueError("检查八版五路径")
+    for i, line in matrix:
+        for j, status in enumerate(line.split(" | ")[:-1], 1):
+            if (status == "通过") != (f"H{i}.{j}" in passed):
+                raise ValueError("兼容表和证据不符 " + i)
+    return pending
+
+
 def main():
-    """功能名：显示验收进度。适用条件：工程内 P、R、M 任务树与实测可读。
+    """功能名：显示验收进度。适用条件：工程内各轮任务树与实测可读。
     子功能：列出首项，严格检查遇缺口返回失败。不适用条件：不自动勾选任务。
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--strict", action="store_true")
     args = parser.parse_args()
+    current_s = check_s((ROOT / "docs/V4_S_TASKS.md").read_text(encoding="utf-8"),
+                        (ROOT / "docs/V4_S_CHECKS.md").read_text(encoding="utf-8"))
+    print(f"1.1.1 双端与专项 {len(s_register()) - len(current_s)}/{len(s_register())}")
+    if current_s:
+        print("S 首个未通过项", current_s[0])
     feedback = check_batch((ROOT / "docs/V4_FEEDBACK.md").read_text(encoding="utf-8"),
                            FEEDBACK, r"[BD]\d+", "试用反馈")
     print(f"两轮反馈及收尾 {len(FEEDBACK)-len(feedback)}/{len(FEEDBACK)}")
@@ -169,7 +244,7 @@ def main():
     print(f"V4 实测登记 {len(IDS)-len(pending)}/{len(IDS)}")
     if pending:
         print("V4 历史待补", pending[0])
-    return int(args.strict and bool(feedback or association or missing or pending or current))
+    return int(args.strict and bool(current_s or feedback or association or missing or pending or current))
 
 
 if __name__ == "__main__":
