@@ -179,7 +179,9 @@ class Session:
         if self.persona is not None:
             self.paused, self.enabled, self._settings_revision = self.persona.settings()
             from ..adapters.notifications import start
+            from ..adapters import portrait_index
             start(store)
+            portrait_index.start(self.persona)
         self._loaded_examples: set[str] = set()
         self._start = self.clock()
         if demo:

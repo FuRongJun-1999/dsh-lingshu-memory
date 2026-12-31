@@ -17,7 +17,9 @@ from .journal_documents import _database
 PROJECT = "lingshu-persona-v1"
 FORMAT = "1.1"
 FORMAT_SCHEMA = "CREATE TABLE lingshu_format (version TEXT PRIMARY KEY)"
+CONTACT_RANGES = "CREATE TABLE contact_ranges (edition TEXT PRIMARY KEY, ranges TEXT NOT NULL)"
 SCHEMA = (
+    CONTACT_RANGES,
     "CREATE TABLE persona (id TEXT PRIMARY KEY, mode TEXT NOT NULL CHECK(mode IN ('ask','full')), revision INTEGER NOT NULL)",
     "CREATE TABLE jobs (id TEXT PRIMARY KEY, name TEXT NOT NULL, normalized TEXT NOT NULL UNIQUE)",
     "CREATE TABLE conversations (id TEXT PRIMARY KEY, job TEXT NOT NULL, reason TEXT NOT NULL, created TEXT NOT NULL)",

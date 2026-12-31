@@ -194,7 +194,87 @@ def t3(owner, send):
     )
 
 
-STAGES = {"t1": t1, "t2": t2, "t3": t3}
+def t4(owner, send):
+    """功能名：验收历史整理与来源失效。适用条件：独立会话。子功能：中断恢复、优先级、纠正、撤回。不适用条件：不操作日常库。"""
+    from unittest.mock import patch
+    from lingshu.adapters.instance import catalog
+    from lingshu.adapters import portrait_index as cache
+    from lingshu.adapters.personas import Directory
+    from lingshu.adapters.persona_backups import request
+
+    def write(text):
+        """功能名：构造可回溯笔记。适用条件：合成库。子功能：返回稳定编号。不适用条件：不处理日常资料。"""
+        r = send("remember", title="本周小记", content=text)
+        assert r["status"] == "saved", r
+        return r["id"]
+
+    store = owner.store
+    one = write("大学同学张伟答应交图。")
+    overall = send("recall", kind="people")
+    assert overall["organizing"] == dict(total=1, done=1, pending=0), overall
+    two = write("我的大学同学张伟喜欢摄影。")
+    three = write("林舟是我的邻居。")
+    with catalog(store, write=True) as db:
+        db.execute("DROP TABLE contact_ranges")
+    prev = store.read().head
+    with patch.object(cache, "encode", side_effect=OSError("simulated")):
+        try:
+            cache.batch(owner)
+            raise AssertionError("missing error")
+        except OSError:
+            pass
+    vault = request(Directory(store, Persona), store, dict(action="history"))
+    assert len(vault["items"]) == 1 and store.read().head == prev
+    assert cache.batch(owner, "交图", limit=1) == 2
+    assert set(cache.read_cache(store)) == {one}
+    reopened = Persona(open_instance(store.path.parent))
+    assert cache.batch(reopened, limit=1) == 1
+    assert set(cache.read_cache(store)) == {one, three}
+    paused, enabled, rev = owner.settings()
+    owner.configure(True, enabled, rev)
+    assert cache.batch(reopened) == 0 and len(cache.read_cache(store)) == 2
+    assert send("memory_status")["paused"]
+    owner.configure(False, enabled, rev + 1)
+    owner._contact_worker.join(5)
+    assert not owner._contact_worker.is_alive() and len(cache.read_cache(store)) == 3
+    with catalog(store, write=True) as db:
+        db.execute("UPDATE contact_ranges SET ranges='broken' WHERE edition=?", (two,))
+    rows = send("recall", kind="people", query="张伟")
+    assert len(rows["items"]) == 1 and rows["organizing"]["pending"] == 1, rows
+    r = send(
+        "update_memory", target=two, title="纠正", content="大学同学张伟喜欢素描。"
+    )
+    assert r["status"] == "saved", r
+    got = send("recall", kind="people", target=rows["items"][0]["id"])
+    assert "摄影" not in str(got) and "素描" in str(got), got
+    assert send("forget", target=one)["status"] == "saved"
+    assert len(send("recall", kind="people", query="张伟")["items"]) == 1
+    assert send("forget", target=r["id"])["status"] == "saved"
+    assert not send("recall", kind="people", query="张伟")["items"]
+    assert set(cache.read_cache(store)) == {three}
+    assert cache.batch(owner) == cache.batch(owner) == 0
+    from lingshu.adapters.host_chat import session
+
+    with (
+        patch.object(cache, "encode", side_effect=OSError("磁盘写入失败")),
+        patch.object(cache, "start"),
+    ):
+        extra = owner.agent(
+            "remember",
+            dict(title="重试", content="朱明是我的大学同学。"),
+            source=session({"lingshu/thread": "index.test"}),
+        )
+        assert extra["status"] == "saved" and extra["id"] not in cache.read_cache(store)
+    during = write("我的朋友张琦在广州工作。")
+    assert cache.batch(reopened, limit=1) == 0
+    assert set(cache.read_cache(store)) == {extra["id"], three, during}
+    assert len(send("recall", kind="people", query="朱明", cross=True)["items"]) == 1
+    print(
+        "PASS T4 recovery point, priority, 1/3 + 2/3 + paused + 3/3, corrupted index, correction, independent basis then withdrawal"
+    )
+
+
+STAGES = {"t1": t1, "t2": t2, "t3": t3, "t4": t4}
 
 
 def main():

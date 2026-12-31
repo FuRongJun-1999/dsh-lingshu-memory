@@ -19,6 +19,7 @@ from .adapters.revisions import Versions, finish, local_pending, receipt as work
 from .plugins.work_catalog import Directory
 from .kernel.protection import enforce
 from .plugins import work_protection
+from .adapters import portrait_index
 from .plugins import association, lookup_check, work_people, work_people_change, work_match, work_revision, work_review, work_search
 from .plugins import planning_rules, work_organize, work_progress, work_tasks, work_clock, work_sharing
 from .plugins.contact_records import Person, annotate
@@ -576,7 +577,10 @@ def _directory(engine, handle, params):
     elif params.get("kind")=="people":
         from .plugins.portraits import Portraits
         people=work_people.People(directory,archived=params.get("include_archived") is True)
-        result=Portraits(people).query(params)
+        scan=portrait_index.Scan(engine.store)
+        result=Portraits(people,scanner=scan).query(params)
+        if scan.total:
+            result["organizing"]=scan.progress()
     elif who is not None and params.get("kind") == "records":
         with catalog(engine.store) as db:
             safe = {i for i in directory.all_items() if i not in directory.live
@@ -602,6 +606,9 @@ class Persona:
         """
         self.store = store
         self._scene_signals = {}
+        self._contact_worker = None
+        self._contact_priority = ""
+        self._contact_failed = False
         self.engine = Engine(store, store.scope, builtins("related", _whole_words=True))
         with store.lock:
             self._reconcile()
@@ -657,6 +664,8 @@ class Persona:
             check(version == _settings(db)[2], "stale_settings")
             _audit(db, "configure", canonical(dict(paused=paused, enabled=enabled, version=version+1)))
         self._update_context()
+        if not paused and "contacts" in enabled:
+            portrait_index.start(self)
         return version+1
 
     def _update_context(self):
@@ -1053,6 +1062,18 @@ class Persona:
                     result["attention"]=ctx.get("attention",{})
             return result
 
+    def _browse(self, handle, data):
+        """功能名：优先处理当前查人的原件。适用条件：已核对可读会话及启用范围。
+        子功能：即时填补可见材料，检测未完成的整理并调度。不适用条件：不在其他会话显示本次查询。
+        """
+        result = _directory(self.engine,handle,data)
+        progress = result.get("organizing")
+        if progress and progress["pending"]:
+            if self._contact_failed:
+                progress["retry"]=True
+            portrait_index.start(self,data.get("query",""))
+        return result
+
     def _dispatch(self, tool, args, *, prior=None):
         """功能名：执行一次请求。适用条件：已同步持久开关并持有文件锁。
         子功能：区分新开与恢复，按会话去重，单独取消待批。不适用条件：不允许同号替换载荷或用任务改绑。
@@ -1086,7 +1107,7 @@ class Persona:
         if tool == "recall":
             if "kind" in data:
                 check(handle is not None,"conversation")
-                return _directory(self.engine,handle,data)
+                return self._browse(handle,data)
             return self._explicit_read(handle, data, prior)
         check(tool in WRITES, "operation")
         if tool=="remember" and data.get("part")=="plan" and "title" in data:
@@ -1332,6 +1353,8 @@ class Persona:
             self.engine.submit(changes, expected=head, token=rid, known=now)
         finally:
             self._reconcile()
+        if "contacts" in self.engine.registry.readers and not portrait_index.record(self.store, changes):
+            portrait_index.start(self)
 
     def decide(self, rid: str, stamp: str, accept: bool, edits: dict | None = None,choice=None,*,context=None) -> dict:
         """功能名：本机批准或拒绝一项确定的草稿。适用条件：人类看到完整变更及对应摘要。
@@ -1725,7 +1748,7 @@ class Persona:
         if command=="directory":
             with self.store.lock:
                 self._sync()
-                return _directory(self.engine,None,data)
+                return self._browse(None,data)
         if command == "work_index" and set(data) == {"head"}:
             with self.store.lock:
                 log = self.store.read()

@@ -89,8 +89,9 @@ def papers(d, scanner=None):
     """
     if not all(("contacts", k) in d.view.enabled for k in NETWORK_KINDS):
         return
-    for root, row in d.live.items():
-        if not readable(d, root, row):
+    for root in d.versions:
+        row = d.live.get(root)
+        if not row or not readable(d, root, row):
             continue
         n = row.note
         body = n.body
@@ -403,7 +404,8 @@ class Portraits:
         for native in items:
             subject = self.cards[native["id"]]
             native["aliases"] = subject.aliases
-            native["count"] += len(entries[subject.id])
+            native["entry_count"] = native["count"] + len(entries[subject.id])
+            native["count"] += len(subject.papers)
             if target:
                 native["entries"].extend(entries[subject.id])
         main = self.d.find_matter(
@@ -428,7 +430,7 @@ class Portraits:
                 ):
                     continue
             row = self.summary(s)
-            row["count"] = len(entries[s.id])
+            row["entry_count"] = len(entries[s.id])
             if target:
                 row.update(self.details(s, params.get("entry")))
                 row["entries"] = entries[s.id]
