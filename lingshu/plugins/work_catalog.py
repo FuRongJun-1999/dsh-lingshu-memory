@@ -176,6 +176,37 @@ class Directory:
         route = self.assigned.get(rid)
         return bool(route and (not self.who or route.allows(self.who, cross)))
 
+    def collaborate(self, params, *, records=(), matters=(), arrangement=None):
+        """功能名：核对修改对象的原始归属。适用条件：对象已通过可见性检查的同人格请求。
+        子功能：逐个确认原作者，跨会话由助手声明协作并说明原因，保留版本历史。
+        不适用条件：不能以姓名、短码或协作声明接管私有记录。本机持有人另走原有确认流程。
+        """
+        if self.who is None:
+            return
+        authors = set()
+        for ident in records:
+            route = self.assigned.get(ident)
+            check(route and route.allows(self.who, True), "stale_target")
+            authors.add(route.sid)
+        for ident in matters:
+            check(ident in self.matters, "matter_missing")
+            origin = self.book.origins.get(("matter", ident))
+            if origin is None:
+                # 旧版投影的来源必须从实际成员恢复，不能按同名判断。
+                members = [i for i in self.all_items() if self.placement(i)["matter"] == ident]
+                check(members, "matter_missing")
+                authors.update(self.assigned[i].sid for i in members)
+            else:
+                authors.add(origin)
+        if arrangement:
+            origin = self.book.origins.get(("arrangement", arrangement))
+            check(origin is not None, "stale_target")
+            authors.add(origin)
+        # 空来源是持有人直接保存的本机记录，沿用既有共用范围，不冒认另一聊天。
+        if authors - {self.who.sid, ""}:
+            check(params.get("cross") is True, "collaboration")
+            check(text(params.get("reason"), 512), "reason")
+
     def known_chain(self, rid):
         """功能名：确认旧依据仍能定位。适用条件：处理历史修复或待核对义务。
         子功能：按准确版号遍历有读权的历史，缺件、受限或不透明时返回空集。
@@ -463,7 +494,7 @@ class Directory:
                 action == "update_memory"
                 and {"target", "operation", "name"}
                 <= params.keys()
-                <= {"target", "operation", "name", "version", "reason"}
+                <= {"target", "operation", "name", "version", "reason", "cross"}
                 and params["operation"] == "rename",
                 "arguments",
             )
@@ -471,6 +502,7 @@ class Directory:
             check(key(target) and target in self.matters, "matter_missing")
             row = self.matters[target]
             check(not self.inactive(target), "matter_archived")
+            self.collaborate(params, matters=[target])
             before = self.book.current("matter", target)
             if "version" in params:
                 check(

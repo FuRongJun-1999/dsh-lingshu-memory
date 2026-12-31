@@ -419,11 +419,13 @@ class Organizer:
             op in OPERATIONS
             and key(target)
             and set(params)
-            <= {"operation", "target", "version", "reason"} | OPERATIONS[op],
+            <= {"operation", "target", "version", "reason", "cross"} | OPERATIONS[op],
             "arguments",
         )
         if op == "undo":
             self.undo(target)
+            d.collaborate(params, arrangement=target, records=self.handled,
+                          matters=[i for series, i in self.book.edits if series == "matter"])
             return
         if op == "move":
             check(target in self.placements, "stale_target")
@@ -485,6 +487,10 @@ class Organizer:
                 self.put("matter", target, row, new)
                 self.book.receipt["matter_id"] = target
         check(self.old, "unchanged")
+        subjects = {i for (series, i), old in self.old.items() if series == "matter" and old}
+        if op != "move":
+            subjects.add(target)
+        d.collaborate(params, records=self.handled, matters=subjects | self.family)
         self.book.pin(
             "arrange",
             self.rid,

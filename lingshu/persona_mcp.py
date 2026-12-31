@@ -176,7 +176,7 @@ def schema(name: str, *, managed=False) -> dict:
         fields.update(operation={"enum":["cancel",*work_people.WITHDRAW]},version=RID)
     if name in ("remember", "update_memory", "reflect", "forget"):
         fields["reason"] = {**SPAN, "maxLength": 512}
-    if name in ("update_memory","forget","reflect"):
+    if name in ("remember","update_memory","forget","reflect"):
         fields["cross"]={"type":"boolean","description":"需要协作修订其他工作身份的已生效内容时设为 true，说明 reason。不改变身份。"}
     if name not in ("memory_status", "identity"):
         fields = {"conversation": HANDLE, **fields}
@@ -215,6 +215,9 @@ def description(name: str, required: list[str], *, managed=False) -> str:
     子功能：与输入表共用字段顺序，提示会话值的来源。不适用条件：不改变输入表或会话绑定。
     """
     text = TOOLS[name][0]
+    if name in ("remember", "update_memory", "forget", "reflect"):
+        text += (" 协作修改其他聊天的已保存成果时先核实原件，由你说明具体修改原因 reason 并传 cross=true。"
+                 "包括改名、整理及撤销、补充人物资料与关系。保留原作者，不向用户索要参数。")
     if name == "remember":
         text += (" 明确要求可直接创建人物卡。主动建卡用 occasion 和 basis，偶然提及仅记原件。"
                  "记资料用 part=person_info，经历用 experience 并传 role。均传 person 卡号、topic、origin、basis。"
@@ -488,6 +491,8 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                     "draft_fields":"请用 memory_status 查原申请并加 include_draft=true，只提交要改的内容。若要换对象或范围，请取消原申请后另提。",
                     "not_pending":"没有找到本聊天尚可修改的申请。请核对申请回执，不要用它更改已保存的记录。"
                 }[str(exc)]
+            if str(exc) == "collaboration":
+                data["hint"] = "涉及另一聊天的成果。请先核对原件，由助手说明修改原因 reason 并传 cross=true，私有内容仍不可用。"
             if str(exc)=="reason":
                 data["hint"]="请在 reason 里说明修改原因，跨聊天协作应先调阅原件。"
             if isinstance(exc,Dependencies):

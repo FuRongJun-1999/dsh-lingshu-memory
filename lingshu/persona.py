@@ -252,7 +252,10 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None):
     if "reason" in data:
         check(text(data["reason"], 512), "reason")
     collaborate=data.get("cross",False)
-    check(type(collaborate) is bool and ("cross" not in data or action in ("update_memory","reflect","forget")), "arguments")
+    attaching = action == "remember" and data.get("part") in work_people.PARTS
+    check(type(collaborate) is bool and (
+        "cross" not in data or attaching or action in ("update_memory", "reflect", "forget")
+    ), "arguments")
     if collaborate:
         check("reason" in data,"reason")
     extra = {"matter", "related", "reason", "operation", "version", "cross"}
@@ -297,6 +300,7 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None):
         check({"target","operation"}<=data.keys()<={"target","operation","reason","version","cross","plan"},"arguments")
         target=data["target"]
         check(key(target) and target in directory.live and assigned[target].allows(who,collaborate),"plan_target")
+        directory.collaborate(data, records=[target])
         params=data
         if action=="forget":
             check("plan" not in data and data.get("reason"),"reason")
@@ -332,7 +336,7 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None):
             check(
                 {"target", "operation", "name"}
                 <= data.keys()
-                <= {"target", "operation", "name", "reason", "version"}
+                <= {"target", "operation", "name", "reason", "version", "cross"}
                 and text(data["name"], 96),
                 "arguments",
             )
@@ -340,6 +344,7 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None):
                 assigned[target].area != "session" or assigned[target].sid == who.sid,
                 "stale_target",
             )
+            directory.collaborate(data, records=[target])
             spot = directory.placement(target, watch=True)
             current_version = book.current("record", target)
             if "version" in data:
@@ -388,6 +393,7 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None):
             check(roots and not origins.intersection(roots), "duplicate_source")
             origins.update(roots)
     if action in ("update_memory","forget"):
+        directory.collaborate(data, records={directory.roots[c.target] for c in changes})
         for c in changes:
             original=directory.roots[c.target]
             check(original not in directory.disputed and not directory.placement(original).get("reference_for"),"disputed")

@@ -44,6 +44,8 @@ class Versions:
     receipt: dict = field(default_factory=dict)
     preview: list = field(default_factory=list)
     choices: list = field(default_factory=list)
+    # 完整的首版来源只在实例锁内用于权限检查。展示用的短标记不能参与鉴权。
+    origins: dict = field(default_factory=dict, repr=False)
 
     @classmethod
     def read(cls, db):
@@ -70,6 +72,7 @@ class Versions:
                 == _tag(series, item, previous, rid, sid, actor, at, reason, values),
                 "integrity",
             )
+            book.origins.setdefault((series, item), sid)
             chain.append(
                 dict(
                     version=version,
