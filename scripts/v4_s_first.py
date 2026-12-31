@@ -117,6 +117,30 @@ def separate(page):
     return target
 
 
+def feedback_build(page, exe, host):
+    """功能名：从接入后的工作台核对版本。适用条件：已收到相应助手的状态回执。
+    子功能：与独立解压的清单摘要和当前版本逐字比对，确认反馈入口提醒脱敏。不适用条件：不向外部发送反馈。
+    """
+    from lingshu.adapters.release import VERSION
+    build = sha256((exe.parent / "_internal/bundle.json").read_bytes()).hexdigest()[:12]
+    output = os.getenv("PERSONA_UI_OUTPUT")
+    if output and host == "Codex":
+        page.set_viewport_size(dict(width=1366, height=1180))
+    about = page.locator(".about-build")
+    expect(about.locator("summary")).to_contain_text(VERSION)
+    about.locator("summary").click()
+    expect(about.locator("b")).to_have_text("构建 " + build)
+    expect(about.locator("p")).to_contain_text("不要附上个人资料或连接信息")
+    expect(about.locator("b")).to_be_visible()
+    if output and host == "Codex":
+        expect(page.locator("#rail .brand")).to_be_in_viewport(ratio=1)
+        expect(page.locator("[data-v4=ask]")).to_be_disabled()
+        expect(about.locator("b")).to_be_in_viewport()
+        page.screenshot(path=str(Path(output) / "first-build-1366.png"))
+    about.locator("summary").click()
+    print("PASS", host, "feedback", VERSION, build, "with privacy prompt", flush=True)
+
+
 def execute(opts,folder,browser,exe):
     """功能名：串联两个宿主和两次启动。适用条件：临时目录刚解压的 Windows 正式候选。
     子功能：剪贴板不可用时接入，记录实际输入次数及工作台发出的反馈。不适用条件：不作为真人操作时间。
@@ -131,6 +155,7 @@ def execute(opts,folder,browser,exe):
             who=state["persona"]
             expect(page.locator("#rail .workspace")).to_contain_text(who[-6:])
             expect(page.locator("[data-assistant=dsh]")).to_contain_text("已连接")
+            feedback_build(page, exe, "DSH")
             approve(page,sample)
             page.close()
             page=browser.new_page()
@@ -138,6 +163,7 @@ def execute(opts,folder,browser,exe):
             seen=codex(opts,home,sample,"new")
             assert seen["persona"]==who and seen["chat_code"]!=state["chat_code"]
             expect(page.locator("[data-assistant=codex]")).to_contain_text("已连接")
+            feedback_build(page, exe, "Codex")
             page.close()
             print("PASS original: DSH first request, one approval, Codex same instance, different chats",flush=True)
         with start() as (url,home,_):
@@ -169,6 +195,12 @@ def main():
         folder=Path(tmp)
         with ZipFile(opts.zip) as archive:
             archive.extractall(folder)
+        guide = (folder/opts.zip.stem/"先读我.txt").read_text("utf-8-sig")
+        for cue in ("进入练习", "创建新人格", "打开新聊天", "连接 DSH", "连接 Codex",
+                    "旧勾选会清除", "当前页面", "只批准最终版一次", "恢复完整程序"):
+            assert cue in guide, cue
+        assert "修改和勾选仍留在原处" not in guide
+        print("PASS offline first steps, isolated assistant, stale selection, pending edits and repair",flush=True)
         browser=pw.chromium.launch(args=CPU_BROWSER)
         try:
             execute(opts,folder,browser,folder/opts.zip.stem/"lingshu-mcp.exe")

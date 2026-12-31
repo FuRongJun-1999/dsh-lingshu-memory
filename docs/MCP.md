@@ -1,6 +1,6 @@
 # MCP adapter（stdio）
 
-**[1.1.1 群友试用包](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.1)**　[人格选择与隔离](V4_TRIAL.md#看到人格冲突时) · npm 保持 1.0.10。　[四步使用](V4_TRIAL.md) · [聊天来源](V4_HOST_CHAT.md) · [七工具接口和复验步骤](V4_1_1.md) · [反馈与限制](V4_ISSUES_1_1.md)
+**[1.1.1 群友试用包](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.1)**　[人格选择与隔离](V4_TRIAL.md#看到人格冲突时) · 本次不更新 npm。　[四步使用](V4_TRIAL.md) · [聊天来源](V4_HOST_CHAT.md) · [七工具接口和复验步骤](V4_1_1.md) · [反馈与限制](V4_ISSUES_1_1.md)
 
 本轮仍提供七个标准工具。按[1.1.1 接口说明](V4_1_1.md)了解聊天来源、当前工作身份、跨会话修改与缺项补查。可从[逐项验收](V4_S_CHECKS.md)核对可用范围。以下单独保留旧实验记录。
 

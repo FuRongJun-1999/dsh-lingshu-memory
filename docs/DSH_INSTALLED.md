@@ -1,12 +1,14 @@
 # 用已安装的灵枢试接 DSH
 
-**[1.1.1 Windows 包](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.1)**　[人格选择与隔离](V4_TRIAL.md#看到人格冲突时) · npm 保持 1.0.10。　[四步使用](V4_TRIAL.md) · [聊天来源](V4_HOST_CHAT.md) · [七工具接口和复验步骤](V4_1_1.md) · [反馈与限制](V4_ISSUES_1_1.md)
+**[1.1.1 Windows 包](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.1)**　[人格选择与隔离](V4_TRIAL.md#看到人格冲突时) · 本次不更新 npm。　[四步使用](V4_TRIAL.md) · [聊天来源](V4_HOST_CHAT.md) · [七工具接口和复验步骤](V4_1_1.md) · [反馈与限制](V4_ISSUES_1_1.md)
 
 在 Windows 工作台点 **连接 DSH** 并重开助手即可。显示「已设置」时还需重开助手，在新聊天中查一次记忆状态。七个工具齐全且状态调用成功后才显示「已连接」。
 
 **已用插件**　仍在 DSH 的插件管理页检查更新。没有 1.1.1、提示版本不兼容、安装失败或原插件打不开时，保留原程序和资料，直接点工作台的 **连接 DSH**。若灵枢本身不完整，双击随包的 **恢复完整程序**。不要修改配置或跳过版本检查。0.12.1 的专用命令与侧栏须继续使用原版，原库仍从原入口查看。增量独立保留，不自动导入、合库或反向同步。
 
 工作台直连和独立候选插件逐版验证 DSH 0.2.2-rc.5、0.3.0-rc.2、rc.3、rc.4、rc.5、0.4.0-rc.1、rc.2 和 0.4.1-alpha.1。[分入口证据](V4_S_CHECKS.md)。完整 Windows 候选插件由管理器先判断版本。启用后检查随包程序。有直连时避免双挂。以下旧受管模式仍需原授权，Python 核心不符时先自检独立副本，失败保留原版。有效原会话沿用剩余时间，仅过期且身份可核实时点击一次恢复。主动断开、撤权或来源不明均不自动续接。
+
+本次只发布 GitHub 试用包。核对时 npm 的 `latest` 是 0.12.1，`next` 是 1.0.10。下文的受管插件、版本范围和手动核验命令只用于复查历史版本。复验本次 Windows 插件请用[同批构建说明](TRIAL_BUILD.md)和[八版验收表](V4_S_TASKS.md#compat)。
 
 ## 旧版受管插件维护参考
 
@@ -25,7 +27,7 @@
 
 **本机结果**　Windows、Node 24.22.3、Python 3.12，两个版本的安装版自检和最小命令行 profile 均走通了上述路径。使用合成账户和离线固定回复。自检另覆盖授权写入、核准后的主动调阅和撤回。结果不包含现役配置、真实资料迁入或其他 DSH 版本。
 
-**本地组包**　在仓库根目录用可信环境执行下列命令。`scripts/dsh_npm` 为模板，组装时会核对 wheel 和源码，并写入摘要。使用新的输出目录，不会发布或安装。
+**复核历史 1.0.10 的组包**　在 [1.0.10 的工程提交](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/d78b6b67cfd97a9968113b3c942c0b8c7f39cdf2)根目录用可信环境执行下列命令。`scripts/dsh_npm` 为模板，组装时会核对 wheel 和源码，并写入摘要。使用新的输出目录，不会发布或安装。
 
 ```powershell
 $Out = Join-Path ([IO.Path]::GetTempPath()) ("lingshu-pack-" + [guid]::NewGuid())
@@ -36,7 +38,7 @@ if ($LASTEXITCODE -ne 0) { throw "源码与安装包核对失败" }
 npm pack --offline --ignore-scripts --pack-destination $Out "$Out/plugin"
 ```
 
-## 更新插件后仍然无法启用
+## 旧版 1.0.10 更新插件后仍然无法启用
 
 DSH 插件管理器和 npm 只更新插件目录里的文件。配置中 `python` 指向的虚拟环境仍可能是旧版。即使版本号相同，安装文件不同或缺少依赖，也可能收到 `core_mismatch`。请保留旧插件、配置、环境和完整库，先用旁路环境验证，不要放宽摘要检查。
 

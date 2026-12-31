@@ -131,6 +131,64 @@ def snapshot(folder):
             for p in folder.rglob("*") if p.is_file()}
 
 
+def decline_prompt(home, folder, env):
+    """功能名：从缺件的 GUI 入口实际取消恢复。适用条件：Windows 本次验收的原包副本。
+    子功能：仅核对自建进程中匹配版本、问题和保留说明的提示，按否退出。不适用条件：不操作现有窗口、接管桌面输入或自动同意联网。
+    """
+    import ctypes
+    from ctypes import wintypes
+    from time import monotonic, sleep
+
+    import win32con
+    import win32gui
+    import win32process
+
+    from lingshu.desktop import TITLE
+
+    assert folder.resolve().is_relative_to(home.resolve()) and Path(env["LOCALAPPDATA"]) == home
+    receive = ctypes.windll.user32.SendMessageTimeoutW
+    receive.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+                        wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t))
+    receive.restype = ctypes.c_ssize_t
+    info = subprocess.STARTUPINFO()
+    info.dwFlags = subprocess.STARTF_USESHOWWINDOW
+    info.wShowWindow = win32con.SW_HIDE
+    proc = subprocess.Popen([str(folder / "灵枢.exe")], cwd=folder, env=env, startupinfo=info)
+    try:
+        stop = monotonic()+15
+        while proc.poll() is None and monotonic()<stop:
+            top = []
+            win32gui.EnumWindows(lambda w, rows: rows.append(w) or True, top)
+            for window in top:
+                if (win32process.GetWindowThreadProcessId(window)[1] != proc.pid
+                        or win32gui.GetClassName(window) != "#32770" or win32gui.GetWindowText(window) != TITLE):
+                    continue
+                children = []
+                win32gui.EnumChildWindows(window, lambda w, rows: rows.append(w) or True, children)
+                for control in children:
+                    if win32gui.GetClassName(control) != "Static":
+                        continue
+                    buf = ctypes.create_unicode_buffer(1200)
+                    got = ctypes.c_size_t()
+                    receive(control, win32con.WM_GETTEXT, len(buf), ctypes.addressof(buf), 2, 800, ctypes.byref(got))
+                    if "是否恢复完整程序" not in buf.value:
+                        continue
+                    assert "缺失" in buf.value and "原程序和资料均保留" in buf.value
+                    button = win32gui.GetDlgItem(window, win32con.IDNO)
+                    assert win32process.GetWindowThreadProcessId(button)[1] == proc.pid
+                    win32gui.PostMessage(button, win32con.BM_CLICK, 0, 0)
+                    assert proc.wait(timeout=12)==12
+                    assert not (home / "Lingshu-Recovered").exists()
+                    print("PASS Windows damage warning, declined in the original application, no recovery started")
+                    return
+            sleep(0.05)
+        raise AssertionError("未在隔离程序里找到恢复提示")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=12)
+
+
 def exercise(args, home):
     """功能名：完整恢复后用两端复核。适用条件：同一候选压缩包及两份可执行宿主。
     子功能：先建历史人物计划和待批，再核对全部原件、连接与真实七工具。不适用条件：不以离线替身代替正式发布后的网络验证。
@@ -154,6 +212,10 @@ def exercise(args, home):
     files = prepare(home, folder, root)
     damaged(folder, env)
     before, journals = snapshot(folder), snapshot(root)
+    settings = {k:p.read_bytes() for k,p in files.items()}
+    decline_prompt(home, folder, env)
+    assert snapshot(folder) == before and snapshot(root) == journals
+    assert {k:p.read_bytes() for k,p in files.items()} == settings
     originals = {k: inspect(k, p.read_text("utf8")).base for k,p in files.items()}
     info = home / "result.txt"
     env.update(LINGSHU_RESTORE_FILE=str(folder / "恢复完整程序.cmd"), ARCHIVE=str(args.zip), RESULT=str(info),

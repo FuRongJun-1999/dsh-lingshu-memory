@@ -69,7 +69,12 @@ def pending_changes(page, call, owner, width):
     assert call("forget", conversation=who, target=last["id"], pending_only=True)["status"] == "cancelled"
     expect(rows).to_have_count(2)
     expect(banner).to_be_visible()
-    expect(banner).to_contain_text("未提交")
+    expect(banner).to_contain_text("助手已取消")
+    expect(banner).to_contain_text("不能继续提交")
+    local = page.get_by_label("只保留本页未提交的修改")
+    expect(local).to_be_visible()
+    assert local.get_attribute("readonly") is not None and "未提交的临时内容" in local.input_value()
+    assert "演练" not in local.input_value()
     expect(banner).not_to_contain_text("未提交的临时内容")
     banner.get_by_role("button", name="知道了").click()
     chat = next(r for r in owner.dashboard()["conversations"] if r["name"] == "临时校对")
@@ -80,12 +85,14 @@ def pending_changes(page, call, owner, width):
     expect(rows.first).to_contain_text("不能再批准")
     expect(rows.first.locator("[data-v4=accept]")).to_be_disabled()
     expect(rows.first.locator("[data-v4=edit]")).to_be_disabled()
-    expect(rows.first.get_by_role("checkbox")).to_be_checked()
+    expect(rows.first.get_by_role("checkbox")).not_to_be_checked()
+    expect(rows.first.locator("[data-difference]")).to_be_visible()
     expect(rows.nth(1).get_by_role("checkbox")).to_be_checked()
     expect(field).to_be_focused()
     expect(field).to_have_value("保留甲")
     assert field.evaluate("el=>el.selectionStart") == 2
     expect(rows.nth(1).get_by_label("修改正文")).to_have_value("保留乙")
+    rows.first.get_by_role("checkbox").check()
     page.locator("[data-v4=many]").click()
     assert owner.pending()["count"] == 2
     rows.first.locator("[data-v4=deny]").click()
@@ -95,7 +102,7 @@ def pending_changes(page, call, owner, width):
     rows.locator("[data-v4=edit]").click()
     expect(rows).to_have_count(0)
     expect(banner).to_be_hidden()
-    print("PASS", width, "#311 external cancel warns, inactive keeps order, selection, edit and focus", flush=True)
+    print("PASS", width, "#311 external cancel warns, inactive clears affected selection only, keeps order, edit and focus", flush=True)
 
     target = owner.store.read().commits[-1].changes[0].note.id
     for tool, extra in [("update_memory", {"target": target}), ("reflect", {"basis": [target], "condition": "展览"})]:
@@ -116,11 +123,13 @@ def pending_changes(page, call, owner, width):
     expect(rows.locator("[data-v4=accept]:disabled")).to_have_count(2)
     expect(rows.locator(".pr-old")).to_have_count(0)
     expect(rows.locator("[data-sources] details")).to_have_count(0)
-    expect(rows.first.get_by_role("checkbox")).to_be_checked()
+    expect(rows.first.get_by_role("checkbox")).not_to_be_checked()
+    expect(rows.first.locator("[data-difference]")).to_be_visible()
     expect(rows.first.get_by_label("修改正文")).to_have_value("原位保留")
     page.locator("[data-refresh]").click()
     expect(rows.first).to_contain_text("原文或依据")
     assert owner.pending()["count"] == 2
+    rows.first.get_by_role("checkbox").check()
     rows.last.get_by_role("checkbox").check()
     page.locator("[data-v4=reject]").click()
     expect(rows).to_have_count(0)
@@ -192,8 +201,9 @@ def exercise(args, browser, folder, width, *, refresh_only=False, plan_only=Fals
             who = chat["conversation"]
             others = [call("identity", task="修补班", resume=True) for _ in range(2)]
             visit("identities")
-            page.locator(".pr details summary").click()
-            expect(page.locator(".pr details")).to_contain_text("一个窗口可能误开多个会话")
+            matches = page.locator('.pr details:has(> summary:has-text("会话与匹配依据"))')
+            matches.locator(":scope > summary").click()
+            expect(matches).to_contain_text("一个窗口可能误开多个会话")
             labels = page.locator(".pr [data-row] .pr-chat-code")
             expect(labels).to_have_count(3)
             assert len(set(labels.all_text_contents())) == 3

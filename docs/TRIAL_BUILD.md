@@ -2,6 +2,10 @@
 
 已发布的安装包请查看[官方门户](https://github.com/FuRongJun-1999/dsh-memory)和[升级步骤](UPGRADE.md)。以下历史摘要不能用于验证新版，请按同一版本发布说明里的摘要核对。
 
+## 1.1.1 群友试用包
+
+请按[本版发布说明](RELEASE_NOTES_1.1.1.md)核对同一构建的五个附件。构建号可在启动页和「关于灵枢」查看。`build.json` 中的 `local` 说明构建渠道。程序未签名。
+
 ## 1.1.0 群友试用包
 
 [门户 Release](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.0) 分发 Windows x64 ZIP、wheel、源码包、`build.json` 和 `SHA256SUMS.txt`。Windows 用户只需[下载 ZIP](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.1.0/lingshu-1.1.0-windows-x64.zip)，全部提取到新文件夹。请先看[图解](https://github.com/FuRongJun-1999/dsh-memory/blob/v1.1.0/V4_TRIAL.md#under-review)。若用过同名的早期验收包，先退出助手和旧程序，保留旧文件夹及备份。请用虚构资料，不要混装。程序未签名。本轮不更新 npm。

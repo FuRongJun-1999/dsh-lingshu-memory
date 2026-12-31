@@ -15,6 +15,7 @@ from zipfile import ZipFile
 
 from playwright.sync_api import expect, sync_playwright
 
+from lingshu.adapters.release import VERSION
 from scripts.v4_association import BASE, CUE, TITLE, approve, check
 from scripts.v4_dsh import LocalReply
 from scripts.v4_dsh_web import web_page
@@ -152,7 +153,7 @@ def main():
             with ZipFile(package) as zipped:
                 zipped.extractall(target)
             exe = target / package.stem / "lingshu-mcp.exe"
-            with _window(exe, home, updated) as (url, _, stop):
+            with _window(exe, home, updated, version=VERSION if updated else "1.1.0") as (url, _, stop):
                 page = browser.new_page()
                 if not updated:
                     click_assistant(page, url, "DSH")

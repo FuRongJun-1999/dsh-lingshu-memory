@@ -1,6 +1,6 @@
 # 安装、升级和回退
 
-**1.1.1 本机试用版**　[下载和校验](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.1) · [首次使用](V4_TRIAL.md) · [按旧版本选择升级与退回](V4_TRIAL.md#升级和退回)。已用 1.1.0 时先逐个人格备份，退出后换到新目录，按提示更新助手连接。npm 保持 1.0.10。
+**1.1.1 本机试用版**　[下载和校验](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.1) · [首次使用](V4_TRIAL.md) · [按旧版本选择升级与退回](V4_TRIAL.md#升级和退回)。已用 1.1.0 时先逐个人格备份，退出后换到新目录，按提示更新助手连接。本次不更新 npm。
 
 ## 旧版入口
 

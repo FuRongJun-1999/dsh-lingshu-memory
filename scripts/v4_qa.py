@@ -115,7 +115,11 @@ def click_assistant(page, url, name, *, label="", repair=False):
         page.once("dialog", lambda dialog: dialog.accept())
     title = ("修复 DSH 连接" if repair else "连接 " + name) + label
     page.get_by_role("button", name=title, exact=True).click()
-    expect(page.locator(f"[data-assistant={name.lower()}]")).to_have_attribute("data-state", "ready")
+    panel = page.locator(f"[data-assistant={name.lower()}]")
+    if label:
+        panel = panel.locator("div[data-state]").filter(has=page.get_by_role(
+            "button", name=f"✓ {name} 已设置{label}", exact=True))
+    expect(panel).to_have_attribute("data-state", "ready")
     expect(page.locator("[data-v4=ask]")).to_be_disabled()
     assert page.evaluate("window.setupActions") == ["click"]
     print("PASS", name, "repair confirmed" if repair else "setup",

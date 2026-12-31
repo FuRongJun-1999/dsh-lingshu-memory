@@ -1,6 +1,6 @@
 # 灵枢记忆 1.1.1 · DSH 兼容插件
 
-**第一次使用 DSH 或 Codex**　请从[发布页](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.1)下载 Windows x64 便携包。全部提取，双击 **灵枢.exe**，点 **开始使用**，再点 **连接 DSH** 或 **连接 Codex**。如果列出多套 DSH，选平时打开的那一套。彻底退出助手，按原方式重开，在新聊天里检查灵枢工具和记忆权限。[看图操作](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/V4_TRIAL.md#第一次使用)。这条路径无需安装 npm、Python 或填写参数。
+**第一次使用 DSH 或 Codex**　请从[发布页](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.1)下载 Windows x64 便携包。全部提取，双击 **灵枢.exe**，点 **开始使用**，再点 **连接 DSH** 或 **连接 Codex**。如果列出多套 DSH，选平时打开的那一套。彻底退出助手，按原方式重开，在新聊天里检查灵枢工具和记忆权限。[看图操作](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/V4_TRIAL.md#under-review)。这条路径无需安装 npm、Python 或填写参数。
 
 **维护已有受管接入**　以下说明供继续使用 DSH 原生插件的维护者参考。新版一键接入用标准 MCP，本包保留原来的授权和绑定流程。不要让不同服务重复写同一份资料。本包为工程内构建的 1.1.1 兼容候选，本轮只发布 GitHub Release，不发布 npm 或变更标签。
 

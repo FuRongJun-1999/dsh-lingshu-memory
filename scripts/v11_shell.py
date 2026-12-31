@@ -62,7 +62,7 @@ def start_process(gui, home, *, reopened=False):
     return result["hProcess"]
 
 
-def activate(pid):
+def activate(pid, version=VERSION):
     """功能名：激活本次窗口的首个按钮。适用条件：程序标题和进程编号一致。
     子功能：只向新进程的启动窗口发送按键，核对当前构建版本。不适用条件：不接管桌面输入、现有窗口或其他实例。
     """
@@ -78,7 +78,7 @@ def activate(pid):
             w
             for w in windows
             if win32process.GetWindowThreadProcessId(w)[1] == pid
-            and f"灵枢 {VERSION} · 本机试用版" in win32gui.GetWindowText(w)
+            and f"灵枢 {version} · 本机试用版" in win32gui.GetWindowText(w)
         ]
         if not matches:
             time.sleep(0.05)
@@ -142,7 +142,7 @@ def shell_pair(exe, folder):
 
 
 @contextmanager
-def _window(exe, home, reopened):
+def _window(exe, home, reopened, *, version=VERSION):
     """功能名：从 Windows Shell 启动。适用条件：当前测试创建的合成用户目录。
     子功能：重开时丢弃旧回环地址，要求本次程序完成新的加载。不适用条件：不复用桌面已有进程。
     """
@@ -191,7 +191,7 @@ def _window(exe, home, reopened):
             token.Close()
         pid = win32process.GetProcessId(handle)
         assert pid and pid != os.getpid()
-        top = activate(pid)
+        top = activate(pid, version)
         response = home / "opened"
         for _ in range(260):
             if response.is_file() and response.stat().st_size:
@@ -204,7 +204,7 @@ def _window(exe, home, reopened):
             assert not any((home / p).exists() for p in (".dsh", ".codex"))
         print(
             "PASS Windows Shell open",
-            VERSION,
+            version,
             "no arguments, medium integrity,",
             "reopened" if reopened else "new default",
             "automatic local HTTP",
