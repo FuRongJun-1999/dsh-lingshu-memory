@@ -122,3 +122,7 @@
 
 .pr-versions {margin:0 0 12px 32px;color:var(--muted);overflow-wrap:anywhere}
 .pr-versions pre {white-space:pre-wrap;font:inherit}
+.pr-save {display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-inline-start:3px solid var(--accent,#176d59);background:#edf5f0;padding:10px 14px;border-radius:6px;margin-block:0 14px;overflow-wrap:anywhere}
+.pr-save span {flex:1 1 240px;color:#124c40}
+.pr-save details {max-width:100%;min-width:0}
+.pr-save pre {max-height:180px;overflow:auto;white-space:pre-wrap;font:inherit}

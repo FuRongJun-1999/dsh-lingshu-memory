@@ -1,4 +1,5 @@
 import {esc as h} from './icons.js';
+import {saves} from './save.js';
 import {states as taskStates} from './tasks.js';
 
 const names = {create:'新建事项',rename:'改名',aliases:'更改别名',reparent:'调整层级',move:'移动资料',
@@ -35,6 +36,7 @@ export async function mountMatters(root,request,notice,active) {
   root.classList.add('mt');
   let rows=[], records=[], selection=null, showArchive=false, revision=0;
   const opened=new Set();
+  const flow=saves({root,page:'matters',request,notice,active,refresh:afterSave,restore:recover,advice,reportFailure:fail});
   /** 功能名：查找当前页面元素。适用条件：已创建的工作台节点。
    * 子功能：限定查询范围。不适用条件：不遍历其他助手的页面。
    */
@@ -114,10 +116,17 @@ export async function mountMatters(root,request,notice,active) {
   /** 功能名：刷新可见资料。适用条件：首次打开、主动重读或保存完成。
    * 子功能：核对请求顺序和当前页面，重建目录并定位上次选择。不适用条件：不在未确认时自动改稿。
    */
-  async function load() {
+  async function load(changed) {
     const id=++revision;
     const data=await request('directory',{kind:'tree'});
-    if (!active()||revision!==id) return;
+    if(!active())return;
+    if(changed?.()) {
+      rows=data.matters;
+      records=data.records;
+      field('tree').innerHTML=tree()||'<p>还没有事项。</p>';
+      return;
+    }
+    if(revision!==id) return;
     rows=data.matters;
     records=data.records;
     if (!find(selection)||(!showArchive && find(selection)?.inactive)) selection=rows.find(r=>showArchive||!r.inactive)?.id;
@@ -164,18 +173,35 @@ export async function mountMatters(root,request,notice,active) {
         ${seen.impact.map(item=>`<p>${h(item)}</p>`).join('')}
         <div class="mt-actions"><button class="btn pf-primary" data-mt-confirm>确认${h(names[change.operation])}</button>
         <button class="btn" data-mt-close>取消</button></div>`;
-      field('confirm').onclick=async event=>{
-        event.target.disabled=true;
-        try {
-          const saved=await request('organize',{change,review:seen.review,confirmed:true});
-          if (!active()||id!==revision) return;
-          selection=saved.matter_id || selection;
-          notice('已保存。历史记录可随时核对。');
-          await load();
-        } catch(error) {if (active()&&id===revision) fail(error);}
-      };
+      field('confirm').onclick=event=>flow.send('organize',{change,review:seen.review,confirmed:true},event.currentTarget);
     }
     box.scrollIntoView({block:'nearest'});
+  }
+  /** 功能名：按回执选中存放事项。适用条件：已有正式保存结果。
+   * 子功能：重读树后定位真实去向，保留后续表单。不适用条件：不重复确认已生效的操作。 */
+  async function afterSave(saved,changed) {
+    if(!changed()) selection=saved.matter_id||selection;
+    await load(changed);
+  }
+  /** 功能名：恢复尚未保存的事项整理。适用条件：明确未写入或重新核对。
+   * 子功能：按原目标定位和保留关键输入，确认过期时重新展示最新影响。不适用条件：不代替使用者重新确认。 */
+  async function recover(body,changed,review){
+    if(!body?.change||changed())return;
+    const c=body.change;
+    if(review) await load(changed);
+    if(changed())return;
+    if(!['create','rename','aliases','reparent'].includes(c.operation))return;
+    if(c.operation!=='create') {
+      if(!find(c.target)) return;
+      selection=c.target;
+      panel();
+    }
+    edit(c.operation);
+    if(field('name'))field('name').value=c.name;
+    if(field('aliases'))field('aliases').value=c.aliases.join('\n');
+    if(field('destination'))field('destination').value=c.parent||'';
+    if(field('separate'))field('separate').checked=!!c.separate;
+    return field('review');
   }
   /** 功能名：弹出本次整理需要的字段。适用条件：从选中事项操作。
    * 子功能：上级、主事项和批量材料均按可读名称点选。不适用条件：不要求粘贴内部编号。
@@ -387,4 +413,5 @@ export async function mountMatters(root,request,notice,active) {
     } catch (error) {fail(error);}
   };
   await load();
+  if(active()) await flow.start();
 }

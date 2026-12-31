@@ -35,6 +35,7 @@ ASSETS = {
     "people.js": "text/javascript",
     "people.css": "text/css",
     "tasks.js": "text/javascript",
+    "save.js": "text/javascript",
     "tasks.css": "text/css",
     "matters.js": "text/javascript",
     "matters.css": "text/css",

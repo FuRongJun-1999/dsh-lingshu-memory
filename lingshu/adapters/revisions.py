@@ -223,6 +223,11 @@ def finish(db, request, committed):
                 "VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (series, item, version, previous, request, *fields, canonical(values)),
             )
+        # 同一事务内清掉点按时暂存的表单。已成功的结果沿用正式业务回执。
+        if batch["actor"]=="human" and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='desk_saves' AND type='table'"
+        ).fetchone():
+            db.execute("UPDATE desk_saves SET body=NULL,failure=NULL WHERE rid=?", (request,))
         if batch["receipt"]:
             db.execute(
                 "INSERT INTO decisions(action,ref,at) VALUES(?,?,?)",

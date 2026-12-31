@@ -5,7 +5,7 @@ from dataclasses import replace
 import secrets
 from datetime import UTC, datetime
 
-from .adapters import drafts, profiles, task_drafts, notifications, work_scene
+from .adapters import desk_receipts, drafts, profiles, task_drafts, notifications, work_scene
 from .adapters.assistant import codex_key, refresh_codex, setup
 from .adapters.connection import configuration
 from .adapters.identities import Context, chat_code, contains_handle, correct_job, identity, job_choices, resolve, revoke
@@ -134,6 +134,31 @@ def _cancel_pending(db, who: Context, rid: str) -> None:
                          "WHERE id=? AND sid=? AND job=? AND state='pending'", (rid, who.sid, who.job))
     check(changed.rowcount == 1, "not_pending")
     _audit(db, "cancel_request", rid)
+
+
+def _save_policy(db):
+    """功能名：核对持有人当前所见的两档设置。适用条件：工作台保存及超时核对。
+    子功能：绑定人格、模式与设置版次。不适用条件：不授予权限，也不对助手提供写入口。
+    """
+    mode,revision=_mode(db)
+    owner,=db.execute("SELECT id FROM persona").fetchone()
+    return dict(persona=owner, mode=mode, revision=revision, settings=_settings(db)[2])
+
+
+def _save_id(channel,body):
+    """功能名：取得现有工作台的正式提交号。适用条件：有本次按键编号或已确认预览。
+    子功能：沿用原有事项、人物及任务去重规则。不适用条件：不接收预览或未指定的保存类型。
+    """
+    check(type(body) is dict and "_send" not in body, "arguments")
+    if channel=="organize":
+        review=body.get("review")
+        check(type(body.get("change")) is dict and type(review) is str and len(review)==64 and
+              all(c in "0123456789abcdef" for c in review) and body.get("confirmed") is True,"arguments")
+        op=body["change"].get("operation")
+        correcting=op in work_revision.OPERATIONS or op=="verify_local"
+        return ("desk.review." if correcting else "organize.")+review[:32]
+    check(channel in ("task","contact") and key(body.get("token")) and len(body["token"])<=60,"arguments")
+    return "desk."+body["token"]
 
 
 def _settings(db):
@@ -1382,7 +1407,33 @@ class Persona:
                 return dict(stamp=stamp)
             return dict(result,stamp=stamp)
 
-    def _desk_entry(self, data, *, person=False):
+    def _tracked_save(self, channel, data):
+        """功能名：把本机按钮与正式保存绑定。适用条件：已经登记本次操作和所见版本。
+        子功能：同锁核验，重放只交付已知结果，明确拒绝时保留上次输入。不适用条件：不把超时当成失败。
+        """
+        body=dict(data)
+        transfer=body.pop("_send")
+        rid=_save_id(channel,body)
+        with self.store.lock:
+            self._sync()
+            self._reconcile()
+            with catalog(self.store) as db:
+                done=desk_receipts.authorize(db,transfer,channel,body,_save_policy(db),rid)
+            if done:
+                return done
+            try:
+                if channel=="organize":
+                    saved=self._organize(body,tracked=True)
+                    check(saved["status"]=="saved","stale_snapshot")
+                else:
+                    saved=self._desk_entry(body,person=channel=="contact",tracked=True)
+                return saved
+            except Rejected as exc:
+                with catalog(self.store,write=True) as db:
+                    desk_receipts.failed(db,transfer,rid,str(exc))
+                raise
+
+    def _desk_entry(self, data, *, person=False, tracked=False):
         """功能名：持有人保存任务或人物变动。适用条件：当前工作台、有效版本和主动操作。
         子功能：新建、调整或作废，原生条目和业务记录同批对账，重试按本次按钮标记返回原回执。不适用条件：不批准待批、不修改人格。
         """
@@ -1394,6 +1445,8 @@ class Persona:
             self._sync()
             self._reconcile()
             with catalog(self.store) as db:
+                if not tracked:
+                    desk_receipts.untracked(db,rid)
                 saved=work_receipt(db,rid)
                 if saved:
                     check(saved.get("submission")==stamp,"request_conflict")
@@ -1439,7 +1492,7 @@ class Persona:
         d=Directory(view,routes(self.store,self.store.read()),None,book)
         return work_tasks.retain(work_tasks.Agenda(d,now),action,result)
 
-    def _organize(self,data):
+    def _organize(self,data,*,tracked=False):
         """功能名：在本机预览与确认事项整理。适用条件：持有人从工作台点选事项或原件。
         子功能：与工具入口使用同一归属、影响与版本核对。按核对过的请求一次保存，可重复取得结果。
         不适用条件：不为本机创建助手身份，不授权客户端批准记忆或操作人格。
@@ -1465,6 +1518,8 @@ class Persona:
             assigned=routes(self.store,self.store.read())
             with catalog(self.store) as db:
                 check(not contains_handle(db,canonical(params)),"private_value")
+                if review and not tracked:
+                    desk_receipts.untracked(db,rid)
                 token=digest([review,params,self.store.scope.owner])
                 if correcting:
                     previous=work_receipt(db,rid)
@@ -1576,6 +1631,19 @@ class Persona:
             with self.store.lock:
                 self._sync()
                 return notifications.change(self.store,data) if data else notifications.status(self.store)
+        if command in ("save_status","save_begin","save_discard"):
+            with self.store.lock:
+                self._sync()
+                with catalog(self.store,write=command!="save_status") as db:
+                    policy=_save_policy(db)
+                    if command=="save_status":
+                        return desk_receipts.status(db,data,policy)
+                    if command=="save_discard":
+                        return desk_receipts.discard(db,data,policy)
+                    rid=_save_id(data.get("channel"),data.get("body"))
+                    return desk_receipts.begin(db,data,policy,rid)
+        if command in ("task","contact","organize") and "_send" in data:
+            return self._tracked_save(command,data)
         if command=="task":
             return self._desk_entry(data)
         if command=="contact":

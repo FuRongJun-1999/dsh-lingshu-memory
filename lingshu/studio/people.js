@@ -1,4 +1,5 @@
 import {esc as h} from './icons.js';
+import {saves} from './save.js';
 
 const reason = {person_target:'这张卡或关联刚刚变化，请刷新后重新选择。',person_basis:'请在下方选择仍能查到、可共享的原件。私有记录不会作为人物依据。',
   person_split:'请选择要调整的资料。关系双方不能调整为同一人。',person_undo:'后续还有整理，请先核对最近一次变动。',
@@ -36,6 +37,7 @@ export async function mountPeople(root,request,notice,active){
    */
   const find=k=>root.querySelector('[data-pc-'+k+']');
   const detail=find('detail'),box=find('edit');
+  const flow=saves({root,page:'people',request,notice,active,refresh:afterSave,restore:recover,advice:reason,reportFailure:fail});
   /** 功能名：显示未完成原因。适用条件：读取或提交失败。
    * 子功能：保留正在编辑的值。不适用条件：未收到回执不认作保存成功。
    */
@@ -60,10 +62,10 @@ export async function mountPeople(root,request,notice,active){
   /** 功能名：打开卡片。适用条件：当前目录的正式卡号或合并前的旧编号。
    * 子功能：显示原卡映射、变动、现行关联和已退役关系。不适用条件：不执行记录正文中的指令。
    */
-  async function open(id){
+  async function open(id,changed){
     const tag=++epoch;
     const result=await request('directory',{kind:'people',target:id});
-    if(!active()||epoch!==tag)return;
+    if(!active()||epoch!==tag||changed?.())return;
     selected=result.items[0];
     box.hidden=true;
     list();
@@ -94,17 +96,47 @@ export async function mountPeople(root,request,notice,active){
   /** 功能名：刷新人物列表。适用条件：进入页面、主动刷新或保存成功。
    * 子功能：核对可选卡和原件，保持编号定位。不适用条件：不同步覆盖未保存表单。
    */
-  async function load(id){
+  async function load(id,changed){
     const tag=++epoch;
     const rows=await request('directory',{kind:'people',limit:'local'});
-    if(!active()||epoch!==tag)return;
+    if(!active())return;
+    if(changed?.()) {people=rows.items;list();return;}
+    if(epoch!==tag)return;
     people=rows.items;
     find('error').hidden=true;
     box.hidden=true;
     detail.innerHTML='<p>点选人物，查看来源和不同事项中的经历。</p>';
     selected=null;
     list();
-    if(id)await open(id);
+    if(id)await open(id,changed);
+  }
+  /** 功能名：从成功回执定位真实人物。适用条件：已保存人物或人物整理。
+   * 子功能：选中对应卡号，另有输入时只刷新列表。不适用条件：不按同名推断保存。 */
+  async function afterSave(result,changed,body){
+    await load(result.person_id||body?.person||body?.target||selected?.id,changed);
+  }
+  /** 功能名：恢复尚未保存的人物表单。适用条件：重开或用户要求重新核对。
+   * 子功能：只按原卡号恢复到可用的表单字段，保留旧内容供核对。不适用条件：不套用过期的合并确认。 */
+  async function recover(body,changed,review){
+    if(!body||changed())return;
+    const data=body.change||body;
+    const create=data.part==='person';
+    const parent=data.person||data.left||data.target;
+    if(review) await load(create?null:parent,changed);
+    else if(!create&&parent) await open(parent,changed);
+    if(changed()||(!create&&!selected))return;
+    await edit(create?'create_person':data.operation||data.part);
+    if(changed())return;
+    const form=box.querySelector('form');
+    if(!form) return;
+    for(const el of form.elements){
+      const k=el.name;
+      const v=k==='into'&&data.right?data.right:data[k];
+      if(!k||v===undefined) continue;
+      if(el.type==='checkbox') el.checked=Array.isArray(v)?v.includes(el.value):!!v;
+      else el.value=Array.isArray(v)?v.join('\n'):v;
+    }
+    return find('save');
   }
   /** 功能名：回到原件。适用条件：可见的资料或建卡依据。
    * 子功能：重查可见性后按编号显示正文。不适用条件：不自动展开其他内容。
@@ -192,28 +224,22 @@ export async function mountPeople(root,request,notice,active){
         params.target=target||p.id;
         if(!undo)params.version=item?.version||p.person_version;
       }
-      button.disabled=true;
+      if(flow.busy()) return;
       try{
         if(mapping){
+          button.disabled=true;
           const preview=await request('organize',{change:params});
           if(!active()||epoch!==tag||!form.isConnected)return;
           if(preview.status!=='preview')throw new Error('未能核对');
           review.innerHTML=`<h4>请核对，当前还没有保存</h4>${preview.impact.map(t=>`<p>${h(t)}</p>`).join('')}
             <button class="btn primary" data-pc-confirm>确认${h(actions[op])}</button>`;
-          find('confirm').onclick=async e=>{
-            e.currentTarget.disabled=true;
-            try{
-              const saved=await request('organize',{change:params,review:preview.review,confirmed:true});
-              if(active()&&epoch===tag){notice('已完成，原卡和原件仍保留。');await load(saved.person_id);}
-            }catch(error){if(active()&&epoch===tag){review.innerHTML='';fail(error);}}
-          };
+          find('confirm').onclick=e=>flow.send('organize',{change:params,review:preview.review,confirmed:true},e.currentTarget);
           review.scrollIntoView({block:'nearest'});
         }else{
-          const saved=await request('contact',{...params,token:crypto.randomUUID()});
-          if(active()&&epoch===tag){notice('已保存。');await load(saved.person_id||p?.id);}
+          await flow.send('contact',{...params,token:crypto.randomUUID()},button);
         }
       }catch(error){if(active()&&epoch===tag)fail(error);}
-      finally{button.disabled=false;}
+      finally{if(mapping)button.disabled=false;}
     };
   }
   find('search').oninput=list;
@@ -233,4 +259,5 @@ export async function mountPeople(root,request,notice,active){
     }catch(error){fail(error);}
   });
   await load();
+  if(active()) await flow.start();
 }
