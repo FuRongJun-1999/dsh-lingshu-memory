@@ -574,7 +574,9 @@ def _directory(engine, handle, params):
     elif params.get("kind")=="review":
         result=work_review.review(directory,params)
     elif params.get("kind")=="people":
-        result=work_people.People(directory,archived=params.get("include_archived") is True).query(params)
+        from .plugins.portraits import Portraits
+        people=work_people.People(directory,archived=params.get("include_archived") is True)
+        result=Portraits(people).query(params)
     elif who is not None and params.get("kind") == "records":
         with catalog(engine.store) as db:
             safe = {i for i in directory.all_items() if i not in directory.live

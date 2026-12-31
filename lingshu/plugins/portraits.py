@@ -1,0 +1,438 @@
+"""按本次来源权限整理联系人。由有效原件重新投影，人物索引不增加记忆或权限。"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+import re
+
+from ..kernel.ledger import digest
+from .contact_records import NETWORK_KINDS
+from .portrait_names import (
+    ALIAS,
+    DISTINCT,
+    DROP,
+    KIN,
+    UNCERTAIN,
+    Mention,
+    find_names,
+    identity_cues,
+)
+from .work_sharing import secondary
+
+
+def token(prefix, *parts):
+    """功能名：生成派生条目的局部编号。适用条件：输入包含原件稳定编号或实例。
+    子功能：对有序成分摘要，分开人、事件、线索与归属。不适用条件：编号不是访问凭证。
+    """
+    return prefix + "." + digest(list(parts))[:32]
+
+
+@dataclass
+class Paper:
+    """单份有效原件及其中的人物指向，私有范围仅在本次读取中存在。"""
+
+    root: str
+    note: object
+    text: str
+    names: list[Mention]
+    hints: dict
+    scope: str
+    participants: dict = field(default_factory=dict)
+    uncertain: set = field(default_factory=set)
+
+
+@dataclass
+class Subject:
+    """原生卡或有明确原件锚点的候选。"""
+
+    id: str
+    name: str
+    caption: str
+    aliases: list
+    scope: str
+    why: str = ""
+    native: bool = False
+    papers: list[Paper] = field(default_factory=list)
+    origins: set = field(default_factory=set)
+    bodies: set = field(default_factory=set)
+
+
+def readable(d, root, row):
+    """功能名：选出可整理的当前原件。适用条件：已经按主体构建的 Directory。
+    子功能：复核版本、反证、归档、事项、依赖与来源。不适用条件：派生资料、控制动作及分享来的总结不得反哺。
+    """
+    n = row.note
+    if (
+        n.role != "normal"
+        or n.references
+        or n.part not in ("diary", "library", "contacts")
+        or n.kind in NETWORK_KINDS
+        or secondary(n)
+        or "工作提炼" in n.tags
+        or not d.valid(root)
+        or not d.allows(root, d.cross)
+    ):
+        return False
+    place = d.placement(root)
+    return (
+        not place.get("reference_for")
+        and place["matter"] in d.matters
+        and not d.inactive(place["matter"])
+    )
+
+
+def papers(d, scanner=None):
+    """功能名：按记录次序读取可见原话和参与者。适用条件：联系人已启用。
+    子功能：先过权限再提取，版号绑定的明确标注优先。不适用条件：不得从聊天窗口或其它实例补读。
+    """
+    if not all(("contacts", k) in d.view.enabled for k in NETWORK_KINDS):
+        return
+    for root, row in d.live.items():
+        if not readable(d, root, row):
+            continue
+        n = row.note
+        body = n.body
+        route = d.assigned[root]
+        scope = route.sid if route.area == "session" else ""
+        hints = d.book.get("contact_hints", n.id) or {}
+        names = scanner(n) if scanner else find_names(body, n.tags)
+        by_start = {m.start: m for m in names}
+        for label in hints:
+            if label in body and not DROP.search(body):
+                i = body.index(label)
+                by_start[i] = Mention(i, i + len(label), label)
+        if by_start:
+            yield Paper(
+                root,
+                n,
+                body,
+                sorted(by_start.values(), key=lambda m: m.start),
+                hints,
+                scope,
+            )
+
+
+def explicit_aliases(paper):
+    """功能名：识别同一原文明确说明的姓名与别名。适用条件：两个相邻的称呼。
+    子功能：核对「就是」「大家都叫」等原话及指向。不适用条件：同事、亲属、假设、同名或否定不能据此合并。
+    """
+    aliases = {}
+    for left, right in zip(paper.names, paper.names[1:]):
+        before = paper.text[max(left.start - 8, 0) : left.start]
+        between = paper.text[left.end : right.start]
+        if (
+            left.name == right.name
+            or not ALIAS.fullmatch(between)
+            or UNCERTAIN.search(before + between)
+            or DISTINCT.search(before)
+            or "是" == between
+            or re.search("[。；!?！？]", between)
+            or paper.text[right.end :].startswith(("的", "是不是"))
+        ):
+            continue
+        if "就是" in between or any(w in between for w in ("本名", "真名")):
+            aliases[left.name] = right.name
+        else:
+            aliases[right.name] = left.name
+    return aliases
+
+
+def track(subject, paper, label, why):
+    """功能名：登记人物与原件的一次关联。适用条件：本次身份已消歧。
+    子功能：对来源和正文分别去重，按条件晋级。不适用条件：同一原文中的重复提及不递增。
+    """
+    paper.participants[label] = subject.id
+    if not subject.papers or subject.papers[-1].root != paper.root:
+        subject.papers.append(paper)
+    subject.origins.add(paper.note.source)
+    subject.bodies.add("".join(paper.text.split()).casefold())
+    if not subject.why:
+        subject.why = why or (
+            "多次独立提及"
+            if len(subject.origins) > 1 and len(subject.bodies) > 1
+            else ""
+        )
+
+
+class Portraits:
+    """每次从本次可见范围生成卡片目录，不让私有别名向外传播。"""
+
+    def __init__(self, people, *, scanner=None):
+        """功能名：组合原生卡与基于依据生成的人物。适用条件：已取得调用方当前可见目录。
+        子功能：先按原生卡和明确身份消歧，再回填关联，保留歧义。不适用条件：不直接写回人物或原件。
+        """
+        self.people = people
+        self.d = d = people.d
+        self.subjects = {}
+        self.labels = defaultdict(set)
+        self.loose = []
+        self.sources = list(papers(d, scanner))
+        for k, card in people.cards.items():
+            if people.main[k] != k:
+                continue
+            s = Subject(
+                k, card.name, card.caption, list(card.aliases), "", "既有档案", True
+            )
+            self.add(s)
+            for old in people.families[k]:
+                self.labels[people.cards[old].name].add(k)
+        unique = set()
+        for paper in self.sources:
+            signature = (
+                paper.scope,
+                "".join(paper.text.split()),
+                digest(paper.hints),
+                paper.note.event,
+            )
+            if signature in unique:
+                # 同一表述的副本不计为新依据，也不重复添加核对项。原件分别保留。
+                continue
+            unique.add(signature)
+            self.resolve(paper)
+        self.revisit()
+        self.cards = {k: v for k, v in self.subjects.items() if v.why}
+        for paper in self.sources:
+            for word, k in paper.participants.items():
+                if k not in self.cards:
+                    paper.uncertain.add(word)
+            for word in sorted(paper.uncertain):
+                self.loose.append(
+                    dict(
+                        name=word,
+                        id=paper.note.id,
+                        title=paper.note.title,
+                        reason="需要核对人物"
+                        if self.labels[word] & self.cards.keys()
+                        else "暂留线索",
+                    )
+                )
+
+    def add(self, s):
+        """功能名：登记候选键。适用条件：当前目录中唯一编号。
+        子功能：保留姓名和别名指向的全部候选。不适用条件：不以姓名覆盖同名卡。
+        """
+        self.subjects[s.id] = s
+        for name in (s.name, *s.aliases):
+            self.labels[name].add(s.id)
+
+    def resolve(self, paper):
+        """功能名：核对单条记忆人物。适用条件：可见原件。
+        子功能：接受确定卡号、明确别名、特指回指或明确关系称呼。冲突按线索保留。不适用条件：同名、共同出现和相似场合不作为唯一依据。
+        """
+        aliases = explicit_aliases(paper)
+        body = paper.text
+        canonical = {}
+        for mention in paper.names:
+            raw = mention.name
+            label = aliases.get(raw, raw)
+            if label in canonical:
+                continue
+            marker, why = identity_cues(body, label)
+            if not why and label != raw:
+                marker, why = identity_cues(body, raw)
+            if paper.note.kind in ("agreement", "promise") and not UNCERTAIN.search(
+                body
+            ):
+                why = "涉及约定"
+            if not why and any(
+                tag in ("重要知识", "重大经历") for tag in paper.note.tags
+            ):
+                why = "重要资料"
+            alias = [a for a, b in aliases.items() if b == label]
+            hint = paper.hints.get(label, {})
+            candidates = set(self.labels.get(label, ()))
+            for a in alias:
+                candidates.update(self.labels.get(a, ()))
+            candidates = {
+                k for k in candidates if self.subjects[k].scope == paper.scope
+            }
+            if alias:
+                distinct = {k for k in candidates if self.subjects[k].why}
+                if len(distinct) > 1:
+                    paper.uncertain.update((label, *alias))
+                    continue
+                if distinct:
+                    candidates = distinct
+            prefix = body[max(0, mention.start - 22) : mention.start]
+            different = bool(DISTINCT.search(prefix))
+            if different:
+                candidates = set()
+            claimed = hint.get("person")
+            if claimed:
+                if claimed not in candidates:
+                    paper.uncertain.add(raw)
+                    continue
+                choices = {claimed}
+            elif marker:
+                choices = {k for k in candidates if self.subjects[k].caption == marker}
+                if not choices and len(candidates) == 1 and alias:
+                    choices = candidates
+            else:
+                anchored = bool(
+                    alias
+                    or re.fullmatch(KIN, label)
+                    or re.search(
+                        r"(?:上次|刚才|之前|同一个|同一位|前文|前面|那位|还是|刚提到的|刚说的).{0,12}$",
+                        prefix,
+                    )
+                    or re.match(r"(?:又|再次|接着|继续|还是上次)", body[mention.end :])
+                )
+                choices = {
+                    k
+                    for k in candidates
+                    if anchored or label in self.subjects[k].aliases
+                }
+            if len(choices) == 1:
+                selected = self.subjects[next(iter(choices))]
+            elif (
+                choices or candidates and (not marker or alias) or different and not why
+            ):
+                paper.uncertain.add(raw)
+                continue
+            else:
+                ident = token("auto", self.d.view.scope.owner, paper.root, label)
+                selected = Subject(ident, label, marker, [], paper.scope)
+                self.add(selected)
+            if alias and not selected.why and selected.name in alias:
+                selected.name = label
+                selected.caption = marker
+                self.labels[label].add(selected.id)
+            canonical[label] = selected
+            for a in alias:
+                if (
+                    not any(
+                        self.subjects[k].why for k in self.labels[a] - {selected.id}
+                    )
+                    and a not in selected.aliases
+                    and a != selected.name
+                ):
+                    selected.aliases.append(a)
+                    self.labels[a].add(selected.id)
+            track(selected, paper, label, why)
+        for alias, label in aliases.items():
+            if label in canonical:
+                paper.participants[alias] = canonical[label].id
+        if len(set(paper.participants.values())) > 1 and re.search(
+            r"(?:^|[，,。])(?:他|她|对方)(?!们)", body
+        ):
+            paper.uncertain.add("他 / 她")
+
+    def revisit(self):
+        """功能名：回溯后来的明确别名。适用条件：后文确认了同一位且未出现冲突。
+        子功能：补齐本次可见的称谓指向及线索。不适用条件：同名的两张正式卡不能凭此合并。
+        """
+        for s in self.subjects.values():
+            if not s.papers or not s.why:
+                continue
+            for label in s.aliases:
+                ids = self.labels[label] - {s.id}
+                if len(ids) != 1:
+                    continue
+                old = self.subjects[next(iter(ids))]
+                if old.why or old.scope != s.scope or old.name != label:
+                    continue
+                for paper in old.papers:
+                    track(s, paper, label, "")
+                s.papers.sort(key=lambda p: p.note.occurred)
+                old.papers.clear()
+
+    def summary(self, s):
+        """功能名：为自动建档人物提供稳定入口。适用条件：至少一个有效来源。
+        子功能：返回归属和稳定卡号，不生成新的独立事实。不适用条件：不用于授权。
+        """
+        first = s.papers[0]
+        meta = self.d.summary(first.root)
+        return dict(
+            id=s.id,
+            name=s.name,
+            part="person",
+            aliases=s.aliases,
+            caption=s.caption,
+            area=meta["area"],
+            creator=meta["creator"],
+            matter=meta["matter"],
+            related=[],
+            edition=first.note.id,
+            members=[s.id],
+            count=len(s.papers),
+            automatic=True,
+            label=" · ".join(filter(None, (s.name, s.caption, s.id[-6:]))),
+            person_version=digest([p.note.id for p in s.papers]),
+        )
+
+    def details(self, s, expand):
+        """功能名：生成自动整理的档案和来源。适用条件：从当前可见集合选定一人。
+        子功能：保留可回查版本号，仅展开请求的原件。不适用条件：不直接修改底层来源。
+        """
+        basis = [self.people.source(p.note.id, expand == s.id) for p in s.papers]
+        return dict(
+            requested=s.id,
+            cards=[
+                dict(
+                    id=s.id,
+                    name=s.name,
+                    caption=s.caption,
+                    aliases=s.aliases,
+                    occasion=s.why,
+                    basis=basis,
+                    timeline=[],
+                    editions=[],
+                )
+            ],
+            entries=[],
+            changes=[],
+            withdrawn=[],
+        )
+
+    def query(self, params):
+        """功能名：统一人工及自动档案的查询。适用条件：按人名、卡号、作者或事项查阅。
+        子功能：复用原生目录参数验证，补充自动档案、去重并按调用方分页。不适用条件：未建档线索不冒充正式人物。
+        """
+        limit = params.get("limit", 30)
+        target = params.get("target")
+        text = (
+            params.get("query", "").casefold()
+            if type(params.get("query", "")) is str
+            else ""
+        )
+        result = self.people.query(params, unpaged=True)
+        items = result["items"]
+        main = self.d.find_matter(
+            params.get("matter"), archived=params.get("include_archived", False)
+        )
+        for s in self.cards.values():
+            if s.native or target and s.id != target:
+                continue
+            if text and not any(
+                text in n.casefold() for n in [s.name, s.caption, *s.aliases]
+            ):
+                continue
+            if main or params.get("author"):
+                docs = [self.d.summary(p.root) for p in s.papers]
+                if not any(
+                    self.d.in_range(doc, main, params.get("descendants"))
+                    and (
+                        not params.get("author")
+                        or params["author"] in (doc["creator"], doc["editor"])
+                    )
+                    for doc in docs
+                ):
+                    continue
+            row = self.summary(s)
+            if target:
+                row.update(self.details(s, params.get("entry")))
+            items.append(row)
+        if len({r["name"].casefold() for r in items}) < len(items):
+            result.update(
+                ambiguous=True, hint="有同名联系人，请核对备注和原始记忆。尚未合并。"
+            )
+        if limit != "local":
+            result.update(truncated=len(items) > limit, items=items[:limit])
+        result["status"] = "found" if items else "unknown"
+        if self.loose and not target and not params.get("author") and not main:
+            clues = [c for c in self.loose if text in c["name"].casefold()]
+            if clues:
+                result["clue_count"] = len(clues)
+                result["clues"] = clues[:12]
+        return result

@@ -398,7 +398,7 @@ class People:
                 )
         return dict(cards=cards, entries=items, changes=changes, withdrawn=retired)
 
-    def query(self, data):
+    def query(self, data, *, unpaged=False):
         """功能名：查卡和辨别同名人物。适用条件：按关键词查询、按正式编号查详情。
         子功能：原卡号可追到当前归属，保留异名及同名候选。不适用条件：不用姓名授权写入。
         """
@@ -432,7 +432,7 @@ class People:
             name = normalized(summary["name"])
             ambiguous |= name in names
             names.add(name)
-            if len(items) >= limit:
+            if not unpaged and len(items) >= limit:
                 continue
             summary.update(
                 label=self.label(i),

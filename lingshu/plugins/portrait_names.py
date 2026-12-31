@@ -1,0 +1,214 @@
+"""从原件提取可复查的称呼和定位信息。沿用 v0.12.1 entities 的候选、称谓和排除三步。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import re
+
+# 仅用于缩小中文姓名候选，明确的人物标注不受姓氏表限制。
+FAMILY = (
+    "赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜戚谢邹喻"
+    "柏水窦章云苏潘葛奚范彭郎鲁韦昌马苗凤花方俞任袁柳鲍史唐费廉岑薛雷贺倪汤滕"
+    "殷罗毕郝安常乐于傅皮卞齐康伍余元卜顾孟平黄穆萧尹姚邵汪祁毛禹狄米贝明臧计"
+    "伏成戴宋茅庞熊纪舒屈项祝董梁杜阮蓝闵席季强贾路娄江童颜郭梅林刁钟徐邱高"
+    "夏蔡田樊胡凌霍万柯管卢莫房丁邓洪包左石崔吉龚程邢裴陆翁段温翟白蒲庄向"
+    "耿单欧叶冷廖宁沙关燕连颜曾文易景赖龙黎任侯武尹萧乔贺江谭金肖邵袁"
+)
+KIN = "爸爸|父亲|妈妈|母亲|外公|外婆|奶奶|爷爷|哥哥|姐姐|弟弟|妹妹|舅舅|妻子|丈夫|女儿|儿子|爱人|导师|家姐|我爸|我妈"
+HONOR = "阿姨|叔叔|师傅|师父|老师|医生|编辑|教授|主任|老板|园长|经理|工程师|律师|总|姐|哥|叔"
+SOCIAL = (
+    r"(?:小学|中学|初中|高中|大学|研究生|老)?同学|同事|同桌|室友|同乡|邻居|闺蜜|好朋友|朋友|同伴|"
+    r"导师|学生|老师|师傅|徒弟|上级|下属|领导|合伙人|合作伙伴|搭档|客户|同门|" + KIN
+)
+ROLE = "项目负责人|采购负责人|技术负责人|部门经理|技术总监|主编|组长|负责人|经理|主任|总监|工程师|医生|律师|教授|设计师|开发者|校长"
+STOP = set(
+    (
+        "他说 我说 你说 她说 告诉 觉得 知道 今天 昨天 明天 晚上 上午 下午 那边 这里 我们 你们 他们 "
+        "自己 大家 有人 别人 对方 今年 去年 明年 目前 最近 刚才 已经 大学 合作 项目 团队 同学 同事 老师 "
+        "朋友 先生 经理 公司 计划 明确 工作 提醒 约定 行动 处理 发生 时间 资料 信息 完成 关于 重要 "
+        "安排 方向 方案 方式 方才 成为 成功 共同 同时 主要 新闻 分享 曾经 问题 单位 过去 参加 员工 "
+        "来宾 客户 负责 常用 办公 日期 老板 记得 会议 上次 那位 现在 一起 本人 其他 王总经理 "
+        "后来 任务 本周 上周 下周 总结 确认 可能 觉得 具有 答应 通知 需要 安全 其他 微信 表示 之前 "
+        "周一 周二 周三 周四 周五 周六 周日 周末 教授 一位 公司名称 同一个 老人 小时 老家 小组 "
+        "周会上 刘海 近期 明白 人类 服务 上海 北京 深圳 广州 重庆 杭州 南京 长沙 历史 概述"
+    ).split()
+)
+GUARD = set(
+    "了吗呢吧啊呀嘛哦哈欸诶啦咯喔噢得了着过地你您我他她它这那说问讲让把给和跟与在是有要就都也还什为的又去将一起时对从到向由叫并已曾很请共负责曾第做见不没"
+)
+DROP = re.compile(
+    r"举(?:个)?例|例如|比如说|打个比方|虚构|假设|如果|小说(?:里|中|人物)|示例|史书|新闻报道|影视角色|历史人物|故事(?:里|中)的|测试占位|代入角色"
+)
+CLAUSE = re.compile(r"[^。；;\n！？!?]+")
+LAST = r"(?=$|[\s，,。；;、：:！!？?（）()“”]|和|与|跟|的|是|叫|说|问|讲|答|回|告诉|也|负责|去|来|住|搬|在|提醒|约|邀请|刚|最|承诺|提出|已|要|将|喜欢|不|爱|很|擅长|希望|建议|一起|共同|参与|参加|合作|完成|认识|成为|最近|以前|今年|昨天|今天|明天|上周|下周|下月|计划|认为|看来|让我|来访|又|重新|改|曾|刚|任|担任|辞|转|工作|于|毕业|出生|从|同时|准备|表示|离职|加入|分享|送|给|帮助|帮|帮忙|决定|开始|结束|提交|确认|预计|做|需要|安排|签|并|推迟|同意|学习|介绍|陪|上个月|后来|擅|会|到|要|一起|讨论|见面|吃饭|开会|通知|发|带|上班|讨论|相约|出生于|请客|送去|读|爱好|参加|正在|一起|告诉|听|交付|传来|发来|汇报|当选|擅于|谈|可能|曾经|偶遇|将于|来看|接受|延期|提前|取消|还没|上周|此前|周[一二三四五六日]|约定|目前|现在|受邀|拒绝|只是|因|已经|离开|叫做|不再|再次|就是|还是|一直|本来|再|曾经|正在|前往|这次|将在|一同|从事|就职|打算|并非|没有)"
+NEXT = re.compile(
+    r"(?:^|[\s，,。；;、:：！!？?（(“]|和|与|跟|由|请|为|给|找|叫|让|邀请|介绍|认识|见到|遇见|遇到|来自|记住|记下|提到|知道|跟我|说|偶遇|问|曾与|约了|那位|上次|看到|还有|联系|看望|我对|今天|昨日|昨天|明天|前天|最近|又见到|就是|是|分别|认为|觉得|告诉|年|日|号|找了|先前|"
+    + SOCIAL
+    + "|"
+    + ROLE
+    + r")$"
+)
+COMMON_NAME = rf"(?:欧阳|上官|司马|诸葛|[{FAMILY}])[\u4e00-\u9fff]{{1,2}}?"
+NAME = re.compile(
+    rf"(?:[{FAMILY}][\u4e00-\u9fff]?(?:{HONOR})|[老小阿][\u4e00-\u9fff]{{1,2}}?|{KIN}|{COMMON_NAME}|[A-Z][a-z]{{1,20}}(?: [A-Z][a-z]{{1,20}})?)"
+    + LAST
+)
+INTRO = re.compile(
+    r"(?:姓名[：:为]|我叫|叫我|记住(?:这位)?(?:联系人|人物)?[：:]?|本名(?:叫|是)|名字叫)([\u4e00-\u9fff]{2,4}?)"
+    + LAST
+)
+FAMILY_LINK = re.compile(r"^(?:就)?是(?:我的?|咱们的?|我们的?)(" + SOCIAL + ")")
+LONG = re.compile(r"长期合作|共同创业|一起创业|多年的|多年好友|长期伙伴|认识多年")
+PLEDGE = re.compile(r"承诺|答应|约定|说好|保证|约好|答允|商定")
+EXPLICIT = re.compile(
+    r"(?:请|帮我)?记住(?:这位)?(?:联系人|人物)?[：: ]?$|为.{0,12}(?:建档|建卡)"
+)
+UNCERTAIN = re.compile(
+    r"可能|据说|猜测|推测|推断|也许|好像|似乎|怀疑|听说|应该是|大概|不确定|或许|我认为|我觉得|(?<!绝)不是|并非|从未|没有|不再|没答应|未承诺|取消"
+)
+DISTINCT = re.compile(r"另一[位个名]|另外一[个名位]|也叫|同名的|新来的")
+ALIAS = re.compile(
+    r"^(?:[，, ]*(?:他|她)?(?:的)?(?:别名|又名|绰号|小名|外号|昵称|也叫|本名|真名)(?:是|叫|为)?|[，, ]*大家(?:都)?叫[他她]|[，, ]*(?:就)?是(?:我的?)?(?:"
+    + SOCIAL
+    + r")?)$"
+)
+
+
+@dataclass(frozen=True)
+class Mention:
+    """一处原文中的可定位称呼。"""
+
+    start: int
+    end: int
+    name: str
+
+
+def allowed(word: str) -> bool:
+    """功能名：排除代词和语气碎片。适用条件：候选汉字称呼。
+    子功能：沿用旧版 gate_name 的边界检查并保留亲属词。不适用条件：不能据此确认人物归属。
+    """
+    return (
+        re.fullmatch(KIN, word) is not None
+        or len(word) > 1
+        and word not in STOP
+        and word[0] not in GUARD
+        and word[-1] not in GUARD
+        and not any(
+            w in word
+            for w in (
+                "同学",
+                "今天",
+                "昨天",
+                "明天",
+                "项目",
+                "周末",
+                "负责",
+                "以后",
+                "上次",
+                "这次",
+                "喜欢",
+            )
+        )
+    )
+
+
+def find_names(body: str, tags=()) -> list[Mention]:
+    """功能名：在原话中查找称谓、姓名和显式标签。适用条件：已获准读取的单条正文。
+    子功能：按原位置合并重复命中，过滤举例、泛称和不完整边界。不适用条件：不对未匹配的文本猜测姓名。
+    """
+    spans = {}
+    for clause in CLAUSE.finditer(body):
+        line = clause.group()
+        if DROP.search(line) or body[clause.end() : clause.end() + 1] in ("?", "？"):
+            continue
+        for match in NAME.finditer(line):
+            word = match.group()
+            before = line[max(0, match.start() - 20) : match.start()]
+            if re.fullmatch(KIN, word) and (
+                before.endswith("的")
+                and not before.endswith("我的")
+                or line[match.end() :].startswith(("叫", "是"))
+            ):
+                continue
+            if (
+                NEXT.search(before)
+                or re.search(
+                    r"(?:都叫[他她]|把|来访的|也称|又名|别名|外号|认识了|提到了|一起的|新来的|同名的|校友|多年好友|曾经的|还有一位|见了|见到过|联系了|碰到|碰见|再见到|一位|一个|今天的|同事是|一起创业的|邀请了|协助|见过|昨日的|收到|去年|上次的|刚才的|和我|问起|提起|的小名|我的?|的)$",
+                    before,
+                )
+            ) and allowed(word):
+                spans[clause.start() + match.start()] = word
+        for m in INTRO.finditer(line):
+            if allowed(m[1]) and not line[max(0, m.start() - 1) : m.start()] in (
+                "不",
+                "别",
+            ):
+                spans.setdefault(clause.start() + m.start(1), m[1])
+        for tag in tags:
+            name = tag.partition(":")[2].strip()
+            if (
+                tag.startswith(("人物:", "person:"))
+                and name
+                and name in line
+                and len(name) <= 48
+            ):
+                spans[clause.start() + line.index(name)] = name
+    result = []
+    for start, word in sorted(spans.items()):
+        if not result or start >= result[-1].end:
+            result.append(Mention(start, start + len(word), word))
+    return result
+
+
+def identity_cues(body: str, label: str) -> tuple[str, str]:
+    """功能名：分开辨认备注与建档条件。适用条件：一位参与者在原话中的称呼。
+    子功能：检查显式身份、长期关系、承诺和重要标记。不适用条件：疑问与猜测不能单独确定身份。
+    """
+    marker, why = "", ""
+    for hit in re.finditer(re.escape(label), body):
+        left = body[max(0, hit.start() - 30) : hit.start()]
+        right = body[hit.end() : hit.end() + 40]
+        if re.search(r"(?:不用|不要|别)记住.{0,6}$", left):
+            continue
+        if (
+            EXPLICIT.search(left)
+            or re.search(r"记住[^。；，,]{1,15}[、与和]$", left)
+            or re.match(r"(?:这个人)?(?:建档|建卡)", right)
+        ):
+            why = "明确要求"
+        if re.fullmatch(KIN, label):
+            marker, why = "家人" if label != "导师" else label, "长期关系"
+        prefix = re.search(
+            r"(?:我的?|咱们的?|我们的?)?(" + SOCIAL + "|" + ROLE + r")(?:叫|是|的)?$",
+            left,
+        )
+        suffix = FAMILY_LINK.match(right)
+        if suffix or prefix:
+            marker = (suffix or prefix)[1]
+            if marker not in ROLE.split("|") and not UNCERTAIN.search(
+                left[-6:] + right[:8]
+            ):
+                why = "长期关系"
+        if re.search(r"(?:重要知识|重大经历|重大事件|重要约定|重要记录)", body):
+            why = "重要资料"
+        vicinity = (
+            re.split(r"[。；;!！\n]", left)[-1][-16:]
+            + label
+            + re.split(r"[。；;!！\n]", right)[0][:25]
+        )
+        if not UNCERTAIN.search(vicinity):
+            if PLEDGE.search(vicinity):
+                why = "涉及约定"
+            elif LONG.search(vicinity):
+                why = "长期互动"
+    if not why and not UNCERTAIN.search(body) and not DROP.search(body):
+        # 只有表明了实际关系的语句可用于建档，不把同时出现升级为关系。
+        for clause in CLAUSE.findall(body):
+            if label in clause and re.search(
+                r"(?:是|成为|一直是|自从)(?:我的?|彼此的|.{2,7}的)?(?:"
+                + SOCIAL
+                + r")(?:[，,。！]|$)",
+                clause,
+            ):
+                why = "长期关系"
+    return marker, why
