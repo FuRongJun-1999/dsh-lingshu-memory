@@ -116,6 +116,81 @@ class ContactProjectionTests(unittest.TestCase):
         self.assertEqual(1, len(self.people()["items"]))
         self.assertNotIn("retry", self.call("memory_status")["contacts"])
 
+    def test_generated_digits_and_sensitive_source(self):
+        """功能名：核对隐私规则只面向材料。适用条件：随机人物编号含长数字。子功能：保留无害节选，拦截原件、姓名及角色的号码。不适用条件：不在节选显示人物编号。"""
+        from lingshu.plugins.association import contacts
+
+        sequence = "12345678901"
+        person = dict(id="auto.abc" + sequence + "ab" * 9, name="张伟")
+        detail = dict(
+            scene="gift", people=[person], excerpt="他喜欢摄影", origin="原件记载"
+        )
+        row = dict(
+            contact=detail,
+            id="note",
+            part="diary",
+            title="布展",
+            content="张伟是我的同学，他喜欢摄影，他负责后端。",
+            occurred="2026-12-31",
+            saved_by="合成",
+            use="核对",
+            basis=[],
+            channel="raw",
+            area="common",
+        )
+        actual = contacts([row])
+        self.assertEqual("found", actual["status"])
+        self.assertNotIn(sequence, str(actual))
+        for risky in (
+            dict(row, title=sequence),
+            dict(row, content=row["content"] + sequence),
+            dict(row, contact=dict(detail, people=[dict(person, name=sequence)])),
+            dict(row, contact=dict(detail, people=[dict(person, role=sequence)])),
+        ):
+            self.assertEqual("silent", contacts([risky])["status"])
+
+    def test_examples_queries_and_namesakes(self):
+        """功能名：核对预览与人物归属。适用条件：示例跨句、问题及同份原件内重名。子功能：示例与询问不建档，重名先停用关联。不适用条件：不代替人工判断。"""
+        from lingshu.plugins.portrait_changes import direct_preview
+
+        for data in (
+            dict(title="举例", content="刘欣是我的同事。"),
+            dict(title="记录", content="这是示例。刘欣是我的同事。"),
+            dict(title="记录", content="你记得刘欣是我的同事吗？"),
+        ):
+            self.assertEqual([], direct_preview(data))
+            self.assertEqual("saved", self.call("remember", **data)["status"])
+        for text in (
+            "请记住合同，周一和老板谈。",
+            "记住苹果是水果。",
+            "请记住手机号码。",
+            "老师们今天开会。",
+        ):
+            self.assertEqual([], find_names(text))
+        self.assertFalse(self.people()["items"])
+        self.save("我的同事刘欣和另一位也叫刘欣的人在上海碰面。")
+        self.assertFalse(self.people()["items"])
+        self.assertFalse(self.people()["clues"][0]["assignable"])
+        self.save("示例。张三是我的同学。现实中，我和刘佳是同事。")
+        self.assertEqual(["刘佳"], [v["name"] for v in self.people()["items"]])
+
+    def test_relative_and_first_person(self):
+        """功能名：核对亲属明确补名。适用条件：先提母亲，再指明姓名。子功能：保留编号、核对方向，不把自述者算入陌生关系。不适用条件：不推测无证据的家属关系。"""
+        self.save("我妈妈刚搬到南京。")
+        first = self.people()["items"][0]["id"]
+        self.save("刘佳是我的妈妈。")
+        (mom,) = self.people()["items"]
+        self.assertEqual((first, "刘佳", 2), (mom["id"], mom["name"], mom["count"]))
+        self.save("我叫石明，我有个朋友叫刘丽。")
+        self.save("刘欣和我是同事。")
+        self.save("我猜之前的刘欣和上次的刘丽是好朋友。")
+        self.assertEqual(
+            {"刘佳", "刘丽", "刘欣"}, {v["name"] for v in self.people()["items"]}
+        )
+        links = self.owner.local("directory", dict(kind="portrait_map"))["links"]
+        self.assertEqual({"妈妈", "朋友", "同事"}, {r["label"] for r in links})
+        self.assertTrue(all(r["right"] == "speaker.user" for r in links))
+
     def test_quoted_or_possible_relations_cannot_become_links(self):
         """功能名：核对举例和推测。适用条件：明确虚构、转述和已知的两人。子功能：拦截非正式关系。不适用条件：不判断真人身份。"""
         self.assertFalse(find_names("比如林琴是我的朋友。"))

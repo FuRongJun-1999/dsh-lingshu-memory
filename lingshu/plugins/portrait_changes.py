@@ -32,20 +32,23 @@ def handles(book, data):
 
 def direct_preview(data):
     """功能名：预览原话中的人物。适用条件：批准前。子功能：只列候选和整理条件。不适用条件：不传播待批副本。"""
-    from .portrait_names import find_names, identity_cues
+    from .portrait_names import find_names, identity_cues, narrative, namesakes
 
     body = data.get("content", "")
     if not isinstance(body, str) or data.get("part") in (*PARTS, "person", "matter"):
         return []
+    body = narrative(body, data.get("title"))
+    mentions = find_names(body)
+    repeated = namesakes(body, mentions)
     names = dict.fromkeys(
-        [m.name for m in find_names(body)]
-        + [h["name"] for h in data.get("participants", ())]
+        [m.name for m in mentions]
+        + [h["name"] for h in data.get("participants", ()) if h["name"] in body]
     )
     if not names:
         return []
     labels = []
     for word in list(names)[:12]:
-        _, why = identity_cues(body, word)
+        _, why = identity_cues(body, word) if word not in repeated else ("", "")
         labels.append(word + ("（" + why + "）" if why else "（待核对归属）"))
     return [
         "随最终原件一起整理 · "
@@ -226,7 +229,8 @@ class Adjustment(Changes):
                 and len(refs) == 1
                 and text(word, 48)
                 and any(
-                    c["name"] == word and c["id"] == refs[0] for c in self.index.loose
+                    c["name"] == word and c["id"] == refs[0] and c["assignable"]
+                    for c in self.index.loose
                 ),
                 "person_target",
             )

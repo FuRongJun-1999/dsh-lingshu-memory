@@ -148,6 +148,36 @@ def t2(owner, send):
         data = send("recall", kind="people", matter=matter, target=match["id"])
         assert len(data["items"]) == 1 and omit not in str(data)
         assert data["organizing"]["total"] == 1, data
+    add("请记住合同，周一和老板谈。")
+    assert not who("合同")
+    add("我和刘洋是大学同学。")
+    (liu,) = who("刘洋")
+    add("我妈妈叫刘佳。")
+    (mother,) = who("刘佳")
+    assert mother["id"] == who("妈妈")[0]["id"] and mother["count"] == 2
+    add("这是示例。石头是我的大学同学。")
+    add("我叫叶可，刘敏是我的好朋友。")
+    assert not who("石头") and not who("叶可") and who("刘敏")
+    add("我的同事韩梅和另一位也叫韩梅的人见面了。")
+    clues = send("recall", kind="people", query="韩梅")
+    assert not clues["items"] and not clues["clues"][0]["assignable"], clues
+    links = owner.local("directory", dict(kind="portrait_map"))["links"]
+    assert any(
+        row["left"] == liu["id"]
+        and row["right"] == "speaker.user"
+        and row["label"] == "大学同学"
+        and row["symmetric"]
+        for row in links
+    ), links
+    assert any(
+        row["left"] == mother["id"]
+        and row["right"] == "speaker.user"
+        and row["label"] == "妈妈"
+        for row in links
+    )
+    print(
+        "PASS T2 reciprocal speaker and family name, concrete surname, example heading, one source with two namesakes"
+    )
     print(
         "PASS T2 roles without names, scope by matter, separate events, duplicate, explicit continuity, exact alias, 2 namesakes, private scope, ambiguous pronoun"
     )
@@ -729,6 +759,9 @@ def t7(owner, send):
     ]:
         output = hint(cue)
         assert yes in output and never not in output, (cue, output)
+    add("来电", "刘敏是我的好朋友，她喜欢画画。合成号码12345678901。")
+    assert hint("准备给刘敏送生日礼物。") == "[]"
+    assert "摄影" in hint("给张伟选什么生日礼物？")
     add("日常", "上次那位张伟吃饭时不吃辣。")
     meal = hint("准备请张伟吃饭，该留意什么？")
     assert "不吃辣" in meal and "后端" not in meal, meal

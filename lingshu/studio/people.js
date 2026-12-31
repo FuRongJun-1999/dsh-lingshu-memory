@@ -179,7 +179,7 @@ export async function mountPeople(root,request,notice,active,initial){
       <p>别名　${h(p.aliases.join('、')||'暂无')}</p><small>卡号　${h(personCode(p))}</small></header>
       <div class="pc-toolbar"><button class="btn" data-pc-focus>以此人为中心</button>${(p.area==='session'?[]:[['edit_person','改资料'],['person_info','关联资料'],['experience','添加经历'],['relation','建立关系'],
         ['merge_people','合并人物'],['split_person','调整归属']]).map(([k,v])=>`<button class="btn" data-pc-action="${k}">${v}</button>`).join('')}</div>
-      ${p.cards.map(r=>`<article>${r.id===p.id?'<b>建卡和变更</b>':'<b>原卡 · '+h(r.name)+'　'+h(r.caption)+'</b>'}<small>${h(r.occasion)}　${h(r.id===p.id?personCode(p):r.id)}</small>
+      ${p.cards.map(r=>`<article>${r.id===p.id?'<b>建卡和变更</b>':'<b>原卡 · '+h(r.name)+'　'+h(r.caption)+'</b>'}<small>${h(r.occasion)}　${h(r.id)}</small>
         ${r.basis.length?`<button class="btn" data-pc-original="${h(r.id)}">查看建卡依据</button><div data-pc-source></div>`:''}${history(r)}</article>`).join('')}
       ${p.changes.map(x=>`<p>${h(actions[x.operation])} · ${h(new Date(x.at).toLocaleString())} ${x.reversed?'已撤销':`<button class="btn" data-pc-undo="${h(x.id)}">核对并撤销</button>`}</p>`).join('')}
       <h3>资料、经历与关系</h3><div class="pc-toolbar"><label>查看内容<select data-pc-filter><option value="">全部</option><option value="person_info">个人资料</option><option value="experience">经历</option><option value="relation">关系</option><option value="opinion">评价与认知</option><option value="commitment">约定及承诺</option><option value="past">历史与已结束</option></select></label></div><small>保存只登记来源。推断、转述和有分歧的资料请回到原件核对。</small>

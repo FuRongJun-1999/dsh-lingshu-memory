@@ -7,7 +7,7 @@ from datetime import date, timedelta
 import re
 
 from ..kernel.ledger import digest
-from .portrait_names import UNCERTAIN, KIN, SOCIAL, DROP
+from .portrait_names import UNCERTAIN, KIN, SOCIAL, DROP, SPECULATION
 
 # 移植 v0.12.1 reldate 的陈述日锚点、周一周首和相对日算法。保留日期精度，正文不改写。
 DAYS = {
@@ -94,6 +94,9 @@ INVERSE = {
     "哥哥": "弟妹",
     "妻子": "配偶",
     "丈夫": "配偶",
+    "老公": "配偶",
+    "老婆": "配偶",
+    "太太": "配偶",
 }
 SELF = {"speaker.user": "我（原话中的讲述者）", "speaker.ai": "灵枢"}
 
@@ -257,7 +260,7 @@ def pieces(paper):
     # 同一原件可以记下几件彼此独立的经历。新句明确另有人物时，不把他们视作同场。
     clauses = []
     for part in parts:
-        for i, sentence in enumerate(re.split(r"(?<=[。；;！!\\n])", part)):
+        for i, sentence in enumerate(re.split(r"(?<=[。；;！!\n])", part)):
             if not sentence.strip():
                 continue
             if (
@@ -324,9 +327,13 @@ def edges(line, names):
     子功能：分开身份、正式关系、共同经历、单向承认与结束。不适用条件：不从评价、转述、共同出现、否定或计划建立关系。
     """
     for phrase in re.split(r"[，,。；;！!\n]", line):
-        if DROP.search(phrase) or re.search(
-            r"认为|觉得|据说|听说|推断|判断|假如|可能|似乎|也许|好像|欣赏|希望|计划|准备|打算|将要|将会|从未|不是|并非|没有|还没|猜|尚未|预计|未曾|转述|想成为|要成为",
-            phrase,
+        if (
+            DROP.search(phrase)
+            or SPECULATION.search(phrase)
+            or re.search(
+                r"认为|觉得|据说|听说|推断|判断|假如|可能|似乎|也许|好像|欣赏|希望|计划|准备|打算|将要|将会|从未|不是|并非|没有|还没|猜|尚未|预计|未曾|转述|想成为|要成为",
+                phrase,
+            )
         ):
             continue
         present = sorted(
@@ -343,7 +350,7 @@ def edges(line, names):
             continue
         if len(present) == 1:
             pos, word, a = present[0]
-            pre, after = phrase[:pos], phrase[pos + len(word) :]
+            pre, after = phrase[:pos].rstrip(), phrase[pos + len(word) :].lstrip()
             end = CLOSE.search(phrase)
             m = re.match(
                 r"(?:现在|一直|以前|曾经)?(?:是|成了|成为了?)(我|灵枢)(?:的)?("
@@ -351,8 +358,34 @@ def edges(line, names):
                 + r")",
                 after,
             )
-            other = re.search(r"(我|灵枢)(?:的)?(" + SOCIAL + r")(?:叫|是|的)?$", pre)
+            other = re.search(
+                r"(我|灵枢)(?:的|有(?:一)?[位个名])?("
+                + SOCIAL
+                + r")(?:叫|是|的|名叫)?$",
+                pre,
+            )
+            if m and re.match(r"的|[\u4e00-\u9fff]{2,4}的", after[m.end() :]):
+                m = None
             x = m or other
+            pair = re.search(r"(我|灵枢)(?:和|与|跟|、)$", pre)
+            other_way = re.match(r"(?:和|与|跟|、)(我|灵枢)", after)
+            if pair or other_way:
+                speaker = (pair or other_way)[1]
+                tail = after[other_way.end() :] if other_way else after
+                together = PAIR.match(tail)
+                if (
+                    together
+                    and together[1] not in INVERSE
+                    and not re.fullmatch(KIN, together[1])
+                ):
+                    yield (
+                        a,
+                        "speaker.ai" if speaker == "灵枢" else "speaker.user",
+                        together[1],
+                        True,
+                        False,
+                    )
+                    continue
             if x:
                 yield (
                     a,
@@ -363,10 +396,16 @@ def edges(line, names):
                 )
             elif (
                 re.fullmatch(KIN, word)
-                and word not in ("导师", "我爸", "我妈")
+                and word != "导师"
                 and not pre.endswith(("的", "他", "她"))
             ):
-                yield a, "speaker.user", word, False, False
+                yield (
+                    a,
+                    "speaker.user",
+                    {"我妈": "妈妈", "我爸": "爸爸"}.get(word, word),
+                    False,
+                    False,
+                )
             elif end and "我" in phrase:
                 yield a, "speaker.user", end[1].removesuffix("关系"), True, True
             elif (

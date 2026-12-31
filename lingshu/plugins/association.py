@@ -242,7 +242,17 @@ def contacts(rows):
         current=row["contact"]
         original=row["title"]+"\n"+row["content"]
         fragment=current["excerpt"]
-        if not fragment or fragment not in row["content"] or _withheld(_clean(original)) or _withheld(_clean(canonical(current))) or any(unicodedata.category(c)=="Cf" for c in original):
+        # 人物编号由本机生成，不进入节选。连续数字可能和电话号码同形。
+        # 姓名、角色等语义仍逐一受保护，原件全文（含标题）也必须单独核对。
+        visible = dict(current, people=[
+            {key: value for key, value in person.items() if key != "id"}
+            for person in current["people"]
+        ])
+        if (
+            not fragment or fragment not in row["content"]
+            or _withheld(_clean(original)) or _withheld(_clean(canonical(visible)))
+            or any(unicodedata.category(c)=="Cf" for c in original)
+        ):
             continue
         item={k:row[k] for k in ("id","part","occurred","saved_by","use")}
         item.update(title="、".join(p["name"] for p in current["people"])+" · 原件节选",

@@ -17,6 +17,9 @@ from .portrait_names import (
     Mention,
     find_names,
     identity_cues,
+    narrative,
+    family_aliases,
+    namesakes,
 )
 from .work_sharing import secondary
 from .portrait_projection import Journal, token
@@ -89,12 +92,12 @@ def papers(d, scanner=None, eligible=None):
         n = row.note
         if eligible is not None and n.id not in eligible:
             continue
-        body = n.body
+        body = narrative(n.body, n.title)
         route = d.assigned[root]
         scope = route.sid if route.area == "session" else ""
         hints = d.book.get("contact_hints", n.id) or {}
         names = scanner(n) if scanner else find_names(body, n.tags)
-        by_start = {m.start: m for m in names}
+        by_start = {m.start: m for m in names if body[m.start : m.end] == m.name}
         for label in hints:
             if label in body and not DROP.search(body):
                 i = body.index(label)
@@ -114,7 +117,7 @@ def explicit_aliases(paper):
     """功能名：识别同一原文明确说明的姓名与别名。适用条件：两个相邻的称呼。
     子功能：核对「就是」「大家都叫」等原话及指向。不适用条件：同事、亲属、假设、同名或否定不能据此合并。
     """
-    aliases = {}
+    aliases = family_aliases(paper.text, paper.names)
     for left, right in zip(paper.names, paper.names[1:]):
         before = paper.text[max(left.start - 8, 0) : left.start]
         between = paper.text[left.end : right.start]
@@ -227,6 +230,7 @@ class Portraits:
             for word, k in paper.participants.items():
                 if k not in self.cards:
                     paper.uncertain.add(word)
+            repeated = namesakes(paper.text, paper.names) if paper.uncertain else set()
             for word in sorted(paper.uncertain):
                 self.loose.append(
                     dict(
@@ -234,8 +238,11 @@ class Portraits:
                         id=paper.note.id,
                         title=paper.note.title,
                         assignable=not paper.scope
+                        and word not in repeated
                         and word in {m.name for m in paper.names},
-                        reason="需要核对人物"
+                        reason="同一条记忆写到多位同名人物，请先从原件区分"
+                        if word in repeated
+                        else "需要核对人物"
                         if self.labels[word] & self.cards.keys()
                         else "暂留线索",
                     )
@@ -259,10 +266,13 @@ class Portraits:
         aliases = explicit_aliases(paper)
         body = paper.text
         canonical = {}
+        seen = {m.name for m in paper.names}
+        repeated = namesakes(body, paper.names)
+        paper.uncertain.update(repeated)
         for mention in paper.names:
             raw = mention.name
             label = aliases.get(raw, raw)
-            if label in canonical:
+            if label in canonical or raw in repeated or label in repeated:
                 continue
             marker, why = identity_cues(body, label)
             if not why and label != raw:
@@ -350,7 +360,7 @@ class Portraits:
                     self.labels[a].add(selected.id)
             track(selected, paper, label, why)
         for alias, label in aliases.items():
-            if label in canonical:
+            if alias in seen and label in canonical:
                 paper.participants[alias] = canonical[label].id
         if len(set(paper.participants.values())) > 1 and re.search(
             r"(?:^|[，,。])(?:他|她|对方)(?!们)", body
