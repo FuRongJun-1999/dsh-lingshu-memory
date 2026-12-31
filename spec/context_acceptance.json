@@ -468,6 +468,7 @@
     "tests/test_product_boundary.py": "e571bef8c73a1b6ece26cf8e434adad22c625a1244da311a5b06c7e0a4cead71",
     "tests/test_production_gate_line.py": "7bee9a327726c440ce9703c53a09c13d086254f48af8474f2e0bed2a64595d0b",
     "tests/test_project_recall.py": "df7f73c306ef5eba5f62217b5952f923f0bcba647d4df0873aa4bd74e1b28004",
+    "tests/test_protection_archive.py": "88567b016d77a5755184f3c7c1511932a297b015a865819e564bc2b554acf822",
     "tests/test_public_candidates.py": "0f3534b225da69ee47fd935df0d6ae87e19ba203159507fa54d74d376ccbb3d2",
     "tests/test_recall_cues.py": "f0ee5a54e7de965efcaa3382cab60f56c9f5a5410b4b3c66427baccbbfa6c5b1",
     "tests/test_reconstruction.py": "2e40fb01cda450b018e64149c2fad98b5d3773d2071087da1b4a78433d86c4e4",
