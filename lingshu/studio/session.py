@@ -1312,6 +1312,9 @@ class Session:
             learned = learn(view)
             followups = {"entries": [], "skills": []}
         cards=[_card(r,view,review,readable) for r in reversed(view.history)]
+        contact_count = None
+        if current and self.persona and not self.paused and "contacts" in self.enabled:
+            contact_count = len(self.persona.local("directory", {"kind":"people","limit":"local"})["items"])
         if self.persona is not None and cards:
             assignments=self.persona.local("work_index",dict(head=view.head))
             current_info = self.persona.desk_search(view)[0] if current else {}
@@ -1322,6 +1325,7 @@ class Session:
         return {
             # 即使生成首页期间跨过午夜，页面时钟与快照仍使用同一次取时。
             **self.summary(instant=now),
+            **({"contact_count": contact_count} if contact_count is not None else {}),
             "heat": self._heat_status(view) if current else None,
             "has_work": current
             and any(

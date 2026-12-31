@@ -8,7 +8,7 @@ import { mountProfile, profileHint } from './profile.js';
 import { personCodes, personLabel } from './person-labels.js';
 
 export const personaPages = {
-  persona: ['首页', 'home'], directory: ['人格管理', 'contacts'], profile: ['当前人格', 'heart'], people: ['人物', 'contacts'], tasks: ['任务', 'target'], matters: ['事项', 'atlas'], inbox: ['待我批准', 'check'], identities: ['工作身份', 'working'], connect: ['连接 AI', 'plugin'],
+  persona: ['首页', 'home'], directory: ['人格管理', 'contacts'], profile: ['当前人格', 'heart'], tasks: ['任务', 'target'], matters: ['事项', 'atlas'], inbox: ['待我批准', 'check'], identities: ['工作身份', 'working'], connect: ['连接 AI', 'plugin'],
 };
 /** 功能名：暂停后供持有人核对原件。适用条件：当前配置已确认暂停。
  * 子功能：只在主动请求后按页显示正文和申请。可恢复、断开或查看其他工作台。不适用条件：不提供编辑、批准或分享。 */
@@ -963,7 +963,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
   if (page === 'connect') return connect(root, request, notice, active, load);
   if (page === 'matters') return mountMatters(root, request, notice, active);
   if (page === 'tasks') return mountTasks(root, request, notice, active);
-  if (page === 'people') return mountPeople(root, request, notice, active);
+  if (page === 'contacts') return mountPeople(root, request, notice, active);
   if (page === 'directory') return mountDirectory(root, request, active, load);
   if (page === 'profile') return mountProfile(root, request, notice, active);
   const state = await request('dashboard');

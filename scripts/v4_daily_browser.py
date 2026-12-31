@@ -423,13 +423,14 @@ def exercise(args, browser, folder, width, *, refresh_only=False, plan_only=Fals
             latest = call("memory_status", conversation=who, receipt=new_card["id"])["receipt"]
             expect(links).to_have_attribute("data-id", latest["person_id"])
         visit("contacts")
-        expect(page.locator("#rail [data-id=contacts] span")).to_have_text("0")
-        expect(page.locator("#main")).to_contain_text("人物卡不计入记录数")
+        expect(page.locator("#rail [data-id=contacts] span")).to_have_text("5")
+        expect(page.locator("[data-pc-list] [data-pc-person]")).to_have_count(5)
+        expect(page.locator("#rail [data-id=people]")).to_have_count(0)
         page.get_by_role("button", name="打开关系网", exact=True).click()
         expect(selection.locator("option")).to_have_count(5)
         assert set(selection.locator("option").evaluate_all("options => options.map(o => o.value)")) == (
             ids | {latest["person_id"]})
-        print("PASS", width, "#1178 contacts count zero, five approved cards accessible in the network")
+        print("PASS", width, "#1178 five contacts match five approved cards in the network")
         assert not errors, errors
         print(f"PASS {width} #308 date hints, manual confirmation, pause and resume via DSH")
         print(f"PASS {width} #1179 live removal, preserve edits, approve corrected once, #1178 person page and contacts")

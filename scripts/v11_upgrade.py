@@ -186,7 +186,7 @@ def browser(url, active):
             pg.locator("[data-tk-dates] summary").click()
             for date in ("2032-03-05", "2032-03-07"):
                 expect(pg.locator("[data-tk-dates]")).to_contain_text(date)
-            pg.locator("#rail [data-id=people]").click()
+            pg.locator("#rail [data-id=contacts]").click()
             expect(pg.locator("[data-pc-list] [data-pc-person]")).to_have_count(2)
             assert not errors, errors
         finally:

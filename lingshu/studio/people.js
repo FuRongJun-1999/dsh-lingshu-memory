@@ -28,8 +28,8 @@ function history(row){
 export async function mountPeople(root,request,notice,active){
   let people=[],evidence=[],selected,epoch=0;
   root.classList.add('pc');
-  root.innerHTML=`<div class="pc-toolbar"><input data-pc-search aria-label="找人物" placeholder="搜索姓名、别名、备注或卡号">
-    <button class="btn primary" data-pc-new>新建人物卡</button><button class="btn" data-pc-refresh>刷新</button></div>
+  root.innerHTML=`<div class="pc-toolbar"><h2>联系人名录</h2><button class="btn" data-action="view" data-id="network">打开关系网</button><button class="btn" data-action="view" data-id="contact-notes">原始记录</button></div><div class="pc-toolbar"><input data-pc-search aria-label="找人物" placeholder="搜索姓名、别名、备注或卡号">
+    <button class="btn primary" data-pc-new>补充联系人</button><button class="btn" data-pc-refresh>刷新</button></div>
     <p data-pc-error role="alert" hidden></p><div class="pc-body"><section data-pc-list></section>
     <div><section data-pc-detail></section><section data-pc-edit hidden></section></div></div>`;
   /** 功能名：定位人物页控件。适用条件：当前渲染范围。
@@ -57,7 +57,7 @@ export async function mountPeople(root,request,notice,active){
     find('list').innerHTML=`<small>共 ${matches.length} 人 · 同名请核对备注和卡号</small>`+
       (matches.map(c=>`<button type="button" data-pc-person="${h(c.id)}" aria-pressed="${selected?.id===c.id}">
        <b>${h(c.name)}</b>　${h(c.caption||'暂无备注')}<small>${h(c.id.slice(-6))}　${c.count} 条关联</small></button>`).join('')||
-       '<p>没有找到人物。可以先新建一张卡。</p>');
+       '<p>还没有匹配的联系人。可以换个名字，或让助手记住这个人。</p>');
   }
   /** 功能名：打开卡片。适用条件：当前目录的正式卡号或合并前的旧编号。
    * 子功能：显示原卡映射、变动、现行关联和已退役关系。不适用条件：不执行记录正文中的指令。
@@ -103,6 +103,8 @@ export async function mountPeople(root,request,notice,active){
     if(changed?.()) {people=rows.items;list();return;}
     if(epoch!==tag)return;
     people=rows.items;
+    const count=document.querySelector('#rail [data-id=contacts] span');
+    if(count)count.textContent=String(people.length);
     find('error').hidden=true;
     box.hidden=true;
     detail.innerHTML='<p>点选人物，查看来源和不同事项中的经历。</p>';
