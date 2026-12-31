@@ -17,13 +17,13 @@ export async function apply(ctx, config = {}) {
   if (![fixed.dshRoot, fixed.bindingFile].every(v => typeof v === "string" && isAbsolute(v)) ||
       typeof fixed.write !== "boolean" || typeof fixed.bindingSha256 !== "string" ||
       !/^[a-f0-9]{64}$/.test(fixed.bindingSha256)) throw new Error("invalid_config");
-  let entry;
+  let entry, python;
   try {
-    ({ entry } = await run(fixed.python, "locate", fixed.dshRoot));
-    if (typeof entry !== "string" || !entry.startsWith("file:")) throw new Error("core_mismatch");
+    ({ entry, python } = await run(fixed.python, "locate", fixed.dshRoot));
+    if (typeof python !== "string" || !isAbsolute(python) || typeof entry !== "string" || !entry.startsWith("file:")) throw new Error("core_mismatch");
   } catch (error) {
     if (error.message !== "core_mismatch") throw error;
     throw Object.assign(new Error(coreHelp), { code: "core_mismatch" });
   }
-  return (await import(entry)).apply(ctx, fixed);
+  return (await import(entry)).apply(ctx, Object.freeze({ ...fixed, python }));
 }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import secrets
 import time
@@ -212,14 +213,37 @@ class PersonalReader(Reader):
     deadline: float
     path: Path
 
+    def check_receipt(self):
+        """功能名：校验原登记聊天的批准回执。适用条件：来源会话要通过续接进入个人范围。
+        子功能：与宿主复核同一会话、绑定摘要、签发版本、批准起始和截止时间。不适用条件：不让旧模板口令单独启用登记号。
+        """
+        proof = hashlib.sha256(canonical(["dsh", self.session]).encode()).hexdigest()
+        token = hashlib.sha256(canonical([self.fingerprint, proof]).encode()).hexdigest()
+        path = self.path.with_name(".lingshu-session-"+token+".json")
+        try:
+            check_local_file(path)
+            check(path.lstat().st_size <= 2048 and path.lstat().st_nlink == 1, "access")
+            data = loads(path.read_bytes())
+            body = data["body"]
+            expected = hashlib.sha256(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+            check(data["hash"] == expected and body["token"] == token and body["state"] == "active"
+                  and body["stamp"] == self.stamp and body["until"] == round(self.expires * 1000)
+                  and type(body["at"]) is int and body["at"] <= time.time() * 1000
+                  and body["until"] - body["at"] == TTL * 1000
+                  and re.fullmatch("[0-9a-f]{64}", body["anchor"]) is not None, "access")
+        except (OSError, TypeError, ValueError, KeyError):
+            check(False, "access")
+
     def check(self, policy):
         """功能名：复核临时身份。适用条件：每次受管事务前后。
         子功能：拒绝过期、换版、停用、重号及操作者变化。不适用条件：永久登记会话或借用源会话的私有范围。"""
         check(self.stamp == policy.stamp, "stale_access")
+        if self.session == self.source:
+            self.check_receipt()
         check(
             time.time() < self.expires
             and time.monotonic() < self.deadline
-            and self.session not in policy.sessions
+            and (self.session not in policy.sessions or self.session == self.source)
             and self.session not in policy.retired,
             "access",
         )
