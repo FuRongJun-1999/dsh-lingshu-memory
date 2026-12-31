@@ -587,10 +587,10 @@ def _directory(engine, handle, params):
     elif params.get("kind")=="review":
         result=work_review.review(directory,params)
     elif params.get("kind")=="people" or who is None and params=={"kind":"portrait_map"}:
-        from .plugins.portraits import Portraits
+        from .plugins.portraits import for_query
         people=work_people.People(directory,archived=params.get("include_archived") is True)
         scan=portrait_index.Scan(engine.store, portrait_names)
-        portraits=Portraits(people,scanner=scan)
+        portraits=for_query(people,scan,params)
         if params["kind"]=="portrait_map":
             from .plugins.portrait_graph import snapshot
             result=snapshot(portraits)
@@ -774,7 +774,7 @@ class Persona:
             return False
         return not (since and active["at"] and since < int(datetime.fromisoformat(active["at"]).timestamp()*1000))
 
-    def context(self):
+    def context(self, *, contact_report=None):
         """功能名：生成当前实例给助手的说明及近期索引。适用条件：本机客户端握手或刷新。
         子功能：交付固定价值观、人类确认的人格和受限的资料计数，另备可查编号。暂停时只交付当前已确认人格，不读取记忆索引。
         不适用条件：系统提示词中不拼接原件、用户标题、任务描述、他人发言或未经确认的建议。
@@ -798,6 +798,8 @@ class Persona:
                 now=datetime.now(UTC)
                 assigned=routes(self.store,self.store.read())
                 view,allowed=self._references(book=book,now=now,assigned=assigned)
+                if contact_report is not None:
+                    self._contact_result(*contact_report, snapshot=(view,assigned,book))
                 directory=Directory(view,assigned,Context("","","","shared"),book)
                 agenda=work_tasks.Agenda(directory,now)
                 with catalog(self.store) as db:
@@ -923,7 +925,7 @@ class Persona:
             with catalog(self.store) as db:
                 check(not contains_handle(db,canonical(details),current=handle),"private_value")
         request=lookup_check.asked(data.get("query"),details)
-        first=self._search(handle,data,cue=None if request else data.get("query"))
+        first=self._search(handle,data) if request else self._search(handle,data,cue=data.get("query"))
         if not request or "limit" in data or data.get("channel")=="derived":
             return first
 
@@ -983,7 +985,7 @@ class Persona:
                 return dict(status="silent", items=[])
         request=lookup_check.asked(data["cue"])
         rows = self._search(handle, dict(query=phrase, channel="raw", limit=12, budget=24576),
-                            common_only=handle is None, automatic=True,cue=data["cue"] if contact and not request else None)["items"]
+                            common_only=handle is None, automatic=True, **({"cue":data["cue"]} if contact and not request else {}))["items"]
         if any("contact" in row for row in rows):
             return association.contacts(rows)
         if not clues:
@@ -1100,8 +1102,7 @@ class Persona:
                 self._work_scene(who.sid, source, save=True)
             result=self._dispatch(tool, dict(args, conversation=handle), prior=prior)
             if tool=="memory_status":
-                self._contact_result(result,args,who)
-                ctx=self.context()
+                ctx=self.context(contact_report=(result,args,who))
                 result["persona_version"]=ctx["version"]
                 if not args:
                     result["work_role"]=self._work_scene(who.sid, source)
@@ -1109,7 +1110,7 @@ class Persona:
                     result["attention"]=ctx.get("attention",{})
             return result
 
-    def _contact_result(self, result, data, who):
+    def _contact_result(self, result, data, who, *, snapshot=None):
         """功能名：返回整理情况。适用条件：数据已提交或只读检查当前状态。
         子功能：限定当前可用原件，区分待批、暂留、成功、延后和已失效。不适用条件：整理失败不影响原件保存，不回显其他会话的个人资料。
         """
@@ -1130,17 +1131,23 @@ class Persona:
                     target["organization"]=dict(status="pending",hint="尚未生效。只需批准最终原件一次。")
                 return result
             from .plugins.portraits import Portraits
-            self._sync()
-            now=datetime.now(UTC)
-            view=self.engine.snapshot(Horizon(now,now))
-            with catalog(self.store) as db:
-                book=Versions.read(db)
-            scope=Directory(view,routes(self.store,self.store.read()),who,book,cross=False)
+            if snapshot is None:
+                self._sync()
+                now=datetime.now(UTC)
+                view=self.engine.snapshot(Horizon(now,now))
+                with catalog(self.store) as db:
+                    book=Versions.read(db)
+                assigned=routes(self.store,self.store.read())
+            else:
+                view,assigned,book=snapshot
+            scope=Directory(view,assigned,who,book,cross=False)
             scan=portrait_index.Scan(self.store, portrait_names)
             index=Portraits(work_people.People(scope),scanner=scan)
             if summary:
                 if scan.total or index.cards:
                     result["contacts"]=dict(count=len(index.cards),clues=len(index.loose),**scan.progress())
+                    if self._contact_failed and result["contacts"]["pending"]:
+                        result["contacts"].update(retry=True,hint="原件仍可查看，部分联系人资料尚在整理。")
                 return result
             rid=target["id"]
             links=[s.id for s in index.cards.values() if any(p.note.id==rid for p in s.papers)]
@@ -1151,7 +1158,9 @@ class Persona:
                 if self._contact_failed:
                     target["organization"].update(retry=True,hint="原件已保存，联系人索引稍后重试。")
         except portrait_index.FAILURES:
-            if not summary:
+            if summary:
+                result["contacts"]=dict(retry=True,hint="暂时无法核对联系人进度。原件不受影响。")
+            else:
                 target["organization"]=dict(status="retry",hint="原件已保存。整理暂未完成，请稍后查联系人，无需重复保存。")
         return result
 

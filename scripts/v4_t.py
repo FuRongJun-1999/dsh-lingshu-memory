@@ -117,8 +117,33 @@ def t2(owner, send):
         for x in send("recall", kind="people", query="王老师")["clues"]
     )
     assert any("他" in x["name"] for x in send("recall", kind="people")["clues"])
+    add("公司采购负责人答应周五送来样品。")
+    (boss,) = who("公司采购负责人")
+    add("公司采购负责人就是王敏。")
+    assert who("王敏")[0]["id"] == boss["id"]
+    assert who("公司采购负责人")[0]["id"] == boss["id"]
+    add("招聘部门经理，所有项目负责人都要参加。")
+    assert not who("部门经理") and not who("项目负责人")
+    add("我的导师答应看论文。")
+    assert len(who("导师")) == 1
+    add("请记住丁宁。丁宁正在上海开会。何平是我的同事，住在北京。", matter="上海例会")
+    graph = owner.local("directory", dict(kind="portrait_map"))
+    ids = {r["name"]: r["id"] for r in graph["nodes"]}
+    assert not any(
+        {ids["丁宁"], ids["何平"]} <= set(r["people"]) for r in graph["events"]
+    )
+    add("我的大学同学苏琳负责美术。", matter="甲展")
+    add("我的大学同学苏琳喜欢花卉。", matter="乙展")
+    (common,) = who("苏琳")
+    assert common["count"] == 2
+    for matter, omit in (("甲展", "花卉"), ("乙展", "美术")):
+        (match,) = who("苏琳", matter=matter)
+        assert match["id"] == common["id"] and match["count"] == 1
+        data = send("recall", kind="people", matter=matter, target=match["id"])
+        assert len(data["items"]) == 1 and omit not in str(data)
+        assert data["organizing"]["total"] == 1, data
     print(
-        "PASS T2 duplicate, explicit continuity, exact alias, 2 namesakes, private scope, ambiguous pronoun"
+        "PASS T2 roles without names, scope by matter, separate events, duplicate, explicit continuity, exact alias, 2 namesakes, private scope, ambiguous pronoun"
     )
 
 
@@ -189,8 +214,22 @@ def t3(owner, send):
     }, links
     add("请记住陈明和郑华，我认为陈明和郑华是好朋友。")
     assert not entries("陈明", "relation")
+    add("十年前我的老师陈娟在成都工作。")
+    back = entries("陈娟", "experience")[0]
+    from datetime import datetime
+
+    assert back["when"] == str(
+        datetime.fromisoformat(back["at"]).astimezone().year - 10
+    )
+    assert back["time_label"] == "十年前"
+    add("请记住魏安和林琴，魏安说林琴是自己的朋友。")
+    (oneway,) = entries("魏安", "relation")
+    assert oneway["left_label"] == "林琴" and oneway["right_label"] == "魏安"
+    assert not oneway["symmetric"]
+    add("请记住徐静，她尚未完成验收。")
+    assert entries("徐静", "experience")[0]["state"] != "已完成"
     print(
-        "PASS T3 named sources, 3 roles / event, 3 stages, 3 perspectives, dated places, parent, teacher, collaboration ended, subjective excluded"
+        "PASS T3 past decade, directional recognition, incomplete, named sources, 3 roles / event, 3 stages, 3 perspectives, dated places, parent, teacher, collaboration ended, subjective excluded"
     )
 
 
@@ -510,6 +549,16 @@ def t6(owner, send):
 
     with screen(owner) as page:
         loc = page.locator
+
+        def capture(name):
+            """功能名：按需留存操作图。适用条件：测试者提供合成样例截图目录。子功能：保留当前工作台的可见区域。不适用条件：不接触真实资料。"""
+            folder = os.getenv("LINGSHU_T_SCREENSHOTS")
+            if folder:
+                Path(folder).mkdir(parents=True, exist_ok=True)
+                page.screenshot(
+                    path=Path(folder) / (name + ".png"), animations="disabled"
+                )
+
         loc("#rail [data-id=contacts]").click()
         expect(loc("[data-pc-list]")).to_contain_text("还没有")
         loc("[data-pc-map]").click()
@@ -527,12 +576,16 @@ def t6(owner, send):
         expect(loc("[data-pc-list] [data-pc-person]")).to_have_count(3, timeout=12000)
         graph = owner.local("directory", dict(kind="portrait_map"))
         names = {n["name"]: n["id"] for n in graph["nodes"]}
+        assert len(graph["events"]) == 2 and all(
+            len(x["people"]) >= 2 for x in graph["events"]
+        ), graph["events"]
         assert len(graph["links"]) == 2 and {"朋友", "协作"} == {
             v["label"] for v in graph["links"]
         }, graph
         a, b, c = [names[i] for i in ("张伟", "李明", "王华")]
         loc(f'[data-pc-list] [data-pc-person="{a}"]').click()
         expect(loc("[data-pc-detail]")).to_contain_text("负责后端")
+        capture("contacts")
         for kind, sample in [
             ("commitment", "周五"),
             ("opinion", "细心"),
@@ -550,6 +603,7 @@ def t6(owner, send):
         loc("[data-cg-at]").fill("2026-03-01")
         loc("[data-cg-more]").click()
         expect(loc(".cg-svg g")).to_have_count(3)
+        capture("connections")
         loc("[data-cg-less]").click()
         expect(loc(".cg-svg g")).to_have_count(2)
         loc("[data-cg-goal]").select_option(c)
@@ -575,9 +629,11 @@ def t6(owner, send):
         loc("[data-cg-place]").fill("上海")
         expect(loc("[data-cg-entry]")).to_have_count(1)
         expect(loc("[data-cg-entry]")).to_contain_text("负责测试")
+        capture("events")
         page.set_viewport_size(dict(width=390, height=844))
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
         expect(loc("#rail")).not_to_be_in_viewport()
+        capture("events-390")
         add("沈青是我的同事。")
         expect(loc("[data-cg-center] option")).to_have_count(6, timeout=11000)
         expect(loc("[data-cg-place]")).to_have_value("上海")
@@ -606,8 +662,22 @@ def t6(owner, send):
             "负责后端" in r["statement"]
             for r in send("recall", kind="people", target=a)["items"][0]["entries"]
         )
+        for caption in ("舞台", "展台"):
+            created = send(
+                "remember",
+                part="person",
+                name="艺术节联络人" + "陈" * 39,
+                caption=caption,
+            )
+            assert created["status"] == "saved", created
+        loc("[data-pc-search]").fill("艺术节联络人")
+        expect(loc("[data-pc-list] [data-pc-person]")).to_have_count(2, timeout=11000)
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+        loc("[data-pc-map]").click()
+        expect(loc("[data-cg-center] option")).to_have_count(9, timeout=11000)
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
     print(
-        "PASS T6 0 / 3 / 5, 2 hops no transitive link, partial history, dates, type, matter, Shanghai, sources, 390px, input, approved source correction"
+        "PASS T6 long namesakes, 0 / 3 / 5, 2 hops no transitive link, partial history, dates, type, matter, Shanghai, sources, 390px, input, approved source correction"
     )
 
 

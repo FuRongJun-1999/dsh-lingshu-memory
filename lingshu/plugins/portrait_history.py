@@ -23,7 +23,7 @@ DAYS = {
     "大后天": 3,
 }
 DATES = re.compile(
-    r"(?<!\d)(?:[12]\d{3}[-年/]\d{1,2}[-月/]\d{1,2}[日号]?|[12]\d{3}年(?:\d{1,2}月)?|\d{1,2}月\d{1,2}[日号]|[上下本这](?:周|星期)[一二三四五六日天]|大?[前后]天|[昨明今][天日]|[上下]个?月|去年|今年|明年|大学期间|小时候|几年前|前些年|最近|[上下]周|周[一二三四五六日天])"
+    r"(?<!\d)(?:[12]\d{3}[-年/]\d{1,2}[-月/]\d{1,2}[日号]?|[12]\d{3}年(?:\d{1,2}月)?|\d{1,2}月\d{1,2}[日号]|[上下本这](?:周|星期)[一二三四五六日天]|大?[前后]天|[昨明今][天日]|[上下]个?月|去年|今年|明年|大学期间|小时候|(?:\d{1,2}|[一二两三四五六七八九十]{1,3})年前|几年前|前些年|最近|[上下]周|周[一二三四五六日天])"
 )
 PLACE = re.compile(
     r"(?:居住在|工作地点(?:是|在)|调到|搬到|移居|迁往|出差到|定在|改到|住在|去|在|到|从|前往)([\u4e00-\u9fffA-Za-z]{2,12}?)(?=讨论|谈|参加|举行|开会|工作|办公|负责|一起|上班|生活|居住|创业|见面|集合|碰面|搬|吃饭|学习|认识|上学|开|读书|[，,。；;！!\s]|$)"
@@ -52,11 +52,14 @@ STATES = (
     ("已约定", r"答应|承诺|说好|保证|约定|约好|确认参加|商定"),
     ("提议", r"建议|提议|提出"),
     ("已邀请", r"邀请|邀约"),
-    ("已计划", r"打算|计划|准备|预计|将于|下周|明天|将要|拟于"),
+    (
+        "已计划",
+        r"打算|计划|准备|预计|将于|下周|明天|将要|拟于|将完成|想要|希望|争取|预期|要完成|应完成|需要完成|待完成|拟完成|有望|即将",
+    ),
     ("进行中", r"正在|进行中|开始|着手"),
     (
         "已完成",
-        r"完成|实际参加|已经举行|如期|办完|搞定|已交付|交付了|最终|解决了|结束了",
+        r"完成|实际参加|已经举行|如期(?:参加|举行|举办|交付|抵达)|办完|搞定|已交付|交付了|解决了|结束了",
     ),
 )
 ACTIONS = re.compile(
@@ -112,6 +115,26 @@ def stated_day(note):
     return note.occurred.astimezone().date()
 
 
+def past_year(raw):
+    """功能名：解读确切相对年份。适用条件：带有明确年数的历史叙述。
+    子功能：识别阿拉伯数字和百年内常用中文年数。不适用条件：不估算“几年前”或“十多年前”。
+    """
+    digits = "零一二三四五六七八九"
+    m = re.fullmatch(
+        r"([1-9][0-9]?|[一二三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])年前",
+        raw,
+    )
+    if not m:
+        return None
+    number = m[1].replace("两", "二")
+    if number.isdigit():
+        return int(number)
+    if "十" not in number:
+        return digits.index(number)
+    tens, ones = number.split("十")
+    return 10 * digits.index(tens or "一") + digits.index(ones or "零")
+
+
 def occurrence(note, text):
     """功能名：保留事件发生日期及原话精度。适用条件：单个事件片段。
     子功能：解析完整日期、相对日、相对月份和周，年、月与模糊词不补零日。不适用条件：不猜不合法日期和无锚点的星期。
@@ -126,6 +149,9 @@ def occurrence(note, text):
         )
     raw = m[0]
     try:
+        years = past_year(raw)
+        if years and years < base.year:
+            return f"{base.year - years:04}", raw
         if raw in DAYS:
             return (base + timedelta(days=DAYS[raw])).isoformat(), raw
         if raw in ("去年", "今年", "明年"):
@@ -202,8 +228,16 @@ def phase(text):
     """功能名：区分计划和实际进展。适用条件：一次事件陈述。
     子功能：核对否定、取消、变动和完成语气，返回原话支持的状态。不适用条件：不代替正式计划的人工验收。
     """
+    if re.search(r"不确定|如果|可能|打算取消|是否|不一定", text):
+        return "待核对"
     if re.search(
-        r"没(?:有)?(?:取消|完成|延期|答应)|未完成|不确定|如果|可能|打算取消|并未", text
+        r"(?:还没(?:有)?|尚未|未能|未|无法|不能|没能|并未|没有)(?:如期)?(?:完成|解决|交付|办完|送达|结清)",
+        text,
+    ):
+        return "未完成"
+    if re.search(
+        r"没(?:有)?(?:取消|完成|延期|答应)|并未|还没|尚未|未能|没有如期|没能",
+        text,
     ):
         return "待核对"
     for state, pattern in STATES:
@@ -220,8 +254,23 @@ def pieces(paper):
         r"(?<=[，,。；;！\n])\s*(?=(?:在)?(?:[12]\d{3}(?:年|[-/])|[前昨明今后]天|后来|去年|今年|第二天|次日|大学期间|小时候))",
         paper.text,
     )
+    # 同一原件可以记下几件彼此独立的经历。新句明确另有人物时，不把他们视作同场。
+    clauses = []
+    for part in parts:
+        for i, sentence in enumerate(re.split(r"(?<=[。；;！!\\n])", part)):
+            if not sentence.strip():
+                continue
+            if (
+                i
+                and clauses
+                and not any(name in sentence for name in paper.participants)
+                and not DROP.search(sentence)
+            ):
+                clauses[-1] += sentence
+            else:
+                clauses.append(sentence)
     ids = set(paper.participants.values())
-    for num, line in enumerate(parts):
+    for num, line in enumerate(clauses):
         if not line.strip() or DROP.search(line):
             continue
         present = {w: k for w, k in paper.participants.items() if w in line}
@@ -276,7 +325,7 @@ def edges(line, names):
     """
     for phrase in re.split(r"[，,。；;！!\n]", line):
         if DROP.search(phrase) or re.search(
-            r"认为|觉得|据说|听说|推断|判断|假如|可能|似乎|也许|好像|欣赏|希望|计划|准备|打算|将要|将会|从未|不是|并非|没有|还没|猜|尚未|预计|未曾|转述|(?:说|表示).+是|想成为|要成为",
+            r"认为|觉得|据说|听说|推断|判断|假如|可能|似乎|也许|好像|欣赏|希望|计划|准备|打算|将要|将会|从未|不是|并非|没有|还没|猜|尚未|预计|未曾|转述|想成为|要成为",
             phrase,
         ):
             continue
@@ -284,6 +333,13 @@ def edges(line, names):
             (phrase.find(w), w, k) for w, k in names.items() if w in phrase
         )
         if not present:
+            continue
+        asserted = re.search(r"(?:说|表示|声称).+是", phrase)
+        # 转述他人的说法不能推成事实。只有讲话者明确承认自己与对方的关系才保留方向。
+        if asserted and not (
+            len(present) == 2
+            and re.search(r"是(?:自己|他|她)的(?:" + SOCIAL + r")", phrase)
+        ):
             continue
         if len(present) == 1:
             pos, word, a = present[0]
@@ -338,7 +394,7 @@ def edges(line, names):
                 yield a, b, rel[1], True, False
             elif JOINT.search(after):
                 yield a, b, "协作", True, False
-        elif middle in ("称", "承认", "说") and (
+        elif middle in ("称", "承认", "说", "表示", "声称") and (
             rel := re.match(r"是(?:自己|他|她)的(" + SOCIAL + ")", after)
         ):
             yield b, a, rel[1], False, False
@@ -377,6 +433,34 @@ def _item(index, paper, num, kind, text, day, raw, expand):
     )
 
 
+def gathering(line, names, hints):
+    """功能名：核对同一事件的实际参与依据。适用条件：同一段原件出现多位联系人。
+    子功能：查明共同活动、同场参会或分别承担的具体分工。不适用条件：同句出现、单方看法、关系声明或转述不构成共同经历。
+    """
+    if re.search(
+        r"认为|觉得|推断|据说|听说|似乎|可能|猜测|好像|也许|假如|欣赏|不确定|并未参加|没有参加",
+        line,
+    ):
+        return False
+    roles = {
+        k
+        for word, k in names.items()
+        if hints.get(word, {}).get("role") and hints[word]["role"] in line
+    }
+    if len(roles) > 1:
+        return True
+    for phrase in re.split(r"[。；;！!\n]", line):
+        mentioned = {value for name, value in names.items() if name in phrase}
+        if len(mentioned) < 2:
+            continue
+        if JOINT.search(phrase) or re.search(
+            r"共同(?:参加|出席|参与)|(?:一起|一同|先后)(?:去|来|到|前往|吃|谈|逛|参|见|约|跑|看|做|办|学习|开会|处理|上课|排练)|讨论|会谈|参会|出席|会面|碰面|见面|聚会|聚餐|参加|参与|开会|相约|一起度过|共同经历|同场",
+            phrase,
+        ):
+            return True
+    return False
+
+
 def timeline(index, *, expand=None):
     """功能名：构造有来源的事件、资料与关系。适用条件：仅本次读取允许的人物和原件。
     子功能：按事件共享编号，细分角色和时间，将明确后续进展串联，按关系分别核对有效期。不适用条件：不创建推测关系或自动替用户完成任何任务。
@@ -384,129 +468,155 @@ def timeline(index, *, expand=None):
     output = defaultdict(list)
     active = defaultdict(list)
     series = {}
+    dated = []
     for paper in index.sources:
         for num, line, names in pieces(paper):
             day, raw = occurrence(paper.note, line)
-            members = sorted(set(names.values()) & index.cards.keys())
-            if not members:
-                continue
-            event = "event." + digest([paper.root, num])[:32]
-            status = phase(line)
-            place_name = place(line)
-            matter = index.d.placement(paper.root)["matter"]
-            key = (matter, paper.note.title, tuple(members))
-            if key not in series or not re.search(
-                r"上次|这次|原定|之前|延期|改期|改到|最终|如期|取消|反馈|事后|继续|随后|同一",
-                line,
-            ):
-                series[key] = event
-            people = [dict(person=k, name=index.cards[k].name) for k in members]
-            for k in members:
-                part, role = perspective(line, names, k)
-                if not part:
-                    continue
-                named = next((w for w, i in names.items() if i == k), None)
-                hint = paper.hints.get(named, {})
-                item = _item(index, paper, num, "experience", part, day, raw, expand)
-                item.update(
-                    person=k,
-                    event_id=event,
-                    series=series[key],
-                    participants=people,
-                    role=hint.get("role") or role or "原文提及",
-                    place=place_name,
-                    state=status,
-                    commitment=status in ("已约定", "已延期", "已取消")
-                    or paper.note.kind in ("agreement", "promise", "goal"),
+            dated.append(
+                (
+                    day or stated_day(paper.note).isoformat(),
+                    paper,
+                    num,
+                    line,
+                    names,
+                    day,
+                    raw,
                 )
-                if paper.note.kind == "goal":
-                    from .work_tasks import Agenda, STATES
+            )
+    # 允许事后补记较早发生的事件。相同日期仍按原始记载顺序，不以姓名推算时间。
+    for _, paper, num, line, names, day, raw in sorted(dated, key=lambda x: x[0]):
+        members = sorted(set(names.values()) & index.cards.keys())
+        if not members:
+            continue
+        event = "event." + digest([paper.root, num])[:32]
+        status = phase(line)
+        place_name = place(line)
+        matter = index.d.placement(paper.root)["matter"]
+        key = (matter, paper.note.title, tuple(members))
+        if key not in series or not re.search(
+            r"上次|这次|原定|之前|延期|改期|改到|最终|如期|取消|反馈|事后|继续|随后|同一",
+            line,
+        ):
+            series[key] = event
+        people = [dict(person=k, name=index.cards[k].name) for k in members]
+        joint = (
+            len(members) > 1
+            and paper.note.origin != "retold"
+            and gathering(line, names, paper.hints)
+        )
+        for k in members:
+            part, role = perspective(line, names, k)
+            if not part:
+                continue
+            named = next((w for w, i in names.items() if i == k), None)
+            hint = paper.hints.get(named, {})
+            item = _item(index, paper, num, "experience", part, day, raw, expand)
+            item.update(
+                person=k,
+                event_id=event,
+                series=series[key],
+                participants=people if joint else [],
+                joint=joint,
+                role=hint.get("role") or role or "原文提及",
+                place=place_name,
+                state=status,
+                commitment=status in ("已约定", "已延期", "已取消")
+                or paper.note.kind in ("agreement", "promise", "goal"),
+            )
+            if paper.note.kind == "goal":
+                from .work_tasks import Agenda, STATES
 
-                    task = Agenda(index.d, index.d.view.horizon.valid_at).cards.get(
-                        paper.root
+                task = Agenda(index.d, index.d.view.horizon.valid_at).cards.get(
+                    paper.root
+                )
+                if task:
+                    item.update(
+                        task=paper.root,
+                        state=STATES.get(task["state"], task["state"]),
                     )
-                    if task:
-                        item.update(
-                            task=paper.root,
-                            state=STATES.get(task["state"], task["state"]),
-                        )
+            if (
+                item["origin"] not in ("inference", "user", "third_party")
+                or item["commitment"]
+            ):
                 output[k].append(item)
-                for sample in re.split(r"[，,。；;\n]", part):
-                    if not sample:
-                        continue
-                    matches = [
-                        topic for topic, pattern in TOPICS if re.search(pattern, sample)
-                    ]
-                    if not matches and origin(sample, paper.note)[0] in (
-                        "inference",
-                        "user",
-                        "third_party",
-                        "self_report",
-                    ):
-                        matches = ["认知与评价"]
-                    for topic in matches:
-                        fact = _item(
-                            index, paper, num, "person_info", sample, day, raw, expand
-                        )
-                        fact.update(
-                            topic=topic, person=k, event_id=event, place=place(sample)
-                        )
-                        output[k].append(fact)
-            if paper.note.origin == "retold" or paper.note.kind == "goal":
-                continue
-            for left, right, label, symmetric, closed in edges(line, names):
-                if (
-                    left not in index.cards
-                    or right not in SELF
-                    and right not in index.cards
+            for sample in re.split(r"[，,。；;\n]", part):
+                if not sample:
+                    continue
+                matches = [
+                    topic for topic, pattern in TOPICS if re.search(pattern, sample)
+                ]
+                if not matches and origin(sample, paper.note)[0] in (
+                    "inference",
+                    "user",
+                    "third_party",
+                    "self_report",
                 ):
-                    continue
-                pair = tuple(sorted([left, right])) if symmetric else (left, right)
-                bound = (
-                    matter if label in ("合作", "协作", "合作伙伴", "同事") else None
-                )
-                slot = (pair, label, bound)
-                if closed:
-                    for key in (
-                        (slot, (pair, "协作", bound), (pair, "合作伙伴", bound))
-                        if label == "合作"
-                        else (slot,)
-                    ):
-                        for rel in active.pop(key, []):
-                            rel.update(
-                                ended=day or paper.note.occurred.isoformat(),
-                                end_label=raw,
-                                end_source=paper.note.id,
+                    matches = ["认知与评价"]
+                for topic in matches:
+                    fact = _item(
+                        index, paper, num, "person_info", sample, day, raw, expand
+                    )
+                    fact.update(
+                        topic=topic, person=k, event_id=event, place=place(sample)
+                    )
+                    output[k].append(fact)
+        if paper.note.origin == "retold" or paper.note.kind == "goal":
+            continue
+        for left, right, label, symmetric, closed in edges(line, names):
+            if (
+                left not in index.cards
+                or right not in SELF
+                and right not in index.cards
+            ):
+                continue
+            pair = tuple(sorted([left, right])) if symmetric else (left, right)
+            bound = matter if label in ("合作", "协作", "合作伙伴", "同事") else None
+            slot = (pair, label, bound)
+            if closed:
+                for key in (
+                    (slot, (pair, "协作", bound), (pair, "合作伙伴", bound))
+                    if label == "合作"
+                    else (slot,)
+                ):
+                    for rel in active.pop(key, []):
+                        if all(
+                            source["id"] != paper.note.id for source in rel["sources"]
+                        ):
+                            rel["sources"].append(
+                                index.people.source(paper.note.id, rel["id"] == expand)
                             )
-                    continue
-                if active.get(slot):
-                    current = active[slot][-1]
-                    if not any(s["id"] == paper.note.id for s in current["sources"]):
-                        current["sources"].append(
-                            index.people.source(paper.note.id, current["id"] == expand)
+                        rel.update(
+                            ended=day or paper.note.occurred.isoformat(),
+                            end_label=raw,
+                            end_source=paper.note.id,
                         )
-                    continue
-                rel = _item(index, paper, num, "relation", line, day, raw, expand)
-                rel.update(
-                    left=left,
-                    right=right,
-                    label=label,
-                    symmetric=symmetric,
-                    place=place_name,
-                    left_label=index.cards[left].name,
-                    right_label=SELF[right]
-                    if right in SELF
-                    else index.cards[right].name,
-                    reverse=label if symmetric else INVERSE.get(label),
-                    event_id=event,
-                    id="link." + digest([paper.root, num, left, right, label])[:32],
-                )
-                if rel["id"] == expand:
-                    rel["sources"] = [index.people.source(paper.note.id, True)]
-                active[slot].append(rel)
-                output[left].append(rel)
-                if right not in SELF:
-                    output[right].append(rel)
+                continue
+            if active.get(slot):
+                current = active[slot][-1]
+                if not any(s["id"] == paper.note.id for s in current["sources"]):
+                    current["sources"].append(
+                        index.people.source(paper.note.id, current["id"] == expand)
+                    )
+                continue
+            rel = _item(index, paper, num, "relation", line, day, raw, expand)
+            rel.update(
+                left=left,
+                right=right,
+                label=label,
+                symmetric=symmetric,
+                place=place_name,
+                left_label=index.cards[left].name,
+                right_label=SELF[right] if right in SELF else index.cards[right].name,
+                reverse=label if symmetric else INVERSE.get(label),
+                event_id=event,
+                id="link." + digest([paper.root, num, left, right, label])[:32],
+            )
+            if rel["id"] == expand:
+                rel["sources"] = [index.people.source(paper.note.id, True)]
+            active[slot].append(rel)
+            output[left].append(rel)
+            if right not in SELF:
+                output[right].append(rel)
     for entries in output.values():
         entries.sort(key=sort_key, reverse=True)
         latest = {}

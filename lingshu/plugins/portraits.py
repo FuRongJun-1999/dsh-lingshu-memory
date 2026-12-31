@@ -76,7 +76,7 @@ def readable(d, root, row):
     )
 
 
-def papers(d, scanner=None):
+def papers(d, scanner=None, eligible=None):
     """功能名：按记录次序读取可见原话和参与者。适用条件：联系人已启用。
     子功能：先过权限再提取，版号绑定的明确标注优先。不适用条件：不得从聊天窗口或其它实例补读。
     """
@@ -87,6 +87,8 @@ def papers(d, scanner=None):
         if not row or not readable(d, root, row):
             continue
         n = row.note
+        if eligible is not None and n.id not in eligible:
+            continue
         body = n.body
         route = d.assigned[root]
         scope = route.sid if route.area == "session" else ""
@@ -150,10 +152,42 @@ def track(subject, paper, label, why):
         )
 
 
+def for_query(people, scanner, params):
+    """功能名：在指定事项或作者内重建联系人视图。适用条件：按人检索或展开详情。
+    子功能：仅沿用可见原件的稳定编号，所有依据、别名、次数和进度按筛选范围重新计算。
+    不适用条件：筛选不能引入范围外材料，也不授予跨会话权限。
+    """
+    if not params.get("author") and not params.get("matter"):
+        return Portraits(people, scanner=scanner)
+    d = people.d
+    archived = params.get("include_archived") is True
+    author = params.get("author")
+    main = d.find_matter(params.get("matter"), archived=archived)
+    refs = set()
+    for root, row in d.live.items():
+        if not readable(d, root, row):
+            continue
+        doc = d.summary(root)
+        if d.in_range(doc, main, params.get("descendants")) and (
+            not author or author in (doc["creator"], doc["editor"])
+        ):
+            refs.add(row.note.id)
+    whole = Portraits(people)
+    anchors = {
+        (p.root, name): k
+        for p in whole.sources
+        if p.note.id in refs
+        for name, k in p.participants.items()
+        if k in whole.cards and not whole.cards[k].native
+    }
+    scoped = type(people)(d, archived=archived, source_scope=refs)
+    return Portraits(scoped, scanner=scanner, eligible=refs, anchors=anchors)
+
+
 class Portraits:
     """每次从本次可见范围生成卡片目录，不让私有别名向外传播。"""
 
-    def __init__(self, people, *, scanner=None, eligible=None):
+    def __init__(self, people, *, scanner=None, eligible=None, anchors=None):
         """功能名：组合原生卡与基于依据生成的人物。适用条件：已取得调用方当前可见目录。
         子功能：先按原生卡和明确身份消歧，再回填关联，保留歧义。不适用条件：不直接写回人物或原件。
         """
@@ -163,9 +197,8 @@ class Portraits:
         self.labels = defaultdict(set)
         self.loose = []
         self.eligible = eligible
-        self.sources = [
-            p for p in papers(d, scanner) if eligible is None or p.note.id in eligible
-        ]
+        self.anchors = anchors or {}
+        self.sources = list(papers(d, scanner, eligible))
         for k, card in people.cards.items():
             if people.main[k] != k:
                 continue
@@ -294,11 +327,14 @@ class Portraits:
                 continue
             else:
                 ident = token("auto", self.d.view.scope.owner, paper.root, label)
+                anchor = self.anchors.get((paper.root, label))
+                if anchor and anchor not in self.subjects:
+                    ident = anchor
                 selected = Subject(ident, label, marker, [], paper.scope)
                 self.add(selected)
-            if alias and not selected.why and selected.name in alias:
+            if alias and not selected.native and selected.name in alias:
                 selected.name = label
-                selected.caption = marker
+                selected.caption = marker or selected.caption
                 self.labels[label].add(selected.id)
             canonical[label] = selected
             for a in alias:

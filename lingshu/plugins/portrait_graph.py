@@ -71,7 +71,7 @@ def snapshot(index):
                         ended=row["ended"],
                     ),
                 )
-            elif row["kind"] == "experience":
+            elif row["kind"] == "experience" and row.get("joint", True):
                 event = row.get("event_id") or token(
                     "event", row["sources"][0]["id"], row["topic"]
                 )

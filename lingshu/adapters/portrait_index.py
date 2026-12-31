@@ -15,7 +15,7 @@ from .instance_data import CONTACT_RANGES
 from .persona_read import routes
 from .revisions import Versions
 
-VERSION = "112.2"
+VERSION = "112.3"
 BATCH = 48
 FAILURES = (OSError, ValueError, RuntimeError, sqlite3.Error)
 
@@ -207,6 +207,9 @@ def start(persona, priority=""):
             return
         paused, enabled, _ = persona.settings()
         if paused or "contacts" not in enabled:
+            return
+        # 空实例没有历史原件。避免启动目录检查结束后仍占用锁文件的空任务。
+        if not persona.store.read().commits:
             return
         worker = Thread(
             target=run, args=(persona,), daemon=True, name="LingshuContactIndex"

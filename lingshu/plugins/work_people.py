@@ -98,11 +98,12 @@ class ContactRows:
 class People:
     """读取当前卡片并保留原卡映射与查证线索。"""
 
-    def __init__(self, d, *, archived=False):
+    def __init__(self, d, *, archived=False, source_scope=None):
         """功能名：核对当前人物集合。适用条件：已按聊天权限过滤的目录。
         子功能：建立同名且互异的主体、现行关联、已结束关系和来源索引。不适用条件：不交付不可见原件或失效结论。
         """
         self.d = d
+        self.source_scope = source_scope
         self.book = d.book
         self.cards = {
             i: p
@@ -151,6 +152,8 @@ class People:
         """功能名：回到确切来源。适用条件：人物页、直接关联及其全部依据。
         子功能：按原版、归档、事项和授权重查，按需展开正文。不适用条件：不自动改引新版本。
         """
+        if self.source_scope is not None and ref not in self.source_scope:
+            return None
         d = self.d
         i = d.roots.get(ref)
         if (
