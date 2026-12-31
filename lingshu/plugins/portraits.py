@@ -18,15 +18,8 @@ from .portrait_names import (
     find_names,
     identity_cues,
 )
-from .portrait_history import timeline
 from .work_sharing import secondary
-
-
-def token(prefix, *parts):
-    """功能名：生成派生条目的局部编号。适用条件：输入包含原件稳定编号或实例。
-    子功能：对有序成分摘要，分开人、事件、线索与归属。不适用条件：编号不是访问凭证。
-    """
-    return prefix + "." + digest(list(parts))[:32]
+from .portrait_projection import Journal, token
 
 
 @dataclass
@@ -210,6 +203,8 @@ class Portraits:
                     )
                 )
 
+        self.journal = Journal(self)
+
     def add(self, s):
         """功能名：登记候选键。适用条件：当前目录中唯一编号。
         子功能：保留姓名和别名指向的全部候选。不适用条件：不以姓名覆盖同名卡。
@@ -356,11 +351,11 @@ class Portraits:
             matter=meta["matter"],
             related=[],
             edition=first.note.id,
-            members=[s.id],
+            members=self.journal.families[s.id],
             count=len(s.papers),
             automatic=True,
             label=" · ".join(filter(None, (s.name, s.caption, s.id[-6:]))),
-            person_version=digest([p.note.id for p in s.papers]),
+            person_version=self.journal.version(s.id),
         )
 
     def details(self, s, expand):
@@ -398,9 +393,12 @@ class Portraits:
             if type(params.get("query", "")) is str
             else ""
         )
+        if isinstance(target, str) and target in self.journal.redirect:
+            target = self.journal.main(target)
+            params = dict(params, target=target)
         result = self.people.query(params, unpaged=True)
         items = result["items"]
-        entries = timeline(self, expand=params.get("entry"))
+        entries = self.journal.entries(expand=params.get("entry"))
         for native in items:
             subject = self.cards[native["id"]]
             native["aliases"] = subject.aliases
@@ -408,6 +406,7 @@ class Portraits:
             native["count"] += len(subject.papers)
             if target:
                 native["entries"].extend(entries[subject.id])
+                self.journal.describe(native, params.get("entry"))
         main = self.d.find_matter(
             params.get("matter"), archived=params.get("include_archived", False)
         )
@@ -434,6 +433,7 @@ class Portraits:
             if target:
                 row.update(self.details(s, params.get("entry")))
                 row["entries"] = entries[s.id]
+                self.journal.describe(row, params.get("entry"))
             items.append(row)
         if len({r["name"].casefold() for r in items}) < len(items):
             result.update(

@@ -274,7 +274,232 @@ def t4(owner, send):
     )
 
 
-STAGES = {"t1": t1, "t2": t2, "t3": t3, "t4": t4}
+def t5(owner, send):
+    """功能名：审批与隔离验收。适用条件：合成材料。子功能：待批、改错、撤销、保护、跨会话和撤权。不适用条件：不代批日常申请。"""
+    from scripts.v11_client import approve
+    from scripts.v11_drafts import amend
+
+    def people(**opts):
+        """功能名：请求可见联系人。适用条件：隔离宿主。子功能：按编号或名字核对。不适用条件：不查询日常库。"""
+        got = send("recall", kind="people", **opts)
+        assert "items" in got, got
+        return got["items"]
+
+    def get(i):
+        """功能名：取一人。适用条件：固定编号。子功能：验证唯一。不适用条件：不猜同名。"""
+        (item,) = people(target=i)
+        return item
+
+    def adjust(op, target, **opts):
+        """功能名：预览和提交。适用条件：假资料。子功能：复核影响与令牌。不适用条件：不绕过人类批准。"""
+        data = dict(operation=op, target=target, reason="合成归属核对", **opts)
+        preview = send("update_memory", **data)
+        assert preview["status"] == "preview" and preview["impact"], preview
+        result = send("update_memory", **data, review=preview["review"])
+        assert result["status"] == "saved", result
+        return result
+
+    owner.switch("ask", 1)
+    first = send("remember", title="大学", content="我的大学同学张伟喜欢摄影。")
+    assert first["status"] == "pending" and not people()
+    (row,) = owner.dashboard()["pending"]
+    assert "张伟" in str(row["preview"]), row
+    amended = amend(send, first, content="我的大学同学张伟喜欢素描。")
+    assert not people() and len(owner.dashboard()["pending"]) == 1
+    approved = approve(owner, amended)
+    a = people(query="张伟")[0]["id"]
+    assert "素描" in str(get(a)) and "摄影" not in str(get(a))
+    reject = send("remember", title="错误", content="沈青是我的好友。")
+    (row,) = owner.dashboard()["pending"]
+    owner.decide(reject["id"], row["stamp"], False)
+    assert not people(query="沈青")
+    thought = send(
+        "remember",
+        part="person_info",
+        origin="inference",
+        person=a,
+        topic="判断",
+        statement="也许能做设计",
+        basis=[approved["id"]],
+    )
+    assert thought["status"] == "pending" and "也许能做设计" not in str(get(a)), thought
+    owner.switch("full", 2)
+    assert "也许能做设计" not in str(get(a))
+    approve(owner, thought)
+    assert "也许能做设计" in str(get(a))
+    correction = send(
+        "update_memory",
+        operation="edit_person",
+        target=a,
+        caption="大学同学，设计方向",
+        correction=True,
+        reason="更正备注",
+    )
+    assert correction["status"] == "saved", correction
+    assert get(a)["caption"] == "大学同学，设计方向"
+    b_ref = send("remember", title="工作", content="同事张伟在上海工作。")["id"]
+    b = next(x["id"] for x in people(query="张伟") if x["id"] != a)
+    claim = send(
+        "remember",
+        part="relation",
+        left=a,
+        right=b,
+        label="朋友",
+        basis=[b_ref],
+        origin="inference",
+    )
+    assert claim["status"] == "rejected", claim
+    clue = send("remember", title="来访", content="张伟来过北京。")["id"]
+    assert all(clue not in str(get(k)) for k in (a, b))
+    assigned = adjust("assign_contact", a, basis=[clue], name="张伟")
+    assert clue in str(get(a)) and clue not in str(get(b))
+    adjust("undo_people", assigned["change_id"])
+    assert clue not in str(get(a)["entries"]) and clue not in str(
+        get(a)["cards"][0]["basis"]
+    )
+    assert get(a)["changes"][-1]["reversed"]
+    mid = send("remember", title="散记", content="大学同学张伟喜欢喝茶。")["id"]
+    moved = adjust("split_person", a, into=b, items=[mid], basis=[mid])
+    assert "喝茶" not in str(get(a)) and "喝茶" in str(get(b))
+    adjust("undo_people", moved["change_id"])
+    assert "喝茶" in str(get(a)) and "喝茶" not in str(get(b))
+    merged = adjust("merge_people", a, into=b, basis=[b_ref])
+    assert len(people(query="张伟")) == 1 and "喝茶" in str(get(b))
+    last = send("remember", title="后续", content="同事张伟喜欢跑步。")["id"]
+    assert send("forget", target=mid)["status"] == "saved"
+    adjust("undo_people", merged["change_id"])
+    assert (
+        len(people(query="张伟")) == 2
+        and last in str(get(b))
+        and "喝茶" not in str(get(a))
+    )
+    assert "更正备注" in str(get(a)["cards"])
+    from scripts.v4_s_protection import mark
+
+    assert send("memory_status", receipt=thought["id"])["receipt"]["status"] == "saved"
+    mark(owner, last, "immutable")
+    assert (
+        send("update_memory", target=last, title="跑步", content="同事张伟喜欢击剑。")[
+            "status"
+        ]
+        == "rejected"
+    )
+    assert "跑步" in str(get(b)) and "击剑" not in str(get(b))
+    mark(owner, last, "immutable", False)
+    corrected = send(
+        "update_memory", target=last, title="更正", content="同事张伟喜欢击剑。"
+    )
+    assert (
+        corrected["status"] == "saved"
+        and "跑步" not in str(get(b))
+        and "击剑" in str(get(b))
+    )
+    known = send(
+        "remember",
+        part="relation",
+        left=a,
+        right=b,
+        label="校友",
+        basis=[b_ref],
+        origin="user",
+        symmetric=True,
+    )
+    assert known["status"] == "saved", known
+    changed = send(
+        "update_memory",
+        operation="change_relation",
+        target=known["relation_id"],
+        basis=[corrected["id"]],
+        origin="user",
+        label="合作伙伴",
+        reason="开始合作",
+        symmetric=True,
+    )
+    assert changed["status"] == "saved", changed
+    links = {r["label"]: r for r in get(b)["entries"] if r["kind"] == "relation"}
+    assert links["校友"]["ended"] and not links["合作伙伴"]["ended"]
+    fixed = send(
+        "update_memory",
+        operation="correct_relation",
+        target=changed["relation_id"],
+        basis=[b_ref],
+        origin="user",
+        label="搭档",
+        reason="先前称谓记错",
+        symmetric=True,
+    )
+    assert fixed["status"] == "saved", fixed
+    assert any(
+        r.get("label") == "搭档" and r["editions"][0]["label"] == "合作伙伴"
+        for r in get(a)["entries"]
+    )
+    ended = send(
+        "update_memory",
+        operation="end_relation",
+        target=fixed["relation_id"],
+        reason="已结束",
+    )
+    assert ended["status"] == "saved" and any(
+        r.get("label") == "搭档" and r.get("ended") for r in get(a)["entries"]
+    ), ended
+    risky = send(
+        "update_memory",
+        operation="undo_people",
+        target=known["change_id"],
+        reason="不能引回已纠正的关系",
+    )
+    assert risky["status"] == "rejected", risky
+    assert (
+        send(
+            "update_memory",
+            operation="edit_person",
+            target=b,
+            chat="b",
+            caption="不明归属",
+            reason="未经核对",
+        )["status"]
+        == "rejected"
+    )
+    cross = send(
+        "update_memory",
+        operation="edit_person",
+        target=b,
+        chat="b",
+        cross=True,
+        caption="上海同事",
+        reason="共同确认",
+    )
+    assert cross["status"] == "saved" and get(b)["caption"] == "上海同事", cross
+    assert people(target=b, cross=False)[0]["caption"] != "上海同事"
+    secret = send(
+        "remember", title="个人", content="老王就是我的大学同学王浩。", area="session"
+    )
+    assert secret["status"] == "saved" and people(query="老王")
+    before = people(chat="b", cross=True)
+    assert (
+        len(before) == 2 and "王浩" not in str(before) and "老王" not in str(before)
+    ), before
+    assert not people(query="老王", chat="b", cross=True)
+    with TemporaryDirectory(prefix="isolated-profile-") as folder:
+        other = Persona(open_instance(Path(folder) / "blank", create=True))
+        assert not other.local("directory", dict(kind="people"))["items"]
+    paused, enabled, rev = owner.settings()
+    owner.configure(True, enabled, rev)
+    assert send("memory_status")["paused"]
+    assert send("recall", kind="people")["status"] != "found"
+    assert owner.paused_view(dict(tab="people"))["total"] == 3
+    owner.configure(False, enabled, rev + 1)
+    assert len(people()) == 3
+    code = send("identity", chat="b")["chat_code"]
+    chat = next(r for r in owner.dashboard()["conversations"] if r["chat_code"] == code)
+    owner.local("revoke", dict(sid=chat["sid"], expected=chat["job"]))
+    assert send("recall", kind="people", chat="b", cross=True)["status"] != "found"
+    print(
+        "PASS T5 1 final approval, reject, independent thought, correction, ambiguous assignment, split/merge/undo after forget, private alias, pause, revoke"
+    )
+
+
+STAGES = {"t1": t1, "t2": t2, "t3": t3, "t4": t4, "t5": t5}
 
 
 def main():

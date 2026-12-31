@@ -34,7 +34,7 @@ OCCASIONS = {
 }
 PARTS = ("person_info", "experience", "relation")
 EDITS = ("edit_person", "change_relation", "correct_relation", "end_relation")
-RESTORE = ("merge_people", "split_person", "undo_people")
+RESTORE = ("merge_people", "split_person", "undo_people", "assign_contact")
 WITHDRAW = ("withdraw_relation", "remove_person_info")
 
 

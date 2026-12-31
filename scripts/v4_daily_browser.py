@@ -317,7 +317,7 @@ def exercise(args, browser, folder, width, *, refresh_only=False, plan_only=Fals
             item, = call("recall", conversation=who, query="集合点")["items"]
             assert item["area"] == "work"
             assert call("remember", conversation=who, part="contacts", title="沈青", content="周五到访")["status"] == "pending"
-            expect(cards).to_contain_text("不会新建人物卡")
+            expect(cards).to_contain_text("保存原件后会自动整理联系人")
             cards.locator("[data-v4=deny]").click()
             expect(cards).to_have_count(0)
         page.get_by_role("button", name="查看人物卡 · 沈青", exact=True).click()

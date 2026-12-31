@@ -1,0 +1,448 @@
+"""已确认的人物调整只引用原件及其版本。重放时不复制原文，不恢复旧版本。"""
+
+from __future__ import annotations
+
+from ..kernel.model import check, key, text
+from .contact_records import Person
+from .portrait_history import SELF
+from .portraits import Portraits
+from .portrait_projection import GROUP, STRUCTURE, token
+from .work_catalog import strings
+from .work_people import EDITS, ORIGINS, PARTS, RESTORE, WITHDRAW
+from .work_people_change import Changes, COMMON, NEW
+
+PREFIXES = ("auto.", "piece.", "link.", "detail.")
+
+
+def handles(book, data):
+    """功能名：选择联系人变动入口。适用条件：操作涉及自动整理的档案。子功能：保留正式资料既有维护流程。不适用条件：不改变普通笔记。"""
+    return (
+        data.get("operation") == "assign_contact"
+        or any(
+            isinstance(data.get(k), str) and data[k].startswith(PREFIXES)
+            for k in ("target", "into", "person", "left", "right")
+        )
+        or (
+            data.get("operation") == "undo_people"
+            and key(data.get("target"))
+            and book.current(GROUP, data["target"]) is not None
+        )
+    )
+
+
+def direct_preview(data):
+    """功能名：预览原话中的人物。适用条件：批准前。子功能：只列候选和整理条件。不适用条件：不传播待批副本。"""
+    from .portrait_names import find_names, identity_cues
+
+    body = data.get("content", "")
+    if not isinstance(body, str) or data.get("part") in (*PARTS, "person", "matter"):
+        return []
+    names = dict.fromkeys(
+        [m.name for m in find_names(body)]
+        + [h["name"] for h in data.get("participants", ())]
+    )
+    if not names:
+        return []
+    labels = []
+    for word in list(names)[:12]:
+        _, why = identity_cues(body, word)
+        labels.append(word + ("（" + why + "）" if why else "（待核对归属）"))
+    return [
+        "随最终原件一起整理 · "
+        + "、".join(labels)
+        + (" 等" if len(names) > 12 else ""),
+        "明确的人物、经历和已说明的关系随原件生效。无法确定的只留线索，不另行申请。",
+    ]
+
+
+class Adjustment(Changes):
+    """复用工作修订、审批、依据有效性和防重复提交校验。"""
+
+    def apply(self, data):
+        """功能名：校验和准备修订。适用条件：已按会话构建视图。子功能：记录影响、版本和原件。不适用条件：不审批、不改写来源。"""
+        self.index = Portraits(self.people)
+        self.journal = self.index.journal
+        self.data = data
+        self.cards = self.index.cards
+        self.op = op = data.get("operation", data.get("part"))
+        check(op in (*EDITS, *RESTORE, *WITHDRAW, *PARTS), "arguments")
+        check(op in PARTS or text(data.get("reason"), 512), "reason")
+        self.entries = self.journal.entries()
+        self.records = set()
+        self.book.preview.append("仅调整有依据的联系人资料，原始记忆保持不变。")
+        if op == "undo_people":
+            return self.undo()
+        refs = self.evidence(
+            data,
+            op
+            in (
+                "merge_people",
+                "split_person",
+                "assign_contact",
+                "correct_relation",
+                "change_relation",
+                *PARTS,
+            ),
+        )
+        self.records.update(refs)
+        if op in STRUCTURE:
+            ids, values = self.organize(refs)
+        else:
+            ids, values, refs = self.amend(refs)
+        self.d.collaborate(data, records=sorted(self.records))
+        self.book.put(
+            GROUP, self.rid, dict(operation=op, people=ids, basis=refs, values=values)
+        )
+        self.book.receipt.update(
+            person_id=values.get("created") or ids[-1]
+            if op in ("merge_people", "split_person")
+            else ids[0],
+            change_id=self.rid,
+        )
+        if op in (*PARTS, "change_relation", "correct_relation"):
+            self.book.receipt.update(entry_id=token("detail", self.rid))
+            if op in ("relation", "change_relation", "correct_relation"):
+                self.book.receipt["relation_id"] = token("detail", self.rid)
+        return ()
+
+    def subject(self, ident, version=None):
+        """功能名：核对当前联系人。适用条件：整理与编辑。子功能：固定相关原件版号及创作者。不适用条件：不跨越私有范围。"""
+        check(key(ident) and ident in self.cards, "person_target")
+        s = self.cards[ident]
+        check(not s.scope, "person_target")
+        if s.native:
+            self.card(s.id)
+            self.records.add(s.id)
+        else:
+            check(s.papers, "person_target")
+        self.records.update(p.note.id for p in s.papers)
+        stamp = self.journal.version(s.id)
+        if version is not None:
+            check(
+                version == (self.people.version(s.id) if s.native else stamp),
+                "stale_snapshot",
+            )
+        self.book.pin("portrait", s.id, stamp)
+        self.book.preview.append(
+            " · ".join(
+                filter(
+                    None,
+                    (s.name, s.caption, s.id[-6:], str(len(s.papers)) + " 份整理依据"),
+                )
+            )
+        )
+        return s
+
+    def undo(self):
+        """功能名：撤销一项调整。适用条件：关联人和材料仍可明确确认。子功能：保留后续原件和纠正。不适用条件：不还原失效版本。"""
+        data = self.data
+        target = data.get("target")
+        check(data.keys() <= COMMON | {"basis"} and key(target), "arguments")
+        case = self.journal.cases.get(target)
+        check(case and not case.get("reversed"), "person_undo")
+        if self.d.who and self.book.origins.get((GROUP, target)) not in (
+            "",
+            self.d.who.sid,
+        ):
+            check(data.get("cross") is True, "collaboration")
+        later = False
+        for rid, other in self.book.items(GROUP):
+            if rid == target:
+                later = True
+            if not later or rid == target or other.get("reversed"):
+                continue
+            if (
+                other["values"].get("target") == token("detail", target)
+                or case["values"].get("created") in other["people"]
+            ):
+                check(False, "person_undo")
+            if case["operation"] in (
+                "end_relation",
+                "correct_relation",
+                "change_relation",
+            ) and case["values"].get("target") == other["values"].get("target"):
+                check(False, "person_undo")
+        for k in case["people"]:
+            if k not in SELF:
+                self.subject(self.journal.main(k))
+        self.d.collaborate(data, records=sorted(self.records | set(case["basis"])))
+        self.book.get(GROUP, target, watch=True)
+        self.book.preview.append(
+            "仅撤销本次调整。后续原件保留，遗忘和纠正的旧版本不会被恢复。"
+        )
+        self.book.put(GROUP, target, dict(case, reversed=True))
+        self.book.receipt.update(change_id=target, person_id=case["people"][0])
+        return ()
+
+    def organize(self, refs):
+        """功能名：核对人物与资料归属。适用条件：明确指定当前编号。子功能：按有效原件移动或新拆出联系人。不适用条件：不复制模糊归属。"""
+        data = self.data
+        op = self.op
+        source = self.subject(data.get("target"), data.get("version"))
+        allowed = COMMON | {"basis"}
+        if op == "edit_person":
+            check(
+                not source.native
+                and data.keys()
+                <= allowed | {"name", "caption", "aliases", "correction"}
+                and type(data.get("correction", False)) is bool,
+                "person_fields",
+            )
+            aliases = data.get("aliases", source.aliases)
+            check(type(aliases) is list, "aliases")
+            change = Person(
+                data.get("name", source.name),
+                data.get("caption", source.caption),
+                tuple(aliases),
+            )
+            check(
+                change != Person(source.name, source.caption, tuple(source.aliases)),
+                "draft_unchanged",
+            )
+            self.book.preview.append(
+                ("更正旧资料" if data.get("correction") else "从本次起变更称呼")
+                + " · "
+                + change.name
+                + " · "
+                + change.caption
+                + " · "
+                + "、".join(aliases)
+            )
+            return [source.id], dict(
+                name=change.name,
+                caption=change.caption,
+                aliases=aliases,
+                correction=data.get("correction", False),
+            )
+        if op == "assign_contact":
+            word = data.get("name")
+            check(
+                data.keys() <= allowed | {"name"}
+                and len(refs) == 1
+                and text(word, 48)
+                and any(
+                    c["name"] == word and c["id"] == refs[0] for c in self.index.loose
+                ),
+                "person_target",
+            )
+            self.book.preview.append(
+                "只将本份原件中的「"
+                + word
+                + "」归入 "
+                + source.name
+                + "。不自动认定其他同名者。"
+            )
+            return [source.id], dict(name=word, edition=refs[0])
+        if op == "merge_people":
+            check(data.keys() <= allowed | {"into"}, "arguments")
+            dest = self.subject(data.get("into"))
+            check(
+                source.id != dest.id and not (source.native and dest.native),
+                "person_target",
+            )
+            if source.native:
+                source, dest = dest, source
+            check(len(self.journal.families[source.id]) == 1, "person_undo")
+            self.book.preview.append(
+                "并入 "
+                + dest.name
+                + "（"
+                + dest.id[-6:]
+                + "），保留原有编号与依据。内部关系不再连线。"
+            )
+            return [source.id, dest.id], {}
+        check(
+            op == "split_person"
+            and data.keys() <= allowed | {"into", "items", "name", "caption"},
+            "arguments",
+        )
+        items = set(strings(data.get("items", []), 64))
+        editions = {p.note.id: p for p in source.papers}
+        entries = {
+            v["id"]: v["edition"]
+            for v in self.entries[source.id]
+            if not v.get("maintained")
+        }
+        chosen = {entries.get(i, i) for i in items}
+        check(
+            chosen
+            and chosen <= editions.keys()
+            and (source.native or len(chosen) < len(editions)),
+            "person_split",
+        )
+        values = dict(editions=sorted(chosen))
+        ids = [source.id]
+        if data.get("into"):
+            dest = self.subject(data["into"])
+            check(
+                source.id != dest.id
+                and not any(
+                    dest.id in editions[i].participants.values() for i in chosen
+                ),
+                "person_split",
+            )
+            ids.append(dest.id)
+        else:
+            person = Person(
+                data.get("name", source.name), data.get("caption", "单独核对"), ()
+            )
+            values.update(
+                created=token("auto", self.rid, "split"),
+                name=person.name,
+                caption=person.caption,
+            )
+        for edition in sorted(chosen):
+            self.book.preview.append(
+                "整份转移本人的经历和资料 · "
+                + editions[edition].note.title
+                + " · "
+                + edition[-6:]
+            )
+        return ids, values
+
+    def amend(self, refs):
+        """功能名：记录独立认知、经历或正式关系。适用条件：提供可用原件。子功能：区分撤回、改错和结束。不适用条件：推测不能登记关系。"""
+        data = self.data
+        op = self.op
+        origin = data.get("origin")
+        vals = {}
+        if op in PARTS or op in ("change_relation", "correct_relation"):
+            check(
+                type(origin) is str and origin in ORIGINS and origin != "legacy",
+                "person_origin",
+            )
+            vals.update(origin=origin)
+        if op in ("person_info", "experience"):
+            check(
+                data.keys()
+                <= NEW
+                | {"person", "topic", "statement", "commitment", "role", "conflicts"}
+                and "related" not in data,
+                "arguments",
+            )
+            card = self.subject(data.get("person"))
+            topic = data.get("topic", self.d.view.live[refs[0]].title[:32])
+            statement = data.get("statement")
+            check(
+                text(topic, 32)
+                and type(data.get("commitment", False)) is bool
+                and (
+                    text(statement, 2048) or statement is None and origin != "inference"
+                ),
+                "person_info",
+            )
+            if op == "experience":
+                check(text(data.get("role"), 24), "person_info")
+                vals["role"] = data["role"]
+            conflicts = strings(data.get("conflicts", []))
+            check(
+                set(conflicts)
+                <= {r["id"] for r in self.entries[card.id] if r["kind"] != "relation"},
+                "person_info",
+            )
+            vals.update(
+                topic=topic,
+                statement=statement,
+                commitment=data.get("commitment", False),
+                conflicts=conflicts,
+            )
+            check(
+                not any(
+                    x["operation"] == op
+                    and x["people"] == [card.id]
+                    and x["basis"] == refs
+                    and x["values"] == vals
+                    and not x.get("reversed")
+                    for x in self.journal.cases.values()
+                ),
+                "duplicate_item",
+            )
+            self.book.preview.append(
+                ORIGINS[origin] + " · " + topic + " · " + (statement or "")[:160]
+            )
+            return [card.id], vals, refs
+        if op == "relation":
+            check(
+                data.keys() <= NEW | {"left", "right", "label", "symmetric"}
+                and "related" not in data,
+                "arguments",
+            )
+            people = [self.subject(data.get(k)).id for k in ("left", "right")]
+            check(people[0] != people[1], "person_link")
+        else:
+            target = data.get("target")
+            check(
+                key(target)
+                and data.keys() <= COMMON | {"basis", "label", "symmetric", "origin"},
+                "arguments",
+            )
+            item = next(
+                (
+                    r
+                    for group in self.entries.values()
+                    for r in group
+                    if r["id"] == target
+                ),
+                None,
+            )
+            check(
+                item and (item["kind"] == "relation") == (op != "remove_person_info"),
+                "person_target",
+            )
+            check(
+                not data.get("version") or data["version"] == item["version"],
+                "stale_snapshot",
+            )
+            check(not item.get("ended") or op in WITHDRAW, "person_target")
+            people = (
+                [item["left"], item["right"]]
+                if item["kind"] == "relation"
+                else [item["person"]]
+            )
+            for k in people:
+                if k not in SELF:
+                    self.subject(k)
+            vals.update(target=target, edition=item["edition"])
+            self.book.pin("portrait_line", target, item["version"])
+            self.book.preview.append(
+                "当前 · "
+                + item.get("label", item["topic"])
+                + " · "
+                + item["statement"][:100]
+            )
+            refs = list(dict.fromkeys([*refs, item["edition"]]))
+            self.records.update(refs)
+            if op in WITHDRAW or op == "end_relation":
+                self.book.preview.append(
+                    "仅移除这条关联。"
+                    if op in WITHDRAW
+                    else "从本次起结束，保留此前的关系。"
+                )
+                return people, vals, refs
+        check(
+            origin in ("user", "observed", "self_report")
+            and text(data.get("label"), 32)
+            and type(data.get("symmetric", False)) is bool,
+            "person_link",
+        )
+        vals.update(label=data["label"], symmetric=data.get("symmetric", False))
+        if op == "relation":
+            check(len({self.d.view.live[r].event for r in refs}) == 1, "person_link")
+            check(
+                not any(
+                    r.get("left") == people[0]
+                    and r.get("right") == people[1]
+                    and r.get("label") == vals["label"]
+                    and not r.get("ended")
+                    for r in self.entries[people[0]]
+                ),
+                "duplicate_relation",
+            )
+        self.book.preview.append(
+            ("更正原有关系" if op == "correct_relation" else "登记关系")
+            + " · "
+            + data["label"]
+            + " · "
+            + ORIGINS[origin]
+        )
+        return people, vals, refs

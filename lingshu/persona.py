@@ -20,6 +20,7 @@ from .plugins.work_catalog import Directory
 from .kernel.protection import enforce
 from .plugins import work_protection
 from .adapters import portrait_index
+from .plugins import portrait_changes
 from .plugins import association, lookup_check, work_people, work_people_change, work_match, work_revision, work_review, work_search
 from .plugins import planning_rules, work_organize, work_progress, work_tasks, work_clock, work_sharing
 from .plugins.contact_records import Person, annotate
@@ -311,6 +312,9 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None, approv
         _bound_request(who,route.area,rid)
         if op in work_people.RESTORE:
             check({"diary","contacts","library"}<=set(engine.registry.readers),"dependency_unknown")
+        if portrait_changes.handles(book,data):
+            changes=portrait_changes.Adjustment(directory,rid,route).apply(data)
+        elif op in work_people.RESTORE:
             changes=work_match.Match(directory,rid,route).apply(data)
         else:
             contacts=work_people_change.Changes(directory,rid,route)
@@ -1297,7 +1301,7 @@ class Persona:
             if "contacts" not in enabled:
                 extra.pop("person_id",None)
             receipt.update(extra)
-        if state == "saved" and action == "remember" and "contacts" in enabled and not receipt.get("matter_id"):
+        if state == "saved" and action == "remember" and "contacts" in enabled and not (receipt.get("matter_id") or receipt.get("entry_id")):
             card = self._saved_card(rid)
             if card is not None:
                 receipt["person_id"] = card
@@ -1557,7 +1561,9 @@ class Persona:
             if person:
                 check("contacts" in self.engine.registry.readers,"disabled")
                 people=work_people_change.Changes(d,rid,route)
-                if params.get("part")=="person":
+                if portrait_changes.handles(book,params):
+                    changes=portrait_changes.Adjustment(d,rid,route).apply(params)
+                elif params.get("part")=="person":
                     values={k:v for k,v in params.items() if k not in ("reason","basis","occasion")}
                     changes=people.new_card(params,_arguments("remember",values))
                 elif params.get("part") in work_people.PARTS:
@@ -1638,7 +1644,8 @@ class Persona:
                 work_protection.mark(d, params)
             elif op in work_people.RESTORE:
                 check(text(params.get("reason"),512),"reason")
-                work_match.Match(d,rid,Route("","","common","本机记录")).apply(params)
+                matching=portrait_changes.Adjustment if portrait_changes.handles(book,params) else work_match.Match
+                matching(d,rid,Route("","","common","本机记录")).apply(params)
             elif op in ("create","rename"):
                 if op=="create":
                     params.pop("operation")
@@ -1671,7 +1678,7 @@ class Persona:
         """
         check(type(data) is dict and data.keys() <= {"offset", "query", "tab"}, "arguments")
         tab, start, query = data.get("tab", "records"), data.get("offset", 0), data.get("query", "")
-        check(tab in ("records", "pending", "profile") and type(start) is int and start >= 0
+        check(tab in ("records", "people", "pending", "profile") and type(start) is int and start >= 0
               and type(query) is str and len(query) <= 128, "arguments")
         with self.store.lock:
             paused, names, _ = self.settings()
@@ -1694,6 +1701,10 @@ class Persona:
                         }.get(action, "申请")
                         fields = [row.get(k) for k in ("content", "caption", "statement", "topic", "reason")]
                         rows.append(dict(title=title, content="\n".join(v for v in fields if v) or "等待恢复后核对"))
+            if tab == "people" and "contacts" in names:
+                local=Engine(self.store,self.store.scope,builtins("related",_whole_words=True).subset(names))
+                visible=_directory(local,None,dict(kind="people",limit="local"))
+                rows=[dict(title=c["name"],content=" · ".join(filter(None,(c["caption"],"、".join(c["aliases"]),str(c["count"])+" 条关联")))) for c in visible["items"]]
             if tab == "records":
                 now = datetime.now(UTC)
                 view = self.engine.snapshot(Horizon(now, now))
@@ -1892,6 +1903,8 @@ class Persona:
                 except Rejected as error:
                     block = str(error)
                     unavailable=True
+            if action!="forget" and "contacts" in self.engine.registry.readers:
+                preview.extend(portrait_changes.direct_preview(data))
             dependencies = [before,basis,unavailable,preview,choices,linked,valid,block,not reason]
             context=digest(dependencies) if any(dependencies) else ""
             card=dict(id=rid,stamp=stamp,task=name,area=area,action=action,data=data,

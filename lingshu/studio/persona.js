@@ -19,6 +19,7 @@ export function mountPaused(root, request, active, load) {
     <button class="btn primary" type="button" data-action="pause">恢复记忆</button>
     <h2>只读查看</h2>
     <div class="pr-buttons"><button type="button" class="btn" data-tab="records">已保存的记忆</button>
+    <button type="button" class="btn" data-tab="people">联系人</button>
     <button type="button" class="btn" data-tab="pending">待我批准</button>
     <button type="button" class="btn" data-tab="profile">当前人格</button>
     <button type="button" class="btn" data-tab="list">其他工作台</button>
@@ -36,7 +37,7 @@ export function mountPaused(root, request, active, load) {
      * 子功能：比对当前请求序号和视图有效性。不适用条件：不作为后台读权限证明。 */
     const valid = () => ticket === newest && active();
     output.textContent='正在核对…';
-    form.hidden = tab !== 'records' && tab !== 'pending';
+    form.hidden = !['records','people','pending'].includes(tab);
     try {
       if (tab === 'links') {
         output.innerHTML = '<div class="pr-assistants"><div data-assistant="dsh"></div><div data-assistant="codex"></div></div>';
@@ -337,7 +338,7 @@ function card(row,n) {
     ${structured ? (Object.keys(summary).length ? `<pre>${h(changeText(summary))}</pre>` : '') : d.part === 'person' ? personDraft(d) : row.action === 'forget' ? d.operation==='cancel' ? '<p>取消这条任务并保留历史。需要时可重新开启。</p>' : '<p>撤回后不再交付这条记忆。</p>' :
       `<h3>${h(d.title)}</h3><p>${h(d.content)}</p>
       ${d.part === 'plan' ? '<small>批准后可在「任务」和「计划日历」查看。没有日期时列在「待排日期」。未安排日期也没有截止时间时，不会自动提醒。在 Windows 上，可到「任务」开启本机提醒。</small>' : ''}
-      ${d.part === 'contacts' ? '<small>这条记录将存入联系人，不会新建人物卡。</small>' : ''}
+      ${d.part === 'contacts' ? '<small>保存原件后会自动整理联系人。只有线索时会等更多依据。</small>' : ''}
       ${d.source_date ? `<p>资料标注日期（AI 转录）　${h(d.source_date)}</p>` : ''}
       ${d.condition ? `<p>适用条件　${h(d.condition)}</p>` : ''}
       <details><summary>修改后批准</summary>
