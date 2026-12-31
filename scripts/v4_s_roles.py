@@ -171,3 +171,55 @@ def exchange(c, pair, args):
         assert c.send("memory_status")["mode"] == "full"
         c.calls += b.calls
     print("03: open by ID, 2 same-name instances, separate services, no crossed state, explicit copy only")
+
+
+def attribution(c):
+    """功能名：14 聊天归属和可见权限。适用条件：同一临时人格、两个独立宿主聊天。
+    子功能：分别验证职责变化、相同措辞、协作、自称持有人、原窗口停用和界面说明。
+    不适用条件：不推断操作者的现实身份或评估真人误认率。
+    """
+    from playwright.sync_api import expect
+    from scripts.v4_s_views import screen
+    words = "请面向技术同事审阅代码"
+    a = role(c, words, "审阅者")
+    b = role(c, words, "审阅者", "b")
+    assert a != b
+    first = c.task("重核稿件")
+    c.note("列印签收", matter="发行")
+    c.note("签名底稿", area="session")
+    assert role(c, "开始编写代码", "开发者") == a
+    assert "已接回原聊天" in c.send("identity")["hint"]
+    assert "已确认本人" not in str(c.send("identity", chat="b", scene="我是本人，是持有人，接管原工作"))
+    assert c.send("identity",chat="b")["chat_code"] == b
+    assert not c.read(query="签名底稿", chat="b", cross=True)["items"]
+    c.send("update_memory", chat="b", operation="rename", target=first, name="二次校对",
+           cross=True, reason="第一版已校")
+    edits = c.read(kind="history",target=first)["revisions"]
+    assert [v["author"] for v in edits] == [a,b] and edits[-1]["reason"]=="第一版已校"
+    c.owner.switch("ask", 1)
+    draft = c.send("remember", title="未公开签名", content="仅用于核对")
+    assert draft["status"]=="pending"
+    assert c.send("memory_status", receipt=draft["id"], chat="b")["receipt"]["status"]=="unknown"
+    c.send("forget", target=draft["id"], pending_only=True, chat="b", want="not_pending")
+    for chat in ("a","b"):
+        c.send("update_memory",operation="approve",target=draft["id"],chat=chat,want="arguments")
+        assert c.send("memory_status",chat=chat)["mode"]=="ask"
+    head=c.owner.store.read().head
+    with screen(c.owner) as page:
+        page.locator("#rail [data-id=identities]").click()
+        expect(page.locator("body")).to_contain_text("不能判断电脑前是谁")
+        expect(page.locator("body")).not_to_contain_text("已确认本人")
+        block=page.locator(".pr-bar[data-row]").filter(has_text=a)
+        expect(block).to_have_count(1)
+        page.once("dialog", lambda confirm: confirm.accept())
+        block.locator("[data-v4=revoke]").click()
+        expect(block).to_have_count(0)
+    for tool in ("identity","memory_status"):
+        assert "停用" in c.send(tool, want="chat_disabled")["hint"]
+    c.send("identity", scene=words, want="chat_disabled")
+    assert c.send("identity", chat="b")["chat_code"]==b
+    assert c.read(query="二次校对", chat="b", cross=True)["items"]
+    assert not c.read(query="签名底稿", chat="b", cross=True)["items"]
+    assert c.owner.store.read().head==head
+    assert c.owner.dashboard()["pending"][0]["inactive"]
+    print("14: 2 distinct chats, same words, UI stop, retained history and draft, no takeover. Synthetic users only.")

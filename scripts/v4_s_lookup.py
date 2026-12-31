@@ -163,6 +163,14 @@ async def standard(bundle=None):
                 return json.loads(result.content[0].text)
 
             handle=(await call("identity",task="午餐"))["conversation"]
+            assert "已接回原聊天" in (await call("identity",conversation=handle))["hint"]
+            for kwargs in (dict(meta={"threadId":"invalid"}),dict(meta={"lingshu/thread":"x","threadId":"invalid"}),{}):
+                failed=await client.call_tool("identity",{} if kwargs else {"conversation":"9"*64},**kwargs)
+                message=json.loads(failed.content[0].text)
+                assert message["reason"]==("host_chat" if kwargs else "conversation")
+                assert "原来的记忆已保留" in message["hint"] and handle not in str(message)
+            assert len(owner.dashboard()["conversations"])==1
+            print("PASS invalid Codex metadata, conflicting metadata, unavailable reference. No new chat or private data.")
             for item in SAMPLES:
                 assert (await call("remember",conversation=handle,**item))["status"]=="pending"
             cards=owner.pending("")["pending"]

@@ -1025,6 +1025,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
       <p data-selected-scope role="status"></p>
       <details ${undecided || conversations.some(x=>x.reason==='host') ? 'open' : ''}><summary>会话与匹配依据 · ${conversations.length}</summary>
       <p>问助手「这个聊天正在做什么工作？聊天标记是什么？」再对照下方标记。无需复制或填写凭据。</p>
+      <p>聊天标记只说明连接的是哪段聊天，不能判断电脑前是谁。找不到连接时，请在助手中重新打开原聊天，或新开聊天继续其他工作。原来的记忆会保留。</p>
       ${conversations.some(x=>x.reason!=='host')?'<p>旧版或无法识别聊天的其他助手中，一个窗口可能误开多个会话。请按聊天标记核对，用上方「按原聊天查看」找回原记录。新聊天不能读取旧聊天的私有记忆和待批。纠正旧工作只影响以后的记录。</p>':''}
       <p>会话凭据泄露时，请停用对应会话。新聊天会自动换用新凭据，旧聊天的私有内容仍由你保管。</p>
       ${conversations.map((item,n)=>`<div class="pr-bar" data-row="${n}"><span>${h(item.label)} · ${reasons[item.reason]}<small class="pr-chat-code">聊天标记 ${h(item.chat_code)}</small><small>${h(new Date(item.created).toLocaleString('zh-CN'))}</small></span>

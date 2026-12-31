@@ -1037,7 +1037,8 @@ class Persona:
             if tool == "identity":
                 return dict(task=who.name, chat_code=chat_code(who.sid), new_conversation=fresh,
                             reason="host", work_role=self._work_scene(who.sid, source, args.get("scene"), save=True),
-                            hint="职责按本轮场景调整，聊天归属、人格和权限不变。不要用身份称谓代替审批。")
+                            hint=(("已连接新聊天。" if fresh else "已接回原聊天，可以继续工作。")
+                                  + "职责按本轮场景调整，聊天归属、人格和权限不变。不要用身份称谓代替审批。"))
             if tool in WRITES and source in self._scene_signals:
                 self._work_scene(who.sid, source, save=True)
             result=self._dispatch(tool, dict(args, conversation=handle), prior=prior)
@@ -1068,6 +1069,8 @@ class Persona:
                 result["hint"] = ("已创建新会话，不会替换已有会话。若本聊天已有会话，请勿用这次的新值写入，"
                                   "沿用本聊天原来的 conversation。核对工作用 memory_status，只传原 conversation。"
                                   + result.get("hint", ""))
+            else:
+                result["hint"] = "已接回原聊天，可以继续工作。" + result.get("hint", "")
             return result
         if tool == "memory_status":
             return self._status(data)

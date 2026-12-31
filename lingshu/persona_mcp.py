@@ -580,7 +580,7 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
             if str(exc) == "chat_disabled":
                 data["hint"] = "持有人已停用这个聊天。历史仍保留，请用新聊天继续其他工作。"
             if str(exc) == "host_chat":
-                data["hint"] = "暂时无法核对当前聊天，操作未执行。请先发送一条消息，再试一次。若仍失败，请从工作台重新连接助手。"
+                data["hint"] = "找不到这段聊天的原连接，操作未执行。原来的记忆已保留。请在助手中重新打开原聊天并发一条消息，或新开聊天继续其他工作。"
             if str(exc) == "paused":
                 data["hint"] = "灵枢记忆已暂停。请告知用户，恢复前不要重试读写。"
             if str(exc) == "private_value":
@@ -659,7 +659,7 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
             if str(exc) == "budget" and params.name == "recall":
                 data["hint"] = "请把 budget 设为 256 到 65536 字节。需要缩小结果时可按事项或作者筛选。"
             if str(exc) == "conversation":
-                data["hint"] = "无法继续这个会话。请开始新会话，不要查找、复制或索要原凭据。"
+                data["hint"] = "找不到这段聊天的原连接，原来的记忆已保留。请重新打开原聊天或新开聊天。不要查找、复制或索要原凭据。"
                 if params.name == "identity" and (("task" in args) == ("conversation" in args)):
                     data["hint"] = ("新聊天用 task 传工作名，恢复本聊天只传原 conversation，二选一。"
                                     "要改工作，请用户在工作台「工作身份」纠正或点选，勿重开或索要凭据。")
