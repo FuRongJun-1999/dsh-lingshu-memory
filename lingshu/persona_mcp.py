@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import asyncio
 import sys
 from pathlib import Path
@@ -336,6 +337,7 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
     from lingshu.adapters.persona_binding import allowed, created
     gate=Gate(link)
     versions={}
+    listed = None
     recent = association.Recent()
 
     def connected():
@@ -403,7 +405,12 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                 annotations=types.ToolAnnotations(
                     readOnlyHint=name in ("memory_status", "recall"),
                     destructiveHint=name in ("forget", "update_memory"), openWorldHint=False)))
+        nonlocal listed
         if link and connected():
+            try:
+                listed = link.revision()
+            except OSError:
+                listed = None
             link.note(tools=True)
         return types.ListToolsResult(tools=tools)
 
@@ -486,7 +493,10 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                 check({"content","reason","impact","basis"}<=args.keys(),"profile_reason")
             data = persona.agent(params.name, args, source=source)
             if link:
-                link.note(called=True)
+                if listed and params.name == "memory_status" and source and not data.get("error"):
+                    link.note(called=True, response=listed)
+                else:
+                    link.note(called=True)
             received=versions.get(source.key) if source and host=="dsh" and versions else delivered
             if source and not data.get("paused") and not persona.current_chat(received,created(source.host,params.meta)):
                 data["refresh"]="当前聊天可能仍保留旧版人格说明。请重新打开助手，进入新聊天加载最新确认版。"
@@ -642,11 +652,16 @@ def main(argv=None) -> int:
     transport = parser.add_mutually_exclusive_group()
     transport.add_argument("--codex", action="store_true", help=argparse.SUPPRESS)
     transport.add_argument("--dsh-adapter", help=argparse.SUPPRESS)
+    parser.add_argument("--dsh-plugin",type=Path,help=argparse.SUPPRESS)
     parser.add_argument("--instance", type=Path)
     parser.add_argument("--init", action="store_true", help="首次初始化空目录")
     parser.add_argument("--print-config", choices=["mcpServers", "vscode", "toml"])
     opts = parser.parse_args(argv)
     try:
+        if opts.dsh_plugin:
+            from lingshu.adapters.dsh_home import activate
+            print(json.dumps(activate(opts.dsh_plugin), ensure_ascii=True))
+            return 0
         root = (opts.instance or default_home()).absolute()
         if not opts.init and not opts.connection_file:
             # 通用客户端沿用原来的人格路径。受管助手始终逐次核对实际配置。

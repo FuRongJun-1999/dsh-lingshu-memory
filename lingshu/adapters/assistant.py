@@ -56,6 +56,10 @@ def _profiles(folder, *, retiring=None):
     """功能名：避免重复挂载。适用条件：DSH 可能有单独的桌面、网页或命令行设置。
     子功能：只检查各组合的固定补丁，回退时保留已核实属于其他人格的服务。不适用条件：不读取对话、运行日志或自定义程序。
     """
+    if folder.parent.name == "profiles":
+        shared = _read(folder.parent.parent / "cordis.patch.yml")
+        if shared:
+            check_profile(shared)
     profiles = folder / "profiles"
     _directories(profiles)
     if profiles.exists():
@@ -127,14 +131,24 @@ def _targets(host, root):
     子功能：明确指定时沿用原路径，有多套时按名称分别展示。不适用条件：不猜正在使用哪一套，不向多个位置批量写入。
     """
     default = _location(host, root)
-    if host != "dsh" or os.environ.get("DSH_HOME", "").strip():
+    if host != "dsh":
         return {default: ""}
-    found = {folder / default.name: label for folder, label in web_homes(root, _read)}
-    if not found:
-        return {default: ""}
-    _directories(default.parent)
-    if default.parent.is_dir():
-        found[default] = "系统默认版"
+    from .dsh_home import candidates, plugin_target
+    locations = {} if os.environ.get("DSH_HOME", "").strip() else dict(web_homes(root, _read))
+    found = {}
+    for folder, title in [*locations.items(), (default.parent, "")]:
+        _directories(folder)
+        if not title and found and not folder.is_dir():
+            continue
+        path = folder / default.name
+        profiles = list(candidates(folder, _read, external=bool(title)))
+        # 原有主目录连接对全部 profile 生效。先保留该入口，不能重复装到下层。
+        if not profiles or inspect("dsh", _read(path)).entry is not None:
+            found[path] = title or ("系统默认版" if found else "")
+        else:
+            for location, kind in profiles:
+                selected = plugin_target(location, _read)
+                found[selected] = title.removesuffix("网页版") + kind + ("插件" if selected != location else "")
     return found
 
 
@@ -233,6 +247,10 @@ def linked(path, host, root, *, require_association=False):
         if host not in ("dsh","codex") or not path.is_absolute() or path.name!=assistant_targets.FILES[host]:
             return False
         _directories(path.parent)
+        if host == "dsh" and path.parent.name == ".lingshu-plugin":
+            from .dsh_home import enabled
+            if not enabled(path.parent.parent, _read):
+                return False
         raw = _read(path)
         doc = inspect(host, raw)
         if require_association and (not doc.approval or not doc.approval.active(raw, path)):
@@ -267,10 +285,16 @@ def _apply(path, host, action, stamp, root, entry):
         state = "ready" if same == entry else "elsewhere"
         if state == "elsewhere" and _same_instance(doc.entry, root):
             state = "moved"
+            if host == "dsh" and path.parent.name == ".lingshu-plugin" and action != "switch":
+                state = "ready"
         if action in ("connect", "status"):
             if action == "connect" and state == "ready":
                 assistant_targets.track(root, host, path)
             result = dict(state=state, stamp=token)
+            if state == "ready":
+                from .persona_status import LinkState
+                if LinkState(root, host, path).responded():
+                    result["responded"] = True
             if doc.approval and state == "ready":
                 result["association"] = True
                 if not doc.approval.active(old, path):

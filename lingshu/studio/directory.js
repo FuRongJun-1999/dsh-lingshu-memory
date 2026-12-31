@@ -24,6 +24,7 @@ function status(link) {
   if (link.conflict) return '人格冲突';
   if (link.waiting) return '等待新聊天';
   if (link.uncertain || link.unknown) return '人格未核实';
+  if (link.responded) return link.delivered?'已连接 · 人格已交付':'已连接 · 已核对状态';
   if (link.delivered) return link.called?'已调用 · 人格已交付':'人格已交付';
   if (link.called) return '已调用 · 等待新版人格';
   if (link.tools) return '工具已接入';

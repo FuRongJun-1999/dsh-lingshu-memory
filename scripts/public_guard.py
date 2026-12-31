@@ -51,6 +51,7 @@ def dsh_files():
     return frozenset("lingshu/adapters/" + name for name in names) | {
         "scripts/dsh_session.mjs", "tests/dsh_session.test.mjs",
         "scripts/dsh_npm/bridge.mjs", "scripts/dsh_npm/cli.mjs", "scripts/dsh_npm/index.mjs",
+        "scripts/dsh_npm/portable.mjs",
     }
 
 

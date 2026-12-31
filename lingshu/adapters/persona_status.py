@@ -53,6 +53,22 @@ class LinkState:
         """
         return self.root / ".assistant-status" / (self.key + ".json")
 
+    def revision(self):
+        """功能名：标识当前安装的设置副本。适用条件：运行中的助手和本机设置页。
+        子功能：以文件实体和写入时间区分断开、重装与换版本。不适用条件：不把文件状态当作权限或工具调用。
+        """
+        info = self.path.stat()
+        return digest([self.key, info.st_dev, info.st_ino, info.st_mtime_ns])
+
+    def responded(self):
+        """功能名：核对本次连接。适用条件：当前程序已列出工具且在同一进程成功回复状态。
+        子功能：旧文件或未得到回执时显示待核对。不适用条件：不把过去一次成功当作持续在线。
+        """
+        try:
+            return self.read().get("response") == self.revision()
+        except (OSError, Rejected, RuntimeError, ValueError):
+            return False
+
     def read(self):
         """功能名：读取接入状态。适用条件：当前受管入口。
         子功能：验证文件归属，无记录表示未见助手调用。不适用条件：不读取其他入口信息。

@@ -200,6 +200,16 @@ def detect(host, path):
         if host == "codex":
             _codex(result, home, tomllib.loads(raw.removeprefix("\ufeff")))
         else:
+            if home.name == ".lingshu-plugin":
+                home = home.parent
+                raw = assistant._read(home / "cordis.patch.yml") or ""
+            if home.parent.name == "profiles":
+                home = home.parent.parent
+                _rows(result, home, _yaml(raw.removeprefix("\ufeff"))[0])
+                shared = assistant._read(home / "cordis.patch.yml")
+                if shared:
+                    _rows(result, home, _yaml(shared.removeprefix("\ufeff"))[0])
+                return result
             _rows(result, home, _yaml(raw.removeprefix("\ufeff"))[0])
             configs = home / "profiles"
             assistant._directories(configs)

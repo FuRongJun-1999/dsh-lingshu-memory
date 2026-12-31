@@ -670,12 +670,36 @@ async function bindAssistants(root, request, active, manage) {
           (state === 'repair' ? 'repair' : 'connect') : 'status';
         button.className = ready ? 'btn' : 'btn primary';
         button.disabled = ready && !remove;
-        button.textContent = (remove ? `断开 ${name}` : ready ? `✓ ${name} 已设置` :
+        button.textContent = (remove ? `断开 ${name}` : ready ? `✓ ${name} ${item.responded ? '已连接' : '已设置'}` :
           state === 'available' ? `连接 ${name}` : state === 'repair' ? '修复 DSH 连接' :
           change ? `${state === 'moved' ? '更新' : '切换'} ${name} 连接` : `重新检查 ${name}`) + suffix;
         note.textContent = action === 'disconnect' && target === item.target && state === 'available' ?
-          '已断开。退出并重开助手后生效，记忆仍保留。' : messages[state] || '';
+          '已断开。退出并重开助手后生效，记忆仍保留。' : item.responded ? '已核对七个工具，助手已成功查询记忆状态。' : messages[state] || '';
         button.onclick = () => run(next, item);
+        if (state === 'ready' && !item.responded && !manage) {
+          /** 功能名：只刷新当前目标的回执。适用条件：首次设置后还未收到状态调用。
+           * 子功能：保留其他按钮和用户编辑，离开页面即停止。不适用条件：不自动执行连接或变更配置。 */
+          async function observe() {
+            if (!active() || !row.isConnected) return;
+            let current;
+            try {
+              const reply = await request('assistant', {host, action:'status'});
+              current = (reply.choices || [reply]).find(x => x.target === item.target);
+            } catch { /* 暂时无法查询，保留上次结果。 */ }
+            if (!active() || !row.isConnected) return;
+            if (current?.state === 'ready' && current.responded) {
+              button.textContent = `✓ ${name} 已连接` + suffix;
+              note.textContent = '已核对七个工具，助手已成功查询记忆状态。';
+              return;
+            }
+            if (current && (current.state !== 'ready' || current.stamp !== item.stamp)) {
+              note.textContent = '连接已变化，重新打开连接页可查看当前状态。';
+              return;
+            }
+            setTimeout(observe, 3500);
+          }
+          setTimeout(observe, 2500);
+        }
         if (manage === 'paused' && !remove) {
           button.hidden = true;
           note.textContent = name + suffix + (state === 'available' ? ' 未连接' : ' 当前未发现可断开的连接');
