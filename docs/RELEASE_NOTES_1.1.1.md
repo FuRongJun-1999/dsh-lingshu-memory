@@ -6,7 +6,7 @@
 
 ## 第一次试用
 
-1. 右键 ZIP 选「全部提取」，解压到新的空文件夹。双击「灵枢.exe」，核对 **1.1.1** 和启动页上的构建号，点「开始使用」。已有资料请先备份。
+1. 右键 ZIP 选「全部提取」，解压到新的空文件夹。双击「灵枢.exe」，核对 **1.1.1** 和构建号 **4190429eda78**，点「开始使用」。已有资料请先备份。
 2. 空白助手直接点「连接 DSH」或「连接 Codex」。看到「已设置」后彻底退出并重开助手。**想保留日常助手原样**，请改走[人格管理 → 创建新人格 → 打开新聊天](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/V4_TRIAL.md#personas)。换一个解压文件夹仍会打开原来的默认库。
 3. 在新聊天说「请记在读书会事项里，下雨时在二楼等」。默认采用「人类批准」。先别批准，再说「刚才的地点改为一楼大厅」。
 4. 打开「待我批准」，展开原卡的 **查看 2 版申请**。核对最终版和范围后，点一次卡片下方的批准按钮，例如 **批准保存到工作**。另开聊天说「请查读书会已分享的成果，下雨在哪里等？」核对一楼大厅和出处。
@@ -34,3 +34,7 @@
 使用真实客户端、独立测试库、自动点击和固定协议应答。未调用本地模型或 GPU，未做真人身份核验或检索算法优化。聊天标记说明连接归属。真实助手是否采纳提示和联想内容，请按实际回答核对。
 
 程序未签名，记忆和备份以明文保存。在线助手可能把收到的内容交给服务提供方。请使用虚构资料。[反馈问题](https://github.com/FuRongJun-1999/dsh-memory/issues/new/choose)时带上「关于灵枢」中的版本和构建号，请勿上传真实资料、配置、密钥或完整日志。
+
+- [构建源码 a1771a6](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/a1771a6f5004af19c369396c552d0b2006933ff3) · [逐项验收与未覆盖范围](https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/main/docs/V4_S_CHECKS.md)
+- Windows ZIP 的 SHA-256 为 `87ab7e4d3c9be124dfa1a03932dbe35581881adf6d99be05f034df3e87e2e6c2`。
+- [SHA256SUMS.txt](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.1.1/SHA256SUMS.txt) 的 SHA-256 为 `a227f5ae9ce317a472ebe3526f86f696578887386e7a9b5460ba15df7c050b60`。

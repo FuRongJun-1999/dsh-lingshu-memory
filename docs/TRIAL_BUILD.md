@@ -4,7 +4,13 @@
 
 ## 1.1.1 群友试用包
 
-请按[本版发布说明](RELEASE_NOTES_1.1.1.md)核对同一构建的五个附件。构建号可在启动页和「关于灵枢」查看。`build.json` 中的 `local` 说明构建渠道。程序未签名。
+**[完整 Windows x64 包](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.1.1/lingshu-1.1.1-windows-x64.zip)**　[使用与退回](RELEASE_NOTES_1.1.1.md) · [逐项验收](V4_S_CHECKS.md) · [工程打包提交](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/a1771a6f5004af19c369396c552d0b2006933ff3) · [门户 Release](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.1)
+
+启动页和「关于灵枢」的构建号应为 `4190429eda78`。ZIP 的 SHA-256 为 `87ab7e4d3c9be124dfa1a03932dbe35581881adf6d99be05f034df3e87e2e6c2`。程序未签名。`build.json` 中的 `local` 表示本机构建渠道。只分发 Windows ZIP、wheel、源码包、构建信息和校验清单，不发布 npm。请使用空目录下载这五个附件，自动生成的 GitHub 源码压缩包不在清单内。
+
+```powershell
+python -I -X utf8 -B scripts/trial_release.py verify ../download-1.1.1 --manifest-sha256 a227f5ae9ce317a472ebe3526f86f696578887386e7a9b5460ba15df7c050b60
+```
 
 ## 1.1.0 群友试用包
 
