@@ -20,7 +20,13 @@ def t1(owner, send):
         result = send("remember", part="person", name=name, caption="布展人员")
         assert result["status"] == "saved", result
         people.append(result["person_id"])
-    assert {r["id"] for r in send("recall", kind="people")["items"]} == set(people)
+    listed = send("recall", kind="people")["items"]
+    assert {r["id"] for r in listed} == set(people)
+    for row in listed:
+        suffix = row["id"][-6:]
+        assert row["code"] == (
+            suffix if sum(key.endswith(suffix) for key in people) == 1 else row["id"]
+        )
     with screen(owner) as page:
         expect(page.locator("#rail [data-id=people]")).to_have_count(0)
         cell = page.locator("#rail [data-id=contacts]")

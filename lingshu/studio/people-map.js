@@ -1,4 +1,5 @@
 import {esc as h} from './icons.js';
+import {personCode} from './person-labels.js';
 
 /** 功能名：计算直接邻居和最短路径。适用条件：当前筛选的关系。子功能：保留沿途的原始边。不适用条件：不补出新的关系。 */
 function walk(links, start, finish, depth) {
@@ -156,7 +157,7 @@ export function contactMap(panel,request,active,source,fail) {
     model=value;
     const names=new Map();
     for(const c of value.nodes)names.set(c.name,(names.get(c.name)||0)+1);
-    labels=new Map(value.nodes.map(c=>[c.id,c.name+(names.get(c.name)>1?' · '+(c.caption?c.caption+' · ':'')+c.id.slice(-6):'')]));
+    labels=new Map(value.nodes.map(c=>[c.id,c.name+(names.get(c.name)>1?' · '+(c.caption?c.caption+' · ':'')+personCode(c):'')]));
     options('center',labels,'所有人');options('goal',labels,'不指定');
     options('type',new Map(value.links.map(r=>[r.label,r.label])),'所有关系');
     options('matter',new Map([...value.links,...value.events].map(r=>[r.path,r.path])),'所有事项');

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import asdict, dataclass, replace
 
 from ..kernel import Change, Note, Rejected
@@ -11,6 +12,13 @@ from .matching import clean
 
 NETWORK_KINDS = ("person", "relation", "contact_item")
 KINDS = (*NETWORK_KINDS, "experience")
+
+
+def person_codes(stable_ids):
+    """功能名：生成联系人显示编号。适用条件：已过滤可见人物。子功能：仅尾号相撞时显示完整编号。不适用条件：持久引用须沿用原编号。"""
+    ids = set(stable_ids)
+    counts = Counter(k[-6:] for k in ids)
+    return {k: k[-6:] if counts[k[-6:]] == 1 else k for k in ids}
 
 
 @dataclass(frozen=True)

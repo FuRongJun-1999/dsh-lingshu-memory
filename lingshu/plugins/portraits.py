@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import re
 
 from ..kernel.ledger import digest
-from .contact_records import NETWORK_KINDS
+from .contact_records import NETWORK_KINDS, person_codes
 from .portrait_names import (
     ALIAS,
     DISTINCT,
@@ -242,6 +242,7 @@ class Portraits:
                 )
 
         self.journal = Journal(self)
+        self.codes = person_codes(self.cards)
 
     def add(self, s):
         """功能名：登记候选键。适用条件：当前目录中唯一编号。
@@ -384,6 +385,7 @@ class Portraits:
         return dict(
             id=s.id,
             name=s.name,
+            code=self.codes[s.id],
             part="person",
             aliases=s.aliases,
             caption=s.caption,
@@ -395,7 +397,7 @@ class Portraits:
             members=self.journal.families[s.id],
             count=len(s.papers),
             automatic=True,
-            label=" · ".join(filter(None, (s.name, s.caption, s.id[-6:]))),
+            label=" · ".join(filter(None, (s.name, s.caption, self.codes[s.id]))),
             person_version=self.journal.version(s.id),
         )
 
@@ -443,6 +445,10 @@ class Portraits:
         for native in items:
             subject = self.cards[native["id"]]
             native["aliases"] = subject.aliases
+            native["code"] = self.codes[subject.id]
+            native["label"] = " · ".join(
+                filter(None, (subject.name, subject.caption, native["code"]))
+            )
             native["entry_count"] = native["count"] + len(entries[subject.id])
             native["count"] += len(subject.papers)
             if target:

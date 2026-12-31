@@ -127,7 +127,12 @@ class Adjustment(Changes):
             " · ".join(
                 filter(
                     None,
-                    (s.name, s.caption, s.id[-6:], str(len(s.papers)) + " 份整理依据"),
+                    (
+                        s.name,
+                        s.caption,
+                        self.index.codes[s.id],
+                        str(len(s.papers)) + " 份整理依据",
+                    ),
                 )
             )
         )
@@ -247,7 +252,7 @@ class Adjustment(Changes):
                 "并入 "
                 + dest.name
                 + "（"
-                + dest.id[-6:]
+                + self.index.codes[dest.id]
                 + "），保留原有编号与依据。内部关系不再连线。"
             )
             return [source.id, dest.id], {}

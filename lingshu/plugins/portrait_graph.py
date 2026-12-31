@@ -11,7 +11,9 @@ def snapshot(index):
     """
     people = index.people
     nodes = {
-        k: dict(id=k, name=s.name, caption=s.caption, aliases=s.aliases)
+        k: dict(
+            id=k, code=index.codes[k], name=s.name, caption=s.caption, aliases=s.aliases
+        )
         for k, s in index.cards.items()
     }
     links = {}

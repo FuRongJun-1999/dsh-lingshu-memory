@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from ..kernel.model import check, key, text
-from .contact_records import Experience, Person, Relation, records, tentative
+from .contact_records import Experience, Person, Relation, person_codes, records, tentative
 from .contact_sources import SOURCE_KINDS as SOURCE_KINDS
 from .contact_sources import category, source_ok
 from .matching import clean
@@ -107,15 +107,12 @@ class Network:
         )
         # 允许撤回已到期的标注及其历史。到期项不能用于寻路。
         self.removable = {row.note.id: chain for _, row, _, chain in rows}
-        codes = defaultdict(list)
         for stable, row, data, chain in rows:
             if isinstance(data, Person):
                 self.people[stable] = _card(stable, row, data)
-                codes[stable[-6:]].append(stable)
                 self.editions[row.note.id] = (row.note, data, chain)
-        for code, ids in codes.items():
-            for id in ids:
-                self.people[id]["code"] = code if len(ids) == 1 else id
+        for stable, code in person_codes(self.people).items():
+            self.people[stable]["code"] = code
         for stable, row, data, chain in rows:
             if isinstance(data, Person):
                 continue
