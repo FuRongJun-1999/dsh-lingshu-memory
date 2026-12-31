@@ -122,7 +122,79 @@ def t2(owner, send):
     )
 
 
-STAGES = {"t1": t1, "t2": t2}
+def t3(owner, send):
+    """功能名：核对经历、时间和关系。适用条件：合成多人事项。子功能：逐份取回核对分工、方向和结束状态。不适用条件：不评价模型。"""
+
+    def add(body, title="展览"):
+        """功能名：写入事件样本。适用条件：同一合成事项。子功能：核对成功。不适用条件：不模拟正式资料。"""
+        out = send("remember", title=title, content=body, matter="星河")
+        assert out["status"] == "saved", out
+        return out["id"]
+
+    def entries(name, kind):
+        """功能名：取指定类型的条目。适用条件：样本唯一姓名。子功能：查回原件核对编号。不适用条件：不按同名写入。"""
+        (card,) = send("recall", kind="people", query=name)["items"]
+        (got,) = send("recall", kind="people", target=card["id"])["items"]
+        return [r for r in got["entries"] if r["kind"] == kind]
+
+    add("苏晴是我的好朋友，她毕业于南方大学，她喜欢摄影，她擅长素描。")
+    topics = {i["topic"] for i in entries("苏晴", "person_info")}
+    assert {"教育背景", "兴趣与习惯", "能力与特长"} <= topics, topics
+    add("周扬是我的大学同学。2014年周扬在北京工作，2025年周扬调到上海工作。")
+    moves = entries("周扬", "person_info")
+    assert {r["place"] for r in moves} == {"上海", "北京"}, moves
+    assert next(r for r in moves if r["place"] == "北京")["historical"]
+    mid = add(
+        "请记住张伟、李明和王华。2026年12月20日，张伟、李明和王华在上海讨论开发方案，张伟负责后端，李明负责前端，王华负责测试。"
+    )
+    codes = set()
+    for name, role in zip(["张伟", "李明", "王华"], ["后端", "前端", "测试"]):
+        one = next(r for r in entries(name, "experience") if r["when"] == "2026-12-20")
+        assert (
+            one["place"] == "上海"
+            and one["role"] == "负责" + role
+            and one["edition"] == mid
+        ), one
+        codes.add(one["event_id"])
+    assert len(codes) == 1
+    add("请记住陈海，他答应周五完成设计。", "布展计划")
+    add("上次那位陈海把原定的设计延期到下周一。", "布展计划")
+    add("上次那位陈海最终完成了设计。", "布展计划")
+    event = entries("陈海", "experience")
+    assert len({row["series"] for row in event}) == 1 and {
+        row["state"] for row in event
+    } == {"已约定", "已延期", "已完成"}, event
+    add("灵枢认为上次那位陈海比较谨慎。")
+    add("我认为上次那位陈海很可靠。")
+    add("上次那位陈海说自己擅长设计。")
+    assert {"self_report", "user", "inference"} <= {
+        r["origin"] for r in entries("陈海", "person_info")
+    }
+    add("秦风是叶宁的爸爸。")
+    (family,) = entries("叶宁", "relation")
+    assert (
+        family["label"] == "爸爸"
+        and family["reverse"] == "子女"
+        and not family["symmetric"]
+    )
+    add("许青是林岚的老师。")
+    assert entries("林岚", "relation")[0]["reverse"] == "学生"
+    add("请记住赵红和沈青，赵红和沈青共同完成展览。")
+    add("之前的赵红和上次的沈青是朋友。")
+    add("之前的赵红和上次的沈青结束了合作。")
+    links = entries("赵红", "relation")
+    assert {r["label"]: bool(r["ended"]) for r in links} == {
+        "协作": True,
+        "朋友": False,
+    }, links
+    add("请记住陈明和郑华，我认为陈明和郑华是好朋友。")
+    assert not entries("陈明", "relation")
+    print(
+        "PASS T3 named sources, 3 roles / event, 3 stages, 3 perspectives, dated places, parent, teacher, collaboration ended, subjective excluded"
+    )
+
+
+STAGES = {"t1": t1, "t2": t2, "t3": t3}
 
 
 def main():

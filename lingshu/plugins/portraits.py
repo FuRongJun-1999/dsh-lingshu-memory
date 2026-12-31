@@ -18,6 +18,7 @@ from .portrait_names import (
     find_names,
     identity_cues,
 )
+from .portrait_history import timeline
 from .work_sharing import secondary
 
 
@@ -398,6 +399,13 @@ class Portraits:
         )
         result = self.people.query(params, unpaged=True)
         items = result["items"]
+        entries = timeline(self, expand=params.get("entry"))
+        for native in items:
+            subject = self.cards[native["id"]]
+            native["aliases"] = subject.aliases
+            native["count"] += len(entries[subject.id])
+            if target:
+                native["entries"].extend(entries[subject.id])
         main = self.d.find_matter(
             params.get("matter"), archived=params.get("include_archived", False)
         )
@@ -420,8 +428,10 @@ class Portraits:
                 ):
                     continue
             row = self.summary(s)
+            row["count"] = len(entries[s.id])
             if target:
                 row.update(self.details(s, params.get("entry")))
+                row["entries"] = entries[s.id]
             items.append(row)
         if len({r["name"].casefold() for r in items}) < len(items):
             result.update(
