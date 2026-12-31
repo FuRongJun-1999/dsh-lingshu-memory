@@ -326,7 +326,10 @@ class Adjustment(Changes):
                 data.keys()
                 <= NEW
                 | {"person", "topic", "statement", "commitment", "role", "conflicts"}
-                and "related" not in data,
+                and "related" not in data
+                # matter 在此入口不生效，静默忽略会让调用方误以为已归置；
+                # 未实现前明确拒绝。
+                and "matter" not in data,
                 "arguments",
             )
             card = self.subject(data.get("person"))
@@ -372,7 +375,9 @@ class Adjustment(Changes):
             return [card.id], vals, refs
         if op == "relation":
             check(
-                data.keys() <= NEW | {"left", "right", "label", "symmetric"}
+                data.keys()
+                <= NEW | {"left", "right", "label", "symmetric"}
+                and "matter" not in data
                 and "related" not in data,
                 "arguments",
             )
