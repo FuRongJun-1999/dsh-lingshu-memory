@@ -112,3 +112,13 @@
 .pr-verify-pair > .record,.pr-verify-pair > .pr-row {flex:1 1 270px;min-width:0;}
 .pr-verify-pair > .btn {margin:0 6px 5px auto;flex-shrink:0;}
 .pr-guard summary {cursor:pointer;}
+
+.pr-card .pr-difference { background: var(--foam); color: var(--green); padding:12px 14px; border-left:3px solid var(--green); border-radius:6px; line-height:1.65; }
+.pr-card fieldset { min-width:0; display:grid; gap:8px; border:1px solid var(--line); border-radius:10px; }
+.pr-card fieldset label { display:flex; align-items:center; gap:9px; cursor:pointer; overflow-wrap:anywhere; }
+.pr-card fieldset input[type=radio] { width:auto; flex:none; }
+.pr-card .pr-actions button { min-height:42px; white-space:normal; overflow-wrap:anywhere; }
+.pr [data-unsent] textarea { width:100%; min-height:90px; }
+
+.pr-versions {margin:0 0 12px 32px;color:var(--muted);overflow-wrap:anywhere}
+.pr-versions pre {white-space:pre-wrap;font:inherit}

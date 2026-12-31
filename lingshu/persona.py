@@ -240,7 +240,7 @@ def _prepare(engine, who, action, data, now, rid=None, *, current: str | None = 
     return rid, route, tuple(changes), view.head
 
 
-def _extension(engine, who, action, data, now, rid=None, *, current=None):
+def _extension(engine, who, action, data, now, rid=None, *, current=None, approval=None):
     """功能名：准备一笔有稳定编号的业务修改。适用条件：实例锁内的提交或原草稿复核。
     子功能：沿用旧版原件校验，按真实来源核对现行版、归属和整个引用集合，业务版本与原件同批登记。
     不适用条件：不信任模型提供的作者、审批和内部版本字段，不提高原件可见性。
@@ -375,7 +375,7 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None):
             book.put("record", target, spot)
             book.receipt.update(record_id=target)
             return rid, route, changes, view.head, book
-        directory.matter_change(action, data, rid)
+        directory.matter_change(action, data, rid, approval=approval)
         return rid, route, (), view.head, book
     check(not ({"version", "operation"} & data.keys()), "arguments")
     check(
@@ -450,7 +450,7 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None):
     return rid, route, changes, head, book
 
 
-def _package(engine, who, action, data, now, rid=None, *, current=None):
+def _package(engine, who, action, data, now, rid=None, *, current=None, approval=None):
     """功能名：按协议版本准备申请。适用条件：已解析的写工具。
     子功能：保留旧式显式会话原流程，自动身份或新字段启用可追溯的业务目录。不适用条件：不从外部参数选择审批通道。
     """
@@ -464,13 +464,34 @@ def _package(engine, who, action, data, now, rid=None, *, current=None):
         or {"occasion","basis"} & data.keys() and data.get("part")=="person"
         or {"matter", "related", "reason", "operation", "version", "cross"} & data.keys()
     ):
-        result = _extension(engine, who, action, data, now, rid, current=current)
+        result = _extension(engine, who, action, data, now, rid, current=current, approval=approval)
     else:
         bare = _prepare(engine, who, action, data, now, rid, current=current)
         with catalog(engine.store) as db:
             result = (*bare, Versions.read(db))
     if any(change.target for change in result[2]):
         enforce(result[-1], engine.store.read(), result[2])
+    return result
+
+
+def _approval_links(directory, data):
+    """功能名：列出本申请所指的人物与事项。适用条件：原会话仍有效且已过滤所属范围。
+    子功能：只投影被点名的资料，按现行版显示名称、路径及变更依据。不适用条件：不向助手列出其他人的待办或扩大查询范围。
+    """
+    result = []
+    fields = ("person","left","right","target","into","matter","parent")
+    for field in fields:
+        item = data.get(field)
+        if not isinstance(item, str):
+            continue
+        if item in directory.people:
+            record = directory.summary(item)
+            result.append(dict(kind="人物",title=record["name"],info=record.get("caption",""),
+                               version=digest(record)))
+        elif item in directory.matters:
+            status = "已归档" if directory.inactive(item) else "当前事项"
+            result.append(dict(kind="事项",title=directory.path(item),info=status,
+                               version=digest(directory.matters[item])))
     return result
 
 
@@ -577,6 +598,7 @@ class Persona:
                         _audit(db, actor, rid)
                         db.execute("UPDATE requests SET state='saved',draft=NULL WHERE id=?", (rid,))
                     else:
+                        drafts.interrupted(db,rid)
                         db.execute("UPDATE requests SET state='pending',actor=NULL WHERE id=?", (rid,))
 
     def switch(self, mode: str, expected: int) -> dict:
@@ -1214,7 +1236,7 @@ class Persona:
         finally:
             self._reconcile()
 
-    def decide(self, rid: str, stamp: str, accept: bool, edits: dict | None = None,choice=None) -> dict:
+    def decide(self, rid: str, stamp: str, accept: bool, edits: dict | None = None,choice=None,*,context=None) -> dict:
         """功能名：本机批准或拒绝一项确定的草稿。适用条件：人类看到完整变更及对应摘要。
         子功能：比对申请、归属、依据和版本，仅能改题文或卡片的姓名、备注、别名，重试返回已有状态。
         不适用条件：不可借审批替换目标、来源、权限或另一工作身份。
@@ -1239,6 +1261,16 @@ class Persona:
                 check("_previous" not in loads(draft) or history,"integrity")
             data = loads(draft)
             check(stamp == digest([rid, data]), "integrity")
+            matter = action == "remember" and data.get("part") == "matter"
+            if context is not None:
+                check(isinstance(context,str),"arguments")
+                cards = self._cards(only=rid)
+                check(len(cards)==1 and cards[0]["context"]==context and
+                      cards[0]["stamp"]==stamp and not cards[0]["inactive"] and not cards[0]["unavailable"],
+                      "stale_snapshot")
+                valid_choices = {row["id"] for row in cards[0].get("choices",())}
+                check((choice is None and not valid_choices) or
+                      isinstance(choice,str) and choice in valid_choices, "matter_ambiguous")
             guard=data.pop("_guard",None)
             proposed_at = history[-1]["at"] if history else created
             data=work_progress.freeze_days(drafts.public(data),datetime.fromisoformat(proposed_at))
@@ -1249,9 +1281,15 @@ class Persona:
             now = datetime.now(UTC)
             who = Context(sid, job, current[0], current[1])
             self._sync()
-            _, _, changes, head,book = _package(self.engine, who, action, data, now, rid)
-            check(guard==book.guard(),"stale_snapshot")
-            if book.choices:
+            if matter:
+                check(edits is None and (context is not None or choice is None), "stale_snapshot")
+            _, _, changes, head,book = _package(self.engine, who, action, data, now, rid,
+                                                approval=choice if matter else None)
+            if not matter or context is None:
+                check(guard==book.guard(),"stale_snapshot")
+            if matter:
+                check(not book.receipt.get("reused") or context is not None and choice,"stale_snapshot")
+            elif book.choices:
                 check(choice and choice in [x["id"] for x in book.choices],"matter_ambiguous")
                 data["matter"]=choice
                 _,_,changes,head,book=_package(self.engine,who,action,data,now,rid)
@@ -1262,6 +1300,8 @@ class Persona:
             with catalog(self.store, write=True) as db:
                 db.execute("UPDATE requests SET state='publishing',actor=? WHERE id=?",
                            ("edited" if edits else "approved", rid))
+                if edits:
+                    drafts.approving(db,rid,stamp,draft,edits,now)
                 _stage(db,rid,who,book,changes,data,"edited" if edits else "approved",now)
             if changes:
                 self._publish(rid, changes, head, now)
@@ -1275,7 +1315,8 @@ class Persona:
         results = []
         for item in items:
             try:
-                results.append(self.decide(item["id"], item["stamp"], accept, item.get("edits"),item.get("choice")))
+                results.append(self.decide(item["id"], item["stamp"], accept, item.get("edits"),item.get("choice"),
+                                           context=item.get("context")))
             except Rejected as exc:
                 results.append(dict(id=item["id"], status="blocked", reason=str(exc)))
         return results
@@ -1525,7 +1566,7 @@ class Persona:
                 return drafts.inspect(db,drafts.current(db,data["id"]),holder=True)
         if command == "dashboard" and not data:
             return self.dashboard()
-        if command == "pending" and data.keys() <= {"since"}:
+        if command == "pending" and data.keys() <= {"since","known"}:
             return self.pending(**data)
         if command=="six":
             return self._six(data)
@@ -1588,12 +1629,13 @@ class Persona:
             return {"text": configuration(self.store.path.parent, data["style"])}
         raise Rejected("operation")
 
-    def pending(self, since: str | None = None) -> dict:
+    def pending(self, since: str | None = None, *, known=None) -> dict:
         """功能名：刷新本机待批列表。适用条件：工作台已检查会话、配置和暂停状态。
         子功能：侧栏只计数，列表核对编号、草稿、会话和所引用的现行原文与依据，内容变化才下发。
         不适用条件：不按时间或数量推测内容相同，不产生批准或修改权限。
         """
         check(since is None or (type(since) is str and len(since) in (0, 64)), "arguments")
+        check(known is None or type(known) is list and len(known)<=500 and all(map(key,known)), "arguments")
         with self.store.lock:
             if since == "":
                 self._reconcile()
@@ -1603,6 +1645,9 @@ class Persona:
                 entries = db.execute(
                     "SELECT r.id,r.stamp,NOT EXISTS(SELECT 1 FROM conversations c WHERE c.id=r.sid AND c.job=r.job),"
                     "CASE WHEN instr(r.draft,'\"_guard\"')>0 OR instr(r.draft,'\"operation\"')>0 "
+                    "OR instr(r.draft,'\"part\":\"matter\"')>0 OR instr(r.draft,'\"matter\":')>0 "
+                    "OR instr(r.draft,'\"basis\":')>0 OR instr(r.draft,'\"person\":')>0 "
+                    "OR instr(r.draft,'\"left\":')>0 OR instr(r.draft,'\"right\":')>0 "
                     "THEN 'linked' ELSE r.action END "
                     "FROM requests r WHERE state='pending' ORDER BY r.created,r.rowid").fetchall()
             # 单纯新增没有关联原件。计数和此类未变的列表仍无需读取记忆正文。
@@ -1613,9 +1658,17 @@ class Persona:
             if version != since:
                 result["pending"] = cards if cards is not None else self._cards() if entries else []
                 check(len(result["pending"]) == len(entries), "integrity")
+                if known:
+                    missed = set(known) - {r["id"] for r in result["pending"]}
+                    if missed:
+                        with catalog(self.store) as db:
+                            slots = ",".join("?" for _ in missed)
+                            result["settled"] = dict(db.execute(
+                                "SELECT id,state FROM requests WHERE state IN ('cancelled','saved','rejected') "
+                                "AND id IN ("+slots+")", tuple(missed)))
             return result
 
-    def _cards(self, view=None) -> list[dict]:
+    def _cards(self, view=None, *, only=None) -> list[dict]:
         """功能名：组装待批准的卡片。适用条件：持有同一实例锁，首页或列表读取变更。
         子功能：核验修订记录和实际依赖，单独计算原文、依据和可用状态的摘要。不适用条件：不能用卡片替代批准时的重验。
         """
@@ -1623,9 +1676,10 @@ class Persona:
             rows = db.execute("SELECT r.id,r.stamp,j.name,r.area,r.action,r.draft,r.sid,r.job,c.reason,r.created "
                               "FROM requests r JOIN jobs j ON j.id=r.job "
                               "LEFT JOIN conversations c ON c.id=r.sid AND c.job=r.job "
-                              "WHERE state='pending' ORDER BY r.created,r.rowid").fetchall()
+                              "WHERE state='pending' AND (? IS NULL OR r.id=?) ORDER BY r.created,r.rowid", (only,only)).fetchall()
             histories={rid:drafts.history(db,rid,stamp,include=True) for rid,stamp,*_ in rows}
         pending = []
+        resources = None
         for rid, stamp, name, area, action, raw, sid, job, reason, created in rows:
             original=loads(raw)
             check(digest([rid,original])==stamp and (not original.get("_previous") or histories[rid]),"integrity")
@@ -1643,27 +1697,55 @@ class Persona:
             unavailable = bool(target and (not old or target in view.disputes or view.editions[target].archived
                                           or (action == "update_memory" and not usable(view, target))))
             unavailable = unavailable or any(not usable(view, key) for key in refs)
-            preview=[]
-            if reason and (original.get("_guard") or data.get("operation") or data.get("part")=="matter"):
+            matter = action == "remember" and data.get("part") == "matter"
+            preview, linked, choices = [], [], []
+            valid, block = None, None
+            if reason and (original.get("_guard") or data.get("operation") or matter or refs
+                           or target or {"matter","person","left","right"} & data.keys()):
+                now = datetime.now(UTC)
+                who=Context(sid,job,name,reason)
+                if {"person","left","right","target","into","matter","parent"} & data.keys():
+                    if view is None:
+                        view = self.engine.snapshot(Horizon(now, now))
+                    if resources is None:
+                        with catalog(self.store) as db:
+                            snapshot = Versions.read(db)
+                        resources = (routes(self.store,self.store.read()), snapshot)
+                    assigned, versions = resources
+                    directory = Directory(view,assigned,who,versions,cross=data.get("cross",False))
+                    linked = _approval_links(directory, data)
                 try:
-                    who=Context(sid,job,name,reason)
-                    _,_,_,_,book=_package(self.engine,who,action,data,datetime.now(UTC),rid)
-                    unavailable=book.guard()!=original.get("_guard")
-                    preview=book.preview
+                    _,_,_,_,book=_package(self.engine,who,action,data,now,rid,
+                                          approval="options" if matter else None)
+                    valid = book.guard()
+                    # 人物、事项等目标不是笔记，按各自的实际写入规则复核。
+                    unavailable = not matter and valid != original.get("_guard")
+                    choices = book.choices
+                    preview = list(book.preview)
                     if original.get("_steps"):
                         preview.append("一起保存的前期进展共 "+str(len(original["_steps"]))+" 条，最终状态以本次上报为准。")
-                except Rejected:
+                    if unavailable:
+                        block = "stale_snapshot"
+                except Rejected as error:
+                    block = str(error)
                     unavailable=True
-            context=digest([before,basis,unavailable,preview]) if target or refs or preview or unavailable else ""
+            dependencies = [before,basis,unavailable,preview,choices,linked,valid,block,not reason]
+            context=digest(dependencies) if any(dependencies) else ""
             card=dict(id=rid,stamp=stamp,task=name,area=area,action=action,data=data,
                       inactive=not reason,chat_code=chat_code(sid),before=before,sources=basis,
                       unavailable=unavailable,context=context)
+            if linked:
+                card["linked"] = linked
+            if block:
+                card["blocked"] = block
             if histories[rid]:
                 card["history"]=histories[rid]
+                if "request" in histories[rid][0]:
+                    card["lineage"]=histories[rid][0]["request"]
             if original.get("_steps"):
                 card["steps"]=original["_steps"]
-            if original.get("_choices"):
-                card["choices"]=original["_choices"]
+            if choices:
+                card["choices"]=choices
             if preview:
                 card["preview"]=preview
             pending.append(card)
@@ -1687,13 +1769,14 @@ class Persona:
                             "SELECT c.id,j.id,j.name,c.reason,c.created FROM conversations c "
                             "JOIN jobs j ON c.job=j.id WHERE length(c.id)=64 ORDER BY c.created DESC")]
                 choices = [dict(job=job, name=name, created=created) for job, _, name, created in job_choices(db)]
+                with_history = drafts.edited(db)
                 actors = dict(db.execute("SELECT id,actor FROM requests WHERE state='saved'"))
             # 没有本实例申请回执的历史原件可能来自旧助手，不能据此声称人工操作。
             check(all(actor in ("automatic", "approved", "edited") for actor in actors.values()), "integrity")
             check(all(k in actors for k in view.live if k.startswith("ai.")), "integrity")
             pending = self._cards(view)
             display, _, excluded = self.desk_search(view)
-            records = [dict(id=k, title=display.get(k, {}).get("title", n.title),
+            records = [dict(id=k, has_drafts=k in with_history, title=display.get(k, {}).get("title", n.title),
                             state=display.get(k, {}).get("state"), share_label=display.get(k, {}).get("share_label"),
                             purpose=display.get(k, {}).get("purpose"),
                             can_verify=bool(display.get(k, {}).get("can_verify")),

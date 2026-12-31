@@ -197,3 +197,47 @@ class DraftTests(unittest.TestCase):
         record, = self.owner.dashboard()["records"]
         self.assertEqual(record["area"],"work")
         self.assertEqual(record["matter_name"],"读书会")
+
+    def test_matter_recompute(self):
+        """功能名：遗留事项申请的去向会重算。适用条件：原申请没有目标依赖标记。
+        子功能：在另一会话新建同名后，旧按钮不能批准，重读后明确选定真实去向。不适用条件：不自动合并。
+        """
+        from lingshu.kernel.ledger import canonical, digest, loads
+        rid=self.send("remember",part="matter",name="春游")["id"]
+        with catalog(self.owner.store,write=True) as db:
+            raw,=db.execute("SELECT draft FROM requests WHERE id=?",(rid,)).fetchone()
+            data=loads(raw)
+            data.pop("_guard")
+            db.execute("UPDATE requests SET draft=?,stamp=? WHERE id=?",(canonical(data),digest([rid,data]),rid))
+        old=self.owner.pending("")
+        before=old["pending"][-1]
+        self.owner.switch("full",0)
+        other=self.owner.agent("remember",dict(part="matter",name="春游"),source=session({"lingshu/thread":"b"}))
+        now=self.owner.pending(old["version"])["pending"][-1]
+        self.assertEqual(before["stamp"],now["stamp"])
+        self.assertNotEqual(before["context"],now["context"])
+        self.assertEqual([x["id"] for x in now["choices"]],[other["matter_id"],"separate"])
+        for item in (before,now,dict(before,choice=other["matter_id"])):
+            self.assertEqual(self.owner.batch([item],True)[0]["status"],"blocked")
+        final=self.owner.batch([dict(now,choice=other["matter_id"])],True)[0]
+        self.assertTrue(final["reused"])
+        self.assertEqual(final["matter_id"],other["matter_id"])
+
+    def test_human_history(self):
+        """功能名：持有人修改后批准的修改历史。适用条件：普通待批申请。
+        子功能：模拟发布中断、重开与重新批准。只计真正落盘的版本。不适用条件：不向助手提供人工修改正文。
+        """
+        with patch.object(self.owner,"_publish",side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                self.owner.decide(self.id,self.stamp,True,dict(content="未保存"))
+        self.owner=Persona(open_instance(self.root))
+        self.assertEqual(len(self.owner.local("draft_history",dict(id=self.id))["history"]),1)
+        self.owner.decide(self.id,self.stamp,True,dict(content="终稿"))
+        self.owner.decide(self.id,self.stamp,True,dict(content="额外修改"))
+        versions=self.owner.local("draft_history",dict(id=self.id))["history"]
+        self.assertEqual([x["data"]["content"] for x in versions],["初稿","终稿"])
+        self.assertNotIn("终稿",str(self.send("memory_status",receipt=self.id,include_draft=True)))
+        with catalog(self.owner.store,write=True) as db:
+            db.execute("UPDATE draft_approvals SET delta='{}' WHERE request=?",(self.id,))
+        with self.assertRaisesRegex(Rejected,"integrity"):
+            self.owner.local("draft_history",dict(id=self.id))

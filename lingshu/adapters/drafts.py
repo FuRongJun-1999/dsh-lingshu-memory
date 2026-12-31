@@ -109,6 +109,62 @@ def history(db, rid, stamp, *, include=False):
     return rows
 
 
+def _has(db, name):
+    """功能名：识别旧实例已有的申请历史。适用条件：在本实例目录事务内。
+    子功能：无修改记录时保持只读。不适用条件：不在旧实例上补造历史。
+    """
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone())
+
+
+def edited(db):
+    """功能名：列出可展开的申请历史编号。适用条件：持有人打开工作台。
+    子功能：只查已保存的申请。不适用条件：不附带草稿内容。
+    """
+    return {row[0] for table in ("draft_edits","draft_approvals") if _has(db,table)
+            for row in db.execute(f"SELECT DISTINCT request FROM {table} "
+                                  "JOIN requests ON id=request WHERE state='saved'")}
+
+
+def approving(db, rid, stamp, raw, edits, when):
+    """功能名：保留人类批准时的修订。适用条件：草稿、所见版本与操作已经核对。
+    子功能：复用已有版本，没有历史时留初稿，单独保留改动字段。不适用条件：未成功保存的修订不交付。
+    """
+    db.execute("CREATE TABLE IF NOT EXISTS draft_approvals (request TEXT PRIMARY KEY, "
+               "first TEXT, at TEXT NOT NULL, delta TEXT NOT NULL, version TEXT NOT NULL)")
+    at = when.isoformat()
+    version = digest([rid,stamp,at,edits])
+    db.execute("INSERT INTO draft_approvals VALUES(?,?,?,?,?)",
+               (rid,None if "_previous" in loads(raw) else raw,at,canonical(edits),version))
+
+
+def interrupted(db, rid):
+    """功能名：撤销未发布的人类修改意图。适用条件：实例重开且账本证实没有落盘。
+    子功能：原申请及其版本不变。不适用条件：不移除已经保存的版本。
+    """
+    if _has(db,"draft_approvals"):
+        db.execute("DELETE FROM draft_approvals WHERE request=?", (rid,))
+
+
+def _approved(db, rid, stamp, created, versions):
+    """功能名：还原批准前后所有版本。适用条件：本机持有人检查已保存的申请。
+    子功能：核对原始申请、修改字段和版本关联，只展示实际提交的修订。不适用条件：不用于助手查询回执。
+    """
+    if not _has(db, "draft_approvals"):
+        return
+    row=db.execute("SELECT first,at,delta,version FROM draft_approvals a JOIN requests r ON a.request=r.id "
+                   "WHERE a.request=? AND r.actor='edited' AND r.state='saved'",(rid,)).fetchone()
+    if row:
+        first,at,delta,version=row
+        changes=loads(delta)
+        check(version==digest([rid,stamp,at,changes]) and bool(versions)==(first is None), "integrity")
+        if not versions:
+            original=loads(first)
+            check(digest([rid,original])==stamp and "_previous" not in original, "integrity")
+            versions.append(dict(number=1, version=stamp, at=created, data=public(original)))
+        versions.append(dict(number=len(versions)+1, version=version, at=at, actor="edited",
+                             data={**versions[-1]["data"], **changes}))
+
+
 def inspect(db, rid, *, include=False, holder=False):
     """功能名：检查当前草稿和历史。适用条件：调用方已按聊天、工作和编号核对申请。
     子功能：默认只读修订版本。原聊天只在待批时可见自己写的内容，已处理的正文仅供持有人本机审阅。
@@ -121,6 +177,8 @@ def inspect(db, rid, *, include=False, holder=False):
     raw, stamp, state, at = row
     reveal = holder or include and state == "pending"
     versions = history(db, rid, stamp, include=reveal)
+    if holder and state=="saved":
+        _approved(db,rid,stamp,at,versions)
     result = dict(version=stamp, history=versions, editable=state == "pending")
     if state == "pending":
         data = loads(raw)

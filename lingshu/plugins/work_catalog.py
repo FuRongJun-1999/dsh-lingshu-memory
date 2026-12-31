@@ -428,7 +428,7 @@ class Directory:
         self.book.receipt.update(record_id=item, matter_id=main)
         return self.matters[main]["name"]
 
-    def matter_change(self, action, params, rid):
+    def matter_change(self, action, params, rid, *, approval=None):
         """功能名：登记事项或更名。适用条件：通过两档写入口准备的新建或更新。
         子功能：校验显示名、旧名、确切前版并保持稳定编号。不适用条件：不能授权、修改人格或代替审批。
         """
@@ -468,6 +468,29 @@ class Directory:
                 for k in self.matches(params["name"])
                 if self.matters[k]["parent"] == parent
             ]
+            if same and not params.get("separate") and approval is not None:
+                # 只有工作台预览和带本次预览回执的明确决定能进入此处。
+                active = sorted(k for k in same if not self.inactive(k))
+                check(active, "matter_archived")
+                check(len(active) <= 99, "matter_ambiguous")
+                reusable = [k for k in active if not aliases or aliases == self.matters[k]["aliases"]]
+                if approval == "options":
+                    for k in active:
+                        self.book.pin("destination", k, digest(self.matters[k]))
+                        if k in reusable:
+                            detail = " · "+k[-6:] if len(reusable)>1 else ""
+                            self.book.choices.append(dict(id=k, label="沿用「"+self.path(k)+"」"+detail))
+                    self.book.choices.append(dict(id="separate", label="另建独立事项「"+params["name"]+"」"))
+                    self.book.preview.extend(["原申请要新建「"+params["name"]+"」。",
+                                              "已有同名或曾用名相同的事项，请点选最终去向。"])
+                    return
+                if approval == "separate":
+                    same = []
+                else:
+                    check(approval in reusable, "stale_snapshot")
+                    same = [approval]
+            elif approval not in (None,"options"):
+                check(False,"stale_snapshot")
             if same and not params.get("separate"):
                 check(len(same) == 1, "matter_ambiguous")
                 target = same[0]

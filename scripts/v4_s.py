@@ -11,7 +11,7 @@ from lingshu.kernel.model import Rejected
 from lingshu.persona import Persona
 from scripts.v4_feedback import tools
 from scripts.v4_feedback_cases import Checks
-from scripts.v4_s_drafts import draft
+from scripts.v4_s_drafts import draft, inbox
 from scripts.v4_s_protection import protection, check_copy
 from scripts.v4_s_roles import person, scene, isolate, exchange
 
@@ -194,7 +194,7 @@ def views(c):
     examine(c)
 
 
-CASES = {"10": draft, "09": protection, "08": views, "04": collaboration, "05": pause, "01": person, "02": scene, "03": isolate}
+CASES = {"11": inbox, "10": draft, "09": protection, "08": views, "04": collaboration, "05": pause, "01": person, "02": scene, "03": isolate}
 
 
 def main():
