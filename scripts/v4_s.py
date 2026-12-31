@@ -92,7 +92,98 @@ def collaboration(c):
     print("04: original+editor, 3 attachments, 4 arrangements+undo, private, reject, retry, stale")
 
 
-CASES = {"04": collaboration}
+def pause(c):
+    """功能名：05 暂停记忆保留人格。适用条件：临时工作台与同一宿主新旧聊天。
+    子功能：先建立待批和独立目标，在两档检查旧页、双向分享、只读查看与恢复。不适用条件：不清除助手已有历史。
+    """
+    from lingshu.studio.session import Session
+
+    owner = c.owner
+    studio = Session(owner.store, persona=owner)
+    prompt = "我是云雀校稿员，核对纸样。"
+    note = c.note("停用前合成标记")
+    c.write("读书会雨天约定", "集合地点改到一楼大厅，签到桌编号为松枝。", area="common")
+    cue = "明天读书会碰上下雨，大家在哪里集合？"
+    assert "松枝" in str(c.read(kind="associate", cue=cue))
+    owner.switch("ask", 1)
+    pending = c.send("remember", title="等待校稿", content="没有批准")
+    old_stamp = owner.dashboard()["pending"][0]["stamp"]
+
+    def visit(command, data, *, config=None, error=None):
+        """功能名：按页面版本访问当前实例。适用条件：本机隔离会话。
+        子功能：明确核对每种暂停拒绝。不适用条件：不代持有人处理任何实际申请。
+        """
+        try:
+            reply = studio.request(dict(op="instance", config=config or (studio._selected or studio).config, command=command, input=data))
+        except Rejected as exc:
+            assert error == str(exc), (command, data, error, exc)
+            return
+        assert not error, (error, reply)
+        return reply
+
+    opts = dict(name="目标", prompt="我是独立的教师。")
+    offer = visit("personas", dict(action="create_preview", **opts))
+    other = visit("personas", dict(action="create", stamp=offer["stamp"], confirmed=True, **opts))["open"]
+    visit("personas", dict(action="open", id=owner.store.scope.owner))
+    studio_config = studio._selected.config
+    target = Persona(studio._personas.get(other))
+    fields = dict(ids=[note], target=other)
+    before = target.store.read().head
+    preview = visit("personas", dict(action="share_preview", **fields), config=studio_config)
+    share = dict(action="share", stamp=preview["stamp"], confirmed=True, **fields)
+    _, names, ver = target.settings()
+    target.configure(True, names, ver)
+    visit("personas", share, config=studio_config, error="paused")
+    visit("personas", dict(action="share_preview", **fields), config=studio_config, error="paused")
+    target.configure(False, names, ver+1)
+    profile_before = c.send("memory_status")["persona_version"]
+    for i, mode in enumerate(("ask", "full")):
+        if i:
+            owner.switch("full", 2)
+        stale = studio._selected.config
+        _, enabled, revision = owner.settings()
+        owner.configure(True, enabled, revision)
+        visit("personas", dict(action="create_preview", **opts), config=stale, error="stale_settings")
+        current = studio._selected.config
+        context = owner.context()
+        assert prompt in context["instructions"] and context["version"] == profile_before
+        assert not context["recent"] and "停用前" not in str(context)
+        for chat in ("a", "fresh"):
+            stat = c.send("memory_status", chat=chat)
+            assert stat["paused"] and stat["mode"] == mode and not stat.get("recent") and not stat.get("attention")
+            for name, params in [
+                ("recall", dict(query="合成")), ("remember", dict(title="漏写", content="漏写")),
+                ("update_memory", dict(target=note, title="误改", content="误改")),
+                ("forget", dict(target=note)),
+                ("reflect", dict(title="暂停", content="误提炼", basis=[note], condition="示例")),
+            ]:
+                c.send(name, chat=chat, want="paused", **params)
+            # Codex 的输入事件应无附加内容。显式调用则返回暂停拒绝。
+            auto = c.call("recall", chat=chat, kind="associate", cue=cue)
+            c.calls += 1
+            assert auto == {} or (auto.get("reason") == "paused" and not auto.get("items")), auto
+        for tab, marker in (("records", "停用前合成标记"), ("pending", "没有批准"), ("profile", prompt)):
+            result = visit("paused_view", dict(tab=tab), config=current)
+            assert marker in str(result) and "stamp" not in str(result), result
+        for op in ("batch", "switch", "profile_confirm", "task", "organize"):
+            visit(op, {}, config=current, error="paused")
+        for op in ("create", "import", "restore", "backup", "use", "associate", "inherit"):
+            visit("personas", dict(action=op), config=current, error="paused")
+        visit("personas", share, config=current, error="paused")
+        assert target.store.read().head == before and not target.settings()[0]
+        owner.configure(False, enabled, revision+1)
+        studio.request({"op":"state"})
+        assert c.send("memory_status")["mode"] == mode
+        assert c.one(query="停用前合成标记")
+        assert "松枝" in str(c.read(kind="associate", chat="after-" + mode, cue=cue))
+        assert "没有批准" not in str(c.read(kind="associate", cue="等待校稿"))
+        assert not c.read(query="漏写")["items"]
+        assert [(x["id"],x["stamp"]) for x in owner.dashboard()["pending"]] == [(pending["id"],old_stamp)]
+    assert c.note("恢复写入")
+    print("05: 2 modes / old+new / both share directions / 3 read-only tabs / no replay")
+
+
+CASES = {"04": collaboration, "05": pause}
 
 
 def main():
@@ -115,7 +206,10 @@ def main():
         with TemporaryDirectory(prefix="lingshu-s-") as folder:
             root = Path(folder) / "instance"
             owner = Persona(open_instance(root, create=True))
-            with tools(args, root) as send:
+            if label == "05":
+                from scripts.v11_client import confirmed
+                confirmed(owner, "edit", prompt="我是云雀校稿员，核对纸样。")
+            with tools(args, root, association=label == "05") as send:
                 case = Checks(owner, send)
                 CASES[label](case)
                 print("PASS", label, "DSH" if args.dsh else "Codex", case.calls, flush=True)

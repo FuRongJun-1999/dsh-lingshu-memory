@@ -124,6 +124,7 @@ def choices(directory, store, data):
     ]
     with store.lock:
         owner = directory.owner_for(store)
+        check(not owner.settings()[0], "paused")
         label, _ = summary(directory, owner)
         rows = candidates(owner, [only] if only else None)
     phrase = query.strip().casefold()
@@ -148,7 +149,7 @@ def choices(directory, store, data):
     )
 
 
-def request(directory, store, data):
+def request(directory, store, data, *, expected=None):
     """功能名：预览或确认人类的跨人格复制。适用条件：服务器已验证当前工作台配置。
     子功能：按固定顺序锁定两个库，重查每一条可读原件与两端状态，一次生成独立副本。不适用条件：不允许来源替换、自动重试、复制关系或修改人格。
     """
@@ -176,6 +177,9 @@ def request(directory, store, data):
         for obj in sorted((store, other), key=lambda one: one.scope.owner):
             stack.enter_context(obj.lock)
         source, receiver = directory.owner_for(store), directory.owner_for(other)
+        stopped, _, revision = source.settings()
+        check(expected is None or revision == expected, "stale_settings")
+        check(not stopped and not receiver.settings()[0], "paused")
         origin, a = summary(directory, source)
         dest, b = summary(directory, receiver)
         rows = candidates(source, ids)

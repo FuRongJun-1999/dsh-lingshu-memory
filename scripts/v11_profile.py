@@ -358,7 +358,7 @@ def web(opts):
             )
             _, parts, revision = owner.settings()
             owner.configure(True, parts, revision)
-            assert step(dsh, "已暂停使用", (False, False, False, True, False, False))[
+            assert step(dsh, "已暂停使用", (False, True, True, True, False, False))[
                 "paused"
             ]
             owner.configure(False, parts, revision + 1)
@@ -440,7 +440,7 @@ def codex(executable, bundle=None):
             owner.configure(True, parts, v)
             c = current(tmp, invoke)
             codex_turn(invoke, messages, host, c)
-            assert SECOND not in host.context and "已暂停" in host.context
+            assert SECOND in host.context and profiles.VALUE in host.context and "已暂停" in host.context
             owner.configure(False, parts, v + 1)
             d = current(tmp, invoke)
             codex_turn(invoke, messages, host, d)

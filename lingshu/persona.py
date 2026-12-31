@@ -679,21 +679,22 @@ class Persona:
 
     def context(self):
         """功能名：生成当前实例给助手的说明及近期索引。适用条件：本机客户端握手或刷新。
-        子功能：交付固定价值观、人类确认的人格和受限的资料计数，另备可查编号。暂停不含任何旧人格与内容。
+        子功能：交付固定价值观、人类确认的人格和受限的资料计数，另备可查编号。暂停时只交付当前已确认人格，不读取记忆索引。
         不适用条件：系统提示词中不拼接原件、用户标题、任务描述、他人发言或未经确认的建议。
         """
         with self.store.lock:
             paused,enabled,revision=self.settings()
-            if paused:
-                return dict(instructions="灵枢记忆已暂停。忽略此前的灵枢说明，恢复前停止记忆操作。",
-                            version=None,recent=[],paused=True)
-            self._sync()
+            if not paused:
+                self._sync()
             with catalog(self.store) as db:
                 book=Versions.read(db)
                 active=profiles.current(book,self.store.scope.owner)
                 busy=local_pending(db) or db.execute("SELECT 1 FROM requests WHERE state='publishing' LIMIT 1").fetchone()
             prompt=active["prompt"] if active["confirmed"] else "本实例尚未确认自定义人格，按宿主原有要求工作。"
             instructions=f"灵枢记忆 · 人格版本 {active['version'][:12]}\n{profiles.CORE}\n\n{prompt}"
+            if paused:
+                return dict(instructions=instructions + "\n灵枢记忆已暂停。人格继续生效。恢复前停止查阅、记录和自动联想。",
+                            version=active["version"], recent=[], paused=True)
             recent=[]
             attention={}
             if not busy:
@@ -1388,6 +1389,46 @@ class Persona:
             if changes:
                 self._publish(rid,changes,view.head,now)
             return dict(status="saved",id=rid,**book.receipt)
+
+    def paused_view(self, data):
+        """功能名：只读浏览当前暂停的实例。适用条件：持有人工作台已校验来源和配置。
+        子功能：在同一快照内按页取已确认人格、现有原件或待批文字，无确认值和编辑入口。
+        不适用条件：不提供给助手，不提前审批、对账或生成联想。
+        """
+        check(type(data) is dict and data.keys() <= {"offset", "query", "tab"}, "arguments")
+        tab, start, query = data.get("tab", "records"), data.get("offset", 0), data.get("query", "")
+        check(tab in ("records", "pending", "profile") and type(start) is int and start >= 0
+              and type(query) is str and len(query) <= 128, "arguments")
+        with self.store.lock:
+            paused, names, _ = self.settings()
+            check(paused, "stale_settings")
+            rows = []
+            with catalog(self.store) as db:
+                if tab == "profile":
+                    active = profiles.current(Versions.read(db), self.store.scope.owner)
+                    rows.append(dict(title="当前人格", content=active["prompt"] if active["confirmed"]
+                                     else "尚未确认自定义人格"))
+                if tab == "pending":
+                    for rid, stamp, raw, action in db.execute(
+                        "SELECT id,stamp,draft,action FROM requests WHERE state='pending' ORDER BY created DESC"
+                    ):
+                        original = loads(raw)
+                        check(digest([rid, original]) == stamp, "integrity")
+                        row = drafts.public(original)
+                        title = row.get("title") or row.get("name") or {
+                            "remember":"新增", "update_memory":"修订", "forget":"撤回", "reflect":"提炼"
+                        }.get(action, "申请")
+                        fields = [row.get(k) for k in ("content", "caption", "statement", "topic", "reason")]
+                        rows.append(dict(title=title, content="\n".join(v for v in fields if v) or "等待恢复后核对"))
+            if tab == "records":
+                now = datetime.now(UTC)
+                view = self.engine.snapshot(Horizon(now, now))
+                rows = [dict(title=n.title, content=n.body) for i, n in reversed(list(view.live.items()))
+                        if n.part in names and not view.editions[i].archived and n.role == "normal"]
+            phrase = query.strip().casefold()
+            if phrase:
+                rows = [r for r in rows if phrase in (r["title"] + "\n" + r["content"]).casefold()]
+            return dict(items=rows[start:start+20], total=len(rows), offset=start)
 
     def local(self, command: str, data: dict):
         """功能名：处理本机工作台操作。适用条件：已核验来源和工作台会话标记。

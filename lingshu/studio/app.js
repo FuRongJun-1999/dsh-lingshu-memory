@@ -1,7 +1,7 @@
 import { states as taskStates } from './tasks.js';
 import { openShare } from './share.js';
 import { layoutRail } from './desk.js';
-import { mountPersona, personaPages, watchApprovals } from './persona.js';
+import { mountPersona, personaPages, watchApprovals, mountPaused } from './persona.js';
 import { sessionPost } from './transport.js';
 import { quickFind } from './quick-find.js';
 import { indexRecords, pageRows, onExpand, renderOriginal } from './record-list.js';
@@ -1404,6 +1404,12 @@ function chatBudget() {
 /** 功能名：管理本次工作台设置。适用条件：宿主已给出部件状态。
  * 子功能：显示停启和材料档位，根据当前选择预览会话原话。不适用条件：不删除停用部件的账本。 */
 function plugins() {
+  if (data.persona && data.paused) {
+    const serial = revision, config = data.config;
+    mountPaused(main, (command, input) => api('instance', {command, input, config}),
+      () => serial === revision && data.config === config, load);
+    return;
+  }
   main.innerHTML =
     heading('插件管理', '停用后不再从该部件取材。已知的撤回和反证仍然有效。') +
     chatBudget() +

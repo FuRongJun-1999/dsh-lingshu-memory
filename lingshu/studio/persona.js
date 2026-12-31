@@ -10,6 +10,77 @@ import { personCodes, personLabel } from './person-labels.js';
 export const personaPages = {
   persona: ['首页', 'home'], directory: ['人格管理', 'contacts'], profile: ['当前人格', 'heart'], people: ['人物', 'contacts'], tasks: ['任务', 'target'], matters: ['事项', 'atlas'], inbox: ['待我批准', 'check'], identities: ['工作身份', 'working'], connect: ['连接 AI', 'plugin'],
 };
+/** 功能名：暂停后供持有人核对原件。适用条件：当前配置已确认暂停。
+ * 子功能：只在主动请求后按页显示正文和申请。可恢复、断开或查看其他工作台。不适用条件：不提供编辑、批准或分享。 */
+export function mountPaused(root, request, active, load) {
+  root.innerHTML = `<section class="paper config">
+    <h1>记忆已暂停</h1>
+    <p>人格照常生效。AI 不会查阅、记录或联想记忆。之前已进入聊天的内容仍在，恢复后不会补做暂停期间的操作。</p>
+    <button class="btn primary" type="button" data-action="pause">恢复记忆</button>
+    <h2>只读查看</h2>
+    <div class="pr-buttons"><button type="button" class="btn" data-tab="records">已保存的记忆</button>
+    <button type="button" class="btn" data-tab="pending">待我批准</button>
+    <button type="button" class="btn" data-tab="profile">当前人格</button>
+    <button type="button" class="btn" data-tab="list">其他工作台</button>
+    <button type="button" class="btn" data-tab="links">断开助手</button></div>
+    <form hidden><label>查找内容 <input type="search" maxlength="128" /></label> <button class="btn" type="submit">查找</button></form>
+    <div data-paused-content aria-live="polite">选择上面的内容查看。恢复前不能编辑、批准或分享。</div></section>`;
+  const form = root.querySelector('form'), filter = form.querySelector('input');
+  const output = root.querySelector('[data-paused-content]');
+  let tab, newest = 0;
+  /** 功能名：显示一次主动查看。适用条件：仍是暂停时的当前实例。
+   * 子功能：切页按请求编号防止倒序更新。不适用条件：不在切换后继续显示旧库。 */
+  const show = async (offset=0) => {
+    const ticket = ++newest;
+    const valid = () => ticket === newest && active();
+    output.textContent='正在核对…';
+    form.hidden = tab !== 'records' && tab !== 'pending';
+    try {
+      if (tab === 'links') {
+        output.innerHTML = '<div class="pr-assistants"><div data-assistant="dsh"></div><div data-assistant="codex"></div></div>';
+        await bindAssistants(output, request, valid, 'paused');
+      } else if (tab === 'list') {
+        const list = await request('personas',{action:'list'});
+        if (!valid()) return;
+        output.replaceChildren();
+        for (const item of list.items) {
+          if (item.unavailable || item.id === list.selected) continue;
+          const button = document.createElement('button');
+          button.className='btn'; button.type='button';
+          button.textContent='打开 '+item.name+' · '+item.id.slice(-6);
+          button.onclick = async () => {
+            if (!valid()) return;
+            button.disabled = true;
+            try { await request('personas', {action:'open',id:item.id}); }
+            finally { if (valid()) await load(); }
+          };
+          output.append(button);
+        }
+        if (!output.childElementCount) output.textContent='还没有其他工作台。';
+      } else {
+        const result = await request('paused_view', {tab, query:filter.value, offset});
+        if (!valid()) return;
+        output.innerHTML = '<p>共 '+result.total+' 项 · 只读</p>'+result.items.map(item =>
+          '<details class="pr-read"'+(tab==='profile'?' open':'')+'><summary>'+h(item.title)+'</summary><p class="pre">'+h(item.content)+'</p></details>').join('');
+        for (const [to,label] of [[offset-20,'上一页'],[offset+20,'下一页']]) {
+          if (to < 0 || to >= result.total) continue;
+          const button=document.createElement('button');
+          button.type='button'; button.className='btn'; button.textContent=label;
+          button.onclick=()=>show(to); output.append(button);
+        }
+      }
+    } catch (error) {
+      if (valid() && error.code==='stale_settings') await load();
+      else if (valid()) output.textContent='暂时无法查看，请重新点选。原有内容保留。';
+    }
+  };
+  form.onsubmit=e=>{e.preventDefault();show()};
+  for (const button of root.querySelectorAll('[data-tab]')) button.onclick=()=>{
+    for (const b of root.querySelectorAll('[data-tab]')) b.setAttribute('aria-pressed', b===button);
+    tab=button.dataset.tab; filter.value=''; show();
+  };
+}
+
 const areas = {common:'人格共同', work:'工作', session:'本会话'};
 const actions = {remember:'新增', update_memory:'订正', forget:'撤回', reflect:'提炼经验'};
 const reasons = {new:'新工作', exact:'旧版同名续接', resume:'已明确续接', ambiguous:'请点选要继续的工作',
@@ -605,7 +676,11 @@ async function bindAssistants(root, request, active, manage) {
         note.textContent = action === 'disconnect' && target === item.target && state === 'available' ?
           '已断开。退出并重开助手后生效，记忆仍保留。' : messages[state] || '';
         button.onclick = () => run(next, item);
-        if (host === 'codex' && state === 'ready') {
+        if (manage === 'paused' && !remove) {
+          button.hidden = true;
+          note.textContent = name + suffix + (state === 'available' ? ' 未连接' : ' 当前未发现可断开的连接');
+        }
+        if (manage !== 'paused' && host === 'codex' && state === 'ready') {
           const extra = document.createElement('div'), explain = document.createElement('small');
           const toggle = document.createElement('button');
           extra.className='pr-suggest';

@@ -354,7 +354,7 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
             text+="\n"+("自动识别当前聊天，切换事项保持同一工作身份。" if host else
                          "客户端未提供聊天标识时无法自动核对来源，显式会话值仅限原聊天使用。")
         if link:
-            link.note(version=ctx["version"] if not ctx["paused"] else None)
+            link.note(version=ctx["version"])
         return ctx["version"],text
 
     async def resources(context,params):
@@ -379,7 +379,7 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
             if len(versions)>=512 and chat not in versions:
                 versions.pop(next(iter(versions)))
             versions.setdefault(chat,delivered)
-        receipt = {"lingshu/associate": True} if delivered and host == "dsh" else None
+        receipt = {"lingshu/associate": not persona.settings()[0]} if delivered and host == "dsh" else None
         if receipt and gate.omit:
             receipt["lingshu/omit"] = gate.omit
         return types.ReadResourceResult(contents=[types.TextResourceContents(
@@ -418,10 +418,11 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
         不适用条件：不累计普通工具使用次数，不复用旧提示，不声明模型已经采用。
         """
         event = prompt_event(params, args)
-        if event and not linked(connection, host, persona.store.path.parent, require_association=True):
+        if event and (persona.settings()[0] or not linked(connection, host, persona.store.path.parent, require_association=True)):
             return {}
         data = persona.agent("recall", args, source=source)
         if data["items"]:
+            check(not persona.settings()[0], "paused")
             check(linked(connection, host, persona.store.path.parent, require_association=event)
                   and gate.permit(tool=True) and allowed(link, persona.store, params.meta),
                   "disconnected")
