@@ -1933,6 +1933,7 @@ class BrowserTests(unittest.TestCase):
                 "unconfirmed_revision trial_lineage time effective_time trial "
                 "markdown_upgrade_required original_permissions original_unavailable "
                 "journal_limit missing_target future_observation due protected paused "
+                "cannot_forget cannot_overwrite protection_unknown "
                 "unknown_method content paths session integrity unavailable invalid subject override override_overlap"
             ),
             "views": (
@@ -1980,6 +1981,13 @@ class BrowserTests(unittest.TestCase):
                 with self.subTest(language=code, group=group):
                     table = pack[group]
                     self.assertEqual(set(table), set(keys.split()))
+                    if group == "errors":
+                        # 遗忘、覆盖和暂时无法核对分别给出说明，不能复用同一句笼统拒绝。
+                        messages = {
+                            table[key].strip()
+                            for key in ("cannot_forget", "cannot_overwrite", "protection_unknown")
+                        }
+                        self.assertEqual(len(messages), 3)
                     for label in table.values():
                         self.assertTrue(label.strip())
                         if code in {"en", "ru"}:

@@ -469,3 +469,7 @@ S5 | S5.4 | 完成回归及两仓交叉核对 | 通过 | A19
 #### 门户交叉核对
 
 复查工程 17 份、门户 10 份 Markdown 中的 569 个本地链接和 175 个仓库引用。逐个核对 11 张工作台图片与实测文件，五份发布文件与构建提交一致。普通外部网址未作全站爬取，1.1.1 下载入口另在发布后核对。
+
+#### 工作台安装件的独立浏览器检查
+
+[首次推送](https://github.com/FuRongJun-1999/dsh-lingshu-memory/actions/runs/52929461773)与[首次 PR 检查](https://github.com/FuRongJun-1999/dsh-lingshu-memory/actions/runs/52929552833)均报三处语言表不一致。Windows 在隔离环境安装同一份 1.1.1 wheel 后，用 `python -I -X utf8 -B scripts/studio_browser.py BrowserTests.test_locale_tables_have_independent_keys_and_one_default` 复现。中文、英文、俄文均已有不可遗忘、不可覆盖、保护状态不明三条提示，独立检查还缺少对应名称。补足独立清单，保留键集合相等检查，另要求每种语言的三条提示可以区分。复跑两项语言检查及 `python -I -X utf8 -B scripts/studio_browser.py` 全部 183 项通过。改动限测试和记录，程序及五个发布文件未变。
