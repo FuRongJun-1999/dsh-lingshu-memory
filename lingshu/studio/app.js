@@ -2233,6 +2233,8 @@ async function action(a, id, continuation) {
   }
   if (a === 'guard-protected' || a === 'guard-immutable') return markOriginal(id,a.slice(6));
   if (a === 'verify-local') {
+    if (data.upgrade_required) return notice(errors.markdown_upgrade_required);
+    if (!data.persona || data.paused || isPast()) return notice('当前状态不能核对原件，请刷新后重试。');
     if (!panel.open) showPanel(panelHead('核对原件')+'<p>正在核对当前版本…</p>');
     return verifyLocal(id);
   }
