@@ -75,9 +75,31 @@ def separate(page):
     """功能名：按目录新建独立人格并切换两个助手。适用条件：唯一用户输入是合成人格名。
     子功能：预览、确认、核对窗口编号和两个切换确认。不适用条件：不把助手配置从其他目录复制过来。
     """
-    navigate(page,"directory")
+    held=[]
+
+    def defer_list(route):
+        """功能名：延迟第一次目录响应。适用条件：临时工作台刚打开管理页。
+        子功能：复现列表尚未显示时已能点击新建的场景。不适用条件：不改变接口结果。
+        """
+        call=route.request.post_data_json
+        if call.get("command")=="personas" and call.get("input",{}).get("action")=="list" and not held:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route("**/api",defer_list)
+    with page.expect_request(lambda r:r.method=="POST" and r.url.endswith("/api") and
+                             r.post_data_json.get("command")=="personas" and
+                             r.post_data_json.get("input",{}).get("action")=="list"):
+        navigate(page,"directory")
     page.locator("[data-pm=new]").click()
-    page.locator("[data-pm-name]").fill("临时小舟")
+    assert len(held)==1
+    held[0].continue_()
+    page.unroute("**/api",defer_list)
+    field=page.locator("[data-pm-name]")
+    expect(field).to_be_visible(timeout=5200)
+    field.fill("临时小舟")
+    print("PASS first click on create while the directory was still loading",flush=True)
     page.locator("[data-pm=preview]").click()
     expect(page.locator("[data-pm-review]")).to_contain_text("我是临时小舟")
     page.locator("[data-pm=create]").click()

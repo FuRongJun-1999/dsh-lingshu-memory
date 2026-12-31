@@ -53,15 +53,15 @@ def _inventory(folder: Path) -> set[str]:
     return files
 
 
-def pinned(folder: Path, metadata: dict) -> bool:
+def pinned(folder: Path, metadata: dict, *, pins=PINS) -> bool:
     """功能名：复查嵌入的发行清单。适用条件：本机冻结程序在打开工作台或接受请求前。
     子功能：独立核对程序来源、外部依赖、界面、基础库目录和恢复脚本。不适用条件：不检查个人资料或提供发行签名。
     """
     from zipfile import BadZipFile, ZipFile
 
-    if not PINS:
+    if not pins:
         return False
-    source, libraries, stdlib, reference, _, template = PINS
+    source, libraries, stdlib, reference, _, template = pins
     items = metadata["files"]
     if (set(metadata) != {"files", "source", "version", "schema", "format"} or metadata["source"] != source
             or any(items.get(k) != v for k, v in reference.items())):
@@ -111,7 +111,7 @@ def offer_recovery(program: Path) -> None:
         box(None, "无法打开恢复入口。请双击同目录的「恢复完整程序.cmd」重试。", desktop.TITLE, 0x30)
 
 
-def compatible(folder: Path) -> bool:
+def compatible(folder: Path, *, pins=PINS) -> bool:
     """功能名：启动前检查安装件。适用条件：本机构建的单人格试用目录。
     子功能：只用实际清点的路径核对完整集合、清单、两个程序、配对摘要和资源。
     不适用条件：不能替代发行签名，也不能从可改写的本机文件证明来源。
@@ -130,7 +130,7 @@ def compatible(folder: Path) -> bool:
         if (not isinstance(contents, dict) or not REQUIRED.issubset(contents)
                 or actual - {_MANIFEST} != contents.keys()):
             return False
-        if not pinned(folder, metadata):
+        if not pinned(folder, metadata, pins=pins):
             return False
         if (folder / _SIDECAR).read_text(encoding="ascii") != contents["lingshu-mcp.exe"]:
             return False

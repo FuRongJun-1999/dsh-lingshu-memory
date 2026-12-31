@@ -106,8 +106,6 @@ export async function mountDirectory(root, request, active, load) {
     } catch(e) {say(messages[e.code]||'暂时无法更新列表，稍后会自动重试。');}
     finally {if(active()) setTimeout(refresh,2800);}
   }
-  watchSources(root,request,active,load);
-  await refresh();
 
   /** 功能名：预览一份新的人格。适用条件：原稿来自默认或持有人选择的本机文本。
    * 子功能：初次命名时同步默认身份，手改后保留全文，变更使旧确认失效。不适用条件：不执行文件里的指令。 */
@@ -220,4 +218,7 @@ export async function mountDirectory(root, request, active, load) {
     } catch(error) {say(messages[error.code]||'未能完成这次操作。请核对所选人格和备份。');}
     finally {pending=false;button.disabled=false;}
   });
+  // 列表较慢时顶部按钮也可以使用。refresh 只接受同一操作序号的响应。
+  watchSources(root,request,active,load);
+  await refresh();
 }

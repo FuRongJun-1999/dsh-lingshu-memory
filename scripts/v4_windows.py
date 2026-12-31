@@ -146,14 +146,21 @@ def recovery_command(inventory):
     return command.encode("ascii") + ps.replace("\n", "\r\n").encode("utf8")
 
 
+def release_pins():
+    """功能名：取得同一构建的独立检查依据。适用条件：冻结入口或从相同源码验收。
+    子功能：汇集源码、外部依赖、界面与恢复脚本的权威值。不适用条件：不从待检目录或其清单取值。
+    """
+    lock = policy()
+    reference = {k: sha256(v).hexdigest() for k, v in inputs().items()}
+    return (source_id(), lock["runtime"], lock["stdlib"], reference, restore_text(),
+            recovery_command({"灵枢.exe": "__GUI__", "lingshu-mcp.exe": "__SERVICE__"}))
+
+
 def frozen_entry():
     """功能名：固定构建期目录与恢复入口。适用条件：冻结主程序及服务或对照同批入口源码。
     子功能：将外部依赖、页面和来源摘要写入两个入口。不适用条件：不把测试代码或可配置的下载地址写入程序。
     """
-    lock = policy()
-    reference = {k: sha256(v).hexdigest() for k, v in inputs().items()}
-    pin = (source_id(), lock["runtime"], lock["stdlib"], reference, restore_text(),
-           recovery_command({"灵枢.exe": "__GUI__", "lingshu-mcp.exe": "__SERVICE__"}))
+    pin = release_pins()
     raw = (ROOT / "scripts/windows_trial.py").read_text("utf8")
     if raw.count("PINS = ()") != 1:
         raise ValueError("缺少构建入口")
