@@ -14,7 +14,7 @@ from playwright.sync_api import sync_playwright, expect
 from scripts.v11_codex import application, current, responder, turn
 from scripts.v11_shell import launch
 from scripts.v4_qa import CPU_BROWSER
-from scripts.v4_s_registry import Host, serve
+from scripts.v4_s_registry import Host, NAME, serve
 from scripts.v4_s_plugins import fixture, invoke, operation
 
 
@@ -41,6 +41,7 @@ def initialize(ctx,folder):
     ctx.home=folder
     ctx.env.update(DSH_HOME=str(folder))
     ctx.directory=folder/"profiles"/ctx.profile
+    ctx.folder=ctx.directory/"node_modules"/NAME
     assert not ctx.directory.exists()
     ctx.run(["--input-type=module","-e","""
 import {createRequire} from 'node:module'
