@@ -76,6 +76,27 @@ def detach(page,name,title,patch,original):
     page.close()
 
 
+def desktop_approval(ctx,browser,url):
+    """功能名：核对桌面版的联系人写入和本机审批。适用条件：空白隔离实例与桌面直连。
+    子功能：从宿主发起原件，核对批准前后的人物和出处。不适用条件：不代批任何真实资料，不操作旧版插件的审批页。
+    """
+    from scripts.v4_association import approve
+
+    assert ctx.profile=="desktop" and url.startswith("http://127.0.0.1:")
+    sample="张伟是我的大学同学，他喜欢摄影。"
+    row=invoke(ctx,"remember",title="同学爱好",content=sample,area="common")
+    assert row["status"]=="pending"
+    assert not invoke(ctx,"recall",kind="people")["items"]
+    review=screen(browser,url)
+    approve(review,sample)
+    review.close()
+    people=invoke(ctx,"recall",kind="people",query="张伟")["items"]
+    assert len(people)==1 and "张伟" in json.dumps(people,ensure_ascii=False)
+    item,=invoke(ctx,"recall",query="同学爱好")["items"]
+    assert item["content"]==sample and invoke(ctx,"memory_status")["mode"]=="ask"
+    print("PASS desktop direct, loopback approval once, one person, exact original, ask",flush=True)
+
+
 def dsh(args,folder,home,url,browser,profile,alternate=False,multiple=False,registry=None):
     """功能名：直接接入 DSH。适用条件：桌面、网页、自定义或同目录多入口。
     子功能：对比未选 profile、受管段和重开后的工具状态。不适用条件：不调用 DSH 模型或使用版本豁免。
@@ -113,6 +134,8 @@ def dsh(args,folder,home,url,browser,profile,alternate=False,multiple=False,regi
         assert other.read_bytes()==sibling.original
     status=invoke(ctx,"memory_status")
     assert status["mode"]=="ask" and status["task"].startswith("DSH") and not status["paused"]
+    if multiple:
+        desktop_approval(ctx,browser,url)
     assert patch.read_bytes()==saved
     detach(page,"DSH",title,patch,ctx.original)
     assert not (place/"cordis.patch.yml").exists()
