@@ -4,24 +4,28 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import sys
 import tomllib
 import zipfile
 from email.parser import BytesParser
 from io import BytesIO
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 SOURCE = ROOT / "scripts/dsh_npm"
 PIN = "__WHEEL_SHA256__"
 
 
-def portable(wheel, version, manifest, items):
+def portable(wheel, version, manifest, items, allow_missing=False):
     """功能名：随离线候选携带已核对的 Windows 程序。适用条件：同次构建的 ZIP 和 wheel。
-    子功能：复查发行清单、版本、路径、内容与适配器，写入独立摘要。不适用条件：不下载、不发布或签名，不推定外部压缩包可信。
+    子功能：复查发行清单、版本、路径、内容与适配器，写入独立摘要。不适用条件：不下载、不发布或签名，不推定外部压缩包可信；allow_missing 只供非 Windows 开发核对，产物不能作为上架候选。
     """
     path = wheel.with_name(f"lingshu-{version}-windows-x64.zip")
     if not path.exists():
-        # 仅供非 Windows 已有授权的开发核对，不能作为 Windows 上架候选。
-        return "null"
+        if allow_missing:
+            return "null"
+        # 缺 Windows 程序包时不产出候选，避免把 pins=null 的包误当正式候选发布。
+        raise ValueError("windows zip missing")
     raw = path.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     listing = (path.parent / "SHA256SUMS.txt").read_text("utf-8-sig").splitlines()
@@ -40,13 +44,19 @@ def portable(wheel, version, manifest, items):
                 or z.read(prefix + "_internal/lingshu/adapters/dsh_chat.mjs")
                 != (ROOT / "lingshu/adapters/dsh_chat.mjs").read_bytes()):
             raise ValueError("windows mismatch")
+        # 与 v4_bundle_check 同口径：清单外文件、错版运行时和恢复脚本改动都不能随包钉入。
+        import v4_windows
+        v4_windows.verify_files(files)
+        v4_windows.verify_library(BytesIO(z.read(prefix + "_internal/base_library.zip")))
+        if z.read(prefix + "恢复完整程序.cmd") != v4_windows.recovery_command(files):
+            raise ValueError("windows recovery mismatch")
     items[path.name] = raw
     manifest["files"].append(path.name)
     items["package.json"] = (json.dumps(manifest, ensure_ascii=False, indent=2)+"\n").encode("utf8")
     return json.dumps(dict(zip=digest, record=hashlib.sha256(record).hexdigest()))
 
 
-def stage(wheel: Path, output: Path):
+def stage(wheel: Path, output: Path, allow_missing_windows=False):
     """功能名：组装与 Python 核心同版本的 npm 候选。
     适用条件：可信构建输出、仓库完整、新建目标。
     子功能：核对两份版本声明、运行时版本、wheel 元数据和接入模块，将实测摘要写入入口。
@@ -107,7 +117,7 @@ def stage(wheel: Path, output: Path):
         name: data,
         "LICENSE": (ROOT / "LICENSE").read_bytes(),
     }
-    program = portable(wheel, version, manifest, items)
+    program = portable(wheel, version, manifest, items, allow_missing_windows)
     for file in (
         "index.mjs",
         "portable.mjs",
@@ -137,5 +147,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wheel", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--allow-missing-windows", action="store_true",
+                        help="仅供非 Windows 开发核对：缺 Windows ZIP 时仍组包，产物不能作为上架候选")
     args = parser.parse_args()
-    stage(args.wheel, args.output)
+    stage(args.wheel, args.output, args.allow_missing_windows)
