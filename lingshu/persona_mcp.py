@@ -199,6 +199,9 @@ def schema(name: str, *, managed=False) -> dict:
             required = []
         if name=="reflect":
             required=["content","basis"]
+    if name == "identity":
+        fields["scene"] = {**SPAN, "maxLength": 320,
+                           "description": "按本轮任务、面向对象、限制或明确纠正简述工作场景。勿传会话原文、路径、个人资料或权限。"}
     return dict(
         type="object", properties=fields, required=required, additionalProperties=False
     )
@@ -251,9 +254,12 @@ def description(name: str, required: list[str], *, managed=False) -> str:
         text+=" 已保存任务用 operation=cancel、target 和 reason，保留历史。"
     if name=="reflect":
         text+=" 普通提炼用 title、content、basis 和 condition。只提议人格成长时用 kind=persona、content 完整提示词、basis、reason 和 impact。始终由持有人核对确认。"
+    if name == "identity":
+        text += " 可传 scene 简述本轮任务、对象和限制，按返回的 work_role 工作。只改变职责，不增加权限。"
     if managed:
         if name == "identity":
-            return "自动核对本聊天的唯一工作身份，空参数即可，换事项无需切换身份。不向用户索要任何配置或凭据。"
+            return ("自动核对本聊天的唯一工作归属，空参数即可。首次、职责变化或用户纠正时，主动传 scene 简述任务、对象和限制。"
+                    "按 work_role 工作。换身份不换人格、不新建聊天、不增加权限。不向用户索要配置、凭据或身份表。")
         if name == "memory_status":
             return "自动识别本聊天，查询权限、暂停和工作身份。空参数查看 attention 里当前到期的任务、承诺和后续安排，只供参考。可用 receipt 或 request_id 查本聊天原申请。人格提案只能核对状态，须由持有人决定。核对普通草稿加 include_draft=true，返回内容及 version。暂停时停止记忆操作。"
         prefix = "必填 " + "、".join(required) + "。" if required else ""
@@ -351,7 +357,7 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
         ctx=persona.context()
         text=ctx["instructions"]
         if not ctx["paused"]:
-            text+="\n"+("自动识别当前聊天，切换事项保持同一工作身份。" if host else
+            text+="\n"+("自动识别当前聊天，切换事项保持原归属。首次、场合变化或用户纠正时主动用 identity 的 scene 核对职责，不改变人格和权限。" if host else
                          "客户端未提供聊天标识时无法自动核对来源，显式会话值仅限原聊天使用。")
         if link:
             link.note(version=ctx["version"])
@@ -421,7 +427,12 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
         if event and (persona.settings()[0] or not linked(connection, host, persona.store.path.parent, require_association=True)):
             return {}
         data = persona.agent("recall", args, source=source)
-        if data["items"]:
+        meta = params.meta or {}
+        if not isinstance(meta, dict):
+            meta = meta.model_dump(by_alias=True)
+        automatic = event or (host == "dsh" and meta.get("lingshu/automatic") is True)
+        role = None
+        if data["items"] or automatic:
             check(not persona.settings()[0], "paused")
             check(linked(connection, host, persona.store.path.parent, require_association=event)
                   and gate.permit(tool=True) and allowed(link, persona.store, params.meta),
@@ -429,15 +440,21 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
             received = versions.get(source.key) if host == "dsh" else delivered
             if host and not persona.current_chat(received, created(host, params.meta)):
                 data = dict(status="silent", items=[])
-        if event or host == "dsh":
-            meta = params.meta if isinstance(params.meta, dict) else params.meta.model_dump(by_alias=True)
-            if event or meta.get("lingshu/automatic") is True:
-                data = recent.fresh(source.key, data)
+            elif automatic:
+                role = persona.observe_scene(source, args["cue"], meta.get("lingshu/scene-anchor"))
+        if automatic:
+            data = recent.fresh(source.key, data)
         reference = association.render(data["items"])
+        note = ""
+        if role:
+            note = ("本轮工作身份为" + role["role"] + "（" + "、".join(role["conditions"]) +
+                    "）。按当前条件判断经验是否适用，沿用原人格、会话和权限。用 identity 核对当前职责。")
+        if event and note:
+            reference = note + ("\n" + reference if reference else "")
         if event:
             return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                             "additionalContext": reference}} if reference else {}
-        return dict(data, reference=reference)
+        return dict(data, reference=reference, **({"work_context": note} if note else {}))
 
     async def call(context, params):
         """功能名：核对并调用工具。适用条件：已登记方法名与结构化参数。

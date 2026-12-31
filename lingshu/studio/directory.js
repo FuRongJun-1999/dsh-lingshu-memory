@@ -41,7 +41,8 @@ function row(item, current, duplicate) {
     <div><b>${h(item.name)}${duplicate?' · '+h(item.id.slice(-6)):''}</b>
     <small>${current?'当前工作台 · ':''}${h(item.origin==='原实例'?'初始人格':item.origin==='创建'?'新建':item.origin)}</small></div></div></td>
     <td data-label="连接的助手">${h(hosts||'尚未连接')}</td>
-    <td data-label="记忆归属">独立私有库</td>
+    <td data-label="记忆归属">独立私有库
+    <small class="pr-chat-code">当前身份 · ${h(item.recent_roles?.map(x=>x.role+'（'+x.chat+'）').join('、')||'等待聊天')}</small></td>
     <td data-label="状态"><span class="pm-status">${state}</span></td>
     <td><div class="pr-actions">${item.confirmed?'<button class="btn primary" data-pm="chat">打开新聊天</button>':''}<button class="btn" data-pm="info">查看</button>
     ${current?'<button class="btn" data-action="view" data-id="connect">连接助手</button>':'<button class="btn" data-pm="open">打开工作台</button>'}</div></td></tr>`;

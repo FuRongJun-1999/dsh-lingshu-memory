@@ -438,7 +438,9 @@ class Session:
                 payload = args["input"]
                 check(type(payload) is dict, "arguments")
                 # 双库分享由分享入口统一按实例顺序上锁，避免相反次序持有两把锁。
-                with selected.store.lock:
+                # 浏览目录时会逐一重开其他库。不得持有当前库再以第二个句柄重入同一资料库。
+                browse = payload.get("action") in ("list", "info", "open", "share_list", "launch")
+                with nullcontext() if browse else selected.store.lock:
                     prior = selected.config
                     selected._refresh_settings()
                     if self._personas is None:

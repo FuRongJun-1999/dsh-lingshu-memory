@@ -5,7 +5,7 @@ from dataclasses import replace
 import secrets
 from datetime import UTC, datetime
 
-from .adapters import drafts, profiles, task_drafts, notifications
+from .adapters import drafts, profiles, task_drafts, notifications, work_scene
 from .adapters.assistant import codex_key, refresh_codex, setup
 from .adapters.connection import configuration
 from .adapters.identities import Context, chat_code, contains_handle, correct_job, identity, job_choices, resolve, revoke
@@ -545,6 +545,7 @@ class Persona:
         子功能：复用工作台 Engine 和部件，先对账中断的提交。不适用条件：不暴露本机裁决给模型。
         """
         self.store = store
+        self._scene_signals = {}
         self.engine = Engine(store, store.scope, builtins("related", _whole_words=True))
         with store.lock:
             self._reconcile()
@@ -842,6 +843,48 @@ class Persona:
                       if i in agenda.active and i not in agenda.held and card["state"] not in work_tasks.CONCLUDED}
         return association.select(clues, rows, active)
 
+    def observe_scene(self, source, cue, next_anchor=None):
+        """功能名：在宿主已授权的本轮事件识别工作条件。适用条件：人格已交付，记忆未暂停。
+        子功能：首轮只读预判，不建聊天。仅在进程内暂存有限类别，等助手用 identity 核对或明确操作。
+        不适用条件：不存输入正文，不从普通查阅、旧提示或记忆资料切换工作身份。
+        """
+        signal = work_scene.recognize(cue)
+        if not source or not signal:
+            return None
+        with self.store.lock:
+            self._sync()
+            binding = bound(self.store, source, create=False)
+            with catalog(self.store) as db:
+                if contains_handle(db, cue, current=binding[1] if binding else None):
+                    return None
+                view = work_scene.resolve(db, binding[0].sid if binding else None, signal)
+            if next_anchor and source.host == "dsh" and not binding:
+                check(type(next_anchor) is str and len(next_anchor) == 64
+                      and all(x in "0123456789abcdef" for x in next_anchor), "host_chat")
+                source = replace(source, anchor=next_anchor)
+            self._scene_signals.pop(source, None)
+            if len(self._scene_signals) >= 256:
+                self._scene_signals.pop(next(iter(self._scene_signals)))
+            self._scene_signals[source] = (self.settings()[2], signal)
+            return view
+
+    def _work_scene(self, sid, source, text=None, *, save=False):
+        """功能名：取本聊天的当前工作职责。适用条件：宿主归属已核实或显式会话已解析。
+        子功能：优先使用本轮明确场景，持久化分类时再次核对界面纠正。不适用条件：不让身份决定许可。
+        """
+        signal = work_scene.recognize(text)
+        if not text and source in self._scene_signals:
+            revision, cached = self._scene_signals[source]
+            if revision == self.settings()[2]:
+                signal = cached
+            else:
+                self._scene_signals.pop(source, None)
+        with catalog(self.store, write=bool(save and signal)) as db:
+            result = work_scene.resolve(db, sid, signal, save=save)
+        if save:
+            self._scene_signals.pop(source, None)
+        return result
+
     def agent(self, tool: str, args: dict, *, source: HostChat | None = None) -> dict:
         """功能名：分派 AI 工具。适用条件：标准 MCP 已解析参数。
         子功能：分离身份与检索，持锁读取实时开关，所有变更先固化草稿，再决定是否直接提交。
@@ -857,6 +900,9 @@ class Persona:
                           "publishing")
                 if args.get("kind") == "associate":
                     return self._associate(args, source)
+            if tool == "identity" and "scene" in args:
+                scene = args["scene"]
+                check(type(scene) is str and 0 < len(scene.strip()) <= 320, "arguments")
             if source is None:
                 unbound(self.store, args.get("conversation"))
                 return self._dispatch(tool, args)
@@ -864,16 +910,20 @@ class Persona:
                 return self._status({})
             check("conversation" not in args, "host_chat")
             check(tool in (*WRITES, "identity", "recall", "memory_status"), "operation")
-            check(tool!="identity" or not args,"host_chat")
+            check(tool!="identity" or args.keys() <= {"scene"},"host_chat")
             who, handle, fresh = bound(self.store, source)
             if tool == "identity":
                 return dict(task=who.name, chat_code=chat_code(who.sid), new_conversation=fresh,
-                            reason="host", hint="已按当前聊天自动识别。切换事项请继续使用当前工作身份。")
+                            reason="host", work_role=self._work_scene(who.sid, source, args.get("scene"), save=True),
+                            hint="职责按本轮场景调整，聊天归属、人格和权限不变。不要用身份称谓代替审批。")
+            if tool in WRITES and source in self._scene_signals:
+                self._work_scene(who.sid, source, save=True)
             result=self._dispatch(tool, dict(args, conversation=handle))
             if tool=="memory_status":
                 ctx=self.context()
                 result["persona_version"]=ctx["version"]
                 if not args:
+                    result["work_role"]=self._work_scene(who.sid, source)
                     result["recent"]=ctx["recent"]
                     result["attention"]=ctx.get("attention",{})
             return result
@@ -886,7 +936,11 @@ class Persona:
         if tool == "identity":
             creating = "task" in data
             check(creating != ("conversation" in data), "conversation")
+            scene = data.pop("scene", None)
             result = identity(self.store, **data)
+            with catalog(self.store) as db:
+                sid = resolve(db, result["conversation"]).sid
+            result["work_role"] = self._work_scene(sid, None, scene, save=True)
             result["new_conversation"] = creating
             if creating:
                 result["hint"] = ("已创建新会话，不会替换已有会话。若本聊天已有会话，请勿用这次的新值写入，"
@@ -1049,6 +1103,9 @@ class Persona:
                 if paused:
                     return result
                 who = resolve(db, data["conversation"])
+                role = work_scene.resolve(db, who.sid)
+                if role["revision"]:
+                    result["work_role"] = role
                 return dict(result, task=who.name, chat_code=chat_code(who.sid))
             check(set(data) in ({"conversation", "receipt"}, {"conversation", "request_id"})
                   and key(data.get("receipt", data.get("request_id"))), "arguments")
@@ -1481,6 +1538,10 @@ class Persona:
             return self.switch(**data)
         if command == "batch":
             return self.batch(**data)
+        if command == "correct_role" and set(data) == {"sid", "role", "expected"}:
+            with self.store.lock:
+                self._sync()
+                return work_scene.correct(self.store, **data)
         if command == "revoke" and set(data) == {"sid", "expected"}:
             revoke(self.store, **data)
             return {"status": "revoked"}
@@ -1594,7 +1655,8 @@ class Persona:
             with catalog(self.store) as db:
                 mode, rev = _mode(db)
                 labels = _work_labels(db)
-                jobs = [dict(sid=sid, job=job, name=name, label=labels[job], reason=reason, created=at, chat_code=chat_code(sid))
+                jobs = [dict(sid=sid, job=job, name=name, label=labels[job], reason=reason, created=at, chat_code=chat_code(sid),
+                             work_role=work_scene.resolve(db, sid))
                         for sid, job, name, reason, at in db.execute(
                             "SELECT c.id,j.id,j.name,c.reason,c.created FROM conversations c "
                             "JOIN jobs j ON c.job=j.id WHERE length(c.id)=64 ORDER BY c.created DESC")]
@@ -1615,5 +1677,5 @@ class Persona:
                                    "human" if assigned[k].sid else "local"),
                             part=n.part, time=view.editions[k].known.isoformat())
                        for k, n in view.live.items() if not view.editions[k].archived]
-            return dict(mode=mode, revision=rev, conversations=jobs, choices=choices, pending=pending,
+            return dict(mode=mode, revision=rev, conversations=jobs, roles=list(work_scene.ROLES), choices=choices, pending=pending,
                         records=sorted(records, key=lambda r: r["time"], reverse=True))

@@ -96,3 +96,9 @@
   .pr-switch button { flex: 1; padding: 10px 6px; }
   .pr-row { grid-template-columns: 22px 1fr 16px; }
 }
+
+.pr-role {flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere}
+.pr-role small {display: block; margin: .25rem 0}
+.pr-role details[open] {margin-top: .5rem}
+.pr-role summary {cursor: pointer; font-weight: 600}
+.pr-role .pr-actions {flex-wrap: wrap; justify-content: flex-start; gap: .4rem}

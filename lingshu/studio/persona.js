@@ -827,7 +827,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
   } else {
     const legacy = conversations.filter(x=>x.reason!=='host');
     const undecided = conversations.some(item => item.reason === 'ambiguous' || item.reason === 'separate');
-    root.innerHTML = `<h1>工作身份</h1><p>每个聊天自动获得一个工作身份。同一聊天能处理多个事项。换聊天接手时，告诉助手要继续什么事，它可以查阅原来的成果。</p>
+    root.innerHTML = `<h1>工作身份</h1><p>每个聊天有固定的聊天标记。当前身份随任务、对象和限制改变，仍是原人格和原权限。同一聊天能处理多个事项。你可以直接让助手改换角度，或在对应聊天旁点「纠正」。换聊天接手时，请它查阅已有成果。</p>
       <select aria-label="按工作筛选"><option value="">全部工作</option>${[...jobs].map(([key,name])=>`<option value="${h(key)}">${h(name)}</option>`).join('')}
         ${legacy.length?`<optgroup label="按原聊天查看">${legacy.map(x=>`<option value="chat.${h(x.chat_code)}">${h(x.label)} · ${h(x.chat_code)}</option>`).join('')}</optgroup>`:''}</select>
       <details ${undecided || conversations.some(x=>x.reason==='host') ? 'open' : ''}><summary>会话与匹配依据 · ${conversations.length}</summary>
@@ -835,6 +835,13 @@ export async function mountPersona({main, page, api, notice, load, active}) {
       ${conversations.some(x=>x.reason!=='host')?'<p>旧版或无法识别聊天的其他助手中，一个窗口可能误开多个会话。请按聊天标记核对，用上方「按原聊天查看」找回原记录。新聊天不能读取旧聊天的私有记忆和待批。纠正旧工作只影响以后的记录。</p>':''}
       <p>会话凭据泄露时，请停用对应会话。新聊天会自动换用新凭据，旧聊天的私有内容仍由你保管。</p>
       ${conversations.map((item,n)=>`<div class="pr-bar" data-row="${n}"><span>${h(item.label)} · ${reasons[item.reason]}<small class="pr-chat-code">聊天标记 ${h(item.chat_code)}</small><small>${h(new Date(item.created).toLocaleString('zh-CN'))}</small></span>
+      <div class="pr-role"><span>当前身份 <b>${h(item.work_role.role)}</b></span>
+        <small>${h([item.work_role.via, ...item.work_role.conditions].join(' · '))}</small>
+        <details><summary>纠正</summary>
+        <p>只对这个聊天在相同条件下生效。不会修改原件、人格或权限。</p>
+        <div class="pr-actions">${[...state.roles,'auto'].map(role=>
+          `<button type="button" class="btn" data-v4="role" data-role="${h(role)}">${role==='auto'?'恢复自动识别':h(role)}</button>`).join('')}</div></details>
+      </div>
       <div class="pr-job-actions">${item.reason!=='host' && state.choices.length > 1 ? '<button class="btn" data-v4="pick">选择已有工作</button>' : ''}
       <button class="btn" data-v4="revoke">停用会话</button></div>
       ${item.reason==='host'?'':`<div class="pr-job-edit"><input value="${h(item.name)}" aria-label="调整工作" maxlength="80"><button class="btn" data-v4="correct">纠正</button></div>`}</div>`).join('')}</details>
@@ -852,6 +859,10 @@ export async function mountPersona({main, page, api, notice, load, active}) {
     try {
       if (cmd === 'ask' || cmd === 'full') {
         await request('switch', {mode:cmd, expected:state.revision});
+      } else if (cmd === 'role') {
+        const who = conversations[+row.dataset.row];
+        const changed = await request('correct_role', {sid:who.sid, expected:who.work_role.revision, role:button.dataset.role});
+        notice('当前身份为' + changed.role + '。只影响这个聊天的当前场景。');
       } else if (cmd === 'revoke') {
         const who = conversations[+row.dataset.row];
         if (!window.confirm(`停用「${who.name}」在 ${new Date(who.created).toLocaleString('zh-CN')} 开启的会话（聊天标记 ${who.chat_code}）？旧凭据立即失效，已有记忆保留。未处理的申请只能拒绝。这个操作不能撤销。`)) return;

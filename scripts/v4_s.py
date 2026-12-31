@@ -11,6 +11,7 @@ from lingshu.kernel.model import Rejected
 from lingshu.persona import Persona
 from scripts.v4_feedback import tools
 from scripts.v4_feedback_cases import Checks
+from scripts.v4_s_roles import person, scene, isolate, exchange
 
 
 def collaboration(c):
@@ -183,7 +184,7 @@ def pause(c):
     print("05: 2 modes / old+new / both share directions / 3 read-only tabs / no replay")
 
 
-CASES = {"04": collaboration, "05": pause}
+CASES = {"04": collaboration, "05": pause, "01": person, "02": scene, "03": isolate}
 
 
 def main():
@@ -211,7 +212,9 @@ def main():
                 confirmed(owner, "edit", prompt="我是云雀校稿员，核对纸样。")
             with tools(args, root, association=label == "05") as send:
                 case = Checks(owner, send)
-                CASES[label](case)
+                result = CASES[label](case)
+                if label == "03":
+                    exchange(case, result, args)
                 print("PASS", label, "DSH" if args.dsh else "Codex", case.calls, flush=True)
 
 

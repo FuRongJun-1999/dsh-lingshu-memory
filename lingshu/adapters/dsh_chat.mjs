@@ -34,7 +34,7 @@ export function firstText(event) {
  * 子功能：校验初始身份、工作区、创建时间与首句，排除分叉继承段。首轮只读联想可用本次准入、尚未落盘的首句。
  * 不适用条件：不读取用户文件、不保留路径和首句，不从当前标题或中途消息补造缺失前缀。
  */
-export function sessionProof(session, admitted) {
+export function sessionProof(session, admitted, handoff) {
   const header = session?.header
   const id = session?.id
   if (!header || typeof id !== "string" || !id.trim() || id === "*"
@@ -62,6 +62,8 @@ export function sessionProof(session, admitted) {
   }
   if (typeof admitted !== "string" || !admitted.trim()) return
   // 新聊天首句还没有正式事件。临时摘要只能查共同原件，绝不能匹配既有身份。
+  // 只允许把短职责分类交给以后真正落盘且首句一致的请求。联想仍使用临时摘要。
+  if (handoff) handoff.anchor = digest([base, ...fields, [...admitted].slice(0,1024).join("")])
   return Object.freeze({key, anchor:digest(["initial", base, ...fields, admitted])})
 }
 
@@ -203,18 +205,23 @@ export async function apply(ctx, config) {
     try {
       const input = cueOf(decision.messages)
       if (input?.id !== before.id || input.cue !== before.cue) return decision
-      const proof = sessionProof(agent.session, input.cue)
+      const handoff = {}
+      const proof = sessionProof(agent.session, input.cue, handoff)
       if (!proof) return decision
       sent.set(agent, input.id)
       const reply = await ticket.client.callTool({
         name:"recall", arguments:{kind:"associate", cue:input.cue},
-        _meta:{"lingshu/session":proof, "lingshu/created":agent.session.header.createdAt, "lingshu/automatic":true},
+        _meta:{"lingshu/session":proof, "lingshu/created":agent.session.header.createdAt, "lingshu/automatic":true,
+          ...(handoff.anchor ? {"lingshu/scene-anchor":handoff.anchor} : {})},
       }, undefined, {signal, timeout:3000})
       if (reply.isError || reply.content?.length !== 1 || reply.content[0].type !== "text"
           || closed || signal.aborted || ticket.session !== agent.session || active?.client !== ticket.client
           || sent.get(agent) !== input.id) return decision
-      const {status, reference:text} = JSON.parse(reply.content[0].text)
-      if (status !== "found" || typeof text !== "string" || !text || Buffer.byteLength(text) > 2048) return decision
+      const {status, reference, work_context:scene} = JSON.parse(reply.content[0].text)
+      const memory = status === "found" && typeof reference === "string" && Buffer.byteLength(reference) <= 2048 ? reference : ""
+      const role = typeof scene === "string" && Buffer.byteLength(scene) <= 512 ? scene : ""
+      const text = [role, memory].filter(Boolean).join("\n")
+      if (!text) return decision
       const note = createUserMessage({
         content:[{type:"text", text}],
         source:{kind:name},

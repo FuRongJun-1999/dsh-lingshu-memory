@@ -148,6 +148,29 @@ def detach(page, name, path):
     print("PASS disconnect", name)
 
 
+def scenes(page, submit):
+    """功能名：核对真实用户事件传递任务和纠正。适用条件：已接入的独立助手和空白工作台。
+    子功能：以固定问题检查回答前的角色、工作台选择和相同条件下重用。不适用条件：不评判模型理解准确率。
+    """
+    start = submit("给开发团队编写代码，完成图例功能。", "开发者")
+    code = start["chat_code"]
+    for cue, role in [("只读审阅这段代码，给开发团队看。","审阅者"),
+                      ("这次请站在普通使用者的角度看，只读审阅。","普通使用者")]:
+        assert submit(cue, role)["chat_code"] == code
+    page.locator("#rail [data-id=identities]").click()
+    row = page.locator(".pr-bar[data-row]").filter(has_text=code)
+    expect(row.locator(".pr-role b")).to_have_text("普通使用者")
+    row.locator(".pr-role summary").click()
+    row.get_by_role("button", name="测试者", exact=True).click()
+    expect(row.locator(".pr-role b")).to_have_text("测试者")
+    corrected = submit("请面向普通用户只读审阅。", "测试者")
+    assert corrected["chat_code"] == code and corrected["work_role"]["via"] == "工作台纠正"
+    assert submit("继续开发，开始动手。", "开发者")["chat_code"] == code
+    page.locator("#rail [data-id=directory]").click()
+    expect(page.locator("[data-member][aria-current=true]")).to_contain_text("开发者")
+    print("PASS actual scene input before first answer, role correction by speech and UI, unchanged chat", flush=True)
+
+
 def dsh(args, folder, home, browser, page, sample):
     """功能名：实测 DSH 网页。适用条件：已用连接按钮装载服务的临时主目录。
     子功能：先验待批，再查自然问句、无关话题、换窗与重开。不适用条件：不替真实模型判回答。
@@ -204,6 +227,16 @@ def dsh(args, folder, home, browser, page, sample):
                 check(rows, sample, NEGATED, False, "negated")
                 ask(OPT_OUT, read[:1])
                 check(rows, sample, OPT_OUT, False, "opt out")
+                def submit(cue, role):
+                    """功能名：读取 DSH 本轮首发内容。适用条件：真实 Web 测试窗口。
+                    子功能：由脚本仅发空参数身份查询。不适用条件：不通过工具指定预期答案。
+                    """
+                    reply, = ask(cue, [("identity", {})], new=cue.startswith("给开发团队"))
+                    packed = json.dumps(rows[0]["messages"], ensure_ascii=False)
+                    assert "本轮工作身份为"+role in packed.split(cue)[-1] and reply["work_role"]["role"] == role, (reply, packed[-450:])
+                    return reply
+
+                scenes(page, submit)
                 access(page, "full")
                 choice = "咖啡只喝冷萃，杯号" + secrets.token_hex(4)
                 diary, favorite = ask("记录两件事", [
@@ -296,6 +329,20 @@ def codex(args, folder, home, browser, page, sample):
                 ask(current(home, invoke), ALIAS, True, "synonym")
                 ask(current(home, invoke), NEGATED, False, "negated")
                 ask(current(home, invoke), OPT_OUT, False, "opt out")
+                scene_thread = current(home, invoke)
+
+                def submit(cue, role):
+                    """功能名：读取 Codex 提交事件。适用条件：已批准输入联想的临时线程。
+                    子功能：核对首发内容和空参数工具回执。不适用条件：不要求助手自己报答案。
+                    """
+                    rows.clear()
+                    codex_turn(invoke, events, host, scene_thread, text=cue)
+                    reply = tool(scene_thread, "identity")
+                    packed = json.dumps(rows[0]["input"], ensure_ascii=False)
+                    assert "本轮工作身份为"+role in packed and reply["work_role"]["role"] == role, (reply,packed[-450:])
+                    return reply
+
+                scenes(page, submit)
                 access(page, "full")
                 choice = "咖啡只喝冷萃，杯号" + secrets.token_hex(4)
                 work = current(home, invoke)
