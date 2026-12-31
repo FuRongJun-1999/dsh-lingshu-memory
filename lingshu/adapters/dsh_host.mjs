@@ -10,7 +10,7 @@ import { checkCommands, hostModules, legacyConflict, mount, provide } from "./ds
 export const name = "lingshu-host";
 export const inject = ["sessions", "agents", "tools", "commands", "approval"];
 const key = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/;
-const denied = Object.freeze({ kind: "error", text: "无法连接。请核对当前会话、绑定文件、签发版及旧工具是否已退出。" });
+const denied = Object.freeze({ kind: "error", text: "无法确认这次连接，已保留原资料。请从原助手打开原聊天，或在灵枢工作台点「连接 DSH」后新建聊天。" });
 const disabled = "DSH 审批策略为 never 时无法弹窗。需要连接时，请由持有人确认是否改用 ask。";
 const unavailable = "审批服务不可用，请检查 DSH 审批入口。";
 const retry = "可用 /lingshu-connect 重新申请。";

@@ -102,3 +102,8 @@
 .pr-role details[open] {margin-top: .5rem}
 .pr-role summary {cursor: pointer; font-weight: 600}
 .pr-role .pr-actions {flex-wrap: wrap; justify-content: flex-start; gap: .4rem}
+
+.pr-filters {display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:16px 0 8px}
+.pr-filters label {display:grid;gap:5px;flex:1 1 170px;min-width:0}
+.pr-filters select {box-sizing:border-box;width:100%;min-width:0;text-overflow:ellipsis}
+.pr [data-selected-scope] {overflow-wrap:anywhere}

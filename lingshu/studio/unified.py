@@ -97,7 +97,7 @@ class UnifiedDesk:
         """功能名：清空窗口。适用条件：初始化、切库或拒绝。
         子功能：清除旧查询和版本票据。不适用条件：撤回已交付的副本。
         """
-        self.ticket = self.source = self.snapshot = None
+        self.ticket = self.source = self.snapshot = self.ai = None
         self.pending = self.last = None
         self.refs = {}
         self.dates = {}
@@ -194,11 +194,58 @@ class UnifiedDesk:
                     output["allowed"] = ["edit"]
         return output
 
+    def _authorized_ai(self):
+        """功能名：识别持有人可查阅的 AI 原入口。适用条件：已经由原统一窗口验证的同一受管账户。
+        子功能：同时核实本人、显式会话分配、AI 主体、非委派和本人范围。不适用条件：不使用 AI 的执行权限、不发新证。
+        """
+        current = self.managed
+        with transaction(current.home, current.actor) as (_, policy):
+            owner = self.personal.store.scope.owner
+            check_holder(current, policy, owner, self.key_file)
+            info = policy.governance
+            return {
+                sid: subject for sid, subject in sorted(policy.sessions.items())
+                if info["operators"][sid] == owner and info["principals"].get(subject) in {"ai", "service"}
+                and sid not in info.get("duties", {}) and sid not in policy.retired
+                and sid in policy.audiences.get("self:" + subject, ())
+            }
+
+    def _ai_entry(self, selected=None):
+        """功能名：打开一个受权只读窗口。适用条件：用户点击原入口的查阅按钮。
+        子功能：只返回有权的主体，使用原先的持有人执行会话，限制在单个本人范围。不适用条件：浏览未分配的账户、原 AI 会话、其他项目或改写操作。
+        """
+        from ..adapters.records import Records
+
+        allowed = self._authorized_ai()
+        if not allowed and selected is None:
+            return dict(unavailable=True, readonly=True, actions=[], rights={}, ticket=None)
+        sid = next(iter(allowed)) if selected is None else selected
+        check(type(sid) is str and sid in allowed, "access")
+        subject = allowed[sid]
+        store = Records(self.managed.home, self.managed.actor.account, subject, sid)
+        check(store.actor.stamp == self.managed.actor.stamp and store.actor.operator == self.managed.actor.operator
+              and store.actor.operator_kind == "human", "access")
+        scope = "self:" + subject
+        check(scope in store.scopes(), "access")
+        self.ai = store
+        return dict(ticket=self.ticket, account=store.actor.account, subject=subject,
+                    operator=store.actor.operator, session=sid, scopes=[scope],
+                    choices=[dict(subject=v, session=k) for k,v in allowed.items()],
+                    readonly=True, actions=["search", "get", "history"], rights={}, filters=["verification"])
+
     def _managed(self, action, args, rid, version):
         """功能名：受管库只读调阅。适用条件：当前授权版本和固定会话。
         子功能：在 Records 内筛选、读指定版和查看受审历史，保留旧件查档限制。不适用条件：不能加载宿主情景或核准。
         """
-        store = self.managed
+        store = self.ai if self.source == "ai" else self.managed
+        if self.source == "ai":
+            check(store is not None, "access")
+            if action == "search":
+                scope = "self:" + store.actor.subject
+                check(args.get("scope", scope) == scope, "access")
+                args["scope"] = scope
+            else:
+                check("original" not in args, "access")
         if action == "search":
             check(set(args) <= {"query", "scope", "verification", "offset"}, "invalid")
             offset = args.get("offset", 0)
@@ -227,7 +274,7 @@ class UnifiedDesk:
             check(item["version"] == version, "stale_snapshot")
             return Material.legacy(item).detail()
         output = store.material(rid, version=version).detail()
-        if self.edit:
+        if self.edit and self.source == "managed":
             output["allowed"] = edit_flow.managed_actions(
                 self._options(), output["item"]
             )
@@ -378,6 +425,11 @@ class UnifiedDesk:
         actor = self.managed.actor
         if action == "open":
             self._clear()
+            if body.get("source") == "ai":
+                check(set(body) <= {"op", "source", "session"}, "invalid")
+                self.source = "ai"
+                self.ticket = uuid4().hex
+                return self._ai_entry(body.get("session"))
             check(
                 set(body) == {"op", "source"}
                 and body["source"] in ("personal", "managed"),
@@ -409,6 +461,8 @@ class UnifiedDesk:
                 ),
             )
         check(self.ticket and body["ticket"] == self.ticket, "stale_snapshot")
+        if self.source == "ai":
+            check(action in ("watch", "search", "get", "history") and self.ai is not None, "access")
         check(body["source"] == self.source, "invalid")
         check(set(body) == {"op", "ticket", "source", "params"}, "invalid")
         args = body["params"]
@@ -469,8 +523,12 @@ class UnifiedDesk:
                 with ExitStack() as stack:
                     result = self._dispatch(loads(payload.decode("utf8")), stack)
                     output = canonical(dict(source=self.source, **result)).encode("utf8")
-                    if self.source == "managed" and self.snapshot:
-                        check(self.managed.snapshot() == self.snapshot, "stale_snapshot")
+                    if self.source in ("managed", "ai") and self.snapshot:
+                        route = self.ai if self.source == "ai" else self.managed
+                        check(route.snapshot() == self.snapshot, "stale_snapshot")
+                    if self.source == "ai" and self.ai is not None:
+                        actor = self.ai.actor
+                        check(self._authorized_ai().get(actor.session) == actor.subject, "access")
                 self.check_access()
                 return None, output
             except Rejected as exc:

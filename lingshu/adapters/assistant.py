@@ -347,7 +347,10 @@ def _choices(paths, root, entry):
     choices = []
     for path, label in paths.items():
         try:
+            from .dsh_home import alternate
             result = _apply(path, "dsh", "status", None, root, entry)
+            if result["state"] == "available" and alternate(path, _read):
+                result["alternative"] = True
             if path != default and default in paths and result["state"] in ("available", "ready"):
                 info = _repair_info(default, path, root, entry)
                 if info:

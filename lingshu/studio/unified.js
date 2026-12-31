@@ -46,6 +46,8 @@ function clearPage() {
   empty();
   $('scope').replaceChildren();
   $('identity').replaceChildren();
+  $('aiTarget').hidden=true;
+  $('aiChoice').replaceChildren();
   document.querySelector('form').reset();
   query = ticket = null;
 }
@@ -78,20 +80,32 @@ async function run(fn) {
 // 功能名：请求本机服务。适用条件：持有临时入口凭据。子功能：校验返回来源。不适用条件：自动重试。
 async function call(op, params={}) {
   const response = await fetch('/api', {method:'POST',headers:{'Content-Type':'application/json','X-Lingshu':secret},
-    body: JSON.stringify(op==='open' ? {op,source} : {op,source,ticket,params})});
+    body: JSON.stringify(op==='open' ? {op,source,...params} : {op,source,ticket,params})});
   const data = await response.json();
   if (closed || !response.ok || data.source!==source) throw new Error(data.error || 'session');
   return data;
 }
 // 功能名：选择当前库。适用条件：已绑定双库。子功能：申请新票并展示范围。不适用条件：替换账户。
-async function choose(which) {
+async function choose(which,selected) {
   clearPage();
   source=which;
   const personal = which==='personal';
   $('pFilters').hidden=!personal;
   $('mFilters').hidden=personal;
-  for (const k of ['personal','managed']) $(k).setAttribute('aria-pressed',String(k===source));
-  const info=await call('open');
+  for (const k of ['personal','managed','ai']) $(k).setAttribute('aria-pressed',String(k===source));
+  const info=await call('open',selected ? {session:selected} : {});
+  if(info.unavailable) {
+    $('mFilters').hidden=true;
+    status('当前没有可用的授权入口。原有资料已保留。');
+    return;
+  }
+  if(which==='ai') {
+    for (const option of info.choices) {
+      $('aiChoice').add(new Option(option.subject+' · '+option.session,option.session));
+    }
+    $('aiChoice').value=info.session;
+    $('aiTarget').hidden=info.choices.length<2;
+  }
   ticket=info.ticket;
   rights=info.rights;
   $('tools').hidden=info.readonly;
@@ -99,9 +113,10 @@ async function choose(which) {
   if(!info.readonly) document.querySelector('.badge').textContent='仅限本机 · 持有人确认';
   $('identity').textContent='持有人 '+info.operator+'　·　主体 '+info.subject+'　·　会话 '+info.session+
     (personal ? '　·　项目 '+info.project : '　·　账户 '+info.account);
-  $('scope').add(new Option('全部已授权范围',''));
+  if(which!=='ai') $('scope').add(new Option('全部已授权范围',''));
   for (const scope of info.scopes) $('scope').add(new Option(scopeOf(scope),scope));
-  status(personal ? '按生效和获知时间查阅，留空表示现在。依据状态与受管核准分别显示。'
+  status(which==='ai' ? '仅查阅你已获准查看的这位 AI 的本人记录。未核验内容仅供查证，不会合并到当前记忆。'
+    : personal ? '按生效和获知时间查阅，留空表示现在。依据状态与受管核准分别显示。'
     : '只显示当前会话可读的受管记录。未核验内容仅供查证。');
 }
 // 功能名：显示核验标识。适用条件：已取得原生状态。子功能：分开展示依据与核准。不适用条件：授予操作权限。
@@ -163,7 +178,7 @@ async function detail(ref, original=false) {
   if(item.objections?.length) add(target,'small','反证　'+item.objections.map(x=>x||'不可见').join(' · '));
   for (const p of item.paths||[]) add(target,'small','依据　'+nameOf(p.state)+' · '+p.refs.map(x=>x||'缺失').join(' + '));
   if(item.review) add(target,'small','核验依据　'+item.review.basis+' · '+item.review.evidence);
-  if(item.origin==='legacy' && item.current) button(target,'查旧库原件',()=>detail(ref,true));
+  if(source!=='ai' && item.origin==='legacy' && item.current) button(target,'查旧库原件',()=>detail(ref,true));
   const {original:bytes,version:v,evidence}=material;
   if(v.previous) add(meta,'small','前一版本　'+v.previous);
   if(evidence.reviewed_version) add(meta,'small','核准所依据的版本　'+evidence.reviewed_version);
@@ -225,7 +240,8 @@ async function search(offset=0) {
   if(offset) button($('pages'),'上一页',()=>search(offset-12));
   if(data.truncated) button($('pages'),'下一页',()=>search(offset+12));
 }
-for(const k of ['personal','managed']) $(k).onclick=()=>run(()=>choose(k));
+$('aiChoice').onchange=()=>run(()=>choose('ai',$('aiChoice').value));
+for(const k of ['personal','managed','ai']) $(k).onclick=()=>run(()=>choose(k));
 document.querySelector('form').addEventListener('input',()=>{
   if(query) { query=null; empty(); status('条件已变化，请重新查找。'); }
 });

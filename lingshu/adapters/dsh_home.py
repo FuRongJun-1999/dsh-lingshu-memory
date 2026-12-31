@@ -170,10 +170,25 @@ def enabled(profile, read):
     return on
 
 
+def alternate(path, read):
+    """功能名：提示不一致的插件声明。适用条件：给已识别的 DSH 用户提供独立的直连入口。
+    子功能：只比对原生清单中的精确声明，未知或不一致时提示保留原版。不适用条件：不推测已加载的包版本或替代原生管理器检查。
+    """
+    from .release import VERSION
+    if path.parent.parent.name != "profiles":
+        return False
+    record = json.loads((read(path.parent / "package.json") or "{}").lstrip("\ufeff"))
+    dependencies = record.get("dependencies")
+    return isinstance(dependencies, dict) and PLUGIN in dependencies and dependencies[PLUGIN] != VERSION
+
+
 def plugin_target(path, read):
     """功能名：定位插件专用连接。适用条件：工作台显示已启用的宿主入口。
     子功能：实际直连优先，停用后回到普通一键接入。不适用条件：不把安装包目录当作可写连接位置。
     """
+    from .assistant_document import inspect
+    if inspect("dsh", read(path)).entry is not None:
+        return path
     side = path.parent / LOCAL / path.name
     if os.path.lexists(side) and enabled(path.parent, read):
         return side

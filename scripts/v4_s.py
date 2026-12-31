@@ -184,7 +184,15 @@ def pause(c):
     print("05: 2 modes / old+new / both share directions / 3 read-only tabs / no replay")
 
 
-CASES = {"04": collaboration, "05": pause, "01": person, "02": scene, "03": isolate}
+def views(c):
+    """功能名：验收授权原件和工作筛选。适用条件：隔离用户与浏览器。
+    子功能：两端独立运行。不适用条件：不导入日常工作台。
+    """
+    from scripts.v4_s_views import views as examine
+    examine(c)
+
+
+CASES = {"08": views, "04": collaboration, "05": pause, "01": person, "02": scene, "03": isolate}
 
 
 def main():

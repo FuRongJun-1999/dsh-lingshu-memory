@@ -602,6 +602,8 @@ function assistantPanel() {
     <div class="pr-assistants">${['dsh','codex'].map(host=>`<div data-assistant="${host}">
       <button type="button" class="btn primary" disabled>正在检查…</button>
       <small role="status"></small></div>`).join('')}</div>
+    <details><summary>DSH 提示插件版本不兼容？</summary>
+      <p>保留原程序和资料，无需降级。点上方对应的「连接 DSH」，重开 DSH，新聊天会使用这份灵枢。旧库仍从原入口查看，不会自动导入。</p></details>
     <small>DSH 连接后会按当前话题自动联想。Codex 连接后可点一次允许。相关资料会进入聊天，使用在线助手时可能发往云端。暂停记忆可停止后续查询。</small>
   </section>`;
 }
@@ -620,7 +622,7 @@ async function bindAssistants(root, request, active, manage) {
       changed: '设置刚刚有变化，请重新检查。',
       busy: '设置正在使用中，请稍后重试。',
       conflict: '已有同名连接或设置无法识别。已保留原设置，可重新检查。',
-      runtime: '找不到完整的灵枢程序。请重新解压整个试用包后再试。',
+      runtime: '灵枢程序不完整。请双击随包的「恢复完整程序」，恢复后重试。',
       unavailable: '暂时无法读写设置，请退出助手后重试。',
     };
     /** 功能名：提交选定的本机动作。适用条件：用户点击或进入页面。
@@ -674,7 +676,8 @@ async function bindAssistants(root, request, active, manage) {
           state === 'available' ? `连接 ${name}` : state === 'repair' ? '修复 DSH 连接' :
           change ? `${state === 'moved' ? '更新' : '切换'} ${name} 连接` : `重新检查 ${name}`) + suffix;
         note.textContent = action === 'disconnect' && target === item.target && state === 'available' ?
-          '已断开。退出并重开助手后生效，记忆仍保留。' : item.responded ? '已核对七个工具，助手已成功查询记忆状态。' : messages[state] || '';
+          '已断开。退出并重开助手后生效，记忆仍保留。' : item.alternative ?
+          '无法确认插件与当前程序同版。点「连接 DSH」直接接入，保留原插件和资料。旧资料不会自动导入。' : item.responded ? '已核对七个工具，助手已成功查询记忆状态。' : messages[state] || '';
         button.onclick = () => run(next, item);
         if (state === 'ready' && !item.responded && !manage) {
           /** 功能名：只刷新当前目标的回执。适用条件：首次设置后还未收到状态调用。
@@ -850,10 +853,22 @@ export async function mountPersona({main, page, api, notice, load, active}) {
     watchSources(root,request,active,load);
   } else {
     const legacy = conversations.filter(x=>x.reason!=='host');
+    const chats = new Map(conversations.map(x=>[x.chat_code,x.label]));
+    for (const r of records) if (r.chat_code && !chats.has(r.chat_code)) chats.set(r.chat_code,r.author||r.task);
+    const matters = new Map(records.filter(r=>r.matter).map(r=>[r.matter,r.matter_name]));
+    const duplicates = new Set(), seen = new Set();
+    for (const name of matters.values()) {
+      if (seen.has(name)) duplicates.add(name);
+      seen.add(name);
+    }
     const undecided = conversations.some(item => item.reason === 'ambiguous' || item.reason === 'separate');
     root.innerHTML = `<h1>工作身份</h1><p>每个聊天有固定的聊天标记。当前身份随任务、对象和限制改变，仍是原人格和原权限。同一聊天能处理多个事项。你可以直接让助手改换角度，或在对应聊天旁点「纠正」。换聊天接手时，请它查阅已有成果。</p>
-      <select aria-label="按工作筛选"><option value="">全部工作</option>${[...jobs].map(([key,name])=>`<option value="${h(key)}">${h(name)}</option>`).join('')}
-        ${legacy.length?`<optgroup label="按原聊天查看">${legacy.map(x=>`<option value="chat.${h(x.chat_code)}">${h(x.label)} · ${h(x.chat_code)}</option>`).join('')}</optgroup>`:''}</select>
+      <div class="pr-filters"><label>工作身份 <select aria-label="按工作筛选"><option value="">全部工作</option>${[...jobs].map(([key,name])=>`<option value="${h(key)}">${h(name)}</option>`).join('')}
+        ${legacy.length?`<optgroup label="按原聊天查看">${legacy.map(x=>`<option value="chat.${h(x.chat_code)}">${h(x.label)} · ${h(x.chat_code)}</option>`).join('')}</optgroup>`:''}</select></label>
+      <label>会话 <select aria-label="按会话筛选"><option value="">全部会话</option>${[...chats].map(([code,label])=>`<option value="${h(code)}">${h(label)} · ${h(code)}</option>`).join('')}</select></label>
+      <label>事项 <select aria-label="按事项筛选"><option value="">全部事项</option>${[...matters].map(([key,name])=>`<option value="${h(key)}">${h(name)}${duplicates.has(name)?' · '+h(key.slice(-6)):''}</option>`).join('')}</select></label>
+      <button class="btn" type="button" data-clear-filters>清除筛选</button></div>
+      <p data-selected-scope role="status"></p>
       <details ${undecided || conversations.some(x=>x.reason==='host') ? 'open' : ''}><summary>会话与匹配依据 · ${conversations.length}</summary>
       <p>问助手「这个聊天正在做什么工作？聊天标记是什么？」再对照下方标记。无需复制或填写凭据。</p>
       ${conversations.some(x=>x.reason!=='host')?'<p>旧版或无法识别聊天的其他助手中，一个窗口可能误开多个会话。请按聊天标记核对，用上方「按原聊天查看」找回原记录。新聊天不能读取旧聊天的私有记忆和待批。纠正旧工作只影响以后的记录。</p>':''}
@@ -870,10 +885,20 @@ export async function mountPersona({main, page, api, notice, load, active}) {
       <button class="btn" data-v4="revoke">停用会话</button></div>
       ${item.reason==='host'?'':`<div class="pr-job-edit"><input value="${h(item.name)}" aria-label="调整工作" maxlength="80"><button class="btn" data-v4="correct">纠正</button></div>`}</div>`).join('')}</details>
       <h2>工作记录</h2><div class="pr-history">${recent(records)}</div>`;
-    const picker = root.querySelector('select');
-    picker.onchange = () => {
-      root.querySelector('.pr-history').innerHTML = recent(records.filter(r=>!picker.value || r.job===picker.value || r.origin===picker.value || r.chat_code && picker.value===`chat.${r.chat_code}`));
-    };
+    const filters = [...root.querySelectorAll('.pr-filters select')];
+    /** 功能名：交叉筛选本人格的原件。适用条件：持有人工作身份页。
+     * 子功能：保留原作者和旧工作入口，显示工作、会话、事项交集。不适用条件：不变更 AI 读取范围或记忆归属。 */
+    function filterRecords() {
+      const [job,chat,matter] = filters.map(el=>el.value);
+      const matches = records.filter(r=>(!job || r.job===job || r.origin===job || r.chat_code && job===`chat.${r.chat_code}`) &&
+        (!chat || r.chat_code===chat) && (!matter || r.matter===matter));
+      root.querySelector('.pr-history').innerHTML = recent(matches);
+      root.querySelector('[data-selected-scope]').textContent = '当前人格 · ' +
+        filters.map(el=>el.selectedOptions[0].textContent).join(' · ') + ' · ' + matches.length + ' 条';
+    }
+    for (const el of filters) el.onchange=filterRecords;
+    root.querySelector('[data-clear-filters]').onclick=()=>{ for(const el of filters) el.value=''; filterRecords(); };
+    filterRecords();
   }
   root.onclick = async event => {
     const button = event.target.closest('[data-v4]');

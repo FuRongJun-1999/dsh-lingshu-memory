@@ -11,11 +11,11 @@ from zipfile import ZipFile
 
 from playwright.sync_api import sync_playwright, expect
 
-from scripts.v11_codex import application, current, responder
+from scripts.v11_codex import application, current, responder, turn
 from scripts.v11_shell import launch
 from scripts.v4_qa import CPU_BROWSER
-from scripts.v4_s_registry import Host
-from scripts.v4_s_plugins import fixture, invoke
+from scripts.v4_s_registry import Host, serve
+from scripts.v4_s_plugins import fixture, invoke, operation
 
 
 def screen(browser,url):
@@ -75,15 +75,19 @@ def detach(page,name,title,patch,original):
     page.close()
 
 
-def dsh(args,folder,home,url,browser,profile,alternate=False,multiple=False):
+def dsh(args,folder,home,url,browser,profile,alternate=False,multiple=False,registry=None):
     """功能名：直接接入 DSH。适用条件：桌面、网页、自定义或同目录多入口。
     子功能：对比未选 profile、受管段和重开后的工具状态。不适用条件：不调用 DSH 模型或使用版本豁免。
     """
     work=folder/("cli"+profile)
     work.mkdir()
-    ctx=Host(work,args.node,args.dsh,args.pnpm,Namespace(server_port=0),profile)
+    ctx=Host(work,args.node,args.dsh,args.pnpm,registry or Namespace(server_port=0),profile)
     place=home/("dsh-home" if alternate else ".dsh")
     initialize(ctx,place)
+    if registry:
+        operation(ctx,"add","1.0.10")
+        manifest=ctx.directory/"package.json"
+        maintained=manifest.read_bytes()
     other=None
     if multiple:
         additional=work/"second"
@@ -97,6 +101,9 @@ def dsh(args,folder,home,url,browser,profile,alternate=False,multiple=False):
     if other:
         expect(page.get_by_role("button",name="连接 DSH（网页版）",exact=True)).to_be_enabled()
     patch=ctx.directory/"cordis.patch.yml"
+    if registry:
+        expect(page.locator("[data-assistant=dsh]")).to_contain_text("保留原插件和资料")
+        assert manifest.read_bytes()==maintained
     connect(page,"DSH",title)
     saved=patch.read_bytes()
     assert saved.count(b'lingshu-mcp"')==1 and b's111-existing-service' in saved
@@ -108,6 +115,9 @@ def dsh(args,folder,home,url,browser,profile,alternate=False,multiple=False):
     assert patch.read_bytes()==saved
     detach(page,"DSH",title,patch,ctx.original)
     assert not (place/"cordis.patch.yml").exists()
+    if registry:
+        assert manifest.read_bytes()==maintained and ctx.installed()=="1.0.10"
+        print("Original plugin declaration, explicit alternative and reversible direct link PASS",flush=True)
     if other:
         assert other.read_bytes()==sibling.original
     print(ctx.version,label,"multi" if multiple else "single","Shell, 1 click, response, disconnect PASS",flush=True)
@@ -140,12 +150,30 @@ def codex(args,home,url,browser):
     path.write_bytes(original)
     page=screen(browser,url)
     connect(page,"Codex","")
-    with responder() as local,application(home,args.codex,local) as (call,_):
-        tid=current(home,call)
-        reply=call("mcpServer/tool/call",threadId=tid,server="lingshu",tool="memory_status",arguments={})
-        status=json.loads(reply["content"][0]["text"])
-        assert not reply.get("isError") and status["mode"]=="ask" and not local.turn
-    detach(page,"Codex","",path,original)
+    with responder() as local:
+        with application(home,args.codex,local) as (call,events):
+            tid=current(home,call)
+            status=turn(call,events,local,tid)
+            assert status["mode"]=="ask" and not status["paused"]
+            result=call("mcpServer/tool/call",threadId=tid,server="lingshu",tool="remember",
+                        arguments=dict(title="我的工作",content="原聊天保留草稿",area="session"))
+            draft=json.loads(result["content"][0]["text"])
+            assert draft["status"]=="pending", draft
+        with application(home,args.codex,local) as (call,events):
+            again=turn(call,events,local,current(home,call,tid))
+            assert all(again[k]==status[k] for k in ("persona","chat_code","mode","task","paused"))
+            reply=call("mcpServer/tool/call",threadId=tid,server="lingshu",
+                       tool="memory_status",arguments={"receipt":draft["id"]})
+            assert not reply.get("isError") and "pending" in reply["content"][0]["text"]
+            second=turn(call,events,local,current(home,call))
+            assert second["chat_code"]!=status["chat_code"]
+        detach(page,"Codex","",path,original)
+        with application(home,args.codex,local) as (call,_):
+            reopened=call("thread/resume", threadId=tid, cwd=str(home),approvalPolicy="never",sandbox="read-only")
+            assert reopened["thread"]["id"]==tid
+            tools=call("mcpServerStatus/list",threadId=tid,detail="full")["data"]
+            assert not [row for row in tools if row["name"]=="lingshu"]
+        print("Codex resume, same prompt distinct new thread, pending retained, no access after disconnect PASS",flush=True)
     print("Codex Shell 1 click -> 7 -> status -> disconnect PASS",flush=True)
     return status["persona"]
 
@@ -172,6 +200,9 @@ def main():
                     dsh(args,folder,home,url,browser,"desktop",multiple=True)
                 else:
                     dsh(args,folder,home,url,browser,"web",alternate=version.startswith("0.3."))
+            if version=="0.3.0-rc.5":
+                with serve(args.prior,args.candidate) as registry,launch(exe,folder) as (url,home):
+                    dsh(args,folder,home,url,browser,"desktop",registry=registry)
             if version=="0.4.1-alpha.1":
                 with launch(exe,folder) as (url,home):
                     dsh(args,folder,home,url,browser,"custom-1",alternate=True)

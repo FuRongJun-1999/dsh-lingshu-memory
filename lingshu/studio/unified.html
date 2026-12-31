@@ -7,7 +7,8 @@
 <span class="badge">仅限本机 · 只读</span></header>
 <main>
 <section id="boundary"><h1>查找记忆</h1><p id="identity"></p></section>
-<nav aria-label="选择记忆库"><button id="personal">个人库</button><button id="managed">受管库</button><div id="tools" hidden><button id="receipt" hidden>最近回执</button><button id="create" hidden>＋ 新增记忆</button></div></nav>
+<nav aria-label="选择记忆库"><button id="personal">个人库</button><button id="managed">受管库</button><button id="ai">查看已授权的 AI 记录</button><div id="tools" hidden><button id="receipt" hidden>最近回执</button><button id="create" hidden>＋ 新增记忆</button></div></nav>
+<label id="aiTarget" hidden>已授权的只读入口 <select id="aiChoice"></select></label>
 <form><div class="line"><input id="query" type="search" maxlength="128" required autocomplete="off" placeholder="输入关键词，查找标题或原文" aria-label="检索词"><button class="primary">查找</button></div>
 <div id="pFilters"><label>生效截至 <input id="at" type="date"></label><label>获知截至 <input id="known" type="date"></label><label><input id="past" type="checkbox"> 包含历史版本</label>
 <details><summary>按人物、用途和发生日筛选</summary>

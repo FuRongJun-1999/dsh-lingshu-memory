@@ -1670,6 +1670,7 @@ class Persona:
             records = [dict(id=k, title=display.get(k, {}).get("title", n.title),
                             state=display.get(k, {}).get("state"), share_label=display.get(k, {}).get("share_label"),
                             review_only=k in excluded, task=labels.get(assigned[k].job, assigned[k].name),
+                            matter=display.get(k, {}).get("matter"), matter_name=display.get(k, {}).get("matter_name"),
                             job=assigned[k].job, origin=assigned[k].original_job,
                             chat_code=assigned[k].marker() if assigned[k].sid else None,
                             author=labels.get(assigned[k].original_job), area=assigned[k].area,
