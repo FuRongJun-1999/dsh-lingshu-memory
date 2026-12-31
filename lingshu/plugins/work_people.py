@@ -34,7 +34,7 @@ OCCASIONS = {
 }
 PARTS = ("person_info", "experience", "relation")
 EDITS = ("edit_person", "change_relation", "correct_relation", "end_relation")
-RESTORE = ("merge_people", "split_person", "undo_people")
+RESTORE = ("merge_people", "split_person", "undo_people", "assign_contact")
 WITHDRAW = ("withdraw_relation", "remove_person_info")
 
 
@@ -98,11 +98,12 @@ class ContactRows:
 class People:
     """读取当前卡片并保留原卡映射与查证线索。"""
 
-    def __init__(self, d, *, archived=False):
+    def __init__(self, d, *, archived=False, source_scope=None):
         """功能名：核对当前人物集合。适用条件：已按聊天权限过滤的目录。
         子功能：建立同名且互异的主体、现行关联、已结束关系和来源索引。不适用条件：不交付不可见原件或失效结论。
         """
         self.d = d
+        self.source_scope = source_scope
         self.book = d.book
         self.cards = {
             i: p
@@ -151,6 +152,8 @@ class People:
         """功能名：回到确切来源。适用条件：人物页、直接关联及其全部依据。
         子功能：按原版、归档、事项和授权重查，按需展开正文。不适用条件：不自动改引新版本。
         """
+        if self.source_scope is not None and ref not in self.source_scope:
+            return None
         d = self.d
         i = d.roots.get(ref)
         if (
@@ -398,7 +401,7 @@ class People:
                 )
         return dict(cards=cards, entries=items, changes=changes, withdrawn=retired)
 
-    def query(self, data):
+    def query(self, data, *, unpaged=False):
         """功能名：查卡和辨别同名人物。适用条件：按关键词查询、按正式编号查详情。
         子功能：原卡号可追到当前归属，保留异名及同名候选。不适用条件：不用姓名授权写入。
         """
@@ -432,7 +435,7 @@ class People:
             name = normalized(summary["name"])
             ambiguous |= name in names
             names.add(name)
-            if len(items) >= limit:
+            if not unpaged and len(items) >= limit:
                 continue
             summary.update(
                 label=self.label(i),

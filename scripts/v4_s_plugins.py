@@ -182,7 +182,7 @@ def suite(args, server):
     host = (args.node,args.dsh,args.pnpm,server)
     with isolated(*host) as ctx:
         fixture(ctx)
-        if ctx.version=="0.4.0-rc.2":
+        if args.historical_probe and ctx.version=="0.4.0-rc.2":
             assert operation(ctx,"add","1.0.10",reject=True)["error"] == "incompatible-version"
         operation(ctx,"add")
         operation(ctx,"enable")
@@ -200,7 +200,7 @@ def suite(args, server):
         known = probe_codex(root,args)
         manifest = ctx.directory/"package.json"
         before = manifest.read_bytes()
-        if ctx.version=="0.4.1-alpha.1":
+        if args.historical_probe and ctx.version=="0.4.1-alpha.1":
             assert operation(ctx,"update","1.0.10",reject=True)["error"] == "incompatible-version"
         # 只撤下回环仓库的候选文件，版本清单仍有效，验证原包可继续使用。
         key, = [k for k in server.files if k.endswith("-"+RELEASE+".tgz")]
@@ -244,6 +244,7 @@ def main():
     parser=ArgumentParser(description=__doc__)
     for name in ("node","dsh","pnpm","prior","candidate","codex","bundle"):
         parser.add_argument("--"+name,required=True,type=Path)
+    parser.add_argument("--historical-probe",action="store_true",help="仅重现旧轮 1.0.10 阻断，当前版本不做此项")
     args=parser.parse_args()
     old, = args.prior.glob("*-0.12.1.tgz")
     assert sha256(old.read_bytes()).hexdigest()=="02f009efa048aeda12fef7d574a4844e550cd1a847fc2a90d0c31b9a2dc397ed"

@@ -242,7 +242,23 @@ def run(opts, exe):
                     owner.switch("ask", 1)
                 studio.close()
                 again = browser.new_page()
-                click_assistant(again, url, "DSH")
+                # 首次打开网页版后，宿主可能已在原先的空目录下建好独立入口。
+                web = patch_path.parent / "profiles/web"
+                web_patch = web / "cordis.patch.yml"
+                manifest = web / "package.json"
+                modern = (
+                    web_patch.is_file()
+                    and manifest.is_file()
+                    and json.loads(manifest.read_text(encoding="utf-8-sig")).get("name")
+                    == "dsh-profile-web"
+                )
+                target, other = (web_patch, patch_path) if modern else (patch_path, web_patch)
+                original = other.read_bytes() if other.is_file() else None
+                click_assistant(again, url, "DSH", label="（网页版）" if modern else "")
+                assert assistant.inspect("dsh", assistant._read(target)).entry
+                assert (other.read_bytes() if other.is_file() else None) == original
+                assert not assistant.inspect("dsh", assistant._read(other)).entry
+                print("PASS A24 single reconnect", "web" if modern else "home")
                 again.close()
             with launch() as (url, reopened, _):
                 assert reopened == home

@@ -95,10 +95,14 @@ class Recent:
         子功能：原件刚在同一聊天提示过时跳过一次，其他原件仍可交付。仅保存上一轮交付的原件编号。
         不适用条件：不参与普通的按需查询、权限判断、采用统计或跨聊天共享。
         """
+        def marker(row):
+            """功能名：去重关联片段。适用条件：同一来源可涉及不同场合。子功能：只比较编号和片段摘要。不适用条件：不缓存原文。"""
+            from ..kernel.ledger import digest
+            return (row["id"],digest(row["content"])) if row.get("excerpt") else row["id"]
         previous = self.turns.pop(key, ())
-        items = [r for r in data["items"] if r["id"] not in previous]
+        items = [r for r in data["items"] if marker(r) not in previous]
         if items:
-            self.turns[key] = tuple(r["id"] for r in items)
+            self.turns[key] = tuple(marker(r) for r in items)
             if len(self.turns) > 256:
                 self.turns.popitem(last=False)
         if items and len(items)==len(data["items"]) and data.get("lookup"):
@@ -216,3 +220,47 @@ def select(clues: Clues, rows: list[dict], active: set[str]) -> dict:
         if len(items) >= MAX_ITEMS:
             break
     return dict(status="found" if items else "silent", items=items)
+
+def permits_contacts(cue):
+    """功能名：核对本轮能否联想人物。适用条件：用户原话含场景。
+    子功能：沿用禁提、安静、敏感、转述与指令检查。不适用条件：不因命中姓名而放开权限。
+    """
+    if not isinstance(cue,str) or not 1<=len(cue)<=3200:
+        return False
+    text=" ".join(_clean(cue).split())
+    return bool(text and not (_withheld(text) or interpret(text).quiet or _IGNORE.search(text) or _WEAK.search(text) or _REPORTED.search(text)))
+
+
+def contacts(rows):
+    """功能名：交付相关人物片段。适用条件：原件在本轮读取范围内。
+    子功能：逐件限长、核对来源与原话并排除敏感或有争议的资料。不适用条件：不主动带出整份无关资料。
+    """
+    items=[]
+    for row in rows:
+        if not row.get("contact") or row.get("needs_check") or row["basis"] or row["channel"]!="raw" or row["area"]=="session":
+            continue
+        current=row["contact"]
+        original=row["title"]+"\n"+row["content"]
+        fragment=current["excerpt"]
+        # 人物编号由本机生成，不进入节选。连续数字可能和电话号码同形。
+        # 姓名、角色等语义仍逐一受保护，原件全文（含标题）也必须单独核对。
+        visible = dict(current, people=[
+            {key: value for key, value in person.items() if key != "id"}
+            for person in current["people"]
+        ])
+        if (
+            not fragment or fragment not in row["content"]
+            or _withheld(_clean(original)) or _withheld(_clean(canonical(visible)))
+            or any(unicodedata.category(c)=="Cf" for c in original)
+        ):
+            continue
+        item={k:row[k] for k in ("id","part","occurred","saved_by","use")}
+        item.update(title="、".join(p["name"] for p in current["people"])+" · 原件节选",
+                    content=fragment,reference_only=True,excerpt=True)
+        if "reminder" in current:
+            item["reminder"]=current["reminder"]
+        if len(render([*items,item]).encode("utf8"))<=MAX_BYTES:
+            items.append(item)
+        if len(items)==MAX_ITEMS:
+            break
+    return dict(status="found" if items else "silent",items=items)

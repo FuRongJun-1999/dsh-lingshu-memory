@@ -607,7 +607,7 @@ def web(opts):
                 origin="observed",
                 basis=[x],
             )["entry_id"]
-            ui.visit("people")
+            ui.visit("contacts")
             first = pg.locator(f'[data-pc-list] [data-pc-person="{a}"]')
             expect(first).to_contain_text("古籍修复师")
             first.click()

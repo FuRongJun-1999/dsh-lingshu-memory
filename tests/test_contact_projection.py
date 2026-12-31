@@ -1,0 +1,248 @@
+"""联系人投影的常驻回归。仅使用临时资料和内置规则，无宿主、网络或模型。"""
+
+from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from lingshu.adapters import portrait_index
+from lingshu.adapters.host_chat import session
+from lingshu.adapters.instance import open_instance
+from lingshu.persona import Persona
+from lingshu.plugins.portrait_history import phase, past_year
+from lingshu.plugins.portrait_names import find_names
+
+
+class ContactProjectionTests(unittest.TestCase):
+    def setUp(self):
+        """功能名：创建隔离实例。适用条件：每项独立。子功能：默认核对人类批准后切换测试权限。不适用条件：不接入日常资料。"""
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.owner = Persona(open_instance(Path(temp.name) / "one", create=True))
+        self.assertEqual(self.call("memory_status")["mode"], "ask")
+        self.owner.switch("full", 0)
+
+    def call(self, tool, chat="one", **kwargs):
+        """功能名：传递测试聊天。适用条件：临时实例。子功能：按聊天明确分开。不适用条件：不代替宿主协议测试。"""
+        return self.owner.agent(tool, kwargs, source=session({"lingshu/thread": chat}))
+
+    def save(self, body, **extra):
+        """功能名：写入合成原话。适用条件：测试资料。子功能：检查保存结果。不适用条件：不能代替用户批准。"""
+        result = self.call("remember", title="来访", content=body, **extra)
+        self.assertEqual("saved", result["status"])
+        return result["id"]
+
+    def people(self, **kwargs):
+        """功能名：按发送范围读取联系人。适用条件：临时实例。子功能：复用服务读取。不适用条件：不读取后台表。"""
+        return self.call("recall", kind="people", **kwargs)
+
+    def test_qualified_role_reaches_name(self):
+        """功能名：无名者补充本名。适用条件：明确对应。子功能：保留原编号和称谓。不适用条件：不把招聘职位当成人。"""
+        self.save("公司采购负责人答应周五送来样品。")
+        (first,) = self.people()["items"]
+        self.save("公司采购负责人就是王敏。")
+        self.save("招聘项目负责人，所有部门经理都要参加。")
+        (latest,) = self.people()["items"]
+        self.assertEqual((first["id"], "王敏"), (latest["id"], latest["name"]))
+        self.assertIn("公司采购负责人", latest["aliases"])
+        self.assertEqual(2, latest["count"])
+
+    def test_scope_before_counts_and_details(self):
+        """功能名：验证范围先于汇总。适用条件：同人两个事项。子功能：正文、计数、进度、私有线索均受限。不适用条件：不改变权限。"""
+        self.save("我的同事苏琳负责美术。", matter="学校")
+        self.save("我的同事苏琳负责采购。", matter="市场")
+        self.save("我的同事唐明别名小唐，住在青岛。", area="session")
+        (one,) = self.people(chat="two", cross=True)["items"]
+        self.assertEqual(one["count"], 2)
+        other = self.people(chat="two", cross=True, target=one["id"], matter="市场")
+        self.assertEqual(other["organizing"]["total"], 1)
+        self.assertEqual(other["items"][0]["count"], 1)
+        self.assertIn("采购", str(other))
+        self.assertFalse(any(w in str(other) for w in ("美术", "小唐", "唐明", "青岛")))
+        self.assertFalse(self.people(chat="two", cross=False)["items"])
+
+    def test_late_history_ends_at_actual_date(self):
+        """功能名：验证补录早期合作。适用条件：结束记录先于早期经历保存。子功能：按发生时间回溯，结束证据可查。不适用条件：不猜测模糊日期。"""
+        self.save("请记住曹雪和高阳。")
+        end = self.save("2025年3月2日，之前的曹雪和上次的高阳结束了合作。")
+        start = self.save("2023年6月8日，之前的曹雪和上次的高阳共同完成设计。")
+        graph = self.owner.local("directory", dict(kind="portrait_map"))
+        (edge,) = graph["links"]
+        self.assertEqual(("2023-06-08", "2025-03-02"), (edge["when"], edge["ended"]))
+        source = self.people(target=edge["source"])["items"][0]
+        (relation,) = [e for e in source["entries"] if e["kind"] == "relation"]
+        self.assertEqual({start, end}, {s["id"] for s in relation["sources"]})
+
+    def test_distinct_events_and_relative_years(self):
+        """功能名：分开独立事件。适用条件：同条记录的独立句子。子功能：相对年、未完成语气和参与者。不适用条件：不替用户下因果结论。"""
+        self.save("十年前我的老师陈娟在成都工作。何平是我的同事，住在北京。")
+        graph = self.owner.local("directory", dict(kind="portrait_map"))
+        self.assertEqual([], graph["events"])
+        (one,) = self.people(query="陈娟")["items"]
+        info = self.people(target=one["id"])["items"][0]["entries"]
+        self.assertTrue(info)
+        for entry in info:
+            self.assertNotIn("何平", entry["statement"])
+            self.assertEqual(
+                int(entry["when"]),
+                datetime.fromisoformat(entry["at"]).astimezone().year - 10,
+            )
+        self.assertEqual(23, past_year("二十三年前"))
+        self.assertEqual(2, past_year("两年前"))
+        self.assertIsNone(past_year("几年前"))
+        for text in (
+            "尚未完成",
+            "未能如期送达",
+            "争取尽早完成",
+            "准备完成",
+            "无法完成",
+        ):
+            self.assertNotEqual("已完成", phase(text))
+
+    def test_reopen_and_enable_do_not_start_empty_work(self):
+        """功能名：已完成的索引不占用后台文件。适用条件：完整小库。子功能：复开、暂停与恢复均无需额外线程。不适用条件：不跳过缺失原件的整理。"""
+        self.save("张伟是我的大学同学。")
+        owner = Persona(open_instance(self.owner.store.path.parent))
+        self.addCleanup(portrait_index.stop, owner)
+        portrait_index.start(owner)
+        self.assertIsNone(owner._contact_worker)
+        _, enabled, revision = owner.settings()
+        revision = owner.configure(True, enabled, revision)
+        owner.configure(False, enabled, revision)
+        self.assertIsNone(owner._contact_worker)
+        self.assertEqual(1, len(self.people()["items"]))
+
+    def test_closing_studio_ends_batches_and_reopen_repairs_cache(self):
+        """功能名：关停后不占用资料。适用条件：中断一轮重试。子功能：关窗收回回填线程，重开核对摘要和原件。不适用条件：不模拟系统断电。"""
+        from threading import Event
+
+        from lingshu.adapters.instance import catalog
+        from lingshu.studio.server import Studio
+        from lingshu.studio.session import Session
+
+        self.save("大学同学张伟喜欢摄影。")
+        original = portrait_index.read_cache(self.owner.store)
+        self.assertEqual(1, len(original))
+        with catalog(self.owner.store, write=True) as db:
+            db.execute("UPDATE contact_ranges SET ranges='broken'")
+        reached = Event()
+
+        def retry(*args):
+            """功能名：模拟短暂不可用。适用条件：回填线程已启动。子功能：记录进入批处理并触发退让。不适用条件：不修改正在读取的原件。"""
+            reached.set()
+            raise OSError("temporary")
+
+        with patch.object(portrait_index, "batch", side_effect=retry):
+            with Studio(Session(self.owner.store, persona=self.owner)):
+                self.assertTrue(reached.wait(5))
+                worker = self.owner._contact_worker
+            self.assertTrue(worker.ending.is_set())
+            self.assertFalse(worker.is_alive())
+        reopened = Persona(open_instance(self.owner.store.path.parent))
+        self.addCleanup(portrait_index.stop, reopened)
+        portrait_index.start(reopened)
+        reopened._contact_worker.join(5)
+        self.assertFalse(reopened._contact_worker.is_alive())
+        self.assertEqual(original, portrait_index.read_cache(reopened.store))
+        self.assertEqual(1, len(self.people()["items"]))
+
+    def test_contact_failures_are_recoverable(self):
+        """功能名：模拟索引写入中断。适用条件：临时库。子功能：提交原件后补齐，重建不增加重复记录。不适用条件：不注入真实故障。"""
+        with (
+            patch.object(portrait_index, "start"),
+            patch.object(portrait_index, "encode", side_effect=OSError("不可用")),
+        ):
+            self.save("张伟是我的大学同学，他喜欢摄影。")
+        self.owner._contact_failed = True
+        summary = self.call("memory_status")["contacts"]
+        self.assertEqual(summary["pending"], 1)
+        self.assertTrue(summary["retry"])
+        self.assertEqual(0, portrait_index.batch(self.owner))
+        self.assertEqual(0, portrait_index.batch(self.owner))
+        self.assertEqual(1, len(self.people()["items"]))
+        self.assertNotIn("retry", self.call("memory_status")["contacts"])
+
+    def test_generated_digits_and_sensitive_source(self):
+        """功能名：核对隐私规则只面向材料。适用条件：随机人物编号含长数字。子功能：保留无害节选，拦截原件、姓名及角色的号码。不适用条件：不在节选显示人物编号。"""
+        from lingshu.plugins.association import contacts
+
+        sequence = "12345678901"
+        person = dict(id="auto.abc" + sequence + "ab" * 9, name="张伟")
+        detail = dict(
+            scene="gift", people=[person], excerpt="他喜欢摄影", origin="原件记载"
+        )
+        row = dict(
+            contact=detail,
+            id="note",
+            part="diary",
+            title="布展",
+            content="张伟是我的同学，他喜欢摄影，他负责后端。",
+            occurred="2026-12-31",
+            saved_by="合成",
+            use="核对",
+            basis=[],
+            channel="raw",
+            area="common",
+        )
+        actual = contacts([row])
+        self.assertEqual("found", actual["status"])
+        self.assertNotIn(sequence, str(actual))
+        for risky in (
+            dict(row, title=sequence),
+            dict(row, content=row["content"] + sequence),
+            dict(row, contact=dict(detail, people=[dict(person, name=sequence)])),
+            dict(row, contact=dict(detail, people=[dict(person, role=sequence)])),
+        ):
+            self.assertEqual("silent", contacts([risky])["status"])
+
+    def test_examples_queries_and_namesakes(self):
+        """功能名：核对预览与人物归属。适用条件：示例跨句、问题及同份原件内重名。子功能：示例与询问不建档，重名先停用关联。不适用条件：不代替人工判断。"""
+        from lingshu.plugins.portrait_changes import direct_preview
+
+        for data in (
+            dict(title="举例", content="刘欣是我的同事。"),
+            dict(title="记录", content="这是示例。刘欣是我的同事。"),
+            dict(title="记录", content="你记得刘欣是我的同事吗？"),
+        ):
+            self.assertEqual([], direct_preview(data))
+            self.assertEqual("saved", self.call("remember", **data)["status"])
+        for text in (
+            "请记住合同，周一和老板谈。",
+            "记住苹果是水果。",
+            "请记住手机号码。",
+            "老师们今天开会。",
+        ):
+            self.assertEqual([], find_names(text))
+        self.assertFalse(self.people()["items"])
+        self.save("我的同事刘欣和另一位也叫刘欣的人在上海碰面。")
+        self.assertFalse(self.people()["items"])
+        self.assertFalse(self.people()["clues"][0]["assignable"])
+        self.save("示例。张三是我的同学。现实中，我和刘佳是同事。")
+        self.assertEqual(["刘佳"], [v["name"] for v in self.people()["items"]])
+
+    def test_relative_and_first_person(self):
+        """功能名：核对亲属明确补名。适用条件：先提母亲，再指明姓名。子功能：保留编号、核对方向，不把自述者算入陌生关系。不适用条件：不推测无证据的家属关系。"""
+        self.save("我妈妈刚搬到南京。")
+        first = self.people()["items"][0]["id"]
+        self.save("刘佳是我的妈妈。")
+        (mom,) = self.people()["items"]
+        self.assertEqual((first, "刘佳", 2), (mom["id"], mom["name"], mom["count"]))
+        self.save("我叫石明，我有个朋友叫刘丽。")
+        self.save("刘欣和我是同事。")
+        self.save("我猜之前的刘欣和上次的刘丽是好朋友。")
+        self.assertEqual(
+            {"刘佳", "刘丽", "刘欣"}, {v["name"] for v in self.people()["items"]}
+        )
+        links = self.owner.local("directory", dict(kind="portrait_map"))["links"]
+        self.assertEqual({"妈妈", "朋友", "同事"}, {r["label"] for r in links})
+        self.assertTrue(all(r["right"] == "speaker.user" for r in links))
+
+    def test_quoted_or_possible_relations_cannot_become_links(self):
+        """功能名：核对举例和推测。适用条件：明确虚构、转述和已知的两人。子功能：拦截非正式关系。不适用条件：不判断真人身份。"""
+        self.assertFalse(find_names("比如林琴是我的朋友。"))
+        self.save("请记住魏安和林琴。")
+        self.save("我猜之前的魏安和上次的林琴是朋友。")
+        self.assertEqual(
+            [], self.owner.local("directory", dict(kind="portrait_map"))["links"]
+        )

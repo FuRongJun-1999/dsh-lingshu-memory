@@ -8,7 +8,7 @@ import { mountProfile, profileHint } from './profile.js';
 import { personCodes, personLabel } from './person-labels.js';
 
 export const personaPages = {
-  persona: ['首页', 'home'], directory: ['人格管理', 'contacts'], profile: ['当前人格', 'heart'], people: ['人物', 'contacts'], tasks: ['任务', 'target'], matters: ['事项', 'atlas'], inbox: ['待我批准', 'check'], identities: ['工作身份', 'working'], connect: ['连接 AI', 'plugin'],
+  persona: ['首页', 'home'], directory: ['人格管理', 'contacts'], profile: ['当前人格', 'heart'], tasks: ['任务', 'target'], matters: ['事项', 'atlas'], inbox: ['待我批准', 'check'], identities: ['工作身份', 'working'], connect: ['连接 AI', 'plugin'],
 };
 /** 功能名：暂停后供持有人核对原件。适用条件：当前配置已确认暂停。
  * 子功能：只在主动请求后按页显示正文和申请。可恢复、断开或查看其他工作台。不适用条件：不提供编辑、批准或分享。 */
@@ -19,6 +19,7 @@ export function mountPaused(root, request, active, load) {
     <button class="btn primary" type="button" data-action="pause">恢复记忆</button>
     <h2>只读查看</h2>
     <div class="pr-buttons"><button type="button" class="btn" data-tab="records">已保存的记忆</button>
+    <button type="button" class="btn" data-tab="people">联系人</button>
     <button type="button" class="btn" data-tab="pending">待我批准</button>
     <button type="button" class="btn" data-tab="profile">当前人格</button>
     <button type="button" class="btn" data-tab="list">其他工作台</button>
@@ -36,7 +37,7 @@ export function mountPaused(root, request, active, load) {
      * 子功能：比对当前请求序号和视图有效性。不适用条件：不作为后台读权限证明。 */
     const valid = () => ticket === newest && active();
     output.textContent='正在核对…';
-    form.hidden = tab !== 'records' && tab !== 'pending';
+    form.hidden = !['records','people','pending'].includes(tab);
     try {
       if (tab === 'links') {
         output.innerHTML = '<div class="pr-assistants"><div data-assistant="dsh"></div><div data-assistant="codex"></div></div>';
@@ -337,7 +338,7 @@ function card(row,n) {
     ${structured ? (Object.keys(summary).length ? `<pre>${h(changeText(summary))}</pre>` : '') : d.part === 'person' ? personDraft(d) : row.action === 'forget' ? d.operation==='cancel' ? '<p>取消这条任务并保留历史。需要时可重新开启。</p>' : '<p>撤回后不再交付这条记忆。</p>' :
       `<h3>${h(d.title)}</h3><p>${h(d.content)}</p>
       ${d.part === 'plan' ? '<small>批准后可在「任务」和「计划日历」查看。没有日期时列在「待排日期」。未安排日期也没有截止时间时，不会自动提醒。在 Windows 上，可到「任务」开启本机提醒。</small>' : ''}
-      ${d.part === 'contacts' ? '<small>这条记录将存入联系人，不会新建人物卡。</small>' : ''}
+      ${d.part === 'contacts' ? '<small>保存原件后会自动整理联系人。只有线索时会等更多依据。</small>' : ''}
       ${d.source_date ? `<p>资料标注日期（AI 转录）　${h(d.source_date)}</p>` : ''}
       ${d.condition ? `<p>适用条件　${h(d.condition)}</p>` : ''}
       <details><summary>修改后批准</summary>
@@ -515,14 +516,14 @@ function showApprovedCards(links, ids, people) {
   links.replaceChildren();
   if (!saved.length) return;
   const heading = document.createElement('p');
-  heading.textContent = '本次打开工作台后批准的人物卡 · ' + saved.length;
+  heading.textContent = '本次打开工作台后已批准的联系人 · ' + saved.length;
   const buttons = document.createElement('div');
   for (const card of saved) {
     const link = document.createElement('button');
     link.className = 'btn';
     link.dataset.action = 'approved-person';
     link.dataset.id = card.id;
-    link.textContent = '查看人物卡 · ' + (codes.has(card.id) ? personLabel(card) : card.name);
+    link.textContent = '查看联系人 · ' + (codes.has(card.id) ? personLabel(card) : card.name);
     buttons.append(link);
   }
   links.append(heading, buttons);
@@ -592,6 +593,7 @@ async function decide(root, button, api, notice, approvedCards, approvedPlans) {
   });
   for (const record of result) {
     if (record.status === 'saved' && record.person_id) approvedCards.add(record.person_id);
+    if (record.status === 'saved') for (const id of record.organization?.people||[]) approvedCards.add(id);
     if (record.status === 'saved' && record.part === 'plan') approvedPlans.add(record.id);
   }
   const blocked = result.filter(x => x.status === 'blocked');
@@ -690,13 +692,13 @@ export function watchApprovals({main, page, api, active, notice, load, fail, con
         if (approvedCards.size && (force || shown !== approvedCards.size)) {
           const links = root.querySelector('.pr-person-links');
           try {
-            const directory = await api('contact_read', {...context(),input:{action:'contact_directory'}},reading.signal);
+            const directory = await api('instance',{command:'directory',input:{kind:'people',limit:'local'}},reading.signal);
             if (stopped || !active() || start !== generation) return;
-            showApprovedCards(links, approvedCards, directory.people);
+            showApprovedCards(links, approvedCards, directory.items);
           } catch (error) {
             if (stopped || !active() || start !== generation) return;
             if (['paused','stale_settings'].includes(error.code)) throw error;
-            links.textContent = '暂时无法显示已批准的人物卡。请点「刷新」或去「联系人关系网」查看。';
+            links.textContent = '暂时无法显示已批准的联系人。请点「刷新」或去「联系人」查看。';
             links.hidden = false;
           }
           shown = approvedCards.size;
@@ -953,7 +955,7 @@ async function connect(root, request, notice, active, load) {
 /** 功能名：挂载本机单人格控制页。适用条件：已有 Studio 临时会话，非历史日期。
  * 子功能：按页处理开关、归属与配置，显示聊天标记供停用前核对，退出后丢弃旧请求。
  * 不适用条件：待批列表由独立的自动刷新入口管理。 */
-export async function mountPersona({main, page, api, notice, load, active}) {
+export async function mountPersona({main, page, api, notice, load, person, active}) {
   const root = document.createElement('div');
   root.className = 'pr';
   root.innerHTML = '<p>正在核对当前记忆…</p>';
@@ -963,7 +965,7 @@ export async function mountPersona({main, page, api, notice, load, active}) {
   if (page === 'connect') return connect(root, request, notice, active, load);
   if (page === 'matters') return mountMatters(root, request, notice, active);
   if (page === 'tasks') return mountTasks(root, request, notice, active);
-  if (page === 'people') return mountPeople(root, request, notice, active);
+  if (page === 'contacts') return mountPeople(root, request, notice, active, person);
   if (page === 'directory') return mountDirectory(root, request, active, load);
   if (page === 'profile') return mountProfile(root, request, notice, active);
   const state = await request('dashboard');

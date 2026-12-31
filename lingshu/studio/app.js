@@ -50,6 +50,8 @@ let data = null,
 let snapshotTime = 0,
   atlas = {},
   evolution = {},
+  contactNotes = false,
+  chosenContact = null,
   network = {},
   life = {},
   notebook = {};
@@ -290,7 +292,7 @@ function renderRail() {
        nav(
          navKey(p.id),
          p.label,
-         data.paused ? '' : records.filter((r) => r.part === p.id && listed(r)).length,
+         data.paused ? '' : p.id === 'contacts' && data.contact_count != null ? data.contact_count : records.filter((r) => r.part === p.id && listed(r)).length,
        ),
      )
      .join(
@@ -355,6 +357,8 @@ function openCatalog(term) {
 /** 功能名：切换工作台位置。适用条件：目标页面已经选定。
  * 子功能：进入原件列表时重读其他聊天刚保存的资料，换页时清理旧视图。不适用条件：不改变历史时点，不在编辑期间轮询重画。 */
 function navigate(next) {
+  contactNotes = next === 'contact-notes';
+  if (contactNotes) next = 'contacts';
   menu(false, false);
   if (next !== 'search') history = false;
   if (page !== next) workFilter = rangeFilter = '';
@@ -438,7 +442,7 @@ async function load(initial = false, keepInbox = false) {
     if (retain && !isPast()) {
       for (const p of data.plugins.filter(p=>p.enabled)) {
         const count = $('#rail [data-id="' + CSS.escape(navKey(p.id)) + '"] span');
-        if (count) count.textContent = records.filter(r=>r.part===p.id && listed(r)).length;
+        if (count) count.textContent = p.id === 'contacts' && data.contact_count != null ? data.contact_count : records.filter(r=>r.part===p.id && listed(r)).length;
       }
       return;
     }
@@ -717,7 +721,7 @@ async function list(serial) {
     diary: '经历、原话、感受和试验结果，按获知顺序排列。',
     library: '查看保存的知识和经验。标有「待核实」的内容，使用前请先核对。',
     contacts: data.persona && data.network
-      ? '这里统计自述、约定、偏好和承诺。人物卡不计入记录数，点「打开关系网」查看。'
+      ? '这里是自述、约定、偏好和承诺的原始记录。联系人名录按可见人数统计。'
       : '自述、约定、偏好与尚未结案的承诺。',
   };
   const withheld = page === 'search' &&
@@ -731,7 +735,7 @@ async function list(serial) {
       : `<section class="paper list">${page === 'search' && activeFilters(filters) ?
         empty(ui.catalog.none, ui.catalog.resetHint) :
         empty('没有找到匹配的记录', '检查日期、归档范围和启用的插件。', btn('view', '查看插件', 'plugin', '', 'plugin'))}</section>`;
-  const content = `<div class="list-filters">${page === 'diary' && data.episodes && !isPast() ? btn('view', '经历核对', 'episodes', '', 'episodes') : ''}${['contacts', 'diary'].includes(page) && data.life ? btn('view', '人物经历树', 'life', '', 'life') : ''}${page === 'contacts' && data.network ? btn('view', '打开关系网', 'network', '', 'network') : ''}<b>${shown.length} 条记录</b>${archive()}${timeChoice()}</div>${extra}${output}`;
+  const content = `<div class="list-filters">${page === 'contacts' && data.persona && !isPast() ? btn('view', '联系人名录', 'contacts', '', 'contacts') : ''}${page === 'diary' && data.episodes && !isPast() ? btn('view', '经历核对', 'episodes', '', 'episodes') : ''}${['contacts', 'diary'].includes(page) && data.life ? btn('view', '人物经历树', 'life', '', 'life') : ''}${page === 'contacts' && data.network ? btn('view', '打开关系网', 'network', '', 'network') : ''}<b>${shown.length} 条记录</b>${archive()}${timeChoice()}</div>${extra}${output}`;
   main.innerHTML =
     heading(
       page === 'search' && phrase ? '“' + phrase + '”' : pageName(),
@@ -1704,9 +1708,11 @@ function renderMain() {
   }
   if (data.persona && data.paused) stopApprovals = watchResume(revision);
   if (data.paused || page === 'plugin') plugins();
-  else if (data.persona && Object.hasOwn(personaPages, page) && !isPast()) {
+  else if (data.persona && (Object.hasOwn(personaPages, page) || (page === 'contacts' && !contactNotes)) && !isPast()) {
     const serial = revision;
-    mountPersona({main, page, api, notice, load, active: () => serial === revision}).catch(error => {
+    const person=page==='contacts'?chosenContact:null;
+    chosenContact=null;
+    mountPersona({main, page, api, notice, load, person, active: () => serial === revision}).catch(error => {
       if (serial === revision) fail(error);
     });
   }
@@ -2085,6 +2091,7 @@ async function action(a, id, continuation) {
     });
   }
   if (a === 'approved-person' && data.persona && data.network && !data.paused && !isPast()) {
+    if(id.startsWith('auto.')){chosenContact=id;return navigate('contacts');}
     network = { scope: data.config, start:id, direction:'both', requireStart:true };
     return navigate('network');
   }

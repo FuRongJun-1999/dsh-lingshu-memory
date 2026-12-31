@@ -325,7 +325,7 @@ def daily(page, chat):
     expect(cards.locator(".pr-chat-code")).to_contain_text(creation[0]["chat_code"])
     expect(cards).to_contain_text("将新建人物卡")
     cards.locator("[data-v4=accept]").click()
-    page.get_by_role("button", name="查看人物卡 · 沈青", exact=True).click()
+    page.get_by_role("button", name="查看联系人 · 沈青", exact=True).click()
     expect(page.locator("#net-inspector h2")).to_have_text("沈青")
     expect(page.locator("#net-inspector")).to_contain_text("青师傅")
     print("PASS DSH chat #303 #306 matching labels, pending and cancelled receipts, no access from another chat")

@@ -19,6 +19,9 @@ from .adapters.revisions import Versions, finish, local_pending, receipt as work
 from .plugins.work_catalog import Directory
 from .kernel.protection import enforce
 from .plugins import work_protection
+from .adapters import portrait_index
+from .plugins import portrait_names
+from .plugins import portrait_changes, portrait_context
 from .plugins import association, lookup_check, work_people, work_people_change, work_match, work_revision, work_review, work_search
 from .plugins import planning_rules, work_organize, work_progress, work_tasks, work_clock, work_sharing
 from .plugins.contact_records import Person, annotate
@@ -285,7 +288,12 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None, approv
     ), "arguments")
     if collaborate:
         check("reason" in data,"reason")
-    extra = {"matter", "related", "reason", "operation", "version", "cross"}
+    if action=="reflect" and data.get("kind")=="contact":
+        action="remember"
+        data=portrait_changes.reflect(data)
+    if "participants" in data:
+        check(action=="remember" and data.get("part","diary") in ("diary","library","contacts","plan") and "contacts" in engine.registry.readers,"contact_hint")
+    extra = {"matter", "related", "reason", "operation", "version", "cross","participants"}
     values = {k: v for k, v in data.items() if k not in extra}
     view = engine.snapshot(Horizon(now, now))
     assigned = routes(engine.store, engine.store.read())
@@ -310,6 +318,9 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None, approv
         _bound_request(who,route.area,rid)
         if op in work_people.RESTORE:
             check({"diary","contacts","library"}<=set(engine.registry.readers),"dependency_unknown")
+        if portrait_changes.handles(book,data):
+            changes=portrait_changes.Adjustment(directory,rid,route).apply(data)
+        elif op in work_people.RESTORE:
             changes=work_match.Match(directory,rid,route).apply(data)
         else:
             contacts=work_people_change.Changes(directory,rid,route)
@@ -460,6 +471,8 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None, approv
         if note.role != "control":
             if part=="plan" and data.get("plan",{}).get("parent"):
                 name=directory.live[parent].note.event
+            if "participants" in data:
+                book.put("contact_hints",note.id,portrait_changes.hints(directory,data))
             note=replace(note,event=name)
             changes=(replace(change,note=note),*changes[1:])
             if part=="plan":
@@ -487,7 +500,7 @@ def _package(engine, who, action, data, now, rid=None, *, current=None, approval
         who.reason == "host" or guarded or action == "reflect"
         or data.get("part") in ("matter",*work_people.PARTS) or "plan" in data or "merge" in data
         or {"occasion","basis"} & data.keys() and data.get("part")=="person"
-        or {"matter", "related", "reason", "operation", "version", "cross"} & data.keys()
+        or {"matter", "related", "reason", "operation", "version", "cross","participants"} & data.keys()
     ):
         result = _extension(engine, who, action, data, now, rid, current=current, approval=approval)
     else:
@@ -573,8 +586,18 @@ def _directory(engine, handle, params):
         result=work_review.timeline(directory,engine,params)
     elif params.get("kind")=="review":
         result=work_review.review(directory,params)
-    elif params.get("kind")=="people":
-        result=work_people.People(directory,archived=params.get("include_archived") is True).query(params)
+    elif params.get("kind")=="people" or who is None and params=={"kind":"portrait_map"}:
+        from .plugins.portraits import for_query
+        people=work_people.People(directory,archived=params.get("include_archived") is True)
+        scan=portrait_index.Scan(engine.store, portrait_names)
+        portraits=for_query(people,scan,params)
+        if params["kind"]=="portrait_map":
+            from .plugins.portrait_graph import snapshot
+            result=snapshot(portraits)
+        else:
+            result=portraits.query(params)
+        if scan.total:
+            result["organizing"]=scan.progress()
     elif who is not None and params.get("kind") == "records":
         with catalog(engine.store) as db:
             safe = {i for i in directory.all_items() if i not in directory.live
@@ -600,9 +623,25 @@ class Persona:
         """
         self.store = store
         self._scene_signals = {}
+        self._contact_worker = None
+        self._contact_priority = ""
+        self._contact_failed = False
         self.engine = Engine(store, store.scope, builtins("related", _whole_words=True))
         with store.lock:
             self._reconcile()
+
+    _contact_names = portrait_names
+
+    def _contact_sources(self, view, assigned, book):
+        """功能名：筛选人物整理来源。适用条件：在已同步的当前实例内。
+        子功能：按联系人读取策略提供有效原件。不适用条件：不代替各会话的可见性核对。
+        """
+        from .plugins.portraits import readable
+
+        d = Directory(view, assigned, None, book)
+        return {
+            row.note.id: row.note for root, row in d.live.items() if readable(d, root, row)
+        }
 
     def _reconcile(self):
         """功能名：处理账本发布与回执之间的中断。适用条件：持有整个实例的锁。
@@ -655,6 +694,8 @@ class Persona:
             check(version == _settings(db)[2], "stale_settings")
             _audit(db, "configure", canonical(dict(paused=paused, enabled=enabled, version=version+1)))
         self._update_context()
+        if not paused and "contacts" in enabled:
+            portrait_index.start(self)
         return version+1
 
     def _update_context(self):
@@ -733,7 +774,7 @@ class Persona:
             return False
         return not (since and active["at"] and since < int(datetime.fromisoformat(active["at"]).timestamp()*1000))
 
-    def context(self):
+    def context(self, *, contact_report=None):
         """功能名：生成当前实例给助手的说明及近期索引。适用条件：本机客户端握手或刷新。
         子功能：交付固定价值观、人类确认的人格和受限的资料计数，另备可查编号。暂停时只交付当前已确认人格，不读取记忆索引。
         不适用条件：系统提示词中不拼接原件、用户标题、任务描述、他人发言或未经确认的建议。
@@ -757,6 +798,8 @@ class Persona:
                 now=datetime.now(UTC)
                 assigned=routes(self.store,self.store.read())
                 view,allowed=self._references(book=book,now=now,assigned=assigned)
+                if contact_report is not None:
+                    self._contact_result(*contact_report, snapshot=(view,assigned,book))
                 directory=Directory(view,assigned,Context("","","","shared"),book)
                 agenda=work_tasks.Agenda(directory,now)
                 with catalog(self.store) as db:
@@ -839,7 +882,7 @@ class Persona:
                                  for i in row["basis"] if i in allowed]
             return result
 
-    def _search(self, handle, data, *, common_only=False, automatic=False):
+    def _search(self, handle, data, *, common_only=False, automatic=False, cue=None):
         """功能名：统一显式与自动检索。适用条件：持锁且已校验来源、暂停和发表状态。
         子功能：从同一版本排除争议、归档及失效材料，再按工作范围查证原件。
         不适用条件：调用者不能自带隐藏清单或切换为首轮范围。
@@ -852,6 +895,8 @@ class Persona:
             book = Versions.read(db)
             check(not contains_handle(db,canonical(data),current=handle),"private_value")
 
+        lens={}
+        mode=portrait_context.scene(cue) if data.get("channel")!="derived" else ""
         def project(search, view, assigned, who, cross, ids):
             """功能名：限定本次排名的现行候选。适用条件：已从同一读视图核对原件和权限。
             子功能：仅目录名称有变化时用临时排名器，仍由原搜索端口核对所用证据。不适用条件：不跨请求缓存业务修订。
@@ -860,12 +905,15 @@ class Persona:
                 view, assigned, who or Context("", "", "", "shared"), cross, book, ids,
                 filters, automatic=automatic,
             )
+            if mode and "contacts" in self.engine.registry.readers:
+                directory=Directory(view,assigned,who or Context("", "", "", "shared"),book,cross=cross)
+                lens.update(portrait_context.context(directory,display,cue,mode,automatic,bool(filters)))
             if labels:
                 readers = builtins("related", _whole_words=True, _labels=labels)
                 search = Engine(self.store, self.store.scope, readers.subset(tuple(search.registry.readers)))
             return search, display
 
-        return recall(self.engine, handle, project=project, filtered=bool(filters),
+        return recall(self.engine, handle, project=project, filtered=bool(filters),lens=lens,
                       common_only=common_only, **args)
 
     def _explicit_read(self, handle, data, prior):
@@ -876,8 +924,8 @@ class Persona:
         if details is not None:
             with catalog(self.store) as db:
                 check(not contains_handle(db,canonical(details),current=handle),"private_value")
-        first=self._search(handle,data)
         request=lookup_check.asked(data.get("query"),details)
+        first=self._search(handle,data) if request else self._search(handle,data,cue=data.get("query"))
         if not request or "limit" in data or data.get("channel")=="derived":
             return first
 
@@ -928,20 +976,26 @@ class Persona:
         if lookup_check.constrained(data["cue"]):
             return dict(status="silent",items=[])
         clues = association.query(data["cue"])
+        contact=portrait_context.scene(data["cue"]) and association.permits_contacts(data["cue"])
+        if not clues and not contact:
+            return dict(status="silent", items=[])
+        phrase=clues.phrase if clues else data["cue"][-256:].strip()
+        with catalog(self.store) as db:
+            if contains_handle(db, data["cue"], phrase, current=handle):
+                return dict(status="silent", items=[])
+        request=lookup_check.asked(data["cue"])
+        rows = self._search(handle, dict(query=phrase, channel="raw", limit=12, budget=24576),
+                            common_only=handle is None, automatic=True, **({"cue":data["cue"]} if contact and not request else {}))["items"]
+        if any("contact" in row for row in rows):
+            return association.contacts(rows)
         if not clues:
             return dict(status="silent", items=[])
-        with catalog(self.store) as db:
-            if contains_handle(db, data["cue"], clues.phrase, current=handle):
-                return dict(status="silent", items=[])
-        rows = self._search(handle, dict(query=clues.phrase, channel="raw", limit=12, budget=24576),
-                            common_only=handle is None, automatic=True)["items"]
         active = set()
         if any(row["part"] == "plan" for row in rows):
             agenda = self.schedule_at(datetime.now(UTC))
             active = {agenda.notes[i].id for i, card in agenda.cards.items()
                       if i in agenda.active and i not in agenda.held and card["state"] not in work_tasks.CONCLUDED}
         first=association.select(clues, rows, active)
-        request=lookup_check.asked(data["cue"])
         if not request:
             return first
 
@@ -1027,7 +1081,12 @@ class Persona:
                 check(type(scene) is str and 0 < len(scene.strip()) <= 320, "arguments")
             if source is None:
                 unbound(self.store, args.get("conversation"))
-                return self._dispatch(tool, args)
+                result=self._dispatch(tool, args)
+                if tool=="memory_status" and args.get("conversation") and not result.get("paused"):
+                    with catalog(self.store) as db:
+                        who=resolve(db,args["conversation"])
+                    self._contact_result(result,args,who)
+                return result
             if tool == "memory_status" and self.settings()[0]:
                 return self._status({})
             check("conversation" not in args, "host_chat")
@@ -1043,13 +1102,79 @@ class Persona:
                 self._work_scene(who.sid, source, save=True)
             result=self._dispatch(tool, dict(args, conversation=handle), prior=prior)
             if tool=="memory_status":
-                ctx=self.context()
+                ctx=self.context(contact_report=(result,args,who))
                 result["persona_version"]=ctx["version"]
                 if not args:
                     result["work_role"]=self._work_scene(who.sid, source)
                     result["recent"]=ctx["recent"]
                     result["attention"]=ctx.get("attention",{})
             return result
+
+    def _contact_result(self, result, data, who, *, snapshot=None):
+        """功能名：返回整理情况。适用条件：数据已提交或只读检查当前状态。
+        子功能：限定当前可用原件，区分待批、暂留、成功、延后和已失效。不适用条件：整理失败不影响原件保存，不回显其他会话的个人资料。
+        """
+        if who is None or result.get("paused"):
+            return result
+        summary="mode" in result and "receipt" not in result
+        target=result.get("receipt",result)
+        if not summary and (target.get("status") not in ("saved","pending") or not target.get("id")):
+            return result
+        if not summary and "receipt" not in result and not portrait_changes.direct_preview(data):
+            return result
+        try:
+            paused,names,_=self.settings()
+            if paused or "contacts" not in names:
+                return result
+            if not summary and target["status"]=="pending":
+                if "receipt" not in result:
+                    target["organization"]=dict(status="pending",hint="尚未生效。只需批准最终原件一次。")
+                return result
+            from .plugins.portraits import Portraits
+            if snapshot is None:
+                self._sync()
+                now=datetime.now(UTC)
+                view=self.engine.snapshot(Horizon(now,now))
+                with catalog(self.store) as db:
+                    book=Versions.read(db)
+                assigned=routes(self.store,self.store.read())
+            else:
+                view,assigned,book=snapshot
+            scope=Directory(view,assigned,who,book,cross=False)
+            scan=portrait_index.Scan(self.store, portrait_names)
+            index=Portraits(work_people.People(scope),scanner=scan)
+            if summary:
+                if scan.total or index.cards:
+                    result["contacts"]=dict(count=len(index.cards),clues=len(index.loose),**scan.progress())
+                    if self._contact_failed and result["contacts"]["pending"]:
+                        result["contacts"].update(retry=True,hint="原件仍可查看，部分联系人资料尚在整理。")
+                return result
+            rid=target["id"]
+            links=[s.id for s in index.cards.values() if any(p.note.id==rid for p in s.papers)]
+            clues=sum(1 for c in index.loose if c["id"]==rid)
+            if links or clues:
+                target["organization"]=dict(status="linked" if links else "clue",people=links,clues=clues,
+                    hint="已整理可核对的联系人。" if links else "已保存原件，人物暂留线索，等更多依据。")
+                if self._contact_failed:
+                    target["organization"].update(retry=True,hint="原件已保存，联系人索引稍后重试。")
+        except portrait_index.FAILURES:
+            if summary:
+                result["contacts"]=dict(retry=True,hint="暂时无法核对联系人进度。原件不受影响。")
+            else:
+                target["organization"]=dict(status="retry",hint="原件已保存。整理暂未完成，请稍后查联系人，无需重复保存。")
+        return result
+
+    def _browse(self, handle, data):
+        """功能名：优先处理当前查人的原件。适用条件：已核对可读会话及启用范围。
+        子功能：即时填补可见材料，检测未完成的整理并调度。不适用条件：不在其他会话显示本次查询。
+        """
+        result = _directory(self.engine,handle,data)
+        progress = result.get("organizing")
+        if progress and progress["pending"]:
+            if self._contact_failed:
+                progress["retry"]=True
+            portrait_index.start(self,data.get("query",""))
+        return result
 
     def _dispatch(self, tool, args, *, prior=None):
         """功能名：执行一次请求。适用条件：已同步持久开关并持有文件锁。
@@ -1084,7 +1209,7 @@ class Persona:
         if tool == "recall":
             if "kind" in data:
                 check(handle is not None,"conversation")
-                return _directory(self.engine,handle,data)
+                return self._browse(handle,data)
             return self._explicit_read(handle, data, prior)
         check(tool in WRITES, "operation")
         if tool=="remember" and data.get("part")=="plan" and "title" in data:
@@ -1119,7 +1244,7 @@ class Persona:
                             versions=drafts.history(db,previous["rid"],row[1],include=True)
                             if versions:
                                 data=versions[-1]["data"]
-                        return self._receipt(previous["rid"], row[0], data)
+                        return self._contact_result(self._receipt(previous["rid"], row[0], data),data,who)
             if tool=="update_memory" and data.get("operation")=="progress":
                 with catalog(self.store) as db:
                     folded=task_drafts.pending(db,who,data,mode)
@@ -1167,7 +1292,7 @@ class Persona:
                     _audit(db, "retry."+nonce, canonical(dict(rid=rid, signature=signature)))
             if actor and changes:
                 self._publish(rid, changes, head, now)
-            result=self._receipt(rid, "saved" if actor else "pending", data)
+            result=self._contact_result(self._receipt(rid, "saved" if actor else "pending", data),data,who)
             if book.choices:
                 result.update(choices=book.choices,hint="有同名事项。这份申请尚未保存，持有人可在待我批准中点选。")
             return result
@@ -1274,7 +1399,7 @@ class Persona:
             if "contacts" not in enabled:
                 extra.pop("person_id",None)
             receipt.update(extra)
-        if state == "saved" and action == "remember" and "contacts" in enabled and not receipt.get("matter_id"):
+        if state == "saved" and action == "remember" and "contacts" in enabled and not (receipt.get("matter_id") or receipt.get("entry_id")):
             card = self._saved_card(rid)
             if card is not None:
                 receipt["person_id"] = card
@@ -1330,6 +1455,8 @@ class Persona:
             self.engine.submit(changes, expected=head, token=rid, known=now)
         finally:
             self._reconcile()
+        if "contacts" in self.engine.registry.readers and not portrait_index.record(self.store, changes, portrait_names):
+            portrait_index.start(self)
 
     def decide(self, rid: str, stamp: str, accept: bool, edits: dict | None = None,choice=None,*,context=None) -> dict:
         """功能名：本机批准或拒绝一项确定的草稿。适用条件：人类看到完整变更及对应摘要。
@@ -1400,7 +1527,8 @@ class Persona:
                 _stage(db,rid,who,book,changes,data,"edited" if edits else "approved",now)
             if changes:
                 self._publish(rid, changes, head, now)
-            return self._receipt(rid, "saved", data) if book.edits or data.get("part") in ("person", "plan") else dict(status="saved", id=rid)
+            result=self._receipt(rid, "saved", data) if book.edits or data.get("part") in ("person", "plan") else dict(status="saved", id=rid)
+            return self._contact_result(result,data,who)
 
     def batch(self, items: list, accept: bool) -> list:
         """功能名：集中处理勾选项。适用条件：非空的本机明确选择。
@@ -1532,7 +1660,9 @@ class Persona:
             if person:
                 check("contacts" in self.engine.registry.readers,"disabled")
                 people=work_people_change.Changes(d,rid,route)
-                if params.get("part")=="person":
+                if portrait_changes.handles(book,params):
+                    changes=portrait_changes.Adjustment(d,rid,route).apply(params)
+                elif params.get("part")=="person":
                     values={k:v for k,v in params.items() if k not in ("reason","basis","occasion")}
                     changes=people.new_card(params,_arguments("remember",values))
                 elif params.get("part") in work_people.PARTS:
@@ -1613,7 +1743,8 @@ class Persona:
                 work_protection.mark(d, params)
             elif op in work_people.RESTORE:
                 check(text(params.get("reason"),512),"reason")
-                work_match.Match(d,rid,Route("","","common","本机记录")).apply(params)
+                matching=portrait_changes.Adjustment if portrait_changes.handles(book,params) else work_match.Match
+                matching(d,rid,Route("","","common","本机记录")).apply(params)
             elif op in ("create","rename"):
                 if op=="create":
                     params.pop("operation")
@@ -1646,7 +1777,7 @@ class Persona:
         """
         check(type(data) is dict and data.keys() <= {"offset", "query", "tab"}, "arguments")
         tab, start, query = data.get("tab", "records"), data.get("offset", 0), data.get("query", "")
-        check(tab in ("records", "pending", "profile") and type(start) is int and start >= 0
+        check(tab in ("records", "people", "pending", "profile") and type(start) is int and start >= 0
               and type(query) is str and len(query) <= 128, "arguments")
         with self.store.lock:
             paused, names, _ = self.settings()
@@ -1669,6 +1800,10 @@ class Persona:
                         }.get(action, "申请")
                         fields = [row.get(k) for k in ("content", "caption", "statement", "topic", "reason")]
                         rows.append(dict(title=title, content="\n".join(v for v in fields if v) or "等待恢复后核对"))
+            if tab == "people" and "contacts" in names:
+                local=Engine(self.store,self.store.scope,builtins("related",_whole_words=True).subset(names))
+                visible=_directory(local,None,dict(kind="people",limit="local"))
+                rows=[dict(title=c["name"],content=" · ".join(filter(None,(c["caption"],"、".join(c["aliases"]),str(c["count"])+" 条关联")))) for c in visible["items"]]
             if tab == "records":
                 now = datetime.now(UTC)
                 view = self.engine.snapshot(Horizon(now, now))
@@ -1723,7 +1858,9 @@ class Persona:
         if command=="directory":
             with self.store.lock:
                 self._sync()
-                return _directory(self.engine,None,data)
+                if data=={"kind":"portrait_stamp"}:
+                    return dict(stamp=portrait_index.stamp(self.store))
+                return self._browse(None,data)
         if command == "work_index" and set(data) == {"head"}:
             with self.store.lock:
                 log = self.store.read()
@@ -1867,6 +2004,8 @@ class Persona:
                 except Rejected as error:
                     block = str(error)
                     unavailable=True
+            if action!="forget" and "contacts" in self.engine.registry.readers:
+                preview.extend(portrait_changes.direct_preview(data))
             dependencies = [before,basis,unavailable,preview,choices,linked,valid,block,not reason]
             context=digest(dependencies) if any(dependencies) else ""
             card=dict(id=rid,stamp=stamp,task=name,area=area,action=action,data=data,

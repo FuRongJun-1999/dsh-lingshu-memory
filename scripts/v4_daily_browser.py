@@ -317,10 +317,10 @@ def exercise(args, browser, folder, width, *, refresh_only=False, plan_only=Fals
             item, = call("recall", conversation=who, query="集合点")["items"]
             assert item["area"] == "work"
             assert call("remember", conversation=who, part="contacts", title="沈青", content="周五到访")["status"] == "pending"
-            expect(cards).to_contain_text("不会新建人物卡")
+            expect(cards).to_contain_text("保存原件后会自动整理联系人")
             cards.locator("[data-v4=deny]").click()
             expect(cards).to_have_count(0)
-        page.get_by_role("button", name="查看人物卡 · 沈青", exact=True).click()
+        page.get_by_role("button", name="查看联系人 · 沈青", exact=True).click()
         expect(page.locator("#net-inspector h2")).to_have_text("沈青")
         expect(page.locator("#net-inspector")).to_contain_text("古籍修复与装帧")
         expect(page.locator("#net-inspector")).to_contain_text("青师傅、装帧师")
@@ -423,13 +423,16 @@ def exercise(args, browser, folder, width, *, refresh_only=False, plan_only=Fals
             latest = call("memory_status", conversation=who, receipt=new_card["id"])["receipt"]
             expect(links).to_have_attribute("data-id", latest["person_id"])
         visit("contacts")
-        expect(page.locator("#rail [data-id=contacts] span")).to_have_text("0")
-        expect(page.locator("#main")).to_contain_text("人物卡不计入记录数")
+        expect(page.locator("#rail [data-id=contacts] span")).to_have_text("5")
+        expect(page.locator("[data-pc-list] [data-pc-person]")).to_have_count(5)
+        expect(page.locator("#rail [data-id=people]")).to_have_count(0)
         page.get_by_role("button", name="打开关系网", exact=True).click()
+        expect(page.locator("[data-cg-center] option[value]:not([value=''])")).to_have_count(5)
+        page.get_by_role("button", name="核实关系与原始登记", exact=True).click()
         expect(selection.locator("option")).to_have_count(5)
         assert set(selection.locator("option").evaluate_all("options => options.map(o => o.value)")) == (
             ids | {latest["person_id"]})
-        print("PASS", width, "#1178 contacts count zero, five approved cards accessible in the network")
+        print("PASS", width, "#1178 five contacts match five approved cards in the network")
         assert not errors, errors
         print(f"PASS {width} #308 date hints, manual confirmation, pause and resume via DSH")
         print(f"PASS {width} #1179 live removal, preserve edits, approve corrected once, #1178 person page and contacts")

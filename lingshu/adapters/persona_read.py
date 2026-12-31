@@ -269,6 +269,40 @@ def _entries(search, view, pools, ids, assigned, query, limit, different, displa
     return pages, entries
 
 
+def _portrait_entries(lens,entries,view,pools,assigned,different,display):
+    """功能名：将联系人线索解析回本次可查的原件。适用条件：已计算权限和检索范围。
+    子功能：限定当前选择、实际日期、可用状态和同题提醒。不适用条件：不使用索引当原件，不绕过末次复核。
+    """
+    if not lens:
+        return entries
+    if lens.get("choices") or lens.get("verify"):
+        return []
+    rows=lens.get("rows",{})
+    scoped=set().union(*(pool.ids for pool in pools))
+    result=[]
+    for rid,focus in rows.items():
+        if rid not in scoped or rid not in display:
+            continue
+        n=view.live[rid]
+        proof=view.proofs.get(rid)
+        if not _raw(n) or n.references or not proof or proof.use not in ("ready","incomplete"):
+            continue
+        route=assigned[rid]
+        item=dict(id=rid,task=route.name,area=route.area,title=n.title,saved_by=route.actor,content=n.body,source=n.source,
+            part="plan" if n.kind=="goal" else n.part,occurred=n.occurred.isoformat(),use=proof.use,channel="raw",origin=n.origin,
+            basis=[],contact=focus,**_source_date(n))
+        item.update(display[rid])
+        if route.original_job and route.original_job!=route.job:
+            item.update(creator=route.creator,editor=route.marker())
+        if item["title"].strip().casefold() in different or "verify" in focus:
+            item["needs_check"]=True
+            focus["verify"]="记录存在不同说法，先核对人物、时间、场合与原件。"
+        result.append(item)
+    if result or lens.get("matched"):
+        return result
+    return entries
+
+
 def _packet(items, truncated, pending=False, scope=None):
     """功能名：说明单人格材料的用途与缺口。适用条件：已挑选本次交付的整条记录。
     子功能：只用交付内容标记未附依据与预算截断，保持空结果的既有返回格式。
@@ -324,7 +358,7 @@ def _pack(entries, limit, budget, omitted, pending=False, scope=None):
 
 def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool = False,
            limit: int = 8, budget: int = 16384, channel: str = "all", hidden=frozenset(),
-           common_only: bool = False, project=None, filtered=False) -> dict:
+           common_only: bool = False, project=None, filtered=False, lens=None) -> dict:
     """功能名：按工作范围查证原文。适用条件：本实例会话与明确的关键词。
     子功能：只按可见题文标明完整字样或仅相关，多部件共用最终限额，交付前重核时间、来源和当前归属。
     不适用条件：未建身份的受管首轮只可查共同原件，不返回候选、已失效的结果或他人会话正文。
@@ -360,6 +394,7 @@ def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool 
             pools = tuple(Selection(view, p.ids & ids) for p in pools if p.ids & ids)
             different = _different_titles(view, ids, display)
         pages, entries = _entries(rank, view, pools, ids, assigned, query, limit, different, display)
+        entries = _portrait_entries(lens,entries,view,pools,assigned,different,display)
         # 旧安装件可能把会话凭据写成了普通原文。保持本机原件不变，整条不交给助手。
         with catalog(store) as db:
             entries = [row for row in entries if not contains_handle(db, canonical(row))]
@@ -370,6 +405,12 @@ def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool 
             row["match"] = "literal" if literal else "related"
         scope = "common" if common_only else "cross" if cross else "current"
         packet = _pack(entries, limit, budget, any(page.omitted for page in pages), pending, scope)
+        if lens and lens.get("choices"):
+            with catalog(store) as db:
+                if not contains_handle(db, canonical(lens["choices"])):
+                    info=dict(packet,contacts=lens["choices"],ambiguous=True,hint="有同名称呼，请先核对下列联系人，再按编号查看。")
+                    if len(canonical(info).encode())<=budget:
+                        packet=info
         output = packet["items"]
         search._certify(view, pages)
         verified = search._load()

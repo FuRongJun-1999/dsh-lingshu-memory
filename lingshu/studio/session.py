@@ -179,13 +179,29 @@ class Session:
         if self.persona is not None:
             self.paused, self.enabled, self._settings_revision = self.persona.settings()
             from ..adapters.notifications import start
+            from ..adapters import portrait_index
             start(store)
+            portrait_index.start(self.persona)
         self._loaded_examples: set[str] = set()
         self._start = self.clock()
         if demo:
             from ..demo import seed
 
             seed(self.engine(), self._start.date())
+
+    def close_background(self):
+        """功能名：关闭工作台持有的后台任务。适用条件：工作台关停或端口绑定失败。
+        子功能：等待本会话和选中人格的整理线程释放文件，关闭独立的 DSH 网页。不适用条件：不停止日常助手或其他服务。
+        """
+        from ..adapters import portrait_index
+
+        with self._lock:
+            portrait_index.stop(self.persona)
+            if self._selected is not None:
+                self._selected.close_background()
+            if self._personas is not None:
+                while self._personas.webs:
+                    self._personas.webs.popitem()[1].close()
 
     @classmethod
     def practice(cls, clock=None):
@@ -466,7 +482,11 @@ class Session:
                     self._personas.offers.clear()
                     label = (None if store.scope.owner == self._personas.anchor.scope.owner
                              else self._personas.member(store.scope.owner)["name"])
-                    self._selected=Session(store,persona=self._personas.owner_for(store),clock=self.clock)
+                    from ..adapters import portrait_index
+
+                    next_session = Session(store,persona=self._personas.owner_for(store),clock=self.clock)
+                    portrait_index.stop(selected.persona)
+                    self._selected = next_session
                     self._selected._member_name = label
                 return result
             return selected._request(args)
@@ -1312,6 +1332,9 @@ class Session:
             learned = learn(view)
             followups = {"entries": [], "skills": []}
         cards=[_card(r,view,review,readable) for r in reversed(view.history)]
+        contact_count = None
+        if current and self.persona and not self.paused and "contacts" in self.enabled:
+            contact_count = len(self.persona.local("directory", {"kind":"people","limit":"local"})["items"])
         if self.persona is not None and cards:
             assignments=self.persona.local("work_index",dict(head=view.head))
             current_info = self.persona.desk_search(view)[0] if current else {}
@@ -1322,6 +1345,7 @@ class Session:
         return {
             # 即使生成首页期间跨过午夜，页面时钟与快照仍使用同一次取时。
             **self.summary(instant=now),
+            **({"contact_count": contact_count} if contact_count is not None else {}),
             "heat": self._heat_status(view) if current else None,
             "has_work": current
             and any(

@@ -97,7 +97,7 @@ def run(c,pg,section):
     """功能名：覆盖三页写入与故障恢复。适用条件：工作台和已连接宿主共享同一个合成人格。
     子功能：重读失败、双击、关窗重开、输入保持、迟到回执、单次重试和同名资料。不适用条件：不使用日常窗口。
     """
-    pg.locator("#rail [data-id="+section+"]").click()
+    pg.locator("#rail [data-id="+("contacts" if section=="people" else section)+"]").click()
     detail=pg.locator(PAGES[section][3])
     status=pg.locator("[data-save-status]")
     action=Cut(pg,section)
@@ -163,7 +163,7 @@ def run(c,pg,section):
     assert len(action.writes)==prior+1
     ref=action.writes[-1]
     pg.reload()
-    pg.locator("#rail [data-id="+section+"]").click()
+    pg.locator("#rail [data-id="+("contacts" if section=="people" else section)+"]").click()
     retry=status.get_by_role("button",name="重试保存")
     expect(retry).to_be_visible(timeout=13500)
     expect(pg.locator(PAGES[section][-1])).to_have_value(short)
@@ -251,7 +251,7 @@ def invalidated(c,section):
     change_mode(c,"full")
     name="校验权限变化"
     with screen(c.owner) as pg:
-        pg.locator("#rail [data-id="+section+"]").click()
+        pg.locator("#rail [data-id="+("contacts" if section=="people" else section)+"]").click()
         cut=Cut(pg,section)
         submit=fill(pg,section,name)
         pg.wait_for_load_state("networkidle")

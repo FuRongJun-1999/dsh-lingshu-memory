@@ -23,7 +23,7 @@ await runCli({manageDesktopProfile:true,packageManager:{command:process.execPath
 """
 
 NAME = "@furongjun1999/dsh-memory"
-RELEASE = "1.1.1"
+RELEASE = "1.1.2"
 
 
 class LocalPackages(BaseHTTPRequestHandler):

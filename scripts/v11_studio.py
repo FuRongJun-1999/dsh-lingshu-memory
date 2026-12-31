@@ -55,7 +55,13 @@ def scopes(opts):
             picker = pg.locator("#area-filter")
             for part, kind in PARTS.items():
                 ui.visit(part)
+                if part == "contacts":
+                    expect(pg.locator("[data-pc-back]")).to_have_attribute(
+                        "aria-pressed", "true"
+                    )
+                    pg.get_by_role("button", name="原始记录", exact=True).click()
                 expect(rows).to_have_count(3)
+                print("PASS three source rows", part, width, flush=True)
                 ui.check("area-" + part, os.environ.get("LINGSHU_V11_SHOTS"))
                 for area, label in AREAS.items():
                     picker.select_option(area)
