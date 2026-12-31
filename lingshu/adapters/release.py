@@ -5,7 +5,7 @@ from hashlib import file_digest
 from pathlib import Path
 import sys
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 
 
 @lru_cache(maxsize=1)

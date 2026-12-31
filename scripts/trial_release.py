@@ -118,16 +118,16 @@ def portable(root: Path, wheel: Path, out: Path, tag: str) -> None:
 def channel(version_id: str, requested: str | None) -> str:
     """功能名：区分开发构建和本机发行候选。
     适用条件：版本号来自待打包提交，候选号由构建者单独指定。
-    子功能：只允许 1.0 系列，正式格式须与显式候选号逐字相同。
+    子功能：只允许已登记的版本，正式格式须与显式候选号逐字相同。
     不适用条件：不更改包版本，也不提供生产放行或发布权限。
     """
-    base = r"(?:1\.0\.(?:0|[1-9][0-9]*)|1\.1\.[01])"
+    base = r"(?:1\.0\.(?:0|[1-9][0-9]*)|1\.1\.[012])"
     if requested is None and re.fullmatch(base + r"\.dev(?:0|[1-9][0-9]*)", version_id):
         return "development"
     if requested == version_id and re.fullmatch(base, version_id):
         return "local"
     raise ValueError(
-        "开发构建需要允许版本的 .devN 后缀，本机版须用 --local-candidate 指定一致的 1.0.x、1.1.0 或 1.1.1"
+        "开发构建需要允许版本的 .devN 后缀，本机版须用 --local-candidate 指定一致的 1.0.x 或 1.1.0 至 1.1.2"
     )
 
 

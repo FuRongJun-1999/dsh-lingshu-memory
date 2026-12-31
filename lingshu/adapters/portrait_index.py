@@ -10,9 +10,6 @@ import sqlite3
 
 from ..kernel import Horizon
 from ..kernel.ledger import digest
-from ..plugins.portrait_names import Mention, find_names
-from ..plugins.portraits import readable
-from ..plugins.work_catalog import Directory
 from .instance import catalog
 from .instance_data import CONTACT_RANGES
 from .persona_read import routes
@@ -54,7 +51,7 @@ def read_cache(store):
     return {}
 
 
-def decode(n, raw):
+def decode(n, raw, names):
     """功能名：把区间映射回当前有效原文。适用条件：版本、摘要与区间全部一致。
     子功能：逐个核对偏移，损坏即重新提取。不适用条件：不允许索引包含自带文本。
     """
@@ -72,16 +69,16 @@ def decode(n, raw):
             for i, j in spans
         ):
             return None
-        return [Mention(i, j, n.body[i:j]) for i, j in spans]
+        return [names.Mention(i, j, n.body[i:j]) for i, j in spans]
     except (TypeError, ValueError, RecursionError):
         return None
 
 
-def encode(n):
+def encode(n, names):
     """功能名：提取可重建位置。适用条件：有效的当前原件。
     子功能：保存词位数组和签名。不适用条件：不在表中存储姓名、原话或授权。
     """
-    spans = [[m.start, m.end] for m in find_names(n.body, n.tags)]
+    spans = [[m.start, m.end] for m in names.find_names(n.body, n.tags)]
     return json.dumps([digest([signature(n), spans]), spans], separators=(",", ":"))
 
 
@@ -103,7 +100,7 @@ def install(persona, has_history):
         db.execute(CONTACT_RANGES)
 
 
-def record(store, changes):
+def record(store, changes, names):
     """功能名：提交成功后立即更新变动位置。适用条件：持有实例锁的发布出口。
     子功能：失效版本先移除，为新原件写入词位。处理异常留给后台重试。不适用条件：不传播异常去回滚已经完成的原件发布。
     """
@@ -126,7 +123,7 @@ def record(store, changes):
                 ):
                     db.execute(
                         "INSERT OR REPLACE INTO contact_ranges VALUES(?,?)",
-                        (n.id, encode(n)),
+                        (n.id, encode(n, names)),
                     )
         return True
     except FAILURES:
@@ -145,10 +142,7 @@ def scoped(persona):
     view = persona.engine.snapshot(Horizon(now, now))
     with catalog(store) as db:
         book = Versions.read(db)
-    d = Directory(view, routes(store, store.read()), None, book)
-    return {
-        row.note.id: row.note for root, row in d.live.items() if readable(d, root, row)
-    }
+    return persona._contact_sources(view, routes(store, store.read()), book)
 
 
 def batch(persona, priority="", limit=BATCH):
@@ -163,14 +157,16 @@ def batch(persona, priority="", limit=BATCH):
         install(persona, bool(eligible))
         cache = read_cache(store)
         todo = [
-            n for n in reversed(eligible.values()) if decode(n, cache.get(n.id)) is None
+            n
+            for n in reversed(eligible.values())
+            if decode(n, cache.get(n.id), persona._contact_names) is None
         ]
         if priority:
             todo.sort(key=lambda n: priority not in n.body and priority not in n.title)
         stale = cache.keys() - eligible.keys()
         if not todo and not stale:
             return 0
-        rows = [(n.id, encode(n)) for n in todo[:limit]]
+        rows = [(n.id, encode(n, persona._contact_names)) for n in todo[:limit]]
         with catalog(store, write=True) as db:
             db.executemany(
                 "DELETE FROM contact_ranges WHERE edition=?", [(key,) for key in stale]
@@ -222,10 +218,11 @@ def start(persona, priority=""):
 class Scan:
     """先核授权，再按原件取当前索引。没有缓存也能即时回答当前查询。"""
 
-    def __init__(self, store):
+    def __init__(self, store, names):
         """功能名：准备读取批次。适用条件：有效实例。
         子功能：保留同一次读取的索引和本次可见计数。不适用条件：不混用其他身份计数。
         """
+        self.names = names
         self.cache = read_cache(store)
         self.total = self.done = 0
 
@@ -234,11 +231,11 @@ class Scan:
         子功能：缓存未完成时直接按当前原件补齐，不影响读取。不适用条件：从不返回失效版内容。
         """
         self.total += 1
-        found = decode(n, self.cache.get(n.id))
+        found = decode(n, self.cache.get(n.id), self.names)
         if found is not None:
             self.done += 1
             return found
-        return find_names(n.body, n.tags)
+        return self.names.find_names(n.body, n.tags)
 
     def progress(self):
         """功能名：显示本次可见范围进度。适用条件：已经完整读取本次可见目录。

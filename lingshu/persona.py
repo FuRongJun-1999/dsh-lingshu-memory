@@ -20,6 +20,7 @@ from .plugins.work_catalog import Directory
 from .kernel.protection import enforce
 from .plugins import work_protection
 from .adapters import portrait_index
+from .plugins import portrait_names
 from .plugins import portrait_changes, portrait_context
 from .plugins import association, lookup_check, work_people, work_people_change, work_match, work_revision, work_review, work_search
 from .plugins import planning_rules, work_organize, work_progress, work_tasks, work_clock, work_sharing
@@ -588,7 +589,7 @@ def _directory(engine, handle, params):
     elif params.get("kind")=="people" or who is None and params=={"kind":"portrait_map"}:
         from .plugins.portraits import Portraits
         people=work_people.People(directory,archived=params.get("include_archived") is True)
-        scan=portrait_index.Scan(engine.store)
+        scan=portrait_index.Scan(engine.store, portrait_names)
         portraits=Portraits(people,scanner=scan)
         if params["kind"]=="portrait_map":
             from .plugins.portrait_graph import snapshot
@@ -628,6 +629,19 @@ class Persona:
         self.engine = Engine(store, store.scope, builtins("related", _whole_words=True))
         with store.lock:
             self._reconcile()
+
+    _contact_names = portrait_names
+
+    def _contact_sources(self, view, assigned, book):
+        """功能名：筛选人物整理来源。适用条件：在已同步的当前实例内。
+        子功能：按联系人读取策略提供有效原件。不适用条件：不代替各会话的可见性核对。
+        """
+        from .plugins.portraits import readable
+
+        d = Directory(view, assigned, None, book)
+        return {
+            row.note.id: row.note for root, row in d.live.items() if readable(d, root, row)
+        }
 
     def _reconcile(self):
         """功能名：处理账本发布与回执之间的中断。适用条件：持有整个实例的锁。
@@ -1122,7 +1136,7 @@ class Persona:
             with catalog(self.store) as db:
                 book=Versions.read(db)
             scope=Directory(view,routes(self.store,self.store.read()),who,book,cross=False)
-            scan=portrait_index.Scan(self.store)
+            scan=portrait_index.Scan(self.store, portrait_names)
             index=Portraits(work_people.People(scope),scanner=scan)
             if summary:
                 if scan.total or index.cards:
@@ -1432,7 +1446,7 @@ class Persona:
             self.engine.submit(changes, expected=head, token=rid, known=now)
         finally:
             self._reconcile()
-        if "contacts" in self.engine.registry.readers and not portrait_index.record(self.store, changes):
+        if "contacts" in self.engine.registry.readers and not portrait_index.record(self.store, changes, portrait_names):
             portrait_index.start(self)
 
     def decide(self, rid: str, stamp: str, accept: bool, edits: dict | None = None,choice=None,*,context=None) -> dict:
