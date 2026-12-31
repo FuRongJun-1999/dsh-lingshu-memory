@@ -385,15 +385,19 @@ class Adjustment(Changes):
                 and data.keys() <= COMMON | {"basis", "label", "symmetric", "origin"},
                 "arguments",
             )
-            item = next(
-                (
-                    r
-                    for group in self.entries.values()
-                    for r in group
-                    if r["id"] == target
-                ),
-                None,
+            matches = [
+                r
+                for group in self.entries.values()
+                for r in group
+                if r["id"] == target
+            ]
+            # piece 编号不含人物/主题，同一编号可对应多条；歧义时拒绝，
+            # 不静默取首条撤错人。编号本身的消歧见审计 Issue。
+            check(
+                len({(r.get("person"), r.get("topic")) for r in matches}) <= 1,
+                "ambiguous_target",
             )
+            item = matches[0] if matches else None
             check(
                 item and (item["kind"] == "relation") == (op != "remove_person_info"),
                 "person_target",
