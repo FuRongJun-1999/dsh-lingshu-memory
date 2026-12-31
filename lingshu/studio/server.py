@@ -303,10 +303,16 @@ class Studio(ThreadingHTTPServer):
         """
         super().server_close()
         session = getattr(self,"session",None)
-        if getattr(session,"_personas",None) is not None:
+        if getattr(session, "persona", None) is not None:
+            from ..adapters import portrait_index
+
             with session._lock:
-                while session._personas.webs:
-                    session._personas.webs.popitem()[1].close()
+                portrait_index.stop(session.persona)
+                if session._selected is not None:
+                    portrait_index.stop(session._selected.persona)
+                if session._personas is not None:
+                    while session._personas.webs:
+                        session._personas.webs.popitem()[1].close()
 
 
 @contextmanager

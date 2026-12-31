@@ -350,7 +350,7 @@
     "tests/test_conditions.py": "69a710ad9dd1dfc99266b4789fc9fca93300dfc84147fe5dc4c81935738b1c29",
     "tests/test_conditions_mutations.py": "bdd14b88ef41b7e5568889054c37318d29388eed8dfddcca7d8f57d4f8121130",
     "tests/test_contact_boundaries.py": "acb3f2b2ac48fb11fcce9c744e9ff67e5b323c7cc39a6e7746c939e9babaaa72",
-    "tests/test_contact_projection.py": "7c2ea30388805ce0c6efffb24594c0f97ab3a06b9e0f50796c5de5420a10e2b8",
+    "tests/test_contact_projection.py": "950b99d11a94d021937f909b8d0bc686a473cc11c98580a2a9c6630905af1719",
     "tests/test_context_cli.py": "30bc95a8b883b4e4cb28f261c60f2e42d1167c936f5a0d921cb93b1386e796ec",
     "tests/test_context_contract.py": "d5356e59dd524bec33eec036ddb9a98557436966b93ae92021228501b0f8b26e",
     "tests/test_context_recall.py": "c3506701de06c8390b4ce3cc9939bd317ec66017fa4934f5a4da9bb2765ddb3c",

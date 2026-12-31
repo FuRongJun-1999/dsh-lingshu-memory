@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 import json
-from threading import Thread
-from time import sleep
+from threading import Event, Thread
 import sqlite3
 
 from ..kernel import Horizon
@@ -175,25 +174,69 @@ def batch(persona, priority="", limit=BATCH):
         return max(0, len(todo) - limit)
 
 
-def run(persona):
+def run(persona, ending):
     """功能名：后台回填历史原件。适用条件：当前程序活跃，实例可读。
     子功能：每批释放锁，按请求调整次序，失败后退让并重试。不适用条件：永久失败等待下次重试，不阻塞普通读写。
     """
     retries = 0
-    while True:
+    while not ending.is_set():
         try:
             priority = persona._contact_priority
             if not batch(persona, priority):
                 persona._contact_failed = False
                 return
             retries = 0
-            sleep(0.05)
+            ending.wait(0.05)
         except FAILURES:
             persona._contact_failed = True
             retries += 1
             if retries >= 3:
                 return
-            sleep(0.25 * retries)
+            ending.wait(0.25 * retries)
+
+
+class Backfill(Thread):
+    """每次回填单独持有退出信号。新的会话不会继承旧会话的取消状态。"""
+
+    def __init__(self, persona):
+        """功能名：建立一次后台整理。适用条件：已确定存在回填需求。
+        子功能：为本轮设独立的中止信号。不适用条件：不跨人格复用。
+        """
+        self.ending = Event()
+        super().__init__(
+            target=run, args=(persona, self.ending), daemon=True, name="LingshuContactIndex"
+        )
+
+
+def stop(persona):
+    """功能名：结束本次服务的回填。适用条件：切换人格、结束工作台或退出标准流。
+    子功能：中断批间等待并等当前事务释放文件。不适用条件：不可在持有资料库锁时等待工作线程。
+    """
+    worker = getattr(persona, "_contact_worker", None)
+    if worker is not None:
+        worker.ending.set()
+        if worker.is_alive():
+            worker.join()
+
+
+def settled(persona, commits):
+    """功能名：跳过已经整理完毕的小库。适用条件：开窗或恢复时已有原件，当前持有实例锁。
+    子功能：限一批以内核对有效原件、已存版本和词位摘要。不适用条件：大库、损坏或缺表仍由后台处理。
+    """
+    if len(commits) > BATCH or sum(len(c.changes) for c in commits) > BATCH:
+        return False
+    try:
+        with catalog(persona.store) as db:
+            if not present(db):
+                return False
+            cache = dict(db.execute("SELECT edition,ranges FROM contact_ranges"))
+        eligible = scoped(persona)
+        return eligible.keys() == cache.keys() and all(
+            decode(n, cache[n.id], persona._contact_names) is not None
+            for n in eligible.values()
+        )
+    except FAILURES:
+        return False
 
 
 def start(persona, priority=""):
@@ -208,12 +251,11 @@ def start(persona, priority=""):
         paused, enabled, _ = persona.settings()
         if paused or "contacts" not in enabled:
             return
-        # 空实例没有历史原件。避免启动目录检查结束后仍占用锁文件的空任务。
-        if not persona.store.read().commits:
+        commits = persona.store.read().commits
+        if not commits or settled(persona, commits):
+            persona._contact_failed = False
             return
-        worker = Thread(
-            target=run, args=(persona,), daemon=True, name="LingshuContactIndex"
-        )
+        worker = Backfill(persona)
         persona._contact_worker = worker
         worker.start()
 

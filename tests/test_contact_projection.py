@@ -100,6 +100,53 @@ class ContactProjectionTests(unittest.TestCase):
         ):
             self.assertNotEqual("已完成", phase(text))
 
+    def test_reopen_and_enable_do_not_start_empty_work(self):
+        """功能名：已完成的索引不占用后台文件。适用条件：完整小库。子功能：复开、暂停与恢复均无需额外线程。不适用条件：不跳过缺失原件的整理。"""
+        self.save("张伟是我的大学同学。")
+        owner = Persona(open_instance(self.owner.store.path.parent))
+        self.addCleanup(portrait_index.stop, owner)
+        portrait_index.start(owner)
+        self.assertIsNone(owner._contact_worker)
+        _, enabled, revision = owner.settings()
+        revision = owner.configure(True, enabled, revision)
+        owner.configure(False, enabled, revision)
+        self.assertIsNone(owner._contact_worker)
+        self.assertEqual(1, len(self.people()["items"]))
+
+    def test_closing_studio_ends_batches_and_reopen_repairs_cache(self):
+        """功能名：关停后不占用资料。适用条件：中断一轮重试。子功能：关窗收回回填线程，重开核对摘要和原件。不适用条件：不模拟系统断电。"""
+        from threading import Event
+
+        from lingshu.adapters.instance import catalog
+        from lingshu.studio.server import Studio
+        from lingshu.studio.session import Session
+
+        self.save("大学同学张伟喜欢摄影。")
+        original = portrait_index.read_cache(self.owner.store)
+        self.assertEqual(1, len(original))
+        with catalog(self.owner.store, write=True) as db:
+            db.execute("UPDATE contact_ranges SET ranges='broken'")
+        reached = Event()
+
+        def retry(*args):
+            """功能名：模拟短暂不可用。适用条件：回填线程已启动。子功能：记录进入批处理并触发退让。不适用条件：不修改正在读取的原件。"""
+            reached.set()
+            raise OSError("temporary")
+
+        with patch.object(portrait_index, "batch", side_effect=retry):
+            with Studio(Session(self.owner.store, persona=self.owner)):
+                self.assertTrue(reached.wait(5))
+                worker = self.owner._contact_worker
+            self.assertTrue(worker.ending.is_set())
+            self.assertFalse(worker.is_alive())
+        reopened = Persona(open_instance(self.owner.store.path.parent))
+        self.addCleanup(portrait_index.stop, reopened)
+        portrait_index.start(reopened)
+        reopened._contact_worker.join(5)
+        self.assertFalse(reopened._contact_worker.is_alive())
+        self.assertEqual(original, portrait_index.read_cache(reopened.store))
+        self.assertEqual(1, len(self.people()["items"]))
+
     def test_contact_failures_are_recoverable(self):
         """功能名：模拟索引写入中断。适用条件：临时库。子功能：提交原件后补齐，重建不增加重复记录。不适用条件：不注入真实故障。"""
         with (

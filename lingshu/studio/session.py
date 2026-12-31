@@ -468,7 +468,11 @@ class Session:
                     self._personas.offers.clear()
                     label = (None if store.scope.owner == self._personas.anchor.scope.owner
                              else self._personas.member(store.scope.owner)["name"])
-                    self._selected=Session(store,persona=self._personas.owner_for(store),clock=self.clock)
+                    from ..adapters import portrait_index
+
+                    next_session = Session(store,persona=self._personas.owner_for(store),clock=self.clock)
+                    portrait_index.stop(selected.persona)
+                    self._selected = next_session
                     self._selected._member_name = label
                 return result
             return selected._request(args)

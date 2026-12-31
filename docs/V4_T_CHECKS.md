@@ -136,3 +136,9 @@
 ### 第四份候选未通过全量回归
 
 上面 T8.2 至 T8.6 为构建 `1993f9012484` 的专项实测记录。该构建不发布。主线测试在 `test_pause_all_ports_disable_and_restart` 清理新建目录时遇到 Windows 文件占用。串行重复同一用例 30 次，30 次均在已有完整索引时启动了回填线程，7 次清理时报 `journal.lock` 被占用。另有规范树中一份清单的摘要未登记。两项均记入台账 v296，T8.7 和交付仍待复验。
+
+### Windows 占锁复验
+
+在受控临时目录循环执行 `test_v4_control.ControlTests.test_pause_all_ports_disable_and_restart`。逐次核对重新启用时工作台是否生成整理线程，以及临时目录是否正常清理。没有忽略清理错误，也没有给原测试增加等待时间。限制在一个批次内的小库会先核对有效原件和词位摘要，完整就不启动。仍有缺口时由原有线程处理，退出服务时打断重试、等本批释放文件。
+
+修复前 30 次中启动 30 次、占锁 7 次。修复后相同操作 30 次均未启动多余线程，清理失败 0 次。另用 `python -X utf8 -B -m unittest -v test_contact_projection test_v4_control test_v4_session_safety test_persona_directory test_lingshu_studio`（导入路径加 tests）运行 51 项通过。新增两项检查覆盖完整缓存的重开与启用、工作台退出、中断回填及重开后重建。重新核对 22 项隔离检查和 3 份演示，只更新实际来源摘要，逐字节保留两次规范树的前序清单。

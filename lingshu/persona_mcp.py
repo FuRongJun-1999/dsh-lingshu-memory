@@ -679,8 +679,11 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                     on_list_resources=resources,on_read_resource=resource)
     from lingshu.adapters import portrait_index
     portrait_index.start(persona)
-    async with stdio_server() as streams:
-        await server.run(*streams, server.create_initialization_options())
+    try:
+        async with stdio_server() as streams:
+            await server.run(*streams, server.create_initialization_options())
+    finally:
+        portrait_index.stop(persona)
 
 
 def main(argv=None) -> int:
