@@ -40,7 +40,7 @@ lingshu-desktop = "lingshu.desktop:main"
 include-package-data = false
 packages = ["lingshu", "lingshu.kernel", "lingshu.plugins", "lingshu.adapters", "lingshu.studio"]
 py-modules = [
-  "framework.review_bundle", "framework.date_hint",
+  "framework.review_bundle", "framework.date_hint", "framework.protection_flags",
   "framework.scalars", "framework.attestation", "framework.evidence_delivery",
 ]
 

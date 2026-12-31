@@ -17,6 +17,8 @@ from .kernel.model import check, key, text
 from .adapters.persona_read import SOURCE_DATE, Route, recall, routes, usable, valid_source_date
 from .adapters.revisions import Versions, finish, local_pending, receipt as work_receipt
 from .plugins.work_catalog import Directory
+from .kernel.protection import enforce
+from .plugins import work_protection
 from .plugins import association, work_people, work_people_change, work_match, work_revision, work_review, work_search
 from .plugins import planning_rules, work_organize, work_progress, work_tasks, work_clock, work_sharing
 from .plugins.contact_records import Person, annotate
@@ -462,8 +464,14 @@ def _package(engine, who, action, data, now, rid=None, *, current=None):
         or {"occasion","basis"} & data.keys() and data.get("part")=="person"
         or {"matter", "related", "reason", "operation", "version", "cross"} & data.keys()
     ):
-        return _extension(engine, who, action, data, now, rid, current=current)
-    return (*_prepare(engine, who, action, data, now, rid, current=current), Versions())
+        result = _extension(engine, who, action, data, now, rid, current=current)
+    else:
+        bare = _prepare(engine, who, action, data, now, rid, current=current)
+        with catalog(engine.store) as db:
+            result = (*bare, Versions.read(db))
+    if any(change.target for change in result[2]):
+        enforce(result[-1], engine.store.read(), result[2])
+    return result
 
 
 def _stage(db, rid, who, book, changes, data, actor, now):
@@ -1385,7 +1393,7 @@ class Persona:
         params=dict(data["change"])
         op=params.get("operation")
         correcting=op in work_revision.OPERATIONS or op=='verify_local'
-        check(correcting or op in (*work_organize.OPERATIONS,*work_people.RESTORE,"rename","create"),"arguments")
+        check(correcting or op in (*work_organize.OPERATIONS,*work_people.RESTORE,"rename","create","protect_local"),"arguments")
         review=data.get("review")
         check((review is None and set(data)=={"change"}) or
               (data.get("confirmed") is True and type(review) is str and len(review)==64 and
@@ -1421,6 +1429,8 @@ class Persona:
                 revision=work_revision.Revision(d,rid,route,now)
                 changes=revision.verify_local(params) if op=='verify_local' else revision.apply(params)
                 book.receipt.update(submission=token)
+            elif op == "protect_local":
+                work_protection.mark(d, params)
             elif op in work_people.RESTORE:
                 check(text(params.get("reason"),512),"reason")
                 work_match.Match(d,rid,Route("","","common","本机记录")).apply(params)
@@ -1434,6 +1444,8 @@ class Persona:
                     work_organize.Organizer(d,rid).apply(params)
                 except work_organize.Dependencies as exc:
                     return dict(status="dependencies",related=exc.related)
+            if changes:
+                enforce(book, self.store.read(), changes)
             stamp=nonce+digest([rid,self.store.scope.owner,view.head,book.guard(),book.preview,params])[:32]
             if not review:
                 return dict(status="preview",review=stamp,impact=book.preview)
@@ -1669,6 +1681,10 @@ class Persona:
             display, _, excluded = self.desk_search(view)
             records = [dict(id=k, title=display.get(k, {}).get("title", n.title),
                             state=display.get(k, {}).get("state"), share_label=display.get(k, {}).get("share_label"),
+                            purpose=display.get(k, {}).get("purpose"),
+                            can_verify=bool(display.get(k, {}).get("can_verify")),
+                            verification=display.get(k, {}).get("verification"),
+                            protection=display.get(k, {}).get("protection"),
                             review_only=k in excluded, task=labels.get(assigned[k].job, assigned[k].name),
                             matter=display.get(k, {}).get("matter"), matter_name=display.get(k, {}).get("matter_name"),
                             job=assigned[k].job, origin=assigned[k].original_job,

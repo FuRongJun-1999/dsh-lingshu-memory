@@ -578,6 +578,12 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                                 "保存后可以在工作台「计划日历」安排日期。")
             if str(exc) == "disabled" and args.get("part") == "plan":
                 data["hint"] = "图书馆已停用，暂时无法保存计划。请持有人在工作台设置中查看。"
+            if str(exc) in ("cannot_forget", "cannot_overwrite", "protection_unknown"):
+                data["hint"] = {
+                    "cannot_forget": "受保护记忆不可遗忘或归档。请保留原件。",
+                    "cannot_overwrite": "这条记忆不可覆盖。可以另记一条，并说明前后差异。",
+                    "protection_unknown": "保护状态还无法核对。原件已保留，请持有人在工作台查看最新原件。",
+                }[str(exc)]
             if str(exc) == "protected" and params.name in ("update_memory", "forget"):
                 data["hint"] = "这条原件受保护，不能在此更改或撤回。已保存的计划可在工作台「计划日历」查看和安排。"
             if str(exc) in ("person_target","person_split","person_undo","person_basis","person_link","person_info","person_origin","person_occasion","duplicate_relation","duplicate_item"):
@@ -659,7 +665,7 @@ def main(argv=None) -> int:
     opts = parser.parse_args(argv)
     try:
         if opts.dsh_plugin:
-            from lingshu.adapters.dsh_home import activate
+            from lingshu.adapters.dsh_plugin import activate
             print(json.dumps(activate(opts.dsh_plugin), ensure_ascii=True))
             return 0
         root = (opts.instance or default_home()).absolute()

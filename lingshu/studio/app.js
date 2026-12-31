@@ -1,7 +1,7 @@
 import { states as taskStates } from './tasks.js';
 import { openShare } from './share.js';
 import { layoutRail } from './desk.js';
-import { mountPersona, personaPages, watchApprovals, mountPaused } from './persona.js';
+import { mountPersona, personaPages, watchApprovals, mountPaused, usageLine, beside } from './persona.js';
 import { sessionPost } from './transport.js';
 import { quickFind } from './quick-find.js';
 import { indexRecords, pageRows, onExpand, renderOriginal } from './record-list.js';
@@ -180,6 +180,7 @@ function scopeLabel(record, detail=false) {
     info.origin && info.origin!==info.job?info.name:'';
   const label=areaNames[info.area]||'范围待核对';
   return `<small class="v4-belongs" data-area="${h(info.area)}">
+    ${usageLine(now,false) ? tag(usageLine(now,now.verification==='已核实')) : ''}
     ${tag(label,info.area==='session'?'violet':'')}
     ${state?tag(state):''}
     ${now.share_label?tag(now.share_label):''}
@@ -197,9 +198,10 @@ function currentInfo(r) {
 const row = (
   r,
   sub = '',
-) => `<button class="record" data-action="detail" data-id="${h(r.id)}">${tile(r.part, r.role === 'personal' ? 'heart' : r.kind === 'promise' ? 'duty' : r.part)}
+) => beside(`<button class="record" data-action="detail" data-id="${h(r.id)}">${tile(r.part, r.role === 'personal' ? 'heart' : r.kind === 'promise' ? 'duty' : r.part)}
   <span class="grow"><strong>${h(currentInfo(r).title||r.title)}</strong><small>${h(sub || [partName(r), currentInfo(r).matter_name||r.event, pretty(r.time) + ' ' + clock(r.time)].join(' · '))}</small>${scopeLabel(r)}</span>
-  ${rankTag(r.usage)}${r.readable && marks[r.role] ? tag(marks[r.role], r.role === 'duty' ? 'amber' : 'violet') : stateTag(r)}${i('right', 15)}</button>`;
+  ${rankTag(r.usage)}${r.readable && marks[r.role] ? tag(marks[r.role], r.role === 'duty' ? 'amber' : 'violet') : stateTag(r)}${i('right', 15)}</button>`, r.id, currentInfo(r).can_verify && !data.paused && !data.upgrade_required &&
+    !(page === 'search' && recallResult?.flags?.[r.id]?.use === 'candidate'));
 
 /** 功能名：展示短时提示。适用条件：当前页面或侧栏已有提示区。子功能：覆盖上一条文字并重设计时。不适用条件：不把文字解释成页面代码。 */
 function notice(text) {
@@ -916,7 +918,7 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
     .join('<div class="or">或者</div>');
   const canEdit = available && r.kind !== 'trial' && !r.override_of;
   const candidate = page === 'search' && recallResult?.flags[id]?.use === 'candidate';
-  const canVerify = data.persona && !data.paused && canEdit && !r.archive_only &&
+  const canVerify = currentInfo(r).can_verify && data.persona && !data.paused && canEdit && !r.archive_only &&
     !r.complete && r.use === 'incomplete' && !r.objections.length && !r.against.length &&
     r.role==='normal' && ['message','event','claim','profile'].includes(r.kind) &&
     !r.tags.includes('自我') && !r.tags.includes('转述副本') && ['observed','stated'].includes(r.origin) &&
@@ -940,7 +942,12 @@ async function detail(id, back = false, stillCurrent = () => true, mark = null, 
  ${data.planner && writable && offerTools && ['goal','promise','agreement','event'].includes(r.kind) ? btn('plan-item','安排日期','planner','subtle',id) : ''}
  <div class="original"></div>
  <section class="trust-panel" aria-label="记忆可信状态" aria-live="polite">${trustPanel(d.trust,r)}
- ${canVerify && writable && !candidate ? `<p>核对原文后可保存新版本。已有依据、争议和独立复核要求仍然有效。</p>${btn('verify-local','我来核对','check','subtle',id)}` : ''}</section>
+ ${canVerify && writable && !candidate ? `<p>核对原文后可保存新版本。已有依据、争议和独立复核要求仍然有效。</p>${btn('verify-local','我来核对','check','subtle',id)}` : currentInfo(r).verify_reason && !r.complete ?
+   `<p>${h(currentInfo(r).verify_reason)}</p>` : data.persona && !r.complete && !canVerify ?
+   '<p>这条原件暂时不能直接核实。请先查看当前版本、争议和引用的依据。</p>' : ''}</section>
+ ${writable && currentInfo(r).protectable && !candidate ? `<details class="block pr-guard"><summary>保护这条记忆</summary>
+   <p>不可遗忘会阻止遗忘和归档。不可覆盖会阻止改写。保护与核实分开，后续修订保留原有保护。</p>
+   <div class="cluster">${['protected','immutable'].map(field=>btn('guard-'+field,(currentInfo(r).protection[field]?'解除':'设为')+(field==='protected'?'不可遗忘':'不可覆盖'),'','',id)).join('')}</div></details>` : ''}
  ${data.heat?.enabled && writable && !history && offerTools && r.readable && !candidate ? '<div id="heat-actions"></div>' : ''}
  ${data.notebook && writable && (offerTools || d.notes) ? '<div id="note-tools"></div>' : ''}
  ${d.utterance ? `<details class="block"><summary>查看变更时的原话</summary><p class="raw-message">${h(d.utterance)}</p></details>` : ''}
@@ -1947,6 +1954,23 @@ async function save(change, token = crypto.randomUUID(), filing = undefined, aut
   );
   return result;
 }
+/** 功能名：切换原件的一项保护。适用条件：持有人查看当前真实版本。
+ * 子功能：核对版本、申请的确切动作和确认前后状态。不适用条件：不由模型自动确认或改变权限。 */
+async function markOriginal(id,field) {
+  const policy = currentInfo(byId.get(id)).protection;
+  if (!policy || data.paused || !panel.open || isPast()) return;
+  const change={operation:'protect_local',target:id,field,value:!policy[field]};
+  const config=data.config, seq=detailSerial;
+  const seen=await api('instance',{config,command:'organize',input:{change}});
+  if (!panel.open || seq!==detailSerial || seen.status!=='preview' || !window.confirm(seen.impact.join('\n'))) return;
+  const saved=await api('instance',{config,command:'organize',input:{change,review:seen.review,confirmed:true}});
+  if (saved.status==='saved') {
+    dismiss();
+    await load();
+    notice('保护状态已更新。');
+  }
+}
+
 // 功能名：由本人核对已保存的原件。适用条件：工作台选中仍有效的直接记录。
 // 子功能：只展示原文、事项和影响，明确确认后保存新版本。不适用条件：不委托助手，也不更改文字、独立复核或任务状态。
 async function verifyLocal(id) {
@@ -1960,6 +1984,8 @@ async function verifyLocal(id) {
     const reason = {
       stale_snapshot:'原件或关联内容有了新版本，请重新打开核对。',
       stale_target:'原件可能已变更、归档或标为争议。请查看最新原件和相关记录。',
+      cannot_overwrite:'原件已设为不可覆盖，请先查看最新保护状态。',
+      protection_unknown:'保护状态暂时不明，请重新打开原件核对。',
       protected:'这条记录存在争议或需要单独处理，请先核对原件和反证。',
       dependency_unknown:'有相关资料暂时无法查看，请检查来源或已停用的功能。',
       scope:'当前范围无法核对这条原件，请查看来源和所属事项。',
@@ -2198,7 +2224,11 @@ async function action(a, id, continuation) {
     if (await confirmAction(a, byId.get(id))) await save({ op: a, target: id });
     return;
   }
-  if (a === 'verify-local') return verifyLocal(id);
+  if (a === 'guard-protected' || a === 'guard-immutable') return markOriginal(id,a.slice(6));
+  if (a === 'verify-local') {
+    if (!panel.open) showPanel(panelHead('核对原件')+'<p>正在核对当前版本…</p>');
+    return verifyLocal(id);
+  }
   if (['correct', 'change', 'override', 'new', 'challenge', 'trial', 'probe', 'outcome'].includes(a)) {
     if (data.upgrade_required) return notice(errors.markdown_upgrade_required);
     const episodeTrial = a === 'trial' && page === 'episodes';

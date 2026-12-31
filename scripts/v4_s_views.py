@@ -41,7 +41,7 @@ def screen(item):
         stack.callback(browser.close)
         page=browser.new_page(viewport={"width":1360,"height":920},locale="zh-CN")
         errors=[]
-        page.on("pageerror",lambda err:errors.append(str(err)))
+        page.on("pageerror",lambda err:(errors.append(str(err)), print("SCRIPT",err,err.stack[:390],flush=True)))
         page.route("**/*",lambda route:route.continue_() if route.request.url.startswith(server.origin+"/") else route.abort())
         page.set_default_timeout(9500)
         page.goto(server.origin+"/"+("#"+server.secret if isinstance(item,UnifiedDesk) else ""))

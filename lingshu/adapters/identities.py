@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from ..kernel.model import check, text
 from .instance_data import catalog
+from .revisions import chat_code as chat_code
 
 _PRIVATE = re.compile(r"(?=([a-f0-9]{64}))")
 _SEPARATORS = re.compile(r"[\W_]+")
@@ -40,15 +41,6 @@ def contains_handle(db, *fields: str, current: str | None = None) -> bool:
         if sha256(candidate[1].encode("ascii")).hexdigest() in known:
             return True
     return False
-
-
-def chat_code(sid: str) -> str:
-    """功能名：给同名聊天显示可对照的短标记。适用条件：本实例已登记的会话摘要。
-    子功能：使用独立前缀生成只读标记，换工作、重启或停用后仍能核对原申请。
-    不适用条件：标记不是凭据，不用于查找、绑定或停用会话。
-    """
-    code = sha256(("display-chat:" + sid).encode("ascii")).hexdigest().upper()
-    return f"{code[:4]}-{code[4:8]}-{code[8:12]}"
 
 
 def revoke(store, sid: str, expected: str) -> None:

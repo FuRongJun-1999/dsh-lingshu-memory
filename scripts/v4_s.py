@@ -11,6 +11,7 @@ from lingshu.kernel.model import Rejected
 from lingshu.persona import Persona
 from scripts.v4_feedback import tools
 from scripts.v4_feedback_cases import Checks
+from scripts.v4_s_protection import protection, check_copy
 from scripts.v4_s_roles import person, scene, isolate, exchange
 
 
@@ -192,7 +193,7 @@ def views(c):
     examine(c)
 
 
-CASES = {"08": views, "04": collaboration, "05": pause, "01": person, "02": scene, "03": isolate}
+CASES = {"09": protection, "08": views, "04": collaboration, "05": pause, "01": person, "02": scene, "03": isolate}
 
 
 def main():
@@ -221,6 +222,8 @@ def main():
             with tools(args, root, association=label == "05") as send:
                 case = Checks(owner, send)
                 result = CASES[label](case)
+                if label == "09":
+                    check_copy(case, result, args)
                 if label == "03":
                     exchange(case, result, args)
                 print("PASS", label, "DSH" if args.dsh else "Codex", case.calls, flush=True)

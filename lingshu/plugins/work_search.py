@@ -25,12 +25,14 @@ def studio(view, assigned, book):
     子功能：沿用聊天的标题、状态和归属。整理过的旧来源、归档事项和失效依据不进入当前检索。
     不适用条件：不替代内核的原件、争议与历史核验，不改变旧库专用入口。
     """
+    from .work_protection import show
     directory = Directory(view, assigned, None, book)
     display, labels = _current(directory, view.live, {}, False)
     excluded = set()
     for item, row in directory.live.items():
         note = row.note
         if note.id in display:
+            display[note.id].update(show(directory, item))
             continue
         place = directory.placement(item)
         if (

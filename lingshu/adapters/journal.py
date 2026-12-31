@@ -228,6 +228,7 @@ class FileStore:
         checkpoint=None,
         opening_budget: ReadBudget | None = None,
         logical_limit: int | None = None,
+        validate_changes=None,
     ):
         """功能名：在既定范围下开启一份工作台文件库。
         适用条件：宿主指定专用目录，明确新建还是打开，可为旧库指定历史锚点，显式设置逻辑上限至多 64 MiB。
@@ -248,6 +249,7 @@ class FileStore:
             "journal_limit",
         )
         self._limit = logical_limit
+        self._validate_changes = validate_changes
         self._routes = None
         self._checkpoint = checkpoint
         check(
@@ -531,5 +533,7 @@ class FileStore:
                 changes, expected=expected, token=token, known=known
             )
             if not receipt.duplicate:
+                if self._validate_changes and any(change.target for change in changes):
+                    self._validate_changes(self, previous, changes)
                 self._save(log)
             return receipt

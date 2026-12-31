@@ -7,7 +7,16 @@ from datetime import datetime
 
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check, key, text
-from .identities import chat_code
+from hashlib import sha256
+
+
+def chat_code(sid: str) -> str:
+    """功能名：给同名聊天显示可对照的短标记。适用条件：本实例已登记的会话摘要。
+    子功能：使用独立前缀生成只读标记，换工作、重启或停用后仍能核对原申请。
+    不适用条件：标记不是凭据，不用于查找、绑定或停用会话。
+    """
+    code = sha256(("display-chat:" + sid).encode("ascii")).hexdigest().upper()
+    return f"{code[:4]}-{code[4:8]}-{code[8:12]}"
 
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS work_revisions (seq INTEGER PRIMARY KEY, "

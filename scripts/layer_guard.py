@@ -93,6 +93,7 @@ EXACT = {
     "lingshu.studio.access": "session",
     "framework.attestation": "shared",
     "framework.scalars": "shared",
+    "framework.protection_flags": "shared",
     "framework.date_hint": "shared",
     "framework.evidence_delivery": "shared",
     "framework.review_bundle": "shared",

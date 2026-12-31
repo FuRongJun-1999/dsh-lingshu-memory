@@ -87,14 +87,30 @@ const reasons = {new:'新工作', exact:'旧版同名续接', resume:'已明确�
   separate:'同名已分开', corrected:'已调整工作', host:'随聊天自动识别'};
 const actors = {automatic:'AI 自主', approved:'经批准', edited:'批准前修改', human:'本机人工', local:'未核实操作人'};
 
+/** 功能名：列出原件用途、核实结果与具体限制。适用条件：工作台收到当前原件。
+ * 子功能：同一原件在列表和详情使用相同口径。不适用条件：不从标题推断保护或是否已核实。 */
+export function usageLine(row, includeVerification = true) {
+  if (!row?.purpose) return '';
+  const policy = row.protection;
+  const limits = policy ? [policy.protected && '不可遗忘',policy.immutable && '不可覆盖'].filter(Boolean) : [];
+  const protection = !policy ? '保护状态待核对' : limits.length ? '受保护记忆（'+limits.join('、')+'）' : '';
+  return [row.purpose,includeVerification && row.verification,protection].filter(Boolean).join(' · ');
+}
+
+/** 功能名：在列表中提供人工核对。适用条件：服务端指明支持人工核对的原件。
+ * 子功能：把入口紧邻原件放置，保留详情按钮的原有行为。不适用条件：不在候选、历史或只读页开启写操作。 */
+export function beside(text, id, valid) {
+  return valid ? `<div class="pr-verify-pair">${text}<button class="btn subtle" type="button" data-action="verify-local" data-id="${h(id)}">我来核对</button></div>` : text;
+}
+
 /** 功能名：列出本机记忆。适用条件：本机人类打开首页或工作页。
  * 子功能：附带时间、出处，沿用原件详情。不适用条件：不能使用候选编号。 */
 function recent(rows) {
   if (!rows.length) return '<p class="pr-empty">还没有记忆。连接 AI 后试着说「记住，下雨时在一楼大厅见」。</p>';
-  return rows.map(row => `<button class="pr-row" data-action="detail" data-id="${h(row.id)}">
-    ${icon(row.part,20)}<span><b>${h(row.title)}</b><small>${row.review_only?'请核对原件 · ':''}${h(row.share_label||taskStates[row.state]||'')}${row.share_label||row.state?' · ':''}${row.author && row.origin!==row.job?`原作者 ${h(row.author)} · 修订者 `:''}${h(row.task)} · ${areas[row.area]} · ${actors[row.actor]}</small></span>
+  return rows.map(row => beside(`<button class="pr-row" data-action="detail" data-id="${h(row.id)}">
+    ${icon(row.part,20)}<span><b>${h(row.title)}</b>${row.purpose?`<small>${h(usageLine(row))}</small>`:''}<small>${row.review_only?'请核对原件 · ':''}${h(row.share_label||taskStates[row.state]||'')}${row.share_label||row.state?' · ':''}${row.author && row.origin!==row.job?`原作者 ${h(row.author)} · 修订者 `:''}${h(row.task)} · ${areas[row.area]} · ${actors[row.actor]}</small></span>
     <time>${h(new Date(row.time).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}))}</time>
-    ${icon('right',16)}</button>`).join('');
+    ${icon('right',16)}</button>`,row.id,row.can_verify)).join('');
 }
 
 const originalFields = new WeakMap();
