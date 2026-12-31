@@ -205,6 +205,17 @@ def check_s(plan: str, evidence: str) -> list[str]:
     return pending
 
 
+T_IDS = [f"T{i}.{j+1}" for i, count in enumerate((5, 5, 6, 6, 6, 7, 6, 7, 7, 5))
+         for j in range(count)] + [f"R{i:02}" for i in range(1, 26)]
+
+
+def check_contacts(plan: str, evidence: str) -> list[str]:
+    """功能名：校验 60 个联系人任务与 25 个回归项。适用条件：任务树和独立实测页。
+    子功能：复用逐组字段检查并拒绝勾选缺少证据的行。不适用条件：证据真实性仍需人工核对。
+    """
+    return check_batch(plan + "\n" + evidence, T_IDS, r"T\d+\.\d+|R\d{2}", "联系人")
+
+
 def main():
     """功能名：显示验收进度。适用条件：工程内各轮任务树与实测可读。
     子功能：列出首项，严格检查遇缺口返回失败。不适用条件：不自动勾选任务。
@@ -212,6 +223,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--strict", action="store_true")
     args = parser.parse_args()
+    contacts = check_contacts((ROOT / "docs/V4_T_TASKS.md").read_text(encoding="utf-8"),
+                              (ROOT / "docs/V4_T_CHECKS.md").read_text(encoding="utf-8"))
+    print(f"1.1.2 联系人和文档回归 {len(T_IDS)-len(contacts)}/{len(T_IDS)}")
+    if contacts:
+        print("首个未通过项", contacts[0])
     current_s = check_s((ROOT / "docs/V4_S_TASKS.md").read_text(encoding="utf-8"),
                         (ROOT / "docs/V4_S_CHECKS.md").read_text(encoding="utf-8"))
     print(f"1.1.1 双端与专项 {len(s_register()) - len(current_s)}/{len(s_register())}")
@@ -244,7 +260,7 @@ def main():
     print(f"V4 实测登记 {len(IDS)-len(pending)}/{len(IDS)}")
     if pending:
         print("V4 历史待补", pending[0])
-    return int(args.strict and bool(current_s or feedback or association or missing or pending or current))
+    return int(args.strict and bool(contacts or current_s or feedback or association or missing or pending or current))
 
 
 if __name__ == "__main__":
