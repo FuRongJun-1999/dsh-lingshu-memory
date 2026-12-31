@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check, key, text
@@ -200,11 +200,31 @@ def finish(db, request, committed):
     if not db.execute(
         "SELECT 1 FROM sqlite_master WHERE name='work_publishing' AND type='table'"
     ).fetchone():
-        return
-    row = db.execute(
-        "SELECT batch,stamp FROM work_publishing WHERE request=?", (request,)
-    ).fetchone()
+        row = None
+    else:
+        row = db.execute(
+            "SELECT batch,stamp FROM work_publishing WHERE request=?", (request,)
+        ).fetchone()
     if not row:
+        # 无业务差异的保存没有 publishing 行，但工作台回执仍须落为已保存，
+        # 否则重开页面会把已确认的保存报成未保存并恢复表单。
+        if committed and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='desk_saves' AND type='table'"
+        ).fetchone() and db.execute(
+            "SELECT 1 FROM desk_saves WHERE rid=? AND body IS NOT NULL", (request,)
+        ).fetchone():
+            db.execute(
+                "UPDATE desk_saves SET body=NULL,failure=NULL WHERE rid=?", (request,)
+            )
+            if not db.execute(
+                "SELECT 1 FROM decisions WHERE action IN (?,?)",
+                ("work." + request, "desktop." + request),
+            ).fetchone():
+                db.execute(
+                    "INSERT INTO decisions(action,ref,at) VALUES(?,?,?)",
+                    ("work." + request, canonical({"status": "saved"}),
+                     datetime.now(UTC).isoformat()),
+                )
         return
     batch = loads(row[0])
     check(digest([request, batch]) == row[1], "integrity")
