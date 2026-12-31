@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+from collections import OrderedDict
+import json
 import asyncio
 import sys
 from pathlib import Path
@@ -21,7 +23,7 @@ from lingshu.kernel.model import check
 from lingshu.kernel.ledger import canonical
 from lingshu.persona import Persona
 from lingshu.plugins.work_organize import Dependencies, OPERATIONS
-from lingshu.plugins import association, work_people, work_revision
+from lingshu.plugins import association, lookup_check, work_people, work_revision
 from lingshu.plugins.work_tasks import STATES, TEXT as TASK_TEXT
 
 SPAN = {"type": "string", "minLength": 1, "maxLength": 16000}
@@ -68,7 +70,7 @@ TOOLS = {
                  "想知道是否建好，用 memory_status 查原申请的 receipt，不要重复建卡。"
                  "普通记忆须传 title 和 content，diary 日记、library 知识、contacts 联系人记录、self 自我。"
                  "默认 work，临时内容用 session，长期通用内容用 common，self 属于共同记忆。"
-                 "pending 只表示待批，saved 才已保存。改错位置先用 forget 的 pending_only 取消待批。",
+                 "pending 只表示待批，saved 才已保存。改错位置用 update_memory 修订本聊天的原草稿，不要先取消。",
                  {**TEXT, "part": {"enum": ["diary", "library", "contacts", "self", "person", "plan"],
                                      "description": "计划和待办选 plan，人物卡选 person，普通知识选 library。"},
                    "name": {"type": "string", "minLength": 1, "maxLength": 48, "description": "仅人物卡，姓名或代称。"},
@@ -128,6 +130,12 @@ def schema(name: str, *, managed=False) -> dict:
             kind={"enum": ["matters", "records", "plans", "people", "history", "review", "associate"]},
             cue={**SPAN, "maxLength": 3200, "description": "仅用于 kind=associate，传当前一条用户原话。不附带历史、工具结果或系统说明。"},
             at={**RID,"description":"要回看的实际时点，含时区。"},known={**RID,"description":"截至何时已登记，含时区。"},edition=RID,
+            check_for={"type":"object","description":"只在明确要求逐项查询时用。给出原问题中要分别核对的对象、同一主题及可选条件，不改变范围。",
+                       "properties":{"subjects":{"type":"array","items":{"type":"string","minLength":2,"maxLength":24},
+                                                  "minItems":2,"maxItems":6},
+                                     "topic":{"type":"string","maxLength":24},
+                                     "context":{"type":"string","maxLength":24}},
+                       "required":["subjects","topic"],"additionalProperties":False},
             target=RID,entry={**RID,"description":"已按卡号查到的经历或关联编号，展开其来源正文。"},
             matter={**RID, "description":"正文或记录、任务、人物目录。可用当前事项名称、别名或编号。"},
             descendants={"type":"boolean","description":"配合 matter，包含下级事项。"},
@@ -176,7 +184,7 @@ def schema(name: str, *, managed=False) -> dict:
         fields.update(operation={"enum":["cancel",*work_people.WITHDRAW]},version=RID)
     if name in ("remember", "update_memory", "reflect", "forget"):
         fields["reason"] = {**SPAN, "maxLength": 512}
-    if name in ("update_memory","forget","reflect"):
+    if name in ("remember","update_memory","forget","reflect"):
         fields["cross"]={"type":"boolean","description":"需要协作修订其他工作身份的已生效内容时设为 true，说明 reason。不改变身份。"}
     if name not in ("memory_status", "identity"):
         fields = {"conversation": HANDLE, **fields}
@@ -199,6 +207,9 @@ def schema(name: str, *, managed=False) -> dict:
             required = []
         if name=="reflect":
             required=["content","basis"]
+    if name == "identity":
+        fields["scene"] = {**SPAN, "maxLength": 320,
+                           "description": "按本轮任务、面向对象、限制或明确纠正简述工作场景。勿传会话原文、路径、个人资料或权限。"}
     return dict(
         type="object", properties=fields, required=required, additionalProperties=False
     )
@@ -215,12 +226,18 @@ def description(name: str, required: list[str], *, managed=False) -> str:
     子功能：与输入表共用字段顺序，提示会话值的来源。不适用条件：不改变输入表或会话绑定。
     """
     text = TOOLS[name][0]
+    if name in ("remember", "update_memory", "forget", "reflect"):
+        text += (" 协作修改其他聊天的已保存成果时先核实原件，由你说明具体修改原因 reason 并传 cross=true。"
+                 "包括改名、整理及撤销、补充人物资料与关系。保留原作者，不向用户索要参数。")
     if name == "remember":
         text += (" 明确要求可直接创建人物卡。主动建卡用 occasion 和 basis，偶然提及仅记原件。"
                  "记资料用 part=person_info，经历用 experience 并传 role。均传 person 卡号、topic、origin、basis。"
                  "推断另传 statement，明确冲突传 conflicts 关联号。关系用 part=relation、left、right 两个卡号、label、origin、basis。")
         text += " 可传主事项 matter 和关联事项编号 related。新建事项用 part=matter 和 name，可传 parent 上级编号、aliases 别名。同名分建用 separate=true。"
     elif name == "recall":
+        text += (" 用户明确要逐项查时，用 query 传本次查找问题，或用 check_for 指明 subjects 与 topic。"
+                 "保持原范围和条数，跳过要求优先。lookup 给出原件线索和缺项，已补查一次就停止，仍缺时说明暂未查到。"
+                 "不要误用同音人名、旁人资料或仅提及主题的记录。")
         text += " 宿主可在回答前传 kind=associate 和 cue 获取本轮相关原件，仅作参考。silent 时不补猜，不自动跨查。"
         text += " 先查 kind=review 找可整理、需核对和争议材料，带 target 从原件查对。历史回看用 kind=history、target 加 at 发生时点、known 登记时点（带时区），或只指定 edition 版号。"
         text += " 人物卡用 kind=people 和 query 查候选，核对编号和备注，再传 target 查看资料、关系与经历，另传 entry 展开对应原件。"
@@ -238,7 +255,7 @@ def description(name: str, required: list[str], *, managed=False) -> str:
                  "撤销归属变更用 undo_people 和 change_id 作为 target。以上均说明 reason。")
         text += (" 任务仅传变化字段，plan 可填 state、note、next、wait 等待条件、blocker 阻碍、数量 done 和 total 或 estimate 估计百分比。"
                  "evidence、deliverables、tests 均传现行原件编号列表。结案须有依据，必要时先由独立来源验收。可用 task_version 作为 version 防止覆盖。")
-        text += " 本聊天修订未批草稿用 operation=draft、target 申请号、memory_status 查到的 version 和 changes。只改草稿，等待原批准。常规订正用 title、content 和 target。改事项名用 operation=rename、target 和 name，说明 reason。"
+        text += " 本聊天修订未批草稿用 operation=draft、target 申请号、memory_status 查到的 version 和 changes。纠正存放位置在 changes 里传 area 和 matter，如只放到读书会用 area=work、matter=读书会。扩大可见范围加 reason。用回传的新 id 继续。仍待最终批准。常规订正用 title、content 和 target。改事项名用 operation=rename、target 和 name，说明 reason。"
         text += (" 调整事项用 reparent 与 parent（最上层传 null）、aliases、archive、restore。"
                  "移动原件用 move 和 matter，可加 items、related。合并事项用 merge_matter 和 into，拆出用 split_matter、items 和 name。"
                  "核对关联后可加 include_dependencies=true。撤销用 undo，target 为 arrangement_id。"
@@ -248,9 +265,12 @@ def description(name: str, required: list[str], *, managed=False) -> str:
         text+=" 已保存任务用 operation=cancel、target 和 reason，保留历史。"
     if name=="reflect":
         text+=" 普通提炼用 title、content、basis 和 condition。只提议人格成长时用 kind=persona、content 完整提示词、basis、reason 和 impact。始终由持有人核对确认。"
+    if name == "identity":
+        text += " 可传 scene 简述本轮任务、对象和限制，按返回的 work_role 工作。只改变职责，不增加权限。"
     if managed:
         if name == "identity":
-            return "自动核对本聊天的唯一工作身份，空参数即可，换事项无需切换身份。不向用户索要任何配置或凭据。"
+            return ("自动核对本聊天的唯一工作归属，空参数即可。首次、职责变化或用户纠正时，主动传 scene 简述任务、对象和限制。"
+                    "按 work_role 工作。换身份不换人格、不新建聊天、不增加权限。不向用户索要配置、凭据或身份表。")
         if name == "memory_status":
             return "自动识别本聊天，查询权限、暂停和工作身份。空参数查看 attention 里当前到期的任务、承诺和后续安排，只供参考。可用 receipt 或 request_id 查本聊天原申请。人格提案只能核对状态，须由持有人决定。核对普通草稿加 include_draft=true，返回内容及 version。暂停时停止记忆操作。"
         prefix = "必填 " + "、".join(required) + "。" if required else ""
@@ -327,7 +347,9 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
     from lingshu.adapters.persona_binding import allowed, created
     gate=Gate(link)
     versions={}
+    listed = None
     recent = association.Recent()
+    checked_turns=OrderedDict()
 
     def connected():
         """功能名：校验受管连接。适用条件：服务仍持有原启动信息。
@@ -348,10 +370,10 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
         ctx=persona.context()
         text=ctx["instructions"]
         if not ctx["paused"]:
-            text+="\n"+("自动识别当前聊天，切换事项保持同一工作身份。" if host else
+            text+="\n"+("自动识别当前聊天，切换事项保持原归属。首次、场合变化或用户纠正时主动用 identity 的 scene 核对职责，不改变人格和权限。" if host else
                          "客户端未提供聊天标识时无法自动核对来源，显式会话值仅限原聊天使用。")
         if link:
-            link.note(version=ctx["version"] if not ctx["paused"] else None)
+            link.note(version=ctx["version"])
         return ctx["version"],text
 
     async def resources(context,params):
@@ -376,7 +398,7 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
             if len(versions)>=512 and chat not in versions:
                 versions.pop(next(iter(versions)))
             versions.setdefault(chat,delivered)
-        receipt = {"lingshu/associate": True} if delivered and host == "dsh" else None
+        receipt = {"lingshu/associate": not persona.settings()[0]} if delivered and host == "dsh" else None
         if receipt and gate.omit:
             receipt["lingshu/omit"] = gate.omit
         return types.ReadResourceResult(contents=[types.TextResourceContents(
@@ -394,7 +416,12 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                 annotations=types.ToolAnnotations(
                     readOnlyHint=name in ("memory_status", "recall"),
                     destructiveHint=name in ("forget", "update_memory"), openWorldHint=False)))
+        nonlocal listed
         if link and connected():
+            try:
+                listed = link.revision()
+            except OSError:
+                listed = None
             link.note(tools=True)
         return types.ListToolsResult(tools=tools)
 
@@ -415,25 +442,45 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
         不适用条件：不累计普通工具使用次数，不复用旧提示，不声明模型已经采用。
         """
         event = prompt_event(params, args)
-        if event and not linked(connection, host, persona.store.path.parent, require_association=True):
+        if event:
+            checked_turns.pop(source.key,None)
+        if event and (persona.settings()[0] or not linked(connection, host, persona.store.path.parent, require_association=True)):
             return {}
         data = persona.agent("recall", args, source=source)
-        if data["items"]:
+        meta = params.meta or {}
+        if not isinstance(meta, dict):
+            meta = meta.model_dump(by_alias=True)
+        automatic = event or (host == "dsh" and meta.get("lingshu/automatic") is True)
+        role = None
+        if data["items"] or automatic:
+            check(not persona.settings()[0], "paused")
             check(linked(connection, host, persona.store.path.parent, require_association=event)
                   and gate.permit(tool=True) and allowed(link, persona.store, params.meta),
                   "disconnected")
             received = versions.get(source.key) if host == "dsh" else delivered
             if host and not persona.current_chat(received, created(host, params.meta)):
                 data = dict(status="silent", items=[])
-        if event or host == "dsh":
-            meta = params.meta if isinstance(params.meta, dict) else params.meta.model_dump(by_alias=True)
-            if event or meta.get("lingshu/automatic") is True:
-                data = recent.fresh(source.key, data)
-        reference = association.render(data["items"])
+            elif automatic:
+                role = persona.observe_scene(source, args["cue"], meta.get("lingshu/scene-anchor"))
+        if automatic:
+            # 相同问题已由本轮钩子补过。只保留有界摘要，下一条输入立即覆盖。
+            checked_turns.pop(source.key,None)
+            if data.get("lookup",{}).get("queries"):
+                checked_turns[source.key]=(persona.settings()[2],lookup_check.asked(args["cue"]).signature())
+                if len(checked_turns)>256:
+                    checked_turns.popitem(last=False)
+            data = recent.fresh(source.key, data)
+        reference = association.render(data["items"],data.get("lookup"))
+        note = ""
+        if role:
+            note = ("本轮工作身份为" + role["role"] + "（" + "、".join(role["conditions"]) +
+                    "）。按当前条件判断经验是否适用，沿用原人格、会话和权限。用 identity 核对当前职责。")
+        if event and note:
+            reference = note + ("\n" + reference if reference else "")
         if event:
             return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                             "additionalContext": reference}} if reference else {}
-        return dict(data, reference=reference)
+        return dict(data, reference=reference, **({"work_context": note} if note else {}))
 
     async def call(context, params):
         """功能名：核对并调用工具。适用条件：已登记方法名与结构化参数。
@@ -463,9 +510,14 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                 raise Rejected("arguments")
             if params.name=="reflect" and args.get("kind")=="persona":
                 check({"content","reason","impact","basis"}<=args.keys(),"profile_reason")
-            data = persona.agent(params.name, args, source=source)
+            previous=checked_turns.get(source.key) if source and params.name=="recall" else None
+            prior=previous[1] if previous and previous[0]==persona.settings()[2] else None
+            data = persona.agent(params.name, args, source=source,prior=prior)
             if link:
-                link.note(called=True)
+                if listed and params.name == "memory_status" and source and not data.get("error"):
+                    link.note(called=True, response=listed)
+                else:
+                    link.note(called=True)
             received=versions.get(source.key) if source and host=="dsh" and versions else delivered
             if source and not data.get("paused") and not persona.current_chat(received,created(source.host,params.meta)):
                 data["refresh"]="当前聊天可能仍保留旧版人格说明。请重新打开助手，进入新聊天加载最新确认版。"
@@ -485,9 +537,19 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
             if str(exc) in ("draft_unchanged","draft_fields","not_pending") and params.name=="update_memory":
                 data["hint"]={
                     "draft_unchanged":"内容没有变化，旧申请仍在原处。",
-                    "draft_fields":"请用 memory_status 查原申请并加 include_draft=true，只提交要改的内容。若要换对象或范围，请取消原申请后另提。",
+                    "draft_fields":"请用 memory_status 查原申请并加 include_draft=true，只提交要改的内容。纠正存放位置请在 changes 指明 area 和 matter。扩大范围需说明 reason，不得换成其他人的原件。",
                     "not_pending":"没有找到本聊天尚可修改的申请。请核对申请回执，不要用它更改已保存的记录。"
                 }[str(exc)]
+            if str(exc) == "not_pending" and getattr(exc,"draft_state",None):
+                data["current_status"] = exc.draft_state
+                data["hint"] = {
+                    "saved": "原申请已批准保存。没有继续修改草稿。请核对已保存的原件后再决定是否订正。",
+                    "cancelled": "原申请已取消，没有新增待批或保存记忆。",
+                    "rejected": "原申请已被拒绝，未保存。不能再修改该草稿。",
+                    "publishing": "原申请正在保存。请先查回执，不要重新提交。",
+                }[exc.draft_state]
+            if str(exc) == "collaboration":
+                data["hint"] = "涉及另一聊天的成果。请先核对原件，由助手说明修改原因 reason 并传 cross=true，私有内容仍不可用。"
             if str(exc)=="reason":
                 data["hint"]="请在 reason 里说明修改原因，跨聊天协作应先调阅原件。"
             if isinstance(exc,Dependencies):
@@ -518,7 +580,7 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
             if str(exc) == "chat_disabled":
                 data["hint"] = "持有人已停用这个聊天。历史仍保留，请用新聊天继续其他工作。"
             if str(exc) == "host_chat":
-                data["hint"] = "暂时无法核对当前聊天，操作未执行。请先发送一条消息，再试一次。若仍失败，请从工作台重新连接助手。"
+                data["hint"] = "找不到这段聊天的原连接，操作未执行。原来的记忆已保留。请在助手中重新打开原聊天并发一条消息，或新开聊天继续其他工作。"
             if str(exc) == "paused":
                 data["hint"] = "灵枢记忆已暂停。请告知用户，恢复前不要重试读写。"
             if str(exc) == "private_value":
@@ -545,6 +607,12 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                                 "保存后可以在工作台「计划日历」安排日期。")
             if str(exc) == "disabled" and args.get("part") == "plan":
                 data["hint"] = "图书馆已停用，暂时无法保存计划。请持有人在工作台设置中查看。"
+            if str(exc) in ("cannot_forget", "cannot_overwrite", "protection_unknown"):
+                data["hint"] = {
+                    "cannot_forget": "受保护记忆不可遗忘或归档。请保留原件。",
+                    "cannot_overwrite": "这条记忆不可覆盖。可以另记一条，并说明前后差异。",
+                    "protection_unknown": "保护状态还无法核对。原件已保留，请持有人在工作台查看最新原件。",
+                }[str(exc)]
             if str(exc) == "protected" and params.name in ("update_memory", "forget"):
                 data["hint"] = "这条原件受保护，不能在此更改或撤回。已保存的计划可在工作台「计划日历」查看和安排。"
             if str(exc) in ("person_target","person_split","person_undo","person_basis","person_link","person_info","person_origin","person_occasion","duplicate_relation","duplicate_item"):
@@ -591,7 +659,7 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
             if str(exc) == "budget" and params.name == "recall":
                 data["hint"] = "请把 budget 设为 256 到 65536 字节。需要缩小结果时可按事项或作者筛选。"
             if str(exc) == "conversation":
-                data["hint"] = "无法继续这个会话。请开始新会话，不要查找、复制或索要原凭据。"
+                data["hint"] = "找不到这段聊天的原连接，原来的记忆已保留。请重新打开原聊天或新开聊天。不要查找、复制或索要原凭据。"
                 if params.name == "identity" and (("task" in args) == ("conversation" in args)):
                     data["hint"] = ("新聊天用 task 传工作名，恢复本聊天只传原 conversation，二选一。"
                                     "要改工作，请用户在工作台「工作身份」纠正或点选，勿重开或索要凭据。")
@@ -619,11 +687,16 @@ def main(argv=None) -> int:
     transport = parser.add_mutually_exclusive_group()
     transport.add_argument("--codex", action="store_true", help=argparse.SUPPRESS)
     transport.add_argument("--dsh-adapter", help=argparse.SUPPRESS)
+    parser.add_argument("--dsh-plugin",type=Path,help=argparse.SUPPRESS)
     parser.add_argument("--instance", type=Path)
     parser.add_argument("--init", action="store_true", help="首次初始化空目录")
     parser.add_argument("--print-config", choices=["mcpServers", "vscode", "toml"])
     opts = parser.parse_args(argv)
     try:
+        if opts.dsh_plugin:
+            from lingshu.adapters.dsh_plugin import activate
+            print(json.dumps(activate(opts.dsh_plugin), ensure_ascii=True))
+            return 0
         root = (opts.instance or default_home()).absolute()
         if not opts.init and not opts.connection_file:
             # 通用客户端沿用原来的人格路径。受管助手始终逐次核对实际配置。

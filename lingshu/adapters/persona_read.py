@@ -386,3 +386,11 @@ def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool 
             with catalog(store) as db:
                 check(who == resolve(db, conversation), "stale_snapshot")
         return packet
+
+
+def checked_response(first, rows, truncated):
+    """功能名：按普通正文的原有格式重算有缺项时的交付政策。适用条件：同一会话、同一请求下已核验的原件。
+    子功能：保留原范围、截断说明和待批提示，重新核对附带依据。不适用条件：不声明已查全。
+    """
+    return _packet(rows, first["truncated"] or truncated, first.get("pending") or first["status"]=="pending",
+                   first["scope"])

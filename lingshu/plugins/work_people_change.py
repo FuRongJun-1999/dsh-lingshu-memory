@@ -12,7 +12,7 @@ from .work_catalog import strings
 from .work_people import EDITS, ORIGINS, OCCASIONS, WITHDRAW, People, fields
 
 COMMON = {"operation", "target", "cross", "version", "reason"}
-NEW = {"part", "basis", "origin", "matter", "related", "reason"}
+NEW = {"part", "basis", "origin", "matter", "related", "reason", "cross"}
 
 
 class Changes:
@@ -171,6 +171,8 @@ class Changes:
                     "duplicate_item",
                 )
             self.book.preview.append(p.label(person) + " · " + topic)
+        participants = [left, right] if kind == "relation" else [person]
+        self.d.collaborate(data, records=[*participants, *refs])
         clue = origin in ("inference", "third_party") or bool(detail.get("conflicts"))
         change = annotate(self.d.view, self.rid, obj, clue=clue)
         i = change.note.id

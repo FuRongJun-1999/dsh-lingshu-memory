@@ -36,8 +36,13 @@ def check(zip_path):
         assert type(info["format"]) is int and info["format"] == 1
         assert info["schema"] == PROJECT and info["source"] == source_id()
         files = info["files"]
+        from io import BytesIO
+        v4_windows.verify_files(files)
+        v4_windows.verify_library(BytesIO(archive.read(root + "_internal/base_library.zip")))
+        assert archive.read(root + "恢复完整程序.cmd") == v4_windows.recovery_command(files)
         assets = {"_internal/lingshu/studio/" + item.name: item for item in (ROOT / "lingshu/studio").iterdir()
                   if item.suffix in {".css", ".js", ".html"}}
+        assets["_internal/lingshu/adapters/dsh_chat.mjs"] = ROOT / "lingshu/adapters/dsh_chat.mjs"
         if not isinstance(files, dict) or not REQUIRED.issubset(files) or not assets.keys() <= files.keys():
             raise ValueError("交付压缩包缺少程序或工作台必需文件")
         programs = ("灵枢.exe", "lingshu-mcp.exe")

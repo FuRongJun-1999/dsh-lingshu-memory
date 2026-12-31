@@ -123,7 +123,7 @@ def exercise(page, web, host):
     assert a[1]["items"][0]["content"] == "一楼大厅" and a[2]["status"] == "pending" and not a[3]["items"]
     page.locator("#rail [data-id=inbox]").click()
     expect(page.locator(".pr-card")).to_contain_text(sample)
-    page.get_by_role("button", name="批准", exact=True).click()
+    page.locator(".pr-card").filter(has_text=sample).locator("[data-v4=accept]").click()
     expect(page.locator(".pr-card")).to_have_count(0)
     b = chat(web, host, prompts[1], [("recall", dict(query="签到地点", cross=True))])
     assert a[0]["chat_code"] != b[0]["chat_code"] and b[1]["items"][0]["content"] == sample
@@ -208,10 +208,16 @@ def run(args, root, host, app, browser):
         with web_page(cli, env, root, browser):
             assert (selected / "profiles/web/package.json").is_file()
             assert not (selected / "cordis.patch.yml").exists()
-    click_assistant(page, upgraded, "DSH", label="（用户目录网页版）" if args.separate_home else "")
-    assert (selected / "cordis.patch.yml").is_file()
     if args.separate_home:
+        previous_web = (selected / "profiles/web/cordis.patch.yml").read_bytes()
+    click_assistant(page, upgraded, "DSH", label="（用户目录网页版）" if args.separate_home else "")
+    web_config = selected / "profiles/web/cordis.patch.yml"
+    if args.separate_home:
+        assert not (selected / "cordis.patch.yml").exists()
         assert not (home / ".dsh/cordis.patch.yml").exists()
+        assert b"lingshu-mcp" in web_config.read_bytes()
+    else:
+        assert (selected / "cordis.patch.yml").is_file()
     with web_page(cli, env, root, browser, restart=args.separate_home) as web:
         code, sample, prompts, codes = exercise(page, web, host)
     snapshot = store.read().dump()
@@ -222,6 +228,8 @@ def run(args, root, host, app, browser):
     expect(page.locator("#rail [data-id=diary]")).to_be_visible()
     page.close()
     assert not (selected / "cordis.patch.yml").exists() and not (home / ".codex").exists()
+    if args.separate_home:
+        assert web_config.read_bytes() == previous_web
     assert not (home / ".dsh/cordis.patch.yml").exists()
     report = _read(result / "result.json")
     print("replayed, preserved, pending", report["replayed"], report["preserved"], report["pending"])
@@ -267,7 +275,9 @@ def run(args, root, host, app, browser):
           patch.object(assistant, "__file__", str(args.bundle / "_internal/lingshu/adapters/assistant.py"))):
         view = browser.new_page()
         try:
-            click_assistant(view, studio.start("open_instance", folder), "DSH")
+            prior_web = web_config.read_bytes()
+            click_assistant(view, studio.start("open_instance", folder), "DSH", label="（网页版）")
+            assert b"lingshu-mcp" in web_config.read_bytes() and not (selected / "cordis.patch.yml").exists()
             with web_page(cli, env, root, browser, restart=True) as web:
                 select_original(web, prompts, prompts[2], separate_home=args.separate_home)
                 assert {row["chat_code"] for row in full.dashboard()["conversations"]} == codes
@@ -288,8 +298,15 @@ def run(args, root, host, app, browser):
                 assert not confidential["items"] and not queued["items"]
                 assert latest["items"][0]["title"] == title
             status = assistant.setup(folder, dict(host="dsh", action="status"))
-            assert status["state"] == "ready"
-            assert assistant.setup(folder,dict(host="dsh",action="disconnect",stamp=status["stamp"]))["state"]=="available"
+            assert status["state"] == "choose"
+            web_choice, = [item for item in status["choices"] if item["label"] == "网页版"]
+            assert web_choice["state"] == "ready"
+            request = dict(host="dsh", action="disconnect", target=web_choice["target"], stamp=web_choice["stamp"])
+            disconnected = assistant.setup(folder, request)
+            assert disconnected == {"state":"available"}
+            results = assistant.setup(folder, dict(host="dsh", action="status"))
+            assert any(item["state"] == "available" and item["label"] == "网页版" for item in results["choices"])
+            assert web_config.read_bytes() == prior_web
             assert not (selected / "cordis.patch.yml").exists()
             print("PASS DSH resumed original chat on complete copy, private, pending, shared and disconnect")
         finally:

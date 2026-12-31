@@ -106,3 +106,27 @@ class ReleaseTreeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_release(plan, bad, self.scenes)
         self.assertTrue(check_release(plan, note, self.scenes)[0].startswith("R0.3 "))
+
+class SPlanTests(unittest.TestCase):
+    def test_s_checks(self):
+        """功能名：实测证据必须覆盖两端与确定场景。适用条件：当前任务树和临时登记文本。
+        子功能：构造空表、乱序、假勾选、缺单端及有效首项。不适用条件：不据此认证真实结果。
+        """
+        import re
+        from scripts.v4_tasks import ROOT, check_s, s_register
+
+        plan = (ROOT / "docs/V4_S_TASKS.md").read_text(encoding="utf-8").replace("- [x]", "- [ ]")
+        plan = re.sub(r"(?<=\| )通过(?= \|)", "未测", plan)
+        table = "\n".join(f"{stage} | {key} | 任务 | 未测 | —" for stage, key in s_register())
+        self.assertEqual(len(check_s(plan, table)), 142)
+        with self.assertRaises(ValueError):
+            check_s(plan, table[12:])
+        with self.assertRaises(ValueError):
+            check_s(plan.replace("[ ]", "[x]", 1), table)
+        proof = table.replace("未测 | —", "通过 | qa", 1) + "\n### qa 合成\n"
+        proof += "\n".join(f"- {name}　单独的合成核对步骤" for name in ("实现", "命令", "DSH", "Codex", "边界"))
+        proof += "\n- S0.1 通过　合成样本与原条件一致"
+        self.assertEqual(len(check_s(plan, proof)), 141)
+        for name in ("DSH", "Codex", "S0.1 通过"):
+            with self.assertRaises(ValueError):
+                check_s(plan, proof.replace(name, "缺项"))

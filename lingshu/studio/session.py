@@ -409,6 +409,20 @@ class Session:
         except (OSError, RuntimeError):
             return "unavailable", b""
 
+    def _refresh_settings(self):
+        """功能名：同步其他窗口的暂停与部件设置。适用条件：当前实例已上锁。
+        子功能：清除旧回执并换发页面配置编号，阻止旧预览继续提交。不适用条件：不改其他人格的设置。
+        """
+        if self.persona is None:
+            return
+        paused, names, revision = self.persona.settings()
+        if revision != self._settings_revision:
+            self.paused, self.enabled, self._settings_revision = paused, names, revision
+            self.config = uuid4().hex
+            self._tickets.clear()
+            self._directory_index.clear()
+            self._contacts.clear()
+
     def request(self, args):
         """功能名：选择独立人格并把本机工作台请求交给当前会话。
         适用条件：工作台已核对请求来源，普通请求沿用当前资料库的配置和时间限制。
@@ -421,10 +435,28 @@ class Session:
                 from ..adapters.personas import Directory
                 from ..adapters.instance import open_instance
                 check(self.persona is not None and set(args)=={"op","config","command","input"},"operation")
-                check(args["config"]==selected.config,"stale_settings")
-                if self._personas is None:
-                    self._personas=Directory(self.store, type(self.persona))
-                result=self._personas.request(selected.store,args["input"])
+                payload = args["input"]
+                check(type(payload) is dict, "arguments")
+                # 双库分享由分享入口统一按实例顺序上锁，避免相反次序持有两把锁。
+                # 浏览目录时会逐一重开其他库。不得持有当前库再以第二个句柄重入同一资料库。
+                browse = payload.get("action") in ("list", "info", "open", "share_list", "launch")
+                with nullcontext() if browse else selected.store.lock:
+                    prior = selected.config
+                    selected._refresh_settings()
+                    if self._personas is None:
+                        self._personas = Directory(self.store, type(self.persona))
+                    if selected.config != prior:
+                        self._personas.offers.clear()
+                    check(args["config"] == selected.config, "stale_settings")
+                    action = payload.get("action")
+                    check(not selected.paused or action in ("list", "info", "open", "connections", "detach"), "paused")
+                    if action in ("share", "share_preview"):
+                        from ..adapters import persona_share
+                        revision = selected._settings_revision
+                    else:
+                        result = self._personas.request(selected.store, payload)
+                if action in ("share", "share_preview"):
+                    return persona_share.request(self._personas, selected.store, payload, expected=revision)
                 if "open" in result:
                     store=self._personas.get(result["open"])
                     if result.get("restored"):
@@ -446,14 +478,7 @@ class Session:
         不适用条件：不允许正式空间加载示例，也不允许回看时提交排期。
         """
         with self._lock, (self.store.lock if self.persona is not None else nullcontext()):
-            if self.persona is not None:
-                paused, names, revision = self.persona.settings()
-                if revision != self._settings_revision:
-                    self.paused, self.enabled, self._settings_revision = paused, names, revision
-                    self.config = uuid4().hex
-                    self._tickets.clear()
-                    self._directory_index.clear()
-                    self._contacts.clear()
+            self._refresh_settings()
             check(type(args) is dict and type(args.get("op")) is str, "request")
             op = args["op"]
             if op in (
@@ -469,6 +494,17 @@ class Session:
                 self._contacts.clear()
                 if op != "state":
                     self._directory_index.clear()
+            if self.paused and self.persona is not None:
+                if op == "instance" and set(args) == {"op", "config", "command", "input"}:
+                    check(args["config"] == self.config, "stale_settings")
+                    if args["command"] == "paused_view":
+                        return self.persona.paused_view(args["input"])
+                    if (args["command"] == "assistant" and type(args["input"]) is dict
+                            and args["input"].get("action") in ("status", "disconnect")):
+                        return self.persona.local("assistant", args["input"])
+                if op == "configure" and args.get("config") == self.config:
+                    check(args.get("paused") is False, "paused")
+                check(op in ("state", "configure", "pause_status"), "paused")
             if op == "navigation":
                 check(set(args) == {"op", "config", "mode", "expected"}, "request")
                 check(self.config == args["config"], "stale_settings")

@@ -22,7 +22,8 @@ def walkthrough(opts, width):
         if output:
             ui.check("tour-home", output)
         assert call("memory_status")["mode"] == "ask"
-        first = call("identity")
+        first = call("identity", scene="规划读书会活动")
+        assert first["work_role"]["role"] == "规划者"
         assert "conversation" not in first
         ui.visit("profile")
         pg.locator("[data-pf-default]").click()
@@ -50,13 +51,16 @@ def walkthrough(opts, width):
         amend(call, meeting, content="下雨时在一楼大厅等。")
         expect(pending).to_contain_text("下雨时在一楼大厅等。")
         expect(pending).to_have_count(1)
+        expect(pending.locator("[data-draft-history] summary")).to_have_text("查看 2 版申请")
+        expect(pending.locator("[data-v4=accept]")).to_have_text("批准保存到工作")
         pending.locator("[data-draft-history] summary").click()
         expect(pending).to_contain_text("下雨时在二楼等。")
         if output:
             # 上一步确认人格的浮层自然退出后再拍图，不能覆盖正在核对的申请。
             pg.locator("#notice.show").wait_for(state="detached", timeout=6500)
         ui.check("tour-draft", output)
-        peer = call("identity", chat="b")
+        peer = call("identity", chat="b", scene="审阅读书会约定")
+        assert peer["work_role"]["role"] == "审阅者"
         assert peer["chat_code"] != first["chat_code"]
         assert inspect(call, meeting, "b")["status"] == "unknown"
         assert not call("recall", query="雨天约定", chat="b", cross=True)["items"]
@@ -100,10 +104,16 @@ def walkthrough(opts, width):
         ui.visit("tasks")
         pg.locator(f'[data-tk-open="{target}"]').click()
         expect(pg.locator("[data-tk-detail]")).to_contain_text("明天询问")
+        if output:
+            expect(pg.locator("#notice")).to_have_css("opacity", "0")
         ui.check("tour-task", output)
         ui.visit("identities")
         expect(pg.locator(".pr-chat-code")).to_have_count(2)
-        expect(pg.locator(".pr details")).not_to_contain_text("一个窗口可能误开多个会话")
+        matches = pg.locator('.pr details:has(> summary:has-text("会话与匹配依据"))')
+        expect(matches).to_contain_text("会话与匹配依据 · 2")
+        expect(matches).not_to_contain_text("一个窗口可能误开多个会话")
+        expect(matches).to_contain_text("规划者")
+        expect(matches).to_contain_text("审阅者")
         ui.check("tour-chats", output)
 
         ui.visit("persona")

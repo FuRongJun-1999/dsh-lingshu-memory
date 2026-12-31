@@ -72,8 +72,14 @@ def check_discovery(tools):
         if name not in ("identity","memory_status"):
             assert "自动识别" in item["description"]
     assert "query" in catalog["recall"]["description"] and "part=plan" in catalog["remember"]["description"]
-    assert not catalog["identity"].get("input_schema",{}).get("properties",{})
-    print("DSH #1181 managed seven tools, automatic chat",flush=True)
+    form = catalog["identity"].get("input_schema")
+    assert "scene" in catalog["identity"]["description"], "missing optional scene description"
+    if form is not None:
+        fields = form.get("properties", {})
+        assert set(fields) == {"scene"} and not form.get("required"), ("unexpected identity fields", sorted(fields))
+        assert fields["scene"]["type"] == "string"
+    print("DSH #1181 managed seven tools, automatic chat, optional scene",
+          "schema" if form is not None else "description", flush=True)
 
 
 def retry_query(results):
@@ -434,8 +440,10 @@ def drive(args, folder, host):
                 checkpoint("separate DSH_HOME, initialized Web and exited")
             click_assistant(page, url, "DSH", label="（用户目录网页版）" if args.separate_home else "",
                             repair=args.repair)
-            assert (selected / "cordis.patch.yml").is_file() and not (home / ".codex").exists()
+            config = selected / ("profiles/web/cordis.patch.yml" if args.separate_home else "cordis.patch.yml")
+            assert b"lingshu-mcp" in config.read_bytes() and not (home / ".codex").exists()
             if args.separate_home:
+                assert not (selected / "cordis.patch.yml").exists()
                 assert not (home / ".dsh/cordis.patch.yml").exists()
             checkpoint("one click, only selected DSH settings created")
             if args.web:

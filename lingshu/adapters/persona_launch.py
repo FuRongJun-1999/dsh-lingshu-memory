@@ -18,7 +18,7 @@ from . import assistant, dsh_home
 from .durability import atomic_write_text, check_local_file
 from .persona_choices import private_link, private_path
 
-VERSIONS = ("0.4.1-alpha.1", "0.4.0-rc.1", "0.3.0-rc.5", "0.2.2-rc.5")
+VERSIONS = ("0.4.1-alpha.1", "0.4.0-rc.2", "0.4.0-rc.1", "0.3.0-rc.5", "0.3.0-rc.4", "0.3.0-rc.3", "0.3.0-rc.2", "0.2.2-rc.5")
 
 
 def regular(path):

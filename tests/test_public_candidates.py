@@ -53,6 +53,21 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(workspace_index.rendered(), before)
         self.guard(False)
 
+    def test_only_reviewed_recovery_path_is_text_and_scanned(self):
+        """功能名：限定可公开的 Windows 恢复模板。适用条件：临时 Git 工作树。
+        子功能：核对模板正文仍查隐私，其他同名脚本和同后缀文件拒绝。不适用条件：不执行脚本。
+        """
+        template = "scripts/restore_windows.ps1"
+        self.put(template)
+        self.guard(False)
+        self.put(template, b"synthetic: C:" + b"/" + b"Users/example/not-real")
+        self.put("docs/restore_windows.ps1")
+        self.put("scripts/other.ps1")
+        log = self.guard(True)
+        self.assertIn(template + " privacy:private_drive", log)
+        self.assertIn("docs/restore_windows.ps1 unapproved_file_type", log)
+        self.assertIn("scripts/other.ps1 unapproved_file_type", log)
+
     def test_forced_add_is_not_hidden_by_ignore_rules(self):
         self.put("state/cache/extensionless")
         self.git("add", "-f", "--", "state/cache/extensionless")

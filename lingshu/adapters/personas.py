@@ -11,7 +11,7 @@ from time import monotonic
 
 from ..kernel.ledger import digest
 from ..kernel.model import Rejected, check, text
-from . import assistant, profiles, transition
+from . import assistant, profiles, transition, work_scene
 from .durability import check_directory
 from .instance import catalog, open_instance
 from .revisions import Versions
@@ -124,6 +124,7 @@ class Directory:
                         confirmed=current["confirmed"],
                         version=current["version"],
                         connections=connections(store.path.parent, current["version"]),
+                        recent_roles=work_scene.recent(store),
                     )
                 )
             except (ValueError, KeyError, RuntimeError, Rejected, OSError):

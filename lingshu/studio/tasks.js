@@ -1,4 +1,5 @@
 import {esc as h} from './icons.js';
+import {saves} from './save.js';
 
 export const states={todo:'待办',active:'进行中',waiting:'等待中',blocked:'受阻',paused:'暂停',review:'待验收',done:'已完成',cancelled:'已取消'};
 const checks={unset:'无需单独验收',matched:'独立读数符合',passed:'实际样件和读数符合',awaiting:'还没有独立实测',blocked:'依据不完整，请复核',
@@ -45,6 +46,7 @@ export async function mountTasks(root,request,notice,active){
    * 子功能：只选择本页控件。不适用条件：不从其他表单读取值。
    */
   const field=key=>root.querySelector('[data-tk-'+key+']');
+  const flow=saves({root,page:'tasks',request,notice,active,refresh:afterSave,restore:recover,advice:tips,reportFailure:fail});
   /** 功能名：给出操作失败的恢复办法。适用条件：服务器未确认保存。
    * 子功能：保留原有输入和重试入口。不适用条件：不自动覆盖变更。
    */
@@ -98,7 +100,7 @@ export async function mountTasks(root,request,notice,active){
   function watch(){
     setTimeout(async()=>{
       if(!active()) return;
-      try{await refresh();}catch(error){fail(error);}
+      try{await refresh();}catch{if(!flow.busy() && !root.querySelector('[data-save-status]')) notice('进展暂未更新，将自动重读。');}
       if(active()) watch();
     },document.hidden?10000:3000);
   }
@@ -120,10 +122,10 @@ export async function mountTasks(root,request,notice,active){
   /** 功能名：查看任务及可用操作。适用条件：选择实际保存的目标。
    * 子功能：附上级、前置、下一步、依据和验收状态。不适用条件：承诺等旧记录仍由原生页面维护。
    */
-  async function open(key){
+  async function open(key,changed){
     const tag=++epoch;
     const result=await request('directory',{kind:'plans',target:key});
-    if(tag!==epoch||!active()) return;
+    if(tag!==epoch||!active()||changed?.()) return;
     const t=result.items[0];
     if(!t) return fail({code:'stale_snapshot'});
     selected=key;
@@ -154,11 +156,13 @@ export async function mountTasks(root,request,notice,active){
   /** 功能名：读取最新任务与可选位置。适用条件：初次进入或一笔操作完成。
    * 子功能：排除等待批准的内容，选项仅显示可见位置。不适用条件：不按题名猜测资料归属。
    */
-  async function load(){
+  async function load(changed){
     const tag=++epoch;
     const data=await request('agenda');
     const tree=await request('directory',{kind:'tree'});
-    if(tag!==epoch||!active()) return;
+    if(!active()) return;
+    if(changed?.()) {report(data);return;}
+    if(tag!==epoch)return;
     tasks=data.items;
     matters=tree.matters.filter(r=>!r.inactive&&!r.restricted);
     records=tree.records.filter(r=>tree.matters.some(m=>m.id===r.matter&&!m.inactive));
@@ -203,18 +207,54 @@ export async function mountTasks(root,request,notice,active){
    * 子功能：绑定当前所见版本，保存后重读原件，错误时保留输入。不适用条件：不重复确认过期版本。
    */
   async function save(params,button){
-    if(button.disabled) return;
-    button.disabled=true;
-    const tag=++epoch;
-    try {
-      const saved=await request('task',{...params,token:crypto.randomUUID()});
-      if(!active()||epoch!==tag) return;
+    if(button.disabled || flow.busy()) return;
+    ++epoch;
+    const place=matters.find(m=>m.id===params.matter)?.path;
+    await flow.send('task',{...params,token:crypto.randomUUID()},button,place);
+  }
+  /** 功能名：定位原任务。适用条件：已保存或已取消。
+   * 子功能：按回执定位，用户已在其他表单输入时只更新列表。不适用条件：不按标题定位。 */
+  async function afterSave(saved,changed,body){
+    if(!changed()) {
       archive=['done','cancelled'].includes(saved.state);
       filter=dateFilter='';
-      notice(saved.state==='cancelled'?'已取消，历史保留。':'已保存。');
-      await load();
-      if(active()) await open(saved.task_id);
-    } catch(error) {button.disabled=false; fail(error);}
+    }
+    const other=body?.target ? new FormData(field('new')) : null;
+    const expanded=field('new').querySelector('details').open;
+    await load(changed);
+    if(!changed()&&saved.task_id) {
+      if(other) {
+        for (const [k,v] of other) field('new').elements.namedItem(k).value=v;
+        field('new').querySelector('details').open=expanded;
+      }
+      await open(saved.task_id,changed);
+    }
+  }
+  /** 功能名：恢复尚未保存的任务输入。适用条件：重开或用户要求重新核对。
+   * 子功能：按所选任务和字段还原，目标变化时显示差异。不适用条件：不自动提交或更改进展。 */
+  async function recover(body,changed,review){
+    if(!body||changed())return;
+    if(review) await load(changed);
+    if(changed()) return;
+    let form=field('new');
+    if(body.target) {
+      await open(body.target,changed);
+      if(changed()||view?.id!==body.target) return;
+      if(body.version!==view.task_version) field('changed').hidden=false;
+      if(body.plan.state==='cancelled' || ['cancelled','done'].includes(view.state)) return;
+      edit();
+      form=field('editor').querySelector('form');
+    } else {
+      form.elements.title.value=body.title;
+      if(body.matter||Object.keys(body.plan).length) form.querySelector('details').open=true;
+      if(body.matter) form.elements.matter.value=body.matter;
+    }
+    for(const [k,v] of Object.entries(body.plan)) {
+      if(k==='evidence') {
+        for(const input of form.querySelectorAll('[name=evidence]')) input.checked=v.includes(input.value);
+      } else if(form.elements.namedItem(k)) form.elements.namedItem(k).value=v??'';
+    }
+    return form.querySelector('button[type=submit],[data-tk-commit]');
   }
   /** 功能名：选择进度和依据。适用条件：未结束的已生效目标。
    * 子功能：只提交本次调整的值，依据使用现行原件，保存交付与验收分开。不适用条件：不开放自行裁决。
@@ -297,5 +337,6 @@ export async function mountTasks(root,request,notice,active){
     } catch(error){fail(error);}
   };
   await load();
+  if(active()) await flow.start();
   if (active()) watch();
 }

@@ -40,7 +40,7 @@ class SupportedHosts(TestCase):
                     package.write_text(invalid, encoding="utf8")
                 with self.assertRaisesRegex(Rejected, "version"):
                     dsh_bridge.host_version(root)
-            verified = ("0.2.2-rc.5", "0.3.0-rc.5", "0.4.0-rc.1", "0.4.1-alpha.1")
+            verified = ("0.2.2-rc.5", "0.3.0-rc.2", "0.3.0-rc.3", "0.3.0-rc.4", "0.3.0-rc.5", "0.4.0-rc.1", "0.4.0-rc.2", "0.4.1-alpha.1")
             self.assertEqual(dsh_bridge.HOST_VERSIONS, verified)
             project = Path(__file__).resolve().parents[1]
             manifest = (project / "scripts/dsh_npm/package.json").read_text("utf8")

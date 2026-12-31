@@ -404,9 +404,9 @@ def storage_probe() -> None:
             raise RuntimeError("临时库重开不一致")
 
 
-def main(expected_source: str) -> int:
+def main(pins: tuple) -> int:
     """功能名：运行独立联验程序。适用条件：同源安装件、单独构建且只含合成资料的隔离进程。
-    子功能：核实工作目录、程序清单和工作台资源，仅在驱动内指定同批 MCP 所在位置。
+    子功能：用同源构建期核验表检查工作目录、程序清单和工作台资源，仅在驱动内指定同批 MCP 所在位置。
     不适用条件：不接受用户资料位置，不打开在用助手，不可用于发布。
     """
     if not getattr(sys, "frozen", False) or len(sys.argv) != 3:
@@ -415,13 +415,13 @@ def main(expected_source: str) -> int:
     home, bundle = Path.cwd().resolve(), Path(path).resolve(strict=True)
     if (not all(os.environ.get(name) and Path(os.environ[name]).resolve() == home
                 for name in ("HOME", "USERPROFILE", "TMP", "TEMP", "APPDATA"))
-            or not os.environ.get("LOCALAPPDATA") or not compatible(bundle)):
+            or not os.environ.get("LOCALAPPDATA") or not compatible(bundle, pins=pins)):
         return 2
     base = Path(os.environ["LOCALAPPDATA"]).resolve()
     if base != home and not (base.parent == home and base.is_file()):
         return 2
     metadata = json.loads((bundle / "_internal/bundle.json").read_bytes())
-    if metadata.get("source") != expected_source:
+    if metadata.get("source") != pins[0]:
         return 12
     for name in ASSETS:
         if files("lingshu.studio").joinpath(name).read_bytes() != (bundle / "_internal/lingshu/studio" / name).read_bytes():

@@ -12,9 +12,8 @@ export const version = manifest.version;
 export const wheel = fileURLToPath(new URL(`./lingshu_memory-${version}-py3-none-any.whl`, import.meta.url));
 const helper = fileURLToPath(new URL("./runtime.py", import.meta.url));
 const digest = "__WHEEL_SHA256__";
-export const coreHelp = "core_mismatch · DSH 兼容插件与它使用的灵枢核心不匹配。仅更新插件不会同步 Python 核心。" +
-  "请保留旧环境，按兼容插件说明核对随包核心和依赖，再运行 dsh-memory check。" +
-  "新用户请在灵枢工作台点击「连接 DSH」，无需安装兼容插件。";
+export const coreHelp = "配套程序未能通过检查，旧程序与原记录已保留。请在插件管理器恢复上次可用版本，" +
+  "或在灵枢工作台点「连接 DSH」使用独立入口。（core_mismatch）";
 
 /** 功能名：核对随包核心。适用条件：安装前或核对环境时。
  * 子功能：锁定已复验的 wheel 字节。不适用条件：代替发行者认证。 */
@@ -58,7 +57,7 @@ export async function run(python, mode, ...args) {
     env[key] = [dirname(process.execPath), env[key]].filter(Boolean).join(delimiter);
     const { stdout } = await promisify(execFile)(python,
       ["-I", "-B", "-X", "utf8", helper, mode, ...args],
-      { env, shell: false, windowsHide: true, timeout: mode === "check" ? 145000 : 20000, maxBuffer: 65536 });
+      { env, shell: false, windowsHide: true, timeout: mode === "check" ? 175000 : 60000, maxBuffer: 65536 });
     return JSON.parse(stdout);
   } catch (error) {
     if (error.code === 3) throw new Error("core_mismatch");

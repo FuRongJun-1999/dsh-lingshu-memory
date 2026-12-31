@@ -148,9 +148,14 @@ def connect(executable, url, home, bundle, fresh, shared=None, *, separate_home=
     子功能：复用同一工作台核对默认或独立 DSH 的已批记忆，检查断开后其余设置。不适用条件：不复用助手会话。
     """
     exe = bundle.resolve() / "lingshu-mcp.exe" if bundle else None
-    dsh = home / ("dsh-home" if separate_home else ".dsh") / "cordis.patch.yml"
+    dsh = home / ("dsh-home/profiles/web" if separate_home else ".dsh") / "cordis.patch.yml"
     label = "（用户目录网页版）" if separate_home else ""
     original = dsh.read_bytes() if shared else None
+    if separate_home:
+        from lingshu.adapters.assistant_document import inspect
+        document = inspect("dsh", original.decode("utf8"))
+        assert document.managed and document.entry is not None
+        before = document.base.encode("utf8")
     env = offline(home)
     path = home / ".codex/config.toml"
     assert not path.exists()
@@ -185,7 +190,10 @@ def connect(executable, url, home, bundle, fresh, shared=None, *, separate_home=
                 page.once("dialog", lambda dialog: dialog.accept())
                 page.get_by_role("button", name="断开 DSH" + label, exact=True).click()
                 expect(page.get_by_role("button", name="连接 DSH" + label, exact=True)).to_be_enabled()
-                assert not dsh.exists()
+                if separate_home:
+                    assert dsh.read_bytes() == before and not (home / "dsh-home/cordis.patch.yml").exists()
+                else:
+                    assert not dsh.exists()
             print("PASS disconnect restored original settings", flush=True)
             if not fresh:
                 two_personas(executable, home, env, owner, page, path, exe, previous)

@@ -51,10 +51,13 @@ def dsh_files():
     return frozenset("lingshu/adapters/" + name for name in names) | {
         "scripts/dsh_session.mjs", "tests/dsh_session.test.mjs",
         "scripts/dsh_npm/bridge.mjs", "scripts/dsh_npm/cli.mjs", "scripts/dsh_npm/index.mjs",
+        "scripts/dsh_npm/portable.mjs",
     }
 
 
 DSH_FILES = dsh_files()
+# Only the reviewed restoration template. Its contents still pass all public text checks.
+RESTORE_TEMPLATE = "scripts/restore_windows.ps1"
 
 # Exact, manually reviewed capture of Session.practice(). No blanket image
 # exception. The PNG contains only IHDR/IDAT/IEND chunks and no metadata.
@@ -87,7 +90,7 @@ def main():
             if p.is_symlink() or hashlib.sha256(p.read_bytes()).hexdigest() != ATLAS_SHA256:
                 errors.append((rel, "unreviewed_capture"))
             continue
-        if p.suffix not in TEXT_SUFFIXES and p.name not in {"LICENSE", ".gitignore", ".gitattributes"} and rel not in DSH_FILES and rel not in STUDIO_FILES:
+        if p.suffix not in TEXT_SUFFIXES and p.name not in {"LICENSE", ".gitignore", ".gitattributes"} and rel not in DSH_FILES and rel not in STUDIO_FILES and rel != RESTORE_TEMPLATE:
             errors.append((rel, "unapproved_file_type"))
             continue
         text = p.read_text(encoding="utf-8")

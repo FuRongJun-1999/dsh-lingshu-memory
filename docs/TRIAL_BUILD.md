@@ -2,6 +2,16 @@
 
 已发布的安装包请查看[官方门户](https://github.com/FuRongJun-1999/dsh-memory)和[升级步骤](UPGRADE.md)。以下历史摘要不能用于验证新版，请按同一版本发布说明里的摘要核对。
 
+## 1.1.1 群友试用包
+
+**[完整 Windows x64 包](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.1.1/lingshu-1.1.1-windows-x64.zip)**　[使用与退回](RELEASE_NOTES_1.1.1.md) · [逐项验收](V4_S_CHECKS.md) · [工程打包提交](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/a1771a6f5004af19c369396c552d0b2006933ff3) · [门户 Release](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.1)
+
+启动页和「关于灵枢」的构建号应为 `4190429eda78`。ZIP 的 SHA-256 为 `87ab7e4d3c9be124dfa1a03932dbe35581881adf6d99be05f034df3e87e2e6c2`。程序未签名。`build.json` 中的 `local` 表示本机构建渠道。只分发 Windows ZIP、wheel、源码包、构建信息和校验清单，不发布 npm。请使用空目录下载这五个附件，自动生成的 GitHub 源码压缩包不在清单内。
+
+```powershell
+python -I -X utf8 -B scripts/trial_release.py verify ../download-1.1.1 --manifest-sha256 a227f5ae9ce317a472ebe3526f86f696578887386e7a9b5460ba15df7c050b60
+```
+
 ## 1.1.0 群友试用包
 
 [门户 Release](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.0) 分发 Windows x64 ZIP、wheel、源码包、`build.json` 和 `SHA256SUMS.txt`。Windows 用户只需[下载 ZIP](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.1.0/lingshu-1.1.0-windows-x64.zip)，全部提取到新文件夹。请先看[图解](https://github.com/FuRongJun-1999/dsh-memory/blob/v1.1.0/V4_TRIAL.md#under-review)。若用过同名的早期验收包，先退出助手和旧程序，保留旧文件夹及备份。请用虚构资料，不要混装。程序未签名。本轮不更新 npm。
@@ -42,32 +52,32 @@ python -I -X utf8 -B scripts/trial_release.py verify ../dev10-download --manifes
 
 ## 从当前提交构建新包
 
-[1.1.0 群友试用包](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.0)沿用本机构建通道。以同页 `build.json` 的工程提交和 `SHA256SUMS.txt` 为准，门户标签指向对应的试用文档。此次不发布 npm。先看[人格任务树](V4_PERSONA_TASKS.md)、[原任务树](V4_ISSUE_TASKS.md)和[分项复验](V4_1_1.md#维护者如何复跑)。仅使用合成资料，验证顺序串行，禁用本机模型和 GPU。
+[1.1.1 群友试用包](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.1)沿用本机构建通道。以同页 `build.json` 的工程提交和 `SHA256SUMS.txt` 为准，门户标签指向对应的试用文档。此次不发布 npm。先看[1.1.1 开工必读](V4_S_TASKS.md)、[本轮证据](V4_S_CHECKS.md)、[人格任务树](V4_PERSONA_TASKS.md)、[原任务树](V4_ISSUE_TASKS.md)和[分项复验](V4_1_1.md#维护者如何复跑)。仅使用合成资料，验证顺序串行，禁用本机模型和 GPU。
 
 使用干净的 Git 检出和独立 Python 环境。下面两种构建选一种，指定仓库外尚不存在的输出目录。基础构建需要 Python 3.11 或更新版本及 setuptools。Windows 便携包另需 x64 Python、Tk 和 PyInstaller。以下是本轮 Windows 实测环境。
 
 ```sh
 python -m pip install setuptools==84.2.1
-python -I -X utf8 -B scripts/trial_release.py build ../candidate-python --local-candidate 1.1.0
+python -I -X utf8 -B scripts/trial_release.py build ../candidate-python --local-candidate 1.1.1
 ```
 
 ```powershell
 python -m pip install setuptools==84.2.1 pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.11 mcp==2.3.0 PyYAML==6.0.3
-python -I -X utf8 -B scripts/trial_release.py build ../candidate-windows --local-candidate 1.1.0 --windows
+python -I -X utf8 -B scripts/trial_release.py build ../candidate-windows --local-candidate 1.1.1 --windows
 ```
 
-脚本从 Git 提交提取打包输入，输出源码包、wheel、build.json 和 SHA256SUMS.txt，打印本次清单摘要。Windows 模式还从同次 wheel 生成包含桌面、标准 MCP 和离线说明的 `lingshu-1.1.0-windows-x64.zip`，自检并核对服务版本。对自己刚构建的可信包，在同一个 Python 和 PyInstaller 环境中运行 `python -X utf8 -B -m scripts.v4_bundle_check ../candidate-windows/lingshu-1.1.0-windows-x64.zip`。它核对必需文件及全部工作台资源，只把两个指定程序写入临时目录，检查入口、所有内置模块名，并将随包的项目模块和本次源码编译结果逐一比对。它会解析 Python 内部归档，不能用来检查来历不明的程序。在单独目录执行 `python -I -X utf8 -B scripts/stage_dsh_npm.py ../candidate-windows/lingshu_memory-1.1.0-py3-none-any.whl ../candidate-npm` 可准备保留的 DSH 兼容包，禁止混用旧轮子。将本次摘要另行留存，核对新包时换用新目录和新摘要。构建不生成历史中文指南，不上传，不签名，不保证逐字节复现历史程序。`build.json` 的 `commit` 对应工程源码，`channel=local` 仅表示构建目标。另从可信交接渠道取得本次 `SHA256SUMS.txt` 的 SHA-256，用 `python -I -X utf8 -B scripts/trial_release.py verify ../candidate-windows --manifest-sha256 <实际摘要>` 核对整套下载。
+脚本从 Git 提交提取打包输入，输出源码包、wheel、build.json 和 SHA256SUMS.txt，打印本次清单摘要。Windows 模式还从同次 wheel 生成包含桌面、标准 MCP 和离线说明的 `lingshu-1.1.1-windows-x64.zip`，自检并核对服务版本。对自己刚构建的可信包，在同一个 Python 和 PyInstaller 环境中运行 `python -X utf8 -B -m scripts.v4_bundle_check ../candidate-windows/lingshu-1.1.1-windows-x64.zip`。它核对必需文件及全部工作台资源，只把两个指定程序写入临时目录，检查入口、所有内置模块名，并将随包的项目模块和本次源码编译结果逐一比对。它会解析 Python 内部归档，不能用来检查来历不明的程序。在单独目录执行 `python -I -X utf8 -B scripts/stage_dsh_npm.py ../candidate-windows/lingshu_memory-1.1.1-py3-none-any.whl ../candidate-npm` 可准备保留的 DSH 兼容包，禁止混用旧轮子。将本次摘要另行留存，核对新包时换用新目录和新摘要。构建不生成历史中文指南，不上传，不签名，不保证逐字节复现历史程序。`build.json` 的 `commit` 对应工程源码，`channel=local` 仅表示构建目标。另从可信交接渠道取得本次 `SHA256SUMS.txt` 的 SHA-256，用 `python -I -X utf8 -B scripts/trial_release.py verify ../candidate-windows --manifest-sha256 <实际摘要>` 核对整套下载。
 
 压缩包的构建核对和启动时的目录检查范围不同。前者能发现同版错包，即使有人重算了文件清单。后者用于发现漏解压、覆盖残留、重定向或配对错误。本机清单不提供来源证明。验证独立下载请先用上一段的清单摘要。
 
 ## 本次草稿的独立联验程序
 
-以下步骤只面向维护者，适用于[工程 PR #309](https://github.com/FuRongJun-1999/dsh-lingshu-memory/pull/309) 的 1.1.0 试用版。公开的 1.0.10 pack-3 未更新。交付构建在写清单前检查 GUI 和 MCP 的冻结入口。程序保留只读的资源和内存练习自检。所有模拟点击、确认和临时写库联验只由单独构建的测试程序执行。该程序不能放进交付目录、安装包、发布素材或普通用户的接入配置。
+以下步骤只面向维护者，适用于 1.1.1 试用版。公开的 1.0.10 pack-3 未更新。交付构建在写清单前检查 GUI 和 MCP 的冻结入口。程序保留只读的资源和内存练习自检。所有模拟点击、确认和临时写库联验只由单独构建的测试程序执行。该程序不能放进交付目录、安装包、发布素材或普通用户的接入配置。
 
 在独立 Windows 构建环境中，先核对本轮 ZIP 和对应检出。用新的空目录解压。以下 PowerShell 示例假设解压目录位于 `../unpacked`，验收程序放在同级的 `../validation`。测试进程还要具备 Playwright、Chromium、MCP 和 PyInstaller。单独构建程序与交付件必须来自同一份源码。
 
 ```powershell
-$bundle = (Resolve-Path ../unpacked/lingshu-1.1.0-windows-x64).Path
+$bundle = (Resolve-Path ../unpacked/lingshu-1.1.1-windows-x64).Path
 python -B -X utf8 -m scripts.v4_qa_build $bundle ../validation
 $env:LINGSHU_QA_DRIVER = (Resolve-Path ../validation/lingshu-qa/lingshu-qa.exe).Path
 python -B -X utf8 -m scripts.v4_installed $bundle

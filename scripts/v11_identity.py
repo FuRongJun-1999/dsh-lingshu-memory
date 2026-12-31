@@ -24,7 +24,7 @@ def identities(opts):
                     content="隔离测试",
                     variant=variant,
                 )
-                assert failure["reason"] == "host_chat" and failure["hint"], failure
+                assert failure["reason"] == "host_chat" and "原来的记忆已保留" in failure["hint"], failure
             assert (
                 not owner.dashboard()["pending"]
                 and not owner.dashboard()["conversations"]
@@ -35,7 +35,7 @@ def identities(opts):
                 row = call("identity")
                 assert (
                     first["chat_code"] == row["chat_code"]
-                    and not row["new_conversation"]
+                    and not row["new_conversation"] and "已接回原聊天" in row["hint"]
                 )
                 assert "conversation" not in row
                 with catalog(owner.store) as db:

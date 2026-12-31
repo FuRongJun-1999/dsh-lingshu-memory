@@ -128,6 +128,8 @@ def verify_codex(tmp, exe, pg, owner, b, chat, ids):
                 and status["chat_code"] != chat
                 and status["mode"] == "full"
             )
+            identified = call(tid, "identity", scene="面向普通用户只读审阅")
+            assert identified["work_role"]["role"] == "普通使用者"
             found = call(tid, "recall", query="蓝色蜡笔", cross=True)
             assert {x["id"] for x in found["items"]} == ids
             assert not call(tid, "recall", query="私人标尺", cross=True)["items"]
@@ -146,10 +148,10 @@ def verify_codex(tmp, exe, pg, owner, b, chat, ids):
             )
         switch(pg, owner.store.scope.owner, name)
         with application(tmp, exe, host) as (invoke, messages):
-            assert (
-                call(current(tmp, invoke, tid), "memory_status")["chat_code"]
-                == status["chat_code"]
-            )
+            resumed = call(current(tmp, invoke, tid), "memory_status")
+            assert resumed["chat_code"] == status["chat_code"]
+            assert resumed["work_role"] == identified["work_role"]
+            assert {x["id"] for x in call(tid, "recall", query="蓝色蜡笔", cross=True)["items"]} == ids
         print(
             "PASS Codex distinct work identity; cross-work allowed, private excluded; stale thread denied and restored"
         )
@@ -182,12 +184,12 @@ def run(opts, exe):
                 page,
                 host,
                 [
-                    ("identity", {}),
+                    ("identity", {"scene": "编写代码"}),
                     (
                         "remember",
                         dict(title="题甲", content="蓝色蜡笔甲", matter="插图"),
                     ),
-                    ("identity", {}),
+                    ("identity", {"scene": "编写代码"}),
                     (
                         "remember",
                         dict(title="题乙", content="蓝色蜡笔乙", matter="图版"),
@@ -206,6 +208,7 @@ def run(opts, exe):
                 and private["status"] == "saved"
             )
             assert all(x["status"] == "saved" for x in (saved, other))
+            assert first["work_role"]["role"] == again["work_role"]["role"] == "开发者"
             chat = first["chat_code"]
             observe_page(page, host)
         assert len(owner.dashboard()["conversations"]) == 1
@@ -260,6 +263,7 @@ def run(opts, exe):
             assert (
                 result["chat_code"] == chat and held["items"][0]["id"] == private["id"]
             )
+            assert result["work_role"] == first["work_role"]
             confirmed(owner, "edit", prompt=CHANGED)
             changed, notes = ask(
                 page,
@@ -269,6 +273,11 @@ def run(opts, exe):
                 expect_prompt=CHANGED,
             )
             assert changed["chat_code"] == chat and len(notes["items"]) == 2
+            assert changed["work_role"] == first["work_role"]
+            assert {x["id"] for x in notes["items"]} == {saved["id"], other["id"]}
+            after, = ask(page, host, [("recall", {"kind":"history", "target":saved["id"]})],
+                         "核对原作者", expect_prompt=CHANGED)
+            assert after["revisions"][0]["author"] == chat
             (fresh,) = ask(
                 page,
                 host,

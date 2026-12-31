@@ -29,6 +29,16 @@ SCHEMA = (
 )
 
 
+def _validate_changes(store, previous, changes):
+    """功能名：在单人格写入出口复查保护。适用条件：通过原件及预期版本校验后的同锁提交。
+    子功能：覆盖直接订正、归档及自动整理。不适用条件：不读取其他实例或决定是否批准。
+    """
+    from .revisions import Versions
+    from ..kernel.protection import enforce
+    with catalog(store) as db:
+        enforce(Versions.read(db), previous, changes)
+
+
 def open_clean(
     directory: str | Path, *, create: bool = False, allow_legacy: bool = False
 ) -> FileStore:
@@ -55,7 +65,8 @@ def open_clean(
         check(isinstance(data, dict) and isinstance(data.get("scope"), dict), "scope")
         check(data["scope"].get("project") == PROJECT, "migration_required")
         scope = Scope(PROJECT, data["scope"].get("owner"))
-    store = FileStore(root, scope, create=create, logical_limit=64 * 1024 * 1024)
+    store = FileStore(root, scope, create=create, logical_limit=64 * 1024 * 1024,
+                      validate_changes=_validate_changes)
     with store.lock, _database(root, scope, writing=create, initial=create) as db:
         check(not os.path.lexists(root / ".lingshu-restore"), "history_changed")
         if create:

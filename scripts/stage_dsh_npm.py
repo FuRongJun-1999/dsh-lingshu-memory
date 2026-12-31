@@ -14,6 +14,38 @@ SOURCE = ROOT / "scripts/dsh_npm"
 PIN = "__WHEEL_SHA256__"
 
 
+def portable(wheel, version, manifest, items):
+    """功能名：随离线候选携带已核对的 Windows 程序。适用条件：同次构建的 ZIP 和 wheel。
+    子功能：复查发行清单、版本、路径、内容与适配器，写入独立摘要。不适用条件：不下载、不发布或签名，不推定外部压缩包可信。
+    """
+    path = wheel.with_name(f"lingshu-{version}-windows-x64.zip")
+    if not path.exists():
+        # 仅供非 Windows 已有授权的开发核对，不能作为 Windows 上架候选。
+        return "null"
+    raw = path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    listing = (path.parent / "SHA256SUMS.txt").read_text("utf-8-sig").splitlines()
+    prefix = path.stem + "/"
+    if [line for line in listing if line.endswith("  " + path.name)] != [digest + "  " + path.name]:
+        raise ValueError("windows digest")
+    with zipfile.ZipFile(BytesIO(raw)) as z:
+        key = "_internal/bundle.json"
+        record = z.read(prefix + key)
+        meta = json.loads(record)
+        files = meta["files"]
+        if (meta["version"] != version or sorted(z.namelist()) != sorted(prefix + name for name in [key, *files])
+                or any("\\" in name or ":" in name or set(name.split("/")) & {"", ".", ".."}
+                       or hashlib.sha256(z.read(prefix + name)).hexdigest() != pin for name, pin in files.items())
+                or not {"灵枢.exe", "lingshu-mcp.exe"} <= files.keys()
+                or z.read(prefix + "_internal/lingshu/adapters/dsh_chat.mjs")
+                != (ROOT / "lingshu/adapters/dsh_chat.mjs").read_bytes()):
+            raise ValueError("windows mismatch")
+    items[path.name] = raw
+    manifest["files"].append(path.name)
+    items["package.json"] = (json.dumps(manifest, ensure_ascii=False, indent=2)+"\n").encode("utf8")
+    return json.dumps(dict(zip=digest, record=hashlib.sha256(record).hexdigest()))
+
+
 def stage(wheel: Path, output: Path):
     """功能名：组装与 Python 核心同版本的 npm 候选。
     适用条件：可信构建输出、仓库完整、新建目标。
@@ -26,6 +58,14 @@ def stage(wheel: Path, output: Path):
         "version"
     ]
     name = f"lingshu_memory-{version}-py3-none-any.whl"
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text("utf8"))["tool"]["setuptools"]
+    required = set(json.loads((ROOT / "scripts/windows_policy.json").read_text("utf8"))["python_files"])
+    for package, files in config["package-data"].items():
+        required.update(package.replace(".", "/") + "/" + x for x in files)
+    required.add("framework/__init__.py")
+    required.update(x.replace(".", "/")+".py" for x in config["py-modules"])
+    meta_paths = {f"lingshu_memory-{version}.dist-info/{x}" for x in
+                  ("METADATA", "WHEEL", "RECORD", "entry_points.txt", "top_level.txt", "licenses/LICENSE")}
     if (
         wheel.name != name
         or manifest["version"] != version
@@ -35,6 +75,9 @@ def stage(wheel: Path, output: Path):
     data = wheel.read_bytes()
     checksum = hashlib.sha256(data).hexdigest()
     with zipfile.ZipFile(BytesIO(data)) as archive:
+        if (sorted(archive.namelist()) != sorted(required | meta_paths)
+                or any(archive.read(k) != (ROOT / k).read_bytes() for k in required)):
+            raise ValueError("wrong artifact contents")
         meta = BytesParser().parsebytes(
             archive.read(f"lingshu_memory-{version}.dist-info/METADATA")
         )
@@ -55,6 +98,7 @@ def stage(wheel: Path, output: Path):
             "lingshu/adapters/dsh_diary.mjs",
             "lingshu/adapters/dsh_history.mjs",
             "lingshu/adapters/dsh_host.mjs",
+            "lingshu/adapters/dsh_chat.mjs",
         ):
             if archive.read(path) != (ROOT / path).read_bytes():
                 raise ValueError("bridge")
@@ -63,8 +107,10 @@ def stage(wheel: Path, output: Path):
         name: data,
         "LICENSE": (ROOT / "LICENSE").read_bytes(),
     }
+    program = portable(wheel, version, manifest, items)
     for file in (
         "index.mjs",
+        "portable.mjs",
         "bridge.mjs",
         "cli.mjs",
         "runtime.py",
@@ -74,7 +120,13 @@ def stage(wheel: Path, output: Path):
         source = (SOURCE / file).read_text("utf8")
         if source.count(PIN) != int(file in ("bridge.mjs", "runtime.py", "README.md")):
             raise ValueError("pin")
-        items[file] = source.replace(PIN, checksum).encode("utf8")
+        if source.count("__PROGRAM_PINS__") != int(file == "portable.mjs"):
+            raise ValueError("portable pin")
+        items[file] = source.replace(PIN, checksum).replace("__PROGRAM_PINS__", program).encode("utf8")
+    if (set(items) != set(manifest["files"]) | {"package.json", "README.md", "LICENSE"}
+            or not items["README.md"].decode().startswith("# 灵枢记忆 " + version + " ")
+            or f"/tag/v{version})".encode() not in items["README.md"]):
+        raise ValueError("npm files or guide mismatch")
     output.mkdir()
     for file, content in items.items():
         (output / file).write_bytes(content)

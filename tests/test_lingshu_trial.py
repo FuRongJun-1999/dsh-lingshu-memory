@@ -83,7 +83,7 @@ class TrialTests(unittest.TestCase):
 
     def test_desktop_packaging_and_resource_scopes_are_exact(self):
         meta = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))
-        self.assertEqual(meta["project"]["version"],"1.1.0")
+        self.assertEqual(meta["project"]["version"],"1.1.1")
         self.assertEqual(
             meta["project"]["gui-scripts"]["lingshu-desktop"], "lingshu.desktop:main"
         )
@@ -107,6 +107,7 @@ class TrialTests(unittest.TestCase):
                 "framework.scalars",
                 "framework.attestation",
                 "framework.evidence_delivery",
+                "framework.protection_flags",
             },
         )
         self.assertNotIn("data-files", dist)

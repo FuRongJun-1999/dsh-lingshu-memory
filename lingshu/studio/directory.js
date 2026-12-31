@@ -24,6 +24,7 @@ function status(link) {
   if (link.conflict) return '人格冲突';
   if (link.waiting) return '等待新聊天';
   if (link.uncertain || link.unknown) return '人格未核实';
+  if (link.responded) return link.delivered?'已连接 · 人格已交付':'已连接 · 已核对状态';
   if (link.delivered) return link.called?'已调用 · 人格已交付':'人格已交付';
   if (link.called) return '已调用 · 等待新版人格';
   if (link.tools) return '工具已接入';
@@ -41,7 +42,8 @@ function row(item, current, duplicate) {
     <div><b>${h(item.name)}${duplicate?' · '+h(item.id.slice(-6)):''}</b>
     <small>${current?'当前工作台 · ':''}${h(item.origin==='原实例'?'初始人格':item.origin==='创建'?'新建':item.origin)}</small></div></div></td>
     <td data-label="连接的助手">${h(hosts||'尚未连接')}</td>
-    <td data-label="记忆归属">独立私有库</td>
+    <td data-label="记忆归属">独立私有库
+    <small class="pr-chat-code">当前身份 · ${h(item.recent_roles?.map(x=>x.role+'（'+x.chat+'）').join('、')||'等待聊天')}</small></td>
     <td data-label="状态"><span class="pm-status">${state}</span></td>
     <td><div class="pr-actions">${item.confirmed?'<button class="btn primary" data-pm="chat">打开新聊天</button>':''}<button class="btn" data-pm="info">查看</button>
     ${current?'<button class="btn" data-action="view" data-id="connect">连接助手</button>':'<button class="btn" data-pm="open">打开工作台</button>'}</div></td></tr>`;
@@ -104,8 +106,6 @@ export async function mountDirectory(root, request, active, load) {
     } catch(e) {say(messages[e.code]||'暂时无法更新列表，稍后会自动重试。');}
     finally {if(active()) setTimeout(refresh,2800);}
   }
-  watchSources(root,request,active,load);
-  await refresh();
 
   /** 功能名：预览一份新的人格。适用条件：原稿来自默认或持有人选择的本机文本。
    * 子功能：初次命名时同步默认身份，手改后保留全文，变更使旧确认失效。不适用条件：不执行文件里的指令。 */
@@ -218,4 +218,7 @@ export async function mountDirectory(root, request, active, load) {
     } catch(error) {say(messages[error.code]||'未能完成这次操作。请核对所选人格和备份。');}
     finally {pending=false;button.disabled=false;}
   });
+  // 列表较慢时顶部按钮也可以使用。refresh 只接受同一操作序号的响应。
+  watchSources(root,request,active,load);
+  await refresh();
 }

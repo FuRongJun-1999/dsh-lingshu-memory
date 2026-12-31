@@ -225,6 +225,11 @@ class Revision:
         self.b.preview.extend(
             [n.title, n.body, "所属事项 · " + self.d.path(self.before[i]["matter"])]
         )
+        source = "直接观察" if n.origin == "observed" else "直接陈述"
+        self.b.preview.extend([
+            f"来源 · {source}，{n.occurred.astimezone():%Y-%m-%d %H:%M}",
+            "核对依据是上面的原文，没有附加引用。当前未登记反证或争议。",
+        ])
         describe(self.d, linked)
         if linked or self_pins(self.d, {i}):
             self.b.preview.append("已有引用仍指向原版本，请逐项复查。")

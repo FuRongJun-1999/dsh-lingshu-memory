@@ -45,6 +45,7 @@ class Safeguards(unittest.TestCase):
         self.assertEqual(channel("1.0.6.dev13", None), "development")
         self.assertEqual(channel("1.0.6", "1.0.6"), "local")
         self.assertEqual(channel("1.1.0", "1.1.0"), "local")
+        self.assertEqual(channel("1.1.1", "1.1.1"), "local")
         for value, request in (
             ("1.0.6", None),
             ("1.0.6", "1.0.5"),
@@ -53,7 +54,7 @@ class Safeguards(unittest.TestCase):
             ("1.0.6rc1", "1.0.6rc1"),
             ("1.1.0", None),
             ("1.1.0", "1.0.10"),
-            ("1.1.1", "1.1.1"),
+            ("1.1.2", "1.1.2"),
             ("1.2.0", "1.2.0"),
         ):
             with (
@@ -70,10 +71,13 @@ class Safeguards(unittest.TestCase):
         """
         config = {
             "project": {"version": "1.0.6"},
-            "tool": {"setuptools": {"py-modules": ["framework.shared"]}},
+            "tool": {"setuptools": {"py-modules": ["framework.shared"],
+                                    "package-data": {"lingshu.adapters": ["dsh_host.mjs"]}}},
         }
         with TemporaryDirectory() as folder:
             root = Path(folder)
+            (root / "scripts").mkdir()
+            (root / "scripts/windows_policy.json").write_text('{"python_files":["lingshu/__init__.py"]}', "utf8")
             shared = "framework/shared.py"
             host = "lingshu/adapters/dsh_host.mjs"
             files = [shared, "framework/__init__.py", "lingshu/__init__.py", host]
@@ -102,7 +106,7 @@ class Safeguards(unittest.TestCase):
                     for name in files:
                         if mode != "missing" or name != host:
                             output.write(root / name, name)
-                    for leaf in ("METADATA", "WHEEL", "RECORD"):
+                    for leaf in ("METADATA", "WHEEL", "RECORD", "entry_points.txt", "top_level.txt", "licenses/LICENSE"):
                         if mode == "no-record" and leaf == "RECORD":
                             continue
                         if mode == "duplicate" and leaf == "WHEEL":
@@ -120,6 +124,11 @@ class Safeguards(unittest.TestCase):
                 with tarfile.open(
                     out / "lingshu_memory-1.0.6.tar.gz", "x:gz"
                 ) as output:
+                    for leaf in ("PKG-INFO", "setup.cfg", "lingshu_memory.egg-info/PKG-INFO",
+                                 "lingshu_memory.egg-info/SOURCES.txt", "lingshu_memory.egg-info/dependency_links.txt",
+                                 "lingshu_memory.egg-info/entry_points.txt", "lingshu_memory.egg-info/requires.txt",
+                                 "lingshu_memory.egg-info/top_level.txt"):
+                        output.addfile(tarfile.TarInfo("lingshu_memory-1.0.6/" + leaf))
                     for name in files + docs:
                         if mode == "docs" and name == "LICENSE":
                             continue

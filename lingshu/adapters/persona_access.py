@@ -38,6 +38,7 @@ class Link(LinkState):
             uncertain=scan.uncertain,
             tools=bool(seen.get("tools")),
             called=bool(seen.get("called")),
+            responded=self.responded(),
             delivered=bool(version and version == seen.get("version") and not conflict),
             verified=False,
         )

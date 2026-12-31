@@ -88,7 +88,8 @@ def portable(root: Path, wheel: Path, out: Path, tag: str) -> None:
     stage = root / "stage"
     with zipfile.ZipFile(wheel) as z:
         z.extractall(stage)
-    for name in ("scripts/windows_trial.py", "scripts/v4_windows.py", "docs/V4_TRIAL.md",
+    for name in ("scripts/windows_trial.py", "scripts/v4_windows.py", "scripts/windows_policy.json",
+                 "scripts/restore_windows.ps1", "docs/V4_TRIAL.md",
                  "pyproject.toml", "LICENSE"):
         target = stage / name
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -120,13 +121,13 @@ def channel(version_id: str, requested: str | None) -> str:
     子功能：只允许 1.0 系列，正式格式须与显式候选号逐字相同。
     不适用条件：不更改包版本，也不提供生产放行或发布权限。
     """
-    base = r"(?:1\.0\.(?:0|[1-9][0-9]*)|1\.1\.0)"
+    base = r"(?:1\.0\.(?:0|[1-9][0-9]*)|1\.1\.[01])"
     if requested is None and re.fullmatch(base + r"\.dev(?:0|[1-9][0-9]*)", version_id):
         return "development"
     if requested == version_id and re.fullmatch(base, version_id):
         return "local"
     raise ValueError(
-        "开发构建需要允许版本的 .devN 后缀，本机版须用 --local-candidate 指定一致的 1.0.x 或 1.1.0"
+        "开发构建需要允许版本的 .devN 后缀，本机版须用 --local-candidate 指定一致的 1.0.x、1.1.0 或 1.1.1"
     )
 
 
@@ -147,6 +148,12 @@ def check_packages(root: Path, artifacts: Path, config: dict) -> Path:
         for path in (root / "lingshu").rglob("*")
         if path.is_file()
     }
+    policy = json.loads((root / "scripts/windows_policy.json").read_text("utf8"))
+    expected = set(policy["python_files"])
+    for package, paths in config["tool"]["setuptools"]["package-data"].items():
+        expected.update(package.replace(".", "/") + "/" + leaf for leaf in paths)
+    if required != expected:
+        raise ValueError("产品源码或资源与审定目录不一致")
     modules = config["tool"]["setuptools"]["py-modules"]
     required.add("framework/__init__.py")
     required.update(name.replace(".", "/") + ".py" for name in modules)
@@ -166,7 +173,7 @@ def check_packages(root: Path, artifacts: Path, config: dict) -> Path:
             "top_level.txt",
             "licenses/LICENSE",
         }
-        if not {"METADATA", "WHEEL", "RECORD"} <= meta or not meta <= allowed_meta:
+        if meta != allowed_meta:
             raise ValueError("wheel 元数据缺件或多件")
         names = [n for n in all_names if not n.startswith(meta_prefix)]
         if sorted(names) != sorted(required) or any(
@@ -174,6 +181,11 @@ def check_packages(root: Path, artifacts: Path, config: dict) -> Path:
         ):
             raise ValueError("wheel 缺件、多件或与源码不一致")
     originals = required | {"pyproject.toml", "LICENSE", "README.md"}
+    generated = {"PKG-INFO", "setup.cfg"} | {
+        "lingshu_memory.egg-info/" + leaf for leaf in (
+            "PKG-INFO", "SOURCES.txt", "dependency_links.txt", "entry_points.txt", "requires.txt", "top_level.txt"
+        )
+    }
     with tarfile.open(source, "r:gz") as bundle:
         seen = set()
         for item in bundle:
@@ -193,19 +205,9 @@ def check_packages(root: Path, artifacts: Path, config: dict) -> Path:
                 data = bundle.extractfile(item)
                 if data is None or data.read() != (root / name).read_bytes():
                     raise ValueError("源码包内容不一致")
-            elif name not in {"PKG-INFO", "setup.cfg"} and name not in {
-                "lingshu_memory.egg-info/" + leaf
-                for leaf in (
-                    "PKG-INFO",
-                    "SOURCES.txt",
-                    "dependency_links.txt",
-                    "entry_points.txt",
-                    "requires.txt",
-                    "top_level.txt",
-                )
-            }:
+            elif name not in generated:
                 raise ValueError("源码包多件")
-        if not originals <= seen:
+        if seen != originals | generated:
             raise ValueError("源码包缺件")
     return wheel
 
@@ -257,6 +259,8 @@ def build(destination: Path, windows: bool, requested: str | None = None) -> str
                 "scripts/dsh_npm/package.json",
                 "scripts/windows_trial.py",
                 "scripts/v4_windows.py",
+                "scripts/windows_policy.json",
+                "scripts/restore_windows.ps1",
                 "docs/V4_TRIAL.md",
             ],
             cwd=ROOT,

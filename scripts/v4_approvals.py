@@ -80,6 +80,19 @@ def check_lifecycle(page, host, who):
     stop = len(reads)
     page.wait_for_timeout(1900)
     assert len(reads) == stop
+    output = page.locator("[data-paused-content]")
+    for tab, marker in (("pending", "只等人来处理"), ("profile", "当前人格"), ("records", "只读")):
+        page.locator(f"[data-tab={tab}]").click()
+        expect(output).to_contain_text(marker)
+    page.locator("[data-tab=pending]").click()
+    expect(output.locator("summary")).to_have_text("切回窗口")
+    output.locator("summary").click()
+    expect(output).to_contain_text("只等人来处理")
+    expect(page.locator("[data-action=pause]")).to_have_text("恢复记忆")
+    page.locator("[data-tab=links]").click()
+    expect(output).to_contain_text("Codex")
+    expect(page.locator("main [data-v4=accept], main [data-v4=edit], main [data-v4=many]")).to_have_count(0)
+    assert len(reads) == stop
     host.configure(False, names, version+1)
     assert host.local("pending", {}) == {"count": 1}
     print("PASS simulated hidden tab quiet, visible resync, pause stops reads, no implicit approval", flush=True)
@@ -234,8 +247,8 @@ def exercise(browser, folder, width, bundle, output):
         visit("library")
         expect(records).to_have_count(2)
         expect(records.locator(":scope > .tag")).to_have_text(["已保存 · 待核实"]*2)
-        expect(records.filter(has_text="集合地点").locator(".v4-belongs .tag")).to_have_text("工作范围")
-        expect(records.filter(has_text="集合提醒").locator(".v4-belongs .tag")).to_have_text("人格共同")
+        expect(records.filter(has_text="集合地点").locator(".v4-belongs .tag")).to_have_text(["重要知识", "工作范围"])
+        expect(records.filter(has_text="集合提醒").locator(".v4-belongs .tag")).to_have_text(["重要知识", "人格共同"])
         check("saved")
         for title in ("集合地点", "集合提醒"):
             records.filter(has_text=title).click()

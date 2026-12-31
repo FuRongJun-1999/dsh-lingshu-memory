@@ -20,7 +20,7 @@ from .studio.managed import ManagedStudio
 from .studio.server import Studio
 
 ASSETS = Path(__file__).resolve().parent / "adapters"
-HOST_VERSIONS = ("0.2.2-rc.5", "0.3.0-rc.5", "0.4.0-rc.1", "0.4.1-alpha.1")
+HOST_VERSIONS = ("0.2.2-rc.5", "0.3.0-rc.2", "0.3.0-rc.3", "0.3.0-rc.4", "0.3.0-rc.5", "0.4.0-rc.1", "0.4.0-rc.2", "0.4.1-alpha.1")
 HELP = {
     "version": "这套 DSH 的插件尚未适配。已核对的版本为 " + "、".join(HOST_VERSIONS) + "。日常使用请从灵枢点「连接 DSH」。",
     "node": "未找到 Node，请检查当前解释器进程的 PATH。",
