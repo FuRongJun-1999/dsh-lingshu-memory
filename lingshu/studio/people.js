@@ -121,9 +121,11 @@ export async function mountPeople(root,request,notice,active,initial){
       <button type="button" class="btn" data-pc-dismiss>取消</button></div></form><section data-pc-review></section>`;
     box.scrollIntoView({block:'nearest'});
     const form=box.querySelector('form'), review=find('review');
-    form.oninput=()=>{review.innerHTML='';};
+    let generation=0;
+    form.oninput=()=>{generation++;review.innerHTML='';};
     form.onsubmit=async event=>{
       event.preventDefault();
+      const submitted=generation;
       const params=Object.fromEntries(new FormData(form));
       if(id)Object.assign(params,{operation:'assign_contact',basis:[id],name});
       else Object.assign(params,{target:source.id,version:source.id});
