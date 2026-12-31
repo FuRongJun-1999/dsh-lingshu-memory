@@ -113,3 +113,11 @@
 - 实测　原包 SHA-256 为 `02f009efa048aeda12fef7d574a4844e550cd1a847fc2a90d0c31b9a2dc397ed`。首轮断言将批次收据误当数量，改为核对条数和原收据，重跑两端通过。
 - 边界　仅临时副本，未启动旧版服务。安装不等于导入。持有人明确选定副本是独立步骤，未授予真实资料迁入权。
 - T8.1 通过　3 份中 1 份获准，保护与未知归属共 2 份暂缓。原件字节未变，重复应用 0 条。单独选定后两端查到 1 人，转述未验证，无正式关系。
+
+### T8.2
+
+- 实现　从工程 [10a14128](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/10a141286995f711e9861a5e5c7158c75ac6396d) 的干净工作树构建。Windows x64 构建号 `1993f9012484`。外部验收驱动和回环插件包单独保存。
+- 命令　`python -I -X utf8 -B scripts/trial_release.py build OUT --local-candidate 1.1.2 --windows`。下文脚本均在工程目录用 `python -X utf8 -B -m scripts.模块名` 运行，保留 CUDA 屏蔽和断言。`v4_bundle_check ZIP`、`v4_installed BUNDLE`、`v4_s_first ZIP NODE DSH CODEX`、`v4_s_artifacts ZIP TGZ`。BUNDLE 指完整解压目录，DSH 为隔离客户端，CODEX 为 CLI 路径。
+- 实测　清单四个摘要、1,184 个解压文件、两个冻结入口和 11 个离线插件文件通过核对。Shell 无参数启动、首次自动打开工作台、批准一条合成记忆、另一端新会话读回、退出重开和新建独立人格均成功。命令行入口和独立验收驱动验证首次使用、重开及备份，整个 `v4_installed` 自动流程 15.33 秒。
+- 边界　Windows 隔离用户目录，DSH 0.4.1-alpha.1、Codex 0.177.4，自动点击，禁用剪贴板，宿主固定协议回执。无真人计时。故障样本和旧候选不分发。
+- T8.2 通过　新目录完整解压再从 Windows Shell 打开。默认人类批准，DSH、Codex 各一次点击、零次手工编辑。重启后权限和人格仍正确。

@@ -60,6 +60,30 @@ def main():
             )
             assert not work("recall", kind="people", query="小唐", cross=True)["items"]
             assert not work("recall", kind="people", cross=False)["items"]
+            # 完全访问下仍需明示跨会话和理由。自动生成的人物与原有卡都遵守这个边界。
+            for attempt in (
+                dict(part="person_info", person=shared["id"], topic="岗位核对"),
+                dict(
+                    part="experience",
+                    person=shared["id"],
+                    topic="准备物料",
+                    role="海报组",
+                ),
+            ):
+                before = owner.store.read().head
+                for absent in ({}, {"cross": True}):
+                    result = work(
+                        "remember",
+                        origin="user",
+                        basis=[public["id"]],
+                        **attempt,
+                        **absent,
+                    )
+                    assert result["status"] == "rejected", result
+                assert owner.store.read().head == before
+            print(
+                "PASS T8.6 cross-work automated contact attachments require permission and reason; original unchanged"
+            )
             changed = work(
                 "update_memory",
                 target=public["id"],

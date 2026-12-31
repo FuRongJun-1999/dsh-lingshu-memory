@@ -2,6 +2,16 @@
 
 已发布的安装包请查看[官方门户](https://github.com/FuRongJun-1999/dsh-memory)和[升级步骤](UPGRADE.md)。以下历史摘要不能用于验证新版，请按同一版本发布说明里的摘要核对。
 
+## 1.1.2 联系人自动整理试用包
+
+**[完整 Windows x64 包](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.1.2/lingshu-1.1.2-windows-x64.zip)**　[试用与备份](RELEASE_NOTES_1.1.2.md) · [逐项验收](V4_T_CHECKS.md) · [打包源码](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/10a141286995f711e9861a5e5c7158c75ac6396d) · [门户 Release](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.2)
+
+启动页和「关于灵枢」显示构建号 `1993f9012484`。ZIP 的 SHA-256 为 `88094c8c12a07a6f75c20f22f554f7aaef8cad2b8a90ea5ebb4170b13d6fefba`。Windows 版未签名。`build.json` 中的 `local` 表示本机构建。本次只分发 ZIP、wheel、源码包、构建信息和校验清单，npm 候选仅在隔离环境测试。将五个附件单独放在空目录，排除 GitHub 另外生成的仓库源码快照。在对应工程源码下执行以下命令。
+
+```powershell
+python -I -X utf8 -B scripts/trial_release.py verify ../download-1.1.2 --manifest-sha256 ecab3c9a5eee15a1e9a8bcacb11e66660fd1fcc39b23c6d264fc45225640fb5e
+```
+
 ## 1.1.1 群友试用包
 
 **[完整 Windows x64 包](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.1.1/lingshu-1.1.1-windows-x64.zip)**　[使用与退回](RELEASE_NOTES_1.1.1.md) · [逐项验收](V4_S_CHECKS.md) · [工程打包提交](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/a1771a6f5004af19c369396c552d0b2006933ff3) · [门户 Release](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.1)

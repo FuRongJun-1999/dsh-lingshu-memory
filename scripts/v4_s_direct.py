@@ -15,7 +15,7 @@ from scripts.v11_codex import application, current, responder, turn
 from scripts.v11_shell import launch
 from scripts.v4_qa import CPU_BROWSER
 from scripts.v4_s_registry import Host, NAME, serve
-from scripts.v4_s_plugins import fixture, invoke, operation
+from scripts.v4_s_plugins import START, fixture, invoke, operation
 
 
 def screen(browser,url):
@@ -86,7 +86,7 @@ def dsh(args,folder,home,url,browser,profile,alternate=False,multiple=False,regi
     place=home/("dsh-home" if alternate else ".dsh")
     initialize(ctx,place)
     if registry:
-        operation(ctx,"add","1.0.10")
+        operation(ctx,"add",START)
         manifest=ctx.directory/"package.json"
         maintained=manifest.read_bytes()
     other=None
@@ -117,8 +117,8 @@ def dsh(args,folder,home,url,browser,profile,alternate=False,multiple=False,regi
     detach(page,"DSH",title,patch,ctx.original)
     assert not (place/"cordis.patch.yml").exists()
     if registry:
-        assert manifest.read_bytes()==maintained and ctx.installed()=="1.0.10"
-        print("Original plugin declaration, explicit alternative and reversible direct link PASS",flush=True)
+        assert manifest.read_bytes()==maintained and ctx.installed()==START
+        print("Original plugin", START, "declaration, explicit alternative and reversible direct link PASS",flush=True)
     if other:
         assert other.read_bytes()==sibling.original
     print(ctx.version,label,"multi" if multiple else "single","Shell, 1 click, response, disconnect PASS",flush=True)
