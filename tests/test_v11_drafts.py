@@ -161,3 +161,39 @@ class DraftTests(unittest.TestCase):
                 self.send("update_memory", **dict(self.update, changes=patch))
         self.assertEqual(self.owner.pending("")["pending"][0]["stamp"], self.stamp)
         self.assertEqual(self.owner.pending()["count"], 1)
+
+    def test_change_area_transaction(self):
+        """功能名：范围变更的原子性。适用条件：已知原申请与版本，切换权限后纠正位置。
+        子功能：中断、两次换号、旧号查询、历史原摘要与过期审批。不适用条件：不自动授予可见性。
+        """
+        self.owner.switch("full",0)
+        patching = dict(self.update,changes={"area":"session","matter":"工作表"},request_id="narrow")
+        with patch("lingshu.persona._audit",side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                self.send("update_memory",**patching)
+        self.owner = Persona(open_instance(self.root))
+        card, = self.owner.pending("")["pending"]
+        self.assertEqual((card["id"],card["stamp"]),(self.id,self.stamp))
+        self.assertNotIn("history",card)
+        moved = self.send("update_memory",**patching)
+        self.assertNotEqual(moved["id"],self.id)
+        self.assertEqual(moved,self.send("update_memory",**patching))
+        moved2 = self.send("update_memory",target=moved["id"],operation="draft",version=moved["version"],
+                           changes={"area":"work","reason":"由持有人核对共享范围","matter":"读书会"})
+        self.assertEqual(moved2["number"],3)
+        for address in [self.id,moved["id"],moved2["id"]]:
+            receipt = self.send("memory_status",receipt=address,include_draft=True)["receipt"]
+            self.assertEqual(receipt["id"],moved2["id"])
+            self.assertEqual(receipt["history"][0]["version"],self.stamp)
+            self.assertEqual(receipt["history"][1]["version"],moved["version"])
+            self.assertEqual(receipt["draft"]["area"],"work")
+        self.assertEqual(self.owner.pending()["count"],1)
+        with self.assertRaisesRegex(Rejected,"not_pending"):
+            self.send("forget",target=self.id,pending_only=True)
+        with self.assertRaisesRegex(Rejected,"stale_snapshot"):
+            self.owner.decide(self.id,self.stamp,True)
+        self.assertEqual(self.owner.decide(moved2["id"],moved2["version"],True)["status"],"saved")
+        self.assertEqual(self.send("memory_status",receipt=self.id)["receipt"]["status"],"saved")
+        record, = self.owner.dashboard()["records"]
+        self.assertEqual(record["area"],"work")
+        self.assertEqual(record["matter_name"],"读书会")

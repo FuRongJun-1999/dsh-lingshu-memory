@@ -125,7 +125,7 @@ def _cancel_pending(db, who: Context, rid: str) -> None:
     """
     row = db.execute("SELECT state,stamp,draft,area FROM requests WHERE id=? AND sid=? AND job=?",
                      (rid, who.sid, who.job)).fetchone()
-    check(row and row[0] in ("pending", "cancelled"), "not_pending")
+    drafts.terminal(row, ("pending", "cancelled"))
     _bound_request(who, row[3], rid)
     if row[0] == "cancelled":
         return
@@ -994,6 +994,7 @@ class Persona:
                     if replay:
                         previous = loads(replay[0])
                         check(previous["signature"] == signature, "request_conflict")
+                        previous["rid"] = drafts.current(db, previous["rid"], who)
                         row = db.execute("SELECT state,stamp FROM requests WHERE id=? AND sid=? AND job=?",
                                          (previous["rid"], who.sid,who.job)).fetchone()
                         check(row and row[0] in ("pending", "saved", "rejected", "cancelled"), "integrity")
@@ -1063,7 +1064,11 @@ class Persona:
         with catalog(self.store) as db:
             action,area,old,updated,created=drafts.change(db,rid,who,data)
         _bound_request(who,area,rid)
-        check(updated.get("area")==old.get("area"),"draft_fields")
+        destination = None
+        if "area" in data["changes"] and updated["area"] != area:
+            check(action == "remember" and updated.get("part","diary") in ("diary","library","contacts","plan"),
+                  "draft_fields")
+            destination = Route(who.sid,who.job,updated["area"],who.name).identifier()
         if old.get("operation") in work_revision.OPERATIONS:
             check(old.get("items")==updated.get("items"),"draft_fields")
         if old.get("part") in work_people.PARTS or old.get("operation") in work_people.RESTORE:
@@ -1075,8 +1080,8 @@ class Persona:
         if "pieces" in updated and "pieces" not in data["changes"]:
             updated=work_progress.freeze_days(updated,datetime.fromisoformat(created))
         updated=work_progress.freeze_days(updated,now)
-        _,route,_,_,book=_package(self.engine,who,action,updated,now,rid,current=handle)
-        check(route.area==area,"draft_fields")
+        _,route,_,_,book=_package(self.engine,who,action,updated,now,destination or rid,current=handle)
+        check(route.area == (updated["area"] if destination else area),"draft_fields")
         if book.guard():
             updated["_guard"]=book.guard()
         if book.choices:
@@ -1087,12 +1092,13 @@ class Persona:
         elif old.get("_steps") and book.receipt.get("task_id"):
             updated["_steps"]=old["_steps"]
         with catalog(self.store,write=True) as db:
-            version,seq=drafts.save(db,rid,old,data["version"],created,updated,now)
+            version,seq=drafts.save(db,rid,old,data["version"],created,updated,now,destination=destination)
+            rid = destination or rid
             _audit(db,"draft_edit",canonical(dict(request=rid,version=version,number=seq)))
             if retry:
                 nonce,signature=retry
                 _audit(db,"retry."+nonce,canonical(dict(rid=rid,signature=signature)))
-        return dict(status="pending",id=rid,version=version,number=seq)
+        return self._receipt(rid,"pending",dict(operation="draft"))
 
     def _status(self, data: dict) -> dict:
         """功能名：查看开关、当前工作或单笔回执。适用条件：持有实例锁，核对工作须交回本聊天的会话值。
@@ -1129,6 +1135,7 @@ class Persona:
                     return unknown
                 rid = loads(previous[0])["rid"]
                 check(key(rid), "integrity")
+            rid = drafts.current(db,rid,who)
             if rid.startswith("growth."):
                 return dict(result, receipt=profiles.growth_receipt(db, who, rid))
             row = db.execute("SELECT state,action,area FROM requests WHERE id=? AND sid=? AND job=?",
@@ -1177,6 +1184,13 @@ class Persona:
         if state=="pending" and data.get("operation")=="draft":
             with catalog(self.store) as db:
                 detail=drafts.inspect(db,rid)
+                stored = db.execute("SELECT draft FROM requests WHERE id=?", (rid,)).fetchone()
+                choices = loads(stored[0]).get("_choices")
+                linked = drafts.moved(db,rid)
+            if choices:
+                result.update(choices=choices,hint="有多个同名事项，请持有人在这张申请上点选。仍待批准。")
+            elif linked:
+                result.update(hint="已纠正存放位置，仍待批准。只有最终版本需要批准一次。")
             result.update(version=detail["version"],number=len(detail["history"]))
         if state=="saved":
             with catalog(self.store) as db:
@@ -1508,7 +1522,7 @@ class Persona:
             return self._profile(command,data)
         if command=="draft_history" and set(data)=={"id"} and key(data["id"]):
             with catalog(self.store) as db:
-                return drafts.inspect(db,data["id"],holder=True)
+                return drafts.inspect(db,drafts.current(db,data["id"]),holder=True)
         if command == "dashboard" and not data:
             return self.dashboard()
         if command == "pending" and data.keys() <= {"since"}:

@@ -69,7 +69,7 @@ TOOLS = {
                  "想知道是否建好，用 memory_status 查原申请的 receipt，不要重复建卡。"
                  "普通记忆须传 title 和 content，diary 日记、library 知识、contacts 联系人记录、self 自我。"
                  "默认 work，临时内容用 session，长期通用内容用 common，self 属于共同记忆。"
-                 "pending 只表示待批，saved 才已保存。改错位置先用 forget 的 pending_only 取消待批。",
+                 "pending 只表示待批，saved 才已保存。改错位置用 update_memory 修订本聊天的原草稿，不要先取消。",
                  {**TEXT, "part": {"enum": ["diary", "library", "contacts", "self", "person", "plan"],
                                      "description": "计划和待办选 plan，人物卡选 person，普通知识选 library。"},
                    "name": {"type": "string", "minLength": 1, "maxLength": 48, "description": "仅人物卡，姓名或代称。"},
@@ -245,7 +245,7 @@ def description(name: str, required: list[str], *, managed=False) -> str:
                  "撤销归属变更用 undo_people 和 change_id 作为 target。以上均说明 reason。")
         text += (" 任务仅传变化字段，plan 可填 state、note、next、wait 等待条件、blocker 阻碍、数量 done 和 total 或 estimate 估计百分比。"
                  "evidence、deliverables、tests 均传现行原件编号列表。结案须有依据，必要时先由独立来源验收。可用 task_version 作为 version 防止覆盖。")
-        text += " 本聊天修订未批草稿用 operation=draft、target 申请号、memory_status 查到的 version 和 changes。只改草稿，等待原批准。常规订正用 title、content 和 target。改事项名用 operation=rename、target 和 name，说明 reason。"
+        text += " 本聊天修订未批草稿用 operation=draft、target 申请号、memory_status 查到的 version 和 changes。纠正存放位置在 changes 里传 area 和 matter，如只放到读书会用 area=work、matter=读书会。扩大可见范围加 reason。用回传的新 id 继续。仍待最终批准。常规订正用 title、content 和 target。改事项名用 operation=rename、target 和 name，说明 reason。"
         text += (" 调整事项用 reparent 与 parent（最上层传 null）、aliases、archive、restore。"
                  "移动原件用 move 和 matter，可加 items、related。合并事项用 merge_matter 和 into，拆出用 split_matter、items 和 name。"
                  "核对关联后可加 include_dependencies=true。撤销用 undo，target 为 arrangement_id。"
@@ -516,9 +516,17 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
             if str(exc) in ("draft_unchanged","draft_fields","not_pending") and params.name=="update_memory":
                 data["hint"]={
                     "draft_unchanged":"内容没有变化，旧申请仍在原处。",
-                    "draft_fields":"请用 memory_status 查原申请并加 include_draft=true，只提交要改的内容。若要换对象或范围，请取消原申请后另提。",
+                    "draft_fields":"请用 memory_status 查原申请并加 include_draft=true，只提交要改的内容。纠正存放位置请在 changes 指明 area 和 matter。扩大范围需说明 reason，不得换成其他人的原件。",
                     "not_pending":"没有找到本聊天尚可修改的申请。请核对申请回执，不要用它更改已保存的记录。"
                 }[str(exc)]
+            if str(exc) == "not_pending" and getattr(exc,"draft_state",None):
+                data["current_status"] = exc.draft_state
+                data["hint"] = {
+                    "saved": "原申请已批准保存。没有继续修改草稿。请核对已保存的原件后再决定是否订正。",
+                    "cancelled": "原申请已取消，没有新增待批或保存记忆。",
+                    "rejected": "原申请已被拒绝，未保存。不能再修改该草稿。",
+                    "publishing": "原申请正在保存。请先查回执，不要重新提交。",
+                }[exc.draft_state]
             if str(exc) == "collaboration":
                 data["hint"] = "涉及另一聊天的成果。请先核对原件，由助手说明修改原因 reason 并传 cross=true，私有内容仍不可用。"
             if str(exc)=="reason":
