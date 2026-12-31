@@ -26,6 +26,14 @@ def stage(wheel: Path, output: Path):
         "version"
     ]
     name = f"lingshu_memory-{version}-py3-none-any.whl"
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text("utf8"))["tool"]["setuptools"]
+    required = set(json.loads((ROOT / "scripts/windows_policy.json").read_text("utf8"))["python_files"])
+    for package, files in config["package-data"].items():
+        required.update(package.replace(".", "/") + "/" + x for x in files)
+    required.add("framework/__init__.py")
+    required.update(x.replace(".", "/")+".py" for x in config["py-modules"])
+    meta_paths = {f"lingshu_memory-{version}.dist-info/{x}" for x in
+                  ("METADATA", "WHEEL", "RECORD", "entry_points.txt", "top_level.txt", "licenses/LICENSE")}
     if (
         wheel.name != name
         or manifest["version"] != version
@@ -35,6 +43,9 @@ def stage(wheel: Path, output: Path):
     data = wheel.read_bytes()
     checksum = hashlib.sha256(data).hexdigest()
     with zipfile.ZipFile(BytesIO(data)) as archive:
+        if (sorted(archive.namelist()) != sorted(required | meta_paths)
+                or any(archive.read(k) != (ROOT / k).read_bytes() for k in required)):
+            raise ValueError("wrong artifact contents")
         meta = BytesParser().parsebytes(
             archive.read(f"lingshu_memory-{version}.dist-info/METADATA")
         )
@@ -55,6 +66,7 @@ def stage(wheel: Path, output: Path):
             "lingshu/adapters/dsh_diary.mjs",
             "lingshu/adapters/dsh_history.mjs",
             "lingshu/adapters/dsh_host.mjs",
+            "lingshu/adapters/dsh_chat.mjs",
         ):
             if archive.read(path) != (ROOT / path).read_bytes():
                 raise ValueError("bridge")
@@ -75,6 +87,10 @@ def stage(wheel: Path, output: Path):
         if source.count(PIN) != int(file in ("bridge.mjs", "runtime.py", "README.md")):
             raise ValueError("pin")
         items[file] = source.replace(PIN, checksum).encode("utf8")
+    if (set(items) != set(manifest["files"]) | {"package.json", "README.md", "LICENSE"}
+            or not items["README.md"].decode().startswith("# 灵枢记忆 " + version + " ")
+            or f"/tag/v{version})".encode() not in items["README.md"]):
+        raise ValueError("npm files or guide mismatch")
     output.mkdir()
     for file, content in items.items():
         (output / file).write_bytes(content)

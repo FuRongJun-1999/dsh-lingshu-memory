@@ -65,12 +65,17 @@ class ReleaseTests(unittest.TestCase):
 
         root = Path(self.enterContext(TemporaryDirectory()))
         archive = root / f"lingshu-{VERSION}-windows-x64.zip"
-        guide = (ROOT / "docs/V4_TRIAL.md").read_text("utf8").split("\n\n[工作任务树]")[0]
+        from io import BytesIO
         source = v4_windows.source_id()
-        original = {"灵枢.exe": b"gui", "lingshu-mcp.exe": b"mcp", "LICENSE.txt": (ROOT / "LICENSE").read_bytes(),
-                    "先读我.txt": guide.replace("**", "").replace("\x60", "").encode("utf-8-sig")}
-        original.update({"_internal/lingshu/studio/" + path.name: path.read_bytes()
-                         for path in (ROOT / "lingshu/studio").iterdir() if path.suffix in {".js", ".css", ".html"}})
+        library = BytesIO()
+        with ZipFile(library, "w"):
+            pass
+        original = {"灵枢.exe": b"gui", "lingshu-mcp.exe": b"mcp", **v4_windows.inputs(),
+                    "_internal/base_library.zip": library.getvalue()}
+        original["恢复完整程序.cmd"] = v4_windows.recovery_command({k: sha256(v).hexdigest() for k,v in original.items()})
+        lock = dict(v4_windows.policy(), runtime=v4_windows.digest({}), names=v4_windows.digest([]),
+                    stdlib=v4_windows.digest([]))
+        self.enterContext(patch.object(v4_windows, "policy", return_value=lock))
         checked = []
 
         def rebuild(contents):
@@ -99,13 +104,14 @@ class ReleaseTests(unittest.TestCase):
 
         with patch.object(v4_windows, "check_entry", side_effect=inspect):
             for missing in ("灵枢.exe", "lingshu-mcp.exe", "_internal/lingshu/studio/index.html",
-                            "_internal/lingshu/studio/persona.css"):
+                            "_internal/lingshu/studio/persona.css", "_internal/lingshu/adapters/dsh_chat.mjs"):
                 with self.subTest(missing=missing), self.assertRaises((ValueError, AssertionError)):
                     rebuild({k: v for k, v in original.items() if k != missing})
                     v4_bundle_check.check(archive)
-            with self.assertRaises(ValueError):
-                rebuild({**original, "_internal/extra.EXE": b"not a real executable"})
-                v4_bundle_check.check(archive)
+            for extra in ("_internal/extra.EXE", "_internal/lingshu/extra.mjs", "_internal/scripts/windows_qa.py"):
+                with self.subTest(extra=extra), self.assertRaises(ValueError):
+                    rebuild({**original, extra: b"synthetic"})
+                    v4_bundle_check.check(archive)
             for name in ("灵枢.exe", "lingshu-mcp.exe", "_internal/lingshu/studio/persona.js"):
                 with self.subTest(changed=name), self.assertRaises((ValueError, AssertionError)):
                     rebuild({**original, name: b"stale"})
@@ -126,7 +132,9 @@ class ReleaseTests(unittest.TestCase):
         from scripts import v4_windows
 
         archive, pyz = Mock(), Mock()
-        entry = compile((ROOT / "scripts/windows_trial.py").read_bytes(), "windows_trial.py", "exec",
+        self.enterContext(patch.object(v4_windows, "check_boot"))
+        self.enterContext(patch.object(v4_windows, "check_modules"))
+        entry = compile(v4_windows.frozen_entry(), "windows_trial.py", "exec",
                         dont_inherit=True, optimize=0)
         archive.extract.return_value = marshal.dumps(entry)
         archive.toc = {"windows_trial": (0, "s"), "pyi_rth_inspect": (0, "s"), "PYZ.pyz": (0, "z")}
@@ -138,7 +146,8 @@ class ReleaseTests(unittest.TestCase):
         pyz.extract.side_effect = current.__getitem__
         v4_windows.check_archive(archive)
         for module in ("scripts.driver", "windows_qa", "vendor.windows_qa", "nested.v4_qa", "tests.helpers",
-                       "pkg.test_driver", "other.V4_SAFETY_DSH", "scripts", "unittest.mock", "qa.runner"):
+                       "pkg.test_driver", "other.V4_SAFETY_DSH", "scripts", "unittest.mock", "qa.runner", "scripts/windows_qa.py",
+                       r"vendor\scripts\windows_qa.py", "v11_probe", "persona_directory", "trial_release"):
             with self.subTest(module=module), patch.dict(pyz.toc, {module: None}), self.assertRaises(ValueError):
                 v4_windows.check_archive(archive)
         with patch.dict(archive.toc, {"other": (0, "s")}), self.assertRaises(ValueError):
@@ -253,8 +262,7 @@ class ReleaseTests(unittest.TestCase):
         """
         root = Path(self.enterContext(TemporaryDirectory()))
         files = {}
-        for name in ("灵枢.exe", "lingshu-mcp.exe", "_internal/lingshu-mcp.sha256", "先读我.txt",
-                     "LICENSE.txt", "_internal/lingshu/studio/index.html", "_internal/lingshu/studio/persona.js"):
+        for name in sorted(windows_trial.REQUIRED, key=lambda x: x.endswith(".sha256")):
             file = root / name
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(files["lingshu-mcp.exe"].encode() if name.endswith(".sha256") else name.encode())
@@ -262,6 +270,7 @@ class ReleaseTests(unittest.TestCase):
         manifest = root / "_internal/bundle.json"
         info = dict(format=1, version=VERSION, schema=PROJECT, files=files)
         manifest.write_text(json.dumps(info), encoding="utf8")
+        self.enterContext(patch.object(windows_trial, "pinned", return_value=True))
         self.assertTrue(windows_trial.compatible(root))
         return root, files, manifest
 
