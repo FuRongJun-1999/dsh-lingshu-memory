@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ..kernel import Rejected
+from ..kernel.protection import flags as protection_flags
 from ..kernel.ledger import digest
 from ..kernel.model import check, key
 from .work_catalog import normalized, strings
@@ -105,6 +106,19 @@ class Organizer:
         self.book.put(series, ident, after)
         if series == "matter":
             self.d.matters[ident] = after
+
+    def check_not_protected(self, ids):
+        """功能名：阻止归档带不可遗忘标记的原件。适用条件：归档或合并事项前。
+        子功能：逐项核对成员原件的保护标记，未知或受保护即拒绝整批。
+        不适用条件：不改变不可覆盖的判断，不处理单条原件的归档入口。
+        """
+        for i in sorted(ids):
+            rows = self.d.versions.get(i, ())
+            if not rows:
+                continue
+            guard = protection_flags(self.book, [r.note.id for r in rows], watch=True)
+            check(guard is not None, "protection_unknown")
+            check(not guard["protected"], "cannot_forget")
 
     def descendants(self, target):
         """功能名：找出当前事项和全部下级。适用条件：可见单父树。
@@ -347,6 +361,10 @@ class Organizer:
         if family:
             check(self.descendants(saved["target"]) == family, "stale_snapshot")
             check(self.members(family) == set(saved["handled"]), "stale_snapshot")
+        if any(series == "matter" and old and old.get("archived")
+               and not self.book.current(series, item)["values"].get("archived")
+               for series, item, old in saved["before"]):
+            self.check_not_protected(set(saved["handled"]))
         if saved["handled"]:
             self.dependencies(set(saved["handled"]), True, bulk=True)
             check(self.signature() == saved["signature"], "stale_snapshot")
@@ -474,6 +492,8 @@ class Organizer:
                         self.node(row["parent"])
                     self.family = self.descendants(target)
                     ids = self.members(self.family)
+                    if archived:
+                        self.check_not_protected(ids)
                     self.dependencies(ids, True, bulk=True)
                     new = dict(row, archived=archived)
                     self.book.preview.append(
