@@ -1,6 +1,7 @@
 """1.1.2 逐阶段回归。真实 MCP 客户端，固定协议，不进行模型推理。"""
 
 from argparse import ArgumentParser
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import os
 from tempfile import TemporaryDirectory
@@ -574,7 +575,31 @@ def t5(owner, send):
     )
 
 
-def t6(owner, send):
+@contextmanager
+def trial_screen(url):
+    """功能名：查验完整包的图解。适用条件：独立用户目录中由 Shell 启动的工作台。
+    子功能：限定本机端口，保留页面错误。不适用条件：不读取用户浏览器、网络或真实资料。
+    """
+    from playwright.sync_api import sync_playwright
+    from scripts.v4_qa import CPU_BROWSER
+
+    assert url.startswith("http://127.0.0.1:") and url.endswith("/")
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(args=CPU_BROWSER)
+        try:
+            page = browser.new_page(viewport={"width": 1360, "height": 920}, locale="zh-CN")
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url) else r.abort())
+            page.set_default_timeout(9500)
+            page.goto(url)
+            yield page
+            assert not errors, errors
+        finally:
+            browser.close()
+
+
+def t6(owner, send, url=None):
     """功能名：双端名录与关系图验收。适用条件：合成联系人与浏览器。子功能：路径、时间、纠错与自动刷新。不适用条件：不触碰真实记录。"""
 
     def add(body, title="设计"):
@@ -583,7 +608,7 @@ def t6(owner, send):
         assert saved["status"] == "saved", saved
         return saved["id"]
 
-    with screen(owner) as page:
+    with (trial_screen(url) if url else screen(owner)) as page:
         loc = page.locator
 
         def capture(name):
@@ -591,9 +616,17 @@ def t6(owner, send):
             folder = os.getenv("LINGSHU_T_SCREENSHOTS")
             if folder:
                 Path(folder).mkdir(parents=True, exist_ok=True)
+                original = page.viewport_size
+                if name == "contacts" and original:
+                    # 点击人物后焦点移到了详情。图解同时展示名录入口、详情和依据。
+                    page.set_viewport_size({**original, "height": 1250})
+                    page.evaluate("window.scrollTo(0, 0)")
+                    expect(loc("[data-pc-back]")).to_be_in_viewport()
                 page.screenshot(
                     path=Path(folder) / (name + ".png"), animations="disabled"
                 )
+                if name == "contacts" and original:
+                    page.set_viewport_size(original)
 
         loc("#rail [data-id=contacts]").click()
         expect(loc("[data-pc-list]")).to_contain_text("还没有")
@@ -879,15 +912,30 @@ def main():
     args = p.parse_args()
     print("DSH" if args.dsh else "Codex", "bundle" if args.bundle else "source")
     for stage in args.stage or STAGES:
-        with TemporaryDirectory(prefix="ls-tqa-") as directory:
-            root = Path(directory) / "instance"
-            owner = Persona(open_instance(root, create=True))
+        with TemporaryDirectory(prefix="ls-tqa-") as directory, ExitStack() as stack:
+            folder = Path(directory)
+            url = None
+            if stage == "t6" and args.bundle:
+                from shutil import copytree
+                from scripts.v11_shell import launch
+
+                package = copytree(args.bundle, folder / args.bundle.name)
+                url, home = stack.enter_context(launch(package / "lingshu-mcp.exe", folder))
+                root = home / "AppData/Local/Lingshu/default"
+                owner = Persona(open_instance(root))
+            else:
+                root = folder / "instance"
+                owner = Persona(open_instance(root, create=True))
             with tools(args, root, association=True) as send:
                 status = send("memory_status")
                 assert status["mode"] == "ask"
                 assert send("identity", chat="b")["chat_code"] != status["chat_code"]
                 owner.switch("full", 0)
-                STAGES[stage](owner, send)
+                if url:
+                    t6(owner, send, url)
+                    print("PASS T6 Windows Shell and MCP share the same temporary instance")
+                else:
+                    STAGES[stage](owner, send)
 
 
 if __name__ == "__main__":
