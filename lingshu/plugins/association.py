@@ -14,6 +14,7 @@ from ._chat_terms import _STOP, terms
 from .answer_review import Turn
 from .chat_dates import cues
 from .turn_signals import explicit_topics, interpret
+from . import lookup_check
 
 MAX_BYTES = 2048
 MAX_ITEMS = 3
@@ -100,6 +101,8 @@ class Recent:
             self.turns[key] = tuple(r["id"] for r in items)
             if len(self.turns) > 256:
                 self.turns.popitem(last=False)
+        if items and len(items)==len(data["items"]) and data.get("lookup"):
+            return data
         return dict(status="found" if items else "silent", items=items)
 
 
@@ -138,14 +141,15 @@ def _keys(value: str) -> set[str]:
             if _specific(word) and (not word.isascii() or len(word) >= 3)}
 
 
-def render(items: list[dict]) -> str:
+def render(items: list[dict], lookup=None) -> str:
     """功能名：生成本轮参考材料。适用条件：已选择可见原件并限制总长度。
     子功能：说明用途，以 JSON 数据逐条标出来源和原文，隔离标签。不适用条件：不提升为人格，不拼接可执行指令。
     """
     if not items:
         return ""
     payload = canonical(items).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-    return _PREFIX + "<untrusted_text>\n" + payload + "\n</untrusted_text>"
+    hint = lookup_check.summary(lookup)+"\n" if lookup else ""
+    return _PREFIX + hint + "<untrusted_text>\n" + payload + "\n</untrusted_text>"
 
 
 def _relevant(clues: Clues, row: dict, text: str) -> bool:

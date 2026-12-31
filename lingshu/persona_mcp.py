@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import OrderedDict
 import json
 import asyncio
 import sys
@@ -22,7 +23,7 @@ from lingshu.kernel.model import check
 from lingshu.kernel.ledger import canonical
 from lingshu.persona import Persona
 from lingshu.plugins.work_organize import Dependencies, OPERATIONS
-from lingshu.plugins import association, work_people, work_revision
+from lingshu.plugins import association, lookup_check, work_people, work_revision
 from lingshu.plugins.work_tasks import STATES, TEXT as TASK_TEXT
 
 SPAN = {"type": "string", "minLength": 1, "maxLength": 16000}
@@ -129,6 +130,12 @@ def schema(name: str, *, managed=False) -> dict:
             kind={"enum": ["matters", "records", "plans", "people", "history", "review", "associate"]},
             cue={**SPAN, "maxLength": 3200, "description": "仅用于 kind=associate，传当前一条用户原话。不附带历史、工具结果或系统说明。"},
             at={**RID,"description":"要回看的实际时点，含时区。"},known={**RID,"description":"截至何时已登记，含时区。"},edition=RID,
+            check_for={"type":"object","description":"只在明确要求逐项查询时用。给出原问题中要分别核对的对象、同一主题及可选条件，不改变范围。",
+                       "properties":{"subjects":{"type":"array","items":{"type":"string","minLength":2,"maxLength":24},
+                                                  "minItems":2,"maxItems":6},
+                                     "topic":{"type":"string","maxLength":24},
+                                     "context":{"type":"string","maxLength":24}},
+                       "required":["subjects","topic"],"additionalProperties":False},
             target=RID,entry={**RID,"description":"已按卡号查到的经历或关联编号，展开其来源正文。"},
             matter={**RID, "description":"正文或记录、任务、人物目录。可用当前事项名称、别名或编号。"},
             descendants={"type":"boolean","description":"配合 matter，包含下级事项。"},
@@ -228,6 +235,9 @@ def description(name: str, required: list[str], *, managed=False) -> str:
                  "推断另传 statement，明确冲突传 conflicts 关联号。关系用 part=relation、left、right 两个卡号、label、origin、basis。")
         text += " 可传主事项 matter 和关联事项编号 related。新建事项用 part=matter 和 name，可传 parent 上级编号、aliases 别名。同名分建用 separate=true。"
     elif name == "recall":
+        text += (" 用户明确要逐项查时，用 query 传本次查找问题，或用 check_for 指明 subjects 与 topic。"
+                 "保持原范围和条数，跳过要求优先。lookup 给出原件线索和缺项，已补查一次就停止，仍缺时说明暂未查到。"
+                 "不要误用同音人名、旁人资料或仅提及主题的记录。")
         text += " 宿主可在回答前传 kind=associate 和 cue 获取本轮相关原件，仅作参考。silent 时不补猜，不自动跨查。"
         text += " 先查 kind=review 找可整理、需核对和争议材料，带 target 从原件查对。历史回看用 kind=history、target 加 at 发生时点、known 登记时点（带时区），或只指定 edition 版号。"
         text += " 人物卡用 kind=people 和 query 查候选，核对编号和备注，再传 target 查看资料、关系与经历，另传 entry 展开对应原件。"
@@ -339,6 +349,7 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
     versions={}
     listed = None
     recent = association.Recent()
+    checked_turns=OrderedDict()
 
     def connected():
         """功能名：校验受管连接。适用条件：服务仍持有原启动信息。
@@ -431,6 +442,8 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
         不适用条件：不累计普通工具使用次数，不复用旧提示，不声明模型已经采用。
         """
         event = prompt_event(params, args)
+        if event:
+            checked_turns.pop(source.key,None)
         if event and (persona.settings()[0] or not linked(connection, host, persona.store.path.parent, require_association=True)):
             return {}
         data = persona.agent("recall", args, source=source)
@@ -450,8 +463,14 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
             elif automatic:
                 role = persona.observe_scene(source, args["cue"], meta.get("lingshu/scene-anchor"))
         if automatic:
+            # 相同问题已由本轮钩子补过。只保留有界摘要，下一条输入立即覆盖。
+            checked_turns.pop(source.key,None)
+            if data.get("lookup",{}).get("queries"):
+                checked_turns[source.key]=(persona.settings()[2],lookup_check.asked(args["cue"]).signature())
+                if len(checked_turns)>256:
+                    checked_turns.popitem(last=False)
             data = recent.fresh(source.key, data)
-        reference = association.render(data["items"])
+        reference = association.render(data["items"],data.get("lookup"))
         note = ""
         if role:
             note = ("本轮工作身份为" + role["role"] + "（" + "、".join(role["conditions"]) +
@@ -491,7 +510,9 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                 raise Rejected("arguments")
             if params.name=="reflect" and args.get("kind")=="persona":
                 check({"content","reason","impact","basis"}<=args.keys(),"profile_reason")
-            data = persona.agent(params.name, args, source=source)
+            previous=checked_turns.get(source.key) if source and params.name=="recall" else None
+            prior=previous[1] if previous and previous[0]==persona.settings()[2] else None
+            data = persona.agent(params.name, args, source=source,prior=prior)
             if link:
                 if listed and params.name == "memory_status" and source and not data.get("error"):
                     link.note(called=True, response=listed)

@@ -123,7 +123,7 @@ def exercise(page, web, host):
     assert a[1]["items"][0]["content"] == "一楼大厅" and a[2]["status"] == "pending" and not a[3]["items"]
     page.locator("#rail [data-id=inbox]").click()
     expect(page.locator(".pr-card")).to_contain_text(sample)
-    page.get_by_role("button", name="批准", exact=True).click()
+    page.locator(".pr-card").filter(has_text=sample).locator("[data-v4=accept]").click()
     expect(page.locator(".pr-card")).to_have_count(0)
     b = chat(web, host, prompts[1], [("recall", dict(query="签到地点", cross=True))])
     assert a[0]["chat_code"] != b[0]["chat_code"] and b[1]["items"][0]["content"] == sample

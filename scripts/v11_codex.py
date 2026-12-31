@@ -65,13 +65,16 @@ class Reply(BaseHTTPRequestHandler):
         )
         frame("created", response=dict(**res, status="in_progress", output=[]))
         if i == 0:
+            # 测试仅可指定普通只读查询。默认仍由固定的状态查询核对连接。
+            query = getattr(host,"fixed_recall",None)
+            params = json.dumps({"query":query},ensure_ascii=False) if query else "{}"
             item = dict(
                 type="function_call",
                 id="fc_" + str(host.turn),
                 namespace="mcp__lingshu",
-                name="memory_status",
+                name="recall" if query else "memory_status",
                 call_id="call_" + str(host.turn),
-                arguments="{}",
+                arguments=params,
             )
             frame(
                 "output_item.added",
@@ -80,13 +83,13 @@ class Reply(BaseHTTPRequestHandler):
             )
             frame(
                 "function_call_arguments.delta",
-                delta="{}",
+                delta=params,
                 item_id="fc_" + str(host.turn),
                 output_index=0,
             )
             frame(
                 "function_call_arguments.done",
-                arguments="{}",
+                arguments=params,
                 item_id="fc_" + str(host.turn),
                 output_index=0,
             )

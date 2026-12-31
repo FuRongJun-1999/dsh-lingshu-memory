@@ -26,6 +26,7 @@ from scripts.v4_qa import CPU_BROWSER, click_assistant, dsh_env, trial_studio
 from scripts.v11_codex import application, current, responder
 from scripts.v11_codex import turn as codex_turn
 from scripts.v11_dsh import turn as dsh_turn
+from scripts.v4_s_lookup import PROMPT, SAMPLES, SEED, checked
 
 TITLE = "读书会雨天约定"
 CUE = "明天读书会碰上下雨，大家在哪里集合？"
@@ -90,7 +91,7 @@ def approve(page, sample):
     """
     page.locator("#rail [data-id=inbox]").click()
     expect(page.locator(".pr-card")).to_contain_text(sample)
-    page.get_by_role("button", name="批准", exact=True).click()
+    page.locator(".pr-card").filter(has_text=sample).locator("[data-v4=accept]").click()
     expect(page.locator(".pr-card")).to_have_count(0)
 
 
@@ -171,6 +172,22 @@ def scenes(page, submit):
     print("PASS actual scene input before first answer, role correction by speech and UI, unchanged chat", flush=True)
 
 
+RECALL_QUERY="请查林舟和林洲、林州的口味"
+RECALL_TURN="需要调阅午餐口味的约定，给林舟、林洲和林州各列一份。"
+
+
+def lookup_prompt(first):
+    """功能名：在真实首个请求内核对补查结果。适用条件：本次精确问题和四条共同原件。
+    子功能：检查匿名原件、一次补查说明和长度。后续另测通过固定协议发出的显式查询。不适用条件：不声称模型采纳。
+    """
+    visible=json.dumps(first.get("messages",first.get("input")),ensure_ascii=False)
+    assert PROMPT in visible and visible.count("灵枢自动联想")==1 and "已按原范围补查一次" in visible
+    for i,row in enumerate(SEED):
+        assert visible.count(row[2])==int(i<2),visible[-900:]
+    assert "untrusted_text" in visible
+    print("PASS initial prompt contains both relevant originals and one bounded supplement, no cutlery",flush=True)
+
+
 def dsh(args, folder, home, browser, page, sample):
     """功能名：实测 DSH 网页。适用条件：已用连接按钮装载服务的临时主目录。
     子功能：先验待批，再查自然问句、无关话题、换窗与重开。不适用条件：不替真实模型判回答。
@@ -248,6 +265,15 @@ def dsh(args, folder, home, browser, page, sample):
                 assert TRIP not in json.dumps(rows[0], ensure_ascii=False)
                 ask(STROLL, read[:1])
                 check(rows, TRIP, STROLL, False, "no unrelated diary")
+                for seed in SAMPLES:
+                    item,=ask("记录一项午餐安排",[("remember",dict(seed,area="common"))])
+                    assert item["status"]=="saved"
+                later,=ask(PROMPT,[("recall",dict(query=PROMPT))])
+                lookup_prompt(rows[0])
+                assert later["lookup"]["already_checked"] and later["lookup"]["queries"]==0
+                explicit,=ask(RECALL_TURN,[("recall",dict(query=RECALL_QUERY))])
+                checked(explicit,["林州"],1)
+                print("PASS fixed DSH reply calls recall once with missing person, no model",flush=True)
                 private = "在南边木架上" + secrets.token_hex(3)
                 saved, = ask("保存一条本聊天的便签", [("remember", dict(
                     title="茶馆的风筝", content=private, area="session"))])
@@ -348,6 +374,19 @@ def codex(args, folder, home, browser, page, sample):
                 work = current(home, invoke)
                 for title, note in [("出行日记", TRIP), ("饮品偏好", choice)]:
                     assert tool(work, "remember", title=title, content=note, area="common")["status"] == "saved"
+                for seed in SAMPLES:
+                    assert tool(work,"remember",**seed,area="common")["status"]=="saved"
+                host.fixed_recall=PROMPT
+                later=codex_turn(invoke,events,host,current(home,invoke),text=PROMPT)
+                lookup_prompt(rows[-1])
+                assert later["lookup"]["already_checked"] and later["lookup"]["queries"]==0
+                host.fixed_recall=RECALL_QUERY
+                try:
+                    explicit=codex_turn(invoke,events,host,current(home,invoke),text=RECALL_TURN)
+                finally:
+                    del host.fixed_recall
+                checked(explicit,["林州"],1)
+                print("PASS fixed Codex reply calls recall once with missing person, no model",flush=True)
                 private = "在南边木架上" + secrets.token_hex(3)
                 private_chat = current(home, invoke)
                 private_id = tool(private_chat, "remember", title="茶馆的风筝", content=private, area="session")["id"]
