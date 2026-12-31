@@ -80,6 +80,9 @@ def main():
                         **absent,
                     )
                     assert result["status"] == "rejected", result
+                    assert result["reason"] == (
+                        "reason" if absent else "collaboration"
+                    ), result
                 assert owner.store.read().head == before
             print(
                 "PASS T8.6 cross-work automated contact attachments require permission and reason; original unchanged"
