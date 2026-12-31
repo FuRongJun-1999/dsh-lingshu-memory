@@ -611,7 +611,147 @@ def t6(owner, send):
     )
 
 
-STAGES = {"t1": t1, "t2": t2, "t3": t3, "t4": t4, "t5": t5, "t6": t6}
+def t7(owner, send):
+    """功能名：验收通用七工具。适用条件：真实客户端和合成资料。子功能：场景、冲突、反思和来源。不适用条件：不推定宿主已经传入未发送的聊天。"""
+    from scripts.v11_client import approve
+
+    def add(title, body, **opts):
+        """功能名：核对真实接口保存。适用条件：假资料。子功能：返回实际回执。不适用条件：不接受失败。"""
+        r = send("remember", title=title, content=body, **opts)
+        assert r["status"] == "saved", r
+        return r
+
+    def hint(cue):
+        """功能名：获取当前场景片段。适用条件：同一授权范围。子功能：核对来源和文本。不适用条件：不改变权限。"""
+        r = send("recall", kind="associate", cue=cue)
+        if "status" not in r:
+            import json
+
+            content = r.get("hookSpecificOutput", {}).get("additionalContext", "")
+            if "<untrusted_text>" not in content:
+                assert r == {} or "本轮工作身份为" in content, r
+                return "[]"
+            return str(
+                json.loads(
+                    content.split("<untrusted_text>")[1].split("</untrusted_text>")[0]
+                )
+            )
+        assert r["status"] in ("found", "silent"), r
+        return str(r["items"])
+
+    code = send("identity")["chat_code"]
+    clue = add("偶遇", "昨天和林舟吃饭。")
+    assert clue["organization"]["status"] == "clue", clue
+    one = add("布展", "张伟是我的大学同学，他喜欢摄影，他负责后端。", matter="冬展")
+    assert one["organization"]["status"] == "linked", one
+    (a,) = one["organization"]["people"]
+    status = send("memory_status")
+    assert status["chat_code"] == code and status["contacts"]["count"] == 1, status
+    for cue, yes, never in [
+        ("想给张伟挑一份生日礼物。", "摄影", "后端"),
+        ("请和张伟讨论项目开发分工。", "后端", "摄影"),
+    ]:
+        output = hint(cue)
+        assert yes in output and never not in output, (cue, output)
+    add("日常", "上次那位张伟吃饭时不吃辣。")
+    meal = hint("准备请张伟吃饭，该留意什么？")
+    assert "不吃辣" in meal and "后端" not in meal, meal
+    assert hint("不要联想记忆，给张伟选礼物。") == "[]"
+    add("托付", "之前的张伟答应周五提交设计稿。")
+    add("教训", "上次那位张伟漏查图例，返工的错误还没解决。")
+    work = hint("请跟张伟对接项目工作。")
+    assert "提交设计稿" in work and ("返工" in work or "错误" in work), work
+    special = add(
+        "冬季展览",
+        "请记住蓝桉和小雨。蓝桉负责场地，小雨负责摄影。",
+        participants=[
+            dict(name="蓝桉", role="负责场地"),
+            dict(name="小雨", role="负责摄影"),
+        ],
+    )
+    assert len(special["organization"]["people"]) == 2, special
+    for fake in (
+        dict(name="王浩"),
+        dict(name="蓝桉", role="负责摄影"),
+        dict(name="蓝桉", person=a),
+    ):
+        r = send(
+            "remember",
+            title="错误提示",
+            content="蓝桉负责场地，小雨负责摄影。",
+            participants=[fake],
+        )
+        assert r["status"] == "rejected", r
+    task = send("recall", query="冬季展览有哪些人参与？")
+    assert task["status"] == "found" and {
+        r["name"] for r in task["items"][0]["contact"]["people"]
+    } == {"蓝桉", "小雨"}, task
+    assert one["id"] in [r["id"] for r in send("recall", query="张伟是谁？")["items"]]
+    rel = send("recall", query="我和张伟是什么关系，有什么依据？")
+    assert any(
+        r.get("contact", {}).get("relation", {}).get("label") == "大学同学"
+        and r["id"] == one["id"]
+        for r in rel["items"]
+    ), rel
+    assert not send("recall", query="张伟是谁", matter="冬展", author="不明身份")[
+        "items"
+    ]
+    assert not send("recall", query="张伟是谁", chat="b")["items"]
+    assert hint("准备给王浩送生日礼物。") == "[]"
+    owner.switch("ask", 1)
+    pending = send("remember", title="合成", content="陈静是我的同事。")
+    assert pending["organization"]["status"] == "pending", pending
+    assert (
+        send("forget", target=pending["id"], pending_only=True)["status"] == "cancelled"
+    )
+    proposal = send(
+        "reflect",
+        kind="contact",
+        person=a,
+        content="我推测他愿意尝试新的构图方式",
+        basis=[one["id"]],
+        condition="仅作展览沟通参考",
+    )
+    assert proposal["status"] == "pending", proposal
+    assert "构图方式" not in str(send("recall", kind="people", target=a))
+    approve(owner, proposal)
+    detail = send("recall", kind="people", target=a)["items"][0]
+    note = next(r for r in detail["entries"] if "构图方式" in r["statement"])
+    assert note["origin"] == "inference" and note["sources"][0]["id"] == one["id"]
+    owner.switch("full", 2)
+    changed = send(
+        "update_memory",
+        target=one["id"],
+        title="布展",
+        content="张伟是我的大学同学，他喜欢书法，他负责服务端。",
+    )
+    assert changed["status"] == "saved", changed
+    assert "构图方式" not in str(send("recall", kind="people", target=a))
+    add("同名", "同事张伟喜欢露营。")
+    choices = send("recall", query="张伟是谁？")
+    assert (
+        choices["ambiguous"] and len(choices["contacts"]) == 2 and not choices["items"]
+    ), choices
+    assert hint("给张伟买生日礼物。") == "[]"
+    assert send("forget", target=changed["id"])["status"] == "saved"
+    assert "书法" not in str(send("recall", kind="people"))
+    add("喜好甲", "许青是我的同事，她喜欢咖啡。")
+    add("喜好乙", "上次那位许青不喜欢咖啡。")
+    assert hint("给许青挑生日礼物。") == "[]"
+    both = send("recall", query="许青喜欢咖啡吗？")
+    assert len(both["items"]) == 2 and all(
+        row["needs_check"] and row["contact"]["verify"] for row in both["items"]
+    ), both
+    assert (
+        send("memory_status", receipt=changed["id"])["receipt"].get("organization")
+        is None
+    )
+    print(
+        "PASS T7 all seven tools, speech / supervised hints, 3 scenes, promises + mistakes, event to people, relation source, ambiguity, reflective approval"
+    )
+
+
+STAGES = {"t1": t1, "t2": t2, "t3": t3, "t4": t4, "t5": t5, "t6": t6, "t7": t7}
 
 
 def main():

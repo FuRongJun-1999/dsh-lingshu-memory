@@ -593,6 +593,7 @@ async function decide(root, button, api, notice, approvedCards, approvedPlans) {
   });
   for (const record of result) {
     if (record.status === 'saved' && record.person_id) approvedCards.add(record.person_id);
+    if (record.status === 'saved') for (const id of record.organization?.people||[]) approvedCards.add(id);
     if (record.status === 'saved' && record.part === 'plan') approvedPlans.add(record.id);
   }
   const blocked = result.filter(x => x.status === 'blocked');

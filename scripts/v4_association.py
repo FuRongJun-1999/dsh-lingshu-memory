@@ -172,6 +172,8 @@ def scenes(page, submit):
     print("PASS actual scene input before first answer, role correction by speech and UI, unchanged chat", flush=True)
 
 
+CONTACT_NOTE=dict(title="旧同学来访",content="秦风是我的大学同学，他喜欢木刻版画，他负责版式校对。",area="common")
+CONTACT_CASES=(("要给秦风挑生日礼物。","他喜欢木刻版画","版式校对"),("和秦风对接项目分工。","他负责版式校对","木刻版画"))
 RECALL_QUERY="请查林舟和林洲、林州的口味"
 RECALL_TURN="需要调阅午餐口味的约定，给林舟、林洲和林州各列一份。"
 
@@ -255,6 +257,12 @@ def dsh(args, folder, home, browser, page, sample):
 
                 scenes(page, submit)
                 access(page, "full")
+                card,=ask("记下今天的接待笔记",[("remember",CONTACT_NOTE)])
+                assert card["organization"]["status"]=="linked",card
+                for cue,part,excluded in CONTACT_CASES:
+                    ask(cue,read[:1])
+                    check(rows,part,cue,True,"contact DSH")
+                    assert excluded not in json.dumps(rows[0]["messages"],ensure_ascii=False)
                 choice = "咖啡只喝冷萃，杯号" + secrets.token_hex(4)
                 diary, favorite = ask("记录两件事", [
                     ("remember", dict(title="出行日记", content=TRIP, area="common")),
@@ -372,6 +380,13 @@ def codex(args, folder, home, browser, page, sample):
                 access(page, "full")
                 choice = "咖啡只喝冷萃，杯号" + secrets.token_hex(4)
                 work = current(home, invoke)
+                card=tool(work,"remember",**CONTACT_NOTE)
+                assert card["organization"]["status"]=="linked",card
+                for cue,part,excluded in CONTACT_CASES:
+                    rows.clear()
+                    codex_turn(invoke,events,host,current(home,invoke),text=cue)
+                    check(rows,part,cue,True,"contact Codex")
+                    assert excluded not in json.dumps(rows[0]["input"],ensure_ascii=False)
                 for title, note in [("出行日记", TRIP), ("饮品偏好", choice)]:
                     assert tool(work, "remember", title=title, content=note, area="common")["status"] == "saved"
                 for seed in SAMPLES:

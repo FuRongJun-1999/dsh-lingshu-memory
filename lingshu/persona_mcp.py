@@ -145,6 +145,9 @@ def schema(name: str, *, managed=False) -> dict:
     if name == "remember":
         fields.update(
             part={"enum": [*fields["part"]["enum"], "matter",*work_people.PARTS]},
+            participants={"type":"array","minItems":1,"maxItems":16,"items":{"type":"object","additionalProperties":False,"required":["name"],
+                "properties":{"name":{**SPAN,"maxLength":48},"role":{**SPAN,"maxLength":24},"person":RID}},
+                "description":"可选，原话中明确出现的人名和同一分句内的分工原文。确定对应已有联系人时可传 person。拿不准就省略。"},
             occasion={"enum":list(work_people.OCCASIONS),"description":"显式要求、长期互动、重要合作或存在承诺。偶然提及只记原件。"},
             person=RID,left=RID,right=RID,topic=RID,role=RID,statement={**SPAN,"maxLength":2048},
             conflicts={"type":"array","items":RID,"maxItems":8},commitment={"type":"boolean"},
@@ -158,7 +161,7 @@ def schema(name: str, *, managed=False) -> dict:
             },
         )
     if name=="reflect":
-        fields.update(kind={"enum":["persona"]},impact={**SPAN,"maxLength":1024})
+        fields.update(kind={"enum":["persona","contact"]},person=RID,impact={**SPAN,"maxLength":1024})
     if name == "update_memory":
         fields.update(operation={"enum": ["rename","draft","progress",*OPERATIONS,*work_people.EDITS,*work_people.RESTORE,*work_revision.OPERATIONS]}, name=RID, version=RID,
             matter=RID,into=RID,related={"type":"array","items":RID,"maxItems":16},items={"type":"array","items":RID,"maxItems":100},
@@ -230,7 +233,7 @@ def description(name: str, required: list[str], *, managed=False) -> str:
         text += (" 协作修改其他聊天的已保存成果时先核实原件，由你说明具体修改原因 reason 并传 cross=true。"
                  "包括改名、整理及撤销、补充人物资料与关系。保留原作者，不向用户索要参数。")
     if name == "remember":
-        text += (" 明确要求可直接创建人物卡。主动建卡用 occasion 和 basis，偶然提及仅记原件。"
+        text += (" 直接存原话即可自动整理联系人、经历与明示关系。不要求用户手动建卡。可选 participants 仅传有依据的人名与角色。不得把同名、猜测或共同出现当作同一人或双方关系。"
                  "记资料用 part=person_info，经历用 experience 并传 role。均传 person 卡号、topic、origin、basis。"
                  "推断另传 statement，明确冲突传 conflicts 关联号。关系用 part=relation、left、right 两个卡号、label、origin、basis。")
         text += " 可传主事项 matter 和关联事项编号 related。新建事项用 part=matter 和 name，可传 parent 上级编号、aliases 别名。同名分建用 separate=true。"
@@ -240,7 +243,7 @@ def description(name: str, required: list[str], *, managed=False) -> str:
                  "不要误用同音人名、旁人资料或仅提及主题的记录。")
         text += " 宿主可在回答前传 kind=associate 和 cue 获取本轮相关原件，仅作参考。silent 时不补猜，不自动跨查。"
         text += " 先查 kind=review 找可整理、需核对和争议材料，带 target 从原件查对。历史回看用 kind=history、target 加 at 发生时点、known 登记时点（带时区），或只指定 edition 版号。"
-        text += " 人物卡用 kind=people 和 query 查候选，核对编号和备注，再传 target 查看资料、关系与经历，另传 entry 展开对应原件。"
+        text += " 查人、经历和关系可用自然语言 query。联系人名录用 kind=people 和 query 查候选，核对编号和备注，再传 target 查看资料、关系与经历，另传 entry 展开对应原件。"
         text += " 正文检索用 query，可选 channel、matter（名称或编号）、descendants（含下级）、author（聊天标记）、include_archived（含已归档事项）。"
         text += " 目录用 kind=matters、records、plans、people。records 的 query 也匹配正文，只给目录。正文和目录可用 limit 和 budget（字节）。"
         text += " record_id 是稳定编号，edition 是现行原件版号。普通修改或撤回用 edition，整理、查历史用 record_id。任务 state=cancelled 已取消，original_title 是旧题名。"
@@ -251,7 +254,7 @@ def description(name: str, required: list[str], *, managed=False) -> str:
                  "这些整理均需 target 和 reason，先预览再提交。撤销整理用 undo_correction 和 correction_id 作为 target。")
         text += (" 改卡用 edit_person、卡号 target 和 name、caption 或 aliases，改错加 correction。"
                  "订正或登记关系变化用 correct_relation 或 change_relation、target、basis、label，结束用 end_relation。"
-                 "合并人物用 merge_people、拆分用 split_person 和 items 关联号，均指定 target 原卡、into 目标卡、basis。"
+                 "合并用 merge_people、拆分用 split_person 和 items 关联号或原件版号，传 target、into 和 basis。自动档案可省略 into 拆成独立联系人。指定一条线索的归属用 assign_contact、原话称呼 name、target、单份 basis。"
                  "撤销归属变更用 undo_people 和 change_id 作为 target。以上均说明 reason。")
         text += (" 任务仅传变化字段，plan 可填 state、note、next、wait 等待条件、blocker 阻碍、数量 done 和 total 或 estimate 估计百分比。"
                  "evidence、deliverables、tests 均传现行原件编号列表。结案须有依据，必要时先由独立来源验收。可用 task_version 作为 version 防止覆盖。")
@@ -264,7 +267,7 @@ def description(name: str, required: list[str], *, managed=False) -> str:
         text+=" 撤回关系用 withdraw_relation，移除资料或经历关联用 remove_person_info。用关联号作为 target，说明 reason，保留原件。"
         text+=" 已保存任务用 operation=cancel、target 和 reason，保留历史。"
     if name=="reflect":
-        text+=" 普通提炼用 title、content、basis 和 condition。只提议人格成长时用 kind=persona、content 完整提示词、basis、reason 和 impact。始终由持有人核对确认。"
+        text+=" 人物认知用 kind=contact、person、content、basis 和 condition。保存时标明是主观推断，不能建立关系。普通提炼用 title、content、basis 和 condition。只提议人格成长时用 kind=persona、content 完整提示词、basis、reason 和 impact。始终由持有人核对确认。"
     if name == "identity":
         text += " 可传 scene 简述本轮任务、对象和限制，按返回的 work_role 工作。只改变职责，不增加权限。"
     if managed:
@@ -526,6 +529,8 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
             if prompt_event(params, args):
                 return types.CallToolResult(content=[types.TextContent(text="{}")], isError=False)
             data = dict(status="rejected", reason=str(exc))
+            if str(exc)=="contact_hint":
+                data["hint"]="没有在原话中核对到人员或分工，请保留原件内容并省略不确定的提示。"
             if str(exc)=="other_persona":
                 data["hint"]="这次聊天属于原来的人格，或无法核实创建时间。请回到原人格继续，或为当前人格打开独立新聊天。"
             if str(exc)=="persona_conflict":

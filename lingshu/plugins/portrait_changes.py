@@ -446,3 +446,102 @@ class Adjustment(Changes):
             + ORIGINS[origin]
         )
         return people, vals, refs
+
+
+def hints(d, data):
+    """功能名：核对可选参与者提示。适用条件：助手提供原话中的称呼或分工。
+    子功能：逐字核对、校验现有编号及同一分句的角色。不适用条件：不从附注创造姓名、经验或关系。
+    """
+    import re
+    from .portrait_names import DROP, UNCERTAIN, allowed
+
+    rows = data["participants"]
+    body = data.get("content")
+    check(
+        type(rows) is list
+        and 0 < len(rows) <= 16
+        and text(body, 16000)
+        and not DROP.search(body),
+        "contact_hint",
+    )
+    out = {}
+    lookup = None
+    for row in rows:
+        check(
+            type(row) is dict and {"name"} <= row.keys() <= {"name", "person", "role"},
+            "contact_hint",
+        )
+        name = row["name"]
+        check(
+            text(name, 48)
+            and name == name.strip()
+            and name in body
+            and allowed(name)
+            and name not in out
+            and not re.search(r"[，。；\r\n]", name),
+            "contact_hint",
+        )
+        details = {}
+        if "role" in row:
+            role = row["role"]
+            check(
+                text(role, 24)
+                and any(
+                    name in part and role in part and not UNCERTAIN.search(part)
+                    for part in re.split("[。；，,！!？?\n]", body)
+                ),
+                "contact_hint",
+            )
+            details["role"] = role
+        if "person" in row:
+            ident = row["person"]
+            check(key(ident), "contact_hint")
+            if lookup is None:
+                from .work_people import People
+
+                lookup = Portraits(People(d))
+            card = lookup.cards.get(ident)
+            check(
+                card
+                and name in (card.name, *card.aliases)
+                and not card.scope
+                and data.get("area", "work") == "work",
+                "contact_hint",
+            )
+            d.book.pin("person_hint", ident, lookup.journal.version(ident))
+            details["person"] = ident
+        out[name] = details
+    return out
+
+
+def reflect(data):
+    """功能名：组织单独的人物认知。适用条件：明确提供对应编号和核查来源。
+    子功能：强制保留主观标记和适用条件。不适用条件：不把反思登记为关系或修改人格。
+    """
+    check(
+        {"person", "kind", "basis", "content", "condition"}
+        <= data.keys()
+        <= {
+            "title",
+            "person",
+            "kind",
+            "basis",
+            "content",
+            "condition",
+            "reason",
+            "cross",
+        }
+        and text(data["condition"], 512)
+        and text(data["content"], 1500)
+        and text(data.get("title", "人物认知"), 32),
+        "person_info",
+    )
+    return dict(
+        part="person_info",
+        origin="inference",
+        person=data["person"],
+        basis=data["basis"],
+        topic=data.get("title", "人物认知"),
+        statement=data["content"] + "（适用条件：" + data["condition"] + "）",
+        **{field: data[field] for field in ("reason", "cross") if field in data},
+    )

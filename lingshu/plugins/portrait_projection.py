@@ -36,6 +36,8 @@ class Journal:
                 and self.book.origins.get((GROUP, rid)) not in ("", index.d.who.sid)
             ):
                 continue
+            if index.eligible is not None and not set(case["basis"]) <= index.eligible:
+                continue
             if not all(index.people.source(ref) for ref in case["basis"]):
                 continue
             if not all(k in index.cards or k in SELF for k in case["people"]):

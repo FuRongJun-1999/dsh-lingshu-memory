@@ -20,7 +20,7 @@ from .plugins.work_catalog import Directory
 from .kernel.protection import enforce
 from .plugins import work_protection
 from .adapters import portrait_index
-from .plugins import portrait_changes
+from .plugins import portrait_changes, portrait_context
 from .plugins import association, lookup_check, work_people, work_people_change, work_match, work_revision, work_review, work_search
 from .plugins import planning_rules, work_organize, work_progress, work_tasks, work_clock, work_sharing
 from .plugins.contact_records import Person, annotate
@@ -287,7 +287,12 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None, approv
     ), "arguments")
     if collaborate:
         check("reason" in data,"reason")
-    extra = {"matter", "related", "reason", "operation", "version", "cross"}
+    if action=="reflect" and data.get("kind")=="contact":
+        action="remember"
+        data=portrait_changes.reflect(data)
+    if "participants" in data:
+        check(action=="remember" and data.get("part","diary") in ("diary","library","contacts","plan") and "contacts" in engine.registry.readers,"contact_hint")
+    extra = {"matter", "related", "reason", "operation", "version", "cross","participants"}
     values = {k: v for k, v in data.items() if k not in extra}
     view = engine.snapshot(Horizon(now, now))
     assigned = routes(engine.store, engine.store.read())
@@ -465,6 +470,8 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None, approv
         if note.role != "control":
             if part=="plan" and data.get("plan",{}).get("parent"):
                 name=directory.live[parent].note.event
+            if "participants" in data:
+                book.put("contact_hints",note.id,portrait_changes.hints(directory,data))
             note=replace(note,event=name)
             changes=(replace(change,note=note),*changes[1:])
             if part=="plan":
@@ -492,7 +499,7 @@ def _package(engine, who, action, data, now, rid=None, *, current=None, approval
         who.reason == "host" or guarded or action == "reflect"
         or data.get("part") in ("matter",*work_people.PARTS) or "plan" in data or "merge" in data
         or {"occasion","basis"} & data.keys() and data.get("part")=="person"
-        or {"matter", "related", "reason", "operation", "version", "cross"} & data.keys()
+        or {"matter", "related", "reason", "operation", "version", "cross","participants"} & data.keys()
     ):
         result = _extension(engine, who, action, data, now, rid, current=current, approval=approval)
     else:
@@ -859,7 +866,7 @@ class Persona:
                                  for i in row["basis"] if i in allowed]
             return result
 
-    def _search(self, handle, data, *, common_only=False, automatic=False):
+    def _search(self, handle, data, *, common_only=False, automatic=False, cue=None):
         """功能名：统一显式与自动检索。适用条件：持锁且已校验来源、暂停和发表状态。
         子功能：从同一版本排除争议、归档及失效材料，再按工作范围查证原件。
         不适用条件：调用者不能自带隐藏清单或切换为首轮范围。
@@ -872,6 +879,8 @@ class Persona:
             book = Versions.read(db)
             check(not contains_handle(db,canonical(data),current=handle),"private_value")
 
+        lens={}
+        mode=portrait_context.scene(cue) if data.get("channel")!="derived" else ""
         def project(search, view, assigned, who, cross, ids):
             """功能名：限定本次排名的现行候选。适用条件：已从同一读视图核对原件和权限。
             子功能：仅目录名称有变化时用临时排名器，仍由原搜索端口核对所用证据。不适用条件：不跨请求缓存业务修订。
@@ -880,12 +889,15 @@ class Persona:
                 view, assigned, who or Context("", "", "", "shared"), cross, book, ids,
                 filters, automatic=automatic,
             )
+            if mode and "contacts" in self.engine.registry.readers:
+                directory=Directory(view,assigned,who or Context("", "", "", "shared"),book,cross=cross)
+                lens.update(portrait_context.context(directory,display,cue,mode,automatic,bool(filters)))
             if labels:
                 readers = builtins("related", _whole_words=True, _labels=labels)
                 search = Engine(self.store, self.store.scope, readers.subset(tuple(search.registry.readers)))
             return search, display
 
-        return recall(self.engine, handle, project=project, filtered=bool(filters),
+        return recall(self.engine, handle, project=project, filtered=bool(filters),lens=lens,
                       common_only=common_only, **args)
 
     def _explicit_read(self, handle, data, prior):
@@ -896,8 +908,8 @@ class Persona:
         if details is not None:
             with catalog(self.store) as db:
                 check(not contains_handle(db,canonical(details),current=handle),"private_value")
-        first=self._search(handle,data)
         request=lookup_check.asked(data.get("query"),details)
+        first=self._search(handle,data,cue=None if request else data.get("query"))
         if not request or "limit" in data or data.get("channel")=="derived":
             return first
 
@@ -948,20 +960,26 @@ class Persona:
         if lookup_check.constrained(data["cue"]):
             return dict(status="silent",items=[])
         clues = association.query(data["cue"])
+        contact=portrait_context.scene(data["cue"]) and association.permits_contacts(data["cue"])
+        if not clues and not contact:
+            return dict(status="silent", items=[])
+        phrase=clues.phrase if clues else data["cue"][-256:].strip()
+        with catalog(self.store) as db:
+            if contains_handle(db, data["cue"], phrase, current=handle):
+                return dict(status="silent", items=[])
+        request=lookup_check.asked(data["cue"])
+        rows = self._search(handle, dict(query=phrase, channel="raw", limit=12, budget=24576),
+                            common_only=handle is None, automatic=True,cue=data["cue"] if contact and not request else None)["items"]
+        if any("contact" in row for row in rows):
+            return association.contacts(rows)
         if not clues:
             return dict(status="silent", items=[])
-        with catalog(self.store) as db:
-            if contains_handle(db, data["cue"], clues.phrase, current=handle):
-                return dict(status="silent", items=[])
-        rows = self._search(handle, dict(query=clues.phrase, channel="raw", limit=12, budget=24576),
-                            common_only=handle is None, automatic=True)["items"]
         active = set()
         if any(row["part"] == "plan" for row in rows):
             agenda = self.schedule_at(datetime.now(UTC))
             active = {agenda.notes[i].id for i, card in agenda.cards.items()
                       if i in agenda.active and i not in agenda.held and card["state"] not in work_tasks.CONCLUDED}
         first=association.select(clues, rows, active)
-        request=lookup_check.asked(data["cue"])
         if not request:
             return first
 
@@ -1047,7 +1065,12 @@ class Persona:
                 check(type(scene) is str and 0 < len(scene.strip()) <= 320, "arguments")
             if source is None:
                 unbound(self.store, args.get("conversation"))
-                return self._dispatch(tool, args)
+                result=self._dispatch(tool, args)
+                if tool=="memory_status" and args.get("conversation") and not result.get("paused"):
+                    with catalog(self.store) as db:
+                        who=resolve(db,args["conversation"])
+                    self._contact_result(result,args,who)
+                return result
             if tool == "memory_status" and self.settings()[0]:
                 return self._status({})
             check("conversation" not in args, "host_chat")
@@ -1063,6 +1086,7 @@ class Persona:
                 self._work_scene(who.sid, source, save=True)
             result=self._dispatch(tool, dict(args, conversation=handle), prior=prior)
             if tool=="memory_status":
+                self._contact_result(result,args,who)
                 ctx=self.context()
                 result["persona_version"]=ctx["version"]
                 if not args:
@@ -1070,6 +1094,52 @@ class Persona:
                     result["recent"]=ctx["recent"]
                     result["attention"]=ctx.get("attention",{})
             return result
+
+    def _contact_result(self, result, data, who):
+        """功能名：返回整理情况。适用条件：数据已提交或只读检查当前状态。
+        子功能：限定当前可用原件，区分待批、暂留、成功、延后和已失效。不适用条件：整理失败不影响原件保存，不回显其他会话的个人资料。
+        """
+        if who is None or result.get("paused"):
+            return result
+        summary="mode" in result and "receipt" not in result
+        target=result.get("receipt",result)
+        if not summary and (target.get("status") not in ("saved","pending") or not target.get("id")):
+            return result
+        if not summary and "receipt" not in result and not portrait_changes.direct_preview(data):
+            return result
+        try:
+            paused,names,_=self.settings()
+            if paused or "contacts" not in names:
+                return result
+            if not summary and target["status"]=="pending":
+                if "receipt" not in result:
+                    target["organization"]=dict(status="pending",hint="尚未生效。只需批准最终原件一次。")
+                return result
+            from .plugins.portraits import Portraits
+            self._sync()
+            now=datetime.now(UTC)
+            view=self.engine.snapshot(Horizon(now,now))
+            with catalog(self.store) as db:
+                book=Versions.read(db)
+            scope=Directory(view,routes(self.store,self.store.read()),who,book,cross=False)
+            scan=portrait_index.Scan(self.store)
+            index=Portraits(work_people.People(scope),scanner=scan)
+            if summary:
+                if scan.total or index.cards:
+                    result["contacts"]=dict(count=len(index.cards),clues=len(index.loose),**scan.progress())
+                return result
+            rid=target["id"]
+            links=[s.id for s in index.cards.values() if any(p.note.id==rid for p in s.papers)]
+            clues=sum(1 for c in index.loose if c["id"]==rid)
+            if links or clues:
+                target["organization"]=dict(status="linked" if links else "clue",people=links,clues=clues,
+                    hint="已整理可核对的联系人。" if links else "已保存原件，人物暂留线索，等更多依据。")
+                if self._contact_failed:
+                    target["organization"].update(retry=True,hint="原件已保存，联系人索引稍后重试。")
+        except portrait_index.FAILURES:
+            if not summary:
+                target["organization"]=dict(status="retry",hint="原件已保存。整理暂未完成，请稍后查联系人，无需重复保存。")
+        return result
 
     def _browse(self, handle, data):
         """功能名：优先处理当前查人的原件。适用条件：已核对可读会话及启用范围。
@@ -1151,7 +1221,7 @@ class Persona:
                             versions=drafts.history(db,previous["rid"],row[1],include=True)
                             if versions:
                                 data=versions[-1]["data"]
-                        return self._receipt(previous["rid"], row[0], data)
+                        return self._contact_result(self._receipt(previous["rid"], row[0], data),data,who)
             if tool=="update_memory" and data.get("operation")=="progress":
                 with catalog(self.store) as db:
                     folded=task_drafts.pending(db,who,data,mode)
@@ -1199,7 +1269,7 @@ class Persona:
                     _audit(db, "retry."+nonce, canonical(dict(rid=rid, signature=signature)))
             if actor and changes:
                 self._publish(rid, changes, head, now)
-            result=self._receipt(rid, "saved" if actor else "pending", data)
+            result=self._contact_result(self._receipt(rid, "saved" if actor else "pending", data),data,who)
             if book.choices:
                 result.update(choices=book.choices,hint="有同名事项。这份申请尚未保存，持有人可在待我批准中点选。")
             return result
@@ -1434,7 +1504,8 @@ class Persona:
                 _stage(db,rid,who,book,changes,data,"edited" if edits else "approved",now)
             if changes:
                 self._publish(rid, changes, head, now)
-            return self._receipt(rid, "saved", data) if book.edits or data.get("part") in ("person", "plan") else dict(status="saved", id=rid)
+            result=self._receipt(rid, "saved", data) if book.edits or data.get("part") in ("person", "plan") else dict(status="saved", id=rid)
+            return self._contact_result(result,data,who)
 
     def batch(self, items: list, accept: bool) -> list:
         """功能名：集中处理勾选项。适用条件：非空的本机明确选择。

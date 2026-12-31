@@ -153,7 +153,7 @@ def track(subject, paper, label, why):
 class Portraits:
     """每次从本次可见范围生成卡片目录，不让私有别名向外传播。"""
 
-    def __init__(self, people, *, scanner=None):
+    def __init__(self, people, *, scanner=None, eligible=None):
         """功能名：组合原生卡与基于依据生成的人物。适用条件：已取得调用方当前可见目录。
         子功能：先按原生卡和明确身份消歧，再回填关联，保留歧义。不适用条件：不直接写回人物或原件。
         """
@@ -162,7 +162,10 @@ class Portraits:
         self.subjects = {}
         self.labels = defaultdict(set)
         self.loose = []
-        self.sources = list(papers(d, scanner))
+        self.eligible = eligible
+        self.sources = [
+            p for p in papers(d, scanner) if eligible is None or p.note.id in eligible
+        ]
         for k, card in people.cards.items():
             if people.main[k] != k:
                 continue
@@ -197,7 +200,8 @@ class Portraits:
                         name=word,
                         id=paper.note.id,
                         title=paper.note.title,
-                        assignable=not paper.scope and word in {m.name for m in paper.names},
+                        assignable=not paper.scope
+                        and word in {m.name for m in paper.names},
                         reason="需要核对人物"
                         if self.labels[word] & self.cards.keys()
                         else "暂留线索",
