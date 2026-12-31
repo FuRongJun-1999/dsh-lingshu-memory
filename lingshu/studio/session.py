@@ -189,6 +189,20 @@ class Session:
 
             seed(self.engine(), self._start.date())
 
+    def close_background(self):
+        """功能名：关闭工作台持有的后台任务。适用条件：工作台关停或端口绑定失败。
+        子功能：等待本会话和选中人格的整理线程释放文件，关闭独立的 DSH 网页。不适用条件：不停止日常助手或其他服务。
+        """
+        from ..adapters import portrait_index
+
+        with self._lock:
+            portrait_index.stop(self.persona)
+            if self._selected is not None:
+                self._selected.close_background()
+            if self._personas is not None:
+                while self._personas.webs:
+                    self._personas.webs.popitem()[1].close()
+
     @classmethod
     def practice(cls, clock=None):
         """功能名：打开练习工作台。适用条件：用户明确选择练习。

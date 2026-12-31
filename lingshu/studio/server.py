@@ -290,8 +290,8 @@ class Studio(ThreadingHTTPServer):
         子功能：仅监听 IPv4 回环，为本次服务生成随机标记并固定同源地址。
         不适用条件：不能充当多用户登录服务或公网入口。
         """
-        super().__init__(("127.0.0.1", port), StudioHandler)
         self.session = session
+        super().__init__(("127.0.0.1", port), StudioHandler)
         self.dedicated = getattr(session, "access_console", False) is True
         self.secret = token_hex(32)
         self.authority = f"127.0.0.1:{self.server_port}"
@@ -299,20 +299,12 @@ class Studio(ThreadingHTTPServer):
 
     def server_close(self):
         """功能名：退出本机服务。适用条件：关闭工作台。
-        子功能：仅回收由本服务启动的独立 DSH 网页进程。不适用条件：不停止日常助手。
+        子功能：关闭监听后通知会话释放自有资源。不适用条件：不管理资料库和日常助手。
         """
         super().server_close()
-        session = getattr(self,"session",None)
-        if getattr(session, "persona", None) is not None:
-            from ..adapters import portrait_index
-
-            with session._lock:
-                portrait_index.stop(session.persona)
-                if session._selected is not None:
-                    portrait_index.stop(session._selected.persona)
-                if session._personas is not None:
-                    while session._personas.webs:
-                        session._personas.webs.popitem()[1].close()
+        close = getattr(self.session, "close_background", None)
+        if close is not None:
+            close()
 
 
 @contextmanager
