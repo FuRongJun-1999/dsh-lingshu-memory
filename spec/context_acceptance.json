@@ -496,6 +496,7 @@
     "tests/test_stage_gate.py": "e3452cd7e6aa6ed5234c726397fd76acb91f9f334c6e6c68b77146d980cb9cda",
     "tests/test_stage_gate_mutations.py": "aceabdfc5dcdc03207d09fe7f39674f25358fea075a12b5232a12bb3bdfb35e4",
     "tests/test_stage_ledger.py": "06327fe525a5d62d8fa46f4f996ff0251a5a4b25f789e1a575cf99c9ef9e7b0c",
+    "tests/test_stage_portable.py": "6df09e82d67500a9cd613d2057d56cb986f89bf5a3859b33bb1f3efecb206019",
     "tests/test_storage_contract.py": "1cd63c9eda72a9ac0a2536f294e56772230e675ba37a97ecc6135ba812e6097b",
     "tests/test_studio_boundary.py": "3754b1662ba55cdf8daa657984485ce96f3bbbfdbc9c4fcca269016b6e0df648",
     "tests/test_studio_wiring.py": "d8bbc80f5f16077409240282870e41ac6dcbf8a7bb79fc695f7a7d99d85cf435",

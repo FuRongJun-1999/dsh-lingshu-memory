@@ -59,6 +59,46 @@ def frozen(path: Path, root: Path):
     print("PASS build inventory, missing adapter, 2 actual programs, unexpected CArchive entries, changed hook, PYZ")
 
 
+def portable_cases(path: Path, root: Path):
+    """功能名：验证 npm 组包对程序内容的独立核对。适用条件：同源 Windows 成品、隔离临时目录。
+    子功能：即使同步改了清单与摘要，仍拒绝额外文件、错版程序、错误基础库及恢复命令。
+    不适用条件：不运行变体，不修改原件，不进行安装或发布。
+    """
+    version = v4_windows.version_id()
+    candidate = root / path.name
+    prefix, key = path.stem + "/", "_internal/bundle.json"
+    with ZipFile(path) as source:
+        original = json.loads(source.read(prefix + key))
+        content = {name: source.read(prefix + name) for name in original["files"]}
+    empty = BytesIO()
+    with ZipFile(empty, "w"):
+        pass
+    cases = (
+        ("extra.txt", b"inert"),
+        ("_internal/base_library.zip", empty.getvalue()),
+        ("恢复完整程序.cmd", b""),
+        ("_internal/lingshu-mcp.sha256", b"0" * 64),
+        (None, None),
+    )
+    for name, data in cases:
+        files = dict(original["files"])
+        record = dict(original, files=files)
+        if name:
+            files[name] = sha256(data).hexdigest()
+        else:
+            record["source"] = "0" * 64
+        with ZipFile(candidate, "w") as output:
+            output.writestr(prefix + key, json.dumps(record))
+            for filename in files:
+                output.writestr(prefix + filename, data if filename == name else content[filename])
+        digest = sha256(candidate.read_bytes()).hexdigest()
+        (root / "SHA256SUMS.txt").write_text(digest + "  " + path.name, encoding="utf8")
+        manifest, items = {"files": []}, {}
+        refused(stage_dsh_npm.portable, root / "wheel", version, manifest, items, True)
+        assert manifest == {"files": []} and not items
+    print("PASS npm rejects", len(cases), "inconsistent Windows packages even with updated local digests")
+
+
 def packages(wheel: Path, archive: Path, root: Path):
     """功能名：还原核对 npm 候选。适用条件：仅限同一检出的本地 npm pack。
     子功能：字节比对所有安装件和内嵌轮子，并模拟错误轮子。不适用条件：不连接注册表或发布包。
@@ -99,6 +139,7 @@ def main():
         frozen(args.zip, Path(tmp))
         wheel, = args.zip.parent.glob("*.whl")
         packages(wheel, args.tgz, Path(tmp))
+        portable_cases(args.zip, Path(tmp))
 
 
 if __name__ == "__main__":
