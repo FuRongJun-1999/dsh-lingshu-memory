@@ -333,6 +333,7 @@
     "tests/test_api.py": "1d78d1450502a8a3b1302d04ee96b90081ff07bbee9c1fdf16d5a5f0cb169344",
     "tests/test_api_mutations.py": "c96f2c5eef42bcc8a42df05680fcf268532acf48cb2972ee94fb6761c9059df9",
     "tests/test_attestation.py": "b04bf49bf79ca05ada0b3e85a165f24a52120b4812a7bf1cd59804d7fd360fb7",
+    "tests/test_backup_export.py": "0c6c4abf5e3193955254c33533921eaca220c46c059561d0888d3375973b1215",
     "tests/test_benchmark.py": "f13df455ddac5f92ac271a9d45985ab68b183967707323336d29d71a8fc8ac31",
     "tests/test_benchmark_mutations.py": "c6ce2c772e6ea78482eaeaa2e72bc5d37ef3fd10df8d60bfbbaec62dc9386d41",
     "tests/test_capability_budget.py": "193ad165f8b6b3b11601b56a7c84a8b4c09d8a793a9531bdd9297260d4242843",
