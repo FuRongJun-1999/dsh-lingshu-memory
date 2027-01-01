@@ -13,7 +13,7 @@ from lingshu.persona import Persona
 from lingshu.plugins import portraits
 from lingshu.studio.session import Session
 from scripts.v4_feedback import Checks, tools
-from scripts import v4_i_contacts, v4_i_events, v4_i_forms, v4_i_lookup, v4_i_people
+from scripts import v4_i_connection, v4_i_contacts, v4_i_events, v4_i_forms, v4_i_lookup, v4_i_people
 from scripts.v4_s_drafts import patch as revise
 
 
@@ -240,7 +240,7 @@ def collaboration(c):
 
 
 CASES = {"I0": submission, "persons": v4_i_forms.persons, "matters": v4_i_forms.matters, "plans": v4_i_contacts.plans, "names": v4_i_contacts.names, "scope": scope, "collab": collaboration,
-         "receipts": v4_i_forms.receipts,
+         "receipts": v4_i_forms.receipts, "link": v4_i_connection.connection,
          "literal": v4_i_lookup.literal, "portions": v4_i_lookup.portions, "mixed": v4_i_lookup.mixed,
          "events": v4_i_events.events, "ties": v4_i_events.ties,
          "undo": v4_i_people.undo, "split": v4_i_people.split, "suspended": v4_i_people.suspended, "relations": v4_i_people.relations}
@@ -262,6 +262,9 @@ def main():
         parser.error("请使用非优化模式、原有设备屏蔽并为 DSH 提供 Node")
     for name in args.only or CASES:
         with TemporaryDirectory(prefix="ls-i-") as temp:
+            if name == "link":
+                v4_i_connection.connection(args, Path(temp))
+                continue
             root = Path(temp) / "instance"
             owner = Persona(open_instance(root, create=True))
             with tools(args, root, association=name in ('scope', 'plans', 'names', 'literal', 'portions', 'mixed')) as send:
