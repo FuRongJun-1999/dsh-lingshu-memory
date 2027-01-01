@@ -213,7 +213,8 @@ function finalAction(row,item) {
 function liveDescription(item) {
   if (item.data.part==='matter' && item.choices?.length && !item.inactive && !item.unavailable) {
     const targets=item.choices.filter(x=>x.id!=='separate').map(x=>x.label.slice(2));
-    return '已有同名或曾用名相同的事项'+(targets.length?' · '+targets.join('、'):'，别名不同，可另建');
+    if (targets.length) return '已有同名或曾用名相同的事项 · '+targets.join('、');
+    return (item.preview||[]).join('\n') || '已有同名或曾用名相同的事项，这次只能另建。';
   }
   const linked=(item.linked||[]).map(x=>x.kind+' · '+x.title+(x.info?' · '+x.info:''));
   const steps=(item.preview||[]).join('\n');

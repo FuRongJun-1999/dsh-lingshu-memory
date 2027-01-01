@@ -497,10 +497,14 @@ class Directory:
                             detail = " · "+k[-6:] if len(reusable)>1 else ""
                             self.book.choices.append(dict(id=k, label="沿用「"+self.path(k)+"」"+detail))
                     self.book.choices.append(dict(id="separate", label="另建独立事项「"+params["name"]+"」"))
-                    self.book.preview.extend(["原申请要新建「"+params["name"]+"」。",
-                                              "已有同名或曾用名相同的事项，请点选最终去向。"
-                                              if len(self.book.choices) > 1 else
-                                              "原申请不能沿用已有事项。可以另建，或让助手核实后再申请协作。"])
+                    if len(self.book.choices) > 1:
+                        next_step = "已有同名或曾用名相同的事项，请点选最终去向。"
+                    elif reusable:
+                        next_step = ("已有同名事项由另一段聊天管理。这次没有申请协作，只能另建。"
+                                     "想沿用原事项，请让助手核对并说明协作原因后再申请。")
+                    else:
+                        next_step = "已有同名事项，但别名不同。可以另建，或让助手核对名称后再申请。"
+                    self.book.preview.extend(["原申请要新建「"+params["name"]+"」。", next_step])
                     return
                 if approval == "separate":
                     same = []

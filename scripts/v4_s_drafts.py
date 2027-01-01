@@ -154,7 +154,7 @@ def update_matter(c,page,legacy):
     owner=c.owner
     name="海盐旧稿" if legacy else "星图新稿"
     change_mode(c,"ask")
-    ref=c.send("remember",part="matter",name=name)["id"]
+    ref=c.send("remember",part="matter",name=name,cross=True,reason="合编同一份稿件，先核对是否已有事项")["id"]
     if legacy:
         with catalog(owner.store,write=True) as db:
             raw,=db.execute("SELECT draft FROM requests WHERE id=?",(ref,)).fetchone()
@@ -205,6 +205,37 @@ def update_matter(c,page,legacy):
     print("Same name, alias and explicit selection, legacy",legacy,"PASS",flush=True)
 
 
+def separate_only(c, page):
+    """功能名：核对同名事项只能另建的实际原因。适用条件：待批期间其他聊天创建同名事项。
+    子功能：区分未申请协作和别名不同，核查实际可选项、伪造去向被拒和另建结果。
+    不适用条件：不根据事项名称自动认定原申请人允许协作。
+    """
+    for name, data, cause, absent in (
+        ("分开校稿", {}, "没有申请协作", "别名不同"),
+        ("旧稿补图", dict(aliases=["另一个图册"], cross=True, reason="核对是否为同一套图册"), "别名不同", "没有申请协作"),
+    ):
+        change_mode(c, "ask")
+        ref = c.send("remember", part="matter", name=name, **data)["id"]
+        box = page.locator(f'[data-row="{ref}"]')
+        expect(box.locator("[data-v4=accept]")).to_contain_text("批准新建")
+        box.get_by_role("checkbox").check()
+        change_mode(c, "full")
+        dest = c.send("remember", part="matter", name=name, chat="b")["matter_id"]
+        expect(box.get_by_role("radio")).to_have_count(1)
+        expect(box.get_by_role("checkbox")).not_to_be_checked()
+        expect(box.locator("[data-difference]")).to_contain_text(cause)
+        expect(box).not_to_contain_text(absent)
+        current, = c.owner.dashboard()["pending"]
+        assert current["id"] == ref and [r["id"] for r in current["choices"]] == ["separate"]
+        assert c.owner.batch([dict(current, choice=dest)], True)[0]["status"] == "blocked"
+        box.get_by_role("radio", name="另建").check()
+        box.locator("[data-v4=accept]").click()
+        expect(box).to_have_count(0)
+        info = receipt(c, ref)
+        assert info["status"] == "saved" and info["matter_id"] != dest and not info.get("reused")
+        print("PASS separate only, true reason on screen, existing destination untouched", cause, flush=True)
+
+
 def inbox(c):
     """功能名：验收十一号审批联动。适用条件：隔离浏览器持续观察，同一真实助手切换聊天。
     子功能：同名、旧草稿、跨窗口关联、审阅与迟到请求。不适用条件：不由脚本操作日常待批。
@@ -213,6 +244,7 @@ def inbox(c):
         page.locator("#rail [data-id=inbox]").click()
         for legacy in (False,True):
             update_matter(c,page,legacy)
+        separate_only(c, page)
         exercise_links(c,page)
         for width in (1366,390):
             editing(c,page,width)
