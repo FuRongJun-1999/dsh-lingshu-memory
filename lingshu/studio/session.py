@@ -466,8 +466,9 @@ class Session:
                         self._personas.offers.clear()
                     check(args["config"] == selected.config, "stale_settings")
                     action = payload.get("action")
-                    check(not selected.paused or action in ("list", "info", "open", "connections", "detach"), "paused")
-                    if action == "export_account":
+                    check(not selected.paused or action in ("list", "info", "open", "connections", "detach",
+                            "history", "export_account", "export_portable"), "paused")
+                    if action in ("export_account", "export_portable"):
                         check(set(payload) == {"action"}, "arguments")
                         check(self.backup_request is not None, "backup_desktop")
 
@@ -477,8 +478,7 @@ class Session:
                             """
                             with self._lock, selected.store.lock:
                                 selected._refresh_settings()
-                                return ((self._selected or self) is selected and selected.config == prior
-                                        and not selected.paused)
+                                return (self._selected or self) is selected and selected.config == prior
 
                         return self.backup_request(action, self._personas, selected.store, valid)
                     if action in ("share", "share_preview"):

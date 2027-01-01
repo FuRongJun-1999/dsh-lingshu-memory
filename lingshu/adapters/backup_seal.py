@@ -11,6 +11,7 @@ from .durability import _open_local
 from .persona_status import directories
 
 MAGIC = b"Lingshu-backup\x00\x01"
+RECOVERY = b"Lingshu-recovery\x00\x01"
 MAX_KEY = 16 * 1024
 MAX_ARCHIVE = 8 * 1024**3
 BUFFER = 1024 * 1024
@@ -114,13 +115,58 @@ def header(source: BinaryIO) -> bytes:
     return value
 
 
-def seal(plain: BinaryIO, path: Path) -> None:
+def identity():
+    """功能名：为单次导出生成新的材料。适用条件：已核对原件。
+    子功能：仅通过标准库绑定产生随机值。不适用条件：不复用过往恢复文件。
+    """
+    return provider().x25519.Identity.generate()
+
+
+def separate(path: Path, recovery: Path) -> None:
+    """功能名：核对两份文件的放置位置。适用条件：持有人已选本机和可移动盘的目录。
+    子功能：按目录实体排除同一路径。不适用条件：不宣称不同目录等同于不同设备。
+    """
+    local(path)
+    local(recovery)
+    check(not path.parent.samefile(recovery.parent), "backup_separate")
+
+
+def sync_label(path: Path) -> str | None:
+    """功能名：给出可能同步到一起的提示。适用条件：只查看用户选择的目录。
+    子功能：比较已知同步根和常见目录名。不适用条件：不扫描用户文件或断言未识别的位置没有同步。
+    """
+    for variable in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        home = os.environ.get(variable)
+        if home and path.is_relative_to(Path(home)):
+            return "OneDrive"
+    for item in path.parent.parts:
+        for label in ("OneDrive", "Dropbox", "iCloudDrive", "iCloud Drive", "Google Drive", "百度网盘", "坚果云"):
+            if item.casefold().startswith(label.casefold()):
+                return label.replace(" ", "")
+    return None
+
+
+def read_recovery(path: Path) -> bytes:
+    """功能名：读取配套恢复文件。适用条件：已选独立文件。
+    子功能：校验大小、版本和单一原生身份。不适用条件：不调用解锁插件或接受口令。
+    """
+    try:
+        with reader(path, MAX_KEY) as stream:
+            raw = stream.read(MAX_KEY + 1)
+    except FileNotFoundError:
+        raise Rejected("backup_missing") from None
+    check(raw.startswith(RECOVERY + b"AGE-SECRET-KEY-1") and len(raw) <= MAX_KEY, "backup_pair")
+    return raw[len(RECOVERY):]
+
+
+def seal(plain: BinaryIO, path: Path, recovery: Path | None = None, *, created=None) -> bytes | None:
     """功能名：加密快照。适用条件：已持锁核对且停止变化的本地副本。
     子功能：每份独立生成原生身份，流式写出并落盘。不适用条件：不复用助手密钥或输出明文。
     """
     age = provider()
-    key = age.x25519.Identity.generate()
-    wrapped = account(str(key).encode("ascii"), unlock=False)
+    key = identity()
+    raw = str(key).encode("ascii")
+    wrapped = account(raw, unlock=False) if recovery is None else b""
     with writer(path) as out:
         out.write(MAGIC + len(wrapped).to_bytes(4, "big") + wrapped)
         plain.seek(0)
@@ -128,16 +174,33 @@ def seal(plain: BinaryIO, path: Path) -> None:
         out.flush()
         os.fsync(out.fileno())
 
+    if recovery is None:
+        return None
+    from .durability import fsync_dir
+    with writer(recovery) as out:
+        if created is not None:
+            created.append(recovery)
+        out.write(RECOVERY + raw)
+        out.flush()
+        os.fsync(out.fileno())
+    fsync_dir(recovery.parent)
+    check(read_recovery(recovery) == raw, "backup_pair")
+    return raw
 
-def unseal(path: Path, plain: BinaryIO) -> None:
+
+def unseal(path: Path, plain: BinaryIO, recovery: Path | None = None) -> None:
     """功能名：完整验证加密流。适用条件：空的本机私有临时文件。
-    子功能：原账户解封，调用标准库绑定读至结束，核对末尾。不适用条件：未完成前不得解析内容。
+    子功能：原账户解封或读取配套身份，调用标准库绑定读至结束，核对末尾。不适用条件：未完成前不得解析内容。
     """
     age = provider()
     with reader(path) as source:
         wrapped = header(source)
-        check(wrapped, "backup_key")
-        data = account(wrapped, unlock=True)
+        if wrapped:
+            check(recovery is None, "backup_key")
+            data = account(wrapped, unlock=True)
+        else:
+            check(recovery is not None, "backup_missing")
+            data = read_recovery(recovery)
         try:
             key = age.x25519.Identity.from_str(data.decode("ascii"))
             age.decrypt_io(source, plain, [key])
@@ -146,6 +209,6 @@ def unseal(path: Path, plain: BinaryIO) -> None:
                 raise
             raise Rejected("backup_invalid") from None
         except (ValueError, age.IdentityError, age.DecryptError):
-            raise Rejected("backup_invalid") from None
+            raise Rejected("backup_invalid" if wrapped else "backup_pair") from None
         check(not source.read(1) and 0 < plain.tell() <= MAX_ARCHIVE, "backup_invalid")
         plain.seek(0)

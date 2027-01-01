@@ -60,3 +60,47 @@ jobs:
             Remove-LocalUser -SID $account.SID
             Remove-Item -LiteralPath $script,$sealed
           }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: C2SP/CCTV
+          ref: b88c4b206254ac543df240097e0f1fcc6a664821
+          path: public-vector
+          sparse-checkout: age/testdata/armor_x25519
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Produce an intentionally public test vector
+        run: python -B -X utf8 -m scripts.v4_b_interop
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: public-interoperability-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/public-interoperability/sample.lingshu
+            ${{ runner.temp }}/public-interoperability/check.json
+          if-no-files-found: error
+          retention-days: 1
+  receiver:
+    needs: original
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: python -m pip install "--only-binary=:all:" pyrage==1.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: C2SP/CCTV
+          ref: b88c4b206254ac543df240097e0f1fcc6a664821
+          path: public-vector
+          sparse-checkout: age/testdata/armor_x25519
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: public-interoperability-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/public-interoperability
+      - name: Verify on an independent Windows VM
+        run: python -B -X utf8 -m scripts.v4_b_interop

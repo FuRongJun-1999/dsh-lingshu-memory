@@ -173,6 +173,8 @@ def window_export(home, store, selections, action):
         addr = app.service.start("open_instance", store.path.parent)
         with (sync_playwright() as engine,
               patch("tkinter.filedialog.asksaveasfilename", side_effect=list(map(str, selections))),
+              patch("tkinter.messagebox.askyesno", return_value=True) as locations,
+              patch("tkinter.messagebox.showwarning") as warning,
               patch("tkinter.messagebox.showinfo") as info,
               patch("tkinter.messagebox.showerror") as failed):
             browser = engine.chromium.launch(args=CPU_BROWSER)
@@ -193,7 +195,10 @@ def window_export(home, store, selections, action):
                     page.wait_for_timeout(50)
                 assert not failed.called, failed.call_args
                 assert info.called and "完整核验" in info.call_args.args[1]
-                assert all(p.is_file() and p.name not in str(events) for p in selections)
+                if len(selections) == 3:
+                    assert not selections[1].exists() and warning.called
+                    assert "同步到 OneDrive" in locations.call_args.kwargs["detail"]
+                assert all(p.is_file() and p.name not in str(events) for p in [selections[0], selections[-1]])
                 assert "AGE-SECRET" not in str(events) and not app.backup.guard.locked()
             finally:
                 browser.close()
@@ -288,6 +293,73 @@ with TemporaryFile(dir=p.parent) as stream:
         print("PASS B2 real account, second process, private inventory, no plaintext, no overwrite, other untouched")
 
 
+def portable_export(args):
+    """功能名：验证换机备份。适用条件：真实宿主写入独立合成记录。
+    子功能：点选另存、同目录拒绝、同步提醒、缺件错件、截断和写出中止。不适用条件：本步骤不声称用过另一台电脑。
+    """
+    from tempfile import TemporaryFile
+    from unittest import TestCase
+    from unittest.mock import patch
+    import errno
+    from lingshu.adapters import backup_package as b, backup_seal as seal
+    from lingshu.kernel import Rejected
+    from lingshu.studio.backup_window import message
+
+    check = TestCase()
+    with workspace() as (home, group, store):
+        root = store.path.parent
+        other = add(group, store)
+        owner = Persona(store)
+        with tools(args, root) as ask:
+            mode(owner, "full")
+            assert ask("remember", title="换机核验", content="KITE-468", area="common")["status"] == "saved"
+            mode(owner, "ask")
+            assert ask("remember", title="等待确认", content="WAIT-479")["status"] == "pending"
+        original = renewal_data.stamp(root), renewal_data.stamp(other.path.parent)
+        first = home / "OneDrive - Demo" / "甲"
+        second = home / "OneDrive - Demo" / "乙"
+        first.mkdir(parents=True)
+        second.mkdir()
+        box, key = first / "配套备份.lingshu", second / "单独保管.lingshu-key"
+        window_export(home, store, [box, first / "same", key], "export_portable")
+        raw, secret = box.read_bytes(), key.read_bytes()
+        assert not any(value in raw for value in (b"KITE-468", b"WAIT-479", seal.read_recovery(key)))
+        assert b"KITE-468" not in secret and seal.sync_label(home / "other") is None
+        copy = home / "third"
+        different = second / "another"
+        result = b.export(store, copy, different)
+        assert result["kind"] == "portable" and different.read_bytes() != secret
+        with check.assertRaisesRegex(Rejected, "backup_separate"):
+            b.export(store, home / "one", home / "two")
+        with check.assertRaisesRegex(Rejected, "backup_exists"):
+            b.export(store, home / "another", key)
+        with TemporaryFile(dir=home) as stream:
+            for missing in (None, home / "not-here", different):
+                with check.assertRaisesRegex(Rejected, "backup_missing|backup_pair"):
+                    seal.unseal(box, stream, missing)
+            copy.write_bytes(raw[:-1])
+            with check.assertRaises(Rejected):
+                seal.unseal(copy, stream, key)
+        created = []
+        with patch.object(b, "deliver", side_effect=OSError(errno.ENOSPC, "full")):
+            with check.assertRaises(OSError) as error:
+                b.export(store, first / "failed", second / "kept", created)
+            assert "空间" in message(error.exception)
+        assert not (first / "failed").exists() and created == [second / "kept"] and created[0].is_file()
+        assert box.read_bytes() == raw and key.read_bytes() == secret
+        recovered = home / "checked"
+        with TemporaryFile(dir=home) as stream:
+            seal.unseal(box, stream, key)
+            info = b.unpack(stream, "portable", recovered)
+        assert info["overview"] == renewal_data.describe(recovered, legacy=False)
+        assert b.inventory(recovered, "portable")["files"] == info["files"]
+        assert original == (renewal_data.stamp(root), renewal_data.stamp(other.path.parent))
+        with tools(args, recovered) as ask:
+            assert "KITE-468" in str(ask("recall", query="换机核验", chat="new"))
+            assert "WAIT-479" not in str(ask("recall", query="WAIT-479", chat="new"))
+        print("PASS B3 paired file, desktop separation, warning, disk failure, wrong/missing/truncated, records, isolation")
+
+
 def main():
     """功能名：启动一端备份验收。适用条件：离线测试环境和真实宿主程序。
     子功能：检查设备屏蔽和单端参数。不适用条件：不启动模型或访问用户实例。
@@ -299,7 +371,7 @@ def main():
     parser.add_argument("--node", type=Path)
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--legacy", type=Path)
-    parser.add_argument("--stage", choices=["B0", "B1", "B2"], required=True)
+    parser.add_argument("--stage", choices=["B0", "B1", "B2", "B3"], required=True)
     args = parser.parse_args()
     if not __debug__ or os.environ.get("CUDA_VISIBLE_DEVICES") != "-1":
         parser.error("需要启用断言和继承的 GPU 屏蔽")
@@ -311,8 +383,10 @@ def main():
             migrated(args)
     elif args.stage == "B1":
         guidance(args)
-    else:
+    elif args.stage == "B2":
         protected_export(args)
+    else:
+        portable_export(args)
 
 
 if __name__ == "__main__":

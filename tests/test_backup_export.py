@@ -66,3 +66,44 @@ class BackupExport(TestCase):
                 seal.unseal(other, BytesIO())
         self.assertEqual(self.box.read_bytes(), one)
         self.assertFalse(list(package.scratch().iterdir()))
+
+    def test_separate_companion(self):
+        """功能名：自动生成、分开放置、原件读回。适用条件：独立本地目录。
+        子功能：重名与错误配套拒绝，失败后旧件仍完好。不适用条件：不推测外部同步状态。
+        """
+        folder = self.root / "away"
+        folder.mkdir()
+        key = folder / "recovery"
+        with self.assertRaisesRegex(Rejected, "backup_separate"):
+            package.export(self.store, self.box, self.root / "here")
+        self.assertFalse(self.box.exists())
+        created = []
+        receipt = package.export(self.store, self.box, key, created)
+        self.assertEqual(receipt["kind"], "portable")
+        self.assertEqual(created, [key, self.box])
+        raw = self.box.read_bytes()
+        self.assertNotIn(seal.read_recovery(key), raw)
+        with self.assertRaisesRegex(Rejected, "backup_missing"):
+            seal.unseal(self.box, BytesIO())
+        with self.assertRaisesRegex(Rejected, "backup_exists"):
+            package.export(self.store, self.root / "other", key)
+        plain = BytesIO()
+        seal.unseal(self.box, plain, key)
+        self.assertEqual(package.unpack(plain, "portable")["overview"]["owner"], self.store.scope.owner)
+        self.assertEqual(raw, self.box.read_bytes())
+
+    def test_interruption_after_key(self):
+        """功能名：检查单独保留的恢复文件。适用条件：保存材料后交付失败。
+        子功能：只报告新生成的文件，阻断临时材料丢失或被替换。不适用条件：不清理既有用户文件。
+        """
+        folder = self.root / "separate"
+        folder.mkdir()
+        key = folder / "recovery"
+        created = []
+        with patch.object(package, "deliver", side_effect=PermissionError()):
+            with self.assertRaises(PermissionError):
+                package.export(self.store, self.box, key, created)
+        self.assertEqual(created, [key])
+        self.assertTrue(key.exists())
+        self.assertFalse(self.box.exists())
+        self.assertFalse(list(package.scratch().iterdir()))

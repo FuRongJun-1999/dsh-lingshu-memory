@@ -9,7 +9,7 @@ from pathlib import Path
 from queue import Empty, Queue
 from threading import Lock, Thread
 
-from ..adapters import backup_package
+from ..adapters import backup_package, backup_seal
 from ..adapters.startup import storage_hint
 from ..kernel.model import check
 
@@ -18,6 +18,9 @@ ERRORS = {
     "backup_windows": "这台设备不支持 Windows 当前账户保护。请用换机备份。",
     "backup_account": "Windows 暂时无法保护这份文件。请核对当前账户后重试。",
     "backup_key": "无法解锁。请确认使用的是原来的 Windows 账户和原设备。",
+    "backup_pair": "现在打不开。请选这份备份配套的恢复文件，并确认两份文件都完整。",
+    "backup_missing": "找不到配套的恢复文件。请选择一起生成的那份。原库还在时，也可以重新导出。",
+    "backup_separate": "请将恢复文件放在另一个文件夹，最好选择另一台离线设备。",
     "backup_location": "所选位置不可用或已变化。请重新选择独立的本机文件夹。",
     "backup_exists": "这里已经有同名文件，已保留原件。请换个位置或名称。",
     "backup_invalid": "备份内容未通过核对。请换一份完整的备份。",
@@ -53,6 +56,7 @@ class BackupWindow:
         self.app = launcher
         self.root = launcher.root
         self.guard = Lock()
+        self.created = []
         self.requests = Queue()
         self.results = Queue()
         self.root.after(150, self.poll)
@@ -87,6 +91,7 @@ class BackupWindow:
         子功能：解除关闭保护，保留可读状态。不适用条件：不更改原工作台地址。
         """
         self.app.notice.configure(text=text)
+        self.created.clear()
         self.guard.release()
 
     def failed(self, exc: Exception):
@@ -95,27 +100,60 @@ class BackupWindow:
         """
         from tkinter import messagebox
         text = message(exc)
-        messagebox.showerror("备份与恢复", text, detail="正在使用的资料没有被替换。", parent=self.root)
+        detail = "正在使用的资料没有被替换。"
+        if self.created:
+            detail += "\n本次已写入以下位置，尚未完成核验。请单独保管恢复文件，保留旧备份，换新文件名重试。\n"
+            detail += "\n".join(map(str, self.created))
+        messagebox.showerror("备份与恢复", text, detail=detail, parent=self.root)
         self.finish(text)
 
     def choose(self, action, directory, store, valid):
         """功能名：用本机对话框确认目标。适用条件：管理页的加密导出请求。
         子功能：核对当前人格、目标新文件及选择期间的状态。不适用条件：不替用户覆盖同名文件。
         """
-        from tkinter import filedialog
+        from tkinter import filedialog, messagebox
 
-        check(valid() and action == "export_account", "stale_settings")
-        check(os.name == "nt", "backup_windows")
+        check(valid() and action in ("export_account", "export_portable"), "stale_settings")
+        portable = action == "export_portable"
+        check(portable or os.name == "nt", "backup_windows")
+        label = "换机备份" if portable else "当前账户保护"
         name = datetime.now().strftime("灵枢备份-%Y%m%d-%H%M%S")
         target = filedialog.asksaveasfilename(
-            parent=self.root, title=f"导出当前人格 · {store.scope.owner[-6:]} · 当前账户保护",
+            parent=self.root, title=f"导出当前人格 · {store.scope.owner[-6:]} · {label}",
             defaultextension=".lingshu", initialfile=name + ".lingshu",
             filetypes=[("灵枢加密备份", "*.lingshu")], confirmoverwrite=False)
         if not target:
             self.finish("已取消。没有写出备份。")
             return
+        path = Path(target)
+        recovery = None
+        if portable:
+            while True:
+                suggestion = Path.home() if Path.home() != path.parent else Path.home().parent
+                other = filedialog.asksaveasfilename(
+                    parent=self.root, title="另存配套恢复文件 · 推荐其他离线设备",
+                    defaultextension=".lingshu-key", initialdir=str(suggestion),
+                    initialfile=name.replace("备份", "恢复") + ".lingshu-key",
+                    filetypes=[("灵枢恢复文件", "*.lingshu-key")], confirmoverwrite=False)
+                if not other:
+                    self.finish("已取消。没有写出备份和恢复文件。")
+                    return
+                recovery = Path(other)
+                if path.parent.samefile(recovery.parent):
+                    messagebox.showwarning("请分开保存", ERRORS["backup_separate"], parent=self.root)
+                    continue
+                backup_seal.separate(path, recovery)
+                sync = backup_seal.sync_label(path)
+                if sync and sync == backup_seal.sync_label(recovery):
+                    risk = f"两个位置都可能同步到 {sync}。建议换一个离线位置。"
+                else:
+                    risk = "两份文件是否会同步到一起尚未核实。"
+                if messagebox.askyesno("分开保管", "在这两个位置分别保存吗？", parent=self.root,
+                                        detail=f"{risk}\n拿到两份文件的人就可以打开备份。选「否」可重新选择恢复文件位置。\n"
+                                               f"备份　{path}\n恢复文件　{recovery}", default="no"):
+                    break
         check(valid(), "stale_settings")
-        self.work(backup_package.export, (store, Path(target)), self.exported)
+        self.work(backup_package.export, (store, path, recovery, self.created), self.exported)
 
     def work(self, job, args, done):
         """功能名：不阻塞桌面的单次核验。适用条件：输入均已选定。
@@ -159,7 +197,9 @@ class BackupWindow:
         """
         from tkinter import messagebox
         text = "加密备份已写出并完整核验。"
+        extra = ("请分开保管备份和恢复文件。恢复文件丢失无法找回。\n"
+                 if result["kind"] == "portable" else "")
         messagebox.showinfo("备份与恢复", text, parent=self.root, detail=(
-            f"核对通过 {result['count']} 个资料文件。工作库和以前的本机备份仍是明文。"
-            "可在「备份与恢复」查看位置。此步骤没有在另一台电脑上恢复。"))
+            f"{extra}核对通过 {result['count']} 个资料文件。工作库和以前的本机备份仍是明文。"
+            "可在「备份与恢复」查看位置。还没有试恢复或在另一台电脑验证。"))
         self.finish(text)

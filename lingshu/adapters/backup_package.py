@@ -199,7 +199,7 @@ def unpack(payload: BinaryIO, kind: str, destination: Path | None = None) -> dic
     return data
 
 
-def deliver(source: Path, path: Path) -> None:
+def deliver(source: Path, path: Path, created=None) -> None:
     """功能名：交付核实过的文件。适用条件：持有人点选本机或移动盘新位置。
     子功能：目标盘独占暂存、同步、无覆盖发布和重新读回。不适用条件：不替换或删除既有文件。
     """
@@ -224,6 +224,8 @@ def deliver(source: Path, path: Path) -> None:
         else:
             os.link(part, path, follow_symlinks=False)
             part.unlink()
+        if created is not None:
+            created.append(path)
         fsync_dir(path.parent)
         with seal.reader(path) as saved:
             check(os.path.samestat(owned, os.fstat(saved.fileno()))
@@ -233,17 +235,22 @@ def deliver(source: Path, path: Path) -> None:
             part.unlink()
 
 
-def export(store, path: Path) -> dict:
-    """功能名：导出本机账户保护的单人格包。适用条件：本机持有人通过桌面选定目标。
+def export(store, path: Path, recovery: Path | None = None, created=None) -> dict:
+    """功能名：导出本机账户或配套文件保护的单人格包。适用条件：本机持有人通过桌面选定目标。
     子功能：锁内冻结，锁外封装、重新解密、核对清单及目标读回。不适用条件：不执行恢复、联网或替换原件。
     """
     seal.provider()
-    seal.local(path)
     root = store.path.parent
     home = scratch()
-    check(not path.resolve().is_relative_to(root.resolve())
-          and not path.resolve().is_relative_to(home.resolve()), "backup_location")
-    check(not os.path.lexists(path), "backup_exists")
+    kind = "account" if recovery is None else "portable"
+    if recovery is not None:
+        seal.separate(path, recovery)
+    for target in [path] if recovery is None else [path, recovery]:
+        seal.local(target)
+        check(not target.resolve().is_relative_to(root.resolve())
+              and not target.resolve().is_relative_to(home.resolve()), "backup_location")
+        check(not os.path.lexists(target), "backup_exists")
+    destination = path.parent.stat()
     with TemporaryDirectory(dir=home, prefix="export-") as tmp:
         area = Path(tmp)
         copy = area / "data"
@@ -253,12 +260,17 @@ def export(store, path: Path) -> dict:
         check(renewal_data.stamp(copy) == stamp, "history_changed")
         scrub(copy)
         with TemporaryFile(dir=area) as plain:
-            original = pack(copy, plain, "account")
+            original = pack(copy, plain, kind)
             check(original["overview"]["owner"] == store.scope.owner, "history_changed")
-            seal.seal(plain, box)
+            material = seal.seal(plain, box, recovery, created=created)
         with TemporaryFile(dir=area) as verified:
-            seal.unseal(box, verified)
-            check(unpack(verified, "account") == original, "backup_invalid")
+            seal.unseal(box, verified, recovery)
+            check(unpack(verified, kind) == original, "backup_invalid")
         check_local_file(box)
-        deliver(box, path)
-        return dict(count=len(original["files"]), at=original["at"], checked=True)
+        check(os.path.samestat(destination, path.parent.stat()), "backup_location")
+        if recovery is not None:
+            seal.separate(path, recovery)
+        deliver(box, path, created)
+        if recovery is not None:
+            check(seal.read_recovery(recovery) == material, "backup_pair")
+        return dict(kind=kind, count=len(original["files"]), at=original["at"], checked=True)
