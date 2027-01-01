@@ -23,17 +23,26 @@ def connection(args, work):
     """
     name = "DSH" if args.dsh else "Codex"
     host = name.lower()
-    home = work / "profile"
-    root = home / "AppData/Local/Lingshu/default"
-    owner = Persona(open_instance(root, create=True))
+    bundle = args.bundle
     with ExitStack() as stack:
         if args.bundle:
-            from scripts.v11_shell import _window
+            from shutil import copytree
+            from scripts.v11_shell import shell_pair
             from scripts.v4_t import trial_screen
 
-            url, _, _ = stack.enter_context(_window(args.bundle / "lingshu-mcp.exe", home, True))
+            # 由成品首次启动创建默认实例，正常退出并重开，不用源码预先造好用户目录。
+            bundle = copytree(bundle, work / bundle.name)
+            launch = stack.enter_context(shell_pair(bundle / "lingshu-mcp.exe", work))
+            with launch() as (_, first, _):
+                root = first / "AppData/Local/Lingshu/default"
+                expected = open_instance(root).scope.owner
+            url, home, _ = stack.enter_context(launch())
+            assert home == first and open_instance(root).scope.owner == expected
             pg = stack.enter_context(trial_screen(url))
         else:
+            root = work / "profile/AppData/Local/Lingshu/default"
+            owner = Persona(open_instance(root, create=True))
+            expected = owner.store.scope.owner
             pg = stack.enter_context(screen(owner))
             home = Path(os.environ["USERPROFILE"])
             assert home == Path(os.environ["LOCALAPPDATA"]) and home / ".codex" == Path(os.environ["CODEX_HOME"])
@@ -76,14 +85,14 @@ def connection(args, work):
             before = len(seen)
             if args.dsh:
                 entry = assistant.inspect(host, path.read_text("utf8")).entry
-                cli = [args.node, args.dsh] + ([args.bundle] if args.bundle else [])
+                cli = [args.node, args.dsh] + ([bundle] if bundle else [])
                 with client(options(cli), root, entry=entry) as call:
                     result = call("memory_status")
                     assert result["mode"] == "ask"
                     persona = result["persona"]
             else:
                 persona = launch_codex(home, args.codex)
-            assert persona == owner.store.scope.owner and link.responded()
+            assert persona == expected and link.responded()
             expect(note).to_contain_text("已连接。已核对七个工具", timeout=11500)
             expect(detach).to_be_enabled()
             assert len(seen) > before and set(seen[before:]) == {"status"}, seen

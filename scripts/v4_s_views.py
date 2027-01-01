@@ -117,7 +117,10 @@ def views(c):
     """
     c.write("北馆日程","周一见",matter="展览")
     c.write("书架摆放","门口",matter="读书会")
-    c.write("新展说明","周三",chat="b",matter="展览")
+    shared = dict(chat="b", matter="展览", title="新展说明", content="周三")
+    c.send("remember", **shared, want="collaboration")
+    c.send("remember", **shared, cross=True, want="reason")
+    assert c.send("remember", **shared, cross=True, reason="补充策展聊天的展览日期")["status"] == "saved"
     a=c.send("memory_status")["chat_code"]
     b=c.send("memory_status",chat="b")["chat_code"]
     assert a!=b
