@@ -5,12 +5,60 @@ from math import log1p
 from unittest import TestCase
 
 from lingshu.kernel.parts import Document, Match
-from lingshu.plugins.term_search import anchored, distinctive, terms
+from lingshu.plugins.term_search import anchored, distinctive, literal, terms, word_anchored
 
 AT = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
 class TermSearchTests(TestCase):
+    def test_session_number_across_scripts(self):
+        """功能名：核对同名活动在两种场次写法下的相对次序。
+        适用条件：干扰项在前，场次在题名或正文中。
+        子功能：要求目标严格高分，候选、标志和连续匹配保持原样。
+        不适用条件：不将关联命中当作逐字匹配。
+        """
+        for stored, asked in (("2", "二"), ("二", "2")):
+            for in_title in (False, True):
+                with self.subTest(stored=stored, in_title=in_title):
+                    docs = tuple(
+                        Document(key, "library", text if in_title else "",
+                                 "" if in_title else text, "", (), AT, None, "personal")
+                        for key, text in (("other", "柳台第3场航模赛"),
+                                          ("target", f"柳台第{stored}场航模赛"),
+                                          ("outside", f"第{stored}场"))
+                    )
+                    phrase = f"柳台第{asked}场航模赛"
+                    before = anchored(phrase, docs, AT)
+                    hits = word_anchored(phrase, docs, AT)
+                    self.assertEqual([m.id for m in hits], ["other", "target"])
+                    self.assertEqual(hits[0], before[0])
+                    self.assertGreater(hits[1].score, hits[0].score)
+                    self.assertEqual(hits[1].candidate_only, before[1].candidate_only)
+                    self.assertFalse(literal(phrase, docs, AT))
+
+    def test_session_number_limits(self):
+        """功能名：核对场次补分的边界。适用条件：原检索可见的合成条目。
+        子功能：多场、否定、复合数字、缺主题、题名精确和无候选都与原分值对照。
+        不适用条件：不验证自然语言中的所有否定表达。
+        """
+        docs = (Document("a", "library", "柳台第二场航模赛", "",
+                         "", (), AT, None, "personal"),
+                Document("b", "library", "柳台航模赛", "柳台第2场和第12场",
+                         "", (), AT, None, "personal"),
+                Document("c", "library", "柳台航模赛", "柳台不是第2场",
+                         "", (), AT, None, "personal"),
+                Document("d", "library", "赛事", "第2场航运",
+                         "", (), AT, None, "personal"))
+        for phrase in ("柳台第二场航模赛", "柳台第二场航模赛在哪", "无关话题"):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(word_anchored(phrase, docs, AT), anchored(phrase, docs, AT))
+        docs = (Document("e", "library", "航模赛", "柳台第2场航模赛",
+                         "", (), AT, None, "personal"),)
+        for phrase in ("柳台第二场和第十场", "柳台第十二场", "柳台不要第二场",
+                       "第二场", "柳台航模赛", "柳台第2场", "柳台第三场"):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(word_anchored(phrase, docs, AT), anchored(phrase, docs, AT))
+
     def test_terms(self):
         """功能名：核对分字与相邻双字。
         适用条件：输入含全角字母、大小写折叠、标点和重复字。

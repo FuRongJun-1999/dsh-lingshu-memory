@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Iterable
 from math import log1p
 
-from ..kernel.parts import Match
+from ..kernel.parts import Document, Match
 from .matching import clean, lexical, names_of
 
 
@@ -130,14 +131,49 @@ def anchored(phrase, docs, at):
 
 
 _WORD = re.compile("[a-z0-9]+")
+_SESSION = re.compile(r"第[一二三四五六七八九1-9]场")
+_ALTERNATE = str.maketrans("一二三四五六七八九123456789", "123456789一二三四五六七八九")
+_EXCLUDED = re.compile(r"(?:不[是要含查看去]?|非|除了?|跳过|排除|取消)\s*第")
+
+
+def _session_bonus(
+    phrase: str, docs: Iterable[Document], matches: tuple[Match, ...]
+) -> tuple[Match, ...]:
+    """功能名：在已有候选内补认同一场次的另一种数字写法。
+    适用条件：查询只有一个明确的第 1 至 9 场，另有双字线索。
+    子功能：同一字段须含另一写法及场次之外的双字，保留精确题名与候选标志。
+    不适用条件：不扩充候选，不处理多重序数、复合数字和常见的排除说法。
+    """
+    session = _SESSION.search(phrase)
+    if not session or phrase.count("第") != 1 or _EXCLUDED.search(phrase):
+        return matches
+    topic = {t for t in terms(_SESSION.sub(" ", phrase)) if len(t) == 2}
+    if not topic:
+        return matches
+    alternate = session.group().translate(_ALTERNATE)
+    eligible = {m.id for m in matches if m.score < 1000000}
+    same = set()
+    for doc in docs:
+        if doc.id not in eligible or doc.title.count("第") + doc.body.count("第") != 1:
+            continue
+        for field in (doc.title, doc.body):
+            if alternate in field and not _EXCLUDED.search(field):
+                text = clean(field.replace(alternate, " "))
+                if any(pair in text for pair in topic):
+                    same.add(doc.id)
+    return tuple(
+        Match(m.id, m.score + 1, m.candidate_only) if m.id in same else m for m in matches
+    )
 
 
 def word_anchored(phrase, docs, at):
-    """功能名：在英文问句中补充完整单词匹配。适用条件：单人格关联查询已按范围和材料类型分组。
-    子功能：保留原来能命中的候选和精确题名优先级，按本组词频与篇幅补充分值。
-    不适用条件：不跨组统计，不从语料外补词，不改变中文、混合文字和单词查询。
+    """功能名：补充中文场次与英文整词匹配。适用条件：单人格关联查询已按范围和材料类型分组。
+    子功能：保留原有候选，单场次核对另一写法，英文多词按本组词频与篇幅补分。
+    不适用条件：不跨组统计，不从语料外补词，不改变连续匹配和宽泛匹配。
     """
     matches = anchored(phrase, docs, at)
+    if matches and "第" in phrase and "场" in phrase:
+        return _session_bonus(phrase, docs, matches)
     if not phrase.isascii() or not matches:
         return matches
     words = set(_WORD.findall(phrase.lower()))
