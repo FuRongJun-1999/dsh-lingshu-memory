@@ -239,7 +239,7 @@ class Launcher:
         self.tk = tk
         self.root = root
         self.service = LocalStudio()
-        self.backup = BackupWindow(self)
+        self.backup = BackupWindow(self, Persona)
         self.service.backup_request = self.backup.request
         self.url = ""
         self.practice = False
@@ -348,6 +348,9 @@ class Launcher:
             dest, stage = None, "error"
         self.upgrade_state = dest, stage
         primary = ("instance", "我的灵枢", "打开后点选 DSH 或 Codex，记忆更改默认由你批准。", "开始使用")
+        has_recovered = self.backup.available()
+        if has_recovered and stage == "empty" and not os.path.lexists(default_home()):
+            primary = ("recovered", "已恢复的记忆", "打开经你确认的独立人格。需要时再连接助手。", "开始使用")
         if stage == "active":
             primary = ("upgraded", "升级后的记忆", "继续打开这份记忆和已经连接的助手。", "开始使用")
         elif stage == "returned":
@@ -384,6 +387,12 @@ class Launcher:
             self.button(footer, "独立默认实例", lambda: self.choose("instance")).pack(side="left", padx=6)
         self.button(footer, "其他升级选项", self.upgrade).pack(side="right")
         self.button(footer, "查看保存位置", self.storage_details).pack(side="right", padx=6)
+        backup_row = self.tk.Frame(self.area, bg=CANVAS)
+        backup_row.pack(fill="x", pady=(5, 0))
+        self.button(backup_row, "从文件恢复", self.backup.start).pack(side="left")
+        if has_recovered:
+            self.button(backup_row, "已恢复的记忆", lambda: self.choose("recovered")).pack(side="left", padx=6)
+        self.label(backup_row, "选择加密备份，另存到这台电脑。", 10, color=MUTED).pack(side="left", padx=8)
 
     def storage_details(self, folder=None):
         """功能名：核对启动器实际资料位置。适用条件：用户点击查看，目录可尚未创建。
@@ -847,6 +856,9 @@ class Launcher:
         """
         from tkinter import filedialog, messagebox
 
+        if self.backup.guard.locked():
+            self.notice.configure(text="请先完成或取消当前的备份操作。")
+            return
         folder = None
         manual_open = mode == "open_instance"
         if mode == "continue":
@@ -877,6 +889,11 @@ class Launcher:
                            "请只在一份副本中继续记录。本次打开不会更换默认入口。", parent=self.root):
                 return
             mode = "open" if mode == "previous" else "open_instance"
+        elif mode == "recovered":
+            chosen = self.backup.pick()
+            if not chosen:
+                return
+            folder, mode = str(chosen), "open_instance"
         elif mode == "instance":
             folder = str(default_home())
         elif mode != "practice":

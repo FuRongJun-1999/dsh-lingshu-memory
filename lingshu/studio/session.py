@@ -467,8 +467,8 @@ class Session:
                     check(args["config"] == selected.config, "stale_settings")
                     action = payload.get("action")
                     check(not selected.paused or action in ("list", "info", "open", "connections", "detach",
-                            "history", "export_account", "export_portable"), "paused")
-                    if action in ("export_account", "export_portable"):
+                            "history", "export_account", "export_portable", "restore_file"), "paused")
+                    if action in ("export_account", "export_portable", "restore_file"):
                         check(set(payload) == {"action"}, "arguments")
                         check(self.backup_request is not None, "backup_desktop")
 

@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 from unittest.mock import patch
 
-from lingshu.adapters import backup_package as package, backup_seal as seal, renewal_data
+from lingshu.adapters import backup_package as package, backup_restore, backup_seal as seal, renewal_data
 from lingshu.adapters.instance import open_instance
 from lingshu.adapters.persona_materials import notes
 from lingshu.persona import Persona
@@ -47,7 +47,7 @@ def generate(home, target, key, device):
 
 def receive(home, target, key, device):
     """功能名：在第二台干净机器恢复公开样例。适用条件：只有公开密文、版本固定的测试向量和核对摘要。
-    子功能：独立比对配套文件、工作机、记录、每个文件和账本。不适用条件：不连接实际助手或更改权限。
+    子功能：独立比对配套文件、工作机、记录、每个文件和账本。不适用条件：不连接真实助手或修改日常配置。
     """
     expected = json.loads((target / "check.json").read_bytes())
     assert device["vm"] != expected["machine"]["vm"]
@@ -65,7 +65,18 @@ def receive(home, target, key, device):
     store = open_instance(copy)
     assert store.read().head == expected["head"]
     assert any(TEXT in path.read_text(encoding="utf8") for path in (copy / "originals").rglob("*.md"))
-    print("PASS receiver: distinct clean VM, exact companion, private manifest, ledger, original and record verified")
+    preview = backup_restore.Preview(target / "sample.lingshu", recovery, owner_for=Persona)
+    try:
+        assert not preview.review().shared
+        assert preview.info["active"] == 1 and TEXT in str(preview.info["records"])
+        live = preview.activate()
+    finally:
+        preview.close()
+    active = open_instance(live)
+    assert active.read().head == expected["head"] and active.scope.owner == store.scope.owner
+    assert Persona(active).dashboard()["mode"] == "ask"
+    assert any(TEXT in path.read_text(encoding="utf8") for path in (live / "originals").rglob("*.md"))
+    print("PASS receiver: distinct VM, companion, manifest, ledger, original, preview and isolated activation")
 
 
 def main():

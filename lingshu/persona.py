@@ -2029,6 +2029,13 @@ class Persona:
             pending.append(card)
         return pending
 
+    def restore_directory(self, kind: str) -> dict:
+        """功能名：独立副本的持有人复核。适用条件：本机试恢复中的原件和人物核验。
+        子功能：只读本实例已可见的目录与原件编号。不适用条件：不向工具或网页提供额外操作。
+        """
+        check(kind in ("records", "people"), "arguments")
+        return _directory(self.engine, None, dict(kind=kind, limit="local"))
+
     def dashboard(self) -> dict:
         """功能名：取得本机工作与待办。适用条件：仅在已核对来源的工作台。
         子功能：读取真实现行版、原文、依据、聊天标记、匹配原因和操作人。不适用条件：不向 MCP 枚举待办。

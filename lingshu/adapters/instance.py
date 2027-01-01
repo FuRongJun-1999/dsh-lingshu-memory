@@ -30,6 +30,9 @@ def open_instance(
     check(
         root.is_absolute() and not root.anchor.startswith(("//", "\\\\")), "selection"
     )
+    # 桌面核验只通过内部只读入口打开未登记副本，外部 MCP 和工作台必须等到持有人启用。
+    for part in (root.resolve().parent, root.resolve().parent.parent):
+        check(not os.path.lexists(part / ".lingshu-checking"), "backup_preview")
     if not create:
         check_directory(root)
         if os.path.lexists(root / ".lingshu-restore"):

@@ -382,6 +382,181 @@ def portable_export(args):
         print("PASS B3 desktop, paired file, separation, warning, disk failure, wrong/missing/truncated, isolation, pause")
 
 
+def samples(owner, amount):
+    """功能名：制作逐条可判错的可见记录。适用条件：已确认的临时合成实例。
+    子功能：按业务提交成批生成，保留独立题名、标记和原件号。不适用条件：不测并发或调整检索算法。
+    """
+    from hashlib import sha256
+    from lingshu.adapters.persona_materials import notes
+    records = []
+    for i in range(1, amount + 1):
+        token = sha256(f"b4-sample-{i}".encode()).hexdigest()[:16]
+        title = f"观测活动 EVT-{i:05d}-{token[:8]}"
+        records.append(("diary", title, title + "，叶片样本-" + token[8:]))
+    with owner.store.lock:
+        keys = notes(owner, records, "独立活动", labels=[("合成活动原件", "raw")] * amount)
+    return {k: (title, content) for k, (_, title, content) in zip(keys, records, strict=True)}
+
+
+def verify_originals(root, records):
+    """功能名：逐件直接比对 Markdown。适用条件：带独立题名和标记的合成原件。
+    子功能：与写入前的样本清单逐条核对，拒绝重号、缺失和拼接。不适用条件：不探查用户原件。
+    """
+    expected = dict(records.values())
+    assert len(expected) == len(records)
+    observed = {}
+    for path in (root / "originals").rglob("*.md"):
+        _, _, record = path.read_bytes().decode("utf8").partition("\n\n# ")
+        title, _, body = record.partition("\n\n")
+        if title.startswith("观测活动 EVT-"):
+            assert title not in observed
+            observed[title] = body
+    assert observed == expected
+
+
+def controls(ask, owner):
+    """功能名：留下不同权限和版本的对照。适用条件：真实宿主与临时库。
+    子功能：建立常用、私有、争议、撤回、保护、修改、人物及待批记录。不适用条件：不代替真实持有人审批。
+    """
+    from scripts.v11_revision import apply
+    from scripts.v11_people import save
+    mode(owner, "full")
+    anchor = save(ask, title="冬季展览", content="我的朋友周扬喜欢摄影。KEEP-701", area="common")
+    mark(owner, anchor["id"], "protected")
+    save(ask, title="会话限定样本", content="ONLY-729", area="session")
+    gone = save(ask, title="已撤记录", content="GONE-491", area="common")
+    assert ask("forget", target=gone["id"])["status"] == "saved"
+    old = save(ask, title="门牌校正", content="FORMER-913", area="common")["id"]
+    apply(ask, "correct", old, content="CURRENT-915", version=old)
+    left = save(ask, title="花卉原产地", content="DISPUTE-A-751", matter="花卉", area="common")
+    right = save(ask, title="另一个原产地", content="DISPUTE-B-472", matter="花卉", area="common")
+    apply(ask, "dispute", left["id"], items=[right["id"]])
+    mode(owner, "ask")
+    assert ask("remember", title="待确认", content="PEND-631", area="common")["status"] == "pending"
+    mode(owner, "full")
+    return anchor["id"]
+
+
+def probe_samples(ask, records, anchor):
+    """功能名：独立聊天从已启用副本取证。适用条件：刚恢复、默认人类批准的干净工作库。
+    子功能：核对六个首位的原件编号和正文标记，错号无确证，私有与待批不泄露。不适用条件：不测试自然语言推理。
+    """
+    status = ask("memory_status", chat="restored")
+    assert status["mode"] == "ask" and not status["paused"]
+    keys = list(records)
+    for pos in (0, 1, len(keys) // 4, len(keys) // 2, len(keys) - 2, len(keys) - 1):
+        key = keys[pos]
+        title, content = records[key]
+        rows = ask("recall", query=title, chat="restored").get("items")
+        assert rows and rows[0]["match"] == "literal" and content in str(rows[0]) and key in str(rows[0]), (
+            pos, str(rows)[:320])
+    assert not any(item["match"] == "literal" for item in
+                   ask("recall", chat="restored", query="观测活动 EVT-98765-fff00000").get("items", []))
+    for word in ("PEND-631", "ONLY-729", "GONE-491", "B4-OTHER", "FORMER-913", "DISPUTE-A-751"):
+        result = ask("recall", chat="restored", query=word, cross=True)
+        assert word not in str(result.get("items")), word
+    assert "CURRENT-915" in str(ask("recall", query="门牌校正", chat="restored"))
+    assert "周扬" in str(ask("recall", kind="people", chat="restored"))
+    denied = ask("forget", target=anchor, chat="restored", reason="核对保护状态", cross=True)
+    assert "cannot_forget" in str(denied), denied
+
+
+def active_copy(args, home, box, key, records, anchor):
+    """功能名：模拟新系统的独立应用目录。适用条件：已完成加密导出。
+    子功能：拒绝正式入口读取未确认的内容，核对全量、旧权限和启用后行为。不适用条件：不替代双机验证。
+    """
+    from unittest import TestCase
+    from unittest.mock import patch
+    from lingshu.adapters import backup_restore, backup_places
+    from lingshu.kernel import Rejected
+    from lingshu.adapters.instance_data import catalog
+    user = home / "new-machine"
+    user.mkdir()
+    with patch.dict(os.environ, dict(LOCALAPPDATA=str(user), HOME=str(user), USERPROFILE=str(user),
+                                     DSH_HOME=str(user / "dsh"), CODEX_HOME=str(user / "codex"))):
+        preview = backup_restore.Preview(box, key, owner_for=Persona)
+        try:
+            preview.review()
+            assert not preview.shared and not preview.destination.exists()
+            with TestCase().assertRaisesRegex(Rejected, "backup_preview"):
+                open_instance(preview.copy)
+            info = preview.info
+            assert info["mode"] == "full" and info["people"] and info["pending"] == 1
+            assert info["profile"]["confirmed"] and info["versions"] > info["active"]
+            active = preview.activate()
+            with TestCase().assertRaisesRegex(Rejected, "stale_snapshot"):
+                preview.activate()
+        finally:
+            preview.close()
+        assert active == backup_places.restored()[0]["root"] and not preview.area.exists()
+        assert not (user / "codex").exists() and not (user / "dsh").exists()
+        store = open_instance(active)
+        with catalog(store) as db:
+            assert db.execute("SELECT count(1) FROM requests WHERE state='pending'").fetchone() == (1,)
+            assert not db.execute("SELECT 1 FROM conversations WHERE length(id)=64").fetchone()
+        records_after = Persona(store).dashboard()["records"]
+        assert next(r for r in records_after if r["id"] == anchor)["protection"]["protected"]
+        actual = {note.id:(note.title, note.body) for batch in store.read().commits
+                  for change in batch.changes if (note := change.note) and note.id in records}
+        assert actual == records
+        verify_originals(active, records)
+        with tools(args, active) as ask:
+            if args.dsh:
+                assert "chat_disabled" in str(ask("memory_status"))
+            probe_samples(ask, records, anchor)
+        from lingshu.adapters import backup_package
+        count = len(backup_package.inventory(active, "portable")["files"])
+        print(f"PASS B4 checked {len(actual)}/{len(records)} + controls, files={count}, first 6/6, "
+              "wrong ids, role, profile, approval, privacy and stale controls")
+
+
+def restore_files(args):
+    """功能名：同人格查看和全新恢复。适用条件：临时双人格及两套分离的宿主地址。
+    子功能：写入对照并检查暂停、同人格不启用、全量和重开。不适用条件：不在日常实例运行。
+    """
+    from lingshu.adapters import backup_restore, backup_package as b
+    from lingshu.kernel import Rejected
+    from unittest import TestCase
+    with workspace() as (home, group, store):
+        other = add(group, store)
+        root = store.path.parent
+        with tools(args, other.path.parent) as ask:
+            mode(Persona(other), "full")
+            assert ask("remember", title="对照人格", content="B4-OTHER", area="common")["status"] == "saved"
+        owner = Persona(store)
+        with tools(args, root) as ask:
+            anchor = controls(ask, owner)
+        records = samples(owner, 4096 if args.full else 16)
+        verify_originals(root, records)
+        print("PASS B4 created", len(records), "synthetic activities", flush=True)
+        with tools(args, root) as ask:
+            keys = list(records)
+            for pos in (0, 1, len(keys) // 4, len(keys) // 2, len(keys) - 2, len(keys) - 1):
+                key = keys[pos]
+                title, content = records[key]
+                rows = ask("recall", query=title, chat="before").get("items")
+                assert rows and rows[0]["match"] == "literal" and content in str(rows[0]) and key in str(rows[0]), (
+                    "before", pos, str(rows)[:320])
+        box = home / "portable.lingshu"
+        folder = home / "away"
+        folder.mkdir()
+        key = folder / "other.lingshu-key"
+        info = b.export(store, box, key)
+        print("PASS private manifest", info["count"], "files, excluding locks and other instances", flush=True)
+        original = renewal_data.stamp(root), renewal_data.stamp(other.path.parent)
+        duplicate = backup_restore.Preview(box, key, group, store, owner_for=Persona)
+        try:
+            assert duplicate.review().shared
+            assert duplicate.info["owner"] == store.scope.owner
+            with TestCase().assertRaisesRegex(Rejected, "backup_duplicate"):
+                duplicate.activate()
+        finally:
+            duplicate.close()
+        print("PASS B4 same owner read-only, no live activation", flush=True)
+        active_copy(args, home, box, key, records, anchor)
+        assert original == (renewal_data.stamp(root), renewal_data.stamp(other.path.parent))
+
+
 def main():
     """功能名：启动一端备份验收。适用条件：离线测试环境和真实宿主程序。
     子功能：检查设备屏蔽和单端参数。不适用条件：不启动模型或访问用户实例。
@@ -393,7 +568,9 @@ def main():
     parser.add_argument("--node", type=Path)
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--legacy", type=Path)
-    parser.add_argument("--stage", choices=["B0", "B1", "B2", "B3"], required=True)
+    parser.add_argument("--stage", choices=["B0", "B1", "B2", "B3", "B4"], required=True)
+    parser.add_argument("--full", action="store_true")
+    parser.add_argument("--desktop", action="store_true")
     args = parser.parse_args()
     if not __debug__ or os.environ.get("CUDA_VISIBLE_DEVICES") != "-1":
         parser.error("需要启用断言和继承的 GPU 屏蔽")
@@ -407,8 +584,13 @@ def main():
         guidance(args)
     elif args.stage == "B2":
         protected_export(args)
-    else:
+    elif args.stage == "B3":
         portable_export(args)
+    elif args.desktop:
+        from scripts.v4_b_windows import exercise
+        exercise(args)
+    else:
+        restore_files(args)
 
 
 if __name__ == "__main__":

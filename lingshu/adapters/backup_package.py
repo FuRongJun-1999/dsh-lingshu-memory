@@ -15,7 +15,7 @@ from typing import BinaryIO
 from uuid import uuid4
 
 from ..kernel.model import check
-from . import backup_seal as seal, originals, renewal_data, upgrade
+from . import backup_places, backup_seal as seal, originals, renewal_data, upgrade
 from .connection import default_home
 from .durability import check_local_file, fsync_dir
 from .persona_catalog import moment
@@ -105,6 +105,8 @@ def scrub(folder: Path) -> None:
                 db.execute("UPDATE host_chats SET salt=x''")
             if "desk_saves" in entries:
                 db.execute("UPDATE desk_saves SET ticket=''")
+            if "contact_ranges" in entries:
+                db.execute("DELETE FROM contact_ranges")
             db.execute("DROP TABLE IF EXISTS search_frames")
             db.execute("DROP TABLE IF EXISTS notification_log")
         db.execute("VACUUM")
@@ -253,6 +255,7 @@ def export(store, path: Path, recovery: Path | None = None, created=None) -> dic
     destination = path.parent.stat()
     with TemporaryDirectory(dir=home, prefix="export-") as tmp:
         area = Path(tmp)
+        (area / ".lingshu-checking").touch(mode=0o600, exist_ok=False)
         copy = area / "data"
         box = area / "sealed"
         with store.lock:
@@ -270,6 +273,7 @@ def export(store, path: Path, recovery: Path | None = None, created=None) -> dic
         check(os.path.samestat(destination, path.parent.stat()), "backup_location")
         if recovery is not None:
             seal.separate(path, recovery)
+        backup_places.remember(store)
         deliver(box, path, created)
         if recovery is not None:
             check(seal.read_recovery(recovery) == material, "backup_pair")

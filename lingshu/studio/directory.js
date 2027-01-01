@@ -150,8 +150,9 @@ export async function mountDirectory(root, request, active, load) {
     const current=rows.find(row=>row.id===selected);
     show(`<div class="pr-bar"><h2>${h(current?.name||'当前人格')} · 备份与恢复</h2>
       <div class="pr-actions"><button class="btn" data-pm="backup">本机备份（明文）</button>
-      <button class="btn pf-primary" data-pm="export">导出加密备份</button></div></div>
-    <p>本机工作库、已有备份与恢复前的自动副本都能直接读到资料。恢复只影响当前人格，不会切换助手。</p>
+      <button class="btn pf-primary" data-pm="export">导出加密备份</button>
+      <button class="btn" data-pm="restore_file">从文件恢复</button></div></div>
+    <p>本机工作库、已有备份与恢复前的自动副本都能直接读到资料。列表内恢复只影响当前人格。从文件恢复会另建明文副本，不会覆盖、合并或自动连接助手。</p>
     <details class="pm-places"><summary>查看保存位置与明文范围</summary>
       <h3>正在使用的工作库</h3><code>${h(places.work)}</code>
       <p>原件和数据库里可能有标题、正文、索引、历史和待审批内容。能读取文件的人也能看到这些资料。</p>
@@ -230,7 +231,10 @@ export async function mountDirectory(root, request, active, load) {
           ${view.review.conflicts.length?'':'<button class="btn pf-primary" data-pm="create">我已核对，创建并启用</button>'}`;
         panel.scrollIntoView({block:'nearest'});
       } else if(which==='history') await historyPanel();
-      else if(which==='export') {
+      else if(which==='restore_file') {
+        await call(which);
+        say('请在本机「灵枢」窗口选择加密备份。原库不会被替换。');
+      } else if(which==='export') {
         show(backupChoices(rows.find(row=>row.id===selected)?.name) + `
           <button class="btn" data-pm="history">返回备份列表</button>`);
       } else if(which==='export_account'||which==='export_portable') {

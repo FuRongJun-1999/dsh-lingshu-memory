@@ -334,6 +334,7 @@
     "tests/test_api_mutations.py": "c96f2c5eef42bcc8a42df05680fcf268532acf48cb2972ee94fb6761c9059df9",
     "tests/test_attestation.py": "b04bf49bf79ca05ada0b3e85a165f24a52120b4812a7bf1cd59804d7fd360fb7",
     "tests/test_backup_export.py": "593da107a282add30a85da487b57b7cfbb4869e808b1e6c849dfe51364552581",
+    "tests/test_backup_restore.py": "e29223e1b00d42d45e31712583ae5c6d37905cbfc877b67e1ac35afa721c8292",
     "tests/test_benchmark.py": "f13df455ddac5f92ac271a9d45985ab68b183967707323336d29d71a8fc8ac31",
     "tests/test_benchmark_mutations.py": "c6ce2c772e6ea78482eaeaa2e72bc5d37ef3fd10df8d60bfbbaec62dc9386d41",
     "tests/test_capability_budget.py": "193ad165f8b6b3b11601b56a7c84a8b4c09d8a793a9531bdd9297260d4242843",
