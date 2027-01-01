@@ -8,6 +8,7 @@ version = "1.1.2"
 description = "灵枢本机版 · 单人格记忆工作台、标准 MCP 与本机批准"
 readme = "README.md"
 requires-python = ">=3.11"
+dependencies = ["pyrage==1.4.0"]
 license = "MIT"
 classifiers = [
   "Programming Language :: Python :: 3",

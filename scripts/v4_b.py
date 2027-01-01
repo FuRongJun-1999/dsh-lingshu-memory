@@ -155,6 +155,130 @@ def guidance(args):
         print("PASS B1 button, migration, cancellation, path disclosure, narrow view, backup and no pending leak")
 
 
+def window_export(home, store, selections, action):
+    """功能名：点选工作台并走完原生对话流程。适用条件：已建立的临时人格。
+    子功能：隔离网络、捕获浏览器请求，只替换系统选址和消息框。不适用条件：不代替真人理解或跨设备验收。
+    """
+    from time import monotonic
+    from tkinter import Tk
+    from unittest.mock import patch
+    from playwright.sync_api import sync_playwright
+    from lingshu.desktop import Launcher
+    from scripts.v4_qa import CPU_BROWSER
+
+    top = Tk()
+    top.withdraw()
+    app = Launcher(top)
+    try:
+        addr = app.service.start("open_instance", store.path.parent)
+        with (sync_playwright() as engine,
+              patch("tkinter.filedialog.asksaveasfilename", side_effect=list(map(str, selections))),
+              patch("tkinter.messagebox.showinfo") as info,
+              patch("tkinter.messagebox.showerror") as failed):
+            browser = engine.chromium.launch(args=CPU_BROWSER)
+            try:
+                page = browser.new_page(viewport={"width": 1360, "height": 920})
+                events = []
+                page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(addr) else route.abort())
+                page.on("request", lambda request: events.append([request.url, request.post_data]))
+                page.set_default_timeout(8500)
+                page.goto(addr)
+                page.locator("#rail [data-id=directory]").click()
+                page.locator("[data-pm=history]").click()
+                page.locator("[data-pm=export]").click()
+                page.locator("[data-pm=" + action + "]").click()
+                until = monotonic() + 22
+                while monotonic() < until and not (info.called or failed.called):
+                    top.update()
+                    page.wait_for_timeout(50)
+                assert not failed.called, failed.call_args
+                assert info.called and "完整核验" in info.call_args.args[1]
+                assert all(p.is_file() and p.name not in str(events) for p in selections)
+                assert "AGE-SECRET" not in str(events) and not app.backup.guard.locked()
+            finally:
+                browser.close()
+    finally:
+        app.service.stop()
+        top.destroy()
+
+
+def protected_export(args):
+    """功能名：验证当前账户保护。适用条件：Windows 临时实际账户和独立的助手环境。
+    子功能：锁内取样、另起进程解密、收尾与异常对照。不适用条件：不假装更换了系统账户。
+    """
+    from subprocess import run
+    import sys
+    from unittest.mock import patch
+    from lingshu.adapters import backup_package as archive
+    from lingshu.adapters import backup_seal
+    from lingshu.kernel import Rejected
+    from lingshu.studio.session import Session
+
+    with workspace() as (home, group, store):
+        user = Persona(store)
+        second = add(group, store)
+        original = store.path.parent
+        target = home / "候选文件.lingshu"
+        fresh = home / "恢复核对"
+        with tools(args, original) as ask:
+            mode(user, "full")
+            assert ask("remember", title="合成题名B二", content="CH-7-HIDDEN", area="common")["status"] == "saved"
+            mode(user, "ask")
+            assert ask("remember", title="合成待处理", content="WAIT-4-CHECK")["status"] == "pending"
+            assert "CH-7-HIDDEN" in str(ask("recall", query="合成题名B二"))
+        before = renewal_data.stamp(original)
+        other = renewal_data.stamp(second.path.parent)
+        session = Session(store, persona=user)
+        inputs = dict(op="instance", config=session.config, command="personas")
+        for extras in ({}, {"path": str(target)}):
+            try:
+                session.request(dict(inputs, input=dict(action="export_account", **extras)))
+            except Rejected as exc:
+                assert str(exc) in {"backup_desktop", "arguments"}
+            else:
+                raise AssertionError("unexpected export outside desktop")
+        assert not target.exists()
+        with patch.object(backup_seal, "provider", side_effect=Rejected("backup_component")):
+            try:
+                archive.export(store, target)
+            except Rejected as exc:
+                assert str(exc) == "backup_component" and not target.exists()
+            else:
+                raise AssertionError("missing provider must fail closed")
+        window_export(home, store, [home / "界面测试.lingshu"], "export_account")
+        receipt = archive.export(store, target)
+        assert receipt["checked"] and receipt["count"] >= 3
+        binary = target.read_bytes()
+        for value in ("合成题名B二", "CH-7-HIDDEN", "WAIT-4-CHECK", "journal.sqlite3", "originals/", store.scope.owner):
+            assert value.encode("utf8") not in binary
+        try:
+            archive.export(store, target)
+        except Rejected as exc:
+            assert str(exc) == "backup_exists" and binary == target.read_bytes()
+        else:
+            raise AssertionError("unexpected overwrite")
+        code = """
+from pathlib import Path
+from tempfile import TemporaryFile
+from lingshu.adapters import backup_package as b
+import sys
+p = Path(sys.argv[1])
+with TemporaryFile(dir=p.parent) as stream:
+    b.seal.unseal(p,stream)
+    info=b.unpack(stream,'account',p.parent/'恢复核对')
+    assert b.renewal_data.describe(p.parent/'恢复核对',legacy=False)==info['overview']
+"""
+        run([sys.executable, "-X", "utf8", "-B", "-c", code, str(target)], check=True, timeout=60)
+        assert renewal_data.stamp(fresh) == before
+        assert renewal_data.stamp(original) == before and renewal_data.stamp(second.path.parent) == other
+        assert not group.request(store, dict(action="history"))["items"]
+        with tools(args, fresh) as ask:
+            assert ask("memory_status")["mode"] == "ask"
+            assert "CH-7-HIDDEN" in str(ask("recall", query="合成题名B二"))
+            assert "WAIT-4-CHECK" not in str(ask("recall", query="WAIT-4-CHECK"))
+        print("PASS B2 real account, second process, private inventory, no plaintext, no overwrite, other untouched")
+
+
 def main():
     """功能名：启动一端备份验收。适用条件：离线测试环境和真实宿主程序。
     子功能：检查设备屏蔽和单端参数。不适用条件：不启动模型或访问用户实例。
@@ -166,7 +290,7 @@ def main():
     parser.add_argument("--node", type=Path)
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--legacy", type=Path)
-    parser.add_argument("--stage", choices=["B0", "B1"], required=True)
+    parser.add_argument("--stage", choices=["B0", "B1", "B2"], required=True)
     args = parser.parse_args()
     if not __debug__ or os.environ.get("CUDA_VISIBLE_DEVICES") != "-1":
         parser.error("需要启用断言和继承的 GPU 屏蔽")
@@ -176,8 +300,10 @@ def main():
         baseline(args)
         if args.legacy:
             migrated(args)
-    else:
+    elif args.stage == "B1":
         guidance(args)
+    else:
+        protected_export(args)
 
 
 if __name__ == "__main__":

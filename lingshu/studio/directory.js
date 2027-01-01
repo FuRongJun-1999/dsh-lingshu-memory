@@ -10,6 +10,8 @@ const messages = {
   paused:'此人格的记忆已暂停。请先打开工作台核对。',
   stale_snapshot:'资料或预览已经改变，请重新核对。原资料已保留。',
   stale_settings:'另一个窗口已切换人格，请刷新后再操作。',
+  backup_busy:'已有备份或恢复正在处理，请先查看灵枢窗口。',
+  backup_desktop:'请在本机灵枢桌面程序中打开这份资料。',
   disconnect_first:'请先到「连接 AI」断开这个人格的助手，退出助手后再恢复。',
   profile_conflict:'内容与通用价值观冲突，请先修改。',
   profile_text:'人格需要有效文字，最多 12000 字。',
@@ -134,7 +136,8 @@ export async function mountDirectory(root, request, active, load) {
     const places=result.places;
     const current=rows.find(row=>row.id===selected);
     show(`<div class="pr-bar"><h2>${h(current?.name||'当前人格')} · 备份与恢复</h2>
-      <button class="btn" data-pm="backup">本机备份（明文）</button></div>
+      <div class="pr-actions"><button class="btn" data-pm="backup">本机备份（明文）</button>
+      <button class="btn pf-primary" data-pm="export">导出加密备份</button></div></div>
     <p>本机工作库、已有备份与恢复前的自动副本都能直接读到资料。恢复只影响当前人格，不会切换助手。</p>
     <details class="pm-places"><summary>查看保存位置与明文范围</summary>
       <h3>正在使用的工作库</h3><code>${h(places.work)}</code>
@@ -214,6 +217,17 @@ export async function mountDirectory(root, request, active, load) {
           ${view.review.conflicts.length?'':'<button class="btn pf-primary" data-pm="create">我已核对，创建并启用</button>'}`;
         panel.scrollIntoView({block:'nearest'});
       } else if(which==='history') await historyPanel();
+      else if(which==='export') {
+        show(`<h2>导出加密备份</h2>
+          <p>只保护导出的文件。当前工作库和已留存的本机副本仍是明文。文件名、大小和时间仍可见。</p>
+          <div class="pm-places"><h3>这台电脑用</h3>
+          <p>需要原来的 Windows 账户，通常还需要这台电脑。账户资料损坏或重装系统后可能无法打开。漫游账户可能在其他设备上也能使用。</p>
+          <button class="btn pf-primary" data-pm="export_account">这台电脑用</button></div>
+          <button class="btn" data-pm="history">返回备份列表</button>`);
+      } else if(which==='export_account') {
+        await call(which);
+        say('请在本机「灵枢」窗口选择保存位置，完成后在那里查看核验结果。');
+      }
       else if(which==='share') await openShare(call);
       else if(which==='backup') {await call('backup');await historyPanel();say('已为当前人格保存本机明文备份。可查看保存位置。');}
       else if(which==='restore_preview') {

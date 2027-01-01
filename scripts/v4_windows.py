@@ -17,6 +17,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = """# -*- mode: python ; coding: utf-8 -*-
 from pathlib import Path
+from importlib.metadata import distribution
 from PyInstaller.utils.win32.versioninfo import (
     VSVersionInfo, FixedFileInfo, StringFileInfo, StringTable, StringStruct, VarFileInfo, VarStruct)
 root = Path({root})
@@ -27,9 +28,11 @@ info = VSVersionInfo(ffi=FixedFileInfo(filevers=number, prodvers=number, fileTyp
         StringStruct("FileVersion", tag), StringStruct("ProductVersion", tag),
         StringStruct("ProductName", "灵枢记忆"), StringStruct("FileDescription", "Lingshu-{source}")])]),
     VarFileInfo([VarStruct("Translation", [2052, 1200])])])
-a = Analysis([{entry}], pathex=[str(root)],
+notice = next(p for p in distribution('pyrage').files if str(p).endswith('.dist-info/licenses/LICENSE'))
+a = Analysis([{entry}], pathex=[str(root)], hiddenimports=['pyrage'],
              datas=[(str(root / "lingshu" / "studio" / ext), "lingshu/studio")
                     for ext in ("*.js", "*.css", "*.html")] + [
+                 (str(notice.locate()), "pyrage"),
                  (str(root / "lingshu/adapters/dsh_chat.mjs"), "lingshu/adapters")])
 pyz = PYZ(a.pure)
 gui = EXE(pyz, a.scripts, [], exclude_binaries=True, name="灵枢", version=info, console=False, upx=False)
@@ -312,6 +315,9 @@ def main():
     tag = version_id()
     import platform
     import PyInstaller
+    from importlib.metadata import version
+    if not find_spec("pyrage") or version("pyrage") != "1.4.0":
+        parser.error("构建环境缺少审定版本的 pyrage 加密组件")
     if PyInstaller.__version__ != policy()["pyinstaller"] or platform.python_version() != policy()["python"]:
         raise ValueError("请使用审定版本的 Python 和 PyInstaller")
     number = tuple(map(int, re.findall(r"\d+", tag)))

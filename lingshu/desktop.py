@@ -10,6 +10,7 @@ from pathlib import Path
 from threading import Thread
 
 from .adapters.release import VERSION, build_label
+from .studio.backup_window import BackupWindow
 from .adapters import quick_upgrade, renewal, transition
 from .adapters.connection import default_home
 from .adapters.instance import open_instance
@@ -56,6 +57,7 @@ class LocalStudio:
         """
         self.server = None
         self.thread = None
+        self.backup_request = None
 
     def start(self, mode, folder=None):
         """功能名：启动一份本机工作台。适用条件：旧服务已结束，资料范围已选定。
@@ -64,6 +66,7 @@ class LocalStudio:
         """
         check(self.server is None, "running")
         session = session_for(mode, folder)
+        session.backup_request = self.backup_request
         server = None
         try:
             server = Studio(session)
@@ -236,6 +239,8 @@ class Launcher:
         self.tk = tk
         self.root = root
         self.service = LocalStudio()
+        self.backup = BackupWindow(self)
+        self.service.backup_request = self.backup.request
         self.url = ""
         self.practice = False
         self.original_110 = None
@@ -1020,6 +1025,9 @@ class Launcher:
         """功能名：结束本次工作并返回菜单。适用条件：保留启动窗口。
         子功能：停服后清空地址并重画菜单。不适用条件：不销毁窗口或删除资料。
         """
+        if self.backup.guard.locked():
+            self.notice.configure(text="备份或恢复正在进行，请先完成或取消。", fg=MUTED)
+            return
         self.service.stop()
         self.url = ""
         self.menu()
@@ -1028,6 +1036,9 @@ class Launcher:
         """功能名：退出启动窗口。适用条件：收到关闭事件。
         子功能：先停止服务，再销毁主窗口。不适用条件：不控制已打开的浏览器标签。
         """
+        if self.backup.guard.locked():
+            self.notice.configure(text="备份或恢复正在进行，请先完成或取消。", fg=MUTED)
+            return
         self.service.stop()
         self.root.destroy()
 

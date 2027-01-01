@@ -1,0 +1,57 @@
+name: backup interoperability
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install "--only-binary=:all:" pyrage==1.4.0
+      - name: Different local Windows user on a disposable hosted VM
+        shell: powershell
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted CI only' }
+          # Only this job's random disposable test identity is protected. Never print the payload.
+          $env:PROBE = python -X utf8 -B -c "import io,base64,pathlib,tempfile; from lingshu.adapters import backup_seal as s; t=tempfile.TemporaryDirectory(); p=pathlib.Path(t.name)/'sample'; s.seal(io.BytesIO(b'test'),p); s.unseal(p,io.BytesIO()); f=s.reader(p); print(base64.b64encode(s.header(f)).decode('ascii')); f.close(); t.cleanup()"
+          if ($LASTEXITCODE -or !$env:PROBE) { throw 'same-account control failed' }
+          $env:SOURCE_SID = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $script = @'
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Security
+          if (!$env:SOURCE_SID -or $env:SOURCE_SID -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { exit 2 }
+          $scope = [Security.Cryptography.DataProtectionScope]::CurrentUser
+          $api = [Security.Cryptography.ProtectedData]
+          $self = $api::Protect([byte[]]@(7), $null, $scope)
+          if ($api::Unprotect($self,$null,$scope)[0] -ne 7) { exit 3 }
+          $sample = [Convert]::FromBase64String($env:PROBE)
+          if ($sample.Length -lt 32) { exit 4 }
+          try {
+            $null = $api::Unprotect($sample, $null, $scope)
+            exit 5
+          } catch [Security.Cryptography.CryptographicException] {
+            exit 0
+          }
+          '@
+          $name = 'backup' + [Guid]::NewGuid().ToString('N').Substring(0,10)
+          $password = ConvertTo-SecureString ([Guid]::NewGuid().ToString('N') + 'aT!0') -AsPlainText -Force
+          $account = New-LocalUser -Name $name -Password $password
+          try {
+            $users = Get-LocalGroup -SID 'S-1-5-32-545'
+            if ($account.SID -notin (Get-LocalGroupMember -Group $users).SID) {
+              Add-LocalGroupMember -Group $users -Member $account
+            }
+            $login = [pscredential]::new("$env:COMPUTERNAME\$name", $password)
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
+            $child = Start-Process -FilePath "$PSHOME\powershell.exe" -WindowStyle Hidden -LoadUserProfile -Credential $login -WorkingDirectory $env:SystemRoot -ArgumentList "-NoProfile -NonInteractive -EncodedCommand $encoded" -Wait -PassThru
+            if ($child.ExitCode -ne 0) { throw "Different account result $($child.ExitCode)" }
+            Write-Output 'PASS: original account opens, independent user self-control opens, original key blocked'
+          } finally {
+            Remove-LocalUser -SID $account.SID
+          }
