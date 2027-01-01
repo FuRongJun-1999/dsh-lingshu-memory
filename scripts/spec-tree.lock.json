@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "82c95b91bfc36de984bca93b8b5bfa1ecb7f28e315b30df93d074fe71c222bfd",
+    "context_acceptance.json": "7ab7f41890ed6887f7102ecb058d35c8cf2d321fcc632b3c05a7eb8ad331204c",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "999ce93b68c768d11b84e5af318f0b89ebabc69ad1f00fcf6ad00a1485f9ff8b",
-  "reason": "#1210 B5 验收，22 项隔离检查和三份演示摘要不变。只更新测试来源印记，涉及 tests/test_backup_rejection.py、tests/test_backup_restore.py。"
+  "previous_sha256": "5fa7291f11e90362f451aebad2f53743d10e0111a47c1c9ba1bbd55cab33b251",
+  "reason": "合并场次排序与备份验收。22 项隔离检查及三份演示结果一致。保留两个分支的清单，沿主线追加备份导出、拒绝与恢复三份测试来源。"
 }

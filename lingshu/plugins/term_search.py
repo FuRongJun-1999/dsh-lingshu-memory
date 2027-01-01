@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from math import log1p
+from collections.abc import Iterable
+from math import inf, log1p, nextafter
 
-from ..kernel.parts import Match
+from ..kernel.parts import Document, Match
 from .matching import clean, lexical, names_of
 
 
@@ -130,14 +131,107 @@ def anchored(phrase, docs, at):
 
 
 _WORD = re.compile("[a-z0-9]+")
+_SESSION = re.compile(r"第[一二三四五六七八九1-9]场")
+_NUMBERED = re.compile(r"[\d零一二三四五六七八九十两百千]场")
+_ALTERNATE = str.maketrans("一二三四五六七八九123456789", "123456789一二三四五六七八九")
+_EXCLUDED = re.compile(
+    r"不|非|除|别|勿|莫|以外|之外|其他场|其它场|跳过|忽略|略过|无效|失效|"
+    r"取消|作废|撤销|撤消|撤回|停办|暂停|延期|改期|场[馆地景所]"
+)
+_CLAUSE = re.compile(r"[,。.!?;，！？；\n]")
+_SERIAL = re.compile(r" ([a-z]+)[0-9]{4,}$")
+_REQUEST = re.compile(r"(?:请|帮我|麻烦)?(?:问|查|查一下|查询|找|找一下|看看|我要参加|参加)?")
+_DETAIL = re.compile(
+    r"(?:的)?(?:(?:集合|碰头|报到|签到|比赛)?(?:点|地点|时间|安排|入口|地址|详情|签到码)|"
+    r"(?:在|到|去)?哪(?:里|儿|个\w{1,4})?(?:集合|碰头|报到|签到)?)?[?。]?"
+)
+
+
+def _session_context(doc: Document) -> tuple[bool, str, str, str, str] | None:
+    """功能名：提取可比较的场次分句。
+    适用条件：题名与正文合计只有一个序数和一个带数字的场次。
+    子功能：保留场次两侧的完整文字。正文场次另比对题名，仅忽略末尾独立长编号的数字。
+    不适用条件：跳过单侧线索、常见否定、并列、复合数字和场馆等词。
+    """
+    if doc.title.count("第") + doc.body.count("第") != 1:
+        return None
+    title = "第" in doc.title
+    field = doc.title if title else doc.body
+    if (_EXCLUDED.search(doc.title) or _EXCLUDED.search(doc.body)
+            or len(_NUMBERED.findall(doc.title)) + len(_NUMBERED.findall(doc.body)) != 1):
+        return None
+    clause = clean(next(s for s in _CLAUSE.split(field) if "第" in s))
+    found = _SESSION.search(clause)
+    if not found:
+        return None
+    left, right = clause[:found.start()].strip(), clause[found.end():].strip()
+    if min(len(left), len(right)) < 2:
+        return None
+    name = "" if title else _SERIAL.sub(r" \1#", clean(doc.title))
+    return title, name, left, right, found.group()
+
+
+def _session_bonus(
+    phrase: str, docs: Iterable[Document], matches: tuple[Match, ...]
+) -> tuple[Match, ...]:
+    """功能名：在同一活动的多个场次中优先匹配另一种数字写法。
+    适用条件：单一场次一至九，原首位候选指向同一活动的其他场次。
+    子功能：核对同字段、题名和场次两侧完整线索，最多补一分，保留候选标志。
+    不适用条件：不扩大候选，不推断别名，不处理精确题名、歧义或常见排除说法。
+    """
+    phrase = clean(phrase)
+    session = _SESSION.search(phrase)
+    if (not session or phrase.count("第") != 1 or len(_NUMBERED.findall(phrase)) != 1
+            or _EXCLUDED.search(phrase) or re.search(r"\d", _SESSION.sub("", phrase))):
+        return matches
+    best = max(m.score for m in matches)
+    if best >= 1000000:
+        return matches
+    alternate = session.group().translate(_ALTERNATE)
+    leaders = {m.id for m in matches if m.score == best}
+    eligible = {m.id for m in matches if m.score + 1 >= best}
+    contexts = {d.id: _session_context(d) for d in docs if d.id in eligible}
+    activity = None
+    for key in leaders:
+        part = contexts.get(key)
+        if not part or part[-1] == session.group():
+            return matches
+        if activity is not None and part[:-1] != activity:
+            return matches
+        activity = part[:-1]
+    if not activity:
+        return matches
+    _, _, left, right = activity
+    before = phrase[:session.start()].rstrip(" ,")
+    after = phrase[session.end():].lstrip()
+    # “柳台第二场航模赛”或“柳台的航模赛，第二场”。只命中一侧时不推断另一侧。
+    if after.startswith(right) and before.endswith(left):
+        request, detail = before[:-len(left)], after[len(right):]
+    elif before.endswith(left + right):
+        request, detail = before[:-len(left + right)], after
+    elif before.endswith(left + "的" + right):
+        request, detail = before[:-len(left + "的" + right)], after
+    else:
+        return matches
+    if not (_REQUEST.fullmatch(request.strip()) and _DETAIL.fullmatch(detail.strip())):
+        return matches
+    target = (*activity, alternate)
+    if all(contexts[key] == target for key in leaders):
+        return matches
+    return tuple(
+        Match(m.id, min(m.score + 1, nextafter(best, inf)), m.candidate_only)
+        if contexts.get(m.id) == target else m for m in matches
+    )
 
 
 def word_anchored(phrase, docs, at):
-    """功能名：在英文问句中补充完整单词匹配。适用条件：单人格关联查询已按范围和材料类型分组。
-    子功能：保留原来能命中的候选和精确题名优先级，按本组词频与篇幅补充分值。
-    不适用条件：不跨组统计，不从语料外补词，不改变中文、混合文字和单词查询。
+    """功能名：补充中文场次与英文整词匹配。适用条件：单人格关联查询已按范围和材料类型分组。
+    子功能：保留原有候选，单场次核对另一写法，英文多词按本组词频与篇幅补分。
+    不适用条件：不跨组统计，不从语料外补词，不改变连续匹配和宽泛匹配。
     """
     matches = anchored(phrase, docs, at)
+    if matches and "第" in phrase and "场" in phrase:
+        return _session_bonus(phrase, docs, matches)
     if not phrase.isascii() or not matches:
         return matches
     words = set(_WORD.findall(phrase.lower()))
