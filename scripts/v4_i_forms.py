@@ -126,3 +126,86 @@ def persons(c):
             c.owner.local("save_discard", dict(page="people", ref=second["ref"], ticket=second["ticket"]))
             assert c.one(kind="people", target=a) == original, op
             print("I4.1", op, "reopened editable, target and changed reason match, zero writes", flush=True)
+
+
+def matters(c):
+    """功能名：六类事项中断及重开后确认。适用条件：两份原件，独立事项和同名去向。
+    子功能：从浏览器恢复勾选与理由，旧确认不可见，只有新预览收到一次写入。
+    不适用条件：不以成功提示代替核对助手实际可读的原件。
+    """
+    with screen(c.owner) as pg:
+        loc = pg.locator
+        for i, op in enumerate(("move", "merge_matter", "split_matter", "archive", "undo", "rename")):
+            name = "布展" + str(i)
+            first = c.write(name + "第一册", "门前摆放小册子。", matter=name)
+            src = first["matter_id"]
+            second = c.write(name + "第二册", "厅内摆放手册。", matter=src)
+            ids = {first["id"], second["id"]}
+            dest = c.send("remember", part="matter", name="出版", separate=True)["matter_id"]
+            if op == "undo":
+                c.revise("aliases", src, aliases=["临时目录"])
+            enter(pg, "matters")
+            loc(f'[data-mt-item="{src}"]').click()
+            moving, merging = op in ("move", "split_matter"), op in ("move", "merge_matter")
+            if moving:
+                for item in ids:
+                    loc(f'[data-mt-check][value="{item}"]').check()
+            if op == "undo":
+                loc("[data-mt-undo] summary").click()
+                loc("[data-mt-revert]").first.click()
+            else:
+                loc(f"[data-mt-action={op}]").click()
+            label = "重排" + name
+            if op not in ("undo", "archive"):
+                if merging:
+                    loc("[data-mt-destination]").select_option(dest)
+                else:
+                    loc("[data-mt-name]").fill(label)
+                loc("[data-mt-reason]").fill("核对" + op)
+                loc("[data-mt-review]").click()
+            info = refused(c, pg, "matters", loc("[data-mt-confirm]"), True)
+            change = info["body"]["change"]
+            assert change["operation"] == op
+            assert {v["id"] for v in c.read(kind="records", matter=src)["items"]} == ids
+            status = enter(pg, "matters")
+            expect(status).to_contain_text("这次没有保存")
+            assert not status.get_by_text("重试保存").count() and not loc("[data-mt-confirm]").count()
+            expect(loc("[data-mt-review]")).to_be_visible()
+            expect(loc("[data-mt-reason]")).to_have_value(change.get("reason", ""))
+            checked = loc("[data-mt-check]:checked").evaluate_all("els=>els.map(el=>el.value)")
+            assert set(checked) == (ids if moving else set())
+            if merging:
+                expect(loc("[data-mt-destination]")).to_have_value(dest)
+            elif op in ("split_matter", "rename"):
+                expect(loc("[data-mt-name]")).to_have_value(label)
+            loc("[data-mt-review]").click()
+            confirm = loc("[data-mt-confirm]")
+            expect(confirm).to_be_visible()
+            with patch.object(c.owner, "_organize", wraps=c.owner._organize) as submit:
+                confirm.click()
+                expect(status).to_contain_text("已保存。")
+                receipt = c.owner.local("save_status", dict(page="matters"))
+                assert receipt["status"] == "saved" and receipt["ref"] != info["ref"]
+                expect(enter(pg, "matters")).to_contain_text("上次操作已保存")
+                assert submit.call_count == 1, op
+                actual = submit.call_args.args[0]
+                assert actual["change"] == change and actual["review"] != info["body"]["review"]
+            tree = c.owner.local("directory", dict(kind="tree"))
+            if op == "merge_matter":
+                assert all(r["id"] != src for r in tree["matters"])
+            else:
+                source, = [r for r in tree["matters"] if r["id"] == src]
+            target = dest if merging else src
+            if op == "split_matter":
+                target, = [r["id"] for r in tree["matters"] if r["name"] == label]
+            if op == "archive":
+                assert source["archived"] and not c.read(kind="records", matter=src)["items"]
+                saved = c.read(query=name + "第一册", matter=src, include_archived=True)["items"]
+                assert any(r["id"] == first["id"] and r["archived"] for r in saved)
+            else:
+                if op == "undo":
+                    assert source["aliases"] == []
+                if op == "rename":
+                    assert source["name"] == label
+                assert {v["id"] for v in c.read(kind="records", matter=target)["items"]} == ids
+            print("I4.2", op, "fresh preview, preserved input and exact target, one commit and host read", flush=True)
