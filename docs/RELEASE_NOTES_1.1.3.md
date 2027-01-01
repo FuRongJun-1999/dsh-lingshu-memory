@@ -35,7 +35,7 @@
 ## 实测范围与反馈
 
 - 在独立 DSH 0.4.1-alpha.1 与 Codex CLI 0.180.0 环境使用虚构资料。通过 Windows 实际程序和宿主工具检查备份、还原、会话隔离和场次查询。涉及助手首答时采用固定协议回放。未调用本地模型或 GPU。测试覆盖工具能否收到资料，真实助手是否采纳仍受宿主和模型影响。
-- 灵枢旧插件只对 0.12.1 做兼容验收，1.0 起的测试版本按现行文档核对。
+- 工作台直连覆盖 DSH 0.2.2-rc.5、0.3.0-rc.2 至 rc.5、0.4.0-rc.1、0.4.0-rc.2 和 0.4.1-alpha.1。灵枢旧插件只对 0.12.1 做兼容验收。1.0 起的测试版本按现行文档核对。
 - 本次为 Windows 未签名试用包，仅通过 GitHub Release 分发，npm 未更新。在线助手可能向其模型服务传送资料。请先用虚构内容体验。[反馈问题](https://github.com/FuRongJun-1999/dsh-memory/issues/new/choose)时请提供「关于灵枢」里的版本、构建号和脱敏步骤，勿上传真实备份、恢复文件、原件、凭据或完整日志。
 - [打包源码 030b9007](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/030b9007219f8ff1f706b20d43cabf08c5ee941b) · [逐项验收](https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/main/docs/V4_B_CHECKS.md) · [场次修订](https://github.com/FuRongJun-1999/dsh-lingshu-memory/pull/342) · [备份修订](https://github.com/FuRongJun-1999/dsh-lingshu-memory/pull/344)
 
