@@ -162,6 +162,7 @@ class Session:
         self.clock = clock if clock is not None else lambda: datetime.now(ZONE)
         self._lock = RLock()
         self._personas = None
+        self.backup_request = None
         self._member_name = None
         self._selected = None
         self._contacts = ContactIndex()
@@ -465,7 +466,21 @@ class Session:
                         self._personas.offers.clear()
                     check(args["config"] == selected.config, "stale_settings")
                     action = payload.get("action")
-                    check(not selected.paused or action in ("list", "info", "open", "connections", "detach"), "paused")
+                    check(not selected.paused or action in ("list", "info", "open", "connections", "detach",
+                            "history", "export_account", "export_portable", "restore_file"), "paused")
+                    if action in ("export_account", "export_portable", "restore_file"):
+                        check(set(payload) == {"action"}, "arguments")
+                        check(self.backup_request is not None, "backup_desktop")
+
+                        def valid():
+                            """功能名：在文件选择前后复验来源。适用条件：待处理的桌面请求。
+                            子功能：核对人格、配置与暂停。不适用条件：不在持锁时等待用户。
+                            """
+                            with self._lock, selected.store.lock:
+                                selected._refresh_settings()
+                                return (self._selected or self) is selected and selected.config == prior
+
+                        return self.backup_request(action, self._personas, selected.store, valid)
                     if action in ("share", "share_preview"):
                         from ..adapters import persona_share
                         revision = selected._settings_revision

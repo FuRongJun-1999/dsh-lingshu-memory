@@ -26,7 +26,7 @@ jobs:
         run: python -X utf8 -B -m scripts.verify_codex_transfer
       - name: Enable optional host credential tests
         run: |
-          python -m pip install --only-binary=:all: "cryptography>=41,<52"
+          python -m pip install --only-binary=:all: "cryptography>=41,<52" "pyrage==1.4.0"
           python -B -c "import cryptography"
       - name: Exercise isolated assistant setup
         run: |
@@ -82,7 +82,7 @@ jobs:
           python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/wheels" .
           python -I -X utf8 -B scripts/stage_dsh_npm.py "$RUNNER_TEMP"/wheels/lingshu_memory-*.whl "$RUNNER_TEMP/lingshu-npm" --allow-missing-windows
           npm pack --offline --ignore-scripts --pack-destination "$RUNNER_TEMP" "$RUNNER_TEMP/lingshu-npm"
-          python -m pip install --no-deps "$RUNNER_TEMP"/wheels/*.whl
+          python -m pip install --only-binary=:all: "$RUNNER_TEMP"/wheels/*.whl
           python -I -B -m lingshu --help
       - name: Check managed search and index rebuild in the installed wheel
         run: python -I -X utf8 -B scripts/measure_managed.py --rows 512 --rounds 3 --sparse

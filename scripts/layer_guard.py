@@ -52,6 +52,7 @@ EXACT = {
     "sandbox_runtime.acceptance": "tool",
     "shadow_runtime": "namespace",
     "lingshu.desktop": "launcher",
+    "lingshu.studio.backup_window": "session",
     "lingshu.persona": "session",
     "lingshu.persona_mcp": "launcher",
     "lingshu.reminder_worker": "launcher",

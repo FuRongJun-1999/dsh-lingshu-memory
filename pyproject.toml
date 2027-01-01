@@ -4,10 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lingshu-memory"
-version = "1.1.2"
+version = "1.1.3"
 description = "灵枢本机版 · 单人格记忆工作台、标准 MCP 与本机批准"
 readme = "README.md"
 requires-python = ">=3.11"
+dependencies = ["pyrage==1.4.0"]
 license = "MIT"
 classifiers = [
   "Programming Language :: Python :: 3",
