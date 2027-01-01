@@ -97,6 +97,64 @@ def migrated(args):
         print("PASS B0.4 source and selected copy only, 2 held records absent from independent snapshot")
 
 
+def guidance(args):
+    """功能名：检查提示出现的时机。适用条件：新临时桌面和回环工作台。
+    子功能：点选保存位置和备份，验证当前人格、恢复前明文和取消。不适用条件：不能代替真实用户理解测试。
+    """
+    from unittest.mock import patch
+    from tkinter import Tk
+    from playwright.sync_api import expect
+    from lingshu.desktop import Launcher, _copy_notice, default_home
+    from scripts.v4_s_views import screen
+
+    with workspace() as (home, group, store):
+        top = Tk()
+        top.withdraw()
+        try:
+            app = Launcher(top)
+            assert "明文" in app.notice.cget("text") and "待审批" in app.notice.cget("text")
+            with patch("tkinter.messagebox.showinfo") as dialog:
+                app.storage_details()
+                assert str(default_home()) in dialog.call_args.kwargs["detail"]
+            assert not default_home().exists()
+            for planned in (True, False):
+                notice = _copy_notice(home / "旧目录", home / "迁入", planned=planned)
+                assert all(part in notice for part in ("明文", "其他人", "旧目录", "original", "instance"))
+            with patch("tkinter.filedialog.askdirectory", return_value=""):
+                app.continue_upgrade(home / "取消", "empty")
+                assert not (home / "取消").exists()
+        finally:
+            top.destroy()
+        root = store.path.parent
+        owner = Persona(store)
+        with tools(args, root) as ask:
+            assert ask("memory_status")["mode"] == "ask"
+            assert ask("remember", title="临时标题", content="WAIT-ONLY-B1", area="common")["status"] == "pending"
+        before = renewal_data.stamp(root)
+        with screen(owner) as page:
+            page.locator("#rail [data-id=directory]").click()
+            page.locator("[data-pm=history]").click()
+            expect(page.locator("[data-pm=backup]")).to_have_text("本机备份（明文）")
+            page.locator(".pm-places summary").click()
+            block = page.locator(".pm-places")
+            expect(block).to_contain_text(str(root))
+            expect(block).to_contain_text("同步情况未核实")
+            assert "WAIT-ONLY-B1" not in block.inner_text()
+            page.locator("[data-pm=backup]").click()
+            expect(page.locator(".pm-snapshot")).to_have_count(1)
+            page.locator(".pm-places summary").click()
+            expect(block).to_contain_text(str(group.folder / "archives" / store.scope.owner))
+            page.set_viewport_size({"width": 390, "height": 810})
+            assert block.evaluate("(e)=>e.scrollWidth<=e.clientWidth+1")
+            page.locator("[data-pm=restore_preview]").click()
+            expect(page.locator("[data-pm-area]")).to_contain_text("明文副本")
+            page.locator("[data-pm=cancel]").click()
+        assert renewal_data.stamp(root) == before
+        with tools(args, root) as ask:
+            assert "WAIT-ONLY-B1" not in str(ask("recall", query="WAIT-ONLY-B1"))
+        print("PASS B1 button, migration, cancellation, path disclosure, narrow view, backup and no pending leak")
+
+
 def main():
     """功能名：启动一端备份验收。适用条件：离线测试环境和真实宿主程序。
     子功能：检查设备屏蔽和单端参数。不适用条件：不启动模型或访问用户实例。
@@ -108,15 +166,18 @@ def main():
     parser.add_argument("--node", type=Path)
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--legacy", type=Path)
-    parser.add_argument("--stage", choices=["B0"], required=True)
+    parser.add_argument("--stage", choices=["B0", "B1"], required=True)
     args = parser.parse_args()
     if not __debug__ or os.environ.get("CUDA_VISIBLE_DEVICES") != "-1":
         parser.error("需要启用断言和继承的 GPU 屏蔽")
     if args.dsh and not args.node:
         parser.error("缺少 Node")
-    baseline(args)
-    if args.legacy:
-        migrated(args)
+    if args.stage == "B0":
+        baseline(args)
+        if args.legacy:
+            migrated(args)
+    else:
+        guidance(args)
 
 
 if __name__ == "__main__":

@@ -131,8 +131,20 @@ export async function mountDirectory(root, request, active, load) {
    * 子功能：逐项核对时间和记录量，恢复另需预览。不适用条件：不展示其他人格。 */
   async function historyPanel() {
     const result=await call('history');
-    show(`<div class="pr-bar"><h2>当前人格的备份</h2><button class="btn" data-pm="backup">立即备份</button></div>
-    <p>恢复时会先保存当前资料。连接设置和其他人格保持原样。</p>
+    const places=result.places;
+    const current=rows.find(row=>row.id===selected);
+    show(`<div class="pr-bar"><h2>${h(current?.name||'当前人格')} · 备份与恢复</h2>
+      <button class="btn" data-pm="backup">本机备份（明文）</button></div>
+    <p>本机工作库、已有备份与恢复前的自动副本都能直接读到资料。恢复只影响当前人格，不会切换助手。</p>
+    <details class="pm-places"><summary>查看保存位置与明文范围</summary>
+      <h3>正在使用的工作库</h3><code>${h(places.work)}</code>
+      <p>原件和数据库里可能有标题、正文、索引、历史和待审批内容。能读取文件的人也能看到这些资料。</p>
+      <p>随本机备份保留的附属资料 · ${h(places.extras.join('、')||'暂未发现')}</p>
+      <h3>${result.items.length?'本机备份与恢复前副本':'本机备份将保存在这里'}</h3>
+      <code>${h(places.backups)}</code>
+      <p>备份核验期间可能有临时明文。旧库、迁移副本、可重建缓存、日志和助手聊天另行保留的内容不受导出保护。外部同步情况未核实。</p>
+      <p>请保留用于回退的资料。修复程序文件不能恢复记忆。</p>
+    </details>
     ${result.items.map(x=>`<div class="pr-bar pm-snapshot"><span>${h(new Date(x.at).toLocaleString())} · ${x.batches} 批记录</span>
     <button class="btn" data-pm="restore_preview" data-copy="${h(x.id)}">预览恢复</button></div>`).join('')||'<p>还没有备份。</p>'}`);
   }
@@ -178,7 +190,7 @@ export async function mountDirectory(root, request, active, load) {
        } else if(which==='original') {
         const file=await call('original');
         if(!file.available) return say('当前人格没有保留的原件。');
-        show(`<h2>保存的原件</h2><p>只有你能在这里查看，不会当作人格交给助手。保存一份后请妥善保管。</p>
+        show(`<h2>保存的原件</h2><p>只有你能在这里查看，不会当作人格交给助手。下载的原文副本是明文，请妥善保管。</p>
           <pre data-original>${h(file.raw)}</pre><button class="btn" data-save-original>保存原文副本</button>
           <button class="btn" data-pm="cancel">收起</button>`);
         area.querySelector('[data-save-original]').onclick=()=>{
@@ -197,18 +209,18 @@ export async function mountDirectory(root, request, active, load) {
         if(!active()||revision!==serial) return;
         preview={...entry,stamp:view.stamp};
         const panel=area.querySelector('[data-pm-review]');
-        panel.innerHTML=`<h3>确认创建「${h(view.name)}」</h3><p>新库从空白开始，默认人类批准。</p>
+        panel.innerHTML=`<h3>确认创建「${h(view.name)}」</h3><p>新实例独立保存。正文、标题与待审批内容在本机是明文。</p><p>新库从空白开始，默认人类批准。</p>
           <p>${h(view.core)}</p><pre>${h(view.prompt)}</pre><p>${h(view.review.message)}</p>
           ${view.review.conflicts.length?'':'<button class="btn pf-primary" data-pm="create">我已核对，创建并启用</button>'}`;
         panel.scrollIntoView({block:'nearest'});
       } else if(which==='history') await historyPanel();
       else if(which==='share') await openShare(call);
-      else if(which==='backup') {await call('backup');await historyPanel();say('已为当前人格保存独立备份。');}
+      else if(which==='backup') {await call('backup');await historyPanel();say('已为当前人格保存本机明文备份。可查看保存位置。');}
       else if(which==='restore_preview') {
         const id=button.dataset.copy, v=await call('restore_preview',{id});
         preview={id,stamp:v.stamp};
         show(`<h2>恢复到 ${h(new Date(v.summary.at).toLocaleString())}</h2>
-          <p>包含 ${v.summary.batches} 批记录、${v.summary.pending} 项待处理。权限将恢复为「${v.summary.mode==='ask'?'人类批准':'完全访问'}」。请先断开这个人格的助手。</p>
+          <p>包含 ${v.summary.batches} 批记录、${v.summary.pending} 项待处理。权限将恢复为「${v.summary.mode==='ask'?'人类批准':'完全访问'}」。将先保留当前资料的明文副本。请先断开这个人格的助手。</p>
           <pre>${h(v.prompt||'尚未启用人格')}</pre>
           <button class="btn pf-primary" data-pm="restore">确认恢复这个人格</button> <button class="btn" data-pm="cancel">取消</button>`);
       } else if((which==='create'||which==='restore') && preview) {
