@@ -90,6 +90,21 @@ def ties(c):
         assert [v["label"] for v in got] == ([expected] if expected else []), got
     print("I3.14 only a direct, affirmative relation is recorded")
 
+    c.write("同事关系", "请记住周扬和陈晨。周扬和陈晨是同事。")
+    for text in ("周扬和陈晨是朋友。", "据说，刚才说的周扬和陈晨是朋友。", "同学说刚才说的周扬和陈晨是朋友。"):
+        source = c.write("待核对", text)["id"]
+        current = [(x["label"], bool(x["ended"])) for x in links("周扬")]
+        assert current == [("同事", False)], (text, current)
+        assert any(v["id"] == source and v["content"] == text for v in c.read(query=text)["items"])
+    c.write("朋友关系", "刚才说的周扬和陈晨是朋友。")
+    end_ref = c.write("换工作", "刚才说的周扬和陈晨不再是同事。")["id"]
+    for name in ("周扬", "陈晨"):
+        tied = links(name)
+        current = sorted((x["label"], bool(x["ended"])) for x in tied)
+        assert current == [("同事", True), ("朋友", False)], (name, current)
+        assert [x["end_source"] for x in tied if x["ended"]] == [end_ref]
+    print("I3.15 explicit reference after names-only and attributed claims, both sides checked")
+
     def change(statement, matter="校园"):
         """功能名：登记另一条有归属的原话。适用条件：唯一的原有两人和事项名称。
         子功能：保留独立依据和有效阶段。不适用条件：不把测试用户当作关系当事人。

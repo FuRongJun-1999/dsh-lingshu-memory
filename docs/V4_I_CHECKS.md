@@ -4,6 +4,37 @@
 
 共 50 项专项、8 组回归。每个实测分组分别记录工程版本、实现、命令、DSH、Codex、边界和涉及编号的实际读数。隔离数据只记录合成样本，故障注入与真人结果分开。未列出通过记录的任务均未通过。
 
+## 复跑索引
+
+[十项反馈与预期](V4_I_TASKS.md)覆盖修复前的 28 组对照。公开试用版构建 `9c9d49bf2cc3` 和七项改动合入后的 `434b9396` 各有 527 条观察。每条观察可能是正常样本、失败样本或一个组件读数。一个缺陷可产生多条观察。下表列出重现这些边界的仓库入口，实际判定见各阶段的断言及回执。
+
+| 反馈 | 原组数 | 要对照的现象 | 复验入口 |
+| --- | ---: | --- | --- |
+| #322 | 3 | 同一句里的同名人，家人补名与别名冲突，来源顺序与重要性 | `names` 和重开 |
+| #323 | 2 | 程序已恢复但助手仍指向坏副本，重复连接被误报为成功 | [真实恢复入口](../scripts/v4_i_repair.py)、`v4_s_repair` |
+| #324 | 4 | 原话漏查、短名误配、两人偏好混淆、范围外提示 | `scope literal portions mixed` |
+| #325 | 4 | 跨聊天、改稿、同工作名、来源和目标被不同对待 | `collab`、`v4_t_cross`、`v4_feedback` |
+| #326 | 2 | 计划漏人或截短人名，改稿后仍沿用旧说明 | `plans` |
+| #327 | 1 | 插件和直连都被启用，保存途中入口改变 | [接入与断开](../scripts/v4_i_setup.py)、`v4_s_plugins` |
+| #328 | 3 | 后来的移除被撤销覆盖，反向关系重复，依据已改变 | `undo split suspended relations` |
+| #329 | 5 | 联系人、事项、保存后读取、原页连接状态、关系表单 | `persons matters receipts link bounds` |
+| #330 | 2 | 日期、来源及进展错配，结束一种关系误伤其他关系 | `events ties` |
+| #331 | 2 | 单笔已经写入却报错、批量审批中断后重投 | `I0`、[写入及整理中断用例](../tests/test_contact_projection.py) |
+
+维护者从已核准的检出按[离线构建说明](TRIAL_BUILD.md)准备候选包。下列命令仅供隔离验收。用已屏蔽 GPU 的环境，关闭本机模型，保留断言，每条跑完再开始下一条。替换宿主程序、DSH 程序目录及完整解压目录的路径。普通使用者只需在工作台点选助手。
+
+```text
+python -X utf8 -B scripts/v4_tasks.py --strict
+python -X utf8 -B -m scripts.v4_i --node NODE --dsh DSH --bundle BUNDLE
+python -X utf8 -B -m scripts.v4_i --codex CODEX --bundle BUNDLE
+python -X utf8 -B -m scripts.v4_i_setup --node NODE --dsh DSH --codex CODEX --bundle BUNDLE
+python -X utf8 -B -m scripts.v4_i_repair --node NODE --dsh DSH --codex CODEX --bundle BUNDLE
+```
+
+[双端运行器](../scripts/v4_i.py)可加 `--only` 和表中场景名。每组新建独立用户目录，DSH 使用实际客户端，Codex 使用 app-server。工作台故障试验用同一提交启动隔离工作台，接入和恢复另验真实 Windows 程序。人为注入失败只在临时副本进行。不加载用户记忆，不评判模型回答。
+
+## 分项证据
+
 ### I0 原件、联系人和审批回执
 
 - 版本　工程 67c5128c3a，Windows x64、Python 3.12.10，DSH 0.4.1-alpha.1 与 Codex CLI 0.177.4 依次执行。

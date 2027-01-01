@@ -325,7 +325,10 @@ def edges(line, names):
         )
         if not present:
             continue
-        asserted = re.search(r"(?:说|表示|声称).+是", phrase)
+        # “刚才说的赵红”回指谈过的人。只略过紧贴首位姓名的回指，后面仍可能有真正的转述。
+        start = present[0][0]
+        pointer = re.fullmatch(r"我?(?:刚才|刚|上次|之前|前面|前文)说(?:过|到)?的", phrase[:start].strip())
+        asserted = re.search(r"(?:说|表示|声称).+是", phrase[start:] if pointer else phrase)
         # 转述他人的说法不能推成事实。只有讲话者明确承认自己与对方的关系才保留方向。
         if asserted and not (
             len(present) == 2
