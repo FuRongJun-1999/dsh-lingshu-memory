@@ -155,6 +155,15 @@ def track(subject, paper, label, why):
         )
 
 
+def native_ids(d, params):
+    """功能名：确定可展示的原生卡。适用条件：已按当前时间、会话和读权构造目录。
+    子功能：用目录自身的事项、子级、作者和归档检查，在同名消歧前剔除范围外的卡。不适用条件：普通原件的命中不能授予卡片权限。
+    """
+    filters = {k: params[k] for k in ("matter", "author", "descendants", "include_archived") if k in params}
+    rows = d.query(dict(kind="people", **filters), restrict=set(d.people), unpaged=True)
+    return {item["id"] for item in rows["items"]}
+
+
 def for_query(people, scanner, params):
     """功能名：在指定事项或作者内重建联系人视图。适用条件：按人检索或展开详情。
     子功能：仅沿用可见原件的稳定编号，所有依据、别名、次数和进度按筛选范围重新计算。
@@ -183,7 +192,7 @@ def for_query(people, scanner, params):
         for name, k in p.participants.items()
         if k in whole.cards and not whole.cards[k].native
     }
-    scoped = type(people)(d, archived=archived, source_scope=refs)
+    scoped = type(people)(d, archived=archived, source_scope=refs, native_scope=native_ids(d, params))
     return Portraits(scoped, scanner=scanner, eligible=refs, anchors=anchors)
 
 

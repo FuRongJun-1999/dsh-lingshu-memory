@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 import re
-from .portraits import Portraits
+from .portraits import Portraits, native_ids
 from .work_people import People
 
 GIFT = re.compile(r"礼物|礼品|送礼|送什么|送点什么|生日|贺礼|伴手礼")
@@ -126,13 +126,17 @@ def excerpt(row, mode, query):
     return ""
 
 
-def context(d, visible, cue, mode, automatic, filtered):
+def context(d, visible, cue, mode, automatic, filters):
     """功能名：同范围按人和共同经历找原件。适用条件：查询投影已经限定许可、时间和事项。
     子功能：记录原件、观点性质、分工、矛盾和仍有效承诺。不适用条件：不自动跨查、推测社交关系或认证材料。
     """
-    if not visible:
+    native = native_ids(d, filters)
+    if not visible and (not native or automatic):
         return {}
-    index = Portraits(People(d), eligible=set(visible))
+    refs = set(visible)
+    people = People(d, source_scope=refs, native_scope=native,
+                    archived=filters.get("include_archived", False))
+    index = Portraits(people, eligible=refs)
     members, choices = subjects(index, cue, visible)
     if choices:
         return dict(choices=choices, rows={})
@@ -247,6 +251,6 @@ def context(d, visible, cue, mode, automatic, filtered):
                 for record in selected.values():
                     record["verify"]="对同一偏好有相反说法，请先对照人物、时间和场合。"
                 break
-    if not selected and filtered:
+    if not selected and filters:
         return {}
     return dict(rows=selected, matched=True)

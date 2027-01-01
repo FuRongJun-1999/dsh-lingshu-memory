@@ -409,8 +409,13 @@ def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool 
             with catalog(store) as db:
                 if not contains_handle(db, canonical(lens["choices"])):
                     info=dict(packet,contacts=lens["choices"],ambiguous=True,hint="有同名称呼，请先核对下列联系人，再按编号查看。")
-                    if len(canonical(info).encode())<=budget:
-                        packet=info
+                    if len(canonical(info).encode()) > budget:
+                        info = dict(packet, ambiguous=True, hint="有同名，请先选择联系人。")
+                        if len(canonical(info).encode()) > budget:
+                            info = dict(_packet([], True, pending, scope), ambiguous=True,
+                                        hint="有同名，请先选择联系人。")
+                    check(len(canonical(info).encode()) <= budget, "budget")
+                    packet = info
         output = packet["items"]
         search._certify(view, pages)
         verified = search._load()
@@ -423,6 +428,9 @@ def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool 
         check(fresh.head == view.head and all(current[r["id"]].allows(who, cross)
               and usable(fresh, r["id"], engine.registry.readers) for r in output),
               "stale_snapshot")
+        if packet.get("ambiguous"):
+            # 同名候选也受原件和控制记录的有效期限制。跨越期限时不能交付旧名单。
+            check(fresh.controls == view.controls and fresh.editions == view.editions, "stale_snapshot")
         if who is not None:
             with catalog(store) as db:
                 check(who == resolve(db, conversation), "stale_snapshot")

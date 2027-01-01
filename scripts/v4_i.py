@@ -104,7 +104,44 @@ def submission(c):
     print("I0 six interruptions, 18 committed, 6 unselected, 1 unknown, final draft, pause, revoke and count checked")
 
 
-CASES = {"I0": submission}
+def scope(c):
+    """功能名：原生卡片与自动联系人只在自己的可见范围消歧。适用条件：独立两窗、真实助手。
+    子功能：对比新增前后、同名、窄预算、作者、时间、撤权和第二实例。不适用条件：不证明未发送的聊天内容。
+    """
+    from lingshu.kernel.ledger import canonical
+
+    c.write("校内", "图书馆一楼集合。", matter="校内活动")
+    query = dict(query="陈禾是谁？")
+    before = c.read(**query, matter="校内活动")
+    for label in ("美术老师", "造型师"):
+        c.send("remember", part="person", name="陈禾", caption=label, matter="校外观察")
+    assert before == c.read(**query, matter="校内活动")
+    assert not c.read(kind="people", query="陈禾", matter="校内活动")["items"]
+    assert not c.read(**query, chat="b", cross=False).get("contacts")
+    author = c.send("identity", chat="b")["chat_code"]
+    assert not c.read(**query, author=author).get("contacts")
+    scoped = c.read(**query, matter="校外观察")
+    assert {r["caption"] for r in scoped["contacts"]} == {"美术老师", "造型师"}
+    small = c.read(**query, matter="校外观察", budget=256)
+    assert small.get("ambiguous") and "同名" in small["hint"] and len(canonical(small).encode()) <= 256
+    assert "造型师" not in canonical(c.read(kind="associate", cue="陈禾喜欢什么礼物？"))
+    c.write("过去的同学", "郑欣是我的大学同学。", matter="校内活动")
+    work = c.write("有效期变化", "郑欣是我的同事。", matter="校内活动")
+    assert c.read(query="郑欣是谁？", matter="校内活动")["ambiguous"]
+    c.revise("expire", work["id"])
+    current = c.read(query="郑欣是谁？", matter="校内活动")
+    assert not current.get("ambiguous") and "同事" not in canonical(current)
+    with TemporaryDirectory(prefix="separate-i-") as second:
+        another = Persona(open_instance(Path(second) / "empty", create=True))
+        assert not another.local("directory", dict(kind="people"))["items"]
+    identity = c.send("identity")["chat_code"]
+    chat = next(row for row in c.owner.dashboard()["conversations"] if row["chat_code"] == identity)
+    c.owner.local("revoke", dict(sid=chat["sid"], expected=chat["job"]))
+    assert not c.call("recall", **query).get("contacts")
+    print("I1.1–2 no outside names, two local choices, small budget, alternate author and revoked chat")
+
+
+CASES = {"I0": submission, "scope": scope}
 
 
 def main():
@@ -125,7 +162,7 @@ def main():
         with TemporaryDirectory(prefix="ls-i-") as temp:
             root = Path(temp) / "instance"
             owner = Persona(open_instance(root, create=True))
-            with tools(args, root) as send:
+            with tools(args, root, association=name == 'scope') as send:
                 c = Checks(owner, send)
                 CASES[name](c)
                 print("PASS", name, "DSH" if args.dsh else "Codex", c.calls, "checked calls", flush=True)

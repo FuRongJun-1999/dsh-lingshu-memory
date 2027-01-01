@@ -911,7 +911,7 @@ class Persona:
             )
             if mode and "contacts" in self.engine.registry.readers:
                 directory=Directory(view,assigned,who or Context("", "", "", "shared"),book,cross=cross)
-                lens.update(portrait_context.context(directory,display,cue,mode,automatic,bool(filters)))
+                lens.update(portrait_context.context(directory,display,cue,mode,automatic,filters))
             if labels:
                 readers = builtins("related", _whole_words=True, _labels=labels)
                 search = Engine(self.store, self.store.scope, readers.subset(tuple(search.registry.readers)))
