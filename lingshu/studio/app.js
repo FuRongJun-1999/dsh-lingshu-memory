@@ -1980,7 +1980,9 @@ async function markOriginal(id,field) {
 // 功能名：由本人核对已保存的原件。适用条件：工作台选中仍有效的直接记录。
 // 子功能：只展示原文、事项和影响，明确确认后保存新版本。不适用条件：不委托助手，也不更改文字、独立复核或任务状态。
 async function verifyLocal(id) {
-  if (!data.persona || data.paused || isPast() || data.upgrade_required) return;
+  if (data.upgrade_required) return notice(errors.markdown_upgrade_required);
+  if (!data.persona || data.paused || isPast()) return notice('当前状态不能核对原件，请刷新后重试。');
+  if (!panel.open) showPanel(panelHead('核对原件')+'<p>正在核对当前版本…</p>');
   const seq = ++detailSerial, current = revision, config = data.config;
   const change = {operation:'verify_local', target:id, reason:'持有人核对原件'};
   /** 功能名：说明本机核对停在哪一步。适用条件：原件或关联材料有变化。
@@ -2232,10 +2234,7 @@ async function action(a, id, continuation) {
     return;
   }
   if (a === 'guard-protected' || a === 'guard-immutable') return markOriginal(id,a.slice(6));
-  if (a === 'verify-local') {
-    if (!panel.open) showPanel(panelHead('核对原件')+'<p>正在核对当前版本…</p>');
-    return verifyLocal(id);
-  }
+  if (a === 'verify-local') return verifyLocal(id);
   if (['correct', 'change', 'override', 'new', 'challenge', 'trial', 'probe', 'outcome'].includes(a)) {
     if (data.upgrade_required) return notice(errors.markdown_upgrade_required);
     const episodeTrial = a === 'trial' && page === 'episodes';

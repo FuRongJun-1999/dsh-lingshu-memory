@@ -144,11 +144,12 @@ class Versions:
         dependencies = [[*k, v] for k, v in sorted(self.pins.items()) if v is not None]
         return digest(dependencies) if dependencies else None
 
-    def stage(self, db, request, sid, actor, when: datetime, reason):
+    def stage(self, db, request, sid, actor, when: datetime, reason, *, tracked=False):
         """功能名：登记待发布差异。适用条件：请求已在同一事务内进入发布状态。
-        子功能：锁定前版并保存一份核对过的整批意图，供原件成功后一次落账。不适用条件：不能提前交付给读者。
+        子功能：锁定前版和回执。工作台已核对送达票据时，空变更也按原事务完成回执，不增加业务版本。
+        不适用条件：不能提前交付给读者，不能以缺少批次推断成功。
         """
-        if not self.edits:
+        if not self.edits and not (tracked and actor == "human"):
             return
         check(text(reason, 512), "reason")
         _ensure(db)

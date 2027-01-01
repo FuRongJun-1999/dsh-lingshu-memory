@@ -389,6 +389,7 @@ function syncContext(row, item) {
     item.unavailable ? ({
       matter_archived:'原事项已归档。这项不能批准，请恢复该事项或让助手更正存放位置。',
       matter_missing:'找不到原事项。请让助手更正这份申请的存放位置。',
+      ambiguous_target:'这条记忆对应多个人或多个主题，无法确定要改哪一条。请先核对原件。',
       person_target:'人物卡已经变更，请核对人物归属，再让助手修改原申请。',
       cannot_overwrite:'这条原件不可覆盖，请保留原件。',
       cannot_forget:'这条原件不可遗忘，请保留原件。',

@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "172e50948fbd0e765d3078f89c94200813b47512ddef69947220c26237a6d0af",
+    "context_acceptance.json": "5ee835f572743cf6f8d4dce7a59c254b554ab5b1e6a6fe447c452be419e3977d",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "ef9239c9594ec454700f4dee26779f7a200ecd069f19328a9c173a2171b11a26",
-  "reason": "1.1.2 联系人整理及发行校验。核对人物回填线程退出及完整缓存复开两项回归，仅该测试文件的来源摘要变化。22 项验收、3 份演示及其余字段不变。规范树只有 context_acceptance.json 一处变化。"
+  "previous_sha256": "d7b76c717aec196388dc1f34bdf2ae349923a9e462c5f131155e3766bbbc57bf",
+  "reason": "#334 工作台跟踪保存的空差异仍按原事务对账。22 项隔离检查和 3 份演示的验收结果不变，仅更新所列测试来源。"
 }

@@ -263,11 +263,55 @@ def t3(owner, send):
     (oneway,) = entries("魏安", "relation")
     assert oneway["left_label"] == "林琴" and oneway["right_label"] == "魏安"
     assert not oneway["symmetric"]
+    source = add("张三是我的好友。李四是我的同学。张三和李四都喜欢喝茶。张三喜欢摄影且擅长书法。李四毕业于海湾大学。", "雅集")
+    left, right = [entries(n, "person_info") for n in ("张三", "李四")]
+    shared = next(r for r in right if "喝茶" in r["statement"])
+    assert any(r["id"] == shared["id"] for r in left)
+    topics = [r for r in left if "摄影" in r["statement"]]
+    assert len({r["topic"] for r in topics}) == 2 and len({r["id"] for r in topics}) == 1
+    for item in (shared, topics[-1]):
+        for version in ({}, {"version": item["version"]}):
+            refused = send("forget", operation="remove_person_info", target=item["id"], reason="核对归属", **version)
+            assert refused.get("reason") == "ambiguous_target" and "没有改动" in refused["hint"], refused
+    assert [entries(n, "person_info") for n in ("张三", "李四")] == [left, right]
+    single = next(r for r in right if "海湾大学" in r["statement"])
+    done = send("forget", operation="remove_person_info", target=single["id"], reason="只解除这条关联")
+    assert done["status"] == "saved" and entries("李四", "person_info") == [shared]
+    assert source in {r["edition"] for r in send("recall", kind="records")["items"]}
+    print("PASS ambiguous person / topic refused, distinct association removed, source kept")
+    check_source_matter(send, source)
     add("请记住徐静，她尚未完成验收。")
     assert entries("徐静", "experience")[0]["state"] != "已完成"
     print(
         "PASS T3 past decade, directional recognition, incomplete, named sources, 3 roles / event, 3 stages, 3 perspectives, dated places, parent, teacher, collaboration ended, subjective excluded"
     )
+
+
+def check_source_matter(send, source):
+    """功能名：核对联系人资料的事项。适用条件：同一助手的两人及共享原件。
+    子功能：三类自动条目都拒绝另指定事项，保留独立资料正常归置。不适用条件：不改变依据或跨会话授权。
+    """
+    a, b = [send("recall", kind="people", query=n)["items"][0]["id"] for n in ("张三", "李四")]
+    for fields in (
+        dict(part="person_info", person=a, topic="分工", statement="负责装裱"),
+        dict(part="experience", person=a, role="联络员", statement="负责对接场地"),
+        dict(part="relation", left=a, right=b, label="搭档", symmetric=True),
+    ):
+        payload = dict(fields, origin="observed", basis=[source])
+        refused = send("remember", **payload, matter="另一个事项")
+        assert refused.get("reason") == "arguments" and "依据原件" in refused["hint"], refused
+        done = send("remember", **payload)
+        assert done["status"] == "saved", done
+        entries = send("recall", kind="people", target=a)["items"][0]["entries"]
+        (row,) = [r for r in entries if r["id"] == done["entry_id"]]
+        assert "星河" in row["path"] and "另一个事项" not in row["path"]
+    person = send("remember", part="person", name="沈青", caption="修复师")["person_id"]
+    manual = send("remember", part="person_info", person=person, topic="包装", statement="已联络",
+                  origin="observed", basis=[source], matter="专项说明")
+    entries = send("recall", kind="people", target=person)["items"][0]["entries"]
+    (row,) = [r for r in entries if r["id"] == manual["entry_id"]]
+    assert "专项说明" in row["path"]
+    print("PASS automatic contact sources retained, native entry supports explicit placement")
 
 
 def t4(owner, send):
@@ -599,6 +643,58 @@ def trial_screen(url):
             browser.close()
 
 
+def delayed_preview(page, field, value, operation, *, rejected=False, revert=False):
+    """功能名：延后一次联系人预览回包。适用条件：临时工作台的有效表单。
+    子功能：在真实响应到达前改值，核对按钮、提示和写入次数。不适用条件：不代替服务端版本校验。
+    """
+    held, writes = [], []
+
+    def hold(route):
+        """功能名：挂起一笔预览。适用条件：同一测试页。
+        子功能：只记录本次保存和影响预览。不适用条件：不截取其他站点。
+        """
+        data = route.request.post_data_json
+        if data.get("command") == "organize":
+            args = data["input"]
+            if args.get("confirmed"):
+                writes.append(args)
+            elif args["change"]["operation"] == operation:
+                held.append(route)
+                return
+        route.fallback()
+
+    page.route("**/api", hold)
+    save = page.locator("[data-pc-save]")
+    original_value = field.input_value()
+    try:
+        save.click()
+        for _ in range(60):
+            if held:
+                break
+            page.wait_for_timeout(25)
+        (route,) = held
+        result = route.fetch()
+        assert result.ok and "preview" in result.text() and "impact" in result.text(), result.text()[:135]
+        if field.evaluate("el => el.tagName") == "SELECT":
+            field.select_option(value)
+        else:
+            field.fill(value)
+            if revert:
+                field.fill(original_value)
+        if rejected:
+            route.abort()
+        else:
+            route.fulfill(response=result)
+        expect(save).to_be_enabled()
+        expect(field).to_have_value(original_value if revert else value)
+        expect(page.locator("[data-pc-confirm]")).to_have_count(0)
+        expect(page.locator("[data-pc-error]")).to_be_hidden()
+        assert not writes
+    finally:
+        page.unroute("**/api", hold)
+    print("preview",operation, "new input retained, no submission", "no stale button")
+
+
 def t6(owner, send, url=None):
     """功能名：双端名录与关系图验收。适用条件：合成联系人与浏览器。子功能：路径、时间、纠错与自动刷新。不适用条件：不触碰真实记录。"""
 
@@ -721,8 +817,13 @@ def t6(owner, send, url=None):
             "[data-pc-correct]"
         ).click()
         field = loc("[data-pc-edit] [name=content]")
-        field.fill(field.input_value().replace("负责后端", "负责服务端"))
-        loc("[data-pc-edit] [name=reason]").fill("原始记录里的分工不准")
+        final = field.input_value().replace("负责后端", "负责服务端")
+        field.fill(field.input_value().replace("负责后端", "负责校对"))
+        reason = loc("[data-pc-edit] [name=reason]")
+        reason.fill("复查分工")
+        delayed_preview(page, reason, "原始记录里的分工不准", "correct", rejected=True)
+        delayed_preview(page, reason, "先修改再还原", "correct", revert=True)
+        delayed_preview(page, field, final, "correct")
         loc("[data-pc-save]").click()
         expect(loc("[data-pc-review]")).to_contain_text("负责服务端")
         loc("[data-pc-confirm]").click()

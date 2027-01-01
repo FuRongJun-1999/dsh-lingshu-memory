@@ -12,6 +12,8 @@ from .work_people import EDITS, ORIGINS, PARTS, RESTORE, WITHDRAW
 from .work_people_change import Changes, COMMON, NEW
 
 PREFIXES = ("auto.", "piece.", "link.", "detail.")
+# 自动整理的条目沿用依据原件的事项，不能接受无效的单独归置。
+ATTACH_FIELDS = NEW - {"matter", "related"}
 
 
 def handles(book, data):
@@ -324,9 +326,7 @@ class Adjustment(Changes):
         if op in ("person_info", "experience"):
             check(
                 data.keys()
-                <= NEW
-                | {"person", "topic", "statement", "commitment", "role", "conflicts"}
-                and "related" not in data,
+                <= ATTACH_FIELDS | {"person", "topic", "statement", "commitment", "role", "conflicts"},
                 "arguments",
             )
             card = self.subject(data.get("person"))
@@ -372,8 +372,7 @@ class Adjustment(Changes):
             return [card.id], vals, refs
         if op == "relation":
             check(
-                data.keys() <= NEW | {"left", "right", "label", "symmetric"}
-                and "related" not in data,
+                data.keys() <= ATTACH_FIELDS | {"left", "right", "label", "symmetric"},
                 "arguments",
             )
             people = [self.subject(data.get(k)).id for k in ("left", "right")]
@@ -385,15 +384,20 @@ class Adjustment(Changes):
                 and data.keys() <= COMMON | {"basis", "label", "symmetric", "origin"},
                 "arguments",
             )
-            item = next(
-                (
-                    r
-                    for group in self.entries.values()
-                    for r in group
-                    if r["id"] == target
-                ),
-                None,
-            )
+            matches = [
+                r
+                for group in self.entries.values()
+                for r in group
+                if r["id"] == target
+            ]
+            # 同一关系会出现在双方名下。不同人物或不同主题可能共用旧条目编号，
+            # 不能据此推断要修改哪一条，传入版本也不能排除同版的不同主题。
+            identities = {
+                (r["kind"], r["edition"], r.get("person"), r.get("topic"), r.get("left"), r.get("right"))
+                for r in matches
+            }
+            check(len(identities) <= 1, "ambiguous_target")
+            item = matches[0] if matches else None
             check(
                 item and (item["kind"] == "relation") == (op != "remove_person_info"),
                 "person_target",

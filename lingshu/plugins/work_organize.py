@@ -5,6 +5,7 @@ from __future__ import annotations
 from ..kernel import Rejected
 from ..kernel.ledger import digest
 from ..kernel.model import check, key
+from ..kernel.protection import SERIES, flags as protection_flags
 from .work_catalog import normalized, strings
 from .work_sources import scope,self_pins
 
@@ -105,6 +106,21 @@ class Organizer:
         self.book.put(series, ident, after)
         if series == "matter":
             self.d.matters[ident] = after
+
+    def check_not_protected(self, ids: set[str]) -> None:
+        """功能名：阻止归档带不可遗忘标记的原件。适用条件：已核准协作范围，准备归档或撤销恢复。
+        子功能：逐项核对成员原件的保护标记，未知或受保护即拒绝整批。
+        不适用条件：不改变不可覆盖的判断，不处理单条原件的归档入口。
+        """
+        for i in sorted(ids):
+            rows = self.d.versions.get(i, ())
+            if not rows:
+                # 控制条目没有普通原件链。若仍有保护记录，不能推断其可归档。
+                check(self.book.get(SERIES, i, watch=True) is None, "protection_unknown")
+                continue
+            guard = protection_flags(self.book, [r.note.id for r in rows], watch=True)
+            check(guard is not None, "protection_unknown")
+            check(not guard["protected"], "cannot_forget")
 
     def descendants(self, target):
         """功能名：找出当前事项和全部下级。适用条件：可见单父树。
@@ -314,9 +330,9 @@ class Organizer:
         self.put("matter", source, first, dict(first, merged=into, archived=True))
         self.book.receipt.update(matter_id=into, moved=len(ids))
 
-    def undo(self, target):
+    def undo(self, target: str) -> bool:
         """功能名：撤销一次归属调整。适用条件：全部相关前版、控制登记和可见范围仍符合原操作。
-        子功能：核对成员和新引用，再创建恢复版，保留操作历史。不适用条件：不覆盖后来修改、新增子项或已转入的其他资料。
+        子功能：核对成员和新引用，再创建恢复版，返回是否需要复查归档保护。不适用条件：不覆盖后来修改、新增子项或已转入的其他资料。
         """
         d = self.d
         saved = self.book.get("arrangement", target, watch=True)
@@ -347,6 +363,11 @@ class Organizer:
         if family:
             check(self.descendants(saved["target"]) == family, "stale_snapshot")
             check(self.members(family) == set(saved["handled"]), "stale_snapshot")
+        rearchive = any(
+            series == "matter" and old and old.get("archived")
+            and not d.matters[item].get("archived")
+            for series, item, old in saved["before"]
+        )
         if saved["handled"]:
             self.dependencies(set(saved["handled"]), True, bulk=True)
             check(self.signature() == saved["signature"], "stale_snapshot")
@@ -388,6 +409,7 @@ class Organizer:
         self.book.put("arrangement", target, dict(saved, reversed=self.rid))
         self.book.preview.append("恢复这次调整前的归属和层级，保留本次调整与撤销历史。")
         self.book.receipt.update(reversed=target)
+        return rearchive
 
     def signature(self):
         """功能名：核对撤销的引用边界。适用条件：原件与管理记录均可核实。
@@ -409,7 +431,7 @@ class Organizer:
 
     def apply(self, params):
         """功能名：按已知动作生成变更集。适用条件：合法的原件和事项编号。
-        子功能：处理树层级、别名、归档恢复、移动、合并、拆分与撤销，绑定业务版本和预览。
+        子功能：处理树层级、别名、归档恢复、移动、合并、拆分与撤销，绑定业务版本和预览，核对协作范围后复查归档保护。
         不适用条件：不自行发布、不执行审批，不利用整理提升读权。
         """
         d = self.d
@@ -423,9 +445,11 @@ class Organizer:
             "arguments",
         )
         if op == "undo":
-            self.undo(target)
+            rearchive = self.undo(target)
             d.collaborate(params, arrangement=target, records=self.handled,
                           matters=[i for series, i in self.book.edits if series == "matter"])
+            if rearchive:
+                self.check_not_protected(self.handled)
             return
         if op == "move":
             check(target in self.placements, "stale_target")
@@ -491,6 +515,8 @@ class Organizer:
         if op != "move":
             subjects.add(target)
         d.collaborate(params, records=self.handled, matters=subjects | self.family)
+        if op == "archive":
+            self.check_not_protected(self.handled)
         self.book.pin(
             "arrange",
             self.rid,

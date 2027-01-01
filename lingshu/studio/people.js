@@ -4,6 +4,7 @@ import {saves} from './save.js';
 import {contactMap} from './people-map.js';
 
 const reason = {cannot_overwrite:'这份记忆不可覆盖。请先核对原件的保护设置。',protected:'这份资料受保护或是任务，请回原件核对。',correction_dependency:'其他资料还在使用这份原件。请先从事项中核对影响。',person_target:'这张卡或关联刚刚变化，请刷新后重新选择。',person_basis:'请在下方选择仍能查到、可共享的原件。私有记录不会作为人物依据。',
+  ambiguous_target:'同一条记忆涉及多个人或多个主题，无法确定要改哪一条。没有保存，请先核对原件。',
   person_split:'请选择要调整的资料。关系双方不能调整为同一人。',person_undo:'后续还有整理，请先核对最近一次变动。',
   person_info:'请写明主题和内容。推断还要写清理由。',person_link:'请选择不同的人物，写明关系和同一事项的依据。',aliases:'别名不能重复或与姓名相同，每行一个，最多 12 个。',
   duplicate_item:'这条材料已经关联，无需再添加。',duplicate_relation:'已保存相同关系，请先核对原记录。',stale_snapshot:'其他地方刚更新过。请刷新后重新核对，旧版本未覆盖新内容。',
@@ -98,6 +99,23 @@ export async function mountPeople(root,request,notice,active,initial){
     }catch(error){if(active())find('progress').textContent='暂时无法刷新，输入已保留，稍后会自动重试。';}
     finally{if(active()&&root.isConnected)setTimeout(watch,2200);}
   }
+  /** 功能名：绑定预览和实际表单。适用条件：原件纠错、人物归属、合并、拆分与撤销。
+   * 子功能：编辑或重提即撤下旧确认，回包与确认时复查这次输入和当前页面。
+   * 不适用条件：不取消已送达的保存，不替代服务端对原件版本和权限的核对。 */
+  function previewGuard(form,review,tag){
+    let generation=0;
+    /** 功能名：撤销旧预览。适用条件：输入、选择或重新提交。子功能：更新序号并撤下确认。不适用条件：不丢弃表单值。 */
+    const invalidate=()=>{generation++;review.replaceChildren();};
+    /** 功能名：对照预览字段。适用条件：同一份表单。子功能：保留多选项和值的次序。不适用条件：不持久化输入。 */
+    const values=()=>JSON.stringify([...new FormData(form)]);
+    form.oninput=form.onchange=invalidate;
+    return ()=>{
+      invalidate();
+      const submitted=generation,fields=values();
+      return ()=>active()&&epoch===tag&&form.isConnected&&!box.hidden&&
+        submitted===generation&&fields===values();
+    };
+  }
   /** 功能名：核对归属或纠正原件。适用条件：已选定线索或直接依据。子功能：预览原件变动并等待确认。不适用条件：不把变化登记为旧错误。 */
   async function correct(button){
     const id=button.dataset.pcClue, name=button.dataset.name;
@@ -121,7 +139,7 @@ export async function mountPeople(root,request,notice,active,initial){
       <button type="button" class="btn" data-pc-dismiss>取消</button></div></form><section data-pc-review></section>`;
     box.scrollIntoView({block:'nearest'});
     const form=box.querySelector('form'), review=find('review');
-    form.oninput=()=>{review.innerHTML='';};
+    const previewing=previewGuard(form,review,tag);
     form.onsubmit=async event=>{
       event.preventDefault();
       const params=Object.fromEntries(new FormData(form));
@@ -129,13 +147,15 @@ export async function mountPeople(root,request,notice,active,initial){
       else Object.assign(params,{target:source.id,version:source.id});
       const btn=find('save');
       if(btn.disabled||flow.busy())return;
+      const current=previewing();
       btn.disabled=true;
       try{
         const preview=await request('organize',{change:params});
-        if(!active()||tag!==epoch||!form.isConnected)return;
+        if(!current())return;
+        if(preview.status!=='preview')throw new Error('未能核对');
         review.innerHTML=`<h4>请核对影响，尚未保存</h4>${preview.impact.map(t=>`<p>${h(t)}</p>`).join('')}<button class="btn primary" data-pc-confirm>确认保存</button>`;
-        find('confirm').onclick=e=>flow.send('organize',{change:params,review:preview.review,confirmed:true},e.currentTarget);
-      }catch(error){if(active())fail(error);}
+        find('confirm').onclick=e=>current()&&flow.send('organize',{change:params,review:preview.review,confirmed:true},e.currentTarget);
+      }catch(error){if(current())fail(error);}
       finally{btn.disabled=false;}
     };
   }
@@ -317,7 +337,7 @@ export async function mountPeople(root,request,notice,active,initial){
     box.scrollIntoView({block:'nearest'});
     const form=box.querySelector('form');
     const review=find('review');
-    form.oninput=()=>{review.innerHTML='';};
+    const previewing=previewGuard(form,review,tag);
     form.onsubmit=async event=>{
       event.preventDefault();
       const button=find('save');
@@ -343,20 +363,21 @@ export async function mountPeople(root,request,notice,active,initial){
         if(!undo)params.version=item?.version||p.person_version;
       }
       if(flow.busy()) return;
+      const current=mapping?previewing():()=>active()&&epoch===tag;
       try{
         if(mapping){
           button.disabled=true;
           const preview=await request('organize',{change:params});
-          if(!active()||epoch!==tag||!form.isConnected)return;
+          if(!current())return;
           if(preview.status!=='preview')throw new Error('未能核对');
           review.innerHTML=`<h4>请核对，当前还没有保存</h4>${preview.impact.map(t=>`<p>${h(t)}</p>`).join('')}
             <button class="btn primary" data-pc-confirm>确认${h(actions[op])}</button>`;
-          find('confirm').onclick=e=>flow.send('organize',{change:params,review:preview.review,confirmed:true},e.currentTarget);
+          find('confirm').onclick=e=>current()&&flow.send('organize',{change:params,review:preview.review,confirmed:true},e.currentTarget);
           review.scrollIntoView({block:'nearest'});
         }else{
           await flow.send('contact',{...params,token:crypto.randomUUID()},button);
         }
-      }catch(error){if(active()&&epoch===tag)fail(error);}
+      }catch(error){if(current())fail(error);}
       finally{if(mapping)button.disabled=false;}
     };
   }
