@@ -216,6 +216,33 @@ def check_contacts(plan: str, evidence: str) -> list[str]:
     return check_batch(plan + "\n" + evidence, T_IDS, r"T\d+\.\d+|R\d{2}", "联系人")
 
 
+I_IDS = [f"I{stage}.{k}" for stage, size in enumerate((5, 12, 10, 18, 5, 8))
+         for k in range(1, size + 1)]
+
+
+def check_issues(plan: str, evidence: str) -> list[str]:
+    """功能名：检查十项反馈的施工顺序与两端证据。适用条件：I0 至 I5 的任务和验收页。
+    子功能：核对每一组实现、命令、双端记录和逐项结论。不适用条件：不能认证实测本身的真实性。
+    """
+    rows = re.findall(r"^- \[([ x])\] (I\d\.\d+) ([^｜\n]+｜[^\n]+)$", plan, re.M)
+    if [key for _, key, _ in rows] != I_IDS:
+        raise ValueError("检查十项反馈的 58 个验收条件及顺序")
+    results = set()
+    for block in re.split(r"^### ", evidence, flags=re.M)[1:]:
+        title, _, detail = block.partition("\n")
+        fields = ("版本", "实现", "命令", "DSH", "Codex", "边界")
+        if not all(re.search(rf"^- {name}　\S.{{4,}}$", detail, re.M) for name in fields):
+            continue
+        for key in re.findall(r"^- (I\d\.\d+) 通过　\S.{4,}$", detail, re.M):
+            if key in results or key not in I_IDS or not title.startswith(key.split(".")[0] + " "):
+                raise ValueError("I 验收编号重复或分组错误 " + key)
+            results.add(key)
+    for flag, key, _ in rows:
+        if (flag == "x") != (key in results):
+            raise ValueError("I 勾选与双端证据不符 " + key)
+    return [key + " " + note for flag, key, note in rows if flag == " "]
+
+
 def main():
     """功能名：显示验收进度。适用条件：工程内各轮任务树与实测可读。
     子功能：列出首项，严格检查遇缺口返回失败。不适用条件：不自动勾选任务。
@@ -223,6 +250,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--strict", action="store_true")
     args = parser.parse_args()
+    issues = check_issues((ROOT / "docs/V4_I_TASKS.md").read_text(encoding="utf-8"),
+                          (ROOT / "docs/V4_I_CHECKS.md").read_text(encoding="utf-8"))
+    print(f"十项反馈与回归 {len(I_IDS) - len(issues)}/{len(I_IDS)}")
+    if issues:
+        print("I 首个未通过项", issues[0])
     contacts = check_contacts((ROOT / "docs/V4_T_TASKS.md").read_text(encoding="utf-8"),
                               (ROOT / "docs/V4_T_CHECKS.md").read_text(encoding="utf-8"))
     print(f"1.1.2 联系人和文档回归 {len(T_IDS)-len(contacts)}/{len(T_IDS)}")
@@ -260,7 +292,7 @@ def main():
     print(f"V4 实测登记 {len(IDS)-len(pending)}/{len(IDS)}")
     if pending:
         print("V4 历史待补", pending[0])
-    return int(args.strict and bool(contacts or current_s or feedback or association or missing or pending or current))
+    return int(args.strict and bool(issues or contacts or current_s or feedback or association or missing or pending or current))
 
 
 if __name__ == "__main__":
