@@ -104,7 +104,9 @@ export async function mountPeople(root,request,notice,active,initial){
    * 不适用条件：不取消已送达的保存，不替代服务端对原件版本和权限的核对。 */
   function previewGuard(form,review,tag){
     let generation=0;
+    /** 功能名：撤销旧预览。适用条件：输入、选择或重新提交。子功能：更新序号并撤下确认。不适用条件：不丢弃表单值。 */
     const invalidate=()=>{generation++;review.replaceChildren();};
+    /** 功能名：对照预览字段。适用条件：同一份表单。子功能：保留多选项和值的次序。不适用条件：不持久化输入。 */
     const values=()=>JSON.stringify([...new FormData(form)]);
     form.oninput=form.onchange=invalidate;
     return ()=>{
