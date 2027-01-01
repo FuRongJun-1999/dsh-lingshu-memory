@@ -209,3 +209,75 @@ def matters(c):
                     assert source["name"] == label
                 assert {v["id"] for v in c.read(kind="records", matter=target)["items"]} == ids
             print("I4.2", op, "fresh preview, preserved input and exact target, one commit and host read", flush=True)
+
+
+def lost_refresh(c, op, message):
+    """功能名：确认业务保存后仅拦截页面读取。适用条件：真实工作台已能查看合成资料。
+    子功能：核对每次服务响应、唯一提示、重读请求和助手查回的记录。不适用条件：不替换写入结果。
+    """
+    title = "布展" + op
+    old = c.write(title, "原来安排在中午。", matter="展览")["id"]
+    writes, reads = [], []
+    with screen(c.owner) as pg:
+        def control(route):
+            """功能名：丢弃第一次重读。适用条件：服务端已返回成功回执。子功能：登记写入及随后所有状态读取。不适用条件：不干预初次加载。"""
+            data = route.request.post_data_json
+            if data["op"] == "write" or (
+                data.get("command") == "organize" and data.get("input", {}).get("confirmed")
+            ):
+                response = route.fetch()
+                assert response.ok
+                writes.append(response.json())
+                return route.fulfill(response=response)
+            if data["op"] == "state" and writes:
+                reads.append(data["op"])
+                if len(reads) == 1:
+                    return route.abort()
+            return route.continue_()
+
+        pg.route("**/api", control)
+        loc = pg.locator
+        record = loc(f'.pr-row[data-id="{old}"]')
+        record.wait_for()
+        if op == "verify":
+            loc(f'[data-action=verify-local][data-id="{old}"]:visible').first.click()
+            loc("#evidence input").check()
+            loc("#save").click()
+        else:
+            record.click()
+            if op == "protection":
+                loc(".pr-guard summary").click()
+                pg.once("dialog", lambda dialog: dialog.accept())
+                pg.get_by_role("button", name="设为不可遗忘").click()
+            else:
+                loc("#panel [data-action=correct]").click()
+                loc("#panel [name=body]").fill("更正为下午。")
+                loc("#panel button[type=submit]").last.click()
+        expect(loc("[data-saved-receipt]")).to_have_text(message)
+        assert len(writes) == len(reads) == 1
+        assert not loc("#notice.show").count() and "不能读取当前资料" not in loc("body").inner_text()
+        expect(pg.get_by_text("页面暂时没更新。无需再提交。")).to_be_visible()
+        if op == "write":
+            assert not writes[0]["duplicate"] and writes[0]["digest"]
+        else:
+            assert writes[0]["status"] == "saved"
+        pg.get_by_role("button", name="重新加载", exact=True).click()
+        expect(loc("[data-saved-receipt]")).to_have_count(0)
+        expect(loc(".pr-row").filter(has_text=title).first).to_be_visible()
+        assert len(writes) == 1 and len(reads) == 2
+        current, = [r for r in c.read(query=title)["items"] if r["title"] == title]
+        if op == "write":
+            assert current["content"] == "更正为下午。"
+        elif op == "protection":
+            entry, = [r for r in c.owner.dashboard()["records"] if r["id"] == old]
+            assert entry["protection"]["protected"] and current["id"] == old
+        else:
+            assert current["id"] != old and current["content"] == "原来安排在中午。"
+    print("I4.3", op, "one confirmed save, one failed reload, one successful read and no replay", flush=True)
+
+
+def receipts(c):
+    """功能名：工作台回执一致性。适用条件：修改、保护和核对。子功能：逐个独立重开浏览器。不适用条件：不校验助手自行批准。"""
+    for op, expected in (("write", "已保存到本地资料库"), ("protection", "保护状态已更新。"),
+                         ("verify", "已核对并保存新版本。原件仍可在历史中查阅。")):
+        lost_refresh(c, op, expected)

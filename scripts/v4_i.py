@@ -240,6 +240,7 @@ def collaboration(c):
 
 
 CASES = {"I0": submission, "persons": v4_i_forms.persons, "matters": v4_i_forms.matters, "plans": v4_i_contacts.plans, "names": v4_i_contacts.names, "scope": scope, "collab": collaboration,
+         "receipts": v4_i_forms.receipts,
          "literal": v4_i_lookup.literal, "portions": v4_i_lookup.portions, "mixed": v4_i_lookup.mixed,
          "events": v4_i_events.events, "ties": v4_i_events.ties,
          "undo": v4_i_people.undo, "split": v4_i_people.split, "suspended": v4_i_people.suspended, "relations": v4_i_people.relations}
