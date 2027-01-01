@@ -1,6 +1,8 @@
 """S4 对同一原件核对用途、保护及人工核对。只接临时库和固定回环应答。"""
 from __future__ import annotations
+from unittest.mock import patch
 from playwright.sync_api import expect
+from lingshu.studio.session import Session
 
 from lingshu.kernel.model import Rejected
 from scripts.v4_s_views import screen
@@ -16,6 +18,28 @@ def mark(owner, target, field, value=True):
     payload=dict(change=change,review=seen["review"],confirmed=True)
     done=owner.local("organize",payload)
     assert done["status"]=="saved" and owner.local("organize",payload)==done
+
+
+def upgrade_guard(owner, key):
+    """功能名：核对只读旧格式首页的原件入口。适用条件：临时工作台、具备核对资格的合成原件。
+    子功能：仅替换升级待办标志，检查提示、面板和请求数量。不适用条件：不迁移实际资料。
+    """
+    summary = Session.summary
+
+    def read_only(self, *args, **kwargs):
+        """功能名：模拟旧格式提示。适用条件：本页浏览器验收。
+        子功能：保留原摘要其余字段。不适用条件：不更改存储。
+        """
+        return dict(summary(self, *args, **kwargs), upgrade_required=True)
+
+    with patch.object(Session, "summary", read_only), screen(owner) as page:
+        sent = []
+        page.on("request", lambda request: sent.append(request.url)
+                if "verify_local" in (request.post_data or "") else None)
+        page.locator(f'[data-action=verify-local][data-id="{key}"]:visible').first.click()
+        expect(page.locator("#notice.show")).to_contain_text("旧格式仅可查阅")
+        expect(page.locator("#panel[open]")).to_have_count(0)
+        assert not sent
 
 
 def protection(c):
@@ -37,6 +61,7 @@ def protection(c):
     before={r["id"]:r for r in owner.dashboard()["records"]}
     assert {r["matter_name"] for r in before.values()}=={"办公室"}
     assert len({r["job"] for r in before.values()})==1
+    upgrade_guard(owner, ids[0])
     with screen(owner) as page:
         for k,(t,content,label,_) in zip(ids,samples):
             row=page.locator(f'.pr-row[data-id="{k}"]')
