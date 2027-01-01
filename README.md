@@ -1,14 +1,18 @@
-# 灵枢记忆 · 1.1.2 本机试用版
+# 灵枢记忆 · 1.1.3 本机试用版
 
 灵枢是通用 MCP 记忆服务。每个人格一份独立私有库，只有你能决定启用、继承或更改人格。新聊天自动取得自己的工作身份，同一聊天能处理多个事项。普通记忆默认人类批准，可一键切换完全访问。当前重点实测 DSH 和 Codex。
 
-**[下载 1.1.2 Windows x64 完整包](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.1.2/lingshu-1.1.2-windows-x64.zip)**　[发布页和校验值](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.2) · [第一次使用](docs/V4_TRIAL.md) · [旧版升级与退回](docs/V4_TRIAL.md#升级和退回)
+**[下载 1.1.3 Windows x64 完整包](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.1.3/lingshu-1.1.3-windows-x64.zip)**　[发布页和校验值](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.3) · [第一次使用](docs/V4_TRIAL.md) · [旧版升级与退回](docs/V4_TRIAL.md#升级和退回)
 
 1. 将压缩包 **全部提取** 到一个新文件夹。双击 **灵枢.exe**，点 **开始使用**。只想先看看可以点 **进入练习**。
 2. 使用空白助手时，点 **连接 DSH** 或 **连接 Codex**，看到 **已设置** 后彻底退出再重开助手。想保留日常助手原样，可改用[人格管理 → 创建新人格 → 打开新聊天](docs/V4_TRIAL.md#想分开使用两个人格)。在新聊天请助手「检查灵枢工具和当前记忆权限」。查到 **人类批准** 再用虚构资料试记一条。无需填写参数。
 3. 点 **待我批准**。写错了可在原聊天要求更正，卡片自动显示变化，只需批准最终版一次。不同聊天可以协作修改已获准的成果，记下修改原因，保留原作者和历史。
 
-**备份提醒**　公开版 1.1.2 的工作库和本机备份都是明文。[加密导出和从文件恢复](docs/V4_TRIAL.md#备份和从文件恢复)仍在待审分支，尚未发布。维护者开工先读[备份保护任务树](docs/V4_B_TASKS.md)与[逐项实测](docs/V4_B_CHECKS.md)。
+**想留一份备份或换电脑？** 在 **人格管理 → 备份与恢复** 点 **导出加密备份**。当前电脑可选 Windows 账户保护。换机请把配套恢复文件分开保存。原工作库、原有副本和一键本机备份仍是明文。[怎样备份和试恢复](docs/V4_TRIAL.md#备份和从文件恢复)
+
+**查询活动场次。** 同一活动的「第2场」和「第二场」能在关联结果中相互匹配。仍需核对原件，别名、复杂排除说法和多个场次不保证识别。
+
+维护者开工先读[备份保护任务树](docs/V4_B_TASKS.md)与[逐项实测](docs/V4_B_CHECKS.md)。
 
 **联系人会自己整理。** 试用时可以说「张伟是我的大学同学，他喜欢摄影」。批准一次后，打开 **联系人**，查阅来源、经历和关系。点 **打开关系网** 换个角度看。同名拿不准的先留线索。详见[联系人与人物关系](docs/V4_1_1.md#联系人与人物关系)。
 
@@ -16,7 +20,7 @@
 
 **回答前的自动联想。** DSH 连接后启用，Codex 可点 **允许自动联想**。相关原文可能随请求发往使用的在线助手。**暂停记忆** 时，已确认的人格仍随聊天交付，停止记忆读写与联想。明确要求逐项查证时，有遗漏可在原范围内补查一次。[了解细节和限制](docs/V4_TRIAL.md#自动想起相关记忆)
 
-**核对版本。** 1.1.2 在启动页和工作台左侧 **关于灵枢** 标出构建号。[1.1.0 原试用包](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.0)没有构建号和新版自动联想。本轮只发布 GitHub Release，npm 不更新。旧插件请看[原入口与版本](docs/DSH_INSTALLED.md)。[双端验收](docs/V4_T_CHECKS.md) · [旧能力对照](docs/V4_ENTRY_AUDIT.md)
+**核对版本。** 1.1.3 在启动页和工作台左侧 **关于灵枢** 标出构建号。[1.1.0 原试用包](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.0)没有构建号和新版自动联想。本轮只发布 GitHub Release，npm 不更新。旧插件请看[原入口与版本](docs/DSH_INSTALLED.md)。[备份验收](docs/V4_B_CHECKS.md) · [联系人验收](docs/V4_T_CHECKS.md) · [旧能力对照](docs/V4_ENTRY_AUDIT.md)
 
 ## 保留的 1.0.10 下载与说明
 
@@ -28,7 +32,7 @@
 
 ## 开发与历史资料
 
-继续开发前先读[1.1.2 开工任务树](docs/V4_T_TASKS.md)与[逐项结果](docs/V4_T_CHECKS.md)，再核对[两轮反馈任务与验收](docs/V4_FEEDBACK.md)、[自动联想](docs/V4_ASSOCIATION.md)、[人格管理任务树](docs/V4_PERSONA_TASKS.md)和[1.1.0 工作任务树](docs/V4_ISSUE_TASKS.md)、[产品决定](docs/V4_PRODUCT_DECISIONS.md)、[回归场景](docs/V4_REGRESSION.md) 和 [验收记录](docs/V4_CHECKS.md)。[原 V4 工作任务树](docs/V4_TASKS.md)保留旧功能与交付核对。
+继续开发前先读[1.1.2 联系人任务树](docs/V4_T_TASKS.md)与[逐项结果](docs/V4_T_CHECKS.md)，再核对[两轮反馈任务与验收](docs/V4_FEEDBACK.md)、[自动联想](docs/V4_ASSOCIATION.md)、[人格管理任务树](docs/V4_PERSONA_TASKS.md)和[1.1.0 工作任务树](docs/V4_ISSUE_TASKS.md)、[产品决定](docs/V4_PRODUCT_DECISIONS.md)、[回归场景](docs/V4_REGRESSION.md) 和 [验收记录](docs/V4_CHECKS.md)。[原 V4 工作任务树](docs/V4_TASKS.md)保留旧功能与交付核对。
 
 **[官方门户与下载](https://github.com/FuRongJun-1999/dsh-memory)** · [安装、升级和回退](docs/UPGRADE.md) · [当前架构](docs/ARCHITECTURE_1.0.md) · [提交改进](CONTRIBUTING.md)
 

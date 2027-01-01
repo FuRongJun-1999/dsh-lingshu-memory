@@ -27,11 +27,11 @@ class StagePortable(unittest.TestCase):
     def test_opt_in_cannot_skip_a_present_but_invalid_zip(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "lingshu-1.1.2-windows-x64.zip").write_bytes(b"invalid")
+            (root / "lingshu-1.1.3-windows-x64.zip").write_bytes(b"invalid")
             (root / "SHA256SUMS.txt").write_bytes(b"")
             items = {}
             with self.assertRaisesRegex(ValueError, "windows digest"):
-                stage.portable(root / "wheel", "1.1.2", {"files": []}, items, allow_missing=True)
+                stage.portable(root / "wheel", "1.1.3", {"files": []}, items, allow_missing=True)
             self.assertFalse(items)
 
 

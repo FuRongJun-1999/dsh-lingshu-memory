@@ -48,7 +48,7 @@ def version_id() -> str:
     tag = tomllib.loads((ROOT / "pyproject.toml").read_text("utf8"))["project"]["version"]
     module = (ROOT / "lingshu/adapters/release.py").read_text("utf8")
     first = (ROOT / "docs/V4_TRIAL.md").read_text("utf8").splitlines()[0]
-    if (not re.fullmatch(r"(?:1\.0\.(?:0|[1-9]\d*)|1\.1\.[012])(?:\.dev(?:0|[1-9]\d*))?", tag)
+    if (not re.fullmatch(r"(?:1\.0\.(?:0|[1-9]\d*)|1\.1\.[0123])(?:\.dev(?:0|[1-9]\d*))?", tag)
             or f'VERSION = "{tag}"' not in module.splitlines() or tag not in first.split()):
         raise ValueError("项目、程序与离线指南的版本不一致")
     return tag

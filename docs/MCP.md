@@ -1,8 +1,8 @@
 # MCP adapter（stdio）
 
-**[1.1.2 群友试用包](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.2)**　[人格选择与隔离](V4_TRIAL.md#看到人格冲突时) · 本次不更新 npm。　[四步使用](V4_TRIAL.md) · [聊天来源](V4_HOST_CHAT.md) · [七工具接口和复验步骤](V4_1_1.md) · [反馈与限制](V4_ISSUES_1_1.md)
+**[1.1.3 群友试用包](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.3)**　[人格选择与隔离](V4_TRIAL.md#看到人格冲突时) · 本次不更新 npm。　[四步使用](V4_TRIAL.md) · [聊天来源](V4_HOST_CHAT.md) · [七工具接口和复验步骤](V4_1_1.md) · [反馈与限制](V4_ISSUES_1_1.md)
 
-本轮仍提供七个标准工具。按[1.1.2 接口说明](V4_1_1.md)了解聊天来源、当前工作身份、跨会话修改与缺项补查。可从[逐项验收](V4_T_CHECKS.md)核对可用范围。以下单独保留旧实验记录。
+本轮仍提供七个标准工具。按[1.1.3 接口说明](V4_1_1.md)了解聊天来源、当前工作身份、跨会话修改与缺项补查。可从[备份核对](V4_B_CHECKS.md)和[联系人验收](V4_T_CHECKS.md)核对可用范围。以下单独保留旧实验记录。
 
 > 文中影子库入口、命令与分层均对应[冻结源码](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/823efd2bd1783814469f0f223b1eb9eb9862acc8)。主线已移除旧运行时。当前请看[升级说明](UPGRADE.md)、[个人工作台接入](CODEX_STUDIO.md)与[受管宿主接入](DSH_INSTALLED.md)。
 
