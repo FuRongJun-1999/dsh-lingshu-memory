@@ -3,6 +3,8 @@
 import hashlib
 import json
 import os
+import sys
+from uuid import UUID
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 from unittest.mock import patch
@@ -48,7 +50,8 @@ def receive(home, target, key, device):
     子功能：独立比对配套文件、工作机、记录、每个文件和账本。不适用条件：不连接实际助手或更改权限。
     """
     expected = json.loads((target / "check.json").read_bytes())
-    assert device != expected["machine"]
+    assert device["vm"] != expected["machine"]["vm"]
+    assert device["build"] != expected["machine"]["build"]
     recovery = home / "second-device.lingshu-key"
     recovery.write_bytes(seal.RECOVERY + str(key).encode("ascii"))
     recovery.chmod(0o600)
@@ -72,7 +75,10 @@ def main():
     if not __debug__ or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("requires disposable CI")
     destination = Path(os.environ["RUNNER_TEMP"]) / "public-interoperability"
-    device = hashlib.sha256(os.environ["COMPUTERNAME"].encode("utf8")).hexdigest()
+    vm = UUID(os.environ["TEST_VM"])
+    assert 0 < vm.int < (1 << 128) - 1
+    device = dict(vm=hashlib.sha256(vm.bytes).hexdigest(), build=sys.getwindowsversion().build)
+    print("Windows build", device["build"])
     with TemporaryDirectory() as tmp, patch.dict(os.environ, dict(
             LOCALAPPDATA=tmp, HOME=tmp, USERPROFILE=tmp, CODEX_HOME=tmp + "/codex", DSH_HOME=tmp + "/dsh")):
         action = {"original": generate, "receiver": receive}[os.environ["GITHUB_JOB"]]
