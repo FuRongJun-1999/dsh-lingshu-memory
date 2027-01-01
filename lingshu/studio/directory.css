@@ -64,3 +64,9 @@
 .pm .pm-places summary {cursor:pointer;font-weight:600;}
 .pm .pm-places code {display:block;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all;}
 .pm .pm-places p {font-size:14px;line-height:1.65;}
+.pm .pm-place {display:flex;gap:4px 12px;align-items:baseline;flex-wrap:wrap;border-top:1px solid var(--line);padding:10px 0;font-size:14px;}
+.pm .pm-place span {flex:1 1 145px;}
+.pm .pm-place details {max-width:100%;min-width:0;}
+.pm .pm-place details[open] {flex-basis:100%;}
+.pm .pm-place summary {padding:4px 0;}
+.pm .pm-place code {margin:3px 0 0;line-height:1.5;}

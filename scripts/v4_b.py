@@ -135,14 +135,29 @@ def guidance(args):
             page.locator("#rail [data-id=directory]").click()
             page.locator("[data-pm=history]").click()
             expect(page.locator("[data-pm=backup]")).to_have_text("本机备份（明文）")
-            page.locator(".pm-places summary").click()
+            page.locator(".pm-places > summary").click()
             block = page.locator(".pm-places")
+            paths = block.locator(".pm-place")
+            expect(paths).to_have_count(9)
+            for row in paths.all():
+                row.locator("summary").click()
+                expect(row.locator("code")).to_be_visible()
             expect(block).to_contain_text(str(root))
+            expected = [root / name for name in ("originals", "journal.sqlite3", "journal.json",
+                                                  *renewal_data.SIDECARS)]
+            for row, path in zip(paths.all()[1:7], expected, strict=True):
+                expect(row.locator("code")).to_have_text(str(path))
+                expect(row.locator("span")).to_contain_text("随备份保存" if path.exists() else "暂未发现")
+            temp_path = default_home().parent / "transfers"
+            expect(paths.last.locator("code")).to_have_text(str(temp_path))
+            assert not temp_path.exists()
             expect(block).to_contain_text("同步情况未核实")
             assert "WAIT-ONLY-B1" not in block.inner_text()
             page.locator("[data-pm=backup]").click()
             expect(page.locator(".pm-snapshot")).to_have_count(1)
-            page.locator(".pm-places summary").click()
+            page.locator(".pm-places > summary").click()
+            for item in block.locator(".pm-place summary").all():
+                item.click()
             expect(block).to_contain_text(str(group.folder / "archives" / store.scope.owner))
             page.set_viewport_size({"width": 390, "height": 810})
             assert block.evaluate("(e)=>e.scrollWidth<=e.clientWidth+1")
@@ -330,6 +345,15 @@ def portable_export(args):
             mode(owner, "ask")
             assert ask("remember", title="等待确认", content="WAIT-479")["status"] == "pending"
         original = renewal_data.stamp(root), renewal_data.stamp(other.path.parent)
+        from lingshu.studio.backup_window import recovery_folder
+        with patch.object(Path, "home", return_value=home):
+            expected_folder = home / "Documents"
+            assert recovery_folder(home / "备份.lingshu") == home
+            assert not expected_folder.exists()
+            expected_folder.mkdir()
+            assert recovery_folder(home / "备份.lingshu") == expected_folder
+            with patch.dict(os.environ, OneDrive=str(expected_folder)):
+                assert recovery_folder(home / "备份.lingshu") == home
         first = home / "OneDrive - Demo" / "甲"
         second = home / "OneDrive - Demo" / "乙"
         first.mkdir(parents=True)
@@ -568,7 +592,7 @@ def main():
     parser.add_argument("--node", type=Path)
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--legacy", type=Path)
-    parser.add_argument("--stage", choices=["B0", "B1", "B2", "B3", "B4", "B5"], required=True)
+    parser.add_argument("--stage", choices=["B0", "B1", "B2", "B3", "B4", "B5", "B6"], required=True)
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--desktop", action="store_true")
     args = parser.parse_args()
@@ -588,6 +612,9 @@ def main():
         portable_export(args)
     elif args.stage == "B5":
         from scripts.v4_b_failures import exercise
+        exercise(args)
+    elif args.stage == "B6":
+        from scripts.v4_b_handoff import exercise
         exercise(args)
     elif args.desktop:
         from scripts.v4_b_windows import exercise

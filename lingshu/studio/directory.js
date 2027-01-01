@@ -142,6 +142,13 @@ export async function mountDirectory(root, request, active, load) {
     name.select();
   }
 
+  /** 功能名：按需展开本机路径。适用条件：当前人格的备份页已返回可核对的位置。
+   * 子功能：逐行显示状态和经过转义的位置。不适用条件：不调用系统打开文件，不把未知状态当作不存在。 */
+  function localPlace(label,path,status) {
+    return `<div class="pm-place"><strong>${h(label)}</strong><span>${h(status)}</span>
+      ${path?`<details><summary aria-label="查看${h(label)}位置">查看位置</summary><code>${h(path)}</code></details>`:''}</div>`;
+  }
+
   /** 功能名：列出当前人格的本地快照。适用条件：持有人主动打开备份。
    * 子功能：逐项核对时间和记录量，恢复另需预览。不适用条件：不展示其他人格。 */
   async function historyPanel() {
@@ -154,12 +161,16 @@ export async function mountDirectory(root, request, active, load) {
       <button class="btn" data-pm="restore_file">从文件恢复</button></div></div>
     <p>本机工作库、已有备份与恢复前的自动副本都能直接读到资料。列表内恢复只影响当前人格。从文件恢复会另建明文副本，不会覆盖、合并或自动连接助手。</p>
     <details class="pm-places"><summary>查看保存位置与明文范围</summary>
-      <h3>正在使用的工作库</h3><code>${h(places.work)}</code>
-      <p>原件和数据库里可能有标题、正文、索引、历史和待审批内容。能读取文件的人也能看到这些资料。</p>
-      <p>随本机备份保留的附属资料 · ${h(places.extras.join('、')||'暂未发现')}</p>
-      <h3>${result.items.length?'本机备份与恢复前副本':'本机备份将保存在这里'}</h3>
-      <code>${h(places.backups)}</code>
-      <p>备份核验期间可能有临时明文。旧库、迁移副本、可重建缓存、日志和助手聊天另行保留的内容不受导出保护。外部同步情况未核实。</p>
+      <h3>当前人格 · 本机明文</h3>
+      <p>能读取工作库文件的人也能看到标题、正文、待审批内容和历史版本。</p>
+      ${localPlace('工作库',places.work,'正在使用')}
+      ${places.parts.map(item=>localPlace(item.label,item.path,
+        item.present===true?'有文件或目录 · 随备份保存':item.present===false?'暂未发现':'未核实')).join('')}
+      <p>原件、资料库和附属资料请保留。本机备份会保留资料库原样。加密导出会去掉旧连接凭据、通知日志和可重建的检索缓存。</p>
+      <h3>其他位置 · 不随导出加密</h3>
+      ${localPlace('本机备份与恢复前副本',places.backups,result.items.length?'仍是明文':'还没有备份')}
+      ${localPlace('核验用的临时目录',places.temporary,places.temporary?'核验期间可能有明文':'位置未核实')}
+      <p>临时资料由灵枢清理。如果中断，请重开程序按提示处理。旧库、迁移副本、原有日志和助手聊天请在相应位置核对。外部同步情况未核实。</p>
       <p>请保留用于回退的资料。修复程序文件不能恢复记忆。</p>
     </details>
     ${result.items.map(x=>`<div class="pr-bar pm-snapshot"><span>${h(new Date(x.at).toLocaleString())} · ${x.batches} 批记录</span>

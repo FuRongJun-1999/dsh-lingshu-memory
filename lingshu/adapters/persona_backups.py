@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from ..kernel.model import check
 from . import assistant, renewal_data, transition
-from .durability import check_directory
+from .durability import check_directory, check_local_file
 from .persona_recovery import BARRIER, replace_files
 from .instance import open_instance
 from .persona_catalog import active_profile, connections, moment, safe_id
@@ -81,10 +81,31 @@ def locations(root: Path, vault: Path) -> dict:
     """功能名：列出当前资料的明文范围。适用条件：持有人打开本机备份页。
     子功能：仅列出工作库和本次管理目录可核实的附属件。不适用条件：不扫描宿主日志和外部同步目录。
     """
-    names = ("导航记录", "检索活动", "继承的人格原文")
-    extras = [label for label, name in zip(names, renewal_data.SIDECARS, strict=True)
-              if os.path.lexists(root / name)]
-    return dict(work=str(root), backups=str(vault), extras=extras)
+    from .backup_scratch import scratch
+    from ..kernel.model import Rejected
+
+    parts = []
+    names = ("记忆原件", "资料库和索引", "资料库标识", "导航记录", "检索活动", "继承的人格原文")
+    files = ("originals", "journal.sqlite3", "journal.json", *renewal_data.SIDECARS)
+    for label, name in zip(names, files, strict=True):
+        path = root / name
+        try:
+            path.lstat()
+            if name == "originals":
+                check_directory(path)
+            else:
+                check_local_file(path)
+            present = True
+        except FileNotFoundError:
+            present = False
+        except OSError:
+            present = None
+        parts.append(dict(label=label, path=str(path), present=present))
+    try:
+        temporary = str(scratch(create=False))
+    except (KeyError, OSError, Rejected):
+        temporary = None
+    return dict(work=str(root), backups=str(vault), parts=parts, temporary=temporary)
 
 
 def request(directory, store, data):

@@ -61,6 +61,22 @@ def message(exc: Exception) -> str:
     return ERRORS.get(str(exc), "没有完成这次操作。请核对文件、保存位置和读写权限后重试。")
 
 
+def recovery_folder(path: Path) -> Path:
+    """功能名：建议配套文件选址起点。适用条件：本机持有人已选好备份位置。
+    子功能：使用个人目录，必要时仅检查已有文档目录，仍由人选定离线位置。不适用条件：不默认进入上一级公共目录或替用户选盘。
+    """
+    home = Path.home()
+    if home == path.parent:
+        docs = home / "Documents"
+        try:
+            backup_seal.local(docs / "恢复文件.lingshu-key")
+            if backup_seal.sync_label(docs) is None:
+                return docs
+        except (OSError, ValueError):
+            pass
+    return home
+
+
 class BackupWindow:
     """界面线程处理文件选择，单个后台任务处理本机快照。"""
 
@@ -247,7 +263,7 @@ class BackupWindow:
         recovery = None
         if portable:
             while True:
-                suggestion = Path.home() if Path.home() != path.parent else Path.home().parent
+                suggestion = recovery_folder(path)
                 other = filedialog.asksaveasfilename(
                     parent=self.root, title="另存配套恢复文件 · 推荐其他离线设备",
                     defaultextension=".lingshu-key", initialdir=str(suggestion),
