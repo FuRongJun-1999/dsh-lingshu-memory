@@ -5,7 +5,8 @@ import {contactMap} from './people-map.js';
 
 const reason = {cannot_overwrite:'这份记忆不可覆盖。请先核对原件的保护设置。',protected:'这份资料受保护或是任务，请回原件核对。',correction_dependency:'其他资料还在使用这份原件。请先从事项中核对影响。',person_target:'这张卡或关联刚刚变化，请刷新后重新选择。',person_basis:'请在下方选择仍能查到、可共享的原件。私有记录不会作为人物依据。',
   ambiguous_target:'同一条记忆涉及多个人或多个主题，无法确定要改哪一条。没有保存，请先核对原件。',
-  person_split:'请选择要调整的资料。关系双方不能调整为同一人。',person_undo:'后续还有整理，请先核对最近一次变动。',
+  person_split:'请选择要调整的资料。关系双方不能调整为同一人。',person_undo:'直接撤销可能恢复已移除的资料、重复关系或覆盖后来的整理。没有改动，请点「查看关联变更」核对。',
+  unrelated_basis:'所选原件与要整理的人物没有明确关联。请在下方选与当事人有关的原件。',
   person_info:'请写明主题和内容。推断还要写清理由。',person_link:'请选择不同的人物，写明关系和同一事项的依据。',aliases:'别名不能重复或与姓名相同，每行一个，最多 12 个。',
   duplicate_item:'这条材料已经关联，无需再添加。',duplicate_relation:'已保存相同关系，请先核对原记录。',stale_snapshot:'其他地方刚更新过。请刷新后重新核对，旧版本未覆盖新内容。',
   dependency_unknown:'有相关资料无法核对，可能已撤回、归档或暂不可见。本次没有改动，请先检查来源。',
@@ -13,6 +14,20 @@ const reason = {cannot_overwrite:'这份记忆不可覆盖。请先核对原件�
 const kind={relation:'关系',experience:'经历',person_info:'资料'};
 const actions={assign_contact:'核对归属',merge_people:'合并人物',split_person:'调整归属',edit_person:'修改人物卡',create_person:'建卡',undo_people:'撤销整理',
   change_relation:'登记关系变化',correct_relation:'更正关系',end_relation:'结束关系',withdraw_relation:'撤回关系',remove_person_info:'移除关联',...kind};
+
+/** 功能名：查看本次整理及后来调整。适用条件：当前卡已获得的可见记录。
+ * 子功能：提示暂停使用的依据、关联调整及撤销入口。不适用条件：不查找或重放无权读取的来源。
+ */
+function adjustments(changes) {
+  return changes.map((x,index)=>{
+    const subsequent=changes.slice(index+1).filter(r=>!r.reversed);
+    const linked=subsequent.map(r=>`<p>${h(actions[r.operation])} · ${h(new Date(r.at).toLocaleString())} ${h(r.hint||r.reason||'')}</p>`).join('');
+    return `<article><b>${h(actions[x.operation])}</b> · ${h(new Date(x.at).toLocaleString())}
+      ${x.reversed?'已撤销':`${x.hint?`<p>${h(x.hint)}</p>`:''}
+      <button class="btn" data-pc-undo="${h(x.id)}">核对并撤销</button>
+      <details><summary>查看关联变更</summary>${linked||'<p>此人暂无后续可见的调整。撤销前还会核对原件及关系双方。</p>'}</details>`}</article>`;
+  }).join('');
+}
 
 /** 功能名：展示人物沿革。适用条件：本次打开的人物或关系。
  * 子功能：显示登记、来源、角色与变化历史。不适用条件：不拿历史称谓代替当前记录。
@@ -201,7 +216,7 @@ export async function mountPeople(root,request,notice,active,initial){
         ['merge_people','合并人物'],['split_person','调整归属']]).map(([k,v])=>`<button class="btn" data-pc-action="${k}">${v}</button>`).join('')}</div>
       ${p.cards.map(r=>`<article>${r.id===p.id?'<b>建卡和变更</b>':'<b>原卡 · '+h(r.name)+'　'+h(r.caption)+'</b>'}<small>${h(r.occasion)}　${h(r.id)}</small>
         ${r.basis.length?`<button class="btn" data-pc-original="${h(r.id)}">查看建卡依据</button><div data-pc-source></div>`:''}${history(r)}</article>`).join('')}
-      ${p.changes.map(x=>`<p>${h(actions[x.operation])} · ${h(new Date(x.at).toLocaleString())} ${x.reversed?'已撤销':`<button class="btn" data-pc-undo="${h(x.id)}">核对并撤销</button>`}</p>`).join('')}
+      ${adjustments(p.changes)}
       <h3>资料、经历与关系</h3><div class="pc-toolbar"><label>查看内容<select data-pc-filter><option value="">全部</option><option value="person_info">个人资料</option><option value="experience">经历</option><option value="relation">关系</option><option value="opinion">评价与认知</option><option value="commitment">约定及承诺</option><option value="past">历史与已结束</option></select></label></div><small>保存只登记来源。推断、转述和有分歧的资料请回到原件核对。</small>
       ${p.entries.map(r=>`<article data-pc-entry="${h(r.id)}">
        <small>${kind[r.kind]} · ${h(r.origin_label)} · ${h(r.path)} · ${h(r.author)} ${r.commitment?' · 涉及承诺':''}</small>

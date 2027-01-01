@@ -5,6 +5,7 @@ from __future__ import annotations
 from ..kernel.model import check, key, text
 from .contact_records import Person
 from .portrait_history import SELF
+from .portrait_safety import LINKED, active, evidence_versions, related, relation_key, requirements, safe_undo
 from .portraits import Portraits
 from .portrait_projection import GROUP, STRUCTURE, token
 from .work_catalog import strings
@@ -90,14 +91,17 @@ class Adjustment(Changes):
             ),
         )
         self.records.update(refs)
+        submitted = tuple(refs)
         if op in STRUCTURE:
             ids, values = self.organize(refs)
         else:
             ids, values, refs = self.amend(refs)
         self.d.collaborate(data, records=sorted(self.records))
-        self.book.put(
-            GROUP, self.rid, dict(operation=op, people=ids, basis=refs, values=values)
-        )
+        if op in LINKED:
+            check(related(self.index, ids, submitted), "unrelated_basis")
+        case = dict(operation=op, people=ids, basis=refs, values=values)
+        case["proof"] = evidence_versions(self.d, requirements(case))
+        self.book.put(GROUP, self.rid, case)
         self.book.receipt.update(
             person_id=values.get("created") or ids[-1]
             if op in ("merge_people", "split_person")
@@ -173,14 +177,19 @@ class Adjustment(Changes):
             ) and case["values"].get("target") == other["values"].get("target"):
                 check(False, "person_undo")
         for k in case["people"]:
-            if k not in SELF:
-                self.subject(self.journal.main(k))
-        self.d.collaborate(data, records=sorted(self.records | set(case["basis"])))
+            ident = self.journal.main(k)
+            if ident not in SELF and ident in self.cards:
+                self.subject(ident)
+        self.d.collaborate(data, records=sorted(self.records | requirements(case)))
+        if target in self.journal.suspended:
+            self.book.preview.append("依据已变化，暂未采用。撤销后不会随来源恢复而重新生效。")
         self.book.get(GROUP, target, watch=True)
         self.book.preview.append(
             "仅撤销本次调整。后续原件保留，遗忘和纠正的旧版本不会被恢复。"
         )
         self.book.put(GROUP, target, dict(case, reversed=True))
+        projected = Portraits(self.people)
+        safe_undo(self.journal, target, self.entries, projected.journal)
         self.book.receipt.update(change_id=target, person_id=case["people"][0])
         return ()
 
@@ -359,10 +368,10 @@ class Adjustment(Changes):
                 not any(
                     x["operation"] == op
                     and x["people"] == [card.id]
-                    and x["basis"] == refs
+                    and set(x["basis"]) == set(refs)
                     and x["values"] == vals
                     and not x.get("reversed")
-                    for x in self.journal.cases.values()
+                    for key, x in self.journal.cases.items() if key in self.journal.applied
                 ),
                 "duplicate_item",
             )
@@ -444,17 +453,10 @@ class Adjustment(Changes):
         )
         vals.update(label=data["label"], symmetric=data.get("symmetric", False))
         if op == "relation":
-            check(len({self.d.view.live[r].event for r in refs}) == 1, "person_link")
-            check(
-                not any(
-                    r.get("left") == people[0]
-                    and r.get("right") == people[1]
-                    and r.get("label") == vals["label"]
-                    and not r.get("ended")
-                    for r in self.entries[people[0]]
-                ),
-                "duplicate_relation",
-            )
+            check(len({self.people.source(r)["matter"] for r in refs}) == 1, "person_link")
+        scope = self.people.source(refs[0])["matter"]
+        slot = relation_key(*people, vals["label"], vals["symmetric"], scope)
+        check(not active(self.entries)[slot], "duplicate_relation")
         self.book.preview.append(
             ("更正原有关系" if op == "correct_relation" else "登记关系")
             + " · "

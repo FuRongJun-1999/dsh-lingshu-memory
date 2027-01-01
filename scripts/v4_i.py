@@ -13,6 +13,7 @@ from lingshu.persona import Persona
 from lingshu.plugins import portraits
 from lingshu.studio.session import Session
 from scripts.v4_feedback import Checks, tools
+from scripts import v4_i_people
 from scripts.v4_s_drafts import patch as revise
 
 
@@ -203,6 +204,15 @@ def collaboration(c):
         c.send("update_memory", operation="correct", target=foreign, content="不许外传", **ctx, want="stale_target")
         c.send("update_memory", operation="correct", target=secret, content="不许外传", **ctx, want="stale_target")
         assert not c.read(query="独立聊天自用", chat="b", cross=True)["items"]
+    original = c.send("remember", part="matter", name="新春活动")
+    c.owner.switch("full", c.owner.dashboard()["revision"])
+    alternative = c.send("remember", part="matter", name="新春活动", chat="b")
+    c.owner.switch("ask", c.owner.dashboard()["revision"])
+    choice = next(i for i in c.owner.dashboard()["pending"] if i["id"] == original["id"])
+    assert [r["id"] for r in choice["choices"]] == ["separate"]
+    assert c.owner.batch([dict(choice, choice=alternative["matter_id"])], True)[0]["status"] == "blocked"
+    saved = c.owner.batch([dict(choice, choice="separate")], True)[0]
+    assert saved["status"] == "saved" and saved["matter_id"] != alternative["matter_id"]
     pending = c.send("remember", title="我的原稿", content="保留初稿")
     draft = receipt(c, pending["id"])
     assert c.call("update_memory", operation="draft", target=pending["id"], changes={"content": "替换"},
@@ -229,7 +239,8 @@ def collaboration(c):
     print("I1.3–7 attribution, scope, dual consent modes, destination and revoked replay")
 
 
-CASES = {"I0": submission, "scope": scope, "collab": collaboration}
+CASES = {"I0": submission, "scope": scope, "collab": collaboration,
+         "undo": v4_i_people.undo, "split": v4_i_people.split, "suspended": v4_i_people.suspended, "relations": v4_i_people.relations}
 
 
 def main():
