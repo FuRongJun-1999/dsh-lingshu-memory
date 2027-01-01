@@ -55,6 +55,17 @@ def read(path, host):
     return marker, rows
 
 
+def matches(path: Path, host: str, root: Path) -> bool:
+    """功能名：核对已有入口指向的人格。适用条件：已确认为本机受管的实例与补丁。
+    子功能：只读校验标记、最后一段绑定及实例所有者。不适用条件：不为缺少绑定的旧连接补签。
+    """
+    _, rows = read(path, host)
+    marker = root / "journal.json"
+    check_local_file(marker)
+    owner = loads(_marker(marker, None, MAX_BYTES))["scope"]["owner"]
+    return not rows or rows[-1][1] == owner_key(host, owner)
+
+
 def update(path, host, rows):
     """功能名：写入配置对应的归属时段。适用条件：已取得该助手配置的写锁。
     子功能：原子替换非正文记录，撤销本次首次登记时仅移除刚创建的文件。不适用条件：不改动助手配置。

@@ -141,7 +141,21 @@ ENTRY = "furongjun1999-dsh-memory-v1"
 LOCAL = ".lingshu-plugin"
 
 
-def enabled(profile, read):
+def declared(manifest):
+    """功能名：核对 DSH 已安装的灵枢插件。适用条件：原生清单已按本机文件规则读取。
+    子功能：只认包名完全一致的映射及同名启用项。不适用条件：不按包含关系或相似名称接管插件。
+    """
+    if not isinstance(manifest, dict):
+        return False
+    dependencies = manifest.get("dependencies")
+    dsh = manifest.get("dsh")
+    profile = dsh.get("profile") if isinstance(dsh, dict) else None
+    bundles = profile.get("bundles") if isinstance(profile, dict) else None
+    return (isinstance(dependencies, dict) and isinstance(dependencies.get(PLUGIN), str)
+            and bool(dependencies[PLUGIN].strip()) and isinstance(bundles, list) and PLUGIN in bundles)
+
+
+def enabled(profile, read, *, omit=None):
     """功能名：复查原生插件资格。适用条件：DSH 确认启用随包的七工具入口。
     子功能：核对两层覆盖、profile、原生包选择和旧版绑定。不适用条件：不从包名推定用户同意或接管历史凭据。
     """
@@ -151,13 +165,16 @@ def enabled(profile, read):
     if (profile.parent.name != "profiles" or not _modern(home, profile.name, read)
             or profile.name in {"node_modules", LOCAL}):
         return False
-    manifest = json.loads(read(profile / "package.json"))
-    if (PLUGIN not in manifest.get("dependencies", {})
-            or PLUGIN not in manifest["dsh"]["profile"]["bundles"]):
+    manifest = json.loads((read(profile / "package.json") or "{}").lstrip("\ufeff"))
+    if not declared(manifest):
         return False
     on = False
     for place in (profile, home):
-        raw = read(place / "cordis.patch.yml")
+        patch = place / "cordis.patch.yml"
+        raw = read(patch)
+        if patch == omit:
+            from .assistant_document import inspect
+            raw = inspect("dsh", raw).base
         if not raw:
             continue
         check_profile(raw)
@@ -168,6 +185,58 @@ def enabled(profile, read):
                 if "disabled" in row:
                     on = row["disabled"] == "false"
     return on
+
+
+def layers(path):
+    """功能名：列出同一个 DSH 加载组合的连接位置。适用条件：受管配置、主目录或插件专属补丁。
+    子功能：现存配置共用主目录锁，单独配置不阻止另一套独立助手。不适用条件：不扫描聊天或推断接入权。
+    """
+    if path.name != "cordis.patch.yml":
+        return {path}
+    folder = path.parent.parent if path.parent.name == LOCAL else path.parent
+    if folder.parent.name == "profiles":
+        return {folder.parent.parent / path.name, folder / path.name, folder / LOCAL / path.name}
+    result = {path}
+    profiles = folder / "profiles"
+    check_directory(profiles, missing_ok=True)
+    if profiles.is_dir():
+        for profile in profiles.iterdir():
+            if profile.is_dir() and profile.name not in ("node_modules", LOCAL):
+                check_directory(profile)
+                result.update((profile / path.name, profile / LOCAL / path.name))
+    return result
+
+
+def available(profile, read):
+    """功能名：核对插件当前是否能独立生效。适用条件：插件激活或正在运行的受管服务。
+    子功能：两层直连及断开记录均先于插件，按宿主实际顺序再核实启停。不适用条件：不恢复已撤销的连接。
+    """
+    from .assistant_document import inspect
+
+    for folder in (profile, profile.parent.parent):
+        if (os.path.lexists(folder / ".lingshu-dsh-binding.json")
+                or inspect("dsh", read(folder / "cordis.patch.yml")).entry is not None):
+            return False
+    return enabled(profile, read)
+
+
+def verify_target(path, read):
+    """功能名：核对即将使用的连接位置。适用条件：DSH 直连、插件和同构建恢复。
+    子功能：按当前启停状态排除可能同时生效的受管入口。不适用条件：不清理停用或其他人格的连接文件。
+    """
+    from .assistant_document import inspect
+
+    if path.parent.name == LOCAL:
+        if not available(path.parent.parent, read):
+            raise ValueError("plugin changed")
+        return
+    for side in layers(path):
+        if side.parent.name != LOCAL or not os.path.lexists(side):
+            continue
+        # 即使刚写了直连也不能借直连本身掩盖另一有效入口。
+        profile = side.parent.parent
+        if inspect("dsh", read(side)).entry and enabled(profile, read, omit=path):
+            raise ValueError("plugin active")
 
 
 def alternate(path, read):
@@ -189,7 +258,10 @@ def plugin_target(path, read):
     from .assistant_document import inspect
     if inspect("dsh", read(path)).entry is not None:
         return path
+    manifest = json.loads((read(path.parent / "package.json") or "{}").lstrip("\ufeff"))
+    if PLUGIN in manifest.get("dsh", {}).get("profile", {}).get("bundles", []) and not declared(manifest):
+        raise ValueError("invalid plugin declaration")
     side = path.parent / LOCAL / path.name
-    if os.path.lexists(side) and enabled(path.parent, read):
+    if os.path.lexists(side) and available(path.parent, read):
         return side
     return path

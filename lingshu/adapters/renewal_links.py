@@ -128,7 +128,7 @@ def _replace(root, active, item, undo):
     name = item["host"]
     path = Path(item["folder"]) / registry.FILES[name]
     registry.verify(path, item["identity"], active)
-    with host._locked(path):
+    with host.locked_paths(path):
         registry.verify(path, item["identity"], active)
         raw = host._read(path)
         doc = inspect(name, raw)

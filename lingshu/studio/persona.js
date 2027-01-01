@@ -792,7 +792,9 @@ async function bindAssistants(root, request, active, manage) {
         if (action !== 'status' && target) data.target = target;
         if (['switch','disconnect','repair','associate','silence'].includes(action)) data.stamp = stamp;
         result = await request('assistant', data);
-        if (data.target && ['ready','available','existing'].includes(result.state)) {
+        if ((data.target && ['ready','available','existing'].includes(result.state)) ||
+            (host === 'dsh' && action !== 'status' && ['busy','changed'].includes(result.state))) {
+          if (button && ['busy','changed'].includes(result.state)) button.textContent = '连接刚有变化，正在重新检查…';
           result = await request('assistant', {host, action:'status'});
         }
       } catch { result = {state:'unavailable'}; }

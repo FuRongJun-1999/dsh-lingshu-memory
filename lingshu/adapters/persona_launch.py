@@ -319,7 +319,7 @@ def disconnect(directory, link):
     子功能：复验路径、实例和 managed 连接，只移除本程序添加的条目。不适用条件：不删除历史、配置文件中的其他内容或日常连接。
     """
     check(private_path(link.root, link.host) == link.path, "selection")
-    with assistant._locked(link.path):
+    with assistant.locked_paths(link.path):
         before = assistant._read(link.path)
         doc = assistant.inspect(link.host, before)
         check(
