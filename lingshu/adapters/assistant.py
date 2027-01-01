@@ -310,7 +310,7 @@ def linked(path, host, root, *, require_association=False):
         return False
 
 
-def _apply(path, host, action, stamp, root, entry):
+def _apply(path, host, action, stamp, root, entry, *, recheck=None):
     """功能名：决定接入动作。适用条件：已生成当前实例的固定启动参数。
     子功能：区分原有服务、换实例和移动目录，变更须核对当前快照。不适用条件：不接管用户自建服务。
     """
@@ -333,8 +333,10 @@ def _apply(path, host, action, stamp, root, entry):
         state = "ready" if same == entry else "elsewhere"
         if state == "elsewhere" and _same_instance(doc.entry, root):
             state = "moved"
-            from .repair import feedback
-            recovery = feedback(host, path)
+            from .persona_status import reported
+            recovery = None
+            if reported(host, path):
+                recovery = recheck(host, path) if recheck else "unknown"
             if recovery in ("unknown", "inactive", "failed", "incomplete"):
                 return {"state": "conflict", "recovery": recovery}
             if (host == "dsh" and path.parent.name == ".lingshu-plugin"
@@ -394,7 +396,7 @@ def _repair_info(default, path, root, entry):
     return stamp, before, source, old, dest
 
 
-def _choices(paths, root, entry):
+def _choices(paths, root, entry, *, recheck=None):
     """功能名：分开反馈每套 DSH。适用条件：识别到独立网页版。
     子功能：只返回短名称和临时凭据，旧连接可修复时明确给出动作。不适用条件：不将设置成功显示为已上线。
     """
@@ -403,7 +405,7 @@ def _choices(paths, root, entry):
     for path, label in paths.items():
         try:
             from .dsh_home import alternate
-            result = _apply(path, "dsh", "status", None, root, entry)
+            result = _apply(path, "dsh", "status", None, root, entry, recheck=recheck)
             if result["state"] == "available" and alternate(path, _read):
                 result["alternative"] = True
             if path != default and default in paths and result["state"] in ("available", "ready"):
@@ -567,7 +569,7 @@ def _instance_location(root: Path) -> Path:
     return active
 
 
-def setup(root: Path, data: dict) -> dict:
+def setup(root: Path, data: dict, *, recheck=None) -> dict:
     """功能名：从本机工作台连接助手。适用条件：已校验来源的本地交互。
     子功能：限定宿主和动作，拒绝为已冻结的实例接入，返回状态或短期确认凭据。不适用条件：不接收路径、命令、配置正文或权限选项。
     """
@@ -593,8 +595,8 @@ def setup(root: Path, data: dict) -> dict:
         path = next(iter(paths))
         if action == "status":
             if paths[path]:
-                return _choices(paths, root, entry)
-            return _apply(path, host, action, stamp, root, entry)
+                return _choices(paths, root, entry, recheck=recheck)
+            return _apply(path, host, action, stamp, root, entry, recheck=recheck)
         if paths[path]:
             path = next((p for p in paths if _stamp(str(p), entry) == target), None)
             if path is None:
@@ -620,7 +622,7 @@ def setup(root: Path, data: dict) -> dict:
                 return {"state": "changed"}
             if action == "repair":
                 return _repair(default, path, stamp, root, entry)
-            return _apply(path, host, action, stamp, root, entry)
+            return _apply(path, host, action, stamp, root, entry, recheck=recheck)
     except FileExistsError:
         return {"state": "busy"}
     except (ImportError, Rejected):

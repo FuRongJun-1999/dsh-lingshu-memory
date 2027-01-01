@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +31,34 @@ def address(host, path):
     子功能：按系统路径规则编码后只传摘要。不适用条件：不接受页面提供目录或命令。
     """
     return digest([host, os.path.normcase(str(path))])
+
+
+def recovery_report():
+    """功能名：取得本次恢复记录的位置。适用条件：本机工作台与程序恢复。
+    子功能：只取当前用户的固定位置。不适用条件：不作为写入连接的授权。
+    """
+    from .connection import default_home
+    return default_home().parent / "last-recovery.json"
+
+
+def reported(host, path):
+    """功能名：判断这个助手是否列在当前副本的恢复记录中。适用条件：受管助手指向另一程序。
+    子功能：只认本机派生的位置与入口摘要，返回是否需要实时复核。不适用条件：不采信旧的接入状态、目标路径或授权。
+    """
+    if not getattr(sys, "frozen", False):
+        return False
+    try:
+        source = recovery_report()
+        directories(source.parent)
+        if not source.is_file():
+            return False
+        data = transition._read(source)
+        if Path(data["program"]) != Path(sys.executable).parent:
+            return False
+        key = address(host, path)
+        return any(row.get("key") == key and row["host"] == host for row in data["assistants"])
+    except (OSError, ValueError, RuntimeError, Rejected, KeyError, TypeError, AttributeError):
+        return False
 
 
 @dataclass(frozen=True)

@@ -13,6 +13,7 @@ from . import assistant, transition
 from .connection import default_home
 from .durability import check_directory, check_local_file
 from .persona_access import private_path
+from .persona_status import recovery_report
 
 
 ERRORS = (OSError, ValueError, RuntimeError, Rejected, KeyError, TypeError, IndexError, AttributeError)
@@ -264,44 +265,18 @@ def _switch(changes, *, verify=None) -> int:
     return 0
 
 
-def _report():
-    """功能名：取得本次程序恢复的反馈位置。适用条件：本机 Windows 用户。
-    子功能：与实例、记忆、程序文件分开保存。不适用条件：不作为连接授权或可执行命令。
-    """
-    return default_home().parent / "last-recovery.json"
-
-
 def feedback(host, path):
-    """功能名：在恢复的工作台提示尚未接回的助手。适用条件：本程序产生过同构建复原记录。
-    子功能：只取本入口受管状态，是否连通仍查实时回执。不适用条件：不接受历史记录中的路径或授权。
+    """功能名：重新核对恢复过的受管助手。适用条件：当前程序的反馈记录中包含该位置。
+    子功能：按当前用户、实例、绑定和文件重新取证。不适用条件：不允许旧的失败记录锁死已经修正的连接。
     """
-    from .persona_status import address
-
-    if not getattr(sys, "frozen", False):
-        return None
     try:
-        source = _report()
-        assistant._directories(source.parent)
-        if not source.is_file():
-            return None
-        data = transition._read(source)
-        if Path(data["program"]) != Path(sys.executable).parent:
-            return None
-        key = address(host, path)
-        for row in data["assistants"]:
-            if row.get("key") == key and row["host"] == host:
-                # 提示只决定是否重查。连接现已修正时，旧的异常不能永久锁住接回入口。
-                try:
-                    roots, files, issues = _locations()
-                    if host in issues or files.get(path) != host:
-                        return "unknown"
-                    state, _ = _candidate(Path(data["program"]), path, host, roots)
-                    return state
-                except ERRORS:
-                    return "unknown"
+        roots, files, issues = _locations()
+        if host in issues or files.get(path) != host:
+            return "unknown"
+        state, _ = _candidate(Path(sys.executable).parent, path, host, roots)
+        return state
     except ERRORS:
-        return None
-    return None
+        return "unknown"
 
 
 def reconnect(old: Path) -> int:
@@ -332,7 +307,7 @@ def reconnect(old: Path) -> int:
             result = 17
         elif any(r["state"] in ("unknown", "choose") for r in rows):
             result = 18
-        report = _report()
+        report = recovery_report()
         assistant._directories(report.parent, create=True)
         if os.path.lexists(report):
             check_local_file(report)

@@ -55,13 +55,14 @@ def connection(args, work):
         note = section.locator("small[role=status]").first
         detach = section.get_by_role("button", name="断开 " + name, exact=True)
         pg.on("dialog", lambda dialog: dialog.accept())
+        old = None
         for step in range(2):
             section.get_by_role("button", name="连接 " + name, exact=True).click()
             expect(detach).to_be_enabled()
             expect(note).to_contain_text("已设置")
             assert path.is_file() and not link.responded()
             if step:
-                assert link.revision() != old
+                assert old is not None and link.revision() != old
                 pg.wait_for_timeout(3100)
                 expect(note).not_to_contain_text("已连接")
                 pg.locator("#rail [data-id=contacts]").click()

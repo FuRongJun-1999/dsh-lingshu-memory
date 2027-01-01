@@ -1320,7 +1320,10 @@ class Persona:
             except _SUBMISSION_ERRORS:
                 if not request:
                     raise
-                return self._interrupted_receipt(rid, digest([rid, draft]))
+                receipt = self._interrupted_receipt(rid, digest([rid, draft]), single=True)
+                if receipt is None:
+                    raise
+                return receipt
             if book.choices:
                 result.update(choices=book.choices,hint="有同名事项。这份申请尚未保存，持有人可在待我批准中点选。")
             return result
@@ -1558,12 +1561,19 @@ class Persona:
             result=self._receipt(rid, "saved", data) if book.edits or data.get("part") in ("person", "plan") else dict(status="saved", id=rid)
             return self._contact_result(result,data,who)
 
-    def _interrupted_receipt(self, rid: str, stamp: str) -> dict:
+    def _interrupted_receipt(self, rid: str, stamp: str, *, single=False) -> dict | None:
         """功能名：核实中断项是否生效。适用条件：原提交已登记或本机批量审批遇到存储或回执错误。
-        子功能：同一锁下核对提交与原申请版本，返回已知终态或待核对。不适用条件：不可重新批准或猜测未提交。
+        子功能：同一锁下核对提交与原申请版本，返回已知终态或待核对。单笔尚未交给引擎时返回空，保留中断。
+        不适用条件：不可重新批准或猜测未提交。
         """
         try:
             with self.store.lock:
+                if single:
+                    with catalog(self.store) as db:
+                        prior = db.execute("SELECT state FROM requests WHERE id=? AND stamp=?", (rid, stamp)).fetchone()
+                    # 尚无提交凭证，且发布程序未完成核对。保留处理中，不能借本次查询提前退回待批。
+                    if prior and prior[0] == "publishing" and self.store.read().lookup(rid)["status"] != "committed":
+                        return None
                 self._reconcile()
                 with catalog(self.store) as db:
                     row = db.execute("SELECT state FROM requests WHERE id=? AND stamp=?", (rid, stamp)).fetchone()
@@ -1983,7 +1993,8 @@ class Persona:
             if data.get("action") in ("associate", "silence"):
                 from .adapters import codex_approval
                 return codex_approval.request(root, data)
-            result=setup(root,data)
+            from .adapters.repair import feedback
+            result=setup(root, data, recheck=feedback)
             if data.get("host")=="codex" and data.get("action")!="status" and result["state"] in ("ready","available"):
                 with catalog(self.store,write=True) as db:
                     _audit(db,"codex_link",codex_key(root) if result["state"]=="ready" else "")

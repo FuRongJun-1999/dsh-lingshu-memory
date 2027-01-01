@@ -52,12 +52,13 @@ def activate(profile):
         wanted = assistant._linked(item, path)
         if not available(profile, assistant._read):
             return {"skip": True}
+        from .repair import feedback
         if previous.entry and previous.entry != wanted:
             token = assistant._stamp(str(path), assistant._read(path), wanted)
             # 切换的是本实例的程序位置，旧资料及其工作身份不动。
-            result = assistant._apply(path, "dsh", "switch", token, root, item)
+            result = assistant._apply(path, "dsh", "switch", token, root, item, recheck=feedback)
         else:
-            result = assistant._apply(path, "dsh", "connect", None, root, item)
+            result = assistant._apply(path, "dsh", "connect", None, root, item, recheck=feedback)
         check(result["state"] == "ready" and available(profile, assistant._read), "selection")
         check(assistant.inspect("dsh", assistant._read(path)).entry == wanted, "selection")
         return wanted
