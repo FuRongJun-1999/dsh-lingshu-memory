@@ -269,13 +269,22 @@ with TemporaryFile(dir=p.parent) as stream:
     assert b.renewal_data.describe(p.parent/'恢复核对',legacy=False)==info['overview']
 """
         run([sys.executable, "-X", "utf8", "-B", "-c", code, str(target)], check=True, timeout=60)
-        assert renewal_data.stamp(fresh) == before
+        assert renewal_data.describe(fresh, legacy=False) == renewal_data.describe(original, legacy=False)
+        from lingshu.adapters.instance_data import catalog
+        with catalog(store) as db:
+            salts = [item[0] for item in db.execute("SELECT salt FROM host_chats")]
+        assert salts and all(len(value) == 32 and value not in (fresh / "journal.sqlite3").read_bytes() for value in salts)
+        assert (fresh / "journal.json").read_bytes() == (original / "journal.json").read_bytes()
         assert renewal_data.stamp(original) == before and renewal_data.stamp(second.path.parent) == other
         assert not group.request(store, dict(action="history"))["items"]
-        with tools(args, fresh) as ask:
-            assert ask("memory_status")["mode"] == "ask"
+        with tools(args, original) as ask:
             assert "CH-7-HIDDEN" in str(ask("recall", query="合成题名B二"))
-            assert "WAIT-4-CHECK" not in str(ask("recall", query="WAIT-4-CHECK"))
+        with tools(args, fresh) as ask:
+            if args.dsh:
+                assert "chat_disabled" in str(ask("memory_status"))
+            assert ask("memory_status", chat="fresh")["mode"] == "ask"
+            assert "CH-7-HIDDEN" in str(ask("recall", chat="fresh", query="合成题名B二"))
+            assert "WAIT-4-CHECK" not in str(ask("recall", chat="fresh", query="WAIT-4-CHECK"))
         print("PASS B2 real account, second process, private inventory, no plaintext, no overwrite, other untouched")
 
 

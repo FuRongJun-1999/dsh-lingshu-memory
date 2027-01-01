@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
 import json
 import os
 import re
 import shutil
+import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 from typing import BinaryIO
@@ -56,6 +58,57 @@ def valid_file(name: str, size: int) -> None:
         key = parts[3][:-3]
         originals.check_address(parts[1], key, size)
         check(name == originals.location(parts[1], key).as_posix(), "backup_invalid")
+
+
+# 只包含单人格实例。检索列可从原件重建，旧聊天和界面回执只保留历史依据。
+TABLES = frozenset("""
+    workspace batches contact_ranges persona jobs conversations requests decisions lingshu_format
+    host_chats work_revisions work_publishing work_scenes work_corrections draft_edits draft_links
+    draft_approvals desk_saves restricted_source restricted_history
+""".split())
+
+
+def tables(db, *, exporting: bool) -> set[str]:
+    """功能名：限制单人格数据的结构。适用条件：本机独占副本。
+    子功能：拒绝未知表、视图、触发器、虚拟表和未完成的发布。不适用条件：不解释旧版任意数据库。
+    """
+    allowed = TABLES | {"search_frames", "notification_log"} if exporting else TABLES
+    entries = set()
+    for kind, name, sql in db.execute("SELECT type,name,sql FROM sqlite_schema"):
+        if kind == "table":
+            check(name in allowed and sql.startswith("CREATE TABLE "), "backup_format")
+            entries.add(name)
+        else:
+            check(kind == "index" and (sql is None or name in {"requests_state", "work_latest"}), "backup_format")
+    check({"workspace", "batches", "persona", "jobs", "conversations", "requests",
+           "decisions", "lingshu_format"} <= entries, "backup_format")
+    check(not db.execute("SELECT 1 FROM requests WHERE state='publishing' LIMIT 1").fetchone(), "stop_writers")
+    if "work_publishing" in entries:
+        check(not db.execute("SELECT 1 FROM work_publishing LIMIT 1").fetchone(), "stop_writers")
+    return entries
+
+
+def scrub(folder: Path) -> None:
+    """功能名：去除原设备的解锁材料。适用条件：已逐文件核实的独占明文副本。
+    子功能：丢弃聊天派生材料、重试票据、通知日志和可重建索引，核对业务历史不变。不适用条件：不操作活动库或旧快照。
+    """
+    path = folder / "journal.sqlite3"
+    check_local_file(path)
+    with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("PRAGMA temp_store=MEMORY")
+        db.execute("PRAGMA secure_delete=ON")
+        entries = tables(db, exporting=True)
+        before = renewal_data.describe(folder, legacy=False)
+        with db:
+            if "host_chats" in entries:
+                db.execute("UPDATE host_chats SET salt=x''")
+            if "desk_saves" in entries:
+                db.execute("UPDATE desk_saves SET ticket=''")
+            db.execute("DROP TABLE IF EXISTS search_frames")
+            db.execute("DROP TABLE IF EXISTS notification_log")
+        db.execute("VACUUM")
+    check(renewal_data.describe(folder, legacy=False) == before, "history_changed")
 
 
 def inventory(folder: Path, kind: str) -> dict:
@@ -197,10 +250,11 @@ def export(store, path: Path) -> dict:
         box = area / "sealed"
         with store.lock:
             stamp = renewal_data.copy(root, copy)
+        check(renewal_data.stamp(copy) == stamp, "history_changed")
+        scrub(copy)
         with TemporaryFile(dir=area) as plain:
             original = pack(copy, plain, "account")
-            check(original["overview"]["owner"] == store.scope.owner and renewal_data.stamp(copy) == stamp,
-                  "history_changed")
+            check(original["overview"]["owner"] == store.scope.owner, "history_changed")
             seal.seal(plain, box)
         with TemporaryFile(dir=area) as verified:
             seal.unseal(box, verified)
