@@ -643,6 +643,58 @@ def trial_screen(url):
             browser.close()
 
 
+def delayed_preview(page, field, value, operation, *, rejected=False, revert=False):
+    """功能名：延后一次联系人预览回包。适用条件：临时工作台的有效表单。
+    子功能：在真实响应到达前改值，核对按钮、提示和写入次数。不适用条件：不代替服务端版本校验。
+    """
+    held, writes = [], []
+
+    def hold(route):
+        """功能名：挂起一笔预览。适用条件：同一测试页。
+        子功能：只记录本次保存和影响预览。不适用条件：不截取其他站点。
+        """
+        data = route.request.post_data_json
+        if data.get("command") == "organize":
+            args = data["input"]
+            if args.get("confirmed"):
+                writes.append(args)
+            elif args["change"]["operation"] == operation:
+                held.append(route)
+                return
+        route.fallback()
+
+    page.route("**/api", hold)
+    save = page.locator("[data-pc-save]")
+    original_value = field.input_value()
+    try:
+        save.click()
+        for _ in range(60):
+            if held:
+                break
+            page.wait_for_timeout(25)
+        (route,) = held
+        result = route.fetch()
+        assert result.ok and "preview" in result.text() and "impact" in result.text(), result.text()[:135]
+        if field.evaluate("el => el.tagName") == "SELECT":
+            field.select_option(value)
+        else:
+            field.fill(value)
+            if revert:
+                field.fill(original_value)
+        if rejected:
+            route.abort()
+        else:
+            route.fulfill(response=result)
+        expect(save).to_be_enabled()
+        expect(field).to_have_value(original_value if revert else value)
+        expect(page.locator("[data-pc-confirm]")).to_have_count(0)
+        expect(page.locator("[data-pc-error]")).to_be_hidden()
+        assert not writes
+    finally:
+        page.unroute("**/api", hold)
+    print("preview",operation, "new input retained, no submission", "no stale button")
+
+
 def t6(owner, send, url=None):
     """功能名：双端名录与关系图验收。适用条件：合成联系人与浏览器。子功能：路径、时间、纠错与自动刷新。不适用条件：不触碰真实记录。"""
 
@@ -765,8 +817,13 @@ def t6(owner, send, url=None):
             "[data-pc-correct]"
         ).click()
         field = loc("[data-pc-edit] [name=content]")
-        field.fill(field.input_value().replace("负责后端", "负责服务端"))
-        loc("[data-pc-edit] [name=reason]").fill("原始记录里的分工不准")
+        final = field.input_value().replace("负责后端", "负责服务端")
+        field.fill(field.input_value().replace("负责后端", "负责校对"))
+        reason = loc("[data-pc-edit] [name=reason]")
+        reason.fill("复查分工")
+        delayed_preview(page, reason, "原始记录里的分工不准", "correct", rejected=True)
+        delayed_preview(page, reason, "先修改再还原", "correct", revert=True)
+        delayed_preview(page, field, final, "correct")
         loc("[data-pc-save]").click()
         expect(loc("[data-pc-review]")).to_contain_text("负责服务端")
         loc("[data-pc-confirm]").click()
