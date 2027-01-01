@@ -620,8 +620,9 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                 }[str(exc)]
             if str(exc) == "protected" and params.name in ("update_memory", "forget"):
                 data["hint"] = "这条原件受保护，不能在此更改或撤回。已保存的计划可在工作台「计划日历」查看和安排。"
-            if str(exc) in ("person_target","person_split","person_undo","person_basis","person_link","person_info","person_origin","person_occasion","duplicate_relation","duplicate_item"):
+            if str(exc) in ("ambiguous_target","person_target","person_split","person_undo","person_basis","person_link","person_info","person_origin","person_occasion","duplicate_relation","duplicate_item"):
                 data["hint"]={
+                    "ambiguous_target":"同一编号对应多个人或多个主题，本次没有改动。请核对联系人和来源原件，不要按列表顺序重试。",
                     "person_target":"未找到可修改的人物或关联。请用 recall(kind=people) 核对当前卡号、备注和工作身份，不能只传姓名。",
                     "person_split":"请从人物卡的 entries 选择要改归的资料或关系编号。关系的两方不能指向同一人。",
                     "person_undo":"该归属已另有变更，请先打开人物卡核对最近一次整理。没有撤销。",

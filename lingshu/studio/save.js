@@ -128,7 +128,7 @@ export function saves({root,page,request,notice,active,refresh,restore,advice,re
     op.busy=false;
     op.retry=info.ticket;
     const reason=info.reason||op.reason;
-    const guard=['save_destination','save_settings','stale_settings','stale_snapshot','request_conflict','person_target','disabled',
+    const guard=['save_destination','save_settings','stale_settings','stale_snapshot','request_conflict','person_target','ambiguous_target','disabled',
       'dependency_unknown','matter_archived','matter_missing','paused'].includes(reason);
     op.blocked=guard;
     const permissions=['save_settings','stale_settings','paused'].includes(reason);

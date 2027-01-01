@@ -263,6 +263,22 @@ def t3(owner, send):
     (oneway,) = entries("魏安", "relation")
     assert oneway["left_label"] == "林琴" and oneway["right_label"] == "魏安"
     assert not oneway["symmetric"]
+    source = add("张三是我的好友。李四是我的同学。张三和李四都喜欢喝茶。张三喜欢摄影且擅长书法。李四毕业于海湾大学。", "雅集")
+    left, right = [entries(n, "person_info") for n in ("张三", "李四")]
+    shared = next(r for r in right if "喝茶" in r["statement"])
+    assert any(r["id"] == shared["id"] for r in left)
+    topics = [r for r in left if "摄影" in r["statement"]]
+    assert len({r["topic"] for r in topics}) == 2 and len({r["id"] for r in topics}) == 1
+    for item in (shared, topics[-1]):
+        for version in ({}, {"version": item["version"]}):
+            refused = send("forget", operation="remove_person_info", target=item["id"], reason="核对归属", **version)
+            assert refused.get("reason") == "ambiguous_target" and "没有改动" in refused["hint"], refused
+    assert [entries(n, "person_info") for n in ("张三", "李四")] == [left, right]
+    single = next(r for r in right if "海湾大学" in r["statement"])
+    done = send("forget", operation="remove_person_info", target=single["id"], reason="只解除这条关联")
+    assert done["status"] == "saved" and entries("李四", "person_info") == [shared]
+    assert source in {r["edition"] for r in send("recall", kind="records")["items"]}
+    print("PASS ambiguous person / topic refused, distinct association removed, source kept")
     add("请记住徐静，她尚未完成验收。")
     assert entries("徐静", "experience")[0]["state"] != "已完成"
     print(

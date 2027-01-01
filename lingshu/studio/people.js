@@ -4,6 +4,7 @@ import {saves} from './save.js';
 import {contactMap} from './people-map.js';
 
 const reason = {cannot_overwrite:'这份记忆不可覆盖。请先核对原件的保护设置。',protected:'这份资料受保护或是任务，请回原件核对。',correction_dependency:'其他资料还在使用这份原件。请先从事项中核对影响。',person_target:'这张卡或关联刚刚变化，请刷新后重新选择。',person_basis:'请在下方选择仍能查到、可共享的原件。私有记录不会作为人物依据。',
+  ambiguous_target:'同一条记忆涉及多个人或多个主题，无法确定要改哪一条。没有保存，请先核对原件。',
   person_split:'请选择要调整的资料。关系双方不能调整为同一人。',person_undo:'后续还有整理，请先核对最近一次变动。',
   person_info:'请写明主题和内容。推断还要写清理由。',person_link:'请选择不同的人物，写明关系和同一事项的依据。',aliases:'别名不能重复或与姓名相同，每行一个，最多 12 个。',
   duplicate_item:'这条材料已经关联，无需再添加。',duplicate_relation:'已保存相同关系，请先核对原记录。',stale_snapshot:'其他地方刚更新过。请刷新后重新核对，旧版本未覆盖新内容。',
