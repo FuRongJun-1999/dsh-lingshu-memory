@@ -2,9 +2,13 @@
 
 from datetime import datetime, timezone
 from math import log1p
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 
+from lingshu.adapters.instance import open_instance
 from lingshu.kernel.parts import Document, Match
+from lingshu.persona import Persona
 from lingshu.plugins.term_search import anchored, distinctive, literal, terms, word_anchored
 
 AT = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -153,11 +157,96 @@ class TermSearchTests(TestCase):
                                           "", (), AT, None, "personal")
                                  for key, num in (("a", other), ("b", stored)))
                     phrase = f"柳台第{asked}场航模赛在哪个广场"
+                    for order in (docs, docs[::-1]):
+                        before = anchored(phrase, order, AT)
+                        self.assertEqual(before[0].score, before[1].score)
+                        hits = {m.id: m for m in word_anchored(phrase, order, AT)}
+                        self.assertEqual(hits["a"].score, before[0].score)
+                        self.assertGreater(hits["b"].score, before[0].score)
+
+    def test_session_exclusions_and_conflicts(self):
+        """功能名：核对排除、撤销和题名冲突时的原分与交付顺序。
+        适用条件：同一事项中每次只存两条合成原件，互换写入顺序。
+        子功能：比对全体分值和候选标志，实际取一条或三条核对相关标记与原文。
+        不适用条件：首位仅为原排序对照，不把其他场次当作正确答案。
+        """
+        query = "柳台第二场航模赛"
+        first = ("航模赛", "柳台第3场航模赛")
+        second = ("航模赛", "柳台第2场航模赛，入口在西侧")
+        for phrase, a, b in (
+            (query + "以外的场次", first, second),
+            ("别查" + query + "，我只想看其他场次", first, second),
+            (query, first, ("航模赛", "柳台第2场航模赛，已撤销")),
+            (query, first, ("航模赛", "柳台第2场航模赛，已取消")),
+            ("柳台第二场篮球",
+             ("校园篮球赛", "柳台第3场，北门见。需按顺序签到后入场，凭证自带，未成年人有家长陪同。"),
+             ("校园排球赛", "柳台第2场，南门见。")),
+            ("柳台第二场女单", ("女子单打", "柳台第3场，北门见。"),
+             ("男子单打", "柳台第2场，南门见。")),
+        ):
+            for order in ((a, b), (b, a)):
+                docs = tuple(Document(str(i), "library", *row, "", (), AT, None, "personal")
+                             for i, row in enumerate(order))
+                with self.subTest(phrase=phrase, order=order):
                     before = anchored(phrase, docs, AT)
-                    self.assertEqual(before[0].score, before[1].score)
-                    hits = word_anchored(phrase, docs, AT)
-                    self.assertEqual(hits[0], before[0])
-                    self.assertGreater(hits[1].score, hits[0].score)
+                    self.assertEqual(len(before), 2)
+                    self.assertEqual(word_anchored(phrase, docs, AT), before)
+                with TemporaryDirectory() as tmp:
+                    p = Persona(open_instance(Path(tmp) / "instance", create=True))
+                    chat = p.agent("identity", dict(task="虚构赛事"))["conversation"]
+                    for title, body in order:
+                        p.agent("remember", dict(conversation=chat, part="library", area="common",
+                                                 title=title, content=body))
+                        entry, = p.dashboard()["pending"]
+                        self.assertEqual(p.batch([entry], True)[0]["status"], "saved")
+                    for limit in (1, 3):
+                        with self.subTest(phrase=phrase, order=order, limit=limit):
+                            result = p.agent("recall", dict(conversation=chat, query=phrase,
+                                                            cross=True, limit=limit))
+                            self.assertEqual(
+                                [(r["title"], r["content"], r["match"]) for r in result["items"]],
+                                [(*a, "related"), (*b, "related")][:limit],
+                            )
+
+    def test_session_partial_topic(self):
+        """功能名：防止两条原件彼此相似却只满足查询的部分约束。
+        适用条件：同场次分句，地点、活动、组别或题名的一侧不符。
+        子功能：核对两种顺序下的整组分值和标志。
+        不适用条件：不猜测简称与原名的对应关系。
+        """
+        for phrase, text, titles in (
+            ("柳台第二场航模赛", "柳台第{}场木工坊", ("木工坊", "木工坊")),
+            ("柳台第二场航模赛", "云树第{}场航模赛", ("航模赛", "航模赛")),
+            ("柳台第二场", "柳台第{}场航模赛", ("航模赛", "航模赛")),
+            ("第二场航模赛", "柳台第{}场航模赛", ("航模赛", "航模赛")),
+            ("柳台第二场航模赛", "柳台第{}场航模赛", ("女子组", "男子组")),
+            ("西柳台第二场航模赛", "柳台第{}场航模赛", ("航模赛", "航模赛")),
+            ("柳台第二场航模赛女子组", "柳台第{}场航模赛", ("航模赛", "航模赛")),
+            ("柳台第二场航模赛", "柳台第{}场航模赛", ("女子 A1234", "女子 B5678")),
+            ("柳台第二场航模赛 A1234", "柳台第{}场航模赛", ("女子 A1234", "女子 A5678")),
+            ("柳台第二场航模赛", "柳台第{}场航模赛，已经失效", ("航模赛", "航模赛")),
+        ):
+            docs = tuple(Document(n, "library", title, text.format(n), "", (), AT, None, "personal")
+                         for title, n in zip(titles, ("3", "2")))
+            for order in (docs, docs[::-1]):
+                with self.subTest(phrase=phrase, order=order):
+                    before = anchored(phrase, order, AT)
+                    self.assertEqual(len(before), 2)
+                    self.assertEqual(word_anchored(phrase, order, AT), before)
+
+    def test_session_reordered_request(self):
+        """功能名：核对明确活动在场次前的问法。适用条件：题名附独立的同前缀长编号。
+        子功能：题名保留原文，问句要求同一地区与完整活动名。
+        不适用条件：不等同不同编号的原件，不处理直接指定编号的查询。
+        """
+        docs = tuple(Document(n, "library", title, f"柳台第{n}场航模赛", "", (), AT, None, "personal")
+                     for n, title in (("3", "航模赛 A1234"), ("2", "航模赛 A5678")))
+        for phrase in ("我要参加柳台的航模赛，第二场到哪儿集合？", "请查柳台航模赛第二场"):
+            with self.subTest(phrase=phrase):
+                before = anchored(phrase, docs, AT)
+                self.assertEqual(before[0].score, before[1].score)
+                hits = word_anchored(phrase, docs, AT)
+                self.assertGreater(hits[1].score, hits[0].score)
 
     def test_terms(self):
         """功能名：核对分字与相邻双字。

@@ -134,15 +134,24 @@ _WORD = re.compile("[a-z0-9]+")
 _SESSION = re.compile(r"第[一二三四五六七八九1-9]场")
 _NUMBERED = re.compile(r"[\d零一二三四五六七八九十两百千]场")
 _ALTERNATE = str.maketrans("一二三四五六七八九123456789", "123456789一二三四五六七八九")
-_EXCLUDED = re.compile(r"不|非|除|别看|跳过|取消|作废|场[馆地景所]")
+_EXCLUDED = re.compile(
+    r"不|非|除|别|勿|莫|以外|之外|其他场|其它场|跳过|忽略|略过|无效|失效|"
+    r"取消|作废|撤销|撤消|撤回|停办|暂停|延期|改期|场[馆地景所]"
+)
 _CLAUSE = re.compile(r"[,。.!?;，！？；\n]")
+_SERIAL = re.compile(r" ([a-z]+)[0-9]{4,}$")
+_REQUEST = re.compile(r"(?:请|帮我|麻烦)?(?:问|查|查一下|查询|找|找一下|看看|我要参加|参加)?")
+_DETAIL = re.compile(
+    r"(?:的)?(?:(?:集合|碰头|报到|签到|比赛)?(?:点|地点|时间|安排|入口|地址|详情|签到码)|"
+    r"(?:在|到|去)?哪(?:里|儿|个\w{1,4})?(?:集合|碰头|报到|签到)?)?[?。]?"
+)
 
 
-def _session_context(doc: Document) -> tuple[bool, str, str] | None:
+def _session_context(doc: Document) -> tuple[bool, str, str, str, str] | None:
     """功能名：提取可比较的场次分句。
     适用条件：题名与正文合计只有一个序数和一个带数字的场次。
-    子功能：区分题名与正文，规范化数字所在分句，分开活动文字和场次。
-    不适用条件：跳过常见否定、并列、复合数字和场馆等词。
+    子功能：保留场次两侧的完整文字。正文场次另比对题名，仅忽略末尾独立长编号的数字。
+    不适用条件：跳过单侧线索、常见否定、并列、复合数字和场馆等词。
     """
     if doc.title.count("第") + doc.body.count("第") != 1:
         return None
@@ -155,7 +164,11 @@ def _session_context(doc: Document) -> tuple[bool, str, str] | None:
     found = _SESSION.search(clause)
     if not found:
         return None
-    return title, _SESSION.sub(" ", clause), found.group()
+    left, right = clause[:found.start()].strip(), clause[found.end():].strip()
+    if min(len(left), len(right)) < 2:
+        return None
+    name = "" if title else _SERIAL.sub(r" \1#", clean(doc.title))
+    return title, name, left, right, found.group()
 
 
 def _session_bonus(
@@ -163,17 +176,16 @@ def _session_bonus(
 ) -> tuple[Match, ...]:
     """功能名：在同一活动的多个场次中优先匹配另一种数字写法。
     适用条件：单一场次一至九，原首位候选指向同一活动的其他场次。
-    子功能：核对同字段的活动分句及双字线索，最多补一分，保留候选标志。
-    不适用条件：不扩大候选，不处理精确题名、首位活动有歧义或常见排除说法。
+    子功能：核对同字段、题名和场次两侧完整线索，最多补一分，保留候选标志。
+    不适用条件：不扩大候选，不推断别名，不处理精确题名、歧义或常见排除说法。
     """
     phrase = clean(phrase)
     session = _SESSION.search(phrase)
     if (not session or phrase.count("第") != 1 or len(_NUMBERED.findall(phrase)) != 1
-            or _EXCLUDED.search(phrase)):
+            or _EXCLUDED.search(phrase) or re.search(r"\d", _SESSION.sub("", phrase))):
         return matches
-    topic = {t for t in terms(_SESSION.sub(" ", phrase)) if len(t) == 2}
     best = max(m.score for m in matches)
-    if not topic or best >= 1000000:
+    if best >= 1000000:
         return matches
     alternate = session.group().translate(_ALTERNATE)
     leaders = {m.id for m in matches if m.score == best}
@@ -182,12 +194,26 @@ def _session_bonus(
     activity = None
     for key in leaders:
         part = contexts.get(key)
-        if not part or part[2] == session.group():
+        if not part or part[-1] == session.group():
             return matches
-        if activity is not None and part[:2] != activity:
+        if activity is not None and part[:-1] != activity:
             return matches
-        activity = part[:2]
-    if not activity or not any(pair in activity[1] for pair in topic):
+        activity = part[:-1]
+    if not activity:
+        return matches
+    _, _, left, right = activity
+    before = phrase[:session.start()].rstrip(" ,")
+    after = phrase[session.end():].lstrip()
+    # “柳台第二场航模赛”或“柳台的航模赛，第二场”。只命中一侧时不推断另一侧。
+    if after.startswith(right) and before.endswith(left):
+        request, detail = before[:-len(left)], after[len(right):]
+    elif before.endswith(left + right):
+        request, detail = before[:-len(left + right)], after
+    elif before.endswith(left + "的" + right):
+        request, detail = before[:-len(left + "的" + right)], after
+    else:
+        return matches
+    if not (_REQUEST.fullmatch(request.strip()) and _DETAIL.fullmatch(detail.strip())):
         return matches
     target = (*activity, alternate)
     if all(contexts[key] == target for key in leaders):
