@@ -1675,7 +1675,8 @@ class Persona:
                 changes=work_progress.local(d,now,rid,params,route)
             book.receipt["submission"]=stamp
             with catalog(self.store,write=True) as db:
-                book.stage(db,rid,"","human",now,params.get("reason","持有人维护人物" if person else "持有人管理任务"))
+                book.stage(db,rid,"","human",now,params.get("reason","持有人维护人物" if person else "持有人管理任务"),
+                           tracked=tracked)
                 if not changes:
                     finish(db,rid,True)
             if changes: self._publish(rid,changes,view.head,now)
@@ -1762,7 +1763,7 @@ class Persona:
                 return dict(status="preview",review=stamp,impact=book.preview)
             check(review==stamp,"stale_snapshot")
             with catalog(self.store,write=True) as db:
-                book.stage(db,rid,"","human",now,params.get("reason","持有人整理事项"))
+                book.stage(db,rid,"","human",now,params.get("reason","持有人整理事项"),tracked=tracked)
                 if not changes:
                     finish(db,rid,True)
                     _audit(db,"desktop."+rid,token)

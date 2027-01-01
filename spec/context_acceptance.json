@@ -362,6 +362,7 @@
     "tests/test_date_hint.py": "42f9c46faa115ad073f1c110a79d7a6ef9a566e757fedb2ed48ae4717a60088c",
     "tests/test_degrade_guard.py": "b448ccf12d8e96351442a4ba87ed9463d55c9972a975bf8cdfb7ecb71cb51bca",
     "tests/test_delivery.py": "a063b473bff84eabcdb27aa30a355c4cd07a0026def9f5aa2cba08da2a7540b3",
+    "tests/test_desk_noop_receipt.py": "abd26e7b7ba7a71dcadc6af4edef2acd0348ea167689f5c09600fb9178402326",
     "tests/test_desk_receipts.py": "ff0bdf2ea7061d1d3f11c0b9c85a6010fbf66d2ed41241ef2575c51f147ec9bf",
     "tests/test_dsh_bridge.py": "22637331330ff5dc3285516235367b3b5b44af58f10b0ed9c17d377f6aabecaa",
     "tests/test_dsh_headless.py": "c4cbc07ba4ac5826ee93037bd48b385da3e4872f22e6ae24a67c52f87cc8307b",
