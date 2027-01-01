@@ -156,14 +156,18 @@ def guidance(args):
             assert "WAIT-ONLY-B1" not in block.inner_text()
             page.locator("[data-pm=backup]").click()
             expect(page.locator(".pm-snapshot")).to_have_count(1)
+            counts = "已提交 0 批 · 待审批 1 项"
+            expect(page.locator(".pm-snapshot")).to_contain_text(counts)
             page.locator(".pm-places > summary").click()
             for item in block.locator(".pm-place summary").all():
                 item.click()
             expect(block).to_contain_text(str(group.folder / "archives" / store.scope.owner))
             page.set_viewport_size({"width": 390, "height": 810})
             assert block.evaluate("(e)=>e.scrollWidth<=e.clientWidth+1")
+            assert page.locator(".pm-snapshot").evaluate("(e)=>e.scrollWidth<=e.clientWidth+1")
             page.locator("[data-pm=restore_preview]").click()
             expect(page.locator("[data-pm-area]")).to_contain_text("明文副本")
+            expect(page.locator("[data-pm-area]")).to_contain_text(counts)
             expect(page.locator("[data-pm-area]")).to_contain_text("待审批的题名和正文也会保存")
             location = page.locator(".pm-restore-location")
             expect(location).to_have_text(str(group.folder / "archives" / store.scope.owner))

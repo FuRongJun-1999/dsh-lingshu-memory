@@ -149,6 +149,13 @@ export async function mountDirectory(root, request, active, load) {
       ${path?`<details><summary aria-label="查看${h(label)}位置">查看位置</summary><code>${h(path)}</code></details>`:''}</div>`;
   }
 
+  /** 功能名：分列已提交批次与待审批数。适用条件：当前人格的备份列表和恢复确认。
+   * 子功能：即使没有已提交记录也列出待审批数量。不适用条件：批次不表示原件条数。 */
+  function snapshotCounts(row) {
+    if(![row.batches,row.pending].every(value=>Number.isSafeInteger(value)&&value>=0)) return '数量未核实';
+    return `已提交 ${row.batches} 批 · 待审批 ${row.pending} 项`;
+  }
+
   /** 功能名：列出当前人格的本地快照。适用条件：持有人主动打开备份。
    * 子功能：逐项核对时间和记录量，恢复另需预览。不适用条件：不展示其他人格。 */
   async function historyPanel() {
@@ -174,7 +181,7 @@ export async function mountDirectory(root, request, active, load) {
       <p>临时资料由灵枢清理。如果中断，请重开程序按提示处理。旧库、迁移副本、原有日志和助手聊天请在相应位置核对。外部同步情况未核实。</p>
       <p>请保留用于回退的资料。修复程序文件不能恢复记忆。</p>
     </details>
-    ${result.items.map(x=>`<div class="pr-bar pm-snapshot"><span>${h(new Date(x.at).toLocaleString())} · ${x.batches} 批记录</span>
+    ${result.items.map(x=>`<div class="pr-bar pm-snapshot"><span>${h(new Date(x.at).toLocaleString())} · ${snapshotCounts(x)}</span>
     <button class="btn" data-pm="restore_preview" data-copy="${h(x.id)}">预览恢复</button></div>`).join('')||'<p>还没有备份。</p>'}`);
   }
 
@@ -259,7 +266,7 @@ export async function mountDirectory(root, request, active, load) {
         const id=button.dataset.copy, v=await call('restore_preview',{id});
         preview={id,stamp:v.stamp};
         show(`<h2>恢复到 ${h(new Date(v.summary.at).toLocaleString())}</h2>
-          <p>包含 ${v.summary.batches} 批记录、${v.summary.pending} 项待处理。权限将恢复为「${v.summary.mode==='ask'?'人类批准':'完全访问'}」。请先断开这个人格的助手。</p>
+          <p>${snapshotCounts(v.summary)}。权限将恢复为「${v.summary.mode==='ask'?'人类批准':'完全访问'}」。请先断开这个人格的助手。</p>
           <p>恢复前会先保留当前资料的明文副本。待审批的题名和正文也会保存。原备份和自动副本都在下面的目录。</p>
           <code class="pm-restore-location">${h(v.backups)}</code>
           <pre>${h(v.prompt||'尚未启用人格')}</pre>
