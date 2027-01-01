@@ -74,6 +74,41 @@ class ContactProjectionTests(unittest.TestCase):
         self.assertNotIn("报告", text)
         self.assertFalse(role)
 
+    def test_one_original_separate_gifts(self):
+        """功能名：按人分开偏好。适用条件：同一原件中两个人分别表达爱好。
+        子功能：改变问话顺序并检查共同活动节选。不适用条件：不把偏好归给另一人。
+        """
+        from lingshu.plugins.portrait_history import joint_evidence
+
+        self.save("周扬是我的同事，陈晨是我的同学。周扬喜欢大海，陈晨喜欢网球。")
+        for pair in ("周扬和陈晨", "陈晨和周扬"):
+            items = self.call("recall", query=f"给{pair}准备生日礼物。")["items"]
+            self.assertEqual(1, len(items))
+            result = items[0]["contact_fragments"]
+            self.assertEqual([1, 1], [len(e["people"]) for e in result])
+            self.assertEqual({"周扬": "周扬喜欢大海", "陈晨": "陈晨喜欢网球"},
+                             {e["people"][0]["name"]: e["excerpt"] for e in result})
+        for suffix in ("时陈云说喜欢摄影", "，陈云说喜欢摄影", "，同行者喜欢摄影"):
+            self.assertEqual("陈红和陈云一起吃饭", joint_evidence(
+                "陈红和陈云一起吃饭" + suffix, {"陈红": "a", "陈云": "b"}, {}))
+
+    def test_original_without_profile_conclusion(self):
+        """功能名：保留文字的精确命中。适用条件：题名含人名，原件没说偏好。
+        子功能：给出可查证原话，新增同名者时停下人物归属。不适用条件：不根据标题拼凑偏好。
+        """
+        title = "给刘佳买生日礼物"
+        note = self.call("remember", title=title, content="刘佳是我的大学同学。预算二百元。")
+        for ambiguous in (False, True):
+            if ambiguous:
+                self.save("刘佳是我的同事。")
+            result = self.call("recall", query=title)
+            self.assertEqual(ambiguous, result.get("ambiguous", False))
+            row, = result["items"]
+            self.assertEqual(note["id"], row["id"])
+            self.assertTrue(row["reference_only"])
+            self.assertNotIn("contact", row)
+            self.assertFalse(self.call("recall", query="给刘佳准备什么生日礼物？")["items"])
+
     def test_same_label_has_two_positions(self):
         """功能名：一份原件两个人。适用条件：同名且身份不同。子功能：检查归属、编号和分句。不适用条件：不将一份重名材料全部指派给一人。"""
         self.save("我的大学同学张伟喜欢摄影，我的同事张伟在北京工作。")
@@ -292,7 +327,7 @@ class ContactProjectionTests(unittest.TestCase):
             content="张伟是我的同学，他喜欢摄影，他负责后端。",
             occurred="2026-12-31",
             saved_by="合成",
-            use="核对",
+            use="incomplete",
             basis=[],
             channel="raw",
             area="common",
@@ -301,6 +336,9 @@ class ContactProjectionTests(unittest.TestCase):
         self.assertEqual("found", actual["status"])
         self.assertNotIn(sequence, str(actual))
         for risky in (
+            dict(row, use="核对"),
+            dict(row, use="unavailable"),
+            dict(row, part="plan"),
             dict(row, title=sequence),
             dict(row, content=row["content"] + sequence),
             dict(row, contact=dict(detail, people=[dict(person, name=sequence)])),

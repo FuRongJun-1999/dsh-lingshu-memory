@@ -890,7 +890,7 @@ class Persona:
                                  for i in row["basis"] if i in allowed]
             return result
 
-    def _search(self, handle, data, *, common_only=False, automatic=False, cue=None):
+    def _search(self, handle, data, *, common_only=False, automatic=False, cue=None, separate=None):
         """功能名：统一显式与自动检索。适用条件：持锁且已校验来源、暂停和发表状态。
         子功能：从同一版本排除争议、归档及失效材料，再按工作范围查证原件。
         不适用条件：调用者不能自带隐藏清单或切换为首轮范围。
@@ -916,6 +916,8 @@ class Persona:
             if mode and "contacts" in self.engine.registry.readers:
                 directory=Directory(view,assigned,who or Context("", "", "", "shared"),book,cross=cross)
                 lens.update(portrait_context.context(directory,display,cue,mode,automatic,filters))
+                if separate is not None and "ordinary" in lens:
+                    separate["ordinary"] = lens["ordinary"]
             if labels:
                 readers = builtins("related", _whole_words=True, _labels=labels)
                 search = Engine(self.store, self.store.scope, readers.subset(tuple(search.registry.readers)))
@@ -992,17 +994,25 @@ class Persona:
             if contains_handle(db, data["cue"], phrase, current=handle):
                 return dict(status="silent", items=[])
         request=lookup_check.asked(data["cue"])
+        separate = {}
         rows = self._search(handle, dict(query=phrase, channel="raw", limit=12, budget=24576),
-                            common_only=handle is None, automatic=True, **({"cue":data["cue"]} if contact and not request else {}))["items"]
-        if any("contact" in row for row in rows):
-            return association.contacts(rows)
-        if not clues:
-            return dict(status="silent", items=[])
+                            common_only=handle is None, automatic=True,
+                            **({"cue": data["cue"], "separate": separate} if contact and not request else {}))["items"]
+        if clues and "ordinary" in separate:
+            clues = association.query(separate["ordinary"])
         active = set()
         if any(row["part"] == "plan" for row in rows):
             agenda = self.schedule_at(datetime.now(UTC))
             active = {agenda.notes[i].id for i, card in agenda.cards.items()
                       if i in agenda.active and i not in agenda.held and card["state"] not in work_tasks.CONCLUDED}
+        if any("contact" in row for row in rows):
+            focused = association.contacts(rows, active)
+            ordinary = [row for row in rows if "contact" not in row]
+            if clues and ordinary:
+                return association.combine(focused, association.select(clues, ordinary, active))
+            return focused
+        if not clues:
+            return dict(status="silent", items=[])
         first=association.select(clues, rows, active)
         if not request:
             return first

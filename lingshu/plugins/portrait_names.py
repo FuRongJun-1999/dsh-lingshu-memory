@@ -224,7 +224,7 @@ def find_names(body: str, tags=()) -> list[Mention]:
 
 
 # 分工只能属于原句中明确参与的人，不把否定或传闻当成实际行为。
-BOUNDARY = re.compile(LAST + r"|(?=建卡|建档|未|并未|别|并不|没|亲口|共同|的|接手|交给|到场|旁观)")
+BOUNDARY = re.compile(LAST + r"|(?=买|选|挑|过生日|生日|送礼|礼物|准备|适合|有什么|呢|最近|对接|有什么|怎么|应该|哪位|爱好|吃什么|搬家|有何|建卡|建档|未|并未|别|并不|没|亲口|共同|的|接手|交给|到场|旁观)")
 NEGATIVE = re.compile(r"并未|并不|拒绝|尚未|不会|未曾|从未|不曾|取消|没[有能]?|不[再是应需]?|未(?!来)|别|勿")
 
 
@@ -243,7 +243,7 @@ def supplement(body, mentions, labels):
                 continue
             left = body[max(0, a - 24):a]
             if not (NEXT.search(left) or re.search(
-                r"(?:我的?|的|把|叫[他她]|收到|联系了|见过|[「『‘《]|别名|昵称|叫作|那位|这位|通知|请教)$", left
+                r"(?:我的?|的|把|叫[他她]|收到|联系了|见过|[「『‘《]|别名|昵称|叫作|那位|这位|通知|请教|对接|了解|查查|查询|关于|打听|提醒|询问|见|拜访|送给|请问|介绍一下|聊聊|记得)$", left
             )):
                 continue
             if not BOUNDARY.match(body, b) and body[b:b + 1] not in ("”", "’", "」", "』", "》"):

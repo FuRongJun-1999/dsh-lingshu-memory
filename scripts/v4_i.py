@@ -13,7 +13,7 @@ from lingshu.persona import Persona
 from lingshu.plugins import portraits
 from lingshu.studio.session import Session
 from scripts.v4_feedback import Checks, tools
-from scripts import v4_i_contacts, v4_i_events, v4_i_people
+from scripts import v4_i_contacts, v4_i_events, v4_i_lookup, v4_i_people
 from scripts.v4_s_drafts import patch as revise
 
 
@@ -240,6 +240,7 @@ def collaboration(c):
 
 
 CASES = {"I0": submission, "plans": v4_i_contacts.plans, "names": v4_i_contacts.names, "scope": scope, "collab": collaboration,
+         "literal": v4_i_lookup.literal, "portions": v4_i_lookup.portions, "mixed": v4_i_lookup.mixed,
          "events": v4_i_events.events, "ties": v4_i_events.ties,
          "undo": v4_i_people.undo, "split": v4_i_people.split, "suspended": v4_i_people.suspended, "relations": v4_i_people.relations}
 
@@ -262,7 +263,7 @@ def main():
         with TemporaryDirectory(prefix="ls-i-") as temp:
             root = Path(temp) / "instance"
             owner = Persona(open_instance(root, create=True))
-            with tools(args, root, association=name in ('scope', 'plans', 'names')) as send:
+            with tools(args, root, association=name in ('scope', 'plans', 'names', 'literal', 'portions', 'mixed')) as send:
                 c = Checks(owner, send)
                 after = CASES[name](c)
                 print("PASS", name, "DSH" if args.dsh else "Codex", c.calls, "checked calls", flush=True)

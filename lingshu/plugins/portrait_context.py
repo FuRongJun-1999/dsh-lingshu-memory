@@ -3,6 +3,7 @@
 from __future__ import annotations
 import re
 from .portraits import Portraits, native_ids
+from .portrait_names import positions
 from .work_people import People
 
 GIFT = re.compile(r"礼物|礼品|送礼|送什么|送点什么|生日|贺礼|伴手礼")
@@ -60,10 +61,10 @@ def subjects(index, cue, visible):
         for word in (s.name, *s.aliases):
             if word in cue and len(word) > 1:
                 by_name.setdefault(word, set()).add(i)
-    chosen = set()
-    for word, ids in by_name.items():
-        if any(word != other and word in other for other in by_name):
-            continue
+    chosen = {}
+    for mention in positions(cue, by_name):
+        word = mention.name
+        ids = by_name[word]
         if len(ids) > 1:
             specific = {
                 i
@@ -77,8 +78,9 @@ def subjects(index, cue, visible):
                     dict(id=i, name=index.cards[i].name, caption=index.cards[i].caption)
                     for i in sorted(ids)[:8]
                 ]
-        chosen.update(ids)
-    return list(sorted(chosen)), []
+        for key in ids:
+            chosen.setdefault(key, mention.start)
+    return list(chosen), []
 
 
 def excerpt(row, mode, query):
@@ -88,6 +90,8 @@ def excerpt(row, mode, query):
         return ""
     if mode == "relation":
         return statement if row["kind"] == "relation" else ""
+    if row["kind"] == "relation":
+        return statement if mode == "person" and re.search("是谁|什么人|哪位", query) else ""
     if mode == "event":
         return statement if row["kind"] == "experience" else ""
     if mode == "person":
@@ -138,12 +142,26 @@ def context(d, visible, cue, mode, automatic, filters):
                     archived=filters.get("include_archived", False))
     index = Portraits(people, eligible=refs)
     members, choices = subjects(index, cue, visible)
+    guarded = {
+        paper.note.id for paper in index.sources
+        if any(m.name in cue for m in paper.names) or paper.members().intersection(members)
+    }
+    result = dict(automatic=automatic, guarded=guarded, cue=cue)
+    if automatic and (guarded or members or choices):
+        labels = {m.name for p in index.sources for m in p.names if m.name in cue}
+        labels.update(word for s in index.cards.values() for word in (s.name, *s.aliases) if word in cue)
+        # 普通事项单独接受相关性检查，不能借送礼等词把另一个人的资料传进来。
+        result["ordinary"] = "，".join(
+            part for part in re.split(r"[，,。；;！？!?\n]|另外|顺便|同时", cue)
+            if part and not any(word in part for word in labels)
+        )
     if choices:
-        return dict(choices=choices, rows={})
+        return dict(result, choices=choices, rows={})
     if not members and mode != "event":
-        return {}
+        return dict(result, matched=True) if guarded else {}
     notes = index.journal.entries()
     selected = {}
+    seen = set()
     if mode == "event" and not members:
         members = list(index.cards)
     for ident in members:
@@ -170,7 +188,7 @@ def context(d, visible, cue, mode, automatic, filters):
                 "third_party",
             ):
                 continue
-            if item.get("series") in closed and item["commitment"]:
+            if automatic and item.get("series") in closed and (item["commitment"] or item.get("task")):
                 continue
             basis = item["sources"][0]
             rid = basis["id"]
@@ -201,56 +219,56 @@ def context(d, visible, cue, mode, automatic, filters):
                 continue
             if automatic and snippet not in n.body:
                 continue
-            facts = selected.setdefault(
-                rid,
-                dict(
-                    scene=mode,
-                    people=[],
-                    excerpt=snippet[:240],
-                    origin=item["origin_label"],
-                ),
-            )
-            if not any(w["id"] == ident for w in facts["people"]):
-                person = dict(id=ident, name=card.name)
-                if mode in ("event", "work") and item.get("role"):
-                    person["role"] = item["role"]
-                if len(facts["people"]) < 8:
-                    facts["people"].append(person)
+            if mode == "event" and item.get("joint") and item.get("joint_excerpt"):
+                snippet = item["joint_excerpt"]
+            # 同一原件中的两项不同事实不能借用对方的片段或合并角色。
+            if (rid, ident) in seen:
+                continue
+            seen.add((rid, ident))
+            snippet = snippet[:240]
+            key = (rid, snippet, item.get("event_id") or item["id"], item["origin_label"])
+            facts = selected.setdefault(key, dict(scene=mode, people=[], excerpt=snippet,
+                                                   origin=item["origin_label"]))
+            person = dict(id=ident, name=card.name)
+            if mode in ("event", "work") and item.get("role"):
+                person["role"] = item["role"]
+            if len(facts["people"]) < 8:
+                facts["people"].append(person)
             if item.get("check") or item.get("conflicts"):
                 facts["verify"] = "先核对时间、人物、场合与原件。"
             if mode == "relation" and item["kind"] == "relation":
                 facts["relation"] = dict(
-                    left=item["left_label"],
-                    right=item["right_label"],
-                    label=item["label"],
-                    symmetric=item["symmetric"],
+                    left=item["left_label"], right=item["right_label"],
+                    label=item["label"], symmetric=item["symmetric"],
                 )
-            if item["commitment"] and item.get("state") not in (
-                "已完成",
-                "已取消",
-                "已反馈",
-            ):
+            if item["commitment"] and item.get("state") not in ("已完成", "已取消", "已反馈"):
                 facts["reminder"] = "先核对约定和最新进展。"
             elif EXPERIENCE.search(snippet):
                 facts["reminder"] = "有相关未决事项或以往教训，请核对原件。"
-    if len(selected) > 1:
+    by_person = {}
+    for fact in selected.values():
+        for person in fact["people"]:
+            by_person.setdefault(person["id"], []).append(fact)
+    for records in by_person.values():
+        if len(records) < 2:
+            continue
         for field in ("喜欢", "喝", "吃"):
             yes = [
                 r["excerpt"].split(field)[-1]
-                for r in selected.values()
+                for r in records
                 if field in r["excerpt"] and "不" + field not in r["excerpt"]
             ]
             if any(
                 "不" + field + suffix in r["excerpt"]
-                for r in selected.values()
+                for r in records
                 for suffix in yes
                 if suffix
             ):
-                if automatic:
-                    return dict(rows={}, verify=True)
-                for record in selected.values():
+                for record in records:
                     record["verify"]="对同一偏好有相反说法，请先对照人物、时间和场合。"
                 break
-    if not selected and filters:
-        return {}
-    return dict(rows=selected, matched=True)
+    rows = {}
+    for (rid, _, _, _), facts in selected.items():
+        if not (automatic and facts.get("verify")):
+            rows.setdefault(rid, []).append(facts)
+    return dict(result, rows=rows, matched=True)

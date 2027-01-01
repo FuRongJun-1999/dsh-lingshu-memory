@@ -275,12 +275,13 @@ def _portrait_entries(lens,entries,view,pools,assigned,different,display):
     """
     if not lens:
         return entries
-    if lens.get("choices") or lens.get("verify"):
-        return []
+    automatic = lens.get("automatic", False)
+    phrase = lens.get("cue", "").strip().casefold()
     rows=lens.get("rows",{})
     scoped=set().union(*(pool.ids for pool in pools))
     result=[]
-    for rid,focus in rows.items():
+    for rid,fragments in rows.items():
+        focus = fragments[0]
         if rid not in scoped or rid not in display:
             continue
         n=view.live[rid]
@@ -292,15 +293,31 @@ def _portrait_entries(lens,entries,view,pools,assigned,different,display):
             part="plan" if n.kind=="goal" else n.part,occurred=n.occurred.isoformat(),use=proof.use,channel="raw",origin=n.origin,
             basis=[],contact=focus,**_source_date(n))
         item.update(display[rid])
+        if len(fragments) > 1:
+            item["contact_fragments"] = fragments
         if route.original_job and route.original_job!=route.job:
             item.update(creator=route.creator,editor=route.marker())
-        if item["title"].strip().casefold() in different or "verify" in focus:
+        if item["title"].strip().casefold() in different or any("verify" in fact for fact in fragments):
             item["needs_check"]=True
-            focus["verify"]="记录存在不同说法，先核对人物、时间、场合与原件。"
+            for fact in fragments:
+                fact["verify"]="记录存在不同说法，先核对人物、时间、场合与原件。"
         result.append(item)
-    if result or lens.get("matched"):
-        return result
-    return entries
+    if automatic:
+        # 人物片段不合格时，绝不能以普通提醒重新交付同一份原件。
+        guarded = lens["guarded"] | rows.keys()
+        return result + [row for row in entries if row["id"] not in guarded]
+    if not (result or lens.get("matched") or lens.get("choices") or lens.get("verify")):
+        return entries
+    originals = []
+    included = {row["id"] for row in result}
+    for row in entries:
+        if row["id"] in included or row["channel"] != "raw" or not phrase:
+            continue
+        if phrase not in row["title"].casefold() and phrase not in row["content"].casefold():
+            continue
+        originals.append(dict(row, reference_only=True,
+                              contact_notice="已找到原话。人物归属或适用场合尚待核对，请勿据此判断个人情况。"))
+    return originals + result
 
 
 def _packet(items, truncated, pending=False, scope=None):
@@ -325,6 +342,8 @@ def _packet(items, truncated, pending=False, scope=None):
     policy = _POLICY
     if any(item.get("match") == "related" for item in items):
         policy += "标为 related 的材料仅供参考，题目和正文没有完整查询字样。"
+    if any(item.get("contact_notice") for item in items):
+        policy += "标有 contact_notice 的条目只供核对原话，不作人物结论。"
     if any(item.get("needs_check") for item in items):
         policy += "同题记录有不同说法，请核对原件，不要自行选一个当结论。"
     return dict(status="found", items=items, truncated=truncated, reading_policy=policy,

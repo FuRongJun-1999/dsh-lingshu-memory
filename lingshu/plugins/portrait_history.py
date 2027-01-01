@@ -487,6 +487,40 @@ def gathering(line, names, hints):
     return False
 
 
+def joint_evidence(line, names, hints):
+    """功能名：定位一段可共同引用的原话。适用条件：原件有多人共同活动或紧邻的明确分工。
+    子功能：在重新点名、单方描述和无关分句处截断，要求参与者全部在场。不适用条件：不将整件原文当作每个人的经历。
+    """
+    members = set(names.values())
+    roles = set()
+    begin = None
+    for clause in re.finditer(r"[^，,。；;！!\n]+", line):
+        part = clause.group()
+        seen = set()
+        hits = positions(part, names)
+        for hit in hits:
+            if names[hit.name] in seen:
+                part = part[:hit.start].rstrip("时而但和与跟、")
+                break
+            seen.add(names[hit.name])
+        if seen == members and gathering(part, names, {}):
+            return part
+        if part != clause.group() or len(seen) != 1 or not any(
+            hints.get(m.name, {}).get("role")
+            and supported_role(part, hits, m.name, hints[m.name]["role"])
+            for m in hits
+        ):
+            begin = None
+            roles.clear()
+            continue
+        if begin is None:
+            begin = clause.start()
+        roles.update(seen)
+        if roles == members:
+            return line[begin:clause.end()]
+    return ""
+
+
 def timeline(index, *, expand=None):
     """功能名：构造有来源的事件、资料与关系。适用条件：仅本次读取允许的人物和原件。
     子功能：按事件共享编号，细分角色和时间，将明确后续进展串联，按关系分别核对有效期。不适用条件：不创建推测关系或自动替用户完成任何任务。
@@ -529,6 +563,7 @@ def timeline(index, *, expand=None):
             and paper.note.origin != "retold"
             and gathering(line, names, paper.hints)
         )
+        shared = joint_evidence(line, names, paper.hints) if joint else ""
         for k in members:
             part, role = perspective(line, names, k)
             if not part:
@@ -557,6 +592,8 @@ def timeline(index, *, expand=None):
                 and not (BLOCKED.search(final) or UNCLEAR.search(final) or HEARSAY.search(final))
                 and status not in ("已取消", "已完成"),
             )
+            if shared:
+                item["joint_excerpt"] = shared[:240]
             if paper.note.kind == "goal":
                 from .work_tasks import Agenda, STATES as task_states
 
@@ -629,7 +666,11 @@ def timeline(index, *, expand=None):
                         index.people.source(paper.note.id, current["id"] == expand)
                     )
                 continue
-            rel = _item(index, paper, num, "relation", line, day, raw, expand)
+            phrase = next(
+                (part for part in re.split(r"[，,。；;！!\n]", line)
+                 if (left, right, label, symmetric, closed) in edges(part, names)), line
+            )
+            rel = _item(index, paper, num, "relation", phrase, day, raw, expand)
             rel.update(
                 left=left,
                 right=right,

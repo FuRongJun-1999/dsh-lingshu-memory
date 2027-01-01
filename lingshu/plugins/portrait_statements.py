@@ -58,7 +58,7 @@ def progress(text, states):
         for denial in incomplete:
             found.append((denial.start(), -2, "未完成"))
         for denial in BLOCKED.finditer(phrase):
-            if not UNFINISHED.match(phrase, denial.start()):
+            if not any(m.start() <= denial.start() < m.end() for m in incomplete):
                 found.append((denial.start(), -1, "待核对"))
         for priority, (state, pattern) in enumerate(states):
             for hit in re.finditer(pattern, phrase):
