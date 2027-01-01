@@ -22,15 +22,21 @@ jobs:
           $env:PROBE = python -X utf8 -B -c "import io,base64,pathlib,tempfile; from lingshu.adapters import backup_seal as s; t=tempfile.TemporaryDirectory(); p=pathlib.Path(t.name)/'sample'; s.seal(io.BytesIO(b'test'),p); s.unseal(p,io.BytesIO()); f=s.reader(p); print(base64.b64encode(s.header(f)).decode('ascii')); f.close(); t.cleanup()"
           if ($LASTEXITCODE -or !$env:PROBE) { throw 'same-account control failed' }
           $env:SOURCE_SID = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-          $script = @'
+          $name = 'backup' + [Guid]::NewGuid().ToString('N').Substring(0,10)
+          $sealed = Join-Path $env:PUBLIC ($name + '.test')
+          [IO.File]::WriteAllText($sealed, $env:PROBE)
+          $script = Join-Path $env:PUBLIC ($name + '.ps1')
+          @'
+          # Receives a DPAPI-protected, synthetic sample. Run on a disposable hosted VM only.
+          param([string]$origin, [string]$sealed)
           $ErrorActionPreference = 'Stop'
           Add-Type -AssemblyName System.Security
-          if (!$env:SOURCE_SID -or $env:SOURCE_SID -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { exit 2 }
+          if (!$origin -or $origin -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { exit 2 }
           $scope = [Security.Cryptography.DataProtectionScope]::CurrentUser
           $api = [Security.Cryptography.ProtectedData]
           $self = $api::Protect([byte[]]@(7), $null, $scope)
           if ($api::Unprotect($self,$null,$scope)[0] -ne 7) { exit 3 }
-          $sample = [Convert]::FromBase64String($env:PROBE)
+          $sample = [Convert]::FromBase64String((Get-Content -LiteralPath $sealed -Raw))
           if ($sample.Length -lt 32) { exit 4 }
           try {
             $null = $api::Unprotect($sample, $null, $scope)
@@ -38,8 +44,7 @@ jobs:
           } catch [Security.Cryptography.CryptographicException] {
             exit 0
           }
-          '@
-          $name = 'backup' + [Guid]::NewGuid().ToString('N').Substring(0,10)
+          '@ | Set-Content -LiteralPath $script -Encoding ASCII
           $password = ConvertTo-SecureString ([Guid]::NewGuid().ToString('N') + 'aT!0') -AsPlainText -Force
           $account = New-LocalUser -Name $name -Password $password
           try {
@@ -48,10 +53,10 @@ jobs:
               Add-LocalGroupMember -Group $users -Member $account
             }
             $login = [pscredential]::new("$env:COMPUTERNAME\$name", $password)
-            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
-            $child = Start-Process -FilePath "$PSHOME\powershell.exe" -WindowStyle Hidden -LoadUserProfile -Credential $login -WorkingDirectory $env:SystemRoot -ArgumentList "-NoProfile -NonInteractive -EncodedCommand $encoded" -Wait -PassThru
+            $child = Start-Process -FilePath "$PSHOME\powershell.exe" -WindowStyle Hidden -LoadUserProfile -Credential $login -WorkingDirectory $env:SystemRoot -ArgumentList "-NoProfile -NonInteractive -File $script $env:SOURCE_SID $sealed" -Wait -PassThru
             if ($child.ExitCode -ne 0) { throw "Different account result $($child.ExitCode)" }
             Write-Output 'PASS: original account opens, independent user self-control opens, original key blocked'
           } finally {
             Remove-LocalUser -SID $account.SID
+            Remove-Item -LiteralPath $script,$sealed
           }
