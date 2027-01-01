@@ -188,7 +188,7 @@ def schema(name: str, *, managed=False) -> dict:
     if name in ("remember", "update_memory", "reflect", "forget"):
         fields["reason"] = {**SPAN, "maxLength": 512}
     if name in ("remember","update_memory","forget","reflect"):
-        fields["cross"]={"type":"boolean","description":"需要协作修订其他工作身份的已生效内容时设为 true，说明 reason。不改变身份。"}
+        fields["cross"]={"type":"boolean","description":"向其他会话的事项新增、迁入，或调整其已生效资料时，由助手核实去向后设为 true，用 reason 说明具体原因。不改变身份。"}
     if name not in ("memory_status", "identity"):
         fields = {"conversation": HANDLE, **fields}
         required = ["conversation", *required]

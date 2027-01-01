@@ -78,6 +78,8 @@ class Organizer:
         self.control = set()
         self.watch = set()
         self.family = set()
+        self.locations = set()
+        self.existing = set(directory.matters)
         self.placements = {i: directory.placement(i) for i in directory.all_items()}
 
     def node(self, ident, *, archived=False):
@@ -96,10 +98,24 @@ class Organizer:
                 self.book.get("matter", parent, watch=True)
         return d.matters[ident]
 
+    def locations_of(self, series, ident, before, after):
+        """功能名：收集归属调整的来源和目的。适用条件：移动、改挂、合并、拆分及其撤销。
+        子功能：没有文字差异的目标也按实际归属核对。不适用条件：不将本次新建的节点视为他人所有。
+        """
+        if series == "matter":
+            self.locations.add(ident)
+            for row in (before, after):
+                if row:
+                    self.locations.update((row.get("parent"), row.get("merged")))
+        else:
+            for row in (before, after):
+                self.locations.update((row["matter"], *row["related"]))
+
     def put(self, series, ident, before, after):
         """功能名：记录变更前后。适用条件：本次变更内的原归属、事项或新节点。
         子功能：只存第一次所见的旧值，支持整批撤销。不适用条件：不把中间投影当成已生效状态。
         """
+        self.locations_of(series, ident, before, after)
         if before == after:
             return
         self.old.setdefault((series, ident), before)
@@ -359,7 +375,11 @@ class Organizer:
                 and self.members({ident}, related=True) <= set(saved["handled"]),
                 "stale_snapshot",
             )
+        for series, ident, old in saved["before"]:
+            current = d.matters[ident] if series == "matter" else self.placements[ident]
+            self.locations_of(series, ident, old, current)
         family = set(saved.get("family", ()))
+        self.locations.update(family)
         if family:
             check(self.descendants(saved["target"]) == family, "stale_snapshot")
             check(self.members(family) == set(saved["handled"]), "stale_snapshot")
@@ -446,8 +466,8 @@ class Organizer:
         )
         if op == "undo":
             rearchive = self.undo(target)
-            d.collaborate(params, arrangement=target, records=self.handled,
-                          matters=[i for series, i in self.book.edits if series == "matter"])
+            d.collaborate(params, operations=[("arrangement", target)], records=self.handled,
+                          matters=self.locations & self.existing)
             if rearchive:
                 self.check_not_protected(self.handled)
             return
@@ -511,10 +531,7 @@ class Organizer:
                 self.put("matter", target, row, new)
                 self.book.receipt["matter_id"] = target
         check(self.old, "unchanged")
-        subjects = {i for (series, i), old in self.old.items() if series == "matter" and old}
-        if op != "move":
-            subjects.add(target)
-        d.collaborate(params, records=self.handled, matters=subjects | self.family)
+        d.collaborate(params, records=self.handled, matters=(self.locations & self.existing) | self.family)
         if op == "archive":
             self.check_not_protected(self.handled)
         self.book.pin(

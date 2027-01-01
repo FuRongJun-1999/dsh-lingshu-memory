@@ -402,6 +402,10 @@ class Adjustment(Changes):
                 item and (item["kind"] == "relation") == (op != "remove_person_info"),
                 "person_target",
             )
+            if target.startswith("detail."):
+                owners = [(GROUP, rid) for rid in self.journal.cases if token("detail", rid) == target]
+                check(len(owners) == 1, "person_target")
+                self.d.collaborate(data, operations=owners)
             check(
                 not data.get("version") or data["version"] == item["version"],
                 "stale_snapshot",

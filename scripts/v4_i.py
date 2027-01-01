@@ -141,7 +141,95 @@ def scope(c):
     print("I1.1–2 no outside names, two local choices, small budget, alternate author and revoked chat")
 
 
-CASES = {"I0": submission, "scope": scope}
+def collaboration(c):
+    """功能名：核对来源、去向及维护者。适用条件：两个宿主聊天有不同来源，使用同一测试人格。
+    子功能：验证两档、跨会话声明、角色、空改名合并、失效的预览和私有范围。不适用条件：不复用日常凭据。
+    """
+    from scripts.v4_s_roles import role
+    from scripts.v4_s_drafts import receipt
+
+    author = role(c, "请编写代码", "开发者")
+    editor = c.send("identity", chat="b")["chat_code"]
+    assert editor != author
+    item = c.note("本次交接", area="common", matter="校内活动")
+    assert role(c, "请审阅刚才的代码", "审阅者") == author
+    own = c.revise("correct", item, content="下午交接")
+    assert own["status"] == "saved"
+    ctx = dict(chat="b", cross=True, reason="根据会场通知更新交接记录")
+    for op, fields in (
+        ("correct", dict(content="订正日期")),
+        ("change", dict(content="改到下午")),
+        ("expire", {}),
+        ("reclassify", dict(part="library")),
+        ("split_record", dict(pieces=[dict(part="diary", title=k, content=k+"校对") for k in ("上篇", "下篇")])),
+        ("deduplicate", dict(items=[c.note("校对deduplicate", area="common", matter="校内活动")])),
+        ("dispute", dict(items=[c.note("异议来源", area="common", matter="校内活动")])),
+    ):
+        target = c.note("校对"+op, area="common", matter="校内活动")
+        request = dict(operation=op, target=target, **fields)
+        c.send("update_memory", **request, chat="b", reason="请检查日期", want="collaboration")
+        c.send("update_memory", **request, chat="b", cross=True, want="reason")
+        result = c.revise(op, target, **fields, chat="b", cross=True)
+        if op == "reclassify":
+            case = result["correction_id"]
+            c.send("update_memory", operation="undo_correction", target=case, reason="分类无误", want="collaboration")
+            c.revise("undo_correction", case, cross=True)
+    first = c.send("remember", part="matter", name="校内活动", separate=True, aliases=["读书社"])["matter_id"]
+    c.send("remember", title="归属", content="交接", chat="b", related=[first], want="collaboration")
+    c.send("remember", title="归属", content="交接", chat="b", matter="读书社", want="collaboration")
+    c.send("remember", part="matter", name="校阅组", parent=first, chat="b", want="collaboration")
+    c.send("remember", part="matter", name="校阅组", parent=first, **ctx)
+    c.write("读书报告", "第一章", matter="读书社", **ctx)
+    for name in ("读书社", "校内活动", "另一个社团"):
+        child = c.send("remember", part="matter", name=name, separate=True, chat="b")["matter_id"]
+        transfer = dict(operation="merge_matter", target=child, into=first)
+        c.send("update_memory", **transfer, chat="b", reason="整理社团", want="collaboration")
+        assert c.send("update_memory", **transfer, **ctx)["status"] == "preview"
+    secret = c.note("独立聊天自用", area="session")
+    sibling = c.note("复核已经存在的词条", area="common")
+    guard = dict(operation="correct", target=sibling, content="这一版应丢弃", **ctx)
+    preview = c.send("update_memory", **guard)["review"]
+    c.revise("correct", sibling, content="新版优先")
+    assert c.call("update_memory", **guard, review=preview)["status"] == "rejected"
+    assert not c.read(query="这一版应丢弃")["items"]
+    with TemporaryDirectory(prefix="second-author-") as wd:
+        other = Persona(open_instance(Path(wd) / "other", create=True))
+        other.switch("full", 0)
+        conversation = other.agent("identity", dict(task="另一人格"))["conversation"]
+        foreign = other.agent("remember", dict(conversation=conversation, title="第二个空间", content="不同人格"))["id"]
+    for mode in ("full", "ask"):
+        if mode == "ask":
+            c.owner.switch("ask", c.owner.dashboard()["revision"])
+        c.send("update_memory", operation="correct", target=foreign, content="不许外传", **ctx, want="stale_target")
+        c.send("update_memory", operation="correct", target=secret, content="不许外传", **ctx, want="stale_target")
+        assert not c.read(query="独立聊天自用", chat="b", cross=True)["items"]
+    pending = c.send("remember", title="我的原稿", content="保留初稿")
+    draft = receipt(c, pending["id"])
+    assert c.call("update_memory", operation="draft", target=pending["id"], changes={"content": "替换"},
+                  version=draft["version"], **ctx)["status"] == "rejected"
+    assert receipt(c, pending["id"])["version"] == draft["version"]
+    assert c.send("remember", title="交流", content="最终稿", chat="b", matter=first,
+                  want="collaboration")["reason"] == "collaboration"
+    accepted = c.send("remember", title="交流", content="最终稿", matter=first, **ctx)
+    assert accepted["status"] == "pending" and not c.read(query="最终稿", cross=True)["items"]
+    request = next(i for i in c.owner.dashboard()["pending"] if i["id"] == accepted["id"])
+    assert request["chat_code"] == editor and request["data"]["reason"] == ctx["reason"]
+    assert c.owner.decide(request["id"], request["stamp"], True)["status"] == "saved"
+    assert c.read(query="最终稿", cross=True)["items"]
+    check = dict(operation="change", target=item, content="试图复用过期预览", **ctx)
+    stamp = c.send("update_memory", **check)["review"]
+    _, names, rev = c.owner.settings()
+    c.owner.configure(True, names, rev)
+    assert c.call("update_memory", **check, review=stamp)["status"] != "saved"
+    c.owner.configure(False, names, rev + 1)
+    row = next(r for r in c.owner.dashboard()["conversations"] if r["chat_code"] == editor)
+    c.owner.local("revoke", dict(sid=row["sid"], expected=row["job"]))
+    assert c.call("update_memory", **check, review=stamp)["status"] not in ("saved", "pending")
+    assert not c.read(query="试图复用过期预览")["items"]
+    print("I1.3–7 attribution, scope, dual consent modes, destination and revoked replay")
+
+
+CASES = {"I0": submission, "scope": scope, "collab": collaboration}
 
 
 def main():

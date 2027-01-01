@@ -285,7 +285,10 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None, approv
     if "reason" in data:
         check(text(data["reason"], 512), "reason")
     collaborate=data.get("cross",False)
-    attaching = action == "remember" and data.get("part") in work_people.PARTS
+    attaching = action == "remember" and (
+        data.get("part") in (*work_people.PARTS, "matter", "plan")
+        or "matter" in data or "related" in data
+    )
     check(type(collaborate) is bool and (
         "cross" not in data or attaching or action in ("update_memory", "reflect", "forget")
     ), "arguments")
@@ -468,6 +471,7 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None, approv
             parent=data["plan"]["parent"]
             check(key(parent) and parent in directory.live,"plan_parent")
             default=directory.placement(parent)["matter"]
+            directory.collaborate(data, records=[parent], matters=[default])
         name = directory.assign(note.id, data, route, default=default)
         if part == "person":
             book.receipt.update(person_id=note.id)

@@ -176,7 +176,7 @@ class Directory:
         route = self.assigned.get(rid)
         return bool(route and (not self.who or route.allows(self.who, cross)))
 
-    def collaborate(self, params, *, records=(), matters=(), arrangement=None):
+    def collaborate(self, params, *, records=(), matters=(), operations=()):
         """功能名：核对修改对象的原始归属。适用条件：对象已通过可见性检查的同人格请求。
         子功能：逐个确认原作者，跨会话由助手声明协作并说明原因，保留版本历史。
         不适用条件：不能以姓名、短码或协作声明接管私有记录。本机持有人另走原有确认流程。
@@ -185,9 +185,13 @@ class Directory:
             return
         authors = set()
         for ident in records:
-            route = self.assigned.get(ident)
-            check(route and route.allows(self.who, True), "stale_target")
-            authors.add(route.sid)
+            root = self.roots.get(ident, ident)
+            rows = self.versions.get(root)
+            current = self.entries[root][0] if root in self.entries else rows[-1] if rows else None
+            for key in {ident, root, current.note.id if current else root}:
+                route = self.assigned.get(key)
+                check(route and route.allows(self.who, True), "stale_target")
+                authors.add(route.sid)
         for ident in matters:
             check(ident in self.matters, "matter_missing")
             origin = self.book.origins.get(("matter", ident))
@@ -198,8 +202,8 @@ class Directory:
                 authors.update(self.assigned[i].sid for i in members)
             else:
                 authors.add(origin)
-        if arrangement:
-            origin = self.book.origins.get(("arrangement", arrangement))
+        for operation in operations:
+            origin = self.book.origins.get(operation)
             check(origin is not None, "stale_target")
             authors.add(origin)
         # 空来源是持有人直接保存的本机记录，沿用既有共用范围，不冒认另一聊天。
@@ -403,6 +407,11 @@ class Directory:
             if value in self.matters
             else [k for k in self.matches(value, private) if not self.inactive(k)]
         )
+        # 隐式收件位置不代表指定他人的事项。显式目标、曾用名和次关联都需核对。
+        destinations = set(related)
+        if "matter" in params:
+            destinations.update([value] if value in self.matters else candidates)
+        self.collaborate(params, matters=destinations)
         if len(candidates) > 1:
             check(
                 len(candidates) <= 100 and not set(related).intersection(candidates),
@@ -436,7 +445,7 @@ class Directory:
             check(
                 {"part", "name"}
                 <= params.keys()
-                <= {"part", "name", "reason", "parent", "aliases", "separate"}
+                <= {"part", "name", "reason", "parent", "aliases", "separate", "cross"}
                 and type(params.get("separate", False)) is bool,
                 "arguments",
             )
@@ -450,6 +459,7 @@ class Directory:
                 "matter_tree",
             )
             if parent:
+                self.collaborate(params, matters=[parent])
                 self.book.pin("destination", parent, digest(self.matters[parent]))
             aliases = (
                 [*params.get("aliases", [])]
@@ -475,6 +485,7 @@ class Directory:
                 check(len(active) <= 99, "matter_ambiguous")
                 reusable = [k for k in active if not aliases or aliases == self.matters[k]["aliases"]]
                 if approval == "options":
+                    self.collaborate(params, matters=reusable)
                     for k in active:
                         self.book.pin("destination", k, digest(self.matters[k]))
                         if k in reusable:
@@ -499,6 +510,7 @@ class Directory:
                     not aliases or aliases == self.matters[target]["aliases"],
                     "matter_ambiguous",
                 )
+                self.collaborate(params, matters=[target])
                 self.book.pin("destination", target, digest(self.matters[target]))
                 self.book.put("reuse", rid, dict(matter=target))
                 self.book.receipt.update(reused=True)
