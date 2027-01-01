@@ -20,6 +20,19 @@ const messages = {
   stop_writers:'资料正在使用，请退出连接的助手再试。'
 };
 
+/** 功能名：说明两种备份各自的保护范围。适用条件：已打开本机的人格管理或暂停页。
+ * 子功能：复用两种选择与风险说明。不适用条件：不在浏览器内取得文件内容或路径。 */
+export function backupChoices(name) {
+  return `<h2>${h(name||'当前人格')} · 导出加密备份</h2>
+          <p>只保护导出的文件。当前工作库和已留存的本机副本仍是明文。文件名、大小和时间仍可见。</p>
+          <div class="pm-places"><h3>这台电脑用</h3>
+          <p>需要原来的 Windows 账户，通常还需要这台电脑。账户资料损坏或重装系统后可能无法打开。漫游账户可能在其他设备上也能使用。</p>
+          <button class="btn pf-primary" data-pm="export_account">这台电脑用</button></div>
+          <div class="pm-places"><h3>带到另一台电脑</h3>
+          <p>灵枢会生成配套的恢复文件。请和备份分开放，最好放在另一台离线设备。拿到两份文件的人能打开备份。恢复文件丢失后，灵枢无法找回。</p>
+          <button class="btn pf-primary" data-pm="export_portable">带到另一台电脑</button></div>`;
+}
+
 /** 功能名：区分连接、实际调用和人格版本。适用条件：已登记的受管助手。
  * 子功能：只显示已观察到的状态。不适用条件：不能据此保证新聊天首答。 */
 function status(link) {
@@ -218,14 +231,7 @@ export async function mountDirectory(root, request, active, load) {
         panel.scrollIntoView({block:'nearest'});
       } else if(which==='history') await historyPanel();
       else if(which==='export') {
-        show(`<h2>${h(rows.find(row=>row.id===selected)?.name||'当前人格')} · 导出加密备份</h2>
-          <p>只保护导出的文件。当前工作库和已留存的本机副本仍是明文。文件名、大小和时间仍可见。</p>
-          <div class="pm-places"><h3>这台电脑用</h3>
-          <p>需要原来的 Windows 账户，通常还需要这台电脑。账户资料损坏或重装系统后可能无法打开。漫游账户可能在其他设备上也能使用。</p>
-          <button class="btn pf-primary" data-pm="export_account">这台电脑用</button></div>
-          <div class="pm-places"><h3>带到另一台电脑</h3>
-          <p>灵枢会生成配套的恢复文件。请和备份分开放，最好放在另一台离线设备。拿到两份文件的人能打开备份。恢复文件丢失后，灵枢无法找回。</p>
-          <button class="btn pf-primary" data-pm="export_portable">带到另一台电脑</button></div>
+        show(backupChoices(rows.find(row=>row.id===selected)?.name) + `
           <button class="btn" data-pm="history">返回备份列表</button>`);
       } else if(which==='export_account'||which==='export_portable') {
         await call(which);

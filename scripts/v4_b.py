@@ -156,6 +156,17 @@ def guidance(args):
 
 
 def window_export(home, store, selections, action):
+    """功能名：在主线程释放测试用桌面。适用条件：同一个进程反复打开不同 Tcl 解释器。
+    子功能：窗口关闭后收回仍由界面对象交叉引用的控件。不适用条件：不在后台线程回收图形资源。
+    """
+    import gc
+    try:
+        drive_window(home, store, selections, action)
+    finally:
+        gc.collect()
+
+
+def drive_window(home, store, selections, action):
     """功能名：点选工作台并走完原生对话流程。适用条件：已建立的临时人格。
     子功能：隔离网络、捕获浏览器请求，只替换系统选址和消息框。不适用条件：不代替真人理解或跨设备验收。
     """
@@ -185,9 +196,12 @@ def window_export(home, store, selections, action):
                 page.on("request", lambda request: events.append([request.url, request.post_data]))
                 page.set_default_timeout(8500)
                 page.goto(addr)
-                page.locator("#rail [data-id=directory]").click()
-                page.locator("[data-pm=history]").click()
-                page.locator("[data-pm=export]").click()
+                if Persona(store).settings()[0]:
+                    page.locator("[data-tab=export]").click()
+                else:
+                    page.locator("#rail [data-id=directory]").click()
+                    page.locator("[data-pm=history]").click()
+                    page.locator("[data-pm=export]").click()
                 page.locator("[data-pm=" + action + "]").click()
                 until = monotonic() + 22
                 while monotonic() < until and not (info.called or failed.called):
@@ -357,7 +371,15 @@ def portable_export(args):
         with tools(args, recovered) as ask:
             assert "KITE-468" in str(ask("recall", query="换机核验", chat="new"))
             assert "WAIT-479" not in str(ask("recall", query="WAIT-479", chat="new"))
-        print("PASS B3 paired file, desktop separation, warning, disk failure, wrong/missing/truncated, records, isolation")
+        _, enabled, rev = owner.settings()
+        owner.configure(True, enabled, rev)
+        with tools(args, root) as ask:
+            assert ask("memory_status", chat="frozen")["paused"]
+        # 先重新固定主机登记完成之后的工作库。
+        paused = renewal_data.stamp(root)
+        window_export(home, store, [home / "paused.lingshu", second / "paused.lingshu-key"], "export_portable")
+        assert renewal_data.stamp(root) == paused and owner.settings()[0]
+        print("PASS B3 desktop, paired file, separation, warning, disk failure, wrong/missing/truncated, isolation, pause")
 
 
 def main():

@@ -59,7 +59,21 @@ class BackupWindow:
         self.created = []
         self.requests = Queue()
         self.results = Queue()
-        self.root.after(150, self.poll)
+        self.response_timer = None
+        self.poll_timer = self.root.after(150, self.poll)
+        self.root.bind("<Destroy>", self.retire, add="+")
+
+    def retire(self, event):
+        """功能名：在主窗口销毁时停止定时回调。适用条件：关闭桌面或结束隔离界面测试。
+        子功能：只取消本窗口的排队任务并断开回调引用。不适用条件：不取消文件写入线程。
+        """
+        if event.widget is not self.root:
+            return
+        for timer in (self.poll_timer, self.response_timer):
+            if timer is not None:
+                self.root.after_cancel(timer)
+        self.app.service.backup_request = None
+        self.app = None
 
     def request(self, action, directory, store, valid) -> dict:
         """功能名：接收持有人选择。适用条件：工作台已验证人格和页面版本。
@@ -73,10 +87,11 @@ class BackupWindow:
         """功能名：在桌面线程选择文件。适用条件：本机窗口仍在。
         子功能：检查来源并把长操作交给后台，取消时清除排队状态。不适用条件：不自动再次提交。
         """
+        self.poll_timer = None
         try:
             request = self.requests.get_nowait()
         except Empty:
-            self.root.after(150, self.poll)
+            self.poll_timer = self.root.after(150, self.poll)
             return
         try:
             self.root.lift()
@@ -84,7 +99,7 @@ class BackupWindow:
         except Exception as exc:
             self.failed(exc)
         finally:
-            self.root.after(150, self.poll)
+            self.poll_timer = self.root.after(150, self.poll)
 
     def finish(self, text: str):
         """功能名：回收当前操作。适用条件：已取消或收到最终结果。
@@ -172,16 +187,17 @@ class BackupWindow:
 
         self.app.notice.configure(text="正在核对资料和文件，请稍候…")
         Thread(target=run, daemon=False).start()
-        self.root.after(120, self.receive)
+        self.response_timer = self.root.after(120, self.receive)
 
     def receive(self):
         """功能名：在原窗口交付结果。适用条件：有一个后台操作待完成。
         子功能：显示核对结果或失败原因。不适用条件：不读取其他请求。
         """
+        self.response_timer = None
         try:
             done, result = self.results.get_nowait()
         except Empty:
-            self.root.after(120, self.receive)
+            self.response_timer = self.root.after(120, self.receive)
             return
         try:
             if done is None:
