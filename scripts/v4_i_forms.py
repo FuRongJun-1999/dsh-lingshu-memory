@@ -1,0 +1,128 @@
+"""I4 工作台输入恢复。所有写入都由隔离实例、真实助手与本机浏览器配合完成。"""
+
+from unittest.mock import patch
+
+from playwright.sync_api import expect
+
+from lingshu.kernel import Rejected
+from scripts.v4_s_views import screen
+
+
+def enter(pg, section):
+    """功能名：重开工作台。适用条件：当前隔离浏览器仍在本机。
+    子功能：重新进入指定页面。不适用条件：不读取日常配置。
+    """
+    pg.reload()
+    pg.locator(f"#rail [data-id={section}]").click()
+    return pg.locator("[data-save-status]")
+
+
+def refused(c, pg, section, button, preview):
+    """功能名：阻断一次实际业务写入。适用条件：登记已到达，尚未更改原件。
+    子功能：确认本次失败和未保存表单能对上。不适用条件：不伪造成功回执。
+    """
+    method = "_organize" if preview else "_desk_entry"
+    def delivery(response):
+        """功能名：捕捉该次送达。适用条件：同一表单可连续操作。子功能：只匹配携带本次提交的业务写入。不适用条件：不把旧回执或预览当成新保存。"""
+        if not response.url.endswith("/api") or response.request.method != "POST":
+            return False
+        return response.request.post_data_json.get("input", {}).get("_send", {}).get("page") == section
+
+    button.wait_for(state="visible")
+    with patch.object(c.owner, method, side_effect=Rejected("busy")) as attempt:
+        with pg.expect_response(delivery):
+            button.click()
+        expect(pg.locator("[data-save-status]")).to_contain_text("这次没有保存")
+        assert attempt.call_count == 1
+    info = c.owner.local("save_status", dict(page=section))
+    assert info["status"] == "not_saved" and info["reason"] == "busy"
+    return info
+
+
+def fill_person(pg, op, card, note, undo):
+    """功能名：在人物页逐项输入。适用条件：已经选中指定联系人。
+    子功能：选择资料、关系、撤销或原件，核对动态表单。不适用条件：不从同名推定另一张卡。
+    """
+    box = pg.locator("[data-pc-edit]")
+    if op == "assign_contact":
+        clues = pg.locator("[data-pc-clues]")
+        if not clues.evaluate("e=>e.open"):
+            clues.locator("summary").click()
+        clues.locator(f'[data-pc-clue="{note}"]').click()
+        box.locator("[name=target]").select_option(card)
+    elif op == "undo_people":
+        pg.locator(f'[data-pc-undo="{undo}"]').click()
+    elif op in ("correct", "change"):
+        pg.locator("[data-pc-entry]").filter(has_text="喜欢摄影").first.locator("[data-pc-correct]").click()
+        box.locator("[name=operation]").select_option(op)
+        box.locator("[name=content]").fill("同学张伟喜欢书法。")
+    else:
+        pg.locator(f"[data-pc-action={op}]:visible").first.click()
+        if op == "edit_person":
+            box.locator("[name=caption]").fill("大学同窗")
+        if op in ("correct_relation", "change_relation"):
+            box.locator("[name=origin]").select_option("user")
+            box.locator("[name=basis]").select_option(note)
+            box.locator("[name=label]").fill("朋友")
+            box.locator("[name=symmetric]").uncheck()
+    box.locator("[name=reason]").fill("正在核对" + op)
+    return box
+
+
+def press(box, preview):
+    """功能名：取得当前表单真正的保存按钮。适用条件：合成的待修改条目。
+    子功能：涉及原件变化时先实际预览。不适用条件：不复用已失效确认。
+    """
+    button = box.locator("[data-pc-save]")
+    if preview:
+        button.click()
+        button = box.locator("[data-pc-confirm]")
+    return button
+
+
+def persons(c):
+    """功能名：复测联系人页十种中断。适用条件：两位同名者、关系和一条线索。
+    子功能：核对操作和全部输入，二次点按后比对实际送达的目标。不适用条件：不以表单可见代替原件核对。
+    """
+    p = c.write("原始稿", "同学张伟喜欢摄影。", matter="展览")
+    a = p["organization"]["people"][0]
+    b = c.write("另一个人", "同事张伟喜欢露营。", matter="展览")["organization"]["people"][0]
+    clue = c.write("见面", "张伟来过。", matter="展览")
+    c.send("remember", part="relation", left=a, right=b, label="校友",
+           origin="user", basis=[p["id"]], symmetric=True)
+    fix = c.send("update_memory", operation="edit_person", target=a, caption="大学同学", reason="补充说明")
+    original = c.one(kind="people", target=a)
+    with screen(c.owner) as pg:
+        for op in ("remove_person_info", "assign_contact", "correct", "change", "correct_relation",
+                   "change_relation", "end_relation", "withdraw_relation", "undo_people", "edit_person"):
+            enter(pg, "contacts")
+            pg.locator(f'[data-pc-list] [data-pc-person="{a}"]').click()
+            expect(pg.locator("[data-pc-detail]")).to_contain_text("大学同学")
+            box = fill_person(pg, op, a, clue["id"] if op == "assign_contact" else p["id"], fix["change_id"])
+            values = "form=>[...new FormData(form)]"
+            before = box.locator("form").evaluate(values)
+            preview = op in ("assign_contact", "correct", "change", "undo_people")
+            first = refused(c, pg, "people", press(box, preview), preview)
+            status = enter(pg, "contacts")
+            expect(status).to_contain_text("这次没有保存")
+            expect(box).to_be_visible()
+            assert not box.locator("[data-pc-confirm]").count()
+            assert box.locator("form").evaluate(values) == before
+            expect(box.locator("[name=reason]")).to_be_editable()
+            if preview:
+                assert not status.get_by_text("重试保存").count()
+            changed = "重新核对" + op
+            box.locator("[name=reason]").fill(changed)
+            second = refused(c, pg, "people", press(box, preview), preview)
+            old, new = first["body"], second["body"]
+            if preview:
+                assert old["review"] != new["review"]
+            assert old.get("_anchor") == new.get("_anchor")
+            params = new.get("change", new)
+            expected = dict(old.get("change", old), reason=changed)
+            if not preview:
+                expected["token"] = new["token"]
+            assert params == expected, (op, params, expected)
+            c.owner.local("save_discard", dict(page="people", ref=second["ref"], ticket=second["ticket"]))
+            assert c.one(kind="people", target=a) == original, op
+            print("I4.1", op, "reopened editable, target and changed reason match, zero writes", flush=True)

@@ -132,15 +132,17 @@ export async function mountPeople(root,request,notice,active,initial){
     };
   }
   /** 功能名：核对归属或纠正原件。适用条件：已选定线索或直接依据。子功能：预览原件变动并等待确认。不适用条件：不把变化登记为旧错误。 */
-  async function correct(button){
+  async function correct(button,expected,changed){
     const id=button.dataset.pcClue, name=button.dataset.name;
     const tag=++epoch;
-    let source;
+    let source,anchor;
     if(!id){
       const entry=button.closest('[data-pc-entry]').dataset.pcEntry;
+      anchor={person:selected.id,entry};
       const row=await request('directory',{kind:'people',target:selected.id,entry});
-      if(!active()||tag!==epoch)return;
+      if(!active()||tag!==epoch||changed?.())return;
       source=row.items[0]?.entries.find(r=>r.id===entry)?.sources?.[0];
+      if(expected && source?.id!==expected)return;
       if(!source?.content)return notice('原件有变化，请刷新后重新选择。');
     }
     box.hidden=false;
@@ -169,7 +171,7 @@ export async function mountPeople(root,request,notice,active,initial){
         if(!current())return;
         if(preview.status!=='preview')throw new Error('未能核对');
         review.innerHTML=`<h4>请核对影响，尚未保存</h4>${preview.impact.map(t=>`<p>${h(t)}</p>`).join('')}<button class="btn primary" data-pc-confirm>确认保存</button>`;
-        find('confirm').onclick=e=>current()&&flow.send('organize',{change:params,review:preview.review,confirmed:true},e.currentTarget);
+        find('confirm').onclick=e=>current()&&flow.send('organize',{change:params,review:preview.review,confirmed:true,_anchor:anchor},e.currentTarget);
       }catch(error){if(current())fail(error);}
       finally{btn.disabled=false;}
     };
@@ -266,7 +268,7 @@ export async function mountPeople(root,request,notice,active,initial){
   /** 功能名：从成功回执定位真实人物。适用条件：已保存人物或人物整理。
    * 子功能：选中对应卡号，另有输入时只刷新列表。不适用条件：不按同名推断保存。 */
   async function afterSave(result,changed,body){
-    await load(result.person_id||body?.person||selected?.id||body?.target,changed);
+    await load(result.person_id||body?._anchor?.person||body?.person||selected?.id||body?.target,changed);
   }
   /** 功能名：恢复尚未保存的人物表单。适用条件：重开或用户要求重新核对。
    * 子功能：只按原卡号恢复到可用的表单字段，保留旧内容供核对。不适用条件：不套用过期的合并确认。 */
@@ -274,12 +276,42 @@ export async function mountPeople(root,request,notice,active,initial){
     if(!body||changed())return;
     const data=body.change||body;
     const create=data.part==='person';
-    const parent=data.person||data.left||data.target;
-    if(review) await load(create?null:parent,changed);
-    else if(!create&&parent) await open(parent,changed);
-    if(changed()||(!create&&!selected))return;
-    await edit(create?'create_person':data.operation||data.part);
+    const op=data.operation||data.part, clue=op==='assign_contact';
+    const fixing=['correct','change'].includes(op);
+    const parent=body._anchor?.person||data.person||data.left||data.target;
+    if(review) await load(null,changed);
     if(changed())return;
+    box.hidden=true;
+    if(clue){
+      const btn=[...find('clues').querySelectorAll('[data-pc-clue]')].find(
+        b=>b.dataset.pcClue===data.basis?.[0] && b.dataset.name===data.name);
+      if(!btn||!people.some(p=>p.id===data.target&&p.area!=='session'))return;
+      find('clues').open=true;
+      await correct(btn);
+    }else if(create){
+      await edit('create_person');
+    }else{
+      if(!parent||!people.some(p=>p.id===parent))return;
+      await open(parent,changed);
+      if(changed()||selected?.id!==parent)return;
+      const entry=fixing?body._anchor?.entry:data.target;
+      const row=[...detail.querySelectorAll('[data-pc-entry]')].find(el=>el.dataset.pcEntry===entry);
+      if(fixing){
+        const btn=row?.querySelector('[data-pc-correct]');
+        if(!btn)return;
+        await correct(btn,data.target,changed);
+      }else if(op==='undo_people'){
+        if(!selected.changes.some(x=>x.id===entry&&!x.reversed))return;
+        await edit(op,entry);
+      }else if(data.operation && entry!==parent){
+        if(!row||![...row.querySelectorAll('[data-pc-action]')].some(b=>b.dataset.pcAction===op))return;
+        await edit(op,entry);
+      }else{
+        if(![...detail.querySelectorAll('[data-pc-action]')].some(b=>b.dataset.pcAction===op))return;
+        await edit(op);
+      }
+    }
+    if(changed()||box.hidden)return;
     const form=box.querySelector('form');
     if(!form) return;
     for(const el of form.elements){
@@ -387,10 +419,10 @@ export async function mountPeople(root,request,notice,active,initial){
           if(preview.status!=='preview')throw new Error('未能核对');
           review.innerHTML=`<h4>请核对，当前还没有保存</h4>${preview.impact.map(t=>`<p>${h(t)}</p>`).join('')}
             <button class="btn primary" data-pc-confirm>确认${h(actions[op])}</button>`;
-          find('confirm').onclick=e=>current()&&flow.send('organize',{change:params,review:preview.review,confirmed:true},e.currentTarget);
+          find('confirm').onclick=e=>current()&&flow.send('organize',{change:params,review:preview.review,confirmed:true,_anchor:{person:p.id}},e.currentTarget);
           review.scrollIntoView({block:'nearest'});
         }else{
-          await flow.send('contact',{...params,token:crypto.randomUUID()},button);
+          await flow.send('contact',{...params,token:crypto.randomUUID(),_anchor:creating?undefined:{person:p.id}},button);
         }
       }catch(error){if(current())fail(error);}
       finally{if(mapping)button.disabled=false;}

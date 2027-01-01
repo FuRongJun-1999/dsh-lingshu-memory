@@ -148,7 +148,8 @@ def _save_policy(db):
     """
     mode,revision=_mode(db)
     owner,=db.execute("SELECT id FROM persona").fetchone()
-    return dict(persona=owner, mode=mode, revision=revision, settings=_settings(db)[2])
+    access, = db.execute("SELECT COALESCE(MAX(seq),0) FROM decisions WHERE action='revoke'").fetchone()
+    return dict(persona=owner, mode=mode, revision=revision, settings=_settings(db)[2], access=access)
 
 
 def _save_id(channel,body):
@@ -1703,6 +1704,8 @@ class Persona:
                 done=desk_receipts.authorize(db,transfer,channel,body,_save_policy(db),rid)
             if done:
                 return done
+            # 表单定位仅用于恢复，已随本次请求校验，不是业务参数。
+            body.pop("_anchor", None)
             try:
                 if channel=="organize":
                     saved=self._organize(body,tracked=True)

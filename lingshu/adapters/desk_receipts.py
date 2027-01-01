@@ -32,6 +32,14 @@ def _targets(db, body):
     params = body.get("change", body)
     keys = {params.get(k) for k in ("matter","person","parent","into","target","left","right")
             if key(params.get(k))}
+    anchor = body.get("_anchor", {})
+    check(type(anchor) is dict and anchor.keys() <= {"person", "entry", "matter"}
+          and all(key(value) for value in anchor.values()), "arguments")
+    keys.update(anchor.values())
+    for field in ("basis", "items", "related"):
+        values = params.get(field)
+        if type(values) is list:
+            keys.update(v for v in values if key(v))
     if not keys:
         return digest([])
     book = Versions.read(db)
@@ -75,6 +83,10 @@ def status(db, data, policy):
     result=dict(policy=policy,status="absent" if ref else "idle")
     if not row:
         return result
+    prior = loads(row["policy"])
+    if prior["persona"] != policy["persona"] or prior.get("access", 0) != policy.get("access", 0):
+        # 不交付其他人格或旧授权下的提交、凭据或输入。
+        return dict(policy=policy, status="restricted")
     rid=row["rid"]
     result.update(ref=row["ref"],channel=row["channel"])
     if row["body"] is None:
