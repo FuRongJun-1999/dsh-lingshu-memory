@@ -98,10 +98,12 @@ class Restore(TestCase):
                 preview.activate()
         with self.assertRaisesRegex(Rejected, "stale_snapshot"):
             preview.activate()
+        preview.close()
         preview = self.view()
         preview.info["owner"] = "f" * 32
         with self.assertRaisesRegex(Rejected, "stale_snapshot"):
             preview.activate()
+        preview.close()
         preview = self.view()
         self.files[0].write_bytes(b"changed")
         with self.assertRaisesRegex(Rejected, "history_changed"):

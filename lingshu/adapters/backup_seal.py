@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import BinaryIO
 
@@ -72,6 +73,11 @@ def local(path: Path) -> None:
     """
     check(path.is_absolute() and path.name and ".." not in path.parts and
           not path.anchor.startswith(("//", "\\\\")) and ":" not in path.name, "backup_location")
+    if os.name == "nt":
+        for component in path.parts[1:]:
+            check(component == component.rstrip(" .") and not re.search(r'[\x00-\x1f:*?<>|"]', component)
+                  and not re.fullmatch(r"(?i)(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])",
+                                       component.partition(".")[0].rstrip(" ")), "backup_location")
     directories(path.parent)
     check(path.parent.is_dir(), "backup_location")
     if os.name == "nt":
@@ -159,7 +165,8 @@ def read_recovery(path: Path) -> bytes:
     return raw[len(RECOVERY):]
 
 
-def seal(plain: BinaryIO, path: Path, recovery: Path | None = None, *, created=None) -> bytes | None:
+def seal(plain: BinaryIO, path: Path, recovery: Path | None = None, *, created=None,
+         key_target=None) -> bytes | None:
     """功能名：加密快照。适用条件：已持锁核对且停止变化的本地副本。
     子功能：每份独立生成原生身份，流式写出并落盘。不适用条件：不复用助手密钥或输出明文。
     """
@@ -177,6 +184,9 @@ def seal(plain: BinaryIO, path: Path, recovery: Path | None = None, *, created=N
     if recovery is None:
         return None
     from .durability import fsync_dir
+    if key_target is not None:
+        local(recovery)
+        check(os.path.samestat(key_target, recovery.parent.stat()), "backup_location")
     with writer(recovery) as out:
         if created is not None:
             created.append(recovery)

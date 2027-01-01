@@ -2029,12 +2029,43 @@ class Persona:
             pending.append(card)
         return pending
 
-    def restore_directory(self, kind: str) -> dict:
-        """功能名：独立副本的持有人复核。适用条件：本机试恢复中的原件和人物核验。
-        子功能：只读本实例已可见的目录与原件编号。不适用条件：不向工具或网页提供额外操作。
+    def restore_queries(self, view, book, enabled):
+        """功能名：按持有人可见范围试查隔离副本。适用条件：当前版本、账本与归属已经核对。
+        子功能：逐件核对原件与结构化人物依据，抽取至多六条用稳定编号和正文单独查回。
+        不适用条件：不启用助手，不借核对绕过停用部件，不对聊天返回隐藏资料。
         """
-        check(kind in ("records", "people"), "arguments")
-        return _directory(self.engine, None, dict(kind=kind, limit="local"))
+        assigned = routes(self.store, self.store.read())
+        directory = Directory(view, assigned, None, book, cross=True)
+        control = {entry.note.id: entry.note for entry in view.controls}
+        samples = []
+        checked = relations = 0
+        for item in directory.query(dict(kind="records", limit="local"))["items"]:
+            key = item["edition"]
+            if "source" in item:
+                note = view.live.get(key)
+                check(note and item["source"] == note.source, "backup_invalid")
+                if note.part in enabled:
+                    samples.append((item["id"], note))
+            else:
+                note = control.get(key)
+                check(note and note.role == "control" and key in assigned, "backup_invalid")
+                if item["part"] == "relation" and "contacts" in enabled:
+                    relations += 1
+            if note.part in enabled:
+                checked += 1
+        count = min(len(samples), 6)
+        for index in range(count):
+            ident, note = samples[index * (len(samples) - 1) // max(count - 1, 1)]
+            rows = directory.query(dict(kind="records", target=ident, query=note.body[:64]))["items"]
+            check(len(rows) == 1 and rows[0]["edition"] == note.id and rows[0]["source"] == note.source,
+                  "backup_invalid")
+        contacts = []
+        if "contacts" in enabled:
+            contacts = _directory(self.engine, None, dict(kind="people", limit="local"))["items"]
+            for person in contacts:
+                if person.get("automatic"):
+                    check(person["edition"] in view.live, "backup_invalid")
+        return checked, count, len(contacts), relations
 
     def dashboard(self) -> dict:
         """功能名：取得本机工作与待办。适用条件：仅在已核对来源的工作台。

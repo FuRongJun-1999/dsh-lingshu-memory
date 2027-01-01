@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -10,13 +11,13 @@ import re
 import shutil
 import sqlite3
 from pathlib import Path
-from tempfile import TemporaryDirectory, TemporaryFile
+from tempfile import TemporaryFile
 from typing import BinaryIO
 from uuid import uuid4
 
-from ..kernel.model import check
+from ..kernel.model import check, Rejected
 from . import backup_places, backup_seal as seal, originals, renewal_data, upgrade
-from .connection import default_home
+from .backup_scratch import Staging, capacity, scratch
 from .durability import check_local_file, fsync_dir
 from .persona_catalog import moment
 from .persona_status import directories
@@ -24,16 +25,6 @@ from .persona_status import directories
 MAX_LIST = 32 * 1024**2
 MAX_FILES = 120_000
 REQUIRED = {"journal.json", "journal.sqlite3"}
-
-
-def scratch() -> Path:
-    """功能名：选取本机私有暂存区。适用条件：本机用户发起的数据搬运。
-    子功能：与工作库及外部目标分开，逐级拒绝重定向。不适用条件：不在用户同步目标生成明文。
-    """
-    root = default_home().parent / "transfers"
-    check(root.is_absolute() and not root.anchor.startswith(("//", "\\\\")), "backup_location")
-    directories(root, create=True)
-    return root
 
 
 def canonical(value: dict) -> bytes:
@@ -61,25 +52,54 @@ def valid_file(name: str, size: int) -> None:
 
 
 # 只包含单人格实例。检索列可从原件重建，旧聊天和界面回执只保留历史依据。
-TABLES = frozenset("""
-    workspace batches contact_ranges persona jobs conversations requests decisions lingshu_format
-    host_chats work_revisions work_publishing work_scenes work_corrections draft_edits draft_links
-    draft_approvals desk_saves restricted_source restricted_history
-""".split())
+def structures(exporting: bool) -> dict[str, str]:
+    """功能名：固定当前离线包支持的业务结构。适用条件：外部文件或本机工作库。
+    子功能：逐表、逐列、约束和显式索引核对，复用主库的结构声明。不适用条件：不执行外部声明或推测其他版本。
+    """
+    from . import desk_receipts, drafts, instance_data, notifications, revisions
+
+    statements = [
+        *instance_data.SCHEMA, instance_data.FORMAT_SCHEMA, *revisions._SCHEMA,
+        desk_receipts._CREATE, drafts._TABLE, drafts._LINKS,
+        "CREATE TABLE workspace(binding TEXT NOT NULL)",
+        "CREATE TABLE batches(key TEXT PRIMARY KEY, entry BLOB NOT NULL) WITHOUT ROWID",
+        "CREATE TABLE host_chats (origin TEXT PRIMARY KEY, anchor TEXT NOT NULL, "
+        "salt BLOB NOT NULL, sid TEXT UNIQUE NOT NULL, host TEXT NOT NULL)",
+        "CREATE TABLE work_scenes (sid TEXT PRIMARY KEY, task TEXT NOT NULL,"
+        "audience TEXT NOT NULL, limitation TEXT NOT NULL, seq INTEGER NOT NULL)",
+        "CREATE TABLE work_corrections (sid TEXT, scene TEXT, role TEXT NOT NULL,"
+        "via TEXT NOT NULL, PRIMARY KEY(sid,scene))",
+        "CREATE TABLE draft_approvals (request TEXT PRIMARY KEY, first TEXT, at TEXT NOT NULL, "
+        "delta TEXT NOT NULL, version TEXT NOT NULL)",
+        "CREATE TABLE restricted_source (home TEXT, owner TEXT, policy TEXT, history TEXT)",
+        "CREATE TABLE restricted_history (id TEXT, version TEXT PRIMARY KEY, identity TEXT, event TEXT)",
+    ]
+    if exporting:
+        statements += [notifications._TABLE, "CREATE TABLE search_frames(batch TEXT PRIMARY KEY, "
+                       "packed BLOB NOT NULL, receipt BLOB NOT NULL) WITHOUT ROWID"]
+    expected = {}
+    for stmt in statements:
+        sql = stmt.replace(" IF NOT EXISTS", "", 1)
+        name = sql.split("(", 1)[0].split()[2]
+        expected[name] = sql
+    return expected
 
 
 def tables(db, *, exporting: bool) -> set[str]:
-    """功能名：限制单人格数据的结构。适用条件：本机独占副本。
-    子功能：拒绝未知表、视图、触发器、虚拟表和未完成的发布。不适用条件：不解释旧版任意数据库。
+    """功能名：限制单人格数据的结构。适用条件：本机导出与独立恢复。
+    子功能：接受明确的表结构、自动索引和必要的业务索引，排除触发器与视图。不适用条件：不解释旧版任意数据库。
     """
-    allowed = TABLES | {"search_frames", "notification_log"} if exporting else TABLES
+    expected = structures(exporting)
     entries = set()
-    for kind, name, sql in db.execute("SELECT type,name,sql FROM sqlite_schema"):
+    for kind, name, table, sql in db.execute("SELECT type,name,tbl_name,sql FROM sqlite_schema"):
+        if kind == "index" and sql is None:
+            check(table in expected and name.startswith("sqlite_autoindex_" + table + "_"), "backup_format")
+            continue
+        check(name in expected and expected[name] == sql and kind in ("table", "index")
+              and sql.startswith("CREATE " + kind.upper() + " "), "backup_format")
         if kind == "table":
-            check(name in allowed and sql.startswith("CREATE TABLE "), "backup_format")
+            check(table == name, "backup_format")
             entries.add(name)
-        else:
-            check(kind == "index" and (sql is None or name in {"requests_state", "work_latest"}), "backup_format")
     check({"workspace", "batches", "persona", "jobs", "conversations", "requests",
            "decisions", "lingshu_format"} <= entries, "backup_format")
     check(not db.execute("SELECT 1 FROM requests WHERE state='publishing' LIMIT 1").fetchone(), "stop_writers")
@@ -136,6 +156,10 @@ def inspect(data: dict, kind: str) -> int:
           and type(data["format"]) is int and data["format"] == 1 and data["kind"] == kind
           and type(data["overview"]) is dict and type(data["at"]) is str
           and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00", data["at"]), "backup_format")
+    try:
+        datetime.fromisoformat(data["at"])
+    except ValueError:
+        raise Rejected("backup_format") from None
     files = data["files"]
     check(type(files) is dict and REQUIRED <= files.keys() and len(files) <= MAX_FILES, "backup_size")
     total = 0
@@ -171,13 +195,17 @@ def unpack(payload: BinaryIO, kind: str, destination: Path | None = None) -> dic
     length = int.from_bytes(payload.read(4), "big")
     check(0 < length <= MAX_LIST, "backup_format")
     raw = payload.read(length)
-    data = json.loads(raw)
-    check(canonical(data) == raw, "backup_invalid")
+    try:
+        data = json.loads(raw)
+        check(canonical(data) == raw, "backup_invalid")
+    except (ValueError, RecursionError, OverflowError):
+        raise Rejected("backup_invalid") from None
     total = inspect(data, kind)
     check(payload.seek(0, os.SEEK_END) == total + length + 4, "backup_invalid")
     payload.seek(length + 4)
     if destination is not None:
         directories(destination.parent)
+        capacity(destination.parent, total + len(data["files"]) * 4096)
         destination.mkdir(mode=0o700)
     for name, (size, expected) in data["files"].items():
         out = None
@@ -253,26 +281,37 @@ def export(store, path: Path, recovery: Path | None = None, created=None) -> dic
               and not target.resolve().is_relative_to(home.resolve()), "backup_location")
         check(not os.path.lexists(target), "backup_exists")
     destination = path.parent.stat()
-    with TemporaryDirectory(dir=home, prefix="export-") as tmp:
-        area = Path(tmp)
-        (area / ".lingshu-checking").touch(mode=0o600, exist_ok=False)
+    key_target = recovery.parent.stat() if recovery is not None else None
+    with Staging("export") as stage:
+        area = stage.path
         copy = area / "data"
         box = area / "sealed"
         with store.lock:
+            files = [*upgrade._files(root), *renewal_data._extras(root)]
+            size = sum(file.stat().st_size for file in files)
+            check(size < seal.MAX_ARCHIVE and len(files) <= MAX_FILES, "backup_size")
+            capacity(area, 3 * size + 4096 * len(files) + 1024**2)
+            capacity(path.parent, size + 512 * len(files) + 65536)
+            if recovery is not None:
+                capacity(recovery.parent, 4096)
             stamp = renewal_data.copy(root, copy)
         check(renewal_data.stamp(copy) == stamp, "history_changed")
         scrub(copy)
         with TemporaryFile(dir=area) as plain:
             original = pack(copy, plain, kind)
             check(original["overview"]["owner"] == store.scope.owner, "history_changed")
-            material = seal.seal(plain, box, recovery, created=created)
+            stage.verify()
+            material = seal.seal(plain, box, recovery, created=created, key_target=key_target)
         with TemporaryFile(dir=area) as verified:
             seal.unseal(box, verified, recovery)
             check(unpack(verified, kind) == original, "backup_invalid")
+        stage.verify()
         check_local_file(box)
         check(os.path.samestat(destination, path.parent.stat()), "backup_location")
         if recovery is not None:
             seal.separate(path, recovery)
+            check(os.path.samestat(key_target, recovery.parent.stat()), "backup_location")
+        capacity(path.parent, box.stat().st_size)
         backup_places.remember(store)
         deliver(box, path, created)
         if recovery is not None:

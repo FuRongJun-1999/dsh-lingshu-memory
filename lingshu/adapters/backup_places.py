@@ -25,7 +25,7 @@ def area() -> Path:
 
 
 def remember(store) -> None:
-    """功能名：仅在原机登记导出来源。适用条件：已在本机核对的当前人格。
+    """功能名：在本机登记自选位置或导出来源。适用条件：已在本机核对的当前人格。
     子功能：记录人格编号和工作目录，便于从启动页识别自选来源。不适用条件：不存正文、主机设置或恢复材料。
     """
     owner = safe_id(store.scope.owner)
@@ -33,7 +33,12 @@ def remember(store) -> None:
     folder = area() / "sources" / owner
     directories(folder, create=True)
     name = str(root)
-    transition._write(folder / (digest(name) + ".json"), dict(owner=owner, path=name))
+    index = folder / (digest(name) + ".json")
+    row = dict(owner=owner, path=name)
+    if os.path.lexists(index):
+        check(transition._read(index) == row, "backup_entry")
+    else:
+        transition._write(index, row)
 
 
 def restored() -> list[dict]:
@@ -117,7 +122,7 @@ def context(directory, store) -> tuple:
     marks = []
     roots = (store, directory.anchor if directory else None)
     for item in roots:
-        if item is None or item is store and marks:
+        if item is None or (item is store and marks):
             continue
         path = item.path.parent
         with item.lock:
@@ -138,3 +143,44 @@ def plan(owner: str, slot: str) -> tuple[Path, str]:
     子功能：每次使用随机子目录，防止继承旧助手所指向的路径。不适用条件：不触碰目标工作库。
     """
     return area() / "active" / safe_id(owner), safe_id(slot)
+
+
+def register(source: Path, destination: Path):
+    """功能名：同卷一次登记完整的恢复目录。适用条件：核对完成且持有人已明确确认。
+    子功能：系统在登记时排除并发创建的同名目标，包括空目录。不适用条件：不支持时停下，不改走覆盖式移动。
+    """
+    directories(source)
+    directories(destination.parent)
+    check(not os.path.lexists(destination), "backup_exists")
+    if os.name == "nt":
+        source.rename(destination)
+        return
+    import ctypes
+    import sys
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
+        # RENAME_NOREPLACE，https://man7.org/linux/man-pages/man2/rename.2.html
+        call = libc.renameat2
+        call.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        call.restype = ctypes.c_int
+        old = os.open(source.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            new = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                result = call(old, os.fsencode(source.name), new, os.fsencode(destination.name), 1)
+                error = ctypes.get_errno()
+            finally:
+                os.close(new)
+        finally:
+            os.close(old)
+    elif sys.platform == "darwin" and hasattr(libc, "renamex_np"):
+        # RENAME_EXCL，https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/stdio.h
+        call = libc.renamex_np
+        call.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        call.restype = ctypes.c_int
+        result = call(os.fsencode(source), os.fsencode(destination), 4)
+        error = ctypes.get_errno()
+    else:
+        raise OSError("no exclusive directory move")
+    if result:
+        raise OSError(error, "exclusive directory move")

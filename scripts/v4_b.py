@@ -568,7 +568,7 @@ def main():
     parser.add_argument("--node", type=Path)
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--legacy", type=Path)
-    parser.add_argument("--stage", choices=["B0", "B1", "B2", "B3", "B4"], required=True)
+    parser.add_argument("--stage", choices=["B0", "B1", "B2", "B3", "B4", "B5"], required=True)
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--desktop", action="store_true")
     args = parser.parse_args()
@@ -586,6 +586,9 @@ def main():
         protected_export(args)
     elif args.stage == "B3":
         portable_export(args)
+    elif args.stage == "B5":
+        from scripts.v4_b_failures import exercise
+        exercise(args)
     elif args.desktop:
         from scripts.v4_b_windows import exercise
         exercise(args)

@@ -9,11 +9,16 @@ from pathlib import Path
 from queue import Empty, Queue
 from threading import Lock, Thread
 
-from ..adapters import backup_package, backup_places, backup_restore, backup_seal
+from ..adapters import backup_package, backup_places, backup_restore, backup_seal, backup_scratch
 from ..adapters.startup import storage_hint
 from ..kernel.model import check
 
 ERRORS = {
+    "backup_cleanup": "可能还有一份明文临时资料留在这台电脑上。请检查位置并重试清理。",
+    "backup_busy": "正在备份或核验其他文件。请完成后再试。",
+    "backup_preview": "这个目录只供核验。请先在恢复窗口核对人格。",
+    "older_instance": "这份资料需要先用原来的程序完成升级，再重新导出。",
+    "newer_instance": "本程序不支持这份资料的版本。请查看更新，保留原件。",
     "backup_duplicate": "这台电脑已有此人格，或暂时无法排除重名副本。只可隔离查看，不会合并。",
     "backup_entry": "暂时无法核对恢复目录。请保留本机文件和原备份，再试一次。",
     "stale_snapshot": "预览已经过期或用过。请重新选择文件核对。",
@@ -43,6 +48,10 @@ def message(exc: Exception) -> str:
     """功能名：给出本机下一步。适用条件：备份窗口捕获失败。
     子功能：只显示可判断的原因和操作，不回显路径、秘密或内部错误。不适用条件：不宣称资料已清理。
     """
+    if isinstance(exc, backup_scratch.LowSpace):
+        return f"磁盘空间不足。预计还需至少 {exc.missing_mb} MB。请释放空间或换一个位置后重试。"
+    if isinstance(exc, FileNotFoundError):
+        return "找不到选中的文件或位置。请确认设备已连接，再重新选择。"
     if isinstance(exc, FileExistsError):
         return ERRORS["backup_exists"]
     if hint := storage_hint(exc):
@@ -62,6 +71,7 @@ class BackupWindow:
         self.app = launcher
         self.owner_for = owner_for
         self.preview = None
+        self.operation = self.valid = None
         self.root = launcher.root
         self.guard = Lock()
         self.created = []
@@ -69,6 +79,7 @@ class BackupWindow:
         self.results = Queue()
         self.response_timer = None
         self.poll_timer = self.root.after(150, self.poll)
+        self.check_timer = self.root.after(280, self.check_leftovers)
         self.root.bind("<Destroy>", self.retire, add="+")
 
     def retire(self, event):
@@ -77,7 +88,7 @@ class BackupWindow:
         """
         if event.widget is not self.root:
             return
-        for timer in (self.poll_timer, self.response_timer):
+        for timer in (self.poll_timer, self.response_timer, self.check_timer):
             if timer is not None:
                 self.root.after_cancel(timer)
         self.app.service.backup_request = None
@@ -109,30 +120,106 @@ class BackupWindow:
         finally:
             self.poll_timer = self.root.after(150, self.poll)
 
-    def finish(self, text: str):
-        """功能名：回收当前操作。适用条件：已取消或收到最终结果。
-        子功能：解除关闭保护，保留可读状态。不适用条件：不更改原工作台地址。
+    def cleanup_dialog(self, area) -> bool:
+        """功能名：报告未清理的临时副本。适用条件：异常中断或本次未能移除。
+        子功能：给出准确位置，可点选再次清理或暂时保留。不适用条件：不删除无法确认归属的目录。
         """
-        if self.preview is not None:
-            self.preview.close()
-            self.preview = None
-        self.app.notice.configure(text=text)
-        self.created.clear()
-        self.valid = None
-        self.guard.release()
+        text = "这里可能还留有一份明文临时资料。只会尝试移除本次副本，已启用的资料、备份和恢复文件都会保留。"
+        while True:
+            answer = self.dialog("检查上次留下的临时资料", text, prompt=str(area), action="重试清理",
+                                 cancel="稍后处理", options=("查看位置",))
+            if answer == "查看位置":
+                self.dialog("暂存位置", "这是本机核验用的临时目录。", prompt=str(area), cancel="返回")
+            elif answer is True:
+                try:
+                    backup_scratch.retry(area)
+                    return True
+                except backup_scratch.Residue:
+                    text = ("清理未完成。文件可能还在使用，或已经无法确认归属。请先关闭占用文件的窗口。"
+                            "为保留你的资料，不会强制删除。")
+            else:
+                return False
+
+    def check_leftovers(self):
+        """功能名：在下次启动时核对暂存区。适用条件：本机窗口已构建。
+        子功能：提示本机中断的副本，持有人决定是否重试。不适用条件：不自动删除、不干扰其他运行中的备份。
+        """
+        self.check_timer = None
+        if not self.guard.acquire(blocking=False):
+            self.check_timer = self.root.after(900, self.check_leftovers)
+            return
+        try:
+            for area in backup_scratch.abandoned():
+                if not self.cleanup_dialog(area):
+                    self.app.notice.configure(text="暂存资料尚未移除。下次启动时可以重试。")
+                    return
+                self.app.notice.configure(text="已移除确认属于本次的临时副本。")
+        except (OSError, ValueError, RuntimeError):
+            self.app.notice.configure(text="暂时无法核对临时资料，请保留原件并稍后重试。")
+        finally:
+            self.guard.release()
+
+    def finish(self, text: str, *, leftover=None) -> bool:
+        """功能名：回收当前操作。适用条件：已取消或收到最终结果。
+        子功能：确认暂存移除结果，即使失败也允许重新点选。不适用条件：不更改原工作台地址。
+        """
+        try:
+            if self.preview is not None:
+                preview, self.preview = self.preview, None
+                try:
+                    preview.close()
+                except backup_scratch.Residue as exc:
+                    leftover = exc.area
+            if leftover is not None and not self.cleanup_dialog(leftover):
+                self.app.notice.configure(text="本次临时副本未能移除。下次启动时可以重试。")
+                return False
+            self.app.notice.configure(text=text)
+            return True
+        finally:
+            self.created.clear()
+            self.valid = self.operation = None
+            self.guard.release()
 
     def failed(self, exc: Exception):
         """功能名：报告失败。适用条件：本机选择或处理失败。
-        子功能：保留旧库和旧备份，提示重新选择。不适用条件：不自动重试。
+        子功能：给出对应检查结果、换件或重试入口。不适用条件：不自动改写已选择的任何文件。
         """
         from tkinter import messagebox
+        import webbrowser
+        if not self.guard.locked():
+            return
         text = message(exc)
         detail = "正在使用的资料没有被替换。"
         if self.created:
             detail += "\n本次已写入以下位置，尚未完成核验。请单独保管恢复文件，保留旧备份，换新文件名重试。\n"
             detail += "\n".join(map(str, self.created))
-        messagebox.showerror("备份与恢复", text, detail=detail, parent=self.root)
-        self.finish(text)
+        operation = self.operation
+        restoring = operation is not None and operation[0] == "restore_file"
+        if isinstance(exc, backup_scratch.Residue):
+            messagebox.showwarning("临时资料未清理", text, detail=detail, parent=self.root)
+            self.finish(text, leftover=exc.area)
+            return
+        options = ["查看检查结果"]
+        if str(exc) in ("backup_format", "newer_instance", "backup_component"):
+            options.append("查看更新")
+        retry = "换一份备份" if restoring else "换位置重试"
+        if str(exc) in ("LOCK_BUSY", "LOCK_UNAVAILABLE", "history_changed", "backup_space", "stop_writers"):
+            retry = "重试"
+        while True:
+            answer = self.dialog("恢复未完成" if restoring else "备份未完成", text + "\n" + detail,
+                                 action=retry if operation else None, options=options, cancel="返回")
+            if answer == "查看检查结果":
+                self.dialog("检查结果", "已停止本次操作。", prompt=text + "\n" + detail, cancel="返回")
+            elif answer == "查看更新":
+                try:
+                    if not webbrowser.open("https://github.com/FuRongJun-1999/dsh-lingshu-memory/releases/latest", new=2):
+                        raise OSError()
+                except (OSError, webbrowser.Error):
+                    messagebox.showwarning("查看更新", "无法打开更新页面。请稍后重试。", parent=self.root)
+            else:
+                break
+        if self.finish(text) and answer is True and operation is not None:
+            self.request(*operation)
 
     def choose(self, action, directory, store, valid):
         """功能名：用本机对话框确认目标。适用条件：管理页的加密导出请求。
@@ -140,6 +227,7 @@ class BackupWindow:
         """
         from tkinter import filedialog, messagebox
 
+        self.operation = (action, directory, store, valid)
         if action == "restore_file":
             self.restore(directory, store, valid)
             return
@@ -241,7 +329,7 @@ class BackupWindow:
         """
         if self.guard.acquire(blocking=False):
             try:
-                self.restore(None, None, lambda: self.app.service.server is None)
+                self.choose("restore_file", None, None, lambda: self.app.service.server is None)
             except Exception as exc:
                 self.failed(exc)
 
@@ -272,7 +360,7 @@ class BackupWindow:
             messagebox.showerror("已恢复的记忆", ERRORS["backup_entry"], parent=self.root)
             return None
 
-    def dialog(self, title, text, *, action=None, cancel="取消", rows=(), prompt="", inspect_rows=None):
+    def dialog(self, title, text, *, action=None, cancel="取消", rows=(), prompt="", inspect_rows=None, options=()):
         """功能名：原生只读核验或选择。适用条件：仅在本机显示路径、人格原文和用户主动查看的内容。
         子功能：支持滚动和键盘，只有明确按键才确认。关闭等同取消。不适用条件：不渲染富文本或执行外来指令。
         """
@@ -321,6 +409,15 @@ class BackupWindow:
 
         actions = tk.Frame(view, bg="white")
         actions.pack(fill="x", pady=(10, 0))
+        def extra(choice):
+            """功能名：记录非确认操作。适用条件：只读检查结果和下一步。
+            子功能：关闭当前窗口后返回按钮名称。不适用条件：不触发确认启用。
+            """
+            result.append(choice)
+            view.destroy()
+
+        for option in options:
+            self.app.button(actions, option, lambda title=option: extra(title)).pack(side="left", padx=3)
         if inspect_rows is not None:
             def inspect():
                 """功能名：查看隔离副本的当前原件。适用条件：持有人主动点选查看。
@@ -391,8 +488,9 @@ class BackupWindow:
         summary = (
             f"{local} · {info['name']} · 编号尾号 {info['owner'][-6:]}\n"
             f"现行 {info['active']} 条 · 含可见历史共 {info['versions']} 版 · 待批 {info['pending']} 条 · "
-            f"联系人 {info['people']} 位\n原权限为{label} · {'记忆已暂停' if info['paused'] else '记忆未暂停'}\n"
-            f"已核对可见目录中 {info['checked']} 条的原件来源。这里只验证内容一致，不能保证来源可信。\n\n{target}\n"
+            f"联系人 {info['people']} 位 · 关系 {info['relations']} 条\n原权限为{label} · {'记忆已暂停' if info['paused'] else '记忆未暂停'}\n"
+            f"已核对可见来源 {info['checked']} 条，按编号和正文抽查 {info['sampled']} 条。"
+            f"核对一致不能保证来源可信。\n\n{target}\n"
             "请核对下方人格原文。启用后，你下一次主动连接的助手会使用这份人格。"
         )
         action = None if preview.shared else "启用此人格"
@@ -417,9 +515,17 @@ class BackupWindow:
         子功能：保留助手连接和现有工作台，告知如何点开新实例。不适用条件：不切换当前连接或权限。
         """
         from tkinter import messagebox
-        self.finish("已启用独立副本。没有连接助手。")
+        warning = self.preview.sync_warning
+        cleaned = self.finish("已启用独立副本。没有连接助手。")
         if self.app.service.server is None:
             self.app.menu()
+        if warning or not cleaned:
+            detail = ("系统未确认写盘完成。请保留备份，重开后点「已恢复的记忆」核对。\n" if warning else "")
+            if not cleaned:
+                detail += "暂存区还有资料，下次启动时可以重新清理。\n"
+            messagebox.showwarning("请复核恢复结果", "已启用独立副本，人类批准。没有连接助手。", parent=self.root,
+                                   detail=detail + f"明文工作库　{path}")
+            return
         messagebox.showinfo("恢复完成", "已在独立目录启用，人类批准。", parent=self.root,
                             detail=f"明文工作库　{path}\n原加密备份仍在。旧会话和旧授权已失效。"
                                    "原有工作台与连接没有改变。\n在启动页点「已恢复的记忆」，需要时再点连接助手。")

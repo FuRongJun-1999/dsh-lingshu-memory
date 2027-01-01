@@ -11,7 +11,7 @@ from threading import Thread
 
 from .adapters.release import VERSION, build_label
 from .studio.backup_window import BackupWindow
-from .adapters import quick_upgrade, renewal, transition
+from .adapters import backup_places, quick_upgrade, renewal, transition
 from .adapters.connection import default_home
 from .adapters.instance import open_instance
 from .adapters.startup import storage_hint
@@ -409,6 +409,10 @@ class Launcher:
             else:
                 target = Path(folder) if folder else default_home()
                 detail = f"{'工作台启动时的资料库' if folder else '独立默认实例'}\n{target}"
+            if not folder:
+                recovered = backup_places.restored()
+                if recovered:
+                    detail += "\n\n经你确认启用的独立记忆（明文）\n" + "\n".join(str(item["root"]) for item in recovered)
             messagebox.showinfo(TITLE, "资料文件能直接读取", detail=detail +
                                 "\n正文、标题、索引、待审批及恢复副本均可能包含私人内容。"
                                 "切换人格后，请在「人格管理 → 备份与恢复」查看当前路径。外部同步情况未核实。",
@@ -946,8 +950,16 @@ class Launcher:
                 self.notice.configure(text=_message(exc), fg=RED)
                 return
         self.practice = mode == "practice"
+        registered = True
+        if manual_open or mode == "new_instance":
+            try:
+                backup_places.remember(self.service.server.session.store)
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+                registered = False
         self.running(folder)
         self.browse()
+        if not registered:
+            self.notice.configure(text="这个自选位置未能登记。核对备份时请从当前工作台进入。", fg=RED)
 
     def running(self, folder):
         """功能名：显示当前服务和结束入口。适用条件：已取得本机首页地址。

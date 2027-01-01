@@ -9,11 +9,11 @@ import os
 from pathlib import Path
 from secrets import token_hex
 import sqlite3
-from tempfile import TemporaryDirectory, TemporaryFile
+from tempfile import TemporaryFile
 from time import monotonic
 
 from . import backup_package as package, backup_places as places, backup_seal as seal
-from . import persona_inherit, renewal_data, transition
+from . import backup_scratch as staging, persona_inherit, renewal_data, transition
 from .activity import ActivityStore
 from .durability import ExclusiveFileLock, check_directory, fsync_dir
 from .instance_data import catalog, open_clean
@@ -26,14 +26,14 @@ from ..kernel.ledger import digest
 from ..kernel.model import check
 
 
-def source(path: Path, limit=seal.MAX_ARCHIVE) -> tuple:
+def source(path: Path, limit=seal.MAX_ARCHIVE, *, full=True) -> tuple:
     """功能名：标记已选择的文件。适用条件：核验前和确认启用前后。
     子功能：绑定文件实体、长度和完整印记。不适用条件：结果仅在内存中复核，不是外部签名。
     """
     with seal.reader(path, limit) as stream:
         info = os.fstat(stream.fileno())
         return (str(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
-                hashlib.file_digest(stream, "sha256").digest())
+                hashlib.file_digest(stream, "sha256").digest() if full else None)
 
 
 def database(folder: Path) -> None:
@@ -50,6 +50,9 @@ def database(folder: Path) -> None:
         entries = package.tables(db, exporting=False)
         check(db.execute("PRAGMA integrity_check(1)").fetchall() == [("ok",)], "backup_invalid")
         check(db.execute("PRAGMA foreign_key_check").fetchone() is None, "backup_invalid")
+        for ident, job in db.execute("SELECT c.id,j.id FROM conversations c LEFT JOIN jobs j ON j.id=c.job"):
+            raw = ident.removeprefix("revoked.") if type(ident) is str else ""
+            check(job is not None and len(raw) == 64 and all(c in "0123456789abcdef" for c in raw), "backup_invalid")
         if "host_chats" in entries:
             check(not db.execute("SELECT 1 FROM host_chats WHERE salt IS NOT x'' LIMIT 1").fetchone(), "backup_invalid")
             check(not db.execute("SELECT 1 FROM host_chats h WHERE NOT EXISTS(SELECT 1 FROM conversations c "
@@ -84,21 +87,7 @@ def examine(folder: Path, data: dict, owner_for) -> dict:
     with catalog(store) as db:
         book = Versions.read(db)
         check(all(item == identity for series, item in book.history if series == "persona"), "backup_invalid")
-    # 使用持有人已经可查的现行原件目录，按版本和来源编号核对，不将相似结果当成命中。
-    directory = owner.restore_directory("records")
-    checked = 0
-    for item in directory["items"]:
-        key = item["edition"]
-        note = view.live.get(key)
-        check(note is not None and item["source"] == note.source, "backup_invalid")
-        if note.part in enabled:
-            checked += 1
-    contacts = []
-    if "contacts" in enabled:
-        contacts = owner.restore_directory("people")["items"]
-        for person in contacts:
-            if person.get("automatic"):
-                check(person["edition"] in view.live, "backup_invalid")
+    checked, sampled, people, relations = owner.restore_queries(view, book, enabled)
     current = [(r["title"], view.live[r["id"]].body, r["review_only"]) for r in actual["records"]]
     edition_count = len(view.history)
     submitted = {change.note.id for batch in store.read().commits for change in batch.changes if change.note}
@@ -107,7 +96,7 @@ def examine(folder: Path, data: dict, owner_for) -> dict:
     return dict(owner=identity, profile=profile, name=suggested(profile["prompt"]), mode=actual["mode"],
                 paused=paused, enabled=enabled, active=len(current), versions=edition_count,
                 revisions=sum(len(chain) for chain in book.history.values()), pending=len(actual["pending"]),
-                people=len(contacts), checked=checked, records=current)
+                people=people, relations=relations, checked=checked, sampled=sampled, records=current)
 
 
 def reset_access(store, info: dict, owner_for) -> None:
@@ -143,13 +132,21 @@ class Preview:
         self.owner_for = owner_for
         self.path, self.recovery = path, recovery
         self.directory, self.store = directory, store
-        self.tmp = TemporaryDirectory(prefix="review-", dir=package.scratch())
-        self.area = Path(self.tmp.name)
-        (self.area / ".lingshu-checking").touch(mode=0o600, exist_ok=False)
+        self.chosen = self.selection()
+        self.tmp = staging.Staging("review")
+        self.area = self.tmp.path
         self.holder = self.area / "verified"
         self.ready = False
+        self.sync_warning = False
         self.info = {}
         self.used = False
+
+    def selection(self):
+        """功能名：绑定用户选中的文件。适用条件：点选后至确认解开之前。
+        子功能：不解密也不阻塞界面读取正文，开始核验后再取得完整摘要。不适用条件：不代替完整性核对。
+        """
+        return (source(self.path, full=False),
+                source(self.recovery, seal.MAX_KEY, full=False) if self.recovery else None)
 
     def inputs(self):
         """功能名：绑定文件选择与工作范围。适用条件：同一窗口的确认流程。
@@ -163,7 +160,10 @@ class Preview:
         子功能：完整解密、重开核查、判断是否可启用、绑定一次预览。不适用条件：不在原位置恢复或静默启用。
         """
         check(not self.used and not self.ready, "stale_snapshot")
+        self.tmp.verify()
+        check(self.selection() == self.chosen, "history_changed")
         self.origin = self.inputs()
+        staging.capacity(self.area, 2 * self.origin[0][3] + 1024**2)
         kind = "portable" if self.recovery else "account"
         self.holder.mkdir(mode=0o700)
         self.slot = token_hex(16)
@@ -172,6 +172,8 @@ class Preview:
             with TemporaryFile(dir=self.area) as plain:
                 seal.unseal(self.path, plain, self.recovery)
                 manifest = package.unpack(plain, kind, self.copy)
+            self.tmp.verify()
+            self.files = sorted(manifest["files"])
             self.info = examine(self.copy, manifest, self.owner_for)
             owner = self.info["owner"]
             self.when = manifest["at"]
@@ -182,6 +184,7 @@ class Preview:
             check(self.origin == self.inputs(), "history_changed")
         except (KeyError, IndexError, TypeError, RecursionError, sqlite3.Error, OverflowError, UnicodeError):
             raise Rejected("backup_invalid") from None
+        self.intact()
         self.until = monotonic() + 600
         self.binding = self.bound()
         self.ready = True
@@ -191,7 +194,27 @@ class Preview:
         """功能名：绑定持有人所见内容。适用条件：解密后到确认前。
         子功能：固定人格、时间、预览字段和两处位置。不适用条件：不通过名称断定同一个人。
         """
-        return digest([self.info, self.when, self.shared, str(self.destination), str(self.copy), self.stamp])
+        return digest([self.info, self.when, self.shared, str(self.destination), str(self.copy), self.stamp,
+                       str(self.target), str(self.area), str(self.holder), self.slot, self.files])
+
+    def intact(self):
+        """功能名：核对本次登记的全部文件。适用条件：完成试恢复和准备启用。
+        子功能：排除额外文件、改变的目录、链接、意外临时项及附加导航。不适用条件：不更改隔离副本。
+        """
+        self.tmp.verify()
+        check(self.holder == self.tmp.path / "verified" and self.copy == self.holder / self.slot
+              and self.destination == self.target / self.slot, "backup_location")
+        check_directory(self.holder)
+        check(list(self.holder.iterdir()) == [self.copy], "backup_invalid")
+        check_directory(self.copy)
+        expected = set(self.files) | {"journal.lock"}
+        folders = {p.as_posix() for f in expected for p in Path(f).parents if p.parts}
+        for path, directory, _ in staging.entries(self.copy, lambda p, d: len(p.relative_to(self.copy).parts) <= 4):
+            relative = path.relative_to(self.copy).as_posix()
+            remaining = folders if directory else expected
+            check(relative in remaining, "backup_invalid")
+            remaining.remove(relative)
+        check(not expected and not folders, "backup_invalid")
 
     def activate(self):
         """功能名：在独立位置启用。适用条件：持有人已核对人格全文与权限并点选确认。
@@ -201,6 +224,8 @@ class Preview:
         self.used = True
         check(not self.shared, "backup_duplicate")
         check(monotonic() <= self.until and self.binding == self.bound(), "stale_snapshot")
+        self.intact()
+        check((self.target, self.slot) == places.plan(self.info["owner"], self.slot), "backup_location")
         parent = self.target.parent
         directories(parent, create=True)
         with ExclusiveFileLock(parent.parent / "activate.lock"):
@@ -212,12 +237,21 @@ class Preview:
             store = open_clean(self.copy)
             check(store.scope.owner == ident, "backup_invalid")
             reset_access(store, self.info, self.owner_for)
+            self.intact()
+            final = renewal_data.stamp(self.copy)
             transition._write(self.holder / "entry.json", dict(owner=ident, slot=self.slot,
                               name=self.info["name"], at=moment()))
             check(self.origin == self.inputs() and monotonic() <= self.until, "history_changed")
+            self.tmp.verify()
+            check(not places.existing(ident, self.directory, self.store), "backup_duplicate")
+            check(final == renewal_data.stamp(self.copy), "history_changed")
             check(not os.path.lexists(self.target), "backup_exists")
-            self.holder.rename(self.target)
-            fsync_dir(parent)
+            places.register(self.holder, self.target)
+            try:
+                fsync_dir(parent)
+            except OSError:
+                # 移动已经完成，只能保留现状并提示复核，不能伪报未启用或自动重做。
+                self.sync_warning = True
         return self.destination
 
     def close(self):
@@ -226,4 +260,4 @@ class Preview:
         """
         self.used = True
         self.info.clear()
-        self.tmp.cleanup()
+        self.tmp.close()
