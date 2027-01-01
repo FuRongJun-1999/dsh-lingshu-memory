@@ -59,6 +59,106 @@ class TermSearchTests(TestCase):
             with self.subTest(phrase=phrase):
                 self.assertEqual(word_anchored(phrase, docs, AT), anchored(phrase, docs, AT))
 
+    def test_session_ambiguous_context(self):
+        """功能名：排除否定、并列、复合数和非场次词误加分。
+        适用条件：候选本来同分且有相同的活动名。
+        子功能：在问句和材料两侧分别替换上下文，核对整组结果。
+        不适用条件：不判定自由文本的全部语义。
+        """
+        query = "柳台第二场航模赛"
+        for template in ("柳台请不要再查第{}场航模赛", "柳台第{}场航模赛除外",
+                         "柳台第{}场航模赛已取消", "柳台第{}场和四场航模赛",
+                         "柳台第{}场馆航模赛", "柳台第{}场地航模赛",
+                         "柳台第{}场景航模赛", "柳台第十{}场航模赛",
+                         "柳台第{}场至第三场航模赛", "柳台第1{}场航模赛"):
+            for in_query in (True, False):
+                with self.subTest(template=template, in_query=in_query):
+                    phrase = template.format("二") if in_query else query
+                    text = "柳台第{}场航模赛" if in_query else template
+                    docs = tuple(Document(n, "library", "", text.format(n), "", (),
+                                          AT, None, "personal") for n in ("3", "2"))
+                    before = anchored(phrase, docs, AT)
+                    self.assertEqual(len(before), 2)
+                    self.assertEqual(word_anchored(phrase, docs, AT), before)
+
+    def test_session_conflicting_evidence(self):
+        """功能名：核对另一个字段中的取消信息和并列首位的歧义。
+        适用条件：场次分句本身相同，且有足以触发调整的双字。
+        子功能：题名、正文交换，另加与两条记录同分的不同活动。
+        不适用条件：不据排序结果判断活动是否有效。
+        """
+        query = "柳台第二场航模赛"
+        for title in (True, False):
+            with self.subTest(title=title):
+                a = ("柳台第3场航模赛", "照常")
+                b = ("柳台第2场航模赛", "取消")
+                docs = tuple(Document(key, "library", *(row if title else row[::-1]),
+                                      "", (), AT, None, "personal")
+                             for key, row in (("a", a), ("b", b)))
+                before = anchored(query, docs, AT)
+                self.assertEqual(before[0].score, before[1].score)
+                self.assertEqual(word_anchored(query, docs, AT), before)
+        docs = tuple(Document(n, "library", "", f"柳台第{n}场{event}",
+                              "", (), AT, None, "personal")
+                     for n, event in (("2", "木工坊"), ("3", "木工坊"), ("4", "摄影展")))
+        before = anchored(query, docs, AT)
+        self.assertEqual(len(before), 3)
+        self.assertEqual(len({m.score for m in before}), 1)
+        self.assertEqual(word_anchored(query, docs, AT), before)
+
+    def test_session_same_activity(self):
+        """功能名：只在与原首位活动描述一致的场次之间调整。
+        适用条件：原查询对场次使用另一写法。
+        子功能：覆盖不同活动、不同地区、跨分值、分句、全角数字和双向一至九。
+        不适用条件：不推断活动别名，不跨分句认定活动。
+        """
+        query = "柳台第二场航模赛"
+        for other, target in (("柳台第3场航模赛", "柳台第2场木工坊"),
+                              ("柳台第3场航模赛", "云树第2场航模赛"),
+                              ("柳台第3场航模赛", "柳台第2场航模赛预选赛"),
+                              ("柳台第3场木工坊", "柳台第2场摄影展"),
+                              ("柳台，松山第3场", "柳台，松山第2场")):
+            docs = tuple(Document(key, "library", "", text, "", (), AT, None, "personal")
+                         for key, text in (("a", other), ("b", target)))
+            before = anchored(query, docs, AT)
+            self.assertEqual(len(before), 2)
+            self.assertEqual(word_anchored(query, docs, AT), before)
+        docs = tuple(Document(key, "library", "", text, "", (), AT, None, "personal")
+                     for key, text in (("a", "柳台第3场航模赛"),
+                                       ("b", "柳台第2场航模赛，在广场集合")))
+        before = anchored(query, docs, AT)
+        self.assertLess(before[1].score, before[0].score)
+        after = word_anchored(query, docs, AT)
+        self.assertGreater(after[1].score, before[0].score)
+        self.assertLessEqual(after[1].score, before[1].score + 1)
+        # 已经领先或落后超过一分时，两条原分值都应保留。
+        phrase = "柳台第二场青少年航模邀请赛"
+        for leading in (True, False):
+            with self.subTest(leading=leading):
+                other = "柳台第3场青少年航模邀请赛" + ("，在广场集合" if leading else "")
+                target = "柳台第2场青少年航模邀请赛" + ("" if leading else "，" + "景色宜人" * 18)
+                docs = tuple(Document(key, "library", "", text, "", (), AT, None, "personal")
+                             for key, text in (("a", other), ("b", target)))
+                before = anchored(phrase, docs, AT)
+                if leading:
+                    self.assertGreater(before[1].score, before[0].score)
+                else:
+                    self.assertLess(before[1].score + 1, before[0].score)
+                self.assertEqual(word_anchored(phrase, docs, AT), before)
+        for n, han in enumerate("一二三四五六七八九", 1):
+            other = "3" if n != 3 else "2"
+            for asked, stored in ((han, str(n)), (str(n), han), (han, chr(0xff10 + n))):
+                with self.subTest(asked=asked, stored=stored):
+                    docs = tuple(Document(key, "library", "", f"柳台第{num}场航模赛，{key}",
+                                          "", (), AT, None, "personal")
+                                 for key, num in (("a", other), ("b", stored)))
+                    phrase = f"柳台第{asked}场航模赛在哪个广场"
+                    before = anchored(phrase, docs, AT)
+                    self.assertEqual(before[0].score, before[1].score)
+                    hits = word_anchored(phrase, docs, AT)
+                    self.assertEqual(hits[0], before[0])
+                    self.assertGreater(hits[1].score, hits[0].score)
+
     def test_terms(self):
         """功能名：核对分字与相邻双字。
         适用条件：输入含全角字母、大小写折叠、标点和重复字。

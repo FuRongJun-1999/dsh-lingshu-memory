@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterable
-from math import log1p
+from math import inf, log1p, nextafter
 
 from ..kernel.parts import Document, Match
 from .matching import clean, lexical, names_of
@@ -132,37 +132,69 @@ def anchored(phrase, docs, at):
 
 _WORD = re.compile("[a-z0-9]+")
 _SESSION = re.compile(r"第[一二三四五六七八九1-9]场")
+_NUMBERED = re.compile(r"[\d零一二三四五六七八九十两百千]场")
 _ALTERNATE = str.maketrans("一二三四五六七八九123456789", "123456789一二三四五六七八九")
-_EXCLUDED = re.compile(r"(?:不[是要含查看去]?|非|除了?|跳过|排除|取消)\s*第")
+_EXCLUDED = re.compile(r"不|非|除|别看|跳过|取消|作废|场[馆地景所]")
+_CLAUSE = re.compile(r"[,。.!?;，！？；\n]")
+
+
+def _session_context(doc: Document) -> tuple[bool, str, str] | None:
+    """功能名：提取可比较的场次分句。
+    适用条件：题名与正文合计只有一个序数和一个带数字的场次。
+    子功能：区分题名与正文，规范化数字所在分句，分开活动文字和场次。
+    不适用条件：跳过常见否定、并列、复合数字和场馆等词。
+    """
+    if doc.title.count("第") + doc.body.count("第") != 1:
+        return None
+    title = "第" in doc.title
+    field = doc.title if title else doc.body
+    if (_EXCLUDED.search(doc.title) or _EXCLUDED.search(doc.body)
+            or len(_NUMBERED.findall(doc.title)) + len(_NUMBERED.findall(doc.body)) != 1):
+        return None
+    clause = clean(next(s for s in _CLAUSE.split(field) if "第" in s))
+    found = _SESSION.search(clause)
+    if not found:
+        return None
+    return title, _SESSION.sub(" ", clause), found.group()
 
 
 def _session_bonus(
     phrase: str, docs: Iterable[Document], matches: tuple[Match, ...]
 ) -> tuple[Match, ...]:
-    """功能名：在已有候选内补认同一场次的另一种数字写法。
-    适用条件：查询只有一个明确的第 1 至 9 场，另有双字线索。
-    子功能：同一字段须含另一写法及场次之外的双字，保留精确题名与候选标志。
-    不适用条件：不扩充候选，不处理多重序数、复合数字和常见的排除说法。
+    """功能名：在同一活动的多个场次中优先匹配另一种数字写法。
+    适用条件：单一场次一至九，原首位候选指向同一活动的其他场次。
+    子功能：核对同字段的活动分句及双字线索，最多补一分，保留候选标志。
+    不适用条件：不扩大候选，不处理精确题名、首位活动有歧义或常见排除说法。
     """
+    phrase = clean(phrase)
     session = _SESSION.search(phrase)
-    if not session or phrase.count("第") != 1 or _EXCLUDED.search(phrase):
+    if (not session or phrase.count("第") != 1 or len(_NUMBERED.findall(phrase)) != 1
+            or _EXCLUDED.search(phrase)):
         return matches
     topic = {t for t in terms(_SESSION.sub(" ", phrase)) if len(t) == 2}
-    if not topic:
+    best = max(m.score for m in matches)
+    if not topic or best >= 1000000:
         return matches
     alternate = session.group().translate(_ALTERNATE)
-    eligible = {m.id for m in matches if m.score < 1000000}
-    same = set()
-    for doc in docs:
-        if doc.id not in eligible or doc.title.count("第") + doc.body.count("第") != 1:
-            continue
-        for field in (doc.title, doc.body):
-            if alternate in field and not _EXCLUDED.search(field):
-                text = clean(field.replace(alternate, " "))
-                if any(pair in text for pair in topic):
-                    same.add(doc.id)
+    leaders = {m.id for m in matches if m.score == best}
+    eligible = {m.id for m in matches if m.score + 1 >= best}
+    contexts = {d.id: _session_context(d) for d in docs if d.id in eligible}
+    activity = None
+    for key in leaders:
+        part = contexts.get(key)
+        if not part or part[2] == session.group():
+            return matches
+        if activity is not None and part[:2] != activity:
+            return matches
+        activity = part[:2]
+    if not activity or not any(pair in activity[1] for pair in topic):
+        return matches
+    target = (*activity, alternate)
+    if all(contexts[key] == target for key in leaders):
+        return matches
     return tuple(
-        Match(m.id, m.score + 1, m.candidate_only) if m.id in same else m for m in matches
+        Match(m.id, min(m.score + 1, nextafter(best, inf)), m.candidate_only)
+        if contexts.get(m.id) == target else m for m in matches
     )
 
 
