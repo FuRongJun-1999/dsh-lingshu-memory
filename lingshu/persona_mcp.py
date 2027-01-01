@@ -23,7 +23,7 @@ from lingshu.kernel.model import check
 from lingshu.kernel.ledger import canonical
 from lingshu.persona import Persona
 from lingshu.plugins.work_organize import Dependencies, OPERATIONS
-from lingshu.plugins import association, lookup_check, work_people, work_revision
+from lingshu.plugins import association, lookup_check, portrait_changes, work_people, work_revision
 from lingshu.plugins.work_tasks import STATES, TEXT as TASK_TEXT
 
 SPAN = {"type": "string", "minLength": 1, "maxLength": 16000}
@@ -236,7 +236,7 @@ def description(name: str, required: list[str], *, managed=False) -> str:
         text += (" 直接存原话即可自动整理联系人、经历与明示关系。不要求用户手动建卡。可选 participants 仅传有依据的人名与角色。不得把同名、猜测或共同出现当作同一人或双方关系。"
                  "记资料用 part=person_info，经历用 experience 并传 role。均传 person 卡号、topic、origin、basis。"
                  "推断另传 statement，明确冲突传 conflicts 关联号。关系用 part=relation、left、right 两个卡号、label、origin、basis。")
-        text += " 可传主事项 matter 和关联事项编号 related。新建事项用 part=matter 和 name，可传 parent 上级编号、aliases 别名。同名分建用 separate=true。"
+        text += " 为自动整理的联系人补充以上三类内容时沿用依据原件的事项，不传 matter 或 related。普通记忆可传主事项 matter 和关联事项编号 related。新建事项用 part=matter 和 name，可传 parent 上级编号、aliases 别名。同名分建用 separate=true。"
     elif name == "recall":
         text += (" 用户明确要逐项查时，用 query 传本次查找问题，或用 check_for 指明 subjects 与 topic。"
                  "保持原范围和条数，跳过要求优先。lookup 给出原件线索和缺项，已补查一次就停止，仍缺时说明暂未查到。"
@@ -324,6 +324,11 @@ def argument_error(name: str, args: dict, form: dict) -> dict:
         hint += ("查正文请用 query，可配 channel、matter、author、include_archived 和 cross。"
                  "查记录目录请用 kind=records，可加 query、target 或 matter。descendants 需要指定 matter。"
                  "正文和目录可加 limit 或 budget。查历史请用 kind=history 和 target。自动联想只传 kind=associate 和 cue。")
+    if (name == "remember" and args.get("part") in work_people.PARTS
+            and {"matter", "related"} & args.keys()
+            and any(isinstance(args.get(k), str) and args[k].startswith(portrait_changes.PREFIXES)
+                    for k in ("person", "left", "right"))):
+        hint += "自动整理的联系人沿用依据原件的事项。请核对 basis，归属符合原意时再省略 matter 和 related。"
     if card_fields and args.get("part") not in ("person","matter"):
         hint += "人物卡须用 part=person 和 name，不能当作普通联系人记录。"
     if args.keys() - form["properties"].keys():

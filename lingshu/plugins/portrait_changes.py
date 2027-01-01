@@ -12,6 +12,8 @@ from .work_people import EDITS, ORIGINS, PARTS, RESTORE, WITHDRAW
 from .work_people_change import Changes, COMMON, NEW
 
 PREFIXES = ("auto.", "piece.", "link.", "detail.")
+# 自动整理的条目沿用依据原件的事项，不能接受无效的单独归置。
+ATTACH_FIELDS = NEW - {"matter", "related"}
 
 
 def handles(book, data):
@@ -324,9 +326,7 @@ class Adjustment(Changes):
         if op in ("person_info", "experience"):
             check(
                 data.keys()
-                <= NEW
-                | {"person", "topic", "statement", "commitment", "role", "conflicts"}
-                and "related" not in data,
+                <= ATTACH_FIELDS | {"person", "topic", "statement", "commitment", "role", "conflicts"},
                 "arguments",
             )
             card = self.subject(data.get("person"))
@@ -372,8 +372,7 @@ class Adjustment(Changes):
             return [card.id], vals, refs
         if op == "relation":
             check(
-                data.keys() <= NEW | {"left", "right", "label", "symmetric"}
-                and "related" not in data,
+                data.keys() <= ATTACH_FIELDS | {"left", "right", "label", "symmetric"},
                 "arguments",
             )
             people = [self.subject(data.get(k)).id for k in ("left", "right")]

@@ -279,11 +279,39 @@ def t3(owner, send):
     assert done["status"] == "saved" and entries("李四", "person_info") == [shared]
     assert source in {r["edition"] for r in send("recall", kind="records")["items"]}
     print("PASS ambiguous person / topic refused, distinct association removed, source kept")
+    check_source_matter(send, source)
     add("请记住徐静，她尚未完成验收。")
     assert entries("徐静", "experience")[0]["state"] != "已完成"
     print(
         "PASS T3 past decade, directional recognition, incomplete, named sources, 3 roles / event, 3 stages, 3 perspectives, dated places, parent, teacher, collaboration ended, subjective excluded"
     )
+
+
+def check_source_matter(send, source):
+    """功能名：核对联系人资料的事项。适用条件：同一助手的两人及共享原件。
+    子功能：三类自动条目都拒绝另指定事项，保留独立资料正常归置。不适用条件：不改变依据或跨会话授权。
+    """
+    a, b = [send("recall", kind="people", query=n)["items"][0]["id"] for n in ("张三", "李四")]
+    for fields in (
+        dict(part="person_info", person=a, topic="分工", statement="负责装裱"),
+        dict(part="experience", person=a, role="联络员", statement="负责对接场地"),
+        dict(part="relation", left=a, right=b, label="搭档", symmetric=True),
+    ):
+        payload = dict(fields, origin="observed", basis=[source])
+        refused = send("remember", **payload, matter="另一个事项")
+        assert refused.get("reason") == "arguments" and "依据原件" in refused["hint"], refused
+        done = send("remember", **payload)
+        assert done["status"] == "saved", done
+        entries = send("recall", kind="people", target=a)["items"][0]["entries"]
+        (row,) = [r for r in entries if r["id"] == done["entry_id"]]
+        assert "星河" in row["path"] and "另一个事项" not in row["path"]
+    person = send("remember", part="person", name="沈青", caption="修复师")["person_id"]
+    manual = send("remember", part="person_info", person=person, topic="包装", statement="已联络",
+                  origin="observed", basis=[source], matter="专项说明")
+    entries = send("recall", kind="people", target=person)["items"][0]["entries"]
+    (row,) = [r for r in entries if r["id"] == manual["entry_id"]]
+    assert "专项说明" in row["path"]
+    print("PASS automatic contact sources retained, native entry supports explicit placement")
 
 
 def t4(owner, send):
