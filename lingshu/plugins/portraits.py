@@ -11,7 +11,6 @@ from .contact_records import NETWORK_KINDS, person_codes
 from .portrait_names import (
     ALIAS,
     DISTINCT,
-    DROP,
     KIN,
     UNCERTAIN,
     Mention,
@@ -20,6 +19,8 @@ from .portrait_names import (
     narrative,
     family_aliases,
     namesakes,
+    supplement,
+    supported_role,
 )
 from .work_sharing import secondary
 from .portrait_projection import Journal, token
@@ -97,17 +98,17 @@ def papers(d, scanner=None, eligible=None):
         scope = route.sid if route.area == "session" else ""
         hints = d.book.get("contact_hints", n.id) or {}
         names = scanner(n) if scanner else find_names(body, n.tags)
-        by_start = {m.start: m for m in names if body[m.start : m.end] == m.name}
-        for label in hints:
-            if label in body and not DROP.search(body):
-                i = body.index(label)
-                by_start[i] = Mention(i, i + len(label), label)
-        if by_start:
+        names = [m for m in names if body[m.start:m.end] == m.name]
+        if hints:
+            names = supplement(body, names, hints)
+            hints = {w: h for w, h in hints.items() if any(m.name == w for m in names)
+                     and ("role" not in h or supported_role(body, names, w, h["role"]))}
+        if names:
             yield Paper(
                 root,
                 n,
                 body,
-                sorted(by_start.values(), key=lambda m: m.start),
+                names,
                 hints,
                 scope,
             )

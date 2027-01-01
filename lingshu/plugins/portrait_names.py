@@ -213,20 +213,82 @@ def find_names(body: str, tags=()) -> list[Mention]:
                 if start <= position < clause.start() + match.end():
                     del spans[position]
             spans[start] = match[0]
-        for tag in tags:
-            name = tag.partition(":")[2].strip()
-            if (
-                tag.startswith(("人物:", "person:"))
-                and name
-                and name in line
-                and len(name) <= 48
-            ):
-                spans[clause.start() + line.index(name)] = name
     result = []
     for start, word in sorted(spans.items()):
         if not result or start >= result[-1].end:
             result.append(Mention(start, start + len(word), word))
+    if tags:
+        labels = [tag.partition(":")[2].strip() for tag in tags if tag.startswith(("人物:", "person:"))]
+        return supplement(narrative(body), result, labels)
     return result
+
+
+# 分工只能属于原句中明确参与的人，不把否定或传闻当成实际行为。
+BOUNDARY = re.compile(LAST + r"|(?=建卡|建档|未|并未|别|并不|没|亲口|共同|的|接手|交给|到场|旁观)")
+NEGATIVE = re.compile(r"并未|并不|拒绝|尚未|不会|未曾|从未|不曾|取消|没[有能]?|不[再是应需]?|未(?!来)|别|勿")
+
+
+def supplement(body, mentions, labels):
+    """功能名：核对附带称呼的完整位置。适用条件：原件中的标签、可选参与者及已确认称呼。
+    子功能：保留正文已辨认的区间，再为未覆盖的位置核对汉字和外文边界。不适用条件：不许短名截断原文或补入未提到的人。
+    """
+    result = list(mentions)
+    occupied = {p for m in mentions for p in range(m.start, m.end)}
+    for word in sorted(set(labels), key=lambda w: (-len(w), w)):
+        if not 1 < len(word) <= 48 or not allowed(word):
+            continue
+        for hit in re.finditer(re.escape(word), body):
+            a, b = hit.span()
+            if any(pos in occupied for pos in range(a, b)):
+                continue
+            left = body[max(0, a - 24):a]
+            if not (NEXT.search(left) or re.search(
+                r"(?:我的?|的|把|叫[他她]|收到|联系了|见过|[「『‘《]|别名|昵称|叫作|那位|这位|通知|请教)$", left
+            )):
+                continue
+            if not BOUNDARY.match(body, b) and body[b:b + 1] not in ("”", "’", "」", "』", "》"):
+                continue
+            if re.match(r"[a-zA-Z0-9_]", body[b:b + 1]) and word[-1].isascii():
+                continue
+            result.append(Mention(a, b, word))
+            occupied.update(range(a, b))
+    return sorted(result, key=lambda m: m.start)
+
+
+def positions(body, labels):
+    """功能名：按原位置查出参与者。适用条件：分工、经历与原文节选。
+    子功能：始终先辨认全名，允许同一句另有真实短名。不适用条件：不靠子串包含推断出现或共同参与。
+    """
+    return [m for m in supplement(body, find_names(body), labels) if m.name in labels]
+
+
+def supported_role(body, mentions, name, role):
+    """功能名：核对原件中的角色及其主体。适用条件：助手明确附带了分工。
+    子功能：只查同分句的本人动作，支持多人共同分工。不适用条件：不借旁人的动作、猜测或否定作证。
+    """
+    for i, m in enumerate(mentions):
+        if m.name != name:
+            continue
+        before = re.split(r"[。；，,！!？?\n]", body[:m.start])[-1]
+        tail = re.split(r"[。；，,！!？?\n]", body[m.end:], 1)[0]
+        if UNCERTAIN.search(before) or not tail:
+            continue
+        for item in mentions[i + 1:]:
+            if item.start >= m.end + len(tail):
+                break
+            if re.fullmatch(r"(?:和|与|跟|、|及)", body[m.end:item.start]) and re.match(
+                r"(?:一起|一同|共同|都)", body[item.end:]
+            ):
+                continue
+            tail = tail[:item.start - m.end]
+            break
+        index = tail.find(role)
+        if index < 0:
+            continue
+        phrase = tail[:index + len(role)]
+        if not UNCERTAIN.search(phrase) and not NEGATIVE.search(phrase):
+            return True
+    return False
 
 
 def namesakes(body, mentions):
@@ -270,9 +332,9 @@ def identity_cues(body: str, label: str) -> tuple[str, str]:
     子功能：检查显式身份、长期关系、承诺和重要标记。不适用条件：疑问与猜测不能单独确定身份。
     """
     marker, why = "", ""
-    for hit in re.finditer(re.escape(label), body):
-        left = body[max(0, hit.start() - 30) : hit.start()]
-        right = body[hit.end() : hit.end() + 40]
+    for hit in positions(body, (label,)):
+        left = body[max(0, hit.start - 30) : hit.start]
+        right = body[hit.end : hit.end + 40]
         if re.search(r"(?:不用|不要|别)记住.{0,6}$", left):
             continue
         if (

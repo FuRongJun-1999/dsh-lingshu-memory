@@ -14,7 +14,7 @@ from .instance_data import CONTACT_RANGES
 from .persona_read import routes
 from .revisions import Versions
 
-VERSION = "112.4"
+VERSION = "112.5"
 BATCH = 48
 FAILURES = (OSError, ValueError, RuntimeError, sqlite3.Error, LookupError, TypeError, OverflowError)
 

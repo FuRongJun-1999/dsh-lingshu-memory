@@ -35,18 +35,15 @@ def handles(book, data):
 
 def direct_preview(data):
     """功能名：预览原话中的人物。适用条件：批准前。子功能：只列候选和整理条件。不适用条件：不传播待批副本。"""
-    from .portrait_names import find_names, identity_cues, narrative, namesakes
+    from .portrait_names import find_names, identity_cues, narrative, namesakes, supplement
 
     body = data.get("content", "")
     if not isinstance(body, str) or data.get("part") in (*PARTS, "person", "matter"):
         return []
     body = narrative(body, data.get("title"))
-    mentions = find_names(body)
+    mentions = supplement(body, find_names(body), (h["name"] for h in data.get("participants", ())))
     repeated = namesakes(body, mentions)
-    names = dict.fromkeys(
-        [m.name for m in mentions]
-        + [h["name"] for h in data.get("participants", ()) if h["name"] in body]
-    )
+    names = dict.fromkeys(m.name for m in mentions)
     if not names:
         return []
     labels = []
@@ -472,7 +469,7 @@ def hints(d, data):
     子功能：逐字核对、校验现有编号及同一分句的角色。不适用条件：不从附注创造姓名、经验或关系。
     """
     import re
-    from .portrait_names import DROP, UNCERTAIN, allowed
+    from .portrait_names import DROP, allowed, find_names, narrative, supplement, supported_role
 
     rows = data["participants"]
     body = data.get("content")
@@ -485,6 +482,8 @@ def hints(d, data):
     )
     out = {}
     lookup = None
+    body = narrative(body, data.get("title"))
+    checked = set()
     for row in rows:
         check(
             type(row) is dict and {"name"} <= row.keys() <= {"name", "person", "role"},
@@ -496,25 +495,28 @@ def hints(d, data):
             and name == name.strip()
             and name in body
             and allowed(name)
-            and name not in out
+            and name not in checked
             and not re.search(r"[，。；\r\n]", name),
             "contact_hint",
         )
+        checked.add(name)
+        if "role" in row:
+            check(text(row["role"], 24), "contact_hint")
+        if "person" in row:
+            check(key(row["person"]), "contact_hint")
+    mentions = supplement(body, find_names(body), checked)
+    for row in rows:
+        name = row["name"]
+        if not any(m.name == name for m in mentions):
+            check(any(name in m.name for m in mentions), "contact_hint")
+            # 只在完整姓名内出现，舍弃提示，照常保存原件。
+            continue
         details = {}
         if "role" in row:
-            role = row["role"]
-            check(
-                text(role, 24)
-                and any(
-                    name in part and role in part and not UNCERTAIN.search(part)
-                    for part in re.split("[。；，,！!？?\n]", body)
-                ),
-                "contact_hint",
-            )
-            details["role"] = role
+            check(supported_role(body, mentions, name, row["role"]), "contact_hint")
+            details["role"] = row["role"]
         if "person" in row:
             ident = row["person"]
-            check(key(ident), "contact_hint")
             if lookup is None:
                 from .work_people import People
 

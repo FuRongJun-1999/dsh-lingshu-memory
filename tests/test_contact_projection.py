@@ -9,6 +9,7 @@ from unittest.mock import patch
 from lingshu.adapters import portrait_index
 from lingshu.adapters.host_chat import session
 from lingshu.adapters.instance import open_instance
+from lingshu.kernel import Rejected
 from lingshu.persona import Persona
 from lingshu.plugins.portrait_history import phase, past_year
 from lingshu.plugins.portrait_names import find_names
@@ -36,6 +37,31 @@ class ContactProjectionTests(unittest.TestCase):
     def people(self, **kwargs):
         """功能名：按发送范围读取联系人。适用条件：临时实例。子功能：复用服务读取。不适用条件：不读取后台表。"""
         return self.call("recall", kind="people", **kwargs)
+
+    def test_partial_hint_and_real_short_name(self):
+        """功能名：验证短称呼及姓名提示。适用条件：同一句明确两个人。子功能：核对分工、词位与真正短名。不适用条件：不按最长姓名吞掉另一个人。"""
+        for long, short in (("张三丰", "张三"), ("陈小红", "陈小"), ("Anna", "Ann")):
+            sentence = f"我的同事{long}负责设计，我的同事{short}负责校对。"
+            found = find_names(sentence, ("人物:" + short,))
+            self.assertEqual([m.name for m in found], [long, short])
+            self.save(sentence, part="plan", participants=[dict(name=short, role="负责校对")])
+            for name, role in ((long, "负责设计"), (short, "负责校对")):
+                person, = [p for p in self.people()["items"] if p["name"] == name]
+                card, = self.people(target=person["id"])["items"]
+                event, = [r for r in card["entries"] if r["kind"] == "experience"]
+                self.assertEqual(role, event["role"])
+                self.assertEqual(f"我的同事{name}{role}", event["statement"])
+
+    def test_plan_hint_role_requires_evidence(self):
+        """功能名：验证分工证据。适用条件：计划中的否定和多人。子功能：错误提示不入库，原文可单独保存。不适用条件：不强制指定每一位参与人。"""
+        hint = [dict(name="张三", role="负责活动")]
+        for line in ("张三没有负责活动。", "张三请李四负责活动。", "张三不再负责活动。", "可能张三负责活动。"):
+            with self.assertRaisesRegex(Rejected, "contact_hint"):
+                self.call("remember", part="plan", title="月会", content=line, participants=hint)
+        self.assertFalse(self.people()["items"])
+        self.save("我的同事张三丰负责活动。", part="plan", participants=hint)
+        card, = self.people()["items"]
+        self.assertEqual(card["name"], "张三丰")
 
     def test_qualified_role_reaches_name(self):
         """功能名：无名者补充本名。适用条件：明确对应。子功能：保留原编号和称谓。不适用条件：不把招聘职位当成人。"""

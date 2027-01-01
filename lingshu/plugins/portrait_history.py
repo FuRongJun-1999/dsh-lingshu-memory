@@ -7,7 +7,7 @@ from datetime import date, timedelta
 import re
 
 from ..kernel.ledger import digest
-from .portrait_names import UNCERTAIN, KIN, SOCIAL, DROP, SPECULATION
+from .portrait_names import UNCERTAIN, KIN, SOCIAL, DROP, SPECULATION, NEGATIVE, positions, supported_role
 
 # 移植 v0.12.1 reldate 的陈述日锚点、周一周首和相对日算法。保留日期精度，正文不改写。
 DAYS = {
@@ -266,7 +266,7 @@ def pieces(paper):
             if (
                 i
                 and clauses
-                and not any(name in sentence for name in paper.participants)
+                and not positions(sentence, paper.participants)
                 and not DROP.search(sentence)
             ):
                 clauses[-1] += sentence
@@ -276,7 +276,7 @@ def pieces(paper):
     for num, line in enumerate(clauses):
         if not line.strip() or DROP.search(line):
             continue
-        present = {w: k for w, k in paper.participants.items() if w in line}
+        present = {m.name: paper.participants[m.name] for m in positions(line, paper.participants)}
         if (
             not present
             and len(ids) == 1
@@ -298,7 +298,7 @@ def perspective(line, names, person):
     roles = []
     for part in re.split(r"[，,。；;！!\n]", line):
         named = [
-            (part.find(word), word, k) for word, k in names.items() if word in part
+            (m.start, m.name, names[m.name]) for m in positions(part, names)
         ]
         named.sort()
         if (
@@ -317,7 +317,7 @@ def perspective(line, names, person):
                 start + len(word) : named[i + 1][0] if i + 1 < len(named) else None
             ]
             role = ACTIONS.search(tail)
-            if role:
+            if role and not NEGATIVE.search(tail[:role.start()]):
                 roles.append(role[0])
     return "，".join(dict.fromkeys(relevant)), "、".join(dict.fromkeys(roles))
 
@@ -549,6 +549,8 @@ def timeline(index, *, expand=None):
                 continue
             named = next((w for w, i in names.items() if i == k), None)
             hint = paper.hints.get(named, {})
+            if "role" in hint and not supported_role(line, positions(line, names), named, hint["role"]):
+                hint = {}
             item = _item(index, paper, num, "experience", part, day, raw, expand)
             item.update(
                 person=k,

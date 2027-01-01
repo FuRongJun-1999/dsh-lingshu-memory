@@ -13,7 +13,7 @@ from lingshu.persona import Persona
 from lingshu.plugins import portraits
 from lingshu.studio.session import Session
 from scripts.v4_feedback import Checks, tools
-from scripts import v4_i_people
+from scripts import v4_i_contacts, v4_i_people
 from scripts.v4_s_drafts import patch as revise
 
 
@@ -239,7 +239,7 @@ def collaboration(c):
     print("I1.3–7 attribution, scope, dual consent modes, destination and revoked replay")
 
 
-CASES = {"I0": submission, "scope": scope, "collab": collaboration,
+CASES = {"I0": submission, "plans": v4_i_contacts.plans, "scope": scope, "collab": collaboration,
          "undo": v4_i_people.undo, "split": v4_i_people.split, "suspended": v4_i_people.suspended, "relations": v4_i_people.relations}
 
 
@@ -261,10 +261,13 @@ def main():
         with TemporaryDirectory(prefix="ls-i-") as temp:
             root = Path(temp) / "instance"
             owner = Persona(open_instance(root, create=True))
-            with tools(args, root, association=name == 'scope') as send:
+            with tools(args, root, association=name in ('scope', 'plans')) as send:
                 c = Checks(owner, send)
-                CASES[name](c)
+                after = CASES[name](c)
                 print("PASS", name, "DSH" if args.dsh else "Codex", c.calls, "checked calls", flush=True)
+            if name == "plans":
+                with tools(args, root, association=True) as send:
+                    v4_i_contacts.reopened(send, after)
 
 
 if __name__ == "__main__":
