@@ -6,7 +6,7 @@ from dataclasses import asdict
 import unicodedata
 
 from ..kernel.ledger import digest
-from ..kernel.model import check, key, text
+from ..kernel.model import Rejected, check, key, text
 from . import work_sources, work_sharing
 from .contact_records import NETWORK_KINDS, Person, Relation, records
 
@@ -485,15 +485,22 @@ class Directory:
                 check(len(active) <= 99, "matter_ambiguous")
                 reusable = [k for k in active if not aliases or aliases == self.matters[k]["aliases"]]
                 if approval == "options":
-                    self.collaborate(params, matters=reusable)
                     for k in active:
                         self.book.pin("destination", k, digest(self.matters[k]))
                         if k in reusable:
+                            try:
+                                self.collaborate(params, matters=[k])
+                            except Rejected as error:
+                                if str(error) != "collaboration":
+                                    raise
+                                continue
                             detail = " · "+k[-6:] if len(reusable)>1 else ""
                             self.book.choices.append(dict(id=k, label="沿用「"+self.path(k)+"」"+detail))
                     self.book.choices.append(dict(id="separate", label="另建独立事项「"+params["name"]+"」"))
                     self.book.preview.extend(["原申请要新建「"+params["name"]+"」。",
-                                              "已有同名或曾用名相同的事项，请点选最终去向。"])
+                                              "已有同名或曾用名相同的事项，请点选最终去向。"
+                                              if len(self.book.choices) > 1 else
+                                              "原申请不能沿用已有事项。可以另建，或让助手核实后再申请协作。"])
                     return
                 if approval == "separate":
                     same = []
