@@ -13,7 +13,7 @@ from lingshu.persona import Persona
 from lingshu.plugins import portraits
 from lingshu.studio.session import Session
 from scripts.v4_feedback import Checks, tools
-from scripts import v4_i_contacts, v4_i_people
+from scripts import v4_i_contacts, v4_i_events, v4_i_people
 from scripts.v4_s_drafts import patch as revise
 
 
@@ -240,6 +240,7 @@ def collaboration(c):
 
 
 CASES = {"I0": submission, "plans": v4_i_contacts.plans, "names": v4_i_contacts.names, "scope": scope, "collab": collaboration,
+         "events": v4_i_events.events, "ties": v4_i_events.ties,
          "undo": v4_i_people.undo, "split": v4_i_people.split, "suspended": v4_i_people.suspended, "relations": v4_i_people.relations}
 
 

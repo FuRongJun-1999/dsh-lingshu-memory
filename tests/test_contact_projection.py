@@ -38,6 +38,42 @@ class ContactProjectionTests(unittest.TestCase):
         """功能名：按发送范围读取联系人。适用条件：临时实例。子功能：复用服务读取。不适用条件：不读取后台表。"""
         return self.call("recall", kind="people", **kwargs)
 
+    def test_dates_sources_and_completion(self):
+        """功能名：核对发生时间与说话人。适用条件：同一原话中的相邻分句。子功能：保留精确时间、存疑标志和进度。不适用条件：不把未取消当作已取消。"""
+        from types import SimpleNamespace
+        from lingshu.plugins.portrait_history import occurrence
+
+        source = SimpleNamespace(tags=["资料标注日期 2026-13-01"], occurred=datetime.fromisoformat("2026-05-01T00:00:00+08:00"))
+        self.assertEqual(("", "时间未注明"), occurrence(source, "参加会议。"))
+        self.assertEqual("2026-01-01", occurrence(source, "最近张三在2026-01-01完成交付。")[0])
+        self.assertEqual("已完成", phase("会议延期后已完成"))
+        self.assertEqual("已完成", phase("此前计划已完成"))
+        self.assertNotEqual("已取消", phase("会议未取消"))
+        for name, clause, kind in (("张三", "据说，张三喜欢茶", "third_party"),
+                                   ("李四", "李四说，他喜欢茶", "self_report"),
+                                   ("陈明", "可能陈明自述喜欢茶", "self_report")):
+            self.save(f"请记住{name}。{clause}。")
+            person, = self.people(query=name)["items"]
+            content, = self.people(target=person["id"])["items"]
+            fact, = [e for e in content["entries"] if e["kind"] == "person_info"]
+            self.assertEqual(kind, fact["origin"])
+            if name == "陈明":
+                self.assertIn("存疑", fact["check"])
+
+    def test_joint_activity_and_role_boundaries(self):
+        """功能名：检查分工和共同活动。适用条件：本人、另一主体及否定。子功能：保留真正共同经历。不适用条件：不推定第三人的关系。"""
+        from lingshu.plugins.portrait_history import edges, gathering, perspective
+
+        pair = {"张三": "one", "李四": "two"}
+        self.assertFalse(list(edges("张三是李四的朋友的哥哥", pair)))
+        self.assertEqual([("one", "two", "朋友", False, False)], list(edges("张三是李四的朋友", pair)))
+        for phrase in ("未共同参加会议", "疑似共同参加会议", "并未一起开会"):
+            self.assertFalse(gathering("张三和李四" + phrase, pair, {}))
+        self.assertTrue(gathering("张三和李四共同参加书展", pair, {}))
+        text, role = perspective("张三没有负责设计。王五完成了报告。", {"张三": "one"}, "one")
+        self.assertNotIn("报告", text)
+        self.assertFalse(role)
+
     def test_same_label_has_two_positions(self):
         """功能名：一份原件两个人。适用条件：同名且身份不同。子功能：检查归属、编号和分句。不适用条件：不将一份重名材料全部指派给一人。"""
         self.save("我的大学同学张伟喜欢摄影，我的同事张伟在北京工作。")

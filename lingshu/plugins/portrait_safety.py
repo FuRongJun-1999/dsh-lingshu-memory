@@ -65,7 +65,9 @@ def relation_key(left, right, label, symmetric, matter):
     """
     pair = tuple(sorted((left, right))) if symmetric else (left, right)
     kind = normalized(label)
-    scope = matter if kind in ("合作", "协作", "合作伙伴", "同事") else None
+    if kind in ("合作", "合作伙伴"):
+        kind = "协作"
+    scope = matter if kind in ("协作", "同事") else None
     return pair, kind, symmetric, scope
 
 

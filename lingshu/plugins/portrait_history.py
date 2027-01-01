@@ -7,7 +7,10 @@ from datetime import date, timedelta
 import re
 
 from ..kernel.ledger import digest
-from .portrait_names import UNCERTAIN, KIN, SOCIAL, DROP, SPECULATION, NEGATIVE, positions, supported_role
+from .portrait_names import KIN, SOCIAL, DROP, SPECULATION, positions, supported_role, find_names
+from .portrait_statements import (
+    UNCLEAR, HEARSAY, BLOCKED, ANONYMOUS, SWITCH, attributed, affirmative, progress, origin,
+)
 
 # 移植 v0.12.1 reldate 的陈述日锚点、周一周首和相对日算法。保留日期精度，正文不改写。
 DAYS = {
@@ -66,7 +69,7 @@ ACTIONS = re.compile(
     r"(?:负责|担任|承担|负责了|主导|负责的是|提出|决定|反对|认为|主持|协助|同意|完成|承诺|答应|提供|给出|表示|邀请|安排|建议|记录|分享|负责起|批准|执行|参加|参与|带领|解释|反馈|跟进|提交|负责起)[^，,。；;！!\n]{1,36}"
 )
 CLOSE = re.compile(
-    r"(?:结束(?:了)?|终止(?:了)?|停止(?:了)?|不再是|解除(?:了)?)(?:本次|这次|双方的)?(合作伙伴|合作关系|合作|同事|朋友|搭档|师生关系|婚姻|上下级关系)"
+    r"(?:结束(?:了)?|终止(?:了)?|停止(?:了)?|不再是|解除(?:了)?)(?:本次|这次|双方的)?(合作伙伴|合作关系|合作|协作|同事|朋友|搭档|师生关系|婚姻|上下级关系)(?!的)"
 )
 PAIR = re.compile(
     r"(?:一直|正式|已经|现在|曾经)?(?:是|成了|成为了?|结为)(?:一对|多年的?|多年)?("
@@ -101,7 +104,7 @@ INVERSE = {
 SELF = {"speaker.user": "我（原话中的讲述者）", "speaker.ai": "灵枢"}
 
 
-def stated_day(note):
+def marked_day(note):
     """功能名：核对相对表述的锚点。适用条件：只有一个明确资料标注日或原件日期。
     子功能：优先标注的自然日，否则按原记录时钟计算。不适用条件：不以重建当天平移历史。
     """
@@ -115,7 +118,14 @@ def stated_day(note):
             return date.fromisoformat(dates[0])
         except ValueError:
             pass
-    return note.occurred.astimezone().date()
+    return None
+
+
+def stated_day(note):
+    """功能名：取得相对日锚点。适用条件：当前原件的时间表达。
+    子功能：只将合法标注日作为标注，没有时使用原件记载时间。不适用条件：记录时间不等于事件发生时间。
+    """
+    return marked_day(note) or note.occurred.astimezone().date()
 
 
 def past_year(raw):
@@ -142,14 +152,12 @@ def occurrence(note, text):
     """功能名：保留事件发生日期及原话精度。适用条件：单个事件片段。
     子功能：解析完整日期、相对日、相对月份和周，年、月与模糊词不补零日。不适用条件：不猜不合法日期和无锚点的星期。
     """
-    m = DATES.search(text)
-    base = stated_day(note)
-    if not m:
-        return (
-            (base.isoformat(), "资料标注")
-            if any(t.startswith("资料标注日期 ") for t in note.tags)
-            else ("", "时间未注明")
-        )
+    hits = list(DATES.finditer(text))
+    mark = marked_day(note)
+    base = mark or note.occurred.astimezone().date()
+    if not hits:
+        return (mark.isoformat(), "资料标注") if mark else ("", "时间未注明")
+    m = next((hit for hit in hits if len(re.findall(r"\d+", hit[0])) == 3), hits[0])
     raw = m[0]
     try:
         years = past_year(raw)
@@ -205,48 +213,12 @@ def place(text):
     return ""
 
 
-def origin(text, n):
-    """功能名：区分原话、自述、转述和认知。适用条件：单条明确的语句。
-    子功能：标记意见主体，优先保留不确定性。不适用条件：不把猜测升级成确认。
-    """
-    if re.search(
-        r"(?:AI|灵枢|助手)(?:认为|觉得|推断|推测|判断)|我的推断|据此推测", text
-    ):
-        return "inference", "AI 主观认知"
-    if re.search(r"我(?:一直)?(?:认为|觉得|感觉|猜|看来|眼里)|在我看来", text):
-        return "user", "讲述者评价"
-    if (
-        re.search(r"[^我](?:评价|觉得|认为|说他人)|听说|传闻|据说|转述", text)
-        or n.origin == "retold"
-    ):
-        return "third_party", "他人评价或转述"
-    if re.search(r"自述|告诉我|说自己|表示自己|本人说|说[他她]喜欢|我叫", text):
-        return "self_report", "本人自述"
-    if UNCERTAIN.search(text):
-        return "third_party", "存疑线索"
-    return "observed", "原件记载"
-
-
 def phase(text):
-    """功能名：区分计划和实际进展。适用条件：一次事件陈述。
-    子功能：核对否定、取消、变动和完成语气，返回原话支持的状态。不适用条件：不代替正式计划的人工验收。
+    """功能名：核对事件进展。适用条件：一件事有计划、延期、否定或最终结果。
+    子功能：按原话顺序返回最终有效状态。不适用条件：不代替正式计划验收。
     """
-    if re.search(r"不确定|如果|可能|打算取消|是否|不一定", text):
-        return "待核对"
-    if re.search(
-        r"(?:还没(?:有)?|尚未|未能|未|无法|不能|没能|并未|没有)(?:如期)?(?:完成|解决|交付|办完|送达|结清)",
-        text,
-    ):
-        return "未完成"
-    if re.search(
-        r"没(?:有)?(?:取消|完成|延期|答应)|并未|还没|尚未|未能|没有如期|没能",
-        text,
-    ):
-        return "待核对"
-    for state, pattern in STATES:
-        if re.search(pattern, text):
-            return state
-    return "经历记录"
+    steps = progress(text, STATES)
+    return steps[-1] if steps else "经历记录"
 
 
 def pieces(paper):
@@ -268,6 +240,20 @@ def pieces(paper):
         r"(?<=[，,。；;！\n])\s*(?=(?:在)?(?:[12]\d{3}(?:年|[-/])|[前昨明今后]天|后来|去年|今年|第二天|次日|大学期间|小时候))",
         paper.text,
     )
+    dated = []
+    for part in parts:
+        for text in re.split(r"(?<=[，,])", part):
+            if (dated and not dated[-1].rstrip().endswith(("。", "；", "！"))
+                    and (DATES.search(text) or DATES.search(dated[-1]))
+                    and positions(text, paper.participants)
+                    and positions(dated[-1], paper.participants)
+                    and not re.search(r"、|一起|一同|共同|讨论", dated[-1])):
+                dated.append(text)
+            elif dated and dated[-1].endswith(("，", ",")):
+                dated[-1] += text
+            else:
+                dated.append(text)
+    parts = dated
     # 同一原件可以记下几件彼此独立的经历。新句明确另有人物时，不把他们视作同场。
     clauses = []
     for part in parts:
@@ -277,7 +263,9 @@ def pieces(paper):
             if (
                 i
                 and clauses
+                and not find_names(sentence)
                 and not positions(sentence, paper.participants)
+                and not ANONYMOUS.match(SWITCH.sub('', sentence.strip()))
                 and not DROP.search(sentence)
             ):
                 clauses[-1] += sentence
@@ -305,31 +293,13 @@ def perspective(line, names, person):
     """功能名：取得同一件事中此人的分工与片段。适用条件：已经定位参与方。
     子功能：逐个分句核对主语，多人出现时不向前猜测代词。不适用条件：不补入其他人的行为。
     """
-    relevant = []
-    roles = []
-    for part in re.split(r"[，,。；;！!\n]", line):
-        named = [
-            (m.start, m.name, names[m.name]) for m in positions(part, names)
-        ]
-        named.sort()
-        if (
-            not named
-            and len(set(names.values())) == 1
-            and not re.match(r"(?:我|对方|其他|他们|她们|他人)", part)
-        ):
-            if part:
-                relevant.append(part)
-            continue
-        for i, (start, word, ident) in enumerate(named):
-            if ident != person:
-                continue
+    relevant, roles = [], []
+    for part, context, tail in attributed(line, names, person):
+        if part:
             relevant.append(part)
-            tail = part[
-                start + len(word) : named[i + 1][0] if i + 1 < len(named) else None
-            ]
-            role = ACTIONS.search(tail)
-            if role and not NEGATIVE.search(tail[:role.start()]):
-                roles.append(role[0])
+        action = ACTIONS.search(tail)
+        if action and affirmative(tail, action) and not (UNCLEAR.search(context) or HEARSAY.search(context)):
+            roles.append(action[0])
     return "，".join(dict.fromkeys(relevant)), "、".join(dict.fromkeys(roles))
 
 
@@ -337,9 +307,12 @@ def edges(line, names):
     """功能名：识别有依据的关系和变更。适用条件：原话直接说明方向或共同承担某事。
     子功能：分开身份、正式关系、共同经历、单向承认与结束。不适用条件：不从评价、转述、共同出现、否定或计划建立关系。
     """
+    reported = False
     for phrase in re.split(r"[，,。；;！!\n]", line):
+        inherited, reported = reported, bool(re.fullmatch(r"据说|听说|转述|传闻|可能|似乎|有人说|我猜|猜测", phrase))
         if (
-            DROP.search(phrase)
+            inherited or reported or DROP.search(phrase) or BLOCKED.search(phrase)
+            or re.search(r"(?:未|没|不(?:曾|会)|拒绝|并未)(?:一起|共同|结束|停止|终止|解除|合作|确认)", phrase)
             or SPECULATION.search(phrase)
             or re.search(
                 r"认为|觉得|据说|听说|推断|判断|假如|可能|似乎|也许|好像|欣赏|希望|计划|准备|打算|将要|将会|从未|不是|并非|没有|还没|猜|尚未|预计|未曾|转述|想成为|要成为",
@@ -348,7 +321,7 @@ def edges(line, names):
         ):
             continue
         present = sorted(
-            (phrase.find(w), w, k) for w, k in names.items() if w in phrase
+            (m.start, m.name, names[m.name]) for m in positions(phrase, names)
         )
         if not present:
             continue
@@ -431,33 +404,36 @@ def edges(line, names):
         (i, x, a), (j, y, b) = present
         middle = phrase[i + len(x) : j]
         after = phrase[j + len(y) :]
-        direct = re.match("的(" + SOCIAL + ")", after)
+        direct = re.match(r"的(" + SOCIAL + r")(?=$|[ ，,。！!]|了$)", after)
         kin = re.fullmatch(r"的(" + SOCIAL + r")(?:叫|是)", middle)
         if direct and middle in ("是", "成为", "一直是"):
             yield a, b, direct[1], False, False
         elif kin:
             yield b, a, kin[1], False, False
         elif re.fullmatch(r"(?:与|跟|和|、)(?:上次的|上次那位|之前的|那位)?", middle):
-            if end := CLOSE.search(after):
+            if end := CLOSE.search(after) or re.fullmatch(r"(?:的)?(同事|合作伙伴|合作|协作|朋友|搭档)关系(?:已经|已)?(?:结束|终止|解除)了?", after):
                 yield a, b, end[1].removesuffix("关系"), True, True
             elif rel := PAIR.match(after):
                 yield a, b, rel[1], True, False
             elif JOINT.search(after):
                 yield a, b, "协作", True, False
         elif middle in ("称", "承认", "说", "表示", "声称") and (
-            rel := re.match(r"是(?:自己|他|她)的(" + SOCIAL + ")", after)
+            rel := re.match(r"是(?:自己|他|她)的(" + SOCIAL + r")(?=$|[ ，,。！!]|了$)", after)
         ):
             yield b, a, rel[1], False, False
 
 
-def _item(index, paper, num, kind, text, day, raw, expand):
+def _item(index, paper, num, kind, text, day, raw, expand, *, context=None):
     """功能名：生成一条引用原件的视角。适用条件：来源在本次读取内有效。
     子功能：附发生时间、资料时间、来源、事项和编号。不适用条件：不会生成独立原件。
     """
     source = paper.note
     code = "piece." + digest([paper.root, num, kind, text])[:32]
     src = index.people.source(source.id, code == expand)
-    k, label = origin(text, source)
+    k, label = origin(context or text, source)
+    doubt = bool(UNCLEAR.search(context or text))
+    if doubt:
+        label += " · 存疑"
     return dict(
         id=code,
         kind=kind,
@@ -479,7 +455,7 @@ def _item(index, paper, num, kind, text, day, raw, expand):
         commitment=False,
         ended=None,
         sources=[src],
-        check="只作认知参考" if k in ("inference", "third_party") else None,
+        check="说法存疑，请核对原件" if doubt else "只作认知参考" if k in ("inference", "third_party") else None,
     )
 
 
@@ -487,20 +463,20 @@ def gathering(line, names, hints):
     """功能名：核对同一事件的实际参与依据。适用条件：同一段原件出现多位联系人。
     子功能：查明共同活动、同场参会或分别承担的具体分工。不适用条件：同句出现、单方看法、关系声明或转述不构成共同经历。
     """
-    if re.search(
-        r"认为|觉得|推断|据说|听说|似乎|可能|猜测|好像|也许|假如|欣赏|不确定|并未参加|没有参加",
+    if UNCLEAR.search(line) or BLOCKED.search(line) or HEARSAY.search(line) or re.search(
+        r"认为|觉得|推断|假如|欣赏|并未参加|没有参加",
         line,
     ):
         return False
     roles = {
         k
         for word, k in names.items()
-        if hints.get(word, {}).get("role") and hints[word]["role"] in line
+        if hints.get(word, {}).get("role") and supported_role(line, positions(line, names), word, hints[word]["role"])
     }
     if len(roles) > 1:
         return True
     for phrase in re.split(r"[。；;！!\n]", line):
-        mentioned = {value for name, value in names.items() if name in phrase}
+        mentioned = {names[m.name] for m in positions(phrase, names)}
         if len(mentioned) < 2:
             continue
         if JOINT.search(phrase) or re.search(
@@ -539,7 +515,6 @@ def timeline(index, *, expand=None):
         if not members:
             continue
         event = "event." + digest([paper.root, num])[:32]
-        status = phase(line)
         place_name = place(line)
         matter = index.d.placement(paper.root)["matter"]
         key = (matter, paper.note.title, tuple(members))
@@ -562,7 +537,12 @@ def timeline(index, *, expand=None):
             hint = paper.hints.get(named, {})
             if "role" in hint and not supported_role(line, positions(line, names), named, hint["role"]):
                 hint = {}
-            item = _item(index, paper, num, "experience", part, day, raw, expand)
+            fragments = list(attributed(line, names, k))
+            described = "，".join(context for _, context, _ in fragments)
+            final = fragments[-1][1] if fragments else part
+            steps = progress(part, STATES)
+            status = steps[-1] if steps else "经历记录"
+            item = _item(index, paper, num, "experience", part, day, raw, expand, context=described)
             item.update(
                 person=k,
                 event_id=event,
@@ -572,11 +552,13 @@ def timeline(index, *, expand=None):
                 role=hint.get("role") or role or "原文提及",
                 place=place_name,
                 state=status,
-                commitment=status in ("已约定", "已延期", "已取消")
-                or paper.note.kind in ("agreement", "promise", "goal"),
+                stages=steps,
+                commitment=(status == "已约定" or paper.note.kind in ("agreement", "promise", "goal"))
+                and not (BLOCKED.search(final) or UNCLEAR.search(final) or HEARSAY.search(final))
+                and status not in ("已取消", "已完成"),
             )
             if paper.note.kind == "goal":
-                from .work_tasks import Agenda, STATES
+                from .work_tasks import Agenda, STATES as task_states
 
                 task = Agenda(index.d, index.d.view.horizon.valid_at).cards.get(
                     paper.root
@@ -584,20 +566,21 @@ def timeline(index, *, expand=None):
                 if task:
                     item.update(
                         task=paper.root,
-                        state=STATES.get(task["state"], task["state"]),
+                        state=task_states.get(task["state"], task["state"]),
                     )
             if (
                 item["origin"] not in ("inference", "user", "third_party")
                 or item["commitment"]
             ):
                 output[k].append(item)
-            for sample in re.split(r"[，,。；;\n]", part):
+            for sample, context, _ in fragments:
                 if not sample:
                     continue
                 matches = [
                     topic for topic, pattern in TOPICS if re.search(pattern, sample)
+                    and not (topic == "身份与分工" and BLOCKED.search(sample))
                 ]
-                if not matches and origin(sample, paper.note)[0] in (
+                if not matches and origin(context, paper.note)[0] in (
                     "inference",
                     "user",
                     "third_party",
@@ -606,7 +589,7 @@ def timeline(index, *, expand=None):
                     matches = ["认知与评价"]
                 for topic in matches:
                     fact = _item(
-                        index, paper, num, "person_info", sample, day, raw, expand
+                        index, paper, num, "person_info", sample, day, raw, expand, context=context
                     )
                     fact.update(
                         topic=topic, person=k, event_id=event, place=place(sample)
@@ -621,27 +604,23 @@ def timeline(index, *, expand=None):
                 and right not in index.cards
             ):
                 continue
-            pair = tuple(sorted([left, right])) if symmetric else (left, right)
-            bound = matter if label in ("合作", "协作", "合作伙伴", "同事") else None
-            slot = (pair, label, bound)
+            from .portrait_safety import relation_key
+
+            slot = relation_key(left, right, label, symmetric, matter)
             if closed:
-                for key in (
-                    (slot, (pair, "协作", bound), (pair, "合作伙伴", bound))
-                    if label == "合作"
-                    else (slot,)
+                # 归一后的合作仍按方向、双方与事项分开，未命中时只保留原话。
+                if not active.get(slot) or len(active[slot]) != 1 or not any(
+                    source["matter"] == matter for source in active[slot][0]["sources"]
                 ):
-                    for rel in active.pop(key, []):
-                        if all(
-                            source["id"] != paper.note.id for source in rel["sources"]
-                        ):
-                            rel["sources"].append(
-                                index.people.source(paper.note.id, rel["id"] == expand)
-                            )
-                        rel.update(
-                            ended=day or paper.note.occurred.isoformat(),
-                            end_label=raw,
-                            end_source=paper.note.id,
-                        )
+                    continue
+                for rel in active.pop(slot):
+                    if all(source["id"] != paper.note.id for source in rel["sources"]):
+                        rel["sources"].append(index.people.source(paper.note.id, rel["id"] == expand))
+                    rel.update(
+                        ended=day or paper.note.occurred.isoformat(),
+                        end_label=raw,
+                        end_source=paper.note.id,
+                    )
                 continue
             if active.get(slot):
                 current = active[slot][-1]
