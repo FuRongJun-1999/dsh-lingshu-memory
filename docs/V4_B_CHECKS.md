@@ -6,7 +6,7 @@
 
 ### B0.1 B0.2 B0.3 B0.4
 
-- 实现　工程 434b9396 加测试，Windows 1.1.2 构建 9c9d49bf2cc3 和同批 wheel。基线每次使用临时空目录。
+- 实现　工程 434b9396 作对照，实施起点 ff84f626 只多出 #343 的宿主说明。Windows 1.1.2 构建 9c9d49bf2cc3 和同批 wheel。基线每次使用临时空目录。
 - 命令　`python -X utf8 -B -m scripts.v4_b --stage B0 --legacy <0.12.1安装归档>` 先加 `--node <Node> --dsh <独立DSH>`，结束后改 `--codex <CLI>`。另用 `--bundle <解压目录>`、`scripts.v4_t_legacy` 及本机管理接口复验。
 - DSH　0.4.1-alpha.1，获准旧资料 1 条、暂缓 2 条，正式包恢复后 6/6 条对上题名和原件。
 - Codex　CLI 0.180.0 临时 app-server，同一批资料 6/6，待批未进召回，旧编解码与备份隔离通过。

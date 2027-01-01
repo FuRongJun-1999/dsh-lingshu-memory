@@ -146,7 +146,7 @@ def request(directory, store, data):
         value = [owner, row, renewal_data.stamp(store.path.parent), prompt]
         if action == "restore_preview":
             return dict(
-                summary=row, prompt=prompt, stamp=directory.offer("restore", value)
+                summary=row, prompt=prompt, backups=str(vault), stamp=directory.offer("restore", value)
             )
         directory.accept("restore", value, data)
         check(

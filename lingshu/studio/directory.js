@@ -159,7 +159,8 @@ export async function mountDirectory(root, request, active, load) {
       <div class="pr-actions"><button class="btn" data-pm="backup">本机备份（明文）</button>
       <button class="btn pf-primary" data-pm="export">导出加密备份</button>
       <button class="btn" data-pm="restore_file">从文件恢复</button></div></div>
-    <p>本机工作库、已有备份与恢复前的自动副本都能直接读到资料。列表内恢复只影响当前人格。从文件恢复会另建明文副本，不会覆盖、合并或自动连接助手。</p>
+    <p>工作库、本机备份和恢复前的自动副本都是明文。<strong>待审批的题名和正文也会保存。</strong>批准前，AI 的普通查询不会返回这些原文。</p>
+    <p>列表内恢复只影响当前人格。从文件恢复会另建明文副本，不会覆盖、合并或自动连接助手。</p>
     <details class="pm-places"><summary>查看保存位置与明文范围</summary>
       <h3>当前人格 · 本机明文</h3>
       <p>能读取工作库文件的人也能看到标题、正文、待审批内容和历史版本。</p>
@@ -253,12 +254,14 @@ export async function mountDirectory(root, request, active, load) {
         say('请在本机「灵枢」窗口选择保存位置，完成后在那里查看核验结果。');
       }
       else if(which==='share') await openShare(call);
-      else if(which==='backup') {await call('backup');await historyPanel();say('已为当前人格保存本机明文备份。可查看保存位置。');}
+      else if(which==='backup') {await call('backup');await historyPanel();say('已保存本机明文备份，包含待审批的资料。点「查看保存位置与明文范围」可查看副本目录。');}
       else if(which==='restore_preview') {
         const id=button.dataset.copy, v=await call('restore_preview',{id});
         preview={id,stamp:v.stamp};
         show(`<h2>恢复到 ${h(new Date(v.summary.at).toLocaleString())}</h2>
-          <p>包含 ${v.summary.batches} 批记录、${v.summary.pending} 项待处理。权限将恢复为「${v.summary.mode==='ask'?'人类批准':'完全访问'}」。将先保留当前资料的明文副本。请先断开这个人格的助手。</p>
+          <p>包含 ${v.summary.batches} 批记录、${v.summary.pending} 项待处理。权限将恢复为「${v.summary.mode==='ask'?'人类批准':'完全访问'}」。请先断开这个人格的助手。</p>
+          <p>恢复前会先保留当前资料的明文副本。待审批的题名和正文也会保存。原备份和自动副本都在下面的目录。</p>
+          <code class="pm-restore-location">${h(v.backups)}</code>
           <pre>${h(v.prompt||'尚未启用人格')}</pre>
           <button class="btn pf-primary" data-pm="restore">确认恢复这个人格</button> <button class="btn" data-pm="cancel">取消</button>`);
       } else if((which==='create'||which==='restore') && preview) {

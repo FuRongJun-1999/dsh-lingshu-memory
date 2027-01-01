@@ -135,6 +135,7 @@ def guidance(args):
             page.locator("#rail [data-id=directory]").click()
             page.locator("[data-pm=history]").click()
             expect(page.locator("[data-pm=backup]")).to_have_text("本机备份（明文）")
+            expect(page.locator("[data-pm-area]")).to_contain_text("待审批的题名和正文也会保存")
             page.locator(".pm-places > summary").click()
             block = page.locator(".pm-places")
             paths = block.locator(".pm-place")
@@ -163,6 +164,11 @@ def guidance(args):
             assert block.evaluate("(e)=>e.scrollWidth<=e.clientWidth+1")
             page.locator("[data-pm=restore_preview]").click()
             expect(page.locator("[data-pm-area]")).to_contain_text("明文副本")
+            expect(page.locator("[data-pm-area]")).to_contain_text("待审批的题名和正文也会保存")
+            location = page.locator(".pm-restore-location")
+            expect(location).to_have_text(str(group.folder / "archives" / store.scope.owner))
+            assert location.evaluate("(e)=>e.scrollWidth<=e.clientWidth+1")
+            assert "WAIT-ONLY-B1" not in page.locator("[data-pm-area]").inner_text()
             page.locator("[data-pm=cancel]").click()
         assert renewal_data.stamp(root) == before
         with tools(args, root) as ask:
@@ -615,7 +621,9 @@ def main():
         exercise(args)
     elif args.stage == "B6":
         from scripts.v4_b_handoff import exercise
+        from scripts.v4_b_pending import exercise as feedback
         exercise(args)
+        feedback(args)
     elif args.desktop:
         from scripts.v4_b_windows import exercise
         exercise(args)
