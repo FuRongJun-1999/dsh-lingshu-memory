@@ -181,7 +181,7 @@ class Session:
             from ..adapters.notifications import start
             from ..adapters import portrait_index
             start(store)
-            portrait_index.start(self.persona)
+            portrait_index.schedule(self.persona)
         self._loaded_examples: set[str] = set()
         self._start = self.clock()
         if demo:
@@ -1334,7 +1334,9 @@ class Session:
         cards=[_card(r,view,review,readable) for r in reversed(view.history)]
         contact_count = None
         if current and self.persona and not self.paused and "contacts" in self.enabled:
-            contact_count = len(self.persona.local("directory", {"kind":"people","limit":"local"})["items"])
+            contact_count = self.persona.contact_count(view)
+            if contact_count is None:
+                contact_count = "暂时无法统计"
         if self.persona is not None and cards:
             assignments=self.persona.local("work_index",dict(head=view.head))
             current_info = self.persona.desk_search(view)[0] if current else {}

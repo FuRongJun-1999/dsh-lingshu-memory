@@ -598,7 +598,12 @@ async function decide(root, button, api, notice, approvedCards, approvedPlans) {
     if (record.status === 'saved' && record.part === 'plan') approvedPlans.add(record.id);
   }
   const blocked = result.filter(x => x.status === 'blocked');
-  if (blocked.some(x => x.reason === 'private_value')) notice('内容里有会话凭据。请删除这段私密内容，再批准。');
+  const deferred=result.filter(x=>x.status==='saved' && x.organization?.retry);
+  if (result.some(x=>['unknown','pending','unprocessed'].includes(x.status))) {
+    const labels={saved:'已保存',rejected:'已拒绝',cancelled:'已取消',pending:'未保存，仍待批准',unknown:'待核对',unprocessed:'未处理',blocked:'已阻止'};
+    notice(result.map((x,i)=>'第 '+(i+1)+' 项'+(labels[x.status]||'待核对')).join('。')+'。请先核对处理结果，勿重复提交。');
+  }
+  else if (blocked.some(x => x.reason === 'private_value')) notice('内容里有会话凭据。请删除这段私密内容，再批准。');
   else if (blocked.some(x => x.reason === 'aliases')) notice('别名每行一个，最多 12 个，每个限 48 字。请去掉重复的别名和姓名。');
   else if (blocked.some(x => x.reason === 'person')) notice('请填写姓名，最多 48 字。备注可留空，最多 64 字。');
   else if (blocked.some(x => x.reason === 'plan_fields')) notice('计划标题限 1 到 96 字，请去掉换行和首尾空格。');
@@ -606,6 +611,7 @@ async function decide(root, button, api, notice, approvedCards, approvedPlans) {
   else if (blocked.length) notice(`已处理 ${result.length-blocked.length} 项。另有 ${blocked.length} 项未处理，请核对最新变化、依据和归属。`);
   else if (result.some(x => x.status === 'cancelled')) notice('助手已取消其中的申请，该申请没有生效。');
   else if (result.some(x => x.status !== (accept ? 'saved' : 'rejected'))) notice('有项目已在其他窗口处理，列表已更新。');
+  else if (deferred.length) notice(`已保存 ${result.length} 项，其中 ${deferred.length} 项的联系人还在整理。无需再次提交。`);
   else notice(accept?`已批准并保存 ${result.length} 项。`:`已拒绝 ${result.length} 项。`);
 }
 

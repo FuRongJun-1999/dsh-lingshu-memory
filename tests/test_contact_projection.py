@@ -246,3 +246,58 @@ class ContactProjectionTests(unittest.TestCase):
         self.assertEqual(
             [], self.owner.local("directory", dict(kind="portrait_map"))["links"]
         )
+
+    def test_fault_after_publish_returns_saved_once(self):
+        """功能名：区分提交与附加整理失败。适用条件：受管会话原号重试。
+        子功能：分别模拟预览、索引和后台失败，核对重开后的原件。不适用条件：不能绕过写前验证。
+        """
+        from contextlib import nullcontext
+        from lingshu.plugins import portrait_changes
+
+        for index, (service, method, exc) in enumerate((
+            (portrait_changes, "direct_preview", KeyError()),
+            (portrait_index, "record", TypeError()),
+            (portrait_index, "start", RuntimeError()),
+        )):
+            request = dict(title="通知", content=f"我的同事江帆到访第{index}次。", request_id=f"notify.{index}")
+            with patch.object(service, method, side_effect=exc):
+                with patch.object(portrait_index, "record", return_value=False) if method == "start" else nullcontext():
+                    initial = self.call("remember", **request)
+            portrait_index.stop(self.owner)
+            self.assertEqual(initial["status"], "saved")
+            self.owner = Persona(open_instance(self.owner.store.path.parent))
+            self.assertEqual(initial["id"], self.call("remember", **request)["id"])
+            self.assertEqual(self.call("memory_status", receipt=initial["id"])["receipt"]["status"], "saved")
+            self.assertEqual(len(self.owner.store.read().commits), index + 1)
+
+    def test_projection_error_does_not_publish_pending(self):
+        """功能名：待批与后续统计故障分开。适用条件：联系人辅助预览出现异常。
+        子功能：确认申请未发布、可读，人批准后原件只有一份。不适用条件：不验证用户本人身份。
+        """
+        from lingshu.plugins import portrait_changes
+
+        self.owner.switch("ask", 1)
+        with patch.object(portrait_changes, "direct_preview", side_effect=KeyError()):
+            request = self.call("remember", title="会面", content="我的同事林洁到访。")
+            self.assertEqual(request["organization"]["status"], "pending")
+            (row,) = self.owner.dashboard()["pending"]
+            self.assertFalse(self.owner.store.read().commits)
+            self.assertTrue(self.owner.batch([row], True)[0]["organization"]["retry"])
+        self.assertEqual(len(self.owner.store.read().commits), 1)
+
+    def test_tracked_publish_interruption(self):
+        """功能名：提交中断后只核对原申请。适用条件：带幂等号的新记忆。
+        子功能：验证提交前后中断、存储仍不可读和同号核对。不适用条件：不模拟物理损坏。
+        """
+        params = dict(title="发布", content="约在下周", request_id="tracked")
+        with patch.object(self.owner.engine, "submit", side_effect=OSError()):
+            self.assertEqual(self.call("remember", **params)["status"], "pending")
+        self.assertFalse(self.owner.store.read().commits)
+        params.update(request_id="confirmed")
+        original = self.owner._reconcile
+        with patch.object(self.owner, "_reconcile", side_effect=[None, OSError(), OSError()]):
+            # 模拟核对期间第二次仍无法读取时不得把 publishing 当作成功。
+            self.assertEqual(self.call("remember", **params)["status"], "unknown")
+        original()
+        self.assertEqual(self.call("remember", **params)["status"], "saved")
+        self.assertEqual(len(self.owner.store.read().commits), 1)

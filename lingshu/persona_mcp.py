@@ -684,7 +684,7 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
     server = Server("lingshu", version=VERSION, instructions=guide, on_list_tools=listing, on_call_tool=call,
                     on_list_resources=resources,on_read_resource=resource)
     from lingshu.adapters import portrait_index
-    portrait_index.start(persona)
+    portrait_index.schedule(persona)
     try:
         async with stdio_server() as streams:
             await server.run(*streams, server.create_initialization_options())

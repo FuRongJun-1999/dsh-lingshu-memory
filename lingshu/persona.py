@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import secrets
+import sqlite3
 from datetime import UTC, datetime
 
 from .adapters import desk_receipts, drafts, profiles, task_drafts, notifications, work_scene
@@ -26,6 +27,8 @@ from .plugins import association, lookup_check, work_people, work_people_change,
 from .plugins import planning_rules, work_organize, work_progress, work_tasks, work_clock, work_sharing
 from .plugins.contact_records import Person, annotate
 from .plugins.search import builtins
+
+_SUBMISSION_ERRORS = (OSError, sqlite3.Error, RuntimeError, ValueError, TypeError, LookupError, OverflowError)
 
 KINDS = {"diary": "message", "library": "claim", "contacts": "profile", "self": "claim", "plan": "goal"}
 WRITES = {
@@ -626,6 +629,7 @@ class Persona:
         self._contact_worker = None
         self._contact_priority = ""
         self._contact_failed = False
+        self._home_count = None
         self.engine = Engine(store, store.scope, builtins("related", _whole_words=True))
         with store.lock:
             self._reconcile()
@@ -695,7 +699,7 @@ class Persona:
             _audit(db, "configure", canonical(dict(paused=paused, enabled=enabled, version=version+1)))
         self._update_context()
         if not paused and "contacts" in enabled:
-            portrait_index.start(self)
+            portrait_index.schedule(self)
         return version+1
 
     def _update_context(self):
@@ -1120,11 +1124,11 @@ class Persona:
         target=result.get("receipt",result)
         if not summary and (target.get("status") not in ("saved","pending") or not target.get("id")):
             return result
-        if not summary and "receipt" not in result and not portrait_changes.direct_preview(data):
+        paused,names,_=self.settings()
+        if paused or "contacts" not in names:
             return result
         try:
-            paused,names,_=self.settings()
-            if paused or "contacts" not in names:
+            if not summary and "receipt" not in result and not portrait_changes.direct_preview(data):
                 return result
             if not summary and target["status"]=="pending":
                 if "receipt" not in result:
@@ -1160,8 +1164,10 @@ class Persona:
         except portrait_index.FAILURES:
             if summary:
                 result["contacts"]=dict(retry=True,hint="暂时无法核对联系人进度。原件不受影响。")
+            elif target["status"] == "pending":
+                target["organization"]=dict(status="pending",hint="仍待批准，暂时无法预览联系人。")
             else:
-                target["organization"]=dict(status="retry",hint="原件已保存。整理暂未完成，请稍后查联系人，无需重复保存。")
+                target["organization"]=dict(status="retry",retry=True,hint="原件已保存。整理暂未完成，请稍后查联系人，无需重复保存。")
         return result
 
     def _browse(self, handle, data):
@@ -1173,7 +1179,7 @@ class Persona:
         if progress and progress["pending"]:
             if self._contact_failed:
                 progress["retry"]=True
-            portrait_index.start(self,data.get("query",""))
+            portrait_index.schedule(self,data.get("query",""))
         return result
 
     def _dispatch(self, tool, args, *, prior=None):
@@ -1290,9 +1296,16 @@ class Persona:
                     _stage(db,rid,who,book,changes,data,actor,now)
                 if request:
                     _audit(db, "retry."+nonce, canonical(dict(rid=rid, signature=signature)))
-            if actor and changes:
-                self._publish(rid, changes, head, now)
-            result=self._contact_result(self._receipt(rid, "saved" if actor else "pending", data),data,who)
+            try:
+                if actor and changes:
+                    self._publish(rid, changes, head, now)
+                result=self._contact_result(self._receipt(rid, "saved" if actor else "pending", data),data,who)
+            except Rejected:
+                raise
+            except _SUBMISSION_ERRORS:
+                if not request:
+                    raise
+                return self._interrupted_receipt(rid, digest([rid, draft]))
             if book.choices:
                 result.update(choices=book.choices,hint="有同名事项。这份申请尚未保存，持有人可在待我批准中点选。")
             return result
@@ -1455,8 +1468,8 @@ class Persona:
             self.engine.submit(changes, expected=head, token=rid, known=now)
         finally:
             self._reconcile()
-        if "contacts" in self.engine.registry.readers and not portrait_index.record(self.store, changes, portrait_names):
-            portrait_index.start(self)
+        if "contacts" in self.engine.registry.readers:
+            portrait_index.schedule(self, changes=changes)
 
     def decide(self, rid: str, stamp: str, accept: bool, edits: dict | None = None,choice=None,*,context=None) -> dict:
         """功能名：本机批准或拒绝一项确定的草稿。适用条件：人类看到完整变更及对应摘要。
@@ -1530,18 +1543,46 @@ class Persona:
             result=self._receipt(rid, "saved", data) if book.edits or data.get("part") in ("person", "plan") else dict(status="saved", id=rid)
             return self._contact_result(result,data,who)
 
+    def _interrupted_receipt(self, rid: str, stamp: str) -> dict:
+        """功能名：核实中断项是否生效。适用条件：原提交已登记或本机批量审批遇到存储或回执错误。
+        子功能：同一锁下核对提交与原申请版本，返回已知终态或待核对。不适用条件：不可重新批准或猜测未提交。
+        """
+        try:
+            with self.store.lock:
+                self._reconcile()
+                with catalog(self.store) as db:
+                    row = db.execute("SELECT state FROM requests WHERE id=? AND stamp=?", (rid, stamp)).fetchone()
+                if row and row[0] in ("saved", "rejected", "cancelled", "pending"):
+                    return dict(id=rid, status=row[0])
+        except _SUBMISSION_ERRORS:
+            pass
+        return dict(id=rid, status="unknown", hint="暂时无法核对这次保存，请用原申请查询，勿重复提交。")
+
     def batch(self, items: list, accept: bool) -> list:
         """功能名：集中处理勾选项。适用条件：非空的本机明确选择。
         子功能：逐项复核独立提交，保留失败原因及未处理项目。不适用条件：不宣称跨项原子提交。
         """
         check(type(items) is list and 0 < len(items) <= 100 and type(accept) is bool, "selection")
+        check(all(type(item) is dict and key(item.get("id")) and type(item.get("stamp")) is str
+                  for item in items), "selection")
         results = []
+        stop = False
         for item in items:
+            if stop:
+                results.append(dict(id=item["id"], status="unprocessed"))
+                continue
             try:
                 results.append(self.decide(item["id"], item["stamp"], accept, item.get("edits"),item.get("choice"),
                                            context=item.get("context")))
             except Rejected as exc:
-                results.append(dict(id=item["id"], status="blocked", reason=str(exc)))
+                stop = str(exc) in ("integrity", "paused", "unauthorized", "revoked", "authority")
+                if str(exc) == "integrity":
+                    results.append(self._interrupted_receipt(item["id"], item["stamp"]))
+                else:
+                    results.append(dict(id=item["id"], status="blocked", reason=str(exc)))
+            except _SUBMISSION_ERRORS:
+                results.append(self._interrupted_receipt(item["id"], item["stamp"]))
+                stop = True
         return results
 
     def contact_index(self,index):
@@ -1551,6 +1592,35 @@ class Persona:
         with catalog(self.store) as db:
             book=Versions.read(db)
         return work_people.ContactRows(index,book)
+
+    def contact_count(self, view) -> int | None:
+        """功能名：按本机当前范围统计档案。适用条件：工作台当前页且联系人已启用。
+        子功能：从同一快照计算档案数，省去条目、关系与详情展开，整理失败留空。不适用条件：不供会话复用或据此判权。
+        """
+        from .plugins.portraits import Portraits
+
+        with self.store.lock:
+            log = self.store.read()
+            if log.head != view.head:
+                return None
+            with catalog(self.store) as db:
+                paused, enabled, _ = _settings(db)
+                if paused or "contacts" not in enabled:
+                    return None
+                book = Versions.read(db)
+            directory = Directory(view, routes(self.store, log), None, book)
+            try:
+                # 缓存只含本机统计，任何版本、归属或当前可用范围发生变化都重新计算。
+                token = (view.head, enabled, tuple((k, v[-1]["version"]) for k, v in book.history.items()),
+                         tuple((i, row.note.id, directory.valid(i), directory.assigned[i])
+                               for i, row in directory.live.items()), tuple(directory.people))
+                if self._home_count is None or token != self._home_count[0]:
+                    scan = portrait_index.Scan(self.store, portrait_names)
+                    count = len(Portraits(work_people.People(directory), scanner=scan).cards)
+                    self._home_count = (token, count)
+                return self._home_count[1]
+            except portrait_index.FAILURES:
+                return None
 
     def desk_search(self, view):
         """功能名：取得工作台当前检索范围。适用条件：持有人已选定实例和当前版本。
@@ -2006,7 +2076,10 @@ class Persona:
                     block = str(error)
                     unavailable=True
             if action!="forget" and "contacts" in self.engine.registry.readers:
-                preview.extend(portrait_changes.direct_preview(data))
+                try:
+                    preview.extend(portrait_changes.direct_preview(data))
+                except portrait_index.FAILURES:
+                    preview.append("暂时无法预览联系人。请核对原件，批准后再整理。")
             dependencies = [before,basis,unavailable,preview,choices,linked,valid,block,not reason]
             context=digest(dependencies) if any(dependencies) else ""
             card=dict(id=rid,stamp=stamp,task=name,area=area,action=action,data=data,
