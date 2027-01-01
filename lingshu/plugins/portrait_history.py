@@ -253,6 +253,17 @@ def pieces(paper):
     """功能名：把一条回忆中的多次经历拆回时间点。适用条件：不同时间引导的独立分句。
     子功能：保留同次事件的参与者与分工，长期经历用日期切开。不适用条件：不拆分一个日期区间。
     """
+    if paper.repeated:
+        for num, part in enumerate(re.finditer(r"[^，,。；;！!？?\n]+", paper.text)):
+            located = {}
+            for hit in paper.names:
+                if part.start() <= hit.start < part.end():
+                    key = paper.located.get(hit.start, paper.participants.get(hit.name))
+                    if key:
+                        located[hit.name] = key
+            if located:
+                yield num, part.group().strip(), located
+        return
     parts = re.split(
         r"(?<=[，,。；;！\n])\s*(?=(?:在)?(?:[12]\d{3}(?:年|[-/])|[前昨明今后]天|后来|去年|今年|第二天|次日|大学期间|小时候))",
         paper.text,

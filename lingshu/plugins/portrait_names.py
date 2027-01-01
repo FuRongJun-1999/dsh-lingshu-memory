@@ -78,7 +78,7 @@ def narrative(body, title=""):
 
 
 CLAUSE = re.compile(r"[^。；;\n！？!?]+")
-LAST = r"(?=$|[\s，,。；;、：:！!？?（）()“”]|和|与|跟|的|是|叫|说|问|讲|答|回|告诉|也|负责|去|来|住|搬|在|提醒|约|邀请|刚|最|承诺|提出|已|要|将|喜欢|不|爱|很|擅长|希望|建议|一起|共同|参与|参加|合作|完成|认识|成为|最近|以前|今年|昨天|今天|明天|上周|下周|下月|计划|认为|看来|让我|来访|又|重新|改|曾|刚|任|担任|辞|转|工作|于|毕业|出生|明年|去年|明早|今早|从|同时|准备|表示|离职|加入|分享|送|给|周|签订|重开|帮助|帮|帮忙|决定|开始|结束|提交|确认|预计|做|需要|安排|签|并|推迟|同意|学习|介绍|陪|上个月|后来|擅|会|到|要|一起|讨论|见面|吃饭|开会|通知|发|带|上班|调|把|将|比较|最终|特别|共同|邀请|相约|出生于|请客|送去|读|爱好|参加|正在|一起|告诉|听|交付|传来|发来|汇报|当选|擅于|谈|可能|曾经|偶遇|将于|来看|接受|延期|提前|取消|还没|上周|此前|周[一二三四五六日]|约定|目前|现在|受邀|拒绝|只是|因|已经|离开|叫做|不再|再次|就是|还是|一直|本来|再|曾经|正在|前往|这次|将在|一同|从事|就职|打算|并非|没有|漏查|漏掉|遗漏|弄错|错过|误把|忘记|忘了|提醒|上次|失误|发现|拒绝|犯了|疏忽|返工|搞错|做错|忽略|表示|反映|提议|担心|总是|从未|从不|常常|经常|不再|热爱|需要|擅于|最爱|讨厌|很少|不喝|偏好|过敏|爱吃|待办|要先|正在|正在做|最晚|延期到|亲自|协助|收到了|说过|承认|称|自述|承办|出席|声称|相识|当时|发起|生于|要求|到访|借|打电话|出差|迟到|联系|主导|主持|执行|评价|成了|结为|想|吩咐|请我|指出|列席|最爱|原来|别名|绰号|昵称|小名|外号|本名|真名)"
+LAST = r"(?=$|[\s，,。；;、：:！!？?（）()“”]|和|与|跟|的|是|叫|说|问|讲|答|回|告诉|也|负责|去|来|住|搬|在|提醒|约|邀请|刚|最|承诺|提出|已|要|将|喜欢|不|爱|很|擅长|希望|建议|一起|共同|参与|参加|合作|完成|认识|成为|最近|以前|今年|昨天|今天|明天|上周|下周|下月|计划|认为|看来|让我|来访|又|重新|改|曾|刚|任|担任|辞|转|工作|于|毕业|出生|明年|去年|明早|今早|从|同时|准备|表示|离职|加入|分享|送|给|周|签订|重开|帮助|帮|帮忙|决定|开始|结束|提交|确认|预计|做|需要|安排|签|并|推迟|同意|学习|介绍|陪|上个月|后来|擅|会|到|要|一起|讨论|见面|吃饭|开会|通知|发|带|上班|调|把|将|比较|最终|特别|共同|邀请|相约|出生于|请客|送去|读|爱好|参加|正在|一起|告诉|听|交付|传来|发来|汇报|当选|擅于|谈|可能|曾经|偶遇|将于|来看|接受|延期|提前|取消|还没|上周|此前|周[一二三四五六日]|约定|目前|现在|受邀|拒绝|只是|因|已经|离开|叫做|不再|再次|就是|还是|一直|本来|再|曾经|正在|前往|这次|将在|一同|从事|就职|打算|并非|没有|漏查|漏掉|遗漏|弄错|错过|误把|忘记|忘了|提醒|上次|失误|发现|拒绝|犯了|疏忽|返工|搞错|做错|忽略|表示|反映|提议|担心|总是|从未|从不|常常|经常|不再|热爱|需要|擅于|最爱|讨厌|很少|不喝|偏好|过敏|爱吃|待办|要先|正在|正在做|最晚|延期到|亲自|协助|收到了|说过|承认|称|自述|承办|出席|声称|相识|当时|发起|生于|要求|到访|借|打电话|出差|迟到|联系|主导|主持|执行|评价|成了|结为|想|吩咐|请我|指出|列席|最爱|原来|别名|绰号|昵称|小名|外号|本名|真名|都|疑似|尚未|未(?:共同|参加|负责|完成|取消|曾|能|去|提交)|并未|并不|转述|在场|旁观|列席|接手|亲口|却|也许|各自)"
 NEXT = re.compile(
     r"(?:^|[\s，,。；;、:：！!？?（(“]|和|与|跟|由|请|为|给|找|叫|让|邀请|介绍|认识|见到|遇见|遇到|来自|记住|记下|提到|知道|跟我|叫作|上年|灵枢认为|灵枢觉得|灵枢推断|说|偶遇|问|曾与|约了|那位|上次|看到|还有|联系|看望|我对|今天|昨日|昨天|明天|前天|最近|又见到|就是|是|分别|认为|觉得|猜|猜测|估计|看起来|传闻|听说|推测|感觉|以为|告诉|年|日|号|找了|先前|"
     + SOCIAL
@@ -180,7 +180,7 @@ def find_names(body: str, tags=()) -> list[Mention]:
             if re.fullmatch(KIN, word) and (
                 re.search(r"(?:是|成为)(?:我(?:们)?|咱们|灵枢)的?$", before)
                 or before.endswith("的")
-                and not before.endswith("我的")
+                and not before.endswith("我的") and word != "导师"
                 or line[match.end() :].startswith(("叫", "是"))
             ):
                 continue
@@ -295,15 +295,14 @@ def namesakes(body, mentions):
     """功能名：拦截同一份记忆内明确区分的同名人物。适用条件：一词对应多位。
     子功能：保留线索让人核对原话。不适用条件：不把重复叫同一人当作重名。
     """
-    seen, repeated = set(), set()
+    seen, repeated = {}, set()
     for m in mentions:
-        if m.name in seen:
-            before = re.split(r"[，,。；;！!\n]", body[max(0, m.start - 20) : m.start])[
-                -1
-            ]
-            if DISTINCT.search(before):
-                repeated.add(m.name)
-        seen.add(m.name)
+        left, right = vicinity(body, m)
+        marker = marker_at(left, right)
+        if m.name in seen and (DISTINCT.search(left) or marker and seen[m.name] and seen[m.name] != marker):
+            repeated.add(m.name)
+        if marker or m.name not in seen:
+            seen[m.name] = marker
     return repeated
 
 
@@ -327,62 +326,93 @@ def family_aliases(body, mentions):
     return {alias: next(iter(ids)) for alias, ids in seen.items() if len(ids) == 1}
 
 
-def identity_cues(body: str, label: str) -> tuple[str, str]:
-    """功能名：分开辨认备注与建档条件。适用条件：一位参与者在原话中的称呼。
-    子功能：检查显式身份、长期关系、承诺和重要标记。不适用条件：疑问与猜测不能单独确定身份。
+SPLIT = re.compile(r"[，,。；;！!？?\n]")
+IMPORTANT = re.compile(r"重要知识|重大经历|重大事件|重要约定|重要记录")
+BYSTANDER = re.compile(r"^(?:只(?:是)?|仅(?:仅)?|当时|也)?(?:在场|旁听|旁观|路过|围观|见证|列席)")
+REPORTED = re.compile(r"(?:说|写道|转述|引述|引用|告诉我|原话|提到|声称|听到|听说)[了过]?[，,：: ]*[“「『‘\"]?")
+DENY_CREATE = re.compile(r"(?:勿|不要|不用|别|无需|不必|不能|不想|没让|不准|不许|拒绝|禁止|未要求).{0,16}(?:记住|建卡|建档)")
+
+
+def vicinity(body, hit):
+    """功能名：定位一句中的当前称呼。适用条件：带原文字符位置的人名。
+    子功能：只取本次提及两侧的限定语。不适用条件：不拿后一分句的身份替换前一人。
     """
+    left = SPLIT.split(body[max(0, hit.start - 48):hit.start])[-1]
+    right = SPLIT.split(body[hit.end:hit.end + 60], 1)[0]
+    return left, right
+
+
+def marker_at(left, right):
+    """功能名：识别当前称呼的身份限定。适用条件：原话中本人关系或职务。
+    子功能：区分称谓、与讲述者的关系和职业。不适用条件：间接称谓或第三人的亲属不能冒充讲述者的关系。
+    """
+    prefix = PERSONAL_ROLE.search(left) or re.search(
+        r"(?:我的?|咱们的?|我们的?)?(" + SOCIAL + "|" + ROLE + r")(?:叫|是|的|名叫)?$", left
+    )
+    suffix = FAMILY_LINK.match(right)
+    if suffix and re.match(r"的|[\u4e00-\u9fff]{2,4}的", right[suffix.end():]):
+        suffix = None
+    if prefix or suffix:
+        return (suffix or prefix)[1]
+    return ""
+
+
+def incidental(body, m):
+    """功能名：检查建档条件的适用对象。适用条件：一处具体提及。
+    子功能：排除旁观、否定要求、传闻命令与不确定身份。不适用条件：原件仍保留，不据此抹掉已核准的关系。
+    """
+    left, right = vicinity(body, m)
+    sentence = re.split(r"[。；;！!？?\n]", body[max(0, m.start - 60):m.start])[-1]
+    if BYSTANDER.match(right) or DENY_CREATE.search(left + m.name + right):
+        return True
+    if (REPORTED.search(sentence) or re.search(r'[“「『‘"]', sentence)) and re.search(
+        r"记住|建卡|建档", sentence + right
+    ):
+        return True
+    return bool(UNCERTAIN.search(left) or re.match(
+        r"(?:可能|或许|好像|似乎|疑似|据说|也许|未必|并非|不是|不一定|大概|听说|应该是)", right
+    ))
+
+
+def identity_cues(body: str, label: str, mentions=None, *, important=False, promised=False) -> tuple[str, str]:
+    """功能名：逐处辨认备注与建档依据。适用条件：本次原件获准使用的实际提及。
+    子功能：按分句和对象核对身份、要求、承诺、长期关系与重要标记。不适用条件：不按整条记忆的标签为无关人物建档。
+    """
+    mentions = positions(body, (label,)) if mentions is None else mentions
+    unique = len({m.name for m in mentions if not incidental(body, m)}) == 1
     marker, why = "", ""
-    for hit in positions(body, (label,)):
-        left = body[max(0, hit.start - 30) : hit.start]
-        right = body[hit.end : hit.end + 40]
-        if re.search(r"(?:不用|不要|别)记住.{0,6}$", left):
+    for m in mentions:
+        if m.name != label or incidental(body, m):
             continue
-        if (
-            EXPLICIT.search(left)
-            or re.search(r"记住[^。；，,]{1,15}[、与和]$", left)
-            or re.match(r"(?:这个人)?(?:建档|建卡)", right)
-        ):
-            why = "明确要求"
-        if re.fullmatch(KIN, label):
-            marker, why = "家人" if label != "导师" else label, "长期关系"
-        prefix = re.search(
-            r"(?:我的?|咱们的?|我们的?)?("
-            + SOCIAL
-            + "|"
-            + ROLE
-            + r")(?:叫|是|的|名叫)?$",
-            left,
-        )
-        prefix = PERSONAL_ROLE.search(left) or prefix
-        suffix = FAMILY_LINK.match(right)
-        if suffix and re.match(r"的|[\u4e00-\u9fff]{2,4}的", right[suffix.end() :]):
-            suffix = None
-        if suffix or prefix:
-            marker = (suffix or prefix)[1]
-            if marker not in ROLE.split("|") and not UNCERTAIN.search(
-                left[-6:] + right[:8]
-            ):
+        left, right = vicinity(body, m)
+        local = marker_at(left, right)
+        if local:
+            marker = local
+            if local not in ROLE.split("|") and not UNCERTAIN.search(left[-6:] + right[:8]):
                 why = "长期关系"
-        if re.search(r"(?:重要知识|重大经历|重大事件|重要约定|重要记录)", body):
+        if re.fullmatch(KIN, label) and (label != "导师" or re.search(r"我(?:的)?$", left)):
+            marker, why = ("家人" if label != "导师" else label), "长期关系"
+        if (EXPLICIT.search(left) or re.search(r"记住.{1,36}[、与和]$", left)
+                or re.match(r"(?:这个人)?(?:建档|建卡)", right)):
+            why = "明确要求"
+        phrase = left + label + right
+        if UNCERTAIN.search(phrase) or NEGATIVE.search(left[-5:] + right[:5]) and PLEDGE.search(phrase):
+            continue
+        if (important and unique) or IMPORTANT.search(phrase):
             why = "重要资料"
-        vicinity = (
-            re.split(r"[。；;!！\n]", left)[-1][-16:]
-            + label
-            + re.split(r"[。；;!！\n]", right)[0][:25]
-        )
-        if not UNCERTAIN.search(vicinity):
-            if PLEDGE.search(vicinity):
-                why = "涉及约定"
-            elif LONG.search(vicinity):
-                why = "长期互动"
-    if not why and not UNCERTAIN.search(body) and not DROP.search(body):
-        # 只有表明了实际关系的语句可用于建档，不把同时出现升级为关系。
-        for clause in re.split(r"[，,。；;！!？?\n]", body):
-            if label in clause and re.search(
-                r"(?:是|成为|一直是|自从)(?:我的?|彼此的|.{2,7}的)?(?:"
-                + SOCIAL
-                + r")(?:[，,。！]|$)",
-                clause,
-            ):
+        if (promised and unique or re.search(r"(?:承诺|答应|约定|说好|保证|约好|答允|商定)(?:给|向|帮|和|与|对)?$", left)
+                or re.match(r"(?:已经|明确|当场|也|一起|亲口|曾经|曾|已|正式)?(?:承诺|答应|约定|说好|保证|约好|答允|商定)", right)
+                or re.search(r"(?:和|与|跟|向|对|给)$", left) and PLEDGE.search(right[:12])):
+            why = "涉及约定"
+        elif LONG.search(phrase):
+            why = "长期互动"
+        if not why:
+            relation = re.search(r"(?:是|成为|一直是|自从)(?:我的?|彼此的)?(?:" + SOCIAL + r")$", right)
+            pair = re.fullmatch(
+                r"(.{2,24}?)(?:是|成为|一直是)(.{2,24}?)的(?:" + SOCIAL + r")", phrase
+            )
+            if relation or (pair and label in pair.groups() and all(
+                any(x.name == word for x in mentions) for word in pair.groups()
+            )):
                 why = "长期关系"
     return marker, why

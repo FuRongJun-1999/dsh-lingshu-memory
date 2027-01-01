@@ -239,7 +239,7 @@ def collaboration(c):
     print("I1.3–7 attribution, scope, dual consent modes, destination and revoked replay")
 
 
-CASES = {"I0": submission, "plans": v4_i_contacts.plans, "scope": scope, "collab": collaboration,
+CASES = {"I0": submission, "plans": v4_i_contacts.plans, "names": v4_i_contacts.names, "scope": scope, "collab": collaboration,
          "undo": v4_i_people.undo, "split": v4_i_people.split, "suspended": v4_i_people.suspended, "relations": v4_i_people.relations}
 
 
@@ -261,10 +261,15 @@ def main():
         with TemporaryDirectory(prefix="ls-i-") as temp:
             root = Path(temp) / "instance"
             owner = Persona(open_instance(root, create=True))
-            with tools(args, root, association=name in ('scope', 'plans')) as send:
+            with tools(args, root, association=name in ('scope', 'plans', 'names')) as send:
                 c = Checks(owner, send)
                 after = CASES[name](c)
                 print("PASS", name, "DSH" if args.dsh else "Codex", c.calls, "checked calls", flush=True)
+            if name == "names":
+                v4_i_contacts.history(owner, after)
+                for _ in range(2):
+                    with tools(args, root, association=True) as send:
+                        v4_i_contacts.history_after(send, after)
             if name == "plans":
                 with tools(args, root, association=True) as send:
                     v4_i_contacts.reopened(send, after)

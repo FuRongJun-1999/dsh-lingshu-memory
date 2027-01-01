@@ -38,6 +38,56 @@ class ContactProjectionTests(unittest.TestCase):
         """功能名：按发送范围读取联系人。适用条件：临时实例。子功能：复用服务读取。不适用条件：不读取后台表。"""
         return self.call("recall", kind="people", **kwargs)
 
+    def test_same_label_has_two_positions(self):
+        """功能名：一份原件两个人。适用条件：同名且身份不同。子功能：检查归属、编号和分句。不适用条件：不将一份重名材料全部指派给一人。"""
+        self.save("我的大学同学张伟喜欢摄影，我的同事张伟在北京工作。")
+        empty = self.people()
+        self.assertFalse(empty["items"])
+        self.assertEqual({"大学同学", "同事"}, {r["caption"] for r in empty["clues"]})
+        self.assertEqual(2, len({r["position"] for r in empty["clues"]}))
+        for name in ("同事", "大学同学"):
+            self.save(f"张伟是我的{name}。")
+        rows = self.people()["items"]
+        self.assertEqual(2, len(rows))
+        for row in rows:
+            detail, = self.people(target=row["id"])["items"]
+            self.assertEqual("摄影" in str(detail["entries"]), row["caption"] == "大学同学")
+            self.assertEqual("北京" in str(detail["entries"]), row["caption"] == "同事")
+
+    def test_authority_is_local_to_mention(self):
+        """功能名：核对建档要求的对象。适用条件：角色、承诺和否定。子功能：保留明确对象，不混入猜测或在场者。不适用条件：不将引用当作本人指令。"""
+        self.save("我承诺给李四，张伟在场。")
+        self.save("不要给陈禾建卡。", participants=[dict(name="陈禾")])
+        self.save("他说：记住王林是联系人。")
+        self.save("这是一次重要记录。赵明昨天去广州。张敏今天去上海。")
+        self.save("我猜宋云是我的朋友。")
+        self.save("导师今天说大学的事。")
+        self.save("导师在研究所工作。")
+        self.save("秦阳昨天来了。")
+        self.save("秦阳又迟到了。")
+        self.assertEqual(["李四"], [row["name"] for row in self.people()["items"]])
+
+    def test_alias_and_revisit_require_originals(self):
+        """功能名：检查已用称谓和重复依据。适用条件：已有家人、同事和独立别名。子功能：保留来源、编号和本人称呼。不适用条件：不按昵称合并两张正式卡。"""
+        self.save("我的同事刘佳住在杭州。")
+        self.save("我妈妈今天去医院复查。")
+        parent = self.people(query="妈妈")["items"][0]["id"]
+        self.save("我妈妈叫刘佳。")
+        rows = self.people(query="刘佳")["items"]
+        self.assertEqual(2, len(rows))
+        self.assertEqual([parent], [r["id"] for r in rows if "妈妈" in r["aliases"]])
+        self.save("我同事小伟今天来访。")
+        self.save("我的大学同学张伟，别名小伟。")
+        record, = self.people(query="小伟")["items"]
+        self.assertEqual(("小伟", 1), (record["name"], record["count"]))
+        first = self.save("我的大学同学陈禾喜欢摄影。小禾昨天来过。")
+        second = self.save("同学陈禾，别名小禾。")
+        card, = self.people(query="陈禾")["items"]
+        row, = self.people(target=card["id"])["items"]
+        ids = [v["id"] for v in row["cards"][0]["basis"]]
+        self.assertCountEqual([first, second], ids)
+        self.assertEqual(2, card["count"])
+
     def test_partial_hint_and_real_short_name(self):
         """功能名：验证短称呼及姓名提示。适用条件：同一句明确两个人。子功能：核对分工、词位与真正短名。不适用条件：不按最长姓名吞掉另一个人。"""
         for long, short in (("张三丰", "张三"), ("陈小红", "陈小"), ("Anna", "Ann")):

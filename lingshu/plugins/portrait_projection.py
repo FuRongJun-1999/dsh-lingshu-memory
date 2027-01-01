@@ -98,7 +98,7 @@ class Journal:
                 if paper.note.id != changes["edition"]:
                     continue
                 word = changes["name"]
-                if word not in paper.uncertain:
+                if word not in paper.uncertain or word in paper.repeated:
                     continue
                 paper.participants[word] = source.id
                 paper.uncertain.discard(word)
@@ -152,6 +152,10 @@ class Journal:
             paper.participants = {
                 w: target.id if i == source.id else i
                 for w, i in paper.participants.items()
+            }
+            paper.located = {
+                pos: target.id if i == source.id else i
+                for pos, i in paper.located.items()
             }
             if paper.root not in existing:
                 target.papers.append(paper)

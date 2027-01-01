@@ -48,7 +48,7 @@ def direct_preview(data):
         return []
     labels = []
     for word in list(names)[:12]:
-        _, why = identity_cues(body, word) if word not in repeated else ("", "")
+        _, why = identity_cues(body, word, mentions) if word not in repeated else ("", "")
         labels.append(word + ("（" + why + "）" if why else "（待核对归属）"))
     return [
         "随最终原件一起整理 · "
@@ -294,7 +294,7 @@ class Adjustment(Changes):
             check(
                 source.id != dest.id
                 and not any(
-                    dest.id in editions[i].participants.values() for i in chosen
+                    dest.id in editions[i].members() for i in chosen
                 ),
                 "person_split",
             )
