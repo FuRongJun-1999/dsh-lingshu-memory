@@ -333,12 +333,19 @@ def _apply(path, host, action, stamp, root, entry):
         state = "ready" if same == entry else "elsewhere"
         if state == "elsewhere" and _same_instance(doc.entry, root):
             state = "moved"
-            if host == "dsh" and path.parent.name == ".lingshu-plugin" and action != "switch":
+            from .repair import feedback
+            recovery = feedback(host, path)
+            if recovery in ("unknown", "inactive", "failed", "incomplete"):
+                return {"state": "conflict", "recovery": recovery}
+            if (host == "dsh" and path.parent.name == ".lingshu-plugin"
+                    and action != "switch" and not recovery):
                 state = "ready"
         if action in ("connect", "status"):
             if action == "connect" and state == "ready":
                 assistant_targets.track(root, host, path)
             result = dict(state=state, stamp=token)
+            if state == "moved" and recovery == "choose":
+                result["recovery"] = "choose"
             if state == "ready":
                 from .persona_status import LinkState
                 if LinkState(root, host, path).responded():

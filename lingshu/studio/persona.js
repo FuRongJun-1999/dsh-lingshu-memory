@@ -826,8 +826,11 @@ async function bindAssistants(root, request, active, manage) {
         button.disabled = ready && !remove;
         button.textContent = (remove ? `断开 ${name}` : ready ? `✓ ${name} ${item.responded ? '已连接' : '已设置'}` :
           state === 'available' ? `连接 ${name}` : state === 'repair' ? '修复 DSH 连接' :
+          item.recovery === 'choose' ? `${name} · 接回这个人格` :
           change ? `${state === 'moved' ? '更新' : '切换'} ${name} 连接` : `重新检查 ${name}`) + suffix;
-        note.textContent = action === 'disconnect' && target === item.target && state === 'available' ?
+        note.textContent = item.recovery === 'choose' ? '当前人格仍由另一份程序提供。确认后可改用已恢复的程序。' :
+          item.recovery ? '程序已恢复。原连接尚未核实，设置仍保留，请重新检查。' :
+          action === 'disconnect' && target === item.target && state === 'available' ?
           '已断开。退出并重开助手后生效，记忆仍保留。' : item.alternative ?
           '无法确认插件与当前程序同版。点「连接 DSH」直接接入，保留原插件和资料。旧资料不会自动导入。' : item.responded ? '已核对七个工具，助手已成功查询记忆状态。' : messages[state] || '';
         button.onclick = () => run(next, item);

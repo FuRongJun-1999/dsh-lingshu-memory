@@ -53,18 +53,43 @@ function Install-LingshuCopy {
         ($service -and (Get-FileHash -LiteralPath $mcp -Algorithm SHA256).Hash -ne $service)) { throw 'build' }
     $script:problem = '新程序没有通过启动检查。未切换连接，请重试。'
     if ((Start-LingshuChecked $main @('--self-test')) -ne 0) { throw 'startup' }
-    $script:problem = '原助手连接有变化或正在使用，已停止切换。请退出助手后重试。'
+    $script:problem = '程序已恢复，助手接回结果还无法确认。请退出助手后重试。'
     $result = Start-LingshuChecked $main @('--restore-links', ('"' + $oldFolder + '"'))
     if ($result -eq 16) {
-        $script:problem = '切换时其他程序改动了连接。已保留两份程序，请退出助手后重试。'
+        $script:problem = '程序已恢复，切换连接时另有改动，未能完整回退。两份程序都已保留。请退出助手后重新检查。'
         throw 'changed'
     }
-    if ($result -ne 0) { throw 'links' }
+    if ($result -notin @(0,17,18)) { throw 'links' }
+    $report = Join-Path $env:LOCALAPPDATA 'Lingshu\last-recovery.json'
+    $row = ([IO.File]::ReadAllText($report) | ConvertFrom-Json).value
+    if ($row.program -ne $dest -or $row.result -ne $result) { throw 'links' }
+    $script:outcome = Get-LingshuOutcome $row
     return $main
 }
 
+function Get-LingshuOutcome($report) {
+    $lines = @('程序已恢复，原程序和记忆都已保留。')
+    if ($report.result -eq 17) { $lines += '未发现需要接回的助手。' }
+    $notes = @{
+        updated='设置已更新。请退出并重新打开助手，工作台会核对响应。'
+        current='已指向新程序。可在工作台查看是否已响应。'
+        choose='仍在使用另一份程序。请在工作台核对后点「接回这个人格」。'
+        other='属于另一人格，原设置未改动。'
+        inactive='未启用或授权已变化，保留原状。'
+        custom='使用自建服务，保留原设置。'
+        unknown='还没接回，连接有冲突或无法核实。请在工作台点「重新检查」。'
+    }
+    foreach ($entry in $report.assistants) {
+        $hostName = if ($entry.host -eq 'dsh') { 'DSH' } else { 'Codex' }
+        $note = $notes[$entry.state]
+        if (-not $note) { $note = $notes.unknown }
+        $lines += "$hostName　$note"
+    }
+    return ($lines -join [Environment]::NewLine)
+}
+
 function Show-LingshuResult([string]$program) {
-    [void][Windows.Forms.MessageBox]::Show("已在新文件夹恢复完整程序。原程序和记忆均保留。请重新打开助手。新入口在此处：" + [Environment]::NewLine + $program, '灵枢')
+    [void][Windows.Forms.MessageBox]::Show($script:outcome + [Environment]::NewLine + '新入口' + [Environment]::NewLine + $program, '灵枢')
     Start-Process -FilePath $program -WorkingDirectory ([IO.Path]::GetDirectoryName($program))
 }
 
