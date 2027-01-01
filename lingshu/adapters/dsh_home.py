@@ -262,6 +262,7 @@ def plugin_target(path, read):
     if PLUGIN in manifest.get("dsh", {}).get("profile", {}).get("bundles", []) and not declared(manifest):
         raise ValueError("invalid plugin declaration")
     side = path.parent / LOCAL / path.name
-    if os.path.lexists(side) and available(path.parent, read):
+    remembered = os.path.lexists(side) or os.path.lexists(side.with_name(".lingshu-dsh-binding.json"))
+    if remembered and available(path.parent, read):
         return side
     return path
