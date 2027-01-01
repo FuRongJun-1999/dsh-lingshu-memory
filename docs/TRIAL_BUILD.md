@@ -2,6 +2,18 @@
 
 已发布的安装包请查看[官方门户](https://github.com/FuRongJun-1999/dsh-memory)和[升级步骤](UPGRADE.md)。以下历史摘要不能用于验证新版，请按同一版本发布说明里的摘要核对。
 
+## 1.1.3 加密备份和活动场次查询试用包
+
+**[完整 Windows x64 包](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.1.3/lingshu-1.1.3-windows-x64.zip)**　[更新和恢复步骤](RELEASE_NOTES_1.1.3.md) · [逐项验收](V4_B_CHECKS.md) · [打包源码](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/030b9007219f8ff1f706b20d43cabf08c5ee941b) · [门户 Release](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.3)
+
+启动页和「关于灵枢」显示构建号 `cceb67e8a3f1`。ZIP 的 SHA-256 为 `8ec9c220420ce7c838c533e8027928e8285176cc56f8dc91420cd520c7222801`。Windows 程序未签名。`build.json` 中的 `local` 表示本机构建。Python 安装包声明依赖 `pyrage==1.4.0`，Windows 完整包已内置。只通过门户分发 ZIP、wheel、程序源码包、构建信息和校验清单。npm 候选只做隔离验收。
+
+把这五个附件单独放在一个空目录。GitHub 自动生成的 Source code 属于门户仓库，无需放入。在本版本对应的工程源码下运行以下命令。
+
+```powershell
+python -I -X utf8 -B scripts/trial_release.py verify ../download-1.1.3 --manifest-sha256 1dc7c354b3a9dd51c25555a95220e168dd7966fb932cfff91566299d2692c004
+```
+
 ## 1.1.2 联系人自动整理试用包
 
 **[完整 Windows x64 包](https://github.com/FuRongJun-1999/dsh-memory/releases/download/v1.1.2/lingshu-1.1.2-windows-x64.zip)**　[试用与备份](RELEASE_NOTES_1.1.2.md) · [逐项验收](V4_T_CHECKS.md) · [打包源码](https://github.com/FuRongJun-1999/dsh-lingshu-memory/tree/a7a6aab8c9998f2cdc7ab00367aaaebeb3e96018) · [门户 Release](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.2)
