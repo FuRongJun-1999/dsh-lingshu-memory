@@ -77,6 +77,9 @@ def status(db, data, policy):
     子功能：按原提交号取结果，过期且未落盘才允许人工重试，不返回已保存的表单副本。
     不适用条件：不重放写入，不按题名推断成功，不触发补交或批准。
     """
+    if set(data) == {"page", "policy_only"}:
+        check(data["policy_only"] is True and type(data["page"]) is str and data["page"] in _PAGES, "arguments")
+        return dict(policy=policy)
     check(set(data) in ({"page"},{"page","ref"}), "arguments")
     page,ref=data["page"],data.get("ref")
     row=_find(db,page,ref)

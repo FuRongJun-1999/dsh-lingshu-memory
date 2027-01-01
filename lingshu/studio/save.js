@@ -10,7 +10,7 @@ export function outcome(result) {
  * 子功能：记录已点按的操作，断线只读核对，提交成功只重新读列表，明确未保存才允许人工重试。
  * 不适用条件：不在浏览器持久化资料，不代替人类确认变更，不以名字去重。 */
 export function saves({root,page,request,notice,active,refresh,restore,advice,reportFailure}) {
-  let policy, current, serial=0, reading=false;
+  let policy, current, serial=0, reading=false, locked=false;
   const panel=document.createElement('aside');
   panel.className='pr-save';
   panel.setAttribute('role','status');
@@ -71,19 +71,44 @@ export function saves({root,page,request,notice,active,refresh,restore,advice,re
   }
   /** 功能名：记录这个表单是否仍是当前表单。适用条件：操作可能还在路上。
    * 子功能：不依赖异步响应的先后。不适用条件：不能判断资料是否已保存。 */
-  const valid=op=>active() && current===op;
+  const valid=op=>active() && !locked && current===op;
   /** 功能名：拦住超出当前范围的旧提交。适用条件：切换人格或停用会话后再查回执。
    * 子功能：关闭旧表单，提示重新进入。不适用条件：不撤销任何已提交的记录。 */
   function inaccessible(op,info) {
     if(info?.status!=='restricted' && (!info?.policy || (info.policy.persona===op.policy.persona &&
        info.policy.access===op.policy.access)))return false;
     if(valid(op)){
+      locked=true;
       op.body=null;
       op.busy=true;
       root.replaceChildren();
       show('当前人格或可用范围已变化。请重新打开页面核对，旧表单不会再次提交。');
     }
     return true;
+  }
+  /** 功能名：复核未保存表单的可见范围。适用条件：恢复的内容仍显示在当前页。
+   * 子功能：只读人格和权限版次，不重取资料。撤权、换页或完成时结束。不适用条件：不对已保存和未打开的表单持续发请求。 */
+  function monitor(op){
+    if(op.watching)return;
+    op.watching=true;
+    /** 功能名：核对这次未完成提交的范围。适用条件：用户尚未提交或放弃。
+     * 子功能：连接中断保留本地输入，服务明确拒绝时关闭旧表单。不适用条件：不修改权限、回执或资料。 */
+    async function check(){
+      if(!valid(op)||op.result||!root.isConnected)return;
+      if(!op.busy){
+        try{
+          const info=await bounded('save_status',{page,policy_only:true});
+          if(valid(op)&&!op.result&&inaccessible(op,info))return;
+        }catch(error){
+          if(valid(op)&&!op.result&&['stale_settings','paused','unauthorized','revoked'].includes(error.code)){
+            inaccessible(op,{status:'restricted'});
+            return;
+          }
+        }
+      }
+      if(valid(op)&&!op.result)setTimeout(check,3000);
+    }
+    setTimeout(check,2500);
   }
   /** 功能名：在恢复页概括已提交输入。适用条件：没有收到保存结果或明确未保存。
    * 子功能：只用当前实例返回的输入内容。不适用条件：不展示内部提交凭证或操作摘要。 */
@@ -140,6 +165,7 @@ export function saves({root,page,request,notice,active,refresh,restore,advice,re
     if(!valid(op)) return;
     op.busy=false;
     op.retry=info.ticket;
+    if(op.retry)monitor(op);
     const reason=info.reason||op.reason;
     const guard=['save_destination','save_settings','stale_settings','stale_snapshot','request_conflict','person_target','ambiguous_target','disabled',
       'dependency_unknown','matter_archived','matter_missing','paused'].includes(reason);
@@ -266,5 +292,5 @@ export function saves({root,page,request,notice,active,refresh,restore,advice,re
     if(info.status==='saved') show('上次操作'+outcome(info.result),[['查看结果',()=>readList(op)]]);
     else await probe(op);
   }
-  return {send,start,busy:()=>!!current?.busy};
+  return {send,start,busy:()=>!!current?.busy,locked:()=>locked};
 }

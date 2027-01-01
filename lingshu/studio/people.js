@@ -94,14 +94,14 @@ export async function mountPeople(root,request,notice,active,initial){
   }
   /** 功能名：接收原件和调整变化。适用条件：仍在联系人页。子功能：保留编辑、滚动、筛选和视角。不适用条件：不在失活页面轮询。 */
   async function watch(){
-    if(!active()||!root.isConnected)return;
+    if(!active()||!root.isConnected||flow.locked())return;
     try{
       if(document.visibilityState==='hidden')return;
       const current=await request('directory',{kind:'portrait_stamp'});
-      if(!active()||stamp===current.stamp)return;
+      if(!active()||flow.locked()||stamp===current.stamp)return;
       const ticket=++newest, focus=epoch;
       const rows=await request('directory',{kind:'people',limit:'local'});
-      if(!active()||ticket!==newest||focus!==epoch)return;
+      if(!active()||flow.locked()||ticket!==newest||focus!==epoch)return;
       const top=find('list').scrollTop;
       people=rows.items;progress(rows);list();find('list').scrollTop=top;
       const count=document.querySelector('#rail [data-id=contacts] span');
@@ -111,8 +111,8 @@ export async function mountPeople(root,request,notice,active,initial){
       if(box.hidden&&selected)await open(selected.id,null,true);
       if(!box.hidden)find('progress').textContent+='　资料刚刚有变化，已保留正在编辑的内容。';
       stamp=current.stamp;
-    }catch(error){if(active())find('progress').textContent='暂时无法刷新，输入已保留，稍后会自动重试。';}
-    finally{if(active()&&root.isConnected)setTimeout(watch,2200);}
+    }catch(error){if(active()&&!flow.locked())find('progress').textContent='暂时无法刷新，输入已保留，稍后会自动重试。';}
+    finally{if(active()&&root.isConnected&&!flow.locked())setTimeout(watch,2200);}
   }
   /** 功能名：绑定预览和实际表单。适用条件：原件纠错、人物归属、合并、拆分与撤销。
    * 子功能：编辑或重提即撤下旧确认，回包与确认时复查这次输入和当前页面。
