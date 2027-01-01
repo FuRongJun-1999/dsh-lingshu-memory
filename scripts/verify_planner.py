@@ -200,10 +200,19 @@ def audit():
     )
 
 
+def has_sample_row(data: bytes) -> bool:
+    """功能名：检查排班样件是否残留在交付数据中。
+    适用条件：两天的固定样例以日期和逗号开头，账本时间戳也可能落在同一天。
+    子功能：任一天的行首字段和分隔符相邻即命中，包括错序、少行和不同换行符。
+    不适用条件：不推断其他格式附件或仅凭时间戳判定泄漏。
+    """
+    return b"2027-01-01," in data or b"2027-01-02," in data
+
+
 def delivery():
     """功能名：用不同进程验收跨年排班文件。
     适用条件：在独立临时资料库先登记标准样件，随后逐一交付合成文件。
-    子功能：核对漏报、同数错场、错误单位、少行、改换行符与完整原件，复查状态与控制隔离。
+    子功能：核对漏报、同数错场、错误单位、少行、改换行符与完整原件，复查状态、控制隔离与样件残留。
     不适用条件：不执行外部命令模板，不将摘要相等扩展为排班策略正确。
     """
     standard = "2027-01-01,北场\n2027-01-02,南场\n".encode()
@@ -213,6 +222,11 @@ def delivery():
         == "406bb0ecafecab3febb37d4066e624c52c19f2dd186002fbf9b6e4deb5b0d0bd",
         "fixture",
     )
+    for sample in (standard, wrong):
+        for row in sample.splitlines():
+            require(has_sample_row(b"prefix" + row + b"\r\n"), "sample row not detected")
+    stamps = b'{"known_at":"2027-01-01T09:00:00+08:00","occurred":"2027-01-02T00:00:00Z"}'
+    require(not has_sample_row(stamps), "timestamps mistaken for attachment")
     count = 0
     with tempfile.TemporaryDirectory() as folder:
         space = Path(folder) / "scheduler"
@@ -363,7 +377,7 @@ def delivery():
         require(cli("status")["head"] == head, "stable head")
         for file in space.rglob("*"):
             if file.is_file():
-                require(b"2027-01-01" not in file.read_bytes(), "no attachment")
+                require(not has_sample_row(file.read_bytes()), "no attachment")
         print(f"delivery PASS | {count} processes | 5 independent samples | 2 refusals")
 
 

@@ -26,6 +26,8 @@ python -X utf8 -B -m unittest discover -s tests -p test_planner.py
 python -X utf8 -B -m scripts.verify_planner
 ```
 
+2027-01-01 用 1.1.2 安装包复查。在 12 份临时文件中，旧检查命中的 35 个日期全部是时间戳。现在核对日期后紧跟的 CSV 分隔符，两天的原始排班行都要检查。Windows、Python 3.12、Chromium 下计划单测 26 项和浏览器 10 项通过，独立进程交付检查通过。另在扫描前注入仅含第二天排班的一行临时文件，检查按预期报 `no attachment`。仅验证固定样例，不覆盖任意附件编码。
+
 开发试验版 `1.0.6.dev7`。本机 Windows、Python 3.12、Chromium，合成资料。记录行为读数，完整跨平台结果以对应提交的工作流为准。
 
 - 共用工作流发出 20 个请求，核对 7 个日期例子、3 例拒绝、3 种读数和一次撤回。安装包程序也能独立复跑。
@@ -73,6 +75,7 @@ python -X utf8 -B -m scripts.verify_planner
 | `lingshu/studio/plan-editor.js` | `measures`、`sample`、`assess` | 核对新表单为空，选择标准样件、错件和正件，检查请求 | 浏览器只送摘要，未发现测试文件名和原始排班行，结果分别标错和相符 |
 | `lingshu/studio/plan-editor.js` | `submit` | 双次确认改派与解除，模拟同时发生的原件撤回 | 第一次说明损失，第二次才写，旧快照未覆盖新账 |
 | `scripts/verify_planner.py` | `require`、`audit`、`work`、`rows` | 从合成输入发出请求，对照事前表 | 20 次请求符合独立预期，三次非法提交均拒绝 |
+| `scripts/verify_planner.py` | `has_sample_row` | 对照跨年两天的时间戳与正序、错序样件的每一行 | 同日时间戳通过。两份样件的四条单行均能检出，另在临时库仅留下第二行时，交付检查拒绝 |
 | `scripts/verify_planner.py` | `delivery`、`cli` | 独立进程分别送入五种文件摘要和两次违规请求 | 16 次进程调用完成，只有正确文件通过全部约定 |
 | `scripts/studio_browser.py` | `_plan_example`、`test_planner_calendar_and_matrix`、`test_planner_empty_new_and_clear` | 示例和空库分别操作 | 翻月、四区、新建、重载、解除均按约定，截止仍在 |
 | `scripts/studio_browser.py` | `test_planner_date_tree_and_handoff`、`test_planner_typed_entry_from_original` | 跨视图定位，回到原件编辑 | 切换后责任与日期可见，原件不串位 |

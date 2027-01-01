@@ -5482,7 +5482,7 @@ class BrowserTests(unittest.TestCase):
     def test_planner_local_file_comparison(self):
         """功能名：在浏览器独立核对同数错件。
         适用条件：同一题名的排班文件只有场次顺序不同。
-        子功能：先存标准件，核对错误件、正确件以及实际请求中未传文件名或原文。
+        子功能：先存标准件，核对错误件、正确件以及实际请求中未传文件名、排班行或场地。
         不适用条件：不代表内容的业务含义或提交身份已通过鉴定。
         """
         import hashlib
@@ -5524,7 +5524,7 @@ class BrowserTests(unittest.TestCase):
             expect(row).to_contain_text(status)
         posted = "".join(requests)
         self.assertIn(hashlib.sha256(swapped).hexdigest(), posted)
-        for value in ("sample-1.csv", "private.csv", "2027-01-01", "北场"):
+        for value in ("sample-1.csv", "private.csv", "2027-01-01,", "2027-01-02,", "北场", "南场"):
             self.assertNotIn(value, posted)
 
     def test_planner_keyboard_and_single_part(self):
