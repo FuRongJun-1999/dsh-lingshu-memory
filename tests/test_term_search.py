@@ -164,6 +164,41 @@ class TermSearchTests(TestCase):
                         self.assertEqual(hits["a"].score, before[0].score)
                         self.assertGreater(hits["b"].score, before[0].score)
 
+    def test_session_context_fields(self):
+        """功能名：核对场次补分时事项、标签、对象的一致性。
+        适用条件：题名与正文的场次分句相同，原首位为同一活动的其他场次。
+        子功能：标签含已取消及事项、标签、对象任一不一致时保留原分，三字段一致时照常补分。
+        不适用条件：不据标签或对象推断活动别名。
+        """
+        query = "柳台第二场航模赛"
+
+        def docs(leader, target):
+            return tuple(
+                Document(key, "library", "", body, event, tags, AT, None, "personal", subject)
+                for key, body, event, tags, subject in (
+                    ("leader", "柳台第3场航模赛", *leader),
+                    ("target", "柳台第2场航模赛", *target),
+                )
+            )
+
+        for name, leader, target in (
+            ("tags已取消", ("", (), None), ("", ("已取消",), None)),
+            ("event不一致", ("航模赛", (), None), ("木工坊", (), None)),
+            ("tags不一致", ("", ("户外",), None), ("", ("室内",), None)),
+            ("subject不一致", ("", (), "甲组"), ("", (), "乙组")),
+        ):
+            with self.subTest(name=name):
+                pair = docs(leader, target)
+                before = anchored(query, pair, AT)
+                self.assertEqual(len(before), 2)
+                self.assertEqual(word_anchored(query, pair, AT), before)
+        same = ("航模赛", ("户外",), "甲组")
+        pair = docs(same, same)
+        before = anchored(query, pair, AT)
+        after = word_anchored(query, pair, AT)
+        self.assertEqual(after[0], before[0])
+        self.assertGreater(after[1].score, after[0].score)
+
     def test_session_exclusions_and_conflicts(self):
         """功能名：核对排除、撤销和题名冲突时的原分与交付顺序。
         适用条件：同一事项中每次只存两条合成原件，互换写入顺序。
