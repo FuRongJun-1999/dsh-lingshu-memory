@@ -204,7 +204,7 @@ export async function mountMatters(root,request,notice,active) {
       return reconsider(c,prior.parentElement.firstChild.textContent.trim());
     }
     if(op!=='create'){
-      const parent=body._anchor?.matter||((fixed||op==='move')?record?.matter:c.target);
+      const parent=fixed?record?.matter:(body._anchor?.matter||(op==='move'?record?.matter:c.target));
       const node=find(parent);
       if(!node||!!node.inactive!==(op==='restore')||(!fixed&&op!=='move'&&c.target!==parent))return;
       if(node.inactive){
@@ -283,7 +283,7 @@ export async function mountMatters(root,request,notice,active) {
     box.querySelector('form').onsubmit=event=>{
       event.preventDefault();
       const params={...change}, reason=field('reason').value.trim();
-      if(reason)params.reason=reason;
+      if(reason)params.reason=reason;else delete params.reason;
       preview(params).catch(fail);
     };
     return field('review');

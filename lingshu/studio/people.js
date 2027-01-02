@@ -319,7 +319,7 @@ export async function mountPeople(root,request,notice,active,initial){
       const v=k==='into'&&data.right?data.right:data[k];
       if(!k||v===undefined) continue;
       if(el.type==='checkbox') el.checked=Array.isArray(v)?v.includes(el.value):!!v;
-      else el.value=Array.isArray(v)?v.join('\n'):v;
+      else el.value=Array.isArray(v)?(el.tagName==='SELECT'?(v[0]??''):v.join('\n')):v;
     }
     return find('save');
   }
