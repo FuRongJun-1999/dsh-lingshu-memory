@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ..kernel.ledger import digest
 from ..kernel.model import check, Rejected
-from . import transition
+from . import local_receipt
 from .durability import ExclusiveFileLock, check_directory
 
 
@@ -52,7 +52,7 @@ def reported(host, path):
         directories(source.parent)
         if not source.is_file():
             return False
-        data = transition._read(source)
+        data = local_receipt._read(source)
         if Path(data["program"]) != Path(sys.executable).parent:
             return False
         key = address(host, path)
@@ -141,7 +141,7 @@ class LinkState:
         directories(target.parent)
         if not os.path.lexists(target):
             return {}
-        state = transition._read(target)
+        state = local_receipt._read(target)
         check(state.get("key") == self.key, "integrity")
         return state
 
@@ -157,7 +157,7 @@ class LinkState:
             updated = dict(old, key=self.key)
             yield updated
             if updated != old:
-                transition._write(target, updated)
+                local_receipt._write(target, updated)
 
     def observed(self, **values):
         """功能名：保存实际握手或读取情况。适用条件：受管助手已执行对应操作。

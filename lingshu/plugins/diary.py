@@ -1,19 +1,10 @@
 """Dated first-person observations and labelled trials."""
 
+from ..kernel import builtin_parts
 from .matching import Shelf
 
 DIARY = Shelf(
     "diary",
     "日记",
-    (
-        "message",
-        "event",
-        "feeling",
-        "trial",
-        "feedback",
-        "filing",
-        "schedule",
-        "episode",
-        "event_link",
-    ),
+    builtin_parts.DIARY,
 )

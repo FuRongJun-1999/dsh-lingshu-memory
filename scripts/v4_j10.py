@@ -3,14 +3,12 @@ from __future__ import annotations
 
 from contextlib import closing
 from datetime import UTC, datetime
-from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
 from lingshu.adapters import backup_package as package, backup_restore as restore, backup_places, renewal_data
 from lingshu.adapters import persona_registry as registry, persona_transfer as transfer, persona_backups
 from lingshu.adapters.instance import open_instance
-from lingshu.adapters.instance_data import open_clean
 from lingshu.adapters.personas import Directory
 from lingshu.kernel import Horizon, Rejected
 from lingshu.persona import Persona

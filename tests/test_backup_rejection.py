@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
+from lingshu.adapters import backup_format
 from lingshu.adapters import backup_package as package, backup_restore as restore, backup_seal as seal
 from lingshu.adapters import backup_scratch as scratch, backup_places as places, renewal_data, identities
 from lingshu.adapters.host_chat import session
@@ -101,7 +102,7 @@ class Rejection(TestCase):
         data["files"]["journal.json"][0] = seal.MAX_ARCHIVE + 1
         with self.assertRaises(Rejected):
             package.inspect(data, "portable")
-        with self.assertRaises(Rejected), patch.object(package, "MAX_FILES", 2):
+        with self.assertRaises(Rejected), patch.object(backup_format, "MAX_FILES", 2):
             package.inspect(self.data, "portable")
 
     def test_schema(self):

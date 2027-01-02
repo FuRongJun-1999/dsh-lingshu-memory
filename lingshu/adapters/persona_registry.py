@@ -7,9 +7,9 @@ from uuid import uuid4
 
 from ..kernel.ledger import digest
 from ..kernel.model import check, Rejected
-from . import backup_places as places, transition
+from . import backup_paths as places, local_receipt
 from .durability import ExclusiveFileLock, check_local_file
-from .persona_catalog import safe_id, moment
+from .backup_paths import safe_id
 from .persona_status import directories
 
 
@@ -51,7 +51,7 @@ def read(path):
     except FileNotFoundError:
         return None
     check_local_file(path)
-    value = transition._read(path)
+    value = local_receipt._read(path)
     check(set(value) == {"owner", "main", "copies", "generation", "hold"} and value["owner"] == path.stem
           and safe_id(value["generation"]) and type(value["copies"]) is list and type(value["hold"]) is dict,
           "backup_entry")
@@ -115,7 +115,7 @@ def initial(owner, loc):
     default = places.default_home()
     active = places.area() / "active" / owner
     if os.path.lexists(active):
-        row = transition._read(active / "entry.json")
+        row = local_receipt._read(active / "entry.json")
         other.append(active / safe_id(row["slot"]))
     if root != default and os.path.lexists(default / "journal.json"):
         if places.read_owner(default) == owner:
@@ -124,7 +124,7 @@ def initial(owner, loc):
     directories(old)
     if os.path.lexists(old):
         for entry in old.iterdir():
-            row = transition._read(entry)
+            row = local_receipt._read(entry)
             check(row["owner"] == owner and entry.name == digest(row["path"]) + ".json", "backup_entry")
             if Path(row["path"]) != root:
                 other.append(Path(row["path"]))
@@ -168,7 +168,7 @@ def bind(store, *, track=True):
                 check(Path(main["path"]) != Path(loc["path"]), "backup_entry")
                 row["copies"] = [i for i in row["copies"] if Path(i["path"]) != Path(loc["path"])] + [loc]
         if digest(row) != previous:
-            transition._write(path, row)
+            local_receipt._write(path, row)
         check(matches(row["main"], loc), "backup_duplicate")
         check(not row["hold"], "backup_frozen")
     if track:
@@ -210,7 +210,7 @@ def change(store, *, hold=None, resume=None):
         if hold:
             check(not resume, "backup_frozen")
         row.update(hold=hold or {}, generation=uuid4().hex)
-        transition._write(path, row)
+        local_receipt._write(path, row)
     return row
 
 
@@ -234,7 +234,7 @@ def handoff(source, target, *, previous=None):
         check(matches(row["main"], prior), "backup_duplicate")
         copies = [i for i in row["copies"] if not matches(i, prior) and not matches(i, loc)]
         row.update(main=loc, copies=[*copies, prior], generation=uuid4().hex)
-        transition._write(path, row)
+        local_receipt._write(path, row)
 
 
 def observe(owner, root):
@@ -247,7 +247,7 @@ def observe(owner, root):
         row = read(path)
         if row and Path(row["main"]["path"]) != Path(loc["path"]):
             row["copies"] = [i for i in row["copies"] if Path(i["path"]) != Path(loc["path"])] + [loc]
-            transition._write(path, row)
+            local_receipt._write(path, row)
 
 
 def held():

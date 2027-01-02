@@ -52,13 +52,16 @@ class RevisionTests(unittest.TestCase):
         with patch.object(
             type(self.owner.engine), "submit", side_effect=RuntimeError("interrupted")
         ):
-            with self.assertRaises(RuntimeError):
-                self.send("remember", title="隔离", content="样品", matter="未写入")
+            response = self.send("remember", title="隔离", content="样品", matter="未写入")
+            self.assertEqual(response["status"], "pending")
+            self.assertTrue(response["verify"])
         self.assertEqual(self.send("recall", kind="matters")["items"], [])
         self.assertFalse(self.owner.dashboard()["records"])
         (card,) = self.owner.dashboard()["pending"]
+        self.assertEqual(response["id"], card["id"])
         self.owner.decide(card["id"], card["stamp"], True)
         self.assertEqual(len(self.send("recall", kind="matters")["items"]), 1)
+        self.assertEqual(len(self.owner.dashboard()["records"]), 1)
 
     def test_stale_and_corruption(self):
         """功能名：陈旧请求和版本损坏时停止。适用条件：同一事项两次改名。

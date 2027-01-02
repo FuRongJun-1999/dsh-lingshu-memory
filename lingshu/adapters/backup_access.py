@@ -6,8 +6,8 @@ from pathlib import Path
 from datetime import UTC, datetime
 
 from ..kernel.ledger import loads
-from ..kernel.model import check, Rejected
-from ..plugins.search import builtins
+from ..kernel.builtin_parts import PARTS
+from ..kernel.model import check, keys, Rejected
 from .instance_data import catalog, open_clean
 
 
@@ -18,12 +18,12 @@ def settings(db):
     """
     row = db.execute("SELECT ref FROM decisions WHERE action='configure' ORDER BY seq DESC LIMIT 1").fetchone()
     if row is None:
-        return False, tuple(builtins("related").readers), 0
+        return False, tuple(PARTS), 0
     value = loads(row[0])
     check(isinstance(value, dict) and type(value.get("paused")) is bool and type(value.get("enabled")) is list
           and type(value.get("version")) is int and value["version"] > 0, "integrity")
     names = tuple(value["enabled"])
-    builtins("related").subset(names)
+    check(keys(names) and set(names) <= PARTS.keys(), "unknown_part")
     return value["paused"], names, value["version"]
 
 

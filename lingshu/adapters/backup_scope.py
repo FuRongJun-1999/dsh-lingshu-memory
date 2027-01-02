@@ -4,11 +4,9 @@ from __future__ import annotations
 from datetime import datetime, UTC
 from uuid import uuid4
 
-from ..kernel import Engine, Horizon
-from ..plugins.search import builtins
+from ..kernel import View, Horizon
+from ..kernel.builtin_parts import ENABLED
 from ..kernel.model import check
-from ..kernel.ledger import digest
-from ..plugins import heat, heat_actions
 from . import drafts, work_scene
 from .activity import ActivityStore
 from .instance_data import open_clean
@@ -83,7 +81,9 @@ def snapshot(store, now):
     """功能名：读取单人格的当前可见版本。适用条件：结构和归属通过验证。
     子功能：复用工作台同一套可见性规则。不适用条件：不解析外部插件。
     """
-    return Engine(store, store.scope, builtins("related", _whole_words=True)).snapshot(Horizon(now, now))
+    log = store.read()
+    check(log.scope == store.scope, "scope")
+    return View(log, Horizon(now, now), ENABLED)
 
 
 def summary(folder, checked):
@@ -95,7 +95,7 @@ def summary(folder, checked):
                 versions=len(view.history))
 
 
-def usage(folder, *, exporting):
+def usage(folder, *, exporting, owner_for):
     """功能名：仅保留允许的原件使用摘要。适用条件：副本含已启用的本机使用记录。
     子功能：每个有效版本只取最近一次明确信号，清空查询、未命中、原有会话票据。不适用条件：不把使用情况作为事实依据。
     """
@@ -105,32 +105,10 @@ def usage(folder, *, exporting):
     log = store.read()
     data = ActivityStore(store)
     state, prior = data.read(log.head)
-    heat_actions.validate(state)
-    if not exporting:
-        seen = set()
-        check(state["enabled"] or not state["rows"], "backup_invalid")
-        for row in state["rows"]:
-            check(row["query"] is None and row["result"] == "direct" and not row["unresolved"],
-                  "backup_invalid")
-            (target, mark), = row["marks"].items()
-            check(target not in seen and row["at"] == mark["at"] and mark["kind"] != "exact"
-                  and row["id"] == digest(["summary", target, mark]), "backup_invalid")
-            seen.add(target)
-        return len(state["rows"])
+    check(owner_for is not None, "backup_invalid")
     now = datetime.now(UTC)
-    view = snapshot(store, now)
-    latest = {}
-    if state["enabled"]:
-        for row in heat.visible(view, state["rows"], now):
-            for target, mark in row["marks"].items():
-                if mark["kind"] not in {"used", "mention", "wrong", "associate", "open"}:
-                    continue
-                if target not in latest or latest[target]["at"] < mark["at"]:
-                    latest[target] = dict(id=digest(["summary", target, mark]), at=mark["at"],
-                                          parts=row["parts"], query=None, result="direct",
-                                          marks={target: mark}, unresolved=False)
-    state = dict(enabled=state["enabled"], epoch=uuid4().hex,
-                 rows=sorted(latest.values(), key=lambda row: row["at"])[-heat.CAPACITY:])
-    heat_actions.validate(state)
+    state = owner_for.backup_signals(state, snapshot(store, now), now, exporting=exporting, epoch=uuid4().hex)
+    if not exporting:
+        return len(state["rows"])
     data.write(state, head=log.head, expected=prior)
     return len(state["rows"])

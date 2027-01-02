@@ -211,7 +211,6 @@ class Delivery:
         """功能名：核实实际配对、账户及快照。适用条件：准备交付、继续交付或用户请求复核。
         子功能：调用现有解封组件读完整文件，核对归属、时间和清单。不适用条件：核验不启用库。
         """
-        from . import backup_package as package
 
         chosen = {}
         for name in self.paths:
@@ -222,18 +221,18 @@ class Delivery:
             seal.separate(chosen["box"], chosen["key"])
         with TemporaryFile(dir=area) as plain:
             seal.unseal(chosen["box"], plain, chosen.get("key"))
-            manifest = package.unpack(plain, self.data["kind"])
+            from .backup_format import unpack
+            manifest = unpack(plain, self.data["kind"])
             check(manifest["overview"]["owner"] == self.data["owner"] and manifest["at"] == self.data["at"],
                   "backup_delivery")
         for name, path in chosen.items():
             check(mark(path) == self.data["outputs"][name]["signature"], "backup_delivery")
         return manifest
 
-    def commit(self, stage, created=None, *, access=None):
+    def commit(self, stage, created=None, *, access=None, deliver=publish):
         """功能名：完成交付或续接中断的批次。适用条件：两处完整实物和同一份记录。
         子功能：先核对实物。已发布的那件不重复写，全部写出后从目标重新解封核对。不适用条件：不重造缺失的密钥。
         """
-        from . import backup_package as package
         from .backup_jobs import checkpoint
 
         from . import backup_access
@@ -252,7 +251,7 @@ class Delivery:
             state = self.locate(name, full=True)
             check(state in ("part", "final"), "backup_delivery")
             if state == "part":
-                writer = publish if name == "key" else package.deliver
+                writer = publish if name == "key" else deliver
                 writer(self.parts[name], self.paths[name], created)
             check(self.locate(name, full=True) == "final", "backup_delivery")
             self.data["outputs"][name]["published"] = True

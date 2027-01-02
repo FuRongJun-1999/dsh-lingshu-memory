@@ -12,7 +12,7 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lingshu.adapters.release import VERSION
-from lingshu.adapters import renewal, submissions, portrait_index
+from lingshu.adapters import renewal, submissions
 from lingshu.adapters.assistant import linked
 from lingshu.adapters.connection import configuration, default_home
 from lingshu.adapters.instance import open_instance

@@ -78,7 +78,7 @@ def contents(c):
     signals(owner, first)
     before = owner.dashboard()
     with temporary() as (box, key):
-        result = package.export(store, box, key)
+        result = package.export(store, box, key, owner_for=Persona)
         counts = result["summary"]
         assert counts["pending"] == 2 and counts["rejected"] == counts["signals"] == 1, counts
         assert counts["active"] == len(before["records"])
@@ -133,7 +133,7 @@ def external(c):
     amend(c, rid, content="新稿")
     store = c.owner.store
     with temporary() as (box, key):
-        package.export(store, box, key)
+        package.export(store, box, key, owner_for=Persona)
         home = box.parent
         cases = [
             "INSERT INTO contact_ranges VALUES('foreign','foreign')",

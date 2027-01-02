@@ -45,11 +45,10 @@ def permitted(d, params, candidates):
     return visible
 
 
-def choose(d, item, name, private, candidates, params, related):
+def choose(d, item, name, private, candidates, params, related, *, normalized):
     """功能名：同名去向点选。适用条件：用户明确要求按名称保存且存在歧义。
     子功能：只在同一聊天、名称与可选集合保持一致时沿用本人的选择。不适用条件：不让过期选择覆盖授权变化。
     """
-    from .work_catalog import normalized
 
     options = permitted(d, params, candidates)
     check(len(options) <= 99, "matter_ambiguous")

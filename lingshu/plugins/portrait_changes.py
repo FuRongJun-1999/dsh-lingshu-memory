@@ -5,7 +5,7 @@ from __future__ import annotations
 from ..kernel.model import check, key, text
 from .contact_records import Person
 from .portrait_history import SELF
-from .portrait_safety import LINKED, active, evidence_versions, related, relation_key, requirements, safe_undo
+from .portrait_safety import LINKED, evidence_versions, related, relation_key, requirements, safe_undo
 from .portraits import Portraits
 from .portrait_projection import GROUP, STRUCTURE, token
 from .work_catalog import strings

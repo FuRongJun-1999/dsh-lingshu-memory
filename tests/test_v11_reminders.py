@@ -83,7 +83,11 @@ class NoticeTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             copy = Path(tmp) / "copy"
             shutil.copytree(self.root, copy)
-            other = Persona(open_instance(copy))
+            # 复制品不能作为第二个正式库打开。核验副本仍要独立检查旧通知授权。
+            with self.assertRaisesRegex(Rejected, "backup_duplicate"):
+                open_instance(copy)
+            from lingshu.adapters.instance_data import open_clean
+            other = Persona(open_clean(copy))
             self.assertFalse(other.local("notifications", {})["enabled"])
             self.assertTrue(self.owner.local("notifications", {})["enabled"])
             with self.assertRaisesRegex(Rejected, "stale_settings"):

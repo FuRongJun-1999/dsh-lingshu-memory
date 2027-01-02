@@ -83,7 +83,7 @@ class TrialTests(unittest.TestCase):
 
     def test_desktop_packaging_and_resource_scopes_are_exact(self):
         meta = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))
-        self.assertEqual(meta["project"]["version"],"1.1.3")
+        self.assertEqual(meta["project"]["version"],"1.1.4")
         self.assertEqual(
             meta["project"]["gui-scripts"]["lingshu-desktop"], "lingshu.desktop:main"
         )

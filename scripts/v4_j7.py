@@ -71,13 +71,13 @@ def snapshot_access(c):
         frozen, resume = Event(), Event()
         original = backup_package.scrub
 
-        def hold(path):
+        def hold(path, **kwargs):
             """功能名：停在复制之后。适用条件：已释放原件锁。
             子功能：等候一次业务操作。不适用条件：不拦截交付中的目标。
             """
             frozen.set()
             assert resume.wait(15)
-            return original(path)
+            return original(path, **kwargs)
 
         args = ("export_portable", None, store, lambda: True)
         with patch.object(filedialog, "asksaveasfilename", side_effect=list(map(str, pair))), \

@@ -78,7 +78,7 @@ def examine(folder: Path, data: dict, owner_for) -> dict:
     check(data["overview"] == renewal_data.describe(folder, legacy=False), "backup_invalid")
     check(package.inventory(folder, data["kind"])["files"] == data["files"], "backup_invalid")
     clean_derived(folder, entries)
-    signals = backup_scope.usage(folder, exporting=False)
+    signals = backup_scope.usage(folder, exporting=False, owner_for=owner_for)
     check(data["overview"] == renewal_data.describe(folder, legacy=False), "backup_invalid")
     store = open_clean(folder)
     identity = safe_id(store.scope.owner)
@@ -211,7 +211,7 @@ class Preview:
                 check(len(files) <= package.MAX_FILES and size < seal.MAX_ARCHIVE, "backup_size")
                 staging.capacity(self.area, 3 * size + 1024**2)
                 check(renewal_data.copy(self.path, self.copy) == self.origin[1], "history_changed")
-                package.scrub(self.copy)
+                package.scrub(self.copy, owner_for=self.owner_for)
                 manifest = package.inventory(self.copy, kind)
                 package.inspect(manifest, kind)
             else:
@@ -229,11 +229,11 @@ class Preview:
             self.target, self.slot = places.plan(owner, self.slot)
             self.destination = self.target / self.slot
             self.shared = self.origin[2][1] is None or places.existing(owner, self.directory, self.store)
-            from . import persona_transfer
+            from . import persona_difference
             if self.local:
                 from . import persona_registry
                 persona_registry.observe(owner, self.path)
-            self.comparison = persona_transfer.comparison(self) if self.shared else None
+            self.comparison = persona_difference.comparison(self) if self.shared else None
             self.stamp = renewal_data.stamp(self.copy)
             check(self.origin == self.inputs(), "history_changed")
         except (KeyError, IndexError, TypeError, RecursionError, sqlite3.Error, OverflowError, UnicodeError):

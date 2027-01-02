@@ -194,3 +194,37 @@ def feedback(view, now, args, visible, eligible):
     ):
         return
     marks[k] = heat.signal(view, k, kind, now)
+
+
+def backup_signals(state, view, now, *, exporting, epoch):
+    """功能名：核对和提取可保留的使用摘要。适用条件：持有人已允许的本机核验或备份准备。
+    子功能：按现行版本、有效期及来源筛选，拒绝携带原始查询的来件。不适用条件：不读写文件，不推测授权。
+    """
+    from ..kernel.ledger import digest
+    validate(state)
+    if not exporting:
+        seen = set()
+        check(state["enabled"] or not state["rows"], "backup_invalid")
+        for row in state["rows"]:
+            check(row["query"] is None and row["result"] == "direct" and not row["unresolved"],
+                  "backup_invalid")
+            (target, mark), = row["marks"].items()
+            check(target not in seen and row["at"] == mark["at"] and mark["kind"] != "exact"
+                  and row["id"] == digest(["summary", target, mark]), "backup_invalid")
+            seen.add(target)
+        return state
+    latest = {}
+    if state["enabled"]:
+        for row in heat.visible(view, state["rows"], now):
+            for target, mark in row["marks"].items():
+                if mark["kind"] not in {"used", "mention", "wrong", "associate", "open"}:
+                    continue
+                if target not in latest or latest[target]["at"] < mark["at"]:
+                    latest[target] = dict(id=digest(["summary", target, mark]), at=mark["at"],
+                                          parts=row["parts"], query=None, result="direct",
+                                          marks={target: mark}, unresolved=False)
+    state = dict(enabled=state["enabled"], epoch=epoch,
+                 rows=sorted(latest.values(), key=lambda row: row["at"])[-heat.CAPACITY:])
+    validate(state)
+
+    return state

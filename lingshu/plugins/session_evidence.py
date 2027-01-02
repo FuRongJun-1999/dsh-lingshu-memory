@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
 from .matching import clean
 from .session_order import EXCLUDE, NUMBERED, SESSION, number, single

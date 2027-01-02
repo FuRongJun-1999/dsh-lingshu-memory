@@ -74,21 +74,21 @@ python -I -X utf8 -B scripts/trial_release.py verify ../dev10-download --manifes
 
 ## 从当前提交构建新包
 
-[1.1.3 群友试用包](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.3)沿用本机构建通道。以同页 `build.json` 的工程提交和 `SHA256SUMS.txt` 为准，门户标签指向对应的试用文档。此次不发布 npm。先看[备份任务树](V4_B_TASKS.md)、[备份证据](V4_B_CHECKS.md)、[联系人验收](V4_T_CHECKS.md)、[人格任务树](V4_PERSONA_TASKS.md)、[原任务树](V4_ISSUE_TASKS.md)和[分项复验](V4_1_1.md#维护者如何复跑)。仅使用合成资料，验证顺序串行，禁用本机模型和 GPU。
+[1.1.4 群友试用包](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.4)沿用本机构建通道。以同页 `build.json` 的工程提交和 `SHA256SUMS.txt` 为准，门户标签指向对应的试用文档。此次不发布 npm。先看[备份任务树](V4_B_TASKS.md)、[备份证据](V4_B_CHECKS.md)、[联系人验收](V4_T_CHECKS.md)、[人格任务树](V4_PERSONA_TASKS.md)、[原任务树](V4_ISSUE_TASKS.md)和[分项复验](V4_1_1.md#维护者如何复跑)。仅使用合成资料，验证顺序串行，禁用本机模型和 GPU。
 
 使用干净的 Git 检出和独立 Python 环境。下面两种构建选一种，指定仓库外尚不存在的输出目录。基础构建需要 Python 3.11 或更新版本及 setuptools。安装件使用 pyrage 1.4.0，Windows 打包环境要预装同一版本，成品内含依赖和许可。Windows 便携包另需 x64 Python、Tk 和 PyInstaller。以下是本轮 Windows 实测环境。
 
 ```sh
 python -m pip install setuptools==84.2.1
-python -I -X utf8 -B scripts/trial_release.py build ../candidate-python --local-candidate 1.1.3
+python -I -X utf8 -B scripts/trial_release.py build ../candidate-python --local-candidate 1.1.4
 ```
 
 ```powershell
 python -m pip install setuptools==84.2.1 pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.11 mcp==2.3.0 PyYAML==6.0.3
-python -I -X utf8 -B scripts/trial_release.py build ../candidate-windows --local-candidate 1.1.3 --windows
+python -I -X utf8 -B scripts/trial_release.py build ../candidate-windows --local-candidate 1.1.4 --windows
 ```
 
-脚本从 Git 提交提取打包输入，输出源码包、wheel、build.json 和 SHA256SUMS.txt，打印本次清单摘要。Windows 模式还从同次 wheel 生成包含桌面、标准 MCP 和离线说明的 `lingshu-1.1.3-windows-x64.zip`，自检并核对服务版本。对自己刚构建的可信包，在同一个 Python 和 PyInstaller 环境中运行 `python -X utf8 -B -m scripts.v4_bundle_check ../candidate-windows/lingshu-1.1.3-windows-x64.zip`。它核对必需文件及全部工作台资源，只把两个指定程序写入临时目录，检查入口、所有内置模块名，并将随包的项目模块和本次源码编译结果逐一比对。它会解析 Python 内部归档，不能用来检查来历不明的程序。在单独目录执行 `python -I -X utf8 -B scripts/stage_dsh_npm.py ../candidate-windows/lingshu_memory-1.1.3-py3-none-any.whl ../candidate-npm` 可准备保留的 DSH 兼容包，禁止混用旧轮子。将本次摘要另行留存，核对新包时换用新目录和新摘要。构建不生成历史中文指南，不上传，不签名，不保证逐字节复现历史程序。`build.json` 的 `commit` 对应工程源码，`channel=local` 仅表示构建目标。另从可信交接渠道取得本次 `SHA256SUMS.txt` 的 SHA-256，用 `python -I -X utf8 -B scripts/trial_release.py verify ../candidate-windows --manifest-sha256 <实际摘要>` 核对整套下载。
+脚本从 Git 提交提取打包输入，输出源码包、wheel、build.json 和 SHA256SUMS.txt，打印本次清单摘要。Windows 模式还从同次 wheel 生成包含桌面、标准 MCP 和离线说明的 `lingshu-1.1.4-windows-x64.zip`，自检并核对服务版本。对自己刚构建的可信包，在同一个 Python 和 PyInstaller 环境中运行 `python -X utf8 -B -m scripts.v4_bundle_check ../candidate-windows/lingshu-1.1.4-windows-x64.zip`。它核对必需文件及全部工作台资源，只把两个指定程序写入临时目录，检查入口、所有内置模块名，并将随包的项目模块和本次源码编译结果逐一比对。它会解析 Python 内部归档，不能用来检查来历不明的程序。在单独目录执行 `python -I -X utf8 -B scripts/stage_dsh_npm.py ../candidate-windows/lingshu_memory-1.1.4-py3-none-any.whl ../candidate-npm` 可准备保留的 DSH 兼容包，禁止混用旧轮子。将本次摘要另行留存，核对新包时换用新目录和新摘要。构建不生成历史中文指南，不上传，不签名，不保证逐字节复现历史程序。`build.json` 的 `commit` 对应工程源码，`channel=local` 仅表示构建目标。另从可信交接渠道取得本次 `SHA256SUMS.txt` 的 SHA-256，用 `python -I -X utf8 -B scripts/trial_release.py verify ../candidate-windows --manifest-sha256 <实际摘要>` 核对整套下载。
 
 压缩包的构建核对和启动时的目录检查范围不同。前者能发现同版错包，即使有人重算了文件清单。后者用于发现漏解压、覆盖残留、重定向或配对错误。本机清单不提供来源证明。验证独立下载请先用上一段的清单摘要。
 
@@ -96,12 +96,12 @@ python -I -X utf8 -B scripts/trial_release.py build ../candidate-windows --local
 
 ## 试用版的独立联验程序
 
-以下步骤只面向维护者，适用于 1.1.3 试用版。每次只用一份可信构建，按[本轮命令表](V4_T_CHECKS.md)分别执行联系人、回归和 0.12.1 验收。1.0 起的测试小版本不做逐版互转。公开的 1.0.10 pack-3 未更新。交付构建在写清单前检查 GUI 和 MCP 的冻结入口。程序保留只读的资源和内存练习自检。测试专用参数和写库自检只由单独构建的测试程序执行。另从 Windows Shell 启动交付程序，在独立目录用浏览器和真实 MCP 核对用户操作。该程序不能放进交付目录、安装包、发布素材或普通用户的接入配置。
+以下步骤只面向维护者，适用于 1.1.4 试用版。每次只用一份可信构建，按[本轮命令表](V4_J_CHECKS.md)分别执行联系人、回归和 0.12.1 验收。1.0 起的测试小版本不做逐版互转。公开的 1.0.10 pack-3 未更新。交付构建在写清单前检查 GUI 和 MCP 的冻结入口。程序保留只读的资源和内存练习自检。测试专用参数和写库自检只由单独构建的测试程序执行。另从 Windows Shell 启动交付程序，在独立目录用浏览器和真实 MCP 核对用户操作。该程序不能放进交付目录、安装包、发布素材或普通用户的接入配置。
 
 在独立 Windows 构建环境中，先核对本轮 ZIP 和对应检出。用新的空目录解压。以下 PowerShell 示例假设解压目录位于 `../unpacked`，验收程序放在同级的 `../validation`。测试进程还要具备 Playwright、Chromium、MCP 和 PyInstaller。单独构建程序与交付件必须来自同一份源码。
 
 ```powershell
-$bundle = (Resolve-Path ../unpacked/lingshu-1.1.3-windows-x64).Path
+$bundle = (Resolve-Path ../unpacked/lingshu-1.1.4-windows-x64).Path
 python -B -X utf8 -m scripts.v4_qa_build $bundle ../validation
 $env:LINGSHU_QA_DRIVER = (Resolve-Path ../validation/lingshu-qa/lingshu-qa.exe).Path
 python -B -X utf8 -m scripts.v4_installed $bundle

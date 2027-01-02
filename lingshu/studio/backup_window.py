@@ -450,7 +450,7 @@ class BackupWindow:
         check(backup_access.summary(store, directory)["version"] == current["version"], "stale_settings")
         self.task.confirmation = current
         job = (partial(persona_transfer.migrate, batch=batch, owner_for=self.owner_for) if action == "migrate"
-               else partial(backup_package.export, batch=batch))
+               else partial(backup_package.export, batch=batch, owner_for=self.owner_for))
         self.work(job, (store, path, recovery, self.created), self.exported)
 
     def work(self, job, args, done):

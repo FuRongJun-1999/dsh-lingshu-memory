@@ -415,7 +415,8 @@ class Directory:
         if "matter" not in params and default in work_destinations.BUILTINS:
             main = work_destinations.builtin(self, default, private)
         elif len(candidates) > 1:
-            main = work_destinations.choose(self, item, value, private, candidates, params, related)
+            main = work_destinations.choose(self, item, value, private, candidates, params, related,
+                                            normalized=normalized)
             if main is None:
                 return value
             self.lookup(main, private=private)

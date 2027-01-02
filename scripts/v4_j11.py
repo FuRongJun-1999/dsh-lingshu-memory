@@ -104,7 +104,7 @@ def at_boundary(c):
     original = backup_package.scrub
     with temporary() as pair:
         for resumed in (False, True):
-            def interrupt(folder):
+            def interrupt(folder, **kwargs):
                 """功能名：在真实快照完成时切换。适用条件：可重入的合成库。
                 子功能：在本线程触发控制，不并发压测。不适用条件：不强行结束进程。
                 """
@@ -112,7 +112,7 @@ def at_boundary(c):
                 owner.configure(True, enabled, rev)
                 if resumed:
                     owner.configure(False, enabled, rev+1)
-                return original(folder)
+                return original(folder, **kwargs)
 
             with patch.object(backup_package, "scrub", interrupt), \
                     TEST.assertRaisesRegex(Rejected, "stale_settings" if resumed else "paused"):

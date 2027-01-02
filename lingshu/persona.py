@@ -28,6 +28,7 @@ from .plugins import association, lookup_check, work_people, work_people_change,
 from .plugins import planning_rules, work_organize, work_progress, work_tasks, work_clock, work_sharing
 from .plugins.contact_records import Person, annotate
 from .plugins.search import builtins
+from .plugins import session_evidence, portrait_voices, heat_actions
 
 _SUBMISSION_ERRORS = (OSError, sqlite3.Error, RuntimeError, ValueError, TypeError, LookupError, AttributeError, ArithmeticError)
 
@@ -620,6 +621,8 @@ def _directory(engine, handle, params):
 
 
 class Persona:
+    backup_signals = staticmethod(heat_actions.backup_signals)
+
     def __init__(self, store):
         """功能名：装配单人格读写入口。适用条件：已初始化的实例。
         子功能：复用工作台 Engine 和部件，先对账中断的提交。不适用条件：不暴露本机裁决给模型。
@@ -938,7 +941,8 @@ class Persona:
             return search, display
 
         return recall(self.engine, handle, project=project, filtered=bool(filters),lens=lens,
-                      common_only=common_only, automatic=automatic, **args)
+                      common_only=common_only, automatic=automatic, session_evidence=session_evidence,
+                      perspective=portrait_voices.perspective, **args)
 
     def _explicit_read(self, handle, data, prior):
         """功能名：对明确要求的多项资料核对缺口。适用条件：普通正文，不改变聊天、事项、作者和阅读范围。

@@ -6,7 +6,9 @@ from dataclasses import dataclass
 import re
 
 from .portrait_duties import condition
-from . import portrait_voices as voices
+
+COMMAND = re.compile(r"记住|建卡|建档|忘记|删除记忆|改变人格|修改人格|批准|切换权限")
+INDIRECT = re.compile(r"(?:让|要|要求|叫|嘱咐|托|请|命令|委托|希望)(?:我|我们|(?:这位)?助手|灵枢|AI|他|她)(?:去|帮忙|帮他|替他|帮她|替她|一定要|务必|帮我|替我|把|先){0,3}")
 
 # 仅用于缩小中文姓名候选，明确的人物标注不受姓氏表限制。
 FAMILY = (
@@ -367,7 +369,7 @@ def incidental(body, m):
     """
     left, right = vicinity(body, m)
     sentence = re.split(r"[。；;！!？?\n]", body[max(0, m.start - 60):m.start])[-1]
-    if voices.INDIRECT.search(sentence) and voices.COMMAND.search(sentence + right):
+    if INDIRECT.search(sentence) and COMMAND.search(sentence + right):
         return True
     if BYSTANDER.match(right) or DENY_CREATE.search(left + m.name + right):
         return True

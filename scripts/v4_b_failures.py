@@ -15,6 +15,7 @@ import tkinter as tk
 from unittest import TestCase
 from unittest.mock import patch
 
+from lingshu.adapters import backup_format
 from lingshu.adapters import assistant, backup_package as package, backup_restore as restore
 from lingshu.adapters import backup_places as places, backup_scratch as scratch, backup_seal as seal
 from lingshu.adapters import renewal_data
@@ -60,7 +61,7 @@ def bad_lists(home, box, key):
         item["files"][name] = [15, "a" * 64]
         with TEST.assertRaises(Rejected):
             package.inspect(item, "portable")
-    with patch.object(package, "MAX_FILES", 1), TEST.assertRaises(Rejected):
+    with patch.object(backup_format, "MAX_FILES", 1), TEST.assertRaises(Rejected):
         package.inspect(data, "portable")
     item = deepcopy(data)
     item["files"]["journal.json"][0] = seal.MAX_ARCHIVE + 1
@@ -240,7 +241,7 @@ from lingshu.adapters.instance import open_instance
 from lingshu.persona import Persona
 folder = Path(sys.argv[1])
 if sys.argv[2] == "export":
-    with patch.object(package, "scrub", side_effect=lambda *_: os._exit(74)):
+    with patch.object(package, "scrub", side_effect=lambda *_, **__: os._exit(74)):
         package.export(open_instance(folder / "first"), folder / "not-saved")
     raise AssertionError("unexpected export completion")
 v = restore.Preview(folder / "backup.lingshu", folder / "separate" / "companion", owner_for=Persona)

@@ -381,7 +381,8 @@ def _pack(entries, limit, budget, omitted, pending=False, scope=None):
 
 def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool = False,
            limit: int = 8, budget: int = 16384, channel: str = "all", hidden=frozenset(),
-           common_only: bool = False, project=None, filtered=False, lens=None, automatic=False) -> dict:
+           common_only: bool = False, project=None, filtered=False, lens=None, automatic=False,
+           session_evidence, perspective) -> dict:
     """功能名：按工作范围查证原文。适用条件：本实例会话与明确的关键词。
     子功能：只按可见题文标明完整字样或仅相关，多部件共用最终限额，交付前重核时间、来源和当前归属。
     不适用条件：未建身份的受管首轮只可查共同原件，不返回候选、已失效的结果或他人会话正文。
@@ -416,7 +417,6 @@ def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool 
         if hidden or project:
             pools = tuple(Selection(view, p.ids & ids) for p in pools if p.ids & ids)
             different = _different_titles(view, ids, display)
-        from ..plugins import session_evidence
         # 即使只取首条也要读到同范围内的后续变更。仍由原检索器、相同权限与预算取件。
         inspect_events = session_evidence.request(query)[0] is not None
         probe_limit = 100 if inspect_events else limit
@@ -427,7 +427,6 @@ def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool 
             entries = [row for row in entries if not contains_handle(db, canonical(row))]
         # 只说明已选题文里是否有完整查询字样。不从其他会话、隐藏依据或标签推断。
         phrase = query.strip().casefold()
-        from ..plugins.portrait_voices import perspective
         for row in entries:
             if not lens or not lens.get("automatic"):
                 row.update(perspective(view.live[row["id"]]))

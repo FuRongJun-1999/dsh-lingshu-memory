@@ -11,7 +11,8 @@ from ..kernel import Scope
 from ..kernel.ledger import canonical, digest, loads
 from ..kernel.model import check
 from . import originals, record_documents, record_store, shared_journal
-from .durability import ExclusiveFileLock, atomic_write_text, check_directory, check_local_file
+from .durability import ExclusiveFileLock, check_directory
+from .local_receipt import _read, _write
 from .instance_data import catalog, open_clean
 from .issued_access import LOCK, load_policy
 from .journal import LOCAL_SCOPE, local_store
@@ -78,24 +79,6 @@ def plan(root: Path, *, codec=None):
     return dict(report, fingerprint=stamp, account=policy.account, policy=policy.stamp,
                 owners={name: len(items) for name, items in rows.items()},
                 personal_owner=personal.scope.owner if personal else None)
-
-
-def _write(path, value):
-    """功能名：保存升级回执。适用条件：持有本次升级目录的锁。
-    子功能：同目录持久替换并附内容摘要。不适用条件：不提供签名。
-    """
-    atomic_write_text(path, canonical(dict(value=value, hash=digest(value))), durable=True)
-
-
-def _read(path):
-    """功能名：复查升级回执。适用条件：本机专用升级目录。
-    子功能：拒绝链接、畸形与摘要变化。不适用条件：不授权访问外部目录。
-    """
-    check_local_file(path)
-    envelope = loads(path.read_bytes())
-    check(isinstance(envelope, dict) and isinstance(envelope.get("value"), dict)
-          and envelope.get("hash") == digest(envelope["value"]), "integrity")
-    return envelope["value"]
 
 
 def _restore(root, target, report, owner, origin, codec):
