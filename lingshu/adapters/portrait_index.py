@@ -14,9 +14,9 @@ from .instance_data import CONTACT_RANGES
 from .persona_read import routes
 from .revisions import Versions
 
-VERSION = "112.4"
+VERSION = "112.5"
 BATCH = 48
-FAILURES = (OSError, ValueError, RuntimeError, sqlite3.Error)
+FAILURES = (OSError, ValueError, RuntimeError, sqlite3.Error, LookupError, TypeError, OverflowError)
 
 
 def signature(n):
@@ -258,6 +258,22 @@ def start(persona, priority=""):
         worker = Backfill(persona)
         persona._contact_worker = worker
         worker.start()
+
+
+def schedule(persona, priority="", *, changes=None):
+    """功能名：尽力安排可重建的联系人索引。适用条件：原件已提交、设置已落盘或只读启动。
+    子功能：增量失败后按现行权限重查缺口，启动失败保留重试提示。不适用条件：不包裹原件提交、权限判定和中断信号。
+    """
+    if changes is not None:
+        try:
+            if record(persona.store, changes, persona._contact_names):
+                return
+        except FAILURES:
+            persona._contact_failed = True
+    try:
+        start(persona, priority)
+    except FAILURES:
+        persona._contact_failed = True
 
 
 class Scan:

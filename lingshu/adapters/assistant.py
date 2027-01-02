@@ -94,7 +94,29 @@ def _locked(path):
             lock.unlink()
 
 
-def _save(path, old, new, host, *, retiring=None):
+@contextmanager
+def locked_paths(*paths):
+    """功能名：按相同次序锁住助手的整组入口。适用条件：直连、插件激活、换接和回退。
+    子功能：共用主目录锁，去重现存组合，锁齐后再查一次。不适用条件：不为未使用的插件额外建目录。
+    """
+    from .dsh_home import layers
+
+    def affected():
+        """功能名：汇总本次会碰到的文件。适用条件：已经由工作台确认的本机路径。
+        子功能：同组其他受管路径只在所属目录存在时加锁。不适用条件：不访问任意外部命令。
+        """
+        return {item for path in paths for item in layers(path) if item in paths or item.parent.is_dir()}
+
+    required = affected()
+    with ExitStack() as stack:
+        for item in sorted(required, key=lambda p: (str(p).casefold(), str(p))):
+            stack.enter_context(_locked(item))
+        if affected() != required:
+            raise FileExistsError("layers changed")
+        yield
+
+
+def _save(path, old, new, host, *, retiring=None, restoring=False):
     """功能名：保存已校验的助手设置。适用条件：持有本进程的编辑锁。
     子功能：替换前复核快照与组合冲突，替换后回读。不适用条件：不重试覆盖其他编辑者的变化。
     """
@@ -103,8 +125,11 @@ def _save(path, old, new, host, *, retiring=None):
         子功能：发现变动时终止替换。不适用条件：不合并并发编辑。
         """
         if stage == "write:before_replace":
-            if host == "dsh":
+            if host == "dsh" and not restoring:
                 _profiles(path.parent, retiring=retiring)
+                if new and inspect(host, new).entry:
+                    from .dsh_home import verify_target
+                    verify_target(path, _read)
             if _read(path) != old:
                 raise FileExistsError("changed")
 
@@ -117,6 +142,29 @@ def _save(path, old, new, host, *, retiring=None):
         atomic_write_text(path, new, durable=False, fault_hook=verify)
     if _read(path) != new:
         raise FileExistsError("changed")
+
+
+def save_connection(path, old, new, host):
+    """功能名：只提交复核成功的助手设置。适用条件：已持有同组写锁，绑定保护已就绪。
+    子功能：复核设置、绑定、插件开关，失败时只恢复本次写入且仍未变化的内容。
+    不适用条件：不恢复外部编辑或将回退不完整当作已连接。
+    """
+    from .dsh_home import verify_target
+    from .persona_binding import read
+
+    binding = read(path, host)
+    try:
+        _save(path, old, new, host)
+        if _read(path) != new or binding != read(path, host):
+            raise FileExistsError("changed")
+        if host == "dsh":
+            _profiles(path.parent)
+            if new and inspect(host, new).entry is not None:
+                verify_target(path, _read)
+    except (OSError, ValueError, RuntimeError, RecursionError):
+        if old != new and _read(path) == new:
+            _save(path, new, old, host, restoring=True)
+        raise
 
 
 def _stamp(*parts):
@@ -248,8 +296,8 @@ def linked(path, host, root, *, require_association=False):
             return False
         _directories(path.parent)
         if host == "dsh" and path.parent.name == ".lingshu-plugin":
-            from .dsh_home import enabled
-            if not enabled(path.parent.parent, _read):
+            from .dsh_home import available
+            if not available(path.parent.parent, _read):
                 return False
         raw = _read(path)
         doc = inspect(host, raw)
@@ -262,7 +310,7 @@ def linked(path, host, root, *, require_association=False):
         return False
 
 
-def _apply(path, host, action, stamp, root, entry):
+def _apply(path, host, action, stamp, root, entry, *, recheck=None):
     """功能名：决定接入动作。适用条件：已生成当前实例的固定启动参数。
     子功能：区分原有服务、换实例和移动目录，变更须核对当前快照。不适用条件：不接管用户自建服务。
     """
@@ -285,12 +333,21 @@ def _apply(path, host, action, stamp, root, entry):
         state = "ready" if same == entry else "elsewhere"
         if state == "elsewhere" and _same_instance(doc.entry, root):
             state = "moved"
-            if host == "dsh" and path.parent.name == ".lingshu-plugin" and action != "switch":
+            from .persona_status import reported
+            recovery = None
+            if reported(host, path):
+                recovery = recheck(host, path) if recheck else "unknown"
+            if recovery in ("unknown", "inactive", "failed", "incomplete"):
+                return {"state": "conflict", "recovery": recovery}
+            if (host == "dsh" and path.parent.name == ".lingshu-plugin"
+                    and action != "switch" and not recovery):
                 state = "ready"
         if action in ("connect", "status"):
             if action == "connect" and state == "ready":
                 assistant_targets.track(root, host, path)
             result = dict(state=state, stamp=token)
+            if state == "moved" and recovery == "choose":
+                result["recovery"] = "choose"
             if state == "ready":
                 from .persona_status import LinkState
                 if LinkState(root, host, path).responded():
@@ -318,7 +375,7 @@ def _apply(path, host, action, stamp, root, entry):
         assistant_targets.track(root, host, path)
     from .persona_binding import changing
     with changing(path,host,root,replaced=action=="switch" and state=="elsewhere"):
-        _save(path, old, new, host)
+        save_connection(path, old, new, host)
     if action == "disconnect":
         assistant_targets.track(root, host, path, forget=True)
     return result
@@ -339,7 +396,7 @@ def _repair_info(default, path, root, entry):
     return stamp, before, source, old, dest
 
 
-def _choices(paths, root, entry):
+def _choices(paths, root, entry, *, recheck=None):
     """功能名：分开反馈每套 DSH。适用条件：识别到独立网页版。
     子功能：只返回短名称和临时凭据，旧连接可修复时明确给出动作。不适用条件：不将设置成功显示为已上线。
     """
@@ -348,7 +405,7 @@ def _choices(paths, root, entry):
     for path, label in paths.items():
         try:
             from .dsh_home import alternate
-            result = _apply(path, "dsh", "status", None, root, entry)
+            result = _apply(path, "dsh", "status", None, root, entry, recheck=recheck)
             if result["state"] == "available" and alternate(path, _read):
                 result["alternative"] = True
             if path != default and default in paths and result["state"] in ("available", "ready"):
@@ -379,9 +436,9 @@ def _repair(default, path, stamp, root, entry):
     from .persona_binding import changing
     with changing(path,"dsh",root):
         if new != old:
-            _save(path, old, new, "dsh")
+            save_connection(path, old, new, "dsh")
         try:
-            _save(default, before, source.base, "dsh")
+            save_connection(default, before, source.base, "dsh")
         except (OSError, ValueError, RecursionError):
             if new != old and _read(default) != source.base:
                 _save(path, new, old, "dsh")
@@ -408,7 +465,7 @@ def _detach(root: Path, path: Path, host: str, identity: list[int] | None, *, ve
         return "other"
     if verify_only or not doc.managed:
         return "changed"
-    with _locked(path):
+    with locked_paths(path):
         assistant_targets.verify(path, identity, root)
         if _read(path) != old or not _same_instance(doc.entry, root):
             return "changed"
@@ -512,7 +569,7 @@ def _instance_location(root: Path) -> Path:
     return active
 
 
-def setup(root: Path, data: dict) -> dict:
+def setup(root: Path, data: dict, *, recheck=None) -> dict:
     """功能名：从本机工作台连接助手。适用条件：已校验来源的本地交互。
     子功能：限定宿主和动作，拒绝为已冻结的实例接入，返回状态或短期确认凭据。不适用条件：不接收路径、命令、配置正文或权限选项。
     """
@@ -538,8 +595,8 @@ def setup(root: Path, data: dict) -> dict:
         path = next(iter(paths))
         if action == "status":
             if paths[path]:
-                return _choices(paths, root, entry)
-            return _apply(path, host, action, stamp, root, entry)
+                return _choices(paths, root, entry, recheck=recheck)
+            return _apply(path, host, action, stamp, root, entry, recheck=recheck)
         if paths[path]:
             path = next((p for p in paths if _stamp(str(p), entry) == target), None)
             if path is None:
@@ -558,15 +615,14 @@ def setup(root: Path, data: dict) -> dict:
             if action == "repair":
                 if path == default or default not in paths:
                     return {"state": "changed"}
-                locks.enter_context(_locked(default))
-            locks.enter_context(_locked(path))
+            locks.enter_context(locked_paths(default, path) if action == "repair" else locked_paths(path))
             if action != "disconnect" and os.path.lexists(root / "v4-frozen.json"):
                 return {"state": "unavailable"}
             if paths != _targets(host, root):
                 return {"state": "changed"}
             if action == "repair":
                 return _repair(default, path, stamp, root, entry)
-            return _apply(path, host, action, stamp, root, entry)
+            return _apply(path, host, action, stamp, root, entry, recheck=recheck)
     except FileExistsError:
         return {"state": "busy"}
     except (ImportError, Rejected):

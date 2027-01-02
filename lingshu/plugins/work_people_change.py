@@ -211,6 +211,8 @@ class Changes:
             row, obj, chain = p.all[i]
             for who in fields(obj):
                 self.card(getattr(p.rows[i][1], who))
+        targets = [i] if i in p.cards else [i, *(getattr(p.rows[i][1], f) for f in fields(obj))]
+        self.d.collaborate(data, records=targets)
         version = p.version(i)
         check("version" not in data or version == data["version"], "stale_snapshot")
         self.book.pin("person", i, version)

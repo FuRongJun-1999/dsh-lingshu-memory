@@ -246,6 +246,10 @@ def change(db, rid, who, params):
             new.pop(k, None)
         else:
             new[k] = value
+    if (action == "remember" and new.get("content") != draft.get("content")
+            and "participants" not in params["changes"]):
+        # 改稿的主体和分工以新原件为准，不继承原稿中的人物标注。
+        new.pop("participants", None)
     check(new != public(draft), "draft_unchanged")
     return action, area, draft, new, created
 

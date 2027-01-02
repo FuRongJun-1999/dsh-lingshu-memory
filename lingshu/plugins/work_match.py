@@ -14,11 +14,12 @@ from .work_people_change import COMMON, Changes
 class Match(Changes):
     """处理明确同一人的合并、错误条目的归还和映射撤销。"""
 
-    def summary(self, ids, cross, *, undo=False):
+    def summary(self, ids, data, *, undo=False):
         """功能名：预览受影响的所有可见联系。适用条件：合并、拆分、撤销前。
         子功能：列出任职别名、经历、承诺、依据、原卡及关联版本，缺资料则停止。不适用条件：不按数量或名字决定是否同一人。
         """
         p, d, b = self.people, self.d, self.book
+        cross = data.get("cross", False)
         check(not d.opaque, "dependency_unknown")
         families = {k for i in ids for k in p.families[p.main[i]]}
         check(
@@ -27,6 +28,7 @@ class Match(Changes):
             ),
             "person_target",
         )
+        d.collaborate(data, records=families)
         self_pins(d,families)
         cards = []
         for i in sorted(families):
@@ -54,6 +56,7 @@ class Match(Changes):
                 and all(k in p.cards for k in people),
                 "dependency_unknown",
             )
+            d.collaborate(data, records=[i, *people])
             unavailable = []
             for ref in p.refs(i, raw):
                 if p.source(ref) and d.assigned[ref].area != "session":
@@ -125,7 +128,8 @@ class Match(Changes):
                     cross or case.get("creator") == digest([d.who.sid, d.who.job]),
                     "person_target",
                 )
-            snapshot = self.summary(ids, cross, undo=True)
+            d.collaborate(data, operations=[("people_change", target)])
+            snapshot = self.summary(ids, data, undo=True)
             if snapshot != case["snapshot"]:
                 b.preview.append(
                     "整理后资料有变化。撤销只还原归属，保留新增资料、当前版本、结束和撤回状态。"
@@ -150,7 +154,7 @@ class Match(Changes):
         ids = [source, dest]
         refs = self.evidence(data)
         b.preview.append("核对依据 · " + "、".join(p.source(k)["title"] for k in refs))
-        snapshot = self.summary(ids, cross)
+        snapshot = self.summary(ids, data)
         adjustments = []
         if op == "merge_people":
             check(data.keys() <= allowed | {"into"}, "arguments")

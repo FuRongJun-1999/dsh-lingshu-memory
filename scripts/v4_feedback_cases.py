@@ -261,14 +261,10 @@ class Checks:
         ]
         seen = {r["id"]: r["stamp"] for r in self.owner.pending("")["pending"]}
         for ident in (a, b):
-            request = self.send(
-                "remember",
-                chat="b",
-                area="session",
-                part="plan",
-                title="私有核对" + ident[-5:],
-                plan=dict(parent=ident),
-            )
+            child = dict(chat="b", area="session", part="plan", title="私有核对" + ident[-5:],
+                         plan=dict(parent=ident))
+            self.send("remember", **child, want="collaboration")
+            request = self.send("remember", **child, cross=True, reason="由校对人补上这份决定的内部复核")
             approve(self.owner, request)
         for ident, entry in zip((a, b), proposals):
             row = dict(id=entry["id"], stamp=seen[entry["id"]])
@@ -593,7 +589,8 @@ class Checks:
         for i in range(3):
             self.write("另册" + str(i), "铜板雕花", matter="出版")
         self.write("个人稿", "铜板雕花", matter="附记", area="session")
-        self.write("他人稿", "铜板雕花", matter="出版", chat="b")
+        self.send("remember", title="他人稿", content="铜板雕花", matter="出版", chat="b", want="collaboration")
+        self.write("他人稿", "铜板雕花", matter="出版", chat="b", cross=True, reason="把另一份试印稿归到出版事项")
         q = dict(query="铜板雕花", limit=1)
         for opt in ({}, dict(kind="records")):
             direct = self.one(**q, **opt, matter="打样")

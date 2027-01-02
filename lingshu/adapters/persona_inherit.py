@@ -252,7 +252,7 @@ def handle(directory, store, link, scan, value, data):
 
     if not link:
         return dict(open=directory.create(name, prompt, origin="导入", prepare=prepare))
-    with assistant._locked(link.path):
+    with assistant.locked_paths(link.path):
         check(review(link, store)[2] == value, "stale_snapshot")
         original = assistant._read(link.path)
 

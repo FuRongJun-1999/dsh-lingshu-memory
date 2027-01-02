@@ -9,6 +9,7 @@ from unittest.mock import patch
 from lingshu.adapters import portrait_index
 from lingshu.adapters.host_chat import session
 from lingshu.adapters.instance import open_instance
+from lingshu.kernel import Rejected
 from lingshu.persona import Persona
 from lingshu.plugins.portrait_history import phase, past_year
 from lingshu.plugins.portrait_names import find_names
@@ -36,6 +37,152 @@ class ContactProjectionTests(unittest.TestCase):
     def people(self, **kwargs):
         """功能名：按发送范围读取联系人。适用条件：临时实例。子功能：复用服务读取。不适用条件：不读取后台表。"""
         return self.call("recall", kind="people", **kwargs)
+
+    def test_dates_sources_and_completion(self):
+        """功能名：核对发生时间与说话人。适用条件：同一原话中的相邻分句。子功能：保留精确时间、存疑标志和进度。不适用条件：不把未取消当作已取消。"""
+        from types import SimpleNamespace
+        from lingshu.plugins.portrait_history import occurrence
+
+        source = SimpleNamespace(tags=["资料标注日期 2026-13-01"], occurred=datetime.fromisoformat("2026-05-01T00:00:00+08:00"))
+        self.assertEqual(("", "时间未注明"), occurrence(source, "参加会议。"))
+        self.assertEqual("2026-01-01", occurrence(source, "最近张三在2026-01-01完成交付。")[0])
+        self.assertEqual("已完成", phase("会议延期后已完成"))
+        self.assertEqual("已完成", phase("此前计划已完成"))
+        self.assertNotEqual("已取消", phase("会议未取消"))
+        for name, clause, kind in (("张三", "据说，张三喜欢茶", "third_party"),
+                                   ("李四", "李四说，他喜欢茶", "self_report"),
+                                   ("陈明", "可能陈明自述喜欢茶", "self_report")):
+            self.save(f"请记住{name}。{clause}。")
+            person, = self.people(query=name)["items"]
+            content, = self.people(target=person["id"])["items"]
+            fact, = [e for e in content["entries"] if e["kind"] == "person_info"]
+            self.assertEqual(kind, fact["origin"])
+            if name == "陈明":
+                self.assertIn("存疑", fact["check"])
+
+    def test_joint_activity_and_role_boundaries(self):
+        """功能名：检查分工和共同活动。适用条件：本人、另一主体及否定。子功能：保留真正共同经历。不适用条件：不推定第三人的关系。"""
+        from lingshu.plugins.portrait_history import edges, gathering, perspective
+
+        pair = {"张三": "one", "李四": "two"}
+        self.assertFalse(list(edges("张三是李四的朋友的哥哥", pair)))
+        self.assertEqual([("one", "two", "朋友", False, False)], list(edges("张三是李四的朋友", pair)))
+        for phrase in ("未共同参加会议", "疑似共同参加会议", "并未一起开会"):
+            self.assertFalse(gathering("张三和李四" + phrase, pair, {}))
+        self.assertTrue(gathering("张三和李四共同参加书展", pair, {}))
+        text, role = perspective("张三没有负责设计。王五完成了报告。", {"张三": "one"}, "one")
+        self.assertNotIn("报告", text)
+        self.assertFalse(role)
+
+    def test_one_original_separate_gifts(self):
+        """功能名：按人分开偏好。适用条件：同一原件中两个人分别表达爱好。
+        子功能：改变问话顺序并检查共同活动节选。不适用条件：不把偏好归给另一人。
+        """
+        from lingshu.plugins.portrait_history import joint_evidence
+
+        self.save("周扬是我的同事，陈晨是我的同学。周扬喜欢大海，陈晨喜欢网球。")
+        for pair in ("周扬和陈晨", "陈晨和周扬"):
+            items = self.call("recall", query=f"给{pair}准备生日礼物。")["items"]
+            self.assertEqual(1, len(items))
+            result = items[0]["contact_fragments"]
+            self.assertEqual([1, 1], [len(e["people"]) for e in result])
+            self.assertEqual({"周扬": "周扬喜欢大海", "陈晨": "陈晨喜欢网球"},
+                             {e["people"][0]["name"]: e["excerpt"] for e in result})
+        for suffix in ("时陈云说喜欢摄影", "，陈云说喜欢摄影", "，同行者喜欢摄影"):
+            self.assertEqual("陈红和陈云一起吃饭", joint_evidence(
+                "陈红和陈云一起吃饭" + suffix, {"陈红": "a", "陈云": "b"}, {}))
+
+    def test_original_without_profile_conclusion(self):
+        """功能名：保留文字的精确命中。适用条件：题名含人名，原件没说偏好。
+        子功能：给出可查证原话，新增同名者时停下人物归属。不适用条件：不根据标题拼凑偏好。
+        """
+        title = "给刘佳买生日礼物"
+        note = self.call("remember", title=title, content="刘佳是我的大学同学。预算二百元。")
+        for ambiguous in (False, True):
+            if ambiguous:
+                self.save("刘佳是我的同事。")
+            result = self.call("recall", query=title)
+            self.assertEqual(ambiguous, result.get("ambiguous", False))
+            row, = result["items"]
+            self.assertEqual(note["id"], row["id"])
+            self.assertTrue(row["reference_only"])
+            self.assertNotIn("contact", row)
+            self.assertFalse(self.call("recall", query="给刘佳准备什么生日礼物？")["items"])
+
+    def test_same_label_has_two_positions(self):
+        """功能名：一份原件两个人。适用条件：同名且身份不同。子功能：检查归属、编号和分句。不适用条件：不将一份重名材料全部指派给一人。"""
+        self.save("我的大学同学张伟喜欢摄影，我的同事张伟在北京工作。")
+        empty = self.people()
+        self.assertFalse(empty["items"])
+        self.assertEqual({"大学同学", "同事"}, {r["caption"] for r in empty["clues"]})
+        self.assertEqual(2, len({r["position"] for r in empty["clues"]}))
+        for name in ("同事", "大学同学"):
+            self.save(f"张伟是我的{name}。")
+        rows = self.people()["items"]
+        self.assertEqual(2, len(rows))
+        for row in rows:
+            detail, = self.people(target=row["id"])["items"]
+            self.assertEqual("摄影" in str(detail["entries"]), row["caption"] == "大学同学")
+            self.assertEqual("北京" in str(detail["entries"]), row["caption"] == "同事")
+
+    def test_authority_is_local_to_mention(self):
+        """功能名：核对建档要求的对象。适用条件：角色、承诺和否定。子功能：保留明确对象，不混入猜测或在场者。不适用条件：不将引用当作本人指令。"""
+        self.save("我承诺给李四，张伟在场。")
+        self.save("不要给陈禾建卡。", participants=[dict(name="陈禾")])
+        self.save("他说：记住王林是联系人。")
+        self.save("这是一次重要记录。赵明昨天去广州。张敏今天去上海。")
+        self.save("我猜宋云是我的朋友。")
+        self.save("导师今天说大学的事。")
+        self.save("导师在研究所工作。")
+        self.save("秦阳昨天来了。")
+        self.save("秦阳又迟到了。")
+        self.assertEqual(["李四"], [row["name"] for row in self.people()["items"]])
+
+    def test_alias_and_revisit_require_originals(self):
+        """功能名：检查已用称谓和重复依据。适用条件：已有家人、同事和独立别名。子功能：保留来源、编号和本人称呼。不适用条件：不按昵称合并两张正式卡。"""
+        self.save("我的同事刘佳住在杭州。")
+        self.save("我妈妈今天去医院复查。")
+        parent = self.people(query="妈妈")["items"][0]["id"]
+        self.save("我妈妈叫刘佳。")
+        rows = self.people(query="刘佳")["items"]
+        self.assertEqual(2, len(rows))
+        self.assertEqual([parent], [r["id"] for r in rows if "妈妈" in r["aliases"]])
+        self.save("我同事小伟今天来访。")
+        self.save("我的大学同学张伟，别名小伟。")
+        record, = self.people(query="小伟")["items"]
+        self.assertEqual(("小伟", 1), (record["name"], record["count"]))
+        first = self.save("我的大学同学陈禾喜欢摄影。小禾昨天来过。")
+        second = self.save("同学陈禾，别名小禾。")
+        card, = self.people(query="陈禾")["items"]
+        row, = self.people(target=card["id"])["items"]
+        ids = [v["id"] for v in row["cards"][0]["basis"]]
+        self.assertCountEqual([first, second], ids)
+        self.assertEqual(2, card["count"])
+
+    def test_partial_hint_and_real_short_name(self):
+        """功能名：验证短称呼及姓名提示。适用条件：同一句明确两个人。子功能：核对分工、词位与真正短名。不适用条件：不按最长姓名吞掉另一个人。"""
+        for long, short in (("张三丰", "张三"), ("陈小红", "陈小"), ("Anna", "Ann")):
+            sentence = f"我的同事{long}负责设计，我的同事{short}负责校对。"
+            found = find_names(sentence, ("人物:" + short,))
+            self.assertEqual([m.name for m in found], [long, short])
+            self.save(sentence, part="plan", participants=[dict(name=short, role="负责校对")])
+            for name, role in ((long, "负责设计"), (short, "负责校对")):
+                person, = [p for p in self.people()["items"] if p["name"] == name]
+                card, = self.people(target=person["id"])["items"]
+                event, = [r for r in card["entries"] if r["kind"] == "experience"]
+                self.assertEqual(role, event["role"])
+                self.assertEqual(f"我的同事{name}{role}", event["statement"])
+
+    def test_plan_hint_role_requires_evidence(self):
+        """功能名：验证分工证据。适用条件：计划中的否定和多人。子功能：错误提示不入库，原文可单独保存。不适用条件：不强制指定每一位参与人。"""
+        hint = [dict(name="张三", role="负责活动")]
+        for line in ("张三没有负责活动。", "张三请李四负责活动。", "张三不再负责活动。", "可能张三负责活动。"):
+            with self.assertRaisesRegex(Rejected, "contact_hint"):
+                self.call("remember", part="plan", title="月会", content=line, participants=hint)
+        self.assertFalse(self.people()["items"])
+        self.save("我的同事张三丰负责活动。", part="plan", participants=hint)
+        card, = self.people()["items"]
+        self.assertEqual(card["name"], "张三丰")
 
     def test_qualified_role_reaches_name(self):
         """功能名：无名者补充本名。适用条件：明确对应。子功能：保留原编号和称谓。不适用条件：不把招聘职位当成人。"""
@@ -180,7 +327,7 @@ class ContactProjectionTests(unittest.TestCase):
             content="张伟是我的同学，他喜欢摄影，他负责后端。",
             occurred="2026-12-31",
             saved_by="合成",
-            use="核对",
+            use="incomplete",
             basis=[],
             channel="raw",
             area="common",
@@ -189,6 +336,9 @@ class ContactProjectionTests(unittest.TestCase):
         self.assertEqual("found", actual["status"])
         self.assertNotIn(sequence, str(actual))
         for risky in (
+            dict(row, use="核对"),
+            dict(row, use="unavailable"),
+            dict(row, part="plan"),
             dict(row, title=sequence),
             dict(row, content=row["content"] + sequence),
             dict(row, contact=dict(detail, people=[dict(person, name=sequence)])),
@@ -246,3 +396,58 @@ class ContactProjectionTests(unittest.TestCase):
         self.assertEqual(
             [], self.owner.local("directory", dict(kind="portrait_map"))["links"]
         )
+
+    def test_fault_after_publish_returns_saved_once(self):
+        """功能名：区分提交与附加整理失败。适用条件：受管会话原号重试。
+        子功能：分别模拟预览、索引和后台失败，核对重开后的原件。不适用条件：不能绕过写前验证。
+        """
+        from contextlib import nullcontext
+        from lingshu.plugins import portrait_changes
+
+        for index, (service, method, exc) in enumerate((
+            (portrait_changes, "direct_preview", KeyError()),
+            (portrait_index, "record", TypeError()),
+            (portrait_index, "start", RuntimeError()),
+        )):
+            request = dict(title="通知", content=f"我的同事江帆到访第{index}次。", request_id=f"notify.{index}")
+            with patch.object(service, method, side_effect=exc):
+                with patch.object(portrait_index, "record", return_value=False) if method == "start" else nullcontext():
+                    initial = self.call("remember", **request)
+            portrait_index.stop(self.owner)
+            self.assertEqual(initial["status"], "saved")
+            self.owner = Persona(open_instance(self.owner.store.path.parent))
+            self.assertEqual(initial["id"], self.call("remember", **request)["id"])
+            self.assertEqual(self.call("memory_status", receipt=initial["id"])["receipt"]["status"], "saved")
+            self.assertEqual(len(self.owner.store.read().commits), index + 1)
+
+    def test_projection_error_does_not_publish_pending(self):
+        """功能名：待批与后续统计故障分开。适用条件：联系人辅助预览出现异常。
+        子功能：确认申请未发布、可读，人批准后原件只有一份。不适用条件：不验证用户本人身份。
+        """
+        from lingshu.plugins import portrait_changes
+
+        self.owner.switch("ask", 1)
+        with patch.object(portrait_changes, "direct_preview", side_effect=KeyError()):
+            request = self.call("remember", title="会面", content="我的同事林洁到访。")
+            self.assertEqual(request["organization"]["status"], "pending")
+            (row,) = self.owner.dashboard()["pending"]
+            self.assertFalse(self.owner.store.read().commits)
+            self.assertTrue(self.owner.batch([row], True)[0]["organization"]["retry"])
+        self.assertEqual(len(self.owner.store.read().commits), 1)
+
+    def test_tracked_publish_interruption(self):
+        """功能名：提交中断后只核对原申请。适用条件：带幂等号的新记忆。
+        子功能：验证提交前后中断、存储仍不可读和同号核对。不适用条件：不模拟物理损坏。
+        """
+        params = dict(title="发布", content="约在下周", request_id="tracked")
+        with patch.object(self.owner.engine, "submit", side_effect=OSError()):
+            self.assertEqual(self.call("remember", **params)["status"], "pending")
+        self.assertFalse(self.owner.store.read().commits)
+        params.update(request_id="confirmed")
+        original = self.owner._reconcile
+        with patch.object(self.owner, "_reconcile", side_effect=[None, OSError(), OSError()]):
+            # 模拟核对期间第二次仍无法读取时不得把 publishing 当作成功。
+            self.assertEqual(self.call("remember", **params)["status"], "unknown")
+        original()
+        self.assertEqual(self.call("remember", **params)["status"], "saved")
+        self.assertEqual(len(self.owner.store.read().commits), 1)

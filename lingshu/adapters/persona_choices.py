@@ -16,12 +16,13 @@ def private_link(root, host):
     """功能名：为一个人格配置全新助手入口。适用条件：持有人已明确请求。
     子功能：沿用正常接入生成、锁定、读回与退出检查。不适用条件：不更换同名个人配置。
     """
+    from .repair import feedback
     path = private_path(root, host)
     entry = assistant.host_entry(root, host)
     with assistant._locked(path):
-        state = assistant._apply(path, host, "connect", None, root, entry)
+        state = assistant._apply(path, host, "connect", None, root, entry, recheck=feedback)
         if state["state"] == "moved":
-            state = assistant._apply(path, host, "switch", state["stamp"], root, entry)
+            state = assistant._apply(path, host, "switch", state["stamp"], root, entry, recheck=feedback)
     check(state["state"] == "ready", "connection_changed")
     return Link(root, host, path, "独立入口")
 

@@ -203,7 +203,7 @@ class DraftTests(unittest.TestCase):
         子功能：在另一会话新建同名后，旧按钮不能批准，重读后明确选定真实去向。不适用条件：不自动合并。
         """
         from lingshu.kernel.ledger import canonical, digest, loads
-        rid=self.send("remember",part="matter",name="春游")["id"]
+        rid=self.send("remember",part="matter",name="春游",cross=True,reason="可沿用筹备组同名活动")["id"]
         with catalog(self.owner.store,write=True) as db:
             raw,=db.execute("SELECT draft FROM requests WHERE id=?",(rid,)).fetchone()
             data=loads(raw)
@@ -222,6 +222,21 @@ class DraftTests(unittest.TestCase):
         final=self.owner.batch([dict(now,choice=other["matter_id"])],True)[0]
         self.assertTrue(final["reused"])
         self.assertEqual(final["matter_id"],other["matter_id"])
+
+    def test_independent_matter_after_collision(self):
+        """功能名：新出现同名的独立申请。适用条件：提交时还没有别人的同名事项。
+        子功能：不补造协作授权，仍允许持有人另建。不适用条件：不自动放行另一事项。
+        """
+        self.send("remember", part="matter", name="春游")
+        self.owner.switch("full", 0)
+        other = self.owner.agent("remember", dict(part="matter", name="春游"), source=session({"lingshu/thread": "b"}))
+        item = self.owner.pending("")["pending"][-1]
+        self.assertEqual([r["id"] for r in item["choices"]], ["separate"])
+        blocked = self.owner.batch([dict(item, choice=other["matter_id"])], True)[0]
+        self.assertEqual(blocked["status"], "blocked")
+        result = self.owner.batch([dict(item, choice="separate")], True)[0]
+        self.assertEqual(result["status"], "saved")
+        self.assertNotEqual(result["matter_id"], other["matter_id"])
 
     def test_human_history(self):
         """功能名：持有人修改后批准的修改历史。适用条件：普通待批申请。

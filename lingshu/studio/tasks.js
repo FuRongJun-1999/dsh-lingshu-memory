@@ -99,7 +99,7 @@ export async function mountTasks(root,request,notice,active){
    */
   function watch(){
     setTimeout(async()=>{
-      if(!active()) return;
+      if(!active()||flow.locked()) return;
       try{await refresh();}catch{if(!flow.busy() && !root.querySelector('[data-save-status]')) notice('进展暂未更新，将自动重读。');}
       if(active()) watch();
     },document.hidden?10000:3000);

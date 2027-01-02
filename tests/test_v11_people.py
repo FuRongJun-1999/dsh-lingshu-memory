@@ -90,10 +90,12 @@ class PeopleTests(unittest.TestCase):
             request_id="job",
         )
         with patch("lingshu.persona.finish", side_effect=RuntimeError("after native")):
-            with self.assertRaises(RuntimeError):
-                self.send("update_memory", **params)
+            interrupted = self.send("update_memory", **params)
+            self.assertEqual(interrupted["status"], "unknown")
         self.owner = Persona(open_instance(self.root))
-        self.assertEqual(self.a, self.send("update_memory", **params)["person_id"])
+        recovered = self.send("update_memory", **params)
+        self.assertEqual((recovered["status"], recovered["id"], recovered["person_id"]),
+                         ("saved", interrupted["id"], self.a))
         history = self.send("recall", kind="people", target=self.a)["items"][0][
             "cards"
         ][0]["editions"]

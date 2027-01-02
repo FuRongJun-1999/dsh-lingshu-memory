@@ -5,6 +5,7 @@ from __future__ import annotations
 from ..kernel.model import check, key, text
 from .contact_records import Person
 from .portrait_history import SELF
+from .portrait_safety import LINKED, active, evidence_versions, related, relation_key, requirements, safe_undo
 from .portraits import Portraits
 from .portrait_projection import GROUP, STRUCTURE, token
 from .work_catalog import strings
@@ -34,23 +35,20 @@ def handles(book, data):
 
 def direct_preview(data):
     """功能名：预览原话中的人物。适用条件：批准前。子功能：只列候选和整理条件。不适用条件：不传播待批副本。"""
-    from .portrait_names import find_names, identity_cues, narrative, namesakes
+    from .portrait_names import find_names, identity_cues, narrative, namesakes, supplement
 
     body = data.get("content", "")
     if not isinstance(body, str) or data.get("part") in (*PARTS, "person", "matter"):
         return []
     body = narrative(body, data.get("title"))
-    mentions = find_names(body)
+    mentions = supplement(body, find_names(body), (h["name"] for h in data.get("participants", ())))
     repeated = namesakes(body, mentions)
-    names = dict.fromkeys(
-        [m.name for m in mentions]
-        + [h["name"] for h in data.get("participants", ()) if h["name"] in body]
-    )
+    names = dict.fromkeys(m.name for m in mentions)
     if not names:
         return []
     labels = []
     for word in list(names)[:12]:
-        _, why = identity_cues(body, word) if word not in repeated else ("", "")
+        _, why = identity_cues(body, word, mentions) if word not in repeated else ("", "")
         labels.append(word + ("（" + why + "）" if why else "（待核对归属）"))
     return [
         "随最终原件一起整理 · "
@@ -90,14 +88,17 @@ class Adjustment(Changes):
             ),
         )
         self.records.update(refs)
+        submitted = tuple(refs)
         if op in STRUCTURE:
             ids, values = self.organize(refs)
         else:
             ids, values, refs = self.amend(refs)
         self.d.collaborate(data, records=sorted(self.records))
-        self.book.put(
-            GROUP, self.rid, dict(operation=op, people=ids, basis=refs, values=values)
-        )
+        if op in LINKED:
+            check(related(self.index, ids, submitted), "unrelated_basis")
+        case = dict(operation=op, people=ids, basis=refs, values=values)
+        case["proof"] = evidence_versions(self.d, requirements(case))
+        self.book.put(GROUP, self.rid, case)
         self.book.receipt.update(
             person_id=values.get("created") or ids[-1]
             if op in ("merge_people", "split_person")
@@ -173,14 +174,19 @@ class Adjustment(Changes):
             ) and case["values"].get("target") == other["values"].get("target"):
                 check(False, "person_undo")
         for k in case["people"]:
-            if k not in SELF:
-                self.subject(self.journal.main(k))
-        self.d.collaborate(data, records=sorted(self.records | set(case["basis"])))
+            ident = self.journal.main(k)
+            if ident not in SELF and ident in self.cards:
+                self.subject(ident)
+        self.d.collaborate(data, records=sorted(self.records | requirements(case)))
+        if target in self.journal.suspended:
+            self.book.preview.append("依据已变化，暂未采用。撤销后不会随来源恢复而重新生效。")
         self.book.get(GROUP, target, watch=True)
         self.book.preview.append(
             "仅撤销本次调整。后续原件保留，遗忘和纠正的旧版本不会被恢复。"
         )
         self.book.put(GROUP, target, dict(case, reversed=True))
+        projected = Portraits(self.people)
+        safe_undo(self.journal, target, self.entries, projected.journal)
         self.book.receipt.update(change_id=target, person_id=case["people"][0])
         return ()
 
@@ -288,7 +294,7 @@ class Adjustment(Changes):
             check(
                 source.id != dest.id
                 and not any(
-                    dest.id in editions[i].participants.values() for i in chosen
+                    dest.id in editions[i].members() for i in chosen
                 ),
                 "person_split",
             )
@@ -359,10 +365,10 @@ class Adjustment(Changes):
                 not any(
                     x["operation"] == op
                     and x["people"] == [card.id]
-                    and x["basis"] == refs
+                    and set(x["basis"]) == set(refs)
                     and x["values"] == vals
                     and not x.get("reversed")
-                    for x in self.journal.cases.values()
+                    for key, x in self.journal.cases.items() if key in self.journal.applied
                 ),
                 "duplicate_item",
             )
@@ -402,6 +408,10 @@ class Adjustment(Changes):
                 item and (item["kind"] == "relation") == (op != "remove_person_info"),
                 "person_target",
             )
+            if target.startswith("detail."):
+                owners = [(GROUP, rid) for rid in self.journal.cases if token("detail", rid) == target]
+                check(len(owners) == 1, "person_target")
+                self.d.collaborate(data, operations=owners)
             check(
                 not data.get("version") or data["version"] == item["version"],
                 "stale_snapshot",
@@ -440,17 +450,10 @@ class Adjustment(Changes):
         )
         vals.update(label=data["label"], symmetric=data.get("symmetric", False))
         if op == "relation":
-            check(len({self.d.view.live[r].event for r in refs}) == 1, "person_link")
-            check(
-                not any(
-                    r.get("left") == people[0]
-                    and r.get("right") == people[1]
-                    and r.get("label") == vals["label"]
-                    and not r.get("ended")
-                    for r in self.entries[people[0]]
-                ),
-                "duplicate_relation",
-            )
+            check(len({self.people.source(r)["matter"] for r in refs}) == 1, "person_link")
+        scope = self.people.source(refs[0])["matter"]
+        slot = relation_key(*people, vals["label"], vals["symmetric"], scope)
+        check(not active(self.entries)[slot], "duplicate_relation")
         self.book.preview.append(
             ("更正原有关系" if op == "correct_relation" else "登记关系")
             + " · "
@@ -466,7 +469,7 @@ def hints(d, data):
     子功能：逐字核对、校验现有编号及同一分句的角色。不适用条件：不从附注创造姓名、经验或关系。
     """
     import re
-    from .portrait_names import DROP, UNCERTAIN, allowed
+    from .portrait_names import DROP, allowed, find_names, narrative, supplement, supported_role
 
     rows = data["participants"]
     body = data.get("content")
@@ -479,6 +482,8 @@ def hints(d, data):
     )
     out = {}
     lookup = None
+    body = narrative(body, data.get("title"))
+    checked = set()
     for row in rows:
         check(
             type(row) is dict and {"name"} <= row.keys() <= {"name", "person", "role"},
@@ -490,25 +495,28 @@ def hints(d, data):
             and name == name.strip()
             and name in body
             and allowed(name)
-            and name not in out
+            and name not in checked
             and not re.search(r"[，。；\r\n]", name),
             "contact_hint",
         )
+        checked.add(name)
+        if "role" in row:
+            check(text(row["role"], 24), "contact_hint")
+        if "person" in row:
+            check(key(row["person"]), "contact_hint")
+    mentions = supplement(body, find_names(body), checked)
+    for row in rows:
+        name = row["name"]
+        if not any(m.name == name for m in mentions):
+            check(any(name in m.name for m in mentions), "contact_hint")
+            # 只在完整姓名内出现，舍弃提示，照常保存原件。
+            continue
         details = {}
         if "role" in row:
-            role = row["role"]
-            check(
-                text(role, 24)
-                and any(
-                    name in part and role in part and not UNCERTAIN.search(part)
-                    for part in re.split("[。；，,！!？?\n]", body)
-                ),
-                "contact_hint",
-            )
-            details["role"] = role
+            check(supported_role(body, mentions, name, row["role"]), "contact_hint")
+            details["role"] = row["role"]
         if "person" in row:
             ident = row["person"]
-            check(key(ident), "contact_hint")
             if lookup is None:
                 from .work_people import People
 

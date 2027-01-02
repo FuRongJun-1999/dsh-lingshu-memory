@@ -229,7 +229,8 @@ function finalAction(row,item) {
 function liveDescription(item) {
   if (item.data.part==='matter' && item.choices?.length && !item.inactive && !item.unavailable) {
     const targets=item.choices.filter(x=>x.id!=='separate').map(x=>x.label.slice(2));
-    return '已有同名或曾用名相同的事项'+(targets.length?' · '+targets.join('、'):'，别名不同，可另建');
+    if (targets.length) return '已有同名或曾用名相同的事项 · '+targets.join('、');
+    return (item.preview||[]).join('\n') || '已有同名或曾用名相同的事项，这次只能另建。';
   }
   const linked=(item.linked||[]).map(x=>x.kind+' · '+x.title+(x.info?' · '+x.info:''));
   const steps=(item.preview||[]).join('\n');
@@ -614,7 +615,12 @@ async function decide(root, button, api, notice, approvedCards, approvedPlans) {
     if (record.status === 'saved' && record.part === 'plan') approvedPlans.add(record.id);
   }
   const blocked = result.filter(x => x.status === 'blocked');
-  if (blocked.some(x => x.reason === 'private_value')) notice('内容里有会话凭据。请删除这段私密内容，再批准。');
+  const deferred=result.filter(x=>x.status==='saved' && x.organization?.retry);
+  if (result.some(x=>['unknown','pending','unprocessed'].includes(x.status))) {
+    const labels={saved:'已保存',rejected:'已拒绝',cancelled:'已取消',pending:'未保存，仍待批准',unknown:'待核对',unprocessed:'未处理',blocked:'已阻止'};
+    notice(result.map((x,i)=>'第 '+(i+1)+' 项'+(labels[x.status]||'待核对')).join('。')+'。请先核对处理结果，勿重复提交。');
+  }
+  else if (blocked.some(x => x.reason === 'private_value')) notice('内容里有会话凭据。请删除这段私密内容，再批准。');
   else if (blocked.some(x => x.reason === 'aliases')) notice('别名每行一个，最多 12 个，每个限 48 字。请去掉重复的别名和姓名。');
   else if (blocked.some(x => x.reason === 'person')) notice('请填写姓名，最多 48 字。备注可留空，最多 64 字。');
   else if (blocked.some(x => x.reason === 'plan_fields')) notice('计划标题限 1 到 96 字，请去掉换行和首尾空格。');
@@ -622,6 +628,7 @@ async function decide(root, button, api, notice, approvedCards, approvedPlans) {
   else if (blocked.length) notice(`已处理 ${result.length-blocked.length} 项。另有 ${blocked.length} 项未处理，请核对最新变化、依据和归属。`);
   else if (result.some(x => x.status === 'cancelled')) notice('助手已取消其中的申请，该申请没有生效。');
   else if (result.some(x => x.status !== (accept ? 'saved' : 'rejected'))) notice('有项目已在其他窗口处理，列表已更新。');
+  else if (deferred.length) notice(`已保存 ${result.length} 项，其中 ${deferred.length} 项的联系人还在整理。无需再次提交。`);
   else notice(accept?`已批准并保存 ${result.length} 项。`:`已拒绝 ${result.length} 项。`);
 }
 
@@ -772,6 +779,7 @@ function assistantPanel() {
  * 子功能：核对现状、安装、明确确认后切换或断开。不适用条件：不把落盘当成助手已在线。 */
 async function bindAssistants(root, request, active, manage) {
   for (const box of root.querySelectorAll('[data-assistant]')) {
+    let sequence=0;
     const host = box.dataset.assistant, name = host === 'dsh' ? 'DSH' : 'Codex';
     const messages = {
       available: '', ready: host === 'dsh' ? '请彻底退出再重开 DSH。在新对话里查看灵枢工具，确认已接入。' : '现在打开 Codex。如果已打开，请退出后重新打开。',
@@ -792,6 +800,7 @@ async function bindAssistants(root, request, active, manage) {
       if (action === 'disconnect' && !window.confirm(`断开 ${title} 与灵枢的连接？记忆会保留。请退出并重开助手使更改生效。`)) return;
       if (action === 'switch' && !window.confirm(`让 ${title} 改用当前灵枢？原记忆会保留。请退出并重开助手使更改生效。`)) return;
       if (action === 'repair' && !window.confirm(`连接 ${title} 并移除灵枢在系统默认版添加的这条连接？记忆和其他设置都会保留。`)) return;
+      const serial=++sequence;
       for (const button of box.querySelectorAll('button')) {
         button.disabled = true;
         button.textContent = action === 'status' ? `正在检查 ${name}…` : '正在处理…';
@@ -802,12 +811,19 @@ async function bindAssistants(root, request, active, manage) {
         if (action !== 'status' && target) data.target = target;
         if (['switch','disconnect','repair','associate','silence'].includes(action)) data.stamp = stamp;
         result = await request('assistant', data);
-        if (data.target && ['ready','available','existing'].includes(result.state)) {
+        if ((data.target && ['ready','available','existing'].includes(result.state)) ||
+            (host === 'dsh' && action !== 'status' && ['busy','changed'].includes(result.state))) {
+          if(!active()||serial!==sequence||!box.isConnected)return;
+          if (['busy','changed'].includes(result.state)) {
+            for(const control of box.querySelectorAll('button'))control.textContent='连接刚有变化，正在重新检查…';
+          }
           result = await request('assistant', {host, action:'status'});
         }
       } catch { result = {state:'unavailable'}; }
-      if (!active()) return;
+      if (!active()||serial!==sequence||!box.isConnected) return;
       box.replaceChildren();
+      const waiting=new Set();
+      const confirmed='已连接。已核对七个工具，助手已成功查询记忆状态。';
       const items = result.choices || [result];
       box.dataset.state = items[0].state;
       for (const item of items) {
@@ -834,35 +850,15 @@ async function bindAssistants(root, request, active, manage) {
         button.disabled = ready && !remove;
         button.textContent = (remove ? `断开 ${name}` : ready ? `✓ ${name} ${item.responded ? '已连接' : '已设置'}` :
           state === 'available' ? `连接 ${name}` : state === 'repair' ? '修复 DSH 连接' :
+          item.recovery === 'choose' ? `${name} · 接回这个人格` :
           change ? `${state === 'moved' ? '更新' : '切换'} ${name} 连接` : `重新检查 ${name}`) + suffix;
-        note.textContent = action === 'disconnect' && target === item.target && state === 'available' ?
+        note.textContent = item.recovery === 'choose' ? '当前人格仍由另一份程序提供。确认后可改用已恢复的程序。' :
+          item.recovery ? '程序已恢复。原连接尚未核实，设置仍保留，请重新检查。' :
+          action === 'disconnect' && target === item.target && state === 'available' ?
           '已断开。退出并重开助手后生效，记忆仍保留。' : item.alternative ?
-          '无法确认插件与当前程序同版。点「连接 DSH」直接接入，保留原插件和资料。旧资料不会自动导入。' : item.responded ? '已核对七个工具，助手已成功查询记忆状态。' : messages[state] || '';
+          '无法确认插件与当前程序同版。点「连接 DSH」直接接入，保留原插件和资料。旧资料不会自动导入。' : item.responded ? confirmed : (remove?'已设置。':'')+(messages[state] || '');
         button.onclick = () => run(next, item);
-        if (state === 'ready' && !item.responded && !manage) {
-          /** 功能名：只刷新当前目标的回执。适用条件：首次设置后还未收到状态调用。
-           * 子功能：保留其他按钮和用户编辑，离开页面即停止。不适用条件：不自动执行连接或变更配置。 */
-          async function observe() {
-            if (!active() || !row.isConnected) return;
-            let current;
-            try {
-              const reply = await request('assistant', {host, action:'status'});
-              current = (reply.choices || [reply]).find(x => x.target === item.target);
-            } catch { /* 暂时无法查询，保留上次结果。 */ }
-            if (!active() || !row.isConnected) return;
-            if (current?.state === 'ready' && current.responded) {
-              button.textContent = `✓ ${name} 已连接` + suffix;
-              note.textContent = '已核对七个工具，助手已成功查询记忆状态。';
-              return;
-            }
-            if (current && (current.state !== 'ready' || current.stamp !== item.stamp)) {
-              note.textContent = '连接已变化，重新打开连接页可查看当前状态。';
-              return;
-            }
-            setTimeout(observe, 3500);
-          }
-          setTimeout(observe, 2500);
-        }
+        if (state === 'ready' && !item.responded && manage!=='paused')waiting.add({item,button,note,suffix});
         if (manage === 'paused' && !remove) {
           button.hidden = true;
           note.textContent = name + suffix + (state === 'available' ? ' 未连接' : ' 当前未发现可断开的连接');
@@ -899,6 +895,34 @@ async function bindAssistants(root, request, active, manage) {
           row.append(extra);
         }
       }
+      /** 功能名：观察本次设置的回执。适用条件：首页和连接管理页存在尚未回应的助手。
+       * 子功能：同一助手每轮只读取一次，逐一比对目标、版次和七工具回执，只改状态文字。
+       * 不适用条件：离开、断开或换配置即停，不覆盖断开按钮和用户输入。 */
+      async function observe(){
+        if(!active()||serial!==sequence||!box.isConnected)return;
+        let reply;
+        if(document.visibilityState!=='hidden'){
+          try { reply=await request('assistant',{host,action:'status'}); }
+          catch { /* 暂时读不到状态，保留当前的文字与操作。 */ }
+        }
+        if(!active()||serial!==sequence||!box.isConnected)return;
+        if(reply&&!['busy','unavailable'].includes(reply.state)){
+          const list=reply.choices||[reply];
+          for(const row of waiting){
+            const current=list.find(v=>v.target===row.item.target);
+            if(current&&['busy','unavailable'].includes(current.state))continue;
+            if(current?.state!=='ready'||current.stamp!==row.item.stamp){
+              row.note.textContent='连接已变化，请重新打开连接页核对。';
+            }else if(current.responded){
+              if(!manage)row.button.textContent='✓ '+name+' 已连接'+row.suffix;
+              row.note.textContent=confirmed;
+            }else continue;
+            waiting.delete(row);
+          }
+        }
+        if(waiting.size)setTimeout(observe,3500);
+      }
+      if(waiting.size)setTimeout(observe,2500);
     };
     await run('status');
     if (!active()) return;

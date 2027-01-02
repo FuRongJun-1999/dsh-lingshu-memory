@@ -11,7 +11,6 @@ from .contact_records import NETWORK_KINDS, person_codes
 from .portrait_names import (
     ALIAS,
     DISTINCT,
-    DROP,
     KIN,
     UNCERTAIN,
     Mention,
@@ -20,6 +19,11 @@ from .portrait_names import (
     narrative,
     family_aliases,
     namesakes,
+    marker_at,
+    vicinity,
+    incidental,
+    supplement,
+    supported_role,
 )
 from .work_sharing import secondary
 from .portrait_projection import Journal, token
@@ -37,6 +41,14 @@ class Paper:
     scope: str
     participants: dict = field(default_factory=dict)
     uncertain: set = field(default_factory=set)
+    located: dict = field(default_factory=dict)
+    repeated: set = field(default_factory=set)
+
+    def members(self):
+        """功能名：列出已核对归属。适用条件：含多位同名者的原件。
+        子功能：合并普通称呼和按位置区分的称呼。不适用条件：不把未归属位置传给他人。
+        """
+        return set(self.participants.values()) | set(self.located.values())
 
 
 @dataclass
@@ -97,17 +109,17 @@ def papers(d, scanner=None, eligible=None):
         scope = route.sid if route.area == "session" else ""
         hints = d.book.get("contact_hints", n.id) or {}
         names = scanner(n) if scanner else find_names(body, n.tags)
-        by_start = {m.start: m for m in names if body[m.start : m.end] == m.name}
-        for label in hints:
-            if label in body and not DROP.search(body):
-                i = body.index(label)
-                by_start[i] = Mention(i, i + len(label), label)
-        if by_start:
+        names = [m for m in names if body[m.start:m.end] == m.name]
+        if hints:
+            names = supplement(body, names, hints)
+            hints = {w: h for w, h in hints.items() if any(m.name == w for m in names)
+                     and ("role" not in h or supported_role(body, names, w, h["role"]))}
+        if names:
             yield Paper(
                 root,
                 n,
                 body,
-                sorted(by_start.values(), key=lambda m: m.start),
+                names,
                 hints,
                 scope,
             )
@@ -138,12 +150,15 @@ def explicit_aliases(paper):
     return aliases
 
 
-def track(subject, paper, label, why):
+def track(subject, paper, label, why, *, position=None):
     """功能名：登记人物与原件的一次关联。适用条件：本次身份已消歧。
     子功能：对来源和正文分别去重，按条件晋级。不适用条件：同一原文中的重复提及不递增。
     """
-    paper.participants[label] = subject.id
-    if not subject.papers or subject.papers[-1].root != paper.root:
+    if position is None:
+        paper.participants[label] = subject.id
+    else:
+        paper.located[position] = subject.id
+    if all(p.root != paper.root for p in subject.papers):
         subject.papers.append(paper)
     subject.origins.add(paper.note.source)
     subject.bodies.add("".join(paper.text.split()).casefold())
@@ -153,6 +168,15 @@ def track(subject, paper, label, why):
             if len(subject.origins) > 1 and len(subject.bodies) > 1
             else ""
         )
+
+
+def native_ids(d, params):
+    """功能名：确定可展示的原生卡。适用条件：已按当前时间、会话和读权构造目录。
+    子功能：用目录自身的事项、子级、作者和归档检查，在同名消歧前剔除范围外的卡。不适用条件：普通原件的命中不能授予卡片权限。
+    """
+    filters = {k: params[k] for k in ("matter", "author", "descendants", "include_archived") if k in params}
+    rows = d.query(dict(kind="people", **filters), restrict=set(d.people), unpaged=True)
+    return {item["id"] for item in rows["items"]}
 
 
 def for_query(people, scanner, params):
@@ -183,7 +207,7 @@ def for_query(people, scanner, params):
         for name, k in p.participants.items()
         if k in whole.cards and not whole.cards[k].native
     }
-    scoped = type(people)(d, archived=archived, source_scope=refs)
+    scoped = type(people)(d, archived=archived, source_scope=refs, native_scope=native_ids(d, params))
     return Portraits(scoped, scanner=scanner, eligible=refs, anchors=anchors)
 
 
@@ -218,6 +242,9 @@ class Portraits:
                 "".join(paper.text.split()),
                 digest(paper.hints),
                 paper.note.event,
+                paper.note.kind,
+                paper.note.origin,
+                tuple(sorted(paper.note.tags)),
             )
             if signature in unique:
                 # 同一表述的副本不计为新依据，也不重复添加核对项。原件分别保留。
@@ -227,22 +254,19 @@ class Portraits:
         self.revisit()
         self.cards = {k: v for k, v in self.subjects.items() if v.why}
         for paper in self.sources:
+            self.locate(paper)
             for word, k in paper.participants.items():
                 if k not in self.cards:
                     paper.uncertain.add(word)
-            repeated = namesakes(paper.text, paper.names) if paper.uncertain else set()
-            for word in sorted(paper.uncertain):
+            for word in sorted(paper.uncertain - paper.repeated):
                 self.loose.append(
                     dict(
                         name=word,
                         id=paper.note.id,
                         title=paper.note.title,
                         assignable=not paper.scope
-                        and word not in repeated
                         and word in {m.name for m in paper.names},
-                        reason="同一条记忆写到多位同名人物，请先从原件区分"
-                        if word in repeated
-                        else "需要核对人物"
+                        reason="需要核对人物"
                         if self.labels[word] & self.cards.keys()
                         else "暂留线索",
                     )
@@ -259,6 +283,35 @@ class Portraits:
         for name in (s.name, *s.aliases):
             self.labels[name].add(s.id)
 
+    def locate(self, paper):
+        """功能名：分开定位一份原件中的同名人物。适用条件：原件同时说明不同身份。
+        子功能：只接受身份和称呼唯一命中的有效卡，其余按出现位置分别保留线索。不适用条件：不给重名的一整份原件指派同一个人。
+        """
+        if not paper.repeated:
+            return
+        for m in paper.names:
+            if m.name not in paper.repeated:
+                continue
+            left, right = vicinity(paper.text, m)
+            marker = marker_at(left, right)
+            candidates = [
+                self.cards[k] for k in self.labels[m.name] if k in self.cards
+                and self.cards[k].scope == paper.scope and self.cards[k].caption == marker
+            ]
+            other = any(n.name == m.name and n != m and not re.search(
+                r"[，,。；;！!？?\n]", paper.text[min(n.end, m.end):max(n.start, m.start)]
+            ) for n in paper.names)
+            if (marker and len(candidates) == 1 and not other and not DISTINCT.search(left)
+                    and not incidental(paper.text, m)):
+                track(candidates[0], paper, m.name, "", position=m.start)
+            else:
+                paper.uncertain.add(m.name)
+                self.loose.append(dict(
+                    name=m.name, id=paper.note.id, title=paper.note.title, assignable=False,
+                    position=m.start, caption=marker,
+                    reason=(marker or "同名人物") + " · 归属待核对，暂未合并。请查看原件区分。",
+                ))
+
     def resolve(self, paper):
         """功能名：核对单条记忆人物。适用条件：可见原件。
         子功能：接受确定卡号、明确别名、特指回指或明确关系称呼。冲突按线索保留。不适用条件：同名、共同出现和相似场合不作为唯一依据。
@@ -268,39 +321,50 @@ class Portraits:
         canonical = {}
         seen = {m.name for m in paper.names}
         repeated = namesakes(body, paper.names)
-        paper.uncertain.update(repeated)
+        paper.repeated = repeated
         for mention in paper.names:
             raw = mention.name
             label = aliases.get(raw, raw)
             if label in canonical or raw in repeated or label in repeated:
                 continue
-            marker, why = identity_cues(body, label)
+            marker, why = identity_cues(body, label, paper.names,
+                                        important=any(tag in ("重要知识", "重大经历") for tag in paper.note.tags),
+                                        promised=paper.note.kind in ("agreement", "promise"))
             if not why and label != raw:
-                marker, why = identity_cues(body, raw)
-            if paper.note.kind in ("agreement", "promise") and not UNCERTAIN.search(
-                body
-            ):
-                why = "涉及约定"
-            if not why and any(
-                tag in ("重要知识", "重大经历") for tag in paper.note.tags
-            ):
-                why = "重要资料"
+                marker, why = identity_cues(body, raw, paper.names)
             alias = [a for a, b in aliases.items() if b == label]
             hint = paper.hints.get(label, {})
-            candidates = set(self.labels.get(label, ()))
-            for a in alias:
-                candidates.update(self.labels.get(a, ()))
-            candidates = {
-                k for k in candidates if self.subjects[k].scope == paper.scope
-            }
-            if alias:
-                distinct = {k for k in candidates if self.subjects[k].why}
-                if len(distinct) > 1:
-                    paper.uncertain.update((label, *alias))
+            def matches(word):
+                """功能名：按当前原件范围找同名候选。适用条件：补名和别名。
+                子功能：保留每个候选的原始身份。不适用条件：不从别的私有范围引入人名。
+                """
+                return {k for k in self.labels.get(word, ()) if self.subjects[k].scope == paper.scope}
+
+            candidates = matches(label)
+            family = next((a for a in alias if a in ("妈妈", "爸爸", "母亲", "父亲")), None)
+            if family:
+                relatives = {k for k in matches(family) if self.subjects[k].why}
+                relatives.update(k for k in candidates if self.subjects[k].caption in (family, "家人"))
+                if len(relatives) > 1 or any(self.subjects[k].name not in (label, family) for k in relatives):
+                    paper.uncertain.add(label)
                     continue
-                if distinct:
-                    candidates = distinct
-            prefix = body[max(0, mention.start - 22) : mention.start]
+                candidates = relatives
+                marker, why = family, "长期关系"
+            elif alias:
+                for a in list(alias):
+                    owners = {k for k in matches(a) if self.subjects[k].why and k not in candidates}
+                    if not owners:
+                        continue
+                    if (not candidates and len(owners) == 1 and re.match(
+                        r"(?:公司|部门|学校|团队|小组|门店|本项目|社区|医院|工厂|项目|采购|技术)", a
+                    ) and "就是" in body):
+                        candidates.update(owners)
+                        continue
+                    alias.remove(a)
+                    paper.uncertain.add(a)
+            current = [m for m in paper.names if m.name in (raw, label)]
+            uncertain = current and all(incidental(body, m) for m in current)
+            prefix = vicinity(body, mention)[0]
             different = bool(DISTINCT.search(prefix))
             if different:
                 candidates = set()
@@ -310,24 +374,30 @@ class Portraits:
                     paper.uncertain.add(raw)
                     continue
                 choices = {claimed}
+            elif uncertain and not re.search(r"(?:上次|之前|那位|前文).{0,10}$", prefix):
+                paper.uncertain.add(raw)
+                continue
             elif marker:
                 choices = {k for k in candidates if self.subjects[k].caption == marker}
                 if not choices and len(candidates) == 1 and alias:
-                    choices = candidates
+                    old = self.subjects[next(iter(candidates))].caption
+                    if family or not old or old.endswith(marker) or marker.endswith(old):
+                        choices = candidates
             else:
                 anchored = bool(
                     alias
-                    or re.fullmatch(KIN, label)
+                    or (label != "导师" and re.fullmatch(KIN, label))
                     or re.search(
                         r"(?:上次|刚才|之前|同一个|同一位|前文|前面|那位|还是|刚提到的|刚说的).{0,12}$",
                         prefix,
                     )
-                    or re.match(r"(?:又|再次|接着|继续|还是上次)", body[mention.end :])
+                    or re.match(r"(?:还是上次|就是前面)", body[mention.end :])
                 )
                 choices = {
                     k
                     for k in candidates
                     if anchored or label in self.subjects[k].aliases
+                    or "".join(paper.text.split()).casefold() in self.subjects[k].bodies
                 }
             if len(choices) == 1:
                 selected = self.subjects[next(iter(choices))]
@@ -360,9 +430,9 @@ class Portraits:
                     self.labels[a].add(selected.id)
             track(selected, paper, label, why)
         for alias, label in aliases.items():
-            if alias in seen and label in canonical:
+            if alias in seen and label in canonical and alias in canonical[label].aliases:
                 paper.participants[alias] = canonical[label].id
-        if len(set(paper.participants.values())) > 1 and re.search(
+        if len(paper.members()) > 1 and re.search(
             r"(?:^|[，,。])(?:他|她|对方)(?!们)", body
         ):
             paper.uncertain.add("他 / 她")
@@ -383,6 +453,7 @@ class Portraits:
                     continue
                 for paper in old.papers:
                     track(s, paper, label, "")
+                    paper.uncertain.discard(label)
                 s.papers.sort(key=lambda p: p.note.occurred)
                 old.papers.clear()
 

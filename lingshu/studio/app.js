@@ -380,7 +380,7 @@ function navigate(next) {
 // 适用条件：页面启动或提交后重读。
 // 子功能：审批后原位更新记忆快照，切换配置、暂停或回看时清除旧选择与当前页的卡片入口。
 // 不适用条件：不在重载时自动确认任何原件。
-async function load(initial = false, keepInbox = false) {
+async function load(initial = false, keepInbox = false, receipt = '') {
   $('#frame').classList.remove('quick-open');
   if (!keepInbox) stopApprovals?.();
   const serial = keepInbox ? revision : ++revision;
@@ -447,6 +447,7 @@ async function load(initial = false, keepInbox = false) {
       return;
     }
     render();
+    return true;
   } catch (e) {
     if (serial !== revision) return;
     if (keepInbox) throw e;
@@ -458,6 +459,14 @@ async function load(initial = false, keepInbox = false) {
     $('#time-ribbon').hidden = true;
     $('#top').replaceChildren();
     $('#rail').replaceChildren();
+    if (receipt) {
+      // 写入已收到明确回执。刷新失败只保留一条结果，按钮不携带写请求。
+      main.innerHTML = empty(receipt, '页面暂时没更新。无需再提交。', btn('reload', '重新加载', 'refresh'));
+      const saved = main.querySelector('h3');
+      saved.dataset.savedReceipt = '';
+      saved.setAttribute('role', 'status');
+      return false;
+    }
     main.innerHTML = empty('不能读取当前资料', e.message, btn('reload', '重新加载', 'refresh'));
     fail(e);
   }
@@ -1933,6 +1942,14 @@ async function configure(enabled, paused) {
   }
   await load();
 }
+/** 功能名：已保存后重读工作台。适用条件：普通修改、保护或核对已明确成功。
+ * 子功能：刷新成功才显示短提示，读失败在原页留一份回执和只读入口。不适用条件：不处理未确认的写入。 */
+async function readAfterSave(receipt) {
+  const saved = detailSerial;
+  if (!await load(false, false, receipt) || saved !== detailSerial || panel.open) return false;
+  notice(receipt);
+  return true;
+}
 /** 功能名：送交工作台修改。适用条件：用户确认变更且有账本版本。
  * 子功能：锁定原面板等回执，回到当日重读，再提示提交状态。不适用条件：不覆盖新开的面板，不在失败后自行重试。 */
 async function save(change, token = crypto.randomUUID(), filing = undefined, autoFile = false) {
@@ -1948,17 +1965,14 @@ async function save(change, token = crypto.randomUUID(), filing = undefined, aut
     phrase = '';
     if (page === 'search') page = 'all';
   }
-  const saved = detailSerial;
-  await load();
-  if (saved !== detailSerial || panel.open) return null;
-  notice(
+  const updated = await readAfterSave(
     result.duplicate
       ? '该次修改已记录，无需重复提交'
       : data.demo
         ? '示例已更新 · 仅在本次运行中保留'
         : '已保存到本地资料库',
   );
-  return result;
+  return updated ? result : null;
 }
 /** 功能名：切换原件的一项保护。适用条件：持有人查看当前真实版本。
  * 子功能：核对版本、申请的确切动作和确认前后状态。不适用条件：不由模型自动确认或改变权限。 */
@@ -1972,8 +1986,7 @@ async function markOriginal(id,field) {
   const saved=await api('instance',{config,command:'organize',input:{change,review:seen.review,confirmed:true}});
   if (saved.status==='saved') {
     dismiss();
-    await load();
-    notice('保护状态已更新。');
+    await readAfterSave('保护状态已更新。');
   }
 }
 
@@ -2026,8 +2039,7 @@ async function verifyLocal(id) {
       }));
       if (saved?.status !== 'saved' || !form.isConnected) return;
       dismiss();
-      await load();
-      notice('已核对并保存新版本。原件仍可在历史中查阅。');
+      await readAfterSave('已核对并保存新版本。原件仍可在历史中查阅。');
     } catch(error) { if(form.isConnected) stopped(error); }
   };
 }
@@ -2056,7 +2068,7 @@ async function action(a, id, continuation) {
   }
   if (a === 'reload') {
     dismiss();
-    return load();
+    return load(false, false, main.querySelector('[data-saved-receipt]')?.textContent);
   }
   if (!data) return;
   if (a === 'experience' && data.experience && !isPast()) {

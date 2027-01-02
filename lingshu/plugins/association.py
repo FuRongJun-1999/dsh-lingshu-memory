@@ -231,36 +231,54 @@ def permits_contacts(cue):
     return bool(text and not (_withheld(text) or interpret(text).quiet or _IGNORE.search(text) or _WEAK.search(text) or _REPORTED.search(text)))
 
 
-def contacts(rows):
+def contacts(rows, active=frozenset()):
     """功能名：交付相关人物片段。适用条件：原件在本轮读取范围内。
     子功能：逐件限长、核对来源与原话并排除敏感或有争议的资料。不适用条件：不主动带出整份无关资料。
     """
     items=[]
     for row in rows:
+        if row["use"] not in ("ready", "incomplete") or (row["part"] == "plan" and row["id"] not in active):
+            continue
         if not row.get("contact") or row.get("needs_check") or row["basis"] or row["channel"]!="raw" or row["area"]=="session":
             continue
-        current=row["contact"]
         original=row["title"]+"\n"+row["content"]
-        fragment=current["excerpt"]
-        # 人物编号由本机生成，不进入节选。连续数字可能和电话号码同形。
-        # 姓名、角色等语义仍逐一受保护，原件全文（含标题）也必须单独核对。
-        visible = dict(current, people=[
-            {key: value for key, value in person.items() if key != "id"}
-            for person in current["people"]
-        ])
-        if (
-            not fragment or fragment not in row["content"]
-            or _withheld(_clean(original)) or _withheld(_clean(canonical(visible)))
-            or any(unicodedata.category(c)=="Cf" for c in original)
-        ):
-            continue
-        item={k:row[k] for k in ("id","part","occurred","saved_by","use")}
-        item.update(title="、".join(p["name"] for p in current["people"])+" · 原件节选",
-                    content=fragment,reference_only=True,excerpt=True)
-        if "reminder" in current:
-            item["reminder"]=current["reminder"]
-        if len(render([*items,item]).encode("utf8"))<=MAX_BYTES:
-            items.append(item)
-        if len(items)==MAX_ITEMS:
+        for current in row.get("contact_fragments") or [row["contact"]]:
+            fragment=current["excerpt"]
+            # 人物编号由本机生成，不进入节选。连续数字可能和电话号码同形。
+            # 姓名、角色等语义仍逐一受保护，原件全文（含标题）也必须单独核对。
+            visible = dict(current, people=[
+                {key: value for key, value in person.items() if key != "id"}
+                for person in current["people"]
+            ])
+            if (
+                not fragment or fragment not in row["content"]
+                or _withheld(_clean(original)) or _withheld(_clean(canonical(visible)))
+                or any(unicodedata.category(c)=="Cf" for c in original)
+            ):
+                continue
+            item={k:row[k] for k in ("id","part","occurred","saved_by","use")}
+            item.update(title="、".join(p["name"] for p in current["people"])+" · 原件节选",
+                        content=fragment,reference_only=True,excerpt=True)
+            if "reminder" in current:
+                item["reminder"]=current["reminder"]
+            if len(render([*items,item]).encode("utf8"))<=MAX_BYTES:
+                items.append(item)
+            if len(items)==MAX_ITEMS:
+                break
+        if len(items) >= MAX_ITEMS:
             break
     return dict(status="found" if items else "silent",items=items)
+
+
+def combine(contacts, ordinary):
+    """功能名：合并已经各自核对的原话和人物节选。适用条件：同一问句包含两种可独立回答的事。
+    子功能：按原有优先次序留出普通约定的位置，仍遵守总条数和字节数。不适用条件：不补查、不跳过任一种准入检查。
+    """
+    items = []
+    chosen = contacts["items"]
+    for item in [*chosen[:1], *ordinary["items"], *chosen[1:]]:
+        if len(render([*items, item]).encode("utf8")) <= MAX_BYTES:
+            items.append(item)
+        if len(items) >= MAX_ITEMS:
+            break
+    return dict(status="found" if items else "silent", items=items)

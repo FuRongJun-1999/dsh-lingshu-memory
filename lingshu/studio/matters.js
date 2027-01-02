@@ -157,6 +157,7 @@ export async function mountMatters(root,request,notice,active) {
    */
   async function preview(change) {
     const id=++revision;
+    const anchor=selection&&!['create','undo','undo_correction'].includes(change.operation)?{matter:selection}:undefined;
     let seen;
     try { seen=await request('organize',{change}); }
     catch(error) { if (active()&&id===revision) fail(error); return; }
@@ -173,7 +174,8 @@ export async function mountMatters(root,request,notice,active) {
         ${seen.impact.map(item=>`<p>${h(item)}</p>`).join('')}
         <div class="mt-actions"><button class="btn pf-primary" data-mt-confirm>确认${h(names[change.operation])}</button>
         <button class="btn" data-mt-close>取消</button></div>`;
-      field('confirm').onclick=event=>flow.send('organize',{change,review:seen.review,confirmed:true},event.currentTarget);
+      field('confirm').onclick=event=>active()&&id===revision&&flow.send('organize',
+        {change,review:seen.review,confirmed:true,_anchor:anchor},event.currentTarget);
     }
     box.scrollIntoView({block:'nearest'});
   }
@@ -187,20 +189,103 @@ export async function mountMatters(root,request,notice,active) {
    * 子功能：按原目标定位和保留关键输入，确认过期时重新展示最新影响。不适用条件：不代替使用者重新确认。 */
   async function recover(body,changed,review){
     if(!body?.change||changed())return;
-    const c=body.change;
-    if(review) await load(changed);
+    const c=body.change, op=c.operation;
+    if(review)await load(changed);
     if(changed())return;
-    if(!['create','rename','aliases','reparent'].includes(c.operation))return;
-    if(c.operation!=='create') {
-      if(!find(c.target)) return;
-      selection=c.target;
-      panel();
+    const undo=op==='undo'||op==='undo_correction';
+    const fixed=['correct','change','reclassify','split_record','deduplicate','dispute','expire'].includes(op);
+    const moving=op==='move'||op==='split_matter';
+    const record=records.find(r=>r.id===c.target);
+    if(undo){
+      const attr=op==='undo'?'mtRevert':'mtRecover';
+      const prior=[...root.querySelectorAll('[data-mt-revert],[data-mt-recover]')].find(el=>el.dataset[attr]===c.target);
+      if(!prior)return;
+      prior.closest('details').open=true;
+      return reconsider(c,prior.parentElement.firstChild.textContent.trim());
     }
-    edit(c.operation);
+    if(op!=='create'){
+      const parent=body._anchor?.matter||((fixed||op==='move')?record?.matter:c.target);
+      const node=find(parent);
+      if(!node||!!node.inactive!==(op==='restore')||(!fixed&&op!=='move'&&c.target!==parent))return;
+      if(node.inactive){
+        showArchive=true;
+        field('archive').checked=true;
+      }
+      selection=parent;
+      for(let node=find(selection);node?.parent;node=find(node.parent))opened.add(node.parent);
+      field('tree').innerHTML=tree();
+      panel();
+      if(op==='archive'||op==='restore')return reconsider(c,node.path);
+    }
+    if(fixed){
+      if(!record||record.edition!==c.version||record.matter!==selection)return;
+      await revise(c.target,changed);
+      if(changed()||!field('method'))return;
+      field('method').value=op;
+      if(field('method').value!==op)return;
+      field('method').onchange();
+      for(const key of ['content','title','part','reason'])if(field(key))field(key).value=c[key]||'';
+      if(field('other'))field('other').value=c.items?.[0]||'';
+      if(c.effective&&field('time')){
+        const date=new Date(c.effective);
+        field('time').value=new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+      }
+      c.pieces?.forEach((part,i)=>{
+        field('kind'+(i+1)).value=part.part;
+        field('label'+(i+1)).value=part.title;
+        field('text'+(i+1)).value=part.content;
+      });
+      return field('evaluate');
+    }
+    if(moving){
+      const ids=new Set(op==='move'?[c.target,...c.items]:c.items);
+      if(!ids.size)return;
+      for(const input of root.querySelectorAll('[data-mt-check]'))input.checked=ids.delete(input.value);
+      if(ids.size){
+        notice('有勾选的资料已移走或不可用，请重新核对后选择。');
+        return;
+      }
+    }
+    if(!moving&&!['create','rename','aliases','reparent','merge_matter'].includes(op))return;
+    edit(op);
     if(field('name'))field('name').value=c.name;
     if(field('aliases'))field('aliases').value=c.aliases.join('\n');
-    if(field('destination'))field('destination').value=c.parent||'';
     if(field('separate'))field('separate').checked=!!c.separate;
+    if(field('reason'))field('reason').value=c.reason||'';
+    const dest=field('destination');
+    if(dest){
+      const id=c.matter||c.into||c.parent||'';
+      dest.value=id;
+      if(dest.value!==id){
+        dest.required=true;
+        if(!dest.value)dest.selectedIndex=-1;
+        notice('原来的去向已不可用，请重新选择。');
+      }
+      dest.onchange?.();
+    }
+    if(field('options')){
+      for(const input of root.querySelectorAll('[data-mt-associate]')){
+        input.checked=!input.disabled&&c.related?.includes(input.value);
+      }
+      field('options').open=!!c.related?.length;
+    }
+    return field('review');
+  }
+  /** 功能名：重开简单整理的核对页。适用条件：归档、恢复或撤销没有单独的编辑器。
+   * 子功能：列出原操作及原因，需再点按才能取新预览。不适用条件：不重放上次确认。 */
+  function reconsider(change,label){
+    const box=field('editor');
+    box.hidden=false;
+    box.innerHTML=`<h2>${h(names[change.operation])}</h2><p>${h(label)}</p>
+      <form><label>说明（选填）<input data-mt-reason maxlength="512" value="${h(change.reason||'')}"></label>
+      <div class="mt-actions"><button class="btn pf-primary" data-mt-review>核对影响</button>
+      <button type="button" class="btn" data-mt-close>取消</button></div></form>`;
+    box.querySelector('form').onsubmit=event=>{
+      event.preventDefault();
+      const params={...change}, reason=field('reason').value.trim();
+      if(reason)params.reason=reason;
+      preview(params).catch(fail);
+    };
     return field('review');
   }
   /** 功能名：弹出本次整理需要的字段。适用条件：从选中事项操作。
@@ -231,6 +316,7 @@ export async function mountMatters(root,request,notice,active) {
       ${single?`<details class="mt-options" data-mt-options><summary>同时关联到其他事项</summary>
         <p>只增加查看入口，保留同一份原件。</p>
         ${candidates.map(r=>`<label><input type="checkbox" data-mt-associate value="${h(r.id)}" ${single.related.includes(r.id)?'checked':''}> ${h(r.path)}</label>`).join('')}</details>`:''}
+      ${op==='create'?'':'<label>说明（选填）<input data-mt-reason maxlength="512"></label>'}
       <div class="mt-actions"><button class="btn pf-primary" data-mt-review>核对影响</button><button type="button" class="btn" data-mt-close>取消</button></div></form>`;
     if (single) {
       const dest=field('destination');
@@ -246,6 +332,9 @@ export async function mountMatters(root,request,notice,active) {
     box.querySelector('form').onsubmit=event=>{
       event.preventDefault();
       if (field('name')) change.name=field('name').value.trim();
+      const reason=field('reason')?.value.trim();
+      if(reason)change.reason=reason;
+      else delete change.reason;
       if (op==='create') change.separate=field('separate').checked;
       if (op==='aliases') change.aliases=field('aliases').value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
       if (['create','reparent'].includes(op)) change.parent=field('destination').value||null;
@@ -261,12 +350,12 @@ export async function mountMatters(root,request,notice,active) {
   /** 功能名：逐份核对原文和用途。适用条件：在事项中选择可整理的记录。
    * 子功能：区分订正与新变化，按范围选取材料，提交版本化预览。不适用条件：不改变工作身份、人设或审批权限。
    */
-  async function revise(target) {
+  async function revise(target,changed) {
     const row=records.find(x=>x.id===target);
     if (!row) return;
     const id=++revision;
     const old=(await request('directory',{kind:'history',target,edition:row.edition})).snapshot;
-    if (!active()||id!==revision) return;
+    if (!active()||id!==revision||changed?.()) return;
     const box=field('editor');
     const actions=row.part==='plan'?['reclassify']:['correct','change','reclassify','split_record','deduplicate','dispute','expire'];
     const types=['diary','library','contacts','plan'];
@@ -351,6 +440,12 @@ export async function mountMatters(root,request,notice,active) {
     box.scrollIntoView({block:'start'});
   }
   root.onchange=event=>{
+    if(event.target.matches('[data-mt-check]')&&!field('editor').hidden){
+      ++revision;
+      const box=field('editor');
+      box.replaceChildren();
+      box.textContent='勾选的资料有变化，请重新点选要做的整理。';
+    }
     if (event.target.matches('[data-mt-archive]')) {
       showArchive=event.target.checked;
       load().catch(fail);

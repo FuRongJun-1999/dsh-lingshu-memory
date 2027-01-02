@@ -275,12 +275,13 @@ def _portrait_entries(lens,entries,view,pools,assigned,different,display):
     """
     if not lens:
         return entries
-    if lens.get("choices") or lens.get("verify"):
-        return []
+    automatic = lens.get("automatic", False)
+    phrase = lens.get("cue", "").strip().casefold()
     rows=lens.get("rows",{})
     scoped=set().union(*(pool.ids for pool in pools))
     result=[]
-    for rid,focus in rows.items():
+    for rid,fragments in rows.items():
+        focus = fragments[0]
         if rid not in scoped or rid not in display:
             continue
         n=view.live[rid]
@@ -292,15 +293,31 @@ def _portrait_entries(lens,entries,view,pools,assigned,different,display):
             part="plan" if n.kind=="goal" else n.part,occurred=n.occurred.isoformat(),use=proof.use,channel="raw",origin=n.origin,
             basis=[],contact=focus,**_source_date(n))
         item.update(display[rid])
+        if len(fragments) > 1:
+            item["contact_fragments"] = fragments
         if route.original_job and route.original_job!=route.job:
             item.update(creator=route.creator,editor=route.marker())
-        if item["title"].strip().casefold() in different or "verify" in focus:
+        if item["title"].strip().casefold() in different or any("verify" in fact for fact in fragments):
             item["needs_check"]=True
-            focus["verify"]="记录存在不同说法，先核对人物、时间、场合与原件。"
+            for fact in fragments:
+                fact["verify"]="记录存在不同说法，先核对人物、时间、场合与原件。"
         result.append(item)
-    if result or lens.get("matched"):
-        return result
-    return entries
+    if automatic:
+        # 人物片段不合格时，绝不能以普通提醒重新交付同一份原件。
+        guarded = lens["guarded"] | rows.keys()
+        return result + [row for row in entries if row["id"] not in guarded]
+    if not (result or lens.get("matched") or lens.get("choices") or lens.get("verify")):
+        return entries
+    originals = []
+    included = {row["id"] for row in result}
+    for row in entries:
+        if row["id"] in included or row["channel"] != "raw" or not phrase:
+            continue
+        if phrase not in row["title"].casefold() and phrase not in row["content"].casefold():
+            continue
+        originals.append(dict(row, reference_only=True,
+                              contact_notice="已找到原话。人物归属或适用场合尚待核对，请勿据此判断个人情况。"))
+    return originals + result
 
 
 def _packet(items, truncated, pending=False, scope=None):
@@ -325,6 +342,8 @@ def _packet(items, truncated, pending=False, scope=None):
     policy = _POLICY
     if any(item.get("match") == "related" for item in items):
         policy += "标为 related 的材料仅供参考，题目和正文没有完整查询字样。"
+    if any(item.get("contact_notice") for item in items):
+        policy += "标有 contact_notice 的条目只供核对原话，不作人物结论。"
     if any(item.get("needs_check") for item in items):
         policy += "同题记录有不同说法，请核对原件，不要自行选一个当结论。"
     return dict(status="found", items=items, truncated=truncated, reading_policy=policy,
@@ -409,8 +428,13 @@ def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool 
             with catalog(store) as db:
                 if not contains_handle(db, canonical(lens["choices"])):
                     info=dict(packet,contacts=lens["choices"],ambiguous=True,hint="有同名称呼，请先核对下列联系人，再按编号查看。")
-                    if len(canonical(info).encode())<=budget:
-                        packet=info
+                    if len(canonical(info).encode()) > budget:
+                        info = dict(packet, ambiguous=True, hint="有同名，请先选择联系人。")
+                        if len(canonical(info).encode()) > budget:
+                            info = dict(_packet([], True, pending, scope), ambiguous=True,
+                                        hint="有同名，请先选择联系人。")
+                    check(len(canonical(info).encode()) <= budget, "budget")
+                    packet = info
         output = packet["items"]
         search._certify(view, pages)
         verified = search._load()
@@ -423,6 +447,9 @@ def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool 
         check(fresh.head == view.head and all(current[r["id"]].allows(who, cross)
               and usable(fresh, r["id"], engine.registry.readers) for r in output),
               "stale_snapshot")
+        if packet.get("ambiguous"):
+            # 同名候选也受原件和控制记录的有效期限制。跨越期限时不能交付旧名单。
+            check(fresh.controls == view.controls and fresh.editions == view.editions, "stale_snapshot")
         if who is not None:
             with catalog(store) as db:
                 check(who == resolve(db, conversation), "stale_snapshot")

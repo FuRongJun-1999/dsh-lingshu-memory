@@ -130,3 +130,25 @@ class SPlanTests(unittest.TestCase):
         for name in ("DSH", "Codex", "S0.1 通过"):
             with self.assertRaises(ValueError):
                 check_s(plan, proof.replace(name, "缺项"))
+
+
+class IssuePlanTests(unittest.TestCase):
+    def test_issue_order_and_hosts(self):
+        """功能名：防止少一个宿主就通过。适用条件：十项反馈的验收表。
+        子功能：对照第一项真实格式与缺失、错序、无证据、重复结论。不适用条件：不运行客户程序。
+        """
+        from scripts.v4_tasks import ROOT, check_issues
+
+        plan = (ROOT / "docs/V4_I_TASKS.md").read_text(encoding="utf-8").replace("- [x]", "- [ ]")
+        self.assertEqual(len(check_issues(plan, "")), 58)
+        first = plan.replace("[ ]", "[x]", 1)
+        proof = "### I0 首次\n" + "\n".join(
+            f"- {field}　临时样本实际核对" for field in ("版本", "实现", "命令", "DSH", "Codex", "边界")
+        ) + "\n- I0.1 通过　一次独立结果\n"
+        self.assertTrue(check_issues(first, proof)[0].startswith("I0.2 "))
+        for invalid in ("", proof.replace("DSH", "其他"), proof.replace("Codex", "其他"),
+                        proof + proof, proof.replace("I0 首次", "I1 首次")):
+            with self.assertRaises(ValueError):
+                check_issues(first, invalid)
+        with self.assertRaises(ValueError):
+            check_issues(plan.replace("I3.18 ", "I3.17 "), "")

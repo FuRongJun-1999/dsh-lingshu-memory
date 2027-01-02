@@ -92,6 +92,27 @@ class SaveTests(TestCase):
             self.person.local("save_begin",self.form)
         self.assertFalse(self.person.local("agenda",{})["items"])
 
+    def test_revoked_window_has_no_draft_or_ticket(self):
+        """功能名：撤权后的旧表单不能再用。适用条件：已登记未保存，停用当前窗口。
+        子功能：只读核对不取输入，撤权后不交付内容或重试凭据。不适用条件：不删除原件或改变其他人格。
+        """
+        from lingshu.adapters.host_chat import session
+
+        chat = session({"lingshu/thread": "trial"})
+        self.person.agent("identity", {}, source=chat)
+        who, = self.person.dashboard()["conversations"]
+        params = self.start()
+        self.assertEqual({"policy": self.initial["policy"]}, self.person.local(
+            "save_status", dict(page="tasks", policy_only=True)))
+        self.person.local("revoke", dict(sid=who["sid"], expected=who["job"]))
+        for probe in (self.probe, dict(page="tasks")):
+            response = self.person.local("save_status", probe)
+            self.assertEqual("restricted", response["status"])
+            self.assertEqual({"policy", "status"}, set(response))
+        with self.assertRaisesRegex(Rejected, "save_settings"):
+            self.person.local("task", params)
+        self.assertFalse(self.person.local("agenda", {})["items"])
+
     def test_reopen(self):
         """功能名：原件发布后中断。适用条件：尚未确认业务记录。
         子功能：重开对账后核对同一操作，原任务只出现一次。不适用条件：不通过刷新重放表单。

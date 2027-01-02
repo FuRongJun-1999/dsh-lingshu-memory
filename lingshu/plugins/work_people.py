@@ -98,7 +98,7 @@ class ContactRows:
 class People:
     """读取当前卡片并保留原卡映射与查证线索。"""
 
-    def __init__(self, d, *, archived=False, source_scope=None):
+    def __init__(self, d, *, archived=False, source_scope=None, native_scope=None):
         """功能名：核对当前人物集合。适用条件：已按聊天权限过滤的目录。
         子功能：建立同名且互异的主体、现行关联、已结束关系和来源索引。不适用条件：不交付不可见原件或失效结论。
         """
@@ -108,7 +108,8 @@ class People:
         self.cards = {
             i: p
             for i, p in d.people.items()
-            if d.valid(i) and (archived or not d.inactive(d.placement(i)["matter"]))
+            if (native_scope is None or i in native_scope)
+            and d.valid(i) and (archived or not d.inactive(d.placement(i)["matter"]))
         }
         self.mapped = {
             i: (self.book.get("person_map", i) or {}).get("into") for i in self.cards

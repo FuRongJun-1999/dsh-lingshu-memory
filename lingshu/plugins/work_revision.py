@@ -156,6 +156,7 @@ class Revision:
             and (self.route.area != "session" or d.assigned[i].sid == self.route.sid),
             "scope",
         )
+        d.collaborate(data, records=[i])
         n = d.live[i].note
         check(
             n.role == "normal"
@@ -418,6 +419,7 @@ class Revision:
         originals = set(case["before"])
         generated = set(case["generated"])
         all_ids = originals | generated
+        d.collaborate(params, records=all_ids, operations=[("corrections", case_id)])
         for i in sorted(all_ids):
             current = b.current("record", i)
             rows = d.versions.get(i)

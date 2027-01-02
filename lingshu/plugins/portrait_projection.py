@@ -2,6 +2,7 @@
 
 from ..kernel.ledger import digest
 from .portrait_history import INVERSE, SELF, timeline
+from .portrait_safety import LINKED, evidence_versions, related, requirements
 from .work_people import PARTS, WITHDRAW, ORIGINS
 
 GROUP = "portrait_action"
@@ -24,6 +25,8 @@ class Journal:
         self.book = index.d.book
         self.redirect = {}
         self.cases = {}
+        self.applied = set()
+        self.suspended = set()
         self.extra = []
         self.families = {k: [k] for k in index.cards}
         self.original = {
@@ -36,17 +39,41 @@ class Journal:
                 and self.book.origins.get((GROUP, rid)) not in ("", index.d.who.sid)
             ):
                 continue
-            if index.eligible is not None and not set(case["basis"]) <= index.eligible:
+            refs = requirements(case)
+            if index.eligible is not None and not refs <= index.eligible:
                 continue
-            if not all(index.people.source(ref) for ref in case["basis"]):
+            if not all(index.d.allows(ref, index.d.cross) and
+                       index.d.allows(index.d.roots.get(ref, ref), index.d.cross) for ref in refs):
                 continue
-            if not all(k in index.cards or k in SELF for k in case["people"]):
+            visible = all(index.people.source(ref) for ref in refs)
+            people = all(k in index.cards or k in SELF for k in case["people"])
+            if not visible or not people:
+                # 仅在允许核对全部原件归属的无筛选目录保留最少的操作回执。
+                if index.eligible is None and any(k in index.cards for k in case["people"]):
+                    self.cases[rid] = case
+                    self.suspended.add(rid)
                 continue
             self.cases[rid] = case
             if case.get("reversed"):
                 continue
-            if case["operation"] in STRUCTURE:
-                self.arrange(rid, case)
+            operation = case["operation"]
+            if operation not in (*WITHDRAW, "end_relation"):
+                proof = case.get("proof")
+                if not proof:
+                    # 旧调整未记录有效性边界。只使用原操作当时可核实的资料。
+                    original = self.book.history[GROUP, rid][0]
+                    proof = evidence_versions(index.d, refs, through=original["at"])
+                    if operation in LINKED and not related(index, case["people"], case["basis"]):
+                        self.suspended.add(rid)
+                        continue
+                if not proof or evidence_versions(index.d, refs) != proof:
+                    self.suspended.add(rid)
+                    continue
+            if operation in STRUCTURE:
+                if self.arrange(rid, case):
+                    self.applied.add(rid)
+                else:
+                    self.suspended.add(rid)
             else:
                 self.extra.append((rid, case))
         self.families = {
@@ -65,13 +92,13 @@ class Journal:
                 changes["caption"],
                 list(changes["aliases"]),
             )
-            return
+            return True
         if op == "assign_contact":
             for paper in index.sources:
                 if paper.note.id != changes["edition"]:
                     continue
                 word = changes["name"]
-                if word not in paper.uncertain:
+                if word not in paper.uncertain or word in paper.repeated:
                     continue
                 paper.participants[word] = source.id
                 paper.uncertain.discard(word)
@@ -82,7 +109,8 @@ class Journal:
                 ]
                 if all(p.root != paper.root for p in source.papers):
                     source.papers.append(paper)
-            return
+                return True
+            return False
         if len(case["people"]) == 2:
             target = index.cards[case["people"][1]]
         else:
@@ -100,14 +128,14 @@ class Journal:
             for p in source.papers
             if op == "merge_people" or p.note.id in changes["editions"]
         ]
-        if not selected:
-            return
+        if not selected or (op == "split_person" and len(selected) != len(changes["editions"])):
+            return False
         if (
             op == "split_person"
             and len(selected) == len(source.papers)
             and not source.native
         ):
-            return
+            return False
         if op == "merge_people":
             self.redirect[source.id] = target.id
             self.families[target.id].extend(self.families[source.id])
@@ -125,10 +153,15 @@ class Journal:
                 w: target.id if i == source.id else i
                 for w, i in paper.participants.items()
             }
+            paper.located = {
+                pos: target.id if i == source.id else i
+                for pos, i in paper.located.items()
+            }
             if paper.root not in existing:
                 target.papers.append(paper)
         moved = {p.root for p in selected}
         source.papers[:] = [p for p in source.papers if p.root not in moved]
+        return True
 
     def main(self, k):
         """功能名：查找当前主档。适用条件：已经重放。子功能：跟随有向归并。不适用条件：不把别名当编号。"""
@@ -168,6 +201,13 @@ class Journal:
             if not self.involves(k, case):
                 continue
             original = self.book.history[GROUP, rid][0]
+            if rid in self.suspended:
+                row["changes"].append(dict(
+                    id=rid, operation=case["operation"], at=original["at"],
+                    reversed=case.get("reversed", False), suspended=True,
+                    hint="依据已变化，暂未采用。可撤销本次整理，或按现有原件重新核对。"
+                ))
+                continue
             meta = dict(
                 id=rid,
                 operation=case["operation"],
@@ -194,7 +234,7 @@ class Journal:
                         ],
                     )
                 )
-            if case["operation"] == "edit_person":
+            if case["operation"] == "edit_person" and not case.get("reversed"):
                 row["cards"][0]["editions"].append(
                     dict(
                         **case["values"],
@@ -222,6 +262,7 @@ class Journal:
         """功能名：投影经历和变动。适用条件：有权查看的联系人。子功能：区分纠正、变更、结束和撤回。不适用条件：不让推断成为正式关系。"""
         output = timeline(self.index, expand=expand)
         for rid, case in self.extra:
+            self.suspended.add(rid)
             op = case["operation"]
             vals = case["values"]
             saved = self.book.history[GROUP, rid][0]
@@ -246,6 +287,8 @@ class Journal:
                 )
                 if not previous:
                     continue
+                self.applied.add(rid)
+                self.suspended.discard(rid)
                 if op in WITHDRAW or op == "correct_relation":
                     for k in people:
                         if k in output:
@@ -258,6 +301,8 @@ class Journal:
                     )
                     if op == "end_relation":
                         continue
+            self.applied.add(rid)
+            self.suspended.discard(rid)
             kind = op if op in PARTS else "relation"
             first = sources[0]
             origin = vals["origin"]
