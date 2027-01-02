@@ -158,3 +158,26 @@ def service_cycle(results, host):
         return "recall", dict(query=title)
     assert step == 8 and not results[7]["items"]
     return None, "七项工具均已实调"
+
+
+def installed_response(link, program, bundle):
+    """功能名：按实际安装的程序核对连接回执。适用条件：已由隔离宿主调用成品。
+    子功能：先核程序内容，再分别从测试解释器及当前安装件视角核对真实握手和响应。
+    不适用条件：不写入回执，不代替真实客户端请求，不加载用户程序。
+    """
+    from hashlib import sha256
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from lingshu.adapters import persona_status
+
+    assert program.is_absolute() and program.name == "lingshu-mcp.exe" and not program.is_symlink()
+    assert sha256(program.read_bytes()).digest() == sha256((bundle / program.name).read_bytes()).digest()
+    assert not link.responded(), "宿主回执不得用于独立的验收解释器"
+    actual = link.read()
+    assert actual["assistant"] == link.host and actual["delivered_version"]
+    assert actual["discovery"] == actual["response"] and actual["response"] != link.revision()
+    # 只给测试进程内的读取器指明真实程序位置。文件、进程和原始回执均不修改。
+    with patch.object(persona_status, "sys", SimpleNamespace(executable=str(program), frozen=True)):
+        assert link.revision() == actual["response"]
+        assert link.responded()
+    assert link.read() == actual

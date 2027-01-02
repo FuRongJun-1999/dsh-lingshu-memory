@@ -190,7 +190,12 @@ def suite(args, server):
         assert status["mode"]=="ask" and not status["paused"]
         root = ctx.work/"Lingshu/default"
         path = ctx.directory/".lingshu-plugin/cordis.patch.yml"
-        assert LinkState(root,"dsh",path).responded()
+        from lingshu.adapters import assistant
+        from scripts.v4_qa import installed_response
+        entry = assistant.inspect("dsh", assistant._read(path)).entry
+        program = Path(entry["command"])
+        assert program.resolve().is_relative_to(ctx.work.resolve())
+        installed_response(LinkState(root, "dsh", path), program, args.bundle)
         print("FRESH PASS",flush=True)
     with isolated(*host) as ctx:
         fixture(ctx)

@@ -274,20 +274,23 @@ def daily(page, chat):
         if len(results) == 2:
             return "remember", dict(note, area="common", request_id="wrong")
         if len(results) == 3:
-            assert results[2]["status"] == "pending"
+            assert results[2]["status"] == "pending" and results[2]["request_id"] == "wrong"
             return "memory_status", dict(receipt=results[2]["id"])
         if len(results) == 4:
             expected = dict(id=results[2]["id"], action="remember", status="pending", can_cancel=True)
             assert results[3]["receipt"] == expected
             return "forget", dict(target=results[2]["id"], pending_only=True)
         if len(results) == 5:
-            assert results[4] == dict(status="cancelled", id=results[2]["id"])
+            request = results[4]["request_id"]
+            assert re.fullmatch(r"(?:op\.[0-9a-f]{32}|call\.[0-9a-f]{64})", request)
+            assert results[4] == dict(status="cancelled", id=results[2]["id"], request_id=request)
             return "memory_status", dict(request_id="wrong")
         if len(results) == 6:
             expected = dict(id=results[2]["id"], action="remember", status="cancelled", can_cancel=False)
             assert results[5]["receipt"] == expected
             return "remember", dict(note, area="work", request_id="right")
         assert results[6]["status"] == "pending" and results[6]["id"] != results[2]["id"]
+        assert results[6]["request_id"] == "right"
         return None, "已取消旧申请，请核对工作范围的新申请。"
 
     def create(results):
