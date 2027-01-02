@@ -519,6 +519,9 @@ class Launcher:
         from tkinter import messagebox
 
         title = "升级与回退"
+        if self.backup.guard.locked():
+            self.notice.configure(text="请先完成或取消当前的备份操作。")
+            return
         dest, stage = self.upgrade_state
         try:
             if dest is None or dest != quick_upgrade.location() or stage != quick_upgrade.phase(dest):
@@ -654,6 +657,9 @@ class Launcher:
         from tkinter import filedialog, messagebox
 
         title = "其他升级选项"
+        if self.backup.guard.locked():
+            self.notice.configure(text="请先完成或取消当前的备份操作。")
+            return
 
         def select(hint):
             """功能名：选择现有目录。适用条件：本机图形向导。
@@ -821,6 +827,9 @@ class Launcher:
                         detail="将核对完整副本与连接，成功后旧版才能重新使用。", parent=self.root):
                     self.menu()
                     return
+                if self.backup.guard.locked():
+                    self.notice.configure(text="备份或恢复正在进行，请先完成或取消。", fg=MUTED)
+                    return
             else:
                 review = renewal.rollback_preview(root)
                 if not messagebox.askokcancel(TITLE, "退回 1.0.10，并保留新版完整副本？", parent=self.root,
@@ -829,7 +838,13 @@ class Launcher:
                                "\n所有新版改动、待批和设置只留在新版。请先关闭助手。"
                                "将尝试恢复原来的连接，断开只属于新版的连接。\n" + review["complete"]):
                     return
+                if self.backup.guard.locked():
+                    self.notice.configure(text="备份或恢复正在进行，请先完成或取消。", fg=MUTED)
+                    return
                 self.stop()
+                if self.url:
+                    # stop() 未真正停服（如备份 guard 拦截）时不继续回退，避免与服务/导出并发。
+                    return
             try:
                 result = renewal.finish(root) if resume else renewal.rollback(root, review)
             except quick_upgrade.MissingAssistants as notice:
