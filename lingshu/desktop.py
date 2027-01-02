@@ -1087,6 +1087,10 @@ class Launcher:
         子功能：先停止服务，再销毁主窗口。不适用条件：不控制已打开的浏览器标签。
         """
         if self._backup_busy():
+            if getattr(self.backup, "running", False):
+                self.backup.task.cancel()
+                self.notice.configure(text="正在等待文件安全收尾，之后自动退出。", fg=MUTED)
+                self.root.after(200, self.close)
             return
         self.service.stop()
         self.root.destroy()
@@ -1124,5 +1128,9 @@ def main():
     try:
         root.mainloop()
     finally:
+        # 界面被外部销毁时也等待真实文件工作结束，保留主线程的 Tk 引用直至收尾完成。
+        worker = getattr(getattr(launcher, "backup", None), "worker", None)
+        if worker is not None and worker.is_alive():
+            worker.join()
         launcher.service.stop()
     return 0

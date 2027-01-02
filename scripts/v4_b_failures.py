@@ -176,7 +176,7 @@ def click_path(steps, choices=(), *, restart=False, sync_loss=False):
         """功能名：核对文字后触发真实 Tk 回调。适用条件：当前启动窗口及其子窗口。
         子功能：核对提示、按钮、敏感内容和超时退出。不适用条件：不通过直接调用回调跳步。
         """
-        windows = [w for w in children(top) if isinstance(w, tk.Toplevel)]
+        windows = [w for w in children(top) if isinstance(w, tk.Toplevel) and w is not app.backup.progress]
         try:
             assert monotonic() < limit, ("timeout", todo[:1])
             if windows:

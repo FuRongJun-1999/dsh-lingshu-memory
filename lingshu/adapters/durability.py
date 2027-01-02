@@ -111,7 +111,7 @@ def _write_all(fd: int, data: bytes) -> None:
 class ExclusiveFileLock:
     """Persistent non-deleted lock file guarded by both in-process RLock and OS file lock."""
 
-    def __init__(self, lock_path: pathlib.Path, *, timeout_s: float = 5.0):
+    def __init__(self, lock_path: pathlib.Path, *, timeout_s: float = 5.0, local_lock=None):
         """功能名：绑定文件锁路径。
         适用条件：专用锁文件路径。
         子功能：记录超时和进程内锁。
@@ -119,7 +119,7 @@ class ExclusiveFileLock:
         """
         self._path = pathlib.Path(lock_path).absolute()
         self._timeout_s = float(timeout_s)
-        self._tlock = _thread_lock_for(str(self._path))
+        self._tlock = local_lock if local_lock is not None else _thread_lock_for(str(self._path))
         self._fd: int | None = None
         self._depth = 0
 

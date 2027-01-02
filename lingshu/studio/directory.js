@@ -82,7 +82,11 @@ export async function mountDirectory(root, request, active, load) {
     <button class="btn" data-pm="share">分享记忆副本</button>
     <button class="btn" data-pm="history">备份与恢复</button></div>
     <p>人格已交付后，请用新聊天核对首答。其他通用 MCP 客户端的人格使用情况尚未核实。</p>
+    <div data-backup-live class="pr-bar" role="status" hidden><span></span>
+      <button type="button" class="btn" data-backup-show hidden>查看进度</button>
+      <button type="button" class="btn" data-backup-cancel hidden>取消任务</button></div>
     <p role="status" data-pm-note></p><section data-pm-area hidden tabindex="-1"></section>`;
+  monitorBackup(root,request,active);
   const list=root.querySelector('tbody'), area=root.querySelector('[data-pm-area]'), note=root.querySelector('[data-pm-note]');
   /** 功能名：提交工作台操作。适用条件：持有已验证的当前目录。
    * 子功能：一次传送所选动作及参数。不适用条件：不向助手提供管理权限。 */
@@ -281,4 +285,44 @@ export async function mountDirectory(root, request, active, load) {
   // 列表较慢时顶部按钮也可以使用。refresh 只接受同一操作序号的响应。
   watchSources(root,request,active,load);
   await refresh();
+}
+
+/** 功能名：跟随本机任务。适用条件：已打开工作台或备份页。
+ * 子功能：只改状态和停止按钮，保留用户填写的表单。不适用条件：不接收路径、不代替桌面确认。 */
+export function monitorBackup(root,request,active,compact=false) {
+  const box=root.querySelector('[data-backup-live]');
+  if(!box)return;
+  const status=box.querySelector('span'), show=box.querySelector('[data-backup-show]'), stop=box.querySelector('[data-backup-cancel]');
+  let current, serial=0, timer;
+  /** 功能名：核对单一任务。适用条件：当前视图仍在。
+   * 子功能：忽略失效响应，断线仅提示。不适用条件：不补发任何写操作。 */
+  async function update(action='backup_status'){
+    if(!active()||!box.isConnected)return;
+    const n=++serial;
+    clearTimeout(timer);
+    try{
+      const req={action};
+      if(action!=='backup_status')req.id=current;
+      const item=await request('personas',req);
+      if(!active()||!box.isConnected||serial!==n)return;
+      current=item.id;
+      box.hidden=!item.text||(compact&&!item.active&&item.phase!=='residue'&&item.phase!=='uncertain');
+      status.textContent=item.text||'';
+      if(stop)stop.hidden=!item.can_cancel;
+      if(show)show.hidden=!item.active;
+      box.dataset.phase=item.phase||'';
+    }catch{
+      if(serial!==n||!active()||!box.isConnected)return;
+      if(current){
+        box.hidden=false;
+        status.textContent='暂时联系不到桌面，正在重新核对。请勿重复提交。';
+        if(stop)stop.hidden=true;
+        if(show)show.hidden=true;
+      }
+    }
+    if(serial===n&&active()&&box.isConnected)timer=setTimeout(()=>update(),compact?4500:1450);
+  }
+  if(show)show.onclick=()=>update('backup_show');
+  if(stop)stop.onclick=()=>update('backup_cancel');
+  void update();
 }

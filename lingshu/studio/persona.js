@@ -3,7 +3,7 @@ import { mountMatters } from './matters.js';
 import { mountTasks, states as taskStates } from './tasks.js';
 import { mountPeople } from './people.js';
 import { watchSources } from './conflicts.js';
-import { mountDirectory, backupChoices } from './directory.js';
+import { mountDirectory, backupChoices, monitorBackup } from './directory.js';
 import { mountProfile, profileHint } from './profile.js';
 import { personCodes, personLabel } from './person-labels.js';
 
@@ -1068,6 +1068,7 @@ export async function mountPersona({main, page, api, notice, load, person, activ
       <button class="btn" data-action="view" data-id="directory">人格管理</button>
       <button class="btn" data-action="view" data-id="connect">${icon('plugin')}连接 AI</button></div>
       <div data-pm-alert aria-live="polite"></div>
+      <p data-backup-live hidden role="status"><span></span></p>
       ${assistantPanel()}
       <section data-profile-home></section>
       <section class="pr-permission"><div><h2>记忆权限</h2>
@@ -1078,6 +1079,7 @@ export async function mountPersona({main, page, api, notice, load, person, activ
         `<button data-action="view" data-id="${id}"><span>${name} ${icon('right',15)}</span><b>${n}</b></button>`).join('')}</div>
       <div class="pr-bar"><h2>最近记忆</h2><button class="btn" data-action="reload">${icon('refresh')}刷新</button></div>
       ${recent(records.filter(r=>!r.review_only).slice(0,10))}`;
+    monitorBackup(root,request,active,true);
     void bindAssistants(root, request, active, false);
     void profileHint(root, request, active);
     watchSources(root,request,active,load);

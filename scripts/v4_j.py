@@ -48,6 +48,9 @@ def main():
                     c = Checks(owner, send)
                     c.opts = args
                     scenario(c)
+                    # 多个独立 Tk 测试共用进程时在主线程回收已销毁窗口，避免宿主管道线程回收 Tcl。
+                    import gc
+                    gc.collect()
                     print("PASS", f"J{number}", scenario.__name__, "DSH" if args.dsh else "Codex",
                           c.calls, "checked calls", flush=True)
 

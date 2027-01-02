@@ -8,6 +8,7 @@ import re
 from secrets import token_hex
 import shutil
 import stat
+from threading import Lock
 
 from ..kernel.model import check, Rejected
 from . import originals, renewal_data, transition
@@ -15,6 +16,8 @@ from .connection import default_home
 from .durability import ExclusiveFileLock, LockBusyError, check_directory, check_local_file, fsync_dir
 from .persona_status import directories
 
+# 预览由窗口创建，异常销毁时交给工作线程收尾。这里只申请一次，不能跨线程释放 RLock。
+_TRANSFER = Lock()
 MARK = ".lingshu-checking"
 NAME = re.compile(r"(export|review)-[0-9a-f]{32}")
 FILES = {"journal.json", "journal.lock", "journal.sqlite3", *renewal_data.SIDECARS}
@@ -66,7 +69,7 @@ def lock(base):
     """功能名：各进程只允许一份正在核验的备份。适用条件：暂存、启动检查和重新清理。
     子功能：进程中断时由系统解除文件锁。不适用条件：不替代持有工作库锁的一致快照。
     """
-    return ExclusiveFileLock(base.parent / "transfer.lock", timeout_s=0)
+    return ExclusiveFileLock(base.parent / "transfer.lock", timeout_s=0, local_lock=_TRANSFER)
 
 
 def ticket(area):

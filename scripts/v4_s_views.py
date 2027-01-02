@@ -22,7 +22,7 @@ from scripts.v4_qa import CPU_BROWSER
 
 
 @contextmanager
-def screen(item):
+def screen(item, *, backup_request=None):
     """功能名：只打开临时工作台。适用条件：验收脚本创建的测试实例或旧版原入口。
     子功能：使用产品 HTTP 服务、回环浏览器和临时助手位置。不适用条件：不打开用户主页或写入日常配置。
     """
@@ -32,6 +32,8 @@ def screen(item):
         stack.enter_context(patch.dict(os.environ,{"PLAYWRIGHT_BROWSERS_PATH":binary,"LOCALAPPDATA":tmp,"USERPROFILE":tmp,"HOME":tmp,
             "CODEX_HOME":str(home/".codex"),"DSH_HOME":str(home/".dsh")}))
         session=item if isinstance(item,UnifiedDesk) else Session(item.store,persona=item)
+        if backup_request is not None:
+            session.backup_request=backup_request
         server=stack.enter_context(Studio(session))
         thread=Thread(target=server.serve_forever,daemon=True)
         thread.start()

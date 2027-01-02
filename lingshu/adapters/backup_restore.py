@@ -14,6 +14,7 @@ from time import monotonic
 
 from . import backup_package as package, backup_places as places, backup_seal as seal
 from . import backup_scratch as staging, persona_inherit, renewal_data, transition
+from .backup_jobs import checkpoint
 from .activity import ActivityStore
 from .durability import ExclusiveFileLock, check_directory, fsync_dir
 from .instance_data import catalog, open_clean
@@ -162,6 +163,7 @@ class Preview:
         check(not self.used and not self.ready, "stale_snapshot")
         self.tmp.verify()
         check(self.selection() == self.chosen, "history_changed")
+        checkpoint("read")
         self.origin = self.inputs()
         staging.capacity(self.area, 2 * self.origin[0][3] + 1024**2)
         kind = "portable" if self.recovery else "account"
@@ -179,7 +181,7 @@ class Preview:
             self.when = manifest["at"]
             self.target, self.slot = places.plan(owner, self.slot)
             self.destination = self.target / self.slot
-            self.shared = places.existing(owner, self.directory, self.store)
+            self.shared = self.origin[2][1] is None or places.existing(owner, self.directory, self.store)
             self.stamp = renewal_data.stamp(self.copy)
             check(self.origin == self.inputs(), "history_changed")
         except (KeyError, IndexError, TypeError, RecursionError, sqlite3.Error, OverflowError, UnicodeError):
@@ -187,6 +189,7 @@ class Preview:
         self.intact()
         self.until = monotonic() + 600
         self.binding = self.bound()
+        checkpoint("confirm")
         self.ready = True
         return self
 
@@ -246,6 +249,7 @@ class Preview:
             check(not places.existing(ident, self.directory, self.store), "backup_duplicate")
             check(final == renewal_data.stamp(self.copy), "history_changed")
             check(not os.path.lexists(self.target), "backup_exists")
+            checkpoint("activate")
             places.register(self.holder, self.target)
             try:
                 fsync_dir(parent)

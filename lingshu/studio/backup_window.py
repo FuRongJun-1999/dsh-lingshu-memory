@@ -7,9 +7,9 @@ import errno
 import os
 from pathlib import Path
 from queue import Empty, Queue
-from threading import Lock, Thread
+from threading import Lock, Thread, RLock
 
-from ..adapters import backup_package, backup_places, backup_restore, backup_seal, backup_scratch
+from ..adapters import backup_jobs, backup_package, backup_places, backup_restore, backup_seal, backup_scratch
 from ..adapters.startup import storage_hint
 from ..kernel.model import check
 
@@ -90,6 +90,9 @@ class BackupWindow:
         self.operation = self.valid = None
         self.root = launcher.root
         self.guard = Lock()
+        self.lifecycle = RLock()
+        self.worker = self.task = self.progress = None
+        self.running = self.retired = self.finishing = self.reopen = self.abandon = False
         self.created = []
         self.requests = Queue()
         self.results = Queue()
@@ -99,42 +102,116 @@ class BackupWindow:
         self.root.bind("<Destroy>", self.retire, add="+")
 
     def retire(self, event):
-        """功能名：在主窗口销毁时停止定时回调。适用条件：关闭桌面或结束隔离界面测试。
-        子功能：只取消本窗口的排队任务并断开回调引用。不适用条件：不取消文件写入线程。
+        """功能名：移交异常退出时的收尾。适用条件：主窗口已销毁。
+        子功能：停止事件，未在工作的预览立即清理，运行中的由唯一工作线程结束后回收。不适用条件：不强杀文件操作。
         """
-        if event.widget is not self.root:
+        if event.widget is not self.root or self.retired:
             return
+        with self.lifecycle:
+            self.retired = True
+            self.app.service.backup_request = None
+            if self.task:
+                self.task.cancel()
+            running = self.running
         for timer in (self.poll_timer, self.response_timer, self.check_timer):
             if timer is not None:
-                self.root.after_cancel(timer)
-        self.app.service.backup_request = None
+                try:
+                    self.root.after_cancel(timer)
+                except Exception:
+                    pass
+        if not running and self.guard.locked() and (self.task and self.task.view()['active'] or self.preview or self.operation):
+            self.finish("窗口已关闭。请重新核对上次任务结果。", phase="uncertain")
+        # Tk 控件留在销毁它们的主线程。后台只保留普通任务对象，不能最后释放解释器句柄。
+        self.root = self.progress = self.status_label = self.cancel_button = None
         self.app = None
 
-    def request(self, action, directory, store, valid) -> dict:
-        """功能名：接收持有人选择。适用条件：工作台已验证人格和页面版本。
-        子功能：只排入一次既定操作，复用进行中的状态。不适用条件：不从输入接受任何路径。
+    def request(self, action, directory, store, valid, key=None) -> dict:
+        """功能名：接收并去重桌面请求。适用条件：本机工作台已核对当前人格。
+        子功能：重复点击只返回原任务，进度动作与当前编号绑定。不适用条件：不能通过此入口传入文件、目录或解锁材料。
         """
-        check(self.guard.acquire(blocking=False), "backup_busy")
-        self.requests.put((action, directory, store, valid))
-        return dict(queued=True)
+        owner = store.scope.owner if store else None
+        with self.lifecycle:
+            check(not self.retired, "backup_desktop")
+            task = self.task
+            same = task and task.owner == owner
+            if action == "backup_status":
+                return task.view() if same else backup_jobs.previous(owner)
+            if action in ("backup_cancel", "backup_show"):
+                check(same and key == task.key and task.view()["active"], "stale_snapshot")
+                if action == "backup_cancel":
+                    task.cancel()
+                else:
+                    self.reopen = True
+                return task.view()
+            if not self.guard.acquire(blocking=False):
+                check(same and task.action == action and task.view()["active"], "backup_busy")
+                self.reopen = True
+                return dict(queued=True, existing=True, **task.view())
+            self.task = backup_jobs.Task(owner, action)
+            self.requests.put((action, directory, store, valid))
+            return dict(queued=True, **self.task.view())
+
+    def show_progress(self):
+        """功能名：独立的进度窗。适用条件：文件已选定、任务仍在运行。
+        子功能：关闭仅隐藏窗口，另有明确的取消键。不适用条件：不在工作线程调用桌面。
+        """
+        import tkinter as tk
+        if self.retired or not self.task:
+            return
+        if self.progress is not None and self.progress.winfo_exists():
+            self.progress.deiconify()
+            self.progress.lift()
+            return
+        self.progress = panel = tk.Toplevel(self.root)
+        panel.title("备份与恢复进度")
+        panel.protocol("WM_DELETE_WINDOW", panel.withdraw)
+        self.status_label = tk.Label(panel, text=self.task.view()["text"], wraplength=405, padx=22, pady=18)
+        self.status_label.pack()
+        tk.Label(panel, text="关掉此窗口后任务仍会继续。可在备份与恢复页查看。").pack(padx=20)
+        self.cancel_button = tk.Button(panel, text="取消任务", command=self.task.cancel)
+        self.cancel_button.pack(side="right", padx=18, pady=16)
+        tk.Button(panel, text="后台继续", command=panel.withdraw).pack(side="right", pady=16)
+
+    def hide_progress(self):
+        """功能名：关闭进度显示。适用条件：结束工作或需要持有人决策。
+        子功能：保持任务直到最终回收。不适用条件：不把销毁进度显示当作终止。
+        """
+        panel, self.progress = self.progress, None
+        if panel is not None and not self.retired and not self.abandon:
+            try:
+                panel.destroy()
+            except Exception:
+                pass
 
     def poll(self):
         """功能名：在桌面线程选择文件。适用条件：本机窗口仍在。
-        子功能：检查来源并把长操作交给后台，取消时清除排队状态。不适用条件：不自动再次提交。
+        子功能：更新正在进行的任务，不从操作系统窗口状态判断写入是否完成。不适用条件：不自动重复提交。
         """
         self.poll_timer = None
         try:
-            request = self.requests.get_nowait()
-        except Empty:
-            self.poll_timer = self.root.after(150, self.poll)
-            return
-        try:
+            if self.reopen:
+                self.reopen = False
+                if self.running:
+                    self.show_progress()
+                else:
+                    self.root.lift()
+            if self.running and self.task and self.progress and self.progress.winfo_exists():
+                state = self.task.view()
+                self.status_label.configure(text=state["text"])
+                self.cancel_button.configure(state="normal" if state["can_cancel"] else "disabled")
+            try:
+                request = self.requests.get_nowait()
+            except Empty:
+                return
+            check(not self.task.stopped, "backup_cancelled")
             self.root.lift()
             self.choose(*request)
         except Exception as exc:
-            self.failed(exc)
+            if not self.running:
+                self.failed(exc)
         finally:
-            self.poll_timer = self.root.after(150, self.poll)
+            if not self.retired:
+                self.poll_timer = self.root.after(150, self.poll)
 
     def cleanup_dialog(self, area) -> bool:
         """功能名：报告未清理的临时副本。适用条件：异常中断或本次未能移除。
@@ -175,28 +252,68 @@ class BackupWindow:
         finally:
             self.guard.release()
 
-    def finish(self, text: str, *, leftover=None) -> bool:
-        """功能名：回收当前操作。适用条件：已取消或收到最终结果。
-        子功能：确认暂存移除结果，即使失败也允许重新点选。不适用条件：不更改原工作台地址。
+    def finish(self, text: str, *, leftover=None, phase=None) -> bool:
+        """功能名：回收当前操作。适用条件：已取消或真实写入已完成。
+        子功能：只有一个收尾者。即使窗口损坏、临时文件被占用也必须给出可复核状态并释放保护。
+        不适用条件：不把回调超时当作完成。
         """
+        with self.lifecycle:
+            if self.running or self.finishing or not self.guard.locked():
+                return False
+            self.finishing = True
+            task = self.task
+        outcome = phase or ("cancelled" if "取消" in text else "finished")
         try:
+            if task:
+                task.step("cleanup")
             if self.preview is not None:
                 preview, self.preview = self.preview, None
                 try:
                     preview.close()
                 except backup_scratch.Residue as exc:
                     leftover = exc.area
-            if leftover is not None and not self.cleanup_dialog(leftover):
-                self.app.notice.configure(text="本次临时副本未能移除。下次启动时可以重试。")
-                return False
-            self.app.notice.configure(text=text)
-            return True
+            if leftover is not None and (self.retired or self.abandon or not self.cleanup_dialog(leftover)):
+                outcome = "residue"
+                text = "本次临时副本未能移除。请保管好明文，下次启动时可以重试。"
+            if not self.retired and not self.abandon:
+                self.app.notice.configure(text=text)
+            return outcome != "residue"
+        except Exception:
+            if leftover is not None:
+                outcome = "residue"
+                text = "明文临时资料仍需核对，请重新打开灵枢检查。"
+            else:
+                outcome = "uncertain"
+                text = "窗口未能显示结果。请核对备份文件和已恢复的记忆。"
+            return False
         finally:
-            self.created.clear()
-            self.valid = self.operation = None
-            self.guard.release()
+            try:
+                self.hide_progress()
+                if task:
+                    task.step(outcome, text)
+            finally:
+                with self.lifecycle:
+                    self.created.clear()
+                    self.valid = self.operation = None
+                    self.finishing = False
+                    if self.guard.locked():
+                        self.guard.release()
 
     def failed(self, exc: Exception):
+        """功能名：保护失败出口。适用条件：选择、核验、回调或提示窗口失败。
+        子功能：窗口损坏时仍有一次可靠收尾，保留后续重试能力。不适用条件：不恢复已撤销的选择。
+        """
+        if self.running or not self.guard.locked():
+            return
+        if str(exc) == "backup_cancelled":
+            self.finish("已取消。工作库和已经写出的文件保留。", phase="cancelled")
+            return
+        try:
+            self.report_error(exc)
+        except Exception:
+            self.finish(message(exc), phase="failed", leftover=getattr(exc, "area", None))
+
+    def report_error(self, exc: Exception):
         """功能名：报告失败。适用条件：本机选择或处理失败。
         子功能：给出对应检查结果、换件或重试入口。不适用条件：不自动改写已选择的任何文件。
         """
@@ -213,7 +330,7 @@ class BackupWindow:
         restoring = operation is not None and operation[0] == "restore_file"
         if isinstance(exc, backup_scratch.Residue):
             messagebox.showwarning("临时资料未清理", text, detail=detail, parent=self.root)
-            self.finish(text, leftover=exc.area)
+            self.finish(text, leftover=exc.area, phase="failed")
             return
         options = ["查看检查结果"]
         if str(exc) in ("backup_format", "newer_instance", "backup_component"):
@@ -234,7 +351,7 @@ class BackupWindow:
                     messagebox.showwarning("查看更新", "无法打开更新页面。请稍后重试。", parent=self.root)
             else:
                 break
-        if self.finish(text) and answer is True and operation is not None:
+        if self.finish(text, phase="failed") and answer is True and operation is not None:
             self.request(*operation)
 
     def choose(self, action, directory, store, valid):
@@ -243,7 +360,10 @@ class BackupWindow:
         """
         from tkinter import filedialog, messagebox
 
+        if self.task is None or not self.task.view()["active"]:
+            self.task = backup_jobs.Task(store.scope.owner if store else None, action)
         self.operation = (action, directory, store, valid)
+        self.task.step("choose")
         if action == "restore_file":
             self.restore(directory, store, valid)
             return
@@ -290,37 +410,76 @@ class BackupWindow:
         self.work(backup_package.export, (store, path, recovery, self.created), self.exported)
 
     def work(self, job, args, done):
-        """功能名：不阻塞桌面的单次核验。适用条件：输入均已选定。
-        子功能：在独立线程操作文件，结果由原窗口取回。不适用条件：不并行处理第二项。
+        """功能名：交给唯一后台线程。适用条件：已核对本机选择。
+        子功能：结果回原窗口，窗口销毁时由后台安全收尾。不适用条件：工作线程不操作图形控件。
         """
+        task = self.task
+        check(task and not self.retired and not task.stopped, "backup_cancelled")
+
         def run():
-            """功能名：调用隔离的文件操作。适用条件：已有确定参数。
-            子功能：只向主线程传递结果。不适用条件：不访问图形控件。
+            """功能名：运行文件任务。适用条件：独占任务仍有效。
+            子功能：结束前不释放保护。无界面时不继续预览确认。不适用条件：不依赖窗口计时器释放文件锁。
             """
             try:
-                result = job(*args)
-            except Exception as exc:
-                self.results.put((None, exc))
-            else:
-                self.results.put((done, result))
+                with task.running():
+                    result = (done, job(*args))
+            except BaseException as exc:
+                result = (None, exc)
+            with self.lifecycle:
+                self.running = False
+                detached = self.retired or self.abandon
+                if not detached:
+                    self.results.put(result)
+            if detached:
+                self.finish("窗口已关闭，请检查上次任务。", phase="uncertain",
+                            leftover=getattr(result[1], "area", None) if result[0] is None else None)
 
         self.app.notice.configure(text="正在核对资料和文件，请稍候…")
-        Thread(target=run, daemon=False).start()
-        self.response_timer = self.root.after(120, self.receive)
+        self.show_progress()
+        with self.lifecycle:
+            self.running, self.abandon = True, False
+            try:
+                self.worker = Thread(target=run, daemon=False, name="lingshu-backup")
+                self.worker.start()
+            except BaseException:
+                self.running = False
+                raise
+        self.await_result()
+
+    def await_result(self):
+        """功能名：继续等待安全步骤。适用条件：工作线程已启动。
+        子功能：计时器失效时将收尾权交给工作线程。不适用条件：不假定文件工作已经完成。
+        """
+        try:
+            self.response_timer = self.root.after(120, self.receive)
+        except Exception:
+            with self.lifecycle:
+                self.hide_progress()
+                self.abandon = True
+                ready = not self.running
+            if ready:
+                if not self.results.empty():
+                    self.results.get_nowait()
+                self.finish("窗口未能显示结果，请检查备份和已恢复的记忆。", phase="uncertain")
 
     def receive(self):
         """功能名：在原窗口交付结果。适用条件：有一个后台操作待完成。
         子功能：显示核对结果或失败原因。不适用条件：不读取其他请求。
         """
         self.response_timer = None
+        if self.retired:
+            return
         try:
             done, result = self.results.get_nowait()
         except Empty:
-            self.response_timer = self.root.after(120, self.receive)
+            self.await_result()
             return
+        self.hide_progress()
         try:
             if done is None:
                 self.failed(result)
+            elif self.task.stopped:
+                self.finish("已取消。没有启用这份副本。", phase="cancelled")
             else:
                 done(result)
         except Exception as exc:
@@ -345,6 +504,7 @@ class BackupWindow:
         """
         if self.guard.acquire(blocking=False):
             try:
+                self.task = backup_jobs.Task(None, "restore_file")
                 self.choose("restore_file", None, None, lambda: self.app.service.server is None)
             except Exception as exc:
                 self.failed(exc)

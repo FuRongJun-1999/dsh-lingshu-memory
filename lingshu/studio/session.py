@@ -468,6 +468,16 @@ class Session:
                     action = payload.get("action")
                     check(not selected.paused or action in ("list", "info", "open", "connections", "detach",
                             "history", "export_account", "export_portable", "restore_file"), "paused")
+                    if action in ("backup_status", "backup_cancel", "backup_show"):
+                        check(set(payload) == ({"action"} if action == "backup_status" else {"action", "id"}), "arguments")
+                        if self.backup_request is None and action == "backup_status":
+                            from ..adapters.backup_jobs import previous
+                            return previous(selected.store.scope.owner)
+                        check(self.backup_request is not None, "backup_desktop")
+                        return self.backup_request(action, self._personas, selected.store, None, key=payload.get("id"))
+                    if action in ("restore", "backup") and self.backup_request is not None:
+                        check(not self.backup_request("backup_status", self._personas, selected.store, None).get("active"),
+                              "backup_busy")
                     if action in ("export_account", "export_portable", "restore_file"):
                         check(set(payload) == {"action"}, "arguments")
                         check(self.backup_request is not None, "backup_desktop")

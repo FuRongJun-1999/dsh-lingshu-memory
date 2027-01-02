@@ -120,22 +120,23 @@ def context(directory, store) -> tuple:
     子功能：检查当前库、入口库和默认地址的文件身份及内容。不适用条件：不为检查而启动新实例。
     """
     marks = []
-    roots = (store, directory.anchor if directory else None)
-    for item in roots:
-        if item is None or (item is store and marks):
-            continue
-        path = item.path.parent
-        with item.lock:
+    # 核验过程不打开原工作库。只读取现存标记与副本指纹，不为默认库创建锁或升级资料。
+    paths = {item.path.parent for item in (store, directory.anchor if directory else None) if item}
+    paths.add(default_home())
+    try:
+        for path in sorted(paths):
+            directories(path)
+            if not os.path.lexists(path):
+                marks.append((str(path), "absent"))
+                continue
             info = path.stat()
-            marks.append((str(path), info.st_dev, info.st_ino, item.scope.owner, renewal_data.stamp(path)))
-    default = default_home()
-    directories(default)
-    if os.path.lexists(default / "journal.json") and all(not x or x.path.parent != default for x in roots):
-        from .instance_data import open_clean
-        home = open_clean(default)
-        with home.lock:
-            marks.append((str(default), home.scope.owner, renewal_data.stamp(default)))
-    return str(area()), tuple(marks)
+            if not os.path.lexists(path / "journal.json") and not any(path.iterdir()):
+                marks.append((str(path), "empty", info.st_dev, info.st_ino))
+                continue
+            marks.append((str(path), info.st_dev, info.st_ino, read_owner(path), renewal_data.stamp(path)))
+        return str(area()), tuple(marks)
+    except (OSError, KeyError, ValueError, RuntimeError, TypeError):
+        return str(area()), None
 
 
 def plan(owner: str, slot: str) -> tuple[Path, str]:

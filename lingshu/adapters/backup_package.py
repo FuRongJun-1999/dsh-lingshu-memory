@@ -16,6 +16,7 @@ from typing import BinaryIO
 from uuid import uuid4
 
 from ..kernel.model import check, Rejected
+from .backup_jobs import checkpoint
 from . import backup_places, backup_seal as seal, originals, renewal_data, upgrade
 from .backup_scratch import Staging, capacity, scratch
 from .durability import check_local_file, fsync_dir
@@ -282,6 +283,7 @@ def export(store, path: Path, recovery: Path | None = None, created=None) -> dic
         check(not os.path.lexists(target), "backup_exists")
     destination = path.parent.stat()
     key_target = recovery.parent.stat() if recovery is not None else None
+    checkpoint("snapshot")
     with Staging("export") as stage:
         area = stage.path
         copy = area / "data"
@@ -295,13 +297,16 @@ def export(store, path: Path, recovery: Path | None = None, created=None) -> dic
             if recovery is not None:
                 capacity(recovery.parent, 4096)
             stamp = renewal_data.copy(root, copy)
+        checkpoint("pack")
         check(renewal_data.stamp(copy) == stamp, "history_changed")
         scrub(copy)
         with TemporaryFile(dir=area) as plain:
             original = pack(copy, plain, kind)
             check(original["overview"]["owner"] == store.scope.owner, "history_changed")
             stage.verify()
+            checkpoint("seal")
             material = seal.seal(plain, box, recovery, created=created, key_target=key_target)
+        checkpoint("verify")
         with TemporaryFile(dir=area) as verified:
             seal.unseal(box, verified, recovery)
             check(unpack(verified, kind) == original, "backup_invalid")
@@ -312,6 +317,7 @@ def export(store, path: Path, recovery: Path | None = None, created=None) -> dic
             seal.separate(path, recovery)
             check(os.path.samestat(key_target, recovery.parent.stat()), "backup_location")
         capacity(path.parent, box.stat().st_size)
+        checkpoint("deliver")
         backup_places.remember(store)
         deliver(box, path, created)
         if recovery is not None:
