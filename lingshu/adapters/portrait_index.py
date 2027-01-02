@@ -16,7 +16,7 @@ from .revisions import Versions
 
 VERSION = "112.5"
 BATCH = 48
-FAILURES = (OSError, ValueError, RuntimeError, sqlite3.Error, LookupError, TypeError, OverflowError)
+FAILURES = (OSError, ValueError, RuntimeError, sqlite3.Error, LookupError, TypeError, AttributeError, ArithmeticError)
 
 
 def signature(n):

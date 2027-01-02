@@ -562,7 +562,10 @@ class Session:
                 self.paused = args["paused"]
                 self.config = uuid4().hex
                 self._tickets.clear()
-                return self.summary()
+                result = self.summary()
+                if self.persona and self.persona.context_delayed:
+                    result["refresh"] = "设置已保存，暂未通知 Codex。请重新打开 Codex 后开始新聊天。"
+                return result
             if op == "pause_status":
                 check(
                     self.persona is not None and set(args) == {"op", "config"}

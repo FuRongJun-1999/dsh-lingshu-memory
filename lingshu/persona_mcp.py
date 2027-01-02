@@ -12,7 +12,7 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lingshu.adapters.release import VERSION
-from lingshu.adapters import renewal
+from lingshu.adapters import renewal, submissions, portrait_index
 from lingshu.adapters.assistant import linked
 from lingshu.adapters.connection import configuration, default_home
 from lingshu.adapters.instance import open_instance
@@ -197,7 +197,7 @@ def schema(name: str, *, managed=False) -> dict:
         if name != "recall":
             fields["request_id"] = {
                 **REQUEST_ID,
-                "description": "可选。重试同一提交复用，另一次操作换新值。由客户端生成。",
+                "description": "可省略，服务自动编号。重试复用回执 request_id，确认是另一笔时另给新号，无需用户填写。",
             }
     if managed:
         fields = {k: v for k, v in fields.items() if k != "conversation"}
@@ -520,15 +520,19 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                 check({"content","reason","impact","basis"}<=args.keys(),"profile_reason")
             previous=checked_turns.get(source.key) if source and params.name=="recall" else None
             prior=previous[1] if previous and previous[0]==persona.settings()[2] else None
-            data = persona.agent(params.name, args, source=source,prior=prior)
-            if link:
-                if listed and params.name == "memory_status" and source and not data.get("error"):
-                    link.note(called=True, response=listed)
-                else:
-                    link.note(called=True)
-            received=versions.get(source.key) if source and host=="dsh" and versions else delivered
-            if source and not data.get("paused") and not persona.current_chat(received,created(source.host,params.meta)):
-                data["refresh"]="当前聊天可能仍保留旧版人格说明。请重新打开助手，进入新聊天加载最新确认版。"
+            operation = submissions.operation(params.meta)
+            data = persona.agent(params.name, args, source=source, prior=prior, operation=operation)
+            try:
+                if link:
+                    if listed and params.name == "memory_status" and source and not data.get("error"):
+                        link.note(called=True, response=listed)
+                    else:
+                        link.note(called=True)
+                received=versions.get(source.key) if source and host=="dsh" and versions else delivered
+                if source and not data.get("paused") and not persona.current_chat(received,created(source.host,params.meta)):
+                    data["refresh"]="当前聊天可能仍保留旧版人格说明。请重新打开助手，进入新聊天加载最新确认版。"
+            except portrait_index.FAILURES:
+                data["refresh"] = "本次调用已有结果。助手连接信息暂未刷新，请保留回执。"
             error = False
         except Rejected as exc:
             if prompt_event(params, args):

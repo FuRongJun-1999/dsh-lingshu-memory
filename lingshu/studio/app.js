@@ -1462,7 +1462,7 @@ function plugins() {
         data.config = r.config;
         data.chat_level = r.chat_level;
         buttons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.level === r.chat_level)));
-        notice('材料上限已设为 ' + r.chat_limits[r.chat_level].toLocaleString('zh-CN') + ' 字符');
+        notice(r.refresh || '材料上限已设为 ' + r.chat_limits[r.chat_level].toLocaleString('zh-CN') + ' 字符');
       } catch (error) { fail(error); await load(); }
       finally { buttons.forEach(b => b.disabled = false); }
     };
@@ -1941,6 +1941,7 @@ async function configure(enabled, paused) {
     asKnown = '';
   }
   await load();
+  if (r.refresh) notice(r.refresh);
 }
 /** 功能名：已保存后重读工作台。适用条件：普通修改、保护或核对已明确成功。
  * 子功能：刷新成功才显示短提示，读失败在原页留一份回执和只读入口。不适用条件：不处理未确认的写入。 */

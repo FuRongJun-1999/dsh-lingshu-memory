@@ -247,8 +247,11 @@ export async function apply(ctx, config) {
       async call(args, execution) {
         const proof = sessionProof(execution.agent?.session)
         const {client} = await connect()
+        const meta = proof ? {"lingshu/session":proof,"lingshu/created":execution.agent.session.header.createdAt} : {}
+        const id = execution.toolCallId ?? execution.callId
+        if (proof && typeof id === "string" && id.trim()) meta["lingshu/operation"] = digest([proof.key,id])
         return client.callTool({
-          name:tool.name, arguments:args, _meta:proof ? {"lingshu/session":proof,"lingshu/created":execution.agent.session.header.createdAt} : {},
+          name:tool.name, arguments:args, _meta:meta,
         }, undefined, {signal:execution.signal})
       },
     }))
