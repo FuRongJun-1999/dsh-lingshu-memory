@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "81651d76dcb84e660ee84ee0163f3e0126ec21b2a3ce815fbd53d17c8321fb11",
+    "context_acceptance.json": "dfb3ab64cc5579e73c9b92835f8b855acaf8c4e7c7d7801c58f9be12e4c13302",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "93b015a15207be2ca802dfa6ce3a8aabb889a81a654a8a7ea7db96ca81609f3e",
-  "reason": "1.1.3 本地试用包版本校验。重放 22 个隔离检查及三份演示，结果未变。只更新三个测试的来源印记，包括拒绝错版和未获准的下一版本。"
+  "previous_sha256": "7b460780191f6ee9ad7af0251f6eca01f57e47c7b634430e8244de62c2d50177",
+  "reason": "搜索场次补分核对 event/tags/subject。重放 22 个隔离检查及三份演示，结果未变。只更新 tests/test_term_search.py 的来源印记，新增场次上下文一致性回归测试。"
 }
