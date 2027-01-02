@@ -9,7 +9,7 @@ from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
 from lingshu.adapters import assistant, connection, dsh_plugin
-from lingshu.adapters.dsh_home import ENTRY, LOCAL, PLUGIN, enabled
+from lingshu.adapters.dsh_home import ENTRY, LOCAL, PLUGIN, alternate, enabled, plugin_target
 from lingshu.adapters.instance import open_instance
 
 
@@ -49,6 +49,11 @@ class Activation(TestCase):
             self.assertFalse(self.side.exists())
         self.manifest.write_text(json.dumps(self.meta), "utf8")
         self.assertTrue(enabled(self.profile, assistant._read))
+        for wrong in ('"text"', "[]", '{"dsh": "text"}', '{"dsh": {"profile": "text"}}',
+                      '{"dsh": {"profile": {"bundles": "text"}}}'):
+            self.manifest.write_text(wrong, "utf8")
+            self.assertFalse(alternate(self.config, assistant._read))
+            self.assertEqual(plugin_target(self.config, assistant._read), self.config)
 
     def test_late_direct_entry(self):
         """功能名：锁内复核直连及绑定。适用条件：预检后到取得编辑锁前。

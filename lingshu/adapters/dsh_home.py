@@ -248,6 +248,8 @@ def alternate(path, read):
     if path.parent.parent.name != "profiles":
         return False
     record = json.loads((read(path.parent / "package.json") or "{}").lstrip("\ufeff"))
+    if not isinstance(record, dict):
+        return False
     dependencies = record.get("dependencies")
     return isinstance(dependencies, dict) and PLUGIN in dependencies and dependencies[PLUGIN] != VERSION
 
@@ -260,7 +262,10 @@ def plugin_target(path, read):
     if inspect("dsh", read(path)).entry is not None:
         return path
     manifest = json.loads((read(path.parent / "package.json") or "{}").lstrip("\ufeff"))
-    if PLUGIN in manifest.get("dsh", {}).get("profile", {}).get("bundles", []) and not declared(manifest):
+    dsh = manifest.get("dsh") if isinstance(manifest, dict) else None
+    profile = dsh.get("profile") if isinstance(dsh, dict) else None
+    bundles = profile.get("bundles") if isinstance(profile, dict) else None
+    if isinstance(bundles, list) and PLUGIN in bundles and not declared(manifest):
         raise ValueError("invalid plugin declaration")
     side = path.parent / LOCAL / path.name
     remembered = os.path.lexists(side) or os.path.lexists(side.with_name(".lingshu-dsh-binding.json"))
