@@ -497,13 +497,17 @@ class BackupWindow:
         """
         from tkinter import messagebox
         text = "加密备份已写出并完整核验。"
+        counts = result.get("summary")
+        details = (f"现行 {counts['active']} 条 · 含历史 {counts['versions']} 版 · 待批 {counts['pending']} 条 · "
+                   f"已拒绝 {counts['rejected']} 条。\n" if counts else "无法统计记忆数量。\n")
         extra = ("请分开保管备份和恢复文件。恢复文件丢失无法找回。\n"
                  if result["kind"] == "portable" else "")
         if result.get("leftover") is not None:
             text += " 备份可用，本机明文暂存尚未清理。"
         try:
             messagebox.showinfo("备份与恢复", text, parent=self.root, detail=(
-                f"{extra}批次 {result['id'][:8]} · 核对通过 {result['count']} 个资料文件。工作库和以前的本机备份仍是明文。"
+                f"{extra}{details}包含人格、私有资料和审批历史，请妥善保管。\n"
+                f"批次 {result['id'][:8]} · 核对通过 {result['count']} 个资料文件。工作库和以前的本机备份仍是明文。"
                 "可在「备份与恢复」查看位置。还没有试恢复或在另一台电脑验证。"))
         finally:
             self.finish(text, leftover=result.get("leftover"))
@@ -674,6 +678,7 @@ class BackupWindow:
         summary = (
             f"{local} · {info['name']} · 编号尾号 {info['owner'][-6:]}\n"
             f"现行 {info['active']} 条 · 含可见历史共 {info['versions']} 版 · 待批 {info['pending']} 条 · "
+            f"已拒绝 {info.get('rejected', '未统计')} 条 · 包含私有资料。\n"
             f"联系人 {info['people']} 位 · 关系 {info['relations']} 条\n原权限为{label} · {'记忆已暂停' if info['paused'] else '记忆未暂停'}\n"
             f"已核对可见来源 {info['checked']} 条，按编号和正文抽查 {info['sampled']} 条。"
             f"核对一致不能保证来源可信。\n\n{target}\n"

@@ -91,9 +91,9 @@ def bound(store, source: HostChat, *, create: bool = True) -> tuple[Context, str
             "SELECT anchor,salt,sid,host FROM host_chats WHERE origin=?", (origin,)
         ).fetchone()
         if row:
-            check(row[0] == anchor and row[3] == source.host, "host_chat")
             salt = row[1]
             check(salt != b"", "chat_disabled")
+            check(row[0] == anchor and row[3] == source.host, "host_chat")
         elif not create:
             return None
         else:

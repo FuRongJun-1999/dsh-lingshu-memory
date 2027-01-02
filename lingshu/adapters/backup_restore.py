@@ -15,6 +15,7 @@ from time import monotonic
 from . import backup_package as package, backup_places as places, backup_seal as seal
 from . import backup_scratch as staging, persona_inherit, renewal_data, transition
 from .backup_jobs import checkpoint
+from . import backup_scope
 from .activity import ActivityStore
 from .durability import ExclusiveFileLock, check_directory, fsync_dir
 from .instance_data import catalog, open_clean
@@ -37,7 +38,7 @@ def source(path: Path, limit=seal.MAX_ARCHIVE, *, full=True) -> tuple:
                 hashlib.file_digest(stream, "sha256").digest() if full else None)
 
 
-def database(folder: Path) -> None:
+def database(folder: Path, *, caches=False) -> tuple:
     """功能名：解析外部库前先核对 SQLite。适用条件：文件清单与 age 封装均通过。
     子功能：禁用可信架构和写操作，检查表、外键、凭据和页完整性。不适用条件：不执行外来脚本或修理原文件。
     """
@@ -48,27 +49,37 @@ def database(folder: Path) -> None:
         db.execute("PRAGMA temp_store=MEMORY")
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 64 * 1024**2)
         db.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, 128)
-        entries = package.tables(db, exporting=False)
+        entries = package.tables(db, exporting=caches)
         check(db.execute("PRAGMA integrity_check(1)").fetchall() == [("ok",)], "backup_invalid")
         check(db.execute("PRAGMA foreign_key_check").fetchone() is None, "backup_invalid")
-        for ident, job in db.execute("SELECT c.id,j.id FROM conversations c LEFT JOIN jobs j ON j.id=c.job"):
-            raw = ident.removeprefix("revoked.") if type(ident) is str else ""
-            check(job is not None and len(raw) == 64 and all(c in "0123456789abcdef" for c in raw), "backup_invalid")
-        if "host_chats" in entries:
-            check(not db.execute("SELECT 1 FROM host_chats WHERE salt IS NOT x'' LIMIT 1").fetchone(), "backup_invalid")
-            check(not db.execute("SELECT 1 FROM host_chats h WHERE NOT EXISTS(SELECT 1 FROM conversations c "
-                                 "WHERE c.id=h.sid OR c.id='revoked.'||h.sid) LIMIT 1").fetchone(), "backup_invalid")
-        if "desk_saves" in entries:
-            check(not db.execute("SELECT 1 FROM desk_saves WHERE ticket IS NOT '' LIMIT 1").fetchone(), "backup_invalid")
+        return entries, backup_scope.validate(db, entries)
+
+
+def clean_derived(folder, entries):
+    """功能名：重建前仅移除已识别的派生数据。适用条件：外部包的隔离副本已只读验完。
+    子功能：清除缓存及通知痕迹，清理后再次严格核验。不适用条件：不修改来件，不清空历史和授权。
+    """
+    if entries.intersection({"search_frames", "notification_log"}):
+        with closing(sqlite3.connect((folder / "journal.sqlite3").as_uri() + "?mode=rw", uri=True)) as db:
+            db.execute("PRAGMA trusted_schema=OFF")
+            db.execute("PRAGMA temp_store=MEMORY")
+            db.execute("PRAGMA secure_delete=ON")
+            with db:
+                backup_scope.clear_caches(db)
+            db.execute("VACUUM")
+        database(folder)
 
 
 def examine(folder: Path, data: dict, owner_for) -> dict:
     """功能名：核对可读内容和恢复前原权限。适用条件：已解密且逐文件核实的隔离库。
     子功能：独立重开、复核历史、人格、草稿、人物依据和当前可见记录的来源。不适用条件：不向任何模型提交资料。
     """
-    database(folder)
+    entries, counts = database(folder, caches=True)
     check(data["overview"] == renewal_data.describe(folder, legacy=False), "backup_invalid")
     check(package.inventory(folder, data["kind"])["files"] == data["files"], "backup_invalid")
+    clean_derived(folder, entries)
+    signals = backup_scope.usage(folder, exporting=False)
+    check(data["overview"] == renewal_data.describe(folder, legacy=False), "backup_invalid")
     store = open_clean(folder)
     identity = safe_id(store.scope.owner)
     check(identity == data["overview"]["owner"], "backup_invalid")
@@ -97,7 +108,8 @@ def examine(folder: Path, data: dict, owner_for) -> dict:
     return dict(owner=identity, profile=profile, name=suggested(profile["prompt"]), mode=actual["mode"],
                 paused=paused, enabled=enabled, active=len(current), versions=edition_count,
                 revisions=sum(len(chain) for chain in book.history.values()), pending=len(actual["pending"]),
-                people=people, relations=relations, checked=checked, sampled=sampled, records=current)
+                people=people, relations=relations, checked=checked, sampled=sampled, records=current,
+                rejected=counts["rejected"], approvals=counts["approvals"], signals=signals)
 
 
 def reset_access(store, info: dict, owner_for) -> None:
@@ -106,8 +118,11 @@ def reset_access(store, info: dict, owner_for) -> None:
     """
     with catalog(store, write=True) as db:
         entries = package.tables(db, exporting=False)
-        db.execute("INSERT INTO decisions(action,ref,at) SELECT 'revoke',id,? FROM conversations WHERE length(id)=64",
-                   (moment(),))
+        # 仅有备份时仍有效、且归属未变的申请可由持有人核准。人工撤权的申请仍只能拒绝。
+        db.execute("INSERT INTO decisions(action,ref,at) SELECT 'restore_review',r.stamp,? FROM requests r "
+                   "JOIN conversations c ON c.id=r.sid AND c.job=r.job WHERE r.state='pending'", (moment(),))
+        db.execute("INSERT INTO decisions(action,ref,at) SELECT 'restore_disconnect',id,? "
+                   "FROM conversations WHERE length(id)=64", (moment(),))
         db.execute("UPDATE conversations SET id='revoked.'||id WHERE length(id)=64")
         check(not db.execute("SELECT 1 FROM conversations WHERE id NOT GLOB 'revoked.*' LIMIT 1").fetchone(),
               "backup_invalid")

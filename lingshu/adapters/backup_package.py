@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from ..kernel.model import check, Rejected
 from .backup_jobs import checkpoint
+from . import backup_scope
 from . import backup_places, backup_seal as seal, originals, renewal_data, upgrade
 from .backup_scratch import Residue, Staging, capacity, scratch
 from . import backup_delivery as delivery
@@ -110,9 +111,9 @@ def tables(db, *, exporting: bool) -> set[str]:
     return entries
 
 
-def scrub(folder: Path) -> None:
+def scrub(folder: Path) -> dict:
     """功能名：去除原设备的解锁材料。适用条件：已逐文件核实的独占明文副本。
-    子功能：丢弃聊天派生材料、重试票据、通知日志和可重建索引，核对业务历史不变。不适用条件：不操作活动库或旧快照。
+    子功能：保留作者和拒绝旧聊天所需来源摘要，清空原设备凭据、临时查询、日志和索引。不适用条件：不操作活动库或旧快照。
     """
     path = folder / "journal.sqlite3"
     check_local_file(path)
@@ -121,18 +122,23 @@ def scrub(folder: Path) -> None:
         db.execute("PRAGMA temp_store=MEMORY")
         db.execute("PRAGMA secure_delete=ON")
         entries = tables(db, exporting=True)
+        backup_scope.history(db, entries)
+        with db:
+            db.execute("UPDATE decisions SET ref='' WHERE action='codex_link'")
         before = renewal_data.describe(folder, legacy=False)
         with db:
             if "host_chats" in entries:
-                db.execute("UPDATE host_chats SET salt=x''")
+                db.execute("UPDATE host_chats SET salt=x'',anchor=''")
             if "desk_saves" in entries:
                 db.execute("UPDATE desk_saves SET ticket=''")
             if "contact_ranges" in entries:
                 db.execute("DELETE FROM contact_ranges")
-            db.execute("DROP TABLE IF EXISTS search_frames")
-            db.execute("DROP TABLE IF EXISTS notification_log")
+            backup_scope.clear_caches(db)
+        checked = backup_scope.validate(db, tables(db, exporting=False))
         db.execute("VACUUM")
+    checked["signals"] = backup_scope.usage(folder, exporting=True)
     check(renewal_data.describe(folder, legacy=False) == before, "history_changed")
+    return backup_scope.summary(folder, checked)
 
 
 def inventory(folder: Path, kind: str) -> dict:
@@ -289,7 +295,7 @@ def _prepare(store, path, recovery, created, batch, root, kind, destination, key
     stage.checkpoint()
     checkpoint("pack")
     check(renewal_data.stamp(copy) == stamp, "history_changed")
-    scrub(copy)
+    summary = scrub(copy)
     stage.checkpoint()
     row = delivery.Delivery.begin(store.scope.owner, batch, at, path, recovery, area)
     with TemporaryFile(dir=area) as plain:
@@ -315,4 +321,4 @@ def _prepare(store, path, recovery, created, batch, root, kind, destination, key
     delivery.prepare(box, row.parts["box"])
     row.prepared("box")
     backup_places.remember(store)
-    return row.commit(stage, created)
+    return dict(row.commit(stage, created), summary=summary)

@@ -30,6 +30,14 @@ from .plugins.search import builtins
 
 _SUBMISSION_ERRORS = (OSError, sqlite3.Error, RuntimeError, ValueError, TypeError, LookupError, AttributeError, ArithmeticError)
 
+# 仅供持有人的申请列表及审批使用。恢复前仍有效的草稿按最终版本绑定，不让旧会话重新登录。
+_REVIEW_JOIN = (
+    " c.job=r.job AND (c.id=r.sid OR (c.id='revoked.'||r.sid "
+    "AND EXISTS(SELECT 1 FROM decisions WHERE action='restore_review' AND ref=r.stamp) "
+    "AND EXISTS(SELECT 1 FROM decisions WHERE action='restore_disconnect' AND ref=r.sid) "
+    "AND NOT EXISTS(SELECT 1 FROM decisions WHERE action='revoke' AND ref=r.sid))) "
+)
+
 KINDS = {"diary": "message", "library": "claim", "contacts": "profile", "self": "claim", "plan": "goal"}
 WRITES = {
     "remember": ({"title", "content"}, {"part", "area", "source_date"}),
@@ -148,7 +156,7 @@ def _save_policy(db):
     """
     mode,revision=_mode(db)
     owner,=db.execute("SELECT id FROM persona").fetchone()
-    access, = db.execute("SELECT COALESCE(MAX(seq),0) FROM decisions WHERE action='revoke'").fetchone()
+    access, = db.execute("SELECT COALESCE(MAX(seq),0) FROM decisions WHERE action IN ('revoke','restore_disconnect')").fetchone()
     return dict(persona=owner, mode=mode, revision=revision, settings=_settings(db)[2], access=access)
 
 
@@ -1552,8 +1560,8 @@ class Persona:
                     db.execute("UPDATE requests SET state='rejected',actor='human',draft=NULL WHERE id=?", (rid,))
                     _audit(db, "reject", rid)
                     return dict(id=rid, status="rejected")
-                current = db.execute("SELECT j.name,c.reason FROM jobs j JOIN conversations c ON j.id=c.job "
-                                     "WHERE c.id=? AND j.id=?", (sid, job)).fetchone()
+                current = db.execute("SELECT j.name,c.reason FROM requests r JOIN jobs j ON j.id=r.job "
+                                     "JOIN conversations c ON" + _REVIEW_JOIN + "WHERE r.id=?", (rid,)).fetchone()
                 check(current, "stale_snapshot")
                 history = drafts.history(db,rid,stamp) if "_previous" in loads(draft) else []
                 check("_previous" not in loads(draft) or history,"integrity")
@@ -2087,7 +2095,7 @@ class Persona:
                 if since is None:
                     return dict(count=db.execute("SELECT COUNT(*) FROM requests WHERE state='pending'").fetchone()[0])
                 entries = db.execute(
-                    "SELECT r.id,r.stamp,NOT EXISTS(SELECT 1 FROM conversations c WHERE c.id=r.sid AND c.job=r.job),"
+                    "SELECT r.id,r.stamp,NOT EXISTS(SELECT 1 FROM conversations c WHERE" + _REVIEW_JOIN + "),"
                     "CASE WHEN instr(r.draft,'\"_guard\"')>0 OR instr(r.draft,'\"operation\"')>0 "
                     "OR instr(r.draft,'\"part\":\"matter\"')>0 OR instr(r.draft,'\"matter\":')>0 "
                     "OR instr(r.draft,'\"basis\":')>0 OR instr(r.draft,'\"person\":')>0 "
@@ -2119,7 +2127,7 @@ class Persona:
         with catalog(self.store) as db:
             rows = db.execute("SELECT r.id,r.stamp,j.name,r.area,r.action,r.draft,r.sid,r.job,c.reason,r.created "
                               "FROM requests r JOIN jobs j ON j.id=r.job "
-                              "LEFT JOIN conversations c ON c.id=r.sid AND c.job=r.job "
+                              "LEFT JOIN conversations c ON" + _REVIEW_JOIN +
                               "WHERE state='pending' AND (? IS NULL OR r.id=?) ORDER BY r.created,r.rowid", (only,only)).fetchall()
             histories={rid:drafts.history(db,rid,stamp,include=True) for rid,stamp,*_ in rows}
         pending = []
