@@ -152,3 +152,27 @@ class IssuePlanTests(unittest.TestCase):
                 check_issues(first, invalid)
         with self.assertRaises(ValueError):
             check_issues(plan.replace("I3.18 ", "I3.17 "), "")
+
+    def test_j_order_and_evidence(self):
+        """功能名：禁止 J 轮漏项。适用条件：已确认的 71 个选择和双端核验。
+        子功能：检查错误选项、跳项、无证据和失败结论。不适用条件：不替代人工复核。
+        """
+        from scripts.v4_tasks import ROOT, J_IDS, check_j
+        plan, decisions = [(ROOT / f"docs/V4_J_{name}.md").read_text(encoding="utf8")
+                           for name in ("TASKS", "DECISIONS")]
+        plan = plan.replace("- [x]", "- [ ]")
+        self.assertEqual(check_j(plan, decisions, ""), J_IDS)
+        first = plan.replace("[ ] J0.1 ", "[x] J0.1 ")
+        proof = "### J0 核对\n" + "".join(f"- {k}　五项逐个核对\n" for k in
+                                         ("版本", "实现", "命令", "DSH", "Codex", "回归", "边界"))
+        proof += "- J0.1 通过　实际测得五项通过\n"
+        self.assertEqual(check_j(first, decisions, proof), J_IDS[1:])
+        for broken in ("", proof.replace("Codex", "未跑"), proof.replace("通过", "失败"),
+                       proof.replace("DSH", "未跑")):
+            with self.assertRaises(ValueError):
+                check_j(first, decisions, broken)
+        for damaged in (plan.replace("J2.2 ", "J2.1 "), plan.replace("[ ] J2.1 ", "[x] J2.1 ")):
+            with self.assertRaises(ValueError):
+                check_j(damaged, decisions, "")
+        with self.assertRaises(ValueError):
+            check_j(plan, decisions.replace("11-7 A", "11-7 C"), "")

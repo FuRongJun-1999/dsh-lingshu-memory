@@ -263,6 +263,44 @@ def check_backups(plan: str, evidence: str) -> list[str]:
     return pending
 
 
+J_COUNTS = (8, 3, 5, 6, 5, 6, 6, 6, 7, 7, 7, 7, 6, 5)
+J_ISSUES = (357, 355, 356, 359, 354, 358, 350, 347, 346, 345, 349, 348)
+J_IDS = [f"J{i}.{n}" for i, count in enumerate(J_COUNTS) for n in range(1, count + 1)]
+
+
+def check_j(plan, decisions, evidence):
+    """功能名：核对 J 轮反馈。适用条件：任务、已选设计及分阶段双端记录齐备。
+    子功能：检查顺序、选项、各项实际观察及回归边界。不适用条件：不能替代复测。
+    """
+    rows = re.findall(r"^- \[([ x])\] (J\d+\.\d+) [^｜\n]+｜\S.+$", plan, re.M)
+    if [key for _, key in rows] != J_IDS:
+        raise ValueError("J 任务编号、验收条件或顺序不完整")
+    expected = [
+        (f"{i:02}-{n}", "A" if (i, n) in {(1, 1), (11, 7)} else "C")
+        for i in range(1, 13) for n in range(1, J_COUNTS[i] + 1)
+    ]
+    if re.findall(r"^- (\d+-\d+) ([A-Z])　\S.+$", decisions, re.M) != expected:
+        raise ValueError("J 轮 71 个产品决定与确认不符")
+    for page in plan, decisions:
+        if re.findall(r"^## J(\d+) .+issues/(\d+)\)$", page, re.M) != [
+            (str(i), str(issue)) for i, issue in enumerate(J_ISSUES, 1)
+        ]:
+            raise ValueError("J 轮反馈对应错误")
+    passed = []
+    for block in re.split(r"^### ", evidence, flags=re.M)[1:]:
+        title, _, body = block.partition("\n")
+        for name in ("版本", "实现", "命令", "DSH", "Codex", "回归", "边界"):
+            if not re.search(rf"^- {name}　\S.{{4,}}$", body, re.M):
+                raise ValueError(f"{title} 缺少{name}记录")
+        for key, state, detail in re.findall(r"^- (J\d+\.\d+) (\S+)　(.+)$", body, re.M):
+            if state != "通过" or not title.startswith(key.partition(".")[0] + " ") or len(detail) < 5:
+                raise ValueError(f"{key} 结论与阶段不符")
+            passed.append(key)
+    if [key for flag, key in rows if flag == "x"] != passed or passed != J_IDS[:len(passed)]:
+        raise ValueError("J 项目跳项，或勾选状态与实测结果不一致")
+    return J_IDS[len(passed):]
+
+
 def main():
     """功能名：显示验收进度。适用条件：工程内各轮任务树与实测可读。
     子功能：列出首项，严格检查遇缺口返回失败。不适用条件：不自动勾选任务。
@@ -270,6 +308,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--strict", action="store_true")
     args = parser.parse_args()
+    j = check_j(*[(ROOT / f"docs/V4_J_{name}.md").read_text(encoding="utf-8")
+                  for name in ("TASKS", "DECISIONS", "CHECKS")])
+    print(f"J 轮任务 {len(J_IDS) - len(j)}/{len(J_IDS)}（产品决定 71 项）")
+    if j:
+        print("J 首个未通过项", j[0])
     issues = check_issues((ROOT / "docs/V4_I_TASKS.md").read_text(encoding="utf-8"),
                           (ROOT / "docs/V4_I_CHECKS.md").read_text(encoding="utf-8"))
     print(f"十项反馈与回归 {len(I_IDS) - len(issues)}/{len(I_IDS)}")
@@ -317,7 +360,7 @@ def main():
     print(f"V4 实测登记 {len(IDS)-len(pending)}/{len(IDS)}")
     if pending:
         print("V4 历史待补", pending[0])
-    unverified = issues or backups or contacts or current_s or feedback or association or missing or pending or current
+    unverified = j or issues or backups or contacts or current_s or feedback or association or missing or pending or current
     return int(args.strict and bool(unverified))
 
 
