@@ -251,6 +251,8 @@ class ReleaseTests(unittest.TestCase):
         correct = readme.read_text(encoding="utf8")
         hosts = json.loads(path.read_text(encoding="utf8"))["engines"]["dsh"].split("||")
         changes = {
+            "离线包版本": correct.replace(f"-{VERSION}.tgz", "-0.0.0.tgz"),
+            "缺少离线包": correct.replace(f"-{VERSION}.tgz", "-本地包"),
             "错误发布页": correct.replace(f"/tag/v{VERSION})", "/tag/v0.0.0)"),
             "正文出现正确链接": correct.replace("/tag/v", "/tag/archive-v") + f" /tag/v{VERSION})",
             "空白说明": "",
