@@ -343,6 +343,9 @@ def _packet(items, truncated, pending=False, scope=None):
     policy = _POLICY
     if any(item.get("match") == "related" for item in items):
         policy += "标为 related 的材料仅供参考，题目和正文没有完整查询字样。"
+    if any(item.get("session") for item in items):
+        policy += ("session 只比对本次可见原件，字面符合不代表活动仍有效。按 checks 核对地区、活动和场次。"
+                   "reference_only 仅供查证，不能据此给出当前安排。变化依据见 change_source，时间以原话为准。")
     if any(item.get("contact_notice") for item in items):
         policy += "标有 contact_notice 的条目只供核对原话，不作人物结论。"
     if any(item.get("needs_check") for item in items):
@@ -378,7 +381,7 @@ def _pack(entries, limit, budget, omitted, pending=False, scope=None):
 
 def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool = False,
            limit: int = 8, budget: int = 16384, channel: str = "all", hidden=frozenset(),
-           common_only: bool = False, project=None, filtered=False, lens=None) -> dict:
+           common_only: bool = False, project=None, filtered=False, lens=None, automatic=False) -> dict:
     """功能名：按工作范围查证原文。适用条件：本实例会话与明确的关键词。
     子功能：只按可见题文标明完整字样或仅相关，多部件共用最终限额，交付前重核时间、来源和当前归属。
     不适用条件：未建身份的受管首轮只可查共同原件，不返回候选、已失效的结果或他人会话正文。
@@ -413,7 +416,11 @@ def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool 
         if hidden or project:
             pools = tuple(Selection(view, p.ids & ids) for p in pools if p.ids & ids)
             different = _different_titles(view, ids, display)
-        pages, entries = _entries(rank, view, pools, ids, assigned, query, limit, different, display)
+        from ..plugins import session_evidence
+        # 即使只取首条也要读到同范围内的后续变更。仍由原检索器、相同权限与预算取件。
+        inspect_events = session_evidence.request(query)[0] is not None
+        probe_limit = 100 if inspect_events else limit
+        pages, entries = _entries(rank, view, pools, ids, assigned, query, probe_limit, different, display)
         entries = _portrait_entries(lens,entries,view,pools,assigned,different,display)
         # 旧安装件可能把会话凭据写成了普通原文。保持本机原件不变，整条不交给助手。
         with catalog(store) as db:
@@ -426,6 +433,11 @@ def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool 
                 row.update(perspective(view.live[row["id"]]))
             literal = phrase in row["title"].casefold() or phrase in row["content"].casefold()
             row["match"] = "literal" if literal else "related"
+        if inspect_events or automatic:
+            entries = session_evidence.arrange(
+                query, entries, automatic=automatic, incomplete=any(page.omitted for page in pages),
+                today=now.astimezone().date(),
+            )
         scope = "common" if common_only else "cross" if cross else "current"
         packet = _pack(entries, limit, budget, any(page.omitted for page in pages), pending, scope)
         if lens and lens.get("choices"):

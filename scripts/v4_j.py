@@ -34,13 +34,18 @@ def main():
     client.add_argument("--codex", type=Path)
     parser.add_argument("--node", type=Path)
     parser.add_argument("--bundle", type=Path)
+    parser.add_argument("--full", action="store_true", help="J12 追加固定 4096 条场次核对")
     parser.add_argument("stages", nargs="+", type=int)
     args = parser.parse_args()
     if not __debug__ or os.getenv("CUDA_VISIBLE_DEVICES") != "-1" or args.dsh and not args.node:
         parser.error("请保留设备屏蔽和检查断言，DSH 需指定 Node")
     for number in args.stages:
         module = importlib.import_module(f"scripts.v4_j{number}") if number else None
-        for scenario in (module.CASES if module else (baseline,)):
+        cases = module.CASES if module else (baseline,)
+        if number == 12 and args.full:
+            from scripts.v4_j_rank import host
+            cases += (host,)
+        for scenario in cases:
             with TemporaryDirectory(prefix="ls-j-") as temp:
                 root = Path(temp) / "instance"
                 owner = Persona(open_instance(root, create=True))

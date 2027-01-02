@@ -938,7 +938,7 @@ class Persona:
             return search, display
 
         return recall(self.engine, handle, project=project, filtered=bool(filters),lens=lens,
-                      common_only=common_only, **args)
+                      common_only=common_only, automatic=automatic, **args)
 
     def _explicit_read(self, handle, data, prior):
         """功能名：对明确要求的多项资料核对缺口。适用条件：普通正文，不改变聊天、事项、作者和阅读范围。

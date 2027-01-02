@@ -6,10 +6,11 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 from datetime import date
-from math import inf, log1p, nextafter
+from math import log1p
 
 from ..kernel.parts import Document, Match
 from .matching import clean, lexical, names_of
+from .session_order import NUMBERED as _NUMBERED, SESSION as _SESSION, number
 
 
 def _count_field(value, counts, wanted=None, weight=1):
@@ -132,12 +133,9 @@ def anchored(phrase, docs, at):
 
 
 _WORD = re.compile("[a-z0-9]+")
-_SESSION = re.compile(r"第[一二三四五六七八九1-9]场")
-_NUMBERED = re.compile(r"[\d零一二三四五六七八九十两百千]场")
-_ALTERNATE = str.maketrans("一二三四五六七八九123456789", "123456789一二三四五六七八九")
 _EXCLUDED = re.compile(
     r"不|非|除|别|勿|莫|以外|之外|其他场|其它场|跳过|忽略|略过|无效|失效|"
-    r"取消|作废|撤销|撤消|撤回|停办|暂停|延期|改期|场[馆地景所]"
+    r"取消|作废|撤销|撤消|撤回|停办|暂停|延期|改期|推迟|停赛|终止|中止|结束|完赛|散场|待定|传闻|听说|可能|场[馆地景所]"
 )
 _CLAUSE = re.compile(r"[,。.!?;，！？；\n]")
 _SERIAL = re.compile(r" ([a-z]+)[0-9]{4,}$")
@@ -193,7 +191,7 @@ def _session_context(
     name = "" if title else _SERIAL.sub(r" \1#", clean(doc.title))
     # 场次放在末位，前面的字段共同识别活动。
     return (title, name, left, right, clean(doc.event),
-            _activity_tags(doc.tags), clean(doc.subject or ""), found.group())
+            _activity_tags(doc.tags), clean(doc.subject or ""), number(found[1]))
 
 
 def _session_bonus(
@@ -212,14 +210,14 @@ def _session_bonus(
     best = max(m.score for m in matches)
     if best >= 1000000:
         return matches
-    alternate = session.group().translate(_ALTERNATE)
+    wanted = number(session[1])
     leaders = {m.id for m in matches if m.score == best}
     eligible = {m.id for m in matches if m.score + 1 >= best}
     contexts = {d.id: _session_context(d) for d in docs if d.id in eligible}
     activity = None
     for key in leaders:
         part = contexts.get(key)
-        if not part or part[-1] == session.group():
+        if not part:
             return matches
         if activity is not None and part[:-1] != activity:
             return matches
@@ -240,11 +238,12 @@ def _session_bonus(
         return matches
     if not (_REQUEST.fullmatch(request.strip()) and _DETAIL.fullmatch(detail.strip())):
         return matches
-    target = (*activity, alternate)
+    target = (*activity, wanted)
     if all(contexts[key] == target for key in leaders):
         return matches
+    # 同组统一平移，不把不同相关度抹平成比首位高一个浮点间隔的同分。
     return tuple(
-        Match(m.id, min(m.score + 1, nextafter(best, inf)), m.candidate_only)
+        Match(m.id, m.score + 1, m.candidate_only)
         if contexts.get(m.id) == target else m for m in matches
     )
 
