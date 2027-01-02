@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
-from lingshu.adapters import backup_package as package, backup_seal as seal
+from lingshu.adapters import backup_access, backup_package as package, backup_seal as seal
 from lingshu.adapters.instance import open_instance
 from lingshu.kernel import Rejected
 
@@ -29,13 +29,23 @@ class BackupExport(TestCase):
         子功能：禁用组件时无文件，不支持账户保护的平台停止。不适用条件：不要求非 Windows 实现账户保护。
         """
         self.assertTrue(seal.provider().encrypt_io)
+        away = self.root / "away"
+        away.mkdir()
+        recovery = away / "sample.lingshu-key"
         with patch.dict("sys.modules", pyrage=None):
+            self.assertEqual(backup_access.capabilities(), dict(portable=False, account=False))
+            # 配套文件模式不依赖 Windows，单独验证缺组件的失败路径。
             with self.assertRaisesRegex(Rejected, "backup_component"):
+                package.export(self.store, self.box, recovery)
+            reason = "backup_component" if os.name == "nt" else "backup_windows"
+            with self.assertRaisesRegex(Rejected, reason):
                 package.export(self.store, self.box)
         if os.name != "nt":
+            self.assertEqual(backup_access.capabilities(), dict(portable=True, account=False))
             with self.assertRaisesRegex(Rejected, "backup_windows"):
                 package.export(self.store, self.box)
         self.assertFalse(self.box.exists())
+        self.assertFalse(recovery.exists())
 
     def test_locations(self):
         """功能名：核对拒绝位置。适用条件：临时工作库与已有文件。
