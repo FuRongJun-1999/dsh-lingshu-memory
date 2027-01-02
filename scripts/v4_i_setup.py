@@ -91,6 +91,23 @@ def exercise(args, home, method):
         with client(options([args.node, args.dsh, args.bundle]), root, entry=entry) as call:
             state = call("memory_status")
             assert state["mode"] == "ask" and state["persona"] == expected
+            if turn == 1:
+                # 模拟 DSH 将受管插入项写成多行。保留其他项、标记和原参数。
+                text = before.decode()
+                row = next(line for line in text.splitlines() if '"insert":' in line)
+                data = row.removeprefix("- ").removesuffix(",")
+                formatted = text.replace(row, row.replace(data, json.dumps(json.loads(data), indent=4, ensure_ascii=False)))
+                assert formatted != text
+                dest.write_bytes(formatted.encode())
+                assert call("memory_status")["persona"] == expected
+        if turn == 1:
+            assert manage("dsh", "disconnect", stamp=result["stamp"], target=option["target"])["state"] == "changed"
+            result, = manage("dsh", "status")["choices"]
+            assert result["state"] == "ready" and dest.read_bytes() == formatted.encode()
+            assert assistant.inspect("dsh", formatted).entry == entry
+            with client(options([args.node, args.dsh, args.bundle]), root, entry=entry) as call:
+                assert call("memory_status")["persona"] == expected
+            print("PASS", method, "same managed entry after DSH reflow and restart, stale disconnect rejected")
         for _ in range(2):
             reply = manage("dsh", "disconnect", stamp=result["stamp"], target=option["target"])
             assert reply["state"] in ("available", "changed"), reply

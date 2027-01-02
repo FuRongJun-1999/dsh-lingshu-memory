@@ -41,6 +41,12 @@
 | 助手连接 | J6、`v4_s_direct`、`v4_s_plugins`、`v4_s_repair` | 每个受支持宿主分别直连和离线插件接入。接回后检查实际请求，撤权不恢复。 |
 | 0.12.1 迁移 | `v4_t_legacy`、B0、`v4_s_plugins` | 原版编解码、归属选择和未获准资料隔离，更新中断、升级、回退、重开均可核对。 |
 
+## DSH 写回设置后复核（门户 #1216）
+
+在隔离目录运行 `python -X utf8 -B -m scripts.v4_i_setup --bundle <解压目录> --node <Node> --dsh <DSH安装目录> --codex <Codex程序>`。第二轮直连和插件都在运行中将插入项改成多行。核对原聊天及重开后仍能查询，旧页面的断开请求失效，按新状态断开只移除灵枢，Codex 保持原样。核查失败时不要让使用者编辑配置。
+
+另在独立的 DSH 桌面测试配置里切换一个无关插件，使用宿主实际写回的文件。对照重排前后连接内容、工作台重新检查、七工具发现、`memory_status` 和 `recall`。检查不回写文件，重开后按新回执显示连接状态。改动命令、参数、标记或出现同名项时保留原文并拒绝接管。自动化反例见 `tests/test_dsh_profile_format.py`。
+
 ## 交付用例
 
 - J13.2 在 J0 和 T7 分别从两端调用 `identity`、`memory_status`、`remember`、`recall`、`reflect`、`update_memory` 和 `forget`。查调用结果，还要回到临时库查实际变化和禁止变化的对照。
