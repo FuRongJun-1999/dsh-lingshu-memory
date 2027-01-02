@@ -764,8 +764,10 @@ export function watchApprovals({main, page, api, active, notice, load, fail, con
  * 子功能：先说明共享范围，分开呈现两款助手的状态。不适用条件：不默认授权全部助手。 */
 function assistantPanel() {
   return `<section class="pr-setup" aria-label="连接助手">
-    <h2>选择你用的助手</h2>
-    <p>点一下就能设置好。两个助手可以共用一份记忆。</p>
+    <h2>连接与运行状态</h2>
+    <p>选择你用的助手。两个助手可以共用一份记忆。</p>
+    <button type="button" class="btn" data-check-links>检查与修复</button>
+    <details><summary>检查哪些内容？</summary><p>核对当前人格和助手实际使用的入口。原程序找不到时，只接回已经授权的同一人格。换人格、下载程序或选择另一份程序前会先请你确认。重开助手后自动核对，不用发测试消息。</p></details>
     <div class="pr-assistants">${['dsh','codex'].map(host=>`<div data-assistant="${host}">
       <button type="button" class="btn primary" disabled>正在检查…</button>
       <small role="status"></small></div>`).join('')}</div>
@@ -778,11 +780,22 @@ function assistantPanel() {
 /** 功能名：处理本机接入按钮。适用条件：已选择工作台的当前实例。
  * 子功能：核对现状、安装、明确确认后切换或断开。不适用条件：不把落盘当成助手已在线。 */
 async function bindAssistants(root, request, active, manage) {
+  const checkLinks=root.querySelector('[data-check-links]'), checks=[];
+  if(checkLinks){
+    checkLinks.hidden=manage==='paused';
+    checkLinks.disabled=true;
+    checkLinks.onclick=async()=>{
+      checkLinks.disabled=true;
+      checkLinks.textContent='正在检查…';
+      try { for(const check of checks)if(active())await check(); }
+      finally { checkLinks.disabled=false;checkLinks.textContent='检查与修复'; }
+    };
+  }
   for (const box of root.querySelectorAll('[data-assistant]')) {
     let sequence=0;
     const host = box.dataset.assistant, name = host === 'dsh' ? 'DSH' : 'Codex';
     const messages = {
-      available: '', ready: host === 'dsh' ? '请彻底退出再重开 DSH。在新对话里查看灵枢工具，确认已接入。' : '现在打开 Codex。如果已打开，请退出后重新打开。',
+      available: '', ready: host === 'dsh' ? '等待 DSH 接回。请退出再重开 DSH，接入后这里会自动更新。' : '现在打开 Codex。如果已打开，请退出后重新打开。',
       existing: '已有相同连接，原设置已保留。',
       elsewhere: '已连接另一个人格。切换只影响之后打开的助手。',
       moved: '灵枢的位置变了，点一下更新连接。',
@@ -812,7 +825,7 @@ async function bindAssistants(root, request, active, manage) {
         if (['switch','disconnect','repair','associate','silence'].includes(action)) data.stamp = stamp;
         result = await request('assistant', data);
         if ((data.target && ['ready','available','existing'].includes(result.state)) ||
-            (host === 'dsh' && action !== 'status' && ['busy','changed'].includes(result.state))) {
+            (!['status','check'].includes(action) && ['busy','changed','conflict','unavailable'].includes(result.state))) {
           if(!active()||serial!==sequence||!box.isConnected)return;
           if (['busy','changed'].includes(result.state)) {
             for(const control of box.querySelectorAll('button'))control.textContent='连接刚有变化，正在重新检查…';
@@ -824,6 +837,18 @@ async function bindAssistants(root, request, active, manage) {
       box.replaceChildren();
       const waiting=new Set();
       const confirmed='已连接。已核对七个工具，助手已成功查询记忆状态。';
+      const phases={
+        answered:confirmed,
+        listed:'已连接。已核对七个工具，助手已接收当前人格的工具清单。尚未查询记忆状态。',
+        unknown:'已设置。有程序请求了工具清单，还未核实是否是 '+name+'。',
+        conflict:'已设置。请先到人格管理核对人格来源。',
+        restart:'已设置。人格或入口有变化，请重开助手确认。'
+      };
+      if(result.repair_note){
+        const hint=document.createElement('small');
+        hint.textContent=result.repair_note==='restored'?'已接回原人格的程序。请重开 '+name+'。':'连接发生变化，已重新核对。请查看下方状态。';
+        box.append(hint);
+      }
       const items = result.choices || [result];
       box.dataset.state = items[0].state;
       for (const item of items) {
@@ -848,7 +873,7 @@ async function bindAssistants(root, request, active, manage) {
           (state === 'repair' ? 'repair' : 'connect') : 'status';
         button.className = ready ? 'btn' : 'btn primary';
         button.disabled = ready && !remove;
-        button.textContent = (remove ? `断开 ${name}` : ready ? `✓ ${name} ${item.responded ? '已连接' : '已设置'}` :
+        button.textContent = (remove ? `断开 ${name}` : ready ? `✓ ${name} ${item.responded || item.phase==='listed' ? '已连接' : '已设置'}` :
           state === 'available' ? `连接 ${name}` : state === 'repair' ? '修复 DSH 连接' :
           item.recovery === 'choose' ? `${name} · 接回这个人格` :
           change ? `${state === 'moved' ? '更新' : '切换'} ${name} 连接` : `重新检查 ${name}`) + suffix;
@@ -856,9 +881,9 @@ async function bindAssistants(root, request, active, manage) {
           item.recovery ? '程序已恢复。原连接尚未核实，设置仍保留，请重新检查。' :
           action === 'disconnect' && target === item.target && state === 'available' ?
           '已断开。退出并重开助手后生效，记忆仍保留。' : item.alternative ?
-          '无法确认插件与当前程序同版。点「连接 DSH」直接接入，保留原插件和资料。旧资料不会自动导入。' : item.responded ? confirmed : (remove?'已设置。':'')+(messages[state] || '');
+          '无法确认插件与当前程序同版。点「连接 DSH」直接接入，保留原插件和资料。旧资料不会自动导入。' : phases[item.phase] || (remove?'已设置。':'')+(messages[state] || '');
         button.onclick = () => run(next, item);
-        if (state === 'ready' && !item.responded && manage!=='paused')waiting.add({item,button,note,suffix});
+        if (state === 'ready' && manage!=='paused')waiting.add({item,button,note,suffix});
         if (manage === 'paused' && !remove) {
           button.hidden = true;
           note.textContent = name + suffix + (state === 'available' ? ' 未连接' : ' 当前未发现可断开的连接');
@@ -913,20 +938,24 @@ async function bindAssistants(root, request, active, manage) {
             if(current&&['busy','unavailable'].includes(current.state))continue;
             if(current?.state!=='ready'||current.stamp!==row.item.stamp){
               row.note.textContent='连接已变化，请重新打开连接页核对。';
-            }else if(current.responded){
-              if(!manage)row.button.textContent='✓ '+name+' 已连接'+row.suffix;
-              row.note.textContent=confirmed;
-            }else continue;
-            waiting.delete(row);
+              waiting.delete(row);
+              row.button.disabled=true;
+            }else{
+              const connected=current.responded || current.phase==='listed';
+              if(!manage)row.button.textContent='✓ '+name+(connected?' 已连接':' 已设置')+row.suffix;
+              row.note.textContent=phases[current.phase] || '已设置。'+messages.ready;
+            }
           }
         }
         if(waiting.size)setTimeout(observe,3500);
       }
       if(waiting.size)setTimeout(observe,2500);
     };
-    await run('status');
+    checks.push(()=>run('check'));
+    await run(manage==='paused'?'status':'check');
     if (!active()) return;
   }
+  if(checkLinks)checkLinks.disabled=false;
 }
 
 /** 功能名：复制单项连接信息。适用条件：已生成只读字段或完整配置。

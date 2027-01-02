@@ -27,7 +27,9 @@ def activate(profile):
     with assistant.locked_paths(path):
         if not available(profile, assistant._read):
             return {"skip": True}
-        previous = assistant.inspect("dsh", assistant._read(path))
+        raw = assistant._read(path)
+        previous = assistant.inspect("dsh", raw)
+        _, initial = persona_binding.read(path, "dsh")
         if previous.entry is None and (path.exists() or os.path.lexists(path.parent / ".lingshu-dsh-binding.json")):
             return {"skip": True}
         if previous.entry is not None:
@@ -53,12 +55,21 @@ def activate(profile):
         if not available(profile, assistant._read):
             return {"skip": True}
         from .repair import feedback
-        if previous.entry and previous.entry != wanted:
-            token = assistant._stamp(str(path), assistant._read(path), wanted)
-            # 切换的是本实例的程序位置，旧资料及其工作身份不动。
-            result = assistant._apply(path, "dsh", "switch", token, root, item, recheck=feedback)
-        else:
-            result = assistant._apply(path, "dsh", "connect", None, root, item, recheck=feedback)
-        check(result["state"] == "ready" and available(profile, assistant._read), "selection")
-        check(assistant.inspect("dsh", assistant._read(path)).entry == wanted, "selection")
+        action = "switch" if previous.entry and previous.entry != wanted else "connect"
+        token = assistant._stamp(str(path), raw, wanted) if action == "switch" else None
+        planned = assistant._verified(previous, wanted, "dsh") if previous.entry != wanted else raw
+        check(assistant._read(path) == raw and persona_binding.read(path, "dsh")[1] == initial, "selection")
+        result = assistant._apply(path, "dsh", action, token, root, item, recheck=feedback)
+        check(result["state"] == "ready", "selection")
+        try:
+            check(available(profile, assistant._read) and assistant._read(path) == planned, "selection")
+            check(persona_binding.matches(path, "dsh", root), "selection")
+            check(assistant.inspect("dsh", planned).entry == wanted, "selection")
+        except (ValueError, OSError, RuntimeError):
+            if planned != raw and assistant._read(path) == planned:
+                assistant.save_connection(path, planned, raw, "dsh", restoring=True)
+                _, current = persona_binding.read(path, "dsh")
+                if not initial and len(current) == 1 and current[0][0] == 0 and persona_binding.matches(path, "dsh", root):
+                    persona_binding.update(path, "dsh", initial)
+            raise
         return wanted

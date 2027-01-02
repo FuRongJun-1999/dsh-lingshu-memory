@@ -430,7 +430,12 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                 listed = link.revision()
             except OSError:
                 listed = None
-            link.note(tools=True)
+            info = getattr(getattr(context.session, "client_params", None), "client_info", None)
+            expected = {"dsh": "lingshu-dsh", "codex": "codex-mcp-client"}
+            actual = host if getattr(info, "name", None) == expected.get(host) else None
+            link.note(tools=True, discovery=listed, assistant=actual, delivered_version=delivered, response=None)
+            if not actual:
+                listed = None
         return types.ListToolsResult(tools=tools)
 
     def prompt_event(params, args):
@@ -525,7 +530,7 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
             try:
                 if link:
                     if listed and params.name == "memory_status" and source and not data.get("error"):
-                        link.note(called=True, response=listed)
+                        link.note(called=True, response=listed, delivered_version=data.get("persona_version"))
                     else:
                         link.note(called=True)
                 received=versions.get(source.key) if source and host=="dsh" and versions else delivered

@@ -2046,8 +2046,25 @@ class Persona:
             if data.get("action") in ("associate", "silence"):
                 from .adapters import codex_approval
                 return codex_approval.request(root, data)
-            from .adapters.repair import feedback
+            from .adapters.repair import feedback, check_current, ERRORS
+            repair_note = None
+            if data.get("action") == "check":
+                check(set(data) == {"host", "action"} and data["host"] in ("dsh", "codex"), "arguments")
+                check(not self.settings()[0], "paused")
+                try:
+                    if check_current(root, data["host"]):
+                        repair_note = "restored"
+                except ERRORS:
+                    repair_note = "recheck"
+                data = dict(data, action="status")
             result=setup(root, data, recheck=feedback)
+            if repair_note:
+                result["repair_note"] = repair_note
+            for item in result.get("choices", [result]):
+                seen = item.pop("seen_version", None)
+                if item.get("phase") in ("answered", "listed") and seen != self.profile_version():
+                    item["phase"] = "restart"
+                    item.pop("responded", None)
             if data.get("host")=="codex" and data.get("action")!="status" and result["state"] in ("ready","available"):
                 with catalog(self.store,write=True) as db:
                     _audit(db,"codex_link",codex_key(root) if result["state"]=="ready" else "")
