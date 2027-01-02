@@ -107,7 +107,13 @@ class ContactProjectionTests(unittest.TestCase):
             self.assertEqual(note["id"], row["id"])
             self.assertTrue(row["reference_only"])
             self.assertNotIn("contact", row)
-            self.assertFalse(self.call("recall", query="给刘佳准备什么生日礼物？")["items"])
+            found = self.call("recall", query="给刘佳准备什么生日礼物？")["items"]
+            if ambiguous:
+                self.assertFalse(found)
+            else:
+                self.assertEqual([r["id"] for r in found], [note["id"]])
+                self.assertTrue(found[0]["reference_only"])
+                self.assertNotIn("contact", found[0])
 
     def test_same_label_has_two_positions(self):
         """功能名：一份原件两个人。适用条件：同名且身份不同。子功能：检查归属、编号和分句。不适用条件：不将一份重名材料全部指派给一人。"""

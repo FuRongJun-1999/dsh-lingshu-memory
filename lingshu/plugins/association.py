@@ -277,6 +277,8 @@ def combine(contacts, ordinary):
     items = []
     chosen = contacts["items"]
     for item in [*chosen[:1], *ordinary["items"], *chosen[1:]]:
+        if any((item["id"], item["content"]) == (prev["id"], prev["content"]) for prev in items):
+            continue
         if len(render([*items, item]).encode("utf8")) <= MAX_BYTES:
             items.append(item)
         if len(items) >= MAX_ITEMS:

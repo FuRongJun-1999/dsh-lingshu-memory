@@ -112,8 +112,9 @@ def papers(d, scanner=None, eligible=None):
         names = [m for m in names if body[m.start:m.end] == m.name]
         if hints:
             names = supplement(body, names, hints)
-            hints = {w: h for w, h in hints.items() if any(m.name == w for m in names)
-                     and ("role" not in h or supported_role(body, names, w, h["role"]))}
+            hints = {w: {k: v for k, v in h.items()
+                         if k != "role" or supported_role(body, names, w, v)}
+                     for w, h in hints.items() if any(m.name == w for m in names)}
         if names:
             yield Paper(
                 root,

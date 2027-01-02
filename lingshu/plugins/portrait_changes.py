@@ -509,12 +509,18 @@ def hints(d, data):
         name = row["name"]
         if not any(m.name == name for m in mentions):
             check(any(name in m.name for m in mentions), "contact_hint")
-            # 只在完整姓名内出现，舍弃提示，照常保存原件。
+            # 短名不能借已绑定的另一人编号，未绑定时按完整原话整理。
+            check("person" not in row, "contact_hint")
             continue
         details = {}
         if "role" in row:
-            check(supported_role(body, mentions, name, row["role"]), "contact_hint")
-            details["role"] = row["role"]
+            if supported_role(body, mentions, name, row["role"]):
+                details["role"] = row["role"]
+            else:
+                # 已明确指向的人仍须通过下方权限核对。孤立且无法核对归属的指派仍拒绝。
+                check("person" in row or len(rows) > 1 or any(
+                    m.name == name and re.search(r"(?:同事|同学|朋友|记住|老师|同伴)$", body[:m.start])
+                    for m in mentions), "contact_hint")
         if "person" in row:
             ident = row["person"]
             if lookup is None:
@@ -533,6 +539,32 @@ def hints(d, data):
             details["person"] = ident
         out[name] = details
     return out
+
+
+def review_hints(data):
+    """功能名：逐项回报附注核对。适用条件：原申请已通过编号与范围检查。
+    子功能：区分完整姓名、仅原话和未采信分工。不适用条件：不扩展到其他人的卡片和资料。
+    """
+    from .portrait_names import find_names, narrative, supplement, supported_role
+
+    rows = data.get("participants", ())
+    if not rows:
+        return []
+    body = narrative(data.get("content", ""), data.get("title"))
+    mentions = supplement(body, find_names(body), (h["name"] for h in rows))
+    result = []
+    for row in rows:
+        name = row["name"]
+        if not any(m.name == name for m in mentions):
+            names = sorted({m.name for m in mentions if name in m.name})
+            result.append(dict(name=name, used=False, original=names,
+                               hint="姓名只在较长的称呼中出现，未关联短名，按原话整理。"))
+        elif "role" in row and not supported_role(body, mentions, name, row["role"]):
+            result.append(dict(name=name, used=True, role_used=False,
+                               hint="保留人物原话，分工没有得到原文支持，未作为现职。"))
+        else:
+            result.append(dict(name=name, used=True, role_used="role" in row))
+    return result
 
 
 def reflect(data):

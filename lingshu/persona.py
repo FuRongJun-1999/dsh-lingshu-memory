@@ -1158,6 +1158,8 @@ class Persona:
             paused,names,_=self.settings()
             if paused or "contacts" not in names:
                 return result
+            if not summary and "participants" in data and "receipt" not in result:
+                target["participant_review"] = portrait_changes.review_hints(data)
             if not summary and "receipt" not in result and not portrait_changes.direct_preview(data):
                 return result
             if not summary and target["status"]=="pending":

@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 
+from .portrait_duties import condition
+
 # 仅用于缩小中文姓名候选，明确的人物标注不受姓氏表限制。
 FAMILY = (
     "刘赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜戚谢邹喻"
@@ -224,7 +226,7 @@ def find_names(body: str, tags=()) -> list[Mention]:
 
 
 # 分工只能属于原句中明确参与的人，不把否定或传闻当成实际行为。
-BOUNDARY = re.compile(LAST + r"|(?=买|选|挑|过生日|生日|送礼|礼物|准备|适合|有什么|呢|最近|对接|有什么|怎么|应该|哪位|爱好|吃什么|搬家|有何|建卡|建档|未|并未|别|并不|没|亲口|共同|的|接手|交给|到场|旁观)")
+BOUNDARY = re.compile(LAST + r"|(?=以前|曾经|能够|有能力|可以|愿意|打算|拒绝|接替|负责|不再|买|选|挑|过生日|生日|送礼|礼物|准备|适合|有什么|呢|最近|对接|有什么|怎么|应该|哪位|爱好|吃什么|搬家|有何|建卡|建档|未|并未|别|并不|没|亲口|共同|的|接手|交给|到场|旁观)")
 NEGATIVE = re.compile(r"并未|并不|拒绝|尚未|不会|未曾|从未|不曾|取消|没[有能]?|不[再是应需]?|未(?!来)|别|勿")
 
 
@@ -243,7 +245,7 @@ def supplement(body, mentions, labels):
                 continue
             left = body[max(0, a - 24):a]
             if not (NEXT.search(left) or re.search(
-                r"(?:我的?|的|把|叫[他她]|收到|联系了|见过|[「『‘《]|别名|昵称|叫作|那位|这位|通知|请教|对接|了解|查查|查询|关于|打听|提醒|询问|见|拜访|送给|请问|介绍一下|聊聊|记得)$", left
+                r"(?:我的?|的|把|叫[他她]|收到|联系了|见过|[「『‘《]|别名|昵称|叫作|那位|这位|通知|请教|对接|了解|查查|查询|关于|打听|提醒|询问|见|拜访|送给|请问|改由|转由|改为|交给|接替|介绍一下|聊聊|记得)$", left
             )):
                 continue
             if not BOUNDARY.match(body, b) and body[b:b + 1] not in ("”", "’", "」", "』", "》"):
@@ -286,7 +288,7 @@ def supported_role(body, mentions, name, role):
         if index < 0:
             continue
         phrase = tail[:index + len(role)]
-        if not UNCERTAIN.search(phrase) and not NEGATIVE.search(phrase):
+        if not UNCERTAIN.search(phrase) and not NEGATIVE.search(phrase) and not condition(before + tail):
             return True
     return False
 

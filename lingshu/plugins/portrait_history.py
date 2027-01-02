@@ -7,6 +7,7 @@ from datetime import date, timedelta
 import re
 
 from ..kernel.ledger import digest
+from . import portrait_duties
 from .portrait_names import KIN, SOCIAL, DROP, SPECULATION, positions, supported_role, find_names
 from .portrait_statements import (
     UNCLEAR, HEARSAY, BLOCKED, ANONYMOUS, SWITCH, attributed, affirmative, progress, origin,
@@ -298,7 +299,8 @@ def perspective(line, names, person):
         if part:
             relevant.append(part)
         action = ACTIONS.search(tail)
-        if action and affirmative(tail, action) and not (UNCLEAR.search(context) or HEARSAY.search(context)):
+        if (action and affirmative(tail, action) and not portrait_duties.condition(context)
+                and not (UNCLEAR.search(context) or HEARSAY.search(context))):
             roles.append(action[0])
     return "，".join(dict.fromkeys(relevant)), "、".join(dict.fromkeys(roles))
 
@@ -547,7 +549,8 @@ def timeline(index, *, expand=None):
                 )
             )
     # 允许事后补记较早发生的事件。相同日期仍按原始记载顺序，不以姓名推算时间。
-    for _, paper, num, line, names, day, raw in sorted(dated, key=lambda x: x[0]):
+    dated.sort(key=lambda x: x[0])
+    for _, paper, num, line, names, day, raw in dated:
         members = sorted(set(names.values()) & index.cards.keys())
         if not members:
             continue
@@ -595,6 +598,11 @@ def timeline(index, *, expand=None):
                 and not (BLOCKED.search(final) or UNCLEAR.search(final) or HEARSAY.search(final))
                 and status not in ("已取消", "已完成"),
             )
+            duty = portrait_duties.condition(described)
+            if duty and not role:
+                item.update(duty_state=duty, role="原文提及", historical=duty == "过去")
+                if not re.search("答应|约定|承诺", described):
+                    item["commitment"] = False
             if shared:
                 item["joint_excerpt"] = shared[:240]
             if paper.note.kind == "goal":
@@ -618,7 +626,7 @@ def timeline(index, *, expand=None):
                     continue
                 matches = [
                     topic for topic, pattern in TOPICS if re.search(pattern, sample)
-                    and not (topic == "身份与分工" and BLOCKED.search(sample))
+                    and not (topic == "身份与分工" and (BLOCKED.search(sample) or portrait_duties.condition(context)))
                 ]
                 if not matches and origin(context, paper.note)[0] in (
                     "inference",
@@ -692,6 +700,7 @@ def timeline(index, *, expand=None):
             output[left].append(rel)
             if right not in SELF:
                 output[right].append(rel)
+    portrait_duties.reassigned(output, dated, index)
     for entries in output.values():
         entries.sort(key=sort_key, reverse=True)
         latest = {}

@@ -308,16 +308,17 @@ def _portrait_entries(lens,entries,view,pools,assigned,different,display):
         return result + [row for row in entries if row["id"] not in guarded]
     if not (result or lens.get("matched") or lens.get("choices") or lens.get("verify")):
         return entries
-    originals = []
+    originals, related = [], []
     included = {row["id"] for row in result}
     for row in entries:
         if row["id"] in included or row["channel"] != "raw" or not phrase:
             continue
-        if phrase not in row["title"].casefold() and phrase not in row["content"].casefold():
+        exact = phrase in row["title"].casefold() or phrase in row["content"].casefold()
+        if not exact and (lens.get("choices") or row["id"] not in lens.get("references", ())):
             continue
-        originals.append(dict(row, reference_only=True,
-                              contact_notice="已找到原话。人物归属或适用场合尚待核对，请勿据此判断个人情况。"))
-    return originals + result
+        (originals if exact else related).append(dict(row, reference_only=True,
+            contact_notice="已找到相关原话，仅供查证。未据此确认人物归属、分工或偏好。"))
+    return originals + result + related
 
 
 def _packet(items, truncated, pending=False, scope=None):

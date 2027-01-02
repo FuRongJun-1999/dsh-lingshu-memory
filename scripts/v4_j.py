@@ -44,7 +44,7 @@ def main():
             with TemporaryDirectory(prefix="ls-j-") as temp:
                 root = Path(temp) / "instance"
                 owner = Persona(open_instance(root, create=True))
-                with tools(args, root) as send:
+                with tools(args, root, association=number in (2, 5, 12)) as send:
                     c = Checks(owner, send)
                     c.opts = args
                     scenario(c)
