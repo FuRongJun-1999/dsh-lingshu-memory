@@ -146,6 +146,42 @@ def _checksum(kind, payload):
     return sha256((kind + payload.replace("\r\n", "\n")).encode()).hexdigest()
 
 
+def _dsh_end(text, at, flow):
+    """功能名：定位 DSH 重排后的受管行。适用条件：已核对唯一插入项和规范摘要。
+    子功能：只取紧邻标记的顶层映射，按 YAML 事件保留下一行、注释及其他插件。
+    不适用条件：不构造对象，不接管有标签、锚点、非字符串值或内部批注的条目。
+    """
+    import yaml
+
+    depth = 0
+    end = None
+    resolver = yaml.resolver.Resolver()
+    for event in yaml.parse(text, Loader=yaml.BaseLoader):
+        start, stop = event.start_mark.index, event.end_mark.index
+        if end is None and start >= at and isinstance(event, yaml.MappingStartEvent):
+            prefix = r" *" if flow else r"-(?: +| *\r?\n +)"
+            _require(depth == 1 and re.fullmatch(prefix, text[at:start]))
+            end = start
+        if end is not None:
+            _require(not getattr(event, "tag", None) and not getattr(event, "anchor", None))
+            if isinstance(event, yaml.ScalarEvent):
+                _require(resolver.resolve(yaml.ScalarNode, event.value, event.implicit) == "tag:yaml.org,2002:str")
+            # 块式结束事件可能越过空行或后续注释，只取最后一个实际符号。
+            if stop > start:
+                _require("#" not in text[end:start])
+                end = stop
+        if isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
+            depth += 1
+        elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+            depth -= 1
+            if end is not None and depth == 1:
+                suffix = r"[ \t]*(?:,[ \t]*(?:\r?\n)?|\r?\n|(?=\]))" if flow else r"[ \t]*(?:\r?\n|\Z)"
+                tail = re.compile(suffix).match(text, end)
+                _require(tail)
+                return tail.end()
+    raise ValueError("settings conflict")
+
+
 @dataclass(frozen=True)
 class Document:
     base: str | None
@@ -204,6 +240,10 @@ def inspect(host, text):
     _require(match and text.count(BEGIN) == 1)
     kind, digest, newline = match.groups()
     before = text[:match.start()]
+    # DSH 在行内序列中给标记和条目一起加缩进。
+    indented = host == "dsh" and flow and before.endswith(" ")
+    if indented:
+        before = before.rstrip(" ")
     _require(not before.removeprefix("\ufeff") or before.endswith(newline))
     if entry is None and kind == "inline" and host == "codex" and INLINE.match(text, match.end()):
         # Codex 主动移除行内服务时留下表前注释。仅在重新接入时替换该注释。
@@ -222,13 +262,17 @@ def inspect(host, text):
         _require(host == "codex" and inline)
         before += inline.group()
         at = inline.end()
-    _require(text.startswith(payload, at))
-    after = text[at+len(payload):]
+    if text.startswith(payload, at):
+        end = at + len(payload)
+    else:
+        _require(host == "dsh")
+        end = _dsh_end(text, at, flow)
+    after = text[end:]
     if kind == "inline":
         after = after.removeprefix(",")
     elif kind == "join":
         _require(before.endswith(newline))
-        if not after or flow:
+        if not after or (flow and not indented):
             before = before[:-len(newline)]
     base = before + after
     _require(_parse(host, base)[0] is None)
