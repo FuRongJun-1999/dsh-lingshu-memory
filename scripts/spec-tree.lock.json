@@ -9,7 +9,7 @@
     "benchmark_result.json": "2acb535b974af39446e5886c9c60ad14f39a070654d011f5ab50dd8a67e27b6e",
     "capability_graph.json": "df4e42da6fec244ac31c411617e05459341ae2d1cc17e2bc07e044cb7502b033",
     "compatibility.json": "2d996b5b785ee880a139aae774fc1175d0aae4d8921da1d43bb7a09e7593ec6e",
-    "context_acceptance.json": "798d8d53d835c8f11873c089c9a175f59e0566c8d71d8186fd182a50dbf879d0",
+    "context_acceptance.json": "71e81b5053f3a4e7bce78396ef0d1ed78b1ab4973d2a1e538e86fd9f15121c11",
     "context_demo.json": "48160ae8c0dccb03e3edcd010d5148a1373f1cdc193effe0d27a20cd8bc82e42",
     "context_loop.json": "2f6aa829fa4c627725f499048126f7f47f1e157d2ebe3515b8ee5929c3e97147",
     "contract.lock.json": "aa72a33158837315aa1b63e86fc37017d657adf70ec2d397db394e922025a6a5",
@@ -23,6 +23,6 @@
     "source.lock.json": "bdb04ea1adb73f6f22eddfe432dbd0eb63edb9c5ebfb2d4ccd09f3be7dc0aec3"
   },
   "format": 2,
-  "previous_sha256": "ca635b0ed797976818eb978d0832cdaa6600a36779ab8fe3a3d5ed0233854bf3",
-  "reason": "沿用 #317 的随包说明校验。按现行八版 DSH 清单更新发行测试来源，22 项检查和三份演示结果不变。"
+  "previous_sha256": "ef45bf61dea9d6cc94a9398e2cc577f02cb2c7a26a5e68fb1aca483c5e799a94",
+  "reason": "核对 #351 的活动字段及正常日期对照，资料标注日期不参与判定活动。更新测试来源，22 项检查和三份演示结果不变。"
 }

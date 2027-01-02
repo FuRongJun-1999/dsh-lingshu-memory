@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterable
+from datetime import date
 from math import inf, log1p, nextafter
 
 from ..kernel.parts import Document, Match
@@ -147,17 +148,39 @@ _DETAIL = re.compile(
 )
 
 
-def _session_context(doc: Document) -> tuple[bool, str, str, str, str] | None:
+def _activity_tags(tags: tuple[str, ...]) -> tuple[str, ...]:
+    """功能名：比较场次的活动标签。适用条件：已按权限筛选的原件。
+    子功能：资料标注日期属于出处，日期不同或只有一方标注都不改变活动。
+    不适用条件：不剔除无效日期、取消提示或其他业务标签。
+    """
+    values = []
+    for tag in tags:
+        if tag.startswith("资料标注日期 "):
+            value = tag.removeprefix("资料标注日期 ")
+            try:
+                if len(value) == 10 and date.fromisoformat(value).isoformat() == value:
+                    continue
+            except ValueError:
+                pass
+        values.append(clean(tag))
+    return tuple(sorted(values))
+
+
+def _session_context(
+    doc: Document,
+) -> tuple[bool, str, str, str, str, tuple[str, ...], str, str] | None:
     """功能名：提取可比较的场次分句。
     适用条件：题名与正文合计只有一个序数和一个带数字的场次。
-    子功能：保留场次两侧的完整文字。正文场次另比对题名，仅忽略末尾独立长编号的数字。
-    不适用条件：跳过单侧线索、常见否定、并列、复合数字和场馆等词。
+    子功能：保留场次两侧的完整文字及事项、标签、对象。正文场次另比对题名，仅忽略末尾独立长编号的数字。
+    不适用条件：跳过单侧线索、常见否定、并列、复合数字和场馆等词，事项、标签、对象含排除词同样跳过。
     """
     if doc.title.count("第") + doc.body.count("第") != 1:
         return None
     title = "第" in doc.title
     field = doc.title if title else doc.body
+    extra = (doc.event, *doc.tags, doc.subject or "")
     if (_EXCLUDED.search(doc.title) or _EXCLUDED.search(doc.body)
+            or any(_EXCLUDED.search(value) for value in extra)
             or len(_NUMBERED.findall(doc.title)) + len(_NUMBERED.findall(doc.body)) != 1):
         return None
     clause = clean(next(s for s in _CLAUSE.split(field) if "第" in s))
@@ -168,7 +191,9 @@ def _session_context(doc: Document) -> tuple[bool, str, str, str, str] | None:
     if min(len(left), len(right)) < 2:
         return None
     name = "" if title else _SERIAL.sub(r" \1#", clean(doc.title))
-    return title, name, left, right, found.group()
+    # 场次放在末位，前面的字段共同识别活动。
+    return (title, name, left, right, clean(doc.event),
+            _activity_tags(doc.tags), clean(doc.subject or ""), found.group())
 
 
 def _session_bonus(
@@ -176,8 +201,8 @@ def _session_bonus(
 ) -> tuple[Match, ...]:
     """功能名：在同一活动的多个场次中优先匹配另一种数字写法。
     适用条件：单一场次一至九，原首位候选指向同一活动的其他场次。
-    子功能：核对同字段、题名和场次两侧完整线索，最多补一分，保留候选标志。
-    不适用条件：不扩大候选，不推断别名，不处理精确题名、歧义或常见排除说法。
+    子功能：核对同字段、题名、场次两侧完整线索及事项、标签、对象，最多补一分，保留候选标志。
+    不适用条件：不扩大候选，不推断别名，不处理精确题名、歧义或常见排除说法；事项、标签、对象不一致不补分。
     """
     phrase = clean(phrase)
     session = _SESSION.search(phrase)
@@ -201,7 +226,7 @@ def _session_bonus(
         activity = part[:-1]
     if not activity:
         return matches
-    _, _, left, right = activity
+    _, _, left, right = activity[:4]
     before = phrase[:session.start()].rstrip(" ,")
     after = phrase[session.end():].lstrip()
     # “柳台第二场航模赛”或“柳台的航模赛，第二场”。只命中一侧时不推断另一侧。
