@@ -3,10 +3,11 @@
 import http.client
 import io
 import sys
+import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from lingshu import desktop
 from lingshu.kernel import Horizon, Ledger, Rejected, Scope
@@ -129,6 +130,160 @@ class DesktopTests(unittest.TestCase):
         ):
             self.assertEqual(desktop.main(), 1)
             self.assertIn("python -m lingshu studio --open", error.getvalue())
+
+
+class BackupGuardTests(unittest.TestCase):
+    """备份 guard 锁定时，菜单直达的升级/回退入口不得绕过 choose/stop/close 的拦截。"""
+
+    def setUp(self):
+        try:
+            import tkinter  # noqa: F401
+        except ImportError:
+            self.skipTest("Tk not installed")
+
+    def launcher(self, *, locked):
+        app = desktop.Launcher.__new__(desktop.Launcher)
+        app.backup = MagicMock()
+        app.backup.guard = threading.Lock()
+        if locked:
+            app.backup.guard.acquire()
+            self.addCleanup(app.backup.guard.release)
+        app.notice = MagicMock()
+        app.root = MagicMock()
+        app.service = MagicMock()
+        app.menu = MagicMock()
+        app.url = "http://127.0.0.1:1/"
+        app.upgrade_state = (Path("/dest"), "active")
+        return app
+
+    def review(self):
+        stats = {"mode": "ask", "editions": 1, "conversations": 1, "jobs": 1, "pending": 0}
+        return {"old": stats, "latest": stats, "complete": "完整副本位置"}
+
+    def notice_text(self, app):
+        return app.notice.configure.call_args.kwargs["text"]
+
+    def test_locked_guard_blocks_personal_upgrade_and_upgrade_entries(self):
+        app = self.launcher(locked=True)
+        with (
+            patch.object(desktop.quick_upgrade, "location") as location,
+            patch.object(app, "continue_upgrade") as continue_upgrade,
+            patch.object(app, "return_personal") as return_personal,
+        ):
+            app.personal_upgrade()
+        location.assert_not_called()
+        continue_upgrade.assert_not_called()
+        return_personal.assert_not_called()
+        self.assertIn("备份", self.notice_text(app))
+
+        app = self.launcher(locked=True)
+        with (
+            patch("tkinter.messagebox.askyesnocancel") as ask,
+            patch.object(desktop.transition, "plan") as plan,
+            patch.object(desktop.transition, "rollback") as rollback,
+        ):
+            app.upgrade()
+        ask.assert_not_called()
+        plan.assert_not_called()
+        rollback.assert_not_called()
+        self.assertIn("备份", self.notice_text(app))
+
+    def test_locked_guard_blocks_return_110_and_resume(self):
+        app = self.launcher(locked=True)
+        with (
+            patch.object(desktop.renewal, "rollback_preview", return_value=self.review()) as preview,
+            patch.object(desktop.renewal, "rollback") as rollback,
+            patch("tkinter.messagebox.askokcancel", return_value=True) as confirm,
+        ):
+            app._return_110(Path("/root"))
+        preview.assert_not_called()
+        confirm.assert_not_called()
+        rollback.assert_not_called()
+        app.service.stop.assert_not_called()
+        self.assertEqual(app.url, "http://127.0.0.1:1/")
+        self.assertIn("备份", self.notice_text(app))
+
+        app = self.launcher(locked=True)
+        with (
+            patch.object(desktop.renewal, "finish") as finish,
+            patch("tkinter.messagebox.askokcancel", return_value=True) as confirm,
+        ):
+            app._return_110(Path("/root"), resume=True)
+        confirm.assert_not_called()
+        finish.assert_not_called()
+        self.assertIn("备份", self.notice_text(app))
+
+        # 确认窗口打开期间，工作台也能发起一次备份。
+        for resume in (False, True):
+            app = self.launcher(locked=False)
+            with (
+                self.subTest(resume=resume),
+                patch.object(desktop.renewal, "rollback_preview", return_value=self.review()),
+                patch.object(desktop.renewal, "rollback") as rollback,
+                patch.object(desktop.renewal, "finish") as finish,
+                patch("tkinter.messagebox.askokcancel", side_effect=lambda *a, **kw: app.backup.guard.acquire(False)),
+            ):
+                app._return_110(Path("/root"), resume=resume)
+                app.service.stop.assert_not_called()
+                rollback.assert_not_called()
+                finish.assert_not_called()
+                self.assertIn("备份", self.notice_text(app))
+
+        # 涉及已移动的助手时，追加确认也必须重查备份状态。
+        app = self.launcher(locked=False)
+        missing = desktop.quick_upgrade.MissingAssistants((("DSH", Path("/gone"), "test"),))
+        with (
+            patch.object(desktop.renewal, "rollback_preview", return_value=self.review()),
+            patch.object(desktop.renewal, "rollback", side_effect=missing),
+            patch.object(desktop.renewal, "finish") as finish,
+            patch("tkinter.messagebox.askokcancel", return_value=True),
+            patch("tkinter.messagebox.askyesno", side_effect=lambda *a, **kw: app.backup.guard.acquire(False)),
+        ):
+            app._return_110(Path("/root"))
+        finish.assert_not_called()
+        self.assertIn("备份", self.notice_text(app))
+
+    def test_return_110_stops_when_service_did_not_stop(self):
+        app = self.launcher(locked=False)
+        app.stop = MagicMock()  # stop() 未清 url，模拟服务仍在运行
+        with (
+            patch.object(desktop.renewal, "rollback_preview", return_value=self.review()),
+            patch.object(desktop.renewal, "rollback") as rollback,
+            patch("tkinter.messagebox.askokcancel", return_value=True),
+        ):
+            app._return_110(Path("/root"))
+        app.stop.assert_called_once_with()
+        rollback.assert_not_called()
+        self.assertEqual(app.url, "http://127.0.0.1:1/")
+
+    def test_unlocked_guard_keeps_original_paths(self):
+        app = self.launcher(locked=False)
+        with (
+            patch.object(desktop.quick_upgrade, "location", return_value=Path("/dest")),
+            patch.object(desktop.quick_upgrade, "phase", return_value="active"),
+            patch.object(app, "return_personal") as return_personal,
+        ):
+            app.personal_upgrade()
+        return_personal.assert_called_once_with(Path("/dest"), "active")
+
+        app = self.launcher(locked=False)
+        with patch("tkinter.messagebox.askyesnocancel", return_value=None) as ask:
+            app.upgrade()
+        ask.assert_called_once()
+
+        app = self.launcher(locked=False)
+        result = (Path("/complete"), {"left": []}, True)
+        with (
+            patch.object(desktop.renewal, "rollback_preview", return_value=self.review()),
+            patch.object(desktop.renewal, "rollback", return_value=result) as rollback,
+            patch("tkinter.messagebox.askokcancel", return_value=True),
+            patch("tkinter.messagebox.showinfo") as showinfo,
+        ):
+            app._return_110(Path("/root"))
+        app.service.stop.assert_called_once_with()
+        self.assertEqual(app.url, "")
+        rollback.assert_called_once()
+        showinfo.assert_called_once()
 
 
 class HiddenWindowTests(unittest.TestCase):

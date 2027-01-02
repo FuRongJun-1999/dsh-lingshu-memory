@@ -511,6 +511,15 @@ class Launcher:
         else:
             self.menu()
 
+    def _backup_busy(self) -> bool:
+        """功能名：在资料切换前检查备份窗口。适用条件：启动器按钮、停止及回退确认。
+        子功能：提示持有人先完成或取消备份与恢复。不适用条件：不代替文件锁，也不取消已开始的任务。
+        """
+        if not self.backup.guard.locked():
+            return False
+        self.notice.configure(text="备份或恢复正在进行，请先完成或取消。", fg=MUTED)
+        return True
+
     def personal_upgrade(self):
         """功能名：个人资料的按钮式升级和回退。适用条件：用户已关闭旧程序及助手。
         子功能：仅首次点选旧资料，自动安排独立位置、复核进度，异常时保留所有副本。
@@ -519,6 +528,8 @@ class Launcher:
         from tkinter import messagebox
 
         title = "升级与回退"
+        if self._backup_busy():
+            return
         dest, stage = self.upgrade_state
         try:
             if dest is None or dest != quick_upgrade.location() or stage != quick_upgrade.phase(dest):
@@ -654,6 +665,8 @@ class Launcher:
         from tkinter import filedialog, messagebox
 
         title = "其他升级选项"
+        if self._backup_busy():
+            return
 
         def select(hint):
             """功能名：选择现有目录。适用条件：本机图形向导。
@@ -815,6 +828,8 @@ class Launcher:
         """
         from tkinter import messagebox
 
+        if self._backup_busy():
+            return
         try:
             if resume:
                 if not messagebox.askokcancel(TITLE, "继续完成已确认的回退？",
@@ -829,7 +844,13 @@ class Launcher:
                                "\n所有新版改动、待批和设置只留在新版。请先关闭助手。"
                                "将尝试恢复原来的连接，断开只属于新版的连接。\n" + review["complete"]):
                     return
+            if self._backup_busy():
+                return
+            if not resume:
                 self.stop()
+                if self.url or self._backup_busy():
+                    # stop() 未真正停服（如备份 guard 拦截）时不继续回退，避免与服务/导出并发。
+                    return
             try:
                 result = renewal.finish(root) if resume else renewal.rollback(root, review)
             except quick_upgrade.MissingAssistants as notice:
@@ -838,6 +859,8 @@ class Launcher:
                         detail=absent + "\n无法核实这些位置的连接。如果只是临时离线或改名，请选「否」，"
                                         "恢复原位置后重新打开这份记忆继续。"):
                     self.menu()
+                    return
+                if self._backup_busy():
                     return
                 result = renewal.finish(root, confirmed_missing=notice.targets)
             complete, links, checked = result
@@ -860,8 +883,7 @@ class Launcher:
         """
         from tkinter import filedialog, messagebox
 
-        if self.backup.guard.locked():
-            self.notice.configure(text="请先完成或取消当前的备份操作。")
+        if self._backup_busy():
             return
         folder = None
         manual_open = mode == "open_instance"
@@ -1054,8 +1076,7 @@ class Launcher:
         """功能名：结束本次工作并返回菜单。适用条件：保留启动窗口。
         子功能：停服后清空地址并重画菜单。不适用条件：不销毁窗口或删除资料。
         """
-        if self.backup.guard.locked():
-            self.notice.configure(text="备份或恢复正在进行，请先完成或取消。", fg=MUTED)
+        if self._backup_busy():
             return
         self.service.stop()
         self.url = ""
@@ -1065,8 +1086,7 @@ class Launcher:
         """功能名：退出启动窗口。适用条件：收到关闭事件。
         子功能：先停止服务，再销毁主窗口。不适用条件：不控制已打开的浏览器标签。
         """
-        if self.backup.guard.locked():
-            self.notice.configure(text="备份或恢复正在进行，请先完成或取消。", fg=MUTED)
+        if self._backup_busy():
             return
         self.service.stop()
         self.root.destroy()

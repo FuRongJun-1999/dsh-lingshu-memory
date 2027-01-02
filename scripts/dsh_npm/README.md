@@ -8,7 +8,7 @@
 
 在 DSH 原来的插件管理页检查更新。只在看到同版完整包时点更新或启用。**本轮没有把 1.1.3 放上 npm**。若看不到、版本不匹配或安装失败，请保留旧版，直接用上面的 Windows 入口。不要放宽版本检查。新版不会代你转换或合并原资料。
 
-已验收 0.2.2-rc.5、0.3.0-rc.2 至 rc.5、0.4.0-rc.1、0.4.0-rc.2 和 0.4.1-alpha.1。完整候选包含 Windows 程序。启用时先核验完整性，已直连则不重复添加。旧受管账户仍走原授权入口。配套核心不符时在独立副本核对，失败保留原环境。[受管入口与恢复](https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/main/docs/DSH_INSTALLED.md)。
+已验收 0.2.2-rc.5、0.3.0-rc.2、0.3.0-rc.3、0.3.0-rc.4、0.3.0-rc.5、0.4.0-rc.1、0.4.0-rc.2 和 0.4.1-alpha.1。完整候选包含 Windows 程序。启用时先核验完整性，已直连则不重复添加。旧受管账户仍走原授权入口。配套核心不符时在独立副本核对，失败保留原环境。[受管入口与恢复](https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/main/docs/DSH_INSTALLED.md)。
 
 原 0.12.1 的 cg、stg、mdcg_*、侧栏、./client、lingshu-init 和旧命令行不随新版提供。仍需要它们时保留旧版及完整环境。新旧写入不会反向同步。切换前保留程序、整个 profile 和原库。
 

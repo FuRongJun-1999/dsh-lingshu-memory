@@ -144,9 +144,9 @@ def stage(wheel: Path, output: Path, allow_missing_windows=False):
         if source.count("__PROGRAM_PINS__") != int(file == "portable.mjs"):
             raise ValueError("portable pin")
         items[file] = source.replace(PIN, checksum).replace("__PROGRAM_PINS__", program).encode("utf8")
-    if (set(items) != set(manifest["files"]) | {"package.json", "README.md", "LICENSE"}
-            or not items["README.md"].decode().startswith("# 灵枢记忆 " + version + " ")
-            or f"/tag/v{version})".encode() not in items["README.md"]):
+    from scripts.trial_release import check_dsh_guide
+    check_dsh_guide(items["README.md"].decode("utf8"), manifest["engines"]["dsh"], version)
+    if set(items) != set(manifest["files"]) | {"package.json", "README.md", "LICENSE"}:
         raise ValueError("npm files or guide mismatch")
     output.mkdir()
     for file, content in items.items():
