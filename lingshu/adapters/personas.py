@@ -298,6 +298,6 @@ class Directory:
                 )
             self.accept("create", value, data)
             return dict(open=self.create(name, prompt))
-        if action in ("history", "backup", "restore_preview", "restore"):
+        if action in ("history", "backup", "restore_preview", "restore", "backup_recheck", "backup_discard"):
             return persona_backups.request(self, current, data)
         raise Rejected("arguments")

@@ -189,6 +189,9 @@ class Preview:
         self.intact()
         self.until = monotonic() + 600
         self.binding = self.bound()
+        self.tmp.checkpoint()
+        from .backup_delivery import tried
+        tried(owner, self.origin[0], self.when)
         checkpoint("confirm")
         self.ready = True
         return self
@@ -249,6 +252,7 @@ class Preview:
             check(not places.existing(ident, self.directory, self.store), "backup_duplicate")
             check(final == renewal_data.stamp(self.copy), "history_changed")
             check(not os.path.lexists(self.target), "backup_exists")
+            self.tmp.checkpoint()
             checkpoint("activate")
             places.register(self.holder, self.target)
             try:

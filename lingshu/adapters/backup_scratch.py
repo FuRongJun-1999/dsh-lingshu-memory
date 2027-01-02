@@ -92,14 +92,70 @@ def identity(path):
     return [info.st_dev, info.st_ino]
 
 
+def evidence(area):
+    """功能名：独立的暂存身份回执。适用条件：已确定内部暂存根。
+    子功能：固定目录实体与任务，不保存正文或恢复信息。不适用条件：不采信外部文件名。
+    """
+    primary = ticket(area)
+    folder = primary.parent.parent / "transfer-evidence"
+    directories(folder)
+    return folder / primary.name
+
+
+def inventory(area):
+    """功能名：核对批次里的实际对象。适用条件：独占暂存目录且内容已经落盘。
+    子功能：记录文件实体、大小和时间，同名换件拒删。不适用条件：不接纳未声明的文件类型。
+    """
+    mark = area / MARK
+    paths = entries(area, lambda path, folder: path == mark and not folder or admitted(area, path, folder))
+    return {path.relative_to(area).as_posix(): [info.st_dev, info.st_ino] +
+            ([] if folder else [info.st_size, info.st_mtime_ns]) for path, folder, info in paths}
+
+
+def retained(area):
+    """功能名：读独立回执。适用条件：收尾、自动恢复或重开清理。
+    子功能：限制回执体积并拒绝目录替换。不适用条件：损坏时不猜测批次。
+    """
+    path = evidence(area)
+    check_local_file(path)
+    check(path.stat().st_size <= 32 * 1024**2, "backup_location")
+    data = transition._read(path)
+    check(type(data.get("record")) is dict and type(data.get("objects")) is dict, "backup_location")
+    return data
+
+
+def capture(area, record):
+    """功能名：在文件步骤之间更新归属。适用条件：任务仍持有独占锁。
+    子功能：先核对本次编号、父目录及内部标志，再更新已有对象。不适用条件：不从残留文件推测授权。
+    """
+    confirm(area, record)
+    path = evidence(area)
+    directories(path.parent, create=True)
+    transition._write(path, dict(record=record, objects=inventory(area)))
+
+
+def recoverable(area):
+    """功能名：检查遗留项能否安全收尾。适用条件：清理前持有暂存锁。
+    子功能：核对当前对象均为本批次已登记的对象，允许已移出的启用库。不适用条件：不接管旧版未知文件。
+    """
+    proof = retained(area)
+    confirm(area, proof["record"])
+    current = inventory(area)
+    check(all(key == MARK or proof["objects"].get(key) == stamp for key, stamp in current.items()), "backup_location")
+    return proof["record"]
+
+
 def confirm(area, expected=None):
     """功能名：核对回执、实体和内部标记。适用条件：清理前、交付前和启用前。
     子功能：核对两处独立保存的编号，拒绝换名、链接和目录替换。不适用条件：不是系统账户鉴别。
     """
     path = ticket(area)
-    check_local_file(path)
-    check(path.stat().st_size <= 64 * 1024, "backup_location")
-    info = transition._read(path)
+    try:
+        check_local_file(path)
+        check(path.stat().st_size <= 64 * 1024, "backup_location")
+        info = transition._read(path)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        info = retained(area)["record"]
     check(info.get("directory") == area.name and info.get("parent") == identity(area.parent)
           and info.get("node") == identity(area) and (expected is None or info == expected), "backup_location")
     mark = area / MARK
@@ -170,6 +226,10 @@ def clean(area, expected=None):
     子功能：先清点全部实体，删除前重新核对，最后才清内部标记和回执。不适用条件：不删除外部目标和已登记的实例。
     """
     record = confirm(area, expected)
+    if os.path.lexists(evidence(area)):
+        check(recoverable(area) == record, "backup_location")
+    elif not expected:
+        raise Rejected("backup_location")
     mark = area / MARK
     paths = list(entries(area, lambda path, folder:
                          path == mark and not folder or admitted(area, path, folder)))
@@ -187,7 +247,10 @@ def clean(area, expected=None):
     confirm(area, record)
     mark.unlink(missing_ok=True)
     area.rmdir()
-    ticket(area).unlink()
+    for control in (ticket(area), evidence(area)):
+        if os.path.lexists(control):
+            check_local_file(control)
+            control.unlink()
 
 
 def abandoned():
@@ -204,6 +267,19 @@ def abandoned():
         if str(exc) == "LOCK_BUSY":
             return []
         raise
+
+
+def automatic(area):
+    """功能名：在重开时自动处理可信的内部残件。适用条件：已排除另一任务且回执与对象一致。
+    子功能：仅在私有暂存区工作，不清理外部交付。不适用条件：有歧义时必须保留。
+    """
+    try:
+        with lock(scratch(create=False)):
+            record = recoverable(area)
+            clean(area, record)
+            return True
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):
+        return False
 
 
 def retry(area):
@@ -244,9 +320,17 @@ class Staging:
                 os.fsync(file.fileno())
             fsync_dir(area)
             self.verify()
+            capture(area, self.record)
         except BaseException:
             self.guard.__exit__(None, None, None)
             raise
+
+    def checkpoint(self):
+        """功能名：记录本次已准备的文件。适用条件：每次独占文件操作后。
+        子功能：登记完成阶段的物件，已知稳定文件发生替换时拒绝收尾。不适用条件：不保存原文。
+        """
+        self.verify()
+        capture(self.path, self.record)
 
     def verify(self):
         """功能名：再次确认独占位置。适用条件：临时副本使用前。
@@ -264,7 +348,21 @@ class Staging:
             return
         self.closed = True
         try:
-            clean(self.path, self.record)
+            from time import sleep
+
+            proof = retained(self.path)
+            if len(proof["objects"]) == 1:
+                # 尚未完成首次内容登记的失败任务，只在本进程仍持有原锁时补记。
+                capture(self.path, self.record)
+            for delay in (0, .04, .12):
+                if delay:
+                    sleep(delay)
+                try:
+                    clean(self.path, self.record)
+                    break
+                except (PermissionError, BlockingIOError):
+                    if delay == .12:
+                        raise
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, Rejected) as exc:
             raise Residue(self.path) from exc
         finally:

@@ -243,6 +243,9 @@ class BackupWindow:
             return
         try:
             for area in backup_scratch.abandoned():
+                if backup_scratch.automatic(area):
+                    self.app.notice.configure(text='已核实并移除上次未用的临时副本。')
+                    continue
                 if not self.cleanup_dialog(area):
                     self.app.notice.configure(text="暂存资料尚未移除。下次启动时可以重试。")
                     return
@@ -274,7 +277,7 @@ class BackupWindow:
                     leftover = exc.area
             if leftover is not None and (self.retired or self.abandon or not self.cleanup_dialog(leftover)):
                 outcome = "residue"
-                text = "本次临时副本未能移除。请保管好明文，下次启动时可以重试。"
+                text = ("备份已核验可用。" if "备份可用" in text else "") + "临时副本未能移除。请保管好明文，下次启动时可以重试。"
             if not self.retired and not self.abandon:
                 self.app.notice.configure(text=text)
             return outcome != "residue"
@@ -371,7 +374,10 @@ class BackupWindow:
         portable = action == "export_portable"
         check(portable or os.name == "nt", "backup_windows")
         label = "换机备份" if portable else "当前账户保护"
-        name = datetime.now().strftime("灵枢备份-%Y%m%d-%H%M%S")
+        from uuid import uuid4
+        from functools import partial
+        batch = uuid4().hex
+        name = datetime.now().strftime("灵枢备份-%Y%m%d-%H%M%S-") + batch[:8]
         target = filedialog.asksaveasfilename(
             parent=self.root, title=f"导出当前人格 · {store.scope.owner[-6:]} · {label}",
             defaultextension=".lingshu", initialfile=name + ".lingshu",
@@ -407,7 +413,7 @@ class BackupWindow:
                                                f"备份　{path}\n恢复文件　{recovery}", default="no"):
                     break
         check(valid(), "stale_settings")
-        self.work(backup_package.export, (store, path, recovery, self.created), self.exported)
+        self.work(partial(backup_package.export, batch=batch), (store, path, recovery, self.created), self.exported)
 
     def work(self, job, args, done):
         """功能名：交给唯一后台线程。适用条件：已核对本机选择。
@@ -493,10 +499,14 @@ class BackupWindow:
         text = "加密备份已写出并完整核验。"
         extra = ("请分开保管备份和恢复文件。恢复文件丢失无法找回。\n"
                  if result["kind"] == "portable" else "")
-        messagebox.showinfo("备份与恢复", text, parent=self.root, detail=(
-            f"{extra}核对通过 {result['count']} 个资料文件。工作库和以前的本机备份仍是明文。"
-            "可在「备份与恢复」查看位置。还没有试恢复或在另一台电脑验证。"))
-        self.finish(text)
+        if result.get("leftover") is not None:
+            text += " 备份可用，本机明文暂存尚未清理。"
+        try:
+            messagebox.showinfo("备份与恢复", text, parent=self.root, detail=(
+                f"{extra}批次 {result['id'][:8]} · 核对通过 {result['count']} 个资料文件。工作库和以前的本机备份仍是明文。"
+                "可在「备份与恢复」查看位置。还没有试恢复或在另一台电脑验证。"))
+        finally:
+            self.finish(text, leftover=result.get("leftover"))
 
     def start(self):
         """功能名：从启动页开始。适用条件：尚未打开任何资料库。

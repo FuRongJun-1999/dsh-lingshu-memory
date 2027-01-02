@@ -281,7 +281,16 @@ def interrupted(home):
                                 ("重试清理", "临时资料"), ("稍后处理", "无法确认归属")], restart=True)
                 assert left.exists()
                 gc.collect()
-            click_path([("重试清理", "明文")], restart=True)
+            top = tk.Tk()
+            top.withdraw()
+            app = Launcher(top)
+            try:
+                top.after_cancel(app.backup.check_timer)
+                with patch.object(app.backup, "cleanup_dialog", side_effect=AssertionError("avoidable prompt")):
+                    app.backup.check_leftovers()
+                assert not app.backup.guard.locked()
+            finally:
+                top.destroy()
             gc.collect()
             assert not left.exists() and not scratch.abandoned()
             if point == "after":
@@ -342,7 +351,9 @@ def feedback(home, box, key):
         click_path([("取消", "明文"), ("稍后处理", "临时资料")], [box, key])
     gc.collect()
     assert scratch.abandoned()
-    click_path([("重试清理", "明文")], restart=True)
+    # 自动回收暂时不可用时，保留持有人重新核对的按钮。
+    with patch.object(scratch, "automatic", return_value=False):
+        click_path([("重试清理", "明文")], restart=True)
     gc.collect()
     assert not scratch.abandoned()
     assert "占用" in message(LockBusyError("LOCK_BUSY"))

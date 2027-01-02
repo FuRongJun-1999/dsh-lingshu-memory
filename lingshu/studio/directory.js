@@ -10,6 +10,9 @@ const messages = {
   paused:'此人格的记忆已暂停。请先打开工作台核对。',
   stale_snapshot:'资料或预览已经改变，请重新核对。原资料已保留。',
   stale_settings:'另一个窗口已切换人格，请刷新后再操作。',
+  backup_delivery:'交付未完成或文件已变化。请接回原设备再核对，保留已有文件。',
+  backup_location:'暂时无法确认文件位置与归属，已保留原件。',
+  backup_pair:'两份文件无法配对。请重新选择同一批次的备份和恢复文件。',
   backup_busy:'已有备份或恢复正在处理，请先查看灵枢窗口。',
   backup_desktop:'请在本机灵枢桌面程序中打开这份资料。',
   disconnect_first:'请先到「连接 AI」断开这个人格的助手，退出助手后再恢复。',
@@ -162,6 +165,26 @@ export async function mountDirectory(root, request, active, load) {
 
   /** 功能名：列出当前人格的本地快照。适用条件：持有人主动打开备份。
    * 子功能：逐项核对时间和记录量，恢复另需预览。不适用条件：不展示其他人格。 */
+  function deliveryList(items=[]) {
+    return items.map(row=>{
+      if(!row.id)return '<p>有一批旧备份暂时无法核实。请保留原件，从文件恢复中重新选择。</p>';
+      const check=['ready','tested','verify','resume','offline'].includes(row.state);
+      const label=row.state==='resume'?'核验并继续交付':'重新核验';
+      const caption=row.kind==='portable'?'换机备份':'账户保护';
+      const trial=row.trial?' · 已试恢复':' · 尚未试恢复';
+      const time=new Date(row.at).toLocaleString();
+      const html='<b>'+caption+' · '+h(row.id.slice(0,8))+'</b> · '+h(time)+' · '+h(row.text)+trial;
+      return '<div class="pm-snapshot" data-transfer="'+h(row.id)+'"><p>'+html+
+        (row.remaining?' · 请检查本机明文暂存':'')+'</p>'+
+        (check?'<button class="btn" data-pm="backup_recheck">'+label+'</button>':'')+
+        (row.removable?'<button class="btn" data-pm="backup_discard">清理未配套的临时文件</button>':'')+
+        (['changed','unknown','incomplete'].includes(row.state)?'<button class="btn" data-pm="restore_file">重新选择文件核对</button>':'')+
+        '</div>';
+    }).join('');
+  }
+
+  /** 功能名：展示本机与加密备份历史。适用条件：持有人打开备份页。
+   * 子功能：按批次分开交付核验和试恢复。不适用条件：不在此启动自动恢复。 */
   async function historyPanel() {
     const result=await call('history');
     const places=result.places;
@@ -185,6 +208,8 @@ export async function mountDirectory(root, request, active, load) {
       <p>临时资料由灵枢清理。如果中断，请重开程序按提示处理。旧库、迁移副本、原有日志和助手聊天请在相应位置核对。外部同步情况未核实。</p>
       <p>请保留用于回退的资料。修复程序文件不能恢复记忆。</p>
     </details>
+    <h3>加密备份记录</h3><div data-deliveries>${deliveryList(result.exports)||'<p>还没有加密备份记录。</p>'}</div>
+    <h3>本机明文副本</h3>
     ${result.items.map(x=>`<div class="pr-bar pm-snapshot"><span>${h(new Date(x.at).toLocaleString())} · ${snapshotCounts(x)}</span>
     <button class="btn" data-pm="restore_preview" data-copy="${h(x.id)}">预览恢复</button></div>`).join('')||'<p>还没有备份。</p>'}`);
   }
@@ -254,6 +279,16 @@ export async function mountDirectory(root, request, active, load) {
           ${view.review.conflicts.length?'':'<button class="btn pf-primary" data-pm="create">我已核对，创建并启用</button>'}`;
         panel.scrollIntoView({block:'nearest'});
       } else if(which==='history') await historyPanel();
+      else if(which==='backup_recheck'||which==='backup_discard'){
+        const id=button.closest('[data-transfer]').dataset.transfer;
+        const action=which==='backup_discard'?'仅清理这次未交付、没有配套备份的临时文件？':
+          '核对该批次的原文件，并在两件完整时继续保存到原先选定的位置？已有文件不会覆盖。';
+        if(!window.confirm(action))return;
+        const row=await call(which,{id,confirmed:true});
+        if(!active()||serial!==revision)return;
+        await historyPanel();
+        say(which==='backup_discard'?'已清理这件未交付的临时文件。':row.text);
+      }
       else if(which==='restore_file') {
         await call(which);
         say('请在本机「灵枢」窗口选择加密备份。原库不会被替换。');

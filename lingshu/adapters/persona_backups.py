@@ -115,17 +115,22 @@ def request(directory, store, data):
     action = data["action"]
     owner = safe_id(store.scope.owner)
     vault = directory.folder / "archives" / owner
+    from . import backup_delivery
+    if action in ("backup_recheck", "backup_discard"):
+        check(set(data) == {"action", "id", "confirmed"} and data["confirmed"] is True, "arguments")
+        return backup_delivery.reconcile(store, safe_id(data["id"]), discard=action == "backup_discard")
     if action == "history" and len(data) == 1:
+        exports = backup_delivery.history(owner)
         places = locations(store.path.parent, vault)
         if not os.path.lexists(vault):
-            return dict(items=[], places=places)
+            return dict(items=[], places=places, exports=exports)
         assistant._directories(vault)
         rows = [
             receipt(item, owner)
             for item in vault.iterdir()
             if len(item.name) == 32 and all(c in "0123456789abcdef" for c in item.name)
         ]
-        return dict(items=sorted(rows, key=lambda r: r["at"], reverse=True), places=places)
+        return dict(items=sorted(rows, key=lambda r: r["at"], reverse=True), places=places, exports=exports)
     with store.lock:
         if action == "backup" and len(data) == 1:
             return archive(vault, store)

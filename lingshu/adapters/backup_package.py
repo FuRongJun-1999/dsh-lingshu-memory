@@ -18,8 +18,9 @@ from uuid import uuid4
 from ..kernel.model import check, Rejected
 from .backup_jobs import checkpoint
 from . import backup_places, backup_seal as seal, originals, renewal_data, upgrade
-from .backup_scratch import Staging, capacity, scratch
-from .durability import check_local_file, fsync_dir
+from .backup_scratch import Residue, Staging, capacity, scratch
+from . import backup_delivery as delivery
+from .durability import check_local_file
 from .persona_catalog import moment
 from .persona_status import directories
 
@@ -173,11 +174,13 @@ def inspect(data: dict, kind: str) -> int:
     return total
 
 
-def pack(folder: Path, payload: BinaryIO, kind: str) -> dict:
+def pack(folder: Path, payload: BinaryIO, kind: str, *, at=None) -> dict:
     """功能名：流式整理固定顺序的原件。适用条件：独立副本。
     子功能：限制清单与总大小，写入明文仅限本机临时句柄。不适用条件：不能把临时内容交给外部位置。
     """
     data = inventory(folder, kind)
+    if at:
+        data["at"] = at
     total = inspect(data, kind)
     head = canonical(data)
     check(len(head) <= MAX_LIST and total + len(head) + 4 < seal.MAX_ARCHIVE, "backup_size")
@@ -231,42 +234,13 @@ def unpack(payload: BinaryIO, kind: str, destination: Path | None = None) -> dic
 
 
 def deliver(source: Path, path: Path, created=None) -> None:
-    """功能名：交付核实过的文件。适用条件：持有人点选本机或移动盘新位置。
-    子功能：目标盘独占暂存、同步、无覆盖发布和重新读回。不适用条件：不替换或删除既有文件。
+    """功能名：提交同目录的密封准备件。适用条件：整套内容已核验。
+    子功能：保留独立的交付故障测试点，复核已有文件。不适用条件：不复制解密后的内容。
     """
-    seal.local(path)
-    check(not os.path.lexists(path), "backup_exists")
-    part = path.with_name("." + uuid4().hex + ".part")
-    owned = None
-    destination = path.parent.stat()
-    try:
-        with seal.reader(source) as data, seal.writer(part) as output:
-            owned = os.fstat(output.fileno())
-            shutil.copyfileobj(data, output, seal.BUFFER)
-            output.flush()
-            os.fsync(output.fileno())
-            data.seek(0)
-            expected = hashlib.file_digest(data, "sha256").digest()
-        seal.local(path)
-        check(os.path.samestat(destination, path.parent.stat()) and os.path.samestat(owned, part.lstat()),
-              "backup_location")
-        if os.name == "nt":
-            part.rename(path)
-        else:
-            os.link(part, path, follow_symlinks=False)
-            part.unlink()
-        if created is not None:
-            created.append(path)
-        fsync_dir(path.parent)
-        with seal.reader(path) as saved:
-            check(os.path.samestat(owned, os.fstat(saved.fileno()))
-                  and hashlib.file_digest(saved, "sha256").digest() == expected, "backup_delivery")
-    finally:
-        if owned is not None and os.path.lexists(part) and os.path.samestat(owned, part.lstat()):
-            part.unlink()
+    delivery.publish(source, path, created)
 
 
-def export(store, path: Path, recovery: Path | None = None, created=None) -> dict:
+def export(store, path: Path, recovery: Path | None = None, created=None, *, batch=None) -> dict:
     """功能名：导出本机账户或配套文件保护的单人格包。适用条件：本机持有人通过桌面选定目标。
     子功能：锁内冻结，锁外封装、重新解密、核对清单及目标读回。不适用条件：不执行恢复、联网或替换原件。
     """
@@ -284,42 +258,61 @@ def export(store, path: Path, recovery: Path | None = None, created=None) -> dic
     destination = path.parent.stat()
     key_target = recovery.parent.stat() if recovery is not None else None
     checkpoint("snapshot")
-    with Staging("export") as stage:
-        area = stage.path
-        copy = area / "data"
-        box = area / "sealed"
-        with store.lock:
-            files = [*upgrade._files(root), *renewal_data._extras(root)]
-            size = sum(file.stat().st_size for file in files)
-            check(size < seal.MAX_ARCHIVE and len(files) <= MAX_FILES, "backup_size")
-            capacity(area, 3 * size + 4096 * len(files) + 1024**2)
-            capacity(path.parent, size + 512 * len(files) + 65536)
-            if recovery is not None:
-                capacity(recovery.parent, 4096)
-            stamp = renewal_data.copy(root, copy)
-        checkpoint("pack")
-        check(renewal_data.stamp(copy) == stamp, "history_changed")
-        scrub(copy)
-        with TemporaryFile(dir=area) as plain:
-            original = pack(copy, plain, kind)
-            check(original["overview"]["owner"] == store.scope.owner, "history_changed")
-            stage.verify()
-            checkpoint("seal")
-            material = seal.seal(plain, box, recovery, created=created, key_target=key_target)
-        checkpoint("verify")
-        with TemporaryFile(dir=area) as verified:
-            seal.unseal(box, verified, recovery)
-            check(unpack(verified, kind) == original, "backup_invalid")
+    result = None
+    try:
+        with Staging("export") as stage:
+            result = _prepare(store, path, recovery, created, batch or uuid4().hex, root, kind, destination, key_target, stage)
+    except Residue as exc:
+        if result is None:
+            raise
+        return dict(result, cleanup="pending", leftover=exc.area)
+    return dict(result, cleanup="complete")
+
+
+def _prepare(store, path, recovery, created, batch, root, kind, destination, key_target, stage):
+    """功能名：在交付前备齐两个目标。适用条件：正在独占本批次暂存区。
+    子功能：锁内取得一致副本，锁外清理、密封、核验和交付。不适用条件：不把单件写成当整套可用。
+    """
+    area = stage.path
+    copy = area / "data"
+    box = area / "sealed"
+    with store.lock:
+        files = [*upgrade._files(root), *renewal_data._extras(root)]
+        size = sum(file.stat().st_size for file in files)
+        check(size < seal.MAX_ARCHIVE and len(files) <= MAX_FILES, "backup_size")
+        capacity(area, 3 * size + 4096 * len(files) + 1024**2)
+        capacity(path.parent, size + 512 * len(files) + 65536)
+        if recovery is not None:
+            capacity(recovery.parent, 4096)
+        at = moment()
+        stamp = renewal_data.copy(root, copy)
+    stage.checkpoint()
+    checkpoint("pack")
+    check(renewal_data.stamp(copy) == stamp, "history_changed")
+    scrub(copy)
+    stage.checkpoint()
+    row = delivery.Delivery.begin(store.scope.owner, batch, at, path, recovery, area)
+    with TemporaryFile(dir=area) as plain:
+        original = pack(copy, plain, kind, at=at)
+        check(original["overview"]["owner"] == store.scope.owner, "history_changed")
         stage.verify()
-        check_local_file(box)
-        check(os.path.samestat(destination, path.parent.stat()), "backup_location")
-        if recovery is not None:
-            seal.separate(path, recovery)
-            check(os.path.samestat(key_target, recovery.parent.stat()), "backup_location")
-        capacity(path.parent, box.stat().st_size)
-        checkpoint("deliver")
-        backup_places.remember(store)
-        deliver(box, path, created)
-        if recovery is not None:
-            check(seal.read_recovery(recovery) == material, "backup_pair")
-        return dict(kind=kind, count=len(original["files"]), at=original["at"], checked=True)
+        checkpoint("seal")
+        seal.seal(plain, box, row.parts.get("key"), key_target=key_target)
+    stage.checkpoint()
+    if recovery is not None:
+        row.prepared("key")
+    checkpoint("verify")
+    with TemporaryFile(dir=area) as verified:
+        seal.unseal(box, verified, row.parts.get("key"))
+        check(unpack(verified, kind) == original, "backup_invalid")
+    stage.verify()
+    check_local_file(box)
+    check(os.path.samestat(destination, path.parent.stat()), "backup_location")
+    if recovery is not None:
+        seal.separate(path, recovery)
+        check(os.path.samestat(key_target, recovery.parent.stat()), "backup_location")
+    capacity(path.parent, box.stat().st_size)
+    delivery.prepare(box, row.parts["box"])
+    row.prepared("box")
+    backup_places.remember(store)
+    return row.commit(stage, created)
