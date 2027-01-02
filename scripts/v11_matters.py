@@ -432,9 +432,10 @@ def choices(opts):
         assert draft["status"] == "pending" and {c["id"] for c in draft["choices"]} == {
             left,
             right,
+            "separate",
         }, draft
         ui.visit("inbox")
-        expect(pg.get_by_role("radio")).to_have_count(2)
+        expect(pg.get_by_role("radio")).to_have_count(3)
         pg.locator("[data-v4=accept]").click()
         assert not listing(call, "records")
         pg.get_by_role("radio", name="乙馆 / 架子").check()

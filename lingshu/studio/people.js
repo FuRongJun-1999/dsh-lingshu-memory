@@ -221,12 +221,12 @@ export async function mountPeople(root,request,notice,active,initial){
       ${adjustments(p.changes)}
       <h3>资料、经历与关系</h3><div class="pc-toolbar"><label>查看内容<select data-pc-filter><option value="">全部</option><option value="person_info">个人资料</option><option value="experience">经历</option><option value="relation">关系</option><option value="opinion">评价与认知</option><option value="commitment">约定及承诺</option><option value="past">历史与已结束</option></select></label></div><small>保存只登记来源。推断、转述和有分歧的资料请回到原件核对。</small>
       ${p.entries.map(r=>`<article data-pc-entry="${h(r.id)}">
-       <small>${kind[r.kind]} · ${h(r.origin_label)} · ${h(r.path)} · ${h(r.author)} ${r.commitment?' · 涉及承诺':''}</small>
+       <small>${kind[r.kind]} · ${h(r.origin_label)}${r.reported_by?' · 提供说法的人 '+h(r.reported_by):''}${r.same_report?' · 同一说法的复述':''} · ${h(r.path)} · ${h(r.author)} ${r.commitment?' · 涉及承诺':''}</small>
        ${r.kind==='relation'?`<p>${[r.left,r.right].map((who,i)=>`<button class="btn" data-pc-person="${h(who)}" ${who.startsWith('speaker.')?'disabled':''}>${h(i?r.right_label:r.left_label)}</button>`).join(' '+h(r.label)+(r.symmetric?' ↔ ':' → '))}</p>`:
          `<h4>${h(r.topic)}　${h(r.role||'')}</h4><p>${h(r.statement)}</p>`}
-       <div>${[r.when||r.time_label,r.place,r.stages?.length>1&&r.stages.at(-1)===r.state?r.stages.join(' → '):r.state,r.historical?'过去的资料':''].filter(Boolean).map(t=>`<span class="pc-tag">${h(t)}</span>`).join('')}</div>
+       <div>${[r.when||r.time_label,r.place,r.duty_state,r.stages?.length>1&&r.stages.at(-1)===r.state?r.stages.join(' → '):r.state,r.historical?'过去的资料':''].filter(Boolean).map(t=>`<span class="pc-tag">${h(t)}</span>`).join('')}</div>
        ${r.participants?.length>1?`<p>参与者　${r.participants.map(c=>`<button class="btn" data-pc-person="${h(c.person)}">${h(c.name)}</button>`).join(' ')}</p>`:''}
-       <small>${r.automatic?'记录于 ':''}${h(new Date(r.at).toLocaleString())} ${r.ended?' · 已结束于 '+h(new Date(r.ended).toLocaleString()):''}</small>
+       <small>${r.automatic?'记录于 ':''}${h(new Date(r.at).toLocaleString())} ${r.ended?((r.end_documented||r.maintained||!r.automatic)?' · 已结束，登记于 ':' · 已结束于 ')+h(r.ended.slice(0,10)):''}</small>
        ${r.check?`<p class="pc-warn">${h(r.check)}</p>`:''}
        ${history(r)}
        <div class="pc-toolbar"><button class="btn" data-pc-original="${h(r.id)}">查看原件</button>

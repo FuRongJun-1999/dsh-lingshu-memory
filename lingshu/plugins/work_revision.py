@@ -419,7 +419,11 @@ class Revision:
         originals = set(case["before"])
         generated = set(case["generated"])
         all_ids = originals | generated
-        d.collaborate(params, records=all_ids, operations=[("corrections", case_id)])
+        destinations = {m for row in case["before"].values() for m in (row["matter"], *row["related"])}
+        for dest in sorted(destinations):
+            check(dest in d.matters and not d.inactive(dest), "correction_undo")
+            b.pin("restore_place", dest, digest(d.matters[dest]))
+        d.collaborate(params, records=all_ids, matters=destinations, operations=[("corrections", case_id)])
         for i in sorted(all_ids):
             current = b.current("record", i)
             rows = d.versions.get(i)

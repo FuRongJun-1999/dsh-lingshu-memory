@@ -114,6 +114,32 @@ def _profile(path):
     return None
 
 
+def _lost_alias(program, old):
+    """功能名：核实已经消失的 Windows 短名。适用条件：受管命令的短文件名与本构建相符。
+    子功能：核对系统分配的别名、旧目录及同构建凭据。不适用条件：不根据波浪号或文件名前缀接管其他程序。
+    """
+    if os.name != "nt" or program.exists() or not re.fullmatch(r"LINGSH~[1-9]\.EXE", program.name.upper()):
+        return False
+    import ctypes
+    target = Path(sys.executable).with_name("lingshu-mcp.exe")
+    short = ctypes.create_unicode_buffer(32768)
+    size = ctypes.windll.kernel32.GetShortPathNameW(str(target), short, len(short))
+    known = 0 < size < len(short) and Path(short.value).name.casefold() == program.name.casefold()
+    # 新副本所在卷可能关闭 8.3 名称。此时仅接受原目录内同构建清单的唯一标准别名。
+    if not known:
+        part = Path("_internal/bundle.json")
+        assistant._directories(old / part.parent)
+        check(program.name.upper() == "LINGSH~1.EXE" and _identical(old / part, target.parent / part), "selection")
+        entries = json.loads((target.parent / part).read_bytes())["files"]
+        candidates = [n for n in entries if "/" not in n and n.lower().startswith("lingsh")
+                      and n.lower().endswith(".exe")]
+        check(candidates == ["lingshu-mcp.exe"] and not (old / target.name).exists(), "selection")
+    check(_same(old, program.parent) and any(
+        _identical(old / name, target.parent / name) for name in ("恢复完整程序.cmd", "灵枢.exe")
+    ), "selection")
+    return True
+
+
 def _candidate(old, path, host, roots):
     """功能名：识别可以自动接回的同人格助手。适用条件：程序 A 已通过来源核对，连接可能仍指向损坏副本 B。
     子功能：复核实例、有效绑定、目录别名、启动参数、程序状态及同组冲突。不适用条件：不运行旧程序或替换其他正常入口。
@@ -139,7 +165,8 @@ def _candidate(old, path, host, roots):
     assistant._directories(root)
     assistant._directories(program.parent)
     if (program.name.lower() != "lingshu-mcp.exe"
-            and not _same(program, program.with_name("lingshu-mcp.exe"))):
+            and not _same(program, program.with_name("lingshu-mcp.exe"))
+            and not _lost_alias(program, old)):
         return "custom", None
     known = next((r for r in roots if _same(root, r)), None)
     if not known or (not _same(root, default_home()) and not _same(path, private_path(known, host))
@@ -256,7 +283,7 @@ def _switch(changes, *, verify=None) -> int:
                 try:
                     current = assistant._read(path)
                     if current == text:
-                        assistant._save(path, text, raw, host)
+                        assistant.save_connection(path, text, raw, host)
                     elif current != raw:
                         code = 16
                 except ERRORS:
@@ -315,3 +342,51 @@ def reconnect(old: Path) -> int:
         return result
     except ERRORS:
         return 15
+
+
+def check_current(root, host):
+    """功能名：检查眼前助手并接回已失效的受管路径。适用条件：启动工作台或持有人点击检查。
+    子功能：只认已有绑定和同一实例，完整副本留给持有人选择。不适用条件：不下载、不接管陌生服务、不建立新连接。
+    """
+    from . import persona_binding
+    from .durability import ExclusiveFileLock
+    from contextlib import nullcontext
+
+    if not getattr(sys, "frozen", False) or os.path.lexists(root / "v4-frozen.json"):
+        return False
+    root = assistant._instance_location(root)
+    paths = assistant._targets(host, root)
+
+    def plan(path):
+        """功能名：确认需要更换失效程序。适用条件：本机已有受管连接。
+        子功能：逐一重验归属、程序和接入参数。不适用条件：不处理已断开或未登记的未知连接。
+        """
+        doc = assistant.inspect(host, assistant._read(path))
+        if not doc.managed or not doc.entry or not assistant._same_instance(doc.entry, root):
+            return None
+        program = Path(doc.entry["command"])
+        if not program.is_absolute() or program.anchor.startswith(("//", "\\\\")) or ".." in program.parts:
+            return None
+        assistant._directories(program.parent)
+        if program.is_file() or not persona_binding.read(path, host)[1]:
+            return None
+        state, change = _candidate(program.parent, path, host, {root})
+        return change if state == "updated" else None
+
+    repaired = False
+    for path in paths:
+        change = plan(path)
+        if change is None:
+            continue
+
+        def verify():
+            """功能名：在接回前确认入口。适用条件：同组锁已就绪。
+            子功能：只接回原有配置。不适用条件：不追随刚出现的其他入口。
+            """
+            check(paths == assistant._targets(host, root) and plan(path) == change, "stale_snapshot")
+
+        book = assistant.assistant_targets.receipt(root)
+        with ExclusiveFileLock(book.with_name("upgrade.lock")) if book else nullcontext():
+            check(_switch([change], verify=verify) == 0, "stale_snapshot")
+            repaired = True
+    return repaired

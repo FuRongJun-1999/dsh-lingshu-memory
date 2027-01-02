@@ -82,7 +82,9 @@ def plans(args, root: Path) -> None:
         item, = owner.dashboard()["pending"]
         assert item["id"] == draft["id"] and item["data"]["part"] == "plan" and item["area"] == "work"
         approved = owner.decide(item["id"], item["stamp"], True, {"content": "按页对色"})
-        assert approved == dict(draft, status="saved") and call("remember", **sample) == approved
+        assert approved == {"status": "saved", "part": "plan", "id": draft["id"]}
+        assert draft["request_id"] == sample["request_id"]
+        assert call("remember", **sample) == dict(approved, request_id=sample["request_id"])
         assert call("memory_status", conversation=token, receipt=draft["id"])["receipt"]["status"] == "saved"
         peer = call("identity", task="图册", resume=True)["conversation"]
         found, = call("recall", conversation=peer, query=sample["title"])["items"]
@@ -176,7 +178,8 @@ def cancel(args, root: Path) -> None:
         undo = dict(conversation=who, target=a["id"], pending_only=True, request_id="undo")
         assert call("forget", **dict(undo, conversation=other))["reason"] == "not_pending"
         expected = dict(status="cancelled", id=a["id"])
-        assert call("forget", **undo) == call("forget", **undo) == call("remember", **note) == expected
+        assert call("forget", **undo) == call("forget", **undo) == dict(expected, request_id=undo["request_id"])
+        assert call("remember", **note) == dict(expected, request_id=note["request_id"])
         assert owner.decide(old["id"], old["stamp"], True) == expected
         for req in ("first", "undo"):
             assert call("memory_status", conversation=who, request_id=req)["receipt"] == dict(
@@ -280,8 +283,20 @@ def feedback(args, root: Path) -> None:
                              ("forget", dict(conversation=who, target=pending["id"], pending_only=True))):
             result = call(tool, **fields)
             assert result["reason"] == "paused" and "暂停" in result["hint"]
+        try:
+            owner.switch("full", 0)
+        except Rejected as exc:
+            assert str(exc) == "paused"
+        else:
+            raise AssertionError("changed permission while paused")
+        assert call("memory_status") == dict(status, paused=True)
+        version = owner.configure(False, names, version)
+        assert call("memory_status") == status
         owner.switch("full", 0)
+        version = owner.configure(True, names, version)
         assert call("memory_status") == dict(status, paused=True, mode="full")
+        assert call("memory_status", **query)["receipt"] == {"status": "paused"}
+        assert call("recall", conversation=who, query="修复")["reason"] == "paused"
         owner.configure(False, names, version)
         assert call("memory_status") == dict(status, paused=False, mode="full")
         assert call("memory_status", **query)["receipt"] == dict(

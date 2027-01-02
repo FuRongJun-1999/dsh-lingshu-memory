@@ -279,6 +279,11 @@ class ControlTests(TestCase):
                                ("recall", dict(conversation=self.who, query="北门"))):
                 with self.assertRaisesRegex(Rejected, "paused"):
                     host.agent(tool, args)
+        # 恢复不能夹带范围变更，须先恢复同一份设置，再进行单独更改。
+        with self.assertRaisesRegex(Rejected, "paused"):
+            self.desk.request(dict(op="configure", paused=False, enabled=["library"], config=self.desk.config))
+        self.assertTrue(self.session().request(dict(op="state"))["paused"])
+        self.desk.request(dict(op="configure", paused=False, enabled=active, config=self.desk.config))
         self.desk.request(dict(op="configure", paused=False, enabled=["library"], config=self.desk.config))
         lookup = dict(conversation=self.who, query="北门")
         self.assertFalse(self.host.agent("recall", lookup)["items"])

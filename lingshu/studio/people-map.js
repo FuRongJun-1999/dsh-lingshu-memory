@@ -134,7 +134,7 @@ export function contactMap(panel,request,active,source,fail) {
     for(const [title,items] of groups){
       html.push(`<h4>${h(title)} · ${items.length}</h4>`);
       for(const r of items)html.push(`<article data-cg-entry="${h(r.entry)}">
-        <small>${h(r.when||'登记于 '+r.at.slice(0,10))}　${h(r.place)}　${h(r.path)} ${r.ended?' · 已结束于 '+h(r.ended.slice(0,10)):''}</small>
+        <small>${h(r.when||'登记于 '+r.at.slice(0,10))}　${h(r.place)}　${h(r.path)} ${r.ended?(r.end_documented?' · 已结束，登记于 ':' · 已结束于 ')+h(r.ended.slice(0,10)):''}</small>
         <div class="pc-toolbar">${events?Object.entries(r.people).map(([k,role])=>person(k)+' '+h(role)).join('　'):
         person(r.left)+' '+h(r.label)+(r.symmetric?' ↔ ':' → ')+person(r.right)+(r.reverse&&!r.symmetric?'　反向称呼 '+h(r.reverse):'')}</div>
         <small>依据　${r.proof.map(h).join('、')}</small>

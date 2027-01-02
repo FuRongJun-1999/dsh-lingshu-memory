@@ -108,7 +108,7 @@ export async function apply(ctx, config) {
    * 子功能：完整核对七个工具后再交付，关闭后清空旧提示。不适用条件：不重放未确定结果的写调用。
    */
   async function start() {
-    const client = new Client({name:"lingshu-dsh", version:"1.1.3"})
+    const client = new Client({name:"lingshu-dsh", version:"1.1.4"})
     pending = client
     client.onclose = () => {
       if (active?.client === client) {
@@ -247,8 +247,11 @@ export async function apply(ctx, config) {
       async call(args, execution) {
         const proof = sessionProof(execution.agent?.session)
         const {client} = await connect()
+        const meta = proof ? {"lingshu/session":proof,"lingshu/created":execution.agent.session.header.createdAt} : {}
+        const id = execution.toolCallId ?? execution.callId
+        if (proof && typeof id === "string" && id.trim()) meta["lingshu/operation"] = digest([proof.key,id])
         return client.callTool({
-          name:tool.name, arguments:args, _meta:proof ? {"lingshu/session":proof,"lingshu/created":execution.agent.session.header.createdAt} : {},
+          name:tool.name, arguments:args, _meta:meta,
         }, undefined, {signal:execution.signal})
       },
     }))

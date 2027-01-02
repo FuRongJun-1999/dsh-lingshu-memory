@@ -139,11 +139,15 @@ class People:
             if row.state != "expired" and (
                 i not in d.links and i not in d.supplement or not d.valid(i)
             ):
-                continue
+                # 单独核实同段关系的多份原件，一份过期不废掉其他独立证明。
+                if not (isinstance(data, Relation) and i not in d.blocked and i in d.entries
+                        and i not in d.disputed and self.refs(i, data)):
+                    continue
             main = (self.book.get("record", i) or {}).get("matter")
             if main and (main not in d.matters or not archived and d.inactive(main)):
                 continue
-            if not all(self.source(k) for k in self.refs(i, data)):
+            refs = self.refs(i, data)
+            if not refs or not all(self.source(k) for k in refs):
                 continue
             self.rows[i] = row, mapped, chain
             for k in fields(mapped):
@@ -188,11 +192,10 @@ class People:
         子功能：保留原始依据与额外校对材料。不适用条件：不以关系人其他经历补证。
         """
         base = data.evidence if isinstance(data, Relation) else (data.source,)
-        return list(
-            dict.fromkeys(
-                (*base, *(self.book.get("contact_detail", i) or {}).get("basis", []))
-            )
-        )
+        refs = list(dict.fromkeys((*base, *(self.book.get("contact_detail", i) or {}).get("basis", []))))
+        if isinstance(data, Relation):
+            return [k for k in refs if self.source(k)]
+        return refs
 
     def label(self, i):
         """功能名：显示人物辨认信息。适用条件：选择同名卡或关联人物。
@@ -317,6 +320,7 @@ class People:
         )
         if relation:
             result.update(
+                relation_matter=saved.get("relation_matter", main),
                 left=data.left,
                 right=data.right,
                 label=data.label,

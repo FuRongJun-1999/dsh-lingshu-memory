@@ -111,7 +111,7 @@ def excerpt(row, mode, query):
     for clause in re.split(r"[。；;，,！？\n]", statement):
         if not clause.strip():
             continue
-        if mode == "gift" and HOBBY.search(clause):
+        if mode == "gift" and HOBBY.search(clause.replace("礼物", "")):
             return clause
         if (
             mode == "work"
@@ -141,12 +141,44 @@ def context(d, visible, cue, mode, automatic, filters):
     people = People(d, source_scope=refs, native_scope=native,
                     archived=filters.get("include_archived", False))
     index = Portraits(people, eligible=refs)
+    if automatic:
+        parts = [p.strip() for p in re.split(r"[，,。；;！？!?\n]|另外|顺便|同时", cue) if p.strip()]
+        scenes = [(p, scene(p)) for p in parts if scene(p) and any(subjects(index, p, visible))]
+        if len(scenes) > 1:
+            rows, guarded = {}, set()
+            for part, purpose in scenes[:8]:
+                branch = _selection(d, visible, part, purpose, automatic, index)
+                guarded.update(branch.get("guarded", set()))
+                for rid, fragments in branch.get("rows", {}).items():
+                    group = rows.setdefault(rid, [])
+                    for fragment in fragments:
+                        if fragment not in group:
+                            group.append(fragment)
+            labels = {m.name for paper in index.sources for m in paper.names if m.name in cue}
+            labels.update(word for s in index.cards.values() for word in (s.name, *s.aliases) if word in cue)
+            guarded.update(paper.note.id for paper in index.sources if any(m.name in labels for m in paper.names))
+            unrelated = "，".join(p for p in parts if not any(word in p for word in labels))
+            return dict(automatic=True, guarded=guarded, rows=rows, ordinary=unrelated, cue=cue)
+    return _selection(d, visible, cue, mode, automatic, index)
+
+
+def _selection(d, visible, cue, mode, automatic, index):
+    """功能名：按单一场合筛选。适用条件：限定当前人员及资料范围。
+    子功能：分开核查人名、原话和场合。不适用条件：不把一人的歧义传给另一人的独立约定。
+    """
     members, choices = subjects(index, cue, visible)
     guarded = {
         paper.note.id for paper in index.sources
         if any(m.name in cue for m in paper.names) or paper.members().intersection(members)
     }
     result = dict(automatic=automatic, guarded=guarded, cue=cue)
+    if not automatic:
+        # 只保留同一范围内确实有完整称呼的普通命中，带有其他人的偏好也不能冒充本人的结论。
+        result["references"] = {
+            paper.note.id for paper in index.sources if paper.note.id in guarded
+            and (paper.members().intersection(members)
+                 or positions(cue, {m.name for m in paper.names}))
+        }
     if automatic and (guarded or members or choices):
         labels = {m.name for p in index.sources for m in p.names if m.name in cue}
         labels.update(word for s in index.cards.values() for word in (s.name, *s.aliases) if word in cue)
@@ -169,6 +201,8 @@ def context(d, visible, cue, mode, automatic, filters):
         candidates = notes[ident] + [
             index.people.item(i) for i in index.people.members[ident]
         ]
+        from .portrait_links import combine
+        candidates = combine(d, candidates)
         closed = {
             r.get("series")
             for r in candidates
@@ -177,16 +211,18 @@ def context(d, visible, cue, mode, automatic, filters):
         for item in candidates:
             if not all(s["id"] in visible for s in item["sources"]):
                 continue
+            if item.get("duty_state") and mode == "work":
+                continue
             if automatic and (
-                item["origin"] in ("third_party", "inference")
+                item.get("duty_state") or item["origin"] in ("third_party", "inference")
                 or item.get("check")
                 or item.get("state") == "待核对"
             ):
                 continue
-            if item["kind"] == "relation" and item["origin"] in (
+            if item["kind"] == "relation" and (not item["recognized"] or item["origin"] in (
                 "inference",
                 "third_party",
-            ):
+            )):
                 continue
             if automatic and item.get("series") in closed and (item["commitment"] or item.get("task")):
                 continue
@@ -228,13 +264,15 @@ def context(d, visible, cue, mode, automatic, filters):
             snippet = snippet[:240]
             key = (rid, snippet, item.get("event_id") or item["id"], item["origin_label"])
             facts = selected.setdefault(key, dict(scene=mode, people=[], excerpt=snippet,
-                                                   origin=item["origin_label"]))
+                                                   kind=item["kind"], origin=item["origin_label"]))
+            if item.get("reported_by"):
+                facts["reported_by"] = item["reported_by"]
             person = dict(id=ident, name=card.name)
             if mode in ("event", "work") and item.get("role"):
                 person["role"] = item["role"]
             if len(facts["people"]) < 8:
                 facts["people"].append(person)
-            if item.get("check") or item.get("conflicts"):
+            if item.get("check") or item.get("conflicts") or item.get("duty_state"):
                 facts["verify"] = "先核对时间、人物、场合与原件。"
             if mode == "relation" and item["kind"] == "relation":
                 facts["relation"] = dict(

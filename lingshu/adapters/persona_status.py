@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ..kernel.ledger import digest
 from ..kernel.model import check, Rejected
-from . import transition
+from . import local_receipt
 from .durability import ExclusiveFileLock, check_directory
 
 
@@ -52,7 +52,7 @@ def reported(host, path):
         directories(source.parent)
         if not source.is_file():
             return False
-        data = transition._read(source)
+        data = local_receipt._read(source)
         if Path(data["program"]) != Path(sys.executable).parent:
             return False
         key = address(host, path)
@@ -86,17 +86,52 @@ class LinkState:
         """功能名：标识当前安装的设置副本。适用条件：运行中的助手和本机设置页。
         子功能：以文件实体和写入时间区分断开、重装与换版本。不适用条件：不把文件状态当作权限或工具调用。
         """
-        info = self.path.stat()
-        return digest([self.key, info.st_dev, info.st_ino, info.st_mtime_ns])
+        from .dsh_home import LOCAL
+        program = Path(sys.executable)
+        if getattr(sys, "frozen", False):
+            program = program.with_name("lingshu-mcp.exe")
+        files = [self.path, program, self.path.with_name(f".lingshu-{self.host}-binding.json")]
+        if self.host == "dsh":
+            folder = self.path.parent
+            profile = folder.parent if folder.name == LOCAL else folder
+            if profile.parent.name == "profiles":
+                files += [profile / "package.json", profile / self.path.name, profile.parent.parent / self.path.name]
+        stamps = []
+        for path in files:
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                if path in (self.path, program):
+                    raise
+                stamps.append(None)
+            else:
+                stamps.append([info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns])
+        return digest([self.key, os.path.normcase(str(self.root)), stamps])
+
+    def status(self, version=None):
+        """功能名：区分握手、调用与旧回执。适用条件：助手页和人格管理。
+        子功能：复核入口、程序、绑定及已交付人格。不适用条件：客户端名称仅为协议观测，不是授权或持续在线证明。
+        """
+        try:
+            state = self.read()
+            revision = self.revision()
+            if state.get("hold") or state.get("waiting"):
+                return "conflict"
+            if state.get("discovery") != revision:
+                return None
+            if state.get("assistant") != self.host:
+                return "unknown"
+            if not state.get("delivered_version") or version and version != state["delivered_version"]:
+                return "restart"
+            return "answered" if state.get("response") == revision else "listed"
+        except (OSError, Rejected, RuntimeError, ValueError):
+            return None
 
     def responded(self):
         """功能名：核对本次连接。适用条件：当前程序已列出工具且在同一进程成功回复状态。
         子功能：旧文件或未得到回执时显示待核对。不适用条件：不把过去一次成功当作持续在线。
         """
-        try:
-            return self.read().get("response") == self.revision()
-        except (OSError, Rejected, RuntimeError, ValueError):
-            return False
+        return self.status() == "answered"
 
     def read(self):
         """功能名：读取接入状态。适用条件：当前受管入口。
@@ -106,7 +141,7 @@ class LinkState:
         directories(target.parent)
         if not os.path.lexists(target):
             return {}
-        state = transition._read(target)
+        state = local_receipt._read(target)
         check(state.get("key") == self.key, "integrity")
         return state
 
@@ -122,7 +157,7 @@ class LinkState:
             updated = dict(old, key=self.key)
             yield updated
             if updated != old:
-                transition._write(target, updated)
+                local_receipt._write(target, updated)
 
     def observed(self, **values):
         """功能名：保存实际握手或读取情况。适用条件：受管助手已执行对应操作。

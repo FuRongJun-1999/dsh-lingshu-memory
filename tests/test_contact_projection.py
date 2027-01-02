@@ -107,7 +107,13 @@ class ContactProjectionTests(unittest.TestCase):
             self.assertEqual(note["id"], row["id"])
             self.assertTrue(row["reference_only"])
             self.assertNotIn("contact", row)
-            self.assertFalse(self.call("recall", query="给刘佳准备什么生日礼物？")["items"])
+            found = self.call("recall", query="给刘佳准备什么生日礼物？")["items"]
+            if ambiguous:
+                self.assertFalse(found)
+            else:
+                self.assertEqual([r["id"] for r in found], [note["id"]])
+                self.assertTrue(found[0]["reference_only"])
+                self.assertNotIn("contact", found[0])
 
     def test_same_label_has_two_positions(self):
         """功能名：一份原件两个人。适用条件：同名且身份不同。子功能：检查归属、编号和分句。不适用条件：不将一份重名材料全部指派给一人。"""
@@ -387,6 +393,7 @@ class ContactProjectionTests(unittest.TestCase):
         links = self.owner.local("directory", dict(kind="portrait_map"))["links"]
         self.assertEqual({"妈妈", "朋友", "同事"}, {r["label"] for r in links})
         self.assertTrue(all(r["right"] == "speaker.user" for r in links))
+        self.assertFalse(next(r["symmetric"] for r in links if r["label"] == "朋友"))
 
     def test_quoted_or_possible_relations_cannot_become_links(self):
         """功能名：核对举例和推测。适用条件：明确虚构、转述和已知的两人。子功能：拦截非正式关系。不适用条件：不判断真人身份。"""

@@ -10,7 +10,9 @@ from tempfile import TemporaryDirectory, TemporaryFile
 from unittest.mock import patch
 
 from lingshu.adapters import backup_package as package, backup_restore, backup_seal as seal, renewal_data
+from lingshu.adapters import persona_registry
 from lingshu.adapters.instance import open_instance
+from lingshu.adapters.instance_data import open_clean
 from lingshu.adapters.persona_materials import notes
 from lingshu.persona import Persona
 
@@ -62,16 +64,28 @@ def receive(home, target, key, device):
         data = package.unpack(plain, "portable", copy)
     assert data["overview"] == renewal_data.describe(copy, legacy=False)
     assert package.inventory(copy, "portable")["files"] == data["files"]
-    store = open_instance(copy)
+    # 这是额外解开的逐文件核对样本。正式打开会将它登记为主库，影响下面真实的首次启用。
+    store = open_clean(copy)
+    owner = store.scope.owner
+    assert persona_registry.load(owner) is None
     assert store.read().head == expected["head"]
     assert any(TEXT in path.read_text(encoding="utf8") for path in (copy / "originals").rglob("*.md"))
     preview = backup_restore.Preview(target / "sample.lingshu", recovery, owner_for=Persona)
     try:
         assert not preview.review().shared
+        assert persona_registry.load(owner) is None
         assert preview.info["active"] == 1 and TEXT in str(preview.info["records"])
         live = preview.activate()
     finally:
         preview.close()
+    # 必须由启用动作先登记，重开时不能补登记或把检查用的副本认作工作库。
+    primary, = persona_registry.entries(owner)
+    assert primary["primary"] and primary["state"] == "present"
+    # Windows TEMP 可能使用 8.3 短名。登记保存规范路径，同时核实目录实体，禁止认错对照样本。
+    registered = Path(primary["path"])
+    assert registered == live.resolve(strict=True)
+    assert registered.samefile(live) and not registered.samefile(copy)
+    assert package.inventory(copy, "portable")["files"] == data["files"]
     active = open_instance(live)
     assert active.read().head == expected["head"] and active.scope.owner == store.scope.owner
     assert Persona(active).dashboard()["mode"] == "ask"

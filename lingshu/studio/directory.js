@@ -10,6 +10,9 @@ const messages = {
   paused:'此人格的记忆已暂停。请先打开工作台核对。',
   stale_snapshot:'资料或预览已经改变，请重新核对。原资料已保留。',
   stale_settings:'另一个窗口已切换人格，请刷新后再操作。',
+  backup_delivery:'交付未完成或文件已变化。请接回原设备再核对，保留已有文件。',
+  backup_location:'暂时无法确认文件位置与归属，已保留原件。',
+  backup_pair:'两份文件无法配对。请重新选择同一批次的备份和恢复文件。',
   backup_busy:'已有备份或恢复正在处理，请先查看灵枢窗口。',
   backup_desktop:'请在本机灵枢桌面程序中打开这份资料。',
   disconnect_first:'请先到「连接 AI」断开这个人格的助手，退出助手后再恢复。',
@@ -20,17 +23,23 @@ const messages = {
   stop_writers:'资料正在使用，请退出连接的助手再试。'
 };
 
-/** 功能名：说明两种备份各自的保护范围。适用条件：已打开本机的人格管理或暂停页。
+/** 功能名：说明两种备份各自的保护范围。适用条件：持有人在未暂停的人格管理页查看备份。
  * 子功能：复用两种选择与风险说明。不适用条件：不在浏览器内取得文件内容或路径。 */
-export function backupChoices(name) {
-  return `<h2>${h(name||'当前人格')} · 导出加密备份</h2>
+export function backupChoices(name,capabilities={},scope='') {
+  if(!capabilities.portable) return '<h2>暂时无法加密</h2><p>缺少加密组件。请重新完整解压安装包。可返回查看本机备份，灵枢不会自动保存为明文。</p>';
+  const windows=capabilities.account;
+  const unavailable=windows?'':'<p>当前环境不支持 Windows 账户保护。可选择换机备份，仍会加密。</p>';
+  return `<h2>${h(name||'当前人格')} · 导出加密备份</h2><p>${h(scope)}</p>
           <p>只保护导出的文件。当前工作库和已留存的本机副本仍是明文。文件名、大小和时间仍可见。</p>
-          <div class="pm-places"><h3>这台电脑用</h3>
+          ${windows?`<div class="pm-places"><h3>这台电脑用</h3>
           <p>需要原来的 Windows 账户，通常还需要这台电脑。账户资料损坏或重装系统后可能无法打开。漫游账户可能在其他设备上也能使用。</p>
-          <button class="btn pf-primary" data-pm="export_account">这台电脑用</button></div>
+          <button class="btn pf-primary" data-pm="export_account">这台电脑用</button></div>`:''}
           <div class="pm-places"><h3>带到另一台电脑</h3>
           <p>灵枢会生成配套的恢复文件。请和备份分开放，最好放在另一台离线设备。拿到两份文件的人能打开备份。恢复文件丢失后，灵枢无法找回。</p>
-          <button class="btn pf-primary" data-pm="export_portable">带到另一台电脑</button></div>`;
+          <button class="btn pf-primary" data-pm="export_portable">带到另一台电脑</button> 日常备份，原库继续使用。</div>
+          <div class="pm-places"><h3>正式迁移</h3>
+          <p>准备换电脑长期使用？先断开助手，迁移核验成功后本机保留原件并停止写入。新机由你确认启用。</p>
+          <button class="btn" data-pm="migrate">迁移并保留原库</button></div>${unavailable}`;
 }
 
 /** 功能名：区分连接、实际调用和人格版本。适用条件：已登记的受管助手。
@@ -82,12 +91,16 @@ export async function mountDirectory(root, request, active, load) {
     <button class="btn" data-pm="share">分享记忆副本</button>
     <button class="btn" data-pm="history">备份与恢复</button></div>
     <p>人格已交付后，请用新聊天核对首答。其他通用 MCP 客户端的人格使用情况尚未核实。</p>
+    <div data-backup-live class="pr-bar" role="status" hidden><span></span>
+      <button type="button" class="btn" data-backup-show hidden>查看进度</button>
+      <button type="button" class="btn" data-backup-cancel hidden>取消任务</button></div>
     <p role="status" data-pm-note></p><section data-pm-area hidden tabindex="-1"></section>`;
+  const observe=monitorBackup(root,request,active);
   const list=root.querySelector('tbody'), area=root.querySelector('[data-pm-area]'), note=root.querySelector('[data-pm-note]');
   /** 功能名：提交工作台操作。适用条件：持有已验证的当前目录。
    * 子功能：一次传送所选动作及参数。不适用条件：不向助手提供管理权限。 */
   const call=(action,args={})=>request('personas',{action,...args});
-  let rows=[], selected='', last='', pending=false, revision=0;
+  let rows=[], selected='', last='', pending=false, revision=0, features={}, scope='';
   /** 功能名：显示操作结果。适用条件：页面仍为当前页。
    * 子功能：只写入文本。不适用条件：不显示内部异常。 */
   function say(value) {if(active()) note.textContent=value;}
@@ -158,16 +171,41 @@ export async function mountDirectory(root, request, active, load) {
 
   /** 功能名：列出当前人格的本地快照。适用条件：持有人主动打开备份。
    * 子功能：逐项核对时间和记录量，恢复另需预览。不适用条件：不展示其他人格。 */
+  function deliveryList(items=[]) {
+    return items.map(row=>{
+      if(!row.id)return '<p>有一批旧备份暂时无法核实。请保留原件，从文件恢复中重新选择。</p>';
+      const check=['ready','tested','verify','resume','offline'].includes(row.state);
+      const label=row.state==='resume'?'核验并继续交付':'重新核验';
+      const caption=row.kind==='portable'?'换机备份':'账户保护';
+      const trial=row.trial?' · 已试恢复':' · 尚未试恢复';
+      const time=new Date(row.at).toLocaleString();
+      const html='<b>'+caption+' · '+h(row.id.slice(0,8))+'</b> · '+h(time)+' · '+h(row.text)+trial;
+      return '<div class="pm-snapshot" data-transfer="'+h(row.id)+'"><p>'+html+
+        (row.remaining?' · 请检查本机明文暂存':'')+'</p>'+
+        (check?'<button class="btn" data-pm="backup_recheck">'+label+'</button>':'')+
+        (row.removable?'<button class="btn" data-pm="backup_discard">清理未配套的临时文件</button>':'')+
+        (['changed','unknown','incomplete'].includes(row.state)?'<button class="btn" data-pm="restore_file">重新选择文件核对</button>':'')+
+        '</div>';
+    }).join('');
+  }
+
+  /** 功能名：展示本机与加密备份历史。适用条件：持有人打开备份页。
+   * 子功能：按批次分开交付核验和试恢复。不适用条件：不在此启动自动恢复。 */
   async function historyPanel() {
     const result=await call('history');
-    const places=result.places;
+    const places=result.places, info=result.summary;
+    features=result.capabilities||{};
+    scope=info?'编号尾号 '+info.owner.slice(-6)+' · '+(Number.isSafeInteger(info.active)?'现行 '+info.active+' 条 · 含历史 '+info.versions+' 版':'数量未核实')+' · 待批 '+info.pending+' 条':'数量未核实';
+    const stateLabel={changed:'位置或资料已变化',missing:'未找到',offline:'设备不可达',present:'已知副本 · 未启用',unknown:'未能核实'};
     const current=rows.find(row=>row.id===selected);
     show(`<div class="pr-bar"><h2>${h(current?.name||'当前人格')} · 备份与恢复</h2>
       <div class="pr-actions"><button class="btn" data-pm="backup">本机备份（明文）</button>
       <button class="btn pf-primary" data-pm="export">导出加密备份</button>
-      <button class="btn" data-pm="restore_file">从文件恢复</button></div></div>
+      <button class="btn" data-pm="restore_file">从文件恢复</button>
+      <button class="btn" data-pm="review_copy">核对其他文件夹里的副本</button></div></div>
+    <p data-current-summary>${h(scope)}</p>
     <p>工作库、本机备份和恢复前的自动副本都是明文。<strong>待审批的题名和正文也会保存。</strong>批准前，AI 的普通查询不会返回这些原文。</p>
-    <p>列表内恢复只影响当前人格。从文件恢复会另建明文副本，不会覆盖、合并或自动连接助手。</p>
+    <p>列表内恢复只影响当前人格。从文件恢复先在隔离目录核对。另选主库前会请你确认并自动留档，不自动合并或连接助手。</p>
     <details class="pm-places"><summary>查看保存位置与明文范围</summary>
       <h3>当前人格 · 本机明文</h3>
       <p>能读取工作库文件的人也能看到标题、正文、待审批内容和历史版本。</p>
@@ -176,11 +214,14 @@ export async function mountDirectory(root, request, active, load) {
         item.present===true?'有文件或目录 · 随备份保存':item.present===false?'暂未发现':'未核实')).join('')}
       <p>原件、资料库和附属资料请保留。本机备份会保留资料库原样。加密导出会去掉旧连接凭据、通知日志和可重建的检索缓存。</p>
       <h3>其他位置 · 不随导出加密</h3>
+      ${(places.known||[]).filter(item=>!item.primary).map(item=>localPlace('其他已知位置',item.path,stateLabel[item.state]||'未核实')).join('')}
       ${localPlace('本机备份与恢复前副本',places.backups,result.items.length?'仍是明文':'还没有备份')}
       ${localPlace('核验用的临时目录',places.temporary,places.temporary?'核验期间可能有明文':'位置未核实')}
       <p>临时资料由灵枢清理。如果中断，请重开程序按提示处理。旧库、迁移副本、原有日志和助手聊天请在相应位置核对。外部同步情况未核实。</p>
       <p>请保留用于回退的资料。修复程序文件不能恢复记忆。</p>
     </details>
+    <h3>加密备份记录</h3><div data-deliveries>${deliveryList(result.exports)||'<p>还没有加密备份记录。</p>'}</div>
+    <h3>本机明文副本</h3>
     ${result.items.map(x=>`<div class="pr-bar pm-snapshot"><span>${h(new Date(x.at).toLocaleString())} · ${snapshotCounts(x)}</span>
     <button class="btn" data-pm="restore_preview" data-copy="${h(x.id)}">预览恢复</button></div>`).join('')||'<p>还没有备份。</p>'}`);
   }
@@ -195,6 +236,8 @@ export async function mountDirectory(root, request, active, load) {
     const button=e.target.closest('button[data-pm]');
     if(!button || pending || !active()) return;
     const which=button.dataset.pm, id=button.closest('[data-member]')?.dataset.member;
+    if(['backup','export_portable','export_account','migrate','restore_file','review_copy'].includes(which)
+       &&root.querySelector('[data-backup-live]')?.dataset.active==='true')return;
     const serial=++revision;
     pending=true;
     button.disabled=true;
@@ -250,15 +293,23 @@ export async function mountDirectory(root, request, active, load) {
           ${view.review.conflicts.length?'':'<button class="btn pf-primary" data-pm="create">我已核对，创建并启用</button>'}`;
         panel.scrollIntoView({block:'nearest'});
       } else if(which==='history') await historyPanel();
-      else if(which==='restore_file') {
-        await call(which);
-        say('请在本机「灵枢」窗口选择加密备份。原库不会被替换。');
+      else if(which==='backup_recheck'||which==='backup_discard'){
+        const id=button.closest('[data-transfer]').dataset.transfer;
+        const action=which==='backup_discard'?'仅清理这次未交付、没有配套备份的临时文件？':
+          '核对该批次的原文件，并在两件完整时继续保存到原先选定的位置？已有文件不会覆盖。';
+        if(!window.confirm(action))return;
+        const row=await call(which,{id,confirmed:true});
+        if(!active()||serial!==revision)return;
+        await historyPanel();
+        say(which==='backup_discard'?'已清理这件未交付的临时文件。':row.text);
+      }
+      else if(which==='restore_file'||which==='review_copy') {
+        observe(await call(which));
       } else if(which==='export') {
-        show(backupChoices(rows.find(row=>row.id===selected)?.name) + `
+        show(backupChoices(rows.find(row=>row.id===selected)?.name,features,scope) + `
           <button class="btn" data-pm="history">返回备份列表</button>`);
-      } else if(which==='export_account'||which==='export_portable') {
-        await call(which);
-        say('请在本机「灵枢」窗口选择保存位置，完成后在那里查看核验结果。');
+      } else if(which==='export_account'||which==='export_portable'||which==='migrate') {
+        observe(await call(which));
       }
       else if(which==='share') await openShare(call);
       else if(which==='backup') {await call('backup');await historyPanel();say('已保存本机明文备份，包含待审批的资料。点「查看保存位置与明文范围」可查看副本目录。');}
@@ -276,9 +327,69 @@ export async function mountDirectory(root, request, active, load) {
         if(active()) await load();
       }
     } catch(error) {say(messages[error.code]||'未能完成这次操作。请核对所选人格和备份。');}
-    finally {pending=false;button.disabled=false;}
+    finally {
+      pending=false;
+      button.disabled=['backup','export_portable','export_account','migrate','restore_file','review_copy'].includes(which)
+        &&root.querySelector('[data-backup-live]')?.dataset.active==='true';
+    }
   });
   // 列表较慢时顶部按钮也可以使用。refresh 只接受同一操作序号的响应。
   watchSources(root,request,active,load);
   await refresh();
+}
+
+/** 功能名：跟随本机任务。适用条件：已打开工作台或备份页。
+ * 子功能：只改状态和停止按钮，保留用户填写的表单。不适用条件：不接收路径、不代替桌面确认。 */
+export function monitorBackup(root,request,active,compact=false) {
+  const box=root.querySelector('[data-backup-live]');
+  if(!box)return;
+  const status=box.querySelector('span'), show=box.querySelector('[data-backup-show]'), stop=box.querySelector('[data-backup-cancel]');
+  let current, serial=0, timer;
+  /** 功能名：在独立区域绘制任务状态。适用条件：同一人格的任务变化。
+   * 子功能：取消和失败替换过时提醒，重连只取进度。不适用条件：不重绘编辑区。 */
+  function display(item){
+    if(!active()||!box.isConnected)return;
+    current=item.id;
+    box.hidden=!item.text||(compact&&!item.active&&item.phase!=='residue'&&item.phase!=='uncertain');
+    status.textContent=item.text||'';
+    if(stop)stop.hidden=!item.can_cancel;
+    if(show)show.hidden=!item.active;
+    box.dataset.phase=item.phase||'';
+    box.dataset.active=String(Boolean(item.active));
+    for(const b of root.querySelectorAll('[data-pm=backup],[data-pm=export_portable],[data-pm=export_account],[data-pm=migrate],[data-pm=restore_file],[data-pm=review_copy]')){
+      b.disabled=Boolean(item.active);
+    }
+  }
+  /** 功能名：核对单一任务。适用条件：当前视图仍在。
+   * 子功能：忽略失效响应，断线仅提示。不适用条件：不补发任何写操作。 */
+  async function update(action='backup_status'){
+    if(!active()||!box.isConnected)return;
+    const n=++serial;
+    clearTimeout(timer);
+    try{
+      const req={action};
+      if(action!=='backup_status')req.id=current;
+      const item=await request('personas',req);
+      if(!active()||!box.isConnected||serial!==n)return;
+      display(item);
+    }catch{
+      if(serial!==n||!active()||!box.isConnected)return;
+      if(current){
+        box.hidden=false;
+        status.textContent='暂时联系不到桌面，正在重新核对。请勿重复提交。';
+        if(stop)stop.hidden=true;
+        if(show)show.hidden=true;
+      }
+    }
+    if(serial===n&&active()&&box.isConnected)timer=setTimeout(()=>update(),compact?4500:1450);
+  }
+  if(show)show.onclick=()=>update('backup_show');
+  if(stop)stop.onclick=()=>update('backup_cancel');
+  void update();
+  return item=>{
+    ++serial;
+    clearTimeout(timer);
+    display(item);
+    timer=setTimeout(()=>update(),250);
+  };
 }

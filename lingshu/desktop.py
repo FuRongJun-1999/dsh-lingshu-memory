@@ -392,7 +392,15 @@ class Launcher:
         self.button(backup_row, "从文件恢复", self.backup.start).pack(side="left")
         if has_recovered:
             self.button(backup_row, "已恢复的记忆", lambda: self.choose("recovered")).pack(side="left", padx=6)
-        self.label(backup_row, "选择加密备份，另存到这台电脑。", 10, color=MUTED).pack(side="left", padx=8)
+        from .adapters import persona_registry
+        try:
+            held = persona_registry.held()
+        except (OSError, ValueError, TypeError, RuntimeError, KeyError, Rejected):
+            held = True
+        if held:
+            self.button(backup_row, "迁移中的原库", self.backup.handoff_menu).pack(side="left", padx=6)
+        else:
+            self.label(backup_row, "选择加密备份，另存到这台电脑。", 10, color=MUTED).pack(side="left", padx=8)
 
     def storage_details(self, folder=None):
         """功能名：核对启动器实际资料位置。适用条件：用户点击查看，目录可尚未创建。
@@ -407,12 +415,18 @@ class Launcher:
             elif stage == "active" and (not folder or Path(folder) == dest / "instance"):
                 detail = _copy_notice(quick_upgrade.selected(dest), dest)
             else:
-                target = Path(folder) if folder else default_home()
-                detail = f"{'工作台启动时的资料库' if folder else '独立默认实例'}\n{target}"
-            if not folder:
-                recovered = backup_places.restored()
-                if recovered:
-                    detail += "\n\n经你确认启用的独立记忆（明文）\n" + "\n".join(str(item["root"]) for item in recovered)
+                selected = getattr(getattr(self.service.server, "session", None), "_selected", None)
+                target = selected.store.path.parent if selected else Path(folder) if folder else default_home()
+                recovered = backup_places.restored() if not folder and not selected else []
+                if recovered and not (target / "journal.json").is_file():
+                    detail = "已恢复的工作库（明文）\n" + "\n".join(str(r["root"]) for r in recovered)
+                    detail += "\n\n默认工作库尚未创建。"
+                else:
+                    label = ("当前工作库" if folder or selected else
+                             "独立默认实例" if (target / "journal.json").is_file() else "默认位置（尚未创建）")
+                    detail = f"{label}\n{target}"
+                    if recovered:
+                        detail += "\n\n已恢复的工作库（明文）\n" + "\n".join(str(r["root"]) for r in recovered)
             messagebox.showinfo(TITLE, "资料文件能直接读取", detail=detail +
                                 "\n正文、标题、索引、待审批及恢复副本均可能包含私人内容。"
                                 "切换人格后，请在「人格管理 → 备份与恢复」查看当前路径。外部同步情况未核实。",
@@ -960,6 +974,12 @@ class Launcher:
                 folder = str(candidate)
                 self.url = self.service.start("open_instance", folder)
         except (OSError, RuntimeError, Rejected, ValueError, KeyError, TypeError) as exc:
+            if manual_open and str(exc) == "backup_duplicate":
+                self.backup.duplicate(Path(folder))
+                return
+            if str(exc) == "backup_frozen":
+                self.backup.handoff_menu()
+                return
             if manual_open and str(exc) == "migration_required" and messagebox.askyesno(
                 TITLE, "检测到旧版资料。沿用旧版工作台打开？不会转换资料或接入新 MCP。", parent=self.root
             ):
@@ -1087,6 +1107,10 @@ class Launcher:
         子功能：先停止服务，再销毁主窗口。不适用条件：不控制已打开的浏览器标签。
         """
         if self._backup_busy():
+            if getattr(self.backup, "running", False):
+                self.backup.task.cancel()
+                self.notice.configure(text="正在等待文件安全收尾，之后自动退出。", fg=MUTED)
+                self.root.after(200, self.close)
             return
         self.service.stop()
         self.root.destroy()
@@ -1124,5 +1148,9 @@ def main():
     try:
         root.mainloop()
     finally:
+        # 界面被外部销毁时也等待真实文件工作结束，保留主线程的 Tk 引用直至收尾完成。
+        worker = getattr(getattr(launcher, "backup", None), "worker", None)
+        if worker is not None and worker.is_alive():
+            worker.join()
         launcher.service.stop()
     return 0

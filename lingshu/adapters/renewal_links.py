@@ -153,7 +153,7 @@ def _replace(root, active, item, undo):
             check(_legacy(item["entry"], root) == item["runtime"], "missing_runtime")
             registry.track(active, name, path)
             new = host._verified(doc, entry, name)
-        host._save(path, raw, new, name)
+        host.save_connection(path, raw, new, name)
         return "restored" if undo else "connected"
 
 

@@ -92,7 +92,12 @@ def connection(args, work):
                     persona = result["persona"]
             else:
                 persona = launch_codex(home, args.codex)
-            assert persona == expected and link.responded()
+            assert persona == expected
+            if bundle:
+                from scripts.v4_qa import installed_response
+                installed_response(link, bundle / "lingshu-mcp.exe", args.bundle)
+            else:
+                assert link.responded()
             expect(note).to_contain_text("已连接。已核对七个工具", timeout=11500)
             expect(detach).to_be_enabled()
             assert len(seen) > before and set(seen[before:]) == {"status"}, seen

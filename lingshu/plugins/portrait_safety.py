@@ -35,7 +35,9 @@ def evidence_versions(directory, refs, *, through=None):
                 row["version"] for row in book.history.get(("matter", matter), ())
                 if (not through or row["at"] <= through) and row["values"].get("archived")
             )
-        pins.append([ref, place, revisions])
+        # 纯移动不改变原件的实际依据，读取权限和当前可用性由调用者逐件核实。
+        versions = [row for row in book.history.get(("record", root), ()) if row["values"].get("matter")]
+        pins.append([ref, versions[0]["values"]["matter"] if versions else place, revisions])
     return digest(pins)
 
 
@@ -67,7 +69,7 @@ def relation_key(left, right, label, symmetric, matter):
     kind = normalized(label)
     if kind in ("合作", "合作伙伴"):
         kind = "协作"
-    scope = matter if kind in ("协作", "同事") else None
+    scope = matter if kind in ("协作", "同事", "搭档", "项目成员", "组员", "合作方") else None
     return pair, kind, symmetric, scope
 
 
@@ -76,7 +78,7 @@ def active(entries):
     子功能：一对人物共用同一条关系，只按左端统计一次。不适用条件：不删除历史或改写任一端。
     """
     return Counter(
-        relation_key(who, row["right"], row["label"], row["symmetric"], row["matter"])
+        relation_key(who, row["right"], row["label"], row["symmetric"], row.get("relation_matter", row["matter"]))
         for who, group in entries.items() for row in group
         if row.get("left") == who and not row.get("ended")
     )

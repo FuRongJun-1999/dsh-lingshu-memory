@@ -456,7 +456,7 @@ class Session:
                 check(type(payload) is dict, "arguments")
                 # 双库分享由分享入口统一按实例顺序上锁，避免相反次序持有两把锁。
                 # 浏览目录时会逐一重开其他库。不得持有当前库再以第二个句柄重入同一资料库。
-                browse = payload.get("action") in ("list", "info", "open", "share_list", "launch")
+                browse = payload.get("action") in ("list", "info", "open", "share_list", "launch", "backup_recheck", "backup_discard")
                 with nullcontext() if browse else selected.store.lock:
                     prior = selected.config
                     selected._refresh_settings()
@@ -467,8 +467,18 @@ class Session:
                     check(args["config"] == selected.config, "stale_settings")
                     action = payload.get("action")
                     check(not selected.paused or action in ("list", "info", "open", "connections", "detach",
-                            "history", "export_account", "export_portable", "restore_file"), "paused")
-                    if action in ("export_account", "export_portable", "restore_file"):
+                            "backup_status", "backup_cancel", "backup_show"), "paused")
+                    if action in ("backup_status", "backup_cancel", "backup_show"):
+                        check(set(payload) == ({"action"} if action == "backup_status" else {"action", "id"}), "arguments")
+                        if self.backup_request is None and action == "backup_status":
+                            from ..adapters.backup_jobs import previous
+                            return previous(selected.store.scope.owner)
+                        check(self.backup_request is not None, "backup_desktop")
+                        return self.backup_request(action, self._personas, selected.store, None, key=payload.get("id"))
+                    if action in ("restore", "backup") and self.backup_request is not None:
+                        check(not self.backup_request("backup_status", self._personas, selected.store, None).get("active"),
+                              "backup_busy")
+                    if action in ("export_account", "export_portable", "restore_file", "migrate", "review_copy"):
                         check(set(payload) == {"action"}, "arguments")
                         check(self.backup_request is not None, "backup_desktop")
 
@@ -562,7 +572,10 @@ class Session:
                 self.paused = args["paused"]
                 self.config = uuid4().hex
                 self._tickets.clear()
-                return self.summary()
+                result = self.summary()
+                if self.persona and self.persona.context_delayed:
+                    result["refresh"] = "设置已保存，暂未通知 Codex。请重新打开 Codex 后开始新聊天。"
+                return result
             if op == "pause_status":
                 check(
                     self.persona is not None and set(args) == {"op", "config"}

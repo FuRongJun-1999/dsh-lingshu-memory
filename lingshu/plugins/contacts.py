@@ -1,24 +1,12 @@
 """Independent contact and undertaking material."""
 
+from ..kernel import builtin_parts
 from .matching import Shelf
 
 CONTACTS = Shelf(
     "contacts",
     "联系人",
-    (
-        "promise",
-        "profile",
-        "preference",
-        "preference_choice",
-        "agreement",
-        "attention",
-        "person",
-        "relation",
-        "contact_item",
-        "experience",
-        "filing",
-        "schedule",
-    ),
+    builtin_parts.CONTACTS,
 )
 
 

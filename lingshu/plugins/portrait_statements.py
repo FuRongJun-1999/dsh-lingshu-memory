@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 
+from . import portrait_voices as voices
 from .portrait_names import NEGATIVE, find_names, supplement
 
 CLAUSE = re.compile(r"[，,。；;！!\n]")
@@ -28,6 +29,9 @@ def origin(text, note):
     """
     if HEARSAY.search(text) or note.origin == "retold":
         return "third_party", "他人评价或转述"
+    voice = voices.channel(text) if re.search(r"说|告诉|表示|写道|称|介绍|提到|转述", text) else None
+    if voice:
+        return (voice[0], "具名转述" if voice[0] == "third_party" else "本人自述")
     if AI_VIEW.search(text):
         return "inference", "AI 主观认知"
     if MY_VIEW.search(text):
@@ -100,7 +104,7 @@ def attributed(line, names, person):
         own = [m for m in hits if names.get(m.name) == person]
         if not hits:
             rest = SWITCH.sub("", part)
-            if ANONYMOUS.match(rest) or re.match(r"^(?:他们|她们|我们|我(?!觉得|认为|猜))", rest):
+            if voices.switch_subject(rest) or ANONYMOUS.match(rest) or re.match(r"^(?:他们|她们|我们|我(?!觉得|认为|猜))", rest):
                 context = ""
                 focus = False
                 continue
@@ -113,16 +117,32 @@ def attributed(line, names, person):
                 context = ""
             continue
         if not own:
-            context = ""
+            context = part if len(hits) == 1 and voices.SPEECH.fullmatch(part[hits[0].end:]) else ""
             focus = False
             continue
-        if context and (focus is not None or not CONTEXT.fullmatch(context)):
+        if context and not (CONTEXT.fullmatch(context) and focus is None or voices.SPEECH.search(context)):
             context = ""
         # 明确再次点名、引述或两段动作时，切出对应原话，不拼接不同人的句子。
         selected = part
         roles = []
         if len(hits) > 1:
             tail = part[hits[-1].end:]
+            if voices.AMBIGUOUS.search(part) and len({h.name for h in hits}) > 1:
+                resolved = re.findall(r"(?:这里的|上文的|刚才的)?[“「]?([他她])[”」]?(?:指的是|是指|指|就是)([^，。；;！!？?\n]+)", line)
+                if len(resolved) != 1 or names.get(resolved[0][1]) != person:
+                    focus = False
+                    context = ""
+                    continue
+                yield part, "转述，" + part, ""
+                continue
+            if voices.SELF.search(part):
+                if hits[0] in own:
+                    yield part, part, ""
+                continue
+            if voices.RELAY.fullmatch(part[hits[0].end:hits[1].start]):
+                if hits[1] in own:
+                    yield part[hits[1].start:], part, ""
+                continue
             if PERSONAL.search(tail) and not GROUP.search(tail[:PERSONAL.search(tail).start()]):
                 prefix = part[:hits[-1].start]
                 if any(v.name == hits[-1].name for v in hits[:-1]) or PERSONAL.search(prefix):

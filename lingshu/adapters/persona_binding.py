@@ -79,6 +79,28 @@ def update(path, host, rows):
 
 
 @contextmanager
+def retiring(path: Path, host: str):
+    """功能名：保留已回退的断开标记。适用条件：整组锁内已核实受管入口指向冻结实例。
+    子功能：只在助手目录记录停用边界，失败时还原原有时段。不适用条件：不读取已冻结资料，不授权任何人格。
+    """
+    _, old = read(path, host)
+    stopped = digest(["retired", host])
+    if old and old[-1][1] == stopped:
+        yield
+        return
+    now = millis() if old else 0
+    check(not old or now > old[-1][0], "clock_changed")
+    rows = [*old, [now, stopped]]
+    update(path, host, rows)
+    try:
+        yield
+    except Exception:
+        if read(path, host)[1] == rows:
+            update(path, host, old)
+        raise
+
+
+@contextmanager
 def changing(path: Path, host: str, root: Path, *, replaced=False):
     """功能名：将本机换接与聊天归属一起更新。适用条件：仅在设置真正变化时执行。
     子功能：只读取当前已核库的所有者，先设保护再替换配置，未完成的操作回退。不适用条件：不读取外部配置指向的其他记忆文件。

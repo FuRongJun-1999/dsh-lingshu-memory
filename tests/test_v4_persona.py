@@ -132,15 +132,18 @@ class PersonaTests(TestCase):
         self.assertEqual(results[0], results[1])
         self.assertEqual(len(self.host.store.read().commits), 1)
         self.desk.switch("full", 0)
-        with patch.object(self.host, "_reconcile", side_effect=[None, OSError("after publication")]):
-            with self.assertRaises(OSError):
-                self.write(self.a, "已发布待补")
+        with patch.object(self.host, "_reconcile", side_effect=[None, OSError("after publication"), OSError("offline")]):
+            first = self.write(self.a, "已发布待补")
+            self.assertEqual(first["status"], "unknown")
         reopened = Persona(open_instance(self.root))
         self.assertEqual(len(reopened.dashboard()["records"]), 2)
         self.assertFalse(reopened.dashboard()["pending"])
+        self.assertEqual(self.write(self.a, "已发布待补")["id"], first["id"])
+        self.assertEqual(len(reopened.dashboard()["records"]), 2)
         with patch.object(self.host.engine, "submit", side_effect=OSError("before publication")):
-            with self.assertRaises(OSError):
-                self.write(self.a, "未发布")
+            pending = self.write(self.a, "未发布")
+            self.assertEqual(pending["status"], "pending")
+        self.assertEqual(self.write(self.a, "未发布")["id"], pending["id"])
         self.assertEqual(len(reopened.dashboard()["pending"]), 1)
         self.assertEqual(len(self.read(self.a)), 2)
 

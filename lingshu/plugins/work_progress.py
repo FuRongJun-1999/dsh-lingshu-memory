@@ -420,6 +420,12 @@ class Update:
             refs = {k: self.card[k] for k in REFS}
         else:
             refs = self.links(plan, p)
+            # 改挂和新建用同一检查，解除父子关系也核对原父任务。
+            previous = prior.get("parent")
+            if p["parent"] != previous or self.fresh and p["parent"]:
+                changed = {k for k in (previous, p["parent"]) if k}
+                self.d.collaborate(params, records=changed,
+                                   matters={self.d.placement(k)["matter"] for k in changed})
         if state == "done":
             self.conclude(plan, refs, p, prior)
         invalid = closing and (

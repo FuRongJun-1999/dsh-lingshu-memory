@@ -111,7 +111,7 @@ def _write_all(fd: int, data: bytes) -> None:
 class ExclusiveFileLock:
     """Persistent non-deleted lock file guarded by both in-process RLock and OS file lock."""
 
-    def __init__(self, lock_path: pathlib.Path, *, timeout_s: float = 5.0):
+    def __init__(self, lock_path: pathlib.Path, *, timeout_s: float = 5.0, local_lock=None):
         """功能名：绑定文件锁路径。
         适用条件：专用锁文件路径。
         子功能：记录超时和进程内锁。
@@ -119,9 +119,10 @@ class ExclusiveFileLock:
         """
         self._path = pathlib.Path(lock_path).absolute()
         self._timeout_s = float(timeout_s)
-        self._tlock = _thread_lock_for(str(self._path))
+        self._tlock = local_lock if local_lock is not None else _thread_lock_for(str(self._path))
         self._fd: int | None = None
         self._depth = 0
+        self.authorize = None
 
     def __enter__(self):
         """功能名：进入文件临界区。
@@ -137,7 +138,8 @@ class ExclusiveFileLock:
             return self
         # Never delete, rename, or truncate the lock file; open O_CREAT|O_RDWR and lock byte 0.
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
+            if self.authorize is None:
+                self._path.parent.mkdir(parents=True, exist_ok=True)
             fd = _open_local(self._path, os.O_CREAT | os.O_RDWR)
         except OSError as exc:
             self._tlock.release()
@@ -156,13 +158,20 @@ class ExclusiveFileLock:
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 self._fd = fd
                 self._depth = 1
-                return self
+                break
             except OSError:
                 if time.monotonic() >= deadline:
                     os.close(fd)
                     self._tlock.release()
                     raise LockBusyError("LOCK_BUSY")
                 time.sleep(0.01)
+        try:
+            if self.authorize is not None:
+                self.authorize()
+            return self
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         """功能名：离开文件临界区。

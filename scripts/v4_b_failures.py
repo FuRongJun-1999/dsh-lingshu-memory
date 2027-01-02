@@ -15,6 +15,7 @@ import tkinter as tk
 from unittest import TestCase
 from unittest.mock import patch
 
+from lingshu.adapters import backup_format
 from lingshu.adapters import assistant, backup_package as package, backup_restore as restore
 from lingshu.adapters import backup_places as places, backup_scratch as scratch, backup_seal as seal
 from lingshu.adapters import renewal_data
@@ -60,7 +61,7 @@ def bad_lists(home, box, key):
         item["files"][name] = [15, "a" * 64]
         with TEST.assertRaises(Rejected):
             package.inspect(item, "portable")
-    with patch.object(package, "MAX_FILES", 1), TEST.assertRaises(Rejected):
+    with patch.object(backup_format, "MAX_FILES", 1), TEST.assertRaises(Rejected):
         package.inspect(data, "portable")
     item = deepcopy(data)
     item["files"]["journal.json"][0] = seal.MAX_ARCHIVE + 1
@@ -176,7 +177,7 @@ def click_path(steps, choices=(), *, restart=False, sync_loss=False):
         """功能名：核对文字后触发真实 Tk 回调。适用条件：当前启动窗口及其子窗口。
         子功能：核对提示、按钮、敏感内容和超时退出。不适用条件：不通过直接调用回调跳步。
         """
-        windows = [w for w in children(top) if isinstance(w, tk.Toplevel)]
+        windows = [w for w in children(top) if isinstance(w, tk.Toplevel) and w is not app.backup.progress]
         try:
             assert monotonic() < limit, ("timeout", todo[:1])
             if windows:
@@ -240,7 +241,7 @@ from lingshu.adapters.instance import open_instance
 from lingshu.persona import Persona
 folder = Path(sys.argv[1])
 if sys.argv[2] == "export":
-    with patch.object(package, "scrub", side_effect=lambda *_: os._exit(74)):
+    with patch.object(package, "scrub", side_effect=lambda *_, **__: os._exit(74)):
         package.export(open_instance(folder / "first"), folder / "not-saved")
     raise AssertionError("unexpected export completion")
 v = restore.Preview(folder / "backup.lingshu", folder / "separate" / "companion", owner_for=Persona)
@@ -281,7 +282,16 @@ def interrupted(home):
                                 ("重试清理", "临时资料"), ("稍后处理", "无法确认归属")], restart=True)
                 assert left.exists()
                 gc.collect()
-            click_path([("重试清理", "明文")], restart=True)
+            top = tk.Tk()
+            top.withdraw()
+            app = Launcher(top)
+            try:
+                top.after_cancel(app.backup.check_timer)
+                with patch.object(app.backup, "cleanup_dialog", side_effect=AssertionError("avoidable prompt")):
+                    app.backup.check_leftovers()
+                assert not app.backup.guard.locked()
+            finally:
+                top.destroy()
             gc.collect()
             assert not left.exists() and not scratch.abandoned()
             if point == "after":
@@ -342,7 +352,9 @@ def feedback(home, box, key):
         click_path([("取消", "明文"), ("稍后处理", "临时资料")], [box, key])
     gc.collect()
     assert scratch.abandoned()
-    click_path([("重试清理", "明文")], restart=True)
+    # 自动回收暂时不可用时，保留持有人重新核对的按钮。
+    with patch.object(scratch, "automatic", return_value=False):
+        click_path([("重试清理", "明文")], restart=True)
     gc.collect()
     assert not scratch.abandoned()
     assert "占用" in message(LockBusyError("LOCK_BUSY"))

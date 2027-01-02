@@ -94,7 +94,13 @@ def safety(opts):
             )
             change = call("reflect", **proposal)
             assert change["status"] == "pending" and change["requires_human"], change
-            assert call("reflect", **proposal)["status"] == "duplicate"
+            # 两次请求只产生一份待人确认的建议。按原操作号重试要取到原回执。
+            retry = call("reflect", **proposal)
+            assert retry == dict(change, request_id=retry["request_id"])
+            assert call("reflect", **proposal, request_id=change["request_id"]) == change
+            altered = dict(proposal, reason="另一个理由")
+            assert call("reflect", **altered, request_id=change["request_id"])["reason"] == "request_conflict"
+            assert call("reflect", **altered)["status"] == "duplicate"
             assert (
                 call(
                     "update_memory", target=change["id"], title="绕过", content="无效"
@@ -105,6 +111,7 @@ def safety(opts):
             before = owner.local("profile", {})
             assert proposal["content"] not in owner.context()["instructions"]
             (row,) = before["proposals"]
+            assert row["id"] == change["id"] and row["reason"] == proposal["reason"]
             assert (
                 row["diff"]
                 and row["current"]

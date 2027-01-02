@@ -6,6 +6,7 @@ import secrets
 import sqlite3
 from datetime import UTC, datetime
 
+from .adapters.backup_access import settings as _settings
 from .adapters import desk_receipts, drafts, profiles, task_drafts, notifications, work_scene
 from .adapters.assistant import codex_key, refresh_codex, setup
 from .adapters.connection import configuration
@@ -20,15 +21,24 @@ from .adapters.revisions import Versions, finish, local_pending, receipt as work
 from .plugins.work_catalog import Directory
 from .kernel.protection import enforce
 from .plugins import work_protection
-from .adapters import portrait_index
+from .adapters import portrait_index, submissions
 from .plugins import portrait_names
 from .plugins import portrait_changes, portrait_context
 from .plugins import association, lookup_check, work_people, work_people_change, work_match, work_revision, work_review, work_search
 from .plugins import planning_rules, work_organize, work_progress, work_tasks, work_clock, work_sharing
 from .plugins.contact_records import Person, annotate
 from .plugins.search import builtins
+from .plugins import session_evidence, portrait_voices, heat_actions
 
-_SUBMISSION_ERRORS = (OSError, sqlite3.Error, RuntimeError, ValueError, TypeError, LookupError, OverflowError)
+_SUBMISSION_ERRORS = (OSError, sqlite3.Error, RuntimeError, ValueError, TypeError, LookupError, AttributeError, ArithmeticError)
+
+# 仅供持有人的申请列表及审批使用。恢复前仍有效的草稿按最终版本绑定，不让旧会话重新登录。
+_REVIEW_JOIN = (
+    " c.job=r.job AND (c.id=r.sid OR (c.id='revoked.'||r.sid "
+    "AND EXISTS(SELECT 1 FROM decisions WHERE action='restore_review' AND ref=r.stamp) "
+    "AND EXISTS(SELECT 1 FROM decisions WHERE action='restore_disconnect' AND ref=r.sid) "
+    "AND NOT EXISTS(SELECT 1 FROM decisions WHERE action='revoke' AND ref=r.sid))) "
+)
 
 KINDS = {"diary": "message", "library": "claim", "contacts": "profile", "self": "claim", "plan": "goal"}
 WRITES = {
@@ -148,7 +158,7 @@ def _save_policy(db):
     """
     mode,revision=_mode(db)
     owner,=db.execute("SELECT id FROM persona").fetchone()
-    access, = db.execute("SELECT COALESCE(MAX(seq),0) FROM decisions WHERE action='revoke'").fetchone()
+    access, = db.execute("SELECT COALESCE(MAX(seq),0) FROM decisions WHERE action IN ('revoke','restore_disconnect')").fetchone()
     return dict(persona=owner, mode=mode, revision=revision, settings=_settings(db)[2], access=access)
 
 
@@ -166,22 +176,6 @@ def _save_id(channel,body):
         return ("desk.review." if correcting else "organize.")+review[:32]
     check(channel in ("task","contact") and key(body.get("token")) and len(body["token"])<=60,"arguments")
     return "desk."+body["token"]
-
-
-def _settings(db):
-    """功能名：读取实例开关。适用条件：已打开实例目录。
-    子功能：未设置过的兼容旧试用包使用初始值。不可解析的设置拒绝使用。
-    不适用条件：不影响旧个人库。
-    """
-    row = db.execute("SELECT ref FROM decisions WHERE action='configure' ORDER BY seq DESC LIMIT 1").fetchone()
-    if row is None:
-        return False, tuple(builtins("related").readers), 0
-    value = loads(row[0])
-    check(isinstance(value, dict) and type(value.get("paused")) is bool and type(value.get("enabled")) is list
-          and type(value.get("version")) is int and value["version"] > 0, "integrity")
-    names = tuple(value["enabled"])
-    builtins("related").subset(names)
-    return value["paused"], names, value["version"]
 
 
 def _prepare(engine, who, action, data, now, rid=None, *, current: str | None = None, collaborate=False):
@@ -305,6 +299,8 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None, approv
     view = engine.snapshot(Horizon(now, now))
     assigned = routes(engine.store, engine.store.read())
     directory = Directory(view, assigned, who, book)
+    if action == "remember" and data.get("part") != "matter":
+        directory.selection = approval
     part = data.get("part")
     op=data.get("operation")
     if action=="update_memory" and op in work_revision.OPERATIONS:
@@ -625,6 +621,8 @@ def _directory(engine, handle, params):
 
 
 class Persona:
+    backup_signals = staticmethod(heat_actions.backup_signals)
+
     def __init__(self, store):
         """功能名：装配单人格读写入口。适用条件：已初始化的实例。
         子功能：复用工作台 Engine 和部件，先对账中断的提交。不适用条件：不暴露本机裁决给模型。
@@ -634,6 +632,7 @@ class Persona:
         self._contact_worker = None
         self._contact_priority = ""
         self._contact_failed = False
+        self.context_delayed = False
         self._home_count = None
         self.engine = Engine(store, store.scope, builtins("related", _whole_words=True))
         with store.lock:
@@ -680,6 +679,7 @@ class Persona:
         """
         check(mode in ("ask", "full") and type(expected) is int, "mode")
         with catalog(self.store, write=True) as db:
+            check(not _settings(db)[0], "paused")
             _, rev = _mode(db)
             check(rev == expected, "stale_settings")
             db.execute("UPDATE persona SET mode=?,revision=revision+1", (mode,))
@@ -700,12 +700,28 @@ class Persona:
         check(type(paused) is bool, "paused")
         builtins("related").subset(enabled)
         with catalog(self.store, write=True) as db:
-            check(version == _settings(db)[2], "stale_settings")
+            previous, names, prior = _settings(db)
+            check(version == prior, "stale_settings")
+            check(not previous or not paused and tuple(enabled) == names, "paused")
             _audit(db, "configure", canonical(dict(paused=paused, enabled=enabled, version=version+1)))
-        self._update_context()
+        self._notify_context()
         if not paused and "contacts" in enabled:
             portrait_index.schedule(self)
         return version+1
+
+    def _notify_context(self):
+        """功能名：独立通知受管助手。适用条件：人格或开关已提交。
+        子功能：只重试发送一次，仍失败时留给用户明确提示。不适用条件：不重放设置、授权或审批。
+        """
+        self.context_delayed = True
+        for _ in range(2):
+            try:
+                if self._update_context():
+                    self.context_delayed = False
+                    break
+            except _SUBMISSION_ERRORS:
+                continue
+        return not self.context_delayed
 
     def _update_context(self):
         """功能名：通知受管助手刷新。适用条件：持有人改变人格或调整记忆开关。
@@ -884,7 +900,7 @@ class Persona:
             self._sync()
             view,allowed=self._references()
             result=profiles.local(self.store,command,data,lambda refs: set(refs)<=allowed)
-            if command=="profile_confirm" and not self._update_context():
+            if command=="profile_confirm" and not self._notify_context():
                 result["refresh"]="人格已确认。Codex 暂未刷新，请重新打开 Codex 后开始新聊天。"
             for row in result.get("proposals",[]):
                 row["evidence"]=[dict(id=i,title=view.live[i].title,content=view.live[i].body)
@@ -925,7 +941,8 @@ class Persona:
             return search, display
 
         return recall(self.engine, handle, project=project, filtered=bool(filters),lens=lens,
-                      common_only=common_only, **args)
+                      common_only=common_only, automatic=automatic, session_evidence=session_evidence,
+                      perspective=portrait_voices.perspective, **args)
 
     def _explicit_read(self, handle, data, prior):
         """功能名：对明确要求的多项资料核对缺口。适用条件：普通正文，不改变聊天、事项、作者和阅读范围。
@@ -1080,7 +1097,7 @@ class Persona:
             self._scene_signals.pop(source, None)
         return result
 
-    def agent(self, tool: str, args: dict, *, source: HostChat | None = None, prior=None) -> dict:
+    def agent(self, tool: str, args: dict, *, source: HostChat | None = None, prior=None, operation=None) -> dict:
         """功能名：分派 AI 工具。适用条件：标准 MCP 已解析参数。
         子功能：分离身份与检索，持锁读取实时开关，所有变更先固化草稿，再决定是否直接提交。
         不适用条件：禁止模型自批、读待办、切换模式或自行指定归属工作。
@@ -1100,7 +1117,7 @@ class Persona:
                 check(type(scene) is str and 0 < len(scene.strip()) <= 320, "arguments")
             if source is None:
                 unbound(self.store, args.get("conversation"))
-                result=self._dispatch(tool, args)
+                result=self._checked(tool, args, operation)
                 if tool=="memory_status" and args.get("conversation") and not result.get("paused"):
                     with catalog(self.store) as db:
                         who=resolve(db,args["conversation"])
@@ -1119,7 +1136,7 @@ class Persona:
                                   + "职责按本轮场景调整，聊天归属、人格和权限不变。不要用身份称谓代替审批。"))
             if tool in WRITES and source in self._scene_signals:
                 self._work_scene(who.sid, source, save=True)
-            result=self._dispatch(tool, dict(args, conversation=handle), prior=prior)
+            result=self._checked(tool, dict(args, conversation=handle), operation, prior=prior)
             if tool=="memory_status":
                 ctx=self.context(contact_report=(result,args,who))
                 result["persona_version"]=ctx["version"]
@@ -1139,10 +1156,12 @@ class Persona:
         target=result.get("receipt",result)
         if not summary and (target.get("status") not in ("saved","pending") or not target.get("id")):
             return result
-        paused,names,_=self.settings()
-        if paused or "contacts" not in names:
-            return result
         try:
+            paused,names,_=self.settings()
+            if paused or "contacts" not in names:
+                return result
+            if not summary and "participants" in data and "receipt" not in result:
+                target["participant_review"] = portrait_changes.review_hints(data)
             if not summary and "receipt" not in result and not portrait_changes.direct_preview(data):
                 return result
             if not summary and target["status"]=="pending":
@@ -1180,7 +1199,7 @@ class Persona:
             if summary:
                 result["contacts"]=dict(retry=True,hint="暂时无法核对联系人进度。原件不受影响。")
             elif target["status"] == "pending":
-                target["organization"]=dict(status="pending",hint="仍待批准，暂时无法预览联系人。")
+                target["organization"]=dict(status="pending",retry=True,hint="仍待批准，暂时无法预览联系人。")
             else:
                 target["organization"]=dict(status="retry",retry=True,hint="原件已保存。整理暂未完成，请稍后查联系人，无需重复保存。")
         return result
@@ -1197,7 +1216,26 @@ class Persona:
             portrait_index.schedule(self,data.get("query",""))
         return result
 
-    def _dispatch(self, tool, args, *, prior=None):
+    def _checked(self, tool, args, operation, *, prior=None):
+        """功能名：交付提交回执。适用条件：当前请求已通过来源和暂停检查。
+        子功能：未能交付时保留按原申请核对的标记。不适用条件：不能把确认标记当作审批或持久化正文。
+        """
+        attempt = submissions.Attempt(operation)
+        result = self._dispatch(tool, args, attempt, prior=prior)
+        attempt.describe(result)
+        if (attempt.marker and result.get("id") and result.get("status") != "unknown"
+                and not result.get("organization", {}).get("retry") and not result.get("verify")):
+            try:
+                with catalog(self.store, write=True) as db:
+                    last = db.execute("SELECT ref FROM decisions WHERE action=? ORDER BY seq DESC LIMIT 1",
+                                      (attempt.marker,)).fetchone()
+                    if last and last[0] == attempt.number:
+                        _audit(db, attempt.marker, "")
+            except _SUBMISSION_ERRORS:
+                result["hint"] = "请保留本次回执。核对记录暂未更新，无需重新提交。"
+        return result
+
+    def _dispatch(self, tool, args, attempt, *, prior=None):
         """功能名：执行一次请求。适用条件：已同步持久开关并持有文件锁。
         子功能：区分新开与恢复，按会话去重，单独取消待批。不适用条件：不允许同号替换载荷或用任务改绑。
         """
@@ -1226,6 +1264,9 @@ class Persona:
                 who=resolve(db,handle)
                 check(not contains_handle(db,canonical(data),current=handle),"private_value")
             _,allowed=self._references(who)
+            if attempt.supplied:
+                data.setdefault("request_id", attempt.supplied)
+                attempt.number = data["request_id"]
             return profiles.propose(self.store,who,data,lambda refs:set(refs)<=allowed)
         if tool == "recall":
             if "kind" in data:
@@ -1250,22 +1291,24 @@ class Persona:
             with catalog(self.store) as db:
                 who = resolve(db, handle)
                 mode, revision = _mode(db)
-                if request:
-                    nonce = digest([who.sid, request])
-                    signature = digest([tool, data, who.job])
-                    replay = db.execute("SELECT ref FROM decisions WHERE action=?", ("retry."+nonce,)).fetchone()
-                    if replay:
-                        previous = loads(replay[0])
-                        check(previous["signature"] == signature, "request_conflict")
-                        previous["rid"] = drafts.current(db, previous["rid"], who)
-                        row = db.execute("SELECT state,stamp FROM requests WHERE id=? AND sid=? AND job=?",
-                                         (previous["rid"], who.sid,who.job)).fetchone()
-                        check(row and row[0] in ("pending", "saved", "rejected", "cancelled"), "integrity")
-                        if tool=="remember" and row[0] in ("saved","pending"):
-                            versions=drafts.history(db,previous["rid"],row[1],include=True)
-                            if versions:
-                                data=versions[-1]["data"]
-                        return self._contact_result(self._receipt(previous["rid"], row[0], data),data,who)
+                signature = digest([tool, data, who.job])
+                nonce = attempt.begin(db, who.sid, signature, request)
+                request = attempt.number
+                replay = db.execute("SELECT ref FROM decisions WHERE action=?", ("retry."+nonce,)).fetchone()
+                if attempt.recovered:
+                    check(replay, "integrity")
+                if replay:
+                    previous = loads(replay[0])
+                    check(previous["signature"] == signature, "request_conflict")
+                    previous["rid"] = drafts.current(db, previous["rid"], who)
+                    row = db.execute("SELECT state,stamp FROM requests WHERE id=? AND sid=? AND job=?",
+                                     (previous["rid"], who.sid,who.job)).fetchone()
+                    check(row and row[0] in ("pending", "saved", "rejected", "cancelled"), "integrity")
+                    if tool=="remember" and row[0] in ("saved","pending"):
+                        versions=drafts.history(db,previous["rid"],row[1],include=True)
+                        if versions:
+                            data=versions[-1]["data"]
+                    return self._contact_result(self._receipt(previous["rid"], row[0], data),data,who)
             if tool=="update_memory" and data.get("operation")=="progress":
                 with catalog(self.store) as db:
                     folded=task_drafts.pending(db,who,data,mode)
@@ -1309,8 +1352,9 @@ class Persona:
                             state, actor, now.isoformat(), digest([rid, draft]), revision))
                 if actor:
                     _stage(db,rid,who,book,changes,data,actor,now)
-                if request:
-                    _audit(db, "retry."+nonce, canonical(dict(rid=rid, signature=signature)))
+                _audit(db, "retry."+nonce, canonical(dict(rid=rid, signature=signature)))
+                if attempt.marker:
+                    _audit(db, attempt.marker, request)
             try:
                 if actor and changes:
                     self._publish(rid, changes, head, now)
@@ -1318,11 +1362,12 @@ class Persona:
             except Rejected:
                 raise
             except _SUBMISSION_ERRORS:
-                if not request:
-                    raise
                 receipt = self._interrupted_receipt(rid, digest([rid, draft]), single=True)
                 if receipt is None:
                     raise
+                if attempt.marker:
+                    receipt["verify"] = True
+                    receipt.setdefault("hint", "已核对本次申请。请保留回执，无需重新提交。")
                 return receipt
             if book.choices:
                 result.update(choices=book.choices,hint="有同名事项。这份申请尚未保存，持有人可在待我批准中点选。")
@@ -1498,6 +1543,7 @@ class Persona:
         with self.store.lock:
             self._reconcile()
             with catalog(self.store, write=True) as db:
+                check(not _settings(db)[0], "paused")
                 row = db.execute("SELECT state,stamp,sid,job,action,draft,created FROM requests WHERE id=?", (rid,)).fetchone()
                 check(row and row[1] == stamp, "stale_snapshot")
                 state, _, sid, job, action, draft, created = row
@@ -1507,8 +1553,8 @@ class Persona:
                     db.execute("UPDATE requests SET state='rejected',actor='human',draft=NULL WHERE id=?", (rid,))
                     _audit(db, "reject", rid)
                     return dict(id=rid, status="rejected")
-                current = db.execute("SELECT j.name,c.reason FROM jobs j JOIN conversations c ON j.id=c.job "
-                                     "WHERE c.id=? AND j.id=?", (sid, job)).fetchone()
+                current = db.execute("SELECT j.name,c.reason FROM requests r JOIN jobs j ON j.id=r.job "
+                                     "JOIN conversations c ON" + _REVIEW_JOIN + "WHERE r.id=?", (rid,)).fetchone()
                 check(current, "stale_snapshot")
                 history = drafts.history(db,rid,stamp) if "_previous" in loads(draft) else []
                 check("_previous" not in loads(draft) or history,"integrity")
@@ -1544,8 +1590,7 @@ class Persona:
                 check(not book.receipt.get("reused") or context is not None and choice,"stale_snapshot")
             elif book.choices:
                 check(choice and choice in [x["id"] for x in book.choices],"matter_ambiguous")
-                data["matter"]=choice
-                _,_,changes,head,book=_package(self.engine,who,action,data,now,rid)
+                _,_,changes,head,book=_package(self.engine,who,action,data,now,rid,approval=choice)
                 check(not book.choices,"matter_ambiguous")
             else:
                 check(choice is None,"stale_snapshot")
@@ -1619,6 +1664,15 @@ class Persona:
         return work_people.ContactRows(index,book)
 
     def contact_count(self, view) -> int | None:
+        """功能名：单独核对附加统计。适用条件：人类工作台已经核验当前范围。
+        子功能：任一统计步骤异常显示暂不可用。不适用条件：不可用并不表示联系人为空。
+        """
+        try:
+            return self._count_profiles(view)
+        except portrait_index.FAILURES:
+            return None
+
+    def _count_profiles(self, view) -> int | None:
         """功能名：按本机当前范围统计档案。适用条件：工作台当前页且联系人已启用。
         子功能：从同一快照计算档案数，省去条目、关系与详情展开，整理失败留空。不适用条件：不供会话复用或据此判权。
         """
@@ -1917,6 +1971,9 @@ class Persona:
         子功能：分派开关、待批查询、审批、会话停用、身份修正和本机助手接入。不适用条件：不接受任意方法、路径或启动命令。
         """
         check(type(data) is dict, "arguments")
+        if (command not in ("profile", "dashboard", "pending", "draft_history")
+                and not (command == "assistant" and data.get("action") in ("status", "disconnect"))):
+            check(not self.settings()[0], "paused")
         if command in ("profile","profile_preview","profile_confirm","profile_decline"):
             return self._profile(command,data)
         if command=="draft_history" and set(data)=={"id"} and key(data["id"]):
@@ -1990,11 +2047,33 @@ class Persona:
             return {"status": "corrected"}
         if command == "assistant":
             root=self.store.path.parent
+            if data.get("action") in ("connect", "repair", "switch", "check", "associate"):
+                # 旧窗口不能在迁移冻结、目录移交或回退后重新接入。
+                with self.store.lock:
+                    from .adapters.persona_registry import bind
+                    bind(self.store, track=False)
             if data.get("action") in ("associate", "silence"):
                 from .adapters import codex_approval
                 return codex_approval.request(root, data)
-            from .adapters.repair import feedback
+            from .adapters.repair import feedback, check_current, ERRORS
+            repair_note = None
+            if data.get("action") == "check":
+                check(set(data) == {"host", "action"} and data["host"] in ("dsh", "codex"), "arguments")
+                check(not self.settings()[0], "paused")
+                try:
+                    if check_current(root, data["host"]):
+                        repair_note = "restored"
+                except ERRORS:
+                    repair_note = "recheck"
+                data = dict(data, action="status")
             result=setup(root, data, recheck=feedback)
+            if repair_note:
+                result["repair_note"] = repair_note
+            for item in result.get("choices", [result]):
+                seen = item.pop("seen_version", None)
+                if item.get("phase") in ("answered", "listed") and seen != self.profile_version():
+                    item["phase"] = "restart"
+                    item.pop("responded", None)
             if data.get("host")=="codex" and data.get("action")!="status" and result["state"] in ("ready","available"):
                 with catalog(self.store,write=True) as db:
                     _audit(db,"codex_link",codex_key(root) if result["state"]=="ready" else "")
@@ -2017,7 +2096,7 @@ class Persona:
                 if since is None:
                     return dict(count=db.execute("SELECT COUNT(*) FROM requests WHERE state='pending'").fetchone()[0])
                 entries = db.execute(
-                    "SELECT r.id,r.stamp,NOT EXISTS(SELECT 1 FROM conversations c WHERE c.id=r.sid AND c.job=r.job),"
+                    "SELECT r.id,r.stamp,NOT EXISTS(SELECT 1 FROM conversations c WHERE" + _REVIEW_JOIN + "),"
                     "CASE WHEN instr(r.draft,'\"_guard\"')>0 OR instr(r.draft,'\"operation\"')>0 "
                     "OR instr(r.draft,'\"part\":\"matter\"')>0 OR instr(r.draft,'\"matter\":')>0 "
                     "OR instr(r.draft,'\"basis\":')>0 OR instr(r.draft,'\"person\":')>0 "
@@ -2049,7 +2128,7 @@ class Persona:
         with catalog(self.store) as db:
             rows = db.execute("SELECT r.id,r.stamp,j.name,r.area,r.action,r.draft,r.sid,r.job,c.reason,r.created "
                               "FROM requests r JOIN jobs j ON j.id=r.job "
-                              "LEFT JOIN conversations c ON c.id=r.sid AND c.job=r.job "
+                              "LEFT JOIN conversations c ON" + _REVIEW_JOIN +
                               "WHERE state='pending' AND (? IS NULL OR r.id=?) ORDER BY r.created,r.rowid", (only,only)).fetchall()
             histories={rid:drafts.history(db,rid,stamp,include=True) for rid,stamp,*_ in rows}
         pending = []

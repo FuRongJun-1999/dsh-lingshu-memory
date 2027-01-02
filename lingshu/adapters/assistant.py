@@ -120,6 +120,9 @@ def _save(path, old, new, host, *, retiring=None, restoring=False):
     """功能名：保存已校验的助手设置。适用条件：持有本进程的编辑锁。
     子功能：替换前复核快照与组合冲突，替换后回读。不适用条件：不重试覆盖其他编辑者的变化。
     """
+    from .persona_binding import read as binding_of
+    expected = binding_of(path, host)
+
     def verify(stage, _):
         """功能名：核对提交前快照。适用条件：临时文件即将替换原件。
         子功能：发现变动时终止替换。不适用条件：不合并并发编辑。
@@ -130,7 +133,7 @@ def _save(path, old, new, host, *, retiring=None, restoring=False):
                 if new and inspect(host, new).entry:
                     from .dsh_home import verify_target
                     verify_target(path, _read)
-            if _read(path) != old:
+            if _read(path) != old or binding_of(path, host) != expected:
                 raise FileExistsError("changed")
 
     if new is None:
@@ -144,7 +147,7 @@ def _save(path, old, new, host, *, retiring=None, restoring=False):
         raise FileExistsError("changed")
 
 
-def save_connection(path, old, new, host):
+def save_connection(path, old, new, host, *, retiring=None, restoring=False):
     """功能名：只提交复核成功的助手设置。适用条件：已持有同组写锁，绑定保护已就绪。
     子功能：复核设置、绑定、插件开关，失败时只恢复本次写入且仍未变化的内容。
     不适用条件：不恢复外部编辑或将回退不完整当作已连接。
@@ -154,15 +157,22 @@ def save_connection(path, old, new, host):
 
     binding = read(path, host)
     try:
-        _save(path, old, new, host)
+        if retiring or restoring:
+            _save(path, old, new, host, retiring=retiring, restoring=restoring)
+        else:
+            _save(path, old, new, host)
         if _read(path) != new or binding != read(path, host):
             raise FileExistsError("changed")
-        if host == "dsh":
-            _profiles(path.parent)
+        if host == "dsh" and not restoring:
+            _profiles(path.parent, retiring=retiring)
             if new and inspect(host, new).entry is not None:
                 verify_target(path, _read)
+            elif retiring is not None:
+                _retiring_sides(path, retiring, verify_only=True)
+        if _read(path) != new or binding != read(path, host):
+            raise FileExistsError("changed")
     except (OSError, ValueError, RuntimeError, RecursionError):
-        if old != new and _read(path) == new:
+        if not restoring and old != new and _read(path) == new:
             _save(path, new, old, host, restoring=True)
         raise
 
@@ -278,7 +288,7 @@ def refresh_codex(root,key):
             return False
         entry=dict(doc.entry,args=args[:-3]+["--context-version",secrets.token_hex(12)]+args[-3:])
         with _locked(path):
-            _save(path,old,_verified(doc,entry,"codex"),"codex")
+            save_connection(path,old,_verified(doc,entry,"codex"),"codex")
         return True
     except (OSError,Rejected,RuntimeError,ValueError,RecursionError):
         return False
@@ -341,16 +351,27 @@ def _apply(path, host, action, stamp, root, entry, *, recheck=None):
                 return {"state": "conflict", "recovery": recovery}
             if (host == "dsh" and path.parent.name == ".lingshu-plugin"
                     and action != "switch" and not recovery):
-                state = "ready"
+                old_program = Path(doc.entry["command"])
+                if (old_program.is_absolute() and not old_program.anchor.startswith(("//", "\\\\"))
+                        and ".." not in old_program.parts and old_program.is_file()):
+                    state = "ready"
         if action in ("connect", "status"):
-            if action == "connect" and state == "ready":
-                assistant_targets.track(root, host, path)
             result = dict(state=state, stamp=token)
             if state == "moved" and recovery == "choose":
                 result["recovery"] = "choose"
             if state == "ready":
                 from .persona_status import LinkState
-                if LinkState(root, host, path).responded():
+                from . import persona_binding
+                if not persona_binding.matches(path, host, root):
+                    return {"state": "conflict"}
+                if action == "connect":
+                    assistant_targets.track(root, host, path)
+                link = LinkState(root, host, path)
+                phase = link.status()
+                if phase:
+                    result["phase"] = phase
+                    result["seen_version"] = link.read().get("delivered_version")
+                if phase == "answered":
                     result["responded"] = True
             if doc.approval and state == "ready":
                 result["association"] = True
@@ -439,12 +460,35 @@ def _repair(default, path, stamp, root, entry):
             save_connection(path, old, new, "dsh")
         try:
             save_connection(default, before, source.base, "dsh")
-        except (OSError, ValueError, RecursionError):
-            if new != old and _read(default) != source.base:
-                _save(path, new, old, "dsh")
+            check(_read(path) == new, "stale_snapshot")
+        except (OSError, ValueError, RuntimeError, RecursionError):
+            if _read(default) == source.base:
+                save_connection(default, source.base, before, "dsh")
+            if new != old and _read(path) == new:
+                save_connection(path, new, old, "dsh")
             raise
     assistant_targets.track(root, "dsh", default, forget=True)
     return {"state": "ready"}
+
+
+def _retiring_sides(path, root, *, verify_only):
+    """功能名：清点直连遮住的插件。适用条件：回退已冻结实例时持有整组编辑锁或只做复核。
+    子功能：只摘除同一实例的完整受管段，其他人格保留。不适用条件：不采用插件当前启停作为归属依据。
+    """
+    from . import dsh_home, persona_binding
+
+    if path.parent.name == dsh_home.LOCAL:
+        return
+    for side in sorted(dsh_home.layers(path)):
+        if side.parent.name != dsh_home.LOCAL:
+            continue
+        raw = _read(side)
+        doc = inspect("dsh", raw)
+        if not doc.entry or not _same_instance(doc.entry, root, tracked=True):
+            continue
+        check(not verify_only and doc.managed, "selection")
+        with persona_binding.retiring(side, "dsh"):
+            save_connection(side, raw, doc.base, "dsh", retiring=root)
 
 
 def _detach(root: Path, path: Path, host: str, identity: list[int] | None, *, verify_only: bool) -> str:
@@ -455,6 +499,12 @@ def _detach(root: Path, path: Path, host: str, identity: list[int] | None, *, ve
     assistant_targets.verify(path, identity, root)
     if host == "dsh":
         _profiles(path.parent, retiring=root)
+        if verify_only:
+            _retiring_sides(path, root, verify_only=True)
+        elif path.parent.is_dir():
+            with locked_paths(path):
+                assistant_targets.verify(path, identity, root)
+                _retiring_sides(path, root, verify_only=False)
     old = _read(path)
     if not old:
         return "absent"
@@ -469,7 +519,9 @@ def _detach(root: Path, path: Path, host: str, identity: list[int] | None, *, ve
         assistant_targets.verify(path, identity, root)
         if _read(path) != old or not _same_instance(doc.entry, root):
             return "changed"
-        _save(path, old, doc.base, host, retiring=root)
+        from . import persona_binding
+        with persona_binding.retiring(path, host):
+            save_connection(path, old, doc.base, host, retiring=root)
         if _read(path) != doc.base:
             return "changed"
     return "removed"

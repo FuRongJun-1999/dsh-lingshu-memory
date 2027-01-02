@@ -7,6 +7,7 @@ from datetime import date, timedelta
 import re
 
 from ..kernel.ledger import digest
+from . import portrait_duties, portrait_voices
 from .portrait_names import KIN, SOCIAL, DROP, SPECULATION, positions, supported_role, find_names
 from .portrait_statements import (
     UNCLEAR, HEARSAY, BLOCKED, ANONYMOUS, SWITCH, attributed, affirmative, progress, origin,
@@ -244,7 +245,9 @@ def pieces(paper):
     for part in parts:
         for text in re.split(r"(?<=[，,])", part):
             if (dated and not dated[-1].rstrip().endswith(("。", "；", "！"))
-                    and (DATES.search(text) or DATES.search(dated[-1]))
+                    and (DATES.search(re.split(r"[。；！!\n]", text, 1)[0])
+                         or DATES.search(re.split(r"[。；！!\n]", dated[-1])[-1]))
+                    and not portrait_voices.SPEECH.search(dated[-1].strip())
                     and positions(text, paper.participants)
                     and positions(dated[-1], paper.participants)
                     and not re.search(r"、|一起|一同|共同|讨论", dated[-1])):
@@ -260,12 +263,17 @@ def pieces(paper):
         for i, sentence in enumerate(re.split(r"(?<=[。；;！!\n])", part)):
             if not sentence.strip():
                 continue
+            clarification = re.match(r"^(?:这里的|上文的|刚才的)?[“「]?[他她][”」]?(?:指的是|是指|指|就是)", sentence.strip())
+            if clarification and clauses and portrait_voices.AMBIGUOUS.search(clauses[-1]):
+                clauses[-1] += sentence
+                continue
             if (
                 i
                 and clauses
                 and not find_names(sentence)
                 and not positions(sentence, paper.participants)
                 and not ANONYMOUS.match(SWITCH.sub('', sentence.strip()))
+                and not portrait_voices.switch_subject(sentence.strip())
                 and not DROP.search(sentence)
             ):
                 clauses[-1] += sentence
@@ -273,7 +281,7 @@ def pieces(paper):
                 clauses.append(sentence)
     ids = set(paper.participants.values())
     for num, line in enumerate(clauses):
-        if not line.strip() or DROP.search(line):
+        if not line.strip() or DROP.search(line) or portrait_voices.switch_subject(line.strip()) and not positions(line, paper.participants):
             continue
         present = {m.name: paper.participants[m.name] for m in positions(line, paper.participants)}
         if (
@@ -298,7 +306,8 @@ def perspective(line, names, person):
         if part:
             relevant.append(part)
         action = ACTIONS.search(tail)
-        if action and affirmative(tail, action) and not (UNCLEAR.search(context) or HEARSAY.search(context)):
+        if (action and affirmative(tail, action) and not portrait_duties.condition(context)
+                and not (UNCLEAR.search(context) or HEARSAY.search(context))):
             roles.append(action[0])
     return "，".join(dict.fromkeys(relevant)), "、".join(dict.fromkeys(roles))
 
@@ -418,6 +427,8 @@ def edges(line, names):
                 yield a, b, end[1].removesuffix("关系"), True, True
             elif rel := PAIR.match(after):
                 yield a, b, rel[1], True, False
+            elif mutual := re.fullmatch(r"(?:双方|两人|都|共同|彼此|互相|相互){1,3}(?:确认|承认|认可|互认)(?:对方|彼此)?(?:是|为)?(好朋友|朋友|好友|挚友|闺蜜|情侣|恋人)", after):
+                yield a, b, mutual[1], True, False
             elif JOINT.search(after):
                 yield a, b, "协作", True, False
         elif middle in ("称", "承认", "说", "表示", "声称") and (
@@ -434,6 +445,7 @@ def _item(index, paper, num, kind, text, day, raw, expand, *, context=None):
     code = "piece." + digest([paper.root, num, kind, text])[:32]
     src = index.people.source(source.id, code == expand)
     k, label = origin(context or text, source)
+    voice = portrait_voices.channel(context or text) if k in ("third_party", "self_report") else None
     doubt = bool(UNCLEAR.search(context or text))
     if doubt:
         label += " · 存疑"
@@ -451,6 +463,7 @@ def _item(index, paper, num, kind, text, day, raw, expand, *, context=None):
         statement=text[:512],
         origin=k,
         origin_label=label,
+        **({"reported_by": voice[1]} if voice else {}),
         verified=False,
         topic=source.title,
         editions=[],
@@ -547,7 +560,8 @@ def timeline(index, *, expand=None):
                 )
             )
     # 允许事后补记较早发生的事件。相同日期仍按原始记载顺序，不以姓名推算时间。
-    for _, paper, num, line, names, day, raw in sorted(dated, key=lambda x: x[0]):
+    dated.sort(key=lambda x: x[0])
+    for _, paper, num, line, names, day, raw in dated:
         members = sorted(set(names.values()) & index.cards.keys())
         if not members:
             continue
@@ -592,9 +606,15 @@ def timeline(index, *, expand=None):
                 state=status,
                 stages=steps,
                 commitment=(status == "已约定" or paper.note.kind in ("agreement", "promise", "goal"))
+                and item["origin"] not in ("third_party", "inference")
                 and not (BLOCKED.search(final) or UNCLEAR.search(final) or HEARSAY.search(final))
                 and status not in ("已取消", "已完成"),
             )
+            duty = portrait_duties.condition(described)
+            if duty and not role:
+                item.update(duty_state=duty, role="原文提及", historical=duty == "过去")
+                if not re.search("答应|约定|承诺", described):
+                    item["commitment"] = False
             if shared:
                 item["joint_excerpt"] = shared[:240]
             if paper.note.kind == "goal":
@@ -610,7 +630,7 @@ def timeline(index, *, expand=None):
                     )
             if (
                 item["origin"] not in ("inference", "user", "third_party")
-                or item["commitment"]
+                or item["commitment"] or (item["origin"] == "third_party" and item.get("reported_by"))
             ):
                 output[k].append(item)
             for sample, context, _ in fragments:
@@ -618,7 +638,7 @@ def timeline(index, *, expand=None):
                     continue
                 matches = [
                     topic for topic, pattern in TOPICS if re.search(pattern, sample)
-                    and not (topic == "身份与分工" and BLOCKED.search(sample))
+                    and not (topic == "身份与分工" and (BLOCKED.search(sample) or portrait_duties.condition(context)))
                 ]
                 if not matches and origin(context, paper.note)[0] in (
                     "inference",
@@ -646,18 +666,19 @@ def timeline(index, *, expand=None):
                 continue
             from .portrait_safety import relation_key
 
-            slot = relation_key(left, right, label, symmetric, matter)
+            from .portrait_links import original_matter
+            scope = original_matter(index.d, paper.note.id)
+            slot = relation_key(left, right, label, symmetric, scope)
             if closed:
                 # 归一后的合作仍按方向、双方与事项分开，未命中时只保留原话。
-                if not active.get(slot) or len(active[slot]) != 1 or not any(
-                    source["matter"] == matter for source in active[slot][0]["sources"]
-                ):
+                if not active.get(slot) or len(active[slot]) != 1:
                     continue
                 for rel in active.pop(slot):
                     if all(source["id"] != paper.note.id for source in rel["sources"]):
                         rel["sources"].append(index.people.source(paper.note.id, rel["id"] == expand))
                     rel.update(
                         ended=day or paper.note.occurred.isoformat(),
+                        end_documented=not bool(day),
                         end_label=raw,
                         end_source=paper.note.id,
                     )
@@ -678,6 +699,7 @@ def timeline(index, *, expand=None):
                 left=left,
                 right=right,
                 label=label,
+                relation_matter=scope,
                 symmetric=symmetric,
                 place=place_name,
                 left_label=index.cards[left].name,
@@ -692,8 +714,10 @@ def timeline(index, *, expand=None):
             output[left].append(rel)
             if right not in SELF:
                 output[right].append(rel)
+    portrait_duties.reassigned(output, dated, index)
     for entries in output.values():
         entries.sort(key=sort_key, reverse=True)
+        portrait_voices.claims(entries)
         latest = {}
         for r in entries:
             if r["kind"] != "person_info" or r["origin"] != "observed":

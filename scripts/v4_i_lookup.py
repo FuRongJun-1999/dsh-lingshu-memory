@@ -16,7 +16,8 @@ def literal(c):
         assert row["id"] == note["id"] and row["content"] == text
         if query == title:
             assert "contact" not in row and row["reference_only"] and "原话" in row["contact_notice"]
-    assert not c.read(query="给刘佳准备什么生日礼物？")["items"]
+    reference = c.one(query="给刘佳准备什么生日礼物？")
+    assert reference["reference_only"] and "contact" not in reference
     c.write("单位", "刘佳是我的同事。", matter="校园")
     ambiguous = c.read(query=title)
     assert ambiguous["ambiguous"] and len(ambiguous["contacts"]) == 2
@@ -72,9 +73,10 @@ def portions(c):
     for name, friend in (("何平", "同行者"), ("刘佳", "Cici"), ("林舟", "孙强")):
         c.write(name + "就餐", f"我的同学{name}和{friend}一起吃饭，{friend}喜欢摄影。")
         cue = f"给{name}买一份生日礼物。"
-        assert not c.read(query=cue)["items"] and not remind(c, cue)
+        assert all(r.get("reference_only") and "contact" not in r for r in c.read(query=cue)["items"])
+        assert not remind(c, cue)
     c.write("一件事", "请记住陈红和陈云。陈红和陈云一起吃饭时陈云说喜欢摄影。")
-    assert not c.read(query="给陈红准备礼物。")["items"]
+    assert all(r.get("reference_only") and "contact" not in r for r in c.read(query="给陈红准备礼物。")["items"])
     assert not remind(c, "给陈红准备礼物。")
     assert "摄影" in str(remind(c, "给陈云准备礼物。"))
     print("I3.17 per-person excerpts in both orders, shared preference, full boundaries and unnamed companion")

@@ -14,9 +14,9 @@ from .instance_data import CONTACT_RANGES
 from .persona_read import routes
 from .revisions import Versions
 
-VERSION = "112.5"
+VERSION = "114.2"
 BATCH = 48
-FAILURES = (OSError, ValueError, RuntimeError, sqlite3.Error, LookupError, TypeError, OverflowError)
+FAILURES = (OSError, ValueError, RuntimeError, sqlite3.Error, LookupError, TypeError, AttributeError, ArithmeticError)
 
 
 def signature(n):

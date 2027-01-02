@@ -3,7 +3,7 @@ import { mountMatters } from './matters.js';
 import { mountTasks, states as taskStates } from './tasks.js';
 import { mountPeople } from './people.js';
 import { watchSources } from './conflicts.js';
-import { mountDirectory, backupChoices } from './directory.js';
+import { mountDirectory, monitorBackup } from './directory.js';
 import { mountProfile, profileHint } from './profile.js';
 import { personCodes, personLabel } from './person-labels.js';
 
@@ -15,7 +15,7 @@ export const personaPages = {
 export function mountPaused(root, request, active, load) {
   root.innerHTML = `<section class="paper config">
     <h1>记忆已暂停</h1>
-    <p>人格照常生效。AI 不会查阅、记录或联想记忆。之前已进入聊天的内容仍在，恢复后不会补做暂停期间的操作。</p>
+    <p>人格照常生效。AI 不会查阅、记录或联想记忆。暂停期间不能备份、导出、核验、恢复副本或迁移。之前已进入聊天的内容仍在。恢复记忆后，请自行重新发起操作。</p>
     <button class="btn primary" type="button" data-action="pause">恢复记忆</button>
     <h2>只读查看</h2>
     <div class="pr-buttons"><button type="button" class="btn" data-tab="records">已保存的记忆</button>
@@ -23,7 +23,6 @@ export function mountPaused(root, request, active, load) {
     <button type="button" class="btn" data-tab="pending">待我批准</button>
     <button type="button" class="btn" data-tab="profile">当前人格</button>
     <button type="button" class="btn" data-tab="list">其他工作台</button>
-    <button type="button" class="btn" data-tab="export">导出加密备份</button>
     <button type="button" class="btn" data-tab="links">断开助手</button></div>
     <form hidden><label>查找内容 <input type="search" maxlength="128" /></label> <button class="btn" type="submit">查找</button></form>
     <div data-paused-content aria-live="polite">选择上面的内容查看。恢复前不能编辑、批准或分享。</div></section>`;
@@ -40,22 +39,7 @@ export function mountPaused(root, request, active, load) {
     output.textContent='正在核对…';
     form.hidden = !['records','people','pending'].includes(tab);
     try {
-      if (tab === 'export') {
-        const list = await request('personas',{action:'list'});
-        if (!valid()) return;
-        output.innerHTML = backupChoices(list.items.find(row=>row.id===list.selected)?.name);
-        for (const button of output.querySelectorAll('[data-pm]')) {
-          button.onclick=async()=>{
-            if (!valid()) return;
-            try {
-              await request('personas',{action:button.dataset.pm});
-              if (valid()) output.textContent='请在本机灵枢窗口选择位置。工作库仍然暂停。';
-            } catch {
-              if (valid()) output.textContent='请在本机灵枢桌面程序中核对是否有未完成的导出。';
-            }
-          };
-        }
-      } else if (tab === 'links') {
+      if (tab === 'links') {
         output.innerHTML = '<div class="pr-assistants"><div data-assistant="dsh"></div><div data-assistant="codex"></div></div>';
         await bindAssistants(output, request, valid, 'paused');
       } else if (tab === 'list') {
@@ -90,7 +74,13 @@ export function mountPaused(root, request, active, load) {
       }
     } catch (error) {
       if (valid() && error.code==='stale_settings') await load();
-      else if (valid()) output.textContent='暂时无法查看，请重新点选。原有内容保留。';
+      else if (valid()) {
+        const reasons={paused:'记忆已暂停，只能查看。要继续操作，请先点「恢复记忆」。',
+          LOCK_BUSY:'正在写入，请稍后再点一次。原有资料保留。',
+          integrity:'未能核实资料。请保留原件，核对保存位置和备份。',
+          permission:'无法读取这个位置。请检查设备和文件权限。'};
+        output.textContent=reasons[error.code]||'暂时无法查看，请重新点选。原有内容保留。';
+      }
     }
   };
   form.onsubmit=e=>{e.preventDefault();show()};
@@ -764,8 +754,10 @@ export function watchApprovals({main, page, api, active, notice, load, fail, con
  * 子功能：先说明共享范围，分开呈现两款助手的状态。不适用条件：不默认授权全部助手。 */
 function assistantPanel() {
   return `<section class="pr-setup" aria-label="连接助手">
-    <h2>选择你用的助手</h2>
-    <p>点一下就能设置好。两个助手可以共用一份记忆。</p>
+    <h2>连接与运行状态</h2>
+    <p>选择你用的助手。两个助手可以共用一份记忆。</p>
+    <button type="button" class="btn" data-check-links>检查与修复</button>
+    <details><summary>检查哪些内容？</summary><p>核对当前人格和助手实际使用的入口。原程序找不到时，只接回已经授权的同一人格。换人格、下载程序或选择另一份程序前会先请你确认。重开助手后自动核对，不用发测试消息。</p></details>
     <div class="pr-assistants">${['dsh','codex'].map(host=>`<div data-assistant="${host}">
       <button type="button" class="btn primary" disabled>正在检查…</button>
       <small role="status"></small></div>`).join('')}</div>
@@ -778,11 +770,22 @@ function assistantPanel() {
 /** 功能名：处理本机接入按钮。适用条件：已选择工作台的当前实例。
  * 子功能：核对现状、安装、明确确认后切换或断开。不适用条件：不把落盘当成助手已在线。 */
 async function bindAssistants(root, request, active, manage) {
+  const checkLinks=root.querySelector('[data-check-links]'), checks=[];
+  if(checkLinks){
+    checkLinks.hidden=manage==='paused';
+    checkLinks.disabled=true;
+    checkLinks.onclick=async()=>{
+      checkLinks.disabled=true;
+      checkLinks.textContent='正在检查…';
+      try { for(const check of checks)if(active())await check(); }
+      finally { checkLinks.disabled=false;checkLinks.textContent='检查与修复'; }
+    };
+  }
   for (const box of root.querySelectorAll('[data-assistant]')) {
     let sequence=0;
     const host = box.dataset.assistant, name = host === 'dsh' ? 'DSH' : 'Codex';
     const messages = {
-      available: '', ready: host === 'dsh' ? '请彻底退出再重开 DSH。在新对话里查看灵枢工具，确认已接入。' : '现在打开 Codex。如果已打开，请退出后重新打开。',
+      available: '', ready: host === 'dsh' ? '等待 DSH 接回。请退出再重开 DSH，接入后这里会自动更新。' : '现在打开 Codex。如果已打开，请退出后重新打开。',
       existing: '已有相同连接，原设置已保留。',
       elsewhere: '已连接另一个人格。切换只影响之后打开的助手。',
       moved: '灵枢的位置变了，点一下更新连接。',
@@ -812,7 +815,7 @@ async function bindAssistants(root, request, active, manage) {
         if (['switch','disconnect','repair','associate','silence'].includes(action)) data.stamp = stamp;
         result = await request('assistant', data);
         if ((data.target && ['ready','available','existing'].includes(result.state)) ||
-            (host === 'dsh' && action !== 'status' && ['busy','changed'].includes(result.state))) {
+            (!['status','check'].includes(action) && ['busy','changed','conflict','unavailable'].includes(result.state))) {
           if(!active()||serial!==sequence||!box.isConnected)return;
           if (['busy','changed'].includes(result.state)) {
             for(const control of box.querySelectorAll('button'))control.textContent='连接刚有变化，正在重新检查…';
@@ -824,6 +827,18 @@ async function bindAssistants(root, request, active, manage) {
       box.replaceChildren();
       const waiting=new Set();
       const confirmed='已连接。已核对七个工具，助手已成功查询记忆状态。';
+      const phases={
+        answered:confirmed,
+        listed:'已连接。已核对七个工具，助手已接收当前人格的工具清单。尚未查询记忆状态。',
+        unknown:'已设置。有程序请求了工具清单，还未核实是否是 '+name+'。',
+        conflict:'已设置。请先到人格管理核对人格来源。',
+        restart:'已设置。人格或入口有变化，请重开助手确认。'
+      };
+      if(result.repair_note){
+        const hint=document.createElement('small');
+        hint.textContent=result.repair_note==='restored'?'已接回原人格的程序。请重开 '+name+'。':'连接发生变化，已重新核对。请查看下方状态。';
+        box.append(hint);
+      }
       const items = result.choices || [result];
       box.dataset.state = items[0].state;
       for (const item of items) {
@@ -848,7 +863,7 @@ async function bindAssistants(root, request, active, manage) {
           (state === 'repair' ? 'repair' : 'connect') : 'status';
         button.className = ready ? 'btn' : 'btn primary';
         button.disabled = ready && !remove;
-        button.textContent = (remove ? `断开 ${name}` : ready ? `✓ ${name} ${item.responded ? '已连接' : '已设置'}` :
+        button.textContent = (remove ? `断开 ${name}` : ready ? `✓ ${name} ${item.responded || item.phase==='listed' ? '已连接' : '已设置'}` :
           state === 'available' ? `连接 ${name}` : state === 'repair' ? '修复 DSH 连接' :
           item.recovery === 'choose' ? `${name} · 接回这个人格` :
           change ? `${state === 'moved' ? '更新' : '切换'} ${name} 连接` : `重新检查 ${name}`) + suffix;
@@ -856,9 +871,9 @@ async function bindAssistants(root, request, active, manage) {
           item.recovery ? '程序已恢复。原连接尚未核实，设置仍保留，请重新检查。' :
           action === 'disconnect' && target === item.target && state === 'available' ?
           '已断开。退出并重开助手后生效，记忆仍保留。' : item.alternative ?
-          '无法确认插件与当前程序同版。点「连接 DSH」直接接入，保留原插件和资料。旧资料不会自动导入。' : item.responded ? confirmed : (remove?'已设置。':'')+(messages[state] || '');
+          '无法确认插件与当前程序同版。点「连接 DSH」直接接入，保留原插件和资料。旧资料不会自动导入。' : phases[item.phase] || (remove?'已设置。':'')+(messages[state] || '');
         button.onclick = () => run(next, item);
-        if (state === 'ready' && !item.responded && manage!=='paused')waiting.add({item,button,note,suffix});
+        if (state === 'ready' && manage!=='paused')waiting.add({item,button,note,suffix});
         if (manage === 'paused' && !remove) {
           button.hidden = true;
           note.textContent = name + suffix + (state === 'available' ? ' 未连接' : ' 当前未发现可断开的连接');
@@ -913,20 +928,24 @@ async function bindAssistants(root, request, active, manage) {
             if(current&&['busy','unavailable'].includes(current.state))continue;
             if(current?.state!=='ready'||current.stamp!==row.item.stamp){
               row.note.textContent='连接已变化，请重新打开连接页核对。';
-            }else if(current.responded){
-              if(!manage)row.button.textContent='✓ '+name+' 已连接'+row.suffix;
-              row.note.textContent=confirmed;
-            }else continue;
-            waiting.delete(row);
+              waiting.delete(row);
+              row.button.disabled=true;
+            }else{
+              const connected=current.responded || current.phase==='listed';
+              if(!manage)row.button.textContent='✓ '+name+(connected?' 已连接':' 已设置')+row.suffix;
+              row.note.textContent=phases[current.phase] || '已设置。'+messages.ready;
+            }
           }
         }
         if(waiting.size)setTimeout(observe,3500);
       }
       if(waiting.size)setTimeout(observe,2500);
     };
-    await run('status');
+    checks.push(()=>run('check'));
+    await run(manage==='paused'?'status':'check');
     if (!active()) return;
   }
+  if(checkLinks)checkLinks.disabled=false;
 }
 
 /** 功能名：复制单项连接信息。适用条件：已生成只读字段或完整配置。
@@ -1039,6 +1058,7 @@ export async function mountPersona({main, page, api, notice, load, person, activ
       <button class="btn" data-action="view" data-id="directory">人格管理</button>
       <button class="btn" data-action="view" data-id="connect">${icon('plugin')}连接 AI</button></div>
       <div data-pm-alert aria-live="polite"></div>
+      <p data-backup-live hidden role="status"><span></span></p>
       ${assistantPanel()}
       <section data-profile-home></section>
       <section class="pr-permission"><div><h2>记忆权限</h2>
@@ -1049,6 +1069,7 @@ export async function mountPersona({main, page, api, notice, load, person, activ
         `<button data-action="view" data-id="${id}"><span>${name} ${icon('right',15)}</span><b>${n}</b></button>`).join('')}</div>
       <div class="pr-bar"><h2>最近记忆</h2><button class="btn" data-action="reload">${icon('refresh')}刷新</button></div>
       ${recent(records.filter(r=>!r.review_only).slice(0,10))}`;
+    monitorBackup(root,request,active,true);
     void bindAssistants(root, request, active, false);
     void profileHint(root, request, active);
     watchSources(root,request,active,load);

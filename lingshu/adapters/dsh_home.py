@@ -169,6 +169,7 @@ def enabled(profile, read, *, omit=None):
     if not declared(manifest):
         return False
     on = False
+    # dsh-app-boot 的 readProfilePatches → composeEntries，双版本四组合见 scripts/v4_j6.py。
     for place in (profile, home):
         patch = place / "cordis.patch.yml"
         raw = read(patch)

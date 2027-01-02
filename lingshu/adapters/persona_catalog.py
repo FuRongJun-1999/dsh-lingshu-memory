@@ -3,18 +3,11 @@
 import re
 from datetime import datetime, timezone
 
-from ..kernel.model import Rejected, check
+from ..kernel.model import Rejected
 from . import profiles
 from .instance import catalog
+from .backup_paths import safe_id as safe_id
 from .revisions import Versions
-
-
-def safe_id(value):
-    """功能名：限定内部标识。适用条件：选择已登记的人格或备份。
-    子功能：仅接受本机生成的十六进制编号。不适用条件：名称、相对路径和外来目录。
-    """
-    check(type(value) is str and re.fullmatch("[0-9a-f]{32}", value), "selection")
-    return value
 
 
 def moment():

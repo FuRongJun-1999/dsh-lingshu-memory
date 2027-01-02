@@ -104,3 +104,39 @@ class Activation(TestCase):
             self.assertEqual(assistant._read(self.side), "[] # other" if case == "third" else None)
             self.assertFalse(self.side.with_name(".lingshu-dsh-binding.json").exists())
             self.assertFalse(list(self.home.rglob("*.lock")))
+
+    def test_direct_after_apply(self):
+        """功能名：复现插件最后复核前的外部改写。适用条件：已完成安装动作但还未交付。
+        子功能：只撤回刚写入的插件和首次绑定，保留后来者。不适用条件：不操作真实目录或助手。
+        """
+        direct = assistant.inspect("dsh", self.enabled).insert("dsh", assistant._linked(self.entry, self.config))
+        apply = assistant._apply
+
+        def late(*args, **kwargs):
+            """功能名：插入最后一次变化。适用条件：受管保存已经成功。
+            子功能：改写相邻入口。不适用条件：不接管原子写入。
+            """
+            result = apply(*args, **kwargs)
+            self.config.write_bytes(direct.encode())
+            return result
+
+        with patch.object(assistant, "_apply", late), self.assertRaises(ValueError):
+            dsh_plugin.activate(self.profile)
+        self.assertFalse(self.side.exists() or self.side.with_name(".lingshu-dsh-binding.json").exists())
+        self.assertEqual(self.config.read_bytes(), direct.encode())
+        self.assertFalse(list(self.home.rglob("*.lock")))
+
+    def test_retire_unlisted_side(self):
+        """功能名：回退直连与未登记的插件。适用条件：同一人格的两个入口。
+        子功能：核实不再复活，保留其他设置。不适用条件：不读冻结实例。
+        """
+        dsh_plugin.activate(self.profile)
+        direct = assistant.inspect("dsh", self.enabled).insert("dsh", assistant._linked(self.entry, self.config))
+        self.config.write_bytes(direct.encode())
+        (self.root / "v4-frozen.json").write_bytes(b"{}")
+        state = assistant._detach(self.root, self.config, "dsh", None, verify_only=False)
+        self.assertEqual(state, "removed")
+        self.assertEqual(assistant._read(self.config), self.enabled)
+        self.assertTrue(self.config.with_name(".lingshu-dsh-binding.json").is_file())
+        self.assertFalse(self.side.exists())
+        self.assertTrue(dsh_plugin.activate(self.profile)["skip"])

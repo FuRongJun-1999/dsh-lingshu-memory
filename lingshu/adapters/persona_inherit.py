@@ -171,7 +171,7 @@ def activate(root, link, scan, choice, original):
         )
     except Exception:
         if assistant._read(link.path) == planned:
-            assistant._save(link.path, planned, original, link.host)
+            assistant.save_connection(link.path, planned, original, link.host, restoring=True)
             _, now = persona_binding.read(link.path, link.host)
             if (
                 now != prior

@@ -33,7 +33,9 @@ class RenewalTests(TestCase):
             )
         )
         self.old = self.base / "legacy"
-        store = open_instance(self.old, create=True)
+        # 模拟没有新版工作库登记功能的老程序，避免在建造旧格式样本时误登记正式主库。
+        from lingshu.adapters.instance_data import open_clean
+        store = open_clean(self.old, create=True)
         persona = Persona(store)
         self.handle = persona.agent("identity", dict(task="合成工作"))["conversation"]
         self.request = persona.agent(

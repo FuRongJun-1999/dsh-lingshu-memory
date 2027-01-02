@@ -22,7 +22,8 @@ def snapshot(index):
     for k in index.cards:
         if k in people.cards:
             entries[k].extend(people.item(i) for i in people.members[k])
-        for row in entries[k]:
+        from .portrait_links import combine
+        for row in combine(index.d, entries[k]):
             if row["kind"] == "person_info":
                 continue
             meta = {
@@ -41,7 +42,7 @@ def snapshot(index):
                 source=k, entry=row["id"], proof=[s["title"] for s in row["sources"]]
             )
             if row["kind"] == "relation":
-                if row["origin"] in ("inference", "third_party") or (
+                if not row.get("recognized") or row["origin"] in ("inference", "third_party") or (
                     row["origin"] == "legacy" and not row["verified"]
                 ):
                     continue
@@ -71,6 +72,7 @@ def snapshot(index):
                         label=row["label"],
                         reverse=row.get("reverse"),
                         ended=row["ended"],
+                        end_documented=row.get("end_documented", row.get("maintained") or not row.get("automatic")),
                     ),
                 )
             elif row["kind"] == "experience" and row.get("joint", True):

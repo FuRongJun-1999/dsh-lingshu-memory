@@ -10,6 +10,7 @@ from ..kernel.ledger import digest
 from .contact_records import NETWORK_KINDS, person_codes
 from .portrait_names import (
     ALIAS,
+    COMMAND,
     DISTINCT,
     KIN,
     UNCERTAIN,
@@ -112,8 +113,9 @@ def papers(d, scanner=None, eligible=None):
         names = [m for m in names if body[m.start:m.end] == m.name]
         if hints:
             names = supplement(body, names, hints)
-            hints = {w: h for w, h in hints.items() if any(m.name == w for m in names)
-                     and ("role" not in h or supported_role(body, names, w, h["role"]))}
+            hints = {w: {k: v for k, v in h.items()
+                         if k != "role" or supported_role(body, names, w, v)}
+                     for w, h in hints.items() if any(m.name == w for m in names)}
         if names:
             yield Paper(
                 root,
@@ -160,6 +162,8 @@ def track(subject, paper, label, why, *, position=None):
         paper.located[position] = subject.id
     if all(p.root != paper.root for p in subject.papers):
         subject.papers.append(paper)
+    if paper.note.origin == "retold":
+        return
     subject.origins.add(paper.note.source)
     subject.bodies.add("".join(paper.text.split()).casefold())
     if not subject.why:
@@ -168,6 +172,17 @@ def track(subject, paper, label, why, *, position=None):
             if len(subject.origins) > 1 and len(subject.bodies) > 1
             else ""
         )
+
+
+def reference_cue(body, mention, marker):
+    """功能名：检查转述中的明确称呼。适用条件：在获准查阅的副本中定位到人名。
+    子功能：按原话核对称谓，排除传闻、命令和不确定指代。不适用条件：不能建立正式关系或供独立佐证。
+    """
+    left, right = vicinity(body, mention)
+    if marker_at(left, right) != marker or incidental(body, mention):
+        return False
+    sentence = re.split(r"[。；;！!？?\n]", body[:mention.start])[-1] + mention.name + right
+    return not COMMAND.search(sentence) and not UNCERTAIN.search(sentence)
 
 
 def native_ids(d, params):
@@ -316,7 +331,8 @@ class Portraits:
         """功能名：核对单条记忆人物。适用条件：可见原件。
         子功能：接受确定卡号、明确别名、特指回指或明确关系称呼。冲突按线索保留。不适用条件：同名、共同出现和相似场合不作为唯一依据。
         """
-        aliases = explicit_aliases(paper)
+        inherited = paper.note.origin == "retold"
+        aliases = {} if inherited else explicit_aliases(paper)
         body = paper.text
         canonical = {}
         seen = {m.name for m in paper.names}
@@ -332,6 +348,14 @@ class Portraits:
                                         promised=paper.note.kind in ("agreement", "promise"))
             if not why and label != raw:
                 marker, why = identity_cues(body, raw, paper.names)
+            # 获准带来的旧资料可以看人和原文。对副本中明确的身份称呼只做转述展示，
+            # 不把其中的“我”换成目标人格，不跟随命令、迁入别名或补足关系证据。
+            reference = (
+                inherited and why == "长期关系" and marker and not re.fullmatch(KIN, label)
+                and any(reference_cue(body, m, marker) for m in paper.names if m.name == label)
+            )
+            if inherited:
+                why = ""
             alias = [a for a, b in aliases.items() if b == label]
             hint = paper.hints.get(label, {})
             def matches(word):
@@ -399,6 +423,11 @@ class Portraits:
                     if anchored or label in self.subjects[k].aliases
                     or "".join(paper.text.split()).casefold() in self.subjects[k].bodies
                 }
+            if inherited and len(choices) != 1:
+                if not reference or candidates or different:
+                    paper.uncertain.add(raw)
+                    continue
+                marker = "转述 · 待核对"
             if len(choices) == 1:
                 selected = self.subjects[next(iter(choices))]
             elif (
@@ -412,6 +441,8 @@ class Portraits:
                 if anchor and anchor not in self.subjects:
                     ident = anchor
                 selected = Subject(ident, label, marker, [], paper.scope)
+                if reference:
+                    selected.why = "转述材料，人物待核对"
                 self.add(selected)
             if alias and not selected.native and selected.name in alias:
                 selected.name = label
@@ -432,9 +463,12 @@ class Portraits:
         for alias, label in aliases.items():
             if alias in seen and label in canonical and alias in canonical[label].aliases:
                 paper.participants[alias] = canonical[label].id
-        if len(paper.members()) > 1 and re.search(
+        from .portrait_voices import AMBIGUOUS
+        if len(paper.members()) > 1 and not re.search(
+            r"(?:这里的|上文的|刚才的)?[“「]?[他她][”」]?(?:指的是|是指|指|就是)", body
+        ) and (AMBIGUOUS.search(body) or re.search(
             r"(?:^|[，,。])(?:他|她|对方)(?!们)", body
-        ):
+        )):
             paper.uncertain.add("他 / 她")
 
     def revisit(self):
@@ -530,10 +564,13 @@ class Portraits:
             native["label"] = " · ".join(
                 filter(None, (subject.name, subject.caption, native["code"]))
             )
-            native["entry_count"] = native["count"] + len(entries[subject.id])
-            native["count"] += len(subject.papers)
+            from .portrait_links import combine
+            base = native["entries"] if target else [self.people.item(i) for i in self.people.members[subject.id]]
+            merged = combine(self.d, [*base, *entries[subject.id]])
+            native["entry_count"] = len(merged)
+            native["count"] = len(subject.papers) + len(combine(self.d, base))
             if target:
-                native["entries"].extend(entries[subject.id])
+                native["entries"] = merged
                 self.journal.describe(native, params.get("entry"))
         main = self.d.find_matter(
             params.get("matter"), archived=params.get("include_archived", False)
@@ -557,10 +594,11 @@ class Portraits:
                 ):
                     continue
             row = self.summary(s)
-            row["entry_count"] = len(entries[s.id])
+            from .portrait_links import combine
+            row["entry_count"] = len(combine(self.d, entries[s.id]))
             if target:
                 row.update(self.details(s, params.get("entry")))
-                row["entries"] = entries[s.id]
+                row["entries"] = combine(self.d, entries[s.id])
                 self.journal.describe(row, params.get("entry"))
             items.append(row)
         if len({r["name"].casefold() for r in items}) < len(items):
