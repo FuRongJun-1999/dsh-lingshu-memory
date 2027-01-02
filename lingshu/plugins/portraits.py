@@ -531,10 +531,13 @@ class Portraits:
             native["label"] = " · ".join(
                 filter(None, (subject.name, subject.caption, native["code"]))
             )
-            native["entry_count"] = native["count"] + len(entries[subject.id])
-            native["count"] += len(subject.papers)
+            from .portrait_links import combine
+            base = native["entries"] if target else [self.people.item(i) for i in self.people.members[subject.id]]
+            merged = combine(self.d, [*base, *entries[subject.id]])
+            native["entry_count"] = len(merged)
+            native["count"] = len(subject.papers) + len(combine(self.d, base))
             if target:
-                native["entries"].extend(entries[subject.id])
+                native["entries"] = merged
                 self.journal.describe(native, params.get("entry"))
         main = self.d.find_matter(
             params.get("matter"), archived=params.get("include_archived", False)
@@ -558,10 +561,11 @@ class Portraits:
                 ):
                     continue
             row = self.summary(s)
-            row["entry_count"] = len(entries[s.id])
+            from .portrait_links import combine
+            row["entry_count"] = len(combine(self.d, entries[s.id]))
             if target:
                 row.update(self.details(s, params.get("entry")))
-                row["entries"] = entries[s.id]
+                row["entries"] = combine(self.d, entries[s.id])
                 self.journal.describe(row, params.get("entry"))
             items.append(row)
         if len({r["name"].casefold() for r in items}) < len(items):

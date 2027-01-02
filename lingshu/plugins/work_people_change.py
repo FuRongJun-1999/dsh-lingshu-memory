@@ -182,6 +182,8 @@ class Changes:
             self.route,
             default=self.d.placement(self.d.roots[refs[0]])["matter"],
         )
+        if kind == "relation":
+            detail["relation_matter"] = self.d.placement(i)["matter"]
         self.book.put("contact_detail", i, detail)
         self.book.receipt.update(entry_id=i)
         if kind == "relation":
@@ -282,6 +284,7 @@ class Changes:
                 self.book.preview.append("只撤回此项关联，原件和其他人物不变。")
             else:
                 check(row.state == "live", "person_target")
+                detail.setdefault("relation_matter", self.d.placement(i)["matter"])
                 self.book.preview.append("原关系 · " + old.label + " · " + i[-6:])
                 if op == "end_relation":
                     check(data.keys() <= COMMON | {"basis"}, "arguments")
@@ -330,6 +333,14 @@ class Changes:
                         ),
                         "duplicate_relation",
                     )
+                    from .portrait_safety import relation_key
+                    slot = relation_key(new.left, new.right, new.label, new.symmetric, detail["relation_matter"])
+                    for other, (record, candidate, _) in self.people.rows.items():
+                        if other == i or not isinstance(candidate, Relation) or record.state == "expired":
+                            continue
+                        scope = self.people.item(other)["relation_matter"]
+                        check(slot != relation_key(candidate.left, candidate.right, candidate.label,
+                                                   candidate.symmetric, scope), "duplicate_relation")
                     detail.update(origin=origin)
                     changes = (
                         annotate(
@@ -355,5 +366,22 @@ class Changes:
                 i,
                 dict(place, edition=changes[0].note.id if changes[0].note else None),
             )
+        if op == "withdraw_relation":
+            from .portrait_links import combine
+            rows = [self.people.item(k) for k in self.people.members[old.left] if k in self.people.rows]
+            for group in combine(self.d, rows):
+                if group["id"] != i:
+                    continue
+                for companion in group.get("support", ()):
+                    other = companion["id"]
+                    if other == i:
+                        continue
+                    self.d.collaborate(data, records=[other])
+                    self.book.pin("person", other, self.people.version(other))
+                    changes += tuple(Change("withdraw", k) for k in self.people.all[other][2])
+                    self.book.put("contact_detail", other, dict(action=op, people=[old.left, old.right]))
+                    slot = self.d.placement(other, watch=True)
+                    self.book.put("record", other, dict(slot, edition=None))
+                    self.book.preview.append("同一段关系的另一份依据也会解除关联，原件仍保留。")
         self.book.receipt.update(record_id=i)
         return changes

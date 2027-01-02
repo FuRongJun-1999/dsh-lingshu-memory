@@ -201,6 +201,8 @@ def _selection(d, visible, cue, mode, automatic, index):
         candidates = notes[ident] + [
             index.people.item(i) for i in index.people.members[ident]
         ]
+        from .portrait_links import combine
+        candidates = combine(d, candidates)
         closed = {
             r.get("series")
             for r in candidates
@@ -217,10 +219,10 @@ def _selection(d, visible, cue, mode, automatic, index):
                 or item.get("state") == "待核对"
             ):
                 continue
-            if item["kind"] == "relation" and item["origin"] in (
+            if item["kind"] == "relation" and (not item["recognized"] or item["origin"] in (
                 "inference",
                 "third_party",
-            ):
+            )):
                 continue
             if automatic and item.get("series") in closed and (item["commitment"] or item.get("task")):
                 continue

@@ -393,6 +393,7 @@ class ContactProjectionTests(unittest.TestCase):
         links = self.owner.local("directory", dict(kind="portrait_map"))["links"]
         self.assertEqual({"妈妈", "朋友", "同事"}, {r["label"] for r in links})
         self.assertTrue(all(r["right"] == "speaker.user" for r in links))
+        self.assertFalse(next(r["symmetric"] for r in links if r["label"] == "朋友"))
 
     def test_quoted_or_possible_relations_cannot_become_links(self):
         """功能名：核对举例和推测。适用条件：明确虚构、转述和已知的两人。子功能：拦截非正式关系。不适用条件：不判断真人身份。"""

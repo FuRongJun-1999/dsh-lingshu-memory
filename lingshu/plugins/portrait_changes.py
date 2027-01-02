@@ -98,6 +98,8 @@ class Adjustment(Changes):
             check(related(self.index, ids, submitted), "unrelated_basis")
         case = dict(operation=op, people=ids, basis=refs, values=values)
         case["proof"] = evidence_versions(self.d, requirements(case))
+        if op == "relation":
+            case["sources"] = {ref: evidence_versions(self.d, [ref]) for ref in refs}
         self.book.put(GROUP, self.rid, case)
         self.book.receipt.update(
             person_id=values.get("created") or ids[-1]
@@ -425,6 +427,21 @@ class Adjustment(Changes):
             for k in people:
                 if k not in SELF:
                     self.subject(k)
+            if item["kind"] == "relation":
+                from .portrait_links import combine
+                shown = combine(self.d, self.entries[people[0]])
+                companions = {s["id"] for g in shown if g["id"] == target for s in g.get("support", ())} - {target}
+                if companions:
+                    vals["companions"] = []
+                    for r in self.entries[people[0]]:
+                        if r["id"] not in companions:
+                            continue
+                        self.records.update(s["id"] for s in r["sources"])
+                        self.book.pin("portrait_line", r["id"], r["version"])
+                        vals["companions"].append([r["id"], r["edition"]])
+                    self.d.collaborate(data, operations=[(GROUP, rid) for rid in self.journal.cases
+                                                         if token("detail", rid) in companions])
+                    self.book.preview.append("同一段关系的多份依据将一起处理。")
             vals.update(target=target, edition=item["edition"])
             self.book.pin("portrait_line", target, item["version"])
             self.book.preview.append(
@@ -451,9 +468,17 @@ class Adjustment(Changes):
         vals.update(label=data["label"], symmetric=data.get("symmetric", False))
         if op == "relation":
             check(len({self.people.source(r)["matter"] for r in refs}) == 1, "person_link")
-        scope = self.people.source(refs[0])["matter"]
+        scope = (self.people.source(refs[0])["matter"] if op == "relation"
+                 else item.get("relation_matter", item["matter"]))
+        vals["relation_matter"] = scope
         slot = relation_key(*people, vals["label"], vals["symmetric"], scope)
-        check(not active(self.entries)[slot], "duplicate_relation")
+        from .portrait_links import key_for
+        matching = [r for r in self.entries[people[0]] if r["kind"] == "relation"
+                    and not r.get("ended") and key_for(r) == slot and r["id"] != vals.get("target")]
+        if matching:
+            known = {s["id"] for r in matching for s in r["sources"]}
+            check(op == "relation" and set(refs) - known, "duplicate_relation")
+            self.book.preview.append("补充这段关系的独立依据，不重复展示。")
         self.book.preview.append(
             ("更正原有关系" if op == "correct_relation" else "登记关系")
             + " · "

@@ -1,6 +1,7 @@
 """按当前权限和来源回放人物调整。"""
 
 from ..kernel.ledger import digest
+from .portrait_links import original_matter
 from .portrait_history import INVERSE, SELF, timeline
 from .portrait_safety import LINKED, evidence_versions, related, requirements
 from .work_people import PARTS, WITHDRAW, ORIGINS
@@ -40,16 +41,23 @@ class Journal:
             ):
                 continue
             refs = requirements(case)
-            if index.eligible is not None and not refs <= index.eligible:
-                continue
-            if not all(index.d.allows(ref, index.d.cross) and
-                       index.d.allows(index.d.roots.get(ref, ref), index.d.cross) for ref in refs):
+            accessible = {r for r in refs if (index.eligible is None or r in index.eligible)
+                          and index.d.allows(r, index.d.cross)
+                          and index.d.allows(index.d.roots.get(r, r), index.d.cross)}
+            if case["operation"] == "relation" and case.get("sources") and accessible:
+                available = [r for r in case["basis"] if r in accessible and index.people.source(r)
+                             and case["sources"].get(r) == evidence_versions(index.d, [r])]
+                if available:
+                    case = dict(case, basis=available, proof=evidence_versions(index.d, available))
+                    refs = set(available)
+            if not refs <= accessible:
                 continue
             visible = all(index.people.source(ref) for ref in refs)
             people = all(k in index.cards or k in SELF for k in case["people"])
             if not visible or not people:
                 # 仅在允许核对全部原件归属的无筛选目录保留最少的操作回执。
-                if index.eligible is None and any(k in index.cards for k in case["people"]):
+                if index.eligible is None and (any(k in index.cards for k in case["people"])
+                                               or not case.get("reversed") and case["operation"] in PARTS):
                     self.cases[rid] = case
                     self.suspended.add(rid)
                 continue
@@ -289,16 +297,17 @@ class Journal:
                     continue
                 self.applied.add(rid)
                 self.suspended.discard(rid)
+                linked = [previous] + [r for r in output[people[0]] if
+                                       [r["id"], r["edition"]] in vals.get("companions", [])]
                 if op in WITHDRAW or op == "correct_relation":
                     for k in people:
                         if k in output:
-                            output[k][:] = [r for r in output[k] if r is not previous]
+                            output[k][:] = [r for r in output[k] if r not in linked]
                     if op in WITHDRAW:
                         continue
                 else:
-                    previous.update(
-                        ended=saved["at"], end_label="变更登记", end_source=rid
-                    )
+                    for changed in linked:
+                        changed.update(ended=saved["at"], end_label="变更登记", end_documented=True, end_source=rid)
                     if op == "end_relation":
                         continue
             self.applied.add(rid)
@@ -347,6 +356,8 @@ class Journal:
                 row.update(
                     left=left,
                     right=right,
+                    relation_matter=vals.get("relation_matter") or original_matter(
+                        self.index.d, first["id"], through=saved["at"]),
                     left_label=self.index.cards[left].name,
                     right_label=SELF.get(right) or self.index.cards[right].name,
                     label=label,

@@ -420,6 +420,8 @@ def edges(line, names):
                 yield a, b, end[1].removesuffix("关系"), True, True
             elif rel := PAIR.match(after):
                 yield a, b, rel[1], True, False
+            elif mutual := re.fullmatch(r"(?:双方|两人|都|共同|彼此|互相|相互){1,3}(?:确认|承认|认可|互认)(?:对方|彼此)?(?:是|为)?(好朋友|朋友|好友|挚友|闺蜜|情侣|恋人)", after):
+                yield a, b, mutual[1], True, False
             elif JOINT.search(after):
                 yield a, b, "协作", True, False
         elif middle in ("称", "承认", "说", "表示", "声称") and (
@@ -654,18 +656,19 @@ def timeline(index, *, expand=None):
                 continue
             from .portrait_safety import relation_key
 
-            slot = relation_key(left, right, label, symmetric, matter)
+            from .portrait_links import original_matter
+            scope = original_matter(index.d, paper.note.id)
+            slot = relation_key(left, right, label, symmetric, scope)
             if closed:
                 # 归一后的合作仍按方向、双方与事项分开，未命中时只保留原话。
-                if not active.get(slot) or len(active[slot]) != 1 or not any(
-                    source["matter"] == matter for source in active[slot][0]["sources"]
-                ):
+                if not active.get(slot) or len(active[slot]) != 1:
                     continue
                 for rel in active.pop(slot):
                     if all(source["id"] != paper.note.id for source in rel["sources"]):
                         rel["sources"].append(index.people.source(paper.note.id, rel["id"] == expand))
                     rel.update(
                         ended=day or paper.note.occurred.isoformat(),
+                        end_documented=not bool(day),
                         end_label=raw,
                         end_source=paper.note.id,
                     )
@@ -686,6 +689,7 @@ def timeline(index, *, expand=None):
                 left=left,
                 right=right,
                 label=label,
+                relation_matter=scope,
                 symmetric=symmetric,
                 place=place_name,
                 left_label=index.cards[left].name,
