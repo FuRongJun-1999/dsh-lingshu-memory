@@ -80,8 +80,12 @@ def receive(home, target, key, device):
         preview.close()
     # 必须由启用动作先登记，重开时不能补登记或把检查用的副本认作工作库。
     primary, = persona_registry.entries(owner)
-    assert primary["primary"] and primary["state"] == "present" and Path(primary["path"]) == live
-    assert live != copy and package.inventory(copy, "portable")["files"] == data["files"]
+    assert primary["primary"] and primary["state"] == "present"
+    # Windows TEMP 可能使用 8.3 短名。登记保存规范路径，同时核实目录实体，禁止认错对照样本。
+    registered = Path(primary["path"])
+    assert registered == live.resolve(strict=True)
+    assert registered.samefile(live) and not registered.samefile(copy)
+    assert package.inventory(copy, "portable")["files"] == data["files"]
     active = open_instance(live)
     assert active.read().head == expected["head"] and active.scope.owner == store.scope.owner
     assert Persona(active).dashboard()["mode"] == "ask"
