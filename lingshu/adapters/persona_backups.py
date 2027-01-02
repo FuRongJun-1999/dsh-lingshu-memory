@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from ..kernel.model import check
 from . import assistant, renewal_data, transition
-from .durability import check_directory
+from .durability import check_directory, check_local_file
 from .persona_recovery import BARRIER, replace_files
 from .instance import open_instance
 from .persona_catalog import active_profile, connections, moment, safe_id
@@ -77,6 +77,37 @@ def restore(store, vault, box, row):
         marker.rename(block)
 
 
+def locations(root: Path, vault: Path) -> dict:
+    """功能名：列出当前资料的明文范围。适用条件：持有人打开本机备份页。
+    子功能：仅列出工作库和本次管理目录可核实的附属件。不适用条件：不扫描宿主日志和外部同步目录。
+    """
+    from .backup_scratch import scratch
+    from ..kernel.model import Rejected
+
+    parts = []
+    names = ("记忆原件", "资料库和索引", "资料库标识", "导航记录", "检索活动", "继承的人格原文")
+    files = ("originals", "journal.sqlite3", "journal.json", *renewal_data.SIDECARS)
+    for label, name in zip(names, files, strict=True):
+        path = root / name
+        try:
+            path.lstat()
+            if name == "originals":
+                check_directory(path)
+            else:
+                check_local_file(path)
+            present = True
+        except FileNotFoundError:
+            present = False
+        except OSError:
+            present = None
+        parts.append(dict(label=label, path=str(path), present=present))
+    try:
+        temporary = str(scratch(create=False))
+    except (KeyError, OSError, Rejected):
+        temporary = None
+    return dict(work=str(root), backups=str(vault), parts=parts, temporary=temporary)
+
+
 def request(directory, store, data):
     """功能名：备份、预览、确认同人格恢复。适用条件：本机管理会话。
     子功能：旧记录自动保留，复验摘要，旧预览和其他人格的恢复均拒绝。不适用条件：不自动切换已连接的助手。
@@ -85,15 +116,16 @@ def request(directory, store, data):
     owner = safe_id(store.scope.owner)
     vault = directory.folder / "archives" / owner
     if action == "history" and len(data) == 1:
+        places = locations(store.path.parent, vault)
         if not os.path.lexists(vault):
-            return dict(items=[])
+            return dict(items=[], places=places)
         assistant._directories(vault)
         rows = [
             receipt(item, owner)
             for item in vault.iterdir()
             if len(item.name) == 32 and all(c in "0123456789abcdef" for c in item.name)
         ]
-        return dict(items=sorted(rows, key=lambda r: r["at"], reverse=True))
+        return dict(items=sorted(rows, key=lambda r: r["at"], reverse=True), places=places)
     with store.lock:
         if action == "backup" and len(data) == 1:
             return archive(vault, store)
@@ -114,7 +146,7 @@ def request(directory, store, data):
         value = [owner, row, renewal_data.stamp(store.path.parent), prompt]
         if action == "restore_preview":
             return dict(
-                summary=row, prompt=prompt, stamp=directory.offer("restore", value)
+                summary=row, prompt=prompt, backups=str(vault), stamp=directory.offer("restore", value)
             )
         directory.accept("restore", value, data)
         check(

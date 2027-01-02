@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from collections import Counter
 from contextlib import closing
-from hashlib import sha256
+from hashlib import file_digest
+from shutil import copyfileobj
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -136,7 +137,11 @@ def _fingerprint(root):
     """功能名：逐件指纹。适用条件：停写副本的可复制集合。
     子功能：固定相对路径和内容摘要。不适用条件：不提供脱离可信源的真实性证明。
     """
-    return digest(sorted((p.relative_to(root).as_posix(), sha256(p.read_bytes()).hexdigest()) for p in _files(root)))
+    rows = []
+    for path in _files(root):
+        with path.open("rb") as stream:
+            rows.append((path.relative_to(root).as_posix(), file_digest(stream, "sha256").hexdigest()))
+    return digest(sorted(rows))
 
 
 def _copy(root, destination):
@@ -155,8 +160,8 @@ def _copy(root, destination):
             parent = parent / component
             parent.mkdir(exist_ok=True, mode=0o700)
             originals._private(parent.lstat(), True)
-        with output.open("xb") as stream:
-            stream.write(path.read_bytes())
+        with path.open("rb") as source, output.open("xb") as stream:
+            copyfileobj(source, stream, 1024 * 1024)
         output.chmod(0o600)
     check(stamp == _fingerprint(destination) == _fingerprint(root), "history_changed")
     return stamp

@@ -10,6 +10,8 @@ const messages = {
   paused:'此人格的记忆已暂停。请先打开工作台核对。',
   stale_snapshot:'资料或预览已经改变，请重新核对。原资料已保留。',
   stale_settings:'另一个窗口已切换人格，请刷新后再操作。',
+  backup_busy:'已有备份或恢复正在处理，请先查看灵枢窗口。',
+  backup_desktop:'请在本机灵枢桌面程序中打开这份资料。',
   disconnect_first:'请先到「连接 AI」断开这个人格的助手，退出助手后再恢复。',
   profile_conflict:'内容与通用价值观冲突，请先修改。',
   profile_text:'人格需要有效文字，最多 12000 字。',
@@ -17,6 +19,19 @@ const messages = {
   history_changed:'原件刚刚发生变化，未继续。请重新打开预览。',
   stop_writers:'资料正在使用，请退出连接的助手再试。'
 };
+
+/** 功能名：说明两种备份各自的保护范围。适用条件：已打开本机的人格管理或暂停页。
+ * 子功能：复用两种选择与风险说明。不适用条件：不在浏览器内取得文件内容或路径。 */
+export function backupChoices(name) {
+  return `<h2>${h(name||'当前人格')} · 导出加密备份</h2>
+          <p>只保护导出的文件。当前工作库和已留存的本机副本仍是明文。文件名、大小和时间仍可见。</p>
+          <div class="pm-places"><h3>这台电脑用</h3>
+          <p>需要原来的 Windows 账户，通常还需要这台电脑。账户资料损坏或重装系统后可能无法打开。漫游账户可能在其他设备上也能使用。</p>
+          <button class="btn pf-primary" data-pm="export_account">这台电脑用</button></div>
+          <div class="pm-places"><h3>带到另一台电脑</h3>
+          <p>灵枢会生成配套的恢复文件。请和备份分开放，最好放在另一台离线设备。拿到两份文件的人能打开备份。恢复文件丢失后，灵枢无法找回。</p>
+          <button class="btn pf-primary" data-pm="export_portable">带到另一台电脑</button></div>`;
+}
 
 /** 功能名：区分连接、实际调用和人格版本。适用条件：已登记的受管助手。
  * 子功能：只显示已观察到的状态。不适用条件：不能据此保证新聊天首答。 */
@@ -127,13 +142,46 @@ export async function mountDirectory(root, request, active, load) {
     name.select();
   }
 
+  /** 功能名：按需展开本机路径。适用条件：当前人格的备份页已返回可核对的位置。
+   * 子功能：逐行显示状态和经过转义的位置。不适用条件：不调用系统打开文件，不把未知状态当作不存在。 */
+  function localPlace(label,path,status) {
+    return `<div class="pm-place"><strong>${h(label)}</strong><span>${h(status)}</span>
+      ${path?`<details><summary aria-label="查看${h(label)}位置">查看位置</summary><code>${h(path)}</code></details>`:''}</div>`;
+  }
+
+  /** 功能名：分列已提交批次与待审批数。适用条件：当前人格的备份列表和恢复确认。
+   * 子功能：即使没有已提交记录也列出待审批数量。不适用条件：批次不表示原件条数。 */
+  function snapshotCounts(row) {
+    if(![row.batches,row.pending].every(value=>Number.isSafeInteger(value)&&value>=0)) return '数量未核实';
+    return `已提交 ${row.batches} 批 · 待审批 ${row.pending} 项`;
+  }
+
   /** 功能名：列出当前人格的本地快照。适用条件：持有人主动打开备份。
    * 子功能：逐项核对时间和记录量，恢复另需预览。不适用条件：不展示其他人格。 */
   async function historyPanel() {
     const result=await call('history');
-    show(`<div class="pr-bar"><h2>当前人格的备份</h2><button class="btn" data-pm="backup">立即备份</button></div>
-    <p>恢复时会先保存当前资料。连接设置和其他人格保持原样。</p>
-    ${result.items.map(x=>`<div class="pr-bar pm-snapshot"><span>${h(new Date(x.at).toLocaleString())} · ${x.batches} 批记录</span>
+    const places=result.places;
+    const current=rows.find(row=>row.id===selected);
+    show(`<div class="pr-bar"><h2>${h(current?.name||'当前人格')} · 备份与恢复</h2>
+      <div class="pr-actions"><button class="btn" data-pm="backup">本机备份（明文）</button>
+      <button class="btn pf-primary" data-pm="export">导出加密备份</button>
+      <button class="btn" data-pm="restore_file">从文件恢复</button></div></div>
+    <p>工作库、本机备份和恢复前的自动副本都是明文。<strong>待审批的题名和正文也会保存。</strong>批准前，AI 的普通查询不会返回这些原文。</p>
+    <p>列表内恢复只影响当前人格。从文件恢复会另建明文副本，不会覆盖、合并或自动连接助手。</p>
+    <details class="pm-places"><summary>查看保存位置与明文范围</summary>
+      <h3>当前人格 · 本机明文</h3>
+      <p>能读取工作库文件的人也能看到标题、正文、待审批内容和历史版本。</p>
+      ${localPlace('工作库',places.work,'正在使用')}
+      ${places.parts.map(item=>localPlace(item.label,item.path,
+        item.present===true?'有文件或目录 · 随备份保存':item.present===false?'暂未发现':'未核实')).join('')}
+      <p>原件、资料库和附属资料请保留。本机备份会保留资料库原样。加密导出会去掉旧连接凭据、通知日志和可重建的检索缓存。</p>
+      <h3>其他位置 · 不随导出加密</h3>
+      ${localPlace('本机备份与恢复前副本',places.backups,result.items.length?'仍是明文':'还没有备份')}
+      ${localPlace('核验用的临时目录',places.temporary,places.temporary?'核验期间可能有明文':'位置未核实')}
+      <p>临时资料由灵枢清理。如果中断，请重开程序按提示处理。旧库、迁移副本、原有日志和助手聊天请在相应位置核对。外部同步情况未核实。</p>
+      <p>请保留用于回退的资料。修复程序文件不能恢复记忆。</p>
+    </details>
+    ${result.items.map(x=>`<div class="pr-bar pm-snapshot"><span>${h(new Date(x.at).toLocaleString())} · ${snapshotCounts(x)}</span>
     <button class="btn" data-pm="restore_preview" data-copy="${h(x.id)}">预览恢复</button></div>`).join('')||'<p>还没有备份。</p>'}`);
   }
 
@@ -178,7 +226,7 @@ export async function mountDirectory(root, request, active, load) {
        } else if(which==='original') {
         const file=await call('original');
         if(!file.available) return say('当前人格没有保留的原件。');
-        show(`<h2>保存的原件</h2><p>只有你能在这里查看，不会当作人格交给助手。保存一份后请妥善保管。</p>
+        show(`<h2>保存的原件</h2><p>只有你能在这里查看，不会当作人格交给助手。下载的原文副本是明文，请妥善保管。</p>
           <pre data-original>${h(file.raw)}</pre><button class="btn" data-save-original>保存原文副本</button>
           <button class="btn" data-pm="cancel">收起</button>`);
         area.querySelector('[data-save-original]').onclick=()=>{
@@ -197,18 +245,30 @@ export async function mountDirectory(root, request, active, load) {
         if(!active()||revision!==serial) return;
         preview={...entry,stamp:view.stamp};
         const panel=area.querySelector('[data-pm-review]');
-        panel.innerHTML=`<h3>确认创建「${h(view.name)}」</h3><p>新库从空白开始，默认人类批准。</p>
+        panel.innerHTML=`<h3>确认创建「${h(view.name)}」</h3><p>新实例独立保存。正文、标题与待审批内容在本机是明文。</p><p>新库从空白开始，默认人类批准。</p>
           <p>${h(view.core)}</p><pre>${h(view.prompt)}</pre><p>${h(view.review.message)}</p>
           ${view.review.conflicts.length?'':'<button class="btn pf-primary" data-pm="create">我已核对，创建并启用</button>'}`;
         panel.scrollIntoView({block:'nearest'});
       } else if(which==='history') await historyPanel();
+      else if(which==='restore_file') {
+        await call(which);
+        say('请在本机「灵枢」窗口选择加密备份。原库不会被替换。');
+      } else if(which==='export') {
+        show(backupChoices(rows.find(row=>row.id===selected)?.name) + `
+          <button class="btn" data-pm="history">返回备份列表</button>`);
+      } else if(which==='export_account'||which==='export_portable') {
+        await call(which);
+        say('请在本机「灵枢」窗口选择保存位置，完成后在那里查看核验结果。');
+      }
       else if(which==='share') await openShare(call);
-      else if(which==='backup') {await call('backup');await historyPanel();say('已为当前人格保存独立备份。');}
+      else if(which==='backup') {await call('backup');await historyPanel();say('已保存本机明文备份，包含待审批的资料。点「查看保存位置与明文范围」可查看副本目录。');}
       else if(which==='restore_preview') {
         const id=button.dataset.copy, v=await call('restore_preview',{id});
         preview={id,stamp:v.stamp};
         show(`<h2>恢复到 ${h(new Date(v.summary.at).toLocaleString())}</h2>
-          <p>包含 ${v.summary.batches} 批记录、${v.summary.pending} 项待处理。权限将恢复为「${v.summary.mode==='ask'?'人类批准':'完全访问'}」。请先断开这个人格的助手。</p>
+          <p>${snapshotCounts(v.summary)}。权限将恢复为「${v.summary.mode==='ask'?'人类批准':'完全访问'}」。请先断开这个人格的助手。</p>
+          <p>恢复前会先保留当前资料的明文副本。待审批的题名和正文也会保存。原备份和自动副本都在下面的目录。</p>
+          <code class="pm-restore-location">${h(v.backups)}</code>
           <pre>${h(v.prompt||'尚未启用人格')}</pre>
           <button class="btn pf-primary" data-pm="restore">确认恢复这个人格</button> <button class="btn" data-pm="cancel">取消</button>`);
       } else if((which==='create'||which==='restore') && preview) {

@@ -243,6 +243,26 @@ def check_issues(plan: str, evidence: str) -> list[str]:
     return [key + " " + note for flag, key, note in rows if flag == " "]
 
 
+B_IDS = [f"B{i}.{j+1}" for i, count in enumerate((4, 4, 4, 4, 5, 4, 4))
+         for j in range(count)]
+
+
+def check_backups(plan: str, evidence: str) -> list[str]:
+    """功能名：核对备份保护任务树。适用条件：按阶段回填的双端记录。
+    子功能：复查编号、执行顺序、证据字段与双端结果。不适用条件：不代替独立设备验收。
+    """
+    pending = check_batch(plan + "\n" + evidence, B_IDS, r"B\d+\.\d+", "备份保护")
+    flags = re.findall(r"^- \[([x ])\] B\d+\.\d+ ", plan, re.M)
+    if flags != sorted(flags, reverse=True):
+        raise ValueError("备份保护应从首个空项续接")
+    for section in re.split(r"^### ", evidence, flags=re.M)[1:]:
+        if " 通过　" in section and not all(
+            re.search(rf"^- {host}　\S.{{3,}}$", section, re.M) for host in ("DSH", "Codex")
+        ):
+            raise ValueError("备份保护缺 DSH 或 Codex 实测")
+    return pending
+
+
 def main():
     """功能名：显示验收进度。适用条件：工程内各轮任务树与实测可读。
     子功能：列出首项，严格检查遇缺口返回失败。不适用条件：不自动勾选任务。
@@ -255,6 +275,11 @@ def main():
     print(f"十项反馈与回归 {len(I_IDS) - len(issues)}/{len(I_IDS)}")
     if issues:
         print("I 首个未通过项", issues[0])
+    backups = check_backups((ROOT / "docs/V4_B_TASKS.md").read_text(encoding="utf-8"),
+                            (ROOT / "docs/V4_B_CHECKS.md").read_text(encoding="utf-8"))
+    print(f"备份保护 {len(B_IDS)-len(backups)}/{len(B_IDS)}")
+    if backups:
+        print("B 首个未通过项", backups[0])
     contacts = check_contacts((ROOT / "docs/V4_T_TASKS.md").read_text(encoding="utf-8"),
                               (ROOT / "docs/V4_T_CHECKS.md").read_text(encoding="utf-8"))
     print(f"1.1.2 联系人和文档回归 {len(T_IDS)-len(contacts)}/{len(T_IDS)}")
@@ -292,7 +317,8 @@ def main():
     print(f"V4 实测登记 {len(IDS)-len(pending)}/{len(IDS)}")
     if pending:
         print("V4 历史待补", pending[0])
-    return int(args.strict and bool(issues or contacts or current_s or feedback or association or missing or pending or current))
+    unverified = issues or backups or contacts or current_s or feedback or association or missing or pending or current
+    return int(args.strict and bool(unverified))
 
 
 if __name__ == "__main__":

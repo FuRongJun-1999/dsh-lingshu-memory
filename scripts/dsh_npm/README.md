@@ -1,12 +1,12 @@
-# 灵枢记忆 1.1.2 · DSH 兼容插件
+# 灵枢记忆 1.1.3 · DSH 兼容插件
 
-**第一次使用 DSH 或 Codex**　请从[发布页](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.2)下载 Windows x64 便携包。全部提取，双击 **灵枢.exe**，点 **开始使用**，再点 **连接 DSH** 或 **连接 Codex**。如果列出多套 DSH，选平时打开的那一套。彻底退出助手，按原方式重开，在新聊天里检查灵枢工具和记忆权限。[看图操作](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/V4_TRIAL.md#under-review)。这条路径无需安装 npm、Python 或填写参数。
+**第一次使用 DSH 或 Codex**　请从[发布页](https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v1.1.3)下载 Windows x64 便携包。全部提取，双击 **灵枢.exe**，点 **开始使用**，再点 **连接 DSH** 或 **连接 Codex**。如果列出多套 DSH，选平时打开的那一套。彻底退出助手，按原方式重开，在新聊天里检查灵枢工具和记忆权限。[看图操作](https://github.com/FuRongJun-1999/dsh-memory/blob/portal/V4_TRIAL.md#under-review)。这条路径无需安装 npm、Python 或填写参数。
 
-**维护已有受管接入**　以下说明供继续使用 DSH 原生插件的维护者参考。新版一键接入用标准 MCP，本包保留原来的授权和绑定流程。不要让不同服务重复写同一份资料。本包为工程内构建的 1.1.2 兼容候选，本轮只发布 GitHub Release，不发布 npm 或变更标签。
+**维护已有受管接入**　以下说明供继续使用 DSH 原生插件的维护者参考。新版一键接入用标准 MCP，本包保留原来的授权和绑定流程。不要让不同服务重复写同一份资料。本包为工程内构建的 1.1.3 兼容候选，本轮只发布 GitHub Release，不发布 npm 或变更标签。
 
 ## 已在 DSH 使用插件
 
-在 DSH 原来的插件管理页检查更新。只在看到同版完整包时点更新或启用。**本轮没有把 1.1.2 放上 npm**。若看不到、版本不匹配或安装失败，请保留旧版，直接用上面的 Windows 入口。不要放宽版本检查。新版不会代你转换或合并原资料。
+在 DSH 原来的插件管理页检查更新。只在看到同版完整包时点更新或启用。**本轮没有把 1.1.3 放上 npm**。若看不到、版本不匹配或安装失败，请保留旧版，直接用上面的 Windows 入口。不要放宽版本检查。新版不会代你转换或合并原资料。
 
 已验收 0.2.2-rc.5、0.3.0-rc.2 至 rc.5、0.4.0-rc.1、0.4.0-rc.2 和 0.4.1-alpha.1。完整候选包含 Windows 程序。启用时先核验完整性，已直连则不重复添加。旧受管账户仍走原授权入口。配套核心不符时在独立副本核对，失败保留原环境。[受管入口与恢复](https://github.com/FuRongJun-1999/dsh-lingshu-memory/blob/main/docs/DSH_INSTALLED.md)。
 
@@ -19,7 +19,7 @@
 以下命令用于 Windows PowerShell。使用可信程序目录和新建的测试项目。使用本地验收过的同版 tgz 和 wheel。以下仅用于独立测试目录。
 
 ```powershell
-npm install --offline --ignore-scripts --save-exact ./furongjun1999-dsh-memory-1.1.2.tgz
+npm install --offline --ignore-scripts --save-exact ./furongjun1999-dsh-memory-1.1.3.tgz
 $CLI = (Resolve-Path '.\node_modules\@furongjun1999\dsh-memory\cli.mjs').Path
 $Wheel = node $CLI wheel
 if ($LASTEXITCODE -ne 0) { throw '请核对安装包' }

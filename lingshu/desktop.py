@@ -10,7 +10,8 @@ from pathlib import Path
 from threading import Thread
 
 from .adapters.release import VERSION, build_label
-from .adapters import quick_upgrade, renewal, transition
+from .studio.backup_window import BackupWindow
+from .adapters import backup_places, quick_upgrade, renewal, transition
 from .adapters.connection import default_home
 from .adapters.instance import open_instance
 from .adapters.startup import storage_hint
@@ -56,6 +57,7 @@ class LocalStudio:
         """
         self.server = None
         self.thread = None
+        self.backup_request = None
 
     def start(self, mode, folder=None):
         """功能名：启动一份本机工作台。适用条件：旧服务已结束，资料范围已选定。
@@ -64,6 +66,7 @@ class LocalStudio:
         """
         check(self.server is None, "running")
         session = session_for(mode, folder)
+        session.backup_request = self.backup_request
         server = None
         try:
             server = Studio(session)
@@ -168,6 +171,16 @@ def _return_paths(dest: Path, *, quick: bool) -> str:
             "待批申请只在新版完整副本的「待我批准」里，仍需你决定。")
 
 
+def _copy_notice(root: Path, dest: Path, *, planned: bool = False) -> str:
+    """功能名：按迁移实际位置解释保护范围。适用条件：已选定原库和独立迁移目录。
+    子功能：列出保留件、明文和多主体范围。不适用条件：不删除或移动副本。
+    """
+    when = "将保留" if planned else "本机保留"
+    return (f"{when}以下明文资料。原件、标题和索引可能包含私人内容。\n"
+            f"原目录　{root}\n备份　{dest / 'original'}\n新副本　{dest / 'instance'}\n"
+            "旧库或完整备份可能含其他人的记录，不能当作单个人格的分享文件。")
+
+
 def _logo(tk, parent):
     """功能名：画启动标志。适用条件：父容器已创建。
     子功能：用画布绘制叶片和种子并返回控件。不适用条件：不读取外部图片或指示服务状态。
@@ -226,6 +239,8 @@ class Launcher:
         self.tk = tk
         self.root = root
         self.service = LocalStudio()
+        self.backup = BackupWindow(self, Persona)
+        self.service.backup_request = self.backup.request
         self.url = ""
         self.practice = False
         self.original_110 = None
@@ -333,6 +348,9 @@ class Launcher:
             dest, stage = None, "error"
         self.upgrade_state = dest, stage
         primary = ("instance", "我的灵枢", "打开后点选 DSH 或 Codex，记忆更改默认由你批准。", "开始使用")
+        has_recovered = self.backup.available()
+        if has_recovered and stage == "empty" and not os.path.lexists(default_home()):
+            primary = ("recovered", "已恢复的记忆", "打开经你确认的独立人格。需要时再连接助手。", "开始使用")
         if stage == "active":
             primary = ("upgraded", "升级后的记忆", "继续打开这份记忆和已经连接的助手。", "开始使用")
         elif stage == "returned":
@@ -354,7 +372,7 @@ class Launcher:
             self.label(box, name, 12, bold=True).pack(anchor="w")
             self.label(box, hint, 10, color=MUTED).pack(anchor="w", pady=(4, 0))
         self.notice.configure(
-            text="记忆明文保存在本机。请使用独享账户，避开共享和同步目录。", fg=MUTED
+            text="正文、标题和待审批内容以明文保存在本机。有权读取文件的人也能看到。请避开共享和同步目录。", fg=MUTED
         )
         footer = self.tk.Frame(self.area, bg=CANVAS)
         footer.pack(fill="x", pady=(6, 0))
@@ -368,6 +386,39 @@ class Launcher:
         if stage != "empty":
             self.button(footer, "独立默认实例", lambda: self.choose("instance")).pack(side="left", padx=6)
         self.button(footer, "其他升级选项", self.upgrade).pack(side="right")
+        self.button(footer, "查看保存位置", self.storage_details).pack(side="right", padx=6)
+        backup_row = self.tk.Frame(self.area, bg=CANVAS)
+        backup_row.pack(fill="x", pady=(5, 0))
+        self.button(backup_row, "从文件恢复", self.backup.start).pack(side="left")
+        if has_recovered:
+            self.button(backup_row, "已恢复的记忆", lambda: self.choose("recovered")).pack(side="left", padx=6)
+        self.label(backup_row, "选择加密备份，另存到这台电脑。", 10, color=MUTED).pack(side="left", padx=8)
+
+    def storage_details(self, folder=None):
+        """功能名：核对启动器实际资料位置。适用条件：用户点击查看，目录可尚未创建。
+        子功能：区分默认、升级和选中的工作位置，标出可读副本。不适用条件：不打开未知目录或判断云端同步。
+        """
+        from tkinter import messagebox
+
+        dest, stage = self.upgrade_state
+        try:
+            if folder and self.original_110:
+                detail = _copy_notice(self.original_110, Path(folder).parent)
+            elif stage == "active" and (not folder or Path(folder) == dest / "instance"):
+                detail = _copy_notice(quick_upgrade.selected(dest), dest)
+            else:
+                target = Path(folder) if folder else default_home()
+                detail = f"{'工作台启动时的资料库' if folder else '独立默认实例'}\n{target}"
+            if not folder:
+                recovered = backup_places.restored()
+                if recovered:
+                    detail += "\n\n经你确认启用的独立记忆（明文）\n" + "\n".join(str(item["root"]) for item in recovered)
+            messagebox.showinfo(TITLE, "资料文件能直接读取", detail=detail +
+                                "\n正文、标题、索引、待审批及恢复副本均可能包含私人内容。"
+                                "切换人格后，请在「人格管理 → 备份与恢复」查看当前路径。外部同步情况未核实。",
+                                parent=self.root)
+        except (OSError, ValueError, Rejected, RuntimeError, KeyError):
+            self.notice.configure(text="保存位置暂时无法核实。请重新检查本机目录。", fg=RED)
 
     def select_repeat(self, root: Path, complete: Path, *, notice=None) -> str:
         """功能名：回退后明确选用哪一份记忆。适用条件：已发现完整副本和回退时不同。
@@ -446,13 +497,13 @@ class Launcher:
                 scope += f"其中包括 {report['annotations']} 版人物、关联、整理或任务记录，也会一起迁入。\n"
             if not messagebox.askokcancel(
                     title, f"备份这份旧记忆的 {report['versions']} 版记录？",
-                    detail=f"{scope}旧版位置\n{root}\n请先关闭旧版和助手，只使用已停写的测试资料。程序会在本机另存备份，保留原件。",
+                    detail=scope + _copy_notice(root, dest, planned=True) + "\n请先关闭旧版和助手，只使用已停写的测试资料。",
                     parent=self.root):
                 return
             quick_upgrade.prepare(root, dest, report, repeat=repeat, codec=personal_transfer)
         if messagebox.askokcancel(
                 title, "备份已核对。升级并打开这份记忆？",
-                detail=scope + "旧个人记录会成为这个人格的共同记忆，连接后助手也可查阅。默认由人批准更改。"
+                detail=scope + _copy_notice(root, dest, planned=True) + "\n旧个人记录会成为这个人格的共同记忆，连接后助手也可查阅。默认由人批准更改。"
                                "取消后可点「继续升级」。", parent=self.root):
             quick_upgrade.activate(dest, repeat=repeat, codec=personal_transfer)
             self.menu()
@@ -643,7 +694,7 @@ class Launcher:
                     return
                 dest = parent/"灵枢升级"
                 if not messagebox.askokcancel(title, "第 2 步 · 确认在这里建立独立备份？",
-                                             detail=str(dest), parent=self.root):
+                                             detail=_copy_notice(root, dest, planned=True), parent=self.root):
                     return
                 transition.prepare(root, dest, reviewed=report, owner=owner, codec=personal_transfer)
             else:
@@ -661,11 +712,11 @@ class Launcher:
                 messagebox.showinfo(title, "回退核对通过，原新入口已冻结", detail=detail, parent=self.root)
                 return
             if not messagebox.askokcancel(title, "第 3 步 · 备份已保存，复核后切换到新实例？",
-                    detail=f"{dest}\n取消可稍后继续。切换后从“打开已有记忆”进入，再点选要连接的助手。", parent=self.root):
+                    detail=_copy_notice(root, dest, planned=True) + "\n取消可稍后继续。切换后从“打开已有记忆”进入，再点选要连接的助手。", parent=self.root):
                 return
             active = transition.activate(root, dest, codec=personal_transfer)
             messagebox.showinfo(title, "迁入核对通过，默认由人类批准", detail=(
-                f"打开已有记忆时选择 {active['path']}\n请停止旧库写入，保留原副本以便回退。"), parent=self.root)
+                _copy_notice(root, dest) + f"\n打开已有记忆时选择 {active['path']}\n请停止旧库写入，保留原副本以便回退。"), parent=self.root)
         except (OSError, ValueError, RuntimeError, sqlite3.Error, KeyError, TypeError) as exc:
             reasons = {"review_required": "发现待审、重复、限制或归属不明，请先在旧版核对。",
                        "history_changed": "两侧出现变化，已停止切换。请保留所有副本并重新核对。",
@@ -713,7 +764,7 @@ class Launcher:
         if not messagebox.askokcancel(TITLE, prompt, detail=(
                 _counts110(summary) + "\n\n请先关闭旧版和助手。会在原目录旁保留旧版备份和新版副本。"
                 "新版启用期间，旧版将暂停写入。可在启动窗口点「退回 1.0.10」。\n"
-                + connections + "\n原目录\n" + str(root)), parent=self.root):
+                + connections + "\n" + _copy_notice(root, renewal._base(root) / str(report["number"]), planned=True)), parent=self.root):
             self.menu()
             return None
         active, results = renewal.activate(root, report, source=chosen)
@@ -809,6 +860,9 @@ class Launcher:
         """
         from tkinter import filedialog, messagebox
 
+        if self.backup.guard.locked():
+            self.notice.configure(text="请先完成或取消当前的备份操作。")
+            return
         folder = None
         manual_open = mode == "open_instance"
         if mode == "continue":
@@ -839,6 +893,11 @@ class Launcher:
                            "请只在一份副本中继续记录。本次打开不会更换默认入口。", parent=self.root):
                 return
             mode = "open" if mode == "previous" else "open_instance"
+        elif mode == "recovered":
+            chosen = self.backup.pick()
+            if not chosen:
+                return
+            folder, mode = str(chosen), "open_instance"
         elif mode == "instance":
             folder = str(default_home())
         elif mode != "practice":
@@ -855,7 +914,7 @@ class Launcher:
             if create and not messagebox.askokcancel(
                 "新建资料库",
                 "请先核对文件夹权限、共享账户和云同步范围。确定在此创建明文资料库？",
-                detail=folder,
+                detail=folder + "\n正文、标题和待审批内容可直接读取。",
                 parent=self.root,
             ):
                 return
@@ -891,8 +950,16 @@ class Launcher:
                 self.notice.configure(text=_message(exc), fg=RED)
                 return
         self.practice = mode == "practice"
+        registered = True
+        if manual_open or mode == "new_instance":
+            try:
+                backup_places.remember(self.service.server.session.store)
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+                registered = False
         self.running(folder)
         self.browse()
+        if not registered:
+            self.notice.configure(text="这个自选位置未能登记。核对备份时请从当前工作台进入。", fg=RED)
 
     def running(self, folder):
         """功能名：显示当前服务和结束入口。适用条件：已取得本机首页地址。
@@ -917,7 +984,7 @@ class Launcher:
         hint = (
             "结束服务会清空本次练习。"
             if self.practice
-            else "已提交的记录会明文保存在本机。"
+            else "工作库、待审批和旧副本仍是明文。请保留回退资料。"
         )
         self.label(box, hint + "关闭窗口也会结束服务。", 10, color=MUTED).pack(
             anchor="w", pady=(6, 0)
@@ -934,6 +1001,8 @@ class Launcher:
         )
         if self.original_110:
             self.button(actions, "退回 1.0.10", lambda: self._return_110(self.original_110)).pack(side="left", padx=8)
+        if folder:
+            self.button(actions, "查看保存位置", lambda: self.storage_details(folder)).pack(side="left", padx=6)
         self.button(actions, "结束服务", self.stop).pack(side="right")
 
     def field(self, box, value):
@@ -985,6 +1054,9 @@ class Launcher:
         """功能名：结束本次工作并返回菜单。适用条件：保留启动窗口。
         子功能：停服后清空地址并重画菜单。不适用条件：不销毁窗口或删除资料。
         """
+        if self.backup.guard.locked():
+            self.notice.configure(text="备份或恢复正在进行，请先完成或取消。", fg=MUTED)
+            return
         self.service.stop()
         self.url = ""
         self.menu()
@@ -993,6 +1065,9 @@ class Launcher:
         """功能名：退出启动窗口。适用条件：收到关闭事件。
         子功能：先停止服务，再销毁主窗口。不适用条件：不控制已打开的浏览器标签。
         """
+        if self.backup.guard.locked():
+            self.notice.configure(text="备份或恢复正在进行，请先完成或取消。", fg=MUTED)
+            return
         self.service.stop()
         self.root.destroy()
 

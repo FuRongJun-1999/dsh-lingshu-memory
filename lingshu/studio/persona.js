@@ -3,7 +3,7 @@ import { mountMatters } from './matters.js';
 import { mountTasks, states as taskStates } from './tasks.js';
 import { mountPeople } from './people.js';
 import { watchSources } from './conflicts.js';
-import { mountDirectory } from './directory.js';
+import { mountDirectory, backupChoices } from './directory.js';
 import { mountProfile, profileHint } from './profile.js';
 import { personCodes, personLabel } from './person-labels.js';
 
@@ -23,6 +23,7 @@ export function mountPaused(root, request, active, load) {
     <button type="button" class="btn" data-tab="pending">待我批准</button>
     <button type="button" class="btn" data-tab="profile">当前人格</button>
     <button type="button" class="btn" data-tab="list">其他工作台</button>
+    <button type="button" class="btn" data-tab="export">导出加密备份</button>
     <button type="button" class="btn" data-tab="links">断开助手</button></div>
     <form hidden><label>查找内容 <input type="search" maxlength="128" /></label> <button class="btn" type="submit">查找</button></form>
     <div data-paused-content aria-live="polite">选择上面的内容查看。恢复前不能编辑、批准或分享。</div></section>`;
@@ -39,7 +40,22 @@ export function mountPaused(root, request, active, load) {
     output.textContent='正在核对…';
     form.hidden = !['records','people','pending'].includes(tab);
     try {
-      if (tab === 'links') {
+      if (tab === 'export') {
+        const list = await request('personas',{action:'list'});
+        if (!valid()) return;
+        output.innerHTML = backupChoices(list.items.find(row=>row.id===list.selected)?.name);
+        for (const button of output.querySelectorAll('[data-pm]')) {
+          button.onclick=async()=>{
+            if (!valid()) return;
+            try {
+              await request('personas',{action:button.dataset.pm});
+              if (valid()) output.textContent='请在本机灵枢窗口选择位置。工作库仍然暂停。';
+            } catch {
+              if (valid()) output.textContent='请在本机灵枢桌面程序中核对是否有未完成的导出。';
+            }
+          };
+        }
+      } else if (tab === 'links') {
         output.innerHTML = '<div class="pr-assistants"><div data-assistant="dsh"></div><div data-assistant="codex"></div></div>';
         await bindAssistants(output, request, valid, 'paused');
       } else if (tab === 'list') {

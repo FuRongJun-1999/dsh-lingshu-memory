@@ -11,6 +11,7 @@ import sys
 from lingshu.adapters import assistant
 from lingshu.adapters.dsh_home import ENTRY, PLUGIN, LOCAL
 from lingshu.adapters.instance import open_instance
+from lingshu.adapters.release import VERSION
 from lingshu.persona import Persona
 from scripts.v11_client import client, options
 from scripts.v11_codex import application, current, responder
@@ -45,7 +46,7 @@ def exercise(args, home, method):
     main = profile / "cordis.patch.yml"
     side = profile / LOCAL / main.name
     meta = dict(private=True, name="dsh-profile-web", dsh=dict(profile=dict(bundles=[PLUGIN])),
-                dependencies={PLUGIN: "1.1.2", "unrelated": "1"})
+                dependencies={PLUGIN: VERSION, "unrelated": "1"})
     manifest = profile / "package.json"
     manifest.write_bytes(json.dumps(meta).encode())
     main.write_bytes(json.dumps([dict(id=ENTRY, disabled=False)]).encode())

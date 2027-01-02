@@ -12,6 +12,7 @@ from lingshu.adapters import assistant, persona_binding
 from lingshu.adapters.dsh_home import ENTRY, LOCAL, PLUGIN
 from lingshu.adapters.instance import open_instance
 from lingshu.adapters.persona_status import LinkState
+from lingshu.adapters.release import VERSION
 from lingshu.persona import Persona
 from scripts.v11_client import client, options
 from scripts.v11_shell import _window
@@ -83,7 +84,7 @@ def partial(home, new, old):
     original = primary.read_bytes(), side.read_bytes()
     shared.write_bytes(json.dumps([dict(id=ENTRY, disabled=False)]).encode())
     valid = dict(private=True, name="dsh-profile-web", dsh=dict(profile=dict(bundles=[PLUGIN])),
-                 dependencies={PLUGIN: "1.1.2"})
+                 dependencies={PLUGIN: VERSION})
     manifest = profile / "package.json"
     for count, content in enumerate((b"{}", b"{", json.dumps(valid).encode())):
         manifest.write_bytes(content)

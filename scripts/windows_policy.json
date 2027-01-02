@@ -1,6 +1,6 @@
 {
-  "libraries": "8d9e4ed5cd0dd2697d425307c132a3d6e14f85c6496c7fea6c27557afa27eaf0",
-  "names": "92be0878b96709cf0b45873f0101c2ea2a6c7d831b506099a43c4f7f6ee5b691",
+  "libraries": "7157be211c74558e39e5442dc1e5f0e796ce166a72b6c9d596cde280291396ce",
+  "names": "a73d110ee679a5cc892185b565fb80b1cddb8b0aeaf3c47a69a06b659abd84e5",
   "products": [
     "framework",
     "framework.attestation",
@@ -15,6 +15,11 @@
     "lingshu.adapters.assistant",
     "lingshu.adapters.assistant_document",
     "lingshu.adapters.assistant_targets",
+    "lingshu.adapters.backup_package",
+    "lingshu.adapters.backup_places",
+    "lingshu.adapters.backup_restore",
+    "lingshu.adapters.backup_scratch",
+    "lingshu.adapters.backup_seal",
     "lingshu.adapters.codex_approval",
     "lingshu.adapters.codex_prompt",
     "lingshu.adapters.connection",
@@ -215,6 +220,7 @@
     "lingshu.plugins.working",
     "lingshu.reminder_worker",
     "lingshu.studio",
+    "lingshu.studio.backup_window",
     "lingshu.studio.server",
     "lingshu.studio.session",
     "lingshu.workflow"
@@ -229,6 +235,11 @@
     "lingshu/adapters/assistant.py",
     "lingshu/adapters/assistant_document.py",
     "lingshu/adapters/assistant_targets.py",
+    "lingshu/adapters/backup_package.py",
+    "lingshu/adapters/backup_places.py",
+    "lingshu/adapters/backup_restore.py",
+    "lingshu/adapters/backup_scratch.py",
+    "lingshu/adapters/backup_seal.py",
     "lingshu/adapters/codex_approval.py",
     "lingshu/adapters/codex_prompt.py",
     "lingshu/adapters/connection.py",
@@ -486,6 +497,7 @@
     "lingshu/self_mcp.py",
     "lingshu/studio/__init__.py",
     "lingshu/studio/access.py",
+    "lingshu/studio/backup_window.py",
     "lingshu/studio/edit_flow.py",
     "lingshu/studio/managed.py",
     "lingshu/studio/mcp.py",
@@ -497,6 +509,6 @@
     "lingshu/turns.py",
     "lingshu/workflow.py"
   ],
-  "runtime": "d5ceb9ea4c28b1557f944104daecf525c9909e8b13b337ffb84874a9e8e84012",
+  "runtime": "662f4ca7494a0ed04d9bbac4536a60955b9e6ca03ab32ed8fe73b2e66c8c616c",
   "stdlib": "837b3de40f8edb949d6ff5730d564c0dba6415853b47fb53153c4e08eb89846c"
 }

@@ -47,6 +47,7 @@ class Safeguards(unittest.TestCase):
         self.assertEqual(channel("1.1.0", "1.1.0"), "local")
         self.assertEqual(channel("1.1.1", "1.1.1"), "local")
         self.assertEqual(channel("1.1.2", "1.1.2"), "local")
+        self.assertEqual(channel("1.1.3", "1.1.3"), "local")
         for value, request in (
             ("1.0.6", None),
             ("1.0.6", "1.0.5"),
@@ -56,7 +57,9 @@ class Safeguards(unittest.TestCase):
             ("1.1.0", None),
             ("1.1.0", "1.0.10"),
             ("1.1.2", "1.1.1"),
-            ("1.1.3", "1.1.3"),
+            ("1.1.3", None),
+            ("1.1.3", "1.1.2"),
+            ("1.1.4", "1.1.4"),
             ("1.2.0", "1.2.0"),
         ):
             with (

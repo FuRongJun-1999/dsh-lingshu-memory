@@ -71,7 +71,7 @@ def core(ctx,args):
     assert verify(ctx,old,"1.0.8")==snapshot
     print("REPRO #1162 DSH plugin 1.0.9 / installed core 1.0.8 exit 3",flush=True)
     operation(ctx,"update")
-    artifact=next(ctx.folder.glob("*1.1.2-*.whl"))
+    artifact=next(ctx.folder.glob("*1.1.3-*.whl"))
     # 仅在本临时目录的普通独立副本模拟一次损坏，不改写 pnpm 的内容寻址缓存。
     data=artifact.read_bytes()
     identity=artifact.stat()
@@ -93,8 +93,8 @@ def core(ctx,args):
     assert program.is_relative_to(ctx.work/"LingshuPrograms") and program!=old
     assert locate(ctx,old)==response
     assert verify(ctx,old,"1.0.8")==snapshot
-    verify(ctx,program,"1.1.2")
-    print("Independent 1.1.2 core verified and reused, original 1.0.8 unchanged",flush=True)
+    verify(ctx,program,"1.1.3")
+    print("Independent 1.1.3 core verified and reused, original 1.0.8 unchanged",flush=True)
     code,out=ctx.run([ctx.folder/"cli.mjs","check","--python",old,"--dsh-root",ctx.dsh],required=False,timeout=185)
     assert not code and json.loads(out)["status"]=="PASS",out[-550:]
     probe_codex(new,args,known)

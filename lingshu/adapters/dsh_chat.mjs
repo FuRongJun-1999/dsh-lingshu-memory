@@ -108,7 +108,7 @@ export async function apply(ctx, config) {
    * 子功能：完整核对七个工具后再交付，关闭后清空旧提示。不适用条件：不重放未确定结果的写调用。
    */
   async function start() {
-    const client = new Client({name:"lingshu-dsh", version:"1.1.2"})
+    const client = new Client({name:"lingshu-dsh", version:"1.1.3"})
     pending = client
     client.onclose = () => {
       if (active?.client === client) {

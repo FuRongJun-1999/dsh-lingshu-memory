@@ -1,4 +1,4 @@
-"""1.1.2 逐阶段回归。真实 MCP 客户端，固定协议，不进行模型推理。"""
+"""1.1.3 逐阶段回归。真实 MCP 客户端，固定协议，不进行模型推理。"""
 
 from argparse import ArgumentParser
 from contextlib import ExitStack, contextmanager
