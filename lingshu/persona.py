@@ -305,6 +305,8 @@ def _extension(engine, who, action, data, now, rid=None, *, current=None, approv
     view = engine.snapshot(Horizon(now, now))
     assigned = routes(engine.store, engine.store.read())
     directory = Directory(view, assigned, who, book)
+    if action == "remember" and data.get("part") != "matter":
+        directory.selection = approval
     part = data.get("part")
     op=data.get("operation")
     if action=="update_memory" and op in work_revision.OPERATIONS:
@@ -1587,8 +1589,7 @@ class Persona:
                 check(not book.receipt.get("reused") or context is not None and choice,"stale_snapshot")
             elif book.choices:
                 check(choice and choice in [x["id"] for x in book.choices],"matter_ambiguous")
-                data["matter"]=choice
-                _,_,changes,head,book=_package(self.engine,who,action,data,now,rid)
+                _,_,changes,head,book=_package(self.engine,who,action,data,now,rid,approval=choice)
                 check(not book.choices,"matter_ambiguous")
             else:
                 check(choice is None,"stale_snapshot")

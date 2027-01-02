@@ -172,16 +172,17 @@ class Changes:
                 )
             self.book.preview.append(p.label(person) + " · " + topic)
         participants = [left, right] if kind == "relation" else [person]
-        self.d.collaborate(data, records=[*participants, *refs])
+        self.d.collaborate(data, records=participants)
         clue = origin in ("inference", "third_party") or bool(detail.get("conflicts"))
         change = annotate(self.d.view, self.rid, obj, clue=clue)
         i = change.note.id
-        self.d.assign(
-            i,
-            data,
-            self.route,
-            default=self.d.placement(self.d.roots[refs[0]])["matter"],
-        )
+        # 只引用其他人公开的依据不改变其原件和所属事项。
+        default = self.d.placement(self.d.roots[refs[0]])["matter"]
+        if "matter" not in data and self.d.who and not data.get("cross"):
+            from .work_destinations import permitted
+            if not permitted(self.d, data, [default]):
+                default = "人物"
+        self.d.assign(i, data, self.route, default=default)
         if kind == "relation":
             detail["relation_matter"] = self.d.placement(i)["matter"]
         self.book.put("contact_detail", i, detail)

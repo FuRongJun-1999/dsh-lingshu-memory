@@ -236,7 +236,7 @@ def description(name: str, required: list[str], *, managed=False) -> str:
         text += (" 直接存原话即可自动整理联系人、经历与明示关系。不要求用户手动建卡。可选 participants 仅传有依据的人名与角色。不得把同名、猜测或共同出现当作同一人或双方关系。"
                  "记资料用 part=person_info，经历用 experience 并传 role。均传 person 卡号、topic、origin、basis。"
                  "推断另传 statement，明确冲突传 conflicts 关联号。关系用 part=relation、left、right 两个卡号、label、origin、basis。")
-        text += " 为自动整理的联系人补充以上三类内容时沿用依据原件的事项，不传 matter 或 related。普通记忆可传主事项 matter 和关联事项编号 related。新建事项用 part=matter 和 name，可传 parent 上级编号、aliases 别名。同名分建用 separate=true。"
+        text += " 为自动整理的联系人补充以上三类内容时沿用依据原件的事项，不传 matter 或 related。普通记忆可传主事项 matter 和关联事项编号 related。新建事项用 part=matter 和 name，可传 parent 上级编号、aliases 别名。同名分建用 separate=true。同名待选由持有人点选，勿自行猜测或重复新建。待整理、人物、自我和共同经验是共有默认位置，不必填写。仅查阅公开依据不需要协作声明。"
     elif name == "recall":
         text += (" 用户明确要逐项查时，用 query 传本次查找问题，或用 check_for 指明 subjects 与 topic。"
                  "保持原范围和条数，跳过要求优先。lookup 给出原件线索和缺项，已补查一次就停止，仍缺时说明暂未查到。"
@@ -563,7 +563,7 @@ async def serve(persona: Persona, *, host: str | None = None, connection=None) -
                     "publishing": "原申请正在保存。请先查回执，不要重新提交。",
                 }[exc.draft_state]
             if str(exc) == "collaboration":
-                data["hint"] = "涉及另一聊天的成果。请先核对原件，由助手说明修改原因 reason 并传 cross=true，私有内容仍不可用。"
+                data["hint"] = "涉及另一聊天的成果或事项。请先查阅并确认实际去向。确需共同修改时，由助手说明实际原因 reason 并传 cross=true，不得替用户编造。只引用公开资料可省略他人事项，私有内容仍不可用。"
             if str(exc)=="reason":
                 data["hint"]="请在 reason 里说明修改原因，跨聊天协作应先调阅原件。"
             if isinstance(exc,Dependencies):

@@ -47,6 +47,7 @@ class Directory:
         """
         self.view, self.assigned, self.who, self.book = view, assigned, who, book
         self.cross = cross
+        self.selection = None
         self.matters = {i: v for i, v in book.items("matter") if self.can_read(v)}
         self.versions = {}
         self.roots = {}
@@ -194,6 +195,8 @@ class Directory:
                 authors.add(route.sid)
         for ident in matters:
             check(ident in self.matters, "matter_missing")
+            if self.matters[ident].get("system"):
+                continue
             origin = self.book.origins.get(("matter", ident))
             if origin is None:
                 # 旧版投影的来源必须从实际成员恢复，不能按同名判断。
@@ -407,29 +410,19 @@ class Directory:
             if value in self.matters
             else [k for k in self.matches(value, private) if not self.inactive(k)]
         )
-        # 隐式收件位置不代表指定他人的事项。显式目标、曾用名和次关联都需核对。
-        destinations = set(related)
-        if "matter" in params:
-            destinations.update([value] if value in self.matters else candidates)
-        self.collaborate(params, matters=destinations)
-        if len(candidates) > 1:
-            check(
-                len(candidates) <= 100 and not set(related).intersection(candidates),
-                "matter_ambiguous",
-            )
-            for other in related:
-                self.lookup(other, private=private)
-            for ident in sorted(candidates):
-                self.lookup(ident, private=private)
-                self.book.choices.append(
-                    dict(id=ident, label=self.path(ident) + " · " + ident[-6:])
-                )
-            self.book.pin("candidates", item, digest(self.book.choices))
-            self.book.preview.append(
-                "有多个同名事项，请先选择要放入的位置。还没有保存。"
-            )
-            return value
-        main = self.lookup(value, create=True, private=private)
+        from . import work_destinations
+        self.collaborate(params, matters=related)
+        if "matter" not in params and default in work_destinations.BUILTINS:
+            main = work_destinations.builtin(self, default, private)
+        elif len(candidates) > 1:
+            main = work_destinations.choose(self, item, value, private, candidates, params, related)
+            if main is None:
+                return value
+            self.lookup(main, private=private)
+        else:
+            if value in self.matters or candidates:
+                self.collaborate(params, matters=[value] if value in self.matters else candidates)
+            main = self.lookup(value, create=True, private=private)
         for other in related:
             check(other in self.matters and other != main, "references")
             self.lookup(other, private=private)
@@ -476,7 +469,7 @@ class Directory:
             same = [
                 k
                 for k in self.matches(params["name"])
-                if self.matters[k]["parent"] == parent
+                if self.matters[k]["parent"] == parent and not self.matters[k].get("system")
             ]
             if same and not params.get("separate") and approval is not None:
                 # 只有工作台预览和带本次预览回执的明确决定能进入此处。

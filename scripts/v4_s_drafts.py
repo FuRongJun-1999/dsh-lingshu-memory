@@ -111,10 +111,10 @@ def draft(c):
     owner.switch("ask",3)
     original=c.send("remember",title="借阅卡",content="七天内归还",area="common")["id"]
     choice=patch(c,original,area="work",matter="馆员")
-    assert choice["status"]=="pending" and {row["id"] for row in choice["choices"]}==set(names)
+    assert choice["status"]=="pending" and {row["id"] for row in choice["choices"]}==set(names)|{"separate"}
     with screen(owner) as pg:
         pg.locator("#rail [data-id=inbox]").click()
-        expect(pg.get_by_role("radio")).to_have_count(2)
+        expect(pg.get_by_role("radio")).to_have_count(3)
         pg.get_by_role("radio",name="西馆 / 馆员").check()
         pg.locator("[data-v4=accept]").click()
         expect(pg.locator(".pr-card")).to_have_count(0)
