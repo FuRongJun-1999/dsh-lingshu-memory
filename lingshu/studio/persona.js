@@ -3,7 +3,7 @@ import { mountMatters } from './matters.js';
 import { mountTasks, states as taskStates } from './tasks.js';
 import { mountPeople } from './people.js';
 import { watchSources } from './conflicts.js';
-import { mountDirectory, backupChoices, monitorBackup } from './directory.js';
+import { mountDirectory, monitorBackup } from './directory.js';
 import { mountProfile, profileHint } from './profile.js';
 import { personCodes, personLabel } from './person-labels.js';
 
@@ -15,7 +15,7 @@ export const personaPages = {
 export function mountPaused(root, request, active, load) {
   root.innerHTML = `<section class="paper config">
     <h1>记忆已暂停</h1>
-    <p>人格照常生效。AI 不会查阅、记录或联想记忆。之前已进入聊天的内容仍在，恢复后不会补做暂停期间的操作。</p>
+    <p>人格照常生效。AI 不会查阅、记录或联想记忆。暂停期间不能备份、导出、核验、恢复副本或迁移。之前已进入聊天的内容仍在。恢复记忆后，请自行重新发起操作。</p>
     <button class="btn primary" type="button" data-action="pause">恢复记忆</button>
     <h2>只读查看</h2>
     <div class="pr-buttons"><button type="button" class="btn" data-tab="records">已保存的记忆</button>
@@ -23,7 +23,6 @@ export function mountPaused(root, request, active, load) {
     <button type="button" class="btn" data-tab="pending">待我批准</button>
     <button type="button" class="btn" data-tab="profile">当前人格</button>
     <button type="button" class="btn" data-tab="list">其他工作台</button>
-    <button type="button" class="btn" data-tab="export">导出加密备份</button>
     <button type="button" class="btn" data-tab="links">断开助手</button></div>
     <form hidden><label>查找内容 <input type="search" maxlength="128" /></label> <button class="btn" type="submit">查找</button></form>
     <div data-paused-content aria-live="polite">选择上面的内容查看。恢复前不能编辑、批准或分享。</div></section>`;
@@ -40,22 +39,7 @@ export function mountPaused(root, request, active, load) {
     output.textContent='正在核对…';
     form.hidden = !['records','people','pending'].includes(tab);
     try {
-      if (tab === 'export') {
-        const list = await request('personas',{action:'list'});
-        if (!valid()) return;
-        output.innerHTML = backupChoices(list.items.find(row=>row.id===list.selected)?.name);
-        for (const button of output.querySelectorAll('[data-pm]')) {
-          button.onclick=async()=>{
-            if (!valid()) return;
-            try {
-              await request('personas',{action:button.dataset.pm});
-              if (valid()) output.textContent='请在本机灵枢窗口选择位置。工作库仍然暂停。';
-            } catch {
-              if (valid()) output.textContent='请在本机灵枢桌面程序中核对是否有未完成的导出。';
-            }
-          };
-        }
-      } else if (tab === 'links') {
+      if (tab === 'links') {
         output.innerHTML = '<div class="pr-assistants"><div data-assistant="dsh"></div><div data-assistant="codex"></div></div>';
         await bindAssistants(output, request, valid, 'paused');
       } else if (tab === 'list') {
@@ -90,7 +74,13 @@ export function mountPaused(root, request, active, load) {
       }
     } catch (error) {
       if (valid() && error.code==='stale_settings') await load();
-      else if (valid()) output.textContent='暂时无法查看，请重新点选。原有内容保留。';
+      else if (valid()) {
+        const reasons={paused:'记忆已暂停，只能查看。要继续操作，请先点「恢复记忆」。',
+          LOCK_BUSY:'正在写入，请稍后再点一次。原有资料保留。',
+          integrity:'未能核实资料。请保留原件，核对保存位置和备份。',
+          permission:'无法读取这个位置。请检查设备和文件权限。'};
+        output.textContent=reasons[error.code]||'暂时无法查看，请重新点选。原有内容保留。';
+      }
     }
   };
   form.onsubmit=e=>{e.preventDefault();show()};

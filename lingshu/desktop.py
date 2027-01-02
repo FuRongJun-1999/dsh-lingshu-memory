@@ -415,12 +415,18 @@ class Launcher:
             elif stage == "active" and (not folder or Path(folder) == dest / "instance"):
                 detail = _copy_notice(quick_upgrade.selected(dest), dest)
             else:
-                target = Path(folder) if folder else default_home()
-                detail = f"{'工作台启动时的资料库' if folder else '独立默认实例'}\n{target}"
-            if not folder:
-                recovered = backup_places.restored()
-                if recovered:
-                    detail += "\n\n经你确认启用的独立记忆（明文）\n" + "\n".join(str(item["root"]) for item in recovered)
+                selected = getattr(getattr(self.service.server, "session", None), "_selected", None)
+                target = selected.store.path.parent if selected else Path(folder) if folder else default_home()
+                recovered = backup_places.restored() if not folder and not selected else []
+                if recovered and not (target / "journal.json").is_file():
+                    detail = "已恢复的工作库（明文）\n" + "\n".join(str(r["root"]) for r in recovered)
+                    detail += "\n\n默认工作库尚未创建。"
+                else:
+                    label = ("当前工作库" if folder or selected else
+                             "独立默认实例" if (target / "journal.json").is_file() else "默认位置（尚未创建）")
+                    detail = f"{label}\n{target}"
+                    if recovered:
+                        detail += "\n\n已恢复的工作库（明文）\n" + "\n".join(str(r["root"]) for r in recovered)
             messagebox.showinfo(TITLE, "资料文件能直接读取", detail=detail +
                                 "\n正文、标题、索引、待审批及恢复副本均可能包含私人内容。"
                                 "切换人格后，请在「人格管理 → 备份与恢复」查看当前路径。外部同步情况未核实。",

@@ -9,7 +9,7 @@ from uuid import uuid4
 from ..kernel.ledger import digest
 from ..kernel.model import check, Rejected
 from . import backup_places as places, persona_registry as registry, persona_backups, renewal_data, transition
-from . import persona_share, persona_materials
+from . import persona_share, persona_materials, backup_access
 from .backup_jobs import checkpoint
 from .durability import ExclusiveFileLock, fsync_dir
 from .instance import open_instance
@@ -85,6 +85,8 @@ def recheck(preview):
     """
     check(preview.ready and not preview.used and monotonic() <= preview.until
           and preview.binding == preview.bound(), "stale_snapshot")
+    backup_access.require(preview.store, preview.access)
+    backup_access.known(preview.info["owner"], preview.store, preview.known_access)
     preview.intact()
     check(preview.inputs() == preview.origin and renewal_data.stamp(preview.copy) == preview.stamp, "history_changed")
 
@@ -163,6 +165,7 @@ def cancel(owner, expected, *, confirmed=False):
     root = Path(row["main"]["path"])
     store = open_clean(root)
     with store.lock:
+        backup_access.require(store)
         check(store.scope.owner == owner and renewal_data.stamp(root) == expected["stamp"], "history_changed")
         registry.change(store, resume=expected)
     return root
@@ -235,6 +238,8 @@ def inherit(preview, selected, stamp, *, confirmed=False):
               and monotonic() <= preview.until, "history_changed")
         stage.checkpoint()
         with ExclusiveFileLock(dest.parent.parent / "activate.lock"):
+            backup_access.require(preview.store, preview.access)
+            backup_access.known(plan["source"], preview.store, preview.known_access)
             checkpoint("activate")
             places.register(holder, dest)
             registry.bind(open_clean(dest / slot))

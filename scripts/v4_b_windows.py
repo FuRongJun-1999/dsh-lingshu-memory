@@ -152,7 +152,23 @@ def exercise(args):
         folder = home / "away"
         folder.mkdir()
         pair = [home / "move.lingshu", folder / "move.lingshu-key"]
-        backup_package.export(store, *pair)
+        # 既有离线来件的暂停状态应在空白用户下保留。活动库暂停后，所有导出入口都必须拒绝。
+        from tempfile import TemporaryFile
+        from unittest import TestCase
+        from lingshu.adapters import backup_seal
+        from lingshu.adapters.instance_data import open_clean
+        from lingshu.kernel import Rejected
+        with TestCase().assertRaisesRegex(Rejected, "paused"):
+            backup_package.export(store, *pair)
+        assert not any(path.exists() for path in pair)
+        fixture = home / "paused-fixture"
+        with TemporaryFile(dir=home) as decoded:
+            backup_seal.unseal(box, decoded)
+            backup_package.unpack(decoded, "account", fixture)
+        Persona(open_clean(fixture)).configure(True, names, revision)
+        with TemporaryFile(dir=home) as plain:
+            backup_package.pack(fixture, plain, "portable")
+            backup_seal.seal(plain, *pair, key_target=folder.stat())
         user = home / "blank"
         user.mkdir()
         with patch.dict(os.environ, dict(USERPROFILE=str(user), LOCALAPPDATA=str(user), HOME=str(user),

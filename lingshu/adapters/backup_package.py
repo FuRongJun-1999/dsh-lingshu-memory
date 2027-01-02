@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from ..kernel.model import check, Rejected
 from .backup_jobs import checkpoint
-from . import backup_scope
+from . import backup_scope, backup_access
 from . import backup_places, backup_seal as seal, originals, renewal_data, upgrade
 from .backup_scratch import Residue, Staging, capacity, scratch
 from . import backup_delivery as delivery
@@ -253,6 +253,8 @@ def export(store, path: Path, recovery: Path | None = None, created=None, *, bat
     """功能名：导出本机账户或配套文件保护的单人格包。适用条件：本机持有人通过桌面选定目标。
     子功能：锁内冻结，锁外封装、重新解密、核对清单及目标读回。不适用条件：不执行恢复、联网或替换原件。
     """
+    expected = backup_access.require(store)
+    check(recovery is not None or backup_access.windows(), "backup_windows")
     seal.provider()
     root = store.path.parent
     home = scratch()
@@ -270,7 +272,7 @@ def export(store, path: Path, recovery: Path | None = None, created=None, *, bat
     result = None
     try:
         with Staging("export") as stage:
-            result = _prepare(store, path, recovery, created, batch or uuid4().hex, root, kind, destination, key_target, stage, migration)
+            result = _prepare(store, path, recovery, created, batch or uuid4().hex, root, kind, destination, key_target, stage, migration, expected)
     except Residue as exc:
         if result is None:
             raise
@@ -278,7 +280,7 @@ def export(store, path: Path, recovery: Path | None = None, created=None, *, bat
     return dict(result, cleanup="complete")
 
 
-def _prepare(store, path, recovery, created, batch, root, kind, destination, key_target, stage, migration):
+def _prepare(store, path, recovery, created, batch, root, kind, destination, key_target, stage, migration, expected):
     """功能名：在交付前备齐两个目标。适用条件：正在独占本批次暂存区。
     子功能：锁内取得一致副本，锁外清理、密封、核验和交付。不适用条件：不把单件写成当整套可用。
     """
@@ -286,6 +288,7 @@ def _prepare(store, path, recovery, created, batch, root, kind, destination, key
     copy = area / "data"
     box = area / "sealed"
     with store.lock:
+        backup_access.require(store, expected)
         files = [*upgrade._files(root), *renewal_data._extras(root)]
         size = sum(file.stat().st_size for file in files)
         check(size < seal.MAX_ARCHIVE and len(files) <= MAX_FILES, "backup_size")
@@ -298,19 +301,23 @@ def _prepare(store, path, recovery, created, batch, root, kind, destination, key
     stage.checkpoint()
     checkpoint("pack")
     check(renewal_data.stamp(copy) == stamp, "history_changed")
+    backup_access.require(store, expected)
     summary = scrub(copy)
     stage.checkpoint()
+    backup_access.require(store, expected)
     row = delivery.Delivery.begin(store.scope.owner, batch, at, path, recovery, area)
     with TemporaryFile(dir=area) as plain:
         original = pack(copy, plain, kind, at=at, migration=migration)
         check(original["overview"]["owner"] == store.scope.owner, "history_changed")
         stage.verify()
         checkpoint("seal")
+        backup_access.require(store, expected)
         seal.seal(plain, box, row.parts.get("key"), key_target=key_target)
     stage.checkpoint()
     if recovery is not None:
         row.prepared("key")
     checkpoint("verify")
+    backup_access.require(store, expected)
     with TemporaryFile(dir=area) as verified:
         seal.unseal(box, verified, row.parts.get("key"))
         check(unpack(verified, kind) == original, "backup_invalid")
@@ -321,7 +328,9 @@ def _prepare(store, path, recovery, created, batch, root, kind, destination, key
         seal.separate(path, recovery)
         check(os.path.samestat(key_target, recovery.parent.stat()), "backup_location")
     capacity(path.parent, box.stat().st_size)
+    backup_access.require(store, expected)
     delivery.prepare(box, row.parts["box"])
     row.prepared("box")
     backup_places.remember(store)
-    return dict(row.commit(stage, created), summary=summary, snapshot=stamp, migration=migration)
+    return dict(row.commit(stage, created, access=(store, expected)), summary=summary,
+                snapshot=stamp, migration=migration)

@@ -467,7 +467,7 @@ class Session:
                     check(args["config"] == selected.config, "stale_settings")
                     action = payload.get("action")
                     check(not selected.paused or action in ("list", "info", "open", "connections", "detach",
-                            "history", "export_account", "export_portable", "restore_file"), "paused")
+                            "backup_status", "backup_cancel", "backup_show"), "paused")
                     if action in ("backup_status", "backup_cancel", "backup_show"):
                         check(set(payload) == ({"action"} if action == "backup_status" else {"action", "id"}), "arguments")
                         if self.backup_request is None and action == "backup_status":

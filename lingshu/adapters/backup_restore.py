@@ -15,7 +15,7 @@ from time import monotonic
 from . import backup_package as package, backup_places as places, backup_seal as seal
 from . import backup_scratch as staging, persona_inherit, renewal_data, transition
 from .backup_jobs import checkpoint
-from . import backup_scope
+from . import backup_scope, backup_access
 from .activity import ActivityStore
 from .durability import ExclusiveFileLock, check_directory, fsync_dir
 from .instance_data import catalog, open_clean
@@ -131,7 +131,14 @@ def reset_access(store, info: dict, owner_for) -> None:
                 db.execute("UPDATE desk_saves SET ticket=? WHERE seq=?", (token_hex(16), seq))
     owner = owner_for(store)
     state = owner.dashboard()
-    owner.switch("ask", state["revision"])
+    if info["paused"]:
+        # 仅在独立快照内去除旧授权，不恢复使用、不替持有人改变暂停状态。
+        with catalog(store, write=True) as db:
+            check(backup_access.settings(db)[0], "backup_invalid")
+            db.execute("UPDATE persona SET mode='ask',revision=revision+1")
+            db.execute("INSERT INTO decisions(action,ref,at) VALUES('switch','ask',?)", (moment(),))
+    else:
+        owner.switch("ask", state["revision"])
     state = owner.dashboard()
     check(state["mode"] == "ask" and not state["conversations"] and len(state["pending"]) == info["pending"]
           and len(state["records"]) == info["active"] and owner.settings()[:2] == (info["paused"], info["enabled"])
@@ -146,9 +153,11 @@ class Preview:
         子功能：只创建空目录并标明未启用，不先解密。不适用条件：不创建任何正常工作库。
         """
         self.owner_for = owner_for
+        self.access = backup_access.require(store)
         self.local = local
         if local:
             directories(path)
+            backup_access.known(places.read_owner(path), store)
             check(recovery is None and path.is_absolute(), "backup_location")
         self.path, self.recovery = path, recovery
         self.directory, self.store = directory, store
@@ -185,6 +194,7 @@ class Preview:
         子功能：完整解密、重开核查、判断是否可启用、绑定一次预览。不适用条件：不在原位置恢复或静默启用。
         """
         check(not self.used and not self.ready, "stale_snapshot")
+        backup_access.require(self.store, self.access)
         self.tmp.verify()
         check(self.selection() == self.chosen, "history_changed")
         checkpoint("read")
@@ -209,6 +219,8 @@ class Preview:
                     seal.unseal(self.path, plain, self.recovery)
                     manifest = package.unpack(plain, kind, self.copy)
             self.tmp.verify()
+            backup_access.require(self.store, self.access)
+            self.known_access = backup_access.known(safe_id(manifest["overview"]["owner"]), self.store)
             self.files = sorted(manifest["files"])
             self.info = examine(self.copy, manifest, self.owner_for)
             self.info["migration"] = manifest.get("migration", False)
@@ -227,6 +239,8 @@ class Preview:
         except (KeyError, IndexError, TypeError, RecursionError, sqlite3.Error, OverflowError, UnicodeError):
             raise Rejected("backup_invalid") from None
         self.intact()
+        backup_access.require(self.store, self.access)
+        backup_access.known(owner, self.store, self.known_access)
         self.until = monotonic() + 600
         self.binding = self.bound()
         self.tmp.checkpoint()
@@ -241,7 +255,7 @@ class Preview:
         """功能名：绑定持有人所见内容。适用条件：解密后到确认前。
         子功能：固定人格、时间、预览字段和两处位置。不适用条件：不通过名称断定同一个人。
         """
-        return digest([self.info, self.when, self.shared, self.comparison, self.local, str(self.destination), str(self.copy), self.stamp,
+        return digest([self.info, self.when, self.shared, self.comparison, self.local, self.access, self.known_access, str(self.destination), str(self.copy), self.stamp,
                        str(self.target), str(self.area), str(self.holder), self.slot, self.files])
 
     def intact(self):
@@ -269,6 +283,7 @@ class Preview:
         """
         check(self.ready and not self.used, "stale_snapshot")
         self.used = True
+        backup_access.require(self.store, self.access)
         check(not self.shared, "backup_duplicate")
         check(monotonic() <= self.until and self.binding == self.bound(), "stale_snapshot")
         self.intact()
@@ -295,6 +310,7 @@ class Preview:
             check(final == renewal_data.stamp(self.copy), "history_changed")
             check(not os.path.lexists(self.target), "backup_exists")
             self.tmp.checkpoint()
+            backup_access.require(self.store, self.access)
             checkpoint("activate")
             places.register(self.holder, self.target)
             from . import persona_registry

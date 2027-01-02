@@ -11,10 +11,14 @@ from threading import Lock, Thread, RLock
 
 from ..adapters import backup_jobs, backup_package, backup_places, backup_restore, backup_seal, backup_scratch
 from ..adapters.startup import storage_hint
-from ..adapters import persona_registry, persona_transfer
+from ..adapters import persona_registry, persona_transfer, backup_access
 from ..kernel.model import check
 
 ERRORS = {
+    "paused": "记忆已暂停，只能查看。请先点「恢复记忆」，再重新发起这项操作。",
+    "stale_snapshot": "选择已过期，原有资料保留。请回到当前人格重新核对。",
+    "LOCK_BUSY": "文件正在写入。请保留原件，等写入完成后点「重试」。",
+    "LOCK_UNAVAILABLE": "无法打开资料文件。请确认设备和读写权限，再点「重试」。",
     "disconnect_first": "本机的助手仍有连接，或暂时无法检查。请到「人格」断开该人格的助手后重试。",
     "backup_frozen": "此人格已移交，原库保留并停止写入。要取消迁移，请从启动页选择「迁移中的原库」。",
     "history_unknown": "没有可核对的共同历史。请保留两份原件，单独核对。",
@@ -44,7 +48,7 @@ ERRORS = {
     "backup_delivery": "写出后复查没有通过，请保留上一份可用备份，换位置重试。",
     "history_changed": "核对时资料有变化。请重新查看当前人格，再试一次。",
     "stop_writers": "资料正在使用。请等写入结束后重试。",
-    "stale_settings": "工作台已经变化。请重新打开当前人格的备份页。",
+    "stale_settings": "人格或设置已变化。请重新打开当前人格的备份页，确认后再试。",
 }
 
 
@@ -54,6 +58,10 @@ def message(exc: Exception) -> str:
     """
     if isinstance(exc, backup_scratch.LowSpace):
         return f"磁盘空间不足。预计还需至少 {exc.missing_mb} MB。请释放空间或换一个位置后重试。"
+    if isinstance(exc, PermissionError):
+        if getattr(exc, "winerror", None) in (32, 33):
+            return "文件正被其他程序占用。请先关闭使用它的窗口，再重试。已写出的文件会保留。"
+        return "没有读写这个位置的权限。请保留原件，选择其他可用文件夹重试。"
     if isinstance(exc, FileNotFoundError):
         return "找不到选中的文件或位置。请确认设备已连接，再重新选择。"
     if isinstance(exc, FileExistsError):
@@ -134,6 +142,9 @@ class BackupWindow:
         子功能：重复点击只返回原任务，进度动作与当前编号绑定。不适用条件：不能通过此入口传入文件、目录或解锁材料。
         """
         owner = store.scope.owner if store else None
+        if action not in ("backup_status", "backup_cancel", "backup_show"):
+            backup_access.require(store)
+            check(action != "export_account" or backup_access.windows(), "backup_windows")
         with self.lifecycle:
             check(not self.retired, "backup_desktop")
             task = self.task
@@ -312,6 +323,9 @@ class BackupWindow:
         """
         if self.running or not self.guard.locked():
             return
+        if str(exc) == "paused":
+            self.finish(ERRORS["paused"], phase="cancelled", leftover=getattr(exc, "area", None))
+            return
         if str(exc) == "backup_cancelled":
             self.finish("已取消。工作库和已经写出的文件保留。", phase="cancelled")
             return
@@ -352,7 +366,7 @@ class BackupWindow:
                 self.dialog("检查结果", "已停止本次操作。", prompt=text + "\n" + detail, cancel="返回")
             elif answer == "查看更新":
                 try:
-                    if not webbrowser.open("https://github.com/FuRongJun-1999/dsh-lingshu-memory/releases/latest", new=2):
+                    if not webbrowser.open("https://github.com/FuRongJun-1999/dsh-memory/releases/latest", new=2):
                         raise OSError()
                 except (OSError, webbrowser.Error):
                     messagebox.showwarning("查看更新", "无法打开更新页面。请稍后重试。", parent=self.root)
@@ -367,6 +381,7 @@ class BackupWindow:
         """
         from tkinter import filedialog, messagebox
 
+        backup_access.require(store)
         if self.task is None or not self.task.view()["active"]:
             self.task = backup_jobs.Task(store.scope.owner if store else None, action)
         self.operation = (action, directory, store, valid)
@@ -386,14 +401,18 @@ class BackupWindow:
                                action="确认迁移", cancel="保留现状"):
                 self.finish("未迁移，原库继续使用。", phase="cancelled")
                 return
-        check(portable or os.name == "nt", "backup_windows")
+        check(portable or backup_access.windows(), "backup_windows")
         label = "换机备份" if portable else "当前账户保护"
         from uuid import uuid4
         from functools import partial
         batch = uuid4().hex
+        current = backup_access.summary(store, directory)
+        summary = backup_access.label(current)
+        if action == "migrate":
+            label = "正式迁移"
         name = datetime.now().strftime("灵枢备份-%Y%m%d-%H%M%S-") + batch[:8]
         target = filedialog.asksaveasfilename(
-            parent=self.root, title=f"导出当前人格 · {store.scope.owner[-6:]} · {label}",
+            parent=self.root, title=f"{summary} · {label} · 批次 {batch[:8]}",
             defaultextension=".lingshu", initialfile=name + ".lingshu",
             filetypes=[("灵枢加密备份", "*.lingshu")], confirmoverwrite=False)
         if not target:
@@ -427,6 +446,9 @@ class BackupWindow:
                                                f"备份　{path}\n恢复文件　{recovery}", default="no"):
                     break
         check(valid(), "stale_settings")
+        backup_access.require(store)
+        check(backup_access.summary(store, directory)["version"] == current["version"], "stale_settings")
+        self.task.confirmation = current
         job = (partial(persona_transfer.migrate, batch=batch, owner_for=self.owner_for) if action == "migrate"
                else partial(backup_package.export, batch=batch))
         self.work(job, (store, path, recovery, self.created), self.exported)
@@ -513,11 +535,18 @@ class BackupWindow:
         """
         from tkinter import messagebox
         text = "加密备份已写出并完整核验。"
+        confirmed = getattr(self.task, "confirmation", None)
         counts = result.get("summary")
         details = (f"现行 {counts['active']} 条 · 含历史 {counts['versions']} 版 · 待批 {counts['pending']} 条 · "
                    f"已拒绝 {counts['rejected']} 条。\n" if counts else "无法统计记忆数量。\n")
         extra = ("请分开保管备份和恢复文件。恢复文件丢失无法找回。\n"
                  if result["kind"] == "portable" else "")
+        if confirmed:
+            label = ("正式迁移" if result.get("migration") else "换机备份" if result["kind"] == "portable"
+                     else "当前账户保护")
+            extra = f"{confirmed['name']} · {confirmed['owner'][-6:]} · {label}\n{extra}"
+            if counts and any(confirmed[k] != counts[k] for k in ("active", "pending", "versions")):
+                extra += "选择位置期间记录数量有变化，以实际备份的下列数量为准。\n"
         if result.get("migration"):
             text = ("迁移已核验。本机原库只读保留。请在新电脑打开「从文件恢复」，再确认启用。"
                     if result["frozen"] else "备份已写出，移交前复核未通过。原库继续使用，先不要在另一台启用。")

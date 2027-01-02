@@ -221,12 +221,10 @@ def drive_window(home, store, selections, action):
                 page.on("request", lambda request: events.append([request.url, request.post_data]))
                 page.set_default_timeout(8500)
                 page.goto(addr)
-                if Persona(store).settings()[0]:
-                    page.locator("[data-tab=export]").click()
-                else:
-                    page.locator("#rail [data-id=directory]").click()
-                    page.locator("[data-pm=history]").click()
-                    page.locator("[data-pm=export]").click()
+                assert not Persona(store).settings()[0]
+                page.locator("#rail [data-id=directory]").click()
+                page.locator("[data-pm=history]").click()
+                page.locator("[data-pm=export]").click()
                 page.locator("[data-pm=" + action + "]").click()
                 until = monotonic() + 22
                 while monotonic() < until and not (info.called or failed.called):
@@ -411,7 +409,9 @@ def portable_export(args):
             assert ask("memory_status", chat="frozen")["paused"]
         # 先重新固定主机登记完成之后的工作库。
         paused = renewal_data.stamp(root)
-        window_export(home, store, [home / "paused.lingshu", second / "paused.lingshu-key"], "export_portable")
+        with TestCase().assertRaisesRegex(Rejected, "paused"):
+            b.export(store, home / "paused.lingshu", second / "paused.lingshu-key")
+        assert not (home / "paused.lingshu").exists() and not (second / "paused.lingshu-key").exists()
         assert renewal_data.stamp(root) == paused and owner.settings()[0]
         print("PASS B3 desktop, paired file, separation, warning, disk failure, wrong/missing/truncated, isolation, pause")
 

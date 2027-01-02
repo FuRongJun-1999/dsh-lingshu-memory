@@ -217,7 +217,8 @@ def monitor(c):
             live = page.locator("[data-backup-live]")
             expect(live).to_contain_text("等待你")
             key = ui.task.key
-            page.locator("[data-pm=restore_file]").click()
+            expect(page.locator("[data-pm=restore_file]")).to_be_disabled()
+            assert ui.request("restore_file", None, c.owner.store, lambda: True)["existing"]
             page.locator("#rail [data-id=connect]").click()
             page.locator("#rail [data-id=directory]").click()
             page.locator("[data-pm=history]").click()

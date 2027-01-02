@@ -6,6 +6,7 @@ import secrets
 import sqlite3
 from datetime import UTC, datetime
 
+from .adapters.backup_access import settings as _settings
 from .adapters import desk_receipts, drafts, profiles, task_drafts, notifications, work_scene
 from .adapters.assistant import codex_key, refresh_codex, setup
 from .adapters.connection import configuration
@@ -174,22 +175,6 @@ def _save_id(channel,body):
         return ("desk.review." if correcting else "organize.")+review[:32]
     check(channel in ("task","contact") and key(body.get("token")) and len(body["token"])<=60,"arguments")
     return "desk."+body["token"]
-
-
-def _settings(db):
-    """功能名：读取实例开关。适用条件：已打开实例目录。
-    子功能：未设置过的兼容旧试用包使用初始值。不可解析的设置拒绝使用。
-    不适用条件：不影响旧个人库。
-    """
-    row = db.execute("SELECT ref FROM decisions WHERE action='configure' ORDER BY seq DESC LIMIT 1").fetchone()
-    if row is None:
-        return False, tuple(builtins("related").readers), 0
-    value = loads(row[0])
-    check(isinstance(value, dict) and type(value.get("paused")) is bool and type(value.get("enabled")) is list
-          and type(value.get("version")) is int and value["version"] > 0, "integrity")
-    names = tuple(value["enabled"])
-    builtins("related").subset(names)
-    return value["paused"], names, value["version"]
 
 
 def _prepare(engine, who, action, data, now, rid=None, *, current: str | None = None, collaborate=False):
@@ -691,6 +676,7 @@ class Persona:
         """
         check(mode in ("ask", "full") and type(expected) is int, "mode")
         with catalog(self.store, write=True) as db:
+            check(not _settings(db)[0], "paused")
             _, rev = _mode(db)
             check(rev == expected, "stale_settings")
             db.execute("UPDATE persona SET mode=?,revision=revision+1", (mode,))
@@ -711,7 +697,9 @@ class Persona:
         check(type(paused) is bool, "paused")
         builtins("related").subset(enabled)
         with catalog(self.store, write=True) as db:
-            check(version == _settings(db)[2], "stale_settings")
+            previous, names, prior = _settings(db)
+            check(version == prior, "stale_settings")
+            check(not previous or not paused and tuple(enabled) == names, "paused")
             _audit(db, "configure", canonical(dict(paused=paused, enabled=enabled, version=version+1)))
         self._notify_context()
         if not paused and "contacts" in enabled:
@@ -1551,6 +1539,7 @@ class Persona:
         with self.store.lock:
             self._reconcile()
             with catalog(self.store, write=True) as db:
+                check(not _settings(db)[0], "paused")
                 row = db.execute("SELECT state,stamp,sid,job,action,draft,created FROM requests WHERE id=?", (rid,)).fetchone()
                 check(row and row[1] == stamp, "stale_snapshot")
                 state, _, sid, job, action, draft, created = row
@@ -1978,6 +1967,9 @@ class Persona:
         子功能：分派开关、待批查询、审批、会话停用、身份修正和本机助手接入。不适用条件：不接受任意方法、路径或启动命令。
         """
         check(type(data) is dict, "arguments")
+        if (command not in ("profile", "dashboard", "pending", "draft_history")
+                and not (command == "assistant" and data.get("action") in ("status", "disconnect"))):
+            check(not self.settings()[0], "paused")
         if command in ("profile","profile_preview","profile_confirm","profile_decline"):
             return self._profile(command,data)
         if command=="draft_history" and set(data)=={"id"} and key(data["id"]):

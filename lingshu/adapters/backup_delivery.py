@@ -229,14 +229,21 @@ class Delivery:
             check(mark(path) == self.data["outputs"][name]["signature"], "backup_delivery")
         return manifest
 
-    def commit(self, stage, created=None):
+    def commit(self, stage, created=None, *, access=None):
         """功能名：完成交付或续接中断的批次。适用条件：两处完整实物和同一份记录。
         子功能：先核对实物。已发布的那件不重复写，全部写出后从目标重新解封核对。不适用条件：不重造缺失的密钥。
         """
         from . import backup_package as package
         from .backup_jobs import checkpoint
 
+        from . import backup_access
+        if access:
+            backup_access.require(*access)
+        else:
+            backup_access.known(self.data["owner"])
         self.verify_pair(stage.path)
+        if access:
+            backup_access.require(*access)
         checkpoint("deliver")
         self.save(phase="delivering")
         for name in ("key", "box"):
@@ -292,10 +299,12 @@ def reconcile(store, key, *, discard=False):
     """功能名：重新核验并继续本机交付。适用条件：持有人选定当前人格下的一条历史批次。
     子功能：只接受批次标识。保留其他备份和外部文件。不适用条件：不靠文件名猜测配对或自动更换目标。
     """
+    from . import backup_access
+    expected = backup_access.require(store)
     with scratch.Staging("review") as stage:
         item = Delivery.read(store.scope.owner, key)
         if discard:
             item.discard_key()
         else:
-            item.commit(stage)
+            item.commit(stage, access=(store, expected))
     return item.status()
