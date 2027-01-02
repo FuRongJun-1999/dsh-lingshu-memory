@@ -5,6 +5,7 @@ from __future__ import annotations
 from argparse import ArgumentParser
 from io import BytesIO
 import os
+import re
 from pathlib import Path
 from shutil import copytree
 import sys
@@ -12,7 +13,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from unittest.mock import patch
 
-from lingshu.adapters import backup_package as package, backup_seal as seal, renewal_data
+from lingshu.adapters import backup_access, backup_package as package, backup_seal as seal, renewal_data
 from lingshu.adapters.instance import open_instance
 from lingshu.persona import Persona
 from scripts import v11_shell
@@ -56,7 +57,8 @@ class Trial:
         while monotonic() < end:
             windows = []
             ui.EnumWindows(lambda h, found: found.append(h) or True, windows)
-            matches = [h for h in windows if self.mine(h) and ui.GetWindowText(h) == title]
+            pattern = re.compile(re.escape(title)) if isinstance(title, str) else title
+            matches = [h for h in windows if self.mine(h) and pattern.fullmatch(ui.GetWindowText(h))]
             if matches:
                 result, = matches
                 sleep(.25)
@@ -195,7 +197,10 @@ class Trial:
                     choice = "portable" if key else "account"
                     label = "换机备份" if key else "当前账户保护"
                     page.locator(f"[data-pm=export_{choice}]").click()
-                    self.file(f"导出当前人格 · {owner.store.scope.owner[-6:]} · {label}", box, home)
+                    info = backup_access.summary(owner.store)
+                    assert (info["active"], info["pending"]) == (1, 1)
+                    prefix = backup_access.label(info) + " · " + label + " · 批次 "
+                    self.file(re.compile(re.escape(prefix) + "[a-f0-9]{8}"), box, home)
                     if key:
                         self.file("另存配套恢复文件 · 推荐其他离线设备", key, key.parent)
                         self.confirm_pair()
@@ -211,7 +216,7 @@ class Trial:
                     if key:
                         self.file("选择一起生成的恢复文件", key, key.parent)
                     self.choose("从文件恢复", 2)
-                    self.choose("本机试恢复通过", 2)
+                    self.choose("本机试恢复通过", 4)
                     for _ in range(50):
                         if not list((base / "transfers").iterdir()):
                             break

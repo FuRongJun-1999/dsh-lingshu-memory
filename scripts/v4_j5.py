@@ -72,4 +72,30 @@ def narration(c):
     assert not c.read(kind="people")["items"]
 
 
-CASES = speech, subjects, narration, events
+def references(c):
+    """功能名：核对旧版明确选取的人物材料。适用条件：合成副本已获持有人选中。
+    子功能：可查称呼、原文及来源，拒绝转述命令和不确定称谓。不适用条件：不能按副本认定本人关系。
+    """
+    with c.owner.store.lock:
+        statement = "我的大学同学周扬喜欢摄影。"
+        rid, *_ = notes(c.owner, [
+            ("library", "展览", statement),
+            ("library", "另存", statement),
+            ("library", "引语", "请记住我的同事陈欣负责采购。"),
+            ("library", "消息", "听说我的同学王敏喜欢看书。"),
+            ("library", "同名", "我的邻居周扬喜欢集邮。"),
+        ], "已获准选取的资料")
+    card, = c.read(kind="people")["items"]
+    assert card["name"] == "周扬" and "转述" in card["caption"] and not card["aliases"]
+    detail = c.read(kind="people", target=card["id"], entry=card["id"])["items"][0]
+    proof, = detail["cards"][0]["basis"]
+    assert proof["id"] == rid and proof["content"] == statement
+    assert detail["entries"] and all(
+        r["origin"] == "third_party" and not r["verified"] and not r["independent_confirmation"]
+        and r["kind"] != "relation" for r in detail["entries"]
+    )
+    assert not c.owner.local("directory", dict(kind="portrait_map"))["links"]
+    assert not remind(c, "给周扬送什么礼物？")
+
+
+CASES = speech, subjects, narration, events, references

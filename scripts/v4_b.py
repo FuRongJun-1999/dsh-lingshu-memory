@@ -55,10 +55,25 @@ def baseline(args):
             mode(owner, "ask")
             assert ask("remember", title="等待确认", content="PENDING-987", area="common")["status"] == "pending"
             _, enabled, rev = owner.settings()
+            history = group.request(first, dict(action="history"))["items"]
             owner.configure(True, enabled, rev)
             assert ask("memory_status")["paused"]
             assert "MAPLE-123" not in str(ask("recall", query="MAPLE-123"))
+        from unittest import TestCase
+        from lingshu.adapters.instance_data import open_clean
+        from lingshu.kernel import Rejected
         keep = renewal_data.stamp(other)
+        paused = renewal_data.stamp(root)
+        with TestCase().assertRaisesRegex(Rejected, "paused"):
+            group.request(first, dict(action="history"))
+        with TestCase().assertRaisesRegex(Rejected, "paused"):
+            group.request(first, dict(action="backup"))
+        assert owner.settings()[0] and paused == renewal_data.stamp(root)
+        _, enabled, rev = owner.settings()
+        owner.configure(False, enabled, rev)
+        assert group.request(first, dict(action="history"))["items"] == history
+        with tools(args, root) as ask:
+            assert not ask("memory_status")["paused"]
         saved = group.request(first, dict(action="backup"))
         copy = group.folder / "archives" / first.scope.owner / saved["id"] / "data"
         assert saved["stamp"] == renewal_data.stamp(copy) == renewal_data.stamp(root)
@@ -69,9 +84,13 @@ def baseline(args):
         assert b"PENDING-987" in (copy / "journal.sqlite3").read_bytes()
         assert any(b"MAPLE-123" in x.read_bytes() for x in files if x.suffix == ".md")
         assert renewal_data.describe(copy, legacy=False) == renewal_data.describe(root, legacy=False)
-        clone = Persona(open_instance(copy))
-        assert clone.settings()[0]
+        # 只核对快照。J10 禁止把同一人格的副本作为第二套工作库打开。
+        with TestCase().assertRaisesRegex(Rejected, "backup_duplicate"):
+            open_instance(copy)
+        clone = Persona(open_clean(copy))
+        assert clone.settings() == owner.settings() and not clone.settings()[0]
         assert clone.store.read().head == first.read().head
+        assert renewal_data.stamp(copy) == saved["stamp"]
         assert keep == renewal_data.stamp(other)
         print("PASS B0 empty, two personas, two chats, protection, withdrawal, pause, pending, people and plaintext copy")
 
