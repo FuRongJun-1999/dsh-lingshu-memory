@@ -350,6 +350,10 @@ def resume(root: Path):
         report = links.move(root, active, plan["links"])
         _write(dest / "connected.json", dict(plan=digest(plan), report=report))
         _verify(root, dest)
+        from .persona_registry import handoff
+        retained = (dest.parent / plan["previous"] / "return/complete"
+                    if plan.get("previous") else None)
+        handoff(root, active, previous=retained)
         _release(active / STOP, dict(phase="activating", plan=digest(plan)))
         return active, report
 
@@ -451,5 +455,7 @@ def finish(root: Path, *, confirmed_missing=()):
             returned / "finished.json",
             dict(plan=digest(plan), report=report, checked=checked),
         )
+        from .persona_registry import handoff
+        handoff(active, complete)
         _release(root / STOP, _marker(plan))
         return complete, report, checked

@@ -392,7 +392,15 @@ class Launcher:
         self.button(backup_row, "从文件恢复", self.backup.start).pack(side="left")
         if has_recovered:
             self.button(backup_row, "已恢复的记忆", lambda: self.choose("recovered")).pack(side="left", padx=6)
-        self.label(backup_row, "选择加密备份，另存到这台电脑。", 10, color=MUTED).pack(side="left", padx=8)
+        from .adapters import persona_registry
+        try:
+            held = persona_registry.held()
+        except (OSError, ValueError, TypeError, RuntimeError, KeyError, Rejected):
+            held = True
+        if held:
+            self.button(backup_row, "迁移中的原库", self.backup.handoff_menu).pack(side="left", padx=6)
+        else:
+            self.label(backup_row, "选择加密备份，另存到这台电脑。", 10, color=MUTED).pack(side="left", padx=8)
 
     def storage_details(self, folder=None):
         """功能名：核对启动器实际资料位置。适用条件：用户点击查看，目录可尚未创建。
@@ -960,6 +968,12 @@ class Launcher:
                 folder = str(candidate)
                 self.url = self.service.start("open_instance", folder)
         except (OSError, RuntimeError, Rejected, ValueError, KeyError, TypeError) as exc:
+            if manual_open and str(exc) == "backup_duplicate":
+                self.backup.duplicate(Path(folder))
+                return
+            if str(exc) == "backup_frozen":
+                self.backup.handoff_menu()
+                return
             if manual_open and str(exc) == "migration_required" and messagebox.askyesno(
                 TITLE, "检测到旧版资料。沿用旧版工作台打开？不会转换资料或接入新 MCP。", parent=self.root
             ):

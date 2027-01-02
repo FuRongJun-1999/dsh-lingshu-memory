@@ -172,7 +172,8 @@ class Directory:
         assistant._directories(self.members, create=True)
         with TemporaryDirectory(dir=self.folder, prefix="draft-") as tmp:
             slot = Path(tmp) / "member"
-            store = open_instance(slot / "instance", create=True)
+            from .instance_data import open_clean
+            store = open_clean(slot / "instance", create=True)
             host = self.owner_for(store)
             data = dict(
                 source="import" if origin != "创建" else "edit",
@@ -198,6 +199,7 @@ class Directory:
             check(not os.path.lexists(self.members / ident), "selection")
             final = self.members / ident
             slot.rename(final)
+            open_instance(final / "instance")
             if publish:
                 try:
                     publish(final / "instance")

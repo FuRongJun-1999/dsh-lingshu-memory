@@ -30,6 +30,8 @@ def remember(store) -> None:
     """
     owner = safe_id(store.scope.owner)
     root = store.path.parent
+    from . import persona_registry
+    persona_registry.bind(store, track=False)
     folder = area() / "sources" / owner
     directories(folder, create=True)
     name = str(root)
@@ -87,7 +89,9 @@ def existing(owner: str, directory, store) -> bool:
     if os.path.lexists(folder / "active" / owner):
         return True
     try:
-        from . import quick_upgrade
+        from . import quick_upgrade, persona_registry
+        if persona_registry.load(owner):
+            return True
         dest = quick_upgrade.location()
         roots.extend([dest / "instance", dest / "return" / "complete"])
         sources = folder / "sources" / owner

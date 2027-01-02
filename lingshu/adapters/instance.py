@@ -43,4 +43,6 @@ def open_instance(
             from .persona_recovery import recover
 
             recover(root)
-    return open_clean(root, create=create, allow_legacy=allow_legacy)
+    store = open_clean(root, create=create, allow_legacy=allow_legacy)
+    from .persona_registry import bind
+    return bind(store)

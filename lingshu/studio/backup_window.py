@@ -11,15 +11,19 @@ from threading import Lock, Thread, RLock
 
 from ..adapters import backup_jobs, backup_package, backup_places, backup_restore, backup_seal, backup_scratch
 from ..adapters.startup import storage_hint
+from ..adapters import persona_registry, persona_transfer
 from ..kernel.model import check
 
 ERRORS = {
+    "disconnect_first": "本机的助手仍有连接，或暂时无法检查。请到「人格」断开该人格的助手后重试。",
+    "backup_frozen": "此人格已移交，原库保留并停止写入。要取消迁移，请从启动页选择「迁移中的原库」。",
+    "history_unknown": "没有可核对的共同历史。请保留两份原件，单独核对。",
+    "backup_duplicate": "同一人格已有主要工作库。请保留原库，或先核对两份历史再决定。",
     "backup_cleanup": "可能还有一份明文临时资料留在这台电脑上。请检查位置并重试清理。",
     "backup_busy": "正在备份或核验其他文件。请完成后再试。",
     "backup_preview": "这个目录只供核验。请先在恢复窗口核对人格。",
     "older_instance": "这份资料需要先用原来的程序完成升级，再重新导出。",
     "newer_instance": "本程序不支持这份资料的版本。请查看更新，保留原件。",
-    "backup_duplicate": "这台电脑已有此人格，或暂时无法排除重名副本。只可隔离查看，不会合并。",
     "backup_entry": "暂时无法核对恢复目录。请保留本机文件和原备份，再试一次。",
     "stale_snapshot": "预览已经过期或用过。请重新选择文件核对。",
     "integrity": "内容、归属或记录历史未通过检查。请换一份完整的备份。",
@@ -370,8 +374,18 @@ class BackupWindow:
         if action == "restore_file":
             self.restore(directory, store, valid)
             return
-        check(valid() and action in ("export_account", "export_portable"), "stale_settings")
-        portable = action == "export_portable"
+        if action == "review_copy":
+            self.folder_review(directory, store, valid)
+            return
+        check(valid() and action in ("export_account", "export_portable", "migrate"), "stale_settings")
+        portable = action in ("export_portable", "migrate")
+        if action == "migrate":
+            persona_transfer.detached(store.path.parent)
+            if not self.dialog("正式迁移", "核验成功后，这份工作库会停止写入并完整保留。请在新电脑选择「从文件恢复」并确认。"
+                               "日常备份无需迁移。电脑离线时无法检查另一台是否还在写入。",
+                               action="确认迁移", cancel="保留现状"):
+                self.finish("未迁移，原库继续使用。", phase="cancelled")
+                return
         check(portable or os.name == "nt", "backup_windows")
         label = "换机备份" if portable else "当前账户保护"
         from uuid import uuid4
@@ -413,7 +427,9 @@ class BackupWindow:
                                                f"备份　{path}\n恢复文件　{recovery}", default="no"):
                     break
         check(valid(), "stale_settings")
-        self.work(partial(backup_package.export, batch=batch), (store, path, recovery, self.created), self.exported)
+        job = (partial(persona_transfer.migrate, batch=batch, owner_for=self.owner_for) if action == "migrate"
+               else partial(backup_package.export, batch=batch))
+        self.work(job, (store, path, recovery, self.created), self.exported)
 
     def work(self, job, args, done):
         """功能名：交给唯一后台线程。适用条件：已核对本机选择。
@@ -502,15 +518,21 @@ class BackupWindow:
                    f"已拒绝 {counts['rejected']} 条。\n" if counts else "无法统计记忆数量。\n")
         extra = ("请分开保管备份和恢复文件。恢复文件丢失无法找回。\n"
                  if result["kind"] == "portable" else "")
+        if result.get("migration"):
+            text = ("迁移已核验。本机原库只读保留。请在新电脑打开「从文件恢复」，再确认启用。"
+                    if result["frozen"] else "备份已写出，移交前复核未通过。原库继续使用，先不要在另一台启用。")
+            extra += "核验成功后才可在新机确认启用。离线设备不会自动同步。\n"
         if result.get("leftover") is not None:
             text += " 备份可用，本机明文暂存尚未清理。"
         try:
             messagebox.showinfo("备份与恢复", text, parent=self.root, detail=(
                 f"{extra}{details}包含人格、私有资料和审批历史，请妥善保管。\n"
                 f"批次 {result['id'][:8]} · 核对通过 {result['count']} 个资料文件。工作库和以前的本机备份仍是明文。"
-                "可在「备份与恢复」查看位置。还没有试恢复或在另一台电脑验证。"))
+                "可在「备份与恢复」查看位置。还没有在另一台电脑验证。"))
         finally:
-            self.finish(text, leftover=result.get("leftover"))
+            self.finish(text, leftover=result.get("leftover"), phase="failed" if result.get("freeze_error") else None)
+            if result.get("frozen"):
+                self.app.stop()
 
     def start(self):
         """功能名：从启动页开始。适用条件：尚未打开任何资料库。
@@ -550,7 +572,7 @@ class BackupWindow:
             messagebox.showerror("已恢复的记忆", ERRORS["backup_entry"], parent=self.root)
             return None
 
-    def dialog(self, title, text, *, action=None, cancel="取消", rows=(), prompt="", inspect_rows=None, options=()):
+    def dialog(self, title, text, *, action=None, cancel="取消", rows=(), prompt="", inspect_rows=None, options=(), multiple=False):
         """功能名：原生只读核验或选择。适用条件：仅在本机显示路径、人格原文和用户主动查看的内容。
         子功能：支持滚动和键盘，只有明确按键才确认。关闭等同取消。不适用条件：不渲染富文本或执行外来指令。
         """
@@ -565,10 +587,11 @@ class BackupWindow:
         result = []
         selected = None
         if rows:
-            selected = tk.Listbox(view, height=5, font=(self.app.face, 10), exportselection=False)
+            selected = tk.Listbox(view, height=5, selectmode="multiple" if multiple else "browse", font=(self.app.face, 10), exportselection=False)
             selected.pack(fill="x", pady=(0, 8))
             selected.insert("end", *(item[0] for item in rows))
-            selected.selection_set(0)
+            if not multiple:
+                selected.selection_set(0)
         if prompt or rows:
             details = ScrolledText(view, relief="flat", wrap="word", font=(self.app.face, 10),
                                    width=70, height=9, bg="#f0f6f4", padx=10, pady=8)
@@ -579,7 +602,7 @@ class BackupWindow:
                 子功能：切换时替换只读文本。不适用条件：不接受编辑或剪贴板写入。
                 """
                 current = selected.curselection() if selected else ()
-                value = rows[current[0]][1] if current else prompt
+                value = ("\n\n".join(rows[i][1] for i in current) if current else prompt)
                 details.configure(state="normal")
                 details.delete("1.0", "end")
                 details.insert("1.0", value)
@@ -592,6 +615,10 @@ class BackupWindow:
             """功能名：只接受当前窗口的确认。适用条件：持有人主动点选。
             子功能：确认当前行或当前预览。不适用条件：不根据默认焦点提交。
             """
+            if multiple:
+                result.append(list(selected.curselection()) if selected else [])
+                view.destroy()
+                return
             if selected and not selected.curselection():
                 return
             result.append(selected.curselection()[0] if selected else True)
@@ -672,11 +699,13 @@ class BackupWindow:
         info = preview.info
         profile = info["profile"]
         label = "完全访问" if info["mode"] == "full" else "人类批准"
-        target = ("本机已有此人格，或暂时无法排除已有实例。仅可查看和移除，不覆盖、不合并。"
+        target = (comparison_text(preview.comparison)
                   if preview.shared else f"启用后默认人类批准，保留暂停状态，不连接助手。新目录为\n{preview.destination}")
         local = datetime.fromisoformat(preview.when).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+        purpose = ("正式迁移 · 请确认原机已停写。离线设备不会自动同步。" if info.get("migration") else
+                   "仅核对本机已知位置。若从其他设备恢复，请先确认原机不再写入。")
         summary = (
-            f"{local} · {info['name']} · 编号尾号 {info['owner'][-6:]}\n"
+            f"{purpose}\n{local} · {info['name']} · 编号尾号 {info['owner'][-6:]}\n"
             f"现行 {info['active']} 条 · 含可见历史共 {info['versions']} 版 · 待批 {info['pending']} 条 · "
             f"已拒绝 {info.get('rejected', '未统计')} 条 · 包含私有资料。\n"
             f"联系人 {info['people']} 位 · 关系 {info['relations']} 条\n原权限为{label} · {'记忆已暂停' if info['paused'] else '记忆未暂停'}\n"
@@ -686,6 +715,15 @@ class BackupWindow:
         )
         action = None if preview.shared else "启用此人格"
         result = self.review_dialog(summary, profile, info["records"], action)
+        if result == "选用副本":
+            self.consider(preview)
+            return
+        if result == "独立继承":
+            self.independent(preview)
+            return
+        if result == "继续原库":
+            self.finish("继续使用原库。没有替换或合并。")
+            return
         if not result:
             self.finish("本次核验副本已移除。工作库和备份文件保留。")
             return
@@ -698,8 +736,16 @@ class BackupWindow:
         """
         prompt = f"人格版本　{profile['version']}\n" + (profile["prompt"] or "尚未确认自定义人格。")
         rows = [(title, ("仅供核对\n" if excluded else "") + body) for title, body, excluded in records]
+        options = []
+        report = self.preview.comparison
+        if report:
+            options.append("继续原库")
+            if report["kind"] != "unknown" and not self.preview.info["paused"]:
+                options.append("选用副本")
+        if profile["confirmed"] and not self.preview.info["paused"]:
+            options.append("独立继承")
         return self.dialog("本机试恢复通过", text, action=action, cancel="移除本次副本", prompt=prompt,
-                           inspect_rows=rows)
+                           inspect_rows=rows, options=options)
 
     def activated(self, path):
         """功能名：指出独立明文库和下一步。适用条件：已完成原子登记。
@@ -720,3 +766,122 @@ class BackupWindow:
         messagebox.showinfo("恢复完成", "已在独立目录启用，人类批准。", parent=self.root,
                             detail=f"明文工作库　{path}\n原加密备份仍在。旧会话和旧授权已失效。"
                                    "原有工作台与连接没有改变。\n在启动页点「已恢复的记忆」，需要时再点连接助手。")
+
+    def folder_review(self, directory, store, valid, path=None):
+        """功能名：核对持有人已明确选择的目录。适用条件：发现同人格或主动对照。
+        子功能：只读取已选目录，单独制作核验副本。不适用条件：不激活外部文件夹。
+        """
+        from tkinter import filedialog
+        check(valid(), "stale_settings")
+        choice = path or filedialog.askdirectory(parent=self.root, title="选择已有灵枢工作库的文件夹", mustexist=True)
+        if not choice or not self.dialog("查看已有副本", "只读取选中的文件夹。在本机生成临时明文副本，"
+                                         "核对后由你决定下一步。\n" + str(choice), action="在本机核验"):
+            self.finish("已取消核对。原库不变。", phase="cancelled")
+            return
+        self.preview = backup_restore.Preview(Path(choice), None, directory, store, owner_for=self.owner_for, local=True)
+        self.valid = valid
+        self.work(self.preview.review, (), self.reviewed)
+
+    def duplicate(self, path):
+        """功能名：启动页发现同人格时提供安全查看。适用条件：只有原主库可写。
+        子功能：显示两个位置与区别，允许人选择。不适用条件：不跳过核验直接接管。
+        """
+        if self.guard.acquire(blocking=False):
+            try:
+                self.task = backup_jobs.Task(None, "review_copy")
+                self.folder_review(None, None, lambda: self.app.service.server is None, path)
+            except Exception as exc:
+                self.failed(exc)
+
+    def handoff_menu(self):
+        """功能名： 查看迁移中的原件或取消。适用条件：当前机器保有停写登记。
+        子功能：显示批次和实际路径，逐次核实原库。不适用条件：无法远程冻结其他电脑。
+        """
+        from tkinter import messagebox
+        try:
+            items = persona_registry.held()
+            check(items, "backup_entry")
+            index = self.dialog("迁移中的原库", "原库停写保留。没有确认新机已停写前，请勿在本机重新启用。",
+                                rows=[(r["owner"][-6:] + " · 批次 " + r["hold"]["batch"][:8],
+                                       r["main"]["path"]) for r in items], action="核对所选原库")
+            if index is None:
+                return
+            row = items[index]
+            answer = self.dialog("核对迁移", row["main"]["path"] + "\n继续迁移时，请在新电脑打开「从文件恢复」。"
+                                 "若新机已启用，请先让它停止写入，否则会产生两套不同历史。",
+                                 options=("只读查看",), cancel="保留停写", action="取消迁移")
+            if answer == "只读查看":
+                self.duplicate(Path(row["main"]["path"]))
+            elif answer and messagebox.askyesno("确认取消迁移", "新机尚未启用或已经停写，现在恢复原库写入？",
+                                                default="no", parent=self.root):
+                persona_transfer.cancel(row["owner"], row["hold"], confirmed=True)
+                self.app.menu()
+                messagebox.showinfo("迁移已取消", "原库可以继续使用。请勿同时在另一台电脑启用。", parent=self.root)
+        except Exception as exc:
+            messagebox.showerror("未更改工作库", message(exc), parent=self.root)
+
+    def consider(self, preview):
+        """功能名：人决定分支。适用条件：核验通过且当前库未变化。
+        子功能：自动原样留档后才切换，拒绝已连接或来源不明。不适用条件：不合并版本。
+        """
+        report = preview.comparison
+        check(report and report["kind"] != "unknown", "history_unknown")
+        if not self.dialog("选用这份历史", comparison_text(report) +
+                           "\n请先断开本机助手。将完整保留现用资料并核验，再用已查看的副本替换工作库。"
+                           "旧连接失效，重新打开后从人类批准开始。两边的内容不会自动合并。",
+                           action="留档并使用副本", cancel="继续原库"):
+            self.finish("继续使用原库，副本来源保留。", phase="cancelled")
+            return
+        check(self.valid(), "stale_settings")
+        self.work(persona_transfer.rollback, (preview, True), self.replaced)
+
+    def replaced(self, result):
+        """功能名：报告已选主库。适用条件：完整核验及原子切换已经完成。
+        子功能：回到启动页，明确留档位置和新权限。不适用条件：不让当前窗口继续沿用旧身份。
+        """
+        from tkinter import messagebox
+        self.finish("主库已切换。原件另有留档，请重新打开。")
+        self.app.stop()
+        messagebox.showinfo("已选用这份历史", "请重新打开主库。旧连接失效，默认人类批准。",
+                            detail=f"主要工作库　{result['path']}\n原有资料已完整保留　{result['archive']}", parent=self.root)
+
+    def independent(self, preview):
+        """功能名：人决定创建独立人格。适用条件：原人格已经确认。
+        子功能：默认只选人格，逐件点选普通材料，最后看见全文后确认。不适用条件：不复制私有材料、权限和承诺。
+        """
+        from functools import partial
+        rows = persona_transfer.choices(preview)
+        selected = self.dialog("建立独立人格", "默认只继承人格。可点选最多 20 条普通材料作为有来源的转述。"
+                               "不会继承私有资料、承诺、登录或权限。两边以后各自成长。",
+                               rows=[(r["title"], r["content"]) for r in rows], multiple=True,
+                               action="核对选择", cancel="取消")
+        if selected is None:
+            self.finish("已取消。没有创建新人格。", phase="cancelled")
+            return
+        keys = [rows[i]["id"] for i in selected]
+        plan = persona_transfer.inheritance(preview, keys)
+        prompt = plan["prompt"] + "".join("\n\n【转述】" + r["title"] + "\n" + r["content"] for r in plan["rows"])
+        answer = self.dialog("确认独立人格和资料", f"来源　{plan['name']} · 编号尾号 {plan['source'][-6:]}\n"
+                             f"以下人格全文和 {len(keys)} 条转述将进入新的私有资料库。默认人类批准，不连接助手。",
+                             prompt=prompt, action="确认并新建")
+        if not answer:
+            self.finish("已取消。没有创建新人格。", phase="cancelled")
+            return
+        check(self.valid(), "stale_settings")
+        self.work(partial(persona_transfer.inherit, confirmed=True), (preview, keys, plan["stamp"]), self.activated)
+
+
+def comparison_text(report):
+    """功能名：两边分别说明。适用条件：核对主库与副本的共同历史。
+    子功能：仅报告可证实的独有批次和修改数。不适用条件：不按文件时间猜测新旧。
+    """
+    if not report:
+        return "无法确认主要工作库或它已停写。只可查看，不能替换。"
+    if report["kind"] == "unknown":
+        return "没有可核对的共同历史。请保留两份原件，不会自动合并。"
+    description = {"current_newer": "原库还有新记录", "copy_newer": "这份副本还有新记录",
+                   "fork": "两边都有各自的改动", "same": "两边的记忆账本相同，审批和偏好可能不同"}[report["kind"]]
+    return (f"{description}。共有 {report['shared']} 批历史。\n原库另有 {report['current']['count']} 批"
+            f"（{report['current']['changes']} 处改动），待批 {report['pending']} 条。"
+            f"副本另有 {report['incoming']['count']} 批（{report['incoming']['changes']} 处改动）。\n"
+            f"主要工作库　{report['root']}")

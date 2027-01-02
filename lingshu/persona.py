@@ -2051,6 +2051,11 @@ class Persona:
             return {"status": "corrected"}
         if command == "assistant":
             root=self.store.path.parent
+            if data.get("action") in ("connect", "repair", "switch", "check", "associate"):
+                # 旧窗口不能在迁移冻结、目录移交或回退后重新接入。
+                with self.store.lock:
+                    from .adapters.persona_registry import bind
+                    bind(self.store, track=False)
             if data.get("action") in ("associate", "silence"):
                 from .adapters import codex_approval
                 return codex_approval.request(root, data)

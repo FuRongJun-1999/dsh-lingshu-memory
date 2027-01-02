@@ -363,4 +363,9 @@ def _return_copy(root: Path, dest: Path, *, preview: bool, expected: str | None,
             if not frozen:
                 _write(stop, outcome)
             _publish(stage, restored)
+            from .instance_data import current_format
+            from .persona_registry import handoff
+            with catalog(open_clean(restored / "complete", allow_legacy=True)) as db:
+                if current_format(db):
+                    handoff(active, restored / "complete")
     return outcome

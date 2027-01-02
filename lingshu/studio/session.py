@@ -478,7 +478,7 @@ class Session:
                     if action in ("restore", "backup") and self.backup_request is not None:
                         check(not self.backup_request("backup_status", self._personas, selected.store, None).get("active"),
                               "backup_busy")
-                    if action in ("export_account", "export_portable", "restore_file"):
+                    if action in ("export_account", "export_portable", "restore_file", "migrate", "review_copy"):
                         check(set(payload) == {"action"}, "arguments")
                         check(self.backup_request is not None, "backup_desktop")
 

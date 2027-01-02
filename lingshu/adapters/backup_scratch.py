@@ -297,14 +297,21 @@ def retry(area):
 class Staging:
     """持有全程独占的暂存目录，正常退出时清理，异常退出时留待再次确认。"""
 
-    def __init__(self, kind):
+    def __init__(self, kind, *, parent=None):
         """功能名：在写出任何临时明文前登记。适用条件：本机导出或查看。
         子功能：记录目录实体和随机标记，分离保存。不适用条件：不在回执中放恢复材料。
         """
         root = scratch()
         check(kind in ("export", "review"), "backup_location")
         self.path = area = root / (kind + "-" + token_hex(16))
-        self.guard = lock(root)
+        if parent is not None:
+            # 同一核验任务的独立继承副本，共用当前任务的排他锁，各自留回执。
+            from contextlib import nullcontext
+            check(isinstance(parent, Staging) and kind == "review" and parent.path.parent == root, "backup_location")
+            parent.verify()
+            self.guard = nullcontext()
+        else:
+            self.guard = lock(root)
         self.guard.__enter__()
         self.closed = False
         try:

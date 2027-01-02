@@ -33,7 +33,10 @@ export function backupChoices(name) {
           <button class="btn pf-primary" data-pm="export_account">这台电脑用</button></div>
           <div class="pm-places"><h3>带到另一台电脑</h3>
           <p>灵枢会生成配套的恢复文件。请和备份分开放，最好放在另一台离线设备。拿到两份文件的人能打开备份。恢复文件丢失后，灵枢无法找回。</p>
-          <button class="btn pf-primary" data-pm="export_portable">带到另一台电脑</button></div>`;
+          <button class="btn pf-primary" data-pm="export_portable">带到另一台电脑</button> 日常备份，原库继续使用。</div>
+          <div class="pm-places"><h3>正式迁移</h3>
+          <p>准备换电脑长期使用？先断开助手，迁移核验成功后本机保留原件并停止写入。新机由你确认启用。</p>
+          <button class="btn" data-pm="migrate">迁移并保留原库</button></div>`;
 }
 
 /** 功能名：区分连接、实际调用和人格版本。适用条件：已登记的受管助手。
@@ -192,7 +195,8 @@ export async function mountDirectory(root, request, active, load) {
     show(`<div class="pr-bar"><h2>${h(current?.name||'当前人格')} · 备份与恢复</h2>
       <div class="pr-actions"><button class="btn" data-pm="backup">本机备份（明文）</button>
       <button class="btn pf-primary" data-pm="export">导出加密备份</button>
-      <button class="btn" data-pm="restore_file">从文件恢复</button></div></div>
+      <button class="btn" data-pm="restore_file">从文件恢复</button>
+      <button class="btn" data-pm="review_copy">核对其他文件夹里的副本</button></div></div>
     <p>工作库、本机备份和恢复前的自动副本都是明文。<strong>待审批的题名和正文也会保存。</strong>批准前，AI 的普通查询不会返回这些原文。</p>
     <p>列表内恢复只影响当前人格。从文件恢复会另建明文副本，不会覆盖、合并或自动连接助手。</p>
     <details class="pm-places"><summary>查看保存位置与明文范围</summary>
@@ -289,13 +293,13 @@ export async function mountDirectory(root, request, active, load) {
         await historyPanel();
         say(which==='backup_discard'?'已清理这件未交付的临时文件。':row.text);
       }
-      else if(which==='restore_file') {
+      else if(which==='restore_file'||which==='review_copy') {
         await call(which);
-        say('请在本机「灵枢」窗口选择加密备份。原库不会被替换。');
+        say('请在本机「灵枢」窗口选择资料。核对时不替换原库。');
       } else if(which==='export') {
         show(backupChoices(rows.find(row=>row.id===selected)?.name) + `
           <button class="btn" data-pm="history">返回备份列表</button>`);
-      } else if(which==='export_account'||which==='export_portable') {
+      } else if(which==='export_account'||which==='export_portable'||which==='migrate') {
         await call(which);
         say('请在本机「灵枢」窗口选择保存位置，完成后在那里查看核验结果。');
       }

@@ -160,7 +160,8 @@ def inspect(data: dict, kind: str) -> int:
     """功能名：拒绝未知和过量内容。适用条件：清单已完整解密或准备导出。
     子功能：验证字段、相对文件名、数量、摘要和总量。不适用条件：未解密时不得据此分配外部路径。
     """
-    check(type(data) is dict and set(data) == {"format", "kind", "at", "files", "overview"}
+    check(type(data) is dict and set(data) - {"migration"} == {"format", "kind", "at", "files", "overview"}
+          and ("migration" not in data or kind == "portable" and data["migration"] is True)
           and type(data["format"]) is int and data["format"] == 1 and data["kind"] == kind
           and type(data["overview"]) is dict and type(data["at"]) is str
           and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00", data["at"]), "backup_format")
@@ -180,13 +181,15 @@ def inspect(data: dict, kind: str) -> int:
     return total
 
 
-def pack(folder: Path, payload: BinaryIO, kind: str, *, at=None) -> dict:
+def pack(folder: Path, payload: BinaryIO, kind: str, *, at=None, migration=False) -> dict:
     """功能名：流式整理固定顺序的原件。适用条件：独立副本。
     子功能：限制清单与总大小，写入明文仅限本机临时句柄。不适用条件：不能把临时内容交给外部位置。
     """
     data = inventory(folder, kind)
     if at:
         data["at"] = at
+    if migration:
+        data["migration"] = True
     total = inspect(data, kind)
     head = canonical(data)
     check(len(head) <= MAX_LIST and total + len(head) + 4 < seal.MAX_ARCHIVE, "backup_size")
@@ -246,7 +249,7 @@ def deliver(source: Path, path: Path, created=None) -> None:
     delivery.publish(source, path, created)
 
 
-def export(store, path: Path, recovery: Path | None = None, created=None, *, batch=None) -> dict:
+def export(store, path: Path, recovery: Path | None = None, created=None, *, batch=None, migration=False) -> dict:
     """功能名：导出本机账户或配套文件保护的单人格包。适用条件：本机持有人通过桌面选定目标。
     子功能：锁内冻结，锁外封装、重新解密、核对清单及目标读回。不适用条件：不执行恢复、联网或替换原件。
     """
@@ -267,7 +270,7 @@ def export(store, path: Path, recovery: Path | None = None, created=None, *, bat
     result = None
     try:
         with Staging("export") as stage:
-            result = _prepare(store, path, recovery, created, batch or uuid4().hex, root, kind, destination, key_target, stage)
+            result = _prepare(store, path, recovery, created, batch or uuid4().hex, root, kind, destination, key_target, stage, migration)
     except Residue as exc:
         if result is None:
             raise
@@ -275,7 +278,7 @@ def export(store, path: Path, recovery: Path | None = None, created=None, *, bat
     return dict(result, cleanup="complete")
 
 
-def _prepare(store, path, recovery, created, batch, root, kind, destination, key_target, stage):
+def _prepare(store, path, recovery, created, batch, root, kind, destination, key_target, stage, migration):
     """功能名：在交付前备齐两个目标。适用条件：正在独占本批次暂存区。
     子功能：锁内取得一致副本，锁外清理、密封、核验和交付。不适用条件：不把单件写成当整套可用。
     """
@@ -299,7 +302,7 @@ def _prepare(store, path, recovery, created, batch, root, kind, destination, key
     stage.checkpoint()
     row = delivery.Delivery.begin(store.scope.owner, batch, at, path, recovery, area)
     with TemporaryFile(dir=area) as plain:
-        original = pack(copy, plain, kind, at=at)
+        original = pack(copy, plain, kind, at=at, migration=migration)
         check(original["overview"]["owner"] == store.scope.owner, "history_changed")
         stage.verify()
         checkpoint("seal")
@@ -321,4 +324,4 @@ def _prepare(store, path, recovery, created, batch, root, kind, destination, key
     delivery.prepare(box, row.parts["box"])
     row.prepared("box")
     backup_places.remember(store)
-    return dict(row.commit(stage, created), summary=summary)
+    return dict(row.commit(stage, created), summary=summary, snapshot=stamp, migration=migration)

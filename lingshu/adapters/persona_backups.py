@@ -11,7 +11,7 @@ from ..kernel.model import check
 from . import assistant, renewal_data, transition
 from .durability import check_directory, check_local_file
 from .persona_recovery import BARRIER, replace_files
-from .instance import open_instance
+from .instance_data import open_clean
 from .persona_catalog import active_profile, connections, moment, safe_id
 
 def archive(vault, store):
@@ -53,12 +53,16 @@ def receipt(box, owner):
     return row
 
 
-def restore(store, vault, box, row):
+def restore(store, vault, box, row, *, source=None, before=None, register=None):
     """功能名：恢复当前人格。适用条件：已核对同一实例、时间、版本、权限和批准。
     子功能：留存恢复前的永久备份，暂存崩溃回退点，替换失败恢复原数据。不适用条件：不修改其他实例或外部配置。
     """
     root = store.path.parent
     prior = archive(vault, store)
+    check(before is None or prior["stamp"] == before, "history_changed")
+    backup = vault / prior["id"]
+    check(receipt(backup, prior["owner"]) == prior
+          and renewal_data.stamp(backup / "data") == prior["stamp"], "backup_changed")
     marker = root / BARRIER
     check(not os.path.lexists(marker), "history_changed")
     with TemporaryDirectory(dir=vault) as tmp:
@@ -69,12 +73,15 @@ def restore(store, vault, box, row):
         transition._write(block / "rollback.json", prior)
         block.rename(marker)
         try:
-            replace_files(root, box / "data", row["stamp"])
+            replace_files(root, source or box / "data", row["stamp"])
+            if register:
+                register(store)
         except Exception:
             replace_files(root, marker / "data", prior["stamp"])
             marker.rename(block)
             raise
         marker.rename(block)
+    return prior
 
 
 def locations(root: Path, vault: Path) -> dict:
@@ -145,7 +152,7 @@ def request(directory, store, data):
         row = receipt(box, owner)
         check_directory(box / "data")
         check(renewal_data.stamp(box / "data") == row["stamp"], "history_changed")
-        target = open_instance(box / "data")
+        target = open_clean(box / "data")
         check(target.scope.owner == owner, "scope")
         prompt = active_profile(target)["prompt"]
         value = [owner, row, renewal_data.stamp(store.path.parent), prompt]

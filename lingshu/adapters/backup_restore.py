@@ -141,11 +141,15 @@ def reset_access(store, info: dict, owner_for) -> None:
 class Preview:
     """一次性隔离核验。仅在原生窗口内持有，退出该窗口即移除未启用的副本。"""
 
-    def __init__(self, path: Path, recovery: Path | None, directory=None, store=None, *, owner_for):
+    def __init__(self, path: Path, recovery: Path | None, directory=None, store=None, *, owner_for, local=False):
         """功能名：预留隔离位置。适用条件：已选文件但尚未得到本机明文核验同意。
         子功能：只创建空目录并标明未启用，不先解密。不适用条件：不创建任何正常工作库。
         """
         self.owner_for = owner_for
+        self.local = local
+        if local:
+            directories(path)
+            check(recovery is None and path.is_absolute(), "backup_location")
         self.path, self.recovery = path, recovery
         self.directory, self.store = directory, store
         self.chosen = self.selection()
@@ -161,6 +165,8 @@ class Preview:
         """功能名：绑定用户选中的文件。适用条件：点选后至确认解开之前。
         子功能：不解密也不阻塞界面读取正文，开始核验后再取得完整摘要。不适用条件：不代替完整性核对。
         """
+        if self.local:
+            return source(self.path / "journal.json", full=False)
         return (source(self.path, full=False),
                 source(self.recovery, seal.MAX_KEY, full=False) if self.recovery else None)
 
@@ -168,6 +174,9 @@ class Preview:
         """功能名：绑定文件选择与工作范围。适用条件：同一窗口的确认流程。
         子功能：记下所选原件和本机已开实例。不适用条件：不将解密材料保存到票据文件。
         """
+        if self.local:
+            return (source(self.path / "journal.json"), renewal_data.stamp(self.path),
+                    places.context(self.directory, self.store))
         return (source(self.path), source(self.recovery, seal.MAX_KEY) if self.recovery else None,
                 places.context(self.directory, self.store))
 
@@ -186,17 +195,33 @@ class Preview:
         self.slot = token_hex(16)
         self.copy = self.holder / self.slot
         try:
-            with TemporaryFile(dir=self.area) as plain:
-                seal.unseal(self.path, plain, self.recovery)
-                manifest = package.unpack(plain, kind, self.copy)
+            if self.local:
+                files = [*package.upgrade._files(self.path), *renewal_data._extras(self.path)]
+                size = sum(entry.stat().st_size for entry in files)
+                check(len(files) <= package.MAX_FILES and size < seal.MAX_ARCHIVE, "backup_size")
+                staging.capacity(self.area, 3 * size + 1024**2)
+                check(renewal_data.copy(self.path, self.copy) == self.origin[1], "history_changed")
+                package.scrub(self.copy)
+                manifest = package.inventory(self.copy, kind)
+                package.inspect(manifest, kind)
+            else:
+                with TemporaryFile(dir=self.area) as plain:
+                    seal.unseal(self.path, plain, self.recovery)
+                    manifest = package.unpack(plain, kind, self.copy)
             self.tmp.verify()
             self.files = sorted(manifest["files"])
             self.info = examine(self.copy, manifest, self.owner_for)
+            self.info["migration"] = manifest.get("migration", False)
             owner = self.info["owner"]
             self.when = manifest["at"]
             self.target, self.slot = places.plan(owner, self.slot)
             self.destination = self.target / self.slot
             self.shared = self.origin[2][1] is None or places.existing(owner, self.directory, self.store)
+            from . import persona_transfer
+            if self.local:
+                from . import persona_registry
+                persona_registry.observe(owner, self.path)
+            self.comparison = persona_transfer.comparison(self) if self.shared else None
             self.stamp = renewal_data.stamp(self.copy)
             check(self.origin == self.inputs(), "history_changed")
         except (KeyError, IndexError, TypeError, RecursionError, sqlite3.Error, OverflowError, UnicodeError):
@@ -206,7 +231,8 @@ class Preview:
         self.binding = self.bound()
         self.tmp.checkpoint()
         from .backup_delivery import tried
-        tried(owner, self.origin[0], self.when)
+        if not self.local:
+            tried(owner, self.origin[0], self.when)
         checkpoint("confirm")
         self.ready = True
         return self
@@ -215,7 +241,7 @@ class Preview:
         """功能名：绑定持有人所见内容。适用条件：解密后到确认前。
         子功能：固定人格、时间、预览字段和两处位置。不适用条件：不通过名称断定同一个人。
         """
-        return digest([self.info, self.when, self.shared, str(self.destination), str(self.copy), self.stamp,
+        return digest([self.info, self.when, self.shared, self.comparison, self.local, str(self.destination), str(self.copy), self.stamp,
                        str(self.target), str(self.area), str(self.holder), self.slot, self.files])
 
     def intact(self):
@@ -258,6 +284,7 @@ class Preview:
             store = open_clean(self.copy)
             check(store.scope.owner == ident, "backup_invalid")
             reset_access(store, self.info, self.owner_for)
+            self.tmp.checkpoint()
             self.intact()
             final = renewal_data.stamp(self.copy)
             transition._write(self.holder / "entry.json", dict(owner=ident, slot=self.slot,
@@ -270,6 +297,8 @@ class Preview:
             self.tmp.checkpoint()
             checkpoint("activate")
             places.register(self.holder, self.target)
+            from . import persona_registry
+            persona_registry.bind(open_clean(self.destination))
             try:
                 fsync_dir(parent)
             except OSError:
