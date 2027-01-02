@@ -420,7 +420,10 @@ def recall(engine: Engine, conversation: str | None, query: str, *, cross: bool 
             entries = [row for row in entries if not contains_handle(db, canonical(row))]
         # 只说明已选题文里是否有完整查询字样。不从其他会话、隐藏依据或标签推断。
         phrase = query.strip().casefold()
+        from ..plugins.portrait_voices import perspective
         for row in entries:
+            if not lens or not lens.get("automatic"):
+                row.update(perspective(view.live[row["id"]]))
             literal = phrase in row["title"].casefold() or phrase in row["content"].casefold()
             row["match"] = "literal" if literal else "related"
         scope = "common" if common_only else "cross" if cross else "current"

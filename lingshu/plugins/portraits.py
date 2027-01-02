@@ -161,6 +161,8 @@ def track(subject, paper, label, why, *, position=None):
         paper.located[position] = subject.id
     if all(p.root != paper.root for p in subject.papers):
         subject.papers.append(paper)
+    if paper.note.origin == "retold":
+        return
     subject.origins.add(paper.note.source)
     subject.bodies.add("".join(paper.text.split()).casefold())
     if not subject.why:
@@ -317,7 +319,8 @@ class Portraits:
         """功能名：核对单条记忆人物。适用条件：可见原件。
         子功能：接受确定卡号、明确别名、特指回指或明确关系称呼。冲突按线索保留。不适用条件：同名、共同出现和相似场合不作为唯一依据。
         """
-        aliases = explicit_aliases(paper)
+        inherited = paper.note.origin == "retold"
+        aliases = {} if inherited else explicit_aliases(paper)
         body = paper.text
         canonical = {}
         seen = {m.name for m in paper.names}
@@ -333,6 +336,8 @@ class Portraits:
                                         promised=paper.note.kind in ("agreement", "promise"))
             if not why and label != raw:
                 marker, why = identity_cues(body, raw, paper.names)
+            if inherited:
+                why = ""
             alias = [a for a, b in aliases.items() if b == label]
             hint = paper.hints.get(label, {})
             def matches(word):
@@ -400,6 +405,9 @@ class Portraits:
                     if anchored or label in self.subjects[k].aliases
                     or "".join(paper.text.split()).casefold() in self.subjects[k].bodies
                 }
+            if inherited and len(choices) != 1:
+                paper.uncertain.add(raw)
+                continue
             if len(choices) == 1:
                 selected = self.subjects[next(iter(choices))]
             elif (
@@ -433,9 +441,12 @@ class Portraits:
         for alias, label in aliases.items():
             if alias in seen and label in canonical and alias in canonical[label].aliases:
                 paper.participants[alias] = canonical[label].id
-        if len(paper.members()) > 1 and re.search(
+        from .portrait_voices import AMBIGUOUS
+        if len(paper.members()) > 1 and not re.search(
+            r"(?:这里的|上文的|刚才的)?[“「]?[他她][”」]?(?:指的是|是指|指|就是)", body
+        ) and (AMBIGUOUS.search(body) or re.search(
             r"(?:^|[，,。])(?:他|她|对方)(?!们)", body
-        ):
+        )):
             paper.uncertain.add("他 / 她")
 
     def revisit(self):

@@ -265,6 +265,8 @@ def _selection(d, visible, cue, mode, automatic, index):
             key = (rid, snippet, item.get("event_id") or item["id"], item["origin_label"])
             facts = selected.setdefault(key, dict(scene=mode, people=[], excerpt=snippet,
                                                    kind=item["kind"], origin=item["origin_label"]))
+            if item.get("reported_by"):
+                facts["reported_by"] = item["reported_by"]
             person = dict(id=ident, name=card.name)
             if mode in ("event", "work") and item.get("role"):
                 person["role"] = item["role"]

@@ -7,7 +7,7 @@ import unicodedata
 
 from ..kernel.ledger import digest
 from ..kernel.model import Rejected, check, key, text
-from . import work_sources, work_sharing
+from . import work_sources, work_sharing, portrait_voices
 from .contact_records import NETWORK_KINDS, Person, Relation, records
 
 
@@ -633,6 +633,7 @@ class Directory:
             editor=self.assigned[n.id].marker(),
             source=n.source,
             **work_sharing.receipt(n),
+            **portrait_voices.perspective(n),
         )
 
     def versions_of(self, item):
