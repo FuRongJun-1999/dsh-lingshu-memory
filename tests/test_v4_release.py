@@ -223,10 +223,11 @@ class ReleaseTests(unittest.TestCase):
 
     def test_build_refuses_stale_inputs(self):
         """功能名：阻止任何一种构建混入旧文件。适用条件：使用提交中的真实输入逐件制造版本错配。
-        子功能：运行时、门户共用指南、DSH 清单或内附 wheel 任一不同即须中断。不适用条件：不操作下载或发布。
+        子功能：运行时、门户共用指南、DSH 清单、随包 README 或内附 wheel 任一不同即须中断。不适用条件：不操作下载或发布。
         """
         root = Path(self.enterContext(TemporaryDirectory()))
-        files = ("lingshu/adapters/release.py", "docs/V4_TRIAL.md", "scripts/dsh_npm/package.json")
+        files = ("lingshu/adapters/release.py", "docs/V4_TRIAL.md", "scripts/dsh_npm/package.json",
+                 "scripts/dsh_npm/README.md")
         for name in files:
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_bytes((ROOT / name).read_bytes())
@@ -239,12 +240,31 @@ class ReleaseTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "版本不一致"):
                     trial_release.check_versions(root, VERSION)
                 path.write_text(correct, encoding="utf8")
-        path = root / files[-1]
+        path = root / "scripts/dsh_npm/package.json"
         wrong = json.loads(path.read_text(encoding="utf8"))
         wrong["files"].append("lingshu_memory-1.0.9-py3-none-any.whl")
         path.write_text(json.dumps(wrong), encoding="utf8")
         with self.assertRaisesRegex(ValueError, "版本不一致"):
             trial_release.check_versions(root, VERSION)
+        path.write_bytes((ROOT / "scripts/dsh_npm/package.json").read_bytes())
+        readme = root / "scripts/dsh_npm/README.md"
+        correct = readme.read_text(encoding="utf8")
+        hosts = json.loads(path.read_text(encoding="utf8"))["engines"]["dsh"].split("||")
+        changes = {
+            "错误发布页": correct.replace(f"/tag/v{VERSION})", "/tag/v0.0.0)"),
+            "正文出现正确链接": correct.replace("/tag/v", "/tag/archive-v") + f" /tag/v{VERSION})",
+            "空白说明": "",
+            "重复宿主": correct.replace("已验收 ", f"已验收 {hosts[0].strip()}、"),
+        }
+        for host in map(str.strip, hosts):
+            changes[f"缺少 {host}"] = correct.replace(host, "") + f"\n旧版说明中提到 {host}。"
+            changes[f"前缀 {host}"] = correct.replace(host, host + "0")
+        for case, guide in changes.items():
+            with self.subTest(case=case):
+                self.assertNotEqual(correct, guide)
+                readme.write_text(guide, encoding="utf8")
+                with self.assertRaisesRegex(ValueError, "版本不一致"):
+                    trial_release.check_versions(root, VERSION)
 
     def test_bundle_refuses_same_schema_different_build(self):
         """功能名：验证基线与旧版。适用条件：合成安装包。

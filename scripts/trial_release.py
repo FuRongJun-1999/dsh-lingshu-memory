@@ -212,15 +212,33 @@ def check_packages(root: Path, artifacts: Path, config: dict) -> Path:
     return wheel
 
 
+def check_dsh_guide(guide: str, engines: str, tag: str) -> None:
+    """功能名：核对 DSH 随包说明。适用条件：构建归档和本地插件暂存。
+    子功能：核对标题、门户发布页及每个完整宿主版本，避免前缀或正文其他位置误命中。
+    不适用条件：不要求 npm 已发布，也不判断宿主实际兼容性。
+    """
+    hosts = [host.strip() for host in engines.split("||")]
+    lines = re.findall(r"^已验收 ([^。\r\n]+)。", guide, re.MULTILINE)
+    stated = re.split(r"\s*(?:、|和)\s*", lines[0]) if len(lines) == 1 else []
+    portal = f"https://github.com/FuRongJun-1999/dsh-memory/releases/tag/v{tag}"
+    if (not guide.startswith(f"# 灵枢记忆 {tag} ")
+            or re.findall(r"\[发布页\]\(([^)\r\n]+)\)", guide) != [portal]
+            or not all(hosts) or len(hosts) != len(set(hosts))
+            or sorted(stated) != sorted(hosts)):
+        raise ValueError("DSH 随包说明与发布页或宿主清单版本不一致")
+
+
 def check_versions(root: Path, tag: str) -> None:
     """功能名：打包前核对同批版本。适用条件：从可信提交提取构建输入。
-    子功能：同时检查 Python 运行时、Windows 说明和 DSH 包清单，含不带 Windows 的构建。
+    子功能：同时检查 Python 运行时、Windows 说明、DSH 包清单与随包 README，含不带 Windows 的构建。
     不适用条件：不判断某个版本在远端是否已经发布。
     """
     runtime = (root / "lingshu/adapters/release.py").read_text("utf8").splitlines()
     heading = (root / "docs/V4_TRIAL.md").read_text("utf8").splitlines()[0]
     npm = json.loads((root / "scripts/dsh_npm/package.json").read_bytes())
     wheels = [name for name in npm["files"] if name.endswith(".whl")]
+    readme = (root / "scripts/dsh_npm/README.md").read_text("utf8")
+    check_dsh_guide(readme, npm["engines"]["dsh"], tag)
     if (f'VERSION = "{tag}"' not in runtime or tag not in heading.split() or npm["version"] != tag
             or wheels != [f"lingshu_memory-{tag}-py3-none-any.whl"]):
         raise ValueError("项目、运行时、DSH 包与试用指南版本不一致")
@@ -257,6 +275,7 @@ def build(destination: Path, windows: bool, requested: str | None = None) -> str
                 "LICENSE",
                 "README.md",
                 "scripts/dsh_npm/package.json",
+                "scripts/dsh_npm/README.md",
                 "scripts/windows_trial.py",
                 "scripts/v4_windows.py",
                 "scripts/windows_policy.json",
